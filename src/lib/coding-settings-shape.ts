@@ -22,6 +22,8 @@ export const AGENT_SETTABLE_FIELDS = [
   // off by default; off, a placement is refused and every run is on the box.
   "machinesEnabled",
   "reviewPass",
+  "acceptanceChecks",
+  "acceptanceMinFiles",
   "autoPr",
   "prBodyIncludesTask",
   "autoMerge",

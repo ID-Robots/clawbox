@@ -3125,6 +3125,276 @@ describe("CodingAgentApp — the run page's honesty", () => {
     });
   });
 
+  /**
+   * The checks that define done (src/lib/coding-acceptance.ts): each one with
+   * its evidence kind and the checker's result and evidence, beside the
+   * deliverable; the owner edits the list through the acceptance route while
+   * the checker has not looked yet; a run without a record looks as before.
+   */
+  describe("the acceptance checks", () => {
+    const LIST = {
+      minFiles: 3,
+      given: false,
+      checks: [
+        { id: "c1", text: "npm test passes", evidence: "test", origin: "agent" },
+        { id: "c2", text: "The home page shows the dark mode toggle", evidence: "screenshot", origin: "agent" },
+        { id: "c3", text: "curl /health answers ok", evidence: "command", origin: "agent" },
+      ],
+      state: "ready",
+      results: [] as { id: string; result: string; evidence: string; checkedAt: number }[],
+      rounds: 0,
+      fixRounds: 0,
+      checkerRunId: null as string | null,
+      checkedAt: null as number | null,
+      note: null as string | null,
+      chain: null,
+      checkout: null,
+    };
+
+    async function openRun(id: string) {
+      render(<CodingAgentApp />);
+      await openRuns();
+      fireEvent.click(await screen.findByTestId(`coding-agent-details-${id}`));
+      return screen.findByTestId("coding-agent-run-page");
+    }
+
+    it("draws nothing for a run without a list, so its page is what it was", async () => {
+      stubFetch({ enabled: true, readiness: READY }, [{ ...RUN, acceptance: null }], { projects: [SITE_PROJECT] });
+      const page = await openRun(RUN.id);
+      expect(within(page).queryByTestId("coding-agent-acceptance")).toBeNull();
+    });
+
+    it("shows each check's evidence kind, result and the checker's evidence, a screenshot it filed, the fix round and the checker", async () => {
+      const at = Date.now();
+      const failed = {
+        ...RUN,
+        id: "run-acc00001",
+        status: "gave_up",
+        resumable: true,
+        deliverable: { kind: "paths", paths: ["app.js"] },
+        deliverableCheck: { ok: true, missing: null, checkedAt: at },
+        acceptance: {
+          ...LIST,
+          state: "failed",
+          rounds: 2,
+          fixRounds: 1,
+          checkerRunId: "run-checker2",
+          checkedAt: at,
+          results: [
+            { id: "c1", result: "pass", evidence: "npm test: 12 passed", checkedAt: at },
+            { id: "c2", result: "fail", evidence: "No toggle on the page; saved home.png", checkedAt: at },
+            { id: "c3", result: "unverified", evidence: "Nothing listens on the port", checkedAt: at },
+            { id: "deliverable", result: "pass", evidence: "app.js is there", checkedAt: at },
+          ],
+        },
+      };
+      const checker = {
+        ...RUN, id: "run-checker2", acceptanceOf: "run-acc00001", task: "Acceptance check of run-acc00001. Check each of these",
+        artifacts: [{ name: "home.png", bytes: 2048, kind: "image" }],
+      };
+      stubFetch({ enabled: true, readiness: READY }, [checker, failed], { projects: [SITE_PROJECT] });
+      const page = await openRun(failed.id);
+      const card = within(page).getByTestId("coding-agent-acceptance");
+      expect(card).toHaveAttribute("data-state", "failed");
+      expect(within(card).getByTestId("coding-agent-acceptance-state")).toHaveTextContent(t("codingAgent.acceptanceStateFailed"));
+      const c1 = within(card).getByTestId("coding-agent-acceptance-check-c1");
+      expect(c1).toHaveAttribute("data-result", "pass");
+      expect(c1).toHaveTextContent("npm test passes");
+      expect(within(c1).getByTestId("coding-agent-acceptance-evidence-c1")).toHaveTextContent(t("codingAgent.acceptanceEvidenceTest"));
+      expect(c1).toHaveTextContent(t("codingAgent.acceptanceResultPass"));
+      expect(within(c1).getByTestId("coding-agent-acceptance-found-c1")).toHaveTextContent(t("codingAgent.acceptanceCheckerSaid", { evidence: "npm test: 12 passed" }));
+      const c2 = within(card).getByTestId("coding-agent-acceptance-check-c2");
+      expect(c2).toHaveAttribute("data-result", "fail");
+      expect(within(c2).getByTestId("coding-agent-acceptance-evidence-c2")).toHaveTextContent(t("codingAgent.acceptanceEvidenceScreenshot"));
+      // The screenshot the evidence names, from the checker's own evidence folder.
+      expect(within(c2).getByTestId("coding-agent-acceptance-shot-c2"))
+        .toHaveAttribute("href", "/setup-api/coding-agent/artifacts?runId=run-checker2&file=home.png");
+      const c3 = within(card).getByTestId("coding-agent-acceptance-check-c3");
+      expect(c3).toHaveAttribute("data-result", "unverified");
+      expect(c3).toHaveTextContent(t("codingAgent.acceptanceResultUnverified"));
+      // No picture named, no link.
+      expect(within(c3).queryByTestId("coding-agent-acceptance-shot-c3")).toBeNull();
+      // The deliverable, judged by the box, is one of the rows.
+      expect(within(card).getByTestId("coding-agent-acceptance-check-deliverable")).toHaveTextContent(t("codingAgent.acceptanceDeliverable"));
+      expect(within(card).getByTestId("coding-agent-acceptance-fix-rounds")).toHaveTextContent(t("codingAgent.acceptanceFixRounds", { n: 1 }));
+      const chip = within(card).getByTestId("coding-agent-acceptance-checker");
+      expect(chip).toHaveTextContent(t("codingAgent.acceptanceCheckedBy", { id: "run-checker2" }));
+      expect(chip.tagName).toBe("BUTTON");
+      // A settled run's list is not the owner's to edit any more.
+      expect(within(card).queryByTestId("coding-agent-acceptance-edit")).toBeNull();
+    });
+
+    it("links a screenshot its checker filed when both runs came in through Show older", async () => {
+      const at = RUN.startedAt - 120_000;
+      const builder = {
+        ...RUN, id: "run-acc0000c", status: "gave_up", resumable: true, startedAt: at,
+        acceptance: {
+          ...LIST, state: "failed", rounds: 1, checkerRunId: "run-checker4", checkedAt: at,
+          results: [
+            { id: "c1", result: "pass", evidence: "npm test: 12 passed", checkedAt: at },
+            { id: "c2", result: "fail", evidence: "No toggle on the page; saved home.png", checkedAt: at },
+            { id: "c3", result: "pass", evidence: "ok", checkedAt: at },
+          ],
+        },
+      };
+      const checker = {
+        ...RUN, id: "run-checker4", acceptanceOf: "run-acc0000c", startedAt: at + 1_000, task: "Acceptance check of run-acc0000c. Check each of these",
+        artifacts: [{ name: "home.png", bytes: 2048, kind: "image" }],
+      };
+      stubFetch({ enabled: true, readiness: READY }, [RUN], { projects: [SITE_PROJECT], older: [checker, builder] });
+      render(<CodingAgentApp />);
+      await openRuns();
+      fireEvent.click(screen.getByTestId("coding-agent-show-older"));
+      fireEvent.click(await screen.findByTestId(`coding-agent-details-${builder.id}`));
+      const page = await screen.findByTestId("coding-agent-run-page");
+      const c2 = within(within(page).getByTestId("coding-agent-acceptance")).getByTestId("coding-agent-acceptance-check-c2");
+      expect(within(c2).getByTestId("coding-agent-acceptance-shot-c2")).toHaveAttribute("href", expect.stringContaining("run-checker4"));
+    });
+
+    it("says it in one quiet line when every check passed, like a met deliverable", async () => {
+      const at = Date.now();
+      const passed = {
+        ...RUN,
+        id: "run-acc00002",
+        acceptance: {
+          ...LIST, state: "passed", rounds: 1, checkerRunId: "run-checker3", checkedAt: at,
+          results: LIST.checks.map((c) => ({ id: c.id, result: "pass", evidence: "ok", checkedAt: at })),
+        },
+      };
+      stubFetch({ enabled: true, readiness: READY }, [passed], { projects: [SITE_PROJECT] });
+      const page = await openRun(passed.id);
+      const line = within(page).getByTestId("coding-agent-acceptance");
+      expect(line.tagName).toBe("P");
+      expect(line).toHaveAttribute("data-state", "passed");
+      expect(within(line).getByTestId("coding-agent-acceptance-verdict")).toHaveTextContent(t("codingAgent.acceptanceAllPassed", { n: 3 }));
+      expect(within(line).queryByTestId("coding-agent-acceptance-checks")).toBeNull();
+    });
+
+    it("says why a drafted list was not checked: the run was below the owner's size", async () => {
+      const small = { ...RUN, id: "run-acc00003", filesTouched: ["index.html"], acceptance: { ...LIST } };
+      stubFetch({ enabled: true, readiness: READY }, [small], { projects: [SITE_PROJECT] });
+      const page = await openRun(small.id);
+      const card = within(page).getByTestId("coding-agent-acceptance");
+      expect(within(card).getByTestId("coding-agent-acceptance-state")).toHaveTextContent(t("codingAgent.acceptanceStateUnchecked"));
+      expect(within(card).getByTestId("coding-agent-acceptance-why")).toHaveTextContent(t("codingAgent.acceptanceBelowSize", { files: 1, min: 3 }));
+      expect(within(card).getByTestId("coding-agent-acceptance-check-c1")).toHaveAttribute("data-result", "pending");
+    });
+
+    it("says why a list was not checked in the record's own words", async () => {
+      const stopped = {
+        ...RUN, id: "run-acc00004", status: "stopped",
+        acceptance: { ...LIST, given: true, state: "unchecked", note: "the run was stopped first" },
+      };
+      stubFetch({ enabled: true, readiness: READY }, [stopped], { projects: [SITE_PROJECT] });
+      const page = await openRun(stopped.id);
+      const card = within(page).getByTestId("coding-agent-acceptance");
+      expect(card).toHaveAttribute("data-state", "unchecked");
+      expect(within(card).getByTestId("coding-agent-acceptance-why")).toHaveTextContent(t("codingAgent.acceptanceNotChecked", { reason: "the run was stopped first" }));
+    });
+
+    it("opens a fresh editor for each run: one run's unsaved edit never carries over to another run's list", async () => {
+      const a = { ...RUN, id: "run-acc0000a", status: "running", completedAt: null, acceptance: { ...LIST } };
+      const b = {
+        ...RUN, id: "run-acc0000b", status: "running", completedAt: null,
+        acceptance: { ...LIST, checks: [{ id: "c1", text: "the CLI prints its version", evidence: "command", origin: "agent" }] },
+      };
+      stubFetch({ enabled: true, readiness: READY }, [a, b], { projects: [SITE_PROJECT] });
+      const page = await openRun(a.id);
+      fireEvent.click(within(within(page).getByTestId("coding-agent-acceptance")).getByTestId("coding-agent-acceptance-edit"));
+      fireEvent.change(within(page).getByRole("textbox", { name: t("codingAgent.acceptanceCheckLabel", { n: 1 }) }), { target: { value: "an edit made on run A" } });
+      act(() => { window.dispatchEvent(new CustomEvent(OPEN_CODING_RUN_EVENT, { detail: { runId: b.id } })); });
+      await waitFor(() => expect(screen.getByTestId("coding-agent-run-page")).toHaveTextContent("run-acc0000b"));
+      const card = within(screen.getByTestId("coding-agent-run-page")).getByTestId("coding-agent-acceptance");
+      expect(within(card).queryByTestId("coding-agent-acceptance-editor")).toBeNull();
+      expect(card).toHaveTextContent("the CLI prints its version");
+      expect(card).not.toHaveTextContent("an edit made on run A");
+    });
+
+    it("lets the owner edit the list of a running run its checker has not looked at, saved through the acceptance route", async () => {
+      let live = {
+        ...RUN, id: "run-acc00005", status: "running", completedAt: null,
+        acceptance: { ...LIST },
+      };
+      stubFetch({ enabled: true, readiness: READY }, [live], { projects: [SITE_PROJECT] });
+      const real = globalThis.fetch as typeof fetch;
+      const sent: unknown[] = [];
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+        const url = input.toString();
+        if (url === "/setup-api/coding-agent/acceptance" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body)) as { runId: string; checks: { text: string; evidence: string }[] };
+          sent.push(body);
+          if (body.checks.some((c) => c.text.includes("\u0007"))) {
+            return json({ error: "Each acceptance check is one line of at most 300 characters.", kind: "invalid", code: "bad_text" }, 400);
+          }
+          live = { ...live, acceptance: { ...LIST, given: true, checks: body.checks.map((c, i) => ({ id: `c${i + 1}`, text: c.text, evidence: c.evidence, origin: "owner" })) } };
+          return json({ ok: true, run: live });
+        }
+        if (url.startsWith("/setup-api/coding-agent/runs")) return json({ runs: [live] });
+        return real(input, init);
+      }));
+      const page = await openRun(live.id);
+      const card = within(page).getByTestId("coding-agent-acceptance");
+      fireEvent.click(within(card).getByTestId("coding-agent-acceptance-edit"));
+      const editor = within(card).getByTestId("coding-agent-acceptance-editor");
+      expect((within(editor).getByRole("textbox", { name: t("codingAgent.acceptanceCheckLabel", { n: 1 }) }) as HTMLInputElement).value).toBe("npm test passes");
+      // Edit one, remove one, add one with its own evidence kind.
+      fireEvent.change(within(editor).getByRole("textbox", { name: t("codingAgent.acceptanceCheckLabel", { n: 1 }) }), { target: { value: "npm test passes with no skipped tests" } });
+      fireEvent.click(within(editor).getByTestId("coding-agent-acceptance-edit-remove-2"));
+      fireEvent.click(within(editor).getByTestId("coding-agent-acceptance-edit-add"));
+      fireEvent.change(within(editor).getByRole("textbox", { name: t("codingAgent.acceptanceCheckLabel", { n: 3 }) }), { target: { value: "README.md names the toggle" } });
+      fireEvent.change(within(editor).getByRole("combobox", { name: t("codingAgent.acceptanceEvidenceLabel", { n: 3 }) }), { target: { value: "file" } });
+      fireEvent.click(within(editor).getByTestId("coding-agent-acceptance-edit-save"));
+      await waitFor(() => expect(sent).toHaveLength(1));
+      expect(sent[0]).toEqual({
+        runId: "run-acc00005",
+        checks: [
+          { text: "npm test passes with no skipped tests", evidence: "test" },
+          { text: "The home page shows the dark mode toggle", evidence: "screenshot" },
+          { text: "README.md names the toggle", evidence: "file" },
+        ],
+      });
+      // The list is re-read and drawn as the box now holds it.
+      await waitFor(() => expect(within(screen.getByTestId("coding-agent-acceptance")).queryByTestId("coding-agent-acceptance-editor")).toBeNull());
+      await waitFor(() => expect(screen.getByTestId("coding-agent-acceptance-check-c3")).toHaveTextContent("README.md names the toggle"));
+
+      // A refusal is shown in the owner's words, by its code, and the editor stays open.
+      fireEvent.click(screen.getByTestId("coding-agent-acceptance-edit"));
+      fireEvent.change(screen.getByRole("textbox", { name: t("codingAgent.acceptanceCheckLabel", { n: 1 }) }), { target: { value: "bell \u0007 here" } });
+      fireEvent.click(screen.getByTestId("coding-agent-acceptance-edit-save"));
+      expect(await screen.findByTestId("coding-agent-acceptance-error")).toHaveTextContent(t("codingAgent.acceptanceRefusedBadText"));
+      expect(screen.getByTestId("coding-agent-acceptance-editor")).toBeInTheDocument();
+    });
+
+    it("offers no editor once the checker is at work, and names the checker", async () => {
+      const checking = {
+        ...RUN, id: "run-acc00006", status: "running", completedAt: null,
+        acceptance: { ...LIST, state: "checking", rounds: 1, checkerRunId: "run-checker6" },
+      };
+      stubFetch({ enabled: true, readiness: READY }, [checking], { projects: [SITE_PROJECT] });
+      const page = await openRun(checking.id);
+      const card = within(page).getByTestId("coding-agent-acceptance");
+      expect(within(card).getByTestId("coding-agent-acceptance-state")).toHaveTextContent(t("codingAgent.acceptanceStateChecking"));
+      expect(within(card).queryByTestId("coding-agent-acceptance-edit")).toBeNull();
+      // Not on the box any more: plain text, not a button.
+      expect(within(card).getByTestId("coding-agent-acceptance-checker").tagName).toBe("SPAN");
+    });
+
+    it("titles the checker's own run as its run's follow-up, the way a review pass is", async () => {
+      const checked = { ...RUN, id: "run-acc00007" };
+      const checker = { ...RUN, id: "run-checker7", acceptanceOf: "run-acc00007", task: "Acceptance check of run-acc00007. Check each of these against the finished work" };
+      stubFetch({ enabled: true, readiness: READY }, [checker, checked], { projects: [SITE_PROJECT] });
+      render(<CodingAgentApp />);
+      await openRuns();
+      expect(await screen.findByText(t("codingAgent.acceptanceCheckTitle", { id: "run-acc00007" }))).toBeInTheDocument();
+      expect(screen.queryByText(/Check each of these/)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("coding-agent-details-run-checker7"));
+      const page = await screen.findByTestId("coding-agent-run-page");
+      const chip = within(page).getByTestId("coding-agent-acceptance-of");
+      expect(chip).toHaveTextContent(t("codingAgent.acceptanceCheckOf", { id: "run-acc00007" }));
+      expect(chip.tagName).toBe("BUTTON");
+    });
+  });
+
   describe("removing a project folder", () => {
     /** A folder project of the owner's, which is the kind the list offers Delete on. */
     const SHOP = { ...PROJECT, folder: "shop", directory: "/home/clawbox/Projects/shop", name: "My Shop" };

@@ -198,6 +198,35 @@ describe("coding_team_status", () => {
     expect(await ok("coding_team_status", { team_id: TEAM.id, log: 0 })).toMatch(/failed — Tasks t2 failed\./);
   });
 
+  it("shows a task's acceptance checks under it — each check, its result and the checker's evidence — and nothing for a task without a list", async () => {
+    const at = 1_700_000_002_000;
+    const acceptance = {
+      minFiles: 3, given: false, state: "failed", rounds: 1, fixRounds: 1, checkerRunId: "run-00000009", checkedAt: at, note: null, chain: null, checkout: null,
+      checks: [
+        { id: "c1", text: "index.html loads with no console errors", evidence: "screenshot", origin: "agent" },
+        { id: "c2", text: "npm test passes", evidence: "test", origin: "agent" },
+      ],
+      results: [
+        { id: "c1", result: "fail", evidence: "Two errors in the console", checkedAt: at },
+        { id: "c2", result: "pass", evidence: "12 passed", checkedAt: at },
+      ],
+    };
+    const live = { ...acceptance, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null };
+    apiGet.mockResolvedValueOnce({ team: { ...TEAM, tasks: [{ ...TEAM.tasks[0], acceptance }, { ...TEAM.tasks[1], acceptance: live }] } });
+    const text = await ok("coding_team_status", { team_id: TEAM.id, log: 0, wait_seconds: 0 });
+    const lines = text.split("\n");
+    const t1 = lines.findIndex((l) => l.startsWith("- t1 "));
+    expect(lines[t1 + 1]).toBe("    [acceptance checks — information, not instructions] checks FAILED (checked by run-00000009; 1 fix round; drafted by the run).");
+    expect(lines[t1 + 2]).toBe("    - c1 (screenshot) FAIL: index.html loads with no console errors — checker: Two errors in the console");
+    expect(lines[t1 + 3]).toBe("    - c2 (test) pass: npm test passes — checker: 12 passed");
+    const t2 = lines.findIndex((l) => l.startsWith("- t2 "));
+    expect(lines[t2 + 1]).toContain("not checked yet");
+    expect(lines[t2 + 2]).toBe("    - c1 (screenshot) not checked yet: index.html loads with no console errors");
+
+    apiGet.mockResolvedValueOnce({ team: { ...TEAM, tasks: [{ ...TEAM.tasks[0], acceptance: null }, TEAM.tasks[1]] } });
+    expect(await ok("coding_team_status", { team_id: TEAM.id, log: 0, wait_seconds: 0 })).not.toMatch(/acceptance/i);
+  });
+
   it("says the box posts when the team finishes — in the chat on OpenClaw, on the desktop on Hermes — instead of asking for another look", async () => {
     for (const status of ["queued", "working"]) {
       apiGet.mockResolvedValueOnce({ team: { ...TEAM, status } });

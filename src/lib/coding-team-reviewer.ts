@@ -19,6 +19,7 @@
  */
 
 import { MAX_TASK_CHARS, TEAM_TASK_CHARS } from "@/lib/coding-agent";
+import { boundEvidence, parseCheckerAnswer, type AcceptanceCheck, type CheckerAnswer } from "@/lib/coding-acceptance";
 
 export interface Verdict {
   verdict: "accepted" | "rejected";
@@ -60,6 +61,49 @@ export const FINAL_REVIEWER_BRIEF = [
  * its own session: short and strict, so the second answer is the object.
  */
 export const REVIEWER_NUDGE = 'Answer with the JSON verdict object only, nothing else: {"verdict": "accepted" | "rejected", "notes": string}.';
+
+/** The re-ask of a reviewer whose task holds acceptance checks: the same, with the checks' results in the object. */
+export function reviewerNudge(withChecks: boolean): string {
+  return withChecks
+    ? 'Answer with the JSON verdict object only, nothing else: {"verdict": "accepted" | "rejected", "notes": string, "checks": [{"id": "c1", "result": "pass" | "fail" | "unverified", "evidence": string}]}.'
+    : REVIEWER_NUDGE;
+}
+
+/**
+ * A reviewer brief with the ask for the task's acceptance checks after it —
+ * only for a task that holds a list, so the brief constants are the briefs,
+ * byte for byte, otherwise (and whenever the owner's switch is off). The
+ * reviewer IS the task's checker: one run, its verdict and a result per check.
+ * With a shell it runs what each check needs; in place it may run nothing that
+ * writes, so a check that needs a run is answered unverified — never a failure.
+ */
+export function withReviewChecks(brief: string, shell: boolean): string {
+  const how = shell
+    ? "gather the evidence each one names — run its test or its command, capture its screenshot with your browser tools, read its file — and judge it"
+    : "you may run nothing that writes here, so judge a file check by reading the file, and answer unverified for a check that needs a run (a test, a command, a screenshot), saying what you read instead";
+  // In place a check that needs a run is unverified whatever was answered, so
+  // a rejection says whether it found anything apart from them (restsOnChecksOnly).
+  const findings = shell ? "" : ' If you reject, add "findings": ["…"] to the object too: each problem you found yourself, apart from the checks, each also said in notes — or [] when your rejection rests only on checks.';
+  return `${brief} This task holds acceptance checks, listed in your task: ${how}. Add them to your verdict object as "checks": [{"id": "c1", "result": "pass" | "fail" | "unverified", "evidence": "what you ran or looked at, and what it showed"}], one entry for every check, by its id. fail when the evidence shows the check does not hold; unverified only when the evidence could not be gathered, saying why. A failed check rejects the task.${findings}`;
+}
+
+/**
+ * Did the reviewer say its rejection rests on its checks alone — an empty
+ * `findings` list in its verdict object? Only then may a rejection over checks
+ * it could not run be set aside (`judgeChecks`). A finding named there, or an
+ * answer with no such list (the shape before it was asked for), keeps the
+ * rejection: a finding of the reviewer's own is never discarded.
+ */
+export function restsOnChecksOnly(text: string): boolean {
+  const candidate = extractObject(text);
+  if (candidate === null) return false;
+  try {
+    const findings = (JSON.parse(candidate) as Record<string, unknown>).findings;
+    return Array.isArray(findings) && findings.every((f) => typeof f === "string" && !f.trim());
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The reviewer of a team with a branch: not read-only, in a throwaway
@@ -107,17 +151,62 @@ export interface ReviewCheckout {
  * a test or a helper beside the task's files is usually the task's own),
  * what the worker said — inside TEAM_TASK_CHARS.
  */
-export function reviewerTask(input: { taskId: string; description: string; files: string[]; strayed?: string[]; report: string; goal: string; checkout?: ReviewCheckout | null }): string {
+/** What the labels, separators and the start of the report take in a reviewer's task text, beside its parts. */
+const REVIEW_TASK_ROOM_RESERVE = 600;
+
+export function reviewerTask(input: { taskId: string; description: string; files: string[]; strayed?: string[]; report: string; goal: string; checkout?: ReviewCheckout | null; checks?: readonly AcceptanceCheck[] | null }): string {
   const named = input.files.slice(0, MAX_REVIEW_FILES);
   const more = input.files.length - named.length;
   const strayed = (input.strayed ?? []).slice(0, MAX_REVIEW_FILES);
   const checkout = input.checkout;
+  const folderLine = checkout ? `Your folder: ${checkout.folder} — a throwaway checkout of the team's branch ${checkout.branch}${checkout.base ? `, forked from ${checkout.base}` : ""}. The project itself is at ${checkout.project}; if the checks need its dependencies, link them (ln -s ${checkout.project}/node_modules node_modules) or install them here.` : "";
+  const filesLine = input.files.length ? `Files the worker changed:\n${named.map((f) => `- ${f}`).join("\n")}${more > 0 ? `\n- … and ${more} more` : ""}` : "The worker's branch changed no files.";
+  const strayedLine = strayed.length ? `Files outside the task's hint (judge whether they belong to the task — a test or a helper beside its files usually does; a change to another task's files does not):\n${strayed.map((f) => `- ${f}`).join("\n")}` : "";
+  // Before the file lists and the report, which the cut below takes first: the checks are what the verdict is read against.
+  const checksBlock = input.checks?.length ? `Acceptance checks — this task is done when they hold; answer a result for each beside your verdict:\n${input.checks.map((c) => `- ${c.id} (${c.evidence}): ${c.text}`).join("\n")}` : "";
+  // With checks, the description and the goal make room for them and for the
+  // folder line; the file lists then take what is left, cut at whole paths
+  // with the count of those left out: the cut below takes the report, never a
+  // check, and never the task for a list of paths.
+  let description = input.description;
+  let goal = input.goal;
+  let filesText = filesLine;
+  let strayedText = strayedLine;
+  if (checksBlock) {
+    const room = TEAM_TASK_CHARS - REVIEW_TASK_ROOM_RESERVE - folderLine.length - checksBlock.length;
+    const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, Math.max(0, n - 1))}…` : t);
+    // The goal takes what the description leaves, and never less than three tenths of the room.
+    goal = clip(goal, Math.max(100, room - Math.min(description.length, Math.floor(room * 0.7))));
+    description = clip(description, Math.max(100, room - goal.length));
+    let left = room - description.length - goal.length;
+    const within = (head: string, paths: readonly string[], total: number): string => {
+      const lines: string[] = [];
+      let used = head.length;
+      for (const p of paths) {
+        const omittedAfter = total - lines.length - 1;
+        const tail = omittedAfter > 0 ? `\n- … and ${omittedAfter} more`.length : 0;
+        if (used + 3 + p.length + tail > left) break;
+        lines.push(`- ${p}`);
+        used += 3 + p.length;
+      }
+      const omitted = total - lines.length;
+      const text = `${head}${lines.length ? `\n${lines.join("\n")}` : ""}${omitted > 0 ? `\n- … and ${omitted} more` : ""}`;
+      left -= text.length;
+      return text;
+    };
+    if (input.files.length) filesText = within("Files the worker changed:", named, input.files.length);
+    // Counted from every path outside the hint, not the MAX_REVIEW_FILES named above.
+    if (strayed.length) strayedText = within("Files outside the task's hint (judge whether they belong to the task — a test or a helper beside its files usually does; a change to another task's files does not):", strayed, input.strayed?.length ?? 0);
+  }
   const text = [
-    `Review task ${input.taskId}: ${input.description}`,
-    `Team goal, for context: ${input.goal}`,
-    checkout ? `Your folder: ${checkout.folder} — a throwaway checkout of the team's branch ${checkout.branch}${checkout.base ? `, forked from ${checkout.base}` : ""}. The project itself is at ${checkout.project}; if the checks need its dependencies, link them (ln -s ${checkout.project}/node_modules node_modules) or install them here.` : "",
-    input.files.length ? `Files the worker changed:\n${named.map((f) => `- ${f}`).join("\n")}${more > 0 ? `\n- … and ${more} more` : ""}` : "The worker's branch changed no files.",
-    strayed.length ? `Files outside the task's hint (judge whether they belong to the task — a test or a helper beside its files usually does; a change to another task's files does not):\n${strayed.map((f) => `- ${f}`).join("\n")}` : "",
+    `Review task ${input.taskId}: ${description}`,
+    `Team goal, for context: ${goal}`,
+    folderLine,
+    // Before the file lists, which hold paths of any length: the final cut
+    // takes file lines or the report, never a check.
+    checksBlock,
+    filesText,
+    strayedText,
     `The worker's report:\n${input.report.trim() || "(none)"}`,
   ].filter(Boolean).join("\n\n");
   return text.length > TEAM_TASK_CHARS ? `${text.slice(0, TEAM_TASK_CHARS - 1)}…` : text;
@@ -177,6 +266,27 @@ export function parseVerdict(text: string | null | undefined): { ok: true; verdi
   const notes = typeof obj.notes === "string" ? obj.notes.trim().slice(0, MAX_NOTES_CHARS) : "";
   if (obj.verdict === "rejected" && !notes) return { ok: false, reason: "The reviewer rejected the task without saying why." };
   return { ok: true, verdict: { verdict: obj.verdict, notes } };
+}
+
+/**
+ * The results a reviewer (or a team's checker) gave for the task's acceptance
+ * checks, read with the checker's own parser — strict: an answer missing a
+ * check, or with none at all, is no answer, and the verdict is then the
+ * reviewer's alone. `inPlace`: the reviewer was read-only, so a check that
+ * needs a run (anything but a file) could not be run — it is `unverified`
+ * whatever was answered, never a failure, with what the reviewer said kept.
+ */
+export function reviewChecks(text: string | null | undefined, checks: readonly AcceptanceCheck[], inPlace: boolean, redact?: (text: string) => string): CheckerAnswer {
+  const answer = parseCheckerAnswer(text, checks, redact);
+  if (!answer.ok || !inPlace) return answer;
+  return {
+    ok: true,
+    results: answer.results.map((r) => {
+      const check = checks.find((c) => c.id === r.id);
+      if (!check || check.evidence === "file" || r.result === "unverified") return r;
+      return { ...r, result: "unverified" as const, evidence: boundEvidence(`Not run: the reviewer may run nothing that writes here. It said ${r.result}: ${r.evidence}`) };
+    }),
+  };
 }
 
 /** How much of a verdict-less answer the board quotes: enough to see why, inside an alert's one line. */

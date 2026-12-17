@@ -68,6 +68,14 @@ describe("the restated lists", () => {
     ]);
   });
 
+  it("lets the assistant read and set acceptance checks — the switch and the size — in the enable route's order, after the review pass", () => {
+    const fields = [...AGENT_SETTABLE_FIELDS] as string[];
+    expect(fields).toContain("acceptanceChecks");
+    expect(fields).toContain("acceptanceMinFiles");
+    expect(fields.indexOf("acceptanceChecks")).toBe(fields.indexOf("reviewPass") + 1);
+    expect(fields.indexOf("acceptanceMinFiles")).toBe(fields.indexOf("acceptanceChecks") + 1);
+  });
+
   it("the seam exports its reader and view builder", () => {
     expect(typeof readCodingSettings).toBe("function");
     expect(typeof settingsViewFrom).toBe("function");

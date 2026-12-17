@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/route-auth";
 import { CLOUD_AI_LOCKED_CODE, isCloudAiLockedError } from "@/lib/ai-cloud-lock";
 import { hasPersonSession } from "@/lib/owner-session";
-import { CodingAgentError, ExperienceChoiceError, MAX_TASK_CHARS, ProviderChoiceError, httpStatusForCodingError, listRuns, newRunId, startOrQueueRun } from "@/lib/coding-agent";
+import { AcceptanceChoiceError, CodingAgentError, ExperienceChoiceError, MAX_TASK_CHARS, ProviderChoiceError, httpStatusForCodingError, listRuns, newRunId, startOrQueueRun } from "@/lib/coding-agent";
 import { isHeld } from "@/lib/coding-agent-status";
 import { effortRefusal, isOfferedEffort } from "@/lib/coding-effort";
 import { ownerStopRefusal, ownerStopWorkForRun, releaseOwnerStopHold } from "@/lib/coding-team";
@@ -21,7 +21,16 @@ const HANDOFF_ERROR_CODES = ["EACCES", "EPERM", "ENOENT", "ENOTDIR", "ENOSPC", "
 
 /**
  * POST { task, projectId? | directory?, resumeRunId?, provider?, model?,
- * effort?, deliverable?, inputs?, experience?, fixCi? } → start a coding run.
+ * effort?, deliverable?, acceptance?, inputs?, experience?, fixCi? } → start a
+ * coding run.
+ *
+ * `acceptance` is the list of checks that define done for this run — 1 to 5
+ * `{ text, evidence: "test" | "command" | "screenshot" | "file" }`
+ * (src/lib/coding-acceptance.ts) — from the owner or the assistant. Without
+ * it the run's builder drafts one first. A malformed list is 400 `invalid`
+ * with its `code`; with the owner's acceptance switch off it is ignored, as
+ * everything about the feature is then. The box never executes a check's
+ * text: only the checker agent reads it.
  *
  * `effort` is the per-request override of the owner's effort setting
  * (Settings → Coding Agent): one of OFFERED_EFFORT_LEVELS (`low`, `medium`,
@@ -85,7 +94,7 @@ export async function POST(request: Request) {
 
   let body: {
     task?: unknown; projectId?: unknown; directory?: unknown; resumeRunId?: unknown;
-    provider?: unknown; model?: unknown; effort?: unknown; deliverable?: unknown;
+    provider?: unknown; model?: unknown; effort?: unknown; deliverable?: unknown; acceptance?: unknown;
     inputs?: unknown; experience?: unknown; fixCi?: unknown; userAskedAgain?: unknown; baseBranch?: unknown;
   };
   try {
@@ -213,6 +222,11 @@ export async function POST(request: Request) {
       // `command` deliverable is allowed; it is derived above from the owner's
       // cookie, never from the body.
       deliverable: body.deliverable,
+      // The checks that define done. Unvalidated for the reason `deliverable`
+      // is: `startRun` reads it through `readAcceptanceInput`, the reader the
+      // draft and acceptance routes use too, and refuses with a coded `invalid`.
+      // Who wrote it (owner or assistant) comes from `source`, never the body.
+      ...(body.acceptance !== undefined && body.acceptance !== null ? { acceptance: body.acceptance } : {}),
       // Absolute paths of files this run is to be GIVEN. Passed through
       // unvalidated for the reason `deliverable` is: `startRun` reads the list
       // through the one reader and judges each path on its own, answering a
@@ -267,7 +281,7 @@ export async function POST(request: Request) {
       // wrong argument without it. Anything else answers exactly as before.
       // So is the local-only AI lock's refusal (TASK-2501): a `not_ready` like
       // a missing sign-in, which only its code tells apart.
-      const code = err instanceof ProviderChoiceError || err instanceof ExperienceChoiceError
+      const code = err instanceof ProviderChoiceError || err instanceof ExperienceChoiceError || err instanceof AcceptanceChoiceError
         ? { code: err.code }
         : isCloudAiLockedError(err) ? { code: CLOUD_AI_LOCKED_CODE } : {};
       return NextResponse.json({ error: err.message, kind: err.kind, ...code }, { status: httpStatusForCodingError(err.kind) });

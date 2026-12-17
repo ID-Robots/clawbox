@@ -25,6 +25,7 @@
 
 import { MAX_TEAM_WORKERS, TEAM_TASK_CHARS } from "@/lib/coding-agent";
 import type { CodingProvider } from "@/lib/coding-provider";
+import { MAX_CHECK_TEXT_CHARS, MAX_DRAFTED_CHECKS, MIN_DRAFTED_CHECKS, readAcceptanceInput, type AcceptanceCheck } from "@/lib/coding-acceptance";
 import {
   allComplete,
   boardDigest,
@@ -54,6 +55,19 @@ export interface PlannedTask {
   files_hint: string[];
   /** The planner's pin (src/lib/coding-machines-placement.ts); absent when it gave none, or one that is not a placement. */
   machine?: Placement;
+  /**
+   * The checks that define the task's done, when the planner gave a list the
+   * acceptance reader takes (src/lib/coding-acceptance.ts) — absent otherwise:
+   * a list that is not one is dropped (`PlanParse.droppedChecks`), never a
+   * reason to refuse the plan.
+   */
+  checks?: AcceptanceCheck[];
+}
+
+/** A task's `checks` list the reader refused, and why: dropped, its worker drafts its own. */
+export interface DroppedChecks {
+  task_id: string;
+  reason: string;
 }
 
 /** How a task is written: the planner's rules, and the lead's when it adds one. */
@@ -97,6 +111,16 @@ export const PLANNER_BRIEF = [
  */
 export function withBoxWidth(brief: string, width: number): string {
   return `${brief} This box runs at most ${width} of the team's runs at once (the owner's Settings), a task's reviewer in its worker's seat: a parallelism above ${width} only waits for a seat.`;
+}
+
+/**
+ * The brief with the ask for each task's acceptance checks after it — only
+ * while the owner's acceptance switch is on, so PLANNER_BRIEF itself is the
+ * planner's brief, byte for byte, when it is off. The list is optional: a
+ * task given none has its worker draft one, as a single run's builder does.
+ */
+export function withPlannedChecks(brief: string): string {
+  return `${brief} Give each task an optional "checks" list in its object: ${MIN_DRAFTED_CHECKS} to ${MAX_DRAFTED_CHECKS} checks that will show THAT task is done, each {"text": "…", "evidence": "test" | "command" | "screenshot" | "file"} — one line of at most ${MAX_CHECK_TEXT_CHARS} characters that someone who never saw the work can verify: what to run or look at, and what it must show (test: a test that must pass; command: a command and the result it must give; screenshot: a page or screen to capture and what it must show; file: a file that must exist and hold something). A check is about the files and what the project does, never about which branch the work is on, whether it is committed, or what git status shows: the box moves the work between branches and commits it itself. Each check is verified after the task's worker finishes, and a failed one sends the task back; a task you give none has its worker draft them.`;
 }
 
 /** A provider as the briefs — and the team's own English lines — name it. */
@@ -157,6 +181,8 @@ export interface PlanParse {
   repoMap: RepoMap | null;
   /** Every field cut to its bound; absent when nothing was. */
   clipped?: ClippedField[];
+  /** Every task's `checks` list that was dropped, and why; absent when none was. */
+  droppedChecks?: DroppedChecks[];
 }
 
 /** The clips of one answer as ONE line for the team's log — a note, never an alert. */
@@ -212,13 +238,14 @@ export function parsePlan(text: string | null | undefined): PlanParse | PlanFail
   // alone: it would shorten t1, re-answer, and be told about t2 — spending a
   // whole planner run per fault against a budget of a few. A plan is still
   // never repaired here; the planner is simply shown the whole list to fix.
+  const dropped: DroppedChecks[] = [];
   const tasks = readTasks(items, 0, problems, clipped, (d, n, i) => {
     // Canonical ids only — t1, not t01: the board numbers tasks t1…t999 and
     // knows no other spelling, so a plan that said `t01` would post and
     // then never find its dependency.
     if (n === null || n > items.length || n === i + 1) return `Task t${i + 1} depends on ${d}, which is not another task in the plan.`;
     return null;
-  });
+  }, dropped);
   if (problems.length) return { ok: false, reason: joinProblems(problems) };
   // A cycle is named as one first: it is the fault the planner must rethink,
   // not merely reorder.
@@ -231,7 +258,7 @@ export function parsePlan(text: string | null | undefined): PlanParse | PlanFail
   // planner is asked again.
   const forward = forwardDependencies(tasks, 0);
   if (forward.length) return { ok: false, reason: joinProblems(forward) };
-  return { ok: true, tasks, shape, repoMap, ...(clipped.length ? { clipped } : {}) };
+  return { ok: true, tasks, shape, repoMap, ...(clipped.length ? { clipped } : {}), ...(dropped.length ? { droppedChecks: dropped } : {}) };
 }
 
 /** Every dependency of a task (numbered from `t{offset + 1}`) on one listed after it, as the fault the planner or lead must fix. */
@@ -274,7 +301,7 @@ function parseShape(raw: unknown, clipped: ClippedField[]): { ok: true; shape: T
  * is cut, onto `clipped`. `checkDependency` says what is wrong with one
  * dependency (`n` is its number, null when the id is not canonical).
  */
-function readTasks(items: unknown[], offset: number, problems: string[], clipped: ClippedField[], checkDependency: (d: string, n: number | null, i: number) => string | null): PlannedTask[] {
+function readTasks(items: unknown[], offset: number, problems: string[], clipped: ClippedField[], checkDependency: (d: string, n: number | null, i: number) => string | null, dropped: DroppedChecks[] = []): PlannedTask[] {
   const tasks: PlannedTask[] = [];
   for (let i = 0; i < items.length; i++) {
     const item = items[i] as Record<string, unknown>;
@@ -308,12 +335,18 @@ function readTasks(items: unknown[], offset: number, problems: string[], clipped
     // A `role` the planner writes (the deleted bulk mark, a word it made up) is neither read nor a fault: every task is a worker's.
     // Nor is a `machine` that is not a placement: the pin is advice, the task is the plan.
     const machine = typeof item.machine === "string" ? item.machine.trim().toLowerCase() : null;
-    tasks.push({
+    const task: PlannedTask = {
       task_description: description,
       depends_on,
       files_hint: (hint as string[]).map((f) => f.trim()).filter(Boolean).slice(0, 40),
       ...(isPlacement(machine) ? { machine } : {}),
-    });
+    };
+    // Its checks through the one reader every list takes, held to the 3-5 a
+    // draft is asked for; a list it refuses is dropped, never a fault.
+    const checks = readAcceptanceInput(item.checks, "agent", { drafted: true });
+    if (checks?.ok) task.checks = checks.checks;
+    else if (checks) dropped.push({ task_id: id, reason: checks.error });
+    tasks.push(task);
   }
   return tasks;
 }
@@ -527,6 +560,8 @@ export interface Replan {
   note: string;
   /** Every added task's description cut to its bound; absent when none was. */
   clipped?: ClippedField[];
+  /** An added task's checks list the reader refused, as a plan's (`PlanParse.droppedChecks`); absent when none was. */
+  droppedChecks?: DroppedChecks[];
 }
 
 /**
@@ -585,6 +620,7 @@ export function parseReplan(text: string | null | undefined, ctx: ReplanContext)
   // that failed or was rejected for good: that wait would never end.
   const base = ctx.tasks.length;
   const clipped: ClippedField[] = [];
+  const dropped: DroppedChecks[] = [];
   const tasks = readTasks(adds, base, problems, clipped, (d, n, i) => {
     const id = `t${i + 1}`;
     if (n === null || n > base + adds.length || n === i + 1) return `Task ${id} depends on ${d}, which is not another task on the board or in this answer.`;
@@ -593,7 +629,7 @@ export function parseReplan(text: string | null | undefined, ctx: ReplanContext)
       if (on && (on.status === "failed" || on.status === "rejected")) return `Task ${id} depends on ${d}, which is ${on.status} and will never complete.`;
     }
     return null;
-  });
+  }, dropped);
   if (problems.length) return { ok: false, reason: joinProblems(problems) };
   const cycle = dependencyCycle(tasks.map((t) => t.depends_on), base);
   if (cycle) return { ok: false, reason: `Tasks ${cycle.join(" and ")} depend on each other.` };
@@ -602,7 +638,7 @@ export function parseReplan(text: string | null | undefined, ctx: ReplanContext)
   // AFTER it would be refused half-way through the change.
   const forward = forwardDependencies(tasks, base);
   if (forward.length) return { ok: false, reason: joinProblems(forward) };
-  return { ok: true, add: tasks, retire, note, ...(clipped.length ? { clipped } : {}) };
+  return { ok: true, add: tasks, retire, note, ...(clipped.length ? { clipped } : {}), ...(dropped.length ? { droppedChecks: dropped } : {}) };
 }
 
 // ─── Reading JSON out of prose ───────────────────────────────────────────────

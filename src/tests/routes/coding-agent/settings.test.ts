@@ -24,6 +24,8 @@ const setters = vi.hoisted(() => ({
   setRoleModels: vi.fn(),
   setRolePlacement: vi.fn(),
   setReviewPass: vi.fn(),
+  setAcceptanceChecks: vi.fn(),
+  setAcceptanceMinFiles: vi.fn(),
   setAutoPr: vi.fn(),
   setAutoMerge: vi.fn(),
   setPrBodyIncludesTask: vi.fn(),
@@ -48,6 +50,8 @@ const setters = vi.hoisted(() => ({
   clearHarnessFault: vi.fn(),
 }));
 const getStatus = vi.hoisted(() => vi.fn());
+// The stored acceptance size: the assistant may lower it, never raise it.
+const getAcceptanceMinFiles = vi.hoisted(() => vi.fn(async () => 3));
 // The finish steps' store and plan (src/lib/coding-finish-steps-run.ts).
 const finish = vi.hoisted(() => ({
   setFinishStepsSwitch: vi.fn(async (on: boolean) => on),
@@ -81,6 +85,7 @@ vi.mock("@/lib/coding-agent", async (importOriginal) => {
     ...setters,
     hostMaxParallelRuns: () => 4,
     getCodingAgentStatus: getStatus,
+    getAcceptanceMinFiles,
     getConnectedProviders,
     getProjectReviewRounds: async () => projectCaps.value,
     getReviewRounds: async () => ownerCap.value,
@@ -117,6 +122,8 @@ const STATUS = {
   },
   connectedProviders: ["clawbox-ai", "anthropic"],
   reviewPass: false,
+  acceptanceChecks: true,
+  acceptanceMinFiles: 3,
   autoPr: false,
   autoMerge: false,
   prBodyIncludesTask: "summary",
@@ -210,11 +217,12 @@ beforeEach(async () => {
     stored.placement = r.value;
     return r.value;
   });
-  for (const s of [setters.setReviewPass, setters.setAutoPr, setters.setAutoMerge, setters.setTeamDynamic, setters.setGenerateMedia]) {
+  for (const s of [setters.setReviewPass, setters.setAcceptanceChecks, setters.setAutoPr, setters.setAutoMerge, setters.setTeamDynamic, setters.setGenerateMedia]) {
     s.mockImplementation(async (on: boolean) => on);
   }
   setters.setPrBodyIncludesTask.mockImplementation(async (m: string) => m);
   setters.setMaxParallelRuns.mockImplementation(async (n: number) => n);
+  setters.setAcceptanceMinFiles.mockImplementation(async (n: number) => n);
   setters.setTeamsAtOnce.mockImplementation(async (n: number) => n);
   setters.setTeamsPerProject.mockImplementation(async (mode: string) => mode);
   setters.setHistoryRetention.mockImplementation(async (mode: string) => ({
@@ -302,6 +310,11 @@ describe("GET", () => {
         anthropic: ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1", "claude-opus-5", "claude-sonnet-5"],
       },
       reviewPass: false,
+      // Acceptance checks: the switch, the size, and the size's range.
+      acceptanceChecks: true,
+      acceptanceMinFiles: 3,
+      minAcceptanceMinFiles: 1,
+      maxAcceptanceMinFiles: 100,
       autoPr: false,
       autoMerge: false,
       prBodyIncludesTask: "summary",
@@ -376,6 +389,8 @@ describe("each settable field round-trips through the enable route's own setter"
   it.each([
     ["effort", { effort: "max" }, () => setters.setEffort, "max"],
     ["reviewPass", { reviewPass: true }, () => setters.setReviewPass, true],
+    ["acceptanceChecks", { acceptanceChecks: true }, () => setters.setAcceptanceChecks, true],
+    ["acceptanceMinFiles", { acceptanceMinFiles: 2 }, () => setters.setAcceptanceMinFiles, 2],
     ["autoPr", { autoPr: true }, () => setters.setAutoPr, true],
     ["autoMerge", { autoMerge: true }, () => setters.setAutoMerge, true],
     ["prBodyIncludesTask", { prBodyIncludesTask: "none" }, () => setters.setPrBodyIncludesTask, "none"],
@@ -393,7 +408,7 @@ describe("each settable field round-trips through the enable route's own setter"
     expect(res.status).toBe(200);
     expect(setter()).toHaveBeenCalledTimes(1);
     // The assistant's cap and bot writes carry their re-check against the committed settings.
-    expect(setter()).toHaveBeenCalledWith(value, ...(field === "fixRoundsByProject" || field === "reviewBots" ? [expect.any(Function)] : []));
+    expect(setter()).toHaveBeenCalledWith(value, ...(field === "fixRoundsByProject" || field === "reviewBots" || field === "acceptanceMinFiles" ? [expect.any(Function)] : []));
     const json = await res.json();
     expect(json.changed).toEqual([field]);
     expect(json.settings).toMatchObject({ effort: "xhigh" });
@@ -558,9 +573,9 @@ describe("each settable field round-trips through the enable route's own setter"
   });
 
   it("applies several fields in one body, in the enable route's order, and answers them all as changed", async () => {
-    const res = await POST(post({ teamDynamic: true, effort: "low", maxParallelRuns: 1, gitAuthorName: "Box" }, owner()));
+    const res = await POST(post({ teamDynamic: true, effort: "low", maxParallelRuns: 1, gitAuthorName: "Box", acceptanceMinFiles: 5, acceptanceChecks: true }, owner()));
     expect(res.status).toBe(200);
-    expect((await res.json()).changed).toEqual(["gitAuthorName", "effort", "maxParallelRuns", "teamDynamic"]);
+    expect((await res.json()).changed).toEqual(["gitAuthorName", "effort", "acceptanceChecks", "acceptanceMinFiles", "maxParallelRuns", "teamDynamic"]);
   });
 });
 
@@ -597,6 +612,12 @@ describe("a bad value is refused whole, before any setter runs, in the enable ro
     [{ maxParallelRuns: 5 }, /between 1 and 4/],
     [{ maxParallelRuns: 2.5 }, /whole number/],
     [{ maxParallelRuns: "2" }, /whole number/],
+    [{ acceptanceChecks: "off" }, /acceptance checks switch must be true or false/],
+    [{ acceptanceMinFiles: 0 }, /changed files must be a whole number between 1 and 100/],
+    [{ acceptanceMinFiles: 101 }, /changed files must be a whole number between 1 and 100/],
+    [{ acceptanceMinFiles: 2.5 }, /changed files must be a whole number between 1 and 100/],
+    [{ acceptanceMinFiles: "3" }, /changed files must be a whole number between 1 and 100/],
+    [{ acceptanceMinFiles: null }, /changed files must be a whole number between 1 and 100/],
     // Known by presence: null is this field's own refusal, never read as left out.
     [{ teamsAtOnce: 1.5 }, /teams at once must be a whole number between 1 and 4/],
     [{ teamsAtOnce: 0 }, /teams at once must be a whole number between 1 and 4/],
@@ -664,6 +685,30 @@ describe("a bad value is refused whole, before any setter runs, in the enable ro
     const res = await POST(post({ effort: "low" }, agent()));
     expect(res.status).toBe(400);
     expect((await res.json()).kind).toBe("invalid");
+  });
+});
+
+describe("acceptance checks — the check on the assistant's own work", () => {
+  it("lets the assistant switch them on and lower the size, never switch them off or raise it — owner_setting, nothing written", async () => {
+    for (const body of [{ acceptanceChecks: false }, { acceptanceMinFiles: 4 }, { effort: "low", acceptanceChecks: false }]) {
+      const res = await POST(post(body, agent()));
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      const json = await res.json();
+      expect(json.kind).toBe("owner_setting");
+      expect(json.error).toMatch(/is the owner's alone\. The owner changes it on the Coding Agent app's Settings page\.$/);
+    }
+    for (const s of everySetter()) expect(s).not.toHaveBeenCalled();
+
+    for (const body of [{ acceptanceChecks: true }, { acceptanceMinFiles: 3 }, { acceptanceMinFiles: 1 }]) {
+      expect((await POST(post(body, agent()))).status, JSON.stringify(body)).toBe(200);
+    }
+  });
+
+  it("leaves both to the owner's own session, either way", async () => {
+    const res = await POST(post({ acceptanceChecks: false, acceptanceMinFiles: 8 }, owner()));
+    expect(res.status).toBe(200);
+    expect(setters.setAcceptanceChecks).toHaveBeenCalledWith(false);
+    expect(setters.setAcceptanceMinFiles).toHaveBeenCalledWith(8);
   });
 });
 
