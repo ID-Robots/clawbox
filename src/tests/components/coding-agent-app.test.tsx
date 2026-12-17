@@ -293,6 +293,10 @@ function stubFetch(
       // The route answers the whole status, re-read after the change.
       return json(payload());
     }
+    if (url === "/setup-api/coding-agent/claude-install" && init?.method === "POST") {
+      posts.push({ url, body: null });
+      return json(payload());
+    }
     if (url === "/setup-api/coding-agent/run" && init?.method === "POST") {
       posts.push({ url, body: JSON.parse(String(init.body)) });
       // The started run is in the listing from the next poll on, as the
@@ -758,6 +762,224 @@ describe("CodingAgentApp", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  /**
+   * A box whose `claude` went missing installs it again by itself (TASK-3412):
+   * one calm line while that runs, re-read until it is done, and after a
+   * failed attempt why, with a Retry.
+   */
+  describe("a box installing a missing claude again", () => {
+    const INSTALLING = {
+      ...NOT_READY,
+      claudeRepair: { state: "installing" as const },
+      problems: ["Installing the coding tool (Claude Code) on this ClawBox, about a minute. Try again once it is done."],
+    };
+    const FAILED = {
+      ...NOT_READY,
+      claudeRepair: { state: "failed" as const, reason: "download" as const, retryAt: Date.now() + 300_000 },
+      problems: ["The coding tool (Claude Code) could not be installed on this ClawBox: the installer could not be downloaded."],
+    };
+    const statusReads = () => vi.mocked(globalThis.fetch).mock.calls
+      .filter(([input]) => input.toString().startsWith("/setup-api/coding-agent/status")).length;
+    const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+
+    it("says it is installing the coding tool, in one calm line and nothing else", async () => {
+      stubFetch({ enabled: true, readiness: INSTALLING as typeof NOT_READY });
+      render(<CodingAgentApp />);
+      const row = await screen.findByTestId("coding-agent-claude-installing");
+      expect(within(row).getByRole("status").textContent).toBe(t("codingAgent.claudeInstalling"));
+      expect(screen.queryByTestId("coding-agent-readiness-line")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(document.body.textContent).not.toContain("sudo bash install.sh");
+    });
+
+    it("re-reads the status meanwhile, and the line goes once claude is back", async () => {
+      vi.useFakeTimers();
+      try {
+        const box = { enabled: true, readiness: INSTALLING as typeof NOT_READY };
+        stubFetch(box);
+        render(<CodingAgentApp />);
+        await advance(50);
+        expect(screen.getByTestId("coding-agent-claude-installing")).toBeInTheDocument();
+        const mounted = statusReads();
+
+        await advance(5_000);
+        expect(statusReads()).toBe(mounted + 1);
+
+        box.readiness = READY;
+        await advance(5_000);
+        expect(screen.queryByTestId("coding-agent-claude-installing")).toBeNull();
+        expect(screen.queryByTestId("coding-agent-readiness-line")).toBeNull();
+
+        const settled = statusReads();
+        await advance(60_000);
+        expect(statusReads()).toBe(settled);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("after a failed attempt says why, and Retry asks the box to try now", async () => {
+      stubFetch({ enabled: true, readiness: FAILED as typeof NOT_READY });
+      render(<CodingAgentApp />);
+      const line = await screen.findByTestId("coding-agent-readiness-line");
+      expect(line.textContent).toBe(t("codingAgent.notReady", {
+        what: `${t("codingAgent.claudeCode")} · ${t("codingAgent.claudeInstallFailed", { reason: t("codingAgent.claudeInstallReasonDownload") })}`,
+      }));
+      expect(screen.queryByTestId("coding-agent-claude-installing")).toBeNull();
+      fireEvent.click(screen.getByTestId("coding-agent-claude-retry"));
+      await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/coding-agent/claude-install", body: null }));
+    });
+
+    it("reads the status again once the backoff is over, so the box's next attempt starts and shows", async () => {
+      vi.useFakeTimers();
+      try {
+        const box = { enabled: true, readiness: { ...FAILED, claudeRepair: { ...FAILED.claudeRepair, retryAt: Date.now() + 60_000 } } as typeof NOT_READY };
+        stubFetch(box);
+        render(<CodingAgentApp />);
+        await advance(50);
+        const mounted = statusReads();
+        await advance(50_000);
+        expect(statusReads()).toBe(mounted);
+
+        box.readiness = INSTALLING as typeof NOT_READY;
+        await advance(20_000);
+        expect(statusReads()).toBeGreaterThan(mounted);
+        expect(screen.getByTestId("coding-agent-claude-installing")).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("asks again a beat later when the read past the backoff fails, one read a beat, until one answers", async () => {
+      vi.useFakeTimers();
+      try {
+        const box = { enabled: true, readiness: { ...FAILED, claudeRepair: { ...FAILED.claudeRepair, retryAt: Date.now() + 60_000 } } as typeof NOT_READY };
+        stubFetch(box);
+        const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+        let statusFails = 0;
+        vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+          if (statusFails > 0 && input.toString().startsWith("/setup-api/coding-agent/status")) {
+            statusFails -= 1;
+            throw new TypeError("Failed to fetch");
+          }
+          return answer(input, init);
+        });
+        render(<CodingAgentApp />);
+        await advance(50);
+        const mounted = statusReads();
+
+        // The read past `retryAt` fails: the connection dropped.
+        statusFails = 1;
+        await advance(65_000);
+        expect(statusFails).toBe(0);
+        expect(statusReads()).toBe(mounted + 1);
+
+        // Nothing else happens on the page, and it asks again a beat later:
+        // one read, not two.
+        box.readiness = INSTALLING as typeof NOT_READY;
+        await advance(5_000);
+        expect(statusReads()).toBe(mounted + 2);
+        expect(screen.getByTestId("coding-agent-claude-installing")).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("gives up a read past the backoff that never answers after half a minute, then asks again", async () => {
+      vi.useFakeTimers();
+      try {
+        const box = { enabled: true, readiness: { ...FAILED, claudeRepair: { ...FAILED.claudeRepair, retryAt: Date.now() + 60_000 } } as typeof NOT_READY };
+        stubFetch(box);
+        const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+        let statusHangs = 0;
+        vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+          if (statusHangs > 0 && input.toString().startsWith("/setup-api/coding-agent/status")) {
+            statusHangs -= 1;
+            // A box that never answers: as with a real fetch, only the caller's abort ends it.
+            return new Promise<Response>((_, reject) => {
+              init?.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")));
+            });
+          }
+          return answer(input, init);
+        });
+        render(<CodingAgentApp />);
+        await advance(50);
+        const mounted = statusReads();
+
+        // The read past `retryAt` never answers; the beats meanwhile add none behind it.
+        statusHangs = 1;
+        await advance(65_000);
+        expect(statusHangs).toBe(0);
+        expect(statusReads()).toBe(mounted + 1);
+        await advance(25_000);
+        expect(statusReads()).toBe(mounted + 1);
+
+        // Half a minute after it went out it is given up, with nothing on the
+        // page, and the next beat asks again.
+        box.readiness = INSTALLING as typeof NOT_READY;
+        await advance(10_000);
+        expect(statusReads()).toBeGreaterThan(mounted + 1);
+        expect(screen.getByTestId("coding-agent-claude-installing")).toBeInTheDocument();
+        expect(document.body.textContent).not.toContain(t("codingAgent.loadFailed"));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("asks again a beat later when a hidden page's read on the way back fails", async () => {
+      vi.useFakeTimers();
+      let visibility = "visible";
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+      try {
+        const box = { enabled: true, readiness: { ...FAILED, claudeRepair: { ...FAILED.claudeRepair, retryAt: Date.now() + 60_000 } } as typeof NOT_READY };
+        stubFetch(box);
+        const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+        let statusFails = 0;
+        vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+          if (statusFails > 0 && input.toString().startsWith("/setup-api/coding-agent/status")) {
+            statusFails -= 1;
+            throw new TypeError("Failed to fetch");
+          }
+          return answer(input, init);
+        });
+        render(<CodingAgentApp />);
+        await advance(50);
+
+        // Hidden when the backoff ends: it reads nothing.
+        visibility = "hidden";
+        act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+        const hidden = statusReads();
+        await advance(70_000);
+        expect(statusReads()).toBe(hidden);
+
+        // Back in view, its one read fails: the connection dropped.
+        statusFails = 1;
+        visibility = "visible";
+        act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+        await advance(50);
+        expect(statusFails).toBe(0);
+        expect(statusReads()).toBe(hidden + 1);
+
+        // Nothing else happens on the page, and it asks again a beat later.
+        box.readiness = INSTALLING as typeof NOT_READY;
+        await advance(5_000);
+        expect(statusReads()).toBe(hidden + 2);
+        expect(screen.getByTestId("coding-agent-claude-installing")).toBeInTheDocument();
+      } finally {
+        delete (document as unknown as Record<string, unknown>).visibilityState;
+        vi.useRealTimers();
+      }
+    });
+
+    it("offers no Retry on a box that predates the install, whose claude is just missing", async () => {
+      stubFetch({ enabled: true, readiness: NOT_READY });
+      render(<CodingAgentApp />);
+      const line = await screen.findByTestId("coding-agent-readiness-line");
+      expect(line.textContent).toBe(t("codingAgent.notReady", { what: `${t("codingAgent.claudeCode")} · ${t("codingAgent.missing")}` }));
+      expect(screen.queryByTestId("coding-agent-claude-retry")).toBeNull();
     });
   });
 

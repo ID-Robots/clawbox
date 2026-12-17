@@ -216,6 +216,19 @@ board_runtime() {
   printf '%s' "$BOARD_RUNTIME"
 }
 
+# board_is_cloud_vm — 0 on a ClawBox cloud VM (the trial image), 1 on any other
+# box, 2 when the board did not answer. Asked the way install.sh's is_cloud_vm
+# reads it, from /etc/clawbox/cloud-vm.env; kept for the rest of the test.
+BOARD_CLOUD_VM=
+board_is_cloud_vm() {
+  if [ -z "$BOARD_CLOUD_VM" ]; then
+    # shellcheck disable=SC2016  # expanded on the board
+    BOARD_CLOUD_VM=$(board '(CLAWBOX_CLOUD_VM=0; [ -f /etc/clawbox/cloud-vm.env ] && . /etc/clawbox/cloud-vm.env; [ "$CLAWBOX_CLOUD_VM" = 1 ]) >/dev/null 2>&1 && echo yes || echo no' | tail -n 1)
+    case "$BOARD_CLOUD_VM" in yes|no) ;; *) BOARD_CLOUD_VM=; return 2 ;; esac
+  fi
+  [ "$BOARD_CLOUD_VM" = yes ]
+}
+
 # openclaw_only WHAT — the first line of a test that only means something with
 # the OpenClaw gateway (port 18789, the `openclaw` CLI's agent turns, its
 # /healthz): on a Hermes box, whose gateway unit is masked on purpose, it is a
@@ -619,16 +632,52 @@ runtime_kept() {
 
 # ---- the box's own updater (85-, 90-) ----------------------------------------
 
+# release_runs_here SHA NAME — may the board be put on the release SHA (NAME in
+# what is said)? Always on a physical box. On a cloud VM only when that
+# release's install.sh has the cloud-VM mode (is_cloud_vm): without it the
+# install enables the WiFi access point on the VM's only network interface, and
+# the VM loses SSH and HTTP for good (TASK-3413). Otherwise says a SKIP when
+# the release's install.sh was read and has no cloud-VM mode, a not ok when the
+# board could not be asked or could not read it, and returns 1, so the caller
+# ends the test before it has changed anything; once the release has the mode,
+# it runs.
+release_runs_here() {
+  local rc=0 n
+  board_is_cloud_vm || rc=$?
+  case "$rc" in
+    1) return 0 ;;
+    2) not_ok "could not ask the board whether it is a cloud VM, so it was not put on the $2"; return 1 ;;
+  esac
+  # shellcheck disable=SC2016  # expanded on the board
+  n=$(board '
+    git -C "$REPO" cat-file -e "$1^{commit}" 2>/dev/null || git -C "$REPO" fetch -q origin main 2>/dev/null
+    git -C "$REPO" cat-file -e "$1:install.sh" 2>/dev/null || { echo unreadable; exit 0; }
+    git -C "$REPO" show "$1:install.sh" | grep -c is_cloud_vm
+  ' "$1" | tail -n 1 | tr -d '[:space:]')
+  if [[ $n =~ ^[0-9]+$ ]] && [ "$n" -gt 0 ]; then
+    note "this box is a cloud VM, and the $2's install.sh has its cloud-VM mode"
+    return 0
+  fi
+  if [ "$n" != 0 ]; then
+    not_ok "this box is a cloud VM, and the board could not read the install.sh of the $2 (${1:0:12}) to tell whether it has the cloud-VM mode (${n:-no answer}), so it was not put on it"
+    return 1
+  fi
+  skip "this box is a cloud VM, and the $2 the test would put it on (${1:0:12}) has no cloud-VM mode (no is_cloud_vm in its install.sh): its install would turn on the WiFi access point on the VM's only network interface, and the VM would lose SSH and HTTP for good"
+  return 1
+}
+
 # ensure_on_release — the board on the current release (head of main), with
 # its gateway settled: kept when it is there already (85- leaves it there when
-# its rollback works), rebuilt otherwise. Prints its own ok / not ok; sets
-# HEAD0 to where the update starts from. Returns non-zero when it could not.
+# its rollback works), rebuilt otherwise. Prints its own ok / not ok (a SKIP on
+# a cloud VM the release cannot run on, release_runs_here); sets HEAD0 to where
+# the update starts from. Returns non-zero when it could not.
 HEAD0=
 ensure_on_release() {
   # Read the runtime now, on the build under test: a rebuild must not change
   # which settle check, chat turn and runtime check the test uses.
   note "agent runtime: $(board_runtime)"
   release_sha || { not_ok "could not read the current release (head of main)"; return 1; }
+  release_runs_here "$RELEASE_SHA" "release at the head of main" || return 1
   HEAD0=$(board_head)
   if [ "$HEAD0" = "$RELEASE_SHA" ]; then
     note "board already on the release ${RELEASE_SHA:0:12}"

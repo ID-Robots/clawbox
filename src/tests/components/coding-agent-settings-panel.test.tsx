@@ -243,6 +243,10 @@ function stubFetch(
       }
       return json(payload());
     }
+    if (url === "/setup-api/coding-agent/claude-install" && init?.method === "POST") {
+      posts.push({ url, body: null });
+      return json(payload());
+    }
     return json({ error: "unexpected" }, 404);
   }));
 }
@@ -344,6 +348,231 @@ describe("the owner's switch", () => {
     render(<CodingAgentSettingsPanel />);
     await screen.findByRole("switch", { name: SWITCH });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * A box whose `claude` went missing installs it again by itself (TASK-3412):
+ * beside the switch, one calm line while that runs, re-read until it is done;
+ * after a failed attempt the box's sentence and a Retry.
+ */
+describe("a box installing a missing claude again", () => {
+  const INSTALLING = {
+    ...NOT_READY,
+    claudeRepair: { state: "installing" },
+    problems: ["Installing the coding tool (Claude Code) on this ClawBox, about a minute. Try again once it is done."],
+  };
+  const FAILED = {
+    ...NOT_READY,
+    claudeRepair: { state: "failed", reason: "refused", retryAt: Date.now() + 300_000 },
+    problems: ["The coding tool (Claude Code) could not be installed on this ClawBox: the download was not the installer."],
+  };
+
+  it("says it is installing, calmly, and re-reads until claude is back", async () => {
+    vi.useFakeTimers();
+    try {
+      const box = { enabled: true, readiness: INSTALLING as typeof NOT_READY };
+      stubFetch(box);
+      render(<CodingAgentSettingsPanel />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      const row = screen.getByTestId("coding-agent-settings-claude-installing");
+      expect(within(row).getByRole("status").textContent).toBe(t("codingAgent.claudeInstalling"));
+      expect(screen.queryByText(/sudo bash install\.sh/)).toBeNull();
+      expect(screen.queryByTestId("coding-agent-settings-claude-retry")).toBeNull();
+
+      box.readiness = READY as typeof NOT_READY;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(screen.queryByTestId("coding-agent-settings-claude-installing")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads the status again once the backoff is over, so the box's next attempt starts and shows", async () => {
+    vi.useFakeTimers();
+    try {
+      const box = { enabled: true, readiness: { ...FAILED, claudeRepair: { ...FAILED.claudeRepair, retryAt: Date.now() + 60_000 } } as typeof NOT_READY };
+      stubFetch(box);
+      render(<CodingAgentSettingsPanel />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(screen.queryByTestId("coding-agent-settings-claude-installing")).toBeNull();
+
+      box.readiness = INSTALLING as typeof NOT_READY;
+      await act(async () => { await vi.advanceTimersByTimeAsync(70_000); });
+      expect(screen.getByTestId("coding-agent-settings-claude-installing")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks again a beat later when the read past the backoff fails, one read a beat, until one answers", async () => {
+    vi.useFakeTimers();
+    try {
+      const box = { enabled: true, readiness: { ...FAILED, claudeRepair: { ...FAILED.claudeRepair, retryAt: Date.now() + 60_000 } } as typeof NOT_READY };
+      stubFetch(box);
+      const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+      let statusFails = 0;
+      vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+        if (statusFails > 0 && input.toString().startsWith("/setup-api/coding-agent/status")) {
+          statusFails -= 1;
+          throw new TypeError("Failed to fetch");
+        }
+        return answer(input, init);
+      });
+      const reads = () => vi.mocked(globalThis.fetch).mock.calls.filter(([u]) => u.toString().startsWith("/setup-api/coding-agent/status")).length;
+      render(<CodingAgentSettingsPanel />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      const mounted = reads();
+
+      // The read past `retryAt` fails: the connection dropped.
+      statusFails = 1;
+      await act(async () => { await vi.advanceTimersByTimeAsync(65_000); });
+      expect(statusFails).toBe(0);
+      expect(reads()).toBe(mounted + 1);
+
+      // Nothing else happens on the panel, and it asks again a beat later:
+      // one read, not two.
+      box.readiness = INSTALLING as typeof NOT_READY;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(reads()).toBe(mounted + 2);
+      expect(screen.getByTestId("coding-agent-settings-claude-installing")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives up a timed status read the box never answers, so a setting change is sent", async () => {
+    vi.useFakeTimers();
+    try {
+      stubFetch({ enabled: true, readiness: INSTALLING as typeof NOT_READY });
+      const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+      render(<CodingAgentSettingsPanel />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      const toggle = screen.getByRole("switch", { name: SWITCH });
+      // From here the box takes the status GET and never answers it; the
+      // request ends only when the page aborts it, as a browser's fetch does.
+      let aborted = 0;
+      vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+        if (input.toString().startsWith("/setup-api/coding-agent/status")) {
+          return new Promise<Response>((_, reject) => {
+            init?.signal?.addEventListener("abort", () => { aborted += 1; reject(new DOMException("aborted", "AbortError")); });
+          });
+        }
+        return answer(input, init);
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+
+      fireEvent.click(toggle);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(posts).not.toContainEqual({ url: "/setup-api/coding-agent/enable", body: { enabled: false } });
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+      expect(aborted).toBe(1);
+      expect(posts).toContainEqual({ url: "/setup-api/coding-agent/enable", body: { enabled: false } });
+      expect(toggle).toHaveAttribute("aria-checked", "false");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  /**
+   * Holds the next request to `url`: the box answers it as of the moment it
+   * is asked (the stub's state then), and the answer arrives on `release()`.
+   */
+  function holdNext(url: string, method = "GET") {
+    const inner = globalThis.fetch;
+    let release!: () => void;
+    let held = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+      if (!held && input.toString().startsWith(url) && (init?.method ?? "GET") === method) {
+        held = true;
+        const answer = await inner(input, init);
+        return new Promise<Response>((r) => { release = () => r(answer); });
+      }
+      return inner(input, init);
+    }));
+    return { release: () => release(), held: () => held };
+  }
+
+  it("a status read while the box installs never undoes a switch saved after it was asked", async () => {
+    vi.useFakeTimers();
+    try {
+      stubFetch({ enabled: true, readiness: INSTALLING as typeof NOT_READY });
+      render(<CodingAgentSettingsPanel />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      const toggle = screen.getByRole("switch", { name: SWITCH });
+      const poll = holdNext("/setup-api/coding-agent/status");
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(poll.held()).toBe(true);
+
+      fireEvent.click(toggle);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      poll.release();
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(posts).toContainEqual({ url: "/setup-api/coding-agent/enable", body: { enabled: false } });
+      expect(toggle).toHaveAttribute("aria-checked", "false");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("queues no second status read behind one the box has not answered yet", async () => {
+    vi.useFakeTimers();
+    try {
+      stubFetch({ enabled: true, readiness: INSTALLING as typeof NOT_READY });
+      render(<CodingAgentSettingsPanel />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      const poll = holdNext("/setup-api/coding-agent/status");
+      const reads = () => vi.mocked(globalThis.fetch).mock.calls.filter(([u]) => u.toString().startsWith("/setup-api/coding-agent/status")).length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(poll.held()).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      poll.release();
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      // The held read, and no backlog of four more behind it.
+      expect(reads()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends one Retry however often it is pressed while it waits its turn", async () => {
+    stubFetch({ enabled: true, readiness: FAILED });
+    render(<CodingAgentSettingsPanel />);
+    const toggle = await screen.findByRole("switch", { name: SWITCH });
+    const save = holdNext("/setup-api/coding-agent/enable", "POST");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(save.held()).toBe(true));
+    fireEvent.click(screen.getByTestId("coding-agent-settings-claude-retry"));
+    fireEvent.click(screen.getByTestId("coding-agent-settings-claude-retry"));
+    save.release();
+    await waitFor(() => expect(posts.filter((p) => p.url === "/setup-api/coding-agent/claude-install")).toHaveLength(1));
+    await flush();
+    expect(posts.filter((p) => p.url === "/setup-api/coding-agent/claude-install")).toHaveLength(1);
+  });
+
+  it("a Retry's answer never undoes a switch saved after it was asked", async () => {
+    stubFetch({ enabled: true, readiness: FAILED });
+    render(<CodingAgentSettingsPanel />);
+    const toggle = await screen.findByRole("switch", { name: SWITCH });
+    const retry = holdNext("/setup-api/coding-agent/claude-install", "POST");
+    fireEvent.click(screen.getByTestId("coding-agent-settings-claude-retry"));
+    await waitFor(() => expect(retry.held()).toBe(true));
+
+    fireEvent.click(toggle);
+    await flush();
+    retry.release();
+    await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/coding-agent/enable", body: { enabled: false } }));
+    await flush();
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("after a failed attempt shows why and a Retry that asks the box to try now", async () => {
+    stubFetch({ enabled: true, readiness: FAILED });
+    render(<CodingAgentSettingsPanel />);
+    expect(await screen.findByText(FAILED.problems[0])).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("coding-agent-settings-claude-retry"));
+    await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/coding-agent/claude-install", body: null }));
   });
 });
 

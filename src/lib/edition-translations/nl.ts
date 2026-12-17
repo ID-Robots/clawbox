@@ -595,6 +595,15 @@ export const nl: Record<string, string> = {
   "codingAgent.notReady": "Niet klaar: {what}",
   "codingAgent.harnessRetrying": "Controleren…",
   "codingAgent.harnessRetryFailed": "De ClawBox kon niet worden gevraagd het opnieuw te proberen.",
+  "codingAgent.claudeInstalling": "De programmeertool wordt geïnstalleerd, ongeveer een minuut…",
+  "codingAgent.claudeInstallFailed": "kon niet worden geïnstalleerd: {reason}",
+  "codingAgent.claudeInstallReasonDownload": "de download kwam niet door",
+  "codingAgent.claudeInstallReasonRefused": "de download was niet het installatieprogramma (het wordt in deze regio mogelijk niet aangeboden)",
+  "codingAgent.claudeInstallReasonInstaller": "het installatieprogramma stopte met een fout",
+  "codingAgent.claudeInstallReasonMissing": "het installatieprogramma is klaar, maar de tool ontbreekt nog",
+  "codingAgent.claudeInstallRetry": "Opnieuw proberen",
+  "codingAgent.claudeInstallRetrying": "Starten…",
+  "codingAgent.claudeInstallRetryFailed": "De ClawBox kon niet worden gevraagd de programmeertool opnieuw te installeren.",
   // Welk account een run betaalt: het eigen abonnement van deze ClawBox, of de
   // Anthropic-toegang van de eigenaar. De twee providernamen zijn productnamen
   // en blijven ongewijzigd.

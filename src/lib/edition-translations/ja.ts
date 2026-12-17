@@ -597,6 +597,15 @@ export const ja: Record<string, string> = {
   "codingAgent.notReady": "準備ができていません: {what}",
   "codingAgent.harnessRetrying": "確認中…",
   "codingAgent.harnessRetryFailed": "ClawBox に再試行を依頼できませんでした。",
+  "codingAgent.claudeInstalling": "コーディングツールをインストールしています（約 1 分）…",
+  "codingAgent.claudeInstallFailed": "インストールできませんでした: {reason}",
+  "codingAgent.claudeInstallReasonDownload": "ダウンロードが完了しませんでした",
+  "codingAgent.claudeInstallReasonRefused": "ダウンロードしたものがインストーラーではありませんでした（この地域では提供されていない可能性があります）",
+  "codingAgent.claudeInstallReasonInstaller": "インストーラーがエラーで停止しました",
+  "codingAgent.claudeInstallReasonMissing": "インストーラーは完了しましたが、ツールがまだ見つかりません",
+  "codingAgent.claudeInstallRetry": "再試行",
+  "codingAgent.claudeInstallRetrying": "開始しています…",
+  "codingAgent.claudeInstallRetryFailed": "ClawBox にコーディングツールの再インストールを依頼できませんでした。",
   // 実行の費用をどのアカウントが払うか: この ClawBox 自身のプランか、オーナー
   // 自身の Anthropic アカウントか。2 つのプロバイダー名は製品名なのでそのまま。
   "codingAgent.providerLabel": "接続済みプロバイダー",
