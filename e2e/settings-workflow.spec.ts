@@ -202,7 +202,7 @@ test("settings covers providers, local AI, coding agent, channels, voice, networ
   await section(/Appearance/).click();
   await settingsWindow.getByRole("button", { name: "Deep Space" }).click();
   await settingsWindow.getByRole("button", { name: "Fit" }).click();
-  await settingsWindow.locator('input[type="range"]').evaluate((element) => {
+  await settingsWindow.getByRole("slider", { name: "Opacity" }).evaluate((element) => {
     const input = element as HTMLInputElement;
     input.value = "72";
     input.dispatchEvent(new Event("input", { bubbles: true }));
