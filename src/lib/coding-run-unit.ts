@@ -398,9 +398,10 @@ const CGROUP_MOUNTS = ["/sys/fs/cgroup", "/sys/fs/cgroup/unified", "/sys/fs/cgro
 
 /**
  * Does that (failed) scope hold no process? Its cgroup as systemd names it,
- * read in every hierarchy mounted here: empty, or gone from all of them, is
- * true; a process in it is false. Null when it could not be told — systemd
- * not answering, a cgroup that cannot be read, no hierarchy found.
+ * read in each hierarchy mounted here in turn: true only when it is empty or
+ * gone in every one of them; the first that lists a process makes it false,
+ * the first that cannot be read null. Null too when systemd does not answer
+ * or no hierarchy is found.
  */
 async function scopeEmpty(binary: string, unit: string): Promise<boolean | null> {
   let group: string;
@@ -421,7 +422,7 @@ async function scopeEmpty(binary: string, unit: string): Promise<boolean | null>
     if (!fs.existsSync(path.join(mount, "cgroup.procs"))) continue;
     looked = true;
     try {
-      return (await fs.promises.readFile(path.join(mount, group, "cgroup.procs"), "utf-8")).trim() === "";
+      if ((await fs.promises.readFile(path.join(mount, group, "cgroup.procs"), "utf-8")).trim() !== "") return false;
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") return null;
     }

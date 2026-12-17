@@ -10,7 +10,7 @@
  * `systemctl` is a stand-in on PATH; the cgroups read are the host's own: this
  * test process's cgroup is one that certainly holds a process.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -64,6 +64,30 @@ describe("unitGone", () => {
     const group = ownCgroup();
     expect(group).toBeTruthy();
     fakeSystemctl("failed", group);
+    expect(await unitGone(UNIT)).toBe(false);
+  });
+
+  it("is false for a failed scope empty in the first hierarchy mounted but holding a process in a later one", async () => {
+    // A hybrid v1 host: the v2 root and v1's systemd hierarchy are both mounted
+    // (the unified one is not), and only the systemd one still lists a pid.
+    const group = "/clawbox-test-hybrid.scope";
+    fakeSystemctl("failed", group);
+    const mounted = new Map([
+      [path.join("/sys/fs/cgroup", "cgroup.procs"), true],
+      [path.join("/sys/fs/cgroup/unified", "cgroup.procs"), false],
+      [path.join("/sys/fs/cgroup/systemd", "cgroup.procs"), true],
+    ]);
+    const procs = new Map([
+      [path.join("/sys/fs/cgroup", group, "cgroup.procs"), ""],
+      [path.join("/sys/fs/cgroup/systemd", group, "cgroup.procs"), "4242\n"],
+    ]);
+    const existsSync = fs.existsSync;
+    const readFile = fs.promises.readFile;
+    vi.spyOn(fs, "existsSync").mockImplementation((p) => mounted.get(String(p)) ?? existsSync(p));
+    vi.spyOn(fs.promises, "readFile").mockImplementation(((p: string, ...rest: unknown[]) => {
+      const held = procs.get(String(p));
+      return held !== undefined ? Promise.resolve(held) : (readFile as (...a: unknown[]) => Promise<unknown>)(p, ...rest);
+    }) as typeof fs.promises.readFile);
     expect(await unitGone(UNIT)).toBe(false);
   });
 
