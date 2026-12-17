@@ -7,9 +7,15 @@
  * WHO: the OWNER's browser session or the MCP bearer — the settings route's
  * rule (src/app/setup-api/coding-agent/settings/route.ts). A signed-in
  * non-owner gets 403 `owner_only`. No answer ever carries a key.
+ *
+ * OFF: while the owner's Remote machines switch is off, every route answers
+ * 409 `machines_off` after the caller is admitted, before any machine, ledger
+ * or budget file is read.
  */
 import { NextResponse } from "next/server";
+import { getMachinesEnabled } from "@/lib/coding-agent";
 import { MachineError } from "@/lib/coding-machines";
+import { MACHINES_OFF_KIND, MACHINES_OFF_REFUSAL } from "@/lib/coding-machines-placement";
 import { verifyMcpBearer } from "@/lib/mcp-token";
 import { personSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -27,7 +33,7 @@ export function machineRefusal(error: string, kind: string, status: number, extr
   return NextResponse.json({ ...extra, error, kind }, { status, headers: NO_STORE });
 }
 
-/** Null when the caller may use the Machines routes; the refusal otherwise. */
+/** Null when the caller may use the Machines routes and they are on; the refusal otherwise. */
 export async function admitMachines(request: Request): Promise<NextResponse | null> {
   const who = await personSession(request);
   if (who && !who.isOwner) {
@@ -39,6 +45,7 @@ export async function admitMachines(request: Request): Promise<NextResponse | nu
   if (!isSameOriginRequest(request)) {
     return machineRefusal("Managing the coding agent's machines only works from this ClawBox's own pages.", "cross_origin", 403);
   }
+  if (!(await getMachinesEnabled())) return machineRefusal(MACHINES_OFF_REFUSAL, MACHINES_OFF_KIND, 409);
   return null;
 }
 

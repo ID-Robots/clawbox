@@ -28,6 +28,7 @@ const setters = vi.hoisted(() => ({
   setAutoMerge: vi.fn(),
   setPrBodyIncludesTask: vi.fn(),
   setTeamDynamic: vi.fn(),
+  setMachinesEnabled: vi.fn(),
   setTeamsAtOnce: vi.fn(),
   setTeamsPerProject: vi.fn(),
   setMaxParallelRuns: vi.fn(),
@@ -68,7 +69,7 @@ const ownerCap = vi.hoisted(() => ({ value: 2 }));
 /** The owner's stored review-bot list, as getReviewBots answers it. */
 const ownerBots = vi.hoisted(() => ({ value: ["coderabbitai", "coderabbit"] as string[] }));
 /** What is stored for the roles — the real patch logic runs against it. */
-const stored = vi.hoisted(() => ({ roles: {} as Record<string, unknown>, placement: { worker: "local", reviewer: "local" } }));
+const stored = vi.hoisted(() => ({ roles: {} as Record<string, unknown>, placement: { worker: "local", reviewer: "local" }, machinesOn: true }));
 /** The owner's coding machines, by name (TASK-3655). */
 const MACHINE_NAMES = ["build-pc"];
 
@@ -89,6 +90,7 @@ vi.mock("@/lib/coding-agent", async (importOriginal) => {
       const r = applyRoleModelsPatch(stored.roles as RoleModels, patch);
       return r.ok ? null : r.error;
     },
+    getMachinesEnabled: async () => stored.machinesOn,
     checkRolePlacementPatch: async (patch: unknown) => {
       const { applyRolePlacementPatch } = await import("@/lib/coding-machines-placement");
       const r = applyRolePlacementPatch(stored.placement, patch, MACHINE_NAMES);
@@ -188,6 +190,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   stored.roles = {};
   stored.placement = { worker: "local", reviewer: "local" };
+  stored.machinesOn = true;
   projectCaps.value = {};
   ownerCap.value = 2;
   ownerBots.value = ["coderabbitai", "coderabbit"];
@@ -377,6 +380,7 @@ describe("each settable field round-trips through the enable route's own setter"
     ["autoMerge", { autoMerge: true }, () => setters.setAutoMerge, true],
     ["prBodyIncludesTask", { prBodyIncludesTask: "none" }, () => setters.setPrBodyIncludesTask, "none"],
     ["teamDynamic", { teamDynamic: true }, () => setters.setTeamDynamic, true],
+    ["machinesEnabled", { machinesEnabled: true }, () => setters.setMachinesEnabled, true],
     ["maxParallelRuns", { maxParallelRuns: 3 }, () => setters.setMaxParallelRuns, 3],
     ["teamsAtOnce", { teamsAtOnce: 2 }, () => setters.setTeamsAtOnce, 2],
     ["teamsPerProject", { teamsPerProject: "multi" }, () => setters.setTeamsPerProject, "multi"],
@@ -535,6 +539,24 @@ describe("each settable field round-trips through the enable route's own setter"
     expect(setters.setEffort).not.toHaveBeenCalled();
   });
 
+  it("refuses a placement with 409 machines_off while Remote machines are off, unless the same body turns them on (TASK-3655)", async () => {
+    stored.machinesOn = false;
+    for (const body of [{ rolePlacement: { worker: "auto" } }, { machinesEnabled: false, rolePlacement: { worker: "auto" } }, { effort: "low", rolePlacement: { reviewer: "local" } }]) {
+      const res = await POST(post(body, agent()));
+      expect(res.status, JSON.stringify(body)).toBe(409);
+      expect(await res.json()).toEqual({ kind: "machines_off", error: expect.stringMatching(/Settings -> Coding Agent/) });
+    }
+    for (const s of everySetter()) expect(s).not.toHaveBeenCalled();
+    const res = await POST(post({ machinesEnabled: true, rolePlacement: { worker: "auto" } }, agent()));
+    expect(res.status).toBe(200);
+    expect((await res.json()).changed).toEqual(["machinesEnabled", "rolePlacement"]);
+    // Off is a write of its own: the saved machines and the placement are left alone.
+    setters.setRolePlacement.mockClear();
+    expect((await (await POST(post({ machinesEnabled: false }, agent()))).json()).changed).toEqual(["machinesEnabled"]);
+    expect(setters.setMachinesEnabled).toHaveBeenLastCalledWith(false);
+    expect(setters.setRolePlacement).not.toHaveBeenCalled();
+  });
+
   it("applies several fields in one body, in the enable route's order, and answers them all as changed", async () => {
     const res = await POST(post({ teamDynamic: true, effort: "low", maxParallelRuns: 1, gitAuthorName: "Box" }, owner()));
     expect(res.status).toBe(200);
@@ -569,6 +591,7 @@ describe("a bad value is refused whole, before any setter runs, in the enable ro
     [{ autoMerge: "on" }, /merge switch must be true or false/],
     [{ generateMedia: null }, /media switch must be true or false/],
     [{ teamDynamic: "true" }, /team lead switch must be true or false/],
+    [{ machinesEnabled: "on" }, /remote machines switch must be true or false/],
     [{ prBodyIncludesTask: "everything" }, /must be one of: summary, full-redacted, none/],
     [{ maxParallelRuns: 0 }, /between 1 and 4/],
     [{ maxParallelRuns: 5 }, /between 1 and 4/],

@@ -2148,6 +2148,8 @@ export const nl: Record<string, string> = {
   "codingAgent.janitorReason.limit": "wacht op de volgende beurt",
   "codingAgent.machines.title": "Externe machines",
   "codingAgent.machines.hint": "Waar de werkers en beoordelaars van een team behalve op deze ClawBox mogen draaien: een SSH-host die u al hebt, of een AWS EC2-instantie die deze box start wanneer een taak er een nodig heeft en stopt wanneer ze niets doet. Sleutels gaan naar de geheimenopslag van de box en worden nooit meer getoond.",
+  "codingAgent.machines.off": "Standaard uit. Aan mogen de workers en reviewers van een team ook draaien op SSH-hosts en EC2-instanties die je hier toevoegt; uit werkt elke run op deze ClawBox en blijven je opgeslagen machines bewaard.",
+  "codingAgent.machines.switchFailed": "De instelling voor externe machines kon niet worden gewijzigd.",
   "codingAgent.machines.count": "{n} van {max}",
   "codingAgent.machines.loadFailed": "De machines konden niet worden gelezen.",
   "codingAgent.machines.failed": "Dat is niet gelukt. Probeer het opnieuw.",

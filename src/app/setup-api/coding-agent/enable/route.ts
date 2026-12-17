@@ -31,6 +31,8 @@ import {
   setRealBrowser,
   setReviewPass,
   setRoleModels,
+  setMachinesEnabled,
+  getMachinesEnabled,
   setRolePlacement,
   setSetupComplete,
   setTeamDynamic,
@@ -41,6 +43,7 @@ import {
   MIN_TEAMS_AT_ONCE,
   TEAMS_PER_PROJECT_MODES,
 } from "@/lib/coding-agent";
+import { MACHINES_OFF_KIND, MACHINES_OFF_REFUSAL } from "@/lib/coding-machines-placement";
 import { CODING_AGENT_PROVIDER_CONFIG_KEY, codingProviderFrom } from "@/lib/coding-provider";
 import { get as configGet } from "@/lib/config-store";
 import { PR_BODY_TASK_MODES } from "@/lib/coding-pr-body";
@@ -119,6 +122,10 @@ function forbidden() {
  * anything in the body is saved, on an unknown role or field or a provider and
  * model that do not go together. Storing a provider does not require it to be
  * connected; a team run of that role does.
+ * POST { machinesEnabled: boolean } → the owner's Remote machines switch
+ * (src/lib/coding-machines-placement.ts). OFF when absent; off, every run is
+ * on the box and the saved machines are kept, and a `rolePlacement` is 409
+ * `machines_off` unless the same body turns it on.
  * POST { rolePlacement: { worker?, reviewer? } } → where a coding team's
  * workers and reviewers run (src/lib/coding-machines-placement.ts): "local"
  * (this box), "auto" (a free healthy machine) or the name of one of the
@@ -250,6 +257,7 @@ export async function POST(request: Request) {
     historyRetention?: unknown;
     roleModels?: unknown;
     rolePlacement?: unknown;
+    machinesEnabled?: unknown;
   };
   const hasEnabled = typeof fields.enabled === "boolean";
   const hasReviewPass = typeof fields.reviewPass === "boolean";
@@ -291,15 +299,16 @@ export async function POST(request: Request) {
   const hasRoleModels = "roleModels" in fields;
   // Where a team's runs go: presence decides, a wrong shape is refused below.
   const hasRolePlacement = "rolePlacement" in fields;
-  // These four are the owner's alone, refused to another signed-in person the
+  const hasMachinesEnabled = typeof fields.machinesEnabled === "boolean";
+  // These five are the owner's alone, refused to another signed-in person the
   // way the sibling settings route refuses them, before anything is written —
   // the provider also when a `providers` list without it would move it: the
   // STORED one, which the local-only lock hides from a run but keeps.
-  if (!who.isOwner && (hasFinishSteps || hasReviewPass || hasProvider || hasAutoPr
+  if (!who.isOwner && (hasFinishSteps || hasReviewPass || hasProvider || hasAutoPr || hasMachinesEnabled
     || (hasProviders && !(fields.providers as unknown[]).includes(codingProviderFrom(await configGet(CODING_AGENT_PROVIDER_CONFIG_KEY)))))) {
     return NextResponse.json({ error: "Only the box owner can change the coding team's settings.", kind: "owner_only" }, { status: 403 });
   }
-  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasFinishSteps && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !hasRolePlacement && !clearsFault) {
+  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasFinishSteps && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !hasRolePlacement && !hasMachinesEnabled && !clearsFault) {
     return NextResponse.json(
       {
         error:
@@ -315,7 +324,7 @@ export async function POST(request: Request) {
           + "{ gitAuthorName: string | null }, { gitAuthorEmail: string | null }, "
           + "{ prBodyIncludesTask: string }, "
           + "{ roleModels: { planner?|worker?|reviewer?: { provider?, model?, effort? } } }, "
-          + "{ rolePlacement: { worker?, reviewer? } }, "
+          + "{ rolePlacement: { worker?, reviewer? } }, { machinesEnabled: boolean }, "
           + "{ setupComplete: boolean }, { autoPr: boolean } or { clearHarnessFault: true }.",
       },
       { status: 400 },
@@ -402,6 +411,10 @@ export async function POST(request: Request) {
     if (roleModelsRefusal) {
       return NextResponse.json({ error: roleModelsRefusal, kind: "invalid" }, { status: 400 });
     }
+    // Remote machines off (and not turned on by this body): no placement, and no machine read for one.
+    if (hasRolePlacement && !(hasMachinesEnabled ? fields.machinesEnabled === true : await getMachinesEnabled())) {
+      return NextResponse.json({ error: MACHINES_OFF_REFUSAL, kind: MACHINES_OFF_KIND }, { status: 409 });
+    }
     const rolePlacementRefusal = hasRolePlacement ? await checkRolePlacementPatch(fields.rolePlacement) : null;
     if (rolePlacementRefusal) {
       return NextResponse.json({ error: rolePlacementRefusal, kind: "invalid" }, { status: 400 });
@@ -458,6 +471,10 @@ export async function POST(request: Request) {
     if (hasRoleModels) {
       const saved = await setRoleModels(fields.roleModels);
       console.error(`[coding-agent] team role models set by the owner: ${JSON.stringify(saved)}`);
+    }
+    if (hasMachinesEnabled) {
+      const saved = await setMachinesEnabled(fields.machinesEnabled);
+      console.error(`[coding-agent] remote machines switched ${saved ? "on" : "off"} by the owner`);
     }
     if (hasRolePlacement) {
       await setRolePlacement(fields.rolePlacement);

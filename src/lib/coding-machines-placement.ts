@@ -33,6 +33,21 @@
  */
 import { MACHINE_ID_RE, MACHINE_NAME_RE, RESERVED_MACHINE_NAMES, type MachineKind } from "./coding-machines-shape";
 
+/**
+ * The owner's switch for the whole feature (Settings -> Coding Agent, "Remote
+ * machines"): OFF unless it is exactly `true`. Off, every run is on the box
+ * whatever a placement says, and the Machines routes and tools refuse with
+ * `machines_off`. Turning it off deletes no machine, and the EC2 sweep still
+ * stops what a box left running.
+ */
+export const CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY = "coding_agent_machines_enabled";
+
+/** The refusal kind while the switch is off, and its sentence. */
+export const MACHINES_OFF_KIND = "machines_off";
+export const MACHINES_OFF_REFUSAL = "Remote machines are off on this ClawBox: every coding run works on the box. The owner turns them on in Settings -> Coding Agent.";
+/** The next step the MCP tools give with that refusal. */
+export const MACHINES_OFF_NEXT = "Do not retry it. To use other machines, the user turns on Remote machines in Settings -> Coding Agent; until then leave any machine choice out and every run works on this ClawBox.";
+
 /** The owner's per-role placement in config.json. */
 export const CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY = "coding_agent_role_placement";
 
@@ -102,6 +117,8 @@ export interface PlacementCandidate {
 
 export interface PlaceRunInput {
   role: PlacedRole;
+  /** The owner's Remote machines switch: off, the box, whatever was asked. */
+  enabled: boolean;
   /** The owner's setting. */
   setting?: Partial<RolePlacement> | null;
   /** The team's override (`TeamBoard.placement`). */
@@ -156,6 +173,7 @@ const onMachine = (m: PlacementCandidate): PlacementDecision => ({ machine: { id
 
 /** Where one run of a team goes — see the contract at the top. Never throws, never waits. */
 export function placeRun(input: PlaceRunInput): PlacementDecision {
+  if (input.enabled !== true) return onBox();
   const want = wantedPlacement(input);
   if (want === "local") return onBox();
   const capped = input.capped === true;

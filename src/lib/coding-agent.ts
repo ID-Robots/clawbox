@@ -473,6 +473,7 @@ import {
 } from "@/lib/coding-role-models";
 import {
   applyRolePlacementPatch,
+  CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY,
   CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY,
   placedMachineFrom,
   rolePlacementFrom,
@@ -2792,6 +2793,8 @@ export interface CodingAgentStatus {
   roleModels: ReturnType<typeof roleModelsView>;
   /** What each of those roles resolves to right now, whether its provider can run, and what it costs — see TeamRoleModelMap. */
   roleModelMap: TeamRoleModelMap;
+  /** The owner's Remote machines switch — OFF unless it is exactly `true` (src/lib/coding-machines-placement.ts). */
+  machinesEnabled: boolean;
   /** Where a team's workers and reviewers run: local, auto or a machine's name (src/lib/coding-machines-placement.ts). */
   rolePlacement: RolePlacement;
   /** Folders in the default project folder the assistant may work in. */
@@ -3377,6 +3380,18 @@ export async function setRoleModels(patch: unknown): Promise<RoleModels> {
 export async function checkRoleModelsPatch(patch: unknown): Promise<string | null> {
   const checked = applyRoleModelsPatch(await getRoleModels(), patch);
   return checked.ok ? null : checked.error;
+}
+
+/** The owner's Remote machines switch: OFF unless it is exactly `true` (src/lib/coding-machines-placement.ts). */
+export async function getMachinesEnabled(): Promise<boolean> {
+  return (await configGet(CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY)) === true;
+}
+
+/** Off keeps the saved machines: nothing is deleted, nothing is placed on them. */
+export async function setMachinesEnabled(on: unknown): Promise<boolean> {
+  if (typeof on !== "boolean") throw new CodingAgentError("invalid", "The remote machines switch must be true or false.");
+  await configSet(CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY, on);
+  return on;
 }
 
 /**
@@ -5092,6 +5107,7 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
     roleModels: roleModelsView(roleModelsFrom(config[CODING_AGENT_ROLE_MODELS_CONFIG_KEY])),
     // Off the same snapshot and the readiness above: no second probe per poll.
     roleModelMap: roleModelMapFrom(config, readiness, locked),
+    machinesEnabled: config[CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY] === true,
     // Both "local" on a box that never chose: every run on the box.
     rolePlacement: rolePlacementFrom(config[CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY]),
     projectFolders,

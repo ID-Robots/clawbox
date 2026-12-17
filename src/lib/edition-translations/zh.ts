@@ -2156,6 +2156,8 @@ export const zh: Record<string, string> = {
   "codingAgent.janitorReason.limit": "等待下一次清理",
   "codingAgent.machines.title": "远程机器",
   "codingAgent.machines.hint": "团队的工作者和审核者除了这台 ClawBox 之外还能在哪里运行：您已有的 SSH 主机，或者在任务需要时由本设备启动、空闲时停止的 AWS EC2 实例。密钥保存在设备的密钥存储中，之后不会再显示。",
+  "codingAgent.machines.off": "默认关闭。开启后，团队的执行者和审查者也可以在你在此添加的 SSH 主机和 EC2 实例上运行；关闭时，每次运行都在这台 ClawBox 上进行，已保存的机器会保留。",
+  "codingAgent.machines.switchFailed": "无法更改远程机器设置。",
   "codingAgent.machines.count": "{max} 台中的 {n} 台",
   "codingAgent.machines.loadFailed": "无法读取机器列表。",
   "codingAgent.machines.failed": "操作未成功，请重试。",

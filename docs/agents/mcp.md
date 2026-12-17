@@ -70,7 +70,12 @@ of them kept failing.
     bearer; an SSH add is two calls — the first answers the host key's
     fingerprint and saves nothing, the second repeats it as `host_key` and
     pins it; no answer carries a key; `coding_team_run` takes `machines`, the
-    team's placement over the owner's; see [coding-machines.md](coding-machines.md)),
+    team's placement over the owner's; all of it is behind the owner's
+    Remote machines switch, off by default (`coding_settings_set`'s
+    `machines_enabled`): off, the machine tools, `machines` and
+    `worker_machine` / `reviewer_machine` answer CONFLICT `machines_off` with
+    the next step to turn it on in Settings → Coding Agent; see
+    [coding-machines.md](coding-machines.md)),
     `coding_secret_list`
     (registered only while the owner's switch is on
     and the `claude-ds` harness is ready — probed at startup, and unlike

@@ -2148,6 +2148,8 @@ export const ja: Record<string, string> = {
   "codingAgent.janitorReason.limit": "次回の整理を待機",
   "codingAgent.machines.title": "リモートマシン",
   "codingAgent.machines.hint": "チームのワーカーとレビュアーがこの ClawBox 以外で実行できる場所です。既にお持ちの SSH ホスト、またはタスクが必要とするときにこのボックスが起動し、アイドル時に停止する AWS EC2 インスタンスを使えます。鍵はボックスのシークレットストアに保存され、二度と表示されません。",
+  "codingAgent.machines.off": "既定ではオフです。オンにすると、チームのワーカーとレビュアーはここで追加した SSH ホストや EC2 インスタンスでも実行できます。オフでは、すべての実行がこの ClawBox で動き、保存済みのマシンはそのまま残ります。",
+  "codingAgent.machines.switchFailed": "リモートマシンの設定を変更できませんでした。",
   "codingAgent.machines.count": "{max} 台中 {n} 台",
   "codingAgent.machines.loadFailed": "マシンを読み込めませんでした。",
   "codingAgent.machines.failed": "うまくいきませんでした。もう一度お試しください。",

@@ -2144,6 +2144,8 @@ export const sv: Record<string, string> = {
   "codingAgent.janitorReason.limit": "väntar på nästa rensning",
   "codingAgent.machines.title": "Fjärrmaskiner",
   "codingAgent.machines.hint": "Var ett teams arbetare och granskare får köra utöver denna ClawBox: en SSH-värd som du redan har, eller en AWS EC2-instans som den här boxen startar när en uppgift behöver en och stoppar när den är overksam. Nycklar sparas i boxens hemlighetslager och visas aldrig igen.",
+  "codingAgent.machines.off": "Av som standard. På kan ett teams arbetare och granskare även köras på SSH-värdar och EC2-instanser som du lägger till här; av körs varje körning på denna ClawBox och dina sparade maskiner behålls.",
+  "codingAgent.machines.switchFailed": "Inställningen för fjärrmaskiner kunde inte ändras.",
   "codingAgent.machines.count": "{n} av {max}",
   "codingAgent.machines.loadFailed": "Det gick inte att läsa maskinerna.",
   "codingAgent.machines.failed": "Det fungerade inte. Försök igen.",

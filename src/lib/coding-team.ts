@@ -83,6 +83,7 @@ import {
   getPrBodyIncludesTask,
   getRun,
   getFixRoundsFor,
+  getMachinesEnabled,
   getRolePlacement,
   getTeamDynamic,
   getTeamsAtOnce,
@@ -522,11 +523,12 @@ const ON_THE_BOX: TeamPlacement = { machine: null, note: null, release: () => {}
 /**
  * Where a worker or reviewer of `task` runs (src/lib/coding-machines-placement.ts):
  * the task's pin, else the team's override, else the owner's setting. When
- * that is the box — every team while no machine is set — nothing else is read
- * and the start is the one it always was. Never waits, never throws: what
- * could not be read is the box.
+ * Remote machines are off, or that is the box — every team while no machine is
+ * set — nothing else is read and the start is the one it always was. Never
+ * waits, never throws: what could not be read is the box.
  */
 async function placeTeamRun(board: TeamBoard, role: PlacedRole, task: Pick<TeamTask, "machine" | "machineLoss">): Promise<TeamPlacement> {
+  if (!(await getMachinesEnabled().catch(() => false))) return ON_THE_BOX;
   const setting = await getRolePlacement().catch(() => DEFAULT_ROLE_PLACEMENT);
   const ask = { role, setting, override: board.placement ?? null, pin: task.machine ?? null };
   if (wantsLocal(ask)) return ON_THE_BOX;
@@ -537,7 +539,7 @@ async function placeTeamRun(board: TeamBoard, role: PlacedRole, task: Pick<TeamT
   const machines = await machineViews().catch(() => []);
   const inUse = liveRunMachineIds();
   // From the decision to the claim nothing awaits: two starts cannot both pass.
-  const decision = placeRun({ ...ask, machines, isFree: (id) => isMachineFree(id) && !inUse.has(id) && !placing.has(id) && !lost.includes(id) });
+  const decision = placeRun({ ...ask, enabled: true, machines, isFree: (id) => isMachineFree(id) && !inUse.has(id) && !placing.has(id) && !lost.includes(id) });
   if (!decision.machine) return { ...decision, ...(lost.length ? { note: "machine_lost" as const } : {}), release: () => {} };
   const id = decision.machine.id;
   placing.add(id);

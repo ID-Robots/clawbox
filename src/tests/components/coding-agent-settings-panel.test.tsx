@@ -112,9 +112,12 @@ function stubFetch(
     rolePlacement?: { worker: string; reviewer: string };
     /** The coding machines GET /machines answers. Absent: the route answers 404 and the Machines card draws nothing. */
     machines?: Record<string, unknown>[];
+    /** The owner's Remote machines switch (status.machinesEnabled). Absent: off, as on an older server. */
+    machinesEnabled?: boolean;
   } = {},
 ) {
   let placement = opts.rolePlacement ? { ...opts.rolePlacement } : null;
+  let machinesEnabled = opts.machinesEnabled;
   posts = [];
   let stored: string | null = status.defaultDirectory ?? null;
   let effort = status.effort ?? "max";
@@ -166,6 +169,7 @@ function stubFetch(
     ...(opts.providers ? { provider, providers: opts.providers } : {}),
     ...(connected ? { connectedProviders: [...connected] } : {}),
     ...(placement ? { rolePlacement: { ...placement } } : {}),
+    ...(machinesEnabled === undefined ? {} : { machinesEnabled }),
   });
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = input.toString();
@@ -215,6 +219,7 @@ function stubFetch(
       if (typeof body.effort === "string") effort = body.effort;
       if (typeof body.reviewPass === "boolean") reviewPass = body.reviewPass;
       if (typeof body.teamDynamic === "boolean") teamDynamic = body.teamDynamic;
+      if (typeof body.machinesEnabled === "boolean") machinesEnabled = body.machinesEnabled;
       if (typeof body.generateMedia === "boolean") generateMedia = body.generateMedia;
       if (typeof body.realBrowser === "boolean") realBrowser = body.realBrowser;
       if ("gitAuthorName" in body || "gitAuthorEmail" in body) {
@@ -1400,8 +1405,23 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
     expect(screen.queryByTestId("coding-agent-role-planner-placement")).toBeNull();
   });
 
+  it("draws only the Remote machines switch while it is off — no Runs on, no list — and saves it on through the enable route", async () => {
+    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "auto", reviewer: "build-1" }, machines: MACHINES, machinesEnabled: false });
+    render(<CodingAgentSettingsPanel />);
+    await screen.findByTestId("coding-agent-role-worker-model");
+    const toggle = await screen.findByTestId("coding-agent-machines-enabled");
+    expect(screen.getByTestId("coding-agent-machines-off")).toHaveTextContent(t("codingAgent.machines.off"));
+    expect(screen.queryByTestId("coding-agent-role-worker-placement")).toBeNull();
+    expect(screen.queryByTestId("coding-agent-role-reviewer-placement")).toBeNull();
+    expect(screen.queryByTestId("coding-agent-machines-count")).toBeNull();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(posts.some((p) => p.url === ENABLE && JSON.stringify(p.body) === JSON.stringify({ machinesEnabled: true }))).toBe(true));
+    expect(await screen.findByTestId("coding-agent-role-worker-placement")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-machines-off")).toBeNull();
+  });
+
   it("offers this box, auto and each machine for workers and reviewers, saves rolePlacement, and says the planner stays", async () => {
-    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "local", reviewer: "auto" }, machines: MACHINES });
+    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "local", reviewer: "auto" }, machines: MACHINES, machinesEnabled: true });
     render(<CodingAgentSettingsPanel />);
     const worker = await screen.findByTestId("coding-agent-role-worker-placement") as HTMLSelectElement;
     // The names come from the Machines card's own read, which may land after the status.
@@ -1424,7 +1444,7 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
   });
 
   it("reads a placement that names a machine no longer on the list back as such", async () => {
-    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "gone-1", reviewer: "local" }, machines: [] });
+    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "gone-1", reviewer: "local" }, machines: [], machinesEnabled: true });
     render(<CodingAgentSettingsPanel />);
     const worker = await screen.findByTestId("coding-agent-role-worker-placement") as HTMLSelectElement;
     expect(worker.value).toBe("gone-1");
@@ -1434,7 +1454,7 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
   });
 
   it("names a placed machine plainly while the list is unknown (the Machines route never answered)", async () => {
-    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "build-1", reviewer: "local" } });
+    stubFetch({ enabled: true, readiness: READY }, { rolePlacement: { worker: "build-1", reviewer: "local" }, machinesEnabled: true });
     render(<CodingAgentSettingsPanel />);
     const worker = await screen.findByTestId("coding-agent-role-worker-placement") as HTMLSelectElement;
     expect(worker.value).toBe("build-1");

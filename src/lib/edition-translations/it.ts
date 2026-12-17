@@ -2159,6 +2159,8 @@ export const it: Record<string, string> = {
   "codingAgent.janitorReason.limit": "attende il prossimo passaggio",
   "codingAgent.machines.title": "Macchine remote",
   "codingAgent.machines.hint": "Dove possono lavorare i lavoratori e i revisori di un team oltre che su questa ClawBox: un host SSH che hai già, oppure un'istanza AWS EC2 che questo box avvia quando un compito ne ha bisogno e ferma quando resta inattiva. Le chiavi finiscono nell'archivio dei segreti del box e non vengono più mostrate.",
+  "codingAgent.machines.off": "Disattivato per impostazione predefinita. Attivo, gli esecutori e i revisori di un team possono girare anche sugli host SSH e sulle istanze EC2 che aggiungi qui; disattivo, ogni esecuzione lavora su questo ClawBox e le macchine salvate restano.",
+  "codingAgent.machines.switchFailed": "Non è stato possibile cambiare l'impostazione delle macchine remote.",
   "codingAgent.machines.count": "{n} di {max}",
   "codingAgent.machines.loadFailed": "Impossibile leggere le macchine.",
   "codingAgent.machines.failed": "Non ha funzionato. Riprova.",

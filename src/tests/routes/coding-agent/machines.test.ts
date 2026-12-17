@@ -80,6 +80,12 @@ function userCookie(): string {
   return `clawbox_session=${createSessionCookie(3600, secret, 0, { u: ALICE.username, sv: ALICE.sv })}`;
 }
 
+/** The owner's Remote machines switch, written where the box keeps it; undefined takes the key out. */
+function machinesSwitch(on: boolean | undefined): void {
+  const configPath = path.join(session.root, "data", "config.json");
+  fs.writeFileSync(configPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(configPath, "utf8")), coding_agent_machines_enabled: on }));
+}
+
 const owner = () => ({ cookie: session.cookie });
 const agent = () => ({ bearer: MCP_TOKEN });
 const keyBody = () => privateKey.split("\n")[1];
@@ -88,6 +94,7 @@ beforeEach(async () => {
   restore = saveEnv("CLAWBOX_MCP_TOKEN");
   process.env.CLAWBOX_MCP_TOKEN = MCP_TOKEN;
   session = installSessionFixture();
+  machinesSwitch(true);
   const raw = crypto.generateKeyPairSync("ed25519").publicKey.export({ format: "der", type: "spki" }).subarray(-32);
   const blob = Buffer.concat([sshString(Buffer.from("ssh-ed25519")), sshString(raw)]).toString("base64");
   fingerprint = `SHA256:${crypto.createHash("sha256").update(Buffer.from(blob, "base64")).digest("base64").replace(/=+$/, "")}`;
@@ -179,6 +186,35 @@ describe("probe, add, list, test, remove", () => {
       expect(text).not.toContain(keyBody());
       expect(text).not.toMatch(/PRIVATE KEY/);
     }
+  });
+});
+
+describe("Remote machines off (the owner's switch)", () => {
+  it("answers every route 409 machines_off once the caller is admitted, reads and runs nothing, and keeps the saved machines", async () => {
+    await routes.main.POST(request("POST", "", agent(), { kind: "ssh", name: "build-pc", host: HOST, user: "dev", privateKey, hostKey: fingerprint }));
+    proc.calls = [];
+    machinesSwitch(false);
+    const answers = [
+      await routes.main.GET(request("GET", "", owner())),
+      await routes.main.POST(request("POST", "", agent(), { kind: "ssh", name: "laptop", host: HOST, user: "dev", privateKey, hostKey: fingerprint })),
+      await routes.main.DELETE(request("DELETE", "?id=build-pc", owner())),
+      await routes.probe.POST(request("POST", "/probe", agent(), { host: HOST })),
+      await routes.test.POST(request("POST", "/test", agent(), { id: "build-pc" })),
+    ];
+    for (const res of answers) {
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ kind: "machines_off", error: expect.stringMatching(/Settings -> Coding Agent/) });
+    }
+    expect(proc.calls).toEqual([]);
+    // Missing is off too.
+    machinesSwitch(undefined);
+    expect(await (await routes.main.GET(request("GET", "", owner()))).json()).toMatchObject({ kind: "machines_off" });
+    // A non-owner still learns nothing more than before.
+    expect((await routes.main.GET(request("GET", "", { cookie: userCookie() }))).status).toBe(403);
+    // Turned back on: the machine saved before is still there.
+    machinesSwitch(true);
+    const listed = await (await routes.main.GET(request("GET", "", owner()))).json() as { machines: { name: string }[] };
+    expect(listed.machines.map((m) => m.name)).toEqual(["build-pc"]);
   });
 });
 

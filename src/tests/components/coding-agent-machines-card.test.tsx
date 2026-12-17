@@ -131,6 +131,30 @@ afterEach(() => {
 const row = async (name: string) => (await screen.findAllByTestId("coding-agent-machine-row")).find((r) => r.getAttribute("data-name") === name)!;
 const saves = () => calls.filter((c) => c.url === "/setup-api/coding-agent/machines" && c.method === "POST");
 
+describe("Remote machines off (the owner's switch)", () => {
+  it("is the switch and one line on what it does: no list, no budget, no route read — and loads once switched on", async () => {
+    const toggle = <button type="button" data-testid="machines-toggle">switch</button>;
+    const { rerender } = render(<CodingAgentMachinesCard enabled={false} toggle={toggle} />);
+    expect(screen.getByTestId("machines-toggle")).toBeInTheDocument();
+    expect(screen.getByTestId("coding-agent-machines-off")).toHaveTextContent(t("codingAgent.machines.off"));
+    // One read, the list's — which the route refuses while off; nothing else.
+    await waitFor(() => expect(calls.map((c) => c.url)).toEqual(["/setup-api/coding-agent/machines"]));
+    for (const id of ["coding-agent-machines-count", "coding-agent-machines-empty", "coding-agent-machines-budget"]) expect(screen.queryByTestId(id)).toBeNull();
+    expect(screen.queryByText("build-1")).toBeNull();
+    rerender(<CodingAgentMachinesCard enabled toggle={toggle} />);
+    expect(await screen.findByTestId("coding-agent-machines-budget")).toBeInTheDocument();
+    expect(screen.getByTestId("machines-toggle")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-machines-off")).toBeNull();
+    expect(calls.some((c) => c.url === "/setup-api/coding-agent/machines/budget")).toBe(true);
+  });
+
+  it("draws nothing for someone who is not the owner (403), switch included", async () => {
+    listStatus = 403;
+    const view = render(<CodingAgentMachinesCard enabled={false} toggle={<button type="button" data-testid="machines-toggle">switch</button>} />);
+    await waitFor(() => expect(view.container).toBeEmptyDOMElement());
+  });
+});
+
 describe("the Machines card", () => {
   it("lists each machine: name, kind, where, the pinned fingerprint, the last test and busy — and hands the names up", async () => {
     const onMachines = vi.fn();

@@ -29,6 +29,9 @@ vi.mock("@/lib/coding-agent-notify", () => ({ findChatOrigin }));
 // The owner's coding machines (TASK-3655): read only when `machines` names one.
 const listMachines = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/coding-machines", () => ({ listMachines }));
+// The owner's Remote machines switch: on unless a case turns it off.
+const getMachinesEnabled = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/coding-agent", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-agent")>()), getMachinesEnabled }));
 
 let GET: (req: Request) => Promise<Response>;
 let POST: (req: Request) => Promise<Response>;
@@ -46,6 +49,7 @@ function req(path: string, body?: unknown): Request {
 beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
+  getMachinesEnabled.mockResolvedValue(true);
   requireSession.mockResolvedValue(null);
   hasPersonSession.mockResolvedValue(false);
   hasOwnerSession.mockResolvedValue(false);
@@ -346,5 +350,17 @@ describe("POST machines", () => {
     // The unknown name says which machines there are.
     const res = await POST(req("team", { goal: "Build it", directory: "site", machines: "nowhere" }));
     expect((await res.json()).error).toMatch(/"nowhere" is not one of this box's machines \(build-pc\)/);
+  });
+
+  it("refuses any value with 409 machines_off while Remote machines are off, before the store or startTeam, and starts a team that names none", async () => {
+    getMachinesEnabled.mockResolvedValue(false);
+    for (const machines of ["auto", "worker=build-pc", "everywhere please", { worker: "auto" }]) {
+      const res = await POST(req("team", { goal: "Build it", directory: "site", machines }));
+      expect(res.status, JSON.stringify(machines)).toBe(409);
+      expect(await res.json()).toMatchObject({ kind: "machines_off", code: "machines_off", error: expect.stringMatching(/Settings -> Coding Agent/) });
+    }
+    expect(listMachines).not.toHaveBeenCalled();
+    expect(team.startTeam).not.toHaveBeenCalled();
+    expect((await POST(req("team", { goal: "Build it", directory: "site", machines: "" }))).status).toBe(202);
   });
 });

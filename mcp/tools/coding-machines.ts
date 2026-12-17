@@ -26,6 +26,7 @@ import {
   type MachineTest,
   type MachineView,
 } from "../../src/lib/coding-machines-shape";
+import { MACHINES_OFF_KIND, MACHINES_OFF_NEXT } from "../../src/lib/coding-machines-placement";
 
 const MACHINES = "/setup-api/coding-agent/machines";
 
@@ -36,6 +37,7 @@ const MACHINE_RULES: ErrorRule[] = [
   { status: 400, code: "BAD_ARGUMENT", message: "This ClawBox refused that value.", next: "Fix the named field and call again.", withRouteDetail: true },
   { status: 403, code: "CONFLICT", message: "This ClawBox did not let the assistant manage its machines.", next: `Do not retry. ${SETTINGS_NEXT}`, withRouteDetail: true },
   { status: 404, code: "NOT_FOUND", message: "There is no such machine.", next: "Call coding_machine_list for the machines' names." },
+  { status: 409, match: new RegExp(`"kind":\\s*"${MACHINES_OFF_KIND}"`), code: "CONFLICT", message: "Remote machines are off on this ClawBox.", next: MACHINES_OFF_NEXT },
   { status: 409, match: /"kind":\s*"host_key_mismatch"/, code: "CONFLICT", message: "The host's key changed since it was read.", next: "Do not retry with the same host_key. Call coding_machine_add without host_key to read the key again and show the user the new fingerprint.", withRouteDetail: true },
   { status: 409, code: "CONFLICT", message: "This ClawBox could not do that now.", next: "Tell the user what the ClawBox said; do not retry unchanged.", withRouteDetail: true },
   { status: 502, code: "CONFLICT", message: "The machine did not answer.", next: "Check the host and port with the user, then call again.", withRouteDetail: true },

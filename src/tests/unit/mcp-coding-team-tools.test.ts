@@ -495,6 +495,12 @@ describe("coding_team_run machines and where each run went", () => {
     expect(route).toMatchObject({ code: "BAD_ARGUMENT", message: expect.stringMatching(/gpu-box/), next: expect.stringMatching(/coding_machine_list/) });
   });
 
+  it("turns a placement refused while Remote machines are off into CONFLICT that sends the user to Settings -> Coding Agent", async () => {
+    apiPost.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: "Remote machines are off on this ClawBox.", kind: "machines_off", code: "machines_off" })));
+    const route = await refused("coding_team_run", { goal: "g", directory: "invoice", machines: "auto" });
+    expect(route).toMatchObject({ code: "CONFLICT", message: "Remote machines are off on this ClawBox.", next: expect.stringMatching(/turns on Remote machines in Settings -> Coding Agent/) });
+  });
+
   it("names the machine a run went to, or why it stayed on the box, the task's pin and the team's own placement", async () => {
     apiGet.mockResolvedValueOnce({
       team: {

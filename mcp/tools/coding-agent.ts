@@ -128,7 +128,7 @@ import {
 } from "../../src/lib/coding-settings-shape";
 import { MODEL_ROLES, ROLE_AUTO, ROLE_EFFORT_LEVELS, ROLE_MODEL_TIERS, type ModelRole } from "../../src/lib/coding-role-models";
 import { PR_BODY_TASK_MODES } from "../../src/lib/coding-pr-body";
-import { MAX_MACHINES_OVERRIDE_CHARS, placementWords } from "../../src/lib/coding-machines-placement";
+import { MACHINES_OFF_KIND, MACHINES_OFF_NEXT, MAX_MACHINES_OVERRIDE_CHARS, placementWords } from "../../src/lib/coding-machines-placement";
 import { soloRunContext, teamRunContext } from "../lib/run-context";
 
 const MAX_TASK_CHARS = 4_000;
@@ -210,6 +210,8 @@ const EFFORT_PARAM_DESCRIPTION = "This run's effort: low, medium, high, xhigh, m
 const TEAM_EFFORT_PARAM_DESCRIPTION = "Every run's effort: low, medium, high, xhigh, max, ultracode (most tokens; readers capped at xhigh). Omit: owner's.";
 const EFFORT_CHOICE_NEXT = `Pass one of ${OFFERED_EFFORT_LEVELS.join(", ")} as effort, or omit it to use the owner's setting.`;
 
+/** A placement while the owner's Remote machines switch is off (coding-machines-placement.ts). */
+const MACHINES_OFF_RULE: ErrorRule = { status: 409, match: new RegExp(`"kind":\\s*"${MACHINES_OFF_KIND}"`), code: "CONFLICT", message: "Remote machines are off on this ClawBox.", next: MACHINES_OFF_NEXT };
 /** After a `machines` the box refused (coding-machines-placement.ts). */
 const MACHINES_CHOICE_NEXT = "Call coding_machine_list for the machines' names, or leave machines out to use the owner's placement. Do not retry the same value.";
 /** The on-device model's hand-off refused: no cloud provider ready, or a run on the box's own engine to continue (TASK-3583, src/lib/local-handoff.ts). */
@@ -1092,7 +1094,8 @@ interface SettingsPayload {
   effortLevels: string[];
   roleModels: Partial<Record<ModelRole, RoleChoicePayload>>;
   roleModelMap: Partial<Record<ModelRole, RoleRunPayload>>;
-  /** Where a team's workers and reviewers run. Absent from an older server. */
+  /** The owner's Remote machines switch, and where a team's workers and reviewers run. Absent from an older server. */
+  machinesEnabled?: boolean;
   rolePlacement?: { worker: string; reviewer: string };
   roleModelTiers: string[];
   roleEffortLevels: string[];
@@ -1167,6 +1170,7 @@ const SETTINGS_RULES: ErrorRule[] = [
     message: "This ClawBox did not let the assistant at the coding team's settings.",
     next: `Do not retry. ${SETTINGS_PAGE_SENTENCE}`,
   },
+  MACHINES_OFF_RULE,
 ];
 
 /** The three halves of one role, as `<role>_provider` / `<role>_model` / `<role>_effort`. */
@@ -1209,6 +1213,7 @@ export function settingsBodyFrom(args: Record<string, unknown>): Record<string, 
     auto_merge: "autoMerge",
     pr_body_includes_task: "prBodyIncludesTask",
     team_dynamic: "teamDynamic",
+    machines_enabled: "machinesEnabled",
     teams_at_once: "teamsAtOnce",
     teams_per_project: "teamsPerProject",
     max_parallel_runs: "maxParallelRuns",
@@ -1269,7 +1274,10 @@ export function describeSettings(s: SettingsPayload): string {
       : "";
     lines.push(`- ${role}: ${chosen}${runs}`);
   }
-  if (s.rolePlacement) {
+  if (typeof s.machinesEnabled === "boolean") {
+    lines.push(`- machines_enabled: ${onOff(s.machinesEnabled)} (Remote machines; off: every run works on this box, and worker_machine, reviewer_machine and the coding_machine_* tools are refused)`);
+  }
+  if (s.rolePlacement && s.machinesEnabled !== false) {
     lines.push(
       `- worker_machine: ${s.rolePlacement.worker} · reviewer_machine: ${s.rolePlacement.reviewer} (local: this box; auto: a free healthy machine; or a machine's name from coding_machine_list; the planner always runs on the box)`,
     );
@@ -2103,6 +2111,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       auto_merge: z.boolean().optional().describe("May the box squash-merge a pull request its own review loop cleared? Never into main."),
       pr_body_includes_task: zEnumOf(PR_BODY_TASK_MODES, "How much of the task a pull request carries: a summary, all of it (redacted), or none.").optional(),
       team_dynamic: z.boolean().optional().describe("May a team's lead add or retire tasks while the team runs?"),
+      machines_enabled: z.boolean().optional().describe("Remote machines, off by default: may workers and reviewers run on other machines? Only when the user asks."),
       teams_at_once: z.number().int().min(1).max(AGENT_MAX_TEAMS_AT_ONCE).optional().describe("How many coding teams may work at once; the others queue. Applies to the next team that starts."),
       teams_per_project: zEnumOf(AGENT_TEAMS_PER_PROJECT_MODES, "single: one working team per project, another waits; multi: several, one in a copy while another works in the folder.").optional(),
       max_parallel_runs: z.number().int().min(1).max(MAX_PARALLEL_RUNS_CEILING).optional().describe("How many coding runs may go at once; coding_settings_get says this box's range."),
@@ -2273,6 +2282,7 @@ const MAX_GOAL_CHARS = 4_000;
 // match wins — after the owner's stop, which is a `busy` too.
 const TEAM_RULES: ErrorRule[] = [
   OWNER_STOPPED_RULE,
+  MACHINES_OFF_RULE,
   {
     status: 409,
     match: /"kind":\s*"busy"/,

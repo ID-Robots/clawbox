@@ -49,6 +49,8 @@ beforeEach(async () => {
   restore = saveEnv("CLAWBOX_MCP_TOKEN");
   process.env.CLAWBOX_MCP_TOKEN = MCP_TOKEN;
   session = installSessionFixture();
+  const configPath = path.join(session.root, "data", "config.json");
+  fs.writeFileSync(configPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(configPath, "utf8")), coding_agent_machines_enabled: true }));
   vi.resetModules();
   route = await import("@/app/setup-api/coding-agent/machines/budget/route");
 });
@@ -68,6 +70,16 @@ describe("the cloud budget route", () => {
       expect(body.prices.instanceHourEur["t3.large"]).toBeGreaterThan(0);
       expect(body.prices.ebsGbMonthEur).toBeGreaterThan(0);
     }
+  });
+
+  it("answers 409 machines_off while Remote machines are off, and changes nothing", async () => {
+    const configPath = path.join(session.root, "data", "config.json");
+    fs.writeFileSync(configPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(configPath, "utf8")), coding_agent_machines_enabled: false }));
+    for (const res of [await route.GET(request("GET", owner())), await route.POST(request("POST", agent(), { capEur: 50 }))]) {
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ kind: "machines_off" });
+    }
+    expect(JSON.parse(fs.readFileSync(configPath, "utf8"))).not.toHaveProperty("coding_machines_cloud_cap_eur");
   });
 
   it("is changed by the owner alone", async () => {

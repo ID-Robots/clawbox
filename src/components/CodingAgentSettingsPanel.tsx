@@ -204,6 +204,8 @@ export interface AgentStatus {
    *  name (src/lib/coding-machines-placement.ts). Optional: an older server
    *  answers without it, and no placement select is drawn. */
   rolePlacement?: { worker: string; reviewer: string };
+  /** The owner's Remote machines switch; absent (an older server) is off. */
+  machinesEnabled?: boolean;
   /** May a run have this box draw pictures (and the box draw the project's
    *  icon and favicon) and speak clips into its project? One switch since
    *  SCA C3. Optional: an older server does not answer with it. ON by
@@ -1351,9 +1353,9 @@ export default function CodingAgentSettingsPanel() {
                         provider: providerName(resolved.provider),
                       })
                       : null;
-                    // Where the role runs (TASK-3655): drawn once the box has a
-                    // machine, or a role already points away from this box.
-                    const placement = status.rolePlacement;
+                    // Where the role runs (TASK-3655): drawn while Remote machines
+                    // are on, once the box has a machine or a role already points away from this box.
+                    const placement = status.machinesEnabled === true ? status.rolePlacement : undefined;
                     const placed = placement && ((machineNames?.length ?? 0) > 0 || placement.worker !== "local" || placement.reviewer !== "local") ? placement : null;
                     const where = placed && (role === "worker" || role === "reviewer") ? placed[role] : null;
                     // A machine the list does not name: gone once the list is
@@ -1562,8 +1564,22 @@ export default function CodingAgentSettingsPanel() {
       {/* Where a team's workers and reviewers may run besides this box, and
           the monthly cloud budget (TASK-3655). Its own card and routes, like
           the secrets card; it hands the machines' names up for the placement
-          selects in the role rows above. */}
-      <CodingAgentMachinesCard onMachines={setMachineNames} />
+          selects in the role rows above. Its switch (Remote machines, off by
+          default) is saved through this panel's chain like every other one. */}
+      <CodingAgentMachinesCard
+        onMachines={setMachineNames}
+        enabled={status?.machinesEnabled === true}
+        toggle={(
+          <Switch
+            checked={status?.machinesEnabled === true}
+            busy={busy === "machinesEnabled"}
+            disabled={!status || saving}
+            label={t("codingAgent.machines.title")}
+            testId="coding-agent-machines-enabled"
+            onChange={(next) => void saveSetting({ machinesEnabled: next }, "machinesEnabled", t("codingAgent.machines.switchFailed"))}
+          />
+        )}
+      />
 
       {/* The owner's own Anthropic account — the credential half of the
           picker above. Drawn on any server that knows the selector at all,

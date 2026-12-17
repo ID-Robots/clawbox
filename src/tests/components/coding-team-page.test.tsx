@@ -73,6 +73,8 @@ let whole: Record<string, TeamView>;
 /** What `GET /setup-api/coding-agent/machines` answers (TASK-3655); null for a 404. */
 let machinesAnswer: { machines: { kind: string }[]; budget: Record<string, unknown> } | null;
 let machineReads: string[];
+/** The owner's Remote machines switch is off: the route answers 409 machines_off. */
+let machinesOff: boolean;
 
 function stub() {
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
@@ -80,6 +82,7 @@ function stub() {
     if (url === "/setup-api/users/me") return json({ username: "clawbox", isOwner: true });
     if (url === "/setup-api/coding-agent/machines") {
       machineReads.push(url);
+      if (machinesOff) return json({ error: "Remote machines are off on this ClawBox.", kind: "machines_off" }, 409);
       return machinesAnswer ? json(machinesAnswer) : json({ error: "unexpected" }, 404);
     }
     if (url === "/setup-api/coding-agent/team/stop" && init?.method === "POST") {
@@ -115,6 +118,7 @@ beforeEach(() => {
   reads = [];
   whole = {};
   machinesAnswer = null;
+  machinesOff = false;
   machineReads = [];
   stub();
 });
@@ -382,6 +386,15 @@ describe("where each run ran (TASK-3655)", () => {
 
   it("leaves the cloud line out with SSH hosts only — they cost nothing", async () => {
     machinesAnswer = { machines: [{ kind: "ssh" }], budget: BUDGET };
+    render(<Page team={PLACED} />);
+    await waitFor(() => expect(machineReads).toHaveLength(1));
+    expect(screen.getByTestId("coding-team-placement")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-team-cloud-budget")).toBeNull();
+  });
+
+  it("leaves the cloud line out while Remote machines are off — the route refuses with machines_off", async () => {
+    machinesAnswer = { machines: [{ kind: "ec2" }], budget: BUDGET };
+    machinesOff = true;
     render(<Page team={PLACED} />);
     await waitFor(() => expect(machineReads).toHaveLength(1));
     expect(screen.getByTestId("coding-team-placement")).toBeInTheDocument();

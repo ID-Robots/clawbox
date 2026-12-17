@@ -38,6 +38,7 @@ const runner = vi.hoisted(() => ({
   getTeamsPerProject: vi.fn(),
   getDefaultDirectory: vi.fn(),
   getRolePlacement: vi.fn(),
+  getMachinesEnabled: vi.fn(),
   liveRunMachineIds: vi.fn(),
   remoteCapableRole: vi.fn(),
 }));
@@ -151,6 +152,7 @@ beforeEach(async () => {
   runner.getTeamsAtOnce.mockResolvedValue(1);
   runner.getTeamsPerProject.mockResolvedValue("single");
   runner.getRolePlacement.mockResolvedValue({ worker: "auto", reviewer: "local" });
+  runner.getMachinesEnabled.mockResolvedValue(true);
   runner.liveRunMachineIds.mockReturnValue(new Set());
   runner.remoteCapableRole.mockResolvedValue(true);
   machineStore.machineViews.mockResolvedValue([view(BUILD), view(SPARE)]);
@@ -296,6 +298,26 @@ describe("a machine lost under a worker", () => {
       expect(ref.placementNote).toBe("machine_lost");
     }
     expect(done.tasks.map((t) => t.attempts)).toEqual([1, 1]);
+  });
+});
+
+describe("Remote machines off (the owner's switch)", () => {
+  it("puts every run on the box with no note, before the placement, a machine or the budget is read", async () => {
+    runner.getMachinesEnabled.mockResolvedValue(false);
+    outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(runner.getMachinesEnabled).toHaveBeenCalled();
+    expect(runner.getRolePlacement).not.toHaveBeenCalled();
+    expect(machineStore.machineViews).not.toHaveBeenCalled();
+    expect(machineStore.listMachines).not.toHaveBeenCalled();
+    expect(remote.sendCheckout).not.toHaveBeenCalled();
+    expect(workers().every((s) => !("machine" in s))).toBe(true);
+    for (const ref of done.runs) {
+      expect(ref).not.toHaveProperty("machine");
+      expect(ref).not.toHaveProperty("placementNote");
+    }
   });
 });
 

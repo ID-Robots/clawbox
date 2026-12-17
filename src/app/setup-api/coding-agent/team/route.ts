@@ -1,9 +1,9 @@
 import { randomBytes } from "crypto";
 import { NextResponse } from "next/server";
 import { CLOUD_AI_LOCKED_CODE, isCloudAiLockedError } from "@/lib/ai-cloud-lock";
-import { CodingAgentError, httpStatusForCodingError, MAX_WAIT_MS, OwnerStoppedTeamError } from "@/lib/coding-agent";
+import { CodingAgentError, getMachinesEnabled, httpStatusForCodingError, MAX_WAIT_MS, OwnerStoppedTeamError } from "@/lib/coding-agent";
 import { effortRefusal, isOfferedEffort } from "@/lib/coding-effort";
-import { namedMachines, parseMachinesOverride } from "@/lib/coding-machines-placement";
+import { MACHINES_OFF_KIND, MACHINES_OFF_REFUSAL, namedMachines, parseMachinesOverride } from "@/lib/coding-machines-placement";
 import { listMachines } from "@/lib/coding-machines";
 import { slimTeam, teamCard } from "@/lib/coding-agent-slim";
 import { failCodingStart } from "@/lib/coding-run-starts";
@@ -65,7 +65,9 @@ export const dynamic = "force-dynamic";
  *                                 (src/lib/coding-machines-placement.ts); a
  *                                 value that is none, or a name this box has
  *                                 no machine of, is 400 `invalid` with `code:
- *                                 "machines"`
+ *                                 "machines"`; any value while the owner's
+ *                                 Remote machines switch is off is 409
+ *                                 `machines_off`
  *
  * Session-gated like the runs. POST is admitted to the owner's cookie AND
  * the MCP bearer — the assistant is the party that usually delegates a goal —
@@ -122,6 +124,10 @@ export async function POST(request: Request) {
   }
   // Refused here, as the effort is; the store is read only when the value names a machine.
   let machines = parseMachinesOverride(body.machines);
+  // Remote machines off (the owner's switch): any placement is refused, before the store is read.
+  if ((!machines.ok || machines.value) && !(await getMachinesEnabled())) {
+    return NextResponse.json({ error: MACHINES_OFF_REFUSAL, kind: MACHINES_OFF_KIND, code: MACHINES_OFF_KIND }, { status: 409 });
+  }
   if (machines.ok && namedMachines(machines.value).length > 0) {
     machines = parseMachinesOverride(body.machines, (await listMachines().catch(() => [])).map((m) => m.name));
   }

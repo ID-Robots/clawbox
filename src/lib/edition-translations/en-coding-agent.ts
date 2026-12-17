@@ -1239,6 +1239,8 @@ export const codingAgentEn: Record<string, string> = {
   // tail of "Failed its test …: {reason}".
   "codingAgent.machines.title": "Remote machines",
   "codingAgent.machines.hint": "Where a team's workers and reviewers may run besides this ClawBox: an SSH host you already have, or an AWS EC2 instance this box starts when a task needs one and stops when it is idle. Keys go into the box's secret store and are never shown again.",
+  "codingAgent.machines.off": "Off by default. On, a team's workers and reviewers may also run on SSH hosts and EC2 instances you add here; off, every run works on this ClawBox and your saved machines are kept.",
+  "codingAgent.machines.switchFailed": "Could not change the remote machines setting.",
   "codingAgent.machines.count": "{n} of {max}",
   "codingAgent.machines.loadFailed": "Could not read the machines.",
   "codingAgent.machines.failed": "That did not work. Try again.",

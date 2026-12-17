@@ -42,7 +42,7 @@ const PC = ssh("m-pc000001", "build-pc");
 const LAPTOP = ssh("m-laptop01", "laptop");
 const CLOUD = ec2("m-cloud001", "cloud");
 
-const place = (over: Partial<PlaceRunInput>) => placeRun({ role: "worker", machines: [PC, LAPTOP, CLOUD], ...over });
+const place = (over: Partial<PlaceRunInput>) => placeRun({ role: "worker", enabled: true, machines: [PC, LAPTOP, CLOUD], ...over });
 const on = (m: PlacementCandidate) => ({ machine: { id: m.id, name: m.name }, note: null });
 const box = (note: string | null = null) => ({ machine: null, note });
 
@@ -53,6 +53,11 @@ describe("placeRun", () => {
     expect(place({ setting: { worker: "local", reviewer: "auto" } })).toEqual(box());
     expect(place({ setting: { worker: "m-pc000001" } })).toEqual(box());
     expect(place({ setting: { worker: "Not A Name!" } })).toEqual(box());
+  });
+
+  it("is the box with no note while Remote machines are off, whatever the setting, the override or a pin asks", () => {
+    expect(place({ enabled: false, setting: { worker: "auto" }, override: { worker: "build-pc" }, pin: "build-pc" })).toEqual(box());
+    expect(place({ enabled: undefined as unknown as boolean, setting: { worker: "auto" } })).toEqual(box());
   });
 
   it("takes the task's pin over the team's override over the owner's setting, each role on its own half", () => {

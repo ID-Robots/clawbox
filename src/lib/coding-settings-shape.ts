@@ -18,6 +18,9 @@ export const AGENT_SETTABLE_FIELDS = [
   // one the OWNER added (src/lib/coding-machines-placement.ts). Adding a
   // machine and its key stays the owner's, on the Machines list.
   "rolePlacement",
+  // The owner's Remote machines switch (src/lib/coding-machines-placement.ts):
+  // off by default; off, a placement is refused and every run is on the box.
+  "machinesEnabled",
   "reviewPass",
   "autoPr",
   "prBodyIncludesTask",

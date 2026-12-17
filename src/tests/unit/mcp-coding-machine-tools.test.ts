@@ -206,6 +206,23 @@ describe("coding_machine_list, _remove, _test", () => {
     expect((out as { text: string }).text).toContain("Removed \"build-pc\"");
   });
 
+  it("answers every tool's machines_off with the same CONFLICT and its next step, never to retry", async () => {
+    const off = () => new ApiError(409, JSON.stringify({ error: "Remote machines are off on this ClawBox.", kind: "machines_off" }));
+    apiGet.mockRejectedValueOnce(off());
+    apiPost.mockRejectedValueOnce(off()).mockRejectedValueOnce(off());
+    api.mockRejectedValueOnce(off());
+    const outs = [
+      await harness().call("coding_machine_list", {}),
+      await harness().call("coding_machine_add", { kind: "ssh", name: "build-pc", host: "203.0.113.10", user: "dev", private_key: PRIVATE_KEY }),
+      await harness().call("coding_machine_test", { machine: "build-pc" }),
+      await harness().call("coding_machine_remove", { machine: "build-pc" }),
+    ];
+    for (const out of outs) {
+      expect(out).toMatchObject({ isError: true, error: { code: "CONFLICT", message: "Remote machines are off on this ClawBox." } });
+      expect((out as { error: { next: string } }).error.next).toMatch(/^Do not retry it\. .*turns on Remote machines in Settings -> Coding Agent/);
+    }
+  });
+
   it("reports a test in one line", async () => {
     apiPost.mockResolvedValueOnce({ test: { ...SSH_VIEW.lastTest, ok: false, failure: "host_key_changed" }, message: "203.0.113.10:22 no longer presents the host key saved for \"build-pc\"." });
     const out = await harness().call("coding_machine_test", { machine: "build-pc" });

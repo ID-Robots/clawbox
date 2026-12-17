@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { CodingAgentError, getConnectedProviders, httpStatusForCodingError } from "@/lib/coding-agent";
+import { MACHINES_OFF_KIND } from "@/lib/coding-machines-placement";
 import {
   applyCodingSettingsPatch,
   checkCodingSettingsPatch,
@@ -27,8 +28,10 @@ export const dynamic = "force-dynamic";
  *        owner's browser session — the assistant may switch steps off and on;
  *        `invalid` with the enable route's own sentence on a bad value; 400
  *        `owner_setting`, naming the Settings page, on a field the assistant
- *        may never change), applied through the enable route's setters, then
- *        answered as { changed, transcripts, settings } with the set re-read.
+ *        may never change; 409 `machines_off` for a `rolePlacement` while
+ *        Remote machines are off and the body does not turn them on),
+ *        applied through the enable route's setters, then answered as
+ *        { changed, transcripts, settings } with the set re-read.
  *
  * WHO: the OWNER's browser session, or the MCP bearer — the assistant is the
  * party this route exists for. A signed-in NON-owner gets 403 `owner_only`
@@ -88,7 +91,7 @@ export async function POST(request: Request) {
     const actor = (await personSession(request))?.isOwner ? "owner" : "assistant";
     const checked = await checkCodingSettingsPatch(body, await getConnectedProviders(), { owner: actor === "owner" });
     if (!checked.ok) {
-      return NextResponse.json({ error: checked.error, kind: checked.kind }, { status: 400 });
+      return NextResponse.json({ error: checked.error, kind: checked.kind }, { status: checked.kind === MACHINES_OFF_KIND ? 409 : 400 });
     }
     return NextResponse.json(await applyCodingSettingsPatch(checked.patch, actor));
   } catch (err) {

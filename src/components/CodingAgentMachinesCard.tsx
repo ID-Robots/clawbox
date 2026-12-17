@@ -21,9 +21,14 @@
  *
  * A route that answers 404 (an older server) or 403 (not the owner) draws no
  * card at all: there is nothing this session could do with it.
+ *
+ * OFF (the owner's Remote machines switch, off by default): the card is the
+ * switch the panel hands in and one line on what it does. Its one read is
+ * refused before any file is read — 409 for the owner, 403 for anyone else,
+ * who then gets no card, as when it is on.
  */
 
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import { EC2_DEFAULTS, MAX_MACHINES, type MachineTest, type MachineTestFailure, type MachineView } from "@/lib/coding-machines-shape";
 import type { CloudBudgetStatus, CloudPrices } from "@/lib/coding-machines-budget";
@@ -163,7 +168,7 @@ interface PriceRow {
   price: string;
 }
 
-export default function CodingAgentMachinesCard({ onMachines }: { onMachines?: (names: string[]) => void }) {
+export default function CodingAgentMachinesCard({ onMachines, enabled = true, toggle }: { onMachines?: (names: string[]) => void; enabled?: boolean; toggle?: ReactNode }) {
   const { t, locale } = useT();
   const [machines, setMachines] = useState<MachineView[]>([]);
   const [budget, setBudget] = useState<CloudBudgetStatus | null>(null);
@@ -213,12 +218,16 @@ export default function CodingAgentMachinesCard({ onMachines }: { onMachines?: (
     }
   }, [applyBudget, t]);
 
-  // The first read, a microtask after mount: never a state change in the effect's own body.
+  // The first read, a microtask after mount (or once switched on): never a state change in the effect's own body.
   useEffect(() => {
     let live = true;
-    void Promise.resolve().then(() => { if (live) void load(true); });
+    void Promise.resolve().then(() => {
+      if (!live) return;
+      if (enabled) void load(true);
+      else void call(BASE).then((r) => { if (live && (r.status === 403 || r.status === 404)) setHidden(true); }, () => {});
+    });
     return () => { live = false; };
-  }, [load]);
+  }, [load, enabled]);
 
   // The panel's placement selects offer each machine by name.
   useEffect(() => {
@@ -362,6 +371,24 @@ export default function CodingAgentMachinesCard({ onMachines }: { onMachines?: (
 
   if (hidden) return null;
 
+  const head = (
+    <div className="flex items-center gap-1.5 min-w-0">
+      <span className="text-xs font-medium text-[var(--text-secondary)]">{t("codingAgent.machines.title")}</span>
+      <HelpTip text={t("codingAgent.machines.hint")} label={t("codingAgent.machines.title")} testId="coding-agent-machines-help" />
+    </div>
+  );
+  if (!enabled) {
+    return (
+      <div className={CARD} data-testid="coding-agent-machines-card">
+        <div className="flex items-center justify-between gap-3">
+          {head}
+          {toggle}
+        </div>
+        <p className="mt-1.5 text-[11px] text-[var(--text-muted)] leading-relaxed" data-testid="coding-agent-machines-off">{t("codingAgent.machines.off")}</p>
+      </div>
+    );
+  }
+
   const locked = !loaded || busy !== null;
   const full = machines.length >= MAX_MACHINES;
   const label = "block text-[11px] text-[var(--text-secondary)] mb-0.5";
@@ -371,13 +398,13 @@ export default function CodingAgentMachinesCard({ onMachines }: { onMachines?: (
   return (
     <div className={CARD} data-testid="coding-agent-machines-card">
       <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="text-xs font-medium text-[var(--text-secondary)]">{t("codingAgent.machines.title")}</span>
-          <HelpTip text={t("codingAgent.machines.hint")} label={t("codingAgent.machines.title")} testId="coding-agent-machines-help" />
+        {head}
+        <div className="flex items-center gap-3 shrink-0">
+          <span className="text-[11px] text-[var(--text-muted)]" data-testid="coding-agent-machines-count">
+            {t("codingAgent.machines.count", { n: machines.length, max: MAX_MACHINES })}
+          </span>
+          {toggle}
         </div>
-        <span className="text-[11px] text-[var(--text-muted)] shrink-0" data-testid="coding-agent-machines-count">
-          {t("codingAgent.machines.count", { n: machines.length, max: MAX_MACHINES })}
-        </span>
       </div>
 
       {/* THE LIST: name, kind, where, the pinned fingerprint, the last test, busy. */}

@@ -46,6 +46,7 @@ const runner = vi.hoisted(() => ({
   getTeamsPerProject: vi.fn(),
   getDefaultDirectory: vi.fn(),
   getRolePlacement: vi.fn(),
+  getMachinesEnabled: vi.fn(),
   liveRunMachineIds: vi.fn(),
   remoteCapableRole: vi.fn(),
 }));
@@ -252,6 +253,7 @@ beforeEach(async () => {
   runner.getTeamsPerProject.mockResolvedValue("single");
   // Every run on the box, as on every box with no machine (TASK-3655).
   runner.getRolePlacement.mockResolvedValue({ worker: "local", reviewer: "local" });
+  runner.getMachinesEnabled.mockResolvedValue(true);
   runner.liveRunMachineIds.mockReturnValue(new Set());
   runner.remoteCapableRole.mockResolvedValue(true);
   machineStore.machineViews.mockResolvedValue([]);
