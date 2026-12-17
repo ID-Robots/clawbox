@@ -784,3 +784,42 @@ describe("a model that needs a newer Codex (TASK-3485)", () => {
     );
   });
 });
+
+describe("a box too short of memory to start a CLI live session (TASK-3583)", () => {
+  // The core's own line (OpenClaw 2026.12.6, cli-live-session-registry), failover reason `overloaded`.
+  const CORE = "Host memory is too low for another CLI live session.";
+
+  it("says the box is short of memory, what holds it and what to do — not the provider's trouble", () => {
+    for (const shown of [
+      describeChatFailure(CORE),
+      describeChatFailure("LLM request failed", { reason: "overloaded", provider: "anthropic", model: "anthropic/claude-opus-5", detail: CORE }),
+      describeChatFailure("agent run failed", { reason: "overloaded", provider: "openai", detail: "cli_live_session_host_memory" }),
+    ]) {
+      expect(shown).toMatch(/^That message did not go through — this box is short of free memory/);
+      expect(shown).toContain("local AI model");
+      expect(shown).toContain("Settings → Local AI");
+      expect(shown).not.toMatch(/having trouble|Nothing is broken|Anthropic|OpenAI/);
+    }
+  });
+
+  it("is the picked model's own refusal, not a fallback's (TASK-3583)", () => {
+    // The picked model short of memory, a fallback then rate-limited: the memory is why.
+    expect(describeChatFailure(`All models failed (2): anthropic/claude-opus-5: ${CORE} | deepseek/deepseek-v4-flash: 429 rate limit reached`))
+      .toMatch(/^That message did not go through — this box is short of free memory/);
+    // The picked model overloaded, a fallback CLI short of memory: the provider's trouble.
+    expect(describeChatFailure(`All models failed (2): openai/gpt-5.5: HTTP 529: Overloaded | anthropic/claude-opus-5: ${CORE}`))
+      .not.toMatch(/short of free memory/);
+  });
+
+  it("still reads a provider's own overload as the provider's", () => {
+    expect(describeChatFailure("LLM request failed", { reason: "overloaded", provider: "anthropic", detail: "HTTP 529: Overloaded" }))
+      .toMatch(/Anthropic is having trouble right now/);
+  });
+
+  it("explains a fallback reply the same way", () => {
+    const shown = describeFallbackReply({ reason: "overloaded", provider: "anthropic", model: "anthropic/claude-opus-5", detail: CORE, servedModel: "deepseek/deepseek-v4-flash" });
+    expect(shown).toMatch(/^This reply came from deepseek-v4-flash, not claude-opus-5: this box was short of free memory/);
+    expect(shown).toContain("Settings → Local AI");
+    expect(shown).not.toContain("comes back on its own");
+  });
+});

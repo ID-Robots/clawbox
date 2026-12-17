@@ -36,6 +36,7 @@ import { notifyProviderSetChanged } from "@/app/setup-api/ai-models/catalog/rout
 import { sqliteGet, sqliteSet } from "@/lib/sqlite-store";
 import { DEFAULT_LLAMACPP_CONTEXT_WINDOW, getLlamaCppContextWindow } from "@/lib/llamacpp";
 import { EXTERNAL_ENGINE_PROVIDER, externalEngineDisplayName, isExternalEngineRef } from "@/lib/external-engine-shared";
+import { standByLocalChatModelSoon } from "@/lib/local-ai-runtime";
 import { llamaCppModelName } from "@/lib/local-models";
 import { CLAWBOX_AI_CHAT_MODEL } from "@/lib/clawbox-ai-models";
 import { needsClawboxAiFlashPolicyRepair } from "@/lib/clawbox-ai-chat-policy";
@@ -1849,6 +1850,14 @@ async function postChatModel(request: Request) {
     await noteLocalCompactionModel(compactionArmOps);
     if (await localCompactionModelDisarmNeeded(configBeforeBatch, targetModel)) {
       await disarmLocalCompactionModel("chat/model");
+    }
+    // 1f. Off the on-device model: it stands by now rather than after the idle
+    //     standby, so the cloud model's first turn has the memory — OpenClaw
+    //     refuses a Claude or Codex CLI session under 1 GiB free (TASK-3583).
+    if (isLocalModel(state.activeModel) && !isLocalModel(targetModel)) {
+      await standByLocalChatModelSoon(0).catch((err: unknown) => {
+        console.warn("[chat/model] could not stand the local model by:", err instanceof Error ? err.message : err);
+      });
     }
 
     // 2. Full sweep including sessions previously tagged
