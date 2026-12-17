@@ -249,6 +249,28 @@ describe("chat tabs in windows of their own", () => {
     expect(window.localStorage.getItem(STORE_KEY)).toBe(before);
   });
 
+  it("a tab's window closes itself once the box no longer lists its tab: closed on another device with the main chat closed", async () => {
+    const listed = { tabs: [{ key: TAB, label: "Lisbon trip", createdAt: 1, autoLabel: false }] };
+    tabsAnswer = listed;
+    const onClose = vi.fn();
+    render(<ChatPopup isOpen onClose={onClose} windowSession={TAB} windowTitle="Lisbon trip" />);
+    await screen.findByText(TAB_TEXT);
+
+    // Still listed, or a box that cannot say: the window stays.
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await settle();
+    tabsAnswer = {};
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await settle();
+    expect(tabsRouteCalls().map((c) => c.method)).toEqual(["GET", "GET"]);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Closed elsewhere: the box's list no longer has it.
+    tabsAnswer = { tabs: [] };
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
   it("leaves the desktop's hand-offs to the main chat: a message or an attachment is acted on once", async () => {
     window.localStorage.setItem(STORE_KEY, STORED);
     render(

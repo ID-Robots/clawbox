@@ -4149,6 +4149,34 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
   }, [isOpen, syncTabs, pinned])
 
+  // A tab's window syncs no strip, so with the main chat closed nothing would
+  // tell it that its tab was closed on another device. It asks the box itself,
+  // on the same arrivals and tick, and closes once the box no longer lists it.
+  useEffect(() => {
+    if (!pinned || !isChatTabKey(windowSession)) return
+    const check = async () => {
+      if (document.visibilityState !== 'visible') return
+      try {
+        const res = await fetch(CHAT_TABS_ROUTE, { cache: 'no-store', signal: AbortSignal.timeout(TAB_SYNC_TIMEOUT_MS) })
+        if (!res.ok) return
+        const answer = await res.json() as { tabs?: unknown }
+        if (!Array.isArray(answer?.tabs)) return
+        if (!parseTabList(answer.tabs).some(tb => tb.key === windowSession)) onClose()
+      } catch {
+        // Offline, or a box too old to have the route: the window stays.
+      }
+    }
+    const onCheck = () => { void check() }
+    document.addEventListener('visibilitychange', onCheck)
+    window.addEventListener('focus', onCheck)
+    const tick = setInterval(onCheck, TAB_SYNC_POLL_MS)
+    return () => {
+      document.removeEventListener('visibilitychange', onCheck)
+      window.removeEventListener('focus', onCheck)
+      clearInterval(tick)
+    }
+  }, [pinned, windowSession, onClose])
+
   // Ask the box where the owner was before the socket names main, so the
   // first bind can open that conversation straight away instead of painting
   // main and moving a moment later (TASK-1364). A read only: the strip itself
