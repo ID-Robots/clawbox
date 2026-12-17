@@ -17661,7 +17661,9 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     } catch {
       throw new CodingAgentError("not_found", `The folder this run worked in is gone (${run.directory}), so it cannot be resumed. Start a new run instead.`);
     }
-    releaseDirectory = assertDirectoryFree(run.directory, run.id, run.team ?? null, run.readOnly === true);
+    // A review pass or checker of a run held to its checks resumes inside that
+    // run's chain: the run's hold on the folder is not against it (as at its start).
+    releaseDirectory = assertDirectoryFree(run.directory, chainOriginOf(run) ?? run.id, run.team ?? null, run.readOnly === true);
     // The one place a run's permission rules are RE-READ rather than kept.
     //
     // Everything else about a run is frozen on its record precisely so the tools

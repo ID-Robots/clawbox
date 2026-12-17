@@ -1335,6 +1335,23 @@ describe("runChainOpen — the runs route's chainOpen", () => {
     await vi.waitFor(() => expect(lib.runChainOpen(started.id)).toBe(false), { timeout: 20_000, interval: 20 });
   });
 
+  it("a paused review pass resumes in its run's folder: the run's own hold is not against it, another run's start still is", async () => {
+    writeConfig({ coding_agent_review_pass: true });
+    builderWrites(1, ["a.js"]);
+    builderDoes(2, "sleep 5\n");
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await vi.waitFor(() => expect(lib.listRuns().find((r) => r.reviewOf === started.id)?.status).toBe("running"), { timeout: 30_000, interval: 10 });
+    const reviewId = lib.listRuns().find((r) => r.reviewOf === started.id)!.id;
+    lib.pauseRun(reviewId);
+    await vi.waitFor(() => expect(lib.getRun(reviewId)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    await lib.waitForRunSettled(reviewId, 20_000);
+    await expect(lib.startRun({ task: "something else", projectId: "site", source: "owner" })).rejects.toMatchObject({ kind: "busy", message: expect.stringContaining(started.id) });
+    await lib.resumeRun(reviewId);
+    const run = await settledForGood(started.id);
+    expect(run.acceptance?.state).toBe("passed");
+  });
+
   it("is false for a drafted list below the size: no checker will come", async () => {
     builderDrafts(1, { checks: DRAFT });
     builderWrites(1, ["a.js"]);
