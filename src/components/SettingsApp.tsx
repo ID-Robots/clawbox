@@ -90,6 +90,14 @@ export interface UISettings {
   onWpBgColorChange: (color: string) => void;
   onWpOpacityChange: (opacity: number) => void;
   onMascotToggle: (hidden: boolean) => void;
+  /**
+   * The live wallpaper (src/components/LiveWallpaper.tsx): the chosen app's id
+   * ("" is off) and the installed webapps it can be. Only the desktop draws
+   * one, so only the desktop passes these; without them there is no control.
+   */
+  liveWallpaperId?: string;
+  liveWallpaperApps?: readonly { id: string; name: string }[];
+  onLiveWallpaperChange?: (appId: string) => void;
   onWallpaperUpload: () => void;
   onCustomWallpaperDelete: (idx: number) => void;
 }
@@ -4046,6 +4054,25 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
                   <span className="text-[10px] font-medium">{t("settings.upload")}</span>
                 </button>
               </div>
+              {ui.onLiveWallpaperChange && (
+                <div className="mt-4">
+                  <label className="block">
+                    <span className="block text-[11px] font-medium text-white/35 uppercase tracking-wider mb-2">{t("settings.liveWallpaper")}</span>
+                    <select
+                      data-testid="live-wallpaper-select"
+                      value={ui.liveWallpaperId ?? ""}
+                      onChange={e => ui.onLiveWallpaperChange?.(e.target.value)}
+                      className="w-full h-9 px-2 bg-white/5 border border-white/10 rounded-lg text-xs text-white/80 focus:outline-none focus:border-orange-400/50 cursor-pointer"
+                    >
+                      <option value="" className="bg-[var(--bg-elevated)]">{t("settings.liveWallpaperOff")}</option>
+                      {ui.liveWallpaperApps?.map(app => (
+                        <option key={app.id} value={app.id} className="bg-[var(--bg-elevated)]">{app.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">{t("settings.liveWallpaperHint")}</p>
+                </div>
+              )}
             </div>
 
             {/* Display Settings card */}
