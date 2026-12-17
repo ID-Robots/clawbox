@@ -192,7 +192,11 @@ export async function POST(request: Request) {
   // chat hears when the run ends (coding-agent-notify.ts). Never for the
   // owner's own click: the app they clicked in is where they look. Kept under
   // the id before the start, which a run that fails at once can end inside.
-  const chatOrigin = source === "agent" ? await findChatOrigin() : null;
+  // Several owner chats busy (`sole: false`) and the request names none: which
+  // one asked is not known, so no chat is told rather than the one picked by
+  // recency — the run stays in the Coding Agent app (TASK-3660).
+  const asked = source === "agent" ? await findChatOrigin() : null;
+  const chatOrigin = asked?.sole === false ? null : asked;
   if (chatOrigin) recordRunChatOrigin(runId, chatOrigin);
 
   try {

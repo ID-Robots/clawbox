@@ -1357,6 +1357,9 @@ export CLAWBOX_DEVICE_STORE="$CLAWBOX_ROOT/data/config.json"
 # Where the memory-index block below asks for the one rebuild a change of the
 # index's identity needs (scripts/openclaw-db-maintenance.py memory-rebuild).
 export CLAWBOX_MEMORY_REBUILD_RECORD="$CLAWBOX_ROOT/data/openclaw-memory-rebuild.json"
+# Which on-device tool list (tools.byProvider.llamacpp) ClawBox wrote, recorded
+# by the block that writes it: its provenance, kept out of openclaw.json.
+export CLAWBOX_LOCAL_LEAN_TOOLS_RECORD="$CLAWBOX_ROOT/data/openclaw-local-lean-tools.json"
 # What that block reads the agent databases with (read-only; see its
 # keyword-only check): the housekeeping script's own inventory and reader.
 export CLAWBOX_DB_MAINTENANCE_PY="$SCRIPT_DIR/openclaw-db-maintenance.py"
@@ -5625,21 +5628,55 @@ if bool(globals().get("CLAWBOX_OPENCLAW_2026_10", False)):
 # no entry and removes only that exact value (on an older core, which narrows
 # through the hook alone); an owner's own entry is never touched. Keep the list
 # in step with LEAN_TOOLS in scripts/openclaw-plugins/clawbox-local-lean/local-lean.mjs.
-# The Coding Agent's tools joined the six (TASK-3583): the
-# earlier lists, exactly as ClawBox wrote them (the nine-tool one ran on lab
-# boards only), are ours too and are replaced.
+# The Coding Agent's tools joined the six (TASK-3583).
+#
+# Which entry is ours (TASK-3660): exactly {"allow": X}, where X is the list
+# ClawBox recorded in CLAWBOX_LOCAL_LEAN_TOOLS_RECORD when it wrote the entry or
+# last saw it as its own, or one of the lists it wrote before that record
+# existed (_LOCAL_LEAN_TOOLS_BEFORE; the nine-tool one ran on lab boards only).
+# Ours is replaced by the current list on this core and removed on an older one.
+# FROZEN: never add a list to _LOCAL_LEAN_TOOLS_BEFORE. A list written after
+# the record existed is ours only through the record, never by equality.
 _LOCAL_LEAN_TOOLS = ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open", "clawbox__coding_agent_run", "clawbox__coding_agent_status"]
 _LOCAL_LEAN_TOOLS_BEFORE = [
     ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open"],
     ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open", "clawbox__code_project_init", "clawbox__coding_agent_run", "clawbox__coding_agent_status"],
+    ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open", "clawbox__coding_agent_run", "clawbox__coding_agent_status"],
 ]
+_lt_record = os.environ.get("CLAWBOX_LOCAL_LEAN_TOOLS_RECORD") or ""
+try:
+    with open(_lt_record, "r", encoding="utf-8") as _fh:
+        _lt_recorded = json.load(_fh).get("allow")
+except Exception:
+    _lt_recorded = None
+# Set when this pass writes the entry: it is recorded once the config landed.
+_lt_written = False
+
+
+def _record_local_lean_tools():
+    if not _lt_record or _lt_recorded == _LOCAL_LEAN_TOOLS:
+        return
+    try:
+        os.makedirs(os.path.dirname(_lt_record), exist_ok=True)
+        _lt_tmp = "%s.%d.tmp" % (_lt_record, os.getpid())
+        try:
+            with open(_lt_tmp, "w", encoding="utf-8") as _fh:
+                json.dump({"allow": _LOCAL_LEAN_TOOLS}, _fh)
+            os.replace(_lt_tmp, _lt_record)
+        finally:
+            if os.path.exists(_lt_tmp):
+                os.unlink(_lt_tmp)
+    except Exception as exc:
+        print("  WARN: could not record the on-device model's tool list (%s: %s)" % (type(exc).__name__, exc), file=sys.stderr)
+
+
 _lt_tools = cfg.get("tools")
 _lt_by = _lt_tools.get("byProvider") if isinstance(_lt_tools, dict) else None
 _lt_value = _lt_by.get("llamacpp") if isinstance(_lt_by, dict) else None
 _lt_ours = (
     isinstance(_lt_value, dict)
     and list(_lt_value.keys()) == ["allow"]
-    and (_lt_value["allow"] == _LOCAL_LEAN_TOOLS or _lt_value["allow"] in _LOCAL_LEAN_TOOLS_BEFORE)
+    and (_lt_value["allow"] in _LOCAL_LEAN_TOOLS_BEFORE or (isinstance(_lt_recorded, list) and _lt_value["allow"] == _lt_recorded))
 )
 if bool(globals().get("CLAWBOX_OPENCLAW_2026_11_5", False)):
     if (
@@ -5654,7 +5691,11 @@ if bool(globals().get("CLAWBOX_OPENCLAW_2026_11_5", False)):
             _lt_tools["byProvider"] = _lt_by
         _lt_by["llamacpp"] = {"allow": list(_LOCAL_LEAN_TOOLS)}
         changed = True
+        _lt_written = True
         print("  Narrowed the on-device model's tools to its own by config (tools.byProvider.llamacpp): OpenClaw 2026.11.5 sizes a turn from every active tool")
+    elif _lt_ours:
+        # Ours and already the current list: nothing has to land first.
+        _record_local_lean_tools()
 elif _lt_ours:
     del _lt_by["llamacpp"]
     if not _lt_by:
@@ -5810,6 +5851,8 @@ if changed:
                 os.unlink(globals()["_clawbox_audio_mark_to_remove"])
             except OSError:
                 pass
+        if globals().get("_lt_written"):
+            _record_local_lean_tools()
         _record_memory_rebuild(_memory_index_changes)
         _record_keyword_only_rebuild()
     except Exception as exc:
