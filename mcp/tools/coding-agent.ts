@@ -2462,16 +2462,20 @@ export function registerCodingTeamTools(reg: Registrar, ctx: Pick<McpContext, "c
       project_id: zOptText(64, "A code project id from code_project_list. Give this OR directory."),
       directory: zOptText(512, "A folder inside the owner's project folder to work in (its name, or its absolute path), when it is not a code project."),
       effort: zEnumOf(OFFERED_EFFORT_LEVELS, TEAM_EFFORT_PARAM_DESCRIPTION).optional(),
+      input_files: zOptText(1024, "Comma-separated ABSOLUTE paths of files to GIVE every run of the team; a path only in the goal is never read."),
       user_asked_again: zBool(false, USER_ASKED_AGAIN_DESCRIPTION),
     },
     { editions: ["openclaw", "hermes"], readOnly: false, openWorld: true, maxChars: 3_000 },
-    async ({ goal, project_id, directory, effort, user_asked_again }: { goal: string; project_id?: string; directory?: string; effort?: string; user_asked_again?: boolean }) => {
+    async ({ goal, project_id, directory, effort, input_files, user_asked_again }: { goal: string; project_id?: string; directory?: string; effort?: string; input_files?: string; user_asked_again?: boolean }) => {
       const body: Record<string, unknown> = { goal };
       if (project_id) body.projectId = project_id;
       if (directory) body.directory = directory;
       if (user_asked_again === true) body.userAskedAgain = true;
       // Only a named effort travels (coding_agent_run's rule): omitted, the owner's setting stands.
       if (effort) body.effort = effort;
+      // coding_agent_run's list-in-a-string, split the same way; every run of the team judges and copies each path.
+      const inputs = (input_files ?? "").split(",").map((p) => p.trim()).filter(Boolean);
+      if (inputs.length) body.inputs = inputs;
       let res: { started?: boolean; queued?: boolean; team?: TeamPayload };
       try {
         res = await apiPost<{ started?: boolean; queued?: boolean; team?: TeamPayload }>("/setup-api/coding-agent/team", body, { timeoutMs: 20_000, rules: TEAM_RULES });
