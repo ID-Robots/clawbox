@@ -64,7 +64,7 @@ import { OWNER_ONLY_NOTICE, ownerOnlyAppIds } from "@/lib/non-owner-scope";
 import { desktopNoticePolicy, isOrgMember, orgHiddenAppIds } from "@/lib/org-mode";
 import { customWallpaperId, customWallpaperIndex, wallpaperIdAfterDelete } from "@/lib/custom-wallpapers";
 import { isShowableCustomWallpaper, readWallpaperFile, useUndecodableImage } from "@/lib/wallpaper-image";
-import LiveWallpaper from "@/components/LiveWallpaper";
+import LiveWallpaper, { coveredByMaximized } from "@/components/LiveWallpaper";
 import {
   brandingHarness,
   brandWallpaperId,
@@ -4536,10 +4536,10 @@ function ChromeDesktopInner() {
       {/* Desktop wallpaper background (see `wallpaperLayers`). */}
       {wallpaperLayers}
       {/* The live wallpaper, over the picture and under everything else: gone
-          while a maximized (on a phone: any) window covers the desktop. */}
+          while maximized windows (on a phone: any window) cover the desktop. */}
       <LiveWallpaper
         url={liveWallpaperApp?.url ?? null}
-        covered={isMobile ? phoneWindow !== null : openWindows.some((w) => w.maximized && !w.minimized)}
+        covered={isMobile ? phoneWindow !== null : coveredByMaximized(openWindows, deskScreens)}
         opacity={paintedWpOpacity}
         bgColor={wpBgColor}
         title={t("settings.liveWallpaper")}

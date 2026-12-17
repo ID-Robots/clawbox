@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { screenAt, type DeskScreen } from "@/lib/desktop-screens";
 import { isProxiedAppUrl } from "@/lib/webapp-sandbox";
 
 /**
@@ -24,6 +25,28 @@ export function liveWallpaperSrc(url: string): string {
   const hash = at < 0 ? "" : url.slice(at);
   const sep = !base.includes("?") ? "?" : base.endsWith("?") || base.endsWith("&") ? "" : "&";
   return `${base}${sep}screensaver=1${hash}`;
+}
+
+/**
+ * Do maximized windows cover the desktop? On one screen, any maximized window
+ * that is not minimized does. Over a row of monitors a maximized window fills
+ * only the monitor it is on — judged by the point ChromeWindow's `anchorOf`
+ * uses — so the desktop is covered only once every monitor has one. A window
+ * whose place is not known yet counts as covering it all.
+ */
+export function coveredByMaximized(
+  windows: readonly { minimized: boolean; maximized?: boolean; x?: number; y?: number; width?: number; height?: number }[],
+  screens: readonly DeskScreen[] | null,
+): boolean {
+  const maximized = windows.filter((w) => w.maximized && !w.minimized);
+  if (maximized.length === 0) return false;
+  if (!screens || screens.length < 2) return true;
+  const covered = new Set<string>();
+  for (const w of maximized) {
+    if (w.x === undefined || w.y === undefined || w.width === undefined || w.height === undefined) return true;
+    covered.add(screenAt(w.x + w.width / 2, w.y + Math.min(w.height / 2, 18)).id);
+  }
+  return screens.every((s) => covered.has(s.id));
 }
 
 // Scripts only. A wallpaper is never interacted with, so it needs no forms,

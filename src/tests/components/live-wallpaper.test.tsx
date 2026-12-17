@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { act, render, screen } from "@/tests/helpers/test-utils";
-import LiveWallpaper, { liveWallpaperSrc } from "@/components/LiveWallpaper";
+import LiveWallpaper, { coveredByMaximized, liveWallpaperSrc } from "@/components/LiveWallpaper";
+import { setDeskScreens, type DeskScreen } from "@/lib/desktop-screens";
 
 /**
  * The live wallpaper (TASK-3678): one installed webapp in a frame in the
@@ -47,6 +48,30 @@ describe("liveWallpaperSrc", () => {
   it("keeps a fragment after the query", () => {
     expect(liveWallpaperSrc("/apps/a/#scene")).toBe("/apps/a/?screensaver=1#scene");
     expect(liveWallpaperSrc("/apps/a/?q=1#scene")).toBe("/apps/a/?q=1&screensaver=1#scene");
+  });
+});
+
+describe("coveredByMaximized", () => {
+  const LEFT: DeskScreen = { id: "left", label: "Left", main: true, x: 0, y: 0, width: 1920, height: 1080 };
+  const RIGHT: DeskScreen = { id: "right", label: "Right", main: false, x: 1920, y: 0, width: 1920, height: 1080 };
+  const on = (x: number, extra: Record<string, unknown> = {}) => ({ minimized: false, maximized: true, x, y: 40, width: 800, height: 600, ...extra });
+
+  afterEach(() => setDeskScreens(null));
+
+  it("on one screen: any maximized window that is not minimized covers it", () => {
+    expect(coveredByMaximized([], null)).toBe(false);
+    expect(coveredByMaximized([{ minimized: false }], null)).toBe(false);
+    expect(coveredByMaximized([on(100)], null)).toBe(true);
+    expect(coveredByMaximized([on(100, { minimized: true })], null)).toBe(false);
+  });
+
+  it("over a row of monitors: covered only once every monitor has a maximized window", () => {
+    setDeskScreens([LEFT, RIGHT]);
+    expect(coveredByMaximized([on(100)], [LEFT, RIGHT])).toBe(false);
+    expect(coveredByMaximized([on(100), on(2100)], [LEFT, RIGHT])).toBe(true);
+    expect(coveredByMaximized([on(100), on(2100, { minimized: true })], [LEFT, RIGHT])).toBe(false);
+    // A window whose place is not known yet counts as covering it all.
+    expect(coveredByMaximized([{ minimized: false, maximized: true }], [LEFT, RIGHT])).toBe(true);
   });
 });
 
