@@ -240,7 +240,8 @@ function parseHtml(text: string): HtmlNode[] {
     }
     if (text.startsWith("<!--", at)) {
       // A comment is hidden; one that never closes is text.
-      const close = search(/-->/g, at + 4);
+      // HTML ends one at `-->` or `--!>`; `<!-->` and `<!--->` are empty ones.
+      const close = search(/--!?>/g, at + 2);
       if (close) {
         i = close.end;
         lineHasContent = hadContent;
@@ -276,7 +277,8 @@ function parseHtml(text: string): HtmlNode[] {
     if (DROPPED_TAGS.has(tag.name)) {
       lineHasContent = hadContent;
       if (!tag.selfClosing && !VOID_TAGS.has(tag.name)) {
-        const close = search(new RegExp(`</${tag.name}\\s*>`, "ig"), i);
+        // Ended the way HTML ends it: `</script>`, `</script >`, `</script foo>`.
+        const close = search(new RegExp(`</${tag.name}(?:[\\s/][^>]*)?>`, "ig"), i);
         if (close) i = close.end;
       }
       continue;
