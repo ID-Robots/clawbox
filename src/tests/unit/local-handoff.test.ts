@@ -22,10 +22,11 @@ const coding = vi.hoisted(() => ({
   owner: "clawbox-ai",
   base: "",
   existing: new Set<string>(),
+  shared: [] as string[],
   runs: new Map<string, { provider: string }>(),
 }));
 vi.mock("@/lib/coding-agent", () => ({
-  checkReadiness: async () => ({ providers: ["clawbox-ai", "anthropic", "openai", "local"].map((id) => ({ id, ready: coding.ready.has(id) })) }),
+  checkReadiness: async () => ({ problems: coding.shared, providers: ["clawbox-ai", "anthropic", "openai", "local"].map((id) => ({ id, ready: coding.ready.has(id), problems: coding.ready.has(id) ? [] : [`${id} needs a sign-in.`] })) }),
   getCodingProvider: async () => coding.owner,
   getRun: (id: string) => coding.runs.get(id) ?? null,
   ensureProjectFolder: async () => coding.base,
@@ -50,6 +51,7 @@ beforeEach(() => {
   coding.ready = new Set(["clawbox-ai"]);
   coding.owner = "clawbox-ai";
   coding.existing = new Set();
+  coding.shared = [];
   coding.runs = new Map([["run-local", { provider: "local" }], ["run-cloud", { provider: "anthropic" }]]);
   lock.on = false;
 });
@@ -103,7 +105,7 @@ describe("settleLocalHandoff", () => {
   it("makes a fresh folder when none is named, and runs on the ready cloud provider", async () => {
     coding.owner = "local";
     const answer = await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: undefined });
-    expect(answer).toEqual({ ok: true, projectId: null, directory: path.join(coding.base, "build-a-one-page-app"), provider: "clawbox-ai", model: undefined });
+    expect(answer).toEqual({ ok: true, projectId: null, directory: path.join(coding.base, "build-a-one-page-app"), provider: "clawbox-ai", model: undefined, madeFolder: path.join(coding.base, "build-a-one-page-app") });
     expect(fs.statSync(path.join(coding.base, "build-a-one-page-app")).isDirectory()).toBe(true);
   });
 
@@ -111,6 +113,7 @@ describe("settleLocalHandoff", () => {
     const missing = await settleLocalHandoff({ task: TASK, projectId: "rotating-cube", directory: undefined, provider: undefined, model: undefined });
     expect(missing).toMatchObject({ ok: true, projectId: null, directory: path.join(coding.base, "build-a-one-page-app") });
     coding.existing.add("site");
+    coding.ready.add("anthropic");
     const kept = await settleLocalHandoff({ task: TASK, projectId: "site", directory: undefined, provider: "anthropic", model: "claude-opus-5" });
     expect(kept).toEqual({ ok: true, projectId: "site", directory: null, provider: "anthropic", model: "claude-opus-5" });
   });
@@ -167,8 +170,19 @@ describe("settleLocalHandoff", () => {
   });
 
   it("makes no folder for a resume that names a provider", async () => {
+    coding.ready.add("anthropic");
     const answer = await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: "anthropic", model: undefined, resumeRunId: "run-cloud" });
     expect(answer).toEqual({ ok: true, projectId: null, directory: null, provider: "anthropic", model: undefined });
+    expect(fs.readdirSync(coding.base)).toEqual([]);
+  });
+
+  it("refuses a provider the user named that is not ready, as the start's readiness check does, and makes no folder (TASK-3614)", async () => {
+    const answer = await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: "anthropic", model: undefined });
+    expect(answer).toEqual({ ok: false, error: "anthropic needs a sign-in.", code: "not_ready" });
+    // What is in every provider's way comes first, as the start's own refusal says it.
+    coding.shared = ["Claude Code is not installed on this ClawBox."];
+    expect(await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: "anthropic", model: undefined }))
+      .toMatchObject({ ok: false, error: "Claude Code is not installed on this ClawBox. anthropic needs a sign-in.", code: "not_ready" });
     expect(fs.readdirSync(coding.base)).toEqual([]);
   });
 

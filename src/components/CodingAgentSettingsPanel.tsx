@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
+import { boxNowMs } from "@/lib/box-clock";
 import { dispatchOpenSettingsSection, notifyCodingAgentChanged } from "@/lib/ui-events";
 import { CODING_PROVIDERS, CODING_PROVIDER_NAME_KEY, type CodingProvider } from "@/lib/coding-provider";
 import {
@@ -25,6 +26,7 @@ import CodingAgentOpenAICard from "./CodingAgentOpenAICard";
 import CodingRunHistoryCard from "./CodingRunHistoryCard";
 import CodingAgentFolderPicker from "./CodingAgentFolderPicker";
 import type { HistoryRetentionMode } from "@/lib/coding-run-history";
+import type { ClaudeRepair, ClaudeRepairReason } from "@/lib/coding-harness-repair";
 import type { PrBodyTaskMode } from "@/lib/coding-pr-body";
 import { MAX_ACCEPTANCE_MIN_FILES, MIN_ACCEPTANCE_MIN_FILES } from "@/lib/coding-acceptance";
 import HelpTip from "./HelpTip";
@@ -89,7 +91,19 @@ export interface Readiness {
   /** A trial ClawBox whose ClawBox AI is still on its way from the claim:
    *  "getting ready", never a sign-in (TASK-3379). Sent only on a trial box. */
   clawaiPending?: boolean;
+  /** `claude` is missing and the box is installing it again by itself
+   *  (TASK-3412): `installing` while that runs, `failed` with why while it
+   *  waits to try again. Absent when `claude` is there. */
+  claudeRepair?: ClaudeRepair;
 }
+
+/** The words for each reason, after "Claude Code · could not be installed: ". */
+export const CLAUDE_REPAIR_REASON_KEY: Record<ClaudeRepairReason, string> = {
+  download: "codingAgent.claudeInstallReasonDownload",
+  refused: "codingAgent.claudeInstallReasonRefused",
+  installer: "codingAgent.claudeInstallReasonInstaller",
+  missing: "codingAgent.claudeInstallReasonMissing",
+};
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max" | "ultracode";
 
@@ -294,6 +308,18 @@ const PR_BODY_TASK_LABEL_KEY: Record<PrBodyTaskMode, string> = {
 /** The slowest cadence GitHub's device flow ever asks for, in seconds. */
 const DEVICE_POLL_FLOOR_S = 5;
 
+/** How often the status is re-read while the box installs `claude` again. */
+const CLAUDE_INSTALL_POLL_MS = 5_000;
+
+/**
+ * How long a timed status read (the re-reads while the box installs `claude`
+ * again) may hold the setting writes queued behind it before it is given up.
+ * The status route reads only the box's own disk and services, a few seconds
+ * at worst on a busy box; half a minute is far past that, and a setting
+ * change still starts within it.
+ */
+const TIMED_READ_DEADLINE_MS = 30_000;
+
 /**
  * The poll cadence the route answered, as seconds this card may use.
  *
@@ -377,11 +403,13 @@ export default function CodingAgentSettingsPanel() {
 
   /** The switch and the settings — the half of the panel that must render
    *  whatever GitHub is doing. */
-  const loadStatus = useCallback(async () => {
+  const loadStatus = useCallback(async (signal?: AbortSignal) => {
     try {
-      const s = await fetch("/setup-api/coding-agent/status", { cache: "no-store" });
+      const s = await fetch("/setup-api/coding-agent/status", { cache: "no-store", signal });
       if (!s.ok) throw new Error("status");
       const next = await s.json() as AgentStatus;
+      // Past its deadline (a timed read, below) the answer sets nothing.
+      if (signal?.aborted) throw new Error("status");
       setStatus(next);
       setAuthorNameDraft(prev => (prev === null ? (next.gitAuthorName ?? "") : prev));
       setAuthorEmailDraft(prev => (prev === null ? (next.gitAuthorEmail ?? "") : prev));
@@ -419,6 +447,57 @@ export default function CodingAgentSettingsPanel() {
     void loadStatus();
     void loadGithub();
   }, [loadStatus, loadGithub]);
+
+  /** The setting write in flight, if any; the next one waits behind it. */
+  const writeChain = useRef<Promise<unknown>>(Promise.resolve());
+  /** A timed status read (below) queued or out: the next tick adds none behind it. */
+  const timedReadOut = useRef(false);
+  const timedRead = useCallback(() => {
+    if (timedReadOut.current) return;
+    timedReadOut.current = true;
+    // On the chain, so a setting saved after it was asked is never undone by
+    // it; with a deadline, so a read the box never answers does not hold
+    // every setting change queued behind it.
+    writeChain.current = writeChain.current.then(() => {
+      const abort = new AbortController();
+      const deadline = setTimeout(() => abort.abort(), TIMED_READ_DEADLINE_MS);
+      return loadStatus(abort.signal).finally(() => clearTimeout(deadline));
+    }).finally(() => { timedReadOut.current = false; });
+  }, [loadStatus]);
+
+  // The box is installing a missing `claude` again (TASK-3412): about a
+  // minute, and nothing else would re-read the status, so the "installing"
+  // line would outlive the install. Re-read until it is gone; a hidden page
+  // waits. Behind any write in flight (`writeChain`), as `refreshStatus`:
+  // a read answered before a save landed must not undo it on screen.
+  const claudeInstalling = status?.readiness?.claudeRepair?.state === "installing";
+  useEffect(() => {
+    if (!claudeInstalling) return;
+    const id = setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      timedRead();
+    }, CLAUDE_INSTALL_POLL_MS);
+    return () => clearInterval(id);
+  }, [claudeInstalling, timedRead]);
+  // After a failed attempt the box tries again on the first status read past
+  // `retryAt`, and nothing else re-reads this panel: one read then, a beat
+  // late. Each answer re-arms it, so a box clock behind this one's is waited
+  // out a beat at a time; a hidden page asks again a beat later. So does a
+  // read that failed, which changes nothing and so re-arms nothing: an answer
+  // replaces `claudeRepair`, and this effect's cleanup clears that timer.
+  const claudeRepair = status?.readiness?.claudeRepair;
+  useEffect(() => {
+    if (claudeRepair?.state !== "failed") return;
+    let id: ReturnType<typeof setTimeout>;
+    const read = () => {
+      id = setTimeout(read, CLAUDE_INSTALL_POLL_MS);
+      if (document.visibilityState === "hidden") return;
+      timedRead();
+    };
+    // `retryAt` is the box's time: measured against the box's clock.
+    id = setTimeout(read, Math.max(claudeRepair.retryAt - boxNowMs(), 0) + CLAUDE_INSTALL_POLL_MS);
+    return () => clearTimeout(id);
+  }, [claudeRepair, timedRead]);
 
   // `githubStatus()` refuses to cache an `unreachable` answer, and says why:
   // "caching one would outlive the outage that produced it and go on refusing
@@ -498,9 +577,6 @@ export default function CodingAgentSettingsPanel() {
       return fallback;
     }
   };
-
-  /** The setting write in flight, if any; the next one waits behind it. */
-  const writeChain = useRef<Promise<unknown>>(Promise.resolve());
 
   /**
    * One writer for every setting — the route takes any one field and answers
@@ -660,6 +736,36 @@ export default function CodingAgentSettingsPanel() {
     }
   };
 
+  /**
+   * The owner's Retry after the box failed to install a missing `claude`
+   * again. Its answer is the whole status, so it waits its turn on
+   * `writeChain` like a save: it settles on its own (it catches).
+   */
+  const retryQueued = useRef(false);
+  const retryClaudeInstall = (): Promise<unknown> => {
+    // One Retry in the queue at a time: a second press would start a second
+    // forced attempt the moment the first one failed.
+    if (retryQueued.current) return writeChain.current;
+    retryQueued.current = true;
+    const next = writeChain.current.then(async () => {
+      setBusy("claude-install");
+      setError(null);
+      try {
+        const res = await fetch("/setup-api/coding-agent/claude-install", { method: "POST" });
+        if (!res.ok) throw new Error(await readError(res, t("codingAgent.claudeInstallRetryFailed")));
+        setStatus(await res.json() as AgentStatus);
+        notifyCodingAgentChanged();
+      } catch (err) {
+        setError({ slot: "settings", message: err instanceof Error ? err.message : t("codingAgent.claudeInstallRetryFailed") });
+      } finally {
+        setBusy(null);
+        retryQueued.current = false;
+      }
+    });
+    writeChain.current = next;
+    return next;
+  };
+
   if (loading) {
     return (
       <div className="w-full" data-testid="coding-agent-settings-panel">
@@ -735,10 +841,30 @@ export default function CodingAgentSettingsPanel() {
         {/* A switch that is on over a harness that cannot run is the one
             state worth a sentence here; the app's header carries the full
             checklist. */}
-        {status?.enabled && readiness && !readiness.ready && readiness.problems.length > 0 && (
+        {/* Except while the box installs a missing `claude` again by itself
+            (TASK-3412): one calm line for that minute, and after a failed
+            attempt the sentence with a Retry beside it. */}
+        {status?.enabled && readiness && !readiness.ready && claudeInstalling && (
+          <div className="mt-3 flex items-center gap-2" data-testid="coding-agent-settings-claude-installing">
+            <span className="material-symbols-rounded text-[var(--text-muted)] animate-spin shrink-0" style={{ fontSize: 14 }} aria-hidden="true">progress_activity</span>
+            <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed" role="status">{t("codingAgent.claudeInstalling")}</p>
+          </div>
+        )}
+        {status?.enabled && readiness && !readiness.ready && !claudeInstalling && readiness.problems.length > 0 && (
           <p className="text-[11px] text-amber-400 mt-3 leading-relaxed" role="alert">
             {readiness.problems.join(" ")}
           </p>
+        )}
+        {status?.enabled && readiness && !readiness.ready && readiness.claudeRepair?.state === "failed" && (
+          <button
+            type="button"
+            onClick={() => void retryClaudeInstall()}
+            disabled={busy === "claude-install"}
+            data-testid="coding-agent-settings-claude-retry"
+            className={`${SMALL_BUTTON} mt-2`}
+          >
+            {busy === "claude-install" ? t("codingAgent.claudeInstallRetrying") : t("codingAgent.claudeInstallRetry")}
+          </button>
         )}
 
         {/* Where work goes when the assistant does not name a project. The

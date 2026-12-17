@@ -297,6 +297,15 @@ describe("a team the owner stopped", () => {
     await ok("coding_team_run", { goal: "Build the invoice app", directory: "invoice", user_asked_again: false });
     expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/team", { goal: "Build the invoice app", directory: "invoice" }, expect.anything());
   });
+
+  it("splits input_files into the list every run of the team is given, as coding_agent_run does, and sends none when none were named (TASK-3483)", async () => {
+    apiPost.mockResolvedValue({ started: true, team: { ...TEAM, status: "planning", tasks: [] } });
+    await ok("coding_team_run", { goal: "Build the invoice app", directory: "invoice", input_files: "/m/a.png, /elsewhere/b.png" });
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/team", { goal: "Build the invoice app", directory: "invoice", inputs: ["/m/a.png", "/elsewhere/b.png"] }, expect.anything());
+    await ok("coding_team_run", { goal: "Build the invoice app", directory: "invoice", input_files: " , " });
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/team", { goal: "Build the invoice app", directory: "invoice" }, expect.anything());
+    expect(harness().get("coding_team_run").shape.input_files).toBeDefined();
+  });
 });
 
 describe("coding_team_status — shape, lead and figures (TASK-1099)", () => {

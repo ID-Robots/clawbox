@@ -101,6 +101,18 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.notReady": "Not ready: {what}",
   "codingAgent.harnessRetrying": "Checking…",
   "codingAgent.harnessRetryFailed": "The ClawBox could not be asked to try the harness again.",
+  // A box whose `claude` went missing installs it again by itself
+  // (TASK-3412): the calm line while that runs, then — if it failed — why,
+  // after "Claude Code · ", and the way to try again now.
+  "codingAgent.claudeInstalling": "Installing the coding tool, about a minute…",
+  "codingAgent.claudeInstallFailed": "could not be installed: {reason}",
+  "codingAgent.claudeInstallReasonDownload": "the download did not get through",
+  "codingAgent.claudeInstallReasonRefused": "the download was not the installer (it may not be offered in this region)",
+  "codingAgent.claudeInstallReasonInstaller": "the installer stopped with an error",
+  "codingAgent.claudeInstallReasonMissing": "the installer finished, but the tool is still missing",
+  "codingAgent.claudeInstallRetry": "Retry",
+  "codingAgent.claudeInstallRetrying": "Starting…",
+  "codingAgent.claudeInstallRetryFailed": "The ClawBox could not be asked to install the coding tool again.",
   // WHICH ACCOUNT PAYS for a run: the box's own ClawBox AI plan, or the
   // owner's Anthropic access. The two provider names are product names and
   // stay as they are in every locale; everything around them is translated.

@@ -582,6 +582,15 @@ export const bg: Record<string, string> = {
   "codingAgent.notReady": "Не е готово: {what}",
   "codingAgent.harnessRetrying": "Проверка…",
   "codingAgent.harnessRetryFailed": "ClawBox не можа да бъде помолена да опита отново.",
+  "codingAgent.claudeInstalling": "Инсталира се инструментът за програмиране, около минута…",
+  "codingAgent.claudeInstallFailed": "не можа да бъде инсталиран: {reason}",
+  "codingAgent.claudeInstallReasonDownload": "изтеглянето не премина",
+  "codingAgent.claudeInstallReasonRefused": "изтегленото не беше инсталаторът (може да не се предлага в този регион)",
+  "codingAgent.claudeInstallReasonInstaller": "инсталаторът спря с грешка",
+  "codingAgent.claudeInstallReasonMissing": "инсталаторът приключи, но инструментът все още липсва",
+  "codingAgent.claudeInstallRetry": "Опитай отново",
+  "codingAgent.claudeInstallRetrying": "Стартиране…",
+  "codingAgent.claudeInstallRetryFailed": "ClawBox не можа да бъде помолена да инсталира инструмента за програмиране отново.",
   // Коя сметка плаща за изпълнение: планът на самия ClawBox, или акаунтът на
   // собственика в Anthropic. Двете имена на доставчици са продуктови и остават непреведени.
   "codingAgent.providerLabel": "Свързани доставчици",

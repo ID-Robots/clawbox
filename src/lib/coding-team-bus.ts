@@ -76,7 +76,8 @@ export type TeamMessage =
   /** The system replaces a task's acceptance record — a drafted list copied on, a reviewer's or checker's results (setTaskAcceptance). */
   | { type: "acceptance"; task_id: string; acceptance: RunAcceptance; note?: string }
   | { type: "final_review"; verdict: "accepted" | "rejected"; notes: string }
-  | { type: "alert"; reason: string; task_id?: string }
+  /** `input_missing`: a worker's given file was not there (TASK-3483) — kept on the record, never counted toward MAX_ALERTS. */
+  | { type: "alert"; reason: string; task_id?: string; input_missing?: boolean }
   /** A guardrail line that is not an alert (postNote): the system's only. */
   | { type: "note"; text: string; task_id?: string; read_only_refusals?: number }
   /**
@@ -182,6 +183,7 @@ export function validateMessage(m: unknown): string | null {
       return null;
     case "alert":
       if (typeof msg.reason !== "string" || !msg.reason.trim()) return "An alert needs a reason.";
+      if (msg.input_missing !== undefined && typeof msg.input_missing !== "boolean") return "input_missing is true or false.";
       return null;
     case "note":
       if (typeof msg.text !== "string" || !msg.text.trim()) return "A note needs its text.";
@@ -250,7 +252,7 @@ export class TeamBus {
         case "pr": recordTeamPr(this.board, actor, message.pr, message.note); break;
         case "acceptance": task = setTaskAcceptance(this.board, actor, message.task_id, message.acceptance, message.note); break;
         case "final_review": recordFinalReview(this.board, actor, message.verdict, message.notes); break;
-        case "alert": raiseAlert(this.board, actor, message.reason, message.task_id); break;
+        case "alert": raiseAlert(this.board, actor, message.reason, message.task_id, message.input_missing === true); break;
         case "note": postNote(this.board, actor, message.text, message.task_id, message.read_only_refusals); break;
         case "message": postMessage(this.board, actor, message); break;
       }

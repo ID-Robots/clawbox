@@ -12,7 +12,7 @@
  * search reached it directly and could not wake it).
  */
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import MemoryShardWizard from "@/components/MemoryShardWizard";
 import { clawkeepTranslations } from "@/lib/clawkeep-translations";
 
@@ -34,7 +34,7 @@ let posts: { url: string; body: unknown; signal?: AbortSignal | null }[] = [];
  */
 type Plan = "flash" | "pro" | "free" | "none";
 
-function stub(opts: { modelPresent?: boolean; indexStatus?: number; pullHangs?: boolean; pullFails?: boolean; pullTruncated?: boolean; plan?: Plan; provider?: unknown; holdProvider?: Promise<void> } = {}) {
+function stub(opts: { modelPresent?: boolean; localOffered?: boolean; indexStatus?: number; pullHangs?: boolean; pullFails?: boolean; pullTruncated?: boolean; plan?: Plan; provider?: unknown; holdProvider?: Promise<void> } = {}) {
   posts = [];
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = input.toString();
@@ -63,7 +63,11 @@ function stub(opts: { modelPresent?: boolean; indexStatus?: number; pullHangs?: 
       return opts.provider === undefined ? json({ error: "not here" }, 404) : json(opts.provider);
     }
     if (url.startsWith("/setup-api/embed/status")) {
-      return json({ supported: true, installed: !!opts.modelPresent, model: "qwen3-embedding-0.6b", engine: "llama.cpp" });
+      return json({
+        supported: true, installed: !!opts.modelPresent, model: "qwen3-embedding-0.6b", engine: "llama.cpp",
+        // A cloud VM (TASK-3413) says no model on the box is offered; unset, a server that predates the field.
+        ...(opts.localOffered === undefined ? {} : { localOffered: opts.localOffered }),
+      });
     }
     if (url === "/setup-api/embed/install" && init?.method === "POST") {
       posts.push({ url, body: null, signal: init.signal });
@@ -464,5 +468,129 @@ describe("MemoryShardWizard", () => {
     expect(pull?.signal?.aborted).toBe(true);
     expect(done).not.toHaveBeenCalled();
     expect(posts.find((p) => p.url === "/setup-api/clawkeep/memory/provider")).toBeUndefined();
+  });
+});
+
+describe("MemoryShardWizard on a cloud VM (TASK-3413)", () => {
+  const CLOUD_VM = "localModels.embed.unavailable.cloudVm";
+  const vmRows = [
+    { id: "qwen3-embedding-0.6b", active: true, installed: false, available: false, reason: "cloud_vm" },
+    { id: "qwen3-embedding-4b", active: false, installed: false, available: false, reason: "cloud_vm" },
+  ];
+
+  async function atProvision(localOffered: boolean, provider: unknown) {
+    stub({ localOffered, provider });
+    const done = vi.fn();
+    render(<MemoryShardWizard onDone={done} />);
+    await leaveIntro();
+    fireEvent.click(screen.getByTestId("memory-shard-next-schedule"));
+    fireEvent.click(screen.getByTestId("memory-shard-next-provision"));
+    await waitFor(() => expect(screen.getByTestId("memory-shard-index-now")).not.toBeDisabled());
+    return done;
+  }
+
+  it("never calls the download on the local path: it says the one line and stops", async () => {
+    // No plan: the cloud cannot be picked, so the wizard is on the local path.
+    const done = await atProvision(false, { source: "local", cloudSupported: true, cloudAvailable: false, cloudReason: "plan", localInstalled: false, localModels: vmRows });
+    expect(screen.queryByTestId("memory-shard-source-local")).toBeNull();
+    expect(screen.getByTestId("memory-shard-source-hint")).toHaveTextContent(CLOUD_VM);
+    fireEvent.click(screen.getByTestId("memory-shard-index-now"));
+    expect(await screen.findByText(CLOUD_VM)).toBeInTheDocument();
+    expect(posts.find((p) => p.url === "/setup-api/embed/install")).toBeUndefined();
+    expect(posts.find((p) => p.url === "/setup-api/clawkeep/memory/provider")).toBeUndefined();
+    expect(posts.find((p) => p.url === "/setup-api/clawkeep/memory/enable")).toBeUndefined();
+    expect(done).not.toHaveBeenCalled();
+    expect(clawkeepTranslations.en[CLOUD_VM]).toMatch(/real ClawBox/);
+  });
+
+  it("says nothing can be set up there when the cloud cannot be picked either, never the body that promises the model on this box", async () => {
+    const BODY_UNAVAILABLE = "clawkeep.memory.setup.provisionBodyUnavailable";
+    await atProvision(false, { source: "local", cloudSupported: true, cloudAvailable: false, cloudReason: "plan", localInstalled: false, localModels: vmRows });
+    expect(screen.getByTestId("memory-shard-provision-body").textContent).toBe(BODY_UNAVAILABLE);
+    // The hint under it keeps its own line, so the screen never says it twice.
+    expect(screen.getByTestId("memory-shard-source-hint")).toHaveTextContent(CLOUD_VM);
+    for (const table of Object.values(clawkeepTranslations) as Record<string, string>[]) {
+      expect(table[BODY_UNAVAILABLE]).toBeTruthy();
+      expect(table[BODY_UNAVAILABLE]).not.toBe(table[CLOUD_VM]);
+    }
+  });
+
+  it("reads again where the model may run on Retry, so the open wizard picks up a cloud that answers later", async () => {
+    const provider: Record<string, unknown> = { source: "local", cloudSupported: true, cloudAvailable: false, cloudReason: "route_unavailable", localInstalled: false, localModels: vmRows };
+    await atProvision(false, provider);
+    expect(screen.getByTestId("memory-shard-source-cloud")).toBeDisabled();
+    // A read that fails keeps the last answer: still a cloud VM, nothing on the box offered.
+    provider.source = "neither";
+    fireEvent.click(screen.getByTestId("memory-shard-source-retry"));
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([u]) => u.toString() === "/setup-api/clawkeep/memory/provider")).toHaveLength(2));
+    // Nothing on screen marks a read that failed: give it time to land first.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    expect(screen.getByTestId("memory-shard-source-retry")).toBeInTheDocument();
+    expect(screen.queryByTestId("memory-shard-source-local")).toBeNull();
+    expect(screen.getByTestId("memory-shard-provision-body").textContent).toBe("clawkeep.memory.setup.provisionBodyUnavailable");
+    // The cloud answers now.
+    Object.assign(provider, { source: "local", cloudAvailable: true, cloudReason: undefined });
+    fireEvent.click(screen.getByTestId("memory-shard-source-retry"));
+    await waitFor(() => expect(screen.getByTestId("memory-shard-source-cloud")).toHaveAttribute("aria-checked", "true"));
+    expect(screen.getByTestId("memory-shard-source-cloud")).not.toBeDisabled();
+    expect(screen.queryByTestId("memory-shard-source-cloud-unavailable")).toBeNull();
+    expect(screen.queryByTestId("memory-shard-source-retry")).toBeNull();
+  });
+
+  it("says the cloud did not answer without pointing at a model on the box, which is not offered there", async () => {
+    const ROUTE_DOWN_VM = "clawkeep.memory.embedder.cloudRouteDownCloudVm";
+    await atProvision(false, { source: "local", cloudSupported: true, cloudAvailable: false, cloudReason: "route_unavailable", localInstalled: false, localModels: vmRows });
+    expect(screen.getByTestId("memory-shard-source-cloud-unavailable").textContent).toBe(ROUTE_DOWN_VM);
+    for (const table of Object.values(clawkeepTranslations) as Record<string, string>[]) {
+      // The note a box with its own model shows, less what it says of that model.
+      expect(table[ROUTE_DOWN_VM]).toBeTruthy();
+      expect(table["clawkeep.memory.embedder.cloudRouteDown"].startsWith(table[ROUTE_DOWN_VM].slice(0, -1))).toBe(true);
+      expect(table[ROUTE_DOWN_VM].length).toBeLessThan(table["clawkeep.memory.embedder.cloudRouteDown"].length);
+    }
+  });
+
+  it("runs on the ClawBox AI cloud there, with the line beside it and no download", async () => {
+    const done = await atProvision(false, { source: "local", cloudSupported: true, cloudAvailable: true, localInstalled: false, localModels: vmRows });
+    expect(screen.getByTestId("memory-shard-source-cloud")).toHaveAttribute("aria-checked", "true");
+    expect(screen.queryByTestId("memory-shard-source-local")).toBeNull();
+    expect(screen.getByTestId("memory-shard-source-local-not-offered")).toHaveTextContent(CLOUD_VM);
+    fireEvent.click(screen.getByTestId("memory-shard-index-now"));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(posts.find((p) => p.url === "/setup-api/embed/install")).toBeUndefined();
+    expect(posts.find((p) => p.url === "/setup-api/clawkeep/memory/provider")?.body).toEqual({ source: "cloud" });
+  });
+
+  const BODY_CLOUD = "clawkeep.memory.setup.provisionBodyCloud";
+  const BODY_CLOUD_ONLY = "clawkeep.memory.setup.provisionBodyCloudOnly";
+  const SWITCH_SENTENCE = "You can switch to the model on this box in Settings at any time.";
+
+  it("never promises a switch to the model on this box there, which the same screen says is not offered", async () => {
+    await atProvision(false, { source: "local", cloudSupported: true, cloudAvailable: true, localInstalled: false, localModels: vmRows });
+    expect(screen.getByTestId("memory-shard-provision-body").textContent).toBe(BODY_CLOUD_ONLY);
+    expect(clawkeepTranslations.en[BODY_CLOUD_ONLY]).not.toContain(SWITCH_SENTENCE);
+    // The same body in every language, less its last sentence.
+    const locales = Object.values(clawkeepTranslations) as Record<string, string>[];
+    expect(locales).toHaveLength(10);
+    for (const table of locales) {
+      expect(table[BODY_CLOUD_ONLY]).toBeTruthy();
+      expect(table[BODY_CLOUD].startsWith(table[BODY_CLOUD_ONLY])).toBe(true);
+      // Ends on a full stop, and what it leaves out is one sentence.
+      expect(table[BODY_CLOUD_ONLY]).toMatch(/[.。]$/);
+      expect(table[BODY_CLOUD].slice(table[BODY_CLOUD_ONLY].length)).toMatch(/^ ?[^.。 ][^.。]*[.。]$/);
+    }
+  });
+
+  it("keeps that sentence on a physical box, where the model on the box is offered", async () => {
+    await atProvision(true, { source: "local", cloudSupported: true, cloudAvailable: true, localInstalled: false });
+    expect(screen.getByTestId("memory-shard-provision-body").textContent).toBe(BODY_CLOUD);
+    expect(clawkeepTranslations.en[BODY_CLOUD]).toContain(SWITCH_SENTENCE);
+  });
+
+  it("downloads on the local path as before on a physical box", async () => {
+    const done = await atProvision(true, { source: "local", cloudSupported: true, cloudAvailable: false, cloudReason: "plan", localInstalled: false });
+    expect(screen.getByTestId("memory-shard-source-local")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("memory-shard-index-now"));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(posts.find((p) => p.url === "/setup-api/embed/install")).toBeDefined();
   });
 });

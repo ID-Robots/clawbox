@@ -594,6 +594,15 @@ export const de: Record<string, string> = {
   "codingAgent.notReady": "Nicht bereit: {what}",
   "codingAgent.harnessRetrying": "Wird geprüft…",
   "codingAgent.harnessRetryFailed": "Die ClawBox konnte nicht aufgefordert werden, das Harness erneut zu versuchen.",
+  "codingAgent.claudeInstalling": "Das Coding-Werkzeug wird installiert, etwa eine Minute…",
+  "codingAgent.claudeInstallFailed": "konnte nicht installiert werden: {reason}",
+  "codingAgent.claudeInstallReasonDownload": "der Download kam nicht durch",
+  "codingAgent.claudeInstallReasonRefused": "der Download war nicht das Installationsprogramm (es wird in dieser Region möglicherweise nicht angeboten)",
+  "codingAgent.claudeInstallReasonInstaller": "das Installationsprogramm brach mit einem Fehler ab",
+  "codingAgent.claudeInstallReasonMissing": "das Installationsprogramm ist fertig, aber das Werkzeug fehlt noch",
+  "codingAgent.claudeInstallRetry": "Erneut versuchen",
+  "codingAgent.claudeInstallRetrying": "Wird gestartet…",
+  "codingAgent.claudeInstallRetryFailed": "Die ClawBox konnte nicht aufgefordert werden, das Coding-Werkzeug erneut zu installieren.",
   // Welches Konto einen Lauf bezahlt: der eigene Plan dieser ClawBox oder der
   // Anthropic-Zugang des Besitzers. Die beiden Anbieternamen sind Produktnamen
   // und bleiben unübersetzt.

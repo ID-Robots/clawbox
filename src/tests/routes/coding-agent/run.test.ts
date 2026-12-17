@@ -9,6 +9,9 @@
  * it answers 202 at once rather than waiting for the run, and that it labels
  * who asked — the owner's cookie or the agent's bearer.
  */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installSessionFixture, type SessionFixture } from "@/tests/helpers/session";
 import { saveEnv } from "@/tests/helpers/env";
@@ -17,9 +20,11 @@ const startRun = vi.hoisted(() => vi.fn());
 // The route starts through the queue (startOrQueueRun); a start it does not
 // queue is the start the cases below script on `startRun`.
 const startOrQueueRun = vi.hoisted(() => vi.fn());
+// The run records on the box (a refused hand-off keeps a folder a held run names): none unless a case says so.
+const listRuns = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/coding-agent", async () => {
   const actual = await vi.importActual<typeof import("@/lib/coding-agent")>("@/lib/coding-agent");
-  return { ...actual, startRun, startOrQueueRun };
+  return { ...actual, startRun, startOrQueueRun, listRuns };
 });
 
 // The owner's-stop hold (coding-team.ts ownerStopRefusal, tested there):
@@ -79,6 +84,7 @@ beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
   startRun.mockResolvedValue(RUN);
+  listRuns.mockReturnValue([]);
   hold.ownerStopWorkForRun.mockImplementation(async (input: { task: string; resumeRunId: string | null }) => ({ directory: "/home/clawbox/clawbox/data/code-projects/site", text: input.task, runId: input.resumeRunId }));
   hold.ownerStopRefusal.mockReturnValue(null);
   chat.findChatOrigin.mockResolvedValue(null);
@@ -198,6 +204,66 @@ describe("a hand-off from the local chat model (TASK-3583)", () => {
     // Under the local-only AI lock: an explicit local run in a folder the box has reaches the local runner.
     expect((await POST(req({ auth: "bearer", body: { task: "Build a cube", provider: "local", directory: "site" } }))).status).toBe(202);
     expect(startRun).toHaveBeenLastCalledWith(expect.objectContaining({ provider: "local", directory: "site" }));
+  });
+
+  describe("the folder it made (TASK-3614)", () => {
+    let base: string;
+    let made: string;
+    const ask = () => POST(req({ auth: "bearer", body: { task: "Build a cube" } }));
+    beforeEach(() => {
+      base = fs.mkdtempSync(path.join(os.tmpdir(), "handoff-folder-"));
+      made = path.join(base, "build-a-cube");
+      fs.mkdirSync(made);
+      handoff.chatOnLocalModel.mockResolvedValue(true);
+      handoff.settleLocalHandoff.mockResolvedValue({ ok: true, projectId: null, directory: made, provider: "clawbox-ai", model: undefined, madeFolder: made });
+    });
+    afterEach(() => {
+      fs.rmSync(base, { recursive: true, force: true });
+    });
+
+    it("is removed while empty when the run is refused", async () => {
+      startRun.mockRejectedValueOnce(new CodingAgentError("disabled", "The coding agent is switched off."));
+      expect((await ask()).status).toBe(409);
+      expect(fs.existsSync(made)).toBe(false);
+    });
+
+    it("is removed when the owner's stop holds the run", async () => {
+      hold.ownerStopRefusal.mockReturnValueOnce({ message: "The owner stopped a coding team on this work.", kind: "busy", code: "owner_stopped" });
+      expect(await (await ask()).json()).toMatchObject({ code: "owner_stopped" });
+      expect(startRun).not.toHaveBeenCalled();
+      expect(fs.existsSync(made)).toBe(false);
+    });
+
+    it("is kept once something is in it", async () => {
+      fs.writeFileSync(path.join(made, "index.html"), "<p>hi</p>");
+      startRun.mockRejectedValueOnce(new CodingAgentError("disabled", "The coding agent is switched off."));
+      expect((await ask()).status).toBe(409);
+      expect(fs.existsSync(path.join(made, "index.html"))).toBe(true);
+    });
+
+    it("is kept for a run that was admitted, started or queued", async () => {
+      expect((await ask()).status).toBe(202);
+      startOrQueueRun.mockResolvedValueOnce({ run: { ...RUN, status: "queued", directory: made }, queued: true });
+      expect(await (await ask()).json()).toMatchObject({ queued: true });
+      expect(fs.existsSync(made)).toBe(true);
+    });
+
+    it("is kept when a run another request queued names it", async () => {
+      listRuns.mockReturnValue([{ ...RUN, id: "run-q2x7p4ab", status: "queued", directory: made }]);
+      startRun.mockRejectedValueOnce(new CodingAgentError("invalid", "That experience block is malformed."));
+      expect((await ask()).status).toBe(400);
+      expect(fs.existsSync(made)).toBe(true);
+    });
+  });
+
+  it("answers a named account that is not ready as the start's readiness check does: 409 not_ready (TASK-3614)", async () => {
+    handoff.chatOnLocalModel.mockResolvedValue(true);
+    handoff.settleLocalHandoff.mockResolvedValue({ ok: false, error: "Your Anthropic account is not connected.", code: "not_ready" });
+    const res = await POST(req({ auth: "bearer", body: { task: "Build a cube", provider: "anthropic" } }));
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body).toEqual({ error: "Your Anthropic account is not connected.", kind: "not_ready" });
+    expect(startRun).not.toHaveBeenCalled();
   });
 
   it("answers a hand-off that fails on the disk with a JSON 500, before any run", async () => {

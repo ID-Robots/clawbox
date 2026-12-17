@@ -35,7 +35,10 @@ const h = vi.hoisted(() => ({
   stopped: true,
   /** The local-only AI lock (TASK-2501). */
   locked: false,
+  /** /etc/clawbox/cloud-vm.env says CLAWBOX_CLOUD_VM=1 (TASK-3413). */
+  cloudVm: false,
 }));
+vi.mock("@/lib/cloud-vm", () => ({ isCloudVm: async () => h.cloudVm }));
 vi.mock("@/lib/ai-cloud-lock", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ai-cloud-lock")>()),
   isCloudAiLocked: async () => h.locked,
@@ -154,7 +157,7 @@ afterAll(() => {
 });
 
 beforeEach(() => {
-  Object.assign(h, { person: false, enabled: true, extraPaths: [], placement: "local", cloudAvailable: true, localInstalled: true, fourB: "absent", resolvedMode: "incremental", stopped: true, locked: false });
+  Object.assign(h, { person: false, enabled: true, extraPaths: [], placement: "local", cloudAvailable: true, localInstalled: true, fourB: "absent", resolvedMode: "incremental", stopped: true, locked: false, cloudVm: false });
   for (const fn of [...Object.values(lib), ...Object.values(shard), refreshScheduler]) fn.mockClear();
 });
 
@@ -411,6 +414,30 @@ describe("the provider", () => {
     expect((await res.json()).kind).toBe("local_not_installed");
     expect(shard.switchToLocalEmbeddings).not.toHaveBeenCalled();
     expect(shard.switchToCloudEmbeddings).not.toHaveBeenCalled();
+  });
+});
+
+describe("the provider on a cloud VM (TASK-3413)", () => {
+  it("refuses the assistant the model on the box with the reason, never a download hint", async () => {
+    Object.assign(h, { cloudVm: true, placement: "cloud", localInstalled: false });
+    const { provider } = await routes();
+    for (const body of [{ source: "local", confirm: true }, { source: "local", localModel: "qwen3-embedding-0.6b", confirm: true }]) {
+      const res = await provider.POST(req("POST", "/provider", body));
+      expect(res.status).toBe(409);
+      const out = await res.json();
+      expect(out).toMatchObject({ kind: "local_model_unavailable", reason: "cloud_vm" });
+      expect(out.error).toMatch(/needs the real ClawBox/);
+      expect(out.error).not.toMatch(/download|On this box/i);
+    }
+    expect(shard.switchToLocalEmbeddings).not.toHaveBeenCalled();
+  });
+
+  it("on a physical box still points the assistant at the owner's download", async () => {
+    Object.assign(h, { placement: "cloud", localInstalled: false });
+    const { provider } = await routes();
+    const res = await provider.POST(req("POST", "/provider", { source: "local", confirm: true }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).kind).toBe("local_not_installed");
   });
 });
 
