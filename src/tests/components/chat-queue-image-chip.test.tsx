@@ -28,6 +28,8 @@ const socket = () => sockets[sockets.length - 1] ?? null;
 const revoked: string[] = [];
 let nextBlobId = 0;
 let nextStaged = 0;
+/** Tabs closed on another device: once set, the box answers its tab list without them. */
+let closedElsewhere: string[] | null = null;
 
 function assistantMessage(text: string, timestamp: number) {
   return { role: "assistant", content: [{ type: "text", text }], timestamp };
@@ -74,8 +76,14 @@ class FakeGatewayWs {
 }
 
 function installFetch() {
-  vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+  vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
+    if (url.includes("/setup-api/chat/tabs") && closedElsewhere) {
+      const gone = closedElsewhere;
+      const body = JSON.parse(String(init?.body ?? "{}")) as { upsert?: Array<{ key: string }> };
+      const tabs = (body.upsert ?? []).filter((tb) => !gone.includes(tb.key));
+      return { ok: true, status: 200, json: async () => ({ tabs }) };
+    }
     if (url.includes("/setup-api/gateway/ws-config")) {
       return { ok: true, status: 200, json: async () => ({ token: "t", wsUrl: "ws://localhost/gw" }) };
     }
@@ -133,6 +141,46 @@ async function pasteImage(textarea: HTMLElement) {
   await waitFor(() => expect(screen.getByTestId("chat-attachments").querySelector("img")).toBeTruthy());
 }
 
+const tabKeys = () => screen.getAllByTestId("chat-tab").map((el) => el.getAttribute("data-session-key"));
+const activeTabKey = () =>
+  screen.getAllByTestId("chat-tab").find((el) => el.getAttribute("aria-selected") === "true")?.getAttribute("data-session-key");
+const queuedSrc = () => screen.getByTestId("chat-queued-send").querySelector("img")?.getAttribute("src");
+
+/** The +: a new tab, now the one on screen. */
+async function openNewTab(): Promise<string> {
+  const plus = screen.getByTestId("chat-new-tab");
+  await waitFor(() => expect(plus).not.toBeDisabled());
+  fireEvent.click(plus);
+  await waitFor(() => expect(activeTabKey()).not.toBe(SESSION));
+  return activeTabKey() as string;
+}
+
+async function showTab(key: string) {
+  fireEvent.click(screen.getAllByTestId("chat-tab").find((el) => el.getAttribute("data-session-key") === key)!);
+  await waitFor(() => expect(activeTabKey()).toBe(key));
+  await flush();
+}
+
+/** Main runs with a queued image (blob:preview-1); a second tab runs with one too (blob:preview-2) and is on screen. */
+async function twoTabsWithQueuedImages() {
+  const { textarea } = await mountWithRunInFlight();
+  await pasteImage(textarea);
+  fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+  await screen.findByTestId("chat-queued-send");
+
+  const tab = await openNewTab();
+  await flush();
+  const input = screen.getByRole("textbox");
+  fireEvent.change(input, { target: { value: "a second question" } });
+  fireEvent.keyDown(input, { key: "Enter", shiftKey: false });
+  await waitFor(() => expect(chatSends()).toHaveLength(2));
+  expect(chatSends()[1].sessionKey).toBe(tab);
+  await pasteImage(input);
+  fireEvent.keyDown(input, { key: "Enter", shiftKey: false });
+  await waitFor(() => expect(queuedSrc()).toBe("blob:preview-2"));
+  return tab;
+}
+
 describe("queued chat message with a pasted image (TASK-3643)", () => {
   beforeEach(() => {
     sent.length = 0;
@@ -140,6 +188,7 @@ describe("queued chat message with a pasted image (TASK-3643)", () => {
     revoked.length = 0;
     nextBlobId = 0;
     nextStaged = 0;
+    closedElsewhere = null;
     resetHarnessCache();
     window.localStorage.clear();
     Element.prototype.scrollIntoView = vi.fn();
@@ -215,5 +264,52 @@ describe("queued chat message with a pasted image (TASK-3643)", () => {
 
     unmount();
     expect(revoked).toContain("blob:preview-1");
+  });
+
+  it("releases the queued thumbnail of the tab on screen when that tab is closed", async () => {
+    await twoTabsWithQueuedImages();
+    expect(revoked).toEqual([]);
+
+    fireEvent.click(screen.getByTestId("chat-tab-close"));
+    await waitFor(() => expect(tabKeys()).toEqual([SESSION]));
+    await flush();
+
+    // The closed tab's picture goes now, not when the chat unmounts; main's
+    // queued one is on screen again and stays.
+    await waitFor(() => expect(revoked).toContain("blob:preview-2"));
+    expect(revoked).not.toContain("blob:preview-1");
+    expect(queuedSrc()).toBe("blob:preview-1");
+  });
+
+  it("releases the queued thumbnail of a background tab closed on another device, though the queue on screen is unchanged", async () => {
+    const tab = await twoTabsWithQueuedImages();
+    await showTab(SESSION);
+    expect(queuedSrc()).toBe("blob:preview-1");
+    expect(revoked).toEqual([]);
+
+    closedElsewhere = [tab];
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(tabKeys()).toEqual([SESSION]));
+    await flush();
+
+    await waitFor(() => expect(revoked).toContain("blob:preview-2"));
+    expect(revoked).not.toContain("blob:preview-1");
+    expect(queuedSrc()).toBe("blob:preview-1");
+  });
+
+  it("keeps a queued thumbnail alive across a switch to another tab and back", async () => {
+    const { textarea } = await mountWithRunInFlight();
+    await pasteImage(textarea);
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(queuedSrc()).toBe("blob:preview-1"));
+
+    await openNewTab();
+    await flush();
+    expect(screen.queryByTestId("chat-queued-send")).toBeNull();
+    expect(revoked).not.toContain("blob:preview-1");
+
+    await showTab(SESSION);
+    expect(queuedSrc()).toBe("blob:preview-1");
+    expect(revoked).not.toContain("blob:preview-1");
   });
 });

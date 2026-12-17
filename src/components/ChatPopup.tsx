@@ -2183,6 +2183,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // its running one. Restored when the tab is shown again, so text typed for
   // one conversation is never sent into another.
   const tabStashRef = useRef<Map<string, { input: string; queuedSends: QueuedSend[]; attachments: ChatAttachment[]; runId: string | null; voiceTurnKey: string | null; askedTurnKey: string | null; turn?: TurnLine | null }>>(new Map())
+  // Bumped when a closed tab's stash is dropped: the queued-thumbnail sweep
+  // runs again on it, since the queue on screen need not change at all.
+  const [droppedStashes, setDroppedStashes] = useState(0)
   // A run that died in a background tab leaves NOTHING in the transcript to
   // explain itself — the error line is client-side only. It is kept here when
   // the terminal event goes by and handed over when the tab is next shown.
@@ -2330,6 +2333,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         tabErrorsRef.current.delete(key)
         busyKeysRef.current.delete(key)
       }
+      setDroppedStashes(n => n + 1)
       setBusyKeys(new Set(busyKeysRef.current))
       setUnreadKeys(prev => gone.some(k => prev.has(k)) ? new Set([...prev].filter(k => !gone.includes(k))) : prev)
     }
@@ -4657,9 +4661,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // The neighbour on the left, else the one that slid into its place, else main.
       const next = remaining[idx - 1]?.key ?? remaining[idx]?.key ?? mainSessionKeyRef.current
       void switchSession(next).then(dispose)
+      // On its way out switchSession has just stashed this tab again, queued
+      // turns and all; nothing would ever take that copy back out.
+      tabStashRef.current.delete(key)
     } else {
       void dispose()
     }
+    setDroppedStashes(n => n + 1)
   }, [tabs, switchSession, adapter, markTabsDirty, noteConversationModel])
 
   // A new tab is named after the first thing the owner says in it, once —
@@ -7054,7 +7062,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     for (const [key, stash] of tabStashRef.current) if (key !== sessionKeyRef.current) hold(stash.queuedSends)
     revokePreviews([...queuedPreviewUrlsRef.current].filter(url => !live.has(url)).map(previewUrl => ({ previewUrl })))
     queuedPreviewUrlsRef.current = live
-  }, [queuedSends])
+  }, [queuedSends, droppedStashes])
   useEffect(() => () => {
     revokePreviews([...queuedPreviewUrlsRef.current].map(previewUrl => ({ previewUrl })))
   }, [])
