@@ -27,7 +27,7 @@ import { cookieClaims, hasOwnerSession, personSession } from "@/lib/owner-sessio
 import { APP_PROXY_NEXT_URL_HEADER } from "@/lib/app-window";
 import { getSessionGeneration, getSessionSigningSecret, getSystemUsername } from "@/lib/auth";
 import { get as configGet } from "@/lib/config-store";
-import { USERS_CONFIG_KEY, parseUserRegistry, registryVersions } from "@/lib/session-identity";
+import { PAIRED_DEVICES_CONFIG_KEY, USERS_CONFIG_KEY, pairedDeviceIds, parseUserRegistry, registryVersions } from "@/lib/session-identity";
 import { APP_TOKEN_MARK, mintAppToken, splitAppTokenPath, verifyAppToken } from "../../../../../scripts/app-proxy-token.js";
 import { frameCaptureGuestTransform } from "@/lib/screenshot/frame-capture-guest";
 
@@ -163,6 +163,7 @@ async function validAppToken(token: string, id: string): Promise<boolean> {
     sessionGen: await getSessionGeneration(),
     owner,
     users: registryVersions(parseUserRegistry(await configGet(USERS_CONFIG_KEY), owner)),
+    devices: pairedDeviceIds(await configGet(PAIRED_DEVICES_CONFIG_KEY)),
   }) !== null;
 }
 

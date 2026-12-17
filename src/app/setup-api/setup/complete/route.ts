@@ -2,7 +2,8 @@ export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
 import { setMany } from "@/lib/config-store";
-import { getSessionSigningSecret, createSessionCookie, getSessionGeneration } from "@/lib/auth";
+import { getSessionSigningSecret, createSessionCookie, getSessionGeneration, getSystemUsername } from "@/lib/auth";
+import { cookieClaims } from "@/lib/owner-session";
 import { requireSession } from "@/lib/route-auth";
 import { applyDeferredLanguagePersona, retireOnboardingRitual } from "@/lib/language-persona";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -55,7 +56,9 @@ export async function POST(request: Request) {
     try {
       const secret = await getSessionSigningSecret();
       const gen = await getSessionGeneration();
-      const cookie = createSessionCookie(86400, secret, gen); // 24h session, current generation
+      // A paired phone's cookie keeps its device (TASK-3703), so Revoke still ends it.
+      const pd = (await cookieClaims(request, gen))?.pd;
+      const cookie = createSessionCookie(86400, secret, gen, typeof pd === "string" ? { u: getSystemUsername(), pd } : undefined); // 24h session, current generation
       res.cookies.set("clawbox_session", cookie, {
         httpOnly: true,
         sameSite: "lax",

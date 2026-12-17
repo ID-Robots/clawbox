@@ -98,8 +98,12 @@ function requestIsHttps(req: Request): boolean {
   }
 }
 
-/** The seconds this request's own session has left (at least a minute), read from its verified cookie. */
-async function secondsLeft(req: Request, secret: string): Promise<number> {
+/**
+ * The seconds this request's own session has left (at least a minute), read
+ * from its verified cookie, and the paired phone it belongs to, if any
+ * (TASK-3703): the re-minted cookie keeps it, so Revoke still ends it.
+ */
+async function sessionLeft(req: Request, secret: string): Promise<{ seconds: number; pd?: string }> {
   const raw = /(?:^|;\s*)clawbox_session=([^;]*)/.exec(req.headers.get("cookie") ?? "")?.[1];
   let cookie = raw ?? "";
   try {
@@ -107,9 +111,10 @@ async function secondsLeft(req: Request, secret: string): Promise<number> {
   } catch {
     // as sent
   }
-  const exp = cookie ? readSessionClaims(cookie, secret)?.exp : undefined;
+  const claims = cookie ? readSessionClaims(cookie, secret) : null;
+  const exp = claims?.exp;
   const left = typeof exp === "number" ? exp - Math.floor(Date.now() / 1000) : 0;
-  return Math.max(60, left);
+  return { seconds: Math.max(60, left), ...(typeof claims?.pd === "string" ? { pd: claims.pd } : {}) };
 }
 
 type FreshCookie = { value: string; maxAge: number; secure: boolean };
@@ -135,8 +140,8 @@ async function endOtherSessions(req: Request, username: string): Promise<{ ok: b
   if (!sv) return { ok: true, cookie: null };
   try {
     const secret = await getSessionSigningSecret();
-    const maxAge = await secondsLeft(req, secret);
-    const value = createSessionCookie(maxAge, secret, await getSessionGeneration(), { u: username, sv });
+    const { seconds: maxAge, pd } = await sessionLeft(req, secret);
+    const value = createSessionCookie(maxAge, secret, await getSessionGeneration(), { u: username, sv, pd });
     return { ok: true, cookie: { value, maxAge, secure: requestIsHttps(req) } };
   } catch (err) {
     // The other sessions ARE ended; this browser signs in again.

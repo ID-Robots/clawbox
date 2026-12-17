@@ -10,6 +10,7 @@ import { getSystemUsername, verifyPassword, isSafePasswordChars, bumpSessionGene
 import { checkRateLimit, clientIp, resetRateLimit } from "@/lib/rate-limit";
 import { hasOwnerPassword } from "@/lib/system-password";
 import { requireSession } from "@/lib/route-auth";
+import { cookieClaims } from "@/lib/owner-session";
 import { startRootStep } from "@/lib/root-step-runner";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { trialPasswordPending } from "@/lib/trial";
@@ -177,6 +178,9 @@ export async function POST(request: Request) {
     // mid-flow. First-boot setup (no prior password) has no live session, so it
     // neither bumps nor re-issues.
     if (passwordAlreadyConfigured) {
+      // A paired phone's cookie keeps its device (TASK-3703), so Revoke still
+      // ends it — read while it is still valid, before the bump.
+      const pd = (await cookieClaims(request).catch(() => null))?.pd;
       const gen = await bumpSessionGeneration();
       // Re-issue is best-effort: the password change already succeeded, so a
       // failure to mint the replacement cookie must NOT turn into a 500 (that
@@ -186,7 +190,8 @@ export async function POST(request: Request) {
         const secret = await getSessionSigningSecret();
         const duration = remainingSessionSeconds(request) ?? 86400;
         const res = NextResponse.json({ success: true, reauthenticated: true });
-        res.cookies.set("clawbox_session", createSessionCookie(duration, secret, gen), {
+        const identity = typeof pd === "string" ? { u: getSystemUsername(), pd } : undefined;
+        res.cookies.set("clawbox_session", createSessionCookie(duration, secret, gen, identity), {
           httpOnly: true,
           sameSite: "lax",
           path: "/",

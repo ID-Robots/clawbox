@@ -31,7 +31,7 @@ const net = require("net");
 const os = require("os");
 const fs = require("fs");
 const path = require("path");
-const { ownerUsername, sessionFromCookieHeader } = require("./session-cookie.js");
+const { PAIRED_DEVICES_CONFIG_KEY, ownerUsername, pairedDeviceIds, sessionFromCookieHeader } = require("./session-cookie.js");
 const { createUpgradeSessionWatch, recheckMsFromEnv } = require("./upgrade-session-watch.js");
 const { SESSION_PROBE_PATH, injectAtHeadStart, sessionGuardScript } = require("./hermes-dashboard-session-guard.js");
 const SESSION_EXPIRED_HEADER = "x-clawbox-session";
@@ -338,7 +338,7 @@ function wantsJsonError(req) {
 // ClawBox session gate (same HMAC-SHA256 scheme as middleware / production-server)
 // ---------------------------------------------------------------------------
 
-// mtime-cached like readSessionGeneration below: this runs on EVERY request
+// mtime-cached like readSessionFacts below: this runs on EVERY request
 // (including every WS upgrade), and the secret only changes on a re-provision.
 let secretCache = { mtimeMs: -1, secret: "" };
 function sessionSecret() {
@@ -356,19 +356,20 @@ function sessionSecret() {
   }
 }
 
-let genCache = { mtimeMs: -1, gen: 0 };
-function readSessionGeneration() {
+let genCache = { mtimeMs: -1, gen: 0, devices: new Set() };
+/** The session generation and the paired phones still listed (TASK-3703). */
+function readSessionFacts() {
   try {
     const p = path.join(CLAWBOX_ROOT, "data", "config.json");
     const st = fs.statSync(p);
-    if (genCache.mtimeMs === st.mtimeMs) return genCache.gen;
+    if (genCache.mtimeMs === st.mtimeMs) return genCache;
     const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
     const gen = typeof cfg.session_generation === "number" && Number.isFinite(cfg.session_generation)
       ? cfg.session_generation : 0;
-    genCache = { mtimeMs: st.mtimeMs, gen };
-    return gen;
+    genCache = { mtimeMs: st.mtimeMs, gen, devices: pairedDeviceIds(cfg[PAIRED_DEVICES_CONFIG_KEY]) };
+    return genCache;
   } catch {
-    return 0;
+    return { mtimeMs: -1, gen: 0, devices: new Set() };
   }
 }
 
@@ -380,11 +381,13 @@ function readSessionGeneration() {
 // The session carries its `exp`, which the socket watch below needs.
 function ownerSession(cookieHeader) {
   try {
+    const facts = readSessionFacts();
     const session = sessionFromCookieHeader(cookieHeader, {
       secret: sessionSecret(),
-      sessionGen: readSessionGeneration(),
+      sessionGen: facts.gen,
       // Only "is this the owner" is asked here, which needs no registry.
       users: new Map(),
+      devices: facts.devices,
       owner: ownerUsername(),
     });
     return session !== null && session.isOwner === true ? session : null;

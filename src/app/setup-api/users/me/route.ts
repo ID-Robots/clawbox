@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { listUsers } from "@/lib/clawbox-users";
+import { cookieClaims } from "@/lib/owner-session";
+import { touchPairedDevice } from "@/lib/phone-pairing";
 import { sessionIdentity } from "@/lib/route-auth";
 import { readOpenclawShared } from "@/lib/openclaw-sharing";
 import { readOrgMode } from "@/lib/org-mode-server";
@@ -21,6 +23,12 @@ export async function GET(request: Request) {
   const identity = await sessionIdentity(request);
   if (!identity) {
     return NextResponse.json({ error: "Authentication required" }, { status: 401, headers: sessionExpiredHeaders() });
+  }
+  // A paired phone's "last seen" in Settings → Remote Control (TASK-3703).
+  try {
+    await touchPairedDevice((await cookieClaims(request))?.pd);
+  } catch {
+    // best-effort: the answer never waits on it failing
   }
   let multiUser = false;
   try {
