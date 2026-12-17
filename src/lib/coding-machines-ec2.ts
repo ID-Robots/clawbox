@@ -35,8 +35,10 @@
  * ledger) before the first contact. The LOGIN key pair is the machine's own:
  * its private key is the machine's SSH key row in the secret store (made at
  * the first launch), its public key goes to cloud-init's ssh_authorized_keys.
- * The image needs cloud-init, git and node; Claude Code is installed by the
- * machine test's install path when it is missing.
+ * The image needs cloud-init, git, node and Claude Code: the EC2 test is a
+ * dry run that never logs in, so nothing installs Claude Code on an instance
+ * (the SSH test's install path is for SSH hosts), and a run on an instance
+ * without it is a lost machine (coding-machines-remote.ts RUN_SCRIPT).
  *
  * COST: src/lib/coding-machines-budget.ts. A capped cloud budget refuses every
  * acquire (`budget_capped`); an instance is stopped as soon as its holder lets
