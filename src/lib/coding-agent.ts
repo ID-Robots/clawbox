@@ -13043,6 +13043,11 @@ function acceptanceHoldsNotice(run: CodingRun): boolean {
 /** The builder's acceptance instruction for its next spawn, or null — none when the feature is off for it, none for a checker. */
 function acceptanceBriefOf(run: CodingRun): string | null {
   if (!run.acceptance || run.acceptanceOf !== null || run.readOnly) return null;
+  // A run on a coding machine has no evidence folder (REMOTE_RUN_BRIEF) and its
+  // argv names nothing of the box's: it works to a list it was handed, and is
+  // never asked to draft one there — the draft could not reach the box, and a
+  // run without one carries on without a list, as on the box.
+  if (run.machine && run.acceptance.checks.length === 0) return null;
   return acceptanceBrief({ checks: run.acceptance.checks, draftFile: acceptanceDraftPath(artifactsDir(run.id)) });
 }
 
