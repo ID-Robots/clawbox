@@ -179,6 +179,7 @@ describe("the words", () => {
     const bad = (raw: unknown) => expect(parseMachinesOverride(raw), JSON.stringify(raw)).toEqual({ ok: false, error: expect.any(String) });
     for (const raw of ["local,auto", "worker=", "=auto", "worker=a b", "worker=auto,worker=local", "planner=auto", "tester=auto", "m-pc000001", "x".repeat(121), 7, true, ["local"], { planner: "auto" }]) bad(raw);
     expect(parseMachinesOverride("planner=auto")).toEqual({ ok: false, error: expect.stringMatching(/planner always runs on the box/) });
+    expect(parseMachinesOverride("constructor=auto")).toEqual({ ok: false, error: expect.stringMatching(/"constructor" has no placement/) });
   });
 
   it("checks a team's named machines against the box's when it is given them", () => {

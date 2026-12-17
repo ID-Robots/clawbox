@@ -296,8 +296,11 @@ export function parseMachinesOverride(raw: unknown, machineNames?: readonly stri
     const m = /^\s*([a-z]+)\s*=\s*(\S+)\s*$/.exec(part);
     if (!m) return { ok: false, error: MACHINES_OVERRIDE_HELP };
     if (m[1] === "planner") return { ok: false, error: PLANNER_STAYS };
-    if (m[1] in patch) return { ok: false, error: `machines names ${m[1]} twice. ${MACHINES_OVERRIDE_HELP}` };
-    patch[m[1]] = m[2];
+    // The key written is one of the roles, never the caller's text.
+    const role = PLACED_ROLES.find((r) => r === m[1]);
+    if (!role) return { ok: false, error: `"${m[1].slice(0, 40)}" has no placement: only worker and reviewer do. ${MACHINES_OVERRIDE_HELP}` };
+    if (role in patch) return { ok: false, error: `machines names ${role} twice. ${MACHINES_OVERRIDE_HELP}` };
+    patch[role] = m[2];
   }
   const checked = parseMachinesOverride(patch, machineNames);
   return checked.ok ? checked : { ok: false, error: `${checked.error} ${MACHINES_OVERRIDE_HELP}` };
