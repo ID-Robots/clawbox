@@ -115,6 +115,18 @@ describe("refusals", () => {
     expect((await POST(post({ runId: draft.id, checks: CHECKS.slice(0, 1) }, { origin: "http://localhost" }))).status).toBe(200);
   });
 
+  it("is 403 owner_list to the bearer once the OWNER saved the assistant's drafted checks, even unchanged and one deleted", async () => {
+    const drafted = [...CHECKS, { text: "curl /health answers ok", evidence: "command" }];
+    const draft = await lib.createDraftRun({ task: "build", projectId: "site", source: "agent" });
+    expect((await POST(post({ runId: draft.id, checks: drafted }, { auth: "bearer" }))).status).toBe(200);
+    // The owner's save: the same texts, one taken out — nothing written anew.
+    expect((await POST(post({ runId: draft.id, checks: drafted.slice(0, 2) }, { origin: "http://localhost" }))).status).toBe(200);
+    const res = await POST(post({ runId: draft.id, checks: [{ text: "true exits 0", evidence: "command" }] }, { auth: "bearer" }));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ kind: "owner_only", code: "owner_list" });
+    expect(lib.getRun(draft.id)?.acceptance?.checks.map((c) => [c.text, c.origin])).toEqual([["npm test passes", "owner"], ["the home page shows the new header", "owner"]]);
+  });
+
   it("is 403 cross_origin from another origin's page", async () => {
     const draft = await lib.createDraftRun({ task: "build", projectId: "site", source: "owner" });
     const res = await POST(post({ runId: draft.id, checks: CHECKS }, { origin: "https://elsewhere.example" }));

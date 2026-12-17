@@ -13258,7 +13258,9 @@ export function setRunAcceptance(id: string, raw: unknown, source: CodingRunSour
   if (by === "assistant" && a.checks.some((c) => c.origin === "owner")) {
     throw new AcceptanceChoiceError("owner_list", "These acceptance checks were set by the owner, so only the owner can change them.");
   }
-  const read = readAcceptanceInput(raw, by, { previous: a.checks });
+  // Every check the owner saves is the owner's, the drafted ones kept as they
+  // were too: a save that only took checks out still holds the list.
+  const read = readAcceptanceInput(raw, by, by === "owner" ? {} : { previous: a.checks });
   if (read === null) throw new AcceptanceChoiceError("too_few", "Give at least 1 acceptance check.");
   if (!read.ok) throw new AcceptanceChoiceError(read.code, read.error);
   a.checks = read.checks;
