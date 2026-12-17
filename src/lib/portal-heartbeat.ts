@@ -39,7 +39,12 @@ let inFlight: Promise<void> | null = null;
 // restart re-derives it from the next answer.
 let hostnameMismatch = false;
 
-async function getOrCreateDeviceId(): Promise<string> {
+/**
+ * The box's stable id (`dev_` + 16 hex). Also the value the coding Machines tag
+ * their EC2 instances with (src/lib/coding-machines-ec2.ts), so a box only ever
+ * touches its own.
+ */
+export async function getOrCreateDeviceId(): Promise<string> {
   // Three-tier resolution, picked so the *same physical Pi* always
   // surfaces under the same portal entry even when state gets wiped:
   //

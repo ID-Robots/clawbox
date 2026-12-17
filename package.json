@@ -35,6 +35,7 @@
     "bench": "node scripts/bench/clawbox-bench.mjs run"
   },
   "dependencies": {
+    "@aws-sdk/client-ec2": "^3.1192.0",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@noble/ed25519": "^2",
     "@noble/hashes": "^1",

@@ -1,0 +1,171 @@
+/**
+ * The coding Machines' monthly cloud budget (src/lib/coding-machines-budget.ts, TASK-3655).
+ *
+ * The properties under test: running hours × the type's price plus the disk's
+ * GB-months — the disk while stopped too, until terminated — split at a UTC
+ * month boundary; a straight-line forecast; a type that lost its price is
+ * counted at the dearest, never as free; a ledger that cannot be read is
+ * `capped`; the ledger is 0600 and one entry per start; the owner is told once
+ * a month at 80%.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { saveEnv } from "@/tests/helpers/env";
+import type { CloudLedgerEntry, CloudPrices } from "@/lib/coding-machines-budget";
+
+const notify = vi.hoisted(() => ({ announceCloudBudget: vi.fn(async () => undefined) }));
+vi.mock("@/lib/coding-agent-notify", () => notify);
+
+const T = (iso: string) => Date.parse(iso);
+const I0 = "i-0123456789abcdef0";
+const I1 = "i-0123456789abcdef1";
+const M = "m-abcd1234";
+const PRICES: CloudPrices = { instanceHourEur: { "t3.large": 0.1, "m7i.xlarge": 0.25 }, ebsGbMonthEur: 0.09 };
+
+function entry(over: Partial<CloudLedgerEntry>): CloudLedgerEntry {
+  return { instanceId: I0, machineId: M, type: "t3.large", volumeGb: 30, startedAt: 0, stoppedAt: null, terminatedAt: null, ...over };
+}
+
+let root: string;
+let restore: () => void;
+let lib: typeof import("@/lib/coding-machines-budget");
+const ledgerPath = () => path.join(root, "data", "coding-machines-ledger.json");
+
+beforeEach(async () => {
+  restore = saveEnv("CLAWBOX_ROOT");
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-cloud-budget-")));
+  fs.mkdirSync(path.join(root, "data"), { recursive: true });
+  process.env.CLAWBOX_ROOT = root;
+  notify.announceCloudBudget.mockClear();
+  vi.resetModules();
+  lib = await import("@/lib/coding-machines-budget");
+});
+
+afterEach(() => {
+  restore();
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe("the ledger's maths", () => {
+  it("splits hours and disk at the month boundary, each month by its own length", () => {
+    const ran = [entry({ startedAt: T("2026-11-30T20:00:00Z"), stoppedAt: T("2026-12-01T04:00:00Z"), terminatedAt: T("2026-12-01T04:00:00Z") })];
+    const nov = lib.cloudMonthOf(T("2026-11-15T00:00:00Z"));
+    const dec = lib.cloudMonthOf(T("2026-12-15T00:00:00Z"));
+    expect(nov.month).toBe("2026-11");
+    expect(dec.month).toBe("2026-12");
+    const now = T("2026-12-20T00:00:00Z");
+    // 4 h × 0.10 + 30 GB × 0.09 × 4 h / (30 × 24 h)
+    expect(lib.cloudSpendEur(ran, PRICES, nov.start, nov.end, now)).toBeCloseTo(0.4 + 2.7 * (4 / 720), 9);
+    // 4 h × 0.10 + 30 GB × 0.09 × 4 h / (31 × 24 h)
+    expect(lib.cloudSpendEur(ran, PRICES, dec.start, dec.end, now)).toBeCloseTo(0.4 + 2.7 * (4 / 744), 9);
+  });
+
+  it("charges the disk while the instance is stopped, until it is terminated, and every start's hours", () => {
+    const now = T("2026-12-03T00:00:00Z");
+    const entries = [
+      entry({ instanceId: I1, startedAt: T("2026-12-02T00:00:00Z"), stoppedAt: T("2026-12-02T06:00:00Z") }),
+      entry({ instanceId: I1, startedAt: T("2026-12-02T10:00:00Z"), stoppedAt: T("2026-12-02T14:00:00Z") }),
+    ];
+    const dec = lib.cloudMonthOf(now);
+    // 10 running hours; one 30 GB disk for the 24 h since the first start, stopped or not.
+    expect(lib.cloudSpendEur(entries, PRICES, dec.start, dec.end, now)).toBeCloseTo(1.0 + 2.7 * (24 / 744), 9);
+    // An entry still running counts up to now.
+    const running = [entry({ startedAt: T("2026-12-02T22:00:00Z") })];
+    expect(lib.cloudSpendEur(running, PRICES, dec.start, dec.end, now)).toBeCloseTo(0.2 + 2.7 * (2 / 744), 9);
+  });
+
+  it("counts a type with no price at the dearest one, never as free", () => {
+    const now = T("2026-12-03T00:00:00Z");
+    const dec = lib.cloudMonthOf(now);
+    const ran = [entry({ type: "c7i.large", volumeGb: 0, startedAt: T("2026-12-02T00:00:00Z"), stoppedAt: T("2026-12-02T02:00:00Z") })];
+    expect(lib.hourPriceFor(PRICES, "c7i.large")).toBe(0.25);
+    expect(lib.cloudSpendEur(ran, PRICES, dec.start, dec.end, now)).toBeCloseTo(0.5, 9);
+  });
+
+  it("forecasts in a straight line to the month's end and sets the level", () => {
+    const now = T("2026-12-11T00:00:00Z");
+    // 100 h at 0.10 in the first ten days of a 31-day month, no disk.
+    const entries = [entry({ volumeGb: 0, startedAt: T("2026-12-01T00:00:00Z"), stoppedAt: T("2026-12-05T04:00:00Z") })];
+    const status = lib.cloudBudgetFrom(entries, PRICES, 200, now);
+    expect(status).toEqual({ month: "2026-12", capEur: 200, spentEur: 10, leftEur: 190, forecastEur: 31, level: "ok" });
+    expect(lib.cloudBudgetFrom(entries, PRICES, 12.5, now).level).toBe("warn");
+    expect(lib.cloudBudgetFrom(entries, PRICES, 10, now)).toMatchObject({ level: "capped", leftEur: 0 });
+    expect(lib.cloudBudgetFrom([], PRICES, 0, now).level).toBe("capped");
+  });
+});
+
+describe("the ledger file and the config", () => {
+  it("answers the defaults with no file, and capped when the file cannot be read", async () => {
+    expect(await lib.cloudBudgetStatus(T("2026-12-10T00:00:00Z"))).toEqual({ month: "2026-12", capEur: 200, spentEur: 0, leftEur: 200, forecastEur: 0, level: "ok" });
+    fs.writeFileSync(ledgerPath(), "{ not json");
+    expect(await lib.cloudBudgetStatus(T("2026-12-10T00:00:00Z"))).toMatchObject({ level: "capped", unreadable: true, leftEur: 0 });
+    await expect(lib.ledgerStopped(I0, Date.now())).rejects.toThrow();
+    expect(fs.readFileSync(ledgerPath(), "utf8")).toBe("{ not json");
+  });
+
+  it("writes one 0600 entry per start and closes it on stop and termination", async () => {
+    const at = T("2026-12-02T00:00:00Z");
+    await lib.ledgerStarted({ instanceId: I0, machineId: M, type: "t3.large", volumeGb: 30, hostKey: `ssh-ed25519 ${"A".repeat(68)}`, at });
+    await lib.ledgerStarted({ instanceId: I0, machineId: M, type: "t3.large", volumeGb: 30, at: at + 1000 });
+    expect(fs.statSync(ledgerPath()).mode & 0o777).toBe(0o600);
+    let entries = await lib.readCloudLedger();
+    expect(entries).toHaveLength(1);
+    await lib.ledgerFreed(I0, at + 2 * 3_600_000);
+    await lib.ledgerStopped(I0, at + 3 * 3_600_000);
+    await lib.ledgerStarted({ instanceId: I0, machineId: M, type: "t3.large", volumeGb: 30, at: at + 5 * 3_600_000 });
+    await lib.ledgerTerminated([I0], at + 6 * 3_600_000);
+    entries = await lib.readCloudLedger();
+    expect(entries).toEqual([
+      expect.objectContaining({ startedAt: at, stoppedAt: at + 3 * 3_600_000, terminatedAt: at + 6 * 3_600_000, freedAt: at + 2 * 3_600_000 }),
+      expect.objectContaining({ startedAt: at + 5 * 3_600_000, stoppedAt: at + 6 * 3_600_000, terminatedAt: at + 6 * 3_600_000 }),
+    ]);
+    // The pinned host key carries over to the instance's next start.
+    expect(entries[1].hostKey).toBe(`ssh-ed25519 ${"A".repeat(68)}`);
+    expect(lib.ledgerHostKey(entries, I0)).toBe(`ssh-ed25519 ${"A".repeat(68)}`);
+    expect(lib.liveLedgerInstances(entries).size).toBe(0);
+  });
+
+  it("keeps the owner's cap and price table, and refuses what is not one", async () => {
+    await expect(lib.setCloudBudgetConfig({ capEur: -1 })).rejects.toMatchObject({ field: "capEur" });
+    await expect(lib.setCloudBudgetConfig({ prices: { instanceHourEur: { "T3 LARGE": 0.1 } } })).rejects.toMatchObject({ field: "prices.instanceHourEur" });
+    await expect(lib.setCloudBudgetConfig({ prices: { instanceHourEur: { "t3.large": 0 } } })).rejects.toMatchObject({ field: "prices.instanceHourEur" });
+    await expect(lib.setCloudBudgetConfig({})).rejects.toMatchObject({ field: "capEur" });
+    expect(await lib.cloudPriceFor("t3.large")).toBe(lib.DEFAULT_CLOUD_PRICES.instanceHourEur["t3.large"]);
+    const saved = await lib.setCloudBudgetConfig({ capEur: 50, prices: { instanceHourEur: { "m7i.xlarge": 0.25 }, ebsGbMonthEur: 0.1 } });
+    expect(saved).toEqual({ capEur: 50, prices: { instanceHourEur: { "m7i.xlarge": 0.25 }, ebsGbMonthEur: 0.1 } });
+    // Left out of the owner's table: never started.
+    expect(await lib.cloudPriceFor("t3.large")).toBeNull();
+    expect((await lib.cloudBudgetStatus()).capEur).toBe(50);
+  });
+});
+
+describe("the 80% notice", () => {
+  let n = 0;
+  async function spend(hours: number, from: string) {
+    const at = T(from);
+    const instanceId = `i-0123456789abcde${(n++).toString(16).padStart(2, "0")}`;
+    await lib.ledgerStarted({ instanceId, machineId: M, type: "t3.large", volumeGb: 0, at });
+    await lib.ledgerStopped(instanceId, at + hours * 3_600_000);
+  }
+
+  it("tells the owner once a month, from 80% on", async () => {
+    await lib.setCloudBudgetConfig({ capEur: 200, prices: { instanceHourEur: { "t3.large": 10 }, ebsGbMonthEur: 0 } });
+    await spend(15, "2026-12-01T00:00:00Z");
+    expect(await lib.announceCloudBudgetIfDue(T("2026-12-10T00:00:00Z"))).toBe(false);
+    await spend(2, "2026-12-03T00:00:00Z");
+    expect(await lib.announceCloudBudgetIfDue(T("2026-12-10T00:00:00Z"))).toBe(true);
+    expect(notify.announceCloudBudget).toHaveBeenCalledTimes(1);
+    expect(notify.announceCloudBudget).toHaveBeenCalledWith(expect.objectContaining({ month: "2026-12", spentEur: 170, level: "warn" }));
+    // Again this month — at the cap, too — nothing more.
+    expect(await lib.announceCloudBudgetIfDue(T("2026-12-11T00:00:00Z"))).toBe(false);
+    await spend(5, "2026-12-05T00:00:00Z");
+    expect(await lib.announceCloudBudgetIfDue(T("2026-12-12T00:00:00Z"))).toBe(false);
+    expect(notify.announceCloudBudget).toHaveBeenCalledTimes(1);
+    // A new month starts from zero, and is told again.
+    await spend(17, "2027-01-02T00:00:00Z");
+    expect(await lib.announceCloudBudgetIfDue(T("2027-01-05T00:00:00Z"))).toBe(true);
+    expect(notify.announceCloudBudget).toHaveBeenCalledTimes(2);
+  });
+});

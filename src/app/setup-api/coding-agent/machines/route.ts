@@ -1,4 +1,5 @@
 import { addEc2Machine, addSshMachine, machineViews, removeMachine } from "@/lib/coding-machines";
+import { cloudBudgetStatus } from "@/lib/coding-machines-budget";
 import { admitMachines, machineAnswer, machineBody, machineFailure, machineRefusal } from "@/lib/coding-machines-route";
 
 export const dynamic = "force-dynamic";
@@ -7,7 +8,9 @@ export const dynamic = "force-dynamic";
  * The coding agent's Machines (TASK-3655, src/lib/coding-machines.ts): where a
  * team's workers and reviewers may run besides this box.
  *
- * GET    → { machines: MachineView[] } — never a key, only `hasKey`.
+ * GET    → { machines: MachineView[], budget: CloudBudgetStatus } — never a key,
+ *        only `hasKey`; `budget` is this month's cloud spending
+ *        (src/lib/coding-machines-budget.ts, /machines/budget).
  * POST   { kind: "ssh", name, host, port?, user, privateKey, hostKey }
  *        — `hostKey` is what /machines/probe showed (the known_hosts line or its
  *        fingerprint); saved only while the host still presents that key.
@@ -24,7 +27,8 @@ export async function GET(request: Request) {
   const refused = await admitMachines(request);
   if (refused) return refused;
   try {
-    return machineAnswer({ machines: await machineViews() });
+    const [machines, budget] = await Promise.all([machineViews(), cloudBudgetStatus()]);
+    return machineAnswer({ machines, budget });
   } catch (err) {
     return machineFailure(err, "read its machines");
   }
