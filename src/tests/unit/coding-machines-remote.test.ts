@@ -104,7 +104,7 @@ beforeEach(() => {
   machines.getMachine.mockReset().mockResolvedValue({ ...TARGET, id: MACHINE.id, kind: "ssh", createdAt: 1, fingerprint: `SHA256:${"a".repeat(43)}` });
   machines.sshCommand.mockReset().mockImplementation(async (_t: unknown, remoteArgv: string[]) => {
     const { shellQuote } = await vi.importActual<typeof import("@/lib/coding-machines")>("@/lib/coding-machines");
-    return { bin: "ssh", argv: ["-F", "/dev/null", "-o", "BatchMode=yes", "-p", "22", "-l", "dev", "--", "203.0.113.7", remoteArgv.map(shellQuote).join(" ")], env: { PATH: "/usr/bin:/bin", HOME: "/home/test", LC_ALL: "C" }, cleanup: vi.fn() };
+    return { bin: "ssh", argv: ["-F", "/dev/null", "-o", "BatchMode=yes", "-p", "22", "-l", "dev", "--", "203.0.113.7", remoteArgv.map(shellQuote).join(" ")], env: { PATH: "/usr/bin:/bin", HOME: "/home/clawbox", LC_ALL: "C" }, cleanup: vi.fn() };
   });
   // A fresh remote state per case (it lives in the process store, like the live runs).
   (globalThis as unknown as Record<symbol, Map<string, unknown> | undefined>)[Symbol.for("clawbox.process-store")]?.delete("coding-machines-remote");
