@@ -3041,6 +3041,7 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
       if (settled) {
         const ruled = await judgeChecks(team, task.task_id, { text: said, runId: settled.id }, null, { inPlace: !board.branch, workerRunId: workerRunOf(board, task.task_id), mode });
         if (team.stopRequested) return false;
+        if (!underReview(board, task.task_id)) return true;
         postVerdict(team, task.task_id, ruled);
         return true;
       }
@@ -3056,6 +3057,7 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
         }
         const ruled = await judgeChecks(team, task.task_id, { text: said, runId: settled!.id }, parsed.verdict, { inPlace: !board.branch, workerRunId: workerRunOf(board, task.task_id), mode });
         if (team.stopRequested) return false;
+        if (!underReview(board, task.task_id)) return true;
         postVerdict(team, task.task_id, ruled);
         return true;
       }
@@ -3510,6 +3512,8 @@ async function judgeChecks(
   // Stopped while the hook was out: the attempt is the owner's to have
   // stopped, and its record is left as it was.
   if (team.stopRequested) return { verdict: "accepted", notes: "The team was stopped during the review." };
+  // Held while it was out (holdDependents): no longer under review, so nothing is written onto it.
+  if (!underReview(team.board, taskId)) return { verdict: "accepted", notes: "The task was held during the review." };
   const stop = decision?.action === "stop" ? decision : null;
   const detail = stop ? acceptanceNote(stop.detail) : "";
   const closing = detail.replace(/\.+$/, "");

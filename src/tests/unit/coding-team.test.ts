@@ -5509,6 +5509,44 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
     expect(done.log.map((e) => e.message)).toContain("Task t1's acceptance checks: 2 passed, 1 failed (its reviewer, run-00000003); the round cap stopped it: Round cap reached (1 of 1).");
   });
 
+  it("writes nothing for a task held while the round hook was out: no failed record, no spent round, no refused verdict", async () => {
+    const { holdTask } = await import("@/lib/coding-team-board");
+    type Board = Parameters<typeof holdTask>[0];
+    // The live board, as saveBoard last wrote it (it stringifies the board, indented by 2).
+    const stringify = vi.spyOn(JSON, "stringify");
+    const liveBoard = () => stringify.mock.calls.map((c) => c[0] as Board | null).filter((b) => Array.isArray(b?.tasks) && b!.tasks.some((t) => t.task_id === "t2")).at(-1)!;
+    hook = vi.fn(async () => {
+      // Its dependency reopened meanwhile: the task is held (holdDependents).
+      holdTask(liveBoard(), { kind: "system" }, "t2", "t1", "rejected — reopened");
+      return { action: "fix", round: 1, max: 1 };
+    });
+    (await import("@/lib/coding-acceptance-check")).setAcceptanceRoundHook(hook as never);
+    outcomes = [
+      { summary: JSON.stringify([{ task_description: "Scaffold index.html", files_hint: ["index.html"] }, { task_description: "Wire app.js", depends_on: ["t1"], files_hint: ["app.js"], checks: CHECKS }]) },
+      { summary: "index", filesTouched: ["index.html"] },
+      { summary: "app", filesTouched: ["app.js"] },
+      { summary: "app again", filesTouched: ["app.js"] },
+    ];
+    reviews = [
+      { summary: JSON.stringify({ verdict: "accepted", notes: "" }) },
+      answer({ verdict: "accepted", notes: "" }, [["fail", "2 failed"], ["pass", "ok"], ["pass", "ok"]]),
+      answer({ verdict: "accepted", notes: "" }, [["pass", "ok"], ["pass", "ok"], ["pass", "ok"]]),
+    ];
+    let done: Awaited<ReturnType<typeof finished>>;
+    try {
+      const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+      done = await finished(board.id);
+    } finally {
+      stringify.mockRestore();
+    }
+    expect(hook).toHaveBeenCalledTimes(1);
+    expect(done.status).toBe("done");
+    expect(done.alerts).toBe(0);
+    expect(done.tasks[1]).toMatchObject({ status: "complete", holds: 1, review: { verdict: "accepted" } });
+    expect(done.tasks[1].acceptance).toMatchObject({ state: "passed", fixRounds: 0 });
+    expect(done.log.some((e) => /^Task t2's acceptance checks: .*1 failed/.test(e.message))).toBe(false);
+  });
+
   it("keeps the reviewer's own verdict when its answer holds no result per check — the checks are left unchecked", async () => {
     outcomes = [{ summary: CHECKED_PLAN() }, { summary: "index", filesTouched: ["index.html"] }, { summary: "index again", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
     reviews = [{ summary: JSON.stringify({ verdict: "rejected", notes: "index.html has no <title>." }) }];
