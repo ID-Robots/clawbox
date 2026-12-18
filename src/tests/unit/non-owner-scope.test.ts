@@ -239,7 +239,8 @@ describe("the desktop apps that stay the owner's", () => {
   it("are the harnesses' own consoles, System Update and ClawBox Vault — every other built-in app is every signed-in user's", () => {
     // System Update: updating the box is the owner's on every box (TASK-2435).
     // ClawBox Vault: the owner's passwords (TASK-2524).
-    expect(OWNER_ONLY_APP_IDS).toEqual(["openclaw", "hermes", "system_update", "vault"]);
+    // Live activity: every run on the box, with Stop (TASK-3702).
+    expect(OWNER_ONLY_APP_IDS).toEqual(["openclaw", "hermes", "system_update", "vault", "live-activity"]);
     const ids = apps.map((a) => a.id);
     for (const id of OWNER_ONLY_APP_IDS) expect(ids, id).toContain(id);
     // Their standalone pages are the owner's too.
@@ -356,7 +357,7 @@ describe("nonOwnerVerdict — the owner shares OpenClaw with every user", () => 
 
   it("hides Hermes (and System Update, and ClawBox Vault) from a non-owner's desktop while OpenClaw is shared", () => {
     expect(ownerOnlyAppIds(false)).toEqual(OWNER_ONLY_APP_IDS);
-    expect(ownerOnlyAppIds(true)).toEqual(["hermes", "system_update", "vault"]);
+    expect(ownerOnlyAppIds(true)).toEqual(["hermes", "system_update", "vault", "live-activity"]);
   });
 
   it("shares only on a literal true", () => {

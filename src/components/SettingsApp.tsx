@@ -73,6 +73,7 @@ import { CHANNEL_SETUP_GROUP } from "@/lib/background-task-kinds";
 import { settingsJobFetch, type SettingsJob } from "@/lib/settings-job-client";
 import { customWallpaperId, customWallpaperIndex } from "@/lib/custom-wallpapers";
 import { readTrialPasswordPending } from "@/lib/trial-client";
+import { SCREENSAVER_MAX_MINUTES, SCREENSAVER_MIN_MINUTES } from "./Screensaver";
 
 /* ── Types ── */
 
@@ -90,6 +91,27 @@ export interface UISettings {
   onWpBgColorChange: (color: string) => void;
   onWpOpacityChange: (opacity: number) => void;
   onMascotToggle: (hidden: boolean) => void;
+  /**
+   * The live wallpaper (src/components/LiveWallpaper.tsx): the chosen app's id
+   * ("" is off) and the installed webapps it can be. Only the desktop draws
+   * one, so only the desktop passes these; without them there is no control.
+   */
+  liveWallpaperId?: string;
+  liveWallpaperApps?: readonly { id: string; name: string }[];
+  onLiveWallpaperChange?: (appId: string) => void;
+  /**
+   * The desktop's screensaver (TASK-3677). Only the desktop, where it runs,
+   * hands this over; without it the card is not drawn.
+   */
+  screensaver?: {
+    /** The installed app it shows; null is Off. */
+    appId: string | null;
+    minutes: number;
+    /** The installed apps that have a page (`webappUrl`). */
+    apps: readonly { id: string; name: string }[];
+    onAppChange: (appId: string | null) => void;
+    onMinutesChange: (minutes: number) => void;
+  };
   onWallpaperUpload: () => void;
   onCustomWallpaperDelete: (idx: number) => void;
 }
@@ -4046,6 +4068,25 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
                   <span className="text-[10px] font-medium">{t("settings.upload")}</span>
                 </button>
               </div>
+              {ui.onLiveWallpaperChange && (
+                <div className="mt-4">
+                  <label className="block">
+                    <span className="block text-[11px] font-medium text-white/35 uppercase tracking-wider mb-2">{t("settings.liveWallpaper")}</span>
+                    <select
+                      data-testid="live-wallpaper-select"
+                      value={ui.liveWallpaperId ?? ""}
+                      onChange={e => ui.onLiveWallpaperChange?.(e.target.value)}
+                      className="w-full h-9 px-2 bg-white/5 border border-white/10 rounded-lg text-xs text-white/80 focus:outline-none focus:border-orange-400/50 cursor-pointer"
+                    >
+                      <option value="" className="bg-[var(--bg-elevated)]">{t("settings.liveWallpaperOff")}</option>
+                      {ui.liveWallpaperApps?.map(app => (
+                        <option key={app.id} value={app.id} className="bg-[var(--bg-elevated)]">{app.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">{t("settings.liveWallpaperHint")}</p>
+                </div>
+              )}
             </div>
 
             {/* Display Settings card */}
@@ -4119,6 +4160,55 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
                 </div>
               </div>
             </div>
+
+            {/* Screensaver card (TASK-3677) — the desktop's own; see UISettings. */}
+            {ui.screensaver && (() => {
+              const saver = ui.screensaver;
+              const fill = ((saver.minutes - SCREENSAVER_MIN_MINUTES) / (SCREENSAVER_MAX_MINUTES - SCREENSAVER_MIN_MINUTES)) * 100;
+              return (
+                <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 space-y-5">
+                  <div className="flex items-center gap-2">
+                    <span aria-hidden="true" className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }}>slideshow</span>
+                    <h3 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">{t("settings.screensaver")}</h3>
+                  </div>
+                  <div>
+                    <label htmlFor="screensaver-app" className="block text-[11px] font-medium text-white/35 uppercase tracking-wider mb-2">{t("settings.screensaverApp")}</label>
+                    <select
+                      id="screensaver-app"
+                      data-testid="screensaver-app"
+                      value={saver.appId ?? ""}
+                      onChange={e => saver.onAppChange(e.target.value || null)}
+                      className="w-full rounded-xl border border-white/10 bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <option value="">{t("settings.screensaverOff")}</option>
+                      {saver.apps.map(app => <option key={app.id} value={app.id}>{app.name}</option>)}
+                    </select>
+                    <p className="mt-2 text-xs text-[var(--text-muted)]">
+                      {t(saver.apps.length === 0 ? "settings.screensaverNoApps" : "settings.screensaverHint")}
+                    </p>
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <label htmlFor="screensaver-minutes" className="text-[11px] font-medium text-white/35 uppercase tracking-wider">{t("settings.screensaverIdle")}</label>
+                      <span className="text-xs font-mono text-[var(--coral-bright)]/80 bg-orange-500/10 px-2 py-0.5 rounded-md">{t("settings.screensaverMinutes", { n: saver.minutes })}</span>
+                    </div>
+                    <div className="relative h-6 flex items-center">
+                      <input
+                        id="screensaver-minutes"
+                        data-testid="screensaver-minutes"
+                        type="range" min={SCREENSAVER_MIN_MINUTES} max={SCREENSAVER_MAX_MINUTES} step={1} value={saver.minutes}
+                        disabled={saver.appId === null}
+                        onChange={e => saver.onMinutesChange(parseInt(e.target.value, 10))}
+                        className="w-full h-1.5 rounded-full appearance-none cursor-pointer disabled:cursor-default disabled:opacity-40 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[#fe6e00] [&::-webkit-slider-thumb]:border-2 [&::-webkit-slider-thumb]:border-[#0d1117] [&::-webkit-slider-thumb]:shadow-[0_0_0_2px_rgba(254,110,0,0.3),0_2px_6px_rgba(0,0,0,0.3)] [&::-webkit-slider-thumb]:cursor-pointer"
+                        style={{
+                          background: `linear-gradient(to right, #fe6e00 0%, #fe6e00 ${fill}%, rgba(255,255,255,0.08) ${fill}%, rgba(255,255,255,0.08) 100%)`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Extras card */}
             <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5">

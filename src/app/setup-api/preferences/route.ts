@@ -98,8 +98,8 @@ const MAX_KEYS_PER_READ = 32;
 // The read's cap is the one to match rather than a tighter one of its own —
 // the two doors take the same names, so a body this route accepts should be
 // one a single `keys=` query could ask back. The widest legitimate write is
-// the desktop's appearance bundle — four names (`wp_fit`, `wp_bg_color`,
-// `wp_opacity`, `wp_id`, page.tsx); every other writer on both pages sends one
+// the desktop's appearance bundle — five names (`wp_fit`, `wp_bg_color`,
+// `wp_opacity`, `wp_id`, `wp_live`, page.tsx); every other writer on both pages sends one
 // or two, and the MCP `preferences_set` tool sends exactly one. Headroom is
 // deliberate, exactly as on the read: a legitimate caller that grows past this
 // starts getting a 400, so raise this with it.
