@@ -335,8 +335,12 @@ describe("two finishes for one chat", () => {
     gatewayWith({ revision: 3, updatedAt: startedAt, steps: [{ step: "Build the app", status: "in_progress" }] });
     await tickDelegatedStepOnCard({ ids: ["run-late0001"], originSessionKey: "main", completed: true });
     noteDelegatedStep({ ids: ["run-late0001"], originSessionKey: "main", startedAt }, 0);
+    // Nor for work that ended without completing before its note was due: such a note would hold the step for good.
+    await tickDelegatedStepOnCard({ ids: ["run-late0002"], originSessionKey: "main", completed: false });
+    noteDelegatedStep({ ids: ["run-late0002"], originSessionKey: "main", startedAt }, 0);
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(kvGet(`${DELEGATED_STEP_KEY_PREFIX}run-late0001`)).toBeNull();
+    expect(kvGet(`${DELEGATED_STEP_KEY_PREFIX}run-late0002`)).toBeNull();
   });
 });
 

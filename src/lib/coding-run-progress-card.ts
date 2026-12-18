@@ -246,12 +246,13 @@ export async function tickDelegatedStepOnCard(
   const origin = work.originSessionKey;
   const id = work.ids[0];
   if (!origin || !isChatOriginKey(origin) || !id || !WORK_ID_RE.test(id)) return "skipped";
+  // Every ending, completed or not: a note still due for this work must not be taken after it ended.
+  finished.add(id);
+  if (finished.size > 500) finished.delete(finished.values().next().value as string);
   if (!work.completed) {
     markNotesEnded(work.ids);
     return "skipped";
   }
-  finished.add(id);
-  if (finished.size > 500) finished.delete(finished.values().next().value as string);
   const previous = ticking.get(origin) ?? Promise.resolve();
   const mine = previous.catch(() => undefined).then(() => tick(origin, id, work.ids, work.startedAt));
   ticking.set(origin, mine);
