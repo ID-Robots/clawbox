@@ -18,10 +18,12 @@ describe("the docked chat's layout", () => {
     // on the crab — and reports a width of 0 on the way out. Writing that zero
     // erased the docked layout the desktop restores, so the panel came back on
     // one reload and was gone on the next.
-    // Not on a tablet (TASK-3705): its docked chat is the layout's, and a chat
-    // opened there after a desktop dock was closed reported 0 and saved it.
-    expect(src).toMatch(/if \(chatOpen && !isTablet\) dockWidthRef\.current = chatPanelWidth \|\| 0;/);
-    expect(src).toMatch(/\}, \[chatPanelWidth, chatOpen, isTablet, savePreferences\]\);/);
+    // Only the desktop layout's open chat (TASK-3705, `keptDesktopDockWidth`):
+    // a chat reopened on a tablet after a desktop dock was closed reported 0,
+    // and narrowing it to a phone saved that 0. The layout is read through a
+    // ref, so a rotation or resize alone writes nothing.
+    expect(src).toMatch(/dockWidthRef\.current = keptDesktopDockWidth\(dockWidthRef\.current, \{ chatOpen, layout: deviceLayoutRef\.current, panelWidth: chatPanelWidth \}\);/);
+    expect(src).toMatch(/\}, \[chatPanelWidth, chatOpen, savePreferences\]\);/);
     expect(src).toMatch(/savePreferences\(\{ ui_chat_panel_width: dockWidthRef\.current, ui_chat_open: chatOpen \? 1 : 0 \}\)/);
     // …and never `chatPanelWidth || 0`, which is the value that was lost.
     expect(src).not.toMatch(/ui_chat_panel_width: chatPanelWidth/);
@@ -62,7 +64,7 @@ describe("the docked chat's layout", () => {
 
 describe("chat-first on a phone", () => {
   it("opens the chat once on load where src/lib/mobile-chat-first.ts says the page lands in it", () => {
-    expect(src).toMatch(/import \{ chooseDeviceLayout, readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst, tabletChatPanelWidth \} from "@\/lib\/mobile-chat-first";/);
+    expect(src).toMatch(/import \{ chooseDeviceLayout, keptDesktopDockWidth, readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst, tabletChatPanelWidth, type DeviceLayout \} from "@\/lib\/mobile-chat-first";/);
     expect(src).toMatch(/useEffect\(\(\) => \{\s*if \(shouldOpenChatFirst\(readChatFirstEnvironment\(window\)\)\) setChatOpen\(true\);\s*\}, \[\]\);/);
   });
 

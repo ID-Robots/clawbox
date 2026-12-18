@@ -7,6 +7,7 @@ import {
   type DeviceLayout,
   isPhonePortraitViewport,
   isPhoneViewport,
+  keptDesktopDockWidth,
   readChatFirstEnvironment,
   readPhoneChatClosed,
   rememberPhoneChatClosed,
@@ -66,6 +67,25 @@ describe("chooseDeviceLayout", () => {
     expect(tabletChatPanelWidth(820)).toBe(410);
     expect(tabletChatPanelWidth(1180)).toBe(590);
     expect(tabletChatPanelWidth(PHONE_MAX_WIDTH)).toBeGreaterThanOrEqual(340);
+  });
+});
+
+/**
+ * The owner's desktop dock width (review of #1749): only the desktop layout's
+ * open chat speaks for it, so the tablet's layout-owned panel and the phone's
+ * full-screen chat never save their 0 over it, while the desktop's own Undock
+ * still does.
+ */
+describe("keptDesktopDockWidth", () => {
+  it("takes the open desktop chat's width, 0 included (the Undock button)", () => {
+    expect(keptDesktopDockWidth(858, { chatOpen: true, layout: "desktop", panelWidth: 600 })).toBe(600);
+    expect(keptDesktopDockWidth(858, { chatOpen: true, layout: "desktop", panelWidth: 0 })).toBe(0);
+  });
+
+  it("keeps the saved width for a closed chat, a tablet and a phone", () => {
+    expect(keptDesktopDockWidth(858, { chatOpen: false, layout: "desktop", panelWidth: 0 })).toBe(858);
+    expect(keptDesktopDockWidth(858, { chatOpen: true, layout: "tablet", panelWidth: 0 })).toBe(858);
+    expect(keptDesktopDockWidth(858, { chatOpen: true, layout: "phone", panelWidth: 0 })).toBe(858);
   });
 });
 

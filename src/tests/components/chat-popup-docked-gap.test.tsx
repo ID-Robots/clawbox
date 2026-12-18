@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@/tests/helpers/test-utils";
 import ChatPopup, { CHAT_PANEL_GAP } from "@/components/ChatPopup";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { DESKTOP_GAP } from "@/lib/window-snap";
 import { KIOSK_BAR_VAR } from "@/lib/kiosk-bar-inset";
+import { keptDesktopDockWidth, type DeviceLayout } from "@/lib/mobile-chat-first";
 
 // A jsdom mount of `ChatPopup` — the fake gateway handshake, the model seed,
 // the transcript — costs seconds under a full parallel run, and a case does it
@@ -170,5 +171,80 @@ describe("on a tablet", () => {
     expect(el.style.left).toBe("0px");
     expect(el.style.right).toBe("0px");
     expect(el.style.width).toBe("auto");
+  });
+});
+
+/**
+ * The desktop's dock width across layouts (TASK-3705, review of #1749): a
+ * desktop dock closed, the chat reopened on a tablet, the window narrowed to a
+ * phone and widened back to the desktop. The tablet and the phone report a 0
+ * the desktop must not save — a reload on the phone lost the dock — and the
+ * desktop puts the owner's width back. `DockShell` is page.tsx's half of it:
+ * the reported width, the layout read through a ref, `keptDesktopDockWidth`.
+ */
+const OWNER_DOCK_WIDTH = 858;
+
+function DockShell({ isOpen, layout, saved }: { isOpen: boolean; layout: DeviceLayout; saved: number[] }) {
+  const [chatPanelWidth, setChatPanelWidth] = useState(OWNER_DOCK_WIDTH);
+  const dockWidthRef = useRef(OWNER_DOCK_WIDTH);
+  const layoutRef = useRef(layout);
+  useLayoutEffect(() => {
+    layoutRef.current = layout;
+  }, [layout]);
+  useEffect(() => {
+    dockWidthRef.current = keptDesktopDockWidth(dockWidthRef.current, { chatOpen: isOpen, layout: layoutRef.current, panelWidth: chatPanelWidth });
+    saved.push(dockWidthRef.current);
+  }, [chatPanelWidth, isOpen, saved]);
+  return (
+    <ChatPopup
+      isOpen={isOpen}
+      onClose={() => {}}
+      onPanelModeChange={setChatPanelWidth}
+      initialPanelWidth={chatPanelWidth}
+      mobile={layout === "phone"}
+      tabletPanelWidth={layout === "tablet" ? 410 : undefined}
+    />
+  );
+}
+
+describe("the owner's desktop dock across tablet, phone and desktop", () => {
+  it("is kept after tablet -> phone -> desktop and docks again at its width", () => {
+    const saved: number[] = [];
+    const { rerender } = render(<DockShell isOpen layout="desktop" saved={saved} />);
+    expect(screen.getByTestId("chat-popup").style.width).toBe(`${OWNER_DOCK_WIDTH}px`);
+    // Closed on the desktop: the strip goes back, the width is remembered.
+    rerender(<DockShell isOpen={false} layout="desktop" saved={saved} />);
+    // Reopened on a tablet: the layout's 410px panel, not the owner's dock.
+    rerender(<DockShell isOpen layout="tablet" saved={saved} />);
+    expect(screen.getByTestId("chat-popup").style.width).toBe("410px");
+    // Narrowed to a phone: the full-screen chat, and still nothing saved over the dock.
+    rerender(<DockShell isOpen layout="phone" saved={saved} />);
+    expect(screen.getByTestId("chat-popup").style.width).toBe("auto");
+    expect(saved.at(-1)).toBe(OWNER_DOCK_WIDTH);
+    // Back on the desktop: docked at the owner's width again.
+    rerender(<DockShell isOpen layout="desktop" saved={saved} />);
+    expect(screen.getByTestId("chat-popup").style.width).toBe(`${OWNER_DOCK_WIDTH}px`);
+    expect(saved).not.toContain(0);
+    expect(saved.at(-1)).toBe(OWNER_DOCK_WIDTH);
+  });
+
+  it("is kept when the chat is reopened on the phone itself", () => {
+    const saved: number[] = [];
+    const { rerender } = render(<DockShell isOpen layout="desktop" saved={saved} />);
+    rerender(<DockShell isOpen={false} layout="desktop" saved={saved} />);
+    rerender(<DockShell isOpen={false} layout="phone" saved={saved} />);
+    // The phone draws no dock, so its chat opens reporting the closed dock's 0.
+    rerender(<DockShell isOpen layout="phone" saved={saved} />);
+    expect(saved.at(-1)).toBe(OWNER_DOCK_WIDTH);
+    rerender(<DockShell isOpen layout="desktop" saved={saved} />);
+    expect(screen.getByTestId("chat-popup").style.width).toBe(`${OWNER_DOCK_WIDTH}px`);
+    expect(saved).not.toContain(0);
+  });
+
+  it("still saves 0 for the desktop's own Undock", () => {
+    const saved: number[] = [];
+    render(<DockShell isOpen layout="desktop" saved={saved} />);
+    fireEvent.click(screen.getByTitle("Undock panel"));
+    expect(saved.at(-1)).toBe(0);
   });
 });

@@ -76,7 +76,7 @@ import {
 import { TOAST_EVENT } from "@/components/ToastHost";
 import { claimTrialPasswordPrompt, trialDesktopFirstRender } from "@/lib/trial-client";
 import { UPDATE_LOCK_HEADER, UPDATING_PAGE } from "@/lib/update-constants";
-import { chooseDeviceLayout, readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst, tabletChatPanelWidth } from "@/lib/mobile-chat-first";
+import { chooseDeviceLayout, keptDesktopDockWidth, readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst, tabletChatPanelWidth, type DeviceLayout } from "@/lib/mobile-chat-first";
 import { CHAT_MOBILE_BACK, MobileBackSuspended, runMobileBack, useMobileBackDepth } from "@/lib/mobile-back";
 import PhoneGestureLayer from "@/components/PhoneGestureLayer";
 import PhoneRecents, { phoneWindowRef } from "@/components/PhoneRecents";
@@ -1797,6 +1797,12 @@ function ChromeDesktopInner() {
   // `tabletChatWidth` while it is open, and finger-sized targets (globals.css).
   const tabletChatWidth = gridDims.tabletChat;
   const isTablet = tabletChatWidth > 0;
+  // Read by the dock-width write, which a layout change alone must not run.
+  const deviceLayout: DeviceLayout = isMobile ? "phone" : isTablet ? "tablet" : "desktop";
+  const deviceLayoutRef = useRef(deviceLayout);
+  useLayoutEffect(() => {
+    deviceLayoutRef.current = deviceLayout;
+  }, [deviceLayout]);
   // The phone held upright (TASK-3386): its home screen is every app, on pages.
   const phonePortrait = isMobile && gridDims.portrait;
   const phonePageRowCount = gridDims.pageRows;
@@ -1924,13 +1930,14 @@ function ChromeDesktopInner() {
   // zero threw the docked layout away, so the panel came back on one reload and
   // was gone on the next. Closing a docked chat is not undocking it. A 0 while
   // the chat is OPEN is the dock button, and that one is saved.
-  // Not on a TABLET (TASK-3705): its docked chat is the layout's, so a chat
+  // Not on a TABLET or a PHONE (TASK-3705, `keptDesktopDockWidth`): a chat
   // opened there — after a desktop dock was closed, `chatPanelWidth` 0 —
-  // keeps the owner's desktop width as it was.
+  // keeps the owner's desktop width as it was. The layout is read through a
+  // ref, so a layout change alone (a rotation, a resize) writes nothing.
   useEffect(() => {
-    if (chatOpen && !isTablet) dockWidthRef.current = chatPanelWidth || 0;
+    dockWidthRef.current = keptDesktopDockWidth(dockWidthRef.current, { chatOpen, layout: deviceLayoutRef.current, panelWidth: chatPanelWidth });
     savePreferences({ ui_chat_panel_width: dockWidthRef.current, ui_chat_open: chatOpen ? 1 : 0 });
-  }, [chatPanelWidth, chatOpen, isTablet, savePreferences]);
+  }, [chatPanelWidth, chatOpen, savePreferences]);
 
   // ─── Marquee selection ───
   // Lazy, so a render does not build a Set only to throw it away.

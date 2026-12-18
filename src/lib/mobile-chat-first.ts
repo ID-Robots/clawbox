@@ -91,6 +91,18 @@ export function tabletChatPanelWidth(width: number): number {
   return Math.round(width / 2);
 }
 
+/**
+ * The desktop dock width to keep after the open chat reports `panelWidth`
+ * (TASK-3705). Only the DESKTOP layout's open chat speaks for the owner's
+ * dock — a 0 there is the Undock button, and it is saved. The tablet's panel
+ * is the layout's, and the phone draws no dock at all, so a 0 reported while
+ * either is on screen (a desktop dock closed, then reopened on a tablet and
+ * narrowed to a phone) keeps the saved width for the desktop to restore.
+ */
+export function keptDesktopDockWidth(saved: number, change: { chatOpen: boolean; layout: DeviceLayout; panelWidth: number }): number {
+  return change.chatOpen && change.layout === "desktop" ? change.panelWidth || 0 : saved;
+}
+
 /** A phone-sized viewport held upright: at least as tall as it is wide (CSS's `orientation: portrait`). */
 export function isPhonePortraitViewport(width: number, height: number): boolean {
   return isPhoneViewport(width) && Number.isFinite(height) && height >= width;
