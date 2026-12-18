@@ -112,6 +112,21 @@ it("refuses to serve anything outside the folder", async () => {
   await exited(preview.child);
 });
 
+it("serves the app styles' /fonts/app-styles/ URLs from the kit, as the box does (TASK-3482)", async () => {
+  const dir = project({ "index.html": '<link rel="stylesheet" href="/fonts/app-styles/03-swiss-grid/tokens.css">' });
+  const preview = start(dir, ["--ttl", "5"]);
+  const [, url] = await waitFor(preview.stdout, /PREVIEW_URL (\S+)/);
+  const tokens = fs.readFileSync(path.resolve(__dirname, "../../../public/fonts/app-styles/03-swiss-grid/tokens.css"), "utf8");
+  expect(await (await fetch(`${url}fonts/app-styles/03-swiss-grid/tokens.css`)).text()).toBe(tokens);
+  const font = await fetch(`${url}${/url\("\/(fonts\/app-styles\/[^"]+\.woff2)"\)/.exec(tokens)![1]}`);
+  expect(font.status).toBe(200);
+  expect(font.headers.get("content-type")).toBe("font/woff2");
+  // Only the kit: nothing else of the checkout comes with it.
+  expect((await fetch(`${url}fonts/app-styles/..%2f..%2f..%2fpackage.json`)).status).toBe(404);
+  preview.child.kill("SIGTERM");
+  await exited(preview.child);
+});
+
 it("starts the project's own server, finds the port it chose, and takes it down again", async () => {
   const dir = project({
     "package.json": JSON.stringify({ name: "p", private: true, scripts: { dev: "node server.js" } }),

@@ -39,7 +39,9 @@ export function appStyleById(id: string): AppStyle | null {
  * of the whole page, so the obvious spellings are taken; anything else is null.
  */
 export function resolveAppStyleId(input: string): string | null {
-  const key = input.trim().toLowerCase().replace(/[\s_]+/g, "-");
+  const given = input.trim().toLowerCase().replace(/[\s_]+/g, "-");
+  // "3" is style 03, the way a number is written outside the list.
+  const key = /^\d$/.test(given) ? `0${given}` : given;
   const hit = APP_STYLES.find((s) =>
     s.id === key || s.id.slice(0, 2) === key || s.id.slice(3) === key || s.name.toLowerCase().replace(/\s+/g, "-") === key,
   );
@@ -83,6 +85,16 @@ export function appStyleOf(html: string): string | null {
 }
 
 /**
+ * The first `<tag …>` the browser reads as a tag: comments and the text of
+ * <script> and <style> are skipped, so a "<head>" written inside them is not it.
+ */
+function openingTag(page: string, tag: "head" | "html"): RegExpExecArray | null {
+  const re = new RegExp(`<!--[\\s\\S]*?(?:-->|$)|<(script|style)\\b[^>]*>[\\s\\S]*?(?:<\\/\\1\\s*>|$)|<${tag}\\b[^>]*>`, "gi");
+  for (let m = re.exec(page); m; m = re.exec(page)) if (m[0][1] !== "!" && !m[1]) return m;
+  return null;
+}
+
+/**
  * The page with the style's CSS as the first thing in <head>, so the page's
  * own CSS comes after it and wins. A block from an earlier call is replaced,
  * never doubled — an update sends the whole page again, maybe with it.
@@ -96,9 +108,9 @@ export function injectAppStyle(html: string, id: string): string {
     prev = page;
     page = page.replace(STYLE_BLOCK_RE, "");
   }
-  const head = /<head\b[^>]*>/i.exec(page);
+  const head = openingTag(page, "head");
   if (head) return page.slice(0, head.index + head[0].length) + "\n" + block + page.slice(head.index + head[0].length);
-  const root = /<html\b[^>]*>/i.exec(page);
+  const root = openingTag(page, "html");
   if (root) return page.slice(0, root.index + root[0].length) + `\n<head>\n${block}</head>` + page.slice(root.index + root[0].length);
   // Never before a doctype: the page would render in quirks mode.
   const doctype = /^\s*<!doctype\b[^>]*>/i.exec(page);

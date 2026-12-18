@@ -23,6 +23,17 @@ describe("injectAppStyle", () => {
     expect(injectAppStyle("<p>x</p>", "03-swiss-grid").startsWith(opening)).toBe(true);
   });
 
+  it("never goes inside a <script>, a <style> or a comment that mentions <head>", () => {
+    const page = injectAppStyle('<!doctype html><script>const template = "<head>";</script><h1>Notes</h1>', "03-swiss-grid");
+    const script = /<script>([\s\S]*?)<\/script>/.exec(page)![1];
+    expect(script).toBe('const template = "<head>";');
+    expect(() => new Function(script)).not.toThrow();
+    expect(page.startsWith(`<!doctype html>\n${opening}`)).toBe(true);
+    // Past them, the page's real <head> is the one that gets it.
+    const real = injectAppStyle('<!-- <head> --><style>p::after{content:"<head>"}</style><html><head><title>t</title></head></html>', "03-swiss-grid");
+    expect(real).toContain(`<html><head>\n${opening}`);
+  });
+
   it("replaces another style's block instead of adding a second one", () => {
     const first = injectAppStyle("<html><head></head><body></body></html>", "05-nordic-calm");
     const second = injectAppStyle(first, "03-swiss-grid");
@@ -33,6 +44,7 @@ describe("injectAppStyle", () => {
 
   it("knows a style by id, number, name or slug, and nothing else", () => {
     for (const given of ["18-paper-ink", "18", "Paper & Ink", "paper-ink", " PAPER-INK "]) expect(resolveAppStyleId(given), given).toBe("18-paper-ink");
+    for (const given of ["3", "03"]) expect(resolveAppStyleId(given), given).toBe("03-swiss-grid");
     for (const given of ["", "21", "paper", "../03-swiss-grid"]) expect(resolveAppStyleId(given), given).toBeNull();
   });
 });

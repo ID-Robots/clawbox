@@ -38,7 +38,7 @@ Font stacks: `--font-ui: "Nunito", system-ui, sans-serif`.
 | muted | `#565d78` | Secondary text |
 | accent | `#5b4ee0` | Violet clay: primary button, ring, checks |
 | onAccent | `#ffffff` | Text on violet |
-| success | `#1d8a5b` | Done text state |
+| success | `#1d8a5b` | Done marks (not text) |
 | warning | `#c2560f` | Streak flame |
 | danger | `#cc3348` | Errors |
 | peach | `#ffd2bf` | Habit blob 1 |

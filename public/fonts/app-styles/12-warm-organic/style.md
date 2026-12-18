@@ -47,7 +47,7 @@ Fraunces with font-variation-settings "SOFT" 100 rounds every terminal; italics 
 | blush | `#ecc4ae` | Blob shapes, soft fills |
 | onAccent | `#fff8ef` | Text on terracotta / olive |
 | success | `#5f6435` | Done (olive) |
-| warning | `#a86a12` | Streak text |
+| warning | `#a86a12` | Streak marks (not text) |
 | danger | `#a8321e` | Errors |
 
 ### Contrast (WCAG 2.x, checked by script)

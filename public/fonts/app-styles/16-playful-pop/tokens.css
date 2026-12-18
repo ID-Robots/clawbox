@@ -17,7 +17,7 @@
   --warning: #e8590c;
   --danger: #e03157;
   /* type */
-  --font-ui: "Fredoka", "Nunito", system-ui, sans-serif;
+  --font-ui: "Fredoka", system-ui, sans-serif;
   --t-display: 700 76px/1 var(--font-ui);
   --ls-display: -0.01em;
   --t-h1: 700 44px/1.05 var(--font-ui);

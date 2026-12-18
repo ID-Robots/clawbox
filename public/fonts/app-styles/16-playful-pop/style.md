@@ -16,7 +16,7 @@ Avoid for: professional tools, finance, medical, anything that must feel serious
 
 The box serves these files itself at `/fonts/app-styles/…` (in the repository: `public/fonts/app-styles/`), so they work offline and inside a sandboxed app; the `@font-face` rules are at the top of this style's `tokens.css`. Sources and licences: `public/fonts/app-styles/SOURCES.md`.
 
-Font stacks: `--font-ui: "Fredoka", "Nunito", system-ui, sans-serif`.
+Font stacks: `--font-ui: "Fredoka", system-ui, sans-serif`.
 
 ## Type scale
 
