@@ -159,7 +159,8 @@ export interface RunAcceptance {
   /**
    * Internal, while a checker works: the record whose settle started it (the
    * run itself, or its review pass) and what became of the review pass — the
-   * chain the checker's own settle carries on.
+   * chain the checker's own settle carries on. Set when a draft round is asked
+   * for the list too, so the draft round's settle carries the same chain on.
    */
   chain: { runId: string; review: "skipped" | "refused" } | null;
   /** Internal, while a checker works: its throwaway checkout of the run's branch, removed at its settle. */

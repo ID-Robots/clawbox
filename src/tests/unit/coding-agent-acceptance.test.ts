@@ -221,14 +221,14 @@ function installHarness(): void {
   fs.writeFileSync(path.join(base, "checker.jsonl"), stream([init("sess-checker"), result("I could not decide.")]));
 }
 
-/** The builder's turn `n` touches these files (Write tool calls the stream reports, and the files on disk). */
-function builderWrites(n: number, files: string[], dir = projectDir): void {
+/** The builder's turn `n` touches these files (Write tool calls the stream reports, and the files on disk), and closes with `summary`. */
+function builderWrites(n: number, files: string[], dir = projectDir, summary = "Done."): void {
   const lines: unknown[] = [init("sess-builder")];
   files.forEach((f, i) => {
     lines.push({ type: "assistant", message: { content: [{ type: "tool_use", id: `w${n}-${i}`, name: "Write", input: { file_path: path.join(dir, f) } }] } });
     lines.push({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: `w${n}-${i}`, content: "ok" }] } });
   });
-  lines.push(result("Done."));
+  lines.push(result(summary));
   fs.writeFileSync(path.join(base, `builder-${n}.jsonl`), stream(lines));
 }
 
@@ -484,6 +484,65 @@ describe("with the switch on (absent = on)", () => {
     expect(run.acceptance?.note).toMatch(/^it could not be asked for its acceptance checks/);
     expect(noticesOf(run.id)).toHaveLength(1);
     expect(noticesOf(run.id)[0]).toMatchObject({ status: "completed" });
+  });
+
+  it("keeps a run whose draft round's harness failed to start AFTER its spawn completed, not checked, with its ONE notice (TASK-3514)", async () => {
+    builderWrites(1, ["a.js", "b.js", "c.js"]);
+    builderDoes(1, "sleep 1\n");
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("running"), { timeout: 20_000, interval: 5 });
+    // The next harness start is the draft round's: its child reports a start error.
+    childStartFault.once = true;
+    const run = await settledForGood(started.id);
+
+    expect(builderTurns()).toHaveLength(1);
+    expect(run.status).toBe("completed");
+    expect(run.error).toBeNull();
+    expect(run.acceptance).toMatchObject({ state: "unchecked", drafts: 1 });
+    expect(run.acceptance?.note).toMatch(/^it could not be asked for its acceptance checks: Could not start/);
+    expect(checkerTurns()).toHaveLength(0);
+    expect(noticesOf(run.id)).toHaveLength(1);
+    expect(noticesOf(run.id)[0]).toMatchObject({ status: "completed" });
+  });
+
+  it("keeps the work's own summary through its draft round: the draft round's reply is not the run's account (TASK-3514)", async () => {
+    builderWrites(1, ["a.js", "b.js", "c.js"], projectDir, "Built a.js, b.js and c.js; open index.html to see them.");
+    builderDrafts(2, { checks: DRAFT });
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), result("Wrote the acceptance checks.")]));
+    checkerAnswers(1, { c1: "pass", c2: "pass", c3: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const run = await settledForGood(started.id);
+
+    expect(builderTurns()).toHaveLength(2);
+    expect(run.acceptance).toMatchObject({ state: "passed", drafts: 1 });
+    expect(run.summary).toBe("Built a.js, b.js and c.js; open index.html to see them.");
+    expect(run.status).toBe("completed");
+  });
+
+  it("carries a review pass that did not finish cleanly through the draft round: its pull request is not marked reviewed (TASK-3514)", async () => {
+    initGitRepo(projectDir);
+    writeConfig({ coding_agent_review_pass: true, coding_agent_auto_pr: true });
+    newestCommitSince.mockResolvedValue("abc1234");
+    openPullRequest.mockResolvedValue({ ok: true, number: 7, url: "https://github.com/o/r/pull/7" });
+    // The work: three files, committed through its shell.
+    builderDoes(1, [
+      "printf 'x\\n' > a.js; printf 'x\\n' > b.js; printf 'x\\n' > c.js",
+      "git add a.js b.js c.js && git -c user.email=t@example.com -c user.name=T commit -qm work",
+      "",
+    ].join("\n"));
+    // Turn 2 is the review pass: it fails. Turn 3 is the draft round.
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), { type: "result", subtype: "success", is_error: true, result: "The review stopped halfway.", num_turns: 1 }]));
+    builderDrafts(3, { checks: DRAFT });
+    checkerAnswers(1, { c1: "pass", c2: "pass", c3: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const run = await settledForGood(started.id);
+
+    expect(lib.listRuns().find((r) => r.reviewOf === run.id)?.status).toBe("failed");
+    expect(run.acceptance).toMatchObject({ state: "passed", drafts: 1, rounds: 1 });
+    expect(run.progress.join("\n")).toContain("Acceptance checks asked for: round 1 of 2");
+    expect(openPullRequest).toHaveBeenCalledTimes(1);
+    // What the review pass came to, not the draft round's settle: no clean review.
+    expect(run.pr).toMatchObject({ number: 7, reviewOk: false });
   });
 
   it("leaves a paused draft round drafting, and the owner's Stop of it marks the run NOT CHECKED (TASK-3514)", async () => {

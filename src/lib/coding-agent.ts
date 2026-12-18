@@ -10357,7 +10357,10 @@ function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
     // status tool, and a run's closing words are where it explains what it did
     // with the token it was given.
     const text = typeof event.result === "string" ? redactForRun(run.id, event.result).trim() : "";
-    if (text) {
+    // Not a draft round's (startDraftRound): its reply is about its list, and
+    // the summary stays the account of the work — the pull request's body and
+    // the assistant's status read it.
+    if (text && !draftRoundSettle(run)) {
       run.summary = text.slice(0, MAX_SUMMARY_CHARS);
       run.resultText = text.length > MAX_SUMMARY_CHARS ? text : null;
     }
@@ -10526,7 +10529,8 @@ function handleCodexEvent(run: CodingRun, state: LiveRun, event: unknown): void 
         state.sawResult = true;
         run.numTurns += 1;
         const text = state.codexLastMessage ? redactForRun(run.id, state.codexLastMessage).trim() : "";
-        if (text) {
+        // Not a draft round's: the summary stays the work's (the result event above).
+        if (text && !draftRoundSettle(run)) {
           run.summary = text.slice(0, MAX_SUMMARY_CHARS);
           run.resultText = text.length > MAX_SUMMARY_CHARS ? text : null;
         }
@@ -10903,26 +10907,31 @@ async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Pr
   }
   await commitProjectAssets(run);
   await registerProjectApp(run);
-  const review = ended !== null ? "skipped" : await maybeStartReviewPass(run);
+  // A completed draft round goes on with the chain of the settle that asked
+  // for its list (startDraftRound): that record, and what became of its review
+  // pass — a review refused or failed there still holds back the merge.
+  const carried = ended === null && run.status === "completed" && draftRoundSettle(run) ? run.acceptance?.chain ?? null : null;
+  const from = (carried && loadRuns().find((r) => r.id === carried.runId)) || run;
+  const review = carried ? carried.review : ended !== null ? "skipped" : await maybeStartReviewPass(run);
   // The acceptance checker, once the review pass (if any) has settled — its
   // own settle comes back here — and before the pull request and the
   // deliverable gate: the checker's verdict decides whether either is due, and
   // its settle carries the chain on (settleAcceptanceChecker).
-  if (review !== "started" && (await maybeStartAcceptanceCheck(run, ended, review)) === "started") return;
+  if (review !== "started" && (await maybeStartAcceptanceCheck(from, ended, review)) === "started") return;
   // After the review pass is decided, not before: when one is starting, the
   // pull request waits for it, because the review's own commits belong in it.
   // Reached after the owner's Stop too — not to open anything then, but so the
   // pull request that was being prepared is settled rather than left pending.
-  await maybeOpenPullRequest(run, ended, review);
+  await maybeOpenPullRequest(from, ended, review);
   // LAST, because it is the step that decides whether "completed" stands — and
   // for the `pr` deliverable the answer is only knowable once the step above
   // has had its go at opening one.
-  await enforceDeliverable(run, ended, review);
+  await enforceDeliverable(from, ended, review);
   // After ALL of it: the review pass, another go at the deliverable and the
   // review loop all work in this very tree, and `settleRunWorktree` steps
   // aside while any of them is live. Whichever record settles last is the one
   // that finds the tree idle and decides what becomes of it.
-  await settleRunCopies(run);
+  await settleRunCopies(from);
 }
 
 /** The run's copies settled, whichever kind it has. */
@@ -13043,6 +13052,21 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
     // The chain is ended here, as the checker's settle ends it.
     return "started";
   }
+  // A draft round whose harness never started (a child start error after its
+  // spawn): only the ask failed, as when its spawn threw (startDraftRound) —
+  // the work stands completed, not checked, and the chain of the settle that
+  // asked for the list goes on.
+  if (draftRoundUnstarted.delete(origin.id) && a.state === "drafting") {
+    const chain = a.chain;
+    const error = origin.error ?? "its harness did not start";
+    origin.status = "completed";
+    origin.error = null;
+    draftRounds.delete(origin.id);
+    acceptanceScrub.delete(origin.id);
+    markAcceptanceUnchecked(origin, a, `it could not be asked for its acceptance checks: ${error}`);
+    await continueAcceptanceChain((chain && loadRuns().find((r) => r.id === chain.runId)) || origin, chain?.review ?? review);
+    return "started";
+  }
   // A run that will be checked and holds no list (TASK-3514): its builder is
   // asked for one now, in its own session — and when the list it wrote was
   // refused, told why and asked once more (TASK-3513). Refused again, or never
@@ -13205,6 +13229,8 @@ function startDraftRound(origin: CodingRun, finished: CodingRun, review: "skippe
     refused: a.note,
     ...round,
   });
+  // The chain the draft round's settle goes on with (reviewAndShip).
+  a.chain = { runId: finished.id, review };
   acceptanceDeciding.add(origin.id);
   trackSettleWork((async () => {
     try {
@@ -13602,6 +13628,8 @@ const acceptanceScrub = new Map<string, readonly RunSecret[]>();
 
 /** Acceptance fix rounds whose harness reported a start error after its spawn (spawnRun's `error`): settled as gave_up on the checks. */
 const fixRoundUnstarted = new Set<string>();
+/** Draft rounds whose harness reported a start error after its spawn: settled completed, not checked (maybeStartAcceptanceCheck). */
+const draftRoundUnstarted = new Set<string>();
 
 /**
  * Runs whose finish steps are running (see settleFinishSteps): each holds its
@@ -15253,7 +15281,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // Nor one whose finish steps are still to run: `settleFinishSteps` sends it
   // once they have, or the run is back at work on one of them.
   // Nor an acceptance fix round that never started: its chain ends it gave_up and says so (fixRoundUnstarted).
-  if (run.status !== "paused" && !run.team && run.acceptanceOf === null && !deliverableGateApplies(run) && !finishStepsApply(run, state.endRequested) && !fixRoundUnstarted.has(run.id)) {
+  // Nor a draft round that never started: its chain settles it completed and sends the notice (draftRoundUnstarted).
+  if (run.status !== "paused" && !run.team && run.acceptanceOf === null && !deliverableGateApplies(run) && !finishStepsApply(run, state.endRequested) && !fixRoundUnstarted.has(run.id) && !draftRoundUnstarted.has(run.id)) {
     void announceCodingAgent(cloneRun(run)).catch((err: unknown) => {
       console.error("[coding-agent] announce failed:", err instanceof Error ? err.message : err);
     });
@@ -15791,6 +15820,8 @@ function spawnRun(
     // An acceptance fix round that never started ends as one whose spawn threw
     // (maybeStartAcceptanceCheck): its failed verdict stands, its copy kept.
     if (run.acceptance?.state === "fixing") fixRoundUnstarted.add(run.id);
+    // …and a draft round's as one whose spawn threw (startDraftRound): completed, not checked.
+    else if (draftRoundSettle(run)) draftRoundUnstarted.add(run.id);
     run.status = "failed";
     run.error = `Could not start ${codex ? CODEX_COMMAND : CODING_HARNESS_COMMAND}: ${err.message}`.slice(0, MAX_ERROR_CHARS);
     settle(null);
@@ -18888,6 +18919,7 @@ function endEveryLiveRun(): ChildProcess[] {
   finishStepScrub.clear();
   acceptanceScrub.clear();
   fixRoundUnstarted.clear();
+  draftRoundUnstarted.clear();
   runMcpPlan.clear();
   // What ends the watchers' loops: a poll already in flight is waited for by
   // the drain, and neither it nor a timer armed earlier polls again once its
