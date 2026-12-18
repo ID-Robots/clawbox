@@ -536,7 +536,15 @@ describe("the pass itself", () => {
   });
 });
 
-describe("only on the device's own account", () => {
+describe("only on the device's own account or its installed service", () => {
+  let restoreHomeDir: () => void;
+  beforeEach(() => {
+    restoreHomeDir = saveEnv("CLAWBOX_HOME_DIR");
+    // A run of this suite may itself inherit the service's env.
+    delete process.env.CLAWBOX_HOME_DIR;
+  });
+  afterEach(() => restoreHomeDir());
+
   it("arms nothing off the device account — a developer's dev server, their ~/Projects", () => {
     expect(janitor.start({ home: path.join(tmp, "some-developer") })).toBe(false);
     expect(janitor.nextPassAt()).toBeNull();
@@ -549,6 +557,28 @@ describe("only on the device's own account", () => {
     expect(janitor.start({ home: "/home/clawbox" })).toBe(true);
     expect(janitor.nextPassAt()).not.toBeNull();
     janitor.stop();
+    expect(janitor.nextPassAt()).toBeNull();
+  });
+
+  it("arms the daily pass as the installed service on the box's own user (CLAWBOX_HOME_DIR is HOME)", () => {
+    const serviceHome = path.join(tmp, "box-user");
+    process.env.CLAWBOX_HOME_DIR = serviceHome;
+    expect(janitor.mayArm(serviceHome)).toBe(true);
+    expect(janitor.start({ home: serviceHome })).toBe(true);
+    expect(janitor.nextPassAt()).not.toBeNull();
+    janitor.stop();
+    expect(janitor.nextPassAt()).toBeNull();
+  });
+
+  it("refuses when CLAWBOX_HOME_DIR names another home, is empty, or is unset", () => {
+    const home = path.join(tmp, "some-developer");
+    process.env.CLAWBOX_HOME_DIR = path.join(tmp, "box-user");
+    expect(janitor.start({ home })).toBe(false);
+    process.env.CLAWBOX_HOME_DIR = "";
+    expect(janitor.start({ home })).toBe(false);
+    expect(janitor.mayArm("", "")).toBe(false);
+    delete process.env.CLAWBOX_HOME_DIR;
+    expect(janitor.start({ home })).toBe(false);
     expect(janitor.nextPassAt()).toBeNull();
   });
 });
