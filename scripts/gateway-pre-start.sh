@@ -8825,6 +8825,32 @@ update_owns_box() {
   grep -Eq '"update_in_progress"[[:space:]]*:[[:space:]]*true' "$store" && return 0
   grep -Eq '"update_needs_continuation"[[:space:]]*:[[:space:]]*"[^"]+"' "$store"
 }
+# --- rebuild the memory index while nothing owns it -------------------------
+# A write that changes the embedding identity leaves the existing index foreign
+# and search fail-closed, and the rebuild needs exclusive offline state: it can
+# only run here, in ExecStartPre, before the gateway starts. The detached
+# post-start helper can never own it — it tried three times on 2026-12-05,
+# failed three times, and left the marker set for a hand-run sudo rebuild.
+# A few minutes of slower boot, once, beats a box whose memory search answers
+# nothing until someone notices. TimeoutStartSec is raised by drop-in 30-memory-reindex.conf.
+MEMORY_STATE="$CLAWBOX_ROOT/data/local-embeddings.state"
+MEMORY_REINDEX_LOG="$CLAWBOX_ROOT/data/memory-reindex.log"
+if [ -f "$MEMORY_STATE" ] && ! update_owns_box && grep -Eq '^reindex_pending=1$' "$MEMORY_STATE"; then
+  echo "  memory index rebuild owed: rebuilding before the gateway takes state (log: $MEMORY_REINDEX_LOG)"
+  # 25 min, not the unit's full 30: the rebuild is one step of a long ExecStartPre
+  # and systemd's TimeoutStartSec is the whole thing's budget, not this step's.
+  # At equal values systemd SIGKILLs the pre-start at the deadline before `timeout`
+  # can return 124 and let the run finish its warn-and-continue path, so a slow
+  # rebuild took the gateway down with it instead of leaving it up and
+  # fail-closed. The 5 minutes left over cover the rest of pre-start and the kill
+  # window.
+  if timeout 1500 "$OPENCLAW_BIN" memory index --force >>"$MEMORY_REINDEX_LOG" 2>&1; then
+    sed -i 's/^reindex_pending=.*/reindex_pending=0/' "$MEMORY_STATE" 2>/dev/null || true
+    echo "  memory index rebuilt"
+  else
+    echo "  WARN: memory index rebuild failed; memory search stays fail-closed until the next attempt (log: $MEMORY_REINDEX_LOG)"
+  fi
+fi
 LOCAL_EMBEDDINGS="$SCRIPT_DIR/ensure-local-embeddings.sh"
 LOCAL_EMBEDDINGS_LOG="$CLAWBOX_ROOT/data/local-embeddings.log"
 if update_owns_box; then
