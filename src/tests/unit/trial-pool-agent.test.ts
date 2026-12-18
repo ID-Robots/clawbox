@@ -1154,12 +1154,17 @@ describe("runClaimed", () => {
     });
   });
 
-  /** The pool phase, then the claimed phase until the claim file went and a few ready pings more. */
-  async function claimThenReplay(w: ReturnType<typeof world>) {
+  /**
+   * The pool phase, then the claimed phase until the claim file went and a few
+   * ready pings more, its loop waking every `stepMs` (the ready interval and
+   * the journey check; under the 60 s that the fake sleep holds until the stop).
+   */
+  async function claimThenReplay(w: ReturnType<typeof world>, stepMs = 1_000) {
     await expect(runAgent(w.deps)).resolves.toBe("claimed");
     const removedInPool = w.removed();
     const markedInPool = w.marked.at(-1);
-    w.deps.options.readyIntervalMs = 1_000;
+    w.deps.options.readyIntervalMs = stepMs;
+    w.deps.options.journeyCheckMs = stepMs;
     const pingsAt = () => w.portalCalls(PORTAL.readyPath).length;
     let pingsWhenRemoved = Infinity;
     await runFor(w, () => {
@@ -1217,10 +1222,20 @@ describe("runClaimed", () => {
     expect(released.marked.at(-1)).not.toHaveProperty("clawaiReplayUntil");
 
     // The box never answers: the file goes at clawaiReplayUntil all the same.
+    // 30 s steps: the 40 min replay window in about 80 loops, not 2,400 that
+    // runFor's wall-clock budget may not hold on a slow machine.
     const silent = world({ apply: [{ status: 200, body: { ok: true, clawai: "started" } }, { status: 503 }] });
-    const { applies } = await claimThenReplay(silent);
+    // When the file went, not only when the run stopped: the stop comes some steps after it.
+    let removedAt = NaN;
+    const removeClaim = silent.deps.removeClaim;
+    silent.deps.removeClaim = () => {
+      removedAt = silent.deps.now();
+      removeClaim();
+    };
+    const { applies } = await claimThenReplay(silent, 30_000);
     expect(silent.removed()).toBe(1);
     expect(silent.deps.now() - NOW).toBeGreaterThanOrEqual(DEFAULTS.clawaiReplayMs);
+    expect(removedAt - NOW).toBeGreaterThanOrEqual(DEFAULTS.clawaiReplayMs);
     expect(applies.length).toBeGreaterThan(2);
   });
 
