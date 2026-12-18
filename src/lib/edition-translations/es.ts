@@ -1206,7 +1206,7 @@ export const es: Record<string, string> = {
   "codingAgent.stepDeliverableMet": "La entrega está ahí",
   "codingAgent.stepDeliverableMissing": "Aún no ha terminado: {reason}",
   "codingAgent.acceptanceChecksLabel": "Criterios de aceptación",
-  "codingAgent.acceptanceChecksHint": "Antes de construir, una ejecución fija de 3 a 5 criterios que definen cuándo ha terminado; después, un verificador aparte ejecuta el proyecto e informa si cada uno se cumple o no, y un criterio fallido vuelve a la ejecución. El verificador usa el modelo y el esfuerzo del rol de revisor. Desactivado: las ejecuciones trabajan como antes, sin coste extra.",
+  "codingAgent.acceptanceChecksHint": "Una lista que des tú o tu asistente, y la de un trabajador de un equipo, se fija antes de que la ejecución construya. A una ejecución en solitario sin lista se le piden de 3 a 5 criterios al terminar, y solo si cambió al menos el número de archivos fijado aquí. Después, un verificador aparte ejecuta el proyecto e informa si cada uno se cumple o no, y un criterio fallido vuelve a la ejecución. El verificador usa el modelo y el esfuerzo del rol de revisor. Desactivado: las ejecuciones trabajan como antes, sin coste extra.",
   "codingAgent.acceptanceChecksFailed": "No se pudo cambiar el ajuste de los criterios de aceptación.",
   "codingAgent.acceptanceMinFilesLabel": "Comprobar las ejecuciones que cambian al menos estos archivos",
   "codingAgent.acceptanceMinFilesHint": "Los criterios que el agente redactó por sí mismo solo se comprueban si la ejecución cambió al menos este número de archivos. Los que diste tú o el asistente se comprueban siempre.",

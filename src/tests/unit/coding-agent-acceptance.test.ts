@@ -1570,6 +1570,28 @@ describe("runChainOpen — the runs route's chainOpen", () => {
     expect(run.acceptance?.state).toBe("passed");
   });
 
+  it("holds the folder of a run still to be asked for its list while its review pass is paused: another run's start is refused (TASK-3514)", async () => {
+    writeConfig({ coding_agent_review_pass: true });
+    builderWrites(1, ["a.js", "b.js", "c.js"]);
+    builderDoes(2, "sleep 5\n");
+    // The draft round is the builder turn after the resumed review pass.
+    builderDrafts(3, { checks: DRAFT });
+    builderDrafts(4, { checks: DRAFT });
+    checkerAnswers(1, { c1: "pass", c2: "pass", c3: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await vi.waitFor(() => expect(lib.listRuns().find((r) => r.reviewOf === started.id)?.status).toBe("running"), { timeout: 30_000, interval: 10 });
+    const reviewId = lib.listRuns().find((r) => r.reviewOf === started.id)!.id;
+    lib.pauseRun(reviewId);
+    await vi.waitFor(() => expect(lib.getRun(reviewId)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    await lib.waitForRunSettled(reviewId, 20_000);
+    // No list yet: it is asked for one once the review pass is over.
+    expect(lib.getRun(started.id)?.acceptance).toMatchObject({ state: "drafting", checks: [], drafts: 0 });
+    await expect(lib.startRun({ task: "something else", projectId: "site", source: "owner" })).rejects.toMatchObject({ kind: "busy", message: expect.stringContaining(started.id) });
+    await lib.resumeRun(reviewId);
+    const run = await settledForGood(started.id);
+    expect(run.acceptance).toMatchObject({ state: "passed", drafts: 1 });
+  });
+
   it("is false for a drafted list below the size: no checker will come", async () => {
     builderDrafts(1, { checks: DRAFT });
     builderWrites(1, ["a.js"]);

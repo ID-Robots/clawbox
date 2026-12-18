@@ -1210,7 +1210,7 @@ export const de: Record<string, string> = {
   "codingAgent.stepDeliverableMet": "Das Ergebnis ist da",
   "codingAgent.stepDeliverableMissing": "Noch nicht fertig: {reason}",
   "codingAgent.acceptanceChecksLabel": "Abnahmeprüfungen",
-  "codingAgent.acceptanceChecksHint": "Bevor ein Lauf baut, legt er 3 bis 5 Prüfungen fest, die bestimmen, wann er fertig ist; danach führt ein separater Prüfer das Projekt aus und meldet für jede Prüfung bestanden oder nicht bestanden, und eine fehlgeschlagene Prüfung geht an den Lauf zurück. Der Prüfer läuft mit Modell und Aufwand der Reviewer-Rolle. Aus: Läufe arbeiten wie bisher, ohne Mehrkosten.",
+  "codingAgent.acceptanceChecksHint": "Eine Liste, die Sie oder Ihr Assistent vorgeben, und die eines Team-Workers steht fest, bevor der Lauf baut. Ein einzelner Lauf ohne Liste wird erst an seinem Ende um 3 bis 5 Prüfungen gebeten, und nur, wenn er mindestens die hier eingestellte Zahl an Dateien geändert hat. Danach führt ein separater Prüfer das Projekt aus und meldet für jede Prüfung bestanden oder nicht bestanden, und eine fehlgeschlagene Prüfung geht an den Lauf zurück. Der Prüfer läuft mit Modell und Aufwand der Reviewer-Rolle. Aus: Läufe arbeiten wie bisher, ohne Mehrkosten.",
   "codingAgent.acceptanceChecksFailed": "Die Einstellung für Abnahmeprüfungen konnte nicht geändert werden.",
   "codingAgent.acceptanceMinFilesLabel": "Läufe ab so vielen geänderten Dateien prüfen",
   "codingAgent.acceptanceMinFilesHint": "Prüfungen, die der Agent selbst entworfen hat, werden nur ausgeführt, wenn der Lauf mindestens so viele Dateien geändert hat. Prüfungen von Ihnen oder dem Assistenten werden immer ausgeführt.",

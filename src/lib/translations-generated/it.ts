@@ -1314,7 +1314,7 @@ const table: Record<string, string> = {
   "codingAgent.acceptanceCheckedBy": "verificata da {id}",
   "codingAgent.acceptanceCheckerSaid": "Verificatore: {evidence}",
   "codingAgent.acceptanceChecksFailed": "Non è stato possibile cambiare l'impostazione dei criteri di accettazione.",
-  "codingAgent.acceptanceChecksHint": "Prima di costruire, un'esecuzione fissa da 3 a 5 criteri che definiscono quando ha finito; dopo, un verificatore separato avvia il progetto e riporta per ciascuno se è superato o no, e un criterio non superato torna all'esecuzione. Il verificatore usa il modello e l'impegno del ruolo di revisore. Disattivato: le esecuzioni lavorano come prima, senza costi in più.",
+  "codingAgent.acceptanceChecksHint": "Una lista data da te o dal tuo assistente, e quella di un worker di un team, è fissata prima che l'esecuzione costruisca. A un'esecuzione singola senza lista vengono chiesti da 3 a 5 criteri alla fine, e solo se ha cambiato almeno il numero di file impostato qui. Poi un verificatore separato avvia il progetto e riporta per ciascuno se è superato o no, e un criterio non superato torna all'esecuzione. Il verificatore usa il modello e l'impegno del ruolo di revisore. Disattivato: le esecuzioni lavorano come prima, senza costi in più.",
   "codingAgent.acceptanceChecksLabel": "Criteri di accettazione",
   "codingAgent.acceptanceDeliverable": "Cosa doveva consegnare",
   "codingAgent.acceptanceDraftRefused": "La sua bozza non è stata presa: {reason}",

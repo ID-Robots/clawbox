@@ -1314,7 +1314,7 @@ const table: Record<string, string> = {
   "codingAgent.acceptanceCheckedBy": "gecontroleerd door {id}",
   "codingAgent.acceptanceCheckerSaid": "Controleur: {evidence}",
   "codingAgent.acceptanceChecksFailed": "De instelling voor acceptatiecontroles kon niet worden gewijzigd.",
-  "codingAgent.acceptanceChecksHint": "Voordat een run bouwt, legt hij 3 tot 5 controles vast die bepalen wanneer hij klaar is; daarna draait een aparte controleur het project en meldt per controle geslaagd of mislukt, en een mislukte controle gaat terug naar de run. De controleur draait op het model en de inzet van de reviewerrol. Uit: runs werken zoals eerst, zonder extra kosten.",
+  "codingAgent.acceptanceChecksHint": "Een lijst die jij of je assistent geeft, en die van een werker in een team, staat vast voordat de run bouwt. Een losse run zonder lijst wordt pas als hij klaar is om 3 tot 5 controles gevraagd, en alleen als hij minstens het hier ingestelde aantal bestanden heeft gewijzigd. Daarna draait een aparte controleur het project en meldt per controle geslaagd of mislukt, en een mislukte controle gaat terug naar de run. De controleur draait op het model en de inzet van de reviewerrol. Uit: runs werken zoals eerst, zonder extra kosten.",
   "codingAgent.acceptanceChecksLabel": "Acceptatiecontroles",
   "codingAgent.acceptanceDeliverable": "Wat hij moest opleveren",
   "codingAgent.acceptanceDraftRefused": "Zijn concept is niet overgenomen: {reason}",

@@ -1211,7 +1211,7 @@ export const fr: Record<string, string> = {
   "codingAgent.stepDeliverableMet": "Le livrable est là",
   "codingAgent.stepDeliverableMissing": "Pas encore terminé : {reason}",
   "codingAgent.acceptanceChecksLabel": "Critères d'acceptation",
-  "codingAgent.acceptanceChecksHint": "Avant de construire, une exécution fixe 3 à 5 critères qui définissent quand elle a fini ; ensuite, un vérificateur distinct lance le projet et indique pour chacun s'il est réussi ou échoué, et un critère échoué revient à l'exécution. Le vérificateur utilise le modèle et l'effort du rôle de relecteur. Désactivé : les exécutions travaillent comme avant, sans coût supplémentaire.",
+  "codingAgent.acceptanceChecksHint": "Une liste donnée par vous ou par votre assistant, et celle d'un ouvrier d'équipe, est fixée avant que l'exécution construise. À une exécution seule sans liste, on demande 3 à 5 critères à la fin, et seulement si elle a modifié au moins le nombre de fichiers réglé ici. Ensuite, un vérificateur distinct lance le projet et indique pour chacun s'il est réussi ou échoué, et un critère échoué revient à l'exécution. Le vérificateur utilise le modèle et l'effort du rôle de relecteur. Désactivé : les exécutions travaillent comme avant, sans coût supplémentaire.",
   "codingAgent.acceptanceChecksFailed": "Impossible de modifier le réglage des critères d'acceptation.",
   "codingAgent.acceptanceMinFilesLabel": "Vérifier les exécutions qui modifient au moins ce nombre de fichiers",
   "codingAgent.acceptanceMinFilesHint": "Les critères que l'agent a rédigés lui-même ne sont vérifiés que si l'exécution a modifié au moins ce nombre de fichiers. Ceux que vous ou l'assistant avez donnés le sont toujours.",

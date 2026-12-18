@@ -18697,7 +18697,7 @@ async function anthropicPoolWait(): Promise<number | null | undefined> {
  * resuming a worker that gave up while its sibling writes in the same
  * in-place checkout): the exemption needs one of the two to be read-only.
  */
-export function folderHolder<R extends Pick<CodingRun, "id" | "status" | "directory" | "team" | "readOnly"> & Partial<Pick<CodingRun, "acceptance" | "acceptanceOf">>>(
+export function folderHolder<R extends Pick<CodingRun, "id" | "status" | "directory" | "team" | "readOnly"> & Partial<Pick<CodingRun, "acceptance" | "acceptanceOf" | "filesTouched">>>(
   runs: readonly R[],
   directory: string,
   team: RunTeam | null = null,
@@ -18709,7 +18709,11 @@ export function folderHolder<R extends Pick<CodingRun, "id" | "status" | "direct
     // …and a run held to acceptance checks keeps it until that chain is over:
     // its checker judges what is in this folder (its review pass and checker
     // pass `exceptRunId`, as its own fix round does).
-    (isLive(r.status) || runsInFinishSteps.has(r.id) || (!!r.acceptance && r.acceptance.checks.length > 0 && !r.acceptanceOf && runChainOpen(r.id)))
+    // So does a list still to be drafted, at the size that will be checked
+    // (TASK-3514): its run is asked for one in this folder later in that chain.
+    (isLive(r.status) || runsInFinishSteps.has(r.id) || (!!r.acceptance && !r.acceptanceOf
+      && (r.acceptance.checks.length > 0 || (r.acceptance.state === "drafting" && !r.acceptance.given && (r.filesTouched?.length ?? 0) >= r.acceptance.minFiles))
+      && runChainOpen(r.id)))
     && r.id !== exceptRunId
     && r.directory === directory
     && !(team && r.team?.id === team.id && (readOnly || r.readOnly === true)),

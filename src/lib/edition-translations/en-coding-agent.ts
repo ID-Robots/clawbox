@@ -820,7 +820,7 @@ export const codingAgentEn: Record<string, string> = {
   // The two settings, the card on a run's page with its editor, the
   // checker's own title, and the words for the steps the runner adds.
   "codingAgent.acceptanceChecksLabel": "Acceptance checks",
-  "codingAgent.acceptanceChecksHint": "Before a run builds, it holds 3 to 5 checks that define done; after it, a separate checker runs the project and reports pass or fail for each one, and a failed check goes back to the run. The checker runs on the reviewer role's model and effort. Off: runs work as before, at no extra cost.",
+  "codingAgent.acceptanceChecksHint": "A list you or your assistant give, and a team worker's, is set before the run builds. A solo run with no list is asked for 3 to 5 checks when it finishes, and only if it changed at least the number of files set here. A separate checker then runs the project and reports pass or fail for each one, and a failed check goes back to the run. The checker runs on the reviewer role's model and effort. Off: runs work as before, at no extra cost.",
   "codingAgent.acceptanceChecksFailed": "Could not change the acceptance checks setting.",
   "codingAgent.acceptanceMinFilesLabel": "Check runs that change at least this many files",
   "codingAgent.acceptanceMinFilesHint": "Checks the agent drafted itself are run only when the run changed at least this many files. Checks you or the assistant gave are always run.",

@@ -1314,7 +1314,7 @@ const table: Record<string, string> = {
   "codingAgent.acceptanceCheckedBy": "kontrollerad av {id}",
   "codingAgent.acceptanceCheckerSaid": "Granskare: {evidence}",
   "codingAgent.acceptanceChecksFailed": "Inställningen för acceptanskontroller kunde inte ändras.",
-  "codingAgent.acceptanceChecksHint": "Innan en körning bygger håller den 3 till 5 kontroller som avgör när den är klar; efteråt kör en separat granskare projektet och rapporterar godkänt eller underkänt för varje kontroll, och en underkänd kontroll går tillbaka till körningen. Granskaren kör på granskarrollens modell och ansträngning. Av: körningar arbetar som förut, utan extra kostnad.",
+  "codingAgent.acceptanceChecksHint": "En lista som du eller din assistent ger, och en teamarbetares, bestäms innan körningen bygger. En ensam körning utan lista ombeds skriva 3 till 5 kontroller när den är klar, och bara om den ändrade minst det antal filer som anges här. Sedan kör en separat granskare projektet och rapporterar godkänt eller underkänt för varje kontroll, och en underkänd kontroll går tillbaka till körningen. Granskaren kör på granskarrollens modell och ansträngning. Av: körningar arbetar som förut, utan extra kostnad.",
   "codingAgent.acceptanceChecksLabel": "Acceptanskontroller",
   "codingAgent.acceptanceDeliverable": "Vad den skulle leverera",
   "codingAgent.acceptanceDraftRefused": "Dess utkast togs inte: {reason}",
