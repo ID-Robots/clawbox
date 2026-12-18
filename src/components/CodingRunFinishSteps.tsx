@@ -3,9 +3,9 @@
 /**
  * A run's FINISH STEPS on its page (src/lib/coding-finish-steps.ts): the
  * project's own checks the box ran once the agent said it was done — each
- * step with its command, what it did (passed, failed, skipped and why), how
- * long it took and the tail of its output — and the verdict: passed, handed
- * back to the run once, or waiting for the owner.
+ * step with its command, what it did (passed, failed, not judged, skipped and
+ * why), how long it took and the tail of its output — and the verdict, which
+ * is advisory: a failing step never held the run back.
  *
  * Drawn only for a run the steps ran for; a project with nothing detected has
  * no card, as before. The reasons are the box's own English sentences, shown
@@ -35,6 +35,7 @@ export function finishStepLabel(step: Pick<FinishStepOutcome, "id" | "name">, tr
 const RESULT_ICON: Readonly<Record<FinishStepOutcome["result"], { icon: string; tone: string }>> = {
   pass: { icon: "check_circle", tone: "text-emerald-400" },
   fail: { icon: "error", tone: "text-red-300" },
+  not_judged: { icon: "help", tone: "text-amber-300/90" },
   skipped: { icon: "skip_next", tone: "text-[var(--text-muted)]" },
 };
 
@@ -42,12 +43,12 @@ export default function CodingRunFinishSteps({ record }: { record: FinishStepsRe
   const tr = useTr();
   const verdict = record.verdict === "passed"
     ? tr("codingAgent.finishStepsVerdictPassed", "Passed")
-    : record.verdict === "handed_back"
-      ? tr("codingAgent.finishStepsVerdictHandedBack", "A step failed — handed back to the run to fix")
-      : tr("codingAgent.finishStepsVerdictNeedsOwner", "Still failing — the run needs you");
+    : tr("codingAgent.finishStepsVerdictFailed", "A step failed — advisory: the run is not held to it");
   const result = (r: FinishStepOutcome["result"]) => r === "pass"
     ? tr("codingAgent.finishStepResultPass", "Passed")
-    : r === "fail" ? tr("codingAgent.finishStepResultFail", "Failed") : tr("codingAgent.finishStepResultSkipped", "Skipped");
+    : r === "fail" ? tr("codingAgent.finishStepResultFail", "Failed")
+      : r === "not_judged" ? tr("codingAgent.finishStepResultNotJudged", "Not judged")
+        : tr("codingAgent.finishStepResultSkipped", "Skipped");
 
   return (
     <div className={`mt-3 ${CARD_SURFACE} px-4 py-3`} data-testid="coding-run-finish-steps" data-state={record.verdict}>
@@ -57,9 +58,6 @@ export default function CodingRunFinishSteps({ record }: { record: FinishStepsRe
         data-testid="coding-run-finish-steps-verdict"
       >
         {verdict}
-        {record.handedBack && record.verdict !== "handed_back" && (
-          <span className="text-[var(--text-muted)]"> · {tr("codingAgent.finishStepsHandedBackOnce", "the run had one go at a failing step")}</span>
-        )}
       </p>
       <ul className="mt-2 space-y-2" data-testid="coding-run-finish-steps-list">
         {record.steps.map((step) => {

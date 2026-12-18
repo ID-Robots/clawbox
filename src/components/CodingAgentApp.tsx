@@ -929,7 +929,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   const anyStarting = starts.some((x) => x.failedAt === null)
     || runs.some((r) => runRecordStartStep(r) !== null)
     || teams.some((x) => { const step = teamStartStep(x); return step === "planner_starting" || step === "worker_starting"; });
-  const anyRunning = anyStarting || runs.some((r) => isLive(r.status) || isPrPending(r.pr)) || teams.some((x) => isTeamActive(x.status));
+  // A run in its finish steps too: its record turns `completed` within minutes.
+  const anyRunning = anyStarting || runs.some((r) => isLive(r.status) || r.status === "finishing" || isPrPending(r.pr)) || teams.some((x) => isTeamActive(x.status));
   // Only a LIVE run moves a progress bar or occupies the harness; a PR waiting
   // on Actions does neither, so the clock and the harness gate read this one —
   // a CI wait can last many minutes, and a re-render a second for nothing is
@@ -2847,7 +2848,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
           const working = isLive(run.status) || run.status === "queued";
           // A run that did not finish on its own: the reason goes under the
           // status, loud. A finished run's refusals fold into Details.
-          const stoppedBadly = !working && run.status !== "completed" && run.status !== "draft";
+          const stoppedBadly = !working && run.status !== "completed" && run.status !== "finishing" && run.status !== "draft";
           const nowStep = activity.length > 0 ? describeStep(t, activity[activity.length - 1]) : null;
           const command = isLive(run.status) && run.transcriptPath
             ? livePreviewCommand({ transcriptPath: run.transcriptPath, sessionId: run.sessionId ?? null, directory: run.worktree?.removed ? null : run.directory, live: true })

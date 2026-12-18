@@ -1,7 +1,10 @@
 /**
  * Finish steps, the side-effecting half (src/lib/coding-finish-steps-run.ts):
- * the steps run in order in a sandbox, a tool the box does not have is a
- * skipped step and never a failure, the commit-identity check, and the
+ * the steps run in order in a sandbox at the lowest priority; a tool the box
+ * does not have is a step NOT JUDGED and never a pass or a failure; a detected
+ * step judges only the run's own change (TASK-3760) — the files that differ
+ * from the merge-base with the branch it built on; the commit-identity check
+ * on the run's own commits; two rounds at a time, box-wide; and the
  * per-project store beside the project's other settings.
  *
  * The sandbox is a stand-in that runs the command directly (`env`), the way
@@ -28,16 +31,20 @@ vi.mock("@/lib/config-store", async (importOriginal) => ({
 import type { DeliverableSandbox } from "@/lib/coding-deliverable-check";
 import type { FinishStepPlan } from "@/lib/coding-finish-steps";
 import {
+  _finishRoundsForTests,
   checkCommitIdentity,
   deleteProjectFinishSteps,
   FINISH_STEPS_CONFIG_KEY,
+  MAX_FINISH_ROUNDS,
   projectFinishStepsPlan,
   readFinishStepsSwitch,
   readProjectFinishSteps,
   readStepOutcome,
+  runChange,
   runFinishSteps,
   setFinishStepsSwitch,
   setProjectFinishSteps,
+  takeFinishRound,
 } from "@/lib/coding-finish-steps-run";
 
 let dir: string;
@@ -64,12 +71,34 @@ afterEach(() => {
 /** Runs the command as-is, with the test's PATH: a stand-in for the capability drop. */
 const passThrough = (): DeliverableSandbox => ({ bin: "/usr/bin/env", args: [], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: os.tmpdir() } });
 
+/** An owner's step by default: run as given. */
 const step = (o: Partial<FinishStepPlan> & Pick<FinishStepPlan, "id" | "command">): FinishStepPlan => ({
-  name: o.id, phase: "test", source: "detected", tool: null, enabled: true, detectedCommand: null, ...o,
+  name: o.id, phase: "test", source: "custom", tool: null, enabled: true, detectedCommand: null, ...o,
 });
 
+const git = (args: string[], env: Record<string, string> = {}) => execFileSync("git", args, { cwd: dir, env: { ...process.env, ...env }, encoding: "utf8" }).trim();
+
+/** A repository on `main` with an identity of its own (Ada), its first commit made. */
+function repo(files: Record<string, string> = {}): void {
+  git(["init", "-q", "-b", "main"]);
+  git(["config", "user.name", "Ada"]);
+  git(["config", "user.email", "ada@example.com"]);
+  for (const [name, body] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), body, { mode: name.includes(".bin/") ? 0o755 : 0o644 });
+  }
+  git(["add", "-A"]);
+  git(["commit", "-q", "--allow-empty", "-m", "start"]);
+}
+
+function commitFile(name: string, body: string, env: Record<string, string> = {}): void {
+  fs.writeFileSync(path.join(dir, name), body);
+  git(["add", name]);
+  git(["commit", "-q", "-m", `add ${name}`], env);
+}
+
 describe("running the steps", () => {
-  it("runs every step in order — after a failure too — and reads pass, fail and a missing tool", async () => {
+  it("runs every step in order — after a failure too — and reads pass, fail and a missing tool as not judged", async () => {
     const seen: string[] = [];
     const outcomes = await runFinishSteps(dir, [
       step({ id: "lint", command: "echo linted", phase: "lint" }),
@@ -79,17 +108,17 @@ describe("running the steps", () => {
       step({ id: "build", command: "echo built", phase: "build" }),
     ], { sandbox: async () => passThrough(), since: null, onStep: (o) => seen.push(`${o.id}:${o.result}`) });
 
-    expect(seen).toEqual(["lint:pass", "tests:fail", "ruff:skipped", "shell-missing:skipped", "build:pass"]);
+    expect(seen).toEqual(["lint:pass", "tests:fail", "ruff:not_judged", "shell-missing:not_judged", "build:pass"]);
     expect(outcomes[0]).toMatchObject({ result: "pass", reason: null, output: "linted" });
     expect(outcomes[1]).toMatchObject({ result: "fail", reason: "it exited 1", output: "FAIL adds" });
-    // A tool the box does not have: skipped with its reason, never a failure —
-    // found on the PATH before anything runs, or as the shell's own 127.
-    expect(outcomes[2]).toMatchObject({ result: "skipped", reason: "definitely-not-a-tool-3447 is not installed on this box" });
-    expect(outcomes[3]).toMatchObject({ result: "skipped", reason: "a tool it needs is not installed on this box" });
+    // A tool the box does not have: not judged with its reason, never a pass or
+    // a failure — found on the PATH before anything runs, or as the shell's own 127.
+    expect(outcomes[2]).toMatchObject({ result: "not_judged", reason: "definitely-not-a-tool-3447 is not installed on this box" });
+    expect(outcomes[3]).toMatchObject({ result: "not_judged", reason: "a tool it needs is not installed on this box" });
     expect(outcomes[4].result).toBe("pass");
   });
 
-  it("skips a step the owner switched off, and every command when the box has no sandbox", async () => {
+  it("skips a step the owner switched off, and judges no command when the box has no sandbox", async () => {
     const sandbox = vi.fn(async () => null);
     const outcomes = await runFinishSteps(dir, [
       step({ id: "off", command: "exit 1", enabled: false }),
@@ -97,22 +126,32 @@ describe("running the steps", () => {
     ], { sandbox, since: null });
     expect(outcomes.map((o) => [o.result, o.reason])).toEqual([
       ["skipped", "switched off for this project"],
-      ["skipped", "this box has no sandbox (setpriv) to run it in"],
+      ["not_judged", "this box has no sandbox (setpriv) to run it in"],
     ]);
     // Asked for once, and only when a command was about to run.
     expect(sandbox).toHaveBeenCalledTimes(1);
   });
 
-  it("reads a hung step as a failure and a missing rustup component as skipped", () => {
-    const base = { id: "t", name: "Tests", command: "cargo clippy", phase: "lint" as const };
-    expect(readStepOutcome(base, { code: null, output: "", timedOut: true, error: null }, 1).reason).toBe("it did not finish within 5 minutes");
-    expect(readStepOutcome(base, { code: 1, output: "error: 'cargo-clippy' is not installed for the toolchain 'stable'", timedOut: false, error: null }, 1).result).toBe("skipped");
-    // The same words from a command that is not cargo's are a failure, not a missing tool.
-    expect(readStepOutcome({ ...base, command: "npm test" }, { code: 1, output: "error: 'cargo-clippy' is not installed for the toolchain 'stable'", timedOut: false, error: null }, 1)).toMatchObject({ result: "fail", reason: "it exited 1" });
-    expect(readStepOutcome(base, { code: null, output: "", timedOut: false, error: "spawn EACCES" }, 1)).toMatchObject({ result: "skipped" });
+  it("runs each command at the lowest CPU priority", async () => {
+    const [low] = await runFinishSteps(dir, [step({ id: "nice", command: "nice" })], { sandbox: async () => passThrough(), since: null });
+    expect(low).toMatchObject({ result: "pass", output: "19" });
   });
 
-  it("skips a unittest run whose tests are written for pytest, or in which no test ran — the box lacks the tool, the run did not fail", () => {
+  it("judges no step the owner stopped the run before", async () => {
+    const outcomes = await runFinishSteps(dir, [step({ id: "tests", command: "exit 1" })], { sandbox: async () => passThrough(), since: null, stopped: () => true });
+    expect(outcomes).toEqual([expect.objectContaining({ result: "not_judged", reason: "the owner stopped the run first" })]);
+  });
+
+  it("reads a hung step and a missing rustup component as not judged", () => {
+    const base = { id: "t", name: "Tests", command: "cargo clippy", phase: "lint" as const };
+    expect(readStepOutcome(base, { code: null, output: "", timedOut: true, error: null }, 1)).toMatchObject({ result: "not_judged", reason: "it did not finish within 5 minutes" });
+    expect(readStepOutcome(base, { code: 1, output: "error: 'cargo-clippy' is not installed for the toolchain 'stable'", timedOut: false, error: null }, 1).result).toBe("not_judged");
+    // The same words from a command that is not cargo's are a failure, not a missing tool.
+    expect(readStepOutcome({ ...base, command: "npm test" }, { code: 1, output: "error: 'cargo-clippy' is not installed for the toolchain 'stable'", timedOut: false, error: null }, 1)).toMatchObject({ result: "fail", reason: "it exited 1" });
+    expect(readStepOutcome(base, { code: null, output: "", timedOut: false, error: "spawn EACCES" }, 1)).toMatchObject({ result: "not_judged" });
+  });
+
+  it("judges no unittest run whose tests are written for pytest, or in which no test ran — the box lacks the tool, the run did not fail", () => {
     const py = { id: "python-unittest", name: "Tests (unittest)", command: "python3 -m unittest discover", phase: "test" as const };
     const pytestOnly = [
       "ERROR: test_calc (unittest.loader._FailedTest.test_calc)",
@@ -121,24 +160,95 @@ describe("running the steps", () => {
       "Ran 1 test in 0.001s",
       "FAILED (errors=1)",
     ].join("\n");
-    expect(readStepOutcome(py, { code: 1, output: pytestOnly, timedOut: false, error: null }, 1)).toMatchObject({ result: "skipped", reason: "the tests are written for pytest, which this box does not have" });
-    expect(readStepOutcome(py, { code: 5, output: "\nRan 0 tests in 0.000s\n\nNO TESTS RAN", timedOut: false, error: null }, 1).result).toBe("skipped");
-    // A real failure beside them is still a failure.
+    expect(readStepOutcome(py, { code: 1, output: pytestOnly, timedOut: false, error: null }, 1)).toMatchObject({ result: "not_judged", reason: "the tests are written for pytest, which this box does not have" });
+    expect(readStepOutcome(py, { code: 5, output: "\nRan 0 tests in 0.000s\n\nNO TESTS RAN", timedOut: false, error: null }, 1).result).toBe("not_judged");
+    // A real failure beside them is still a failure — scoped to the changed test files too.
     expect(readStepOutcome(py, { code: 1, output: "FAIL: test_add (test_calc.T.test_add)\nAssertionError: 1 != 2\nRan 3 tests in 0.01s\nFAILED (failures=1)", timedOut: false, error: null }, 1).result).toBe("fail");
+    expect(readStepOutcome({ ...py, command: "PYTHONPATH=tests python3 -m unittest 'test_calc'" }, { code: 5, output: "Ran 0 tests in 0.000s\n\nNO TESTS RAN", timedOut: false, error: null }, 1).result).toBe("not_judged");
+  });
+});
+
+describe("a detected step judges the run's own change (TASK-3760)", () => {
+  /** Stands in for eslint: a JavaScript file holding BAD is a lint error; `.` lints every one. */
+  const FAKE_ESLINT = [
+    "#!/usr/bin/env bash",
+    "files=()",
+    "for a in \"$@\"; do",
+    "  if [ \"$a\" = . ]; then while IFS= read -r f; do files+=(\"$f\"); done < <(find . -name '*.js' -not -path './node_modules/*'); else files+=(\"$a\"); fi",
+    "done",
+    "status=0",
+    "for f in \"${files[@]}\"; do if grep -q BAD \"$f\"; then echo \"$f: 1:1 error no-bad\"; status=1; fi; done",
+    "exit $status",
+  ].join("\n");
+
+  /** A project whose lint script is eslint, with a lint error already on its base branch (`main`), and the run's branch off it. */
+  function projectWithBaseErrors(): void {
+    repo({ ".gitignore": "node_modules\n", "package.json": JSON.stringify({ scripts: { lint: "eslint ." } }), "node_modules/.bin/eslint": FAKE_ESLINT, "old.js": "const x = 'BAD';\n" });
+    git(["checkout", "-q", "-b", "clawbox/run-x"]);
+  }
+
+  it("lints only the files the run changed: errors already on its base, in a file it did not touch, are pre-existing — the step passes and says so", async () => {
+    projectWithBaseErrors();
+    const since = git(["rev-parse", "HEAD"]);
+    commitFile("new.js", "const y = 'good';\n");
+    fs.writeFileSync(path.join(dir, "draft.js"), "const z = 'also good';\n");
+    // The project's own lint, whole, fails on what its base already has.
+    expect(() => execFileSync("node_modules/.bin/eslint", ["."], { cwd: dir })).toThrow();
+
+    const plan = (await projectFinishStepsPlan(dir, null)).filter((s) => s.id === "node-lint");
+    expect(plan).toEqual([expect.objectContaining({ scope: "eslint", command: "npm run lint" })]);
+    const [lint] = await runFinishSteps(dir, plan, { sandbox: async () => passThrough(), since, base: "main" });
+    expect(lint).toMatchObject({ result: "pass", command: "node_modules/.bin/eslint './new.js' './draft.js'" });
+    expect(lint.reason).toContain("pre-existing, not in changed files");
+
+    // An error in a file the run changed is the run's: the step fails, naming it.
+    commitFile("new.js", "const y = 'BAD';\n");
+    const [red] = await runFinishSteps(dir, plan, { sandbox: async () => passThrough(), since, base: "main" });
+    expect(red).toMatchObject({ result: "fail", reason: "it exited 1", output: "./new.js: 1:1 error no-bad" });
+  });
+
+  it("skips a step with no changed file of its kind, and judges none where node_modules is not there", async () => {
+    projectWithBaseErrors();
+    commitFile("notes.md", "# notes\n");
+    const plan = (await projectFinishStepsPlan(dir, null)).filter((s) => s.id === "node-lint");
+    expect(await runFinishSteps(dir, plan, { sandbox: async () => passThrough(), since: null, base: "main" }))
+      .toEqual([expect.objectContaining({ result: "skipped", reason: "the run changed no JavaScript or TypeScript files" })]);
+    commitFile("new.js", "const y = 1;\n");
+    fs.rmSync(path.join(dir, "node_modules"), { recursive: true });
+    expect(await runFinishSteps(dir, plan, { sandbox: async () => passThrough(), since: null, base: "main" }))
+      .toEqual([expect.objectContaining({ result: "not_judged", reason: "node_modules is not installed in this folder" })]);
+  });
+
+  it("counts from the merge-base with the newer of the base and origin's, so what a rebase brought in from upstream is not the run's", async () => {
+    repo({ "a.ts": "export {};\n" });
+    const start = git(["rev-parse", "HEAD"]);
+    // Upstream moved on; the run's branch was rebased onto it, then did its own work.
+    commitFile("upstream.ts", "export {};\n");
+    git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(["checkout", "-q", "-b", "clawbox/run-y"]);
+    git(["branch", "-q", "-f", "main", start]);
+    commitFile("mine.ts", "export {};\n");
+    expect((await runChange(dir, "main", start)).files).toEqual(["mine.ts"]);
+    // From the starting commit alone, upstream's file would have counted as the run's.
+    expect((await runChange(dir, null, start)).files?.sort()).toEqual(["mine.ts", "upstream.ts"]);
+  });
+
+  it("runs a typecheck or a build only where the project marks it cheap, and judges no step it cannot limit", async () => {
+    repo({ "package.json": JSON.stringify({ scripts: { build: "echo built" } }), "Makefile": "check:\n\techo checked\n" });
+    fs.mkdirSync(path.join(dir, "node_modules"));
+    commitFile("a.ts", "export {};\n");
+    const run = async () => (await runFinishSteps(dir, await projectFinishStepsPlan(dir, "site"), { sandbox: async () => passThrough(), since: null }))
+      .filter((o) => o.id !== "git-identity").map((o) => [o.id, o.result]);
+    expect(await run()).toEqual([["node-build", "not_judged"], ["make-check", "not_judged"]]);
+    await setProjectFinishSteps("site", { steps: { "node-build": { cheap: true }, "make-check": { cheap: true } } });
+    expect(await run()).toEqual([["node-build", "pass"], ["make-check", "pass"]]);
   });
 });
 
 describe("the commit-identity step", () => {
-  const git = (args: string[], env: Record<string, string> = {}) => execFileSync("git", args, { cwd: dir, env: { ...process.env, ...env }, encoding: "utf8" }).trim();
+  beforeEach(() => repo());
 
-  beforeEach(() => {
-    git(["init", "-q"]);
-    git(["config", "user.name", "Ada"]);
-    git(["config", "user.email", "ada@example.com"]);
-    git(["commit", "-q", "--allow-empty", "-m", "start"]);
-  });
-
-  it("passes when every commit since the run started carries the identity, and names the ones that do not", async () => {
+  it("passes when every commit since the run started carries the identity, and names the ones that do not — never advising to re-author them", async () => {
     const since = git(["rev-parse", "HEAD"]);
     expect(await checkCommitIdentity(dir, since)).toMatchObject({ result: "skipped", reason: "the run made no commits" });
     git(["commit", "-q", "--allow-empty", "-m", "mine"]);
@@ -148,11 +258,39 @@ describe("the commit-identity step", () => {
     expect(red.result).toBe("fail");
     expect(red.reason).toBe("1 of the run's 2 commits are not authored as Ada <ada@example.com>");
     expect(red.output).toContain("Claude Code <bot@example.com>");
-    expect(red.output).toContain("--reset-author");
+    expect(red.output).not.toMatch(/re-author|rebase|--reset-author/i);
+    // An author the run or its task set is accepted.
+    expect(await checkCommitIdentity(dir, since, null, [{ name: "Claude Code", email: "bot@example.com" }])).toMatchObject({ result: "pass" });
   });
 
-  it("is skipped where the starting commit is unknown", async () => {
-    expect(await checkCommitIdentity(dir, null)).toMatchObject({ result: "skipped" });
+  it("judges only the run's own commits: not a merged branch's, not one authored before the run started", async () => {
+    const since = git(["rev-parse", "HEAD"]);
+    const someone = { GIT_AUTHOR_NAME: "Bob", GIT_AUTHOR_EMAIL: "bob@example.com" };
+    // Someone else's branch, merged in: first-parent leaves its commit out.
+    git(["checkout", "-q", "-b", "theirs"]);
+    git(["commit", "-q", "--allow-empty", "-m", "bob's"], someone);
+    git(["checkout", "-q", "main"]);
+    git(["merge", "-q", "--no-ff", "-m", "merge theirs", "theirs"]);
+    // A commit of Bob's from a day before the run started.
+    const dayAgo = `${Math.floor(Date.now() / 1000) - 86_400} +0000`;
+    git(["commit", "-q", "--allow-empty", "-m", "old"], { ...someone, GIT_AUTHOR_DATE: dayAgo });
+    git(["commit", "-q", "--allow-empty", "-m", "mine"]);
+    expect(await checkCommitIdentity(dir, since, Date.now() - 60_000)).toMatchObject({ result: "pass" });
+    // Without the start time the old commit is judged — and still only it, not the merged one.
+    expect(await checkCommitIdentity(dir, since, null)).toMatchObject({ result: "fail", reason: expect.stringMatching(/^1 of the run's 2 commits/) });
+  });
+
+  it("accepts the project's repo-local identity beside the box's own", async () => {
+    git(["config", "--global", "user.name", "Box"]);
+    git(["config", "--global", "user.email", "box@example.com"]);
+    const since = git(["rev-parse", "HEAD"]);
+    git(["commit", "-q", "--allow-empty", "-m", "local"]);
+    git(["commit", "-q", "--allow-empty", "-m", "box"], { GIT_AUTHOR_NAME: "Box", GIT_AUTHOR_EMAIL: "box@example.com" });
+    expect(await checkCommitIdentity(dir, since)).toMatchObject({ result: "pass" });
+  });
+
+  it("is not judged where the starting commit is unknown", async () => {
+    expect(await checkCommitIdentity(dir, null)).toMatchObject({ result: "not_judged" });
   });
 
   it("is in the plan only where an identity is set", async () => {
@@ -164,6 +302,43 @@ describe("the commit-identity step", () => {
     } finally {
       fs.rmSync(bare, { recursive: true, force: true });
     }
+  });
+});
+
+describe("two rounds at a time, box-wide", () => {
+  beforeEach(() => { _finishRoundsForTests(true); });
+  afterEach(() => { _finishRoundsForTests(true); });
+
+  it("lets two rounds run, and the third waits its turn — told so — until one ends", async () => {
+    expect(MAX_FINISH_ROUNDS).toBe(2);
+    const first = await takeFinishRound();
+    const second = await takeFinishRound();
+    const waits: number[] = [];
+    let third: (() => void) | null | undefined;
+    const pending = takeFinishRound({ onWait: (n) => waits.push(n) }).then((r) => { third = r; });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(waits).toEqual([2]);
+    expect(third).toBeUndefined();
+    first!();
+    first!();
+    await pending;
+    expect(typeof third).toBe("function");
+    expect(_finishRoundsForTests()).toEqual({ running: 2, waiting: 0 });
+    second!();
+    third!();
+    expect(_finishRoundsForTests()).toEqual({ running: 0, waiting: 0 });
+  });
+
+  it("gives up the wait when the run is stopped, and its turn goes to the next", async () => {
+    const held = [await takeFinishRound(), await takeFinishRound()];
+    let stop = false;
+    const stopped = takeFinishRound({ cancelled: () => stop });
+    const next = takeFinishRound();
+    stop = true;
+    expect(await stopped).toBeNull();
+    held[0]!();
+    expect(typeof (await next)).toBe("function");
+    expect(_finishRoundsForTests().running).toBe(2);
   });
 });
 

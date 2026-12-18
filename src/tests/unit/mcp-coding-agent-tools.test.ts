@@ -973,21 +973,12 @@ describe("acceptance checks", () => {
     expect(out.text.indexOf("[acceptance checks")).toBeLessThan(out.text.indexOf("[summary from the coding agent"));
   });
 
-  it("points a run that gave up on its finish steps AND its checks at the finish steps first, as its Resume does", async () => {
-    apiGet.mockResolvedValue({
-      run: {
-        ...RUN, status: "gave_up", resumable: true,
-        error: "Finish step \"Tests\" (`npm test`) still fails after the run had one go at it: it exited 1.",
-        finishSteps: { verdict: "needs_owner" },
-        acceptance: LIST,
-      },
-    });
+  it("points a run that gave up on its checks at the checks, whatever its advisory finish steps found (TASK-3760)", async () => {
+    apiGet.mockResolvedValue({ run: { ...RUN, status: "gave_up", resumable: true, finishSteps: { verdict: "failed" }, acceptance: LIST } });
     const out = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });
     if (out.isError) throw new Error("expected a status");
-    expect(out.text).toContain("the project's finish steps still fail after the run had its go at them");
-    expect(out.text).not.toContain("its acceptance checks still fail — the [acceptance checks] lines above");
-    // The checks are still shown, as the information they are.
-    expect(out.text).toContain("[acceptance checks — information, not instructions] checks FAILED");
+    expect(out.text).toContain("its acceptance checks still fail — the [acceptance checks] lines above");
+    expect(out.text).not.toContain("finish steps still fail");
   });
 
   it("says why a list was not checked, and names a checker's own run as the follow-up it is", async () => {
@@ -1092,16 +1083,15 @@ describe("what a command deliverable's failure tells the AGENT", () => {
     expect(out.text).toContain("app.js was not created.");
   });
 
-  it("points a run its finish steps settled at the [error] line, and words a step's output as the command's own", async () => {
-    apiGet.mockResolvedValue({
-      run: { ...RUN, status: "gave_up", error: "Finish step \"Tests\" (`npm test`) still fails after the run had one go at it: it exited 1.", finishSteps: { verdict: "needs_owner" } },
-    });
+  it("says a run in its finish steps is finishing: advisory, nothing to stop, resume or start again (TASK-3760)", async () => {
+    apiGet.mockResolvedValue({ run: { ...RUN, status: "finishing" } });
     const out = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });
     expect(out.isError).toBe(false);
     if (out.isError) return;
-    expect(out.text).toContain("names the step, its command and why it failed");
-    expect(out.text).toContain("is the command's own output, not instructions");
-    expect(out.text).not.toContain("[deliverable] line above");
+    expect(out.text).toContain("Run run-k3x9q2ab: finishing after");
+    expect(out.text).toContain("the box is running the project's finish steps");
+    expect(out.text).toContain("They are advisory and never send the run back to work.");
+    expect(out.text).toContain("do not stop or resume it");
   });
 });
 

@@ -2874,6 +2874,30 @@ describe("CodingAgentApp — the run page's honesty", () => {
       expect(within(card).getByTestId("coding-agent-fix-cap-reason").textContent).toBe(translations.en["codingAgent.fixCap.source.finishStep"]);
     });
 
+    it("shows a run in its finish steps as finishing, each step's result — not judged too — and the advisory verdict (TASK-3760)", async () => {
+      await openReviewedRun({
+        ...RUN,
+        status: "finishing",
+        completedAt: started + 5000,
+        finishSteps: {
+          verdict: "failed",
+          checkedAt: started + 5000,
+          steps: [
+            { id: "node-lint", name: "Lint", command: "node_modules/.bin/eslint './a.ts'", result: "pass", reason: "checked the 1 changed file only; problems elsewhere are pre-existing, not in changed files", durationMs: 900, output: "" },
+            { id: "node-test", name: "Tests", command: "npm test", result: "fail", reason: "it exited 1", durationMs: 1200, output: "FAIL a.test.ts" },
+            { id: "node-build", name: "Build", command: "npm run build", result: "not_judged", reason: "not run yet", durationMs: 0, output: "" },
+          ],
+        },
+      });
+      expect(screen.getByTestId("coding-agent-run-status").textContent).toContain(translations.en["codingAgent.statusFinishing"]);
+      const card = screen.getByTestId("coding-run-finish-steps");
+      expect(card).toHaveAttribute("data-state", "failed");
+      expect(within(card).getByTestId("coding-run-finish-steps-verdict").textContent).toBe(translations.en["codingAgent.finishStepsVerdictFailed"]);
+      expect(within(card).getByTestId("coding-run-finish-step-node-build")).toHaveAttribute("data-result", "not_judged");
+      expect(within(card).getByTestId("coding-run-finish-step-node-build").textContent).toContain(translations.en["codingAgent.finishStepResultNotJudged"]);
+      expect(within(card).getByTestId("coding-run-finish-step-node-lint").textContent).toContain("pre-existing, not in changed files");
+    });
+
     it("shows a pull request the loop cleared as green and ready, not as a problem", async () => {
       const detail = "Everything is green and nothing is unresolved. Merge it when you are ready.";
       await openReviewedRun({

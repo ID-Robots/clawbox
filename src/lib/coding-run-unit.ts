@@ -181,7 +181,7 @@ function toolSearchPath(): string {
  * root-owned throughout; the absolute fallback is what a stripped environment
  * gets. Resolved rather than hardcoded so a test can put a shim in front.
  */
-export async function findSystemdTool(binary: "systemd-run" | "systemctl"): Promise<string | null> {
+export async function findSystemdTool(binary: "systemd-run" | "systemctl" | "nice" | "ionice"): Promise<string | null> {
   for (const dir of toolSearchPath().split(":")) {
     if (!dir) continue;
     const candidate = path.join(dir, binary);
@@ -486,5 +486,58 @@ export async function stopUnit(unit: string): Promise<boolean> {
     return true;
   } catch {
     return false;
+  }
+}
+
+// ─── A finish step's command (TASK-3760) ─────────────────────────────────────
+
+/** The CPU priority a finish step runs at: the lowest, below the runs themselves. */
+export const FINISH_STEP_NICE = 19;
+
+/** The scope token of a run's finish-step command: its run id, `-finish`, and a per-command suffix. */
+export function finishStepScopeToken(runId: string, n: number): string {
+  return `${runId}-finish${Date.now().toString(36)}${n}`;
+}
+
+/**
+ * How a FINISH STEP's command is launched: at nice 19 with idle I/O
+ * (`nice -n 19 ionice -c 3 -t`, the `-t` running it anyway where the I/O
+ * class cannot be set) and — given a scope token, on a box that can make one —
+ * in a transient scope of its own under the user manager, outside the web
+ * server's cgroup, with a run's memory and CPU weights. `prefix` goes in front
+ * of the sandbox's own argv; `unit` is the scope to stop once the command is
+ * over, so nothing it started outlives it; null without one.
+ */
+export async function finishStepLauncher(token: string | null): Promise<{ prefix: string[]; unit: string | null }> {
+  const [nice, ionice] = await Promise.all([findSystemdTool("nice"), findSystemdTool("ionice")]);
+  const low = [...(nice ? [nice, "-n", String(FINISH_STEP_NICE)] : []), ...(ionice ? [ionice, "-c", "3", "-t"] : [])];
+  const unit = token && low.length ? runScopeUnit(token) : null;
+  const probe = unit ? await probeSystemdRun() : null;
+  if (!unit || !probe?.available || !probe.path) return { prefix: low, unit: null };
+  const { bin, argv } = buildScopeArgv(probe.path, unit, low[0], low.slice(1));
+  return { prefix: [bin, ...argv], unit };
+}
+
+/**
+ * Stop every finish-step scope still up under a run's name: a web server that
+ * went while the steps ran left them working in scopes it no longer watches
+ * (reconcileAfterRestart). Never throws.
+ */
+export async function stopFinishStepScopes(runId: string): Promise<void> {
+  if (typeof runId !== "string" || !RUN_ID.test(runId)) return;
+  const binary = await findSystemdTool("systemctl");
+  if (!binary) return;
+  const prefix = `${RUN_UNIT_PREFIX}${runId}-finish`;
+  try {
+    const { stdout } = await execFileAsync(binary, ["--user", "list-units", "--all", "--plain", "--no-legend", "--no-pager", `${prefix}*.scope`], {
+      timeout: SYSTEMD_TIMEOUT_MS,
+      env: scopeEnv({ PATH: toolSearchPath() }) as NodeJS.ProcessEnv,
+    });
+    const units = stdout.split("\n")
+      .map((line) => line.replace(/^\s*[●*]?\s*/, "").split(/\s+/)[0])
+      .filter((unit) => isRunScopeUnit(unit) && unit.startsWith(prefix));
+    await Promise.all(units.map((unit) => stopUnit(unit)));
+  } catch {
+    // systemd could not be asked: nothing more this can do.
   }
 }
