@@ -5,11 +5,17 @@ import { useT } from "@/lib/i18n";
 import { boxNowMs, formatBoxTime } from "@/lib/box-clock";
 import {
   PROGRESS_CARD_COLLAPSED_KEY,
+  claimProgressCardAutoRefresh,
+  formatProgressCardSince,
+  isProgressCardStale,
   progressCardAge,
   progressCardCounts,
   progressCardCurrentStep,
+  progressCardWaitingFor,
+  progressStepWaitingFor,
   readProgressCardCollapsed,
   useProgressCardDismissal,
+  useProgressCardStaleMinutes,
   writeProgressCardCollapsed,
   type ProgressCard,
   type ProgressCardRefreshState,
@@ -46,6 +52,12 @@ import {
 // chat only, until the agent writes a newer card — remembered across reloads).
 // Refresh and clear need a card with a home on the server and are drawn only
 // where the caller hands them in; the X works on any card.
+//
+// TASK-3662: a card whose step in progress nobody has written for longer than
+// the owner's setting (default 20 min) is drawn STALE — no spinner, "Not
+// updated since 16:51" — and asks the session for ONE refresh by itself
+// (`claimProgressCardAutoRefresh`); a step or note line "Waiting for you: …"
+// is shown at the top and counted as blocked, not in progress.
 
 const CARD_BORDER = "1px solid rgba(249,115,22,0.24)";
 const CARD_BG = "rgba(249,115,22,0.06)";
@@ -55,6 +67,7 @@ const MUTED_FG = "rgba(255,255,255,0.5)";
 const HAIRLINE = "rgba(255,255,255,0.1)";
 const CORAL = "#f97316";
 const DONE_GREEN = "#22c55e";
+const WAITING_AMBER = "#fbbf24";
 const MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
 /** How often "Updated N ago" is re-read while the card is on screen. */
@@ -154,9 +167,20 @@ export function ChatProgressCard({
   }, [card.revision, card.updatedAt]);
 
   const blocks = useMemo(() => parseProgressMarkdown(card.markdown), [card.markdown]);
-  const { done, total } = progressCardCounts(card);
+  const { done, total, blocked } = progressCardCounts(card);
   const current = progressCardCurrentStep(card);
   const summary = current?.step ?? firstLine(blocks);
+  const waitingFor = progressCardWaitingFor(card);
+  const staleMinutes = useProgressCardStaleMinutes();
+  const stale = staleMinutes !== null && isProgressCardStale(card, now, staleMinutes);
+
+  // A stale card asks its session for one refresh by itself — once per write
+  // of the card, across reloads and both chat surfaces, never in a loop. Not
+  // for a card the owner put away, nor while a refresh is already out.
+  useEffect(() => {
+    if (!stale || !onRefresh || dismissed || refreshState !== "idle") return;
+    if (claimProgressCardAutoRefresh(card)) onRefresh();
+  }, [stale, onRefresh, dismissed, refreshState, card]);
 
   // Everything the agent wrote was stripped (a note of nothing but raw HTML): nothing left to show.
   if (blocks.length === 0 && card.steps.length === 0) return null;
@@ -223,6 +247,10 @@ export function ChatProgressCard({
   const refreshPending = refreshState === "pending";
   const refreshLabel = refreshPending ? t("chat.progressCard.refreshPending") : t("chat.progressCard.refresh");
 
+  const sinceText = stale && card.updatedAt !== null
+    ? t("chat.progressCard.stale", { time: formatProgressCardSince(card.updatedAt, now, locale) })
+    : null;
+
   const statusLabel = (status: ProgressStepStatus) =>
     status === "completed"
       ? t("chat.progressCard.status.completed")
@@ -237,6 +265,8 @@ export function ChatProgressCard({
       data-testid="chat-progress-card"
       data-collapsed={collapsed ? "true" : "false"}
       data-revision={card.revision}
+      data-stale={stale ? "true" : undefined}
+      data-waiting={waitingFor !== null ? "true" : undefined}
       aria-label={t("chat.progressCard.title")}
       style={{ padding: "8px 12px 0", background: "rgba(0,0,0,0.2)", borderTop: "1px solid rgba(255,255,255,0.06)", flexShrink: 0 }}
     >
@@ -269,7 +299,21 @@ export function ChatProgressCard({
               </span>
               {(agoText !== null || summary) && (
                 <span className="chat-progress-meta">
-                  {agoText !== null && (
+                  {sinceText !== null ? (
+                    <>
+                      <span className="chat-progress-sep" aria-hidden="true" style={{ color: MUTED_FG }}>·</span>
+                      <time
+                        data-testid="chat-progress-card-updated"
+                        data-stale="true"
+                        className="chat-progress-time"
+                        dateTime={updatedIso}
+                        title={updatedFull}
+                        style={{ color: WAITING_AMBER, fontSize: 11.5 }}
+                      >
+                        {sinceText}
+                      </time>
+                    </>
+                  ) : agoText !== null && (
                     <>
                       <span className="chat-progress-sep" aria-hidden="true" style={{ color: MUTED_FG }}>·</span>
                       <time
@@ -312,7 +356,23 @@ export function ChatProgressCard({
                     aria-label on a role-less span is prohibited and not reliably
                     read, so the spoken form is real (visually hidden) text. */}
                 <span aria-hidden="true">{done}/{total}</span>
-                <span className="sr-only" data-testid="chat-progress-card-count-label">{t("chat.progressCard.count", { done, total })}</span>
+                <span className="sr-only" data-testid="chat-progress-card-count-label">
+                  {blocked > 0 ? t("chat.progressCard.countBlocked", { done, total, blocked }) : t("chat.progressCard.count", { done, total })}
+                </span>
+              </span>
+            )}
+            {blocked > 0 && (
+              <span
+                data-testid="chat-progress-card-blocked"
+                aria-hidden="true"
+                style={{
+                  flexShrink: 0, display: "flex", alignItems: "center", gap: 2, fontSize: 11, fontWeight: 600,
+                  fontVariantNumeric: "tabular-nums", padding: "1px 6px 1px 4px", borderRadius: 999,
+                  color: WAITING_AMBER, background: "rgba(251,191,36,0.14)",
+                }}
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 13 }}>hourglass_top</span>
+                {blocked}
               </span>
             )}
             <span
@@ -334,7 +394,12 @@ export function ChatProgressCard({
                 aria-busy={refreshPending || undefined}
                 title={refreshLabel}
                 aria-disabled={refreshPending || undefined}
-                onClick={() => { if (!refreshPending) onRefresh(); }}
+                onClick={() => {
+                  if (refreshPending) return;
+                  // The owner asked for this write already: no automatic ask after it.
+                  if (stale) claimProgressCardAutoRefresh(card);
+                  onRefresh();
+                }}
               >
                 <span
                   className={refreshPending ? "material-symbols-rounded chat-progress-spinner" : "material-symbols-rounded"}
@@ -371,6 +436,19 @@ export function ChatProgressCard({
             </button>
           </div>
         </div>
+        {/* What the agent waits for the owner to do, at the top and shown folded too. */}
+        {waitingFor !== null && (
+          <div
+            data-testid="chat-progress-card-waiting"
+            style={{
+              display: "flex", alignItems: "flex-start", gap: 6, padding: "0 12px 6px 12px",
+              color: WAITING_AMBER, fontSize: 12, fontWeight: 600, lineHeight: 1.4, wordBreak: "break-word",
+            }}
+          >
+            <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 16, flexShrink: 0 }}>hourglass_top</span>
+            <span>{t("chat.progressCard.waiting", { what: waitingFor })}</span>
+          </div>
+        )}
         {/* Always in the tree, so a screen reader hears the notice when it appears. */}
         <div
           role="status"
@@ -401,28 +479,33 @@ export function ChatProgressCard({
                 aria-label={t("chat.progressCard.plan")}
                 style={{ listStyle: "none", margin: blocks.length > 0 ? "8px 0 0" : "6px 0 0", padding: 0, display: "flex", flexDirection: "column", gap: 4 }}
               >
-                {card.steps.map((step, index) => (
-                  <li
-                    key={index}
-                    data-testid="chat-progress-step"
-                    data-status={step.status}
-                    aria-current={step.status === "in_progress" ? "step" : undefined}
-                    style={{ display: "flex", alignItems: "flex-start", gap: 8 }}
-                  >
-                    <StepIcon status={step.status} />
-                    <span
-                      data-testid="chat-progress-step-text"
-                      style={{
-                        flex: 1, minWidth: 0,
-                        color: step.status === "completed" ? MUTED_FG : step.status === "in_progress" ? "#fff" : BODY_FG,
-                        fontWeight: step.status === "in_progress" ? 600 : 400,
-                      }}
+                {card.steps.map((step, index) => {
+                  // The note saying the card waits for the owner blocks the step in progress too.
+                  const waiting = progressStepWaitingFor(step) !== null || (step.status === "in_progress" && waitingFor !== null);
+                  const active = step.status === "in_progress" && !waiting;
+                  return (
+                    <li
+                      key={index}
+                      data-testid="chat-progress-step"
+                      data-status={waiting ? "waiting" : step.status}
+                      aria-current={active ? "step" : undefined}
+                      style={{ display: "flex", alignItems: "flex-start", gap: 8 }}
                     >
-                      <span className="sr-only">{statusLabel(step.status)}: </span>
-                      {step.step}
-                    </span>
-                  </li>
-                ))}
+                      <StepIcon status={step.status} waiting={waiting} stale={stale} />
+                      <span
+                        data-testid="chat-progress-step-text"
+                        style={{
+                          flex: 1, minWidth: 0,
+                          color: waiting ? WAITING_AMBER : step.status === "completed" ? MUTED_FG : active ? "#fff" : BODY_FG,
+                          fontWeight: active || waiting ? 600 : 400,
+                        }}
+                      >
+                        <span className="sr-only">{waiting ? t("chat.progressCard.status.waiting") : statusLabel(step.status)}: </span>
+                        {step.step}
+                      </span>
+                    </li>
+                  );
+                })}
               </ol>
             )}
           </div>
@@ -457,8 +540,21 @@ function focusTargetAfter(section: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-function StepIcon({ status }: { status: ProgressStepStatus }) {
+function StepIcon({ status, waiting = false, stale = false }: { status: ProgressStepStatus; waiting?: boolean; stale?: boolean }) {
   const box: CSSProperties = { width: 18, height: 19, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" };
+  // Blocked on the owner, or nobody has moved it in a while: nothing is spinning.
+  if (waiting || (status === "in_progress" && stale)) {
+    return (
+      <span
+        className="material-symbols-rounded"
+        aria-hidden="true"
+        data-testid={waiting ? "chat-progress-step-waiting" : "chat-progress-step-stale"}
+        style={{ ...box, fontSize: 16, color: waiting ? WAITING_AMBER : "rgba(255,255,255,0.45)" }}
+      >
+        {waiting ? "hourglass_top" : "pause_circle"}
+      </span>
+    );
+  }
   if (status === "in_progress") {
     return (
       <span aria-hidden="true" style={box}>

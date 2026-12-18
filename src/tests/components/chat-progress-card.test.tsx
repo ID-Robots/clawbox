@@ -6,6 +6,7 @@ import {
   PROGRESS_CARD_COLLAPSED_KEY,
   PROGRESS_CARD_DISMISSED_KEY,
   PROGRESS_CARD_REFRESH_TIMEOUT_MS,
+  _resetProgressCardStalenessForTests,
   useGatewayProgressCard,
   type ProgressCard,
 } from "@/lib/chat-progress-card";
@@ -43,8 +44,10 @@ function card(overrides: Partial<ProgressCard> = {}): ProgressCard {
   };
 }
 
-function stubLocale(locale: string) {
-  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ ui_language: locale }) })));
+function stubLocale(locale: string, staleMinutes: number | null = 10_080) {
+  // A week, unless a test says otherwise: the fixture's 2 h old card is drawn as it is, not stale (TASK-3662).
+  const prefs = { ui_language: locale, ...(staleMinutes !== null ? { ui_chat_progress_stale_minutes: staleMinutes } : {}) };
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => prefs })));
 }
 
 async function renderCard(value: ProgressCard, locale = "en") {
@@ -57,6 +60,7 @@ async function renderCard(value: ProgressCard, locale = "en") {
 
 beforeEach(() => {
   window.localStorage.clear();
+  _resetProgressCardStalenessForTests();
 });
 
 afterEach(() => {
@@ -701,5 +705,113 @@ describe("useGatewayProgressCard", () => {
       rerender({ sessionKey: "agent:main:tab-2" });
       expect(result.current.refreshState).toBe("idle");
     });
+  });
+});
+
+describe("ChatProgressCard — stale and waiting (TASK-3662)", () => {
+  type Props = Partial<Parameters<typeof ChatProgressCard>[0]>;
+  const tree = (value: ProgressCard, props: Props = {}) => <I18nProvider><ChatProgressCard card={value} {...props} /></I18nProvider>;
+
+  /** English, with the stale setting as the box answers it (null: unset, so 20 minutes). */
+  async function renderAt(value: ProgressCard, props: Props = {}, staleMinutes: number | null = null) {
+    stubLocale("en", staleMinutes);
+    const view = render(tree(value, props));
+    await waitFor(() => expect(screen.getByTestId("chat-progress-card-title")).toHaveTextContent("Task progress"));
+    return { ...view, update: (next: ProgressCard, nextProps: Props = {}) => view.rerender(tree(next, nextProps)) };
+  }
+
+  it("draws an 11 h old card in progress as stale: no spinner, 'Not updated since', and asks for ONE refresh", async () => {
+    const onRefresh = vi.fn();
+    const old = card({ updatedAt: Date.now() - 11 * HOUR, markdown: "" });
+    const view = await renderAt(old, { onRefresh });
+    await waitFor(() => expect(screen.getByTestId("chat-progress-card")).toHaveAttribute("data-stale", "true"));
+    expect(screen.getByTestId("chat-progress-card-updated")).toHaveTextContent(/^Not updated since .*\d{1,2}:\d{2}/);
+    expect(screen.getByTestId("chat-progress-card-updated")).toHaveAttribute("data-stale", "true");
+    expect(screen.getByTestId("chat-progress-card").querySelector(".chat-progress-spinner")).toBeNull();
+    expect(screen.getByTestId("chat-progress-step-stale")).toBeInTheDocument();
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+
+    // Re-drawn, answered with the same card, re-mounted (a reload, the other chat surface): no second ask.
+    view.update(old, { onRefresh, refreshState: "pending" });
+    view.update({ ...old }, { onRefresh, refreshState: "timeout" });
+    view.unmount();
+    await renderAt({ ...old }, { onRefresh });
+    await waitFor(() => expect(screen.getByTestId("chat-progress-card")).toHaveAttribute("data-stale", "true"));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks nothing more after the owner refreshed a stale card by hand and it timed out", async () => {
+    const onRefresh = vi.fn();
+    const old = card({ updatedAt: Date.now() - 2 * HOUR, markdown: "" });
+    // The owner is quicker than the setting: the card is not yet known stale when the button is pressed...
+    const view = await renderAt(old, { onRefresh, refreshState: "pending" });
+    await waitFor(() => expect(screen.getByTestId("chat-progress-card")).toHaveAttribute("data-stale", "true"));
+    expect(onRefresh).not.toHaveBeenCalled();
+    view.update(old, { onRefresh, refreshState: "timeout" });
+    fireEvent.click(screen.getByTestId("chat-progress-card-refresh"));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    view.update(old, { onRefresh, refreshState: "pending" });
+    view.update({ ...old }, { onRefresh, refreshState: "idle" });
+    // ...and the manual ask was this write's one ask: going idle again asks nothing.
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a recent card in progress spinning and asks nothing", async () => {
+    const onRefresh = vi.fn();
+    await renderAt(card({ updatedAt: Date.now() - 5 * 60_000, markdown: "" }), { onRefresh });
+    await waitFor(() => expect(screen.getByTestId("chat-progress-card-updated")).toHaveTextContent("Updated 5m ago"));
+    expect(screen.getByTestId("chat-progress-card")).not.toHaveAttribute("data-stale");
+    expect(screen.getByTestId("chat-progress-card-plan").querySelector(".chat-progress-spinner")).not.toBeNull();
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
+
+  it("follows the owner's setting for how old is stale", async () => {
+    const onRefresh = vi.fn();
+    await renderAt(card({ updatedAt: Date.now() - 2 * HOUR, markdown: "" }), { onRefresh }, 180);
+    await waitFor(() => expect(screen.getByTestId("chat-progress-card-updated")).toHaveTextContent("Updated 2h ago"));
+    expect(screen.getByTestId("chat-progress-card")).not.toHaveAttribute("data-stale");
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
+
+  it("does not ask for a stale card the owner dismissed", async () => {
+    const onRefresh = vi.fn();
+    const old = card({ updatedAt: Date.now() - 3 * HOUR, markdown: "" });
+    window.localStorage.setItem(PROGRESS_CARD_DISMISSED_KEY, JSON.stringify({ "agent:main:main": { revision: old.revision, updatedAt: old.updatedAt, at: 1 } }));
+    stubLocale("en", null);
+    render(tree(old, { onRefresh }));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(screen.queryByTestId("chat-progress-card")).toBeNull();
+    expect(onRefresh).not.toHaveBeenCalled();
+  });
+
+  it("shows what the card waits for at the top, folded too, and counts it as blocked, not in progress", async () => {
+    const onRefresh = vi.fn();
+    const waiting = card({
+      updatedAt: Date.now() - 11 * HOUR,
+      markdown: "",
+      steps: [
+        { step: "Build the app (run-k3x9q2ab)", status: "completed" },
+        { step: "Waiting for you: merge PR #12", status: "in_progress" },
+        { step: "Deploy", status: "pending" },
+      ],
+    });
+    await renderAt(waiting, { onRefresh });
+    await waitFor(() => expect(screen.getByTestId("chat-progress-card-waiting")).toHaveTextContent("Waiting for you: merge PR #12"));
+    expect(screen.getByTestId("chat-progress-card")).toHaveAttribute("data-waiting", "true");
+    expect(screen.getByTestId("chat-progress-card-count-label")).toHaveTextContent("1 of 3 steps done, 1 waiting for you");
+    expect(screen.getByTestId("chat-progress-card-blocked")).toHaveTextContent("1");
+    const step = screen.getAllByTestId("chat-progress-step")[1];
+    expect(step).toHaveAttribute("data-status", "waiting");
+    expect(step).not.toHaveAttribute("aria-current");
+    expect(within(step).getByTestId("chat-progress-step-waiting")).toBeInTheDocument();
+    expect(step).toHaveTextContent("Waiting for you: Waiting for you: merge PR #12");
+    expect(screen.getByTestId("chat-progress-card").querySelector(".chat-progress-spinner")).toBeNull();
+    // Waiting on the owner is not a stale step: nothing to refresh.
+    expect(screen.getByTestId("chat-progress-card")).not.toHaveAttribute("data-stale");
+    expect(onRefresh).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("chat-progress-card-toggle"));
+    expect(screen.queryByTestId("chat-progress-card-body")).toBeNull();
+    expect(screen.getByTestId("chat-progress-card-waiting")).toBeInTheDocument();
   });
 });
