@@ -217,11 +217,13 @@ async function tickRunStep(run: CodingRun): Promise<void> {
  * queued start that could not spawn (coding-agent.ts). They sent no card and no
  * Telegram before this leg existed and send none now — each is the owner's own
  * gesture or shows on the run's page — but the chat that asked for the run was
- * told "started" or "queued", and would otherwise say so until asked. Never
- * throws; `void` it like {@link announceCodingAgent}.
+ * told "started" or "queued", and would otherwise say so until asked. None of
+ * them completed the run: its step note is marked ended, so it no longer holds
+ * that step for the chat — not for a pause, which is no ending.
+ * Never throws; `void` it like {@link announceCodingAgent}.
  */
 export async function announceCodingRunToChat(run: CodingRun): Promise<void> {
-  await notifyOriginChat(run);
+  await Promise.all([notifyOriginChat(run), run.status === "paused" ? undefined : tickRunStep(run)]);
 }
 
 // ── The chat that started the run ────────────────────────────────────────────

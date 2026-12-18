@@ -31,6 +31,8 @@ vi.mock("@/lib/coding-agent", () => ({ waitForRun }));
 // The kv-store in memory, this file's own: test files running beside it share one data folder,
 // and one of them deletes kv.json before each of its tests.
 const kvData = vi.hoisted(() => new Map<string, string>());
+/** A kv.json that the strict read finds unreadable: kvUpdateStrict throws and writes nothing, as the real one does. */
+const kvStrict = vi.hoisted(() => ({ fails: false }));
 vi.mock("@/lib/kv-store", () => {
   const all = (prefix = "") => Object.fromEntries([...kvData].filter(([k]) => k.startsWith(prefix)));
   const replace = (data: Record<string, string>) => { kvData.clear(); for (const [k, v] of Object.entries(data)) kvData.set(k, v); };
@@ -42,7 +44,10 @@ vi.mock("@/lib/kv-store", () => {
     kvSetMany: (entries: Record<string, string>) => { for (const [k, v] of Object.entries(entries)) kvData.set(k, v); },
     kvClear: () => { kvData.clear(); },
     kvReadStrict: () => all(),
-    kvUpdateStrict: <T,>(mutate: (data: Record<string, string>) => T): T => { const data = all(); const result = mutate(data); replace(data); return result; },
+    kvUpdateStrict: <T,>(mutate: (data: Record<string, string>) => T): T => {
+      if (kvStrict.fails) throw new SyntaxError("Unexpected end of JSON input");
+      const data = all(); const result = mutate(data); replace(data); return result;
+    },
   };
 });
 
@@ -56,7 +61,7 @@ import {
   tickDelegatedSteps,
   type CardStep,
 } from "@/lib/coding-run-progress-card";
-import { announceCodingAgent, recordRunChatOrigin } from "@/lib/coding-agent-notify";
+import { announceCodingAgent, announceCodingRunToChat, recordRunChatOrigin } from "@/lib/coding-agent-notify";
 import { ENDED_WITH_LIVE_WORK } from "@/lib/coding-agent-progress";
 
 const TAB = "agent:main:clawbox-abc123def456";
@@ -106,6 +111,7 @@ function run(over: Partial<CodingRun> = {}): CodingRun {
 beforeEach(() => {
   vi.clearAllMocks();
   kvData.clear();
+  kvStrict.fails = false;
   getActiveHarness.mockResolvedValue("openclaw");
   // The chat leg and Telegram are other tests'; here only the card may leave the box.
   process.env.CLAWBOX_CODING_AGENT_TELEGRAM = "off";
@@ -368,5 +374,46 @@ describe("announceCodingAgent ticks the step at once", () => {
     await announceCodingAgent(run({ progress: [`${ENDED_WITH_LIVE_WORK}: npm run dev`] } as Partial<CodingRun>));
     await announceCodingAgent(run({ originSessionKey: undefined }));
     expect(puts).toEqual([]);
+  });
+});
+
+describe("an ending that never reaches the settle", () => {
+  it("marks the run's note ended, and the note of the run it continued, so they no longer hold the step", async () => {
+    const plan = [{ step: "Build the app", status: "in_progress" }];
+    let puts = gatewayWith({ revision: 4, updatedAt: 1, steps: plan });
+    for (const id of ["run-stop0001", "run-stop0002", "run-stop0003"]) {
+      kvData.set(`${DELEGATED_STEP_KEY_PREFIX}${id}`, JSON.stringify({ origin: "main", step: "Build the app" }));
+    }
+    // The owner stops a paused run that continued run-stop0001: the chat leg alone (coding-agent.ts announceEndingToChat).
+    await announceCodingRunToChat(run({ id: "run-stop0002", resumedFrom: "run-stop0001", status: "stopped" }));
+    for (const id of ["run-stop0001", "run-stop0002"]) {
+      expect(JSON.parse(kvGet(`${DELEGATED_STEP_KEY_PREFIX}${id}`)!)).toEqual({ origin: "main", step: "Build the app", ended: true });
+    }
+    expect(puts).toEqual([]);
+    // The other run of the chat that noted the same step now holds it alone, and ticks it at its finish.
+    puts = gatewayWith({ revision: 4, updatedAt: 1, steps: plan });
+    await expect(tickDelegatedStepOnCard({ ids: ["run-stop0003"], originSessionKey: "main", completed: true })).resolves.toBe("ticked");
+    expect(puts).toHaveLength(1);
+    // A pause is no ending (pauseRun's orphan branch comes here too): its note is left as it is.
+    kvData.set(`${DELEGATED_STEP_KEY_PREFIX}run-stop0004`, JSON.stringify({ origin: "main", step: "Build the app" }));
+    await announceCodingRunToChat(run({ id: "run-stop0004", status: "paused" }));
+    expect(JSON.parse(kvGet(`${DELEGATED_STEP_KEY_PREFIX}run-stop0004`)!)).toEqual({ origin: "main", step: "Build the app" });
+  });
+});
+
+describe("a kv store the note's write cannot read", () => {
+  it("leaves the notes as they are at the ended mark and the cleanup, warns once for each, and never throws", async () => {
+    const note = JSON.stringify({ origin: "main", step: "Build the app" });
+    kvData.set(`${DELEGATED_STEP_KEY_PREFIX}run-strict01`, note);
+    kvData.set(`${DELEGATED_STEP_KEY_PREFIX}run-strict02`, note);
+    gatewayWith({ revision: 2, updatedAt: 1, steps: [{ step: "Check it", status: "in_progress" }] });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    kvStrict.fails = true;
+    await expect(tickDelegatedStepOnCard({ ids: ["run-strict01"], originSessionKey: "main", completed: false })).resolves.toBe("skipped");
+    await expect(tickDelegatedStepOnCard({ ids: ["run-strict02"], originSessionKey: "main", completed: true })).resolves.toBe("unchanged");
+    expect(kvGet(`${DELEGATED_STEP_KEY_PREFIX}run-strict01`)).toBe(note);
+    expect(kvGet(`${DELEGATED_STEP_KEY_PREFIX}run-strict02`)).toBe(note);
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
   });
 });

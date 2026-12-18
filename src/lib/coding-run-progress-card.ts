@@ -44,7 +44,7 @@
 
 import { getActiveHarness } from "@/lib/harness";
 import { MAIN_CHAT_ORIGIN, isChatOriginKey } from "@/lib/chat-tabs";
-import { kvDelete, kvGet, kvGetAll, kvSet } from "@/lib/kv-store";
+import { kvGet, kvGetAll, kvUpdateStrict } from "@/lib/kv-store";
 
 export type CardStepStatus = "pending" | "in_progress" | "completed";
 export interface CardStep {
@@ -178,11 +178,17 @@ async function snapshot(id: string, origin: string, work: DelegatedWork & { star
   const step = delegatedStepOf(await readCard(origin), work.startedAt, work.ids);
   // Read again after the card: the work may have finished while it was read.
   if (step === null || finished.has(id)) return;
-  const all = kvGetAll(DELEGATED_STEP_KEY_PREFIX);
-  const names = Object.keys(all);
-  // Oldest first past the cap: a completed run's record goes at its finish; a failed one's waits for its resume.
-  for (const name of names.slice(0, Math.max(0, names.length - MAX_DELEGATED_STEP_RECORDS + 1))) kvDelete(name);
-  kvSet(`${DELEGATED_STEP_KEY_PREFIX}${id}`, JSON.stringify({ origin, step }));
+  // Strict: kv.json is shared, and a store that cannot be read must not be written back as this note alone.
+  try {
+    kvUpdateStrict((data) => {
+      const names = Object.keys(data).filter((name) => name.startsWith(DELEGATED_STEP_KEY_PREFIX));
+      // Oldest first past the cap: a completed run's record goes at its finish; a failed one's waits for its resume.
+      for (const name of names.slice(0, Math.max(0, names.length - MAX_DELEGATED_STEP_RECORDS + 1))) delete data[name];
+      data[`${DELEGATED_STEP_KEY_PREFIX}${id}`] = JSON.stringify({ origin, step });
+    });
+  } catch (err) {
+    console.warn("[coding-agent] could not note the step %s was delegated from: %s", id, err instanceof Error ? err.message : String(err));
+  }
 }
 
 /** The step noted for the work — under its own id, else under the run a resume continues — from the same chat. */
@@ -219,14 +225,21 @@ function noteHeldByOtherWork(ids: readonly string[], origin: string, step: strin
 
 /** Work that ended without completing keeps its note for a resume, marked as no longer running. */
 function markNotesEnded(ids: readonly string[]): void {
-  for (const id of ids) {
-    if (!WORK_ID_RE.test(id)) continue;
-    try {
-      const raw = kvGet(`${DELEGATED_STEP_KEY_PREFIX}${id}`);
-      if (raw !== null) kvSet(`${DELEGATED_STEP_KEY_PREFIX}${id}`, JSON.stringify({ ...JSON.parse(raw), ended: true }));
-    } catch {
-      /* the record ages out past the cap */
-    }
+  try {
+    // A plain look first, so work that noted nothing writes nothing; then one strict write.
+    const notes = ids.filter((id) => WORK_ID_RE.test(id)).map((id) => `${DELEGATED_STEP_KEY_PREFIX}${id}`).filter((name) => kvGet(name) !== null);
+    if (notes.length === 0) return;
+    kvUpdateStrict((data) => {
+      for (const name of notes) {
+        try {
+          if (Object.hasOwn(data, name)) data[name] = JSON.stringify({ ...JSON.parse(data[name]), ended: true });
+        } catch {
+          /* the record ages out past the cap */
+        }
+      }
+    });
+  } catch (err) {
+    console.warn("[coding-agent] could not mark the step note of %s ended: %s", ids[0], err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -290,14 +303,16 @@ async function tick(origin: string, id: string, ids: readonly string[], startedA
     console.warn("[coding-agent] could not tick the step of %s on the chat's progress card: %s", id, err instanceof Error ? err.message : String(err));
     return "failed";
   } finally {
-    // Done work needs its notes no more — its own and the run it continued.
-    for (const done of ids) {
-      if (!WORK_ID_RE.test(done)) continue;
-      try {
-        if (kvGet(`${DELEGATED_STEP_KEY_PREFIX}${done}`) !== null) kvDelete(`${DELEGATED_STEP_KEY_PREFIX}${done}`);
-      } catch {
-        /* the record ages out past the cap */
+    // Done work needs its notes no more — its own and the run it continued — in one strict write.
+    try {
+      const notes = ids.filter((done) => WORK_ID_RE.test(done)).map((done) => `${DELEGATED_STEP_KEY_PREFIX}${done}`).filter((name) => kvGet(name) !== null);
+      if (notes.length > 0) {
+        kvUpdateStrict((data) => {
+          for (const name of notes) delete data[name];
+        });
       }
+    } catch (err) {
+      console.warn("[coding-agent] could not drop the step notes of %s: %s", id, err instanceof Error ? err.message : String(err));
     }
   }
 }
