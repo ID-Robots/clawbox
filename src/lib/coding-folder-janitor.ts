@@ -1244,19 +1244,31 @@ function rearm(): void {
 }
 
 /**
+ * Whether the janitor may arm in this process: on the device's own account
+ * (`CLAWBOX_ACCOUNT_HOME`), or as the installed service, whose unit sets
+ * CLAWBOX_HOME_DIR to the HOME it runs under (the x64 installer runs it as
+ * the box's own user, whatever that user is called). Anywhere else —
+ * `bun run dev` on a developer's machine, where neither holds — the project
+ * folder is that person's ~/Projects, and their idle worktrees and second
+ * clones are theirs.
+ */
+export function mayArm(home = process.env.HOME, serviceHome = process.env.CLAWBOX_HOME_DIR): boolean {
+  if (!home) return false;
+  return home === CLAWBOX_ACCOUNT_HOME || home === serviceHome;
+}
+
+/**
  * Arm the daily pass and the after-run pass. Idempotent; called once from the
  * boot hook (src/instrumentation.ts). A timer rebuilt at every boot cannot be
  * duplicated or orphaned by an update; the last pass's date is on disk, so a
  * restart neither skips a day nor runs twice in one.
  *
- * ONLY on the device's own account (`CLAWBOX_ACCOUNT_HOME`). Anywhere else —
- * `bun run dev` on a developer's machine — the project folder is that
- * person's ~/Projects, and their idle worktrees and second clones are theirs.
- * The boot hook gates the call the same way; this is the second lock on the
- * same door. Answers whether it armed. `home` is for tests.
+ * ONLY where `mayArm` says so. The boot hook gates the call the same way;
+ * this is the second lock on the same door. Answers whether it armed. `home`
+ * is for tests.
  */
 export function start(options: { home?: string } = {}): boolean {
-  if ((options.home ?? process.env.HOME) !== CLAWBOX_ACCOUNT_HOME) return false;
+  if (!mayArm(options.home ?? process.env.HOME)) return false;
   if (sched.started) return true;
   sched.started = true;
   arm(Math.max(BOOT_DELAY_MS, lastPassAt() + DAY_MS - Date.now()));
