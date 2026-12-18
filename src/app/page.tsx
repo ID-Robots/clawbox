@@ -169,6 +169,7 @@ const MemoryShardApp = dynamic(() => import("@/components/MemoryShardApp"), { ss
 const PrimeRadiantApp = dynamic(() => import("@/components/PrimeRadiantApp"), { ssr: false, loading: WindowLoading });
 const ScreenshotApp = dynamic(() => import("@/components/ScreenshotApp"), { ssr: false, loading: WindowLoading });
 const ClawdleApp = dynamic(() => import("@/components/ClawdleApp"), { ssr: false, loading: WindowLoading });
+const LiveActivityApp = dynamic(() => import("@/components/LiveActivityApp"), { ssr: false, loading: WindowLoading });
 const SystemUpdateApp = dynamic(() => import("@/components/SystemUpdateApp"), { ssr: false, loading: WindowLoading });
 const VaultApp = dynamic(() => import("@/components/VaultApp"), { ssr: false, loading: WindowLoading });
 const TerminalTabs = dynamic(() => import("@/components/TerminalTabs"), { ssr: false, loading: WindowLoading });
@@ -650,6 +651,8 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
       return <VNCApp />;
     case "screenshot":
       return <ScreenshotApp />;
+    case "live_activity":
+      return <LiveActivityApp />;
     case "clawdle":
       // `meta` names the canvas (`canvasId`) and `mode: "mini"` the small
       // live view, whose expand control closes it for a full window.

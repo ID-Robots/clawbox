@@ -312,6 +312,23 @@ export function liveTurnKeys(): Array<{ sessionKey: string; startedAt: number }>
 }
 
 /**
+ * What the newest running turn under `sessionKey` is doing: its latest
+ * `status` or `tool` frame, or null when it has said neither (or nothing is
+ * running). For the Live activity view (src/lib/live-activity.ts). Read-only:
+ * it attaches no listener and stops nothing.
+ */
+export function liveTurnActivity(sessionKey: string): LiveTurnFrame | null {
+  const running = (registry().get(sessionKey) ?? []).filter((turn) => !turn.ended && !turn.controller.signal.aborted);
+  const newest = running.reduce<LiveTurnState | null>((best, turn) => (!best || turn.startedAt >= best.startedAt ? turn : best), null);
+  if (!newest) return null;
+  for (let i = newest.frames.length - 1; i >= 0; i -= 1) {
+    const frame = newest.frames[i];
+    if (frame.event === "status" || frame.event === "tool") return frame;
+  }
+  return null;
+}
+
+/**
  * Resolves once no turn is running under `sessionKey` — at once when none is.
  * A turn begun while it waits is waited for too. No bound of its own: race it.
  */
