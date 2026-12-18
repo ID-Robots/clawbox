@@ -11,6 +11,7 @@ const registry = vi.hoisted(() => new Map<string, string>());
 
 vi.mock("@/lib/config-store", () => ({
   get: vi.fn(async (key: string) => structuredClone(store.get(key))),
+  getKnown: vi.fn(async (key: string) => ({ value: structuredClone(store.get(key)), known: true })),
   setMany: vi.fn(async (entries: Record<string, unknown>) => {
     for (const [key, value] of Object.entries(entries)) store.set(key, structuredClone(value));
   }),
@@ -22,6 +23,7 @@ vi.mock("@/lib/clawbox-users", () => ({
 vi.mock("@/lib/auth", () => ({ getSystemUsername: () => "owner" }));
 
 import {
+  clearPairingTokens,
   createPairingToken,
   deviceNameFromUserAgent,
   listPairedDevices,
@@ -147,6 +149,62 @@ describe("the pairing token", () => {
     for (let i = 0; i < PAIRING_RATE_LIMIT; i++) expect((await createPairingToken(ALICE, T0 + i)).ok).toBe(true);
     expect(await createPairingToken(ALICE, T0 + 100)).toEqual({ ok: false, code: "rate_limited" });
     expect((await createPairingToken(BOB, T0 + 100)).ok).toBe(true);
+  });
+});
+
+describe("an owner password change", () => {
+  it("ends every unspent code, the owner's and everyone else's", async () => {
+    const owners = await make(OWNER);
+    const alices = await make(ALICE);
+    await clearPairingTokens();
+    expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toEqual([]);
+    expect(await redeemPairingToken(owners, PHONE_UA, T0 + 1_000)).toBeNull();
+    expect(await redeemPairingToken(alices, PHONE_UA, T0 + 1_000)).toBeNull();
+    expect(store.get(PAIRED_DEVICES_CONFIG_KEY)).toBeUndefined();
+  });
+
+  it("is ordered with redemption: a code is spent before the clear or refused after it", async () => {
+    const token = await make(OWNER);
+    const bobs = await make(BOB);
+    // All three are queued before any runs: the first redemption is ahead of
+    // the clear, the second behind it.
+    const [first, , after] = await Promise.all([
+      redeemPairingToken(token, PHONE_UA, T0 + 1_000),
+      clearPairingTokens(),
+      redeemPairingToken(bobs, PHONE_UA, T0 + 1_000),
+    ]);
+    expect(first).toEqual(expect.objectContaining({ username: "owner" }));
+    expect(after).toBeNull();
+    expect([...pairedDeviceIds(store.get(PAIRED_DEVICES_CONFIG_KEY))]).toEqual([first!.deviceId]);
+  });
+});
+
+describe("an unreadable device list", () => {
+  it("aborts the redemption: nothing is written and the code stays unspent", async () => {
+    const earlier = (await redeemPairingToken(await make(BOB), PHONE_UA, T0 + 1_000))!.deviceId;
+    const token = await make(ALICE);
+    const tokensBefore = structuredClone(store.get(PAIRING_TOKENS_CONFIG_KEY));
+    const { getKnown } = await import("@/lib/config-store");
+    // An EIO or a half-written file: the store cannot say what is listed.
+    vi.mocked(getKnown).mockResolvedValueOnce({ value: undefined, known: false });
+    await expect(redeemPairingToken(token, PHONE_UA, T0 + 2_000)).rejects.toThrow();
+    expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toEqual(tokensBefore);
+    expect([...pairedDeviceIds(store.get(PAIRED_DEVICES_CONFIG_KEY))]).toEqual([earlier]);
+
+    // Readable again: the same code pairs the phone beside the earlier one.
+    const paired = await redeemPairingToken(token, PHONE_UA, T0 + 3_000);
+    expect([...pairedDeviceIds(store.get(PAIRED_DEVICES_CONFIG_KEY))]).toEqual([earlier, paired!.deviceId]);
+  });
+});
+
+describe("the code id", () => {
+  it("is returned with the code and names the device row of the phone that used it", async () => {
+    const made = await createPairingToken(ALICE, T0);
+    if (!made.ok) throw new Error(made.code);
+    expect(made.id).toMatch(/^[0-9a-f]{16}$/);
+    expect(JSON.stringify(store.get(PAIRING_TOKENS_CONFIG_KEY))).toContain(made.id);
+    await redeemPairingToken(made.token, PHONE_UA, T0 + 1_000);
+    expect(await listPairedDevices(ALICE)).toEqual([expect.objectContaining({ codeId: made.id })]);
   });
 });
 

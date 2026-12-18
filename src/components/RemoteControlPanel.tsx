@@ -29,6 +29,8 @@ interface PairedDevice {
   name: string;
   pairedAt: string;
   lastSeen: string;
+  /** The id of the code this phone used. */
+  codeId?: string;
 }
 
 /**
@@ -46,9 +48,10 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
   startDisabled: boolean;
 }) {
   const { t } = useT();
-  // `known`: the devices listed when the code was made, so only a phone that
-  // used THIS code takes it off the screen.
-  const [code, setCode] = useState<{ url: string; expiresAt: number; known: ReadonlySet<string> } | null>(null);
+  // `id`: the code's, which the device row of the phone that used it names, so
+  // only THAT phone takes it off the screen. `expiresAt` is on this browser's
+  // clock.
+  const [code, setCode] = useState<{ url: string; id: string; expiresAt: number } | null>(null);
   const [expired, setExpired] = useState(false);
   const [making, setMaking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +79,8 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
     const timer = setTimeout(() => setExpired(true), Math.max(0, code.expiresAt - Date.now()));
     const poll = setInterval(async () => {
       const now = await loadDevices();
-      if (now?.some((d) => !code.known.has(d.id))) setCode(null);
+      // Only this code: a poll still in flight when a newer one was made must not take that one.
+      if (now?.some((d) => d.codeId === code.id)) setCode((c) => (c?.id === code.id ? null : c));
     }, 4_000);
     return () => { clearTimeout(timer); clearInterval(poll); };
   }, [code, loadDevices]);
@@ -90,14 +94,18 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
     setError(null);
     try {
       const res = await fetch("/login-api/pair", { method: "POST" });
-      const data = await res.json().catch(() => null) as { url?: unknown; expiresAt?: unknown } | null;
-      if (!res.ok || typeof data?.url !== "string" || typeof data.expiresAt !== "number") {
+      const data = await res.json().catch(() => null) as { url?: unknown; id?: unknown; expiresAt?: unknown } | null;
+      if (!res.ok || typeof data?.url !== "string" || typeof data.id !== "string" || typeof data.expiresAt !== "number") {
         setError(res.status === 429 ? t("remoteControl.pair.rateLimited") : t("remoteControl.pair.failed"));
         return;
       }
-      const listed = await loadDevices();
+      // The box's deadline, moved onto this browser's clock by the box's own
+      // time in the Date header: the two clocks need not agree.
+      const boxNow = Date.parse(res.headers.get("date") ?? "");
+      const skew = Number.isFinite(boxNow) ? Date.now() - boxNow : 0;
+      await loadDevices();
       setExpired(false);
-      setCode({ url: data.url, expiresAt: data.expiresAt, known: new Set((listed ?? devices ?? []).map((d) => d.id)) });
+      setCode({ url: data.url, id: data.id, expiresAt: data.expiresAt + skew });
     } catch {
       setError(t("remoteControl.pair.failed"));
     } finally {

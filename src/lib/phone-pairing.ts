@@ -9,16 +9,19 @@
 //           (their session version too, so a user removed and re-created under
 //           the same name is not the one it signs in) and when it runs out:
 //           5 minutes. Spent by its first use, whatever the outcome; a new
-//           code replaces the person's earlier ones. Creating one is limited
-//           per person.
-//   device  { id, username, name, pairedAt, lastSeen } under `paired_devices`.
+//           code replaces the person's earlier ones, and an owner password
+//           change ends them all. Creating one is limited per person, and a
+//           paired phone cannot create one (src/app/login-api/pair).
+//   device  { id, username, name, pairedAt, lastSeen, codeId } under
+//           `paired_devices`; `codeId` names the code it used, so the screen
+//           showing that code knows it was spent.
 //           The phone's session cookie carries `pd: id`, and every cookie
 //           check refuses it once the id is gone (src/lib/session-identity.ts).
 
 import crypto from "crypto";
 import { getSystemUsername } from "@/lib/auth";
 import { findUser } from "@/lib/clawbox-users";
-import { get, setMany } from "@/lib/config-store";
+import { get, getKnown, setMany } from "@/lib/config-store";
 import { PAIRED_DEVICES_CONFIG_KEY, type SessionIdentity } from "@/lib/session-identity";
 
 export const PAIRING_TOKENS_CONFIG_KEY = "phone_pairing_tokens";
@@ -33,10 +36,13 @@ const LAST_SEEN_EVERY_MS = 5 * 60_000;
 
 const TOKEN_RE = /^[0-9a-f]{64}$/;
 const DEVICE_ID_RE = /^[0-9a-f]{32}$/;
+const CODE_ID_RE = /^[0-9a-f]{16}$/;
 const MAX_NAME = 60;
 
 interface StoredToken {
   sha256: string;
+  /** Not secret: tells the screen that made the code when a phone used it. */
+  id?: string;
   username: string;
   /** The user's session version when the code was made; null for the owner. */
   sv: string | null;
@@ -50,6 +56,8 @@ export interface PairedDevice {
   name: string;
   pairedAt: string;
   lastSeen: string;
+  /** The id of the code the phone used. */
+  codeId?: string;
 }
 
 function sha256(text: string): string {
@@ -62,6 +70,7 @@ function readTokens(raw: unknown): StoredToken[] {
     typeof t === "object" && t !== null
     && typeof t.sha256 === "string" && /^[0-9a-f]{64}$/.test(t.sha256)
     && typeof t.username === "string"
+    && (t.id === undefined || (typeof t.id === "string" && CODE_ID_RE.test(t.id)))
     && (t.sv === null || typeof t.sv === "string")
     && typeof t.expiresAt === "number");
 }
@@ -107,7 +116,7 @@ async function currentSv(username: string): Promise<string | null | undefined> {
 export async function createPairingToken(
   who: SessionIdentity,
   now = Date.now(),
-): Promise<{ ok: true; token: string; expiresAt: number } | { ok: false; code: "rate_limited" | "unknown_user" }> {
+): Promise<{ ok: true; token: string; id: string; expiresAt: number } | { ok: false; code: "rate_limited" | "unknown_user" }> {
   const recent = (created.get(who.username) ?? []).filter((at) => now - at < PAIRING_RATE_WINDOW_MS);
   if (recent.length >= PAIRING_RATE_LIMIT) {
     created.set(who.username, recent);
@@ -119,13 +128,23 @@ export async function createPairingToken(
     const sv = await currentSv(who.username);
     if (sv === undefined) return { ok: false as const, code: "unknown_user" as const };
     const token = crypto.randomBytes(32).toString("hex");
+    const id = crypto.randomBytes(8).toString("hex");
     const expiresAt = now + PAIRING_TOKEN_TTL_MS;
     const kept = readTokens(await get(PAIRING_TOKENS_CONFIG_KEY))
       .filter((t) => t.expiresAt > now && t.username !== who.username);
-    kept.push({ sha256: sha256(token), username: who.username, sv, expiresAt });
+    kept.push({ sha256: sha256(token), id, username: who.username, sv, expiresAt });
     await setMany({ [PAIRING_TOKENS_CONFIG_KEY]: kept });
-    return { ok: true as const, token, expiresAt };
+    return { ok: true as const, token, id, expiresAt };
   });
+}
+
+/**
+ * Drop every unspent code: an owner password change ends every session, so no
+ * code made before it may sign a phone in after it. In the same queue as
+ * redemption, so a code is either spent before this or refused after it.
+ */
+export async function clearPairingTokens(): Promise<void> {
+  await locked(() => setMany({ [PAIRING_TOKENS_CONFIG_KEY]: [] }));
 }
 
 /** "Android · Chrome" from a user agent; "" when it names nothing known. */
@@ -151,7 +170,9 @@ export function deviceNameFromUserAgent(ua: string | null | undefined): string {
  * Spend `token`: when it is a code this box made, unused and unexpired, and
  * its maker is still the same person on this box, record the phone as a
  * paired device and say whom to sign it in as. Null for anything else — and
- * the code is gone either way.
+ * the code is gone either way. Throws, writing nothing and leaving the code
+ * unspent, when the device list cannot be read: a list computed from a failed
+ * read would replace every other phone with this one.
  */
 export async function redeemPairingToken(
   token: string,
@@ -171,6 +192,8 @@ export async function redeemPairingToken(
       await setMany({ [PAIRING_TOKENS_CONFIG_KEY]: left });
       return null;
     }
+    const listed = await getKnown(PAIRED_DEVICES_CONFIG_KEY);
+    if (!listed.known) throw new Error("paired devices unreadable");
     const at = new Date(now).toISOString();
     const device: PairedDevice = {
       id: crypto.randomBytes(16).toString("hex"),
@@ -178,8 +201,9 @@ export async function redeemPairingToken(
       name: deviceNameFromUserAgent(userAgent),
       pairedAt: at,
       lastSeen: at,
+      ...(spent.id ? { codeId: spent.id } : {}),
     };
-    const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY));
+    const devices = readDevices(listed.value);
     await setMany({ [PAIRING_TOKENS_CONFIG_KEY]: left, [PAIRED_DEVICES_CONFIG_KEY]: [...devices, device] });
     return { username: spent.username, sv: spent.sv, deviceId: device.id };
   });

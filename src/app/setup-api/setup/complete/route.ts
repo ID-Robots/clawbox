@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { setMany } from "@/lib/config-store";
 import { getSessionSigningSecret, createSessionCookie, getSessionGeneration, getSystemUsername } from "@/lib/auth";
 import { cookieClaims } from "@/lib/owner-session";
-import { requireSession } from "@/lib/route-auth";
+import { requireSession, sessionIdentity } from "@/lib/route-auth";
 import { applyDeferredLanguagePersona, retireOnboardingRitual } from "@/lib/language-persona";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { runBrowserDefaultJob } from "@/lib/browser-default";
@@ -57,15 +57,24 @@ export async function POST(request: Request) {
       const secret = await getSessionSigningSecret();
       const gen = await getSessionGeneration();
       // A paired phone's cookie keeps its device (TASK-3703), so Revoke still ends it.
-      const pd = (await cookieClaims(request, gen))?.pd;
-      const cookie = createSessionCookie(86400, secret, gen, typeof pd === "string" ? { u: getSystemUsername(), pd } : undefined); // 24h session, current generation
-      res.cookies.set("clawbox_session", cookie, {
-        httpOnly: true,
-        sameSite: "lax",
-        path: "/",
-        maxAge: 86400,
-        secure: false,
-      });
+      // A cookie sent that no longer verifies as the owner's (expired, revoked
+      // meanwhile, or never the owner's where test mode let it in) is not an
+      // unpaired owner's: it gets no fresh owner cookie. Only a request with no
+      // cookie at all (the e2e-install harness) gets one minted.
+      const claims = await cookieClaims(request, gen);
+      const sentCookie = /(?:^|;\s*)clawbox_session=/.test(request.headers.get("cookie") ?? "");
+      const owner = claims !== null && (await sessionIdentity(request))?.isOwner === true;
+      if (owner || !sentCookie) {
+        const pd = claims?.pd;
+        const cookie = createSessionCookie(86400, secret, gen, typeof pd === "string" ? { u: getSystemUsername(), pd } : undefined); // 24h session, current generation
+        res.cookies.set("clawbox_session", cookie, {
+          httpOnly: true,
+          sameSite: "lax",
+          path: "/",
+          maxAge: 86400,
+          secure: false,
+        });
+      }
     } catch {
       // Non-fatal: user will just see the login screen
     }

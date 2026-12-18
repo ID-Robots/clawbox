@@ -13,6 +13,7 @@ const tunnel = vi.hoisted(() => ({ running: true, tunnelUrl: "https://example-bo
 vi.mock("@/lib/config-store", () => ({
   DATA_DIR: "/nonexistent/clawbox-pair-test/data",
   get: vi.fn(async (key: string) => structuredClone(store.get(key))),
+  getKnown: vi.fn(async (key: string) => ({ value: structuredClone(store.get(key)), known: true })),
   setMany: vi.fn(async (entries: Record<string, unknown>) => {
     for (const [key, value] of Object.entries(entries)) store.set(key, structuredClone(value));
   }),
@@ -24,8 +25,8 @@ vi.mock("@/lib/audit-log", () => ({ recordAudit: vi.fn(async () => undefined) })
 vi.mock("@/lib/route-auth", () => ({ sessionIdentity: vi.fn(async () => session.who) }));
 vi.mock("@/lib/tunnel", () => ({ getTunnelStatus: vi.fn(async () => ({ ...tunnel })) }));
 
-import { readSessionClaims } from "@/lib/auth";
-import { resetPairingRateLimit } from "@/lib/phone-pairing";
+import { createSessionCookie, readSessionClaims } from "@/lib/auth";
+import { clearPairingTokens, PAIRING_TOKENS_CONFIG_KEY, resetPairingRateLimit } from "@/lib/phone-pairing";
 import { identityFromClaims, PAIRED_DEVICES_CONFIG_KEY, pairedDeviceIds } from "@/lib/session-identity";
 import { GET, HEAD, POST } from "@/app/login-api/pair/route";
 import { DELETE, GET as LIST } from "@/app/login-api/pair/devices/route";
@@ -33,8 +34,13 @@ import { DELETE, GET as LIST } from "@/app/login-api/pair/devices/route";
 const SECRET = "pair-test-secret-0123456789abcdef0123456789";
 const PHONE_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
 
+/** POST /login-api/pair with a session cookie: a browser's own sign-in, or `cookie` (a paired phone's). */
+function ask(cookie = createSessionCookie(3600, SECRET, 0, { u: "alice", sv: "a1a1a1a1a1a1a1a1" })): Promise<Response> {
+  return POST(new Request("http://clawbox.local/login-api/pair", { method: "POST", headers: { cookie: `clawbox_session=${cookie}` } }));
+}
+
 async function makeCode(): Promise<string> {
-  const res = await POST(new Request("http://clawbox.local/login-api/pair", { method: "POST" }));
+  const res = await ask();
   expect(res.status).toBe(200);
   return ((await res.json()) as { url: string }).url;
 }
@@ -80,10 +86,18 @@ describe("POST /login-api/pair", () => {
   it("makes no code while Remote Access is off", async () => {
     tunnel.running = false;
     tunnel.tunnelUrl = null;
-    const res = await POST(new Request("http://clawbox.local/login-api/pair", { method: "POST" }));
+    const res = await ask();
     expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe("remote_off");
     expect(store.size).toBe(0);
+  });
+
+  it("refuses a paired phone: its codes would outlive its Revoke", async () => {
+    const phone = sessionCookie(await open(await makeCode())).split(";")[0].slice("clawbox_session=".length);
+    const res = await ask(phone);
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { code: string }).code).toBe("paired_device");
+    expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toEqual([]);
   });
 });
 
@@ -141,6 +155,30 @@ describe("GET /login-api/pair?t=", () => {
     }
     expect(new Set(bodies).size).toBe(1);
     expect(bodies[0]).toContain("This pairing link does not work");
+  });
+});
+
+describe("overlapping redemption", () => {
+  it("two opens of one code at once: one 302, one 410, one device, no cookie on the 410", async () => {
+    const url = await makeCode();
+    const results = await Promise.all([open(url), open(url)]);
+    expect(results.map((r) => r.status).sort()).toEqual([302, 410]);
+    const refusedRes = results.find((r) => r.status === 410)!;
+    expect(refusedRes.headers.getSetCookie()).toEqual([]);
+    expect(sessionCookie(results.find((r) => r.status === 302)!)).toMatch(/^clawbox_session=/);
+    expect(pairedDeviceIds(store.get(PAIRED_DEVICES_CONFIG_KEY)).size).toBe(1);
+  });
+});
+
+describe("an owner password change", () => {
+  it("refuses a code made before it (the credentials route clears them after bumping the generation)", async () => {
+    session.who = { username: "owner", isOwner: true };
+    const url = await makeCode();
+    await clearPairingTokens();
+    const res = await open(url);
+    expect(res.status).toBe(410);
+    expect(res.headers.getSetCookie()).toEqual([]);
+    expect(store.get(PAIRED_DEVICES_CONFIG_KEY)).toBeUndefined();
   });
 });
 

@@ -3,6 +3,7 @@ import { createSessionCookie, getSessionGeneration, getSessionSigningSecret } fr
 import { recordAudit } from "@/lib/audit-log";
 import { isTunnelRequest } from "@/lib/host-allowlist";
 import type { Locale } from "@/lib/i18n";
+import { cookieClaims } from "@/lib/owner-session";
 import { createPairingToken, PAIRED_SESSION_SECONDS, PAIRING_RATE_WINDOW_MS, redeemPairingToken } from "@/lib/phone-pairing";
 import { sessionIdentity } from "@/lib/route-auth";
 import { translations } from "@/lib/translations";
@@ -14,7 +15,9 @@ export const dynamic = "force-dynamic";
  * Pair a phone by scanning a QR code (TASK-3703, src/lib/phone-pairing.ts).
  *
  * POST — a signed-in person asks for a one-time code: the box's Remote Access
- *        address with the token, for Settings to draw as a QR code. 409 while
+ *        address with the token, for Settings to draw as a QR code, and the
+ *        code's id, which the phone's device row names once it is used. 403
+ *        from a paired phone (its codes would outlive its Revoke), 409 while
  *        Remote Access is off, 429 past the per-person limit.
  * GET  — `?t=<token>`, the phone opening that address. Public like the rest of
  *        /login-api: the token is the credential. Spent on first use; the phone
@@ -121,6 +124,16 @@ export async function HEAD(): Promise<Response> {
 export async function POST(request: Request): Promise<Response> {
   const who = await sessionIdentity(request);
   if (!who) return NextResponse.json({ error: "Authentication required" }, { status: 401, headers: HEADERS });
+  // A paired phone pairs no more phones: those would stay signed in after it
+  // is revoked. Claims that cannot be re-read are refused like a missing session.
+  const claims = await cookieClaims(request);
+  if (!claims) return NextResponse.json({ error: "Authentication required" }, { status: 401, headers: HEADERS });
+  if (claims.pd !== undefined) {
+    return NextResponse.json(
+      { error: "A paired phone cannot pair another one.", code: "paired_device" },
+      { status: 403, headers: HEADERS },
+    );
+  }
   const tunnel = await getTunnelStatus().catch(() => null);
   let origin: string | null = null;
   try {
@@ -141,7 +154,7 @@ export async function POST(request: Request): Promise<Response> {
       : NextResponse.json({ error: "Authentication required" }, { status: 401, headers: HEADERS });
   }
   return NextResponse.json(
-    { url: `${origin}/login-api/pair?t=${made.token}`, expiresAt: made.expiresAt },
+    { url: `${origin}/login-api/pair?t=${made.token}`, id: made.id, expiresAt: made.expiresAt },
     { headers: HEADERS },
   );
 }

@@ -11,6 +11,7 @@ import { checkRateLimit, clientIp, resetRateLimit } from "@/lib/rate-limit";
 import { hasOwnerPassword } from "@/lib/system-password";
 import { requireSession } from "@/lib/route-auth";
 import { cookieClaims } from "@/lib/owner-session";
+import { clearPairingTokens } from "@/lib/phone-pairing";
 import { startRootStep } from "@/lib/root-step-runner";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { trialPasswordPending } from "@/lib/trial";
@@ -182,6 +183,12 @@ export async function POST(request: Request) {
       // ends it — read while it is still valid, before the bump.
       const pd = (await cookieClaims(request).catch(() => null))?.pd;
       const gen = await bumpSessionGeneration();
+      // ...and every unspent phone-pairing code with them (TASK-3703): a code
+      // made before the change must not sign a phone in after it. Best-effort
+      // like the re-issue below; a code lives five minutes at most.
+      await clearPairingTokens().catch((err) => {
+        console.error("[credentials] could not clear pairing codes:", err instanceof Error ? err.message : err);
+      });
       // Re-issue is best-effort: the password change already succeeded, so a
       // failure to mint the replacement cookie must NOT turn into a 500 (that
       // would log the admin out — the exact outcome we're trying to avoid).

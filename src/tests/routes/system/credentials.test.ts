@@ -38,6 +38,8 @@ vi.mock("@/lib/auth", () => ({
   createSessionCookie: vi.fn(() => "reissued.cookie"),
 }));
 
+vi.mock("@/lib/phone-pairing", () => ({ clearPairingTokens: vi.fn(async () => {}) }));
+
 
 import { set } from "@/lib/config-store";
 import { getSystemUsername } from "@/lib/auth";
@@ -266,12 +268,48 @@ describe("POST /setup-api/system/credentials", () => {
     expect(res.headers.get("set-cookie")).toContain("clawbox_session=reissued.cookie");
   });
 
+  it("ends every unspent phone-pairing code after bumping the generation on a real change (TASK-3703)", async () => {
+    const { get } = await import("@/lib/config-store");
+    vi.mocked(get).mockResolvedValue(true);
+    const { bumpSessionGeneration } = await import("@/lib/auth");
+    const { clearPairingTokens } = await import("@/lib/phone-pairing");
+
+    const res = await credentialsPost(jsonRequest({
+      password: "newsecurepassword123",
+      currentPassword: "oldpassword123",
+    }, { Cookie: session.cookie }));
+
+    expect(res.status).toBe(200);
+    expect(vi.mocked(clearPairingTokens)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(clearPairingTokens).mock.invocationCallOrder[0])
+      .toBeGreaterThan(vi.mocked(bumpSessionGeneration).mock.invocationCallOrder[0]);
+  });
+
+  it("still answers success with the re-issued cookie when the codes cannot be cleared", async () => {
+    const { get } = await import("@/lib/config-store");
+    vi.mocked(get).mockResolvedValue(true);
+    const { clearPairingTokens } = await import("@/lib/phone-pairing");
+    vi.mocked(clearPairingTokens).mockRejectedValueOnce(new Error("EIO"));
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await credentialsPost(jsonRequest({
+      password: "newsecurepassword123",
+      currentPassword: "oldpassword123",
+    }, { Cookie: session.cookie }));
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toContain("clawbox_session=reissued.cookie");
+    quiet.mockRestore();
+  });
+
   it("does NOT bump the generation on first-boot password set", async () => {
     // get() defaults to false (password_configured unset) → first-boot path.
     const { bumpSessionGeneration } = await import("@/lib/auth");
+    const { clearPairingTokens } = await import("@/lib/phone-pairing");
     const res = await credentialsPost(jsonRequest({ password: "securepassword123" }));
     expect(res.status).toBe(200);
     expect(vi.mocked(bumpSessionGeneration)).not.toHaveBeenCalled();
+    expect(vi.mocked(clearPairingTokens)).not.toHaveBeenCalled();
   });
 
   it("mints the owner's session on the first-boot password set", async () => {
