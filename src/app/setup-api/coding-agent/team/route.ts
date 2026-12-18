@@ -134,6 +134,12 @@ export async function POST(request: Request) {
       ...(body.inputs !== undefined && body.inputs !== null ? { inputs: body.inputs } : {}),
     });
     const queued = team.status === "queued";
+    // The step this team is delegated, for its finish to tick (TASK-3662; see the run route).
+    if (originSessionKey) {
+      void import("@/lib/coding-run-progress-card")
+        .then(({ noteDelegatedStep }) => noteDelegatedStep({ ids: [team.id], originSessionKey, startedAt: Date.now() }))
+        .catch(() => { /* only the team-id link is left at the finish */ });
+    }
     // Every open desktop hears that a team began (the run route does the
     // same): the chat's team card is there within one poll, whoever asked.
     void pushPendingAction(

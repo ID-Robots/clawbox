@@ -188,7 +188,27 @@ async function notifyTelegramUnlessOff(what: string, message: string): Promise<v
 export async function announceCodingAgent(run: CodingRun): Promise<void> {
   const message = buildAnnouncement(run);
   await notifyDesktop(run, message);
-  await Promise.all([notifyTelegramUnlessOff(run.id, message), notifyOriginChat(run)]);
+  await Promise.all([notifyTelegramUnlessOff(run.id, message), notifyOriginChat(run), tickRunStep(run)]);
+}
+
+/**
+ * The run's step on the progress card of the chat that delegated it, ticked
+ * by the box the moment the run is known to be done (TASK-3662, TASK-3512) —
+ * not after the settle wait and the assistant's turn the chat leg needs. Only
+ * a run a chat asked for; never throws.
+ */
+async function tickRunStep(run: CodingRun): Promise<void> {
+  if (!run.originSessionKey) return;
+  // What `unfinishedWarnings` tells the assistant not to report as done is not ticked either.
+  const done = run.status === "completed"
+    && !(run.deliverable && run.deliverableCheck && !run.deliverableCheck.ok)
+    && !(run.progress ?? []).some((line) => line.startsWith(ENDED_WITH_LIVE_WORK));
+  try {
+    const { tickDelegatedStepOnCard } = await import("@/lib/coding-run-progress-card");
+    await tickDelegatedStepOnCard({ ids: [run.id, ...(run.resumedFrom ? [run.resumedFrom] : [])], originSessionKey: run.originSessionKey, startedAt: run.startedAt, completed: done });
+  } catch (err) {
+    console.warn(`[coding-agent] could not tick ${run.id}'s step on the progress card:`, err instanceof Error ? err.message : err);
+  }
 }
 
 /**
