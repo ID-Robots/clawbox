@@ -194,15 +194,16 @@ export default function CodingRunAcceptance({ run, checker, runChip, onSaved }: 
   }
 
   // Not checked, and why — said from the record's own fields.
-  const belowSize = !live && run.status === "completed" && a.state === "ready" && !a.given && run.filesTouched.length < a.minFiles;
+  // A run below the size is never asked for a list (TASK-3514): no list is that, too.
+  const belowSize = !live && run.status === "completed" && (a.state === "ready" || (a.state === "drafting" && a.checks.length === 0)) && !a.given && run.filesTouched.length < a.minFiles;
   const settledUnlooked = !live && (a.state === "ready" || a.state === "drafting");
   const stateKey = settledUnlooked ? STATE_KEY.unchecked : STATE_KEY[a.state];
-  const why = a.state === "drafting"
-    ? (a.note
-      ? t("codingAgent.acceptanceDraftRefused", { reason: a.note })
-      : live ? t("codingAgent.acceptanceDrafting") : t("codingAgent.acceptanceNoDraft"))
-    : belowSize
-      ? t("codingAgent.acceptanceBelowSize", { files: run.filesTouched.length, min: a.minFiles })
+  const why = belowSize
+    ? t("codingAgent.acceptanceBelowSize", { files: run.filesTouched.length, min: a.minFiles })
+    : a.state === "drafting"
+      ? (a.note
+        ? t("codingAgent.acceptanceDraftRefused", { reason: a.note })
+        : live ? t("codingAgent.acceptanceDrafting", { min: a.minFiles }) : t("codingAgent.acceptanceNoDraft"))
       : a.state === "fixing"
         ? t("codingAgent.acceptanceFixing")
         : a.state === "unchecked" && a.note

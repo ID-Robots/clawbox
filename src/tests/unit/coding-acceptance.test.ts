@@ -17,6 +17,7 @@ import {
   MAX_EVIDENCE_CHARS,
   acceptanceBrief,
   acceptanceChecksOnFrom,
+  acceptanceDraftNudge,
   acceptanceEditable,
   acceptanceGaveUpReason,
   acceptanceMinFilesFrom,
@@ -185,25 +186,41 @@ describe("the settings' readers", () => {
 });
 
 describe("what the builder and the checker are told", () => {
-  it("asks the builder to draft 3-5 checks into its evidence folder FIRST when it holds none", () => {
-    const brief = acceptanceBrief({ checks: [], draftFile: "/evidence/acceptance.json" });
+  it("asks a builder that holds no list for NOTHING up front (TASK-3514): one line saying a list may be asked for at the end", () => {
+    const brief = acceptanceBrief({ checks: [], minFiles: 4 });
+    expect(brief).not.toContain("before you change anything");
+    expect(brief).not.toContain("acceptance.json");
+    expect(brief).not.toContain('"evidence"');
+    expect(brief).toContain("if this run changed at least 4 files, you will be asked to write the checks");
+  });
+
+  it("still has a team's worker draft 3-5 checks into its evidence folder FIRST: its team reads them from there", () => {
+    const brief = acceptanceBrief({ checks: [], minFiles: 3, draftFile: "/evidence/acceptance.json" });
     expect(brief).toContain("before you change anything");
     expect(brief).toContain("3 to 5");
     expect(brief).toContain("/evidence/acceptance.json");
-    expect(brief).toContain('"evidence": "test" | "command" | "screenshot" | "file"');
+    expect(acceptanceBrief({ checks: checks(), minFiles: 3, draftFile: "/evidence/acceptance.json" })).toContain("Work to them; do not rewrite them.");
   });
 
-  it("keeps a drafted check off git state — branch, commit, git status — which the box moves itself, and promises no single round back", () => {
-    const brief = acceptanceBrief({ checks: [], draftFile: "/evidence/acceptance.json" });
-    expect(brief).toContain("A check is about the files and what the project does, never about which branch the work is on, whether it is committed, or what git status shows: the box moves the work between branches and commits it itself.");
-    for (const b of [brief, acceptanceBrief({ checks: checks(), draftFile: "/evidence/acceptance.json" })]) {
-      expect(b).toContain("comes back to you");
-      expect(b).not.toContain("comes back to you once");
-    }
+  it("asks a run that will be checked for 3-5 checks in its evidence folder, kept off git state, without changing the project", () => {
+    const nudge = acceptanceDraftNudge({ draftFile: "/evidence/acceptance.json", files: 4 });
+    expect(nudge).toContain("Your work changed 4 files, so a separate checker will now verify it");
+    expect(nudge).toContain("3 to 5");
+    expect(nudge).toContain("/evidence/acceptance.json");
+    expect(nudge).toContain('"evidence": "test" | "command" | "screenshot" | "file"');
+    expect(nudge).toContain(`at most ${MAX_CHECK_TEXT_CHARS} characters`);
+    expect(nudge).toContain("A check is about the files and what the project does, never about which branch the work is on, whether it is committed, or what git status shows: the box moves the work between branches and commits it itself.");
+    expect(nudge).toContain("do not change the project, and do not start over");
+  });
+
+  it("promises no single round back", () => {
+    const b = acceptanceBrief({ checks: checks(), minFiles: 3 });
+    expect(b).toContain("comes back to you");
+    expect(b).not.toContain("comes back to you once");
   });
 
   it("tells it to work to the list it was given", () => {
-    const brief = acceptanceBrief({ checks: checks(), draftFile: "/evidence/acceptance.json" });
+    const brief = acceptanceBrief({ checks: checks(), minFiles: 3 });
     expect(brief).toContain("Work to them; do not rewrite them.");
     expect(brief).toContain("- c1 (test): npm test passes");
     expect(brief).not.toContain("/evidence/acceptance.json");

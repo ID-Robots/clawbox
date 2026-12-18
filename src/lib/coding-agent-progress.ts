@@ -109,6 +109,7 @@ export type ProgressLabelKey =
   | "acceptanceFixRound"
   | "acceptanceUnchecked"
   | "acceptanceBelowSize"
+  | "acceptanceDraftRound"
   // Finish steps (src/lib/coding-finish-steps.ts): the project's own checks,
   // run by the box once the agent says it is done.
   | "finishStepsStarted"
@@ -398,6 +399,8 @@ export const RUNNER_STEP = {
   acceptanceUnchecked: (reason: string) => `Acceptance checks not checked: ${reason}`,
   /** A drafted list on a run smaller than the owner's size. */
   acceptanceBelowSize: (files: number, min: number) => `Acceptance checks not run: the run changed ${files} files, fewer than ${min}`,
+  /** A run that will be checked and holds no list, asked for one in its own session (TASK-3514). */
+  acceptanceDraftRound: (round: number, max: number) => `Acceptance checks asked for: round ${round} of ${max}`,
   /** The box running the project's finish steps (src/lib/coding-finish-steps.ts), and what each did. */
   finishStepsStarted: (count: number) => `Running ${count} finish step${count === 1 ? "" : "s"}`,
   finishStepPassed: (name: string, seconds: number) => `Finish step passed: ${name} (${seconds} s)`,
@@ -594,6 +597,7 @@ const RUNNER_PATTERNS: RunnerPattern[] = [
   { re: /^Fix round (\d+) of (\d+) for the failed acceptance checks$/, labelKey: "acceptanceFixRound", icon: "build", params: (m) => ({ round: Number(m[1]), max: Number(m[2]) }) },
   { re: /^Acceptance checks not checked: (.+)$/, labelKey: "acceptanceUnchecked", icon: "help", params: (m) => ({ reason: m[1] }) },
   { re: /^Acceptance checks not run: the run changed (\d+) files, fewer than (\d+)$/, labelKey: "acceptanceBelowSize", icon: "low_priority", params: (m) => ({ files: Number(m[1]), min: Number(m[2]) }) },
+  { re: /^Acceptance checks asked for: round (\d+) of (\d+)$/, labelKey: "acceptanceDraftRound", icon: "edit_note", params: (m) => ({ round: Number(m[1]), max: Number(m[2]) }) },
   { re: /^Running (\d+) finish steps?$/, labelKey: "finishStepsStarted", icon: "checklist", params: (m) => ({ count: Number(m[1]) }) },
   { re: /^Finish step passed: (.+) \((\d+) s\)$/, labelKey: "finishStepPassed", icon: "check_circle", params: (m) => ({ name: m[1], seconds: Number(m[2]) }) },
   { re: /^Finish step failed: (.+?) — (.+)$/, labelKey: "finishStepFailed", icon: "error", params: (m) => ({ name: m[1], reason: m[2] }) },

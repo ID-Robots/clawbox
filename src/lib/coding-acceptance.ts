@@ -41,7 +41,7 @@ export type AcceptanceResultValue = (typeof ACCEPTANCE_RESULTS)[number];
  * Where a run's list stands.
  *
  * - `drafting`  — the feature is on and no list is held yet: the builder is
- *                 asked to draft one first.
+ *                 asked for one at its settle, when the run will be checked.
  * - `ready`     — a list is held and has not been checked.
  * - `checking`  — the checker is at work; the list can no longer be edited.
  * - `fixing`    — checks failed and the builder is in its fix round.
@@ -69,6 +69,11 @@ export const MAX_ACCEPTANCE_NOTE_CHARS = 300;
 export const MAX_CHECKER_TASK_QUOTE_CHARS = 4_000;
 /** How many changed files the checker is told about by name; the rest are counted. */
 export const MAX_CHECKER_FILES = 40;
+/**
+ * How many times a run with no list is asked for one at its settle. A list
+ * that is not taken leaves the run not checked — and it says so.
+ */
+export const MAX_DRAFT_ROUNDS = 1;
 
 /** The file in the run's evidence folder the builder drafts its list into. */
 export const ACCEPTANCE_DRAFT_FILE = "acceptance.json";
@@ -126,6 +131,8 @@ export interface RunAcceptance {
   rounds: number;
   /** How many fix rounds the builder was handed. */
   fixRounds: number;
+  /** How many times the builder was asked at its settle to write its list (MAX_DRAFT_ROUNDS). Absent on an older record: 0. */
+  drafts: number;
   /** The latest checker's run id. */
   checkerRunId: string | null;
   checkedAt: number | null;
@@ -326,6 +333,8 @@ export function parseRunAcceptance(raw: unknown): RunAcceptance | null {
   const rounds = countField(value.rounds);
   const fixRounds = countField(value.fixRounds);
   if (rounds === null || fixRounds === null) return null;
+  const drafts = value.drafts === undefined ? 0 : countField(value.drafts);
+  if (drafts === null || drafts > MAX_DRAFT_ROUNDS) return null;
   const checkerRunId = value.checkerRunId === null ? null : typeof value.checkerRunId === "string" && /^run-[0-9a-z]{8}$/.test(value.checkerRunId) ? value.checkerRunId : undefined;
   if (checkerRunId === undefined) return null;
   const checkedAt = value.checkedAt === null ? null : typeof value.checkedAt === "number" && Number.isFinite(value.checkedAt) ? value.checkedAt : undefined;
@@ -335,7 +344,7 @@ export function parseRunAcceptance(raw: unknown): RunAcceptance | null {
   const chain = parseChain(value.chain);
   const checkout = parseCheckout(value.checkout);
   if (chain === undefined || checkout === undefined) return null;
-  return { minFiles, given: value.given, checks, state, results, rounds, fixRounds, checkerRunId, checkedAt, note, chain, checkout };
+  return { minFiles, given: value.given, checks, state, results, rounds, fixRounds, drafts, checkerRunId, checkedAt, note, chain, checkout };
 }
 
 function parseChain(raw: unknown): RunAcceptance["chain"] | undefined {
@@ -367,6 +376,7 @@ export function newRunAcceptance(minFiles: number, checks: readonly AcceptanceCh
     results: [],
     rounds: 0,
     fixRounds: 0,
+    drafts: 0,
     checkerRunId: null,
     checkedAt: null,
     note: null,
@@ -422,15 +432,29 @@ function listLines(checks: readonly AcceptanceCheck[]): string {
   return checks.map((c) => `- ${c.id} (${c.evidence}): ${c.text}`).join("\n");
 }
 
+/** How a drafted list is written: the file's shape and what makes a check one. */
+function draftRules(draftFile: string): string {
+  return [
+    `Write the ${MIN_DRAFTED_CHECKS} to ${MAX_DRAFTED_CHECKS} checks that show this task is done to ${draftFile} as JSON:`,
+    '{"checks": [{"text": "…", "evidence": "test" | "command" | "screenshot" | "file"}]}.',
+    `Each is one line (at most ${MAX_CHECK_TEXT_CHARS} characters) that someone who never saw your work can verify: what to run or look at, and what it must show`,
+    "(test: a test that must pass; command: a command and the result it must give; screenshot: a page or screen to capture and what it must show; file: a file that must exist and hold something).",
+    "A check is about the files and what the project does, never about which branch the work is on, whether it is committed, or what git status shows: the box moves the work between branches and commits it itself.",
+  ].join(" ");
+}
+
 /**
  * The builder's instruction, appended to its system prompt.
  *
- * With no list yet: draft one FIRST, into the evidence folder, before changing
- * anything — the box reads it onto the record as soon as it appears. With a
- * list (given, or drafted and read back): work to it.
+ * With no list: nothing to draft up front (TASK-3514) — a list is asked for
+ * at the settle, and only from a run that will be checked (`acceptanceDraftNudge`);
+ * the builder is told so in one line. A team's worker (`draftFile` given)
+ * still drafts FIRST, into its evidence folder: its team reads the list from
+ * there, and its run never reaches that settle. With a list (given, or
+ * drafted and read back): work to it.
  */
-export function acceptanceBrief(input: { checks: readonly AcceptanceCheck[]; draftFile: string }): string {
-  if (input.checks.length === 0) {
+export function acceptanceBrief(input: { checks: readonly AcceptanceCheck[]; minFiles: number; draftFile?: string | null }): string {
+  if (input.checks.length === 0 && input.draftFile) {
     return [
       `Acceptance checks: before you change anything, write the ${MIN_DRAFTED_CHECKS} to ${MAX_DRAFTED_CHECKS} checks that will show this task is done to ${input.draftFile} as JSON:`,
       '{"checks": [{"text": "…", "evidence": "test" | "command" | "screenshot" | "file"}]}.',
@@ -440,9 +464,25 @@ export function acceptanceBrief(input: { checks: readonly AcceptanceCheck[]; dra
       "When you finish, a separate checker verifies every check and any check it fails comes back to you — so make them the real definition of done, then work to them.",
     ].join(" ");
   }
+  if (input.checks.length === 0) {
+    return `Acceptance checks: when you finish, if this run changed at least ${input.minFiles} files, you will be asked to write the checks that show it is done, and a separate checker verifies them.`;
+  }
   return [
     "Acceptance checks: this run is done when these checks hold. When you finish, a separate checker verifies each one, and any check it fails comes back to you. Work to them; do not rewrite them.",
     listLines(input.checks),
+  ].join("\n");
+}
+
+/**
+ * What a finished run with no list is told when it WILL be checked (TASK-3514:
+ * a list is drafted only then). It travels on the resumed session's stdin, like
+ * the fix round's nudge.
+ */
+export function acceptanceDraftNudge(input: { draftFile: string; files: number }): string {
+  return [
+    `Your work changed ${input.files} files, so a separate checker will now verify it against acceptance checks you write.`,
+    draftRules(input.draftFile),
+    "Write only that file: do not change the project, and do not start over. Then finish with one line.",
   ].join("\n");
 }
 

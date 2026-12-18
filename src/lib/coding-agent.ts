@@ -417,9 +417,11 @@ import {
   DELIVERABLE_CHECK_ID,
   MAX_ACCEPTANCE_MIN_FILES,
   MAX_ACCEPTANCE_NOTE_CHARS,
+  MAX_DRAFT_ROUNDS,
   MIN_ACCEPTANCE_MIN_FILES,
   acceptanceBrief,
   acceptanceChecksOnFrom,
+  acceptanceDraftNudge,
   acceptanceEditable,
   acceptanceGaveUpReason,
   acceptanceMinFilesFrom,
@@ -6216,6 +6218,8 @@ interface RunStore {
   finishStepsRunning?: Map<string, { stop: boolean }>;
   /** Runs whose checker's verdict is being applied, its chain still to come — see acceptanceDeciding. Optional: a store from an older module. */
   acceptanceDeciding?: Set<string>;
+  /** Runs whose current harness turn is a draft round — see draftRoundSettle. Optional: a store from an older module. */
+  draftRounds?: Set<string>;
   /** Whether what each settled acceptance checker held is confirmed gone — see checkerCleanup. Optional: a store from an older module. */
   checkerCleanup?: Map<string, Promise<boolean>>;
   /** Runs whose record says settled while their commit is still being made — see waitForRun. */
@@ -12506,6 +12510,8 @@ async function maybeStartReviewPass(finished: CodingRun): Promise<ReviewPassOutc
   if (finished.readOnly) return "skipped";
   // A team's worker is reviewed by the team's own reviewer, on the merged work.
   if (finished.team) return "skipped";
+  // A draft round wrote its acceptance list, not the project: reviewed already.
+  if (draftRoundSettle(finished)) return "skipped";
   if (finished.filesTouched.length === 0) return "skipped";
   // The settle's own commit of this work failed (the folder belongs to another
   // repository, git refusing): the box has already said it cannot keep what a
@@ -12896,28 +12902,57 @@ function giveUp(run: CodingRun, missing: string, attempts: number): void {
 function acceptanceGateApplies(run: CodingRun): boolean {
   if (!acceptanceHoldsNotice(run)) return false;
   const a = run.acceptance!;
-  return a.given || run.filesTouched.length >= a.minFiles;
+  return a.checks.length > 0 && (a.given || run.filesTouched.length >= a.minFiles);
 }
 
 /**
  * Does the acceptance step hold this run's finish notice? Every completed run
- * that holds a list and could be checked — the size aside, because the files a
- * run changed through its shell are only counted once the settle has committed
- * them (`noteCommittedFiles`), after `finishRun` decided. The list, the status
- * and the run's kind cannot move between that decision and the gate that sends
- * the notice (`enforceDeliverable`), so the two always agree.
+ * the feature is on for and that could be checked — the size aside, because the
+ * files a run changed through its shell are only counted once the settle has
+ * committed them (`noteCommittedFiles`), after `finishRun` decided; and the list
+ * aside, because a run with none is asked for one at the settle when it will be
+ * checked (`acceptanceDraftDue`). The record, the status and the run's kind
+ * cannot move between that decision and the gate that sends the notice
+ * (`enforceDeliverable`), so the two always agree.
  */
 function acceptanceHoldsNotice(run: CodingRun): boolean {
   if (run.status !== "completed") return false;
   if (run.reviewOf !== null || run.reviewLoopOf !== null || run.acceptanceOf !== null) return false;
   if (run.readOnly || run.team) return false;
-  return (run.acceptance?.checks.length ?? 0) > 0;
+  return run.acceptance != null;
+}
+
+/**
+ * Is this completed run owed a draft round (TASK-3514)? It holds no list — none
+ * was given and none drafted — and it changed the owner's number of files, so
+ * it WILL be checked: only now is its builder asked to write the list. A run
+ * below the size is never asked, and costs nothing for a list nobody checks.
+ */
+function acceptanceDraftDue(run: CodingRun): boolean {
+  const a = run.acceptance;
+  if (!a || !acceptanceHoldsNotice(run)) return false;
+  return a.state === "drafting" && a.checks.length === 0 && !a.given && run.filesTouched.length >= a.minFiles;
+}
+
+/**
+ * Is this settle a draft round's — the builder resumed only to write its list
+ * (`acceptanceDraftDue`), before any checker looked? Its work was already
+ * through the finish steps and the review pass at the settle before, and a
+ * list in the evidence folder changes neither, so both step aside for it.
+ * Known by the resume that started the turn (`draftRounds`), never by the
+ * record alone: the owner's Resume of a paused draft round is work again.
+ */
+function draftRoundSettle(run: CodingRun): boolean {
+  return draftRounds.has(run.id) && run.acceptance != null && run.acceptance.rounds === 0;
 }
 
 /** The builder's acceptance instruction for its next spawn, or null — none when the feature is off for it, none for a checker. */
 function acceptanceBriefOf(run: CodingRun): string | null {
   if (!run.acceptance || run.acceptanceOf !== null || run.readOnly) return null;
-  return acceptanceBrief({ checks: run.acceptance.checks, draftFile: acceptanceDraftPath(artifactsDir(run.id)) });
+  // A team's worker still drafts its list up front: the team takes it from the
+  // worker's evidence folder for the task's reviewer (coding-team.ts), and a
+  // team's run never reaches the settle that asks for one.
+  return acceptanceBrief({ checks: run.acceptance.checks, minFiles: run.acceptance.minFiles, draftFile: run.team ? acceptanceDraftPath(artifactsDir(run.id)) : null });
 }
 
 /** A note as the record keeps it: one line, bounded. */
@@ -13006,19 +13041,36 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
     // The chain is ended here, as the checker's settle ends it.
     return "started";
   }
+  // A run that will be checked and holds no list (TASK-3514): its builder is
+  // asked for one now, in its own session. A list that is not taken, or never
+  // written, leaves the run not checked, and its record and card say so.
+  if (ended === null && acceptanceDraftDue(origin)) {
+    if (a.drafts >= MAX_DRAFT_ROUNDS || !origin.sessionId) {
+      acceptanceScrub.delete(origin.id);
+      markAcceptanceUnchecked(origin, a, !origin.sessionId
+        ? "it has no session to be asked for its acceptance checks in"
+        : a.note
+          ? `its acceptance checks were not taken: ${a.note}`
+          : "it wrote no acceptance checks when asked");
+      return "skipped";
+    }
+    startDraftRound(origin, finished, review);
+    return "started";
+  }
   if (ended !== null || !acceptanceGateApplies(origin)) {
     // No checker comes now: the builder's kept values go (acceptanceScrub).
     acceptanceScrub.delete(origin.id);
     // The run ended some other way — the owner's Stop, a failure, a fix round
-    // that did not complete — before its checks were looked at (again).
+    // or a draft round that did not complete — before its checks were looked at (again).
     const over = ended !== "pause" && origin.status !== "paused";
-    if (over && a.checks.length > 0 && (a.state === "fixing" || (a.state === "ready" && (ended === "stop" || origin.status !== "completed")))) {
+    const draftCut = a.state === "drafting" && a.drafts > 0;
+    if (over && (a.checks.length > 0 || draftCut) && (a.state === "fixing" || draftCut || (a.state === "ready" && (ended === "stop" || origin.status !== "completed")))) {
       markAcceptanceUnchecked(origin, a, ended === "stop"
         ? "the run was stopped first"
         : origin.status === "gave_up" && origin.finishSteps?.verdict === "needs_owner"
           ? "the run's finish steps still fail"
           : `the run ended ${origin.status} first`);
-    } else if (ended === null && origin.status === "completed" && a.state === "ready" && a.checks.length > 0 && !a.given && origin.filesTouched.length < a.minFiles) {
+    } else if (ended === null && origin.status === "completed" && (a.state === "ready" || a.state === "drafting") && !a.given && origin.filesTouched.length < a.minFiles) {
       const line = RUNNER_STEP.acceptanceBelowSize(origin.filesTouched.length, a.minFiles);
       if (!origin.progress.includes(line)) {
         pushProgress(origin, line);
@@ -13090,6 +13142,48 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
     console.error(`[coding-agent] acceptance checker of ${origin.id} not started:`, err instanceof Error ? err.message : err);
     return "skipped";
   }
+}
+
+/**
+ * The draft round (TASK-3514): the builder's own session resumed with
+ * `acceptanceDraftNudge`. After the settle whose chain this is has ended: the resume waits
+ * for that settle (`resumeRunOnce`), and the settle is the caller's. Held in
+ * `acceptanceDeciding` meanwhile, so the run's chain reads open and the trim
+ * and the owner's Clear leave it be. A round that cannot start leaves the run
+ * not checked, and the chain goes on as it always did.
+ */
+function startDraftRound(origin: CodingRun, finished: CodingRun, review: "skipped" | "refused"): void {
+  const a = origin.acceptance!;
+  const round = { round: a.drafts + 1, max: MAX_DRAFT_ROUNDS };
+  const nudge = acceptanceDraftNudge({
+    draftFile: acceptanceDraftPath(artifactsDir(origin.id)),
+    files: origin.filesTouched.length,
+  });
+  acceptanceDeciding.add(origin.id);
+  trackSettleWork((async () => {
+    try {
+      await resumeRun(origin.id, { acceptanceFix: { nudge, round, draft: true } });
+    } catch (err) {
+      console.error(`[coding-agent] ${origin.id}: the draft round could not start:`, err instanceof Error ? err.message : err);
+      const now = loadRuns().find((r) => r.id === origin.id);
+      // Refused before the flip (`completed`), or its spawn threw after it
+      // (spawnOrSettle wrote `failed`): either way only the ASK failed — the
+      // run's work was done, so it stands completed, not checked.
+      const spawnFailed = now?.status === "failed" && draftRounds.has(now.id);
+      if (now?.acceptance && (now.status === "completed" || spawnFailed) && now.acceptance.state === "drafting") {
+        if (spawnFailed) {
+          now.status = "completed";
+          now.error = null;
+        }
+        draftRounds.delete(now.id);
+        acceptanceScrub.delete(now.id);
+        markAcceptanceUnchecked(now, now.acceptance, `it could not be asked for its acceptance checks: ${err instanceof Error ? err.message : String(err)}`);
+        await continueAcceptanceChain(loadRuns().find((r) => r.id === finished.id) ?? now, review);
+      }
+    } finally {
+      acceptanceDeciding.delete(origin.id);
+    }
+  })());
 }
 
 /** The chain as it always went on: the pull request, the deliverable gate, the copies. */
@@ -13475,6 +13569,8 @@ const runsInFinishSteps: Map<string, { stop: boolean }> =
  * and notice; failed, the fix round has it or it has given up.
  */
 const acceptanceDeciding: Set<string> = store.acceptanceDeciding ?? (store.acceptanceDeciding = new Set<string>());
+/** Runs resumed for a draft round (startDraftRound), until their next resume of another kind. */
+const draftRounds: Set<string> = store.draftRounds ?? (store.draftRounds = new Set<string>());
 
 /** Are this run's finish steps running? Its record reads `completed` meanwhile. */
 export function finishStepsRunning(runId: string): boolean {
@@ -13490,7 +13586,8 @@ export function finishStepsRunning(runId: string): boolean {
  * `chainOpen`, for a caller that must not touch the folder before then.
  */
 export function runChainOpen(runId: string): boolean {
-  if (settleChains.has(runId) || store.unannounced.has(runId) || runsInFinishSteps.has(runId)) return true;
+  // A draft round on its way to the builder's session counts too (startDraftRound).
+  if (settleChains.has(runId) || store.unannounced.has(runId) || runsInFinishSteps.has(runId) || acceptanceDeciding.has(runId)) return true;
   // Its checker is still to answer — working, or paused and waiting on the owner.
   if (loadRuns().find((r) => r.id === runId)?.acceptance?.state === "checking") return true;
   // A paused review pass or checker counts: its Resume carries the chain on (the
@@ -13503,7 +13600,8 @@ async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarr
   try {
     // A run that changed nothing has nothing to check — a question answered, a
     // look taken — unless it carries on work whose steps did not pass.
-    if ((run.filesTouched.length > 0 || run.commit !== null || finishStepsUnpassed(run)) && (await readFinishStepsSwitch())) {
+    // Nor a draft round's settle (draftRoundSettle): its work was through them already.
+    if ((run.filesTouched.length > 0 || run.commit !== null || finishStepsUnpassed(run)) && !draftRoundSettle(run) && (await readFinishStepsSwitch())) {
       const plan = await projectFinishStepsPlan(run.directory, await projectScopeFor(run));
       if (plan.length > 0) {
         pushProgress(run, RUNNER_STEP.finishStepsStarted(plan.filter((s) => s.enabled).length));
@@ -17435,6 +17533,8 @@ export function stopRun(id: string): CodingRun {
     // A paused acceptance checker held its run's chain the same way: the Stop
     // is its answer — not checked — and the chain goes on.
     if (run.acceptanceOf !== null) trackSettleWork(settleAcceptanceChecker(run, "stop"), run.id);
+    // A paused draft round (startDraftRound) is a run whose list will now never be checked.
+    if (run.acceptance?.state === "drafting" && run.acceptance.drafts > 0) markAcceptanceUnchecked(run, run.acceptance, "the run was stopped first");
     // The pause told the chat nothing (it is not an ending); this is one.
     announceEndingToChat(run);
     return cloneRun(run);
@@ -17623,6 +17723,8 @@ export function resumeRun(id: string, opts: { automatic?: boolean; acceptanceFix
 interface AcceptanceFixRound {
   nudge: string;
   round: { round: number; max: number };
+  /** A draft round (startDraftRound): the run is asked for its list, not handed failed checks. */
+  draft?: boolean;
 }
 
 /**
@@ -17786,13 +17888,19 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     // the owner's Resume can actually reach the deliverable it is resumed for.
     if (gaveUp) reopenPullRequestStep(run);
     if (!automatic) openAttempt(run);
-    if (fix && run.acceptance) {
+    if (fix?.draft) draftRounds.add(run.id);
+    else draftRounds.delete(run.id);
+    if (fix?.draft && run.acceptance) {
+      run.acceptance.drafts += 1;
+    } else if (fix && run.acceptance) {
       run.acceptance.fixRounds += 1;
       run.acceptance.state = "fixing";
     }
-    pushProgress(run, fix ? RUNNER_STEP.acceptanceFixRound(fix.round.round, fix.round.max) : automatic ? RUNNER_STEP.resumedAfterLimit : RUNNER_STEP.resumedByOwner);
+    pushProgress(run, fix
+      ? (fix.draft ? RUNNER_STEP.acceptanceDraftRound(fix.round.round, fix.round.max) : RUNNER_STEP.acceptanceFixRound(fix.round.round, fix.round.max))
+      : automatic ? RUNNER_STEP.resumedAfterLimit : RUNNER_STEP.resumedByOwner);
     persist(true);
-    console.error(`[coding-agent] ${run.id} resumed from ${fix ? "failed acceptance checks" : gaveUp ? "giving up" : automatic ? "waiting for an Anthropic limit to reset" : "pause"}`);
+    console.error(`[coding-agent] ${run.id} resumed ${fix?.draft ? "to write its acceptance checks" : `from ${fix ? "failed acceptance checks" : gaveUp ? "giving up" : automatic ? "waiting for an Anthropic limit to reset" : "pause"}`}`);
     startProjectIcon(run);
     // The session already holds the task; replaying it verbatim would read as
     // "start over". Say what actually happened instead — and for a run that gave
@@ -18635,11 +18743,12 @@ function spawnOrSettle(
     // its branch, so this removes both — but not an acceptance fix round's:
     // its branch holds work whose checks failed, and the checker's settle
     // ends that run gave_up and keeps the copy for its Resume (giveUpOnChecks).
-    if (run.acceptance?.state !== "fixing") trackSettleWork(settleRunCopies(run), run.id);
+    // Nor a draft round's: its work is done, and startDraftRound carries its chain on.
+    if (run.acceptance?.state !== "fixing" && !draftRounds.has(run.id)) trackSettleWork(settleRunCopies(run), run.id);
     // The branch made for its pull request is already on the record. Nothing
     // settles the run through finishRun on this path, so the pull request is
     // ended here too, or it stays "opening" — pending — for good.
-    if (isPrPending(run.pr)) {
+    if (isPrPending(run.pr) && !draftRounds.has(run.id)) {
       settlePr(run, "failed", `The run could not start, so no pull request was opened. Its branch ${run.pr?.branch ?? runBranchName(run.id)} is checked out.`);
     }
     persist(true);

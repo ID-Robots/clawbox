@@ -384,17 +384,88 @@ describe("with the owner's switch off", () => {
 });
 
 describe("with the switch on (absent = on)", () => {
-  it("asks the builder to draft first; with no list at settle the run settles as it always did", async () => {
-    builderWrites(1, ["a.js", "b.js", "c.js"]);
+  it("asks a run that will NOT be checked for no list at all (TASK-3514): one turn, no draft instruction, settled as before", async () => {
+    builderWrites(1, ["a.js"]);
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
     const run = await settledForGood(started.id);
 
     expect(turns()).toHaveLength(1);
-    expect(turns()[0].argv).toContain("Acceptance checks: before you change anything");
-    expect(turns()[0].argv).toContain(path.join("coding-agent-artifacts", run.id, "acceptance.json"));
-    expect(run.acceptance).toMatchObject({ state: "drafting", checks: [], given: false, minFiles: 3 });
+    expect(turns()[0].argv).not.toContain("before you change anything");
+    expect(turns()[0].argv).not.toContain("acceptance.json");
+    expect(turns()[0].argv).toContain("Acceptance checks: when you finish, if this run changed at least 3 files");
+    expect(run.acceptance).toMatchObject({ state: "drafting", checks: [], given: false, minFiles: 3, drafts: 0 });
+    const progress = run.progress.join("\n");
+    expect(progress).toContain("Acceptance checks not run: the run changed 1 files, fewer than 3");
+    expect(progress).not.toContain("Acceptance checks asked for");
+    expect(checkerTurns()).toHaveLength(0);
     expect(run.status).toBe("completed");
     expect(noticesOf(run.id)).toHaveLength(1);
+  });
+
+  it("asks a run that WILL be checked for its list at the settle, in its own session, and then checks it (TASK-3514)", async () => {
+    builderWrites(1, ["a.js", "b.js", "c.js"]);
+    builderDrafts(2, { checks: DRAFT });
+    checkerAnswers(1, { c1: "pass", c2: "pass", c3: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const run = await settledForGood(started.id);
+
+    const builders = builderTurns();
+    expect(builders).toHaveLength(2);
+    expect(builders[0].argv).not.toContain("before you change anything");
+    expect(builders[1].argv).toContain("--resume sess-builder");
+    expect(builders[1].stdin).toContain("Your work changed 3 files, so a separate checker will now verify it");
+    expect(builders[1].stdin).toContain(path.join("coding-agent-artifacts", run.id, "acceptance.json"));
+    expect(run.acceptance).toMatchObject({ state: "passed", drafts: 1, rounds: 1, fixRounds: 0 });
+    expect(run.acceptance?.checks.map((c) => c.origin)).toEqual(["agent", "agent", "agent"]);
+    const progress = run.progress.join("\n");
+    expect(progress).toContain("Acceptance checks asked for: round 1 of 1");
+    expect(progress).toContain("Acceptance checks drafted: 3");
+    expect(checkerTurns()).toHaveLength(1);
+    expect(run.status).toBe("completed");
+    expect(noticesOf(run.id)).toHaveLength(1);
+    expect(noticesOf(run.id)[0]).toMatchObject({ status: "completed" });
+  });
+
+  it("keeps a run whose draft round could not even be spawned completed, not checked, with its ONE notice (TASK-3514)", async () => {
+    builderWrites(1, ["a.js", "b.js", "c.js"]);
+    builderDoes(1, "sleep 1\n");
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("running"), { timeout: 20_000, interval: 5 });
+    // The next spawn is the draft round's.
+    spawnFault.once = true;
+    const run = await settledForGood(started.id);
+
+    expect(builderTurns()).toHaveLength(1);
+    expect(run.status).toBe("completed");
+    expect(run.error).toBeNull();
+    expect(run.acceptance).toMatchObject({ state: "unchecked", drafts: 1 });
+    expect(run.acceptance?.note).toMatch(/^it could not be asked for its acceptance checks/);
+    expect(noticesOf(run.id)).toHaveLength(1);
+    expect(noticesOf(run.id)[0]).toMatchObject({ status: "completed" });
+  });
+
+  it("leaves a paused draft round drafting, and the owner's Stop of it marks the run NOT CHECKED (TASK-3514)", async () => {
+    writeConfig({ coding_agent_review_pass: true });
+    builderWrites(1, ["a.js", "b.js", "c.js"]);
+    // Builder turn 2 is the review pass, turn 3 the draft round: it takes its time.
+    builderDoes(3, "sleep 5\n");
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await vi.waitFor(() => {
+      const r = lib.getRun(started.id);
+      expect(r?.status).toBe("running");
+      expect(r?.progress.join("\n")).toMatch(/Acceptance checks asked for: round 1 of \d/);
+    }, { timeout: 30_000, interval: 10 });
+    lib.pauseRun(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    await lib.waitForRunSettled(started.id, 20_000);
+    // Paused, the draft round is still the draft round's: nothing marked yet.
+    expect(lib.getRun(started.id)?.acceptance?.state).toBe("drafting");
+    lib.stopRun(started.id);
+    await lib.waitForRunSettled(started.id, 20_000);
+    const run = lib.getRun(started.id)!;
+    expect(run.status).toBe("stopped");
+    expect(run.acceptance).toMatchObject({ state: "unchecked", note: "the run was stopped first" });
+    expect(run.progress.join("\n")).toContain("Acceptance checks not checked: the run was stopped first");
   });
 
   it("counts the files a run committed through its shell, and still sends ONE notice", async () => {
@@ -1662,7 +1733,7 @@ describe("the builder's brief", () => {
   });
 
 
-  it("keeps an ordinary writing run's system prompt inside the token diet's budget with the draft instruction on", async () => {
+  it("keeps an ordinary writing run's system prompt inside the token diet's budget with the feature on", async () => {
     // The budget coding-agent-token-diet.test.ts holds an ordinary run to.
     const { acceptanceBrief } = await import("@/lib/coding-acceptance");
     const run = { id: "run-aaaaaaaa", directory: "/home/clawbox/Projects/site" };
@@ -1673,10 +1744,10 @@ describe("the builder's brief", () => {
       cpuBudget: 2,
       lessonChannel: true,
       reviewedSeparately: false,
-      acceptance: acceptanceBrief({ checks: [], draftFile: "/home/clawbox/clawbox/data/coding-agent-artifacts/run-aaaaaaaa/acceptance.json" }),
+      acceptance: acceptanceBrief({ checks: [], minFiles: 3 }),
     });
     const prompt = args[args.indexOf("--append-system-prompt") + 1];
-    expect(prompt).toContain("Acceptance checks: before you change anything");
+    expect(prompt).toContain("Acceptance checks: when you finish, if this run changed at least 3 files");
     expect(prompt.length).toBeLessThanOrEqual(10_000);
   });
 });

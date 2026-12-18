@@ -639,7 +639,11 @@ function acceptanceStateSentence(run: AcceptanceHolder, a: RunAcceptance): strin
     case "drafting":
       return a.note
         ? `the run's own draft was not taken (${redact(boundText(a.note, 200))})${settled ? ", so it was judged as before" : ""}`
-        : settled ? "the run drafted none, so it was judged as before" : "the run drafts them first, before it changes anything";
+        : settled
+          ? (run.filesTouched !== null && run.filesTouched.length < a.minFiles && run.status === "completed"
+            ? `not run: files changed ${run.filesTouched.length}, fewer than the owner's ${a.minFiles}, so none were asked for`
+            : "the run drafted none, so it was judged as before")
+          : `the run is asked for them when it finishes, if it changed at least ${a.minFiles} files`;
     case "ready":
       if (!settled) return "not checked yet";
       return !a.given && run.status === "completed" && run.filesTouched !== null && run.filesTouched.length < a.minFiles
