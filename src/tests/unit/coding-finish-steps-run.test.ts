@@ -31,6 +31,7 @@ import {
   checkCommitIdentity,
   deleteProjectFinishSteps,
   namesAnyFile,
+  FINISH_STEP_TIMEOUT_MS,
   FINISH_STEPS_CONFIG_KEY,
   projectFinishStepsPlan,
   readFinishStepsSwitch,
@@ -189,6 +190,32 @@ describe("a step that already fails on the commit the run started from (TASK-375
     // Tests failing there with another exit code: not the same failure.
     const tests = step({ id: "node-test", command: "[ -f lint.sh ] && grep -q fine lint.sh && exit 1; exit 3" });
     expect((await run([tests]))[0]).toMatchObject({ result: "fail", reason: "it exited 1; on the starting commit it fails differently: it exited 3" });
+  });
+
+  it("failing there with the same exit but not the same failure — another test, a tool missing there — is the run's", async () => {
+    fs.writeFileSync(path.join(dir, "work.txt"), "still fine\n");
+    git("commit", "-qam", "the run's change");
+    // The run's change breaks a test in a file it did not touch; the starting commit fails only an older one. Both exit 1.
+    const tests = step({ id: "node-test", command: "grep -q still work.txt && echo 'FAIL new behavior'; echo 'FAIL legacy case'; exit 1" });
+    expect((await run([tests]))[0]).toMatchObject({ result: "fail", reason: 'it exited 1; on the starting commit it fails differently: it does not print "FAIL new behavior" there' });
+    // A build there, lent no tools, exits 1 for want of them: not the failure the run's change made here.
+    const build = step({ id: "node-build", phase: "build", command: "[ -d node_modules ] || { echo 'Cannot find module next'; exit 1; }; echo 'Type error: string is not assignable to number'; exit 1" });
+    expect((await run([build]))[0]).toMatchObject({ result: "fail", reason: 'it exited 1; on the starting commit it fails differently: it does not print "Type error: string is not assignable to number" there' });
+    // Nothing printed, or cut off by its time box: nothing tells the two failures apart, so it stays the run's.
+    expect((await run([step({ id: "node-test", command: "exit 1" })]))[0]).toMatchObject({ result: "fail", reason: "it exited 1; it prints nothing here to compare with the starting commit's failure" });
+    const timeouts = FINISH_STEP_TIMEOUT_MS as Record<FinishStepPlan["phase"], number>;
+    const testTimeout = timeouts.test;
+    timeouts.test = 500;
+    try {
+      const [hung] = await run([step({ id: "node-test", command: "echo 'RUN legacy case'; sleep 5" })]);
+      expect(hung.result).toBe("fail");
+      expect(hung.reason).toContain("; it runs out of time on the starting commit too, which does not tell whether it is the same failure");
+    } finally {
+      timeouts.test = testTimeout;
+    }
+    // The same failure, printed with another duration, clock time and folder, is still the project's.
+    const same = step({ id: "node-test", command: 'echo "$PWD/legacy.test FAIL legacy case"; echo "Duration $(date +%N)ms"; echo "Start at $(date +%T)"; exit 1' });
+    expect((await run([same]))[0]).toMatchObject({ result: "skipped", reason: "pre-existing: also fails on the starting commit, none in the run's files" });
   });
 
   it("tests and builds failing there too are skipped with the note; the owner's own steps and commands and an unknown start stay as they were", async () => {

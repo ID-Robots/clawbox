@@ -1840,6 +1840,13 @@ export interface CodingRun {
   prBase?: string;
   status: CodingRunStatus;
   startedAt: number;
+  /**
+   * When the run began its work (TASK-3751): set where `startedAt` is — an
+   * immediate start, a queued run's start, a draft's start — and, unlike it,
+   * never moved forward by a Resume. The commit-identity step holds the
+   * commits from here on. Absent on a record from before the field.
+   */
+  firstStartedAt?: number;
   completedAt: number | null;
   /** Claude Code session id — what `resume_run_id` continues from. */
   sessionId: string | null;
@@ -5389,6 +5396,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     ...(typeof raw.prBase === "string" && raw.prBase && !raw.prBase.startsWith("-") ? { prBase: raw.prBase } : {}),
     status: raw.status,
     startedAt: raw.startedAt,
+    ...(typeof raw.firstStartedAt === "number" && Number.isFinite(raw.firstStartedAt) ? { firstStartedAt: raw.firstStartedAt } : {}),
     completedAt: typeof raw.completedAt === "number" ? raw.completedAt : null,
     sessionId: typeof raw.sessionId === "string" ? raw.sessionId : null,
     model: typeof raw.model === "string" ? raw.model : null,
@@ -13515,8 +13523,9 @@ async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarr
         const outcomes = (await runFinishSteps(run.directory, plan, {
           sandbox: () => finishStepsSandbox(run),
           since: run.headAtStart,
-          // When the run began: its first timeline line's time, which a Resume does not move as it does startedAt.
-          startedAt: Math.min(run.startedAt, run.progressAt[0] ?? run.startedAt),
+          // When the run began its work, which a Resume does not move — not its first timeline line, which a draft
+          // or a queued run wrote before it started. A record from before the field: that line, the earlier bound.
+          startedAt: run.firstStartedAt ?? Math.min(run.startedAt, run.progressAt[0] ?? run.startedAt),
           onStep: (step) => {
             const o = scrub(step);
             pushProgress(run, o.result === "pass"
@@ -17136,6 +17145,8 @@ function newRunRecord(fields: {
     source: fields.source === "owner" ? "owner" : "agent",
     status: fields.status,
     startedAt: now,
+    // A draft's is set again when it starts; a queued run's start makes a record of its own.
+    firstStartedAt: now,
     completedAt: null,
     sessionId: null,
     model: null,
@@ -17947,6 +17958,7 @@ async function startDraftRunOnce(id: string): Promise<CodingRun> {
     run.status = "running";
     run.queued = null;
     run.startedAt = Date.now();
+    run.firstStartedAt = run.startedAt;
     run.lastActivityAt = Date.now();
     // The bar the draft was created with, now that it is actually starting.
     openAttempt(run);

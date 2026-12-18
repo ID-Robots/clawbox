@@ -297,6 +297,8 @@ describe("a run in a copy of its own (a git project)", () => {
     await lib.resumeRun(started.id);
     const done = await settledForGood(started.id);
     expect(done.status).toBe("completed");
+    // A Resume moves startedAt past the pause; when the work began is kept for the identity step.
+    expect(done.firstStartedAt).toBe(gaveUp.startedAt);
     expect(done.finishSteps).toMatchObject({ verdict: "passed" });
     await vi.waitFor(() => expect(lib.getRun(started.id)?.worktree?.result?.kind).toBe("merged"), { timeout: 20_000 });
     expect(git(gitProject, "show", "main:fixed.txt")).toBe("ok");
@@ -382,6 +384,38 @@ describe("a run in a copy of its own (a git project)", () => {
       expect(run.finishSteps?.steps[0]).toMatchObject({ result: "fail", reason: "it exited 1" });
       expect(run.summary).not.toContain("pre-existing");
     });
+  });
+
+  it("holds a draft's run to the box's identity from when it started, not from when it was drafted (TASK-3751)", async () => {
+    // No identity from the shell the suite runs in: the harness commits as the project's own, Ada.
+    const restoreGitEnv = saveEnv("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL");
+    for (const key of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]) delete process.env[key];
+    try {
+      git(gitProject, "config", "user.name", "Ada");
+      git(gitProject, "config", "user.email", "ada@example.com");
+      plan.steps = [{ id: "git-identity", name: "Commit identity", command: "commits authored as Ada <ada@example.com>", phase: "build", source: "builtin", tool: null, enabled: true, detectedCommand: null }];
+      // Drafted two hours ago…
+      const now = Date.now();
+      vi.useFakeTimers({ toFake: ["Date"], now: now - 2 * 3_600_000 });
+      const draft = await lib.createDraftRun({ task: "build it", directory: "alpha", source: "owner" });
+      vi.useRealTimers();
+      // …a pull request's branch, committed by someone else an hour ago while it waited…
+      const hourAgo = new Date(now - 3_600_000).toISOString();
+      execFileSync("git", ["-C", gitProject, "commit", "--quiet", "--allow-empty", "-m", "theirs"], { env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Other Author", GIT_AUTHOR_EMAIL: "other@example.com", GIT_COMMITTER_NAME: "Other Author", GIT_COMMITTER_EMAIL: "other@example.com", GIT_AUTHOR_DATE: hourAgo, GIT_COMMITTER_DATE: hourAgo } });
+      git(gitProject, "branch", "their-pr");
+      git(gitProject, "reset", "--quiet", "--hard", "HEAD~1");
+      // …which the run, started now, fast-forwards to before it commits its own work as Ada.
+      installHarness(Infinity, "git merge -q --ff-only their-pr; echo fine >> \"$PWD/work.txt\"; git add -A && git commit -qm work");
+      await lib.startDraftRun(draft.id);
+      const run = await settledForGood(draft.id);
+      expect(run.progressAt[0]).toBeLessThan(now - 3_600_000);
+      expect(run.status).toBe("completed");
+      expect(stdinLog()).toHaveLength(1);
+      expect(run.finishSteps?.steps[0]).toMatchObject({ id: "git-identity", result: "pass" });
+    } finally {
+      vi.useRealTimers();
+      restoreGitEnv();
+    }
   });
 
   it("with pull requests on, a run whose steps still fail opens none and is told about once", async () => {

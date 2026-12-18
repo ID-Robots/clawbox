@@ -61,6 +61,8 @@ const TOOL_DIRS = ["node_modules", ".venv", "venv"];
 const COPIED_FILE_BYTES = 1_000_000;
 /** A starting commit as the record holds it. */
 const COMMIT_RE = /^[0-9a-f]{7,64}$/;
+/** What differs between two runs of the same failure: a date-time, a clock time, a duration. */
+const TIME_RE = /\d{4}-\d\d-\d\d[T _]\d\d[:_]\d\d[:_]\d\d(?:[._]\d+)?Z?|\b\d{1,2}:\d\d:\d\d(?:\.\d+)?\b|\b\d+(?:\.\d+)?\s?(?:ms|s|secs?|seconds?|m|mins?|minutes?)\b/g;
 
 /** Is the owner's switch on? Anything but an explicit `false` is on. */
 export async function readFinishStepsSwitch(): Promise<boolean> {
@@ -241,7 +243,9 @@ export async function runFinishSteps(directory: string, plan: readonly FinishSte
 /**
  * A detected step that failed, run ONCE more on the commit the run started
  * from (TASK-3751): what the project already failed there is not the run's
- * failure. Failing there the same way while none of the files it names is
+ * failure. Failing there the same way — the same exit, and every line it
+ * prints here printed there too; a time-out or a silent failure never is —
+ * while none of the files it names is
  * one the run changed, it is skipped with that said — never the run's
  * failure, never handed back. A problem that names the run's own files fails
  * exactly as before. Where that cannot be told (no starting commit, no
@@ -257,13 +261,31 @@ async function againstStart(directory: string, step: FinishStepPlan, ran: Sandbo
   if (ran.output.length >= READ_CHARS) return standing("the starting commit was not checked: its output is too long to read whole");
   const files = await changedFiles(directory, since);
   if (!files) return standing("the starting commit was not checked: git could not list the run's files");
-  if (namesAnyFile(ran.output, files, [directory, await fs.realpath(directory).catch(() => directory)])) return failed;
+  const roots = [directory, await fs.realpath(directory).catch(() => directory)];
+  if (namesAnyFile(ran.output, files, roots)) return failed;
   const there = await runAtCommit(directory, since, step, box);
   if (typeof there === "string") return standing(`the starting commit could not be checked: ${there}`);
   const atStart = readStepOutcome(step, there, 0);
   if (atStart.result === "pass") return failed;
   if (atStart.result === "skipped") return standing(`the starting commit could not be checked: ${atStart.reason}`);
   if (there.code !== ran.code || there.timedOut !== ran.timedOut) return standing(`on the starting commit it fails differently: ${atStart.reason}`);
+  // Cut off wherever its time ran out, a time-out's output names no failure to compare.
+  if (ran.timedOut) return standing("it runs out of time on the starting commit too, which does not tell whether it is the same failure");
+  if (there.output.length >= READ_CHARS) return standing("the starting commit was not checked: its output there is too long to read whole");
+  // The same failure, not only the same exit: every line it prints here it printed there as often — a
+  // failing test or a missing tool there is another failure. Read alike: no colour, folder, duration or clock time.
+  const lines = (output: string): Map<string, number> => {
+    let text = output.replace(/\u001b\[[0-9;]*m/g, "");
+    for (const root of [...roots].sort((a, b) => b.length - a.length)) text = text.split(root).join("<folder>");
+    const counts = new Map<string, number>();
+    for (const line of text.replace(TIME_RE, "<time>").split("\n").map((l) => l.trim()).filter(Boolean)) counts.set(line, (counts.get(line) ?? 0) + 1);
+    return counts;
+  };
+  const here = lines(ran.output);
+  if (!here.size) return standing("it prints nothing here to compare with the starting commit's failure");
+  const atStartLines = lines(there.output);
+  const fresh = [...here].find(([line, n]) => (atStartLines.get(line) ?? 0) < n)?.[0];
+  if (fresh !== undefined) return standing(`on the starting commit it fails differently: it does not print "${fresh.slice(0, 120)}" there`);
   return { ...failed, result: "skipped", reason: PRE_EXISTING_REASON };
 }
 
@@ -346,7 +368,11 @@ async function runAtCommit(directory: string, since: string, step: FinishStepPla
         lent.push(to);
       }
     }
-    return await runSandboxed(where, step.command, box, { timeoutMs: FINISH_STEP_TIMEOUT_MS[step.phase], keepChars: FINISH_STEP_OUTPUT_CHARS * 4 });
+    // Kept whole, as the run's own is, and with the checkout's paths printed as the run's folder: its lines are compared with those.
+    const there = await runSandboxed(where, step.command, box, { timeoutMs: FINISH_STEP_TIMEOUT_MS[step.phase], keepChars: READ_CHARS });
+    let output = there.output;
+    for (const root of [...new Set([where, await fs.realpath(where).catch(() => where)])].sort((a, b) => b.length - a.length)) output = output.split(root).join(directory);
+    return { ...there, output };
   } catch (err) {
     return `the checkout could not be prepared: ${err instanceof Error ? err.message : String(err)}`;
   } finally {
