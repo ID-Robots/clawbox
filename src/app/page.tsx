@@ -1861,13 +1861,18 @@ function ChromeDesktopInner() {
       wp_fit: wpFit,
       wp_bg_color: wpBgColor,
       ...(wpOpacity === null ? {} : { wp_opacity: wpOpacity }),
-      ...(liveWallpaper === null ? {} : { wp_live: liveWallpaper }),
     };
     savePreferences(
       wallpaperId === null ? appearance : { ...appearance, wp_id: wallpaperId },
       "appearance",
     );
-  }, [wallpaperId, wpFit, wpBgColor, wpOpacity, liveWallpaper, savePreferences]);
+  }, [wallpaperId, wpFit, wpBgColor, wpOpacity, savePreferences]);
+  // `wp_live` on its own, only when it changes: inside the appearance write a
+  // tab holding a stale choice would send it back with an unrelated change
+  // (opacity) and turn a wallpaper another tab switched Off on again.
+  useEffect(() => {
+    if (liveWallpaper !== null) savePreferences({ wp_live: liveWallpaper });
+  }, [liveWallpaper, savePreferences]);
   useEffect(() => {
     // The shed's version rides along with the list it changed, in ONE write:
     // a second effect on the same dependency would cost a second POST on every
@@ -4569,7 +4574,7 @@ function ChromeDesktopInner() {
           while maximized windows (on a phone: any window) cover the desktop. */}
       <LiveWallpaper
         url={liveWallpaperApp?.url ?? null}
-        covered={isMobile ? phoneWindow !== null : coveredByMaximized(openWindows, deskScreens)}
+        covered={isMobile ? phoneWindow !== null : coveredByMaximized(openWindows.filter((w) => allApps.some((a) => a.id === w.appId)), deskScreens)}
         opacity={paintedWpOpacity}
         bgColor={wpBgColor}
         title={t("settings.liveWallpaper")}

@@ -173,7 +173,7 @@ describe("live wallpaper on the desktop", () => {
     await waitFor(() => expect(liveLayer()).not.toBeNull(), PAINTS_SOON);
   });
 
-  it("picking an app in Settings saves it with the appearance prefs and draws it; Off saves \"\" and removes it", async () => {
+  it("picking an app in Settings saves it as its own write and draws it; Off saves \"\" and removes it", async () => {
     await mountDesktop();
     await openAppearanceSettings();
     const select = await screen.findByRole("combobox", { name: /live wallpaper/i }, PAINTS_SOON) as HTMLSelectElement;
@@ -187,8 +187,8 @@ describe("live wallpaper on the desktop", () => {
     fireEvent.change(select, { target: { value: "solar-system" } });
     await waitFor(() => expect(liveLayer()).not.toBeNull(), PAINTS_SOON);
     await waitFor(() => expect(savedLive().at(-1)?.wp_live).toBe("solar-system"), PAINTS_SOON);
-    // One write with the rest of the appearance card, not a key of its own.
-    expect(savedLive().at(-1)).toHaveProperty("wp_fit");
+    // A write of its own: an appearance write from a stale tab must not carry it back.
+    expect(savedLive().at(-1)).not.toHaveProperty("wp_fit");
 
     fireEvent.change(select, { target: { value: "" } });
     await waitFor(() => expect(liveLayer()).toBeNull(), PAINTS_SOON);
