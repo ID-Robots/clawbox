@@ -135,12 +135,15 @@ async function currentSv(username: string): Promise<string | null | undefined> {
  * `rate_limited` after PAIRING_RATE_LIMIT codes in PAIRING_RATE_WINDOW_MS.
  * `sessionGen`: the generation the caller's cookie was verified at; when the
  * generation has moved on since (a password change in between), no code is
- * made (`unknown_user`, like a session that ended).
+ * made (`unknown_user`, like a session that ended). `sessionSv`: likewise the
+ * session version it was verified with (null for the owner), so a user's own
+ * password change in between makes no code either.
  */
 export async function createPairingToken(
   who: SessionIdentity,
   now = Date.now(),
   sessionGen?: number,
+  sessionSv?: string | null,
 ): Promise<{ ok: true; token: string; id: string; expiresAt: number } | { ok: false; code: "rate_limited" | "unknown_user" }> {
   const recent = (created.get(who.username) ?? []).filter((at) => now - at < PAIRING_RATE_WINDOW_MS);
   if (recent.length >= PAIRING_RATE_LIMIT) {
@@ -152,6 +155,7 @@ export async function createPairingToken(
   return locked(async () => {
     const sv = await currentSv(who.username);
     if (sv === undefined) return { ok: false as const, code: "unknown_user" as const };
+    if (sessionSv !== undefined && sessionSv !== sv) return { ok: false as const, code: "unknown_user" as const };
     const gen = await getSessionGeneration();
     if (sessionGen !== undefined && sessionGen !== gen) return { ok: false as const, code: "unknown_user" as const };
     const token = crypto.randomBytes(32).toString("hex");
@@ -207,7 +211,7 @@ export async function redeemPairingToken(
   token: string,
   userAgent: string | null,
   now = Date.now(),
-): Promise<{ username: string; sv: string | null; deviceId: string } | null> {
+): Promise<{ username: string; sv: string | null; deviceId: string; gen: number } | null> {
   if (typeof token !== "string" || !TOKEN_RE.test(token)) return null;
   const want = Buffer.from(sha256(token), "hex");
   return locked(async () => {
@@ -216,7 +220,8 @@ export async function redeemPairingToken(
     if (index < 0) return null;
     const [spent] = tokens.splice(index, 1);
     const left = tokens.filter((t) => t.expiresAt > now);
-    const live = spent.expiresAt > now && spent.gen === (await generationNow());
+    const gen = spent.expiresAt > now ? await generationNow() : undefined;
+    const live = gen !== undefined && spent.gen === gen;
     const sv = live ? await currentSv(spent.username) : undefined;
     if (sv === undefined || sv !== spent.sv) {
       await setMany({ [PAIRING_TOKENS_CONFIG_KEY]: left });
@@ -235,7 +240,8 @@ export async function redeemPairingToken(
     };
     const devices = readDevices(listed.value);
     await setMany({ [PAIRING_TOKENS_CONFIG_KEY]: left, [PAIRED_DEVICES_CONFIG_KEY]: [...devices, device] });
-    return { username: spent.username, sv: spent.sv, deviceId: device.id };
+    // The generation checked here is the one the cookie is signed with.
+    return { username: spent.username, sv: spent.sv, deviceId: device.id, gen: gen as number };
   });
 }
 

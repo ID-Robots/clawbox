@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import StatusMessage from "./StatusMessage";
 import { useT } from "@/lib/i18n";
@@ -86,10 +86,19 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
   }, [code, loadDevices]);
 
   // Remote Access off, or its address changed (a quick tunnel replaced by the
-  // box's named one): a code on screen would point nowhere.
-  useEffect(() => { setCode(null); }, [remoteOn, address]);
+  // box's named one): a code on screen would point nowhere — and so would one
+  // still being made, which `epoch` tells makeCode to drop.
+  // Bumped on the way out of each value (a change, or unmount), never by the
+  // first run: a code asked for before that run is still a good one.
+  const epoch = useRef(0);
+  useEffect(() => {
+    const counter = epoch;
+    setCode(null);
+    return () => { counter.current += 1; };
+  }, [remoteOn, address]);
 
   const makeCode = async () => {
+    const started = epoch.current;
     setMaking(true);
     setError(null);
     try {
@@ -104,6 +113,7 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
       const boxNow = Date.parse(res.headers.get("date") ?? "");
       const skew = Number.isFinite(boxNow) ? Date.now() - boxNow : 0;
       await loadDevices();
+      if (epoch.current !== started) return;
       setExpired(false);
       setCode({ url: data.url, id: data.id, expiresAt: data.expiresAt + skew });
     } catch {

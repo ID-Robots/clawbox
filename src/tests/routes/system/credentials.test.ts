@@ -28,13 +28,17 @@ vi.mock("@/lib/config-store", () => ({
   DATA_DIR: "/test/data",
 }));
 
-vi.mock("@/lib/auth", () => ({
+vi.mock("@/lib/auth", async () => ({
   getSystemUsername: vi.fn(() => process.env.CLAWBOX_USER || "clawbox"),
   PASSWORD_CONTROL_CHAR_RE: /[\r\n\x00-\x1f\x7f]/,
   isSafePasswordChars: (s: string) => !/[\r\n\x00-\x1f\x7f]/.test(s),
   verifyPassword: vi.fn(async () => true),
   bumpSessionGeneration: vi.fn(async () => 1),
-  getSessionSigningSecret: vi.fn(async () => "test-secret"),
+  // The fixture's own secret and the real check, so the route's read of the
+  // caller's claims (TASK-3703) verifies the fixture cookie.
+  getSessionSigningSecret: vi.fn(async () => process.env.SESSION_SECRET ?? "test-secret"),
+  getSessionGeneration: vi.fn(async () => 0),
+  readSessionClaims: (await vi.importActual<typeof import("@/lib/auth")>("@/lib/auth")).readSessionClaims,
   createSessionCookie: vi.fn(() => "reissued.cookie"),
 }));
 
@@ -300,6 +304,38 @@ describe("POST /setup-api/system/credentials", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("set-cookie")).toContain("clawbox_session=reissued.cookie");
     quiet.mockRestore();
+  });
+
+  it("refuses a change whose cookie no longer verifies on the route's own read, before anything changes (TASK-3703)", async () => {
+    const { get } = await import("@/lib/config-store");
+    vi.mocked(get).mockResolvedValue(true);
+    const { getSessionSigningSecret, bumpSessionGeneration } = await import("@/lib/auth");
+    // Admitted by the session check, then unreadable on the claims read (it
+    // expired in between): no change, and never a cookie without its device.
+    vi.mocked(getSessionSigningSecret).mockResolvedValueOnce("some-other-secret-0123456789");
+
+    const res = await credentialsPost(jsonRequest({
+      password: "newsecurepassword123",
+      currentPassword: "oldpassword123",
+    }, { Cookie: session.cookie }));
+
+    expect(res.status).toBe(401);
+    expect(startRootStep).not.toHaveBeenCalled();
+    expect(vi.mocked(bumpSessionGeneration)).not.toHaveBeenCalled();
+    expect(res.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("still changes it for a request with no session cookie at all where test mode admits one (the e2e-install harness)", async () => {
+    const { get } = await import("@/lib/config-store");
+    vi.mocked(get).mockResolvedValue(true);
+    process.env.CLAWBOX_TEST_MODE = "1";
+    try {
+      const res = await credentialsPost(jsonRequest({ password: "newsecurepassword123", currentPassword: "oldpassword123" }));
+      expect(res.status).toBe(200);
+      expect(startRootStep).toHaveBeenCalled();
+    } finally {
+      delete process.env.CLAWBOX_TEST_MODE;
+    }
   });
 
   it("does NOT bump the generation on first-boot password set", async () => {

@@ -92,6 +92,14 @@ describe("POST /login-api/pair", () => {
     expect(store.size).toBe(0);
   });
 
+  it("makes no code for a session whose version changed after it was verified", async () => {
+    // sessionIdentity verified this cookie's version; the user's own password
+    // change rotated it (the registry now holds a1a1…) before the code was made.
+    const res = await ask(createSessionCookie(3600, SECRET, 0, { u: "alice", sv: "c0c0c0c0c0c0c0c0" }));
+    expect(res.status).toBe(401);
+    expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toBeUndefined();
+  });
+
   it("refuses a paired phone: its codes would outlive its Revoke", async () => {
     const phone = sessionCookie(await open(await makeCode())).split(";")[0].slice("clawbox_session=".length);
     const res = await ask(phone);
@@ -167,6 +175,26 @@ describe("overlapping redemption", () => {
     expect(refusedRes.headers.getSetCookie()).toEqual([]);
     expect(sessionCookie(results.find((r) => r.status === 302)!)).toMatch(/^clawbox_session=/);
     expect(pairedDeviceIds(store.get(PAIRED_DEVICES_CONFIG_KEY)).size).toBe(1);
+  });
+});
+
+describe("the phone's cookie", () => {
+  it("is signed with the generation redemption checked, not a separate read that failed", async () => {
+    store.set("session_generation", 2);
+    const res0 = await ask(createSessionCookie(3600, SECRET, 2, { u: "alice", sv: "a1a1a1a1a1a1a1a1" }));
+    const url = ((await res0.json()) as { url: string }).url;
+    // The forgiving read of the generation fails now (it would answer 0);
+    // redemption's own strict read still says 2.
+    const { get } = await import("@/lib/config-store");
+    vi.mocked(get).mockImplementation(async (key: string) => (key === "session_generation" ? undefined : structuredClone(store.get(key))));
+    try {
+      const res = await open(url);
+      expect(res.status).toBe(302);
+      const claims = readSessionClaims(sessionCookie(res).split(";")[0].slice("clawbox_session=".length), SECRET);
+      expect(claims?.gen).toBe(2);
+    } finally {
+      vi.mocked(get).mockImplementation(async (key: string) => structuredClone(store.get(key)));
+    }
   });
 });
 

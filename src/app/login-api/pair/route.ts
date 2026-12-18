@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createSessionCookie, getSessionGeneration, getSessionSigningSecret } from "@/lib/auth";
+import { createSessionCookie, getSessionSigningSecret } from "@/lib/auth";
 import { recordAudit } from "@/lib/audit-log";
 import { isTunnelRequest } from "@/lib/host-allowlist";
 import type { Locale } from "@/lib/i18n";
@@ -84,10 +84,8 @@ export async function GET(request: Request): Promise<Response> {
     // below: no token, no sign-in
   }
   let secret: string;
-  let gen: number;
   try {
     secret = await getSessionSigningSecret();
-    gen = await getSessionGeneration();
   } catch {
     return refused(request);
   }
@@ -95,7 +93,8 @@ export async function GET(request: Request): Promise<Response> {
   if (!secret) return refused(request);
   const paired = await redeemPairingToken(token, request.headers.get("user-agent")).catch(() => null);
   if (!paired) return refused(request);
-  const cookie = createSessionCookie(PAIRED_SESSION_SECONDS, secret, gen, {
+  // Signed with the generation redemption checked, never a separate read.
+  const cookie = createSessionCookie(PAIRED_SESSION_SECONDS, secret, paired.gen, {
     u: paired.username,
     ...(paired.sv ? { sv: paired.sv } : {}),
     pd: paired.deviceId,
@@ -145,8 +144,14 @@ export async function POST(request: Request): Promise<Response> {
     return NextResponse.json({ error: "Remote Access is off.", code: "remote_off" }, { status: 409, headers: HEADERS });
   }
   // Bound to the generation this cookie was verified at (readSessionClaims
-  // counts a cookie without one as 0): a password change since makes no code.
-  const made = await createPairingToken(who, Date.now(), typeof claims.gen === "number" ? claims.gen : 0);
+  // counts a cookie without one as 0) and the session version sessionIdentity
+  // verified (null for the owner): a password change since makes no code.
+  const made = await createPairingToken(
+    who,
+    Date.now(),
+    typeof claims.gen === "number" ? claims.gen : 0,
+    who.isOwner ? null : typeof claims.sv === "string" ? claims.sv : "",
+  );
   if (!made.ok) {
     return made.code === "rate_limited"
       ? NextResponse.json(

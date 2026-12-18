@@ -86,7 +86,7 @@ describe("the pairing token", () => {
   it("works once: the first use pairs the phone, the second is refused", async () => {
     const token = await make();
     const first = await redeemPairingToken(token, PHONE_UA, T0 + 1_000);
-    expect(first).toEqual({ username: "alice", sv: ALICE_SV, deviceId: expect.stringMatching(/^[0-9a-f]{32}$/) });
+    expect(first).toEqual({ username: "alice", sv: ALICE_SV, deviceId: expect.stringMatching(/^[0-9a-f]{32}$/), gen: 0 });
     expect(await redeemPairingToken(token, PHONE_UA, T0 + 2_000)).toBeNull();
     expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toEqual([]);
     expect(await listPairedDevices(ALICE)).toEqual([
@@ -243,6 +243,27 @@ describe("the session generation a code is bound to", () => {
     expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toBeUndefined();
     const made = await createPairingToken(OWNER, T0, 2);
     expect(made.ok).toBe(true);
+  });
+
+  it("is the one redemption checked, and redemption says which", async () => {
+    store.set("session_generation", 4);
+    const paired = await redeemPairingToken(await make(OWNER), PHONE_UA, T0 + 1_000);
+    expect(paired).toEqual(expect.objectContaining({ gen: 4 }));
+  });
+});
+
+describe("the session version a code is bound to", () => {
+  it("is the one the caller's session was verified with: none is made after their own password change", async () => {
+    // Verified with the version before the change; the registry holds the new one.
+    expect(await createPairingToken(ALICE, T0, 0, "c0c0c0c0c0c0c0c0")).toEqual({ ok: false, code: "unknown_user" });
+    expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toBeUndefined();
+    const made = await createPairingToken(ALICE, T0, 0, ALICE_SV);
+    expect(made.ok).toBe(true);
+    expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toEqual([expect.objectContaining({ username: "alice", sv: ALICE_SV })]);
+  });
+
+  it("is null for the owner", async () => {
+    expect((await createPairingToken(OWNER, T0, 0, null)).ok).toBe(true);
   });
 });
 
