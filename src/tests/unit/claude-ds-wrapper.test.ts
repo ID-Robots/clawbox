@@ -339,13 +339,15 @@ describe("the auto-compact window", () => {
     expect(capturedEnv().CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("880803");
   });
 
-  it("leaves a 200k model to Claude Code's own default, and drops an inherited window", () => {
-    // Claude Code clamps the knob to the window it believes, so a 200k model
-    // gains nothing from it — and an inherited 1M value on a 1M model would be
-    // exactly the field failure again.
-    runWrapper({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000" });
+  it("gives a plain model the 200k window older Claude Code assumed, and drops an inherited window", () => {
+    // TASK-3413: 2.1.283 assumed 200k for a model it does not know and
+    // compacted at ~167k; 2.1.345 assumes ~1M, and a delegated run climbed to
+    // 567k without one compaction. An inherited 1M value would be the same
+    // failure again.
+    const { stderr } = runWrapper({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000" });
     expect(capturedEnv().ANTHROPIC_MODEL).toBe("deepseek-v4-flash");
-    expect(capturedEnv().CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
+    expect(capturedEnv().CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("200000");
+    expect(stderr).toContain("auto-compact window 200000 tokens");
     writeDeviceConfig({ clawai_token: "claw_test_token", clawai_tier: "pro" });
     runWrapper({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000", CLAUDE_DS_MODEL: "deepseek-v4-flash[1m]" });
     expect(capturedEnv().CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("880803");

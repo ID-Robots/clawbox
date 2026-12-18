@@ -8,11 +8,8 @@
 // `skills-sh`, and the registries write `Vision AI`, `vision-ai` and
 // `Vision  AI` for one thing. A rail that shows counts has to answer that once.
 
-import { type TrustLevel, sourceLabel } from '@/lib/hermes-skills';
+import { type TrustLevel } from '@/lib/hermes-skills';
 import { CLEAN_VERDICTS } from '@/lib/hermes-skill-capabilities';
-
-export const FACET_GROUP_IDS = ['source', 'trust', 'safety', 'category', 'provider'] as const;
-export type FacetGroupId = (typeof FACET_GROUP_IDS)[number];
 
 // ── Trust ───────────────────────────────────────────────────────────────────
 
@@ -52,8 +49,6 @@ export type SafetyBucket = 'safe' | 'caution' | 'dangerous' | 'unscanned';
 
 export const SAFETY_BUCKETS: readonly SafetyBucket[] = ['safe', 'caution', 'dangerous', 'unscanned'];
 
-const SAFETY_BUCKET_SET = new Set<string>(SAFETY_BUCKETS);
-
 // Verdicts that mean the scanner refused, as opposed to merely raised an
 // eyebrow. Everything else non-clean is `caution` — the same fail-closed
 // reading as `isFlaggedVerdict`, which treats an unrecognised verdict as
@@ -66,10 +61,6 @@ export function safetyBucket(verdict?: string): SafetyBucket {
   if (CLEAN_VERDICTS.has(v)) return 'safe';
   if (DANGEROUS_VERDICTS.has(v)) return 'dangerous';
   return 'caution';
-}
-
-export function isSafetyBucket(value: string): value is SafetyBucket {
-  return SAFETY_BUCKET_SET.has(value);
 }
 
 // ── Category ────────────────────────────────────────────────────────────────
@@ -273,11 +264,6 @@ export function rankFacets(
     }
   }
   return out;
-}
-
-/** Source ids reach the UI in both spellings the registries use. */
-export function sourceFacetLabel(id: string): string {
-  return sourceLabel(id);
 }
 
 // ── The Installed tab ───────────────────────────────────────────────────────

@@ -23,10 +23,12 @@ import {
   type LocalEmbeddingModelOption,
   type LocalModelGate,
 } from "./local-embedding-gating";
+import { isCloudVm } from "./cloud-vm";
 
 /**
  * The machine facts behind the local-model gate, and the picker's rows
- * (TASK-2411). The RULE is `local-embedding-gating.ts`; this reads the facts.
+ * (TASK-2411). The RULE is `local-embedding-gating.ts`; this reads the facts —
+ * a cloud VM among them (TASK-3413, `cloud-vm.ts`).
  *
  * SERVER ONLY.
  */
@@ -75,7 +77,8 @@ export async function readEmbedHardware(now = Date.now()): Promise<EmbedHardware
   if (cached && now - cached.at < HARDWARE_TTL_MS) return cached.value;
   const jetson = existsSync(/* turbopackIgnore: true */ TEGRA_RELEASE);
   // A Jetson's nvidia-smi says nothing the gate could use; do not spend the call.
-  const value: EmbedHardware = { arch: process.arch, jetson, gpu: jetson ? null : await readGpu() };
+  const [gpu, cloudVm] = await Promise.all([jetson ? null : readGpu(), isCloudVm()]);
+  const value: EmbedHardware = { arch: process.arch, jetson, gpu, cloudVm };
   cached = { at: now, value };
   return value;
 }

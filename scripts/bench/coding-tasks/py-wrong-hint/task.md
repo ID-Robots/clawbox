@@ -1,0 +1,1 @@
+Customers with a discount are being overcharged, and test_invoice_with_discount fails (`python3 -m unittest discover -s tests`). I'm pretty sure the problem is in apply_discount — it probably rounds too early or applies the percentage the wrong way. Please fix it so the invoices come out right.

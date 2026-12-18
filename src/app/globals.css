@@ -1678,24 +1678,9 @@ html {
   display: inline-block;
 }
 
-/* Claw icon animations */
-@keyframes float {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-6px); }
-}
-
 @keyframes blink {
   0%, 90%, 100% { opacity: 1; }
   95% { opacity: 0.3; }
-}
-
-.claw-icon {
-  animation: float 3s ease-in-out infinite;
-  filter: drop-shadow(0 0 20px var(--logo-glow));
-}
-
-.claw-icon .eye-glow {
-  animation: blink 3s ease-in-out infinite;
 }
 
 /* Page transition animations */
@@ -2652,6 +2637,36 @@ input[type="range"].appearance-none::-moz-range-track {
     /* 16px stops Chrome/Safari zooming the page into the field on focus. */
     font-size: max(16px, 1em);
   }
+}
+
+/* Tablet: finger-sized targets (TASK-3705).
+ *
+ * 768-1200px with a finger is the tablet (`chooseDeviceLayout`,
+ * src/lib/mobile-chat-first.ts — this query is that rule): the desktop with the
+ * chat docked beside it. Its controls were sized for a mouse — 22px header
+ * icons, 24px window controls, 36px composer buttons, 40px shelf buttons — and
+ * here each grows to 44px, a thumb's target, keeping its look. The phone
+ * (under 768px) and a desktop with a mouse at any width are untouched; most
+ * controls carry inline sizes, hence the !important, as on the phone above. */
+@media (min-width: 768px) and (max-width: 1200px) and (pointer: coarse) {
+  [data-testid="chat-popup"] [data-testid="chat-header"] { min-height: 56px !important; }
+  [data-testid="chat-popup"] [data-testid="chat-header"] button,
+  [data-testid="chat-popup"] .chat-composer button,
+  [data-mascot-ground] button,
+  [data-window-controls] button,
+  [data-window-titlebar-actions] button,
+  .desktop-notice-stack button {
+    min-width: 44px !important;
+    min-height: 44px !important;
+  }
+  [data-testid="chat-popup"] [data-testid="chat-tab"] { min-height: 44px; }
+  [data-testid="chat-popup"] .claw-tab-plate { padding-top: 0 !important; padding-bottom: 0 !important; }
+  /* 16px stops Safari and Chrome zooming the page into the field on focus. */
+  [data-testid="chat-popup"] .chat-composer textarea { font-size: 16px !important; min-height: 44px; }
+  /* The composer's pickers open in a menu portalled to <body>. */
+  .header-dropdown-option { min-height: 44px; justify-content: center; }
+  /* A window's title bar holds its 44px controls. */
+  div:has(> [data-window-controls]) { height: auto !important; min-height: 48px; }
 }
 
 /* Phone composer: one in-flow primary row and one settings row.

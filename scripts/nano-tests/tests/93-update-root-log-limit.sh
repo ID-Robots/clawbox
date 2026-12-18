@@ -37,7 +37,8 @@
 #      rebuild_reboot's journal since the update began has no "Suppressed …
 #      messages" line.
 #
-# Skipped without NANO_BRANCH or NANO_SHA.
+# Skipped without NANO_BRANCH or NANO_SHA, and on a cloud VM while that older
+# release has no cloud-VM mode (lib.sh release_runs_here).
 # shellcheck source=scripts/nano-tests/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
@@ -237,6 +238,8 @@ if [ "$BASE_SHA" = "$NANO_SHA" ] || printf '%s\n' "$FOUND" | grep -qx contains; 
   skip "[$RUNTIME] the $BASE_NAME is the commit under test or already contains it: there is no older build to update from"
   finish
 fi
+# A cloud VM only goes onto an older release that has the cloud-VM mode (lib.sh).
+release_runs_here "$BASE_SHA" "older release${BASE_TAG:+ $BASE_TAG}" || finish
 note "board at $(board_head | cut -c1-12): rebuilding it to the $BASE_NAME first, as branch $FIXTURE of its clone (several minutes)"
 SAVED_WANT=$(board 'cat /tmp/nano-ci-want-sha 2>/dev/null' | tr -d '[:space:]')
 # shellcheck disable=SC2016  # expanded on the board

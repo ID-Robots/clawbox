@@ -229,6 +229,9 @@ describe("POST /setup-api/coding-agent/reset", () => {
       "coding_agent_effort",
       "coding_agent_max_turns",
       "coding_agent_review_pass",
+      // The acceptance checks' switch and size: settings, back to on and 3.
+      "coding_agent_acceptance_checks",
+      "coding_agent_acceptance_min_files",
       // The auto-PR switch is standing consent for the box to push and merge
       // the agent's work, so "start over" must take it back too.
       "coding_agent_auto_pr",
@@ -240,6 +243,8 @@ describe("POST /setup-api/coding-agent/reset", () => {
       // left that behind would hand a freshly-configured agent the right to
       // merge on the strength of a decision the owner has just wiped.
       "coding_agent_review_rounds",
+      "coding_agent_review_rounds_by_project",
+      "coding_agent_review_bots",
       "coding_agent_auto_merge",
       // How many runs at once. The one setting here with a MEMORY cost: a box
       // left on four would carry four `claude -p` processes past a "start

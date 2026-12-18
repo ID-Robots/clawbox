@@ -57,12 +57,20 @@ import {
 } from "@/lib/memory-shard";
 import { MEMORY_SHARD_SETUP_KEY } from "@/lib/memory-shard-state";
 import { askOpenclawGateway, withOpenclawGatewayStopped } from "@/lib/openclaw-auth-ops";
+import { startMemoryIndexRebuild } from "@/lib/openclaw-db-maintenance";
 import { openclawIsAbsent, readConfig, runOpenclawConfigSetBatch } from "@/lib/openclaw-config";
 import { openclawDefaultAgentId } from "@/lib/openclaw-default-agent";
 import { withProviderChangeLock } from "@/lib/provider-change-lock";
 import { isTrialBox, type TrialClaim } from "@/lib/trial";
 import { CLAWBOX_SPEECH_MANAGED_KEY } from "@/lib/voice-output";
-import { enableVoiceAutoReplyIfUnset, ttsHomeOf } from "@/lib/voice-reply";
+import {
+  enableVoiceAutoReplyIfUnset,
+  setVoiceAutoPlayAll,
+  setVoiceShortSpoken,
+  ttsHomeOf,
+  VOICE_AUTO_PLAY_ALL_KEY,
+  VOICE_SHORT_SPOKEN_KEY,
+} from "@/lib/voice-reply";
 
 /** What one card's step did. */
 export type TrialStepResult = "applied" | "already" | "failed";
@@ -140,17 +148,35 @@ async function writeCloudVoiceEntry(token: string): Promise<boolean> {
 }
 
 /**
+ * One of the desktop chat's own voice switches ON, only where NOTHING is
+ * stored: an answer the owner gave (a stored `false` included) is never
+ * overwritten, and an unreadable store writes nothing. Answers whether it wrote.
+ */
+async function enableChatVoiceSwitchIfUnset(key: string, setOn: (enabled: boolean) => Promise<void>): Promise<boolean> {
+  const stored = await getKnown(key).catch(() => ({ value: undefined, known: false }));
+  if (!stored.known || stored.value !== undefined) return false;
+  await setOn(true);
+  return true;
+}
+
+/**
  * VOICE (TASK-3380): speech in and spoken replies on the ClawBox AI cloud.
  *
  * Transcription needs nothing here: the cloud defaults put any linked box on
  * the cloud for it. The cloud VOICE needs its entry (above) — the defaults then
- * select it, as a trial is covered for it (`facts.trial`) — and spoken replies
- * need the switch on, written only where nothing is stored.
+ * select it, as a trial is covered for it (`facts.trial`) — and all three
+ * Settings -> Voice switches on: spoken replies, auto-play every spoken reply
+ * and short spoken answers, each written only where nothing is stored. A
+ * physical box never gets here, and keeps all three off.
  */
 export async function applyTrialVoiceDefaults({ token, harness }: TrialClaimContext): Promise<TrialStepResult> {
   let wrote = false;
   if (harness === "openclaw" && !openclawIsAbsent()) wrote = await withProviderChangeLock(() => writeCloudVoiceEntry(token));
   if (await enableVoiceAutoReplyIfUnset(harness)) wrote = true;
+  // Short answers BEFORE auto-play: a claim stopped between the two leaves
+  // auto-play unset (a typed reply stays text), never auto-play without them.
+  if (await enableChatVoiceSwitchIfUnset(VOICE_SHORT_SPOKEN_KEY, setVoiceShortSpoken)) wrote = true;
+  if (await enableChatVoiceSwitchIfUnset(VOICE_AUTO_PLAY_ALL_KEY, setVoiceAutoPlayAll)) wrote = true;
   return wrote ? "applied" : "already";
 }
 
@@ -270,6 +296,7 @@ const FIRST_INDEX_TIMEOUT_MS = 120_000;
  * chat's first memory search builds it, as before.
  */
 async function startFirstMemoryIndex(): Promise<void> {
+  let lastError = "";
   try {
     const agentId = await openclawDefaultAgentId();
     for (let attempt = 1; attempt <= FIRST_INDEX_TRIES; attempt++) {
@@ -280,14 +307,16 @@ async function startFirstMemoryIndex(): Promise<void> {
         invalidateMemoryStatusCache();
         console.log(`[trial-defaults] the first memory index was built by the running gateway (ask ${attempt})`);
         return;
-      } catch {
+      } catch (err) {
         // The reload has not landed yet: asked again after the pause.
+        lastError = err instanceof Error ? err.message : String(err);
       }
     }
-  } catch {
+  } catch (err) {
     // No agent to name: left to the chat's first memory search.
+    lastError = err instanceof Error ? err.message : String(err);
   }
-  console.warn("[trial-defaults] the first memory index was not built at the claim; the chat's first memory search builds it");
+  console.warn(`[trial-defaults] the first memory index was not built at the claim${lastError ? ` (${lastError.slice(0, 300)})` : ""}; the chat's first memory search builds it`);
 }
 
 /**
@@ -309,7 +338,10 @@ async function startFirstMemoryIndex(): Promise<void> {
 export async function applyTrialMemoryDefaults({ token }: TrialClaimContext): Promise<TrialStepResult> {
   // The key's read and its write under one lock: see `claimTokenIsCurrent`.
   let wrote = await withProviderChangeLock(() => releaseHeldMemorySearch(token));
-  if (wrote) void startFirstMemoryIndex();
+  // Then the rebuild the gateway pre-start asked for, which waited while memory
+  // search was held off (TASK-3491): it settles its record, and builds the
+  // index on the running gateway when the ask above did not.
+  if (wrote) void startFirstMemoryIndex().finally(() => void startMemoryIndexRebuild());
   const setup = await getKnown(MEMORY_SHARD_SETUP_KEY).catch(() => ({ value: undefined, known: false }));
   if (setup.known && typeof setup.value !== "boolean") {
     const schedule = await readMemorySchedule();

@@ -50,8 +50,18 @@ export interface BrowserChoicesView {
   cdpPort?: number;
   locked: { executable: boolean; profileDir: boolean; cdpPort: boolean };
   startedByClawbox: boolean;
-  /** Google Chrome: there, or whether Google builds it for this box at all. */
-  chrome?: { installed: boolean; archSupported: boolean; arch: string; stepAvailable?: boolean };
+  /**
+   * Google Chrome: there, or whether Google builds it for this box at all.
+   * `defaultInstall`: a new box's own Chrome install running, or why it left
+   * the box on ClawBox's Chromium (src/lib/browser-default.ts).
+   */
+  chrome?: {
+    installed: boolean;
+    archSupported: boolean;
+    arch: string;
+    stepAvailable?: boolean;
+    defaultInstall?: { outcome: "installing" | "failed" | "pending"; reason: string | null } | null;
+  };
   /** ClawBox Vault's extension folder (when built) and whether the profile in use has it. */
   vault?: { extensionDir: string | null; extensionId: string | null; inProfile: boolean };
 }
@@ -91,6 +101,20 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
   }, []);
 
   useEffect(() => { void load(); }, [load, reloadKey]);
+
+  // While a new box's own Chrome install runs, read the list again until it
+  // ends — Chrome landing comes before its selection — bounded (the job's own
+  // limit is thirty minutes), stopped on unmount.
+  const autoInstalling = data?.chrome?.defaultInstall?.outcome === "installing";
+  useEffect(() => {
+    if (!autoInstalling) return;
+    let polls = 0;
+    const timer = setInterval(() => {
+      if (++polls > 360) clearInterval(timer);
+      else void load();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [autoInstalling, load]);
 
   const pick = async (patch: { executable?: string | null; profileDir?: string | null }, key: string) => {
     setBusy(key);
@@ -149,6 +173,11 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
   // Branded Chrome ignores --load-extension: the vault's folder goes in by hand, once.
   const brandedInUse = data.browsers.some((b) => b.inUse && b.branded);
   const vaultByHand = brandedInUse && !!data.vault?.extensionDir && !data.vault.inProfile;
+  // A new box's own Chrome install: running, or why the box is still on ClawBox's Chromium.
+  const defaultInstall = data.chrome?.defaultInstall ?? null;
+  const chromeAutoInstalling = defaultInstall?.outcome === "installing" && !data.chrome?.installed;
+  const chromeAutoFailed = !!defaultInstall && defaultInstall.outcome !== "installing"
+    && data.browsers.some((b) => b.path === null && b.inUse);
 
   return (
     <div className="space-y-5" data-testid="browser-pickers">
@@ -207,6 +236,11 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
         {brandedInUse && data.vault?.inProfile && (
           <p className="mt-3 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="browser-picker-vault-loaded">{t("browser.picker.vaultLoaded")}</p>
         )}
+        {chromeAutoFailed && (
+          <p className="mt-3 text-[11px] leading-relaxed text-amber-400" data-testid="browser-picker-chrome-default-failed">
+            {t("browser.picker.chromeAutoFailed", { reason: defaultInstall?.reason ?? t("browser.picker.chromeInstallFailed") })}
+          </p>
+        )}
         {/* Google Chrome, when it is not there: installed from Google's own
             repository by install.sh's step, where Google builds it. */}
         {data.chrome && !data.chrome.installed && (
@@ -216,10 +250,11 @@ export default function BrowserPickers({ onChanged, reloadKey }: { onChanged: ()
               <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]">
                 {!data.chrome.archSupported
                   ? t("browser.picker.chromeNoBuildArch", { arch: data.chrome.arch })
-                  : data.chrome.stepAvailable === false ? t("browser.picker.chromeStepMissing") : t("browser.picker.chromeInstallHint")}
+                  : data.chrome.stepAvailable === false ? t("browser.picker.chromeStepMissing")
+                    : chromeAutoInstalling ? t("browser.picker.chromeAutoInstalling") : t("browser.picker.chromeInstallHint")}
               </p>
             </div>
-            {data.chrome.archSupported && data.chrome.stepAvailable !== false && (
+            {data.chrome.archSupported && data.chrome.stepAvailable !== false && !chromeAutoInstalling && (
               <button
                 type="button"
                 className={BTN_PRIMARY}

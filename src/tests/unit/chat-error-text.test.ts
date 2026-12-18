@@ -718,3 +718,108 @@ describe("a turn refused because of the picture on it (TASK-2261)", () => {
     expect(isPictureRefused("Provider does not support image generation.")).toBe(false);
   });
 });
+
+// TASK-3485: the Codex plugin refuses a model its Codex is too old for, and its
+// remedy is an `npm i -g` that fails with EACCES on a box.
+describe("a model that needs a newer Codex (TASK-3485)", () => {
+  // The core's own line, as `@openclaw/codex` 2026.12.6 words it.
+  const CORE = 'gpt-6.3-astra needs a newer Codex than 0.174.0. Update your global Codex with "npm i -g @openai/codex", then restart the Gateway. Or choose another model.';
+
+  it("points at a ClawBox update, never at npm", () => {
+    const text = describeChatFailure(CORE);
+    expect(text).toBe(
+      "That message did not go through — gpt-6.3-astra needs a newer Codex than this box runs. A ClawBox update brings it: update the box in Settings, under System Update, then send it again. Or pick another model in the header.",
+    );
+    expect(text).not.toMatch(/npm|@openai\/codex|restart the Gateway|0\.174\.0/);
+  });
+
+  it("reads it in the gateway's framing, its detail line and a chain the picked model led", () => {
+    for (const shown of [
+      describeChatFailure(`Error: ⚠️ Agent failed before reply: ${CORE}`),
+      describeChatFailure("LLM request failed", { provider: "openai", model: "openai/gpt-6.3-astra", detail: CORE }),
+      describeChatFailure(`All models failed (2): openai/gpt-6.3-astra: ${CORE} | deepseek/deepseek-v4-flash: rate limit reached`),
+    ]) {
+      expect(shown).toMatch(/^That message did not go through — gpt-6\.3-astra needs a newer Codex/);
+      expect(shown).toMatch(/Settings, under System Update/);
+      expect(shown).not.toContain("npm");
+    }
+  });
+
+  it("names the chat's model when the line names none", () => {
+    const text = describeChatFailure("needs a newer Codex than 0.174.0. Update your global Codex", { model: "openai/gpt-6.3-astra" });
+    expect(text).toMatch(/— gpt-6\.3-astra needs a newer Codex/);
+  });
+
+  it("never echoes a credential-shaped or handle-shaped label from the line", () => {
+    for (const label of ["sk-exampleSecret", "123e4567-e89b-12d3-a456-426614174000"]) {
+      const text = describeChatFailure(`${label} needs a newer Codex than 0.174.0`);
+      expect(text).not.toContain(label);
+      expect(text).toBe(
+        "That message did not go through — the current model needs a newer Codex than this box runs. A ClawBox update brings it: update the box in Settings, under System Update, then send it again. Or pick another model in the header.",
+      );
+    }
+  });
+
+  it("drops an overlong label rather than showing its tail", () => {
+    const label = `sk-${"A".repeat(120)}`;
+    const text = describeChatFailure(`${label} needs a newer Codex than 0.174.0`);
+    expect(text).not.toContain("AAAA");
+    expect(text).toMatch(/— the current model needs a newer Codex/);
+  });
+
+  it("leaves a chain alone when only a fallback said it", () => {
+    const text = describeChatFailure(`All models failed (2): anthropic/claude-opus-5-5: rate limit reached | openai/gpt-6.3-astra: ${CORE}`);
+    expect(text).not.toMatch(/newer Codex/);
+  });
+
+  it("says the same under a reply a fallback wrote", () => {
+    const shown = describeFallbackReply({
+      provider: "openai",
+      model: "openai/gpt-6.3-astra",
+      servedModel: "deepseek/deepseek-v4-flash",
+      detail: CORE,
+    });
+    expect(shown).toBe(
+      "This reply came from deepseek-v4-flash, not gpt-6.3-astra: gpt-6.3-astra needs a newer Codex than this box runs. A ClawBox update brings it: update the box in Settings, under System Update, to get gpt-6.3-astra back.",
+    );
+  });
+});
+
+describe("a box too short of memory to start a CLI live session (TASK-3583)", () => {
+  // The core's own line (OpenClaw 2026.12.6, cli-live-session-registry), failover reason `overloaded`.
+  const CORE = "Host memory is too low for another CLI live session.";
+
+  it("says the box is short of memory, what holds it and what to do — not the provider's trouble", () => {
+    for (const shown of [
+      describeChatFailure(CORE),
+      describeChatFailure("LLM request failed", { reason: "overloaded", provider: "anthropic", model: "anthropic/claude-opus-5", detail: CORE }),
+      describeChatFailure("agent run failed", { reason: "overloaded", provider: "openai", detail: "cli_live_session_host_memory" }),
+    ]) {
+      expect(shown).toMatch(/^That message did not go through — this box is short of free memory/);
+      expect(shown).toContain("local AI model");
+      expect(shown).toContain("Settings → Local AI");
+      expect(shown).not.toMatch(/having trouble|Nothing is broken|Anthropic|OpenAI/);
+    }
+  });
+
+  it("is the picked model's own refusal, not a fallback's (TASK-3583)", () => {
+    // The picked model short of memory, a fallback then rate-limited: the memory is why.
+    expect(describeChatFailure(`All models failed (2): anthropic/claude-opus-5: ${CORE} | deepseek/deepseek-v4-flash: 429 rate limit reached`))
+      .toMatch(/^That message did not go through — this box is short of free memory/);
+    // The picked model overloaded, a fallback CLI short of memory: the provider's trouble.
+    expect(describeChatFailure(`All models failed (2): openai/gpt-5.5: HTTP 529: Overloaded | anthropic/claude-opus-5: ${CORE}`))
+      .not.toMatch(/short of free memory/);
+  });
+
+  it("still reads a provider's own overload as the provider's", () => {
+    expect(describeChatFailure("LLM request failed", { reason: "overloaded", provider: "anthropic", detail: "HTTP 529: Overloaded" }))
+      .toMatch(/Anthropic is having trouble right now/);
+  });
+
+  it("explains a fallback reply the same way", () => {
+    const shown = describeFallbackReply({ reason: "overloaded", provider: "anthropic", model: "anthropic/claude-opus-5", detail: CORE, servedModel: "deepseek/deepseek-v4-flash" });
+    expect(shown).toMatch(/^This reply came from deepseek-v4-flash, not claude-opus-5: this box was short of free memory/);
+    expect(shown).toContain("Settings → Local AI");
+    expect(shown).not.toContain("comes back on its own");
+  });
+});

@@ -149,25 +149,6 @@ export async function readClawboxManifest(directory: string): Promise<ClawboxMan
   }
 }
 
-/** The synchronous read for the one caller that cannot await (production-server.js's upgrade router mirrors it). */
-export function readClawboxManifestSync(directory: string): ClawboxManifest | null {
-  const file = path.join(directory, CLAWBOX_MANIFEST_FILE);
-  let fd: number | null = null;
-  try {
-    fd = fs.openSync(file, "r");
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.size > MANIFEST_MAX_BYTES) return null;
-    const buffer = Buffer.alloc(MANIFEST_MAX_BYTES + 1);
-    const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, 0);
-    if (bytesRead > MANIFEST_MAX_BYTES) return null;
-    return parseClawboxManifest(buffer.subarray(0, bytesRead).toString("utf-8"));
-  } catch {
-    return null;
-  } finally {
-    if (fd !== null) { try { fs.closeSync(fd); } catch { /* closed */ } }
-  }
-}
-
 /** The path the box serves a project's server app under. */
 export function appProxyPath(folder: string): string {
   return `/apps/${folder}/`;

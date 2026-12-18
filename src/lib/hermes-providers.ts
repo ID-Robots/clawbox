@@ -63,7 +63,7 @@ export function isPlausibleHermesProviderId(value: unknown): value is string {
 // `hermes config set model.default`. It lives HERE, next to the provider
 // allowlist, rather than in hermes-model-options.ts, because the browser needs
 // the identical rule and that module imports `fs/promises` (server-only).
-// hermes-model-options.ts re-exports these as MODEL_ID_RE / isSafeModelId.
+// hermes-model-options.ts re-exports the guard as isSafeModelId.
 export const HERMES_MODEL_ID_RE = /^[A-Za-z0-9_./:-]+$/;
 
 export function isSafeHermesModelId(value: unknown): value is string {

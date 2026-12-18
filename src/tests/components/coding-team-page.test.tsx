@@ -225,6 +225,35 @@ describe("the Team page", () => {
     expect(within(review).getByTestId("coding-team-final-review-notes").querySelector("strong")).toHaveTextContent("export");
   });
 
+  it("shows a task's acceptance checks and the checker's results where its reviewer's notes are, and nothing for a task without a list", () => {
+    const at = NOW;
+    const acceptance = {
+      minFiles: 3, given: false, state: "failed" as const, rounds: 1, fixRounds: 0, checkerRunId: "run-00000009", checkedAt: at, note: null, chain: null, checkout: null,
+      checks: [
+        { id: "c1", text: "index.html loads with no console errors", evidence: "screenshot" as const, origin: "agent" as const },
+        { id: "c2", text: "npm test passes", evidence: "test" as const, origin: "agent" as const },
+      ],
+      results: [
+        { id: "c1", result: "fail" as const, evidence: "Two errors in the console", checkedAt: at },
+        { id: "c2", result: "pass" as const, evidence: "12 passed", checkedAt: at },
+      ],
+    };
+    render(<Page team={{ ...WORKING, tasks: [{ ...WORKING.tasks[0], acceptance }, { ...WORKING.tasks[1], acceptance: null }, WORKING.tasks[2]] }} />);
+    const list = screen.getByTestId("coding-team-task-acceptance-t1");
+    expect(list).toHaveAttribute("data-state", "failed");
+    expect(list).toHaveTextContent(t("codingAgent.acceptanceTitle"));
+    const c1 = within(list).getByTestId("coding-team-task-check-t1-c1");
+    expect(c1).toHaveAttribute("data-result", "fail");
+    expect(c1).toHaveTextContent("index.html loads with no console errors");
+    expect(c1).toHaveTextContent(t("codingAgent.acceptanceEvidenceScreenshot"));
+    expect(c1).toHaveTextContent(t("codingAgent.acceptanceCheckerSaid", { evidence: "Two errors in the console" }));
+    expect(within(list).getByTestId("coding-team-task-check-t1-c2")).toHaveAttribute("data-result", "pass");
+    // Inside the task's row, beside its other facts.
+    expect(within(screen.getByTestId("coding-team-task-t1")).getByTestId("coding-team-task-acceptance-t1")).toBe(list);
+    expect(screen.queryByTestId("coding-team-task-acceptance-t2")).toBeNull();
+    expect(screen.queryByTestId("coding-team-task-acceptance-t3")).toBeNull();
+  });
+
   it("folds the branch, the planner, the advice and the log under Details, closed until asked", () => {
     const onOpenRun = vi.fn();
     render(<Page team={{ ...WORKING, advice: { reason: "overlap", overlap: 60 } }} onOpenRun={onOpenRun} />);
@@ -305,5 +334,28 @@ describe("the models the team runs on (the owner, 2026-11-01)", () => {
     render(<Page team={WORKING} />);
     expect(screen.queryByTestId("coding-team-model")).toBeNull();
     expect(screen.queryByTestId("coding-team-task-model-t1")).toBeNull();
+  });
+});
+
+describe("a team the fix-round cap stopped (TASK-3448)", () => {
+  it("says it needs the owner: the count, the reason naming the task, and the three choices", () => {
+    render(<Page team={{
+      ...WORKING,
+      status: "stopped",
+      fixRoundCap: 1,
+      fixCap: { source: "team_review", rounds: 1, max: 1, openPoint: "No <title>.", taskId: "t2", at: NOW },
+    }} />);
+    const card = screen.getByTestId("coding-team-fix-cap");
+    expect(card).toHaveAttribute("data-source", "team_review");
+    expect(card).toHaveTextContent(t("codingAgent.fixCap.title"));
+    expect(card).toHaveTextContent(t("codingAgent.reviewState.needsOwner"));
+    expect(within(card).getByTestId("coding-team-fix-cap-count")).toHaveTextContent("1 of 1 fix rounds used");
+    expect(within(card).getByTestId("coding-team-fix-cap-reason")).toHaveTextContent("The reviewer still rejected task t2 after the last round.");
+    expect(within(card).getByTestId("coding-team-fix-cap-choices")).toHaveTextContent(t("codingAgent.fixCap.choices"));
+  });
+
+  it("draws nothing of the kind on a team the cap never stopped", () => {
+    render(<Page team={{ ...WORKING, fixRoundCap: 2 }} />);
+    expect(screen.queryByTestId("coding-team-fix-cap")).toBeNull();
   });
 });

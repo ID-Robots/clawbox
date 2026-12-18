@@ -48,6 +48,7 @@ const MemoryShardApp = dynamic(() => import("@/components/MemoryShardApp"), { ss
 const PrimeRadiantApp = dynamic(() => import("@/components/PrimeRadiantApp"), { ssr: false });
 const ScreenshotApp = dynamic(() => import("@/components/ScreenshotApp"), { ssr: false });
 const ClawdleApp = dynamic(() => import("@/components/ClawdleApp"), { ssr: false });
+const LiveActivityApp = dynamic(() => import("@/components/LiveActivityApp"), { ssr: false });
 
 
 // This window is the same app the desktop shows, so its title comes from the
@@ -494,7 +495,7 @@ export default function StandaloneAppPage() {
   // Answers the KV requests a framed webapp posts — see src/lib/webapp-kv-bridge.ts.
   useEffect(() => attachWebappKvBridge(), []);
 
-  // The device's own wait mark, not a bare word. Same reason as OpenClawApp:
+  // The device's own wait mark, not a bare word.
   // ReconnectStage owns the FULL-SCREEN waits and portals to document.body,
   // which would black out everything behind this page.
   const loading = (
@@ -586,6 +587,8 @@ export default function StandaloneAppPage() {
         return <VNCApp />;
       case "screenshot":
         return <ScreenshotApp />;
+      case "live-activity":
+        return <LiveActivityApp />;
       case "clawdle":
         return <ClawdleApp />;
       case "settings":

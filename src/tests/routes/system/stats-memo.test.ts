@@ -3,8 +3,8 @@
  *
  * `/setup-api/system/stats` spawned `df`, `ps aux --sort=-%cpu` and `uname -r`
  * on EVERY request, and two pollers ask for it every 3 s while the panel is
- * open (Settings > System in `SettingsApp.tsx` and the System app in
- * `SystemApp.tsx`). On an Orin Nano that measured 2.8 / 28.5 / 2.0 ms per run:
+ * open (Settings > System in `SettingsApp.tsx` and the System app, since
+ * removed). On an Orin Nano that measured 2.8 / 28.5 / 2.0 ms per run:
  * six spawns every three seconds, one of them (`uname -r`) for a string
  * `os.release()` already holds.
  *

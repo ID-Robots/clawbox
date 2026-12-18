@@ -17,7 +17,7 @@ export interface HarnessSignOut {
    * chat (the inactive half of a dual box).
    */
   apply(): Promise<{ restarting: boolean; refused: boolean }>;
-  /** Take the removed values out of the config's rotating copies. Never throws. */
+  /** Take the removed values out of the config's rotating copies and the harness core's own. Never throws. */
   scrubCopies(): Promise<void>;
   /**
    * What is still there, and what could not be read to say it is gone — each

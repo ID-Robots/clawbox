@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
-import { appProxyPath, isProxyablePort, manifestSlug, MANIFEST_MAX_BYTES, parseClawboxManifest, readClawboxManifest, readClawboxManifestSync, slugFromName } from "@/lib/clawbox-manifest";
+import { appProxyPath, isProxyablePort, manifestSlug, MANIFEST_MAX_BYTES, parseClawboxManifest, readClawboxManifest, slugFromName } from "@/lib/clawbox-manifest";
 
 describe("parseClawboxManifest", () => {
   it("reads every field, and drops the ones of the wrong shape", () => {
@@ -58,10 +58,8 @@ describe("readClawboxManifest", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "manifest-"));
     try {
       expect(await readClawboxManifest(dir)).toBeNull();
-      expect(readClawboxManifestSync(dir)).toBeNull();
       fs.writeFileSync(path.join(dir, "clawbox.json"), JSON.stringify({ name: "Site", port: 3000 }));
       expect(await readClawboxManifest(dir)).toMatchObject({ name: "Site", port: 3000 });
-      expect(readClawboxManifestSync(dir)).toMatchObject({ name: "Site", port: 3000 });
       fs.writeFileSync(path.join(dir, "clawbox.json"), JSON.stringify({ name: "Site", pad: "x".repeat(MANIFEST_MAX_BYTES) }));
       expect(await readClawboxManifest(dir)).toBeNull();
     } finally {

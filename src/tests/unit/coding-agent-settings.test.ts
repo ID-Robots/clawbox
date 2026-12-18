@@ -513,6 +513,145 @@ describe("sub-agent definitions", () => {
 
 });
 
+describe("the fix-round cap and the review bots (TASK-3448)", () => {
+  /** What config.json holds, read key by key. */
+  const store = (entries: Record<string, unknown>) => {
+    configGet.mockImplementation(async (key: string) => entries[key]);
+    configGetAll.mockResolvedValue(entries);
+  };
+
+  it("caps a change at 2 fix rounds when nothing is stored, and keeps what an owner stored before", async () => {
+    const lib = await import("@/lib/coding-agent");
+    expect(await lib.getReviewRounds()).toBe(2);
+    store({ [lib.CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY]: 3 });
+    expect(await lib.getReviewRounds()).toBe(3);
+    store({ [lib.CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY]: 0 });
+    expect(await lib.getReviewRounds()).toBe(0);
+  });
+
+  it("gives a project its own cap over the owner's, and every other project the owner's", async () => {
+    const lib = await import("@/lib/coding-agent");
+    store({ [lib.CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY]: 4, [lib.CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY]: { shop: 1 } });
+    expect(await lib.getReviewRounds("shop")).toBe(1);
+    expect(await lib.getReviewRounds("blog")).toBe(4);
+    expect(await lib.getReviewRounds(null)).toBe(4);
+  });
+
+  it("stores the owner's cap, and refuses one outside 0..6", async () => {
+    const lib = await import("@/lib/coding-agent");
+    expect(await lib.setReviewRounds(0)).toBe(0);
+    expect(configSet).toHaveBeenCalledWith(lib.CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY, 0);
+    for (const bad of [7, -1, 1.5, "2", null]) {
+      await expect(lib.setReviewRounds(bad), String(bad)).rejects.toBeInstanceOf(lib.CodingAgentError);
+    }
+  });
+
+  it("merges a project's cap into the stored ones, and null takes one off", async () => {
+    const lib = await import("@/lib/coding-agent");
+    store({ [lib.CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY]: { shop: 1, blog: 3 } });
+    expect(await lib.setProjectReviewRounds({ blog: null, docs: 0 })).toEqual({ shop: 1, docs: 0 });
+    expect(configSet).toHaveBeenCalledWith(lib.CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY, { shop: 1, docs: 0 });
+    await expect(lib.setProjectReviewRounds({ ".clawbox": 1 })).rejects.toBeInstanceOf(lib.CodingAgentError);
+  });
+
+  it("writes one per-project patch at a time: two overlapping patches for two projects both stay", async () => {
+    const lib = await import("@/lib/coding-agent");
+    const key = lib.CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY;
+    let saved: unknown = { shop: 1 };
+    configGet.mockImplementation(async (k: string) => (k === key ? saved : undefined));
+    // A slow store: without the queue the second patch reads the map before the first wrote it.
+    configSet.mockImplementation(async (k: string, v: unknown) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (k === key) saved = v;
+    });
+    const [first, second] = await Promise.all([lib.setProjectReviewRounds({ blog: 2 }), lib.setProjectReviewRounds({ docs: 3 })]);
+    expect(first).toEqual({ shop: 1, blog: 2 });
+    expect(second).toEqual({ shop: 1, blog: 2, docs: 3 });
+    expect(saved).toEqual({ shop: 1, blog: 2, docs: 3 });
+    // A refused patch does not hold up the one after it.
+    await expect(lib.setProjectReviewRounds({ ".clawbox": 1 })).rejects.toBeInstanceOf(lib.CodingAgentError);
+    expect(await lib.setProjectReviewRounds({ shop: null })).toEqual({ blog: 2, docs: 3 });
+  });
+
+  it("refuses a 201st project with a cap of its own, checked with the shape", async () => {
+    const lib = await import("@/lib/coding-agent");
+    const full = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`p${i}`, 1]));
+    expect(lib.checkProjectReviewRounds({ extra: 1 }, full)).toMatch(/At most 200 projects/);
+    expect(lib.checkProjectReviewRounds({ p1: 3, p2: null }, full)).toBeNull();
+    expect(lib.checkProjectReviewRounds({ extra: 1 })).toBeNull();
+    store({ [lib.CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY]: full });
+    await expect(lib.setProjectReviewRounds({ extra: 1 })).rejects.toBeInstanceOf(lib.CodingAgentError);
+    expect(configSet).not.toHaveBeenCalled();
+  });
+
+  it("reads the default review-bot list until the owner sets one, and null puts it back", async () => {
+    const lib = await import("@/lib/coding-agent");
+    expect(await lib.getReviewBots()).toEqual(["coderabbitai", "coderabbit"]);
+    expect(await lib.setReviewBots(["sourcery-ai"])).toEqual(["sourcery-ai"]);
+    expect(configSet).toHaveBeenLastCalledWith(lib.CODING_AGENT_REVIEW_BOTS_CONFIG_KEY, ["sourcery-ai"]);
+    store({ [lib.CODING_AGENT_REVIEW_BOTS_CONFIG_KEY]: ["sourcery-ai"] });
+    expect(await lib.getReviewBots()).toEqual(["sourcery-ai"]);
+    expect(await lib.setReviewBots(null)).toEqual(["coderabbitai", "coderabbit"]);
+    expect(configSet).toHaveBeenLastCalledWith(lib.CODING_AGENT_REVIEW_BOTS_CONFIG_KEY, undefined);
+    await expect(lib.setReviewBots(["$(curl x)"])).rejects.toBeInstanceOf(lib.CodingAgentError);
+  });
+
+  it("re-checks an assistant's write after the owner's write queued before it, against what that write committed (TASK-3448)", async () => {
+    const lib = await import("@/lib/coding-agent");
+    const saved = new Map<string, unknown>([[lib.CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY, 2], [lib.CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY, { shop: 1 }]]);
+    configGet.mockImplementation(async (k: string) => saved.get(k));
+    // A slow store: without one queue for all three, the re-check reads before the owner's write lands.
+    configSet.mockImplementation(async (k: string, v: unknown) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (v === undefined) saved.delete(k);
+      else saved.set(k, v);
+    });
+    const outcome = (p: Promise<unknown>) => p.then(() => null, (err: unknown) => err);
+    const ownerOff = lib.setReviewRounds(0);
+    const removal = outcome(lib.setProjectReviewRounds({ shop: null }, async () => ((await lib.getReviewRounds()) === 0 ? "off is the owner's" : null)));
+    const ownerList = lib.setReviewBots(["sourcery-ai"]);
+    const reset = outcome(lib.setReviewBots(null, async () => ((await lib.getReviewBots()).includes("sourcery-ai") ? "the list is the owner's" : null)));
+    await Promise.all([ownerOff, ownerList]);
+    expect(await removal).toMatchObject({ kind: "invalid", message: "off is the owner's" });
+    expect(await reset).toMatchObject({ kind: "invalid", message: "the list is the owner's" });
+    expect(saved.get(lib.CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY)).toEqual({ shop: 1 });
+    expect(saved.get(lib.CODING_AGENT_REVIEW_BOTS_CONFIG_KEY)).toEqual(["sourcery-ai"]);
+  });
+
+  it("re-checks an assistant's acceptance size in the same queue: an owner's lower size is not undone by an older, higher one (TASK-3451)", async () => {
+    const lib = await import("@/lib/coding-agent");
+    const seam = await import("@/lib/coding-settings-patch");
+    const saved = new Map<string, unknown>([[lib.CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY, 5]]);
+    configGet.mockImplementation(async (k: string) => saved.get(k));
+    // A slow store: without the queue the assistant's write lands after the owner's and wins.
+    configSet.mockImplementation(async (k: string, v: unknown) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      saved.set(k, v);
+    });
+    // The assistant's lower size, checked while 5 was stored.
+    const checked = await seam.checkCodingSettingsPatch({ acceptanceMinFiles: 4 }, []);
+    expect(checked.ok).toBe(true);
+    if (!checked.ok) return;
+    const ownerLower = lib.setAcceptanceMinFiles(2);
+    const assistant = seam.applyCodingSettingsPatch(checked.patch, "assistant").then(() => null, (err: unknown) => err);
+    await ownerLower;
+    expect(await assistant).toMatchObject({ kind: "invalid", message: expect.stringContaining("is the owner's alone") });
+    expect(saved.get(lib.CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY)).toBe(2);
+  });
+
+  it("puts all of it on the status, and on the reset list", async () => {
+    const lib = await import("@/lib/coding-agent");
+    store({ [lib.CODING_AGENT_REVIEW_BOTS_CONFIG_KEY]: [], [lib.CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY]: { shop: 5 } });
+    const status = await lib.getCodingAgentStatus();
+    expect(status).toMatchObject({
+      fixRounds: 2, minFixRounds: 0, maxFixRounds: 6, fixRoundsByProject: { shop: 5 },
+      reviewBots: [], defaultReviewBots: ["coderabbitai", "coderabbit"],
+    });
+    expect(lib.CODING_AGENT_RESET_KEYS).toContain(lib.CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY);
+    expect(lib.CODING_AGENT_RESET_KEYS).toContain(lib.CODING_AGENT_REVIEW_BOTS_CONFIG_KEY);
+  });
+});
+
 describe("what every run now gets, permanently", () => {
   // The owner removed both switches: full command access and sub-agents are
   // always on. These pin what that means so it cannot drift back silently.

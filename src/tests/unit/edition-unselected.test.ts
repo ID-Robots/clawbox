@@ -43,11 +43,10 @@ afterEach(() => {
 describe("readEditionSource on an unselected lock", () => {
   it("reports no SKU: the defaulted openclaw answer, flagged unselected", async () => {
     writeLock("CLAWBOX_EDITION=unselected\n");
-    const { readEditionSource, readEdition, hasHermesHarness, isEditionUnselected } = await import("@/lib/edition-source");
+    const { readEditionSource, readEdition, hasHermesHarness } = await import("@/lib/edition-source");
     expect(readEditionSource()).toEqual({ edition: "openclaw", defaulted: true, unselected: true });
     expect(readEdition()).toBe("openclaw");
     expect(hasHermesHarness()).toBe(false);
-    expect(isEditionUnselected()).toBe(true);
   });
 
   it("carries the order hint, normalised, and only while unselected", async () => {

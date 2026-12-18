@@ -18,7 +18,7 @@ import { WHATS_NEW_HIGHLIGHTS, WHATS_NEW_RELEASE } from "@/lib/whats-new";
 
 /*
  * The live demos were made for the 4.3 highlights and are keyed by their title
- * keys. 4.4's highlights have no demo yet, so the showcase draws them as still
+ * keys. 4.5's highlights have no demo yet, so the showcase draws them as still
  * pictures (see "shows a highlight with no demo yet"); the demos are run here
  * on the list they were made for, 4.3's, which the catalogue still carries.
  */
@@ -976,7 +976,7 @@ describe("UpdateWhatsNewShowcase — the target release's clips", () => {
       <UpdateWhatsNewPanel
         variant="grid"
         headingLevel="h3"
-        panel={updateWhatsNewPanel({ version: "4.5.0", channel: "beta", source: "notes", highlights: NOTES.map((item) => ({ ...item, media: null })), releaseUrl: releasePageUrl("4.5.0") })}
+        panel={updateWhatsNewPanel({ version: "4.6.0", channel: "beta", source: "notes", highlights: NOTES.map((item) => ({ ...item, media: null })), releaseUrl: releasePageUrl("4.6.0") })}
       />,
     );
     expect(screen.queryByTestId("whats-new-showcase")).toBeNull();

@@ -1,0 +1,7 @@
+{
+  "id": "py-add-tests",
+  "title": "Project without tests: add a function and its tests",
+  "stack": "python",
+  "size": "S",
+  "kind": "feature+tests"
+}

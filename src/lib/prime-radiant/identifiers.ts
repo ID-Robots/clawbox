@@ -44,8 +44,6 @@
  * Pure.
  */
 
-export type IdentifierKind = "date" | "month" | "ref";
-
 export interface Identifiers {
   date: Set<string>;
   month: Set<string>;

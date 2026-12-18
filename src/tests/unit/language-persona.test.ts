@@ -30,6 +30,7 @@ import {
   personaWritesAllowed,
   RETIRED_RITUAL_DIRNAME,
   retireOnboardingRitual,
+  TRIAL_IMAGE_MARKER,
   withLanguageLine,
   withoutLanguageSection,
   writeLanguagePersona,
@@ -536,6 +537,12 @@ describe("the first-conversation ritual on a set-up box", () => {
   const mockGetAll = vi.mocked(config.getAll);
   const mockHarness = vi.mocked(getActiveHarness);
   const RITUAL = "# BOOTSTRAP.md - Birth Sequence\n\nAsk what to call you.\n";
+  // TRIAL_IMAGE_MARKER (TASK-3480), answered here for this module's stat of it
+  // alone: absent — a physical box — unless a case turns it on, whatever the
+  // machine running the suite has on its disk.
+  const realStat = fsp.stat.bind(fsp);
+  let trialMarker = false;
+  let statSpy: { mockRestore: () => void } | undefined;
 
   const bootstrap = () => path.join(workspace, "BOOTSTRAP.md");
   const userMd = () => path.join(workspace, "USER.md");
@@ -556,8 +563,17 @@ describe("the first-conversation ritual on a set-up box", () => {
     mockHarness.mockResolvedValue("openclaw");
     mockGet.mockResolvedValue(undefined);
     mockGetAll.mockResolvedValue({});
+    trialMarker = false;
+    statSpy = vi.spyOn(fsp, "stat").mockImplementation(((file: fs.PathLike, ...rest: unknown[]) => {
+      if (String(file) !== TRIAL_IMAGE_MARKER) return (realStat as (...args: unknown[]) => Promise<fs.Stats>)(file, ...rest);
+      return trialMarker
+        ? Promise.resolve({ isFile: () => true } as fs.Stats)
+        : Promise.reject(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
+    }) as typeof fsp.stat);
   });
   afterEach(() => {
+    statSpy?.mockRestore();
+    statSpy = undefined;
     restoreEnv();
     fs.rmSync(home, { recursive: true, force: true });
   });
@@ -769,6 +785,73 @@ describe("the first-conversation ritual on a set-up box", () => {
       mockGetAll.mockRejectedValue(new Error("EIO"));
       await expect(retireOnboardingRitual()).resolves.toBe(false);
       expect(read(bootstrap())).toBe(RITUAL);
+    });
+  });
+
+  /**
+   * TASK-3480: a trial VM's setup is completed when its image is built
+   * (scripts/trial/build-image.sh, which leaves TRIAL_IMAGE_MARKER on the image
+   * and every clone), but its owner still meets the assistant at the first
+   * chat: the ritual is kept while it is ahead, and the chat opens it.
+   */
+  describe("on a trial VM", () => {
+    /** The image's marker on disk, as a regular file. */
+    const trialImage = () => { trialMarker = true; };
+
+    it("keeps an armed ritual, with OpenClaw's templates beside it, and the agent's USER.md as it was", async () => {
+      const template = "# USER.md - User Model\n";
+      fs.writeFileSync(bootstrap(), RITUAL);
+      fs.writeFileSync(userMd(), template);
+      fs.writeFileSync(path.join(workspace, "AGENTS.md"), "# AGENTS\n");
+      setUp();
+      trialImage();
+
+      expect(await retireOnboardingRitual()).toBe(false);
+
+      expect(read(bootstrap())).toBe(RITUAL);
+      expect(read(userMd())).toBe(template);
+      expect(fs.existsSync(retired())).toBe(false);
+    });
+
+    it("starts no USER.md in a fresh workspace, so the gateway's next start seeds the ritual", async () => {
+      setUp();
+      trialImage();
+
+      expect(await retireOnboardingRitual()).toBe(false);
+
+      expect(fs.existsSync(userMd())).toBe(false);
+      expect(fs.readdirSync(workspace)).toEqual([]);
+    });
+
+    it("leaves an introduced workspace as it is", async () => {
+      const own = "# USER.md - User Model\n\n- Always address the user as Иван.\n";
+      fs.writeFileSync(userMd(), own);
+      setUp();
+      trialImage();
+
+      expect(await retireOnboardingRitual()).toBe(false);
+      expect(read(userMd())).toBe(own);
+      expect(fs.existsSync(bootstrap())).toBe(false);
+    });
+
+    it("is armed although setup is complete, while BOOTSTRAP.md is on disk", async () => {
+      fs.writeFileSync(bootstrap(), RITUAL);
+      setUp();
+      trialImage();
+      expect(await onboardingRitualArmed("openclaw")).toBe(true);
+
+      fs.rmSync(bootstrap());
+      expect(await onboardingRitualArmed("openclaw")).toBe(false);
+      expect(await onboardingRitualArmed("hermes")).toBe(false);
+    });
+
+    it("retires as on any set-up box without the marker", async () => {
+      fs.writeFileSync(bootstrap(), RITUAL);
+      setUp();
+
+      expect(await onboardingRitualArmed("openclaw")).toBe(false);
+      expect(await retireOnboardingRitual()).toBe(true);
+      expect(read(retired())).toBe(RITUAL);
     });
   });
 

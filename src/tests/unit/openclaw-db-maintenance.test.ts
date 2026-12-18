@@ -75,6 +75,12 @@ function writeStub(): void {
     `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$OC_CALLS"
 vacuum() { python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("VACUUM"); c.close()' "$1"; }
+# The core writing what it built: OC_INDEX_META is the row it leaves.
+write_meta() {
+  if [ -n "\${OC_INDEX_META:-}" ]; then
+    python3 -c 'import os,sqlite3,sys; p=sys.argv[1]; os.makedirs(os.path.dirname(p), exist_ok=True); c=sqlite3.connect(p); c.execute("CREATE TABLE IF NOT EXISTS memory_index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"); c.execute("INSERT OR REPLACE INTO memory_index_meta VALUES (?, ?)", ("memory_index_meta_v1", sys.argv[2])); c.commit(); c.close()' "$OPENCLAW_STATE_DIR/agents/main/agent/openclaw-agent.sqlite" "$OC_INDEX_META"
+  fi
+}
 case "$1 $2" in
   "doctor --session-sqlite")
     if [ -n "\${OC_SLEEP:-}" ]; then echo $$ > "$OC_PIDFILE"; sleep "$OC_SLEEP"; fi
@@ -92,13 +98,27 @@ case "$1 $2" in
     echo '{"quickCheck":"ok","integrityCheck":"ok","reclaimedBytes":0}'
     ;;
   "update cleanup") echo '{"status":"ok","totals":{"removedBytes":0}}' ;;
-  "memory reset") if [ "\${OC_RESET_EXIT:-0}" != 0 ]; then exit "$OC_RESET_EXIT"; fi; echo reset ;;
+  "memory reset")
+    if [ -n "\${OC_OFFLINE_ONLY:-}" ]; then echo "$OC_OFFLINE_ONLY" >&2; exit 1; fi
+    if [ "\${OC_RESET_EXIT:-0}" != 0 ]; then exit "$OC_RESET_EXIT"; fi; echo reset ;;
   "memory index")
-    # The core writing what it built: OC_INDEX_META is the row it leaves.
-    if [ -n "\${OC_INDEX_META:-}" ]; then
-      python3 -c 'import os,sqlite3,sys; p=sys.argv[1]; os.makedirs(os.path.dirname(p), exist_ok=True); c=sqlite3.connect(p); c.execute("CREATE TABLE IF NOT EXISTS memory_index_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"); c.execute("INSERT OR REPLACE INTO memory_index_meta VALUES (?, ?)", ("memory_index_meta_v1", sys.argv[2])); c.commit(); c.close()' "$OPENCLAW_STATE_DIR/agents/main/agent/openclaw-agent.sqlite" "$OC_INDEX_META"
-    fi
+    if [ -n "\${OC_OFFLINE_ONLY:-}" ]; then echo "$OC_OFFLINE_ONLY" >&2; exit 1; fi
+    if [ "\${OC_INDEX_EXIT:-0}" != 0 ]; then echo "\${OC_INDEX_STDERR:-}" >&2; exit "$OC_INDEX_EXIT"; fi
+    write_meta
     echo indexed ;;
+  "gateway call")
+    # The running gateway's memory.search: it builds the index in place, then answers.
+    if [ "\${OC_SEARCH_EXIT:-0}" != 0 ]; then echo "\${OC_SEARCH_STDERR:-}" >&2; exit "$OC_SEARCH_EXIT"; fi
+    case "$*" in *'"agentId": "gone"'*) echo "GatewayClientRequestError: unknown agentId" >&2; exit 1 ;; esac
+    case "$*" in *'"agentId": "broken"'*) echo "memory search unavailable for this agent" >&2; exit 1 ;; esac
+    # Its first OC_SEARCH_DIRTY_ASKS answers come while its own indexing still runs.
+    if [ "$(grep -c '^gateway call' "$OC_CALLS")" -le "\${OC_SEARCH_DIRTY_ASKS:-0}" ]; then
+      echo '{"agentId":"main","results":[],"stale":true,"warning":"Memory index has pending updates. Results use the last published index."}'; exit 0
+    fi
+    write_meta
+    reply="\${OC_SEARCH_REPLY:-}"
+    [ -n "$reply" ] || reply='{"agentId":"main","results":[]}'
+    echo "$reply" ;;
   *) echo "unexpected: $*" >&2; exit 64 ;;
 esac
 `,
@@ -1402,6 +1422,175 @@ describe.skipIf(!hasPython3)("openclaw-db-maintenance.py memory-rebuild (after t
     expect(calledWith()).toEqual(["memory reset --yes"]);
     const rec = JSON.parse(readFileSync(rebuildRecord(), "utf-8"));
     expect(rec).toMatchObject({ pending: true, lastError: "memory reset: exit 3" });
+  });
+
+  /**
+   * TASK-3491: the pinned core refuses its memory CLI while a gateway owns the
+   * state root, and this runs only once the gateway is up — on two trial VMs
+   * the record stayed `{pending: true, lastError: "memory index: exit 1"}` and
+   * no index was built. The core's own words, as read there:
+   */
+  const OFFLINE_ONLY =
+    "Cannot admit memory.cli for memory stores in state root ~/.openclaw: This operation requires exclusive offline state ownership. " +
+    "No local mutation was attempted. Inspect openclaw gateway status. This command is offline-only. To run offline, stop the Gateway through " +
+    "its service owner, wait for ownership to release, then rerun this exact command.";
+  const SEARCH = (params: string) => `gateway call memory.search --params ${params} --json --timeout 1800000`;
+
+  it("asks the running gateway, per agent, when the core's memory CLI is offline-only — and records the index built", async () => {
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 1 });
+    writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["rememberAcrossConversations", "sources"], attempts: 1, lastError: "memory index: exit 1" }));
+    const r = await rebuild(
+      { OC_OFFLINE_ONLY: OFFLINE_ONLY, OC_INDEX_META: JSON.stringify({ model: "text-embedding-3-small", provider: "openai-compatible", vectorDims: 1536 }) },
+      ["--state-dir", stateDir, "--config", configPath],
+    );
+    expect(r.code).toBe(0);
+    expect(calledWith()).toEqual(["memory index --force", SEARCH('{"agentId": "main", "maxResults": 1, "query": "ClawBox"}')]);
+    expect(r.out).toMatch(/memory CLI is offline-only while the gateway runs; asking the running gateway to build the index/);
+    expect(r.out).toMatch(/memory index rebuilt for the new settings/);
+    const rec = JSON.parse(readFileSync(rebuildRecord(), "utf-8"));
+    expect(rec).toMatchObject({ pending: false, attempts: 2 });
+    expect(rec.doneAt).toBeTruthy();
+    expect(rec.lastError).toBeUndefined();
+    await rebuild({ OC_OFFLINE_ONLY: OFFLINE_ONLY });
+    expect(calledWith()).toHaveLength(2);
+  });
+
+  it("passes over a folder left by an agent the gateway no longer serves", async () => {
+    makeDb(agentDb("gone"), { userVersion: AGENT_SCHEMA, rows: 1 });
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 1 });
+    writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["sources"] }));
+    await rebuild({ OC_OFFLINE_ONLY: OFFLINE_ONLY }, ["--state-dir", stateDir, "--config", configPath]);
+    expect(calledWith().slice(1)).toEqual([
+      SEARCH('{"agentId": "gone", "maxResults": 1, "query": "ClawBox"}'),
+      SEARCH('{"agentId": "main", "maxResults": 1, "query": "ClawBox"}'),
+    ]);
+    expect(JSON.parse(readFileSync(rebuildRecord(), "utf-8"))).toMatchObject({ pending: false });
+  });
+
+  it("still asks the next agent after one agent's search failed, and keeps the rebuild pending with that failure", async () => {
+    makeDb(agentDb("broken"), { userVersion: AGENT_SCHEMA, rows: 1 });
+    makeDb(agentDb("main"), { userVersion: AGENT_SCHEMA, rows: 1 });
+    writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["sources"] }));
+    await rebuild({ OC_OFFLINE_ONLY: OFFLINE_ONLY }, ["--state-dir", stateDir, "--config", configPath]);
+    expect(calledWith()).toEqual([
+      "memory index --force",
+      SEARCH('{"agentId": "broken", "maxResults": 1, "query": "ClawBox"}'),
+      SEARCH('{"agentId": "main", "maxResults": 1, "query": "ClawBox"}'),
+    ]);
+    expect(JSON.parse(readFileSync(rebuildRecord(), "utf-8"))).toMatchObject({
+      pending: true,
+      lastError: "memory.search on the running gateway (agent broken): exit 1: memory search unavailable for this agent",
+    });
+  });
+
+  it("asks for the gateway's default agent when the only agent folders are of agents it no longer serves", async () => {
+    makeDb(agentDb("gone"), { userVersion: AGENT_SCHEMA, rows: 1 });
+    writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["sources"] }));
+    await rebuild({ OC_OFFLINE_ONLY: OFFLINE_ONLY }, ["--state-dir", stateDir, "--config", configPath]);
+    expect(calledWith().slice(1)).toEqual([
+      SEARCH('{"agentId": "gone", "maxResults": 1, "query": "ClawBox"}'),
+      SEARCH('{"maxResults": 1, "query": "ClawBox"}'),
+    ]);
+    expect(JSON.parse(readFileSync(rebuildRecord(), "utf-8"))).toMatchObject({ pending: false });
+  });
+
+  it("takes no answer but a search's own as the index built", async () => {
+    writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["sources"] }));
+    await rebuild({ OC_OFFLINE_ONLY: OFFLINE_ONLY, OC_SEARCH_REPLY: '{"ok":false,"error":"memory search unavailable"}' });
+    expect(JSON.parse(readFileSync(rebuildRecord(), "utf-8"))).toMatchObject({
+      pending: true,
+      lastError: 'memory.search on the running gateway: exit 0: {"ok":false,"error":"memory search unavailable"}',
+    });
+  });
+
+  it("keeps the rebuild pending, with the core's own reason, when the gateway answers from an index still stale", async () => {
+    // A change of sources over an index that has chunks: the running gateway
+    // leaves that for an offline pass, and says so.
+    writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["sources"] }));
+    const warning = "Memory index is stale: index sources changed (owner: configuration, code: sources). Search results may be incomplete.";
+    const r = await rebuild({ OC_OFFLINE_ONLY: OFFLINE_ONLY, OC_SEARCH_REPLY: JSON.stringify({ agentId: "main", results: [], stale: true, warning }) });
+    expect(calledWith()).toEqual(["memory index --force", SEARCH('{"maxResults": 1, "query": "ClawBox"}')]);
+    expect(JSON.parse(readFileSync(rebuildRecord(), "utf-8"))).toMatchObject({
+      pending: true,
+      attempts: 1,
+      lastError: `memory.search on the running gateway: ${warning}`,
+    });
+    expect(r.out).toMatch(/WARN: memory index rebuild failed \(memory\.search on the running gateway: Memory index is stale/);
+  });
+
+  it("asks again while the gateway's own indexing still runs, and settles once the answer is current", async () => {
+    // Seen on a board right after a gateway start: the first answer came from
+    // the last published index, the next ones were current.
+    writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["sources"] }));
+    await rebuild({ OC_OFFLINE_ONLY: OFFLINE_ONLY, OC_SEARCH_DIRTY_ASKS: "2" });
+    const search = SEARCH('{"maxResults": 1, "query": "ClawBox"}');
+    expect(calledWith()).toEqual(["memory index --force", search, search, search]);
+    const rec = JSON.parse(readFileSync(rebuildRecord(), "utf-8"));
+    expect(rec).toMatchObject({ pending: false });
+    expect(rec.lastError).toBeUndefined();
+  });
+
+  it("stops asking an index whose updates stay pending, and keeps the core's reason", async () => {
+    writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["sources"] }));
+    await rebuild({ OC_OFFLINE_ONLY: OFFLINE_ONLY, OC_SEARCH_DIRTY_ASKS: "99" });
+    expect(calledWith().filter((call) => call.startsWith("gateway call"))).toHaveLength(12);
+    expect(JSON.parse(readFileSync(rebuildRecord(), "utf-8"))).toMatchObject({
+      pending: true,
+      attempts: 1,
+      lastError: "memory.search on the running gateway: Memory index has pending updates. Results use the last published index.",
+    });
+  });
+
+  it("records what the gateway call said when it failed, not only its exit code", async () => {
+    writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["sources"] }));
+    await rebuild({ OC_OFFLINE_ONLY: OFFLINE_ONLY, OC_SEARCH_EXIT: "1", OC_SEARCH_STDERR: "memory search unavailable: embeddings request failed: 401 Unauthorized" });
+    expect(JSON.parse(readFileSync(rebuildRecord(), "utf-8"))).toMatchObject({
+      pending: true,
+      lastError: "memory.search on the running gateway: exit 1: memory search unavailable: embeddings request failed: 401 Unauthorized",
+    });
+  });
+
+  it("records the message of a JSON error answer, not its closing braces", async () => {
+    // What the gateway call prints when the embedder refuses: pretty-printed
+    // JSON, whose last lines alone say nothing.
+    writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["sources"] }));
+    const message = "memory search failed: openai-compatible embeddings failed (model: text-embedding-3-small, batch size: 1): HTTP 403";
+    const answer = JSON.stringify({ ok: false, error: { type: "gateway_request_error", code: "UNAVAILABLE", message, retryable: false } }, null, 2);
+    await rebuild({ OC_OFFLINE_ONLY: OFFLINE_ONLY, OC_SEARCH_EXIT: "1", OC_SEARCH_STDERR: answer });
+    expect(JSON.parse(readFileSync(rebuildRecord(), "utf-8"))).toMatchObject({
+      pending: true,
+      lastError: `memory.search on the running gateway: exit 1: ${message}`,
+    });
+  });
+
+  it("records the CLI's own stderr when the rebuild failed for any other reason, and asks no gateway", async () => {
+    writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["sources"] }));
+    await rebuild({ OC_INDEX_EXIT: "1", OC_INDEX_STDERR: "Error: embeddings request failed: 401 Unauthorized" });
+    expect(calledWith()).toEqual(["memory index --force"]);
+    expect(JSON.parse(readFileSync(rebuildRecord(), "utf-8"))).toMatchObject({
+      pending: true,
+      lastError: "memory index: exit 1: Error: embeddings request failed: 401 Unauthorized",
+    });
+  });
+
+  it("for a new model the reset is offline-only too: no reset recorded, the running gateway is asked, and its reason kept", async () => {
+    writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["model"] }));
+    const warning = "Memory index is stale: index model changed (owner: configuration, code: model). Search results may be incomplete.";
+    await rebuild({ OC_OFFLINE_ONLY: OFFLINE_ONLY, OC_SEARCH_REPLY: JSON.stringify({ results: [], stale: true, warning }) });
+    expect(calledWith()).toEqual(["memory reset --yes", SEARCH('{"maxResults": 1, "query": "ClawBox"}')]);
+    const rec = JSON.parse(readFileSync(rebuildRecord(), "utf-8"));
+    expect(rec).toMatchObject({ pending: true, lastError: `memory.search on the running gateway: ${warning}` });
+    expect(rec.resetAt).toBeUndefined();
+  });
+
+  it("spends no attempt while memory search is switched off (a trial VM in the pool), and leaves the rebuild pending", async () => {
+    writeFileSync(configPath, JSON.stringify({ memory: { search: { enabled: false, sources: ["memory"] } } }));
+    writeFileSync(rebuildRecord(), JSON.stringify({ pending: true, reasons: ["sources"], attempts: 0 }));
+    const r = await rebuild({ OC_OFFLINE_ONLY: OFFLINE_ONLY }, ["--config", configPath]);
+    expect(r.code).toBe(0);
+    expect(calledWith()).toEqual([]);
+    expect(r.out).toMatch(/memory search is switched off; the memory index rebuild waits until it is on/);
+    expect(JSON.parse(readFileSync(rebuildRecord(), "utf-8"))).toMatchObject({ pending: true, attempts: 0 });
   });
 
   it("never runs beside the embeddings check's own forced reindex", async () => {

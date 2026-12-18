@@ -98,17 +98,6 @@ export function _resetTrialClawaiForTest(): void {
   clawaiReady = false;
 }
 
-/**
- * The claim's ClawBox AI setup. `trial` is the desktop's own trial flag
- * (`useSettledSessionUser()?.trial`): without it nothing is asked and the
- * answer is `none`, so a physical box's chat makes no request.
- */
-export async function fetchTrialClawaiState(trial: boolean, signal?: AbortSignal): Promise<TrialClawaiState> {
-  if (!trial) return "none";
-  const state = await readTrialClawaiState(signal);
-  return state === "unanswered" ? "none" : state;
-}
-
 /** The box's answer, or `unanswered` when the request failed (an HTTP error, no answer, a bad body). */
 async function readTrialClawaiState(signal?: AbortSignal): Promise<TrialClawaiState | "unanswered"> {
   if (clawaiReady) return "ready";

@@ -71,10 +71,6 @@ export interface UserLimits {
   chatPerHour: number;
 }
 
-export type ChatVerdict =
-  | { ok: true }
-  | { ok: false; window: "minute" | "hour"; limit: number; retryAfterSeconds: number };
-
 /** The sentence a file over a user's upload limit is refused with. */
 export function uploadTooLargeMessage(limitBytes: number): string {
   return `This file is larger than the ${formatLimitBytes(limitBytes)} upload limit for your account on this ClawBox.`;

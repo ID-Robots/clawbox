@@ -19,6 +19,7 @@ import { UI_LANGUAGE_READ } from "@/lib/ui-language-read";
 import { languageFor, setUserLanguage } from "@/lib/user-language";
 import { readOrgMode } from "@/lib/org-mode-server";
 import { MAX_USER_PREFERENCES, setUserPreferences, userPreferencesFor } from "@/lib/user-preferences";
+import { SECURITY_SCAN_FLAG_PREF } from "@/lib/security-scan-flag";
 
 export const dynamic = "force-dynamic";
 
@@ -97,8 +98,8 @@ const MAX_KEYS_PER_READ = 32;
 // The read's cap is the one to match rather than a tighter one of its own —
 // the two doors take the same names, so a body this route accepts should be
 // one a single `keys=` query could ask back. The widest legitimate write is
-// the desktop's appearance bundle — four names (`wp_fit`, `wp_bg_color`,
-// `wp_opacity`, `wp_id`, page.tsx); every other writer on both pages sends one
+// the desktop's appearance bundle — five names (`wp_fit`, `wp_bg_color`,
+// `wp_opacity`, `wp_id`, `wp_live`, page.tsx); every other writer on both pages sends one
 // or two, and the MCP `preferences_set` tool sends exactly one. Headroom is
 // deliberate, exactly as on the read: a legitimate caller that grows past this
 // starts getting a 400, so raise this with it.
@@ -296,6 +297,20 @@ export async function POST(req: Request) {
     if (writesInstalled && !(await (await import("@/lib/owner-session")).hasPersonSession(req))) {
       return NextResponse.json(
         { error: "Installed apps can only be changed from a signed-in person's own session", code: "owner_only" },
+        { status: 403 },
+      );
+    }
+    // The security scan switch (TASK-3477) is what the daily timer obeys with
+    // its own credential, so it is written by exactly whom the scan route
+    // admits: the owner's own browser on this box's pages. Another signed-in
+    // user and the agent's bearer are refused, the whole request with them.
+    if (
+      Object.prototype.hasOwnProperty.call(body, SECURITY_SCAN_FLAG_PREF)
+      && !((await (await import("@/lib/owner-session")).hasOwnerSession(req))
+        && (await import("@/lib/same-origin")).isSameOriginRequest(req))
+    ) {
+      return NextResponse.json(
+        { error: "Only the box owner can switch the security scan", code: "owner_only" },
         { status: 403 },
       );
     }

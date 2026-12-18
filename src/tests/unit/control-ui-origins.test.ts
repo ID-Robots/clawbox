@@ -5,7 +5,6 @@ import path from "node:path";
 import {
   loadConfiguredOrigins,
   loadConfiguredOriginsFromEnv,
-  mergeOrigins,
   normalizeOrigin,
   resolveOriginsPath,
 } from "@/lib/control-ui-origins";
@@ -155,20 +154,6 @@ describe("control-ui-origins", () => {
       for (const g of garbage) {
         expect(() => normalizeOrigin(g)).not.toThrow();
       }
-    });
-  });
-
-  describe("mergeOrigins", () => {
-    it("appends extras after defaults, de-duplicated, order preserved", () => {
-      expect(mergeOrigins(["http://a.com", "http://b.com"], ["http://b.com", "http://c.com"])).toEqual([
-        "http://a.com",
-        "http://b.com",
-        "http://c.com",
-      ]);
-    });
-
-    it("returns defaults unchanged when extras is empty", () => {
-      expect(mergeOrigins(["http://a.com"], [])).toEqual(["http://a.com"]);
     });
   });
 

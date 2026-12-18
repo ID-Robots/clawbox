@@ -349,6 +349,20 @@ function describeProviderFailure(context: ChatRunFailureContext): string | undef
 }
 
 /**
+ * OpenClaw's refusal to start a CLI live session (Claude, Codex) on a box with
+ * less than 1 GiB of free memory: `Host memory is too low for another CLI live
+ * session.`, code `cli_live_session_host_memory`, failover reason
+ * `overloaded` — which read as "the provider is having trouble" (TASK-3583).
+ * On an 8 GB box the usual holder is the local AI model, loaded until it
+ * stands by.
+ */
+function isHostMemoryLow(raw: string): boolean {
+  return /Host memory is too low for another CLI live session|cli_live_session_host_memory/i.test(raw);
+}
+
+const HOST_MEMORY_LOW = "That message did not go through — this box is short of free memory, so the AI model could not be started for it. Nothing is wrong with the provider. While the local AI model is loaded it holds about 2 GB; it stands by on its own after a few minutes without use. Wait a few minutes and send it again, or switch Local AI off in Settings → Local AI.";
+
+/**
  * The gateway's own shrug — what it says when it has no copy for the reason a
  * run died ("The agent run failed before producing a reply.", "agent run
  * failed" on newer cores, "LLM request failed."). It carries nothing, so it
@@ -380,6 +394,9 @@ export function describeFallbackReply(context: ChatRunFailureContext): string | 
   const message = providerMessageFromDetail(context.detail);
   const quoted = message ? ` (“${message}”)` : "";
   const because = (() => {
+    // Ahead of the quote every other reason gets: the core's line names an npm command.
+    if (codexUpdateRequired(context.detail ?? "")) return `${picked} needs a newer Codex than this box runs. ${CODEX_UPDATE_REMEDY}, to get ${picked} back.`;
+    if (isHostMemoryLow(context.detail ?? "")) return `this box was short of free memory to start ${picked}. Wait for the local AI model to stand by, or switch Local AI off in Settings → Local AI, to get ${picked} back.`;
     switch (reason) {
       case "auth":
       case "auth_permanent": {
@@ -473,6 +490,36 @@ export function isPictureRefused(raw: string): boolean {
     || /no image model configured/i.test(evidence)
     || /\b(images?|image input|vision)\b(?! ?generat)[^.\n]{0,40}\bnot supported\b/i.test(evidence)
     || /\bdoes not support (images?|image input|vision)\b(?! ?generat)/i.test(evidence);
+}
+
+/**
+ * The Codex plugin's refusal of a model its Codex is too old for (TASK-3485),
+ * in the core's words (`@openclaw/codex`, app-server/usage-limit-error.ts):
+ *
+ *     gpt-6.3-astra needs a newer Codex than 0.174.0. Update your global Codex
+ *     with "npm i -g @openai/codex", then restart the Gateway. Or choose
+ *     another model.
+ *
+ * That remedy is a developer's laptop's. On a box the npm command fails with
+ * EACCES, and the newer Codex arrives with a ClawBox update instead
+ * (config/codex-target.txt, which the update installs) — so the owner is told
+ * that, and never to run npm. The model id is kept when the line names one,
+ * and only if `sanitizeErrorMessage` would show it: a credential- or
+ * UUID-shaped capture reads as no name at all.
+ */
+const CODEX_UPDATE_RE = /(?<![\w.:/-])([A-Za-z0-9][\w.:/-]{0,95}) needs a newer Codex\b/;
+
+function codexUpdateRequired(raw: string): { model: string } | null {
+  if (!raw.includes("needs a newer Codex")) return null;
+  const match = CODEX_UPDATE_RE.exec(raw);
+  return { model: match ? sanitizeErrorMessage(modelLabel(match[1])) ?? "" : "" };
+}
+
+const CODEX_UPDATE_REMEDY = "A ClawBox update brings it: update the box in Settings, under System Update";
+
+function codexUpdateSentence(model: string, fallback: string | undefined): string {
+  const named = model || modelLabel(fallback);
+  return `That message did not go through — ${named} needs a newer Codex than this box runs. ${CODEX_UPDATE_REMEDY}, then send it again. Or pick another model in the header.`;
 }
 
 /**
@@ -813,6 +860,14 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // The turn's own error only: a fallback attempt's detail must not answer
   // for the requested model's (a missing credential is not cured by a resend).
   if (isSkillsReloadRace(requestedAttempt(text) ?? text)) return SKILLS_RELOAD;
+  // The picked model's own attempt only, for the same reason: ahead of the
+  // sanitizer, which would otherwise relay the core's "npm i -g" advice as is.
+  const codexUpdate = codexUpdateRequired(requestedAttempt(text) ?? evidence);
+  if (codexUpdate) return codexUpdateSentence(codexUpdate.model, context?.model);
+  // The picked model's own attempt only, and ahead of the rate limit and the
+  // reason: the core tags it `overloaded`, which is the provider's trouble
+  // everywhere else, and a fallback's 429 is not why the pick failed.
+  if (isHostMemoryLow(requestedAttempt(text) ?? evidence)) return HOST_MEMORY_LOW;
   // Ahead of everything that reads the reason or a status: the gateway tags a
   // missing sign-in `reason=auth`, which the refused-credential rule below
   // would answer with a sentence that is false here, and its line quotes a

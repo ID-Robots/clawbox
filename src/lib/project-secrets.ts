@@ -112,10 +112,6 @@ export {
 /** Where the store lives. */
 const SECRETS_PATH = path.join(DATA_DIR, SECRETS_FILE_NAME);
 
-export function secretsStorePath(): string {
-  return SECRETS_PATH;
-}
-
 interface StoredSecret {
   name: string;
   scope: string;

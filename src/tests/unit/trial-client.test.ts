@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   _resetTrialClawaiForTest,
   claimTrialPasswordPrompt,
-  fetchTrialClawaiState,
   fetchTrialPasswordPending,
   readTrialPasswordPending,
   TRIAL_CLAWAI_POLL_MS,
@@ -172,7 +171,6 @@ describe("waitForTrialClawai", () => {
     answers("starting");
     const onWaiting = vi.fn();
     await expect(waitForTrialClawai(false, { onWaiting })).resolves.toBe("none");
-    await expect(fetchTrialClawaiState(false)).resolves.toBe("none");
     expect(fetchMock).not.toHaveBeenCalled();
     expect(onWaiting).not.toHaveBeenCalled();
   });
@@ -198,10 +196,6 @@ describe("waitForTrialClawai", () => {
       await expect(waitForTrialClawai(true, { onWaiting })).resolves.toBe(state === "failed" ? "failed" : "none");
       expect(onWaiting).not.toHaveBeenCalled();
     }
-    fetchMock.mockResolvedValueOnce(new Response("{}", { status: 403 }));
-    await expect(fetchTrialClawaiState(true)).resolves.toBe("none");
-    fetchMock.mockRejectedValueOnce(new TypeError("offline"));
-    await expect(fetchTrialClawaiState(true)).resolves.toBe("none");
   });
 
   it("keeps holding through a failed status request once the box said it is setting up", async () => {

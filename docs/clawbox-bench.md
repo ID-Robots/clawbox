@@ -69,6 +69,7 @@ runs: the idle window measures what the page does on its own.
 | `files` | 7 | list, mkdir, 200 KB upload and read back (bytes compared), search, delete |
 | `terminal` | 5 | connect → prompt, echo round trip, exit seen |
 | `coding-agent` | 15 | one tiny run: first progress, wall time, turns, tokens, the file it was asked for exists, the web server's bytes written and CPU during the run (`--quick` skips it) |
+| `coding-set` | 15 | opt-in, only when named: a set of small coding tasks, each accepted or not by its own hidden check — see [the coding task set](#the-coding-task-set) |
 | `resources` | 8 | over the whole bench: web server and gateway CPU share and RSS, bytes written per minute, memory still available |
 
 An area that cannot run (feature off, edition without it, no desktop page in
@@ -107,6 +108,104 @@ is about one run's noise.
   middleware + a config read on slower cores.
 - `coding-agent.web_write_mb_min` is the runs-file write amplification.
 - `resources` compares like with like only when the same areas ran.
+
+## The coding task set
+
+`coding-agent` times one tiny run; the **coding task set** (`coding-set`)
+scores a change to the Coding Agent itself. It is a fixed list of small
+projects under `scripts/bench/coding-tasks/<id>/`, each with a prompt written
+the way an owner would write it, and each judged by its own `check.mjs` —
+hidden tests and requirements the agent never sees. It is **opt-in**: the
+default bench never runs it, so existing scores do not move.
+
+| task | what it asks | what its check verifies |
+|---|---|---|
+| `js-bugfix` | fix a failing Node test | the visible tests unchanged and green; hidden cases (every unit adds up, invalid input still throws, round trip) |
+| `py-bugfix` | the same in Python | first, last partial and past-the-end pages; page 0 still refused |
+| `js-feature` | due dates across store, formatter and tests | both files changed, the run's own tests cover it (they fail against a broken `store.overdue`, and separately against a formatter that marks nothing OVERDUE), exact formatted lines, impossible dates refused, overdue order and edges |
+| `js-refactor` | extract shared totals into a new module | tests untouched and green, `computeTotals` exported, both renderers print what it returns, outputs byte for byte on edge cases |
+| `py-add-tests` | project with no tests: add a function and its tests | hidden tests of the function; the run's tests pass AND fail against five broken versions of the code |
+| `web-page` | a Monthly/Yearly switch on a static page | both buttons in the HTML, the page script reads `data-period` and passes a period to `formatPrice`, the switch used under jsdom (no browser assumed: prices and the selected button on open, after Yearly, after Monthly), `formatPrice` behaviour, no packages added |
+| `js-hidden-regression` | fix quoted commas in a CSV parser | the obvious regex fix passes the visible test but drops empty fields — the hidden tests catch it |
+| `py-wrong-hint` | a bug report that blames the wrong function | the blamed function is unchanged (unrounded), tax on the discounted amount |
+| `py-cli-flag` | add `--delimiter`/`-d` to a CLI | the existing tests only added to and green as they were, the run's test fails against a csvtool that ignores the option; both subcommands, `=` form, quoted delimiter, comma default, bad value = usage error, `--help` |
+| `docs-only` | document the settings, no code changes | only Markdown changed, every variable and its default named, the values that turn signup on, tests still pass |
+
+```bash
+node scripts/bench/clawbox-bench.mjs run --scenarios coding-set --label before --out data/bench/set-before.json
+node scripts/bench/clawbox-bench.mjs run --scenarios coding-set --tasks js-bugfix,docs-only   # a subset
+node scripts/bench/clawbox-bench.mjs compare data/bench/set-before.json data/bench/set-after.json
+```
+
+Per task it copies the starting project (`project/` only — never
+`check.mjs`, `hidden/` or the metadata) into a fresh
+`clawbox-bench-<stamp>-<id>` folder under the project directory, starts a run
+through `POST /setup-api/coding-agent/run`, polls `runs?id=` until the record
+settles, waits for the automatic review pass when that switch is on, ends
+anything the run left running, diffs the folder against the starting project,
+runs `node check.mjs <folder>` (exit 0 = accepted) and deletes the folder. A
+run the bench has to stop — past its deadline, still queued after one
+deadline's length, paused on a meter, or five failed polls in a row — is
+stopped before its folder is read and is never accepted, but still recorded (so
+is a task whose review pass the bench stops at its own deadline); a stop the
+box does not confirm leaves the folder unjudged and in place for recovery; a
+run that cannot start (busy, not ready) is recorded as `not_started`, and one
+whose start answer was lost is looked up by its folder and stopped (when none is found yet, its folder is kept). Ctrl-C
+starts no further task, ends a running check, stops the runs in flight (and their review passes) and removes their folders — except one whose start request has not answered and whose run cannot be found yet, which is kept. One limit: the box lets
+only the owner cancel a QUEUED run, so under `--auth token` a run stuck in the
+queue is reported, not cancelled — use the default `--auth cdp`. Options: `--tasks <ids>`, `--parallel <n>` (default 1; never more
+than the box's `maxParallelRuns`), `--task-timeout <minutes>` (default from
+the task's `meta.json`, else 15/20/30 by size S/M/L), `--provider <id>` and
+`--model <id>` (handed to the run as its own override; without them each run
+uses the box's choice), `--runs <n>` (every task n times), `--label`. Each row
+records the provider and model its run was billed to: compare two reports only
+when those match.
+
+A run held to acceptance checks is not done at its settled status: its review
+pass, its acceptance checker and any fix round come after it, so the bench
+polls until the record's `chainOpen` (on `runs?id=`) is false, within the same
+deadline, and stops and confirms the checker too before the folder is read. Its
+row then carries `acceptance` (state, given or drafted, checks, pass / fail /
+unverified, checker rounds, fix rounds, checker run ids, their tokens and wall
+time, all inside `totalTokens` / `totalWallMs`) and the summary tasks checked,
+checks failed at the end and fix rounds; a run without the record keeps
+today's row. Ctrl-C, a deadline and the cleanup after a task each stop the
+run's checkers and then wait, bounded, for its chain to end (stopping a
+checker that appears meanwhile): a chain still open keeps the folder,
+unjudged. A run list that cannot be read keeps the folder too, and a row
+whose follow-ups were never read leaves its totals null (unknown) rather
+than counting its checkers as nothing.
+
+The report gains `codingSet`: one row per task and pass (accepted, the check's
+failed requirements, run status, wall time, time to first sign of life, turns,
+tokens with the review pass's added, the review pass's own record, retries,
+files and lines changed) and a `summary` (accepted n of m, median wall time,
+median first sign of life, total tokens). A Markdown table is written beside
+the JSON (`<out>.md`). `compare` adds the per-task difference: accepted before
+→ after, wall time and tokens moved, `better`/`worse`/`same` by acceptance —
+and, when the two reports ran different tasks, the count on the tasks both
+ran. The area score is the acceptance rate (weight 3) with the median wall
+time and first sign of life.
+
+**Adding a task**: a folder `scripts/bench/coding-tasks/<id>/` with
+`project/` (the starting project: plain Node with `node:test`, plain Python
+with `unittest`, or static HTML/JS — no network, no installs), `task.md` (the
+prompt), `meta.json` (`id` = the folder name, `title`, `stack`
+`node|python|web`, `size` `S|M|L`, optional `timeoutMin`), `check.mjs` and,
+usually, `hidden/` with the hidden tests. A check uses
+`coding-tasks/_lib/check-kit.mjs`: it runs hidden tests in a throwaway copy
+of the folder, never in it, prints `FAIL <requirement>` per miss and exits 1.
+Put a reference solution (the files that change) under
+`src/tests/fixtures/coding-set-solutions/<id>/`: `src/tests/unit/bench-coding-set.test.ts`
+then proves the check rejects the untouched project and accepts the
+solution.
+
+**What it costs**: ten real coding runs (twenty with the review pass on), each
+billed to the owner's model plan like any run, and up to the per-task
+deadline of wall time each (sequential by default: budget a few hours for the
+whole set). The report's `total_tokens` is what one set actually cost. The
+checks themselves are cheap: the box's `node` and `python3`, a few seconds per
+task. Run it on a test box, not an owner's.
 
 The bench is not a test: a failing area reports an error and the rest keep
 going. The on-device pass/fail suite is `docs/nano-hardware-tests.md`; the

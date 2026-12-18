@@ -29,12 +29,15 @@ import type { CiFailure } from "@/lib/coding-ci";
 import { emptyTokenBreakdown, readTokenBreakdown, type TokenBreakdown } from "@/lib/coding-agent";
 import { isOfferedEffort, type CodingEffort } from "@/lib/coding-effort";
 import { isChatOriginKey } from "@/lib/chat-tabs";
+import { clampFixRounds, fixCapStop, parseFixCapStop, type FixCapStop, type FixRoundSource } from "@/lib/coding-fix-rounds";
 import { CODING_PROVIDERS, isCodingProvider, type CodingProvider } from "@/lib/coding-provider";
 import { isSettledTeamStatus, type TeamStatus } from "@/lib/coding-team-status";
 import { MODEL_ROLES, type ModelRole } from "@/lib/coding-role-models";
 import path, { untraced } from "@/lib/runtime-path";
 import { randomBytes } from "crypto";
 import { DATA_DIR } from "@/lib/config-store";
+import { parseRunAcceptance, type RunAcceptance } from "@/lib/coding-acceptance";
+import { readInputPaths } from "@/lib/coding-run-inputs";
 import {
   MAX_TEAM_MESSAGE_CHARS,
   MAX_TEAM_MESSAGES_PER_RUN,
@@ -290,6 +293,16 @@ export interface TeamTask {
    * before the field reads as 0.
    */
   reviewReoffers: number;
+  /**
+   * The checks that define done for this task, and what its reviewer or
+   * checker found — the record a run carries (src/lib/coding-acceptance.ts).
+   * Null when the owner's acceptance switch was off when the task was posted,
+   * and on a board from before the field. `given` is a list the planner (or
+   * the lead) wrote; otherwise the task's worker drafts it and the team copies
+   * it here when that worker settles. Kept through every reopen and hold: the
+   * list is the task's, whichever attempt works to it.
+   */
+  acceptance: RunAcceptance | null;
   created_at: number;
   updated_at: number;
 }
@@ -410,7 +423,7 @@ export interface TeamAgents {
 export interface LogEntry {
   ts: number;
   actor: Actor;
-  type: "team_created" | "task" | "status_update" | "result" | "review" | "alert" | "team_status" | "message" | "shape" | "retire" | "final_review" | "note" | "hold" | "ci" | "budget" | "pr" | "repo_map";
+  type: "team_created" | "task" | "status_update" | "result" | "review" | "alert" | "team_status" | "message" | "shape" | "retire" | "final_review" | "note" | "hold" | "ci" | "budget" | "pr" | "repo_map" | "fix_cap";
   task_id?: string;
   message: string;
   payload?: Record<string, unknown>;
@@ -483,6 +496,12 @@ export interface TeamBoard {
   tasks: TeamTask[];
   log: LogEntry[];
   alerts: number;
+  /**
+   * How many of `alerts` were a worker's missing given file (TASK-3483), which
+   * never count toward the team's alert ceiling — kept here and not only on
+   * the log, which is trimmed. Absent while there are none.
+   */
+  inputMissingAlerts?: number;
   error: string | null;
   /** The shape the planner gave the team, or null — then it runs the way every team did before (all the slots, a reviewer per task). */
   shape: TeamShape | null;
@@ -513,6 +532,14 @@ export interface TeamBoard {
    */
   effort?: CodingEffort;
   /**
+   * The files the team was GIVEN (TASK-3483): absolute paths as the caller
+   * named them, read by `readInputPaths`. The orchestrator hands them to every
+   * run it starts as that run's `inputs`, so each copies them into its own
+   * $CLAWBOX_RUN_INPUTS_DIR the way a single run does. Absent on a team given
+   * none, and on every board from before.
+   */
+  inputs?: string[];
+  /**
    * When the lead's last turn was written (ms): its inbox, and the message
    * that calls it back, are what was said to the lead after this. Set only
    * once that turn gave a usable answer — a lead that failed or answered
@@ -533,6 +560,17 @@ export interface TeamBoard {
    * from before 2026-11-09.
    */
   finalFixRounds?: number;
+  /**
+   * The cap on each task's fix rounds (TASK-3448), frozen when the team was
+   * made from the project's (else the owner's) setting: every send-back of a
+   * task — its reviewer's rejection, the team's CI, the final review — is one
+   * of that task's rounds (`rejections`), and the one past the cap is not
+   * offered (`fixCapReached`). 0 turns it off; absent on a board from before
+   * it, which behaves as it always did.
+   */
+  fixRoundCap?: number;
+  /** Where the cap stopped the team for the owner, once it did; the team is then `stopped`. */
+  fixCap?: FixCapStop | null;
   /** The pull request the goal asked for, once the orchestrator opened it; null for a team whose goal asked for none. */
   pr: TeamPr | null;
   /** The figures, kept current on every save (`teamMetrics`). */
@@ -719,6 +757,8 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     tasks,
     log,
     alerts: typeof b.alerts === "number" ? b.alerts : 0,
+    // A board from before the counter: its marked alerts that are still on the log.
+    ...(inputMissingCount(b.inputMissingAlerts, log) > 0 ? { inputMissingAlerts: inputMissingCount(b.inputMissingAlerts, log) } : {}),
     error: typeof b.error === "string" ? b.error : null,
     // A board from before the planner could shape a team has none: it ran the default.
     shape: normalizeShape(b.shape),
@@ -729,11 +769,15 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     // Re-read, never trusted: a level this box does not offer is dropped, and
     // the team runs on the owner's setting as a board without one does.
     ...(isOfferedEffort(b.effort) ? { effort: b.effort } : {}),
+    // Re-read through the same reader as the caller's list: bounded, absolute paths only.
+    ...(readInputPaths(b.inputs).length ? { inputs: readInputPaths(b.inputs) } : {}),
     lastLeadAt: typeof b.lastLeadAt === "number" && Number.isFinite(b.lastLeadAt) && b.lastLeadAt > 0 ? b.lastLeadAt : 0,
     finalReview: finalReview && typeof finalReview === "object" && (finalReview.verdict === "accepted" || finalReview.verdict === "rejected") && typeof finalReview.notes === "string"
       ? { verdict: finalReview.verdict, notes: finalReview.notes, at: typeof finalReview.at === "number" ? finalReview.at : 0 }
       : null,
     ...(typeof b.finalFixRounds === "number" && Number.isInteger(b.finalFixRounds) && b.finalFixRounds > 0 ? { finalFixRounds: b.finalFixRounds } : {}),
+    ...(typeof b.fixRoundCap === "number" && Number.isFinite(b.fixRoundCap) ? { fixRoundCap: clampFixRounds(b.fixRoundCap) } : {}),
+    ...(parseFixCapStop(b.fixCap) ? { fixCap: parseFixCapStop(b.fixCap) } : {}),
     pr: normalizeTeamPr(b.pr),
     metrics: EMPTY_METRICS,
     ...(slotWaits.length ? { slotWaits } : {}),
@@ -805,6 +849,12 @@ export function repoMapText(map: RepoMap | null): string {
   return lines.join("\n");
 }
 
+/** The board's own missing-input alert count, or — a board from before it — its marked alerts still on the log. */
+function inputMissingCount(raw: unknown, log: readonly LogEntry[]): number {
+  if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0) return raw;
+  return log.filter((e) => e.type === "alert" && e.payload?.input_missing === true).length;
+}
+
 /** A shape read back from disk: the planner's fields, or null — never a half-shape that would schedule oddly. */
 /** `TeamBoard.unlanded` as read back: both strings, bounded, or nothing. */
 function normalizeUnlanded(raw: unknown): { branch: string; reason: string } | null {
@@ -872,6 +922,9 @@ function normalizeTask(raw: unknown): TeamTask | null {
     ciReoffers: typeof t.ciReoffers === "number" && Number.isInteger(t.ciReoffers) && t.ciReoffers >= 0 ? t.ciReoffers : 0,
     budgetReoffers: typeof t.budgetReoffers === "number" && Number.isInteger(t.budgetReoffers) && t.budgetReoffers >= 0 ? t.budgetReoffers : 0,
     reviewReoffers: typeof t.reviewReoffers === "number" && Number.isInteger(t.reviewReoffers) && t.reviewReoffers >= 0 ? t.reviewReoffers : 0,
+    // Read as strictly as a run's: a board from before the field, or a record
+    // that is not what the box wrote, is a task with no list.
+    acceptance: parseRunAcceptance(t.acceptance),
     created_at: typeof t.created_at === "number" ? t.created_at : 0,
     updated_at: typeof t.updated_at === "number" ? t.updated_at : 0,
     // A task's `role` (`bulk`, until 2026-10-30) is not read back: every task is a worker's.
@@ -924,7 +977,7 @@ export const MAX_HOLD_REASON_CHARS = 600;
 
 // ─── Mutations (every one role-checked and logged) ───────────────────────────
 
-export function createBoard(input: { goal: string; projectId: string | null; directory: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null }, actor: Actor): TeamBoard {
+export function createBoard(input: { goal: string; projectId: string | null; directory: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null; fixRoundCap?: number; inputs?: readonly string[] }, actor: Actor): TeamBoard {
   if (actor.kind !== "owner" && actor.kind !== "system") {
     throw new BoardAccessError(actor, "create", `Only the owner starts a team; ${describeActor(actor)} may not.`);
   }
@@ -953,8 +1006,10 @@ export function createBoard(input: { goal: string; projectId: string | null; dir
     singleRun: false,
     dynamic: input.dynamic === true,
     ...(input.effort ? { effort: input.effort } : {}),
+    ...(input.inputs?.length ? { inputs: [...input.inputs] } : {}),
     lastLeadAt: 0,
     finalReview: null,
+    ...(typeof input.fixRoundCap === "number" ? { fixRoundCap: clampFixRounds(input.fixRoundCap) } : {}),
     pr: null,
     metrics: EMPTY_METRICS,
     createdAt: now,
@@ -1016,7 +1071,7 @@ export function setRepoMap(board: TeamBoard, actor: Actor, raw: unknown): RepoMa
 export function postTask(
   board: TeamBoard,
   actor: Actor,
-  input: { task_description: string; depends_on?: string[]; files_hint?: string[]; origin?: "plan" | "lead"; note?: string },
+  input: { task_description: string; depends_on?: string[]; files_hint?: string[]; origin?: "plan" | "lead"; note?: string; acceptance?: RunAcceptance | null },
 ): TeamTask {
   if (actor.kind !== "planner") throw new BoardAccessError(actor, "post_task", `Only the planner posts tasks; ${describeActor(actor)} may not.`);
   if (board.tasks.length >= MAX_TEAM_TASKS) throw new Error(`A team holds at most ${MAX_TEAM_TASKS} tasks.`);
@@ -1052,6 +1107,8 @@ export function postTask(
     ciReoffers: 0,
     budgetReoffers: 0,
     reviewReoffers: 0,
+    // Read again, not taken as sent: only the record the box writes goes on the board.
+    acceptance: parseRunAcceptance(input.acceptance ?? null),
     created_at: now,
     updated_at: now,
   };
@@ -1155,7 +1212,9 @@ export function submitResult(board: TeamBoard, actor: Actor, taskId: string, res
 
 /**
  * The Review Loop's verdict. A rejection puts the task back to pending for one
- * more attempt — counted without its holds, which were never its own doing.
+ * more attempt — counted without its holds, which were never its own doing —
+ * unless the task has had the fix-round cap's rounds (`fixCapReached`): then
+ * it is closed `rejected` and the team stops for the owner.
  */
 export function reviewTask(board: TeamBoard, actor: Actor, taskId: string, verdict: "accepted" | "rejected", notes: string): TeamTask {
   if (actor.kind !== "reviewer") throw new BoardAccessError(actor, "review", `Only the reviewer records a verdict; ${describeActor(actor)} may not.`);
@@ -1164,13 +1223,50 @@ export function reviewTask(board: TeamBoard, actor: Actor, taskId: string, verdi
   const now = Date.now();
   task.review = { verdict, notes: notes.slice(0, 2_000), at: now };
   if (verdict === "rejected") {
+    const capped = fixCapReached(board, actor, task, "team_review", notes, now);
     task.rejections += 1;
-    task.status = countedAttempts(task) >= 2 ? "rejected" : "pending";
+    task.status = capped || countedAttempts(task) >= 2 ? "rejected" : "pending";
     task.assigned_to = null;
   }
   task.updated_at = now;
   append(board, { ts: now, actor, type: "review", task_id: taskId, message: `Task ${taskId} ${verdict}${notes ? `: ${firstLine(notes)}` : ""}`, payload: { verdict } });
   return task;
+}
+
+/**
+ * THE FIX-ROUND CAP on one task's change (TASK-3448). Every send-back of a
+ * task is one of its fix rounds, whatever produced the findings — its
+ * reviewer's rejection, the team's CI, the final review — counted in
+ * `rejections`. True when this send-back is past the board's cap: the cap's
+ * stop goes on the board once (`fixCap`, the open point in one sentence) with
+ * a log line, the send-back is NOT offered, and the orchestrator stops the
+ * team for the owner (coding-team.ts stopAtFixCap) — its branch kept, nothing
+ * more asked of any reviewer. True as well for any send-back after the team
+ * stopped so. Off (false) on a board with no cap or a cap of 0. The task's
+ * two tries (`countedAttempts`) still close a twice-rejected task as before.
+ */
+export function fixCapReached(board: TeamBoard, actor: Actor, task: TeamTask, source: FixRoundSource, notes: string, now: number): boolean {
+  if (board.fixCap) return true;
+  if (!pastFixCap(board, task)) return false;
+  const cap = board.fixRoundCap ?? 0;
+  const stop = fixCapStop({ source, rounds: task.rejections, max: cap, openPoint: notes, taskId: task.task_id, at: now });
+  board.fixCap = stop;
+  board.updatedAt = now;
+  append(board, {
+    ts: now,
+    actor,
+    type: "fix_cap",
+    task_id: task.task_id,
+    message: `Task ${task.task_id} stopped at the fix-round cap (${stop.rounds} of ${stop.max}): the team stops for the owner.`,
+    payload: { rounds: stop.rounds, max: stop.max, source },
+  });
+  return true;
+}
+
+/** Whether one more send-back of `task` would be past the cap — `fixCapReached`'s test, recording nothing. */
+export function pastFixCap(board: TeamBoard, task: TeamTask): boolean {
+  const cap = board.fixRoundCap ?? 0;
+  return !!board.fixCap || (cap > 0 && task.rejections >= cap);
 }
 
 /**
@@ -1243,6 +1339,8 @@ export function reopenForCi(board: TeamBoard, actor: Actor, taskId: string, note
   const task = requireTask(board, taskId);
   if (task.status !== "complete") throw new Error(`Task ${taskId} is ${task.status}; only a complete task is re-offered for the CI.`);
   const now = Date.now();
+  // Past the cap the task is not offered again: the team stops for the owner.
+  if (fixCapReached(board, actor, task, "review_loop", notes, now)) return task;
   task.review = { verdict: "rejected", notes: notes.slice(0, 2_000), at: now };
   task.rejections += 1;
   task.ciReoffers += 1;
@@ -1284,6 +1382,8 @@ export function reopenForFinalReview(board: TeamBoard, actor: Actor, taskId: str
   if (actor.kind !== "system") throw new BoardAccessError(actor, "final_reopen", `Only the system re-offers a task for the final review's findings; ${describeActor(actor)} may not.`);
   const task = requireTask(board, taskId);
   if (task.status !== "complete") throw new Error(`Task ${taskId} is ${task.status}; only a complete task is re-offered for the final review's findings.`);
+  // Past the cap the task is not offered again: the team stops for the owner.
+  if (fixCapReached(board, actor, task, "team_review", notes, Date.now())) return task;
   const rounds = board.finalFixRounds ?? 0;
   if (board.finalReview?.verdict === "rejected") {
     if (rounds >= MAX_FINAL_FIX_ROUNDS) throw new Error(`A team fixes a rejected final review at most ${MAX_FINAL_FIX_ROUNDS === 1 ? "once" : `${MAX_FINAL_FIX_ROUNDS} times`}.`);
@@ -1326,6 +1426,28 @@ export function reopenAfterStop(board: TeamBoard, actor: Actor, taskId: string, 
   return task;
 }
 
+/**
+ * A task's acceptance record, replaced: the list its worker drafted, copied
+ * on when that worker settled, or what its reviewer or checker found. The
+ * system's alone — the orchestrator writes what a run answered, as it does a
+ * verdict — and only onto a task that holds a record (the owner's switch was
+ * on when it was posted). `line`, when given, goes on the log as a note.
+ */
+export function setTaskAcceptance(board: TeamBoard, actor: Actor, taskId: string, raw: RunAcceptance, line?: string): TeamTask {
+  if (actor.kind !== "system") throw new BoardAccessError(actor, "acceptance", `Only the system records a task's acceptance checks; ${describeActor(actor)} may not.`);
+  const task = requireTask(board, taskId);
+  if (!task.acceptance) throw new Error(`Task ${taskId} holds no acceptance checks.`);
+  const acceptance = parseRunAcceptance(raw);
+  if (!acceptance) throw new Error(`Task ${taskId}'s acceptance record is not one the box writes.`);
+  const now = Date.now();
+  task.acceptance = acceptance;
+  task.updated_at = now;
+  board.updatedAt = now;
+  const said = (line ?? "").trim();
+  if (said) append(board, { ts: now, actor, type: "note", task_id: taskId, message: firstLine(said, 300) });
+  return task;
+}
+
 /** The orchestrator records where the team's pull request stands — opened, checked, re-offered, merged. The system's alone. */
 export function recordTeamPr(board: TeamBoard, actor: Actor, pr: TeamPr, note: string): TeamPr {
   if (actor.kind !== "system") throw new BoardAccessError(actor, "pr", `Only the system records the team's pull request; ${describeActor(actor)} may not.`);
@@ -1337,11 +1459,13 @@ export function recordTeamPr(board: TeamBoard, actor: Actor, pr: TeamPr, note: s
 }
 
 /** A guardrail spoke: recorded, counted, never silent. */
-export function raiseAlert(board: TeamBoard, actor: Actor, reason: string, taskId?: string): void {
+export function raiseAlert(board: TeamBoard, actor: Actor, reason: string, taskId?: string, inputMissing = false): void {
   const now = Date.now();
   board.alerts += 1;
+  // A missing input's alert is counted on the board and marked on the log: a resumed team leaves it out of MAX_ALERTS (TASK-3483).
+  if (inputMissing) board.inputMissingAlerts = (board.inputMissingAlerts ?? 0) + 1;
   board.updatedAt = now;
-  append(board, { ts: now, actor, type: "alert", task_id: taskId, message: `ALERT: ${firstLine(reason, 300)}` });
+  append(board, { ts: now, actor, type: "alert", task_id: taskId, message: `ALERT: ${firstLine(reason, 300)}`, ...(inputMissing ? { payload: { input_missing: true } } : {}) });
 }
 
 /**

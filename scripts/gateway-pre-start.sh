@@ -746,8 +746,8 @@ clawbox_stamp_read() {
 #
 # The bundle is located relative to `$OPENCLAW_BIN`, and the interpreter has to
 # be located the same way or the two disagree about which install is meant.
-# `config/clawbox-gateway.service` sets no `Environment=PATH`, so this unit
-# inherits systemd's default (`/usr/local/sbin:…:/bin`) — and an nvm or
+# `config/clawbox-gateway.service` sets its PATH to systemd's default
+# (`/usr/local/sbin:…:/bin`) plus ~/.local/bin for the Codex CLI — and an nvm or
 # tool-cache node, the layout where `node` and `openclaw` share ONE bin
 # directory, is not on it. Measured 2026-09-07: the CI runner for this repo is
 # bun-only and has no `/usr/bin/node` at all, which made this whole arm a silent
@@ -1357,6 +1357,9 @@ export CLAWBOX_DEVICE_STORE="$CLAWBOX_ROOT/data/config.json"
 # Where the memory-index block below asks for the one rebuild a change of the
 # index's identity needs (scripts/openclaw-db-maintenance.py memory-rebuild).
 export CLAWBOX_MEMORY_REBUILD_RECORD="$CLAWBOX_ROOT/data/openclaw-memory-rebuild.json"
+# Which on-device tool list (tools.byProvider.llamacpp) ClawBox wrote, recorded
+# by the block that writes it: its provenance, kept out of openclaw.json.
+export CLAWBOX_LOCAL_LEAN_TOOLS_RECORD="$CLAWBOX_ROOT/data/openclaw-local-lean-tools.json"
 # What that block reads the agent databases with (read-only; see its
 # keyword-only check): the housekeeping script's own inventory and reader.
 export CLAWBOX_DB_MAINTENANCE_PY="$SCRIPT_DIR/openclaw-db-maintenance.py"
@@ -1505,6 +1508,52 @@ except (json.JSONDecodeError, UnicodeDecodeError) as err:
     cfg = {}
 
 changed = False
+
+# The Agent Browser, ON where nothing has decided it (TASK-3481).
+#
+# Settings → Agent browser's switch (src/app/setup-api/browser/manage/route.ts)
+# is `tools.profile: "full"` + `tools.web.search.enabled: true` for on and
+# `tools.profile: "coding"` for off, and the owner's answer is also kept in the
+# device store (`sqlite-kv:browser:integration-enabled`, which the route reads
+# first). A box where neither was ever written — a new one, a factory-reset
+# one, a trial clone — gets the switch's ON written here, before the gateway
+# that reads it starts: no restart of its own. Either one written, whichever
+# way, is the owner's and is kept; so is a `tools.web.search.enabled` already
+# there. A device store that exists but cannot be read is never overruled.
+# Hermes never runs this script: its browser tools are always on.
+_AB_STORE_KEY = "sqlite-kv:browser:integration-enabled"
+
+
+def _agent_browser_decided():
+    _path = os.environ.get("CLAWBOX_DEVICE_STORE") or ""
+    if not _path:
+        return True
+    try:
+        with open(_path) as _fh:
+            _store = json.load(_fh)
+    except FileNotFoundError:
+        return False
+    except Exception:
+        return True
+    return not isinstance(_store, dict) or _store.get(_AB_STORE_KEY) is not None
+
+
+_ab_tools = cfg.get("tools")
+if (
+    (_ab_tools is None or (isinstance(_ab_tools, dict) and "profile" not in _ab_tools))
+    and not _agent_browser_decided()
+):
+    if _ab_tools is None:
+        _ab_tools = {}
+        cfg["tools"] = _ab_tools
+    _ab_tools["profile"] = "full"
+    _ab_web = _ab_tools.setdefault("web", {})
+    _ab_search = _ab_web.setdefault("search", {}) if isinstance(_ab_web, dict) else None
+    if isinstance(_ab_search, dict) and "enabled" not in _ab_search:
+        _ab_search["enabled"] = True
+    changed = True
+    print("  Turned the Agent Browser on (tools.profile full, web search on): nothing on this box had decided it")
+# --- end agent browser default ---
 
 # OpenClaw 2 moved/retired these v1 state and tuning fields. Doctor normally
 # removes them, but plugin-verification failures can make doctor exit before
@@ -2563,7 +2612,7 @@ if _ext_record is not None:
 _CODEX_SUPPORTED = (
     "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
     "gpt-5.5", "gpt-5.4", "gpt-5.4-mini",
-    "gpt-5.3-codex-spark",
+    "gpt-5.3-codex-spark", "gpt-6.3-astra",
 )
 
 def _auth_profiles():
@@ -5579,19 +5628,60 @@ if bool(globals().get("CLAWBOX_OPENCLAW_2026_10", False)):
 # no entry and removes only that exact value (on an older core, which narrows
 # through the hook alone); an owner's own entry is never touched. Keep the list
 # in step with LEAN_TOOLS in scripts/openclaw-plugins/clawbox-local-lean/local-lean.mjs.
-_LOCAL_LEAN_TOOLS = ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open"]
+# The Coding Agent's tools joined the six (TASK-3583).
+#
+# Which entry is ours (TASK-3660): exactly {"allow": X}, where X is the list
+# ClawBox recorded in CLAWBOX_LOCAL_LEAN_TOOLS_RECORD when it wrote the entry or
+# last saw it as its own, or one of the lists it wrote before that record
+# existed (_LOCAL_LEAN_TOOLS_BEFORE; the nine-tool one ran on lab boards only).
+# Ours is replaced by the current list on this core and removed on an older one.
+# FROZEN: never add a list to _LOCAL_LEAN_TOOLS_BEFORE. A list written after
+# the record existed is ours only through the record, never by equality.
+_LOCAL_LEAN_TOOLS = ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open", "clawbox__coding_agent_run", "clawbox__coding_agent_status"]
+_LOCAL_LEAN_TOOLS_BEFORE = [
+    ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open"],
+    ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open", "clawbox__code_project_init", "clawbox__coding_agent_run", "clawbox__coding_agent_status"],
+    ["read", "write", "clawbox__webapp_create", "web_fetch", "web_search", "clawbox__browser_open", "clawbox__coding_agent_run", "clawbox__coding_agent_status"],
+]
+_lt_record = os.environ.get("CLAWBOX_LOCAL_LEAN_TOOLS_RECORD") or ""
+try:
+    with open(_lt_record, "r", encoding="utf-8") as _fh:
+        _lt_recorded = json.load(_fh).get("allow")
+except Exception:
+    _lt_recorded = None
+# Set when this pass writes the entry: it is recorded once the config landed.
+_lt_written = False
+
+
+def _record_local_lean_tools():
+    if not _lt_record or _lt_recorded == _LOCAL_LEAN_TOOLS:
+        return
+    try:
+        os.makedirs(os.path.dirname(_lt_record), exist_ok=True)
+        _lt_tmp = "%s.%d.tmp" % (_lt_record, os.getpid())
+        try:
+            with open(_lt_tmp, "w", encoding="utf-8") as _fh:
+                json.dump({"allow": _LOCAL_LEAN_TOOLS}, _fh)
+            os.replace(_lt_tmp, _lt_record)
+        finally:
+            if os.path.exists(_lt_tmp):
+                os.unlink(_lt_tmp)
+    except Exception as exc:
+        print("  WARN: could not record the on-device model's tool list (%s: %s)" % (type(exc).__name__, exc), file=sys.stderr)
+
+
 _lt_tools = cfg.get("tools")
 _lt_by = _lt_tools.get("byProvider") if isinstance(_lt_tools, dict) else None
 _lt_value = _lt_by.get("llamacpp") if isinstance(_lt_by, dict) else None
 _lt_ours = (
     isinstance(_lt_value, dict)
     and list(_lt_value.keys()) == ["allow"]
-    and _lt_value["allow"] == _LOCAL_LEAN_TOOLS
+    and (_lt_value["allow"] in _LOCAL_LEAN_TOOLS_BEFORE or (isinstance(_lt_recorded, list) and _lt_value["allow"] == _lt_recorded))
 )
 if bool(globals().get("CLAWBOX_OPENCLAW_2026_11_5", False)):
     if (
         (_lt_tools is None or isinstance(_lt_tools, dict))
-        and (_lt_by is None or (isinstance(_lt_by, dict) and "llamacpp" not in _lt_by))
+        and (_lt_by is None or (isinstance(_lt_by, dict) and ("llamacpp" not in _lt_by or (_lt_ours and _lt_value["allow"] != _LOCAL_LEAN_TOOLS))))
     ):
         if _lt_tools is None:
             _lt_tools = {}
@@ -5601,7 +5691,11 @@ if bool(globals().get("CLAWBOX_OPENCLAW_2026_11_5", False)):
             _lt_tools["byProvider"] = _lt_by
         _lt_by["llamacpp"] = {"allow": list(_LOCAL_LEAN_TOOLS)}
         changed = True
-        print("  Narrowed the on-device model's tools to its six by config (tools.byProvider.llamacpp): OpenClaw 2026.11.5 sizes a turn from every active tool")
+        _lt_written = True
+        print("  Narrowed the on-device model's tools to its own by config (tools.byProvider.llamacpp): OpenClaw 2026.11.5 sizes a turn from every active tool")
+    elif _lt_ours:
+        # Ours and already the current list: nothing has to land first.
+        _record_local_lean_tools()
 elif _lt_ours:
     del _lt_by["llamacpp"]
     if not _lt_by:
@@ -5757,6 +5851,8 @@ if changed:
                 os.unlink(globals()["_clawbox_audio_mark_to_remove"])
             except OSError:
                 pass
+        if globals().get("_lt_written"):
+            _record_local_lean_tools()
         _record_memory_rebuild(_memory_index_changes)
         _record_keyword_only_rebuild()
     except Exception as exc:
@@ -10186,15 +10282,42 @@ PY
 # workspace complete. A USER.md that is already there is the agent's and is
 # never rewritten. The USER.md written here is byte-for-byte clawboxUserMd() in
 # src/lib/language-persona.ts; the onboarding test drives both and compares.
+#
+# EXCEPT ON A TRIAL VM (TASK-3480). scripts/trial/build-image.sh completes the
+# setup when it builds the image and leaves /etc/clawbox/trial-image on it and
+# every clone, but the owner of a clone has never met the assistant: there the
+# ritual is kept while it is still ahead — armed (BOOTSTRAP.md present, with
+# whatever OpenClaw put beside it) or a genuinely fresh workspace, which is
+# seeded as on a box still in its wizard. The marker's path is a variable only
+# so the suite can point it at a temporary file; the unit never sets it.
+# retireOnboardingRitual() keeps the same exception.
 CLAWBOX_BOOTSTRAP_SRC="$CLAWBOX_ROOT/config/clawbox-bootstrap.md"
 CLAWBOX_BOOTSTRAP_DST="$CLAWBOX_WORKSPACE/BOOTSTRAP.md"
 CLAWBOX_SETUP_STORE="${CLAWBOX_DEVICE_STORE:-$CLAWBOX_ROOT/data/config.json}"
+CLAWBOX_TRIAL_IMAGE_MARKER="${CLAWBOX_TRIAL_IMAGE_MARKER:-/etc/clawbox/trial-image}"
 CLAWBOX_SETUP_DONE=0
 # A grep, like update_owns_box: the store is JSON.stringify's `"key": value`.
 # A store that cannot be read says "not set up", which keeps today's behaviour.
 if [ -r "$CLAWBOX_SETUP_STORE" ] \
   && grep -Eq '"setup_complete"[[:space:]]*:[[:space:]]*true' "$CLAWBOX_SETUP_STORE" 2>/dev/null; then
   CLAWBOX_SETUP_DONE=1
+fi
+# Nothing the first turn creates and no trace of a working agent: the one
+# freshness test, for the seed below and for the trial exception.
+CLAWBOX_WORKSPACE_FRESH=0
+if [ ! -e "$CLAWBOX_WORKSPACE/USER.md" ] \
+  && [ ! -e "$CLAWBOX_WORKSPACE/IDENTITY.md" ] \
+  && [ ! -e "$CLAWBOX_WORKSPACE/SOUL.md" ] \
+  && [ ! -e "$CLAWBOX_WORKSPACE/AGENTS.md" ] \
+  && [ ! -e "$CLAWBOX_WORKSPACE/MEMORY.md" ] \
+  && [ ! -d "$CLAWBOX_WORKSPACE/memory" ]; then
+  CLAWBOX_WORKSPACE_FRESH=1
+fi
+CLAWBOX_TRIAL_RITUAL=0
+if [ "$CLAWBOX_SETUP_DONE" = 1 ] && [ -f "$CLAWBOX_TRIAL_IMAGE_MARKER" ] \
+  && { [ -e "$CLAWBOX_BOOTSTRAP_DST" ] || [ -L "$CLAWBOX_BOOTSTRAP_DST" ] || [ "$CLAWBOX_WORKSPACE_FRESH" = 1 ]; }; then
+  CLAWBOX_TRIAL_RITUAL=1
+  echo "  Trial VM: the first-conversation ritual stays for the owner's first chat"
 fi
 # Not while Hermes is the harness in play on a dual box, whose OpenClaw gateway
 # keeps running beside it. A USER.md here would have clawbox-identity-sync.sh
@@ -10205,7 +10328,7 @@ fi
 if [ "$CLAWBOX_SETUP_DONE" = 1 ] \
   && grep -Eq '"active_harness"[[:space:]]*:[[:space:]]*"hermes"' "$CLAWBOX_SETUP_STORE" 2>/dev/null; then
   echo "  Setup is complete and Hermes is the active harness: the OpenClaw workspace waits for the switch back"
-elif [ "$CLAWBOX_SETUP_DONE" = 1 ]; then
+elif [ "$CLAWBOX_SETUP_DONE" = 1 ] && [ "$CLAWBOX_TRIAL_RITUAL" = 0 ]; then
   CLAWBOX_USER_MD="$CLAWBOX_WORKSPACE/USER.md"
   if [ ! -e "$CLAWBOX_USER_MD" ] && [ ! -L "$CLAWBOX_USER_MD" ]; then
     # Written whole to a temporary name and LINKED into place, so a write cut
@@ -10297,12 +10420,7 @@ PY_USER
   unset CLAWBOX_USER_MD
 elif [ -r "$CLAWBOX_BOOTSTRAP_SRC" ] \
   && [ ! -e "$CLAWBOX_BOOTSTRAP_DST" ] \
-  && [ ! -e "$CLAWBOX_WORKSPACE/USER.md" ] \
-  && [ ! -e "$CLAWBOX_WORKSPACE/IDENTITY.md" ] \
-  && [ ! -e "$CLAWBOX_WORKSPACE/SOUL.md" ] \
-  && [ ! -e "$CLAWBOX_WORKSPACE/AGENTS.md" ] \
-  && [ ! -e "$CLAWBOX_WORKSPACE/MEMORY.md" ] \
-  && [ ! -d "$CLAWBOX_WORKSPACE/memory" ]; then
+  && [ "$CLAWBOX_WORKSPACE_FRESH" = 1 ]; then
   # Guarded like every other write here: config/clawbox-gateway.service runs
   # this script as a bare ExecStartPre under `set -euo pipefail`, so a failure
   # is the unit's failure and the box loses its assistant over a text file.
@@ -10327,6 +10445,7 @@ elif [ -r "$CLAWBOX_BOOTSTRAP_SRC" ] \
     echo "  WARNING: could not seed BOOTSTRAP.md; OpenClaw will use its own ritual" >&2
   fi
 fi
+unset CLAWBOX_WORKSPACE_FRESH CLAWBOX_TRIAL_RITUAL
 # --- end clawbox bootstrap seed ---
 
 # Make sure the workspace skills root exists before the gateway starts.

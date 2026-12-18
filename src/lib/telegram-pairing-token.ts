@@ -12,8 +12,6 @@
 // The shapes cannot collide: they differ in length, and the pairing alphabet
 // (ABCDEFGHJKLMNPQRSTUVWXYZ23456789) is uppercase while request ids are hex.
 
-export const PAIRING_CODE_RE = /^[A-Z0-9]{8}$/;
-export const PAIRING_REQUEST_ID_RE = /^[0-9a-f]{16}$/;
 export const PAIRING_TOKEN_RE = /^(?:[A-Z0-9]{8}|[0-9a-f]{16})$/;
 
 /**
@@ -31,11 +29,6 @@ export function normalizePairingToken(raw: unknown): string {
 /** True when `raw` normalises to a pairing code or a Hermes request id. */
 export function isPairingToken(raw: unknown): boolean {
   return PAIRING_TOKEN_RE.test(normalizePairingToken(raw));
-}
-
-/** True when `raw` is a Hermes request id rather than a DM'd pairing code. */
-export function isPairingRequestId(raw: unknown): boolean {
-  return PAIRING_REQUEST_ID_RE.test(normalizePairingToken(raw));
 }
 
 /** Equality that survives either side arriving in the other's casing. */

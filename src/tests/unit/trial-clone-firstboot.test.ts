@@ -45,6 +45,8 @@ beforeEach(() => {
     ".openclaw/client/credentials.sqlite",
     ".openclaw/state/openclaw.sqlite",
     ".clawbox-vault/key",
+    ".config/google-chrome/Crash Reports/settings.dat",
+    ".cache/clawbox/browser.env",
   ]) {
     fs.mkdirSync(path.dirname(path.join(home, f)), { recursive: true });
     fs.writeFileSync(path.join(home, f), "x");
@@ -78,6 +80,12 @@ describe("clone-firstboot.sh --wipe (TASK-3117)", () => {
     for (const f of ["clawbox/data/.session-secret", ".openclaw/client/credentials.sqlite", ".openclaw/state/openclaw.sqlite", ".clawbox-vault"]) {
       expect(exists(f), f).toBe(false);
     }
+  });
+
+  it("removes Google Chrome's own config directory and keeps the browser the image selected (TASK-3481)", () => {
+    expect(wipe().status).toBe(0);
+    expect(exists(".config/google-chrome")).toBe(false);
+    expect(exists(".cache/clawbox/browser.env")).toBe(true);
   });
 
   it("fails when the credential store cannot be removed beside its state database, and a retry finishes it", () => {

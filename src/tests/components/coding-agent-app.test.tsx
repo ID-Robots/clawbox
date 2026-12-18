@@ -293,6 +293,10 @@ function stubFetch(
       // The route answers the whole status, re-read after the change.
       return json(payload());
     }
+    if (url === "/setup-api/coding-agent/claude-install" && init?.method === "POST") {
+      posts.push({ url, body: null });
+      return json(payload());
+    }
     if (url === "/setup-api/coding-agent/run" && init?.method === "POST") {
       posts.push({ url, body: JSON.parse(String(init.body)) });
       // The started run is in the listing from the next poll on, as the
@@ -758,6 +762,224 @@ describe("CodingAgentApp", () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  /**
+   * A box whose `claude` went missing installs it again by itself (TASK-3412):
+   * one calm line while that runs, re-read until it is done, and after a
+   * failed attempt why, with a Retry.
+   */
+  describe("a box installing a missing claude again", () => {
+    const INSTALLING = {
+      ...NOT_READY,
+      claudeRepair: { state: "installing" as const },
+      problems: ["Installing the coding tool (Claude Code) on this ClawBox, about a minute. Try again once it is done."],
+    };
+    const FAILED = {
+      ...NOT_READY,
+      claudeRepair: { state: "failed" as const, reason: "download" as const, retryAt: Date.now() + 300_000 },
+      problems: ["The coding tool (Claude Code) could not be installed on this ClawBox: the installer could not be downloaded."],
+    };
+    const statusReads = () => vi.mocked(globalThis.fetch).mock.calls
+      .filter(([input]) => input.toString().startsWith("/setup-api/coding-agent/status")).length;
+    const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+
+    it("says it is installing the coding tool, in one calm line and nothing else", async () => {
+      stubFetch({ enabled: true, readiness: INSTALLING as typeof NOT_READY });
+      render(<CodingAgentApp />);
+      const row = await screen.findByTestId("coding-agent-claude-installing");
+      expect(within(row).getByRole("status").textContent).toBe(t("codingAgent.claudeInstalling"));
+      expect(screen.queryByTestId("coding-agent-readiness-line")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(document.body.textContent).not.toContain("sudo bash install.sh");
+    });
+
+    it("re-reads the status meanwhile, and the line goes once claude is back", async () => {
+      vi.useFakeTimers();
+      try {
+        const box = { enabled: true, readiness: INSTALLING as typeof NOT_READY };
+        stubFetch(box);
+        render(<CodingAgentApp />);
+        await advance(50);
+        expect(screen.getByTestId("coding-agent-claude-installing")).toBeInTheDocument();
+        const mounted = statusReads();
+
+        await advance(5_000);
+        expect(statusReads()).toBe(mounted + 1);
+
+        box.readiness = READY;
+        await advance(5_000);
+        expect(screen.queryByTestId("coding-agent-claude-installing")).toBeNull();
+        expect(screen.queryByTestId("coding-agent-readiness-line")).toBeNull();
+
+        const settled = statusReads();
+        await advance(60_000);
+        expect(statusReads()).toBe(settled);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("after a failed attempt says why, and Retry asks the box to try now", async () => {
+      stubFetch({ enabled: true, readiness: FAILED as typeof NOT_READY });
+      render(<CodingAgentApp />);
+      const line = await screen.findByTestId("coding-agent-readiness-line");
+      expect(line.textContent).toBe(t("codingAgent.notReady", {
+        what: `${t("codingAgent.claudeCode")} · ${t("codingAgent.claudeInstallFailed", { reason: t("codingAgent.claudeInstallReasonDownload") })}`,
+      }));
+      expect(screen.queryByTestId("coding-agent-claude-installing")).toBeNull();
+      fireEvent.click(screen.getByTestId("coding-agent-claude-retry"));
+      await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/coding-agent/claude-install", body: null }));
+    });
+
+    it("reads the status again once the backoff is over, so the box's next attempt starts and shows", async () => {
+      vi.useFakeTimers();
+      try {
+        const box = { enabled: true, readiness: { ...FAILED, claudeRepair: { ...FAILED.claudeRepair, retryAt: Date.now() + 60_000 } } as typeof NOT_READY };
+        stubFetch(box);
+        render(<CodingAgentApp />);
+        await advance(50);
+        const mounted = statusReads();
+        await advance(50_000);
+        expect(statusReads()).toBe(mounted);
+
+        box.readiness = INSTALLING as typeof NOT_READY;
+        await advance(20_000);
+        expect(statusReads()).toBeGreaterThan(mounted);
+        expect(screen.getByTestId("coding-agent-claude-installing")).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("asks again a beat later when the read past the backoff fails, one read a beat, until one answers", async () => {
+      vi.useFakeTimers();
+      try {
+        const box = { enabled: true, readiness: { ...FAILED, claudeRepair: { ...FAILED.claudeRepair, retryAt: Date.now() + 60_000 } } as typeof NOT_READY };
+        stubFetch(box);
+        const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+        let statusFails = 0;
+        vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+          if (statusFails > 0 && input.toString().startsWith("/setup-api/coding-agent/status")) {
+            statusFails -= 1;
+            throw new TypeError("Failed to fetch");
+          }
+          return answer(input, init);
+        });
+        render(<CodingAgentApp />);
+        await advance(50);
+        const mounted = statusReads();
+
+        // The read past `retryAt` fails: the connection dropped.
+        statusFails = 1;
+        await advance(65_000);
+        expect(statusFails).toBe(0);
+        expect(statusReads()).toBe(mounted + 1);
+
+        // Nothing else happens on the page, and it asks again a beat later:
+        // one read, not two.
+        box.readiness = INSTALLING as typeof NOT_READY;
+        await advance(5_000);
+        expect(statusReads()).toBe(mounted + 2);
+        expect(screen.getByTestId("coding-agent-claude-installing")).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("gives up a read past the backoff that never answers after half a minute, then asks again", async () => {
+      vi.useFakeTimers();
+      try {
+        const box = { enabled: true, readiness: { ...FAILED, claudeRepair: { ...FAILED.claudeRepair, retryAt: Date.now() + 60_000 } } as typeof NOT_READY };
+        stubFetch(box);
+        const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+        let statusHangs = 0;
+        vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+          if (statusHangs > 0 && input.toString().startsWith("/setup-api/coding-agent/status")) {
+            statusHangs -= 1;
+            // A box that never answers: as with a real fetch, only the caller's abort ends it.
+            return new Promise<Response>((_, reject) => {
+              init?.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")));
+            });
+          }
+          return answer(input, init);
+        });
+        render(<CodingAgentApp />);
+        await advance(50);
+        const mounted = statusReads();
+
+        // The read past `retryAt` never answers; the beats meanwhile add none behind it.
+        statusHangs = 1;
+        await advance(65_000);
+        expect(statusHangs).toBe(0);
+        expect(statusReads()).toBe(mounted + 1);
+        await advance(25_000);
+        expect(statusReads()).toBe(mounted + 1);
+
+        // Half a minute after it went out it is given up, with nothing on the
+        // page, and the next beat asks again.
+        box.readiness = INSTALLING as typeof NOT_READY;
+        await advance(10_000);
+        expect(statusReads()).toBeGreaterThan(mounted + 1);
+        expect(screen.getByTestId("coding-agent-claude-installing")).toBeInTheDocument();
+        expect(document.body.textContent).not.toContain(t("codingAgent.loadFailed"));
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("asks again a beat later when a hidden page's read on the way back fails", async () => {
+      vi.useFakeTimers();
+      let visibility = "visible";
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+      try {
+        const box = { enabled: true, readiness: { ...FAILED, claudeRepair: { ...FAILED.claudeRepair, retryAt: Date.now() + 60_000 } } as typeof NOT_READY };
+        stubFetch(box);
+        const answer = vi.mocked(globalThis.fetch).getMockImplementation()!;
+        let statusFails = 0;
+        vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+          if (statusFails > 0 && input.toString().startsWith("/setup-api/coding-agent/status")) {
+            statusFails -= 1;
+            throw new TypeError("Failed to fetch");
+          }
+          return answer(input, init);
+        });
+        render(<CodingAgentApp />);
+        await advance(50);
+
+        // Hidden when the backoff ends: it reads nothing.
+        visibility = "hidden";
+        act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+        const hidden = statusReads();
+        await advance(70_000);
+        expect(statusReads()).toBe(hidden);
+
+        // Back in view, its one read fails: the connection dropped.
+        statusFails = 1;
+        visibility = "visible";
+        act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+        await advance(50);
+        expect(statusFails).toBe(0);
+        expect(statusReads()).toBe(hidden + 1);
+
+        // Nothing else happens on the page, and it asks again a beat later.
+        box.readiness = INSTALLING as typeof NOT_READY;
+        await advance(5_000);
+        expect(statusReads()).toBe(hidden + 2);
+        expect(screen.getByTestId("coding-agent-claude-installing")).toBeInTheDocument();
+      } finally {
+        delete (document as unknown as Record<string, unknown>).visibilityState;
+        vi.useRealTimers();
+      }
+    });
+
+    it("offers no Retry on a box that predates the install, whose claude is just missing", async () => {
+      stubFetch({ enabled: true, readiness: NOT_READY });
+      render(<CodingAgentApp />);
+      const line = await screen.findByTestId("coding-agent-readiness-line");
+      expect(line.textContent).toBe(t("codingAgent.notReady", { what: `${t("codingAgent.claudeCode")} · ${t("codingAgent.missing")}` }));
+      expect(screen.queryByTestId("coding-agent-claude-retry")).toBeNull();
     });
   });
 
@@ -1898,7 +2120,7 @@ describe("the summary and the report", () => {
     expect(summary.textContent).not.toContain("**");
   });
 
-  it("keeps agent-written HTML as text, and sends links to a new tab", async () => {
+  it("drops hostile agent-written HTML, and sends links to a new tab", async () => {
     stubFetch({ enabled: true, readiness: READY }, [{ ...RUN, summary: REPORT }], { projects: [SITE_PROJECT] });
     render(<CodingAgentApp />);
     await openDetails();
@@ -1906,7 +2128,7 @@ describe("the summary and the report", () => {
     expect(summary.querySelector("script")).toBeNull();
     expect(summary.querySelector("[onerror]")).toBeNull();
     expect(summary.querySelector("img")).toBeNull();
-    expect(summary.textContent).toContain("<img src=x onerror=alert(1)>");
+    expect(summary.textContent).not.toContain("alert(1)");
     expect(summary.querySelector("table")).not.toBeNull();
     const link = summary.querySelector("a");
     expect(link).toHaveAttribute("href", "https://example.com/docs");
@@ -1926,10 +2148,10 @@ describe("the summary and the report", () => {
     await waitFor(() => expect(summary).toHaveAttribute("data-source", "report"));
     expect(summary.querySelector("h2")?.textContent).toBe("What I built");
     expect(summary.querySelector("table")).not.toBeNull();
-    // Agent-written HTML in the report is text on the page, never an element.
+    // A script or an event handler in the report never reaches the page.
     expect(summary.querySelector("script")).toBeNull();
     expect(summary.querySelector("[onerror]")).toBeNull();
-    expect(summary.textContent).toContain("<script>alert(1)</script>");
+    expect(summary.textContent).not.toContain("alert(1)");
     expect(summary.textContent).not.toContain("Short.");
     // The files stay plain links to the route.
     expect(screen.getByRole("link", { name: "tests.txt" })).toHaveAttribute("href", expect.stringContaining("file=tests.txt"));
@@ -2602,6 +2824,8 @@ describe("CodingAgentApp — the run page's honesty", () => {
       // …and the chip counts the rounds rather than the checks while the loop
       // owns the pull request.
       expect(screen.getByTestId(`coding-agent-pr-${RUN.id}`).textContent).toContain("Review 1/3");
+      // No cap card on a change the cap never stopped (TASK-3448).
+      expect(screen.queryByTestId("coding-agent-fix-cap")).toBeNull();
     });
 
     it("says plainly that three rounds did not clear it, rather than only 'needs you'", async () => {
@@ -2614,6 +2838,40 @@ describe("CodingAgentApp — the run page's honesty", () => {
       expect(card).toHaveAttribute("data-state", "needs_owner");
       expect(within(card).getByTestId("coding-agent-review-detail").textContent).toBe(detail);
       expect(card.textContent).toContain(translations.en["codingAgent.reviewState.needsOwner"]);
+    });
+
+    it("shows where the fix-round cap stopped the change: the count, the reason and the three choices (TASK-3448)", async () => {
+      const detail = "2 review rounds did not clear it — still open: 1 failing check. Your call: one more round, accept it as it is, or stop.";
+      await openReviewedRun({
+        ...reviewing({ state: "needs_owner", round: 2, maxRounds: 2, detail }),
+        pr: { ...reviewing().pr, phase: "blocked", detail, endedAt: started + 5000 },
+        fixRounds: {
+          used: 2, max: 2, bySource: { review_loop: 2 },
+          stop: { source: "review_loop", rounds: 2, max: 2, openPoint: "Still open: 1 failing check.", taskId: null, at: started + 5000 },
+        },
+      });
+      const card = screen.getByTestId("coding-agent-fix-cap");
+      expect(card).toHaveAttribute("data-source", "review_loop");
+      expect(card.textContent).toContain(translations.en["codingAgent.fixCap.title"]);
+      expect(card.textContent).toContain(translations.en["codingAgent.reviewState.needsOwner"]);
+      expect(within(card).getByTestId("coding-agent-fix-cap-count").textContent).toBe("2 of 2 fix rounds used");
+      expect(within(card).getByTestId("coding-agent-fix-cap-reason").textContent).toBe(translations.en["codingAgent.fixCap.source.reviewLoop"]);
+      expect(within(card).getByTestId("coding-agent-fix-cap-choices").textContent).toBe(translations.en["codingAgent.fixCap.choices"]);
+      // The loop's own card still carries the sentence the assistant relays.
+      expect(within(screen.getByTestId("coding-agent-review")).getByTestId("coding-agent-review-detail").textContent).toBe(detail);
+    });
+
+    it("shows a stop a finish step caused on a run with no review loop (TASK-3448)", async () => {
+      await openReviewedRun({
+        ...RUN,
+        fixRounds: {
+          used: 1, max: 1, bySource: { finish_step: 1 },
+          stop: { source: "finish_step", rounds: 1, max: 1, openPoint: "The build step failed.", taskId: null, at: started + 5000 },
+        },
+      });
+      const card = screen.getByTestId("coding-agent-fix-cap");
+      expect(within(card).getByTestId("coding-agent-fix-cap-count").textContent).toBe("1 of 1 fix rounds used");
+      expect(within(card).getByTestId("coding-agent-fix-cap-reason").textContent).toBe(translations.en["codingAgent.fixCap.source.finishStep"]);
     });
 
     it("shows a pull request the loop cleared as green and ready, not as a problem", async () => {
@@ -2864,6 +3122,276 @@ describe("CodingAgentApp — the run page's honesty", () => {
       const page = await openRun(byPr.id);
       expect(within(page).getByTestId("coding-agent-deliverable-what"))
         .toHaveTextContent(translations.en["codingAgent.deliverablePr"]);
+    });
+  });
+
+  /**
+   * The checks that define done (src/lib/coding-acceptance.ts): each one with
+   * its evidence kind and the checker's result and evidence, beside the
+   * deliverable; the owner edits the list through the acceptance route while
+   * the checker has not looked yet; a run without a record looks as before.
+   */
+  describe("the acceptance checks", () => {
+    const LIST = {
+      minFiles: 3,
+      given: false,
+      checks: [
+        { id: "c1", text: "npm test passes", evidence: "test", origin: "agent" },
+        { id: "c2", text: "The home page shows the dark mode toggle", evidence: "screenshot", origin: "agent" },
+        { id: "c3", text: "curl /health answers ok", evidence: "command", origin: "agent" },
+      ],
+      state: "ready",
+      results: [] as { id: string; result: string; evidence: string; checkedAt: number }[],
+      rounds: 0,
+      fixRounds: 0,
+      checkerRunId: null as string | null,
+      checkedAt: null as number | null,
+      note: null as string | null,
+      chain: null,
+      checkout: null,
+    };
+
+    async function openRun(id: string) {
+      render(<CodingAgentApp />);
+      await openRuns();
+      fireEvent.click(await screen.findByTestId(`coding-agent-details-${id}`));
+      return screen.findByTestId("coding-agent-run-page");
+    }
+
+    it("draws nothing for a run without a list, so its page is what it was", async () => {
+      stubFetch({ enabled: true, readiness: READY }, [{ ...RUN, acceptance: null }], { projects: [SITE_PROJECT] });
+      const page = await openRun(RUN.id);
+      expect(within(page).queryByTestId("coding-agent-acceptance")).toBeNull();
+    });
+
+    it("shows each check's evidence kind, result and the checker's evidence, a screenshot it filed, the fix round and the checker", async () => {
+      const at = Date.now();
+      const failed = {
+        ...RUN,
+        id: "run-acc00001",
+        status: "gave_up",
+        resumable: true,
+        deliverable: { kind: "paths", paths: ["app.js"] },
+        deliverableCheck: { ok: true, missing: null, checkedAt: at },
+        acceptance: {
+          ...LIST,
+          state: "failed",
+          rounds: 2,
+          fixRounds: 1,
+          checkerRunId: "run-checker2",
+          checkedAt: at,
+          results: [
+            { id: "c1", result: "pass", evidence: "npm test: 12 passed", checkedAt: at },
+            { id: "c2", result: "fail", evidence: "No toggle on the page; saved home.png", checkedAt: at },
+            { id: "c3", result: "unverified", evidence: "Nothing listens on the port", checkedAt: at },
+            { id: "deliverable", result: "pass", evidence: "app.js is there", checkedAt: at },
+          ],
+        },
+      };
+      const checker = {
+        ...RUN, id: "run-checker2", acceptanceOf: "run-acc00001", task: "Acceptance check of run-acc00001. Check each of these",
+        artifacts: [{ name: "home.png", bytes: 2048, kind: "image" }],
+      };
+      stubFetch({ enabled: true, readiness: READY }, [checker, failed], { projects: [SITE_PROJECT] });
+      const page = await openRun(failed.id);
+      const card = within(page).getByTestId("coding-agent-acceptance");
+      expect(card).toHaveAttribute("data-state", "failed");
+      expect(within(card).getByTestId("coding-agent-acceptance-state")).toHaveTextContent(t("codingAgent.acceptanceStateFailed"));
+      const c1 = within(card).getByTestId("coding-agent-acceptance-check-c1");
+      expect(c1).toHaveAttribute("data-result", "pass");
+      expect(c1).toHaveTextContent("npm test passes");
+      expect(within(c1).getByTestId("coding-agent-acceptance-evidence-c1")).toHaveTextContent(t("codingAgent.acceptanceEvidenceTest"));
+      expect(c1).toHaveTextContent(t("codingAgent.acceptanceResultPass"));
+      expect(within(c1).getByTestId("coding-agent-acceptance-found-c1")).toHaveTextContent(t("codingAgent.acceptanceCheckerSaid", { evidence: "npm test: 12 passed" }));
+      const c2 = within(card).getByTestId("coding-agent-acceptance-check-c2");
+      expect(c2).toHaveAttribute("data-result", "fail");
+      expect(within(c2).getByTestId("coding-agent-acceptance-evidence-c2")).toHaveTextContent(t("codingAgent.acceptanceEvidenceScreenshot"));
+      // The screenshot the evidence names, from the checker's own evidence folder.
+      expect(within(c2).getByTestId("coding-agent-acceptance-shot-c2"))
+        .toHaveAttribute("href", "/setup-api/coding-agent/artifacts?runId=run-checker2&file=home.png");
+      const c3 = within(card).getByTestId("coding-agent-acceptance-check-c3");
+      expect(c3).toHaveAttribute("data-result", "unverified");
+      expect(c3).toHaveTextContent(t("codingAgent.acceptanceResultUnverified"));
+      // No picture named, no link.
+      expect(within(c3).queryByTestId("coding-agent-acceptance-shot-c3")).toBeNull();
+      // The deliverable, judged by the box, is one of the rows.
+      expect(within(card).getByTestId("coding-agent-acceptance-check-deliverable")).toHaveTextContent(t("codingAgent.acceptanceDeliverable"));
+      expect(within(card).getByTestId("coding-agent-acceptance-fix-rounds")).toHaveTextContent(t("codingAgent.acceptanceFixRounds", { n: 1 }));
+      const chip = within(card).getByTestId("coding-agent-acceptance-checker");
+      expect(chip).toHaveTextContent(t("codingAgent.acceptanceCheckedBy", { id: "run-checker2" }));
+      expect(chip.tagName).toBe("BUTTON");
+      // A settled run's list is not the owner's to edit any more.
+      expect(within(card).queryByTestId("coding-agent-acceptance-edit")).toBeNull();
+    });
+
+    it("links a screenshot its checker filed when both runs came in through Show older", async () => {
+      const at = RUN.startedAt - 120_000;
+      const builder = {
+        ...RUN, id: "run-acc0000c", status: "gave_up", resumable: true, startedAt: at,
+        acceptance: {
+          ...LIST, state: "failed", rounds: 1, checkerRunId: "run-checker4", checkedAt: at,
+          results: [
+            { id: "c1", result: "pass", evidence: "npm test: 12 passed", checkedAt: at },
+            { id: "c2", result: "fail", evidence: "No toggle on the page; saved home.png", checkedAt: at },
+            { id: "c3", result: "pass", evidence: "ok", checkedAt: at },
+          ],
+        },
+      };
+      const checker = {
+        ...RUN, id: "run-checker4", acceptanceOf: "run-acc0000c", startedAt: at + 1_000, task: "Acceptance check of run-acc0000c. Check each of these",
+        artifacts: [{ name: "home.png", bytes: 2048, kind: "image" }],
+      };
+      stubFetch({ enabled: true, readiness: READY }, [RUN], { projects: [SITE_PROJECT], older: [checker, builder] });
+      render(<CodingAgentApp />);
+      await openRuns();
+      fireEvent.click(screen.getByTestId("coding-agent-show-older"));
+      fireEvent.click(await screen.findByTestId(`coding-agent-details-${builder.id}`));
+      const page = await screen.findByTestId("coding-agent-run-page");
+      const c2 = within(within(page).getByTestId("coding-agent-acceptance")).getByTestId("coding-agent-acceptance-check-c2");
+      expect(within(c2).getByTestId("coding-agent-acceptance-shot-c2")).toHaveAttribute("href", expect.stringContaining("run-checker4"));
+    });
+
+    it("says it in one quiet line when every check passed, like a met deliverable", async () => {
+      const at = Date.now();
+      const passed = {
+        ...RUN,
+        id: "run-acc00002",
+        acceptance: {
+          ...LIST, state: "passed", rounds: 1, checkerRunId: "run-checker3", checkedAt: at,
+          results: LIST.checks.map((c) => ({ id: c.id, result: "pass", evidence: "ok", checkedAt: at })),
+        },
+      };
+      stubFetch({ enabled: true, readiness: READY }, [passed], { projects: [SITE_PROJECT] });
+      const page = await openRun(passed.id);
+      const line = within(page).getByTestId("coding-agent-acceptance");
+      expect(line.tagName).toBe("P");
+      expect(line).toHaveAttribute("data-state", "passed");
+      expect(within(line).getByTestId("coding-agent-acceptance-verdict")).toHaveTextContent(t("codingAgent.acceptanceAllPassed", { n: 3 }));
+      expect(within(line).queryByTestId("coding-agent-acceptance-checks")).toBeNull();
+    });
+
+    it("says why a drafted list was not checked: the run was below the owner's size", async () => {
+      const small = { ...RUN, id: "run-acc00003", filesTouched: ["index.html"], acceptance: { ...LIST } };
+      stubFetch({ enabled: true, readiness: READY }, [small], { projects: [SITE_PROJECT] });
+      const page = await openRun(small.id);
+      const card = within(page).getByTestId("coding-agent-acceptance");
+      expect(within(card).getByTestId("coding-agent-acceptance-state")).toHaveTextContent(t("codingAgent.acceptanceStateUnchecked"));
+      expect(within(card).getByTestId("coding-agent-acceptance-why")).toHaveTextContent(t("codingAgent.acceptanceBelowSize", { files: 1, min: 3 }));
+      expect(within(card).getByTestId("coding-agent-acceptance-check-c1")).toHaveAttribute("data-result", "pending");
+    });
+
+    it("says why a list was not checked in the record's own words", async () => {
+      const stopped = {
+        ...RUN, id: "run-acc00004", status: "stopped",
+        acceptance: { ...LIST, given: true, state: "unchecked", note: "the run was stopped first" },
+      };
+      stubFetch({ enabled: true, readiness: READY }, [stopped], { projects: [SITE_PROJECT] });
+      const page = await openRun(stopped.id);
+      const card = within(page).getByTestId("coding-agent-acceptance");
+      expect(card).toHaveAttribute("data-state", "unchecked");
+      expect(within(card).getByTestId("coding-agent-acceptance-why")).toHaveTextContent(t("codingAgent.acceptanceNotChecked", { reason: "the run was stopped first" }));
+    });
+
+    it("opens a fresh editor for each run: one run's unsaved edit never carries over to another run's list", async () => {
+      const a = { ...RUN, id: "run-acc0000a", status: "running", completedAt: null, acceptance: { ...LIST } };
+      const b = {
+        ...RUN, id: "run-acc0000b", status: "running", completedAt: null,
+        acceptance: { ...LIST, checks: [{ id: "c1", text: "the CLI prints its version", evidence: "command", origin: "agent" }] },
+      };
+      stubFetch({ enabled: true, readiness: READY }, [a, b], { projects: [SITE_PROJECT] });
+      const page = await openRun(a.id);
+      fireEvent.click(within(within(page).getByTestId("coding-agent-acceptance")).getByTestId("coding-agent-acceptance-edit"));
+      fireEvent.change(within(page).getByRole("textbox", { name: t("codingAgent.acceptanceCheckLabel", { n: 1 }) }), { target: { value: "an edit made on run A" } });
+      act(() => { window.dispatchEvent(new CustomEvent(OPEN_CODING_RUN_EVENT, { detail: { runId: b.id } })); });
+      await waitFor(() => expect(screen.getByTestId("coding-agent-run-page")).toHaveTextContent("run-acc0000b"));
+      const card = within(screen.getByTestId("coding-agent-run-page")).getByTestId("coding-agent-acceptance");
+      expect(within(card).queryByTestId("coding-agent-acceptance-editor")).toBeNull();
+      expect(card).toHaveTextContent("the CLI prints its version");
+      expect(card).not.toHaveTextContent("an edit made on run A");
+    });
+
+    it("lets the owner edit the list of a running run its checker has not looked at, saved through the acceptance route", async () => {
+      let live = {
+        ...RUN, id: "run-acc00005", status: "running", completedAt: null,
+        acceptance: { ...LIST },
+      };
+      stubFetch({ enabled: true, readiness: READY }, [live], { projects: [SITE_PROJECT] });
+      const real = globalThis.fetch as typeof fetch;
+      const sent: unknown[] = [];
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+        const url = input.toString();
+        if (url === "/setup-api/coding-agent/acceptance" && init?.method === "POST") {
+          const body = JSON.parse(String(init.body)) as { runId: string; checks: { text: string; evidence: string }[] };
+          sent.push(body);
+          if (body.checks.some((c) => c.text.includes("\u0007"))) {
+            return json({ error: "Each acceptance check is one line of at most 300 characters.", kind: "invalid", code: "bad_text" }, 400);
+          }
+          live = { ...live, acceptance: { ...LIST, given: true, checks: body.checks.map((c, i) => ({ id: `c${i + 1}`, text: c.text, evidence: c.evidence, origin: "owner" })) } };
+          return json({ ok: true, run: live });
+        }
+        if (url.startsWith("/setup-api/coding-agent/runs")) return json({ runs: [live] });
+        return real(input, init);
+      }));
+      const page = await openRun(live.id);
+      const card = within(page).getByTestId("coding-agent-acceptance");
+      fireEvent.click(within(card).getByTestId("coding-agent-acceptance-edit"));
+      const editor = within(card).getByTestId("coding-agent-acceptance-editor");
+      expect((within(editor).getByRole("textbox", { name: t("codingAgent.acceptanceCheckLabel", { n: 1 }) }) as HTMLInputElement).value).toBe("npm test passes");
+      // Edit one, remove one, add one with its own evidence kind.
+      fireEvent.change(within(editor).getByRole("textbox", { name: t("codingAgent.acceptanceCheckLabel", { n: 1 }) }), { target: { value: "npm test passes with no skipped tests" } });
+      fireEvent.click(within(editor).getByTestId("coding-agent-acceptance-edit-remove-2"));
+      fireEvent.click(within(editor).getByTestId("coding-agent-acceptance-edit-add"));
+      fireEvent.change(within(editor).getByRole("textbox", { name: t("codingAgent.acceptanceCheckLabel", { n: 3 }) }), { target: { value: "README.md names the toggle" } });
+      fireEvent.change(within(editor).getByRole("combobox", { name: t("codingAgent.acceptanceEvidenceLabel", { n: 3 }) }), { target: { value: "file" } });
+      fireEvent.click(within(editor).getByTestId("coding-agent-acceptance-edit-save"));
+      await waitFor(() => expect(sent).toHaveLength(1));
+      expect(sent[0]).toEqual({
+        runId: "run-acc00005",
+        checks: [
+          { text: "npm test passes with no skipped tests", evidence: "test" },
+          { text: "The home page shows the dark mode toggle", evidence: "screenshot" },
+          { text: "README.md names the toggle", evidence: "file" },
+        ],
+      });
+      // The list is re-read and drawn as the box now holds it.
+      await waitFor(() => expect(within(screen.getByTestId("coding-agent-acceptance")).queryByTestId("coding-agent-acceptance-editor")).toBeNull());
+      await waitFor(() => expect(screen.getByTestId("coding-agent-acceptance-check-c3")).toHaveTextContent("README.md names the toggle"));
+
+      // A refusal is shown in the owner's words, by its code, and the editor stays open.
+      fireEvent.click(screen.getByTestId("coding-agent-acceptance-edit"));
+      fireEvent.change(screen.getByRole("textbox", { name: t("codingAgent.acceptanceCheckLabel", { n: 1 }) }), { target: { value: "bell \u0007 here" } });
+      fireEvent.click(screen.getByTestId("coding-agent-acceptance-edit-save"));
+      expect(await screen.findByTestId("coding-agent-acceptance-error")).toHaveTextContent(t("codingAgent.acceptanceRefusedBadText"));
+      expect(screen.getByTestId("coding-agent-acceptance-editor")).toBeInTheDocument();
+    });
+
+    it("offers no editor once the checker is at work, and names the checker", async () => {
+      const checking = {
+        ...RUN, id: "run-acc00006", status: "running", completedAt: null,
+        acceptance: { ...LIST, state: "checking", rounds: 1, checkerRunId: "run-checker6" },
+      };
+      stubFetch({ enabled: true, readiness: READY }, [checking], { projects: [SITE_PROJECT] });
+      const page = await openRun(checking.id);
+      const card = within(page).getByTestId("coding-agent-acceptance");
+      expect(within(card).getByTestId("coding-agent-acceptance-state")).toHaveTextContent(t("codingAgent.acceptanceStateChecking"));
+      expect(within(card).queryByTestId("coding-agent-acceptance-edit")).toBeNull();
+      // Not on the box any more: plain text, not a button.
+      expect(within(card).getByTestId("coding-agent-acceptance-checker").tagName).toBe("SPAN");
+    });
+
+    it("titles the checker's own run as its run's follow-up, the way a review pass is", async () => {
+      const checked = { ...RUN, id: "run-acc00007" };
+      const checker = { ...RUN, id: "run-checker7", acceptanceOf: "run-acc00007", task: "Acceptance check of run-acc00007. Check each of these against the finished work" };
+      stubFetch({ enabled: true, readiness: READY }, [checker, checked], { projects: [SITE_PROJECT] });
+      render(<CodingAgentApp />);
+      await openRuns();
+      expect(await screen.findByText(t("codingAgent.acceptanceCheckTitle", { id: "run-acc00007" }))).toBeInTheDocument();
+      expect(screen.queryByText(/Check each of these/)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("coding-agent-details-run-checker7"));
+      const page = await screen.findByTestId("coding-agent-run-page");
+      const chip = within(page).getByTestId("coding-agent-acceptance-of");
+      expect(chip).toHaveTextContent(t("codingAgent.acceptanceCheckOf", { id: "run-acc00007" }));
+      expect(chip.tagName).toBe("BUTTON");
     });
   });
 

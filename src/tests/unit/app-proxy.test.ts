@@ -67,15 +67,6 @@ afterEach(() => {
 });
 
 describe("the path and the request", () => {
-  it("reads the id out of /apps/<id>/… and refuses anything else", () => {
-    expect(lib.parseAppProxyPath("/apps/tinder-clone/")).toEqual({ id: "tinder-clone", rest: "/" });
-    expect(lib.parseAppProxyPath("/apps/tinder-clone/api/x")).toEqual({ id: "tinder-clone", rest: "/api/x" });
-    expect(lib.parseAppProxyPath("/apps/tinder-clone")).toEqual({ id: "tinder-clone", rest: "" });
-    expect(lib.parseAppProxyPath("/apps/")).toBeNull();
-    expect(lib.parseAppProxyPath("/apps/../etc")).toBeNull();
-    expect(lib.parseAppProxyPath("/setup-api/apps/icon/x")).toBeNull();
-  });
-
   it("tells a document from the requests a document makes", () => {
     expect(lib.isDocumentRequest(new Headers({ "sec-fetch-dest": "document" }))).toBe(true);
     expect(lib.isDocumentRequest(new Headers({ "sec-fetch-dest": "iframe" }))).toBe(true);

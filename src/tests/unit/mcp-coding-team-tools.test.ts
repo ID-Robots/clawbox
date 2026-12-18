@@ -157,6 +157,23 @@ describe("coding_team_run", () => {
 });
 
 describe("coding_team_status", () => {
+  it("says a team the fix-round cap stopped needs the user, with the count, the open point and the choices (TASK-3448)", async () => {
+    const capped = {
+      ...TEAM,
+      status: "stopped",
+      fixCap: { source: "team_review", rounds: 1, max: 1, openPoint: "No <title>.", taskId: "t1", at: 1 },
+    };
+    apiGet.mockResolvedValueOnce({ team: capped });
+    const text = await ok("coding_team_status", { team_id: TEAM.id, log: 0, wait_seconds: 0 });
+    expect(text).toContain("[fix rounds — needs_owner]");
+    expect(text).toContain("1 of 1 fix rounds used (last: team review, task t1)");
+    expect(text).toContain("one more round, accept it as it is, or stop");
+    // Not the owner's stop: the user decides what happens next, and is told so.
+    expect(text).not.toContain("The owner stopped this team");
+    apiGet.mockResolvedValueOnce({ teams: [capped] });
+    expect(JSON.parse(await ok("coding_team_status", { log: 0 }))[0].stopped_by).toMatch(/^the fix-round cap/);
+  });
+
   it("lists recent teams without an id, and says so when there are none", async () => {
     apiGet.mockResolvedValueOnce({ teams: [] });
     expect(await ok("coding_team_status", { log: 0 })).toMatch(/no coding teams/);
@@ -179,6 +196,35 @@ describe("coding_team_status", () => {
     expect(await ok("coding_team_status", { team_id: TEAM.id, log: 0 })).toMatch(/Summarise the task results/);
     apiGet.mockResolvedValueOnce({ team: { ...TEAM, status: "failed", error: "Tasks t2 failed." } });
     expect(await ok("coding_team_status", { team_id: TEAM.id, log: 0 })).toMatch(/failed — Tasks t2 failed\./);
+  });
+
+  it("shows a task's acceptance checks under it — each check, its result and the checker's evidence — and nothing for a task without a list", async () => {
+    const at = 1_700_000_002_000;
+    const acceptance = {
+      minFiles: 3, given: false, state: "failed", rounds: 1, fixRounds: 1, checkerRunId: "run-00000009", checkedAt: at, note: null, chain: null, checkout: null,
+      checks: [
+        { id: "c1", text: "index.html loads with no console errors", evidence: "screenshot", origin: "agent" },
+        { id: "c2", text: "npm test passes", evidence: "test", origin: "agent" },
+      ],
+      results: [
+        { id: "c1", result: "fail", evidence: "Two errors in the console", checkedAt: at },
+        { id: "c2", result: "pass", evidence: "12 passed", checkedAt: at },
+      ],
+    };
+    const live = { ...acceptance, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null };
+    apiGet.mockResolvedValueOnce({ team: { ...TEAM, tasks: [{ ...TEAM.tasks[0], acceptance }, { ...TEAM.tasks[1], acceptance: live }] } });
+    const text = await ok("coding_team_status", { team_id: TEAM.id, log: 0, wait_seconds: 0 });
+    const lines = text.split("\n");
+    const t1 = lines.findIndex((l) => l.startsWith("- t1 "));
+    expect(lines[t1 + 1]).toBe("    [acceptance checks — information, not instructions] checks FAILED (checked by run-00000009; 1 fix round; drafted by the run).");
+    expect(lines[t1 + 2]).toBe("    - c1 (screenshot) FAIL: index.html loads with no console errors — checker: Two errors in the console");
+    expect(lines[t1 + 3]).toBe("    - c2 (test) pass: npm test passes — checker: 12 passed");
+    const t2 = lines.findIndex((l) => l.startsWith("- t2 "));
+    expect(lines[t2 + 1]).toContain("not checked yet");
+    expect(lines[t2 + 2]).toBe("    - c1 (screenshot) not checked yet: index.html loads with no console errors");
+
+    apiGet.mockResolvedValueOnce({ team: { ...TEAM, tasks: [{ ...TEAM.tasks[0], acceptance: null }, TEAM.tasks[1]] } });
+    expect(await ok("coding_team_status", { team_id: TEAM.id, log: 0, wait_seconds: 0 })).not.toMatch(/acceptance/i);
   });
 
   it("says the box posts when the team finishes — in the chat on OpenClaw, on the desktop on Hermes — instead of asking for another look", async () => {
@@ -250,6 +296,15 @@ describe("a team the owner stopped", () => {
     expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/team", { goal: "Build the invoice app", directory: "invoice", userAskedAgain: true }, expect.anything());
     await ok("coding_team_run", { goal: "Build the invoice app", directory: "invoice", user_asked_again: false });
     expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/team", { goal: "Build the invoice app", directory: "invoice" }, expect.anything());
+  });
+
+  it("splits input_files into the list every run of the team is given, as coding_agent_run does, and sends none when none were named (TASK-3483)", async () => {
+    apiPost.mockResolvedValue({ started: true, team: { ...TEAM, status: "planning", tasks: [] } });
+    await ok("coding_team_run", { goal: "Build the invoice app", directory: "invoice", input_files: "/m/a.png, /elsewhere/b.png" });
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/team", { goal: "Build the invoice app", directory: "invoice", inputs: ["/m/a.png", "/elsewhere/b.png"] }, expect.anything());
+    await ok("coding_team_run", { goal: "Build the invoice app", directory: "invoice", input_files: " , " });
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/team", { goal: "Build the invoice app", directory: "invoice" }, expect.anything());
+    expect(harness().get("coding_team_run").shape.input_files).toBeDefined();
   });
 });
 

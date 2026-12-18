@@ -203,6 +203,7 @@ d("Hermes clawbox_local_lean middleware — the lean request", () => {
     const twin: Record<string, string> = {
       read: "read_file", write: "write_file", clawbox__webapp_create: "webapp_create",
       web_fetch: "web_extract", web_search: "web_search", clawbox__browser_open: "browser_open",
+      clawbox__coding_agent_run: "coding_agent_run", clawbox__coding_agent_status: "coding_agent_status",
     };
     expect([...OPENCLAW_LEAN_TOOLS].map((n) => twin[n]).sort()).toEqual(hermesIds);
   });
@@ -250,6 +251,23 @@ d("Hermes clawbox_local_lean middleware — the lean request", () => {
 
     const noSystem = lean(request({ messages: [{ role: "user", content: "hello there, what can you do?" }] }), LOCAL_URL);
     expect(noSystem?.messages.map((m) => m.role)).toEqual(["system", "user"]);
+  });
+
+  it("keeps the Coding Agent's tools and teaches the hand-off to a cloud provider (TASK-3583)", () => {
+    const coding = ["mcp__clawbox__coding_agent_run", "mcp__clawbox__coding_agent_status"];
+    const out = lean(request({ tools: [...DIRECT_TOOLS, ...coding.map(tool)] }), LOCAL_URL);
+    expect(names(out).slice(-2)).toEqual(coding);
+    const prompt = String(out?.messages[0].content);
+    // One step: the box finds the run a folder.
+    expect(prompt).toContain('call mcp__clawbox__coding_agent_run with {"task": "..."}');
+    expect(prompt).not.toContain("code_project_init");
+    // A finished run is relayed, never built again by the small model.
+    expect(prompt).toContain("tell the user what it built and in which folder");
+    expect(prompt).toContain("never build or create it again yourself");
+    expect(prompt).toContain('call mcp__clawbox__coding_agent_status with {"run_id": ');
+    for (const provider of ['"anthropic"', '"openai"', '"clawbox-ai"']) expect(prompt).toContain(provider);
+    expect(prompt).not.toContain('"local"');
+    expect(prompt.length).toBeLessThan(2_000);
   });
 
   it("is short: a few hundred tokens where Hermes' own prompt was 16k", () => {
