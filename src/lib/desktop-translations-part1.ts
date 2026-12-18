@@ -2874,7 +2874,7 @@ export const de: Record<string, string> = {
   "desktop.liveActivity.kind.chat": "Chat",
   "desktop.liveActivity.kind.job": "Hintergrundjob",
   "desktop.liveActivity.kind.coding": "Programmierung",
-  "desktop.liveActivity.kind.automation": "Automation",
+  "desktop.liveActivity.kind.automation": "Automatisierung",
   "desktop.liveActivity.state.queued": "In der Warteschlange",
   "desktop.liveActivity.state.paused": "Pausiert",
   "desktop.liveActivity.startedNow": "gerade gestartet",

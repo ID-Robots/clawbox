@@ -2547,7 +2547,7 @@ const table: Record<string, string> = {
   "desktop.goHomeScreen": "Zum Startbildschirm",
   "desktop.liveActivity.empty": "Gerade läuft nichts.",
   "desktop.liveActivity.emptyHint": "Chat-Antworten, Hintergrundjobs, Coding-Läufe und Automationen erscheinen hier, solange sie laufen.",
-  "desktop.liveActivity.kind.automation": "Automation",
+  "desktop.liveActivity.kind.automation": "Automatisierung",
   "desktop.liveActivity.kind.chat": "Chat",
   "desktop.liveActivity.kind.coding": "Programmierung",
   "desktop.liveActivity.kind.job": "Hintergrundjob",
