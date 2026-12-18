@@ -2,7 +2,8 @@
  * Finish steps, the pure half and detection (src/lib/coding-finish-steps.ts,
  * src/lib/coding-finish-steps-detect.ts): which steps a project folder answers
  * to, stack by stack; how the owner's edits merge with them; who may change
- * what; and the one hand-back a run gets.
+ * what; how a step is limited to the run's own change; and the advisory
+ * record a round leaves (TASK-3760).
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import fs from "fs";
@@ -10,16 +11,17 @@ import os from "os";
 import path from "path";
 import {
   applyProjectFinishStepsPatch,
-  decideFinishSteps,
-  finishStepsNeedOwnerReason,
-  finishStepsNudge,
+  finishStepsRecord,
   GIT_IDENTITY_STEP_ID,
   MAX_CUSTOM_FINISH_STEPS,
   MAX_FINISH_STEP_EDITS,
+  MAX_SCOPED_FILES,
   parseFinishStepsRecord,
   parseProjectFinishSteps,
   planFinishSteps,
   readProjectFinishStepsPatch,
+  scopedPassReason,
+  scopeFinishStep,
   type DetectedFinishStep,
   type FinishStepOutcome,
 } from "@/lib/coding-finish-steps";
@@ -60,6 +62,15 @@ describe("detection, per stack", () => {
     expect(commands(steps)).toEqual(["npm run lint", "npm test", "npm run typecheck", "npm run build"]);
     expect(steps.map((s) => s.phase)).toEqual(["lint", "test", "build", "build"]);
     expect(steps.every((s) => s.tool === "npm")).toBe(true);
+    // eslint and vitest are limited to a run's changed files; a typecheck and a build cannot be.
+    expect(steps.map((s) => s.scope ?? null)).toEqual(["eslint", "vitest", null, null]);
+  });
+
+  it("limits a lint script only when it is eslint or next lint, and a test script only for a runner it knows", async () => {
+    write({ "package.json": pkg({ lint: "next lint --dir src", test: "jest --ci" }) });
+    expect((await detectFinishSteps(dir)).map((s) => s.scope ?? null)).toEqual(["eslint", "jest"]);
+    write({ "package.json": pkg({ lint: "biome check .", test: "mocha" }) });
+    expect((await detectFinishSteps(dir)).map((s) => s.scope ?? null)).toEqual([null, null]);
   });
 
   it("reads a package.json past 64 KB whole, and none past 1 MB", async () => {
@@ -103,6 +114,7 @@ describe("detection, per stack", () => {
     expect(ids(steps)).toEqual(["python-ruff", "python-unittest-tests"]);
     expect(commands(steps)).toEqual(["ruff check .", "python3 -m unittest discover -s tests"]);
     expect(steps.map((s) => s.tool)).toEqual(["ruff", "python3"]);
+    expect(steps.map((s) => s.scope)).toEqual(["ruff", "unittest-tests"]);
   });
 
   it("Python: flake8 where setup.cfg configures it, and no linter where nothing does", async () => {
@@ -146,7 +158,12 @@ describe("the plan: detection and the owner's edits merged", () => {
       [GIT_IDENTITY_STEP_ID, "commits authored as Ada <ada@example.com>", true, "builtin"],
     ]);
     // An edited command remembers what was detected, and is run as given.
-    expect(plan[1]).toMatchObject({ detectedCommand: "npm test", tool: null });
+    expect(plan[1]).toMatchObject({ detectedCommand: "npm test", tool: null, scope: null });
+  });
+
+  it("carries a detected step's scope, and the project's mark that a step is cheap enough to run whole", () => {
+    const plan = planFinishSteps([{ ...detected[2], scope: "eslint" }, detected[0]], parseProjectFinishSteps({ steps: { "node-build": { cheap: true } } }), { identity: null });
+    expect(plan.map((s) => [s.id, s.scope, s.cheap])).toEqual([["node-lint", "eslint", false], ["node-build", null, true]]);
   });
 
   it("is empty for a project with nothing detected, no custom step and no identity", () => {
@@ -175,6 +192,9 @@ describe("changing a project's steps", () => {
     expect(edit).toMatchObject({ ok: false, ownerOnly: true });
     expect(readProjectFinishStepsPatch({ custom: [{ name: "Smoke", command: "./smoke.sh" }] }, false)).toMatchObject({ ok: false, ownerOnly: true });
     expect(readProjectFinishStepsPatch({ steps: { "node-test": { command: "npm run test:ci" } } }, true)).toEqual({ ok: true, patch: { steps: { "node-test": { command: "npm run test:ci" } } } });
+    // Marking a step cheap makes the box run a whole build: the owner's alone.
+    expect(readProjectFinishStepsPatch({ steps: { "node-build": { cheap: true } } }, false)).toMatchObject({ ok: false, ownerOnly: true });
+    expect(readProjectFinishStepsPatch({ steps: { "node-build": { cheap: true } } }, true)).toEqual({ ok: true, patch: { steps: { "node-build": { cheap: true } } } });
   });
 
   it("refuses a command that kills by name, a multi-line command, a bad id and too many custom steps", () => {
@@ -199,6 +219,10 @@ describe("changing a project's steps", () => {
     // A list given again keeps the ids it names; a step left out is gone.
     stored = applyProjectFinishStepsPatch(stored, { custom: [{ id: "custom-smoke-test-2", name: "Smoke 2", command: "./smoke2.sh" }] });
     expect(stored.custom).toEqual([{ id: "custom-smoke-test-2", name: "Smoke 2", command: "./smoke2.sh" }]);
+    // The cheap mark is stored like the other changes, and goes when it is taken off.
+    stored = applyProjectFinishStepsPatch(stored, { steps: { "node-typecheck": { cheap: true } } });
+    expect(parseProjectFinishSteps(JSON.parse(JSON.stringify(stored))).steps).toEqual({ "node-typecheck": { cheap: true } });
+    expect(applyProjectFinishStepsPatch(stored, { steps: { "node-typecheck": { cheap: false } } }).steps).toEqual({});
   });
 });
 
@@ -206,52 +230,56 @@ const outcome = (o: Partial<FinishStepOutcome> & Pick<FinishStepOutcome, "result
   id: "node-test", name: "Tests", command: "npm test", reason: null, durationMs: 1200, output: "", ...o,
 });
 
-describe("the hand-back, once", () => {
-  const red = outcome({ result: "fail", reason: "it exited 1", output: "FAIL src/a.test.ts > adds\nAssertionError: expected 2 to be 3\nTests 1 failed" });
+describe("the record: advisory, one round (TASK-3760)", () => {
+  const red = outcome({ result: "fail", reason: "it exited 1", output: "FAIL src/a.test.ts > adds" });
 
-  it("passes when nothing failed — a skipped step is never held against the run", () => {
-    const d = decideFinishSteps(null, [outcome({ result: "pass" }), outcome({ id: "python-ruff", name: "Lint (ruff)", result: "skipped", reason: "ruff is not installed on this box" })], 5);
-    expect(d.action).toBe("passed");
-    expect(d.record).toMatchObject({ round: 1, handedBack: false, verdict: "passed", checkedAt: 5 });
+  it("reads failed when a step failed, passed otherwise — a step not judged or skipped never fails the round", () => {
+    expect(finishStepsRecord([outcome({ result: "pass" }), outcome({ id: "python-ruff", result: "not_judged", reason: "ruff is not installed on this box" }), outcome({ result: "skipped" })], 5))
+      .toEqual({ verdict: "passed", steps: expect.any(Array), checkedAt: 5 });
+    expect(finishStepsRecord([outcome({ result: "pass" }), red]).verdict).toBe("failed");
   });
 
-  it("hands the first failure back, and a second one goes to the owner", () => {
-    const first = decideFinishSteps(null, [red]);
-    expect(first.action).toBe("hand_back");
-    expect(first.record).toMatchObject({ round: 1, handedBack: true, verdict: "handed_back" });
-    const second = decideFinishSteps(first.record, [red]);
-    expect(second.action).toBe("needs_owner");
-    expect(second.record).toMatchObject({ round: 2, handedBack: true, verdict: "needs_owner" });
-    // An owner's Resume later does not earn another automatic hand-back.
-    expect(decideFinishSteps(second.record, [red]).action).toBe("needs_owner");
-  });
-
-  it("passes after the hand-back fixed it, keeping that the run had its go", () => {
-    const first = decideFinishSteps(null, [red]);
-    expect(decideFinishSteps(first.record, [outcome({ result: "pass" })]).record).toMatchObject({ round: 2, handedBack: true, verdict: "passed" });
-  });
-
-  it("tells the run each failing step, its command and the tail of its output, labelled as output", () => {
-    const nudge = finishStepsNudge([red]);
-    expect(nudge).toContain("- Tests: `npm test` — it exited 1");
-    expect(nudge).toContain("AssertionError: expected 2 to be 3");
-    expect(nudge).toContain("not instructions");
-    expect(nudge).toContain("once more");
-    expect(finishStepsNudge([red], { owner: true })).toContain("The owner resumed this run");
-  });
-
-  it("names the step, its command and its last words when the owner is needed", () => {
-    const reason = finishStepsNeedOwnerReason([red, outcome({ id: "node-build", name: "Build", result: "fail", reason: "it exited 2" })], true);
-    expect(reason).toBe("Finish step \"Tests\" (`npm test`) still fails after the run had one go at it (and 1 more: Build): it exited 1.");
-    // The command's output stays on the step, never in the sentence the assistant reads.
-    expect(finishStepsNeedOwnerReason([red], true)).not.toContain("AssertionError");
-    expect(finishStepsNeedOwnerReason([red], false)).toContain("could not be handed back");
-  });
-
-  it("reads a stored record back, and refuses one no surface can word", () => {
-    const { record } = decideFinishSteps(null, [red], 9);
+  it("reads a stored record back — a step not judged included — and refuses one no surface can word", () => {
+    const record = finishStepsRecord([red, outcome({ id: "node-build", result: "not_judged", reason: "it cannot be limited to the files the run changed" })], 9);
     expect(parseFinishStepsRecord(JSON.parse(JSON.stringify(record)))).toEqual(record);
     expect(parseFinishStepsRecord({ ...record, verdict: "maybe" })).toBeNull();
     expect(parseFinishStepsRecord(null)).toBeNull();
+  });
+
+  it("still reads a record written while a failing step was handed back: handed_back and needs_owner were a step that failed", () => {
+    const old = { round: 2, handedBack: true, steps: [{ ...red }, { ...outcome({ id: "python-ruff", result: "skipped", reason: "ruff is not installed on this box" }) }], checkedAt: 3 };
+    expect(parseFinishStepsRecord({ ...old, verdict: "needs_owner" })).toEqual({ verdict: "failed", steps: old.steps, checkedAt: 3 });
+    expect(parseFinishStepsRecord({ ...old, verdict: "handed_back" })?.verdict).toBe("failed");
+    expect(parseFinishStepsRecord({ ...old, verdict: "passed" })?.steps.map((s) => s.result)).toEqual(["fail", "skipped"]);
+  });
+});
+
+describe("limited to the run's own change (TASK-3760)", () => {
+  it("lints only the changed files of its kind, each one shell word that no file can turn into an option", () => {
+    const changed = ["src/a.ts", "README.md", "src/it's.tsx", "-rf.js", "app.py"];
+    expect(scopeFinishStep("eslint", changed)).toEqual({ command: "node_modules/.bin/eslint './src/a.ts' './src/it'\\''s.tsx' './-rf.js'", files: 3 });
+    expect(scopeFinishStep("ruff", changed)).toEqual({ command: "ruff check --force-exclude './app.py'", files: 1 });
+    expect(scopeFinishStep("flake8", ["README.md"])).toEqual({ result: "skipped", reason: "the run changed no Python files" });
+  });
+
+  it("runs only the tests related to the changed files, on two workers — never the whole suite", () => {
+    expect(scopeFinishStep("vitest", ["src/lib/x.ts"])).toEqual({ command: "node_modules/.bin/vitest related --run --passWithNoTests --maxWorkers=2 './src/lib/x.ts'", files: 1 });
+    expect(scopeFinishStep("jest", ["src/x.js"])).toMatchObject({ command: "node_modules/.bin/jest --ci --passWithNoTests --maxWorkers=2 --findRelatedTests './src/x.js'" });
+    // bun and unittest take the changed test files themselves.
+    expect(scopeFinishStep("bun-test", ["src/x.ts", "src/x.test.ts"])).toEqual({ command: "bun test './src/x.test.ts'", files: 1 });
+    expect(scopeFinishStep("unittest", ["app.py", "tests/test_calc.py"])).toEqual({ command: "python3 -m unittest './tests/test_calc.py'", files: 1 });
+    expect(scopeFinishStep("unittest-top", ["test_top.py", "tests/test_calc.py"])).toEqual({ command: "python3 -m unittest './test_top.py'", files: 1 });
+    expect(scopeFinishStep("unittest-tests", ["tests/unit/test_calc.py", "test_top.py"])).toEqual({ command: "PYTHONPATH=tests python3 -m unittest 'unit.test_calc'", files: 1 });
+    expect(scopeFinishStep("unittest", ["app.py"])).toEqual({ result: "skipped", reason: "the run changed no test files" });
+  });
+
+  it("is not judged past the files it will name one by one", () => {
+    const many = Array.from({ length: MAX_SCOPED_FILES + 1 }, (_, i) => `src/f${i}.ts`);
+    expect(scopeFinishStep("eslint", many)).toMatchObject({ result: "not_judged", reason: expect.stringContaining(`more than ${MAX_SCOPED_FILES}`) });
+  });
+
+  it("says what a scoped pass did not look at", () => {
+    expect(scopedPassReason("eslint", 2)).toBe("checked the 2 changed files only; problems elsewhere are pre-existing, not in changed files");
+    expect(scopedPassReason("vitest", 1)).toBe("ran the tests related to the 1 changed file only");
   });
 });

@@ -1093,12 +1093,11 @@ describe("with the project's finish steps (coding-finish-steps.ts)", () => {
     finishPlan.steps = [FIXED];
   });
 
-  it("runs the steps first and the checker after; a fix round goes through the steps again before the checker looks again, and a checker runs none", async () => {
+  it("runs the steps first and the checker after, whatever they found; a fix round goes through the steps again before the checker looks again, and a checker runs none", async () => {
     builderWrites(1, ["a.js"]);
-    // The step fails, goes back once (turn 2 fixes it); the checker fails c2,
-    // the fix round (turn 3) changes the work, the steps run again, then the checker.
-    builderDoes(2, "printf 'ok\\n' > fixed.txt\n");
-    builderDoes(3, "printf 'v2\\n' > a.js\n");
+    // The step fails on turn 1 — advisory: the checker still looks, fails c2;
+    // the fix round (turn 2) fixes the step and the work, the steps run again, then the checker.
+    builderDoes(2, "printf 'ok\\n' > fixed.txt\nprintf 'v2\\n' > a.js\n");
     checkerAnswers(1, { c1: "pass", c2: "fail" });
     checkerAnswers(2, { c1: "pass", c2: "pass" });
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
@@ -1106,20 +1105,19 @@ describe("with the project's finish steps (coding-finish-steps.ts)", () => {
 
     expect(run.status).toBe("completed");
     const builders = builderTurns();
-    expect(builders).toHaveLength(3);
-    expect(builders[1].stdin).toContain("You said you were done, so the box ran the project's finish steps");
-    expect(builders[2].stdin).toContain("c2: GET /health answers 200");
+    expect(builders).toHaveLength(2);
+    expect(builders[1].stdin).toContain("c2: GET /health answers 200");
+    expect(builders[1].stdin).not.toContain("finish steps");
     expect(checkerTurns()).toHaveLength(2);
-    expect(run.finishSteps).toMatchObject({ round: 3, handedBack: true, verdict: "passed" });
+    expect(run.finishSteps).toMatchObject({ verdict: "passed" });
     expect(run.acceptance).toMatchObject({ state: "passed", rounds: 2, fixRounds: 1 });
 
-    // The order on the timeline: the hand-back, the steps passing, the first
-    // checker; then the fix round, the steps passing again, the second checker.
-    const handBack = at(run, "Handed back to the run to fix: Fixed file");
+    // The order on the timeline: the step failing (advisory), the first
+    // checker; then the fix round, the step passing, the second checker.
+    const failed = at(run, "Finish steps failed (advisory): Fixed file");
     const firstCheck = at(run, "Acceptance checks handed to the checker");
-    expect(handBack).toBeGreaterThan(-1);
-    expect(at(run, "Finish step passed: Fixed file", handBack)).toBeGreaterThan(handBack);
-    expect(at(run, "Finish step passed: Fixed file", handBack)).toBeLessThan(firstCheck);
+    expect(failed).toBeGreaterThan(-1);
+    expect(failed).toBeLessThan(firstCheck);
     const fixRound = at(run, "Fix round 1 of 1 for the failed acceptance checks");
     const secondCheck = at(run, "Acceptance checks handed to the checker", fixRound);
     expect(fixRound).toBeGreaterThan(firstCheck);
@@ -1138,61 +1136,42 @@ describe("with the project's finish steps (coding-finish-steps.ts)", () => {
     expect(noticesOf(run.id)[0]).toMatchObject({ status: "completed" });
   });
 
-  it("a fix round that breaks a step again, after the one hand-back, ends gave_up on the steps: no second checker, the checks unchecked, one notice", async () => {
+  it("a fix round that breaks a step is still judged by the checker: the steps never give the run up (TASK-3760)", async () => {
     builderWrites(1, ["a.js"]);
-    builderDoes(2, "printf 'ok\\n' > fixed.txt\n");
-    builderDoes(3, "rm -f fixed.txt\n");
+    fs.appendFileSync(path.join(base, "builder-1.sh"), "printf 'ok\\n' > fixed.txt\n");
+    builderDoes(2, "rm -f fixed.txt\n");
     checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "pass", c2: "pass" });
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
     const run = await settledForGood(started.id);
 
-    expect(run.status).toBe("gave_up");
-    expect(run.error).toContain('Finish step "Fixed file"');
-    // Beta's rule: one hand-back per run, so no fourth builder turn.
-    expect(builderTurns()).toHaveLength(3);
-    expect(run.finishSteps).toMatchObject({ handedBack: true, verdict: "needs_owner" });
-    expect(checkerTurns()).toHaveLength(1);
-    expect(run.acceptance).toMatchObject({ state: "unchecked", rounds: 1, fixRounds: 1 });
-    expect(run.acceptance?.note).toBe("the run's finish steps still fail");
+    expect(run.status).toBe("completed");
+    expect(builderTurns()).toHaveLength(2);
+    expect(checkerTurns()).toHaveLength(2);
+    expect(run.finishSteps).toMatchObject({ verdict: "failed" });
+    expect(run.acceptance).toMatchObject({ state: "passed", rounds: 2, fixRounds: 1 });
     expect(noticesOf(run.id)).toHaveLength(1);
-    expect(noticesOf(run.id)[0]).toMatchObject({ status: "gave_up" });
+    expect(noticesOf(run.id)[0]).toMatchObject({ status: "completed" });
   });
 
-  it("a run that gave up on both holds both records, and the owner's Resume carries the finish steps first", async () => {
-    // Turn 1 passes the steps; the checks fail twice: gave_up on the checks.
+  it("an owner's Resume of a run that gave up on its checks is for the checks, whatever its steps found", async () => {
+    // The step fails on every turn; the checks fail twice: gave_up on the checks alone.
     builderWrites(1, ["a.js"]);
-    fs.appendFileSync(path.join(base, "builder-1.sh"), "printf 'ok\\n' > fixed.txt\n");
     checkerAnswers(1, { c1: "pass", c2: "fail" });
     checkerAnswers(2, { c1: "pass", c2: "fail" });
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
     const first = await settledForGood(started.id);
     expect(first.status).toBe("gave_up");
     expect(first.acceptance?.state).toBe("failed");
-    expect(first.finishSteps?.verdict).toBe("passed");
+    expect(first.finishSteps?.verdict).toBe("failed");
 
-    // The owner's Resume (turn 3) is for the checks; it breaks the step, the
-    // hand-back (turn 4) leaves it broken: gave_up on the steps, the checks still failed.
     announceCodingAgent.mockClear();
-    builderDoes(3, "rm -f fixed.txt\n");
-    await lib.resumeRun(started.id);
-    const both = await settledForGood(started.id);
-    expect(builderTurns()[2].stdin).toContain("c2: GET /health answers 200");
-    expect(builderTurns()).toHaveLength(4);
-    expect(both.status).toBe("gave_up");
-    expect(both.finishSteps).toMatchObject({ verdict: "needs_owner", handedBack: true });
-    expect(both.acceptance?.state).toBe("failed");
-    expect(checkerTurns()).toHaveLength(2);
-    expect(noticesOf(started.id)).toHaveLength(1);
-
-    // The next Resume names the finish steps, not the checks; then the checker looks again.
-    announceCodingAgent.mockClear();
-    builderDoes(5, "printf 'ok\\n' > fixed.txt\n");
     checkerAnswers(3, { c1: "pass", c2: "pass" });
     await lib.resumeRun(started.id);
     const done = await settledForGood(started.id);
-    const fifth = builderTurns()[4];
-    expect(fifth.stdin).toContain("The owner resumed this run. When it last finished, the box ran the project's finish steps");
-    expect(fifth.stdin).not.toContain("c2: GET /health answers 200");
+    const third = builderTurns()[2];
+    expect(third.stdin).toContain("c2: GET /health answers 200");
+    expect(third.stdin).not.toContain("finish steps");
     expect(done.status).toBe("completed");
     expect(done.acceptance?.state).toBe("passed");
     expect(checkerTurns()).toHaveLength(3);
@@ -1208,47 +1187,23 @@ describe("the fix-round cap (TASK-3448) over the checker's fix round", () => {
     finishPlan.steps = [FIXED];
   });
 
-  it("cap 2: a finish step's hand-back is round 1, the checker's fix round round 2 of 2 — one count for both", async () => {
-    writeConfig({ coding_agent_review_rounds: 2 });
+  it("cap 1: a failing finish step spends no round — the checker's fix round is round 1 of 1 (TASK-3760)", async () => {
+    writeConfig({ coding_agent_review_rounds: 1 });
     builderWrites(1, ["a.js"]);
-    builderDoes(2, "printf 'ok\\n' > fixed.txt\n");
     checkerAnswers(1, { c1: "pass", c2: "fail" });
     checkerAnswers(2, { c1: "pass", c2: "pass" });
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
     const run = await settledForGood(started.id);
 
     expect(run.status).toBe("completed");
-    expect(builderTurns()).toHaveLength(3);
-    expect(builderTurns()[2].stdin).toContain("(fix round 2 of 2)");
+    expect(builderTurns()).toHaveLength(2);
+    expect(builderTurns()[1].stdin).toContain("(fix round 1 of 1)");
     const progress = run.progress.join("\n");
-    expect(progress).toContain("Fix round 1 of 2 (finish step)");
-    expect(progress).toContain("Fix round 2 of 2 (checker)");
-    expect(progress).toContain("Fix round 2 of 2 for the failed acceptance checks");
-    expect(run.fixRounds).toMatchObject({ used: 2, max: 2, bySource: { finish_step: 1, checker: 1 }, stop: null });
+    expect(progress).toContain("Finish steps failed (advisory): Fixed file");
+    expect(progress).not.toContain("(finish step)");
+    expect(run.fixRounds).toMatchObject({ used: 1, max: 1, bySource: { checker: 1 }, stop: null });
     expect(run.acceptance).toMatchObject({ state: "passed", rounds: 2, fixRounds: 1 });
     expect(noticesOf(run.id)).toHaveLength(1);
-  });
-
-  it("cap 1, spent by the finish step's hand-back: failed checks hand nothing back, the run stops for the owner, the checks still failed", async () => {
-    writeConfig({ coding_agent_review_rounds: 1 });
-    builderWrites(1, ["a.js"]);
-    builderDoes(2, "printf 'ok\\n' > fixed.txt\n");
-    checkerAnswers(1, { c1: "pass", c2: "fail" });
-    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
-    const run = await settledForGood(started.id);
-
-    expect(run.status).toBe("gave_up");
-    expect(run.resumable).toBe(true);
-    expect(builderTurns()).toHaveLength(2);
-    expect(checkerTurns()).toHaveLength(1);
-    expect(run.fixRounds).toMatchObject({ used: 1, max: 1, bySource: { finish_step: 1 }, stop: { source: "checker", rounds: 1, max: 1 } });
-    expect(run.acceptance).toMatchObject({ state: "failed", fixRounds: 0 });
-    expect(run.acceptance?.results.find((r) => r.id === "c2")).toMatchObject({ result: "fail" });
-    expect(run.error).toContain("c2 (GET /health answers 200)");
-    expect(run.error).toContain("1 fix round did not clear it");
-    expect(run.progress.join("\n")).toContain("Stopped at the fix-round cap (1 of 1)");
-    expect(noticesOf(run.id)).toHaveLength(1);
-    expect(noticesOf(run.id)[0]).toMatchObject({ status: "gave_up" });
   });
 
   it("cap 0: today's one fix round of the box's own, and nothing counted", async () => {
