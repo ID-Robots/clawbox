@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -47,6 +47,8 @@ interface Outcome {
   pending: string;
   /** Every argv the stub binary was called with, one per line. */
   calls: string;
+  /** The arguments the rebuild handed `timeout`, empty when it never ran. */
+  timeout: string;
 }
 
 function run(opts: {
@@ -55,6 +57,8 @@ function run(opts: {
   binExit?: number;
   /** What `systemctl show -p TimeoutStartUSec --value` answers for the unit. */
   unitTimeout?: string;
+  /** Seconds the pre-start has already spent when the block runs. */
+  elapsed?: number;
 }): Outcome {
   const bin = path.join(root, "openclaw-stub.sh");
   writeFileSync(bin, `#!/bin/sh\necho "$@" >> "${root}/data/calls.log"\nexit ${opts.binExit ?? 0}\n`);
@@ -67,6 +71,11 @@ function run(opts: {
   const program = [
     `update_owns_box() { return ${opts.updateOwnsBox ? 0 : 1}; }`,
     `systemctl() { echo "${opts.unitTimeout ?? "30min"}"; }`,
+    // The script's own hook, called before each budget is worked out.
+    `clawbox_test_elapsed() { CLAWBOX_PRESTART_ELAPSED_S=${opts.elapsed ?? 0}; }`,
+    `CLAWBOX_ELAPSED=clawbox_test_elapsed`,
+    // Records what the rebuild is bounded by, then runs it: -k <kill> <duration> <command…>.
+    `timeout() { echo "$*" > "${root}/data/timeout.log"; shift 3; "$@"; }`,
     `CLAWBOX_ROOT="${root}"`,
     `OPENCLAW_BIN="${bin}"`,
     BLOCK,
@@ -81,7 +90,13 @@ function run(opts: {
   } catch {
     // no call file: the rebuild never ran
   }
-  return { stdout, pending, calls };
+  let timeout = "";
+  try {
+    timeout = readFileSync(path.join(root, "data/timeout.log"), "utf-8").trim();
+  } catch {
+    // no timeout file: the rebuild never ran
+  }
+  return { stdout, pending, calls, timeout };
 }
 
 describe.skipIf(!hasBash)("gateway-pre-start.sh memory index rebuild", () => {
@@ -91,6 +106,7 @@ describe.skipIf(!hasBash)("gateway-pre-start.sh memory index rebuild", () => {
     expect(out.pending).toBe("0");
     expect(out.stdout).toContain("memory index rebuilt");
     expect(out.stdout).toContain("up to 1500s");
+    expect(out.timeout).toMatch(/^-k 10 1500 .*openclaw-stub\.sh memory index --force$/);
   });
 
   it("leaves a clean index untouched", () => {
@@ -119,8 +135,25 @@ describe.skipIf(!hasBash)("gateway-pre-start.sh memory index rebuild", () => {
     // would be killed with it on every restart while the marker stays set.
     const out = run({ pending: "1", unitTimeout: "10min" });
     expect(out.stdout).toContain("up to 300s");
+    expect(out.timeout).toMatch(/^-k 10 300 /);
     expect(out.calls).toBe("memory index --force");
     expect(out.pending).toBe("0");
+  });
+
+  it("takes the time pre-start has already spent off that budget", () => {
+    // 600 s unit - 300 s for the rest of pre-start - 240 s spent = 60 s: room.
+    const out = run({ pending: "1", unitTimeout: "10min", elapsed: 240 });
+    expect(out.timeout).toMatch(/^-k 10 60 /);
+    expect(out.calls).toBe("memory index --force");
+    expect(out.pending).toBe("0");
+  });
+
+  it("defers the rebuild once less than a minute of that budget is left", () => {
+    const out = run({ pending: "1", unitTimeout: "10min", elapsed: 241 });
+    expect(out.timeout).toBe("");
+    expect(out.calls).toBe("");
+    expect(out.pending).toBe("1");
+    expect(out.stdout).toContain("stays pending for a later start");
   });
 
   it("leaves the rebuild to the post-start check when the unit's budget has no room", () => {
@@ -128,6 +161,28 @@ describe.skipIf(!hasBash)("gateway-pre-start.sh memory index rebuild", () => {
     expect(out.calls).toBe("");
     expect(out.pending).toBe("1");
     expect(out.stdout).toContain("stays pending for a later start");
+  });
+
+  it("leaves the marker alone while the local embeddings helper holds its lock", () => {
+    // ensure-local-embeddings.sh sets the marker BEFORE it writes the new
+    // provider config, under its flock, and reads it again after. A rebuild
+    // here that cleared it in between would index the old provider and tell
+    // the helper nothing is owed: memory search stays fail-closed for good.
+    const lock = path.join(root, "data/local-embeddings.state.lock");
+    const holder = spawn("flock", ["--no-fork", lock, "sleep", "30"], { stdio: "ignore" });
+    try {
+      // Held for certain before the block runs, not after a guessed delay.
+      const deadline = Date.now() + 10_000;
+      while (spawnSync("flock", ["-n", lock, "true"]).status === 0) {
+        if (Date.now() > deadline) throw new Error("the stand-in helper never took the lock");
+      }
+      const out = run({ pending: "1" });
+      expect(out.calls).toBe("");
+      expect(out.pending).toBe("1");
+      expect(out.stdout).toContain("stays pending for a later start");
+    } finally {
+      holder.kill("SIGKILL");
+    }
   });
   // systemd's TimeoutStartSec is the budget for the WHOLE ExecStartPre, and this
   // rebuild is one step of it. At equal values systemd SIGKILLs the pre-start at

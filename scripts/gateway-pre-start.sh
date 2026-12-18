@@ -8860,11 +8860,22 @@ if [ -f "$MEMORY_STATE" ] && ! update_owns_box && grep -Eq '^reindex_pending=1$'
   "${CLAWBOX_ELAPSED:-:}"
   _mr_budget=$(( _mr_unit_s - 300 - ${CLAWBOX_PRESTART_ELAPSED_S:-0} ))
   [ "$_mr_budget" -le 1500 ] || _mr_budget=1500
+  # The marker is read, rebuilt and cleared only under the embeddings helper's
+  # own lock (ensure-local-embeddings.sh, fd 9 + flock -n). The helper sets it
+  # BEFORE it writes the new provider config and reads it again after: a clear
+  # from here in between rebuilds the old provider's index and tells the helper
+  # nothing is owed. Lock busy: the marker stays for a later start. The rebuild
+  # does not inherit fd 9, and the lock is let go before the helper is started
+  # below.
   if [ "$_mr_budget" -lt 60 ]; then
     echo "  memory index rebuild owed, but the gateway's ${_mr_unit_s}s start budget has no room for it; it stays pending for a later start"
+  elif ! { exec 9>>"$MEMORY_STATE.lock"; } 2>/dev/null || ! flock -n 9; then
+    echo "  memory index rebuild owed, but the local embeddings lock ($MEMORY_STATE.lock) is busy or cannot be taken; it stays pending for a later start"
+  elif ! grep -Eq '^reindex_pending=1$' "$MEMORY_STATE"; then
+    echo "  memory index rebuild no longer owed: it was rebuilt before this start took the lock"
   else
     echo "  memory index rebuild owed: rebuilding before the gateway takes state (up to ${_mr_budget}s, log: $MEMORY_REINDEX_LOG)"
-    if ! timeout -k 10 "$_mr_budget" "${OPENCLAW_RETRY:-/usr/bin/env}" "$OPENCLAW_BIN" memory index --force </dev/null >>"$MEMORY_REINDEX_LOG" 2>&1; then
+    if ! timeout -k 10 "$_mr_budget" "${OPENCLAW_RETRY:-/usr/bin/env}" "$OPENCLAW_BIN" memory index --force </dev/null >>"$MEMORY_REINDEX_LOG" 2>&1 9>&-; then
       echo "  WARN: memory index rebuild failed; memory search stays fail-closed until the next attempt (log: $MEMORY_REINDEX_LOG)"
     elif sed -i 's/^reindex_pending=.*/reindex_pending=0/' "$MEMORY_STATE" 2>/dev/null; then
       echo "  memory index rebuilt"
@@ -8872,6 +8883,7 @@ if [ -f "$MEMORY_STATE" ] && ! update_owns_box && grep -Eq '^reindex_pending=1$'
       echo "  WARN: memory index rebuilt, but reindex_pending could not be cleared in $MEMORY_STATE; the next start rebuilds it again"
     fi
   fi
+  exec 9>&-
 fi
 LOCAL_EMBEDDINGS="$SCRIPT_DIR/ensure-local-embeddings.sh"
 LOCAL_EMBEDDINGS_LOG="$CLAWBOX_ROOT/data/local-embeddings.log"
