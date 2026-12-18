@@ -208,4 +208,38 @@ describe("the active runtime", () => {
     expect((await caps.saveAgentCaps("main", { ...NO_CAPS, dailyUsd: 9 })).runtime).toBe("hermes");
     expect(file.runtimes.openclaw?.main.dailyUsd).toBe(2);
   });
+
+  it("gate and sweep read the spend and key the notice for the runtime whose caps they read, through a switch", async () => {
+    const file: CapsFile = { version: 1, runtimes: { openclaw: { main: { ...NO_CAPS, dailyUsd: 1 } } } };
+    // The harness switches to Hermes right after the decision resolved OpenClaw.
+    let active: "openclaw" | "hermes" = "openclaw";
+    const runtime = vi.fn(async () => {
+      const now = active;
+      active = "hermes";
+      return now;
+    });
+    let notices: Record<string, number> = {};
+    const readSpend = vi.fn(async (opts: { runtime?: "openclaw" | "hermes" }) => ({ ...report(1.2), runtime: opts.runtime ?? active }));
+    const caps = createSpendCaps({
+      runtime,
+      readCaps: async () => readCapsFile(JSON.parse(JSON.stringify(file))),
+      readCapsForWrite: async () => readCapsFile(JSON.parse(JSON.stringify(file))),
+      writeCaps: async () => {},
+      readSpend,
+      classifier: async () => classifier,
+      readNotices: async () => ({ ...notices }),
+      writeNotices: async (sent) => { notices = { ...sent }; },
+      notify: async () => {},
+      translator: async () => t,
+      now: () => 1,
+    });
+    expect((await caps.checkSpendGate(ownKeyCall)).allowed).toBe(false);
+    expect(readSpend).toHaveBeenLastCalledWith(expect.objectContaining({ runtime: "openclaw" }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(Object.keys(notices)).toEqual(["openclaw:main:dailyUsd:2026-12-18:1"]);
+    active = "openclaw";
+    await caps.sweepSpendCaps();
+    expect(readSpend).toHaveBeenLastCalledWith(expect.objectContaining({ runtime: "openclaw" }));
+    expect(runtime).toHaveBeenCalledTimes(2);
+  });
 });

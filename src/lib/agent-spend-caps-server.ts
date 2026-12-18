@@ -232,7 +232,7 @@ export function createSpendCaps(deps: SpendCapDeps = DEFAULT_DEPS) {
     const caps = capsOf(await deps.readCaps(), runtime, req.agentId);
     if (!caps) return { allowed: true, capped: false };
     const kind = classifySpend(req.provider, req.baseUrl, await deps.classifier(runtime));
-    const report = await deps.readSpend({ maxAgeMs: GATE_MAX_AGE_MS, waitMs: GATE_WAIT_MS });
+    const report = await deps.readSpend({ runtime, maxAgeMs: GATE_MAX_AGE_MS, waitMs: GATE_WAIT_MS });
     const checks = evaluateCaps(caps, report.agents.find((a) => a.agentId === req.agentId));
     void sendNotices(runtime, req.agentId, checks, report).catch((err: unknown) => {
       console.error("[agent-spend] could not record the 80% notice:", err instanceof Error ? err.message : err);
@@ -250,7 +250,7 @@ export function createSpendCaps(deps: SpendCapDeps = DEFAULT_DEPS) {
     const agents = (await deps.readCaps()).runtimes[runtime] ?? {};
     const ids = Object.keys(agents);
     if (ids.length === 0) return;
-    const report = await deps.readSpend({ maxAgeMs: 60_000 });
+    const report = await deps.readSpend({ runtime, maxAgeMs: 60_000 });
     for (const agentId of ids) {
       const checks = evaluateCaps(agents[agentId], report.agents.find((a) => a.agentId === agentId));
       await sendNotices(runtime, agentId, checks, report);
@@ -263,7 +263,7 @@ export function createSpendCaps(deps: SpendCapDeps = DEFAULT_DEPS) {
     const caps = (await deps.readCaps()).runtimes[runtime] ?? {};
     const checks: Record<string, CapCheck[]> = {};
     if (Object.keys(caps).length) {
-      const report = await deps.readSpend({ maxAgeMs: 15_000 });
+      const report = await deps.readSpend({ runtime, maxAgeMs: 15_000 });
       for (const [agentId, c] of Object.entries(caps)) checks[agentId] = evaluateCaps(c, report.agents.find((a) => a.agentId === agentId));
     }
     return { runtime, caps, checks };

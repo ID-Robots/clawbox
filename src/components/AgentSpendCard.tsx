@@ -26,7 +26,8 @@ const CARD_CLASS = "rounded-2xl border border-[var(--border-subtle)] bg-[var(--s
 
 type SpendResponse = { available: true; report: SpendReport } | { available: false; reason: string };
 
-type CapsResponse = { caps: Record<string, AgentCaps>; checks: Record<string, CapCheck[]> };
+/** The caps of one runtime: shown only under that runtime's spend. */
+type CapsResponse = { runtime: SpendRuntime; caps: Record<string, AgentCaps>; checks: Record<string, CapCheck[]> };
 
 const RUNTIME_LABEL: Record<SpendRuntime, string> = { openclaw: "OpenClaw", hermes: "Hermes" };
 
@@ -110,7 +111,8 @@ function CapsEditor({ agentId, runtime, caps, checks, onSaved, t }: {
   runtime: SpendRuntime;
   caps: AgentCaps | undefined;
   checks: CapCheck[];
-  onSaved: (next: CapsResponse) => void;
+  /** False when the card no longer shows the saved runtime: the save is not shown as this runtime's caps. */
+  onSaved: (next: CapsResponse) => boolean;
   t: Translate;
 }) {
   const [drafts, setDrafts] = useState<Drafts>(() => draftsOf(caps));
@@ -141,16 +143,17 @@ function CapsEditor({ agentId, runtime, caps, checks, onSaved, t }: {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ agentId, caps: next }),
       });
-      const body = (await res.json().catch(() => ({}))) as Partial<CapsResponse> & { error?: string; runtime?: SpendRuntime };
-      if (!res.ok || !body.caps) {
+      const body = (await res.json().catch(() => ({}))) as Partial<CapsResponse> & { error?: string };
+      if (!res.ok || !body.caps || !body.runtime) {
         setStatus({ kind: "error", text: t("agentSpend.saveFailed", { error: body.error ?? String(res.status) }) });
         return;
       }
-      if (body.runtime && body.runtime !== runtime) {
+      // Checked against the runtime shown when the save started AND the one the
+      // card shows now (onSaved): the runtime may have changed while it ran.
+      if (body.runtime !== runtime || !onSaved({ runtime: body.runtime, caps: body.caps, checks: body.checks ?? {} })) {
         setStatus({ kind: "error", text: t("agentSpend.runtimeMismatch", { saved: RUNTIME_LABEL[body.runtime] ?? body.runtime, shown: RUNTIME_LABEL[runtime] }) });
         return;
       }
-      onSaved({ caps: body.caps, checks: body.checks ?? {} });
       setStatus({ kind: "saved", text: t("agentSpend.saved") });
     } catch (err) {
       setStatus({ kind: "error", text: t("agentSpend.saveFailed", { error: err instanceof Error ? err.message : String(err) }) });
@@ -214,7 +217,7 @@ function AgentBlock({ agent, runtime, caps, onCapsSaved, t }: {
   agent: AgentSpend;
   runtime: SpendRuntime;
   caps: CapsResponse | null;
-  onCapsSaved: (next: CapsResponse) => void;
+  onCapsSaved: (next: CapsResponse) => boolean;
   t: Translate;
 }) {
   const ids: string[] = [];
@@ -265,8 +268,10 @@ function AgentBlock({ agent, runtime, caps, onCapsSaved, t }: {
           </tbody>
         </table>
       )}
-      {caps && (
+      {/* Only the shown runtime's caps; a new runtime starts a fresh editor. */}
+      {caps && caps.runtime === runtime && (
         <CapsEditor
+          key={runtime}
           agentId={agent.agentId}
           runtime={runtime}
           caps={caps.caps[agent.agentId]}
@@ -285,19 +290,25 @@ export default function AgentSpendCard() {
   const [caps, setCaps] = useState<CapsResponse | null>(null);
   // Bumped by a save: a caps read started before it must not undo it.
   const capsGen = useRef(0);
+  // The runtime the card shows now, for a save that ends after it changed.
+  const shownRuntime = useRef<SpendRuntime | null>(null);
 
   const loadCaps = useCallback(() => {
     const gen = capsGen.current;
     fetch("/setup-api/ai-models/spend-caps", { cache: "no-store" })
-      .then((res) => (res.ok ? (res.json() as Promise<CapsResponse>) : null))
+      .then((res) => (res.ok ? (res.json() as Promise<Partial<CapsResponse>>) : null))
       .then((body) => {
-        if (body && typeof body === "object" && body.caps && gen === capsGen.current) setCaps({ caps: body.caps, checks: body.checks ?? {} });
+        if (body && typeof body === "object" && body.caps && body.runtime && gen === capsGen.current) {
+          setCaps({ runtime: body.runtime, caps: body.caps, checks: body.checks ?? {} });
+        }
       })
       .catch(() => {});
   }, []);
   const onCapsSaved = useCallback((next: CapsResponse) => {
+    if (next.runtime !== shownRuntime.current) return false;
     capsGen.current += 1;
     setCaps(next);
+    return true;
   }, []);
 
   useEffect(() => {
@@ -325,6 +336,10 @@ export default function AgentSpendCard() {
   }, [loadCaps]);
 
   const report = response?.available ? response.report : null;
+  const reportRuntime = report?.runtime ?? null;
+  useEffect(() => {
+    shownRuntime.current = reportRuntime;
+  }, [reportRuntime]);
   const anyClawai = !!report?.agents.some((a) => a.month.rows.some((r) => r.kind === "clawai"));
   return (
     <div className={CARD_CLASS} data-testid="agent-spend-card" aria-busy={response ? undefined : "true"}>

@@ -42,7 +42,9 @@ export async function POST(request: Request): Promise<NextResponse> {
       baseUrl: str(body.baseUrl, 2048) || undefined,
     });
     return NextResponse.json(
-      answer.allowed ? { allowed: true, capped: answer.capped } : { allowed: false, reason: answer.reason },
+      // Only what the hook needs: whether the call may go, and the sentence
+      // its chat shows when not. Nothing about the agent's caps or checks.
+      answer.allowed ? { allowed: true } : { allowed: false, reason: answer.reason },
       { headers: NO_STORE },
     );
   } catch (err) {

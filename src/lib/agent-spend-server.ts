@@ -195,6 +195,12 @@ export interface ReadAgentSpendOptions {
    * same day instead (the caps' gate: a model call is not held on a slow scan).
    */
   waitMs?: number;
+  /**
+   * The runtime to read, resolved once by a caller that also reads that
+   * runtime's caps (the gate, the 80% sweep), so caps and metering never part
+   * on a switch in between. Default: the active runtime now.
+   */
+  runtime?: SpendRuntime;
 }
 
 export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
@@ -285,7 +291,7 @@ export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
   async function readAgentSpend(opts: ReadAgentSpendOptions = {}): Promise<SpendReport> {
     const maxAgeMs = opts.maxAgeMs ?? 15_000;
     const nowMs = deps.now();
-    const runtime = await deps.runtime();
+    const runtime = opts.runtime ?? await deps.runtime();
     const day = spendPeriods(nowMs, validTimeZone(deps.timeZone())).day;
     const last = state.last && state.last.runtime === runtime && state.last.day === day ? state.last : null;
     if (last && nowMs - last.measuredAt <= maxAgeMs) return last;

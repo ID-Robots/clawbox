@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync } from "fs";
 import { createRequire } from "module";
 import os from "os";
@@ -334,6 +334,19 @@ describe("readAgentSpend", () => {
     advance(20_000);
     await readAgentSpend();
     expect(requests.map((r) => r.windows.map((w) => w.key).join("+"))).toEqual(["today+before", "today+before", "today"]);
+  });
+
+  it("reads the runtime it is handed, not the one active now, and never answers the other's report for it", async () => {
+    const { deps, requests } = fakeDeps("hermes", () => ({ today: win([]), before: win([]) }));
+    const runtime = vi.fn(() => "hermes" as const);
+    const { readAgentSpend } = createAgentSpendReader({ ...deps, runtime });
+    const hermes = await readAgentSpend();
+    expect(hermes.runtime).toBe("hermes");
+    const openclaw = await readAgentSpend({ runtime: "openclaw" });
+    expect(openclaw.runtime).toBe("openclaw");
+    expect(openclaw.agents.map((a) => a.agentId)).toEqual(["main", "coder"]);
+    expect(requests.map((r) => r.runtime)).toEqual(["openclaw"]);
+    expect(runtime).toHaveBeenCalledTimes(1);
   });
 
   it("Hermes: `default` is listed even before it has a state database", async () => {
