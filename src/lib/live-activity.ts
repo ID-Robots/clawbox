@@ -33,6 +33,7 @@ import type { CodingRun } from "@/lib/coding-agent";
 import type { TeamView } from "@/lib/coding-team";
 import { isSettledTeamStatus } from "@/lib/coding-team-status";
 import type { Harness } from "@/lib/harness";
+import { hermesStepText } from "@/lib/harness/hermes-live-step";
 import { transcriptKeyIsSafe } from "@/lib/harness/transcript-key";
 import type { WatchedJob } from "@/lib/job-alerts-sources";
 import { staffAgentId } from "@/lib/org-staff-policy";
@@ -202,11 +203,7 @@ export interface HermesTurn {
 
 /** A Hermes frame as a step: the status line's text, or the tool's name. */
 export function hermesStep(activity: HermesTurn["activity"]): string | null {
-  if (!activity) return null;
-  const data = record(activity.data);
-  if (activity.event === "status") return line(data?.text);
-  if (activity.event === "tool") return line(data?.name);
-  return null;
+  return line(hermesStepText(activity));
 }
 
 /**
