@@ -167,6 +167,12 @@ export interface ReviewLoop {
    * `@coderabbitai review`, or null. One ask per head — see codeRabbitGate.
    */
   codeRabbitAskedFor?: string | null;
+  /**
+   * The loop was brought back by an answer in the decision inbox (Check again,
+   * One more round): its own merge is then bound to the head its checks were
+   * read on, as the inbox's Merge now is. Absent on a loop nobody answered.
+   */
+  rearmedByAnswer?: boolean;
 }
 
 /** True while the box is still watching this pull request. */
@@ -1281,6 +1287,7 @@ export function parseReviewLoop(raw: unknown): ReviewLoop | null {
     fixDetail: typeof value.fixDetail === "string" ? value.fixDetail.slice(0, 600) : null,
     readyAt: typeof value.readyAt === "number" && Number.isFinite(value.readyAt) ? value.readyAt : null,
     codeRabbitAskedFor: str(value.codeRabbitAskedFor).slice(0, 64) || null,
+    ...(value.rearmedByAnswer === true ? { rearmedByAnswer: true } : {}),
   };
 }
 

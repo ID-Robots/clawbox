@@ -214,6 +214,18 @@ function answerText(raw: unknown): string | null {
   return text;
 }
 
+/** The run's message count for a reply about to be claimed, or null (not a reply, no run, not readable). */
+async function messageRevisionAtClaim(id: string, choiceId: unknown): Promise<number | null> {
+  if (choiceId !== "reply") return null;
+  const runId = getDecision(id)?.runId;
+  if (!runId) return null;
+  try {
+    return (await import("@/lib/coding-agent")).runMessageRevision(runId);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Answer an entry: CLAIM it, then do what the answer asks, once.
  *
@@ -234,6 +246,9 @@ export async function answerDecision(
   who: DecisionAnswerer,
 ): Promise<{ entry: DecisionEntry; already: boolean }> {
   const text = answerText(input.text);
+  // A reply's run, how many messages it had been sent as the claim is made:
+  // a message to it after the claim overtakes this reply (tellRun drops it).
+  const revision = await messageRevisionAtClaim(id, input.choiceId);
   const claimed = mutate((list) => {
     const entry = list.find((e) => e.id === id);
     if (!entry) throw new DecisionError("not_found", "There is no such decision in the inbox.");
@@ -261,7 +276,7 @@ export async function answerDecision(
   let outcome: { ok: boolean; detail: string | null };
   try {
     const { runDecisionEffect } = await import("@/lib/coding-decision-effects");
-    outcome = await runDecisionEffect(claimed.entry);
+    outcome = await runDecisionEffect(claimed.entry, { revision });
   } catch (err) {
     outcome = { ok: false, detail: err instanceof Error ? err.message : String(err) };
   }

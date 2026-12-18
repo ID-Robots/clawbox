@@ -267,6 +267,26 @@ describe("answering", () => {
     expect(engine.resumeRun).toHaveBeenCalledWith(RUN);
   });
 
+  it("does not hold the assistant's reply to a paused run the OWNER started: it only queues the words, and another hold on the folder is not its business", async () => {
+    engine.getRun.mockReturnValue({ id: RUN, source: "owner", status: "paused", directory: "/projects/site", task: "Build it", resumable: true, sessionId: "s" });
+    engine.queueRunMessage.mockReturnValue({ delivered: false });
+    teams.ownerStopRefusal.mockReturnValue({ message: "The owner stopped coding team team-ab12cd34 on this work, and a team the owner stopped stays stopped." });
+    const asked = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: null, text: "Which port?" }))!;
+    const res = await post({ id: asked.id, choice: "reply", text: "8080", userAsked: true }, "bearer");
+    expect(await res.json()).toMatchObject({ decision: { status: "closed", outcome: { ok: true, detail: `Queued for run ${RUN}; it reads it when the owner resumes it.` } } });
+    expect(engine.queueRunMessage).toHaveBeenCalledTimes(1);
+    expect(engine.resumeRun).not.toHaveBeenCalled();
+  });
+
+  it("holds the assistant's Check again of a loop to the owner's stop on that work, as One more round is", async () => {
+    engine.getRun.mockReturnValue({ id: RUN, source: "agent", status: "completed", directory: "/projects/site", task: "Build it" });
+    teams.ownerStopRefusal.mockReturnValue({ message: "The owner stopped coding team team-ab12cd34 on this work, and a team the owner stopped stays stopped." });
+    const stalled = store.openDecision(state.reviewDecision({ runId: RUN, projectId: null, prNumber: 12, base: "beta", round: 1, maxRounds: 3, reason: "reviewStalled" }))!;
+    const res = await post({ id: stalled.id, choice: "checkAgain", userAsked: true }, "bearer");
+    expect(await res.json()).toMatchObject({ decision: { status: "open", outcome: { ok: false, detail: expect.stringContaining("stays stopped") } } });
+    expect(engine.answerReviewDecision).not.toHaveBeenCalled();
+  });
+
   it("answers once: the second answer is told so and runs nothing", async () => {
     const entry = openDeliverable();
     const first = await post({ id: entry.id, choice: "tryAgain", via: "desktop" });

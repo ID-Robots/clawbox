@@ -372,6 +372,13 @@ export interface TeamPr {
    * Gone once that look has started. Absent: the push, as always.
    */
   watchOnly?: boolean;
+  /**
+   * The watch was brought back by an answer in the decision inbox (Check
+   * again, One more round of fixes): the team's own merge is then bound to the
+   * head its checks were read on (coding-team.ts teamPullRequest), as the
+   * inbox's Merge now is. Absent on a watch nobody answered.
+   */
+  rearmedByAnswer?: boolean;
   /** Its last red CI, read. */
   failure: CiFailure | null;
   detail: string | null;
@@ -986,6 +993,7 @@ function normalizeTeamPr(raw: unknown): TeamPr | null {
     ciRounds: n(p.ciRounds),
     ...(typeof p.maxCiRounds === "number" && Number.isInteger(p.maxCiRounds) && p.maxCiRounds >= 1 ? { maxCiRounds: p.maxCiRounds } : {}),
     ...(p.watchOnly === true ? { watchOnly: true } : {}),
+    ...(p.rearmedByAnswer === true ? { rearmedByAnswer: true } : {}),
     failure: f && typeof f.prNumber === "number"
       ? { prNumber: f.prNumber, at: n(f.at), checks: strings(f.checks), tests: strings(f.tests), files: strings(f.files), excerpt: typeof f.excerpt === "string" ? f.excerpt.slice(0, 4_000) : "", unread: strings(f.unread) }
       : null,

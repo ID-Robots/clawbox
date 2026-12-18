@@ -29,6 +29,7 @@ const engine = vi.hoisted(() => ({
   resumeRun: vi.fn(),
   startOrQueueRun: vi.fn(),
   answerReviewDecision: vi.fn(),
+  runMessageRevision: vi.fn(() => 0),
 }));
 vi.mock("@/lib/coding-agent", () => engine);
 // The owner's stop on the assistant's own work: none here (the route test holds an answer to it).
@@ -411,6 +412,21 @@ describe("what an answer does to a single run", () => {
     const { entry: none } = await store.answerDecision(gone.id, { choiceId: "reply", text: "Round" }, OWNER);
     expect(engine.startOrQueueRun).not.toHaveBeenCalled();
     expect(none).toMatchObject({ status: "open", outcome: { ok: false, detail: expect.stringContaining("cannot be resumed") } });
+  });
+
+  it("reply: a message to the run after the reply was claimed overtakes it — the older reply is not sent after it, and says so", async () => {
+    engine.getRun.mockReturnValue({ id: RUN, status: "running", source: "owner" });
+    // At the claim the run had been sent 3 messages; a 4th came before the effect.
+    engine.runMessageRevision.mockReturnValueOnce(3).mockReturnValue(4);
+    const entry = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: null, text: "Which port?" }))!;
+    const { entry: done } = await store.answerDecision(entry.id, { choiceId: "reply", text: "8080" }, OWNER);
+    expect(engine.queueRunMessage).not.toHaveBeenCalled();
+    expect(done).toMatchObject({ status: "closed", outcome: { ok: true, detail: `Not sent: run ${RUN} was told something else after this answer was given, which closed its question.` } });
+    // Nobody spoke in between: sent as before.
+    engine.runMessageRevision.mockReset().mockReturnValue(4);
+    const next = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: null, text: "Which host?" }))!;
+    await store.answerDecision(next.id, { choiceId: "reply", text: "localhost" }, OWNER);
+    expect(engine.queueRunMessage).toHaveBeenCalledTimes(1);
   });
 
   it("reply: a run that cannot hear it any more fails, and the entry stays open", async () => {

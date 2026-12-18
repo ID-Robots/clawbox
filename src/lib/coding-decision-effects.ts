@@ -51,10 +51,18 @@ export function decisionMessageForRun(entry: DecisionEntry): string | null {
  *    that session, with the words as its task;
  *  - anything else cannot hear it, which is a failed effect.
  */
-export async function tellRun(runId: string, message: string, byAssistant = false): Promise<DecisionEffectResult> {
+/** What an overtaken reply answers: closed, and said, not sent. */
+export function overtakenReply(runId: string): DecisionEffectResult {
+  return { ok: true, detail: `Not sent: run ${runId} was told something else after this answer was given, which closed its question.` };
+}
+
+export async function tellRun(runId: string, message: string, byAssistant = false, revision: number | null = null): Promise<DecisionEffectResult> {
   const lib = await import("@/lib/coding-agent");
   const run = lib.getRun(runId);
   if (!run) return failed(`There is no coding run ${runId} any more.`);
+  // A message to the run after this answer was claimed overtook it: the run
+  // has newer guidance, and this older reply is not sent after it.
+  if (revision !== null && lib.runMessageRevision(runId) !== revision) return overtakenReply(runId);
   // The assistant's answer on a run it did not start only tells it: carrying
   // the owner's run on — a resume, a follow-up turn — is the owner's, as the
   // resume and run routes hold it (the bearer is a coding run's too).
@@ -102,7 +110,7 @@ async function ownerStopHold(entry: DecisionEntry, choice: string): Promise<stri
   if (entry.answer?.by !== "assistant") return null;
   const startsWork =
     (entry.effect === "resumeRun" && choice !== "leave")
-    || (entry.effect === "reviewLoop" && choice === "anotherRound")
+    || (entry.effect === "reviewLoop" && (choice === "anotherRound" || choice === "checkAgain"))
     || (entry.effect === "tellRun" && choice === "reply")
     || (entry.effect === "team" && (choice === "tryAgain" || choice === "anotherRound" || choice === "checkAgain"));
   if (!startsWork) return null;
@@ -112,14 +120,16 @@ async function ownerStopHold(entry: DecisionEntry, choice: string): Promise<stri
     if (board) work = { directory: board.directory, text: board.goal, runId: null };
   } else {
     const run = entry.runId ? (await import("@/lib/coding-agent")).getRun(entry.runId) : null;
-    // Words to a run at work only tell it: nothing is set going again.
-    if (run && !(entry.effect === "tellRun" && run.status === "running")) work = { directory: run.directory, text: run.task, runId: run.id };
+    // Words to a run at work only tell it, and so does the assistant's reply
+    // to a run it did not start (tellRun's tell-only): nothing is set going again.
+    const tellsOnly = entry.effect === "tellRun" && (run?.status === "running" || run?.source !== "agent");
+    if (run && !tellsOnly) work = { directory: run.directory, text: run.task, runId: run.id };
   }
   if (!work) return null;
   return (await import("@/lib/coding-team")).ownerStopRefusal(work)?.message ?? null;
 }
 
-export async function runDecisionEffect(entry: DecisionEntry): Promise<DecisionEffectResult> {
+export async function runDecisionEffect(entry: DecisionEntry, ctx: { revision?: number | null } = {}): Promise<DecisionEffectResult> {
   const choice = entry.answer?.choiceId;
   if (!choice) return failed("The decision has no answer to act on.");
   if (choice === "leave") return { ok: true, detail: "Left as it is." };
@@ -149,12 +159,12 @@ export async function runDecisionEffect(entry: DecisionEntry): Promise<DecisionE
         if (!entry.runId) return failed("The decision names no run.");
         const message = decisionMessageForRun(entry);
         if (!message) return failed("There is nothing to tell the run.");
-        return await tellRun(entry.runId, message, entry.answer?.by === "assistant");
+        return await tellRun(entry.runId, message, entry.answer?.by === "assistant", ctx.revision ?? null);
       }
       case "team": {
         if (!entry.teamId) return failed("The decision names no coding team.");
         const team = await import("@/lib/coding-team");
-        return await team.answerTeamDecision(entry);
+        return await team.answerTeamDecision(entry, ctx.revision ?? null);
       }
       default:
         return failed("This decision's answer is not something this box knows how to carry out.");

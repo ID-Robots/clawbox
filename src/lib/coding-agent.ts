@@ -12106,6 +12106,8 @@ export async function answerReviewDecision(runId: string, choice: string): Promi
       state: "polling",
       roundStartedAt: Date.now(),
       detail: null,
+      // Its own merge, when it comes, is bound to the head its checks were read on.
+      rearmedByAnswer: true,
     };
     if (run.pr) run.pr = { ...run.pr, phase: "review", detail: null, endedAt: null };
     persist(true);
@@ -12263,7 +12265,15 @@ function watchReviewLoop(runId: string): void {
       return;
     }
     if (verdict.action === "merge") {
-      const merged = await mergeOrFindMerged(projectDirectoryOf(run), review.prNumber);
+      // A loop an answer brought back merges only the head this snapshot read
+      // (the merge carries its sha); one nobody answered merges as it always has.
+      const bound = review.rearmedByAnswer === true;
+      if (bound && !snapshot.headSha) {
+        settleReview(run, "needs_owner", "GitHub did not say which commit the pull request is at, so it was not merged.");
+        stop();
+        return;
+      }
+      const merged = await mergeOrFindMerged(projectDirectoryOf(run), review.prNumber, bound ? snapshot.headSha : undefined);
       settleReview(run, merged.ok ? "merged" : "needs_owner", merged.ok ? null : merged.detail);
       stop();
       return;
@@ -12575,6 +12585,12 @@ export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean
     // A resume that found the run no longer waiting (stopped meanwhile) answers without throwing.
     const resumed = await resumeRun(runId);
     if (resumed.status !== "running") return giveBack(`it is ${resumed.status}.`);
+    // The spawn returned, but the harness may still not start (its "error"
+    // comes after): then the run settles failed, and is put back as below.
+    if (!(await runLaunched(runId))) {
+      await waitForRunSettled(runId);
+      throw new Error(loadRuns().find((r) => r.id === runId)?.error ?? "its harness did not start");
+    }
   } catch (err) {
     // The launch never started: spawnOrSettle settled the record `failed`.
     // It is put back as it waited, resumable, so the owner can answer again.
@@ -15759,12 +15775,18 @@ function spawnRun(
   // follows whichever comes first. A later "error" (a signal that could not be
   // delivered) is about a child that had started, and changes nothing here.
   let started = false;
+  let launched: (yes: boolean) => void = () => {};
+  const launch = new Promise<boolean>((resolve) => { launched = resolve; });
+  runLaunches.set(run.id, launch);
+  void launch.then(() => { if (runLaunches.get(run.id) === launch) runLaunches.delete(run.id); });
   child.once("spawn", () => {
     started = true;
     auditRunHandOff(run.id, handOff, true);
+    launched(true);
   });
   child.once("error", () => {
     if (!started) auditRunHandOff(run.id, handOff, false);
+    launched(started);
   });
   // A run with no scope of its own gets the scope's nice level by hand, so the
   // desktop is preferred over it either way. Set on the harness before it has
@@ -17707,6 +17729,17 @@ export function stopRun(id: string): CodingRun {
   }
   requestEnd(run, state, "stop");
   return cloneRun(run);
+}
+
+/**
+ * Each run's latest launch: true once its harness process started ("spawn"),
+ * false when it never did ("error" first) — see spawnRun. Gone once known.
+ */
+const runLaunches = new Map<string, Promise<boolean>>();
+
+/** Whether the run's latest launch started; true when nothing is pending. */
+export function runLaunched(runId: string): Promise<boolean> {
+  return runLaunches.get(runId) ?? Promise.resolve(true);
 }
 
 /**

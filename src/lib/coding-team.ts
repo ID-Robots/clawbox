@@ -173,7 +173,7 @@ import { pushBranch, readFailedCheckLogs, readReviewSnapshot } from "@/lib/codin
 import { isLive, isSettled } from "@/lib/coding-agent-status";
 import { listDecisions, openDecision, supersedeDecisions } from "@/lib/coding-decisions";
 import { teamFixRoundsOutDecision, teamPrDecision, teamQuestionDecision, teamTasksDecision, teamUnlandedDecision, type DecisionEntry, type OpenDecisionInput } from "@/lib/coding-decision-state";
-import { decisionMessageForRun } from "@/lib/coding-decision-effects";
+import { decisionMessageForRun, overtakenReply } from "@/lib/coding-decision-effects";
 import { isProtectedMergeBase } from "@/lib/coding-review-state";
 import {
   allComplete,
@@ -1176,7 +1176,7 @@ export async function reopenTeam(id: string, why: string, prepare?: (board: Team
  * `leave` never reaches here. A refusal throws or answers `ok: false`, and
  * the entry is open to be answered again.
  */
-export async function answerTeamDecision(entry: DecisionEntry): Promise<{ ok: boolean; detail: string | null }> {
+export async function answerTeamDecision(entry: DecisionEntry, revision: number | null = null): Promise<{ ok: boolean; detail: string | null }> {
   const id = entry.teamId;
   const choice = entry.answer?.choiceId;
   if (!id || !choice) return { ok: false, detail: "The decision names no coding team." };
@@ -1190,6 +1190,8 @@ export async function answerTeamDecision(entry: DecisionEntry): Promise<{ ok: bo
       if (!run || isSettled(run.status)) return { ok: false, detail: `Run ${entry.runId ?? "?"} has finished; there is nobody left to tell.` };
       const message = decisionMessageForRun(entry);
       if (!message) return { ok: false, detail: "There is nothing to tell the run." };
+      // Overtaken by a message to the run after this answer was claimed (tellRun's rule).
+      if (revision !== null && runMessageRevision(run.id) !== revision) return overtakenReply(run.id);
       // The answer to this entry alone: the run's other open questions stay open.
       const sent = queueRunMessage(run.id, message, { answersDecision: true });
       return { ok: true, detail: sent.delivered ? `Sent to run ${run.id}.` : `Queued for run ${run.id}; it reads it when its current turn ends.` };
@@ -1198,7 +1200,7 @@ export async function answerTeamDecision(entry: DecisionEntry): Promise<{ ok: bo
       return mergeTeamPr(id);
     case "teamPrLeftOpen:checkAgain":
       // Watch only: nothing local to send, and the branch on GitHub may be newer.
-      await reopenTeam(id, "Watching its pull request again, on the owner's answer", (board) => { board.pr = { ...pr(board, "left_open"), watchOnly: true }; });
+      await reopenTeam(id, "Watching its pull request again, on the owner's answer", (board) => { board.pr = { ...pr(board, "left_open"), watchOnly: true, rearmedByAnswer: true }; });
       return { ok: true, detail: `Team ${id} is watching its pull request again.` };
     case "teamCiRoundsOut:anotherRound":
       await reopenTeam(id, "One more round of fixes for its pull request, on the owner's answer", (board, bus) => {
@@ -1206,7 +1208,7 @@ export async function answerTeamDecision(entry: DecisionEntry): Promise<{ ok: bo
         // The tasks the failure points at get their round from the cap too.
         for (const task of ciSuspects(board.tasks, open.failure?.files ?? [])) grantFixRound(board, task, task.rejections);
         const cap = Math.max(open.maxCiRounds ?? MAX_TEAM_CI_ROUNDS, open.ciRounds + 1);
-        bus.send(SYSTEM, { type: "pr", pr: { ...open, maxCiRounds: cap }, note: `The owner gave pull request #${open.number} one more round of fixes (${cap} in all).` });
+        bus.send(SYSTEM, { type: "pr", pr: { ...open, maxCiRounds: cap, rearmedByAnswer: true }, note: `The owner gave pull request #${open.number} one more round of fixes (${cap} in all).` });
       });
       return { ok: true, detail: `Team ${id} has one more round for its pull request.` };
     case "teamTaskRejected:tryAgain": {
@@ -4777,7 +4779,22 @@ async function teamPullRequest(team: LiveTeam, asked: boolean): Promise<{ kind: 
         record({ ...pr, phase: "left_open", detail: `ClawBox never merges into ${base}.` }, `Pull request #${pr.number} is green, but it now targets ${base}, which ClawBox never merges into; it is left open for the owner.`);
         return { kind: "done" };
       }
-      const merged = await mergePullRequest(board.directory, pr.number);
+      // A watch an answer brought back merges only the head its checks were
+      // read on: read again with their commit in one response, the merge
+      // bound to it. One nobody answered merges as it always has.
+      let headSha: string | undefined;
+      if (pr.rearmedByAnswer) {
+        const at = await readPullRequestAtHead(board.directory, pr.number);
+        if (team.stopRequested) return null;
+        const still = "error" in at ? null : decideMerge({ snapshot: at, waitedMs: 0, reviewOk: true, sinceReadyMs: null });
+        if ("error" in at || still?.action !== "merge" || !at.headSha || isProtectedMergeBase(at.base ?? pr.base)) {
+          const why = "error" in at ? at.error : !at.headSha ? "GitHub did not say which commit it is at" : "it changed while it was being merged";
+          record({ ...pr, phase: "left_open", detail: why }, `Pull request #${pr.number} is green, but was not merged: ${firstLine(why, 300)}. It is left open for the owner.`);
+          return { kind: "done" };
+        }
+        headSha = at.headSha;
+      }
+      const merged = await mergePullRequest(board.directory, pr.number, ...(headSha ? [headSha] : []));
       if (!merged.ok) {
         record({ ...pr, phase: "left_open", detail: merged.detail }, `Pull request #${pr.number} is green but could not be merged: ${firstLine(merged.detail, 300)}`);
         return { kind: "done" };

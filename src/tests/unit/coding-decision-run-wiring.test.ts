@@ -50,6 +50,22 @@ vi.mock("@/lib/coding-git", async (importOriginal) => ({
 }));
 const announceCodingAgent = vi.hoisted(() => vi.fn(async (run: { status: string }) => { void run; }));
 vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent }));
+// A harness that fails to START, once, after the spawn returned (its "error" before "spawn"):
+// the next claude-ds is spawned as a binary that is not there.
+const childStartFault = vi.hoisted(() => ({ once: false }));
+vi.mock("child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("child_process")>();
+  return {
+    ...actual,
+    spawn: ((cmd: string, args: readonly string[], opts: import("child_process").SpawnOptions) => {
+      if (childStartFault.once && [cmd, ...(args ?? [])].join(" ").includes("claude-ds")) {
+        childStartFault.once = false;
+        return actual.spawn("/nonexistent/clawbox-harness-gone", [], opts);
+      }
+      return actual.spawn(cmd, args, opts);
+    }) as typeof actual.spawn,
+  };
+});
 // A launch made to fail, once, synchronously inside the spawn (its notes block throws) — as the acceptance tests do.
 const spawnFault = vi.hoisted(() => ({ once: false }));
 vi.mock("@/lib/coding-run-notes", async (importOriginal) => {
@@ -114,6 +130,7 @@ async function boot(config: Record<string, unknown> = {}): Promise<void> {
 
 beforeEach(() => {
   spawnFault.once = false;
+  childStartFault.once = false;
   restore = saveEnv("HOME", "CLAWBOX_ROOT", "SESSION_SECRET", "CLAWBOX_MCP_TOKEN");
   base = fs.mkdtempSync(path.join(os.tmpdir(), "coding-decision-wiring-"));
   home = path.join(base, "home");
@@ -497,6 +514,16 @@ describe("answering a review loop's entry", () => {
     expect(open().map((e) => e.reason)).toEqual(["reviewClean"]);
   });
 
+  it("a loop Check again brought back merges, when it merges, only the head its checks were read on", async () => {
+    await boot({ coding_agent_auto_merge: true });
+    writeEnded({ state: "needs_owner" });
+    const entry = store.openDecision(state.reviewDecision({ runId: RUN_ID, projectId: null, prNumber: PR_NUMBER, base: "beta", round: 0, maxRounds: 3, reason: "reviewStalled" }))!;
+    review.readReviewSnapshot.mockResolvedValue(snap({ headSha: HEAD_SHA }));
+    await store.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER);
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("merged"); });
+    expect(github.mergePullRequest).toHaveBeenCalledWith(home, PR_NUMBER, HEAD_SHA);
+  });
+
   it("checkAgain watches again with a fresh wait", async () => {
     await boot();
     writeEnded({ state: "needs_owner" });
@@ -664,6 +691,19 @@ describe("a run that gives up, and what then", () => {
     expect(failedOnce).toMatchObject({ status: "open", outcome: { ok: false } });
     expect(lib.getRun(run.id)).toMatchObject({ status: "gave_up", resumable: true, error: waited.error, fixRounds: { stop: expect.objectContaining({ source: "finish_step" }) } });
     // Answered again: it goes.
+    const { entry: done } = await store.answerDecision(entry.id, { choiceId: "anotherRound" }, OWNER);
+    expect(done).toMatchObject({ status: "closed", outcome: { ok: true } });
+    expect((await settledForGood(run.id, 2)).status).toBe("completed");
+  });
+
+  it("One more round whose harness never STARTED after the spawn returned is put back too — the stop, the waiting state, the open entry", async () => {
+    const run = await gaveUp(2);
+    const entry = await capStopped(run.id);
+    const waited = lib.getRun(run.id)!;
+    childStartFault.once = true;
+    const { entry: failedOnce } = await store.answerDecision(entry.id, { choiceId: "anotherRound" }, OWNER);
+    expect(failedOnce).toMatchObject({ status: "open", outcome: { ok: false } });
+    expect(lib.getRun(run.id)).toMatchObject({ status: "gave_up", resumable: true, error: waited.error, fixRounds: { used: waited.fixRounds!.used, stop: expect.objectContaining({ source: "finish_step" }) } });
     const { entry: done } = await store.answerDecision(entry.id, { choiceId: "anotherRound" }, OWNER);
     expect(done).toMatchObject({ status: "closed", outcome: { ok: true } });
     expect((await settledForGood(run.id, 2)).status).toBe("completed");

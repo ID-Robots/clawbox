@@ -602,6 +602,20 @@ describe("the team's pull request", () => {
     expect(openEntries()[0]).toMatchObject({ reason: "teamPrGreen", params: { base: "release" } });
   });
 
+  it("a watch Check again brought back merges, when the goal asks it to, only the head its checks were read on", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue({ ...GREEN, mergeable: "CONFLICTING" });
+    const id = await start("Build it, open a pull request and merge it when CI is green");
+    const left = await finished(id, 1);
+    expect(left.pr).toMatchObject({ phase: "left_open", merge: true });
+    const [entry] = openEntries();
+    github.readPullRequest.mockResolvedValue(GREEN);
+    await inbox.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER);
+    await until(() => team.getTeam(id)?.pr?.phase === "merged", "the merge");
+    expect(github.readPullRequestAtHead).toHaveBeenCalled();
+    expect(github.mergePullRequest).toHaveBeenCalledWith(DIR, 41, HEAD_SHA);
+  });
+
   it("still red after its rounds: one entry; One more round re-offers the failing task, and the fixed pull request is merged", async () => {
     outcomes = [{ summary: PLAN }];
     // Opened red, red after both rounds (MAX_TEAM_CI_ROUNDS), red once more
