@@ -66,7 +66,8 @@ export default function LiveActivityApp() {
       } else if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       } else {
-        const body = (await res.json()) as Partial<LiveActivity> | null;
+        const body = (await res.json()) as (Partial<LiveActivity> & { error?: unknown }) | null;
+        if (body?.error) throw new Error(String(body.error));
         const rows = Array.isArray(body?.rows) ? body.rows : [];
         running = rows.length > 0;
         setLoad({ state: "ready", activity: { runtime: body?.runtime ?? "openclaw", rows, sources: body?.sources ?? {} } });

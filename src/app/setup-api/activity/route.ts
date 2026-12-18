@@ -72,6 +72,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "The gateway is not answering.", code: "gateway_unavailable" }, { status: 503 });
     }
     const code = err instanceof GatewayRpcError ? err.code : "abort_failed";
-    return NextResponse.json({ error: err instanceof Error ? err.message : "Could not stop that run.", code }, { status: 502 });
+    console.warn("[live-activity] chat.abort failed:", err instanceof Error ? err.message : err);
+    return NextResponse.json({ error: "Could not stop that run.", code }, { status: 502 });
   }
 }

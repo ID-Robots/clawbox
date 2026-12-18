@@ -117,6 +117,13 @@ describe("LiveActivityApp at 390 px", () => {
     expect(screen.queryByTestId("live-activity-unavailable")).toBeNull();
   });
 
+  it("says the read failed, not that nothing runs, when the route answers read_failed", async () => {
+    answer = { runtime: null, rows: [], sources: {}, error: "read_failed" } as unknown as LiveActivity;
+    render(<LiveActivityApp />);
+    expect(await screen.findByText("desktop.liveActivity.readFailed")).toBeInTheDocument();
+    expect(screen.queryByTestId("live-activity-empty")).toBeNull();
+  });
+
   it("does not read while the page is hidden, and reads the moment it is shown", async () => {
     visibility = "hidden";
     render(<LiveActivityApp />);

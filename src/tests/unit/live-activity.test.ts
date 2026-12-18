@@ -238,6 +238,8 @@ describe("coding runs and teams", () => {
       "hermes",
     );
     expect(rows.map((r) => r.id)).toEqual(["run:run-x", "team:team-1"]);
+    // A worker whose team was not listed still stops through its team.
+    expect(rows[0].stop).toEqual({ kind: "team", teamId: "team-old" });
     expect(rows[1]).toEqual({
       id: "team:team-1",
       kind: "coding",
@@ -306,6 +308,13 @@ describe("automations", () => {
     const rows = mergeActivity([sessions, jobs]);
     expect(rows.map((r) => r.id)).toEqual(["gateway:agent:main:cron:nightly:run:8821", "automation:other"]);
     expect(rows[0]).toMatchObject({ kind: "automation", agent: "main", title: "Nightly report", startedAt: NOW - 50_000, stop: null });
+  });
+
+  it("matches a job id with capitals and names the row after the job even when the session has a title", () => {
+    const session = { id: "gateway:agent:main:cron:Nightly-A:run:1", kind: "automation", title: "cron run", startedAt: NOW - 1_000 } as ActivityRow;
+    const rows = mergeActivity([[session], automationRows([{ id: "Nightly-A", name: "Nightly report", running: true }], "openclaw")]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: session.id, title: "Nightly report" });
   });
 
   it("lists the newest start first, rows with no start last", () => {

@@ -276,7 +276,9 @@ export function codingRows(runs: readonly RunLike[] | null, teams: readonly Team
       state,
       step: state === "running" ? runStep(run) : null,
       startedAt: epochMs(run.startedAt),
-      stop: { kind: "run", runId: run.id },
+      // A team's worker whose team this read did not list (beyond the boards
+      // read, or the read failed) is still the team's: its Stop is the team's.
+      stop: run.team ? { kind: "team", teamId: run.team.id } : { kind: "run", runId: run.id },
     });
   }
   for (const team of liveTeams) {
@@ -364,7 +366,8 @@ export function automationRows(jobs: readonly JobLike[], runtime: Harness): Acti
 export function mergeActivity(groups: ReadonlyArray<readonly ActivityRow[]>): ActivityRow[] {
   const all = groups.flat();
   const automations = new Map(
-    all.filter((row) => row.id.startsWith("automation:")).map((row) => [row.id.slice("automation:".length), row] as const),
+    // Keyed lower-case: cronJobIdOfKey reads the session key lower-cased.
+    all.filter((row) => row.id.startsWith("automation:")).map((row) => [row.id.slice("automation:".length).toLowerCase(), row] as const),
   );
   const merged: ActivityRow[] = [];
   const absorbed = new Set<string>();
@@ -374,7 +377,7 @@ export function mergeActivity(groups: ReadonlyArray<readonly ActivityRow[]>): Ac
     const job = jobId ? automations.get(jobId) : undefined;
     if (job) {
       absorbed.add(jobId as string);
-      merged.push({ ...row, title: row.title ?? job.title });
+      merged.push({ ...row, title: job.title ?? row.title });
     } else {
       merged.push(row);
     }
