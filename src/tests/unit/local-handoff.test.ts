@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -44,7 +45,11 @@ import {
   NO_CLOUD_PROVIDER_TEXT,
   pickHandoffProvider,
   settleLocalHandoff,
+  TURN_NOTE_TTL_MS,
+  turnNoteName,
+  turnNotesDir,
 } from "@/lib/local-handoff";
+import { turnNote } from "../../../scripts/openclaw-plugins/clawbox-local-lean/local-lean.mjs";
 
 beforeEach(() => {
   coding.base = fs.mkdtempSync(path.join(os.tmpdir(), "local-handoff-"));
@@ -73,6 +78,57 @@ describe("which chat is on the local model", () => {
     expect(await chatOnLocalModel()).toBe(true);
     hermes.provider = "clawai";
     expect(await chatOnLocalModel()).toBe(false);
+  });
+});
+
+describe("which model answered the turn that called the tool (TASK-3660 P2)", () => {
+  const TASK = "Make report.html from employees.csv";
+  const sha = (text: string) => crypto.createHash("sha256").update(text, "utf8").digest("hex");
+  let root = "";
+  let restoreRoot: string | undefined;
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "handoff-turns-"));
+    restoreRoot = process.env.CLAWBOX_ROOT;
+    process.env.CLAWBOX_ROOT = root;
+    harness.active = "openclaw";
+  });
+  afterEach(() => {
+    if (restoreRoot === undefined) delete process.env.CLAWBOX_ROOT;
+    else process.env.CLAWBOX_ROOT = restoreRoot;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  // The note as the OpenClaw plugin writes it, from its own code.
+  const leave = (provider: string, at = Date.now()) => {
+    const note = turnNote(TASK, provider, at, sha);
+    const dir = path.join(root, "data", "handoff-turns");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, note.name), note.body);
+    return note.name;
+  };
+
+  it("is a cloud turn when a cloud fallback answered on a box whose chat is the local model", async () => {
+    openclaw.config = { agents: { defaults: { model: { primary: "llamacpp/gemma4-e2b-it-q4_0", fallbacks: ["deepseek/deepseek-v4-flash"] } } } };
+    leave("deepseek");
+    expect(await chatOnLocalModel(TASK)).toBe(false);
+  });
+
+  it("is a local turn when an agent's own llama.cpp model answered under a cloud default", async () => {
+    openclaw.config = { agents: { defaults: { model: { primary: "deepseek/deepseek-v4-flash" } } } };
+    leave("llamacpp");
+    expect(await chatOnLocalModel(TASK)).toBe(true);
+  });
+
+  it("reads the note for every call of the task, and without a fresh one goes by the box's chat model", async () => {
+    openclaw.config = { agents: { defaults: { model: { primary: "llamacpp/gemma4-e2b-it-q4_0" } } } };
+    // The plugin's name for the note is the route's, for the task as the route gets it.
+    expect(leave("deepseek")).toBe(turnNoteName(`  ${TASK}\n`));
+    expect(path.join(root, "data", "handoff-turns")).toBe(turnNotesDir());
+    expect(await chatOnLocalModel(TASK)).toBe(false);
+    // A second call of the same task in the turn is the same turn's: not the box's chat model.
+    expect(await chatOnLocalModel(TASK)).toBe(false);
+    leave("deepseek", Date.now() - TURN_NOTE_TTL_MS - 1);
+    expect(await chatOnLocalModel(TASK)).toBe(true);
+    expect(await chatOnLocalModel()).toBe(true);
   });
 });
 

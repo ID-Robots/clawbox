@@ -294,3 +294,35 @@ export function codingOffered(status) {
   const any = status.readiness?.anyProviderReady;
   return typeof any === "boolean" ? any : status.ready === true;
 }
+
+// ---- which model asked for a coding run (TASK-3660 P2) ----------------------
+
+/** The Coding Agent's run tool, as the ClawBox MCP server names it. */
+const CODING_RUN_TOOL = /(?:^|__)coding_agent_run$/;
+
+/**
+ * The task of a call to the Coding Agent's run tool, or null for any other
+ * call: the tool called directly, or through Tool Search's dispatcher with the
+ * tool's own fields flat beside `id` or nested under `args`.
+ */
+export function codingRunTask(toolName, params) {
+  if (!params || typeof params !== "object") return null;
+  const direct = typeof toolName === "string" && CODING_RUN_TOOL.test(toolName);
+  const dispatched = typeof params.id === "string" && CODING_RUN_TOOL.test(params.id);
+  if (!direct && !dispatched) return null;
+  const task = typeof params.task === "string" ? params.task : params.args && typeof params.args === "object" ? params.args.task : undefined;
+  return typeof task === "string" && task.trim() ? task : null;
+}
+
+/**
+ * The note the box's run route reads to tell which model made the call
+ * (`chatOnLocalModel` in src/lib/local-handoff.ts): the file name is the
+ * route's `turnNoteName` — sha256 of the trimmed task, 32 hex digits — and the
+ * body says whether the model that ran the tool is the on-device one.
+ */
+export function turnNote(task, provider, now = Date.now(), sha256Hex) {
+  return {
+    name: `${sha256Hex(task.trim()).slice(0, 32)}.json`,
+    body: JSON.stringify({ local: provider === LOCAL_PROVIDER, provider, at: now }),
+  };
+}

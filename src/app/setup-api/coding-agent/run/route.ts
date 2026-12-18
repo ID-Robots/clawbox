@@ -129,8 +129,9 @@ export async function POST(request: Request) {
 
   // A hand-off from the on-device chat model (TASK-3583): a fresh folder when
   // it named no folder this box has, and a cloud provider, never its own
-  // engine (src/lib/local-handoff.ts). A cloud model's call is untouched.
-  if (source === "agent" && await chatOnLocalModel()) {
+  // engine (src/lib/local-handoff.ts). A cloud model's call is untouched. Which
+  // model made the call is the turn's own, from its runtime's note (TASK-3660 P2).
+  if (source === "agent" && await chatOnLocalModel(task)) {
     // Named as startRun reads it: undefined, null and "" name nothing.
     const named = (value: unknown) => value !== undefined && value !== null && value !== "";
     // A provider this box does not have is refused, never swapped for an account the caller did not name.

@@ -4,8 +4,8 @@
  * Gemma 4 E2B (~2B, llama.cpp) cannot build an app or write real code, so its
  * lean turns may start a Coding Agent run on one of the owner's cloud
  * providers. Two things a cloud model gets right on its own, the small model
- * does not, and the run route settles them here for a call made while the chat
- * is on that model:
+ * does not, and the run route settles them here for a call made by a turn on
+ * that model (the model that answered the turn, TASK-3660 P2):
  *
  *  - WHERE. A run needs an existing folder or project, and the small model
  *    names none, or one that does not exist. Such a run gets a fresh folder in
@@ -24,8 +24,10 @@
  * is handed off: the request runs as it came.
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "./runtime-path";
+import { resolveConfigRoot } from "@/lib/config-store";
 import { getActiveHarness } from "@/lib/harness";
 import { readConfig } from "@/lib/openclaw-config";
 import { readHermesConfigValue } from "@/lib/hermes-config-yaml";
@@ -44,8 +46,67 @@ export const LOCAL_RESUME_CODE = "local_resume";
 export const LOCAL_RESUME_TEXT =
   "That coding run ran on this ClawBox's own engine, so it cannot be continued from this chat. Start it as a new task (it then runs on a cloud model), or continue it in the Coding Agent app.";
 
-/** Is the box's chat on the on-device llama.cpp model — the one whose turns are lean? */
-export async function chatOnLocalModel(): Promise<boolean> {
+/**
+ * Where the chat runtimes' lean plugins leave, for each `coding_agent_run` call
+ * a model makes, which model made it (TASK-3660 P2): one small file per call,
+ * named by turnNoteName(task) — the OpenClaw plugin from the attempt that runs
+ * the tool (scripts/openclaw-plugins/clawbox-local-lean), the Hermes one from
+ * the provider call whose answer holds it (scripts/hermes-plugins/clawbox_local_lean).
+ * Written by the runtime, never by the model: no tool parameter carries it.
+ */
+export function turnNotesDir(): string {
+  return path.join(resolveConfigRoot(), "data", "handoff-turns");
+}
+
+/** A note older than this is not about the call in hand. */
+export const TURN_NOTE_TTL_MS = 10 * 60_000;
+
+/** The note's file name for a task: the plugins hash the same trimmed text. */
+export function turnNoteName(task: string): string {
+  return `${crypto.createHash("sha256").update(task.trim(), "utf8").digest("hex").slice(0, 32)}.json`;
+}
+
+/**
+ * The note the runtime left for this task's call; null when there is none fresh. Read, never taken:
+ * two calls of the same task in one turn share one note, and the second must not find it gone and
+ * fall back to the box's chat model. Each new call writes it afresh; stale ones are swept below.
+ */
+async function readTurnNote(task: string, now: number): Promise<{ local: boolean } | null> {
+  const dir = turnNotesDir();
+  const file = path.join(dir, turnNoteName(task));
+  let note: { local: boolean } | null = null;
+  try {
+    const parsed = JSON.parse(await fs.promises.readFile(/* turbopackIgnore: true */ file, "utf8")) as { local?: unknown; at?: unknown };
+    if (typeof parsed.local === "boolean" && typeof parsed.at === "number" && now - parsed.at <= TURN_NOTE_TTL_MS) note = { local: parsed.local };
+  } catch {
+    // None: the runtime left no note for this call.
+  }
+  // Notes go once they are stale.
+  try {
+    for (const name of await fs.promises.readdir(/* turbopackIgnore: true */ dir)) {
+      const stale = path.join(dir, name);
+      const stat = await fs.promises.stat(/* turbopackIgnore: true */ stale).catch(() => null);
+      if (stat && now - stat.mtimeMs > TURN_NOTE_TTL_MS) await fs.promises.unlink(/* turbopackIgnore: true */ stale).catch(() => {});
+    }
+  } catch {
+    // No folder yet.
+  }
+  return note;
+}
+
+/**
+ * Is the turn that asked for this run on the on-device llama.cpp model — the one whose turns are lean?
+ *
+ * Decided by the model that ANSWERED the turn that called the tool (TASK-3660 P2), from the note its
+ * runtime left for the call: a cloud fallback turn on a box whose chat is Gemma is a cloud turn, and a
+ * per-agent llama.cpp model under a cloud default is a local turn. Without a note (no task given, or a
+ * runtime whose plugin left none) the box's chat model decides, as before.
+ */
+export async function chatOnLocalModel(task?: string, now = Date.now()): Promise<boolean> {
+  if (typeof task === "string" && task.trim()) {
+    const note = await readTurnNote(task, now);
+    if (note) return note.local;
+  }
   try {
     if ((await getActiveHarness()) === "hermes") {
       return (await readHermesConfigValue("model.provider")) === HERMES_LOCAL_PROVIDER;

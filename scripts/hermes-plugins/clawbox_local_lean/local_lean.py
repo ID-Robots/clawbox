@@ -458,3 +458,83 @@ def bridge_deferred_calls(response: Any, request: Any, original_request: Any) ->
         _set_field(fn, "arguments", arguments)
         _set_field(fn, "name", BRIDGE_CALL)
     return len(targets)
+
+
+# ---- which model asked for a coding run (TASK-3660 P2) ----------------------
+
+def is_local_model(base_url: Any) -> bool:
+    """Is this provider call on the box's own llama.cpp model — whatever turn or platform it serves?"""
+    return isinstance(base_url, str) and LOCAL_PROXY_PATH in base_url
+
+
+def _is_coding_run(name: Any) -> bool:
+    return isinstance(name, str) and (name in _mcp_names("coding_agent_run") or name == "coding_agent_run")
+
+
+def _task_of(arguments: Any) -> Optional[str]:
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments or "{}")
+        except (TypeError, ValueError):
+            return None
+    task = arguments.get("task") if isinstance(arguments, dict) else None
+    return task if isinstance(task, str) and task.strip() else None
+
+
+def _call_tasks(name: Any, arguments: Any) -> list[str]:
+    """The tasks of one call: the run tool itself, or Hermes' bridge carrying it."""
+    if _is_coding_run(name):
+        task = _task_of(arguments)
+        return [task] if task else []
+    if name != BRIDGE_CALL:
+        return []
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments or "{}")
+        except (TypeError, ValueError):
+            return []
+    calls = arguments.get("calls") if isinstance(arguments, dict) else None
+    tasks = []
+    for inner in calls if isinstance(calls, list) else []:
+        if isinstance(inner, dict) and _is_coding_run(inner.get("name")):
+            task = _task_of(inner.get("arguments"))
+            if task:
+                tasks.append(task)
+    return tasks
+
+
+def _items(value: Any) -> list:
+    return value if isinstance(value, list) else []
+
+
+def coding_run_tasks(response: Any) -> list[str]:
+    """The task of every call to the Coding Agent's run tool in a provider's answer, in the
+    shapes Hermes' providers answer in: chat completions (``choices[].message.tool_calls``),
+    Anthropic messages (``content[]`` ``tool_use``) and Responses (``output[]`` ``function_call``)."""
+    tasks: list[str] = []
+    for choice in _items(_field(response, "choices")):
+        for call in _items(_field(_field(choice, "message"), "tool_calls")):
+            fn = _field(call, "function")
+            tasks += _call_tasks(_field(fn, "name"), _field(fn, "arguments"))
+    for block in _items(_field(response, "content")):
+        if _field(block, "type") == "tool_use":
+            tasks += _call_tasks(_field(block, "name"), _field(block, "input"))
+    for item in _items(_field(response, "output")):
+        if _field(item, "type") == "function_call":
+            tasks += _call_tasks(_field(item, "name"), _field(item, "arguments"))
+    return tasks
+
+
+#: What JavaScript's String.prototype.trim() removes — the run route hashes the task trimmed that way.
+#: Python's own strip() differs (it also takes U+001C-U+001F and U+0085, and leaves U+FEFF).
+_JS_TRIM = "\t\n\x0b\x0c\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+
+
+def turn_note(task: str, local: bool, now_ms: int) -> tuple[str, str]:
+    """The note the box's run route reads to tell which model made the call
+    (``chatOnLocalModel`` in src/lib/local-handoff.ts): named by sha256 of the
+    trimmed task (32 hex digits), saying whether this call was on the on-device model."""
+    import hashlib
+
+    name = hashlib.sha256(task.strip(_JS_TRIM).encode("utf-8")).hexdigest()[:32] + ".json"
+    return name, json.dumps({"local": bool(local), "at": int(now_ms)})

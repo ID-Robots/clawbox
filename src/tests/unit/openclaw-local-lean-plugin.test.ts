@@ -9,13 +9,16 @@
  */
 import fs from "fs";
 import path from "path";
-import { describe, expect, it } from "vitest";
+import os from "os";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import crypto from "crypto";
 import plugin from "../../../scripts/openclaw-plugins/clawbox-local-lean/index.mjs";
 import {
   detectLanguage,
   isLeanTurn,
   LEAN_TOOLS,
   codingOffered,
+  codingRunTask,
   leanSystemPrompt,
   LOCAL_PROVIDER,
   promptBuild,
@@ -215,7 +218,8 @@ describe("telling one message's language", () => {
 describe("the plugin as the gateway loads it", () => {
   it("registers one before_prompt_build hook that answers for local turns only", async () => {
     const handlers = registered();
-    expect(Object.keys(handlers)).toEqual(["before_prompt_build"]);
+    // And two that note which model calls the Coding Agent's run tool (TASK-3660 P2).
+    expect(Object.keys(handlers)).toEqual(["before_prompt_build", "before_tool_call"]);
     const local = await handlers.before_prompt_build({ prompt: "hi" }, { modelProviderId: "llamacpp" }) as { systemPrompt?: string };
     expect(local?.systemPrompt).toBeTruthy();
     await expect(Promise.resolve(handlers.before_prompt_build({ prompt: "hi" }, { modelProviderId: "deepseek" }))).resolves.toBeUndefined();
@@ -261,6 +265,64 @@ describe("the plugin as the gateway loads it", () => {
     for (const file of fs.readdirSync(path.resolve(process.cwd(), "scripts/openclaw-plugins/clawbox-local-lean"))) {
       expect(script).toContain(`"$CLAWBOX_LOCAL_LEAN_SRC/${file}"`);
     }
+  });
+});
+
+describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
+  const TASK = "Make report.html from employees.csv";
+  let root = "";
+  let restoreRoot: string | undefined;
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "lean-turns-"));
+    restoreRoot = process.env.CLAWBOX_ROOT;
+    process.env.CLAWBOX_ROOT = root;
+  });
+  afterEach(() => {
+    if (restoreRoot === undefined) delete process.env.CLAWBOX_ROOT;
+    else process.env.CLAWBOX_ROOT = restoreRoot;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  // The name the run route reads (turnNoteName, held to this in local-handoff.test.ts).
+  const name = `${crypto.createHash("sha256").update(TASK).digest("hex").slice(0, 32)}.json`;
+  const note = () => JSON.parse(fs.readFileSync(path.join(root, "data", "handoff-turns", name), "utf-8")) as { local: boolean };
+
+  it("reads the run tool's task called directly or through Tool Search, and nothing else", () => {
+    expect(codingRunTask("clawbox__coding_agent_run", { task: TASK })).toBe(TASK);
+    expect(codingRunTask("dispatch_action", { id: "clawbox__coding_agent_run", task: TASK })).toBe(TASK);
+    expect(codingRunTask("tool_call", { id: "clawbox__coding_agent_run", args: { task: TASK } })).toBe(TASK);
+    expect(codingRunTask("dispatch_action", { id: "clawbox__webapp_create", task: TASK })).toBeNull();
+    expect(codingRunTask("clawbox__coding_agent_status", { task: TASK })).toBeNull();
+  });
+
+  it("notes a cloud fallback attempt on a box whose chat is the local model as a cloud call", async () => {
+    const handlers = registered(LOCAL_PRIMARY);
+    await handlers.before_prompt_build({ prompt: "hi" }, { runId: "r1", modelProviderId: "llamacpp" });
+    // The local attempt failed; the fallback's attempt names the cloud provider.
+    await handlers.before_prompt_build({ prompt: "hi" }, { runId: "r1", modelProviderId: "deepseek" });
+    expect(await handlers.before_tool_call({ toolName: "clawbox__coding_agent_run", params: { task: TASK }, runId: "r1" }, { runId: "r1" })).toBeUndefined();
+    expect(note()).toMatchObject({ local: false });
+  });
+
+  it("notes an agent's own llama.cpp model under a cloud default as a local call", async () => {
+    const config = { agents: { defaults: { model: { primary: "deepseek/deepseek-v4-flash" } }, entries: { helper: { model: "llamacpp/gemma4-e2b-it-q4_0" } } } };
+    const handlers = registered(config);
+    // From the attempt itself, and from the agent's own model when no attempt was seen.
+    await handlers.before_prompt_build({ prompt: "hi" }, { runId: "r2", agentId: "helper", modelProviderId: "llamacpp" });
+    await handlers.before_tool_call({ toolName: "dispatch_action", params: { id: "clawbox__coding_agent_run", task: TASK } }, { runId: "r2", agentId: "helper" });
+    expect(note()).toMatchObject({ local: true });
+    fs.rmSync(path.join(root, "data"), { recursive: true });
+    await handlers.before_tool_call({ toolName: "clawbox__coding_agent_run", params: { task: TASK } }, { runId: "unseen", agentId: "helper" });
+    expect(note()).toMatchObject({ local: true });
+  });
+
+  it("never holds up or changes a call, and notes nothing for other tools", async () => {
+    const handlers = registered(LOCAL_PRIMARY);
+    process.env.CLAWBOX_ROOT = path.join(root, "file");
+    fs.writeFileSync(path.join(root, "file"), "not a folder");
+    await expect(Promise.resolve(handlers.before_tool_call({ toolName: "clawbox__coding_agent_run", params: { task: TASK } }, {}))).resolves.toBeUndefined();
+    process.env.CLAWBOX_ROOT = root;
+    await handlers.before_tool_call({ toolName: "clawbox__webapp_create", params: { task: TASK } }, {});
+    expect(fs.existsSync(path.join(root, "data"))).toBe(false);
   });
 });
 
