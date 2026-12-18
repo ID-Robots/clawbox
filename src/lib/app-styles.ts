@@ -89,7 +89,8 @@ export function appStyleOf(html: string): string | null {
  * <script> and <style> are skipped, so a "<head>" written inside them is not it.
  */
 function openingTag(page: string, tag: "head" | "html"): RegExpExecArray | null {
-  const re = new RegExp(`<!--[\\s\\S]*?(?:-->|$)|<(script|style)\\b[^>]*>[\\s\\S]*?(?:<\\/\\1\\s*>|$)|<${tag}\\b[^>]*>`, "gi");
+  // `<!-->` and `<!--->` are whole (empty) comments; `<style-card>` is not <style>.
+  const re = new RegExp(`<!--(?:-?>|[\\s\\S]*?(?:-->|$))|<(script|style)(?=[\\s/>])[^>]*>[\\s\\S]*?(?:<\\/\\1\\s*>|$)|<${tag}(?=[\\s/>])[^>]*>`, "gi");
   for (let m = re.exec(page); m; m = re.exec(page)) if (m[0][1] !== "!" && !m[1]) return m;
   return null;
 }

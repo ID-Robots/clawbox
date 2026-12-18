@@ -32,6 +32,8 @@ describe("injectAppStyle", () => {
     // Past them, the page's real <head> is the one that gets it.
     const real = injectAppStyle('<!-- <head> --><style>p::after{content:"<head>"}</style><html><head><title>t</title></head></html>', "03-swiss-grid");
     expect(real).toContain(`<html><head>\n${opening}`);
+    // An empty comment and a custom element named style-… open no text to skip.
+    expect(injectAppStyle("<!--><!---><style-card></style-card><html><head></head></html>", "03-swiss-grid")).toContain(`<html><head>\n${opening}`);
   });
 
   it("replaces another style's block instead of adding a second one", () => {
