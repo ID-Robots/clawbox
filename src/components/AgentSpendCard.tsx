@@ -32,7 +32,7 @@ type CapsResponse = { runtime: SpendRuntime; caps: Record<string, AgentCaps>; ch
  * A save's answer, handed to the card with the runtime its editor showed;
  * false when it is not shown as that runtime's caps (see AgentSpendCard).
  */
-type OnCapsSaved = (agentId: string, next: CapsResponse, editedOn: SpendRuntime) => boolean;
+type OnCapsSaved = (agentId: string, next: CapsResponse, editedOn: SpendRuntime, editorMounted: boolean) => boolean;
 
 const RUNTIME_LABEL: Record<SpendRuntime, string> = { openclaw: "OpenClaw", hermes: "Hermes" };
 
@@ -122,6 +122,15 @@ function CapsEditor({ agentId, runtime, caps, checks, onSaved, t }: {
   const [drafts, setDrafts] = useState<Drafts>(() => draftsOf(caps));
   const [status, setStatus] = useState<{ kind: "idle" | "saving" | "saved" | "error"; text?: string }>({ kind: "idle" });
   const capsKey = JSON.stringify(caps ?? null);
+  // False once this editor left the screen: a save it sent may end after a
+  // switch away and back, under a new editor of the same runtime.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   useEffect(() => {
     setDrafts(draftsOf(caps));
     // Only when the saved caps change, never on a poll that brought the same ones.
@@ -154,7 +163,7 @@ function CapsEditor({ agentId, runtime, caps, checks, onSaved, t }: {
       }
       // The card checks it against the runtime shown when the save started AND
       // the one it shows now: the runtime may have changed while it ran.
-      if (!onSaved(agentId, { runtime: body.runtime, caps: body.caps, checks: body.checks ?? {} }, runtime)) {
+      if (!onSaved(agentId, { runtime: body.runtime, caps: body.caps, checks: body.checks ?? {} }, runtime, mounted.current)) {
         setStatus({ kind: "error", text: t("agentSpend.runtimeMismatch", { saved: RUNTIME_LABEL[body.runtime] ?? body.runtime, shown: RUNTIME_LABEL[runtime] }) });
         return;
       }
@@ -313,10 +322,10 @@ export default function AgentSpendCard() {
       })
       .catch(() => {});
   }, []);
-  const onCapsSaved = useCallback<OnCapsSaved>((agentId, next, editedOn) => {
+  const onCapsSaved = useCallback<OnCapsSaved>((agentId, next, editedOn, editorMounted) => {
     const shown = shownRuntime.current;
     const held = capsRuntime.current;
-    const editorOnScreen = shown === editedOn && held === editedOn;
+    const editorOnScreen = editorMounted && shown === editedOn && held === editedOn;
     // What the box holds now for the runtime on screen, whichever editor sent it.
     if (next.runtime === shown) {
       capsGen.current += 1;
@@ -328,6 +337,9 @@ export default function AgentSpendCard() {
       if (next.runtime === editedOn) setSavedAfterSwitch(null);
       return next.runtime === editedOn;
     }
+    // Gone, but the save landed where it was entered and that runtime is on
+    // screen again (switched away and back): its caps above show it.
+    if (next.runtime === editedOn && shown === editedOn) return false;
     // The PUT went through all the same, and the editor that sent it is gone
     // (the spend or the caps moved on first): the card says where it went.
     const movedTo = shown !== editedOn ? shown : held;
