@@ -418,12 +418,54 @@ describe("with the switch on (absent = on)", () => {
     expect(run.acceptance).toMatchObject({ state: "passed", drafts: 1, rounds: 1, fixRounds: 0 });
     expect(run.acceptance?.checks.map((c) => c.origin)).toEqual(["agent", "agent", "agent"]);
     const progress = run.progress.join("\n");
-    expect(progress).toContain("Acceptance checks asked for: round 1 of 1");
+    expect(progress).toContain("Acceptance checks asked for: round 1 of 2");
     expect(progress).toContain("Acceptance checks drafted: 3");
     expect(checkerTurns()).toHaveLength(1);
     expect(run.status).toBe("completed");
     expect(noticesOf(run.id)).toHaveLength(1);
     expect(noticesOf(run.id)[0]).toMatchObject({ status: "completed" });
+  });
+
+  it("hands a refused list's reason back for ONE rewrite, and checks the list it rewrote (TASK-3513)", async () => {
+    builderWrites(1, ["a.js", "b.js", "c.js"]);
+    builderDrafts(2, { checks: [{ text: "x".repeat(301), evidence: "test" }, ...DRAFT.slice(1)] });
+    builderDrafts(3, { checks: DRAFT });
+    checkerAnswers(1, { c1: "pass", c2: "pass", c3: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const run = await settledForGood(started.id);
+
+    const builders = builderTurns();
+    expect(builders).toHaveLength(3);
+    expect(builders[2].argv).toContain("--resume sess-builder");
+    expect(builders[2].stdin).toContain("Your acceptance checks were not taken: Each acceptance check is one line of at most 300 characters");
+    expect(builders[2].stdin).toContain("Rewrite them.");
+    expect(builders[2].stdin).toContain("This is the last go");
+    expect(run.acceptance).toMatchObject({ state: "passed", drafts: 2, rounds: 1 });
+    expect(run.progress.join("\n")).toContain("Acceptance checks asked for: round 2 of 2");
+    expect(checkerTurns()).toHaveLength(1);
+    expect(noticesOf(run.id)).toHaveLength(1);
+  });
+
+  it("marks the run NOT CHECKED — never passed — when the rewritten list is refused too (TASK-3513)", async () => {
+    const tooLong = { checks: [{ text: "x".repeat(301), evidence: "test" }, ...DRAFT.slice(1)] };
+    builderWrites(1, ["a.js", "b.js", "c.js"]);
+    builderDrafts(2, tooLong);
+    builderDrafts(3, tooLong);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const run = await settledForGood(started.id);
+
+    expect(builderTurns()).toHaveLength(3);
+    expect(checkerTurns()).toHaveLength(0);
+    expect(run.status).toBe("completed");
+    expect(run.acceptance).toMatchObject({ state: "unchecked", drafts: 2, checks: [], results: [] });
+    expect(run.acceptance?.note).toMatch(/^its acceptance checks were refused again: Each acceptance check is one line of at most 300 characters/);
+    const progress = run.progress.join("\n");
+    expect(progress).toContain("Acceptance checks not taken from the draft: Each acceptance check is one line");
+    expect(progress).toContain("Acceptance checks not checked: its acceptance checks were refused again");
+    expect(progress).not.toContain("No acceptance check failed");
+    // No third round.
+    expect(progress).not.toContain("round 3 of 2");
+    expect(noticesOf(run.id)).toHaveLength(1);
   });
 
   it("keeps a run whose draft round could not even be spawned completed, not checked, with its ONE notice (TASK-3514)", async () => {

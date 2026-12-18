@@ -3292,6 +3292,21 @@ describe("CodingAgentApp — the run page's honesty", () => {
       expect(within(card).getByTestId("coding-agent-acceptance-why")).toHaveTextContent(t("codingAgent.acceptanceNotChecked", { reason: "the run was stopped first" }));
     });
 
+    it("says NOT CHECKED, never passed, on a completed run whose list was refused twice (TASK-3513)", async () => {
+      const refused = {
+        ...RUN, id: "run-acc00005", filesTouched: ["a.js", "b.js", "c.js"],
+        acceptance: { ...LIST, checks: [], state: "unchecked", drafts: 2, note: "its acceptance checks were refused again: Each acceptance check is one line of at most 300 characters" },
+      };
+      stubFetch({ enabled: true, readiness: READY }, [refused], { projects: [SITE_PROJECT] });
+      const page = await openRun(refused.id);
+      const card = within(page).getByTestId("coding-agent-acceptance");
+      expect(card).toHaveAttribute("data-state", "unchecked");
+      expect(within(card).getByTestId("coding-agent-acceptance-state")).toHaveTextContent(t("codingAgent.acceptanceStateUnchecked"));
+      expect(within(card).getByTestId("coding-agent-acceptance-why")).toHaveTextContent("refused again");
+      expect(card).not.toHaveTextContent(t("codingAgent.acceptanceStatePassed"));
+      expect(within(card).queryByTestId("coding-agent-acceptance-verdict")).toBeNull();
+    });
+
     it("opens a fresh editor for each run: one run's unsaved edit never carries over to another run's list", async () => {
       const a = { ...RUN, id: "run-acc0000a", status: "running", completedAt: null, acceptance: { ...LIST } };
       const b = {

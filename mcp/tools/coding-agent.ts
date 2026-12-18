@@ -658,7 +658,8 @@ function acceptanceStateSentence(run: AcceptanceHolder, a: RunAcceptance): strin
     case "failed":
       return "checks FAILED";
     case "unchecked":
-      return `not checked${a.note ? `: ${redact(boundText(a.note, 200))}` : ""}`;
+      // Said so it cannot be read as a pass (TASK-3513): nothing verified this run's work.
+      return `NOT CHECKED — the run's work was not verified, so never report it as passing its checks${a.note ? `: ${redact(boundText(a.note, 200))}` : ""}`;
   }
 }
 

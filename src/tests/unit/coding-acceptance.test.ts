@@ -15,6 +15,7 @@ import {
   MAX_ACCEPTANCE_DRAFT_BYTES,
   MAX_CHECK_TEXT_CHARS,
   MAX_EVIDENCE_CHARS,
+  MAX_DRAFT_ROUNDS,
   acceptanceBrief,
   acceptanceChecksOnFrom,
   acceptanceDraftNudge,
@@ -203,7 +204,7 @@ describe("what the builder and the checker are told", () => {
   });
 
   it("asks a run that will be checked for 3-5 checks in its evidence folder, kept off git state, without changing the project", () => {
-    const nudge = acceptanceDraftNudge({ draftFile: "/evidence/acceptance.json", files: 4 });
+    const nudge = acceptanceDraftNudge({ draftFile: "/evidence/acceptance.json", files: 4, refused: null, round: 1, max: MAX_DRAFT_ROUNDS });
     expect(nudge).toContain("Your work changed 4 files, so a separate checker will now verify it");
     expect(nudge).toContain("3 to 5");
     expect(nudge).toContain("/evidence/acceptance.json");
@@ -211,6 +212,16 @@ describe("what the builder and the checker are told", () => {
     expect(nudge).toContain(`at most ${MAX_CHECK_TEXT_CHARS} characters`);
     expect(nudge).toContain("A check is about the files and what the project does, never about which branch the work is on, whether it is committed, or what git status shows: the box moves the work between branches and commits it itself.");
     expect(nudge).toContain("do not change the project, and do not start over");
+    expect(nudge).not.toContain("last go");
+  });
+
+  it("hands a refused list's reason back for ONE rewrite, and says the last go leaves the run unchecked (TASK-3513)", () => {
+    const reason = "Each acceptance check is one line of at most 300 characters, with no line breaks or control characters.";
+    const nudge = acceptanceDraftNudge({ draftFile: "/evidence/acceptance.json", files: 4, refused: reason, round: 2, max: MAX_DRAFT_ROUNDS });
+    expect(nudge).toContain(`Your acceptance checks were not taken: ${reason}`);
+    expect(nudge).toContain("Rewrite them.");
+    expect(nudge).toContain("This is the last go: a list that is not taken this time leaves the run unchecked.");
+    expect(MAX_DRAFT_ROUNDS).toBe(2);
   });
 
   it("promises no single round back", () => {

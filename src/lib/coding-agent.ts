@@ -13042,15 +13042,16 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
     return "started";
   }
   // A run that will be checked and holds no list (TASK-3514): its builder is
-  // asked for one now, in its own session. A list that is not taken, or never
-  // written, leaves the run not checked, and its record and card say so.
+  // asked for one now, in its own session — and when the list it wrote was
+  // refused, told why and asked once more (TASK-3513). Refused again, or never
+  // written, the run is NOT CHECKED, and its record and card say so.
   if (ended === null && acceptanceDraftDue(origin)) {
     if (a.drafts >= MAX_DRAFT_ROUNDS || !origin.sessionId) {
       acceptanceScrub.delete(origin.id);
       markAcceptanceUnchecked(origin, a, !origin.sessionId
         ? "it has no session to be asked for its acceptance checks in"
         : a.note
-          ? `its acceptance checks were not taken: ${a.note}`
+          ? `its acceptance checks were refused again: ${a.note}`
           : "it wrote no acceptance checks when asked");
       return "skipped";
     }
@@ -13145,8 +13146,9 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
 }
 
 /**
- * The draft round (TASK-3514): the builder's own session resumed with
- * `acceptanceDraftNudge`. After the settle whose chain this is has ended: the resume waits
+ * The draft round (TASK-3514, TASK-3513): the builder's own session resumed
+ * with `acceptanceDraftNudge` — the refusal's reason when its list was
+ * refused. After the settle whose chain this is has ended: the resume waits
  * for that settle (`resumeRunOnce`), and the settle is the caller's. Held in
  * `acceptanceDeciding` meanwhile, so the run's chain reads open and the trim
  * and the owner's Clear leave it be. A round that cannot start leaves the run
@@ -13158,6 +13160,8 @@ function startDraftRound(origin: CodingRun, finished: CodingRun, review: "skippe
   const nudge = acceptanceDraftNudge({
     draftFile: acceptanceDraftPath(artifactsDir(origin.id)),
     files: origin.filesTouched.length,
+    refused: a.note,
+    ...round,
   });
   acceptanceDeciding.add(origin.id);
   trackSettleWork((async () => {
@@ -17892,6 +17896,8 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     else draftRounds.delete(run.id);
     if (fix?.draft && run.acceptance) {
       run.acceptance.drafts += 1;
+      // Its reason is in the nudge now; what this round writes is judged afresh.
+      run.acceptance.note = null;
     } else if (fix && run.acceptance) {
       run.acceptance.fixRounds += 1;
       run.acceptance.state = "fixing";

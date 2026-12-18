@@ -70,10 +70,11 @@ export const MAX_CHECKER_TASK_QUOTE_CHARS = 4_000;
 /** How many changed files the checker is told about by name; the rest are counted. */
 export const MAX_CHECKER_FILES = 40;
 /**
- * How many times a run with no list is asked for one at its settle. A list
- * that is not taken leaves the run not checked — and it says so.
+ * How many times a run with no list is asked for one at its settle: once, and
+ * once more with the reason its list was refused. Refused again, the run is
+ * not checked — and says so.
  */
-export const MAX_DRAFT_ROUNDS = 1;
+export const MAX_DRAFT_ROUNDS = 2;
 
 /** The file in the run's evidence folder the builder drafts its list into. */
 export const ACCEPTANCE_DRAFT_FILE = "acceptance.json";
@@ -476,13 +477,19 @@ export function acceptanceBrief(input: { checks: readonly AcceptanceCheck[]; min
 /**
  * What a finished run with no list is told when it WILL be checked (TASK-3514:
  * a list is drafted only then). It travels on the resumed session's stdin, like
- * the fix round's nudge.
+ * the fix round's nudge. `refused` is why the list it wrote was not taken
+ * (TASK-3513): it is told the reason and rewrites the list, and the last round
+ * says that a list refused again leaves the run unchecked.
  */
-export function acceptanceDraftNudge(input: { draftFile: string; files: number }): string {
+export function acceptanceDraftNudge(input: { draftFile: string; files: number; refused: string | null; round: number; max: number }): string {
+  const last = input.round >= input.max;
   return [
-    `Your work changed ${input.files} files, so a separate checker will now verify it against acceptance checks you write.`,
-    draftRules(input.draftFile),
+    input.refused
+      ? `Your acceptance checks were not taken: ${input.refused}`
+      : `Your work changed ${input.files} files, so a separate checker will now verify it against acceptance checks you write.`,
+    `${input.refused ? "Rewrite them." : ""} ${draftRules(input.draftFile)}`.trim(),
     "Write only that file: do not change the project, and do not start over. Then finish with one line.",
+    ...(last ? ["This is the last go: a list that is not taken this time leaves the run unchecked."] : []),
   ].join("\n");
 }
 
