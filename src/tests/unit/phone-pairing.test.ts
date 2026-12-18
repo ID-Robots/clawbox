@@ -20,7 +20,14 @@ vi.mock("@/lib/clawbox-users", () => ({
   findUser: vi.fn(async (username: string) =>
     registry.has(username) ? { username, createdAt: "", sv: registry.get(username) } : null),
 }));
-vi.mock("@/lib/auth", () => ({ getSystemUsername: () => "owner" }));
+vi.mock("@/lib/auth", () => ({
+  getSystemUsername: () => "owner",
+  // The real one reads `session_generation` the same way, 0 when unset.
+  getSessionGeneration: async () => {
+    const g = store.get("session_generation");
+    return typeof g === "number" ? g : 0;
+  },
+}));
 
 import {
   clearPairingTokens,
@@ -179,15 +186,87 @@ describe("an owner password change", () => {
   });
 });
 
+describe("the session generation a code is bound to", () => {
+  it("is stored with the code, and a code redeemed with no change since still works", async () => {
+    store.set("session_generation", 3);
+    const token = await make(OWNER);
+    expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toEqual([expect.objectContaining({ gen: 3 })]);
+    expect(await redeemPairingToken(token, PHONE_UA, T0 + 1_000)).toEqual(expect.objectContaining({ username: "owner" }));
+  });
+
+  it("refuses a code made before a password change even when clearing it failed", async () => {
+    const owners = await make(OWNER);
+    const alices = await make(ALICE);
+    // The clear after the change fails: the codes stay in the store...
+    const { setMany } = await import("@/lib/config-store");
+    vi.mocked(setMany).mockRejectedValueOnce(new Error("EIO"));
+    await expect(clearPairingTokens()).rejects.toThrow("EIO");
+    expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toHaveLength(2);
+    // ...the generation was bumped, and the store is writable again.
+    store.set("session_generation", 1);
+
+    expect(await redeemPairingToken(owners, PHONE_UA, T0 + 1_000)).toBeNull();
+    expect(await redeemPairingToken(alices, PHONE_UA, T0 + 1_000)).toBeNull();
+    // Spent, and no phone paired.
+    expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toEqual([]);
+    expect(store.get(PAIRED_DEVICES_CONFIG_KEY)).toBeUndefined();
+  });
+
+  it("refuses, and spends, a stored code that carries no generation (made before codes had one)", async () => {
+    const token = await make(OWNER);
+    const [stored] = store.get(PAIRING_TOKENS_CONFIG_KEY) as Array<Record<string, unknown>>;
+    delete stored.gen;
+    store.set(PAIRING_TOKENS_CONFIG_KEY, [stored]);
+    expect(await redeemPairingToken(token, PHONE_UA, T0 + 1_000)).toBeNull();
+    expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toEqual([]);
+    expect(store.get(PAIRED_DEVICES_CONFIG_KEY)).toBeUndefined();
+  });
+
+  it("is checked against a strict read: an unreadable store stops the redemption without spending the code", async () => {
+    const token = await make(OWNER);
+    // The password change moved the generation on and its clear failed.
+    store.set("session_generation", 1);
+    const { getKnown } = await import("@/lib/config-store");
+    // The forgiving read would answer 0 here, which the code carries.
+    vi.mocked(getKnown).mockResolvedValueOnce({ value: undefined, known: false });
+    await expect(redeemPairingToken(token, PHONE_UA, T0 + 1_000)).rejects.toThrow("session generation unreadable");
+    expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toHaveLength(1);
+    expect(store.get(PAIRED_DEVICES_CONFIG_KEY)).toBeUndefined();
+    // Readable again: the generation has moved on, so it is refused and spent.
+    expect(await redeemPairingToken(token, PHONE_UA, T0 + 2_000)).toBeNull();
+    expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toEqual([]);
+  });
+
+  it("makes no code for a session verified under a generation that has since moved on", async () => {
+    store.set("session_generation", 2);
+    expect(await createPairingToken(OWNER, T0, 1)).toEqual({ ok: false, code: "unknown_user" });
+    expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toBeUndefined();
+    const made = await createPairingToken(OWNER, T0, 2);
+    expect(made.ok).toBe(true);
+  });
+});
+
 describe("an unreadable device list", () => {
   it("aborts the redemption: nothing is written and the code stays unspent", async () => {
     const earlier = (await redeemPairingToken(await make(BOB), PHONE_UA, T0 + 1_000))!.deviceId;
     const token = await make(ALICE);
     const tokensBefore = structuredClone(store.get(PAIRING_TOKENS_CONFIG_KEY));
     const { getKnown } = await import("@/lib/config-store");
-    // An EIO or a half-written file: the store cannot say what is listed.
-    vi.mocked(getKnown).mockResolvedValueOnce({ value: undefined, known: false });
-    await expect(redeemPairingToken(token, PHONE_UA, T0 + 2_000)).rejects.toThrow();
+    // An EIO or a half-written file: the store cannot say what is listed
+    // (the generation read just before it still answers).
+    const asked: string[] = [];
+    vi.mocked(getKnown).mockImplementation(async (key: string) => {
+      asked.push(key);
+      return key === PAIRED_DEVICES_CONFIG_KEY
+        ? { value: undefined, known: false }
+        : { value: structuredClone(store.get(key)), known: true };
+    });
+    try {
+      await expect(redeemPairingToken(token, PHONE_UA, T0 + 2_000)).rejects.toThrow("paired devices unreadable");
+    } finally {
+      vi.mocked(getKnown).mockImplementation(async (key: string) => ({ value: structuredClone(store.get(key)), known: true }));
+    }
+    expect(asked).toContain(PAIRED_DEVICES_CONFIG_KEY);
     expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toEqual(tokensBefore);
     expect([...pairedDeviceIds(store.get(PAIRED_DEVICES_CONFIG_KEY))]).toEqual([earlier]);
 

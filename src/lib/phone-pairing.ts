@@ -10,8 +10,11 @@
 //           the same name is not the one it signs in) and when it runs out:
 //           5 minutes. Spent by its first use, whatever the outcome; a new
 //           code replaces the person's earlier ones, and an owner password
-//           change ends them all. Creating one is limited per person, and a
-//           paired phone cannot create one (src/app/login-api/pair).
+//           change ends them all: they are cleared, and each also carries the
+//           session generation it was made under, which that change bumps, so
+//           one the clear missed is still refused. Creating one is limited
+//           per person, and a paired phone cannot create one
+//           (src/app/login-api/pair).
 //   device  { id, username, name, pairedAt, lastSeen, codeId } under
 //           `paired_devices`; `codeId` names the code it used, so the screen
 //           showing that code knows it was spent.
@@ -19,7 +22,7 @@
 //           check refuses it once the id is gone (src/lib/session-identity.ts).
 
 import crypto from "crypto";
-import { getSystemUsername } from "@/lib/auth";
+import { getSessionGeneration, getSystemUsername } from "@/lib/auth";
 import { findUser } from "@/lib/clawbox-users";
 import { get, getKnown, setMany } from "@/lib/config-store";
 import { PAIRED_DEVICES_CONFIG_KEY, type SessionIdentity } from "@/lib/session-identity";
@@ -46,6 +49,12 @@ interface StoredToken {
   username: string;
   /** The user's session version when the code was made; null for the owner. */
   sv: string | null;
+  /**
+   * The session generation when the code was made. An owner password change
+   * bumps it, so the code is refused after one even if clearing it failed.
+   * Absent on a code made before this field existed: refused too.
+   */
+  gen?: number;
   expiresAt: number;
 }
 
@@ -72,6 +81,7 @@ function readTokens(raw: unknown): StoredToken[] {
     && typeof t.username === "string"
     && (t.id === undefined || (typeof t.id === "string" && CODE_ID_RE.test(t.id)))
     && (t.sv === null || typeof t.sv === "string")
+    && (t.gen === undefined || typeof t.gen === "number")
     && typeof t.expiresAt === "number");
 }
 
@@ -102,6 +112,17 @@ export function resetPairingRateLimit(): void {
   created.clear();
 }
 
+/**
+ * The session generation now, read strictly for redemption: the forgiving
+ * read answers 0 for a store it cannot read, which would match a code made
+ * before the first password change. Throws instead.
+ */
+async function generationNow(): Promise<number> {
+  const { value, known } = await getKnown("session_generation");
+  if (!known) throw new Error("session generation unreadable");
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
 /** The session version a token for `username` must carry, or undefined for nobody this box knows. */
 async function currentSv(username: string): Promise<string | null | undefined> {
   if (username === getSystemUsername()) return null;
@@ -112,10 +133,14 @@ async function currentSv(username: string): Promise<string | null | undefined> {
 /**
  * A new one-time code for the signed-in `who`, replacing their earlier ones.
  * `rate_limited` after PAIRING_RATE_LIMIT codes in PAIRING_RATE_WINDOW_MS.
+ * `sessionGen`: the generation the caller's cookie was verified at; when the
+ * generation has moved on since (a password change in between), no code is
+ * made (`unknown_user`, like a session that ended).
  */
 export async function createPairingToken(
   who: SessionIdentity,
   now = Date.now(),
+  sessionGen?: number,
 ): Promise<{ ok: true; token: string; id: string; expiresAt: number } | { ok: false; code: "rate_limited" | "unknown_user" }> {
   const recent = (created.get(who.username) ?? []).filter((at) => now - at < PAIRING_RATE_WINDOW_MS);
   if (recent.length >= PAIRING_RATE_LIMIT) {
@@ -127,12 +152,14 @@ export async function createPairingToken(
   return locked(async () => {
     const sv = await currentSv(who.username);
     if (sv === undefined) return { ok: false as const, code: "unknown_user" as const };
+    const gen = await getSessionGeneration();
+    if (sessionGen !== undefined && sessionGen !== gen) return { ok: false as const, code: "unknown_user" as const };
     const token = crypto.randomBytes(32).toString("hex");
     const id = crypto.randomBytes(8).toString("hex");
     const expiresAt = now + PAIRING_TOKEN_TTL_MS;
     const kept = readTokens(await get(PAIRING_TOKENS_CONFIG_KEY))
       .filter((t) => t.expiresAt > now && t.username !== who.username);
-    kept.push({ sha256: sha256(token), id, username: who.username, sv, expiresAt });
+    kept.push({ sha256: sha256(token), id, username: who.username, sv, gen, expiresAt });
     await setMany({ [PAIRING_TOKENS_CONFIG_KEY]: kept });
     return { ok: true as const, token, id, expiresAt };
   });
@@ -167,12 +194,14 @@ export function deviceNameFromUserAgent(ua: string | null | undefined): string {
 }
 
 /**
- * Spend `token`: when it is a code this box made, unused and unexpired, and
- * its maker is still the same person on this box, record the phone as a
- * paired device and say whom to sign it in as. Null for anything else — and
+ * Spend `token`: when it is a code this box made, unused and unexpired, made
+ * under the current session generation, and its maker is still the same
+ * person on this box, record the phone as a paired device and say whom to
+ * sign it in as. Null for anything else — and
  * the code is gone either way. Throws, writing nothing and leaving the code
- * unspent, when the device list cannot be read: a list computed from a failed
- * read would replace every other phone with this one.
+ * unspent, when the session generation or the device list cannot be read: a
+ * list computed from a failed read would replace every other phone with this
+ * one.
  */
 export async function redeemPairingToken(
   token: string,
@@ -187,7 +216,8 @@ export async function redeemPairingToken(
     if (index < 0) return null;
     const [spent] = tokens.splice(index, 1);
     const left = tokens.filter((t) => t.expiresAt > now);
-    const sv = spent.expiresAt > now ? await currentSv(spent.username) : undefined;
+    const live = spent.expiresAt > now && spent.gen === (await generationNow());
+    const sv = live ? await currentSv(spent.username) : undefined;
     if (sv === undefined || sv !== spent.sv) {
       await setMany({ [PAIRING_TOKENS_CONFIG_KEY]: left });
       return null;

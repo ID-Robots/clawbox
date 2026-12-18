@@ -180,6 +180,23 @@ describe("an owner password change", () => {
     expect(res.headers.getSetCookie()).toEqual([]);
     expect(store.get(PAIRED_DEVICES_CONFIG_KEY)).toBeUndefined();
   });
+
+  it("refuses a code made before it even when clearing the codes failed: the code is bound to the session generation", async () => {
+    session.who = { username: "owner", isOwner: true };
+    const url = await makeCode();
+    const { setMany } = await import("@/lib/config-store");
+    vi.mocked(setMany).mockRejectedValueOnce(new Error("EIO"));
+    await expect(clearPairingTokens()).rejects.toThrow("EIO");
+    expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toHaveLength(1);
+    // The change bumped the generation; the store is writable again.
+    store.set("session_generation", 1);
+
+    const res = await open(url);
+    expect(res.status).toBe(410);
+    expect(res.headers.getSetCookie()).toEqual([]);
+    expect(store.get(PAIRED_DEVICES_CONFIG_KEY)).toBeUndefined();
+    expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toEqual([]);
+  });
 });
 
 describe("/login-api/pair/devices", () => {

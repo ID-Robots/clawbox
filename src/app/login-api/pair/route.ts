@@ -144,7 +144,9 @@ export async function POST(request: Request): Promise<Response> {
   if (!origin || !origin.startsWith("https://")) {
     return NextResponse.json({ error: "Remote Access is off.", code: "remote_off" }, { status: 409, headers: HEADERS });
   }
-  const made = await createPairingToken(who);
+  // Bound to the generation this cookie was verified at (readSessionClaims
+  // counts a cookie without one as 0): a password change since makes no code.
+  const made = await createPairingToken(who, Date.now(), typeof claims.gen === "number" ? claims.gen : 0);
   if (!made.ok) {
     return made.code === "rate_limited"
       ? NextResponse.json(
