@@ -201,21 +201,60 @@ describe("a step that already fails on the commit the run started from (TASK-375
     // A build there, lent no tools, exits 1 for want of them: not the failure the run's change made here.
     const build = step({ id: "node-build", phase: "build", command: "[ -d node_modules ] || { echo 'Cannot find module next'; exit 1; }; echo 'Type error: string is not assignable to number'; exit 1" });
     expect((await run([build]))[0]).toMatchObject({ result: "fail", reason: 'it exited 1; on the starting commit it fails differently: it does not print "Type error: string is not assignable to number" there' });
-    // Nothing printed, or cut off by its time box: nothing tells the two failures apart, so it stays the run's.
+    // Nothing printed: nothing tells the two failures apart, so it stays the run's.
     expect((await run([step({ id: "node-test", command: "exit 1" })]))[0]).toMatchObject({ result: "fail", reason: "it exited 1; it prints nothing here to compare with the starting commit's failure" });
-    const timeouts = FINISH_STEP_TIMEOUT_MS as Record<FinishStepPlan["phase"], number>;
-    const testTimeout = timeouts.test;
-    timeouts.test = 500;
-    try {
-      const [hung] = await run([step({ id: "node-test", command: "echo 'RUN legacy case'; sleep 5" })]);
-      expect(hung.result).toBe("fail");
-      expect(hung.reason).toContain("; it runs out of time on the starting commit too, which does not tell whether it is the same failure");
-    } finally {
-      timeouts.test = testTimeout;
-    }
     // The same failure, printed with another duration, clock time and folder, is still the project's.
     const same = step({ id: "node-test", command: 'echo "$PWD/legacy.test FAIL legacy case"; echo "Duration $(date +%N)ms"; echo "Start at $(date +%T)"; exit 1' });
     expect((await run([same]))[0]).toMatchObject({ result: "skipped", reason: "pre-existing: also fails on the starting commit, none in the run's files" });
+  });
+
+  it("a step cut off by its time box here is never run on the starting commit: a time-out tells no failure apart", async () => {
+    fs.writeFileSync(path.join(dir, "work.txt"), "still fine\n");
+    git("commit", "-qam", "the run's change");
+    const ranIn = path.join(home, "ran-in");
+    const timeouts = FINISH_STEP_TIMEOUT_MS as Record<FinishStepPlan["phase"], number>;
+    const testTimeout = timeouts.test;
+    timeouts.test = 2_000;
+    try {
+      const [hung] = await run([step({ id: "node-test", command: `pwd -P >> '${ranIn}'; echo 'RUN legacy case'; sleep 5` })]);
+      // Run once, in the run's folder; never in a checkout of the starting commit.
+      expect(fs.readFileSync(ranIn, "utf8").trim().split("\n")).toEqual([fs.realpathSync(dir)]);
+      expect(hung).toMatchObject({ result: "fail", reason: "it did not finish within 1 minute; the starting commit was not checked: a time-out does not tell whether it is the same failure" });
+    } finally {
+      timeouts.test = testTimeout;
+    }
+  });
+
+  it("a starting commit whose folder leads out of its checkout copies nothing there and is not run", async () => {
+    // The run works in pkg/, a folder; at the starting commit pkg was a link to a folder outside the repository.
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "finish-steps-outside-"));
+    try {
+      fs.symlinkSync(outside, path.join(dir, "pkg"));
+      git("add", "pkg");
+      git("commit", "-q", "-m", "pkg is a link");
+      const start = git("rev-parse", "--short", "HEAD");
+      git("rm", "-q", "pkg");
+      fs.mkdirSync(path.join(dir, "pkg"));
+      fs.writeFileSync(path.join(dir, "pkg", "a.txt"), "fine\n");
+      git("add", "pkg");
+      git("commit", "-q", "-m", "the run's change");
+      // The folder's ignored .env, copied to a checkout of the starting commit.
+      fs.writeFileSync(path.join(dir, "pkg", ".env"), "DATABASE_URL=sqlite://test\n");
+      const tests = step({ id: "node-test", command: "echo 'FAIL legacy case'; exit 1" });
+      const [outcome] = await runFinishSteps(path.join(dir, "pkg"), [tests], { sandbox: async () => passThrough(), since: start });
+      expect(fs.readdirSync(outside)).toEqual([]);
+      expect(outcome).toMatchObject({ result: "fail", reason: "it exited 1; the starting commit could not be checked: the project's folder there leads out of the checkout" });
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("an output cut to its tail on the starting commit is too long to read whole, even once printing the run's folder for the checkout's shortens it", async () => {
+    fs.writeFileSync(path.join(dir, "work.txt"), "still fine\n");
+    git("commit", "-qam", "the run's change");
+    // There it prints the checkout's longer folder past the kept tail, then the failure it prints here.
+    const tests = step({ id: "node-test", command: `grep -q still work.txt || awk -v d="$PWD" 'BEGIN { for (i = 0; i < 40000; i++) print d }'; echo 'FAIL legacy case'; exit 1` });
+    expect((await run([tests]))[0]).toMatchObject({ result: "fail", reason: "it exited 1; the starting commit was not checked: its output there is too long to read whole" });
   });
 
   it("tests and builds failing there too are skipped with the note; the owner's own steps and commands and an unknown start stay as they were", async () => {

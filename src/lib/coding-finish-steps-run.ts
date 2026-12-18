@@ -263,15 +263,15 @@ async function againstStart(directory: string, step: FinishStepPlan, ran: Sandbo
   if (!files) return standing("the starting commit was not checked: git could not list the run's files");
   const roots = [directory, await fs.realpath(directory).catch(() => directory)];
   if (namesAnyFile(ran.output, files, roots)) return failed;
+  // Cut off wherever its time ran out, a time-out's output names no failure to compare: not run there at all.
+  if (ran.timedOut) return standing("the starting commit was not checked: a time-out does not tell whether it is the same failure");
   const there = await runAtCommit(directory, since, step, box);
   if (typeof there === "string") return standing(`the starting commit could not be checked: ${there}`);
   const atStart = readStepOutcome(step, there, 0);
   if (atStart.result === "pass") return failed;
   if (atStart.result === "skipped") return standing(`the starting commit could not be checked: ${atStart.reason}`);
   if (there.code !== ran.code || there.timedOut !== ran.timedOut) return standing(`on the starting commit it fails differently: ${atStart.reason}`);
-  // Cut off wherever its time ran out, a time-out's output names no failure to compare.
-  if (ran.timedOut) return standing("it runs out of time on the starting commit too, which does not tell whether it is the same failure");
-  if (there.output.length >= READ_CHARS) return standing("the starting commit was not checked: its output there is too long to read whole");
+  if (there.cut) return standing("the starting commit was not checked: its output there is too long to read whole");
   // The same failure, not only the same exit: every line it prints here it printed there as often — a
   // failing test or a missing tool there is another failure. Read alike: no colour, folder, duration or clock time.
   const lines = (output: string): Map<string, number> => {
@@ -339,7 +339,7 @@ export function namesAnyFile(output: string, files: readonly string[], roots: re
  * tool folders lent; removed again afterwards. A string says why it could not
  * be run. Never throws.
  */
-async function runAtCommit(directory: string, since: string, step: FinishStepPlan, box: DeliverableSandbox): Promise<SandboxedOutcome | string> {
+async function runAtCommit(directory: string, since: string, step: FinishStepPlan, box: DeliverableSandbox): Promise<(SandboxedOutcome & { cut: boolean }) | string> {
   const [prefix, ignored] = await Promise.all([
     gitLook(directory, ["rev-parse", "--show-prefix"]),
     gitLook(directory, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]),
@@ -354,6 +354,9 @@ async function runAtCommit(directory: string, since: string, step: FinishStepPla
     const add = await gitLook(directory, ["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "--quiet", tree, since], CHECKOUT_TIMEOUT_MS);
     if (add.code !== 0) return "git could not check it out";
     const where = path.join(tree, prefix.stdout.trim());
+    // The starting commit may have the folder as a link out of the checkout: nothing is copied or run there.
+    const [realTree, realWhere] = await Promise.all([fs.realpath(tree), fs.realpath(where)]);
+    if (realWhere !== realTree && !realWhere.startsWith(`${realTree}${path.sep}`)) return "the project's folder there leads out of the checkout";
     // A folder comes back as `name/`; only files at the top are copied.
     for (const name of ignored.stdout.split("\0").filter((n) => n && !n.includes("/"))) {
       const from = path.join(directory, name);
@@ -372,7 +375,8 @@ async function runAtCommit(directory: string, since: string, step: FinishStepPla
     const there = await runSandboxed(where, step.command, box, { timeoutMs: FINISH_STEP_TIMEOUT_MS[step.phase], keepChars: READ_CHARS });
     let output = there.output;
     for (const root of [...new Set([where, await fs.realpath(where).catch(() => where)])].sort((a, b) => b.length - a.length)) output = output.split(root).join(directory);
-    return { ...there, output };
+    // Whether only its tail was kept is told before the rewrite, which can shorten it.
+    return { ...there, output, cut: there.output.length >= READ_CHARS };
   } catch (err) {
     return `the checkout could not be prepared: ${err instanceof Error ? err.message : String(err)}`;
   } finally {
