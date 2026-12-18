@@ -85,15 +85,14 @@ export function appStyleOf(html: string): string | null {
 }
 
 /**
- * The first `<tag …>` the browser reads as a tag: comments and the text of
- * <script> and <style> are skipped, so a "<head>" written inside them is not it.
+ * A page's own <html> and <head> tags, read where HTML reads them: before
+ * <html> only space, comments (`<!-->` is a whole one), the doctype or another
+ * <!…> / <?…?>; between it and <head> only space and comments. A "<head>"
+ * after any content (script or style text, an attribute, <xmp>) is not the
+ * head, and a browser ignores it, so it is never looked for.
+ * Groups: 1 <html …>, 2 what follows it before <head>, 3 <head …>.
  */
-function openingTag(page: string, tag: "head" | "html"): RegExpExecArray | null {
-  // `<!-->` and `<!--->` are whole (empty) comments; `<style-card>` is not <style>.
-  const re = new RegExp(`<!--(?:-?>|[\\s\\S]*?(?:-->|$))|<(script|style)(?=[\\s/>])[^>]*>[\\s\\S]*?(?:<\\/\\1\\s*>|$)|<${tag}(?=[\\s/>])[^>]*>`, "gi");
-  for (let m = re.exec(page); m; m = re.exec(page)) if (m[0][1] !== "!" && !m[1]) return m;
-  return null;
-}
+const PROLOGUE_RE = /^(?:\s|<!--(?:-?>|[\s\S]*?-->)|<!(?!--)[^>]*>|<\?[^>]*>)*(?:(<html(?=[\s/>])[^>]*>)((?:\s|<!--(?:-?>|[\s\S]*?-->))*))?(<head(?=[\s/>])[^>]*>)?/i;
 
 /**
  * The page with the style's CSS as the first thing in <head>, so the page's
@@ -109,11 +108,12 @@ export function injectAppStyle(html: string, id: string): string {
     prev = page;
     page = page.replace(STYLE_BLOCK_RE, "");
   }
-  const head = openingTag(page, "head");
-  if (head) return page.slice(0, head.index + head[0].length) + "\n" + block + page.slice(head.index + head[0].length);
-  const root = openingTag(page, "html");
-  if (root) return page.slice(0, root.index + root[0].length) + `\n<head>\n${block}</head>` + page.slice(root.index + root[0].length);
-  // Never before a doctype: the page would render in quirks mode.
-  const doctype = /^\s*<!doctype\b[^>]*>/i.exec(page);
-  return doctype ? page.slice(0, doctype[0].length) + "\n" + block + page.slice(doctype[0].length) : block + page;
+  const [prologue, root, gap, head] = PROLOGUE_RE.exec(page)!;
+  if (head) return page.slice(0, prologue.length) + "\n" + block + page.slice(prologue.length);
+  if (root) {
+    const at = prologue.length - (gap ?? "").length;
+    return page.slice(0, at) + `\n<head>\n${block}</head>` + page.slice(at);
+  }
+  // After the doctype and whatever leads, never before a doctype: the page would render in quirks mode.
+  return prologue ? page.slice(0, prologue.length) + "\n" + block + page.slice(prologue.length) : block + page;
 }

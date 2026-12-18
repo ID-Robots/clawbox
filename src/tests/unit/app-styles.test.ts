@@ -23,17 +23,17 @@ describe("injectAppStyle", () => {
     expect(injectAppStyle("<p>x</p>", "03-swiss-grid").startsWith(opening)).toBe(true);
   });
 
-  it("never goes inside a <script>, a <style> or a comment that mentions <head>", () => {
+  it("never goes inside script or style text, an attribute or a comment that mentions <head>", () => {
     const page = injectAppStyle('<!doctype html><script>const template = "<head>";</script><h1>Notes</h1>', "03-swiss-grid");
     const script = /<script>([\s\S]*?)<\/script>/.exec(page)![1];
     expect(script).toBe('const template = "<head>";');
     expect(() => new Function(script)).not.toThrow();
     expect(page.startsWith(`<!doctype html>\n${opening}`)).toBe(true);
-    // Past them, the page's real <head> is the one that gets it.
-    const real = injectAppStyle('<!-- <head> --><style>p::after{content:"<head>"}</style><html><head><title>t</title></head></html>', "03-swiss-grid");
-    expect(real).toContain(`<html><head>\n${opening}`);
-    // An empty comment and a custom element named style-… open no text to skip.
-    expect(injectAppStyle("<!--><!---><style-card></style-card><html><head></head></html>", "03-swiss-grid")).toContain(`<html><head>\n${opening}`);
+    // A "<head>" after content is not the head: the page is left as it was, after the block.
+    const rest = '<style>p::after{content:"<head>"}</style><xmp><head></xmp><div title="<head>">x</div>';
+    expect(injectAppStyle(`<!doctype html>${rest}`, "03-swiss-grid")).toMatch(new RegExp(`^<!doctype html>\\n${opening}[\\s\\S]*?</style>\\n${rest.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+    // Comments before the real <head>, empty ones too, are passed over.
+    expect(injectAppStyle("<!-- <head> --><!--><html>\n<!-- x --><head><title>t</title></head></html>", "03-swiss-grid")).toContain(`<!-- x --><head>\n${opening}`);
   });
 
   it("replaces another style's block instead of adding a second one", () => {
