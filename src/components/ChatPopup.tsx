@@ -379,6 +379,14 @@ interface ChatPopupProps {
   onFocus?: () => void
   mascotX?: number
   mobile?: boolean
+  /**
+   * The tablet layout (TASK-3705, `chooseDeviceLayout`): the chat is ALWAYS
+   * the side panel docked beside the desktop, at this width. It is the
+   * layout's, not the owner's dock — no Dock/Undock, no resize, and nothing
+   * reported through `onPanelModeChange`, so the desktop's own docked width is
+   * neither changed nor saved from a tablet. Unset (or 0) everywhere else.
+   */
+  tabletPanelWidth?: number
   trayMode?: boolean
 }
 
@@ -1032,7 +1040,7 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
   return Array.from(transcript.querySelectorAll(CODING_CARD_SELECTOR), el => el.getAttribute('data-run-id') ?? '')
 }
 
-function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, floatingZIndex, onFocus, mascotX, mobile = false, trayMode = false }: ChatPopupProps) {
+function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false }: ChatPopupProps) {
   const { t, locale } = useT()
   const tr = useTr()
   // The kiosk bar's height on the laptop, and a trial box's banner's (0
@@ -1063,7 +1071,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // panel covering the whole home screen. The width itself is kept (the desktop
   // hands it back as `initialPanelWidth`), so widening the window docks the
   // chat again instead of losing the owner's layout.
-  const panelMode = panelWidth !== null && !mobile
+  // A TABLET always draws it, at the layout's width (`tabletPanelWidth`).
+  const tablet = !mobile && (tabletPanelWidth ?? 0) > 0
+  const panelMode = tablet || (panelWidth !== null && !mobile)
   // A phone held upright gets its own input row: text, microphone and Send side
   // by side (TASK-1003); landscape shares one slot between the microphone and
   // Send. Either way up, the rest of the composer folds behind one control
@@ -1897,6 +1907,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // Give the desktop its strip back while the chat is closed, and take the
   // dock back when it opens again.
   useEffect(() => {
+    // Not on a tablet: its panel is the layout's, and the desktop reserves
+    // the strip from the chat being open (page.tsx), so the owner's own dock
+    // is left exactly as the desktop had it.
+    if (tablet) return
     if (!isOpen && panelMode) {
       dockedBeforeCloseRef.current = panelWidth
       setPanelWidth(null)
@@ -1913,7 +1927,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       setPanelWidth(restored)
       onPanelModeChange?.(restored)
     }
-  }, [isOpen, panelMode, panelWidth, mobile, onPanelModeChange])
+  }, [isOpen, panelMode, panelWidth, mobile, tablet, onPanelModeChange])
 
   // The width the panel was docked at before Undock, so Dock to right puts it
   // back rather than at the default: a brief undock used to cost a resized
@@ -8606,7 +8620,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         position: 'fixed',
         ...posStyle,
         ...(panelMode
-          ? { width: drawnPanelWidth ?? panelWidth, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 16 }
+          ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 16 }
           : mobile
             ? {
                 width: 'auto', height: 'auto', maxHeight: 'none', borderRadius: 0,
@@ -8974,7 +8988,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             <path d="M12 5v14M5 12h14" />
           </svg>
         </button>
-        {!mobile && (
+        {!mobile && !tablet && (
           <button
             onPointerDown={stopHeaderDrag}
             onClick={togglePanelMode}
@@ -10152,8 +10166,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         document.body,
       )}
 
-      {/* Left-edge resize for panel mode */}
-      {!mobile && panelMode && (
+      {/* Left-edge resize for panel mode — not the tablet's, whose width is the layout's */}
+      {!mobile && panelMode && !tablet && (
         <div className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-orange-500/30 transition-colors" onMouseDown={handlePanelResizeStart} onTouchStart={handlePanelResizeStart} />
       )}
 

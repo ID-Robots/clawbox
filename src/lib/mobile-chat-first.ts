@@ -16,6 +16,10 @@
  *    is wider than the phone breakpoint. A desktop browser's installed app has a
  *    fine pointer and keeps the desktop exactly as it was.
  *
+ * A tablet in the browser lands in the chat as well (TASK-3705): its layout
+ * (`chooseDeviceLayout`) is the desktop with the chat docked beside it, so the
+ * page opens with both on screen.
+ *
  * Not every time, though (TASK-3386): a phone held upright whose owner CLOSED
  * the chat lands on the home screen's icons next time, until the chat is open
  * again when the page goes. The choice is this browser's, in localStorage
@@ -29,6 +33,16 @@
 
 /** Below this viewport width the desktop draws its phone layout. */
 export const PHONE_MAX_WIDTH = 768;
+
+/** Up to this viewport width (inclusive) a touch screen gets the tablet layout (TASK-3705). */
+export const TABLET_MAX_WIDTH = 1200;
+
+/**
+ * The three layouts the desktop draws (TASK-3705): the phone's full-screen
+ * chat and apps, the TABLET's desktop with the chat docked beside it at
+ * finger-sized targets, and the desktop as it always was.
+ */
+export type DeviceLayout = "phone" | "tablet" | "desktop";
 
 export interface ChatFirstEnvironment {
   /** `window.innerWidth`. */
@@ -47,6 +61,36 @@ export function isPhoneViewport(width: number): boolean {
   return Number.isFinite(width) && width > 0 && width < PHONE_MAX_WIDTH;
 }
 
+/**
+ * Which layout a viewport gets, from its width and its pointer (TASK-3705).
+ *
+ *  - under 768px it is the phone, whatever the pointer — the breakpoint every
+ *    phone surface already uses (`isPhoneViewport`);
+ *  - 768-1200px (both ends included) with a COARSE pointer — a finger — it is
+ *    the tablet, portrait or landscape;
+ *  - everything else is the desktop: a 900px window with a mouse keeps it, and
+ *    so does a touch screen wider than a tablet. A missing or nonsense width is
+ *    no device at all, so it is the desktop too.
+ *
+ * The tablet's finger-sized targets in globals.css are this same rule as a
+ * media query (`(min-width: 768px) and (max-width: 1200px) and (pointer: coarse)`).
+ */
+export function chooseDeviceLayout(env: Pick<ChatFirstEnvironment, "width" | "coarsePointer">): DeviceLayout {
+  if (isPhoneViewport(env.width)) return "phone";
+  if (env.coarsePointer && Number.isFinite(env.width) && env.width >= PHONE_MAX_WIDTH && env.width <= TABLET_MAX_WIDTH) return "tablet";
+  return "desktop";
+}
+
+/**
+ * How wide the tablet's docked chat is drawn: half the screen, the other half
+ * the desktop beside it — a split view either way up (410px of 820 upright,
+ * 590px of 1180 on its side) — never under the docked chat's 340px floor
+ * (`MIN_DOCKED_CHAT_WIDTH`), since a tablet is at least 768px wide.
+ */
+export function tabletChatPanelWidth(width: number): number {
+  return Math.round(width / 2);
+}
+
 /** A phone-sized viewport held upright: at least as tall as it is wide (CSS's `orientation: portrait`). */
 export function isPhonePortraitViewport(width: number, height: number): boolean {
   return isPhoneViewport(width) && Number.isFinite(height) && height >= width;
@@ -56,6 +100,8 @@ export function shouldOpenChatFirst(env: ChatFirstEnvironment): boolean {
   // Closed last time on an upright phone: the home screen, not the chat.
   if (env.chatClosed === true && isPhonePortraitViewport(env.width, env.height ?? 0)) return false;
   if (isPhoneViewport(env.width)) return true;
+  // A tablet lands in its chat too — docked beside the desktop (TASK-3705).
+  if (chooseDeviceLayout(env) === "tablet") return true;
   return env.standalone && env.coarsePointer;
 }
 

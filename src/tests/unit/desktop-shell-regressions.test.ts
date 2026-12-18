@@ -18,7 +18,10 @@ describe("the docked chat's layout", () => {
     // on the crab — and reports a width of 0 on the way out. Writing that zero
     // erased the docked layout the desktop restores, so the panel came back on
     // one reload and was gone on the next.
-    expect(src).toMatch(/if \(chatOpen\) dockWidthRef\.current = chatPanelWidth \|\| 0;/);
+    // Not on a tablet (TASK-3705): its docked chat is the layout's, and a chat
+    // opened there after a desktop dock was closed reported 0 and saved it.
+    expect(src).toMatch(/if \(chatOpen && !isTablet\) dockWidthRef\.current = chatPanelWidth \|\| 0;/);
+    expect(src).toMatch(/\}, \[chatPanelWidth, chatOpen, isTablet, savePreferences\]\);/);
     expect(src).toMatch(/savePreferences\(\{ ui_chat_panel_width: dockWidthRef\.current, ui_chat_open: chatOpen \? 1 : 0 \}\)/);
     // …and never `chatPanelWidth || 0`, which is the value that was lost.
     expect(src).not.toMatch(/ui_chat_panel_width: chatPanelWidth/);
@@ -43,7 +46,9 @@ describe("the docked chat's layout", () => {
     // insetting a mascot that is not drawn at all.
     // The strip is the width the chat is DRAWN at (held to the main monitor
     // over a row of monitors, the owner's own width on one screen).
-    expect(src).toMatch(/const chatPanelInset = !isMobile && chatPanelWidth > 0 \? dockedChatWidth\(chatPanelWidth, deskScreens !== null\) \+ CHAT_PANEL_GAP : 0;/);
+    // A tablet's strip is its layout's own (TASK-3705): the docked chat's
+    // width while it is open, never the owner's desktop dock.
+    expect(src).toMatch(/const chatPanelInset = isTablet\s*\? \(chatOpen \? tabletChatWidth \+ CHAT_PANEL_GAP : 0\)\s*: !isMobile && chatPanelWidth > 0 \? dockedChatWidth\(chatPanelWidth, deskScreens !== null\) \+ CHAT_PANEL_GAP : 0;/);
   });
 
   it("brings a docked chat back after a reload, closed or not", () => {
@@ -57,7 +62,7 @@ describe("the docked chat's layout", () => {
 
 describe("chat-first on a phone", () => {
   it("opens the chat once on load where src/lib/mobile-chat-first.ts says the page lands in it", () => {
-    expect(src).toMatch(/import \{ readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst \} from "@\/lib\/mobile-chat-first";/);
+    expect(src).toMatch(/import \{ chooseDeviceLayout, readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst, tabletChatPanelWidth \} from "@\/lib\/mobile-chat-first";/);
     expect(src).toMatch(/useEffect\(\(\) => \{\s*if \(shouldOpenChatFirst\(readChatFirstEnvironment\(window\)\)\) setChatOpen\(true\);\s*\}, \[\]\);/);
   });
 

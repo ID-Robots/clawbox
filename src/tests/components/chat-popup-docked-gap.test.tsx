@@ -134,3 +134,41 @@ describe("under the kiosk bar", () => {
     expect(screen.getByTestId("chat-popup").style.top).toBe(`${40 + DESKTOP_GAP}px`);
   });
 });
+
+/**
+ * The tablet (TASK-3705): the chat is always the side panel docked beside the
+ * desktop, at the layout's width. That dock is the layout's, not the owner's —
+ * no Dock/Undock, no resize, and nothing reported, so the desktop's own docked
+ * width is never changed or saved from a tablet.
+ */
+describe("on a tablet", () => {
+  it("docks at the layout's width with no dock button or resize edge, whatever the owner's dock", () => {
+    const { rerender } = render(<ChatPopup isOpen onClose={() => {}} tabletPanelWidth={410} />);
+    let el = screen.getByTestId("chat-popup");
+    expect(el.style.width).toBe("410px");
+    expect(el.style.right).toBe(`${DESKTOP_GAP}px`);
+    expect(screen.queryByTitle("Dock to right")).toBeNull();
+    expect(screen.queryByTitle("Undock panel")).toBeNull();
+    expect(el.querySelector(".cursor-ew-resize")).toBeNull();
+    // The owner's 858px desktop dock does not decide the tablet's width.
+    rerender(<ChatPopup isOpen onClose={() => {}} initialPanelWidth={858} tabletPanelWidth={590} />);
+    el = screen.getByTestId("chat-popup");
+    expect(el.style.width).toBe("590px");
+  });
+
+  it("reports nothing to the desktop when it opens or closes", () => {
+    const onPanelModeChange = vi.fn();
+    const { rerender } = render(<ChatPopup isOpen onClose={() => {}} initialPanelWidth={858} tabletPanelWidth={410} onPanelModeChange={onPanelModeChange} />);
+    rerender(<ChatPopup isOpen={false} onClose={() => {}} initialPanelWidth={858} tabletPanelWidth={410} onPanelModeChange={onPanelModeChange} />);
+    rerender(<ChatPopup isOpen onClose={() => {}} initialPanelWidth={858} tabletPanelWidth={410} onPanelModeChange={onPanelModeChange} />);
+    expect(onPanelModeChange).not.toHaveBeenCalled();
+  });
+
+  it("is never the phone's: `mobile` keeps the full-screen chat", () => {
+    render(<ChatPopup isOpen onClose={() => {}} mobile tabletPanelWidth={410} />);
+    const el = screen.getByTestId("chat-popup");
+    expect(el.style.left).toBe("0px");
+    expect(el.style.right).toBe("0px");
+    expect(el.style.width).toBe("auto");
+  });
+});
