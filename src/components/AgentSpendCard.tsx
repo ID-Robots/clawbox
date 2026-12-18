@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { formatTokens, formatUsd, type AgentSpend, type SpendReport, type SpendRow, type SpendTotals } from "@/lib/agent-spend";
+import { CAP_FIELDS, NO_CAPS, formatCapAmount, type AgentCaps, type CapCheck, type CapField } from "@/lib/agent-spend-caps";
 
 /**
  * Settings → AI Providers: what each agent spent today and this month, per
@@ -13,6 +14,10 @@ import { formatTokens, formatUsd, type AgentSpend, type SpendReport, type SpendR
  * an own-key model priced from the rate table, a local model free, and
  * "Not measured" wherever nothing on the box measures it — ClawBox AI credits
  * per agent, a model with no rate — never a zero or a guess in its place.
+ *
+ * Under each agent, its caps (TASK-3706), from `/setup-api/ai-models/spend-caps`:
+ * daily and monthly, USD for own keys and credits for ClawBox AI, each with how
+ * much of it is used. Saved per agent; an empty field is no cap.
  */
 
 const POLL_MS = 60_000;
@@ -20,6 +25,15 @@ const POLL_MS = 60_000;
 const CARD_CLASS = "rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5";
 
 type SpendResponse = { available: true; report: SpendReport } | { available: false; reason: string };
+
+type CapsResponse = { caps: Record<string, AgentCaps>; checks: Record<string, CapCheck[]> };
+
+const CAP_LABEL_KEY: Record<CapField, string> = {
+  dailyUsd: "agentSpend.capDailyUsd",
+  monthlyUsd: "agentSpend.capMonthlyUsd",
+  dailyCredits: "agentSpend.capDailyCredits",
+  monthlyCredits: "agentSpend.capMonthlyCredits",
+};
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -64,10 +78,135 @@ function TotalCell({ totals, hasClawai, t }: { totals: SpendTotals; hasClawai: b
   );
 }
 
+type Drafts = Record<CapField, string>;
+
+const draftsOf = (caps: AgentCaps | undefined): Drafts =>
+  Object.fromEntries(CAP_FIELDS.map((f) => [f, caps?.[f] != null ? String(caps[f]) : ""])) as Drafts;
+
+/** What one set cap stands at now. */
+function CapState({ check, t }: { check: CapCheck; t: Translate }) {
+  if (!check.complete && check.used === 0) {
+    return <span className="text-[10px] italic text-[var(--text-muted)]">{t("agentSpend.notMeasured")}</span>;
+  }
+  const tone = check.reached ? "text-red-400" : check.warn ? "text-amber-400" : "text-[var(--text-muted)]";
+  return (
+    <span className={`text-[10px] ${tone}`} data-testid={`agent-spend-cap-state-${check.field}`}>
+      {t("agentSpend.capUsed", {
+        used: formatCapAmount(check.unit, check.used, t),
+        cap: formatCapAmount(check.unit, check.cap, t),
+        percent: check.percent,
+      })}
+      {check.reached && ` · ${t("agentSpend.capReached")}`}
+      {!check.complete && <span className="block italic text-[var(--text-muted)]">{t("agentSpend.capPartly")}</span>}
+    </span>
+  );
+}
+
+function CapsEditor({ agentId, caps, checks, onSaved, t }: {
+  agentId: string;
+  caps: AgentCaps | undefined;
+  checks: CapCheck[];
+  onSaved: (next: CapsResponse) => void;
+  t: Translate;
+}) {
+  const [drafts, setDrafts] = useState<Drafts>(() => draftsOf(caps));
+  const [status, setStatus] = useState<{ kind: "idle" | "saving" | "saved" | "error"; text?: string }>({ kind: "idle" });
+  const capsKey = JSON.stringify(caps ?? null);
+  useEffect(() => {
+    setDrafts(draftsOf(caps));
+    // Only when the saved caps change, never on a poll that brought the same ones.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [capsKey]);
+
+  const save = async () => {
+    const next: AgentCaps = { ...NO_CAPS };
+    for (const f of CAP_FIELDS) {
+      const raw = drafts[f].trim();
+      if (!raw) continue;
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n <= 0) {
+        setStatus({ kind: "error", text: t("agentSpend.invalidCap") });
+        return;
+      }
+      next[f] = n;
+    }
+    setStatus({ kind: "saving" });
+    try {
+      const res = await fetch("/setup-api/ai-models/spend-caps", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId, caps: next }),
+      });
+      const body = (await res.json().catch(() => ({}))) as Partial<CapsResponse> & { error?: string };
+      if (!res.ok || !body.caps) {
+        setStatus({ kind: "error", text: t("agentSpend.saveFailed", { error: body.error ?? String(res.status) }) });
+        return;
+      }
+      onSaved({ caps: body.caps, checks: body.checks ?? {} });
+      setStatus({ kind: "saved", text: t("agentSpend.saved") });
+    } catch (err) {
+      setStatus({ kind: "error", text: t("agentSpend.saveFailed", { error: err instanceof Error ? err.message : String(err) }) });
+    }
+  };
+
+  return (
+    <div className="mt-3 rounded-xl border border-[var(--border-subtle)] p-3" data-testid={`agent-spend-caps-${agentId}`}>
+      <p className="text-[11px] font-semibold text-[var(--text-primary)]">{t("agentSpend.capsTitle")}</p>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        {CAP_FIELDS.map((f) => {
+          const check = checks.find((c) => c.field === f);
+          return (
+            <label key={f} className="flex flex-col gap-1 text-[11px] text-[var(--text-secondary)]">
+              {t(CAP_LABEL_KEY[f])}
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="any"
+                name={`${agentId}-${f}`}
+                data-testid={`agent-spend-cap-${f}`}
+                value={drafts[f]}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setDrafts((d) => ({ ...d, [f]: value }));
+                  setStatus({ kind: "idle" });
+                }}
+                className="rounded-lg border border-[var(--border-subtle)] bg-transparent px-2 py-1 text-xs text-[var(--text-primary)]"
+              />
+              {check && <CapState check={check} t={t} />}
+            </label>
+          );
+        })}
+      </div>
+      <p className="mt-2 text-[10px] leading-relaxed text-[var(--text-muted)]">{t("agentSpend.capsHelper")}</p>
+      <p className="mt-1 text-[10px] leading-relaxed text-[var(--text-muted)]">{t("agentSpend.capsCreditsUnmeasured")}</p>
+      <div className="mt-2 flex items-center gap-3">
+        <button
+          type="button"
+          onClick={() => void save()}
+          disabled={status.kind === "saving"}
+          data-testid={`agent-spend-caps-save-${agentId}`}
+          className="rounded-xl bg-orange-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-orange-400 disabled:opacity-60 cursor-pointer"
+        >
+          {status.kind === "saving" ? t("agentSpend.saving") : t("agentSpend.save")}
+        </button>
+        {status.text && (
+          <span className={`text-[11px] ${status.kind === "error" ? "text-red-400" : "text-[var(--text-muted)]"}`} role="status">{status.text}</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 const rowLabel = (r: SpendRow) => `${r.provider}/${r.model}`;
 const rowId = (r: SpendRow) => `${rowLabel(r)}\u0000${r.baseUrl ?? ""}`;
 
-function AgentBlock({ agent, t }: { agent: AgentSpend; t: Translate }) {
+function AgentBlock({ agent, caps, onCapsSaved, t }: {
+  agent: AgentSpend;
+  caps: CapsResponse | null;
+  onCapsSaved: (next: CapsResponse) => void;
+  t: Translate;
+}) {
   const ids: string[] = [];
   const labels = new Map<string, string>();
   const today = new Map<string, SpendRow>();
@@ -116,6 +255,15 @@ function AgentBlock({ agent, t }: { agent: AgentSpend; t: Translate }) {
           </tbody>
         </table>
       )}
+      {caps && (
+        <CapsEditor
+          agentId={agent.agentId}
+          caps={caps.caps[agent.agentId]}
+          checks={caps.checks[agent.agentId] ?? []}
+          onSaved={onCapsSaved}
+          t={t}
+        />
+      )}
     </section>
   );
 }
@@ -123,6 +271,16 @@ function AgentBlock({ agent, t }: { agent: AgentSpend; t: Translate }) {
 export default function AgentSpendCard() {
   const { t } = useT();
   const [response, setResponse] = useState<SpendResponse | null>(null);
+  const [caps, setCaps] = useState<CapsResponse | null>(null);
+
+  const loadCaps = useCallback(() => {
+    fetch("/setup-api/ai-models/spend-caps", { cache: "no-store" })
+      .then((res) => (res.ok ? (res.json() as Promise<CapsResponse>) : null))
+      .then((body) => {
+        if (body && typeof body === "object" && body.caps) setCaps({ caps: body.caps, checks: body.checks ?? {} });
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -137,12 +295,16 @@ export default function AgentSpendCard() {
         });
     };
     load();
-    const timer = setInterval(load, POLL_MS);
+    loadCaps();
+    const timer = setInterval(() => {
+      load();
+      loadCaps();
+    }, POLL_MS);
     return () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, []);
+  }, [loadCaps]);
 
   const report = response?.available ? response.report : null;
   const anyClawai = !!report?.agents.some((a) => a.month.rows.some((r) => r.kind === "clawai"));
@@ -161,7 +323,7 @@ export default function AgentSpendCard() {
           <p className="mt-2 text-xs text-[var(--text-muted)] leading-relaxed">
             {t("agentSpend.helper", { zone: report.timeZone })}
           </p>
-          {report.agents.map((agent) => <AgentBlock key={agent.agentId} agent={agent} t={t} />)}
+          {report.agents.map((agent) => <AgentBlock key={agent.agentId} agent={agent} caps={caps} onCapsSaved={setCaps} t={t} />)}
           {anyClawai && <p className="mt-3 text-[11px] text-[var(--text-muted)] leading-relaxed">{t("agentSpend.clawaiNote")}</p>}
           {!report.complete && (
             <p className="mt-2 text-[11px] text-amber-400 leading-relaxed" data-testid="agent-spend-partial">{t("agentSpend.partial")}</p>

@@ -9279,14 +9279,21 @@ install_clawbox_hook_plugin() {
   # non-bundled plugin's prompt hooks (`before_prompt_build` among them) are
   # not dispatched (docs/plugins/hooks.md, "Permissions and scope"). Only the
   # plugin that needs it asks; the others' entries are untouched.
+  #
+  # CLAWBOX_HOOK_PLUGIN_MODEL_REQUEST=1 also writes
+  # `plugins.entries.<id>.hooks.allowModelRequest: true`, the core's opt-in for
+  # `before_model_request`, which is off for every plugin until it is set
+  # (docs/plugins/hooks/prompt-and-session.md, "Final model request policy").
   if ! CLAWBOX_HOOK_PLUGIN_ID="$plugin_id" CLAWBOX_HOOK_PLUGIN_WANT="${CLAWBOX_HOOK_PLUGIN_WANT:-on}" \
-    CLAWBOX_HOOK_PLUGIN_CONVERSATION_ACCESS="${CLAWBOX_HOOK_PLUGIN_CONVERSATION_ACCESS:-0}" python3 - "$OPENCLAW_CONFIG" <<'PY'
+    CLAWBOX_HOOK_PLUGIN_CONVERSATION_ACCESS="${CLAWBOX_HOOK_PLUGIN_CONVERSATION_ACCESS:-0}" \
+    CLAWBOX_HOOK_PLUGIN_MODEL_REQUEST="${CLAWBOX_HOOK_PLUGIN_MODEL_REQUEST:-0}" python3 - "$OPENCLAW_CONFIG" <<'PY'
 import json, os, sys, tempfile
 
 cfg_path = sys.argv[1]
 plugin_id = os.environ["CLAWBOX_HOOK_PLUGIN_ID"]
 want = os.environ.get("CLAWBOX_HOOK_PLUGIN_WANT", "on")
 conversation_access = os.environ.get("CLAWBOX_HOOK_PLUGIN_CONVERSATION_ACCESS") == "1"
+model_request = os.environ.get("CLAWBOX_HOOK_PLUGIN_MODEL_REQUEST") == "1"
 try:
     with open(cfg_path) as f:
         cfg = json.load(f)
@@ -9332,6 +9339,14 @@ if conversation_access:
     if hooks.get("allowConversationAccess") is not True:
         hooks["allowConversationAccess"] = True
         changed.append("hooks.allowConversationAccess")
+if model_request:
+    hooks = entry.get("hooks")
+    if not isinstance(hooks, dict):
+        hooks = {}
+        entry["hooks"] = hooks
+    if hooks.get("allowModelRequest") is not True:
+        hooks["allowModelRequest"] = True
+        changed.append("hooks.allowModelRequest")
 
 if not changed:
     print(f"  {plugin_id} already {'enabled' if desired else 'disabled by the owner'}, skipping write")
@@ -10539,6 +10554,43 @@ if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ] && [ -n "$CLAWBOX_LOCAL_LEAN_NODE" ]; 
     if (await hook({ prompt: "hi" }, { modelProviderId: "deepseek" })) throw new Error("a cloud turn would lose the full prompt");
   ' 2>&1; then
     echo "  WARNING: the installed $CLAWBOX_LOCAL_LEAN_ID plugin did not load or did not register its hook — the on-device model gets OpenClaw's full system prompt and tool catalog" >&2
+  fi
+fi
+
+# ── Per-agent spending caps (TASK-3706) ─────────────────────────────────────
+#
+# scripts/openclaw-plugins/clawbox-spend-cap: once an agent the owner capped in
+# Settings → AI Providers → Spend per agent reaches its cap, its next model call
+# is refused with the reason in its chat. HARNESS FIRST: the core's typed
+# `before_model_request` hook, which every provider request of an agent passes
+# (a thrown error withholds it), and `before_agent_reply`, which answers a turn
+# that starts over the cap without a model call. Both need the
+# `hooks.allowConversationAccess` grant, and the first also the core's own
+# opt-in `hooks.allowModelRequest`. An agent with no cap is never touched.
+# Never fatal: without the plugin no cap is enforced, which is how every box
+# behaved before it.
+CLAWBOX_SPEND_CAP_ID="clawbox-spend-cap"
+CLAWBOX_SPEND_CAP_SRC="$CLAWBOX_ROOT/scripts/openclaw-plugins/$CLAWBOX_SPEND_CAP_ID"
+CLAWBOX_SPEND_CAP_DST="$OPENCLAW_HOME_DIR/extensions/$CLAWBOX_SPEND_CAP_ID"
+CLAWBOX_HOOK_PLUGIN_CONVERSATION_ACCESS=1 CLAWBOX_HOOK_PLUGIN_MODEL_REQUEST=1 install_clawbox_hook_plugin "$CLAWBOX_SPEND_CAP_ID" "$CLAWBOX_SPEND_CAP_DST" \
+  "no agent's spending cap is enforced" \
+  "$CLAWBOX_SPEND_CAP_SRC/openclaw.plugin.json" \
+  "$CLAWBOX_SPEND_CAP_SRC/package.json" \
+  "$CLAWBOX_SPEND_CAP_SRC/index.mjs" \
+  "$CLAWBOX_SPEND_CAP_SRC/spend-cap.mjs"
+
+CLAWBOX_SPEND_CAP_NODE="$(command -v node 2>/dev/null || true)"
+if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ] && [ -n "$CLAWBOX_SPEND_CAP_NODE" ]; then
+  if ! CLAWBOX_SPEND_CAP_DST="$CLAWBOX_SPEND_CAP_DST" "$CLAWBOX_SPEND_CAP_NODE" --input-type=module -e '
+    const dir = process.env.CLAWBOX_SPEND_CAP_DST;
+    const plugin = (await import(`${dir}/index.mjs`)).default;
+    const handlers = {};
+    plugin.register({ on: (name, fn) => { handlers[name] = fn; }, config: {} });
+    for (const name of ["before_agent_reply", "before_model_request"]) {
+      if (typeof handlers[name] !== "function") throw new Error(`no ${name} hook`);
+    }
+  ' 2>&1; then
+    echo "  WARNING: the installed $CLAWBOX_SPEND_CAP_ID plugin did not load or did not register its hooks — no agent's spending cap is enforced" >&2
   fi
 fi
 

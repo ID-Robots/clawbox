@@ -1,0 +1,133 @@
+// The spend-cap gate's logic, apart from the OpenClaw plugin API so the tests
+// (src/tests/unit/spend-cap-plugin.test.ts) can drive it directly. See index.mjs.
+
+import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+/** How long one answer of the box stands for the same agent and model: a tool loop asks once per few seconds, not per call. */
+export const ANSWER_TTL_MS = 5_000;
+/** The box gets this long to answer; past it the call goes (the hook's own budget is 10 s, and a timeout there FAILS the call). */
+export const ASK_TIMEOUT_MS = 4_000;
+
+/** Where ClawBox keeps the caps (src/lib/agent-spend-caps-server.ts). */
+export function capsFilePath(env = process.env) {
+  return join(env.CLAWBOX_ROOT || "/home/clawbox/clawbox", "data", "agent-spend-caps.json");
+}
+
+/** Does the caps file give `agentId` of `runtime` any cap? */
+export function agentHasCap(file, runtime, agentId) {
+  const caps = file?.runtimes?.[runtime]?.[agentId];
+  if (!caps || typeof caps !== "object") return false;
+  return ["dailyUsd", "monthlyUsd", "dailyCredits", "monthlyCredits"].some((f) => typeof caps[f] === "number" && caps[f] > 0);
+}
+
+/**
+ * The caps file, re-read only when it changes on disk. Missing or unreadable is no caps.
+ * @returns {() => any}
+ */
+export function createCapsReader(file = capsFilePath()) {
+  /** @type {{ key: string, value: any }} */
+  let seen = { key: "", value: null };
+  return () => {
+    // One open file for both the look and the read, so what is read is the
+    // file that was looked at even when the box rewrites it in between.
+    let fd;
+    try {
+      fd = openSync(file, "r");
+    } catch {
+      seen = { key: "", value: null };
+      return null;
+    }
+    try {
+      const st = fstatSync(fd);
+      const key = `${st.ino}:${st.mtimeMs}:${st.size}`;
+      if (key !== seen.key) {
+        let value = null;
+        try {
+          value = JSON.parse(readFileSync(fd, "utf8"));
+        } catch {
+          value = null;
+        }
+        seen = { key, value };
+      }
+      return seen.value;
+    } catch {
+      seen = { key: "", value: null };
+      return null;
+    } finally {
+      closeSync(fd);
+    }
+  };
+}
+
+/** What a bearer may be made of: it goes into a header, so no CR/LF (src/lib/mcp-token.ts mints hex). */
+const TOKEN_RE = /^[A-Za-z0-9._~+/=-]{16,512}$/;
+
+/** The MCP bearer the box's /setup-api accepts, read the way the other ClawBox plugins read it; "" when there is none. */
+export function readBearer(env = process.env) {
+  const fromEnv = (env.CLAWBOX_MCP_TOKEN || "").trim();
+  if (TOKEN_RE.test(fromEnv)) return fromEnv;
+  try {
+    const token = readFileSync(join(env.CLAWBOX_ROOT || "/home/clawbox/clawbox", "data", ".mcp-token"), "utf8").trim();
+    return TOKEN_RE.test(token) ? token : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Ask the box's gate (POST /setup-api/ai-models/spend-caps/gate). */
+export async function askBox(body, env = process.env) {
+  const token = readBearer(env);
+  if (!token) throw new Error("no MCP bearer on this box");
+  const res = await fetch(`${env.CLAWBOX_API_BASE || "http://127.0.0.1:80"}/setup-api/ai-models/spend-caps/gate`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    redirect: "manual",
+    signal: AbortSignal.timeout(ASK_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`gate answered ${res.status}`);
+  return res.json();
+}
+
+/**
+ * The gate: `check(agentId, provider, model)` answers `{ allowed, reason? }`.
+ * An agent the caps file does not cap is allowed at once, without asking the
+ * box. Anything that fails — no box, no answer in time, a malformed one —
+ * lets the call go: a spend that cannot be read is never a reason to stop an
+ * agent.
+ * @param {{ runtime?: string, readCaps?: () => any, ask?: (body: Record<string, string>) => Promise<any>, now?: () => number, ttlMs?: number }} [opts]
+ */
+export function createGate({ runtime = "openclaw", readCaps = createCapsReader(), ask = askBox, now = () => Date.now(), ttlMs = ANSWER_TTL_MS } = {}) {
+  const answers = new Map();
+  return {
+    async check(agentId, provider, model) {
+      if (!agentId || !provider) return { allowed: true };
+      if (!agentHasCap(readCaps(), runtime, agentId)) return { allowed: true };
+      const key = `${agentId}\u0000${provider}\u0000${model ?? ""}`;
+      const hit = answers.get(key);
+      if (hit && now() - hit.at < ttlMs) return hit.answer;
+      let answer = { allowed: true };
+      try {
+        const body = await ask({ agentId, provider, ...(model ? { model } : {}) });
+        if (body && body.allowed === false && typeof body.reason === "string" && body.reason.trim()) {
+          answer = { allowed: false, reason: body.reason.trim() };
+        }
+      } catch {
+        answer = { allowed: true };
+      }
+      answers.set(key, { at: now(), answer });
+      return answer;
+    },
+  };
+}
+
+/** `provider/model` of the agent's primary model in openclaw.json (its own, else the defaults'). */
+export function primaryModelRef(cfg, agentId) {
+  const pick = (model) => (typeof model === "string" ? model : typeof model?.primary === "string" ? model.primary : "");
+  const list = Array.isArray(cfg?.agents?.list) ? cfg.agents.list : [];
+  const own = list.find((a) => a && typeof a === "object" && a.id === agentId);
+  const ref = pick(own?.model) || pick(cfg?.agents?.defaults?.model);
+  const slash = ref.indexOf("/");
+  return slash > 0 ? { provider: ref.slice(0, slash), model: ref.slice(slash + 1) } : null;
+}

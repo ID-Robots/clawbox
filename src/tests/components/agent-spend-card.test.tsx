@@ -7,7 +7,7 @@
  * model the rate table has no price for.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@/tests/helpers/test-utils";
+import { fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { buildAgentSpend, classifySpend, type RawSpendRow, type SpendReport } from "@/lib/agent-spend";
 
 vi.mock("@/lib/i18n", async (importOriginal) => {
@@ -49,9 +49,29 @@ function report(): SpendReport {
   };
 }
 
+const CAPS = {
+  runtime: "openclaw",
+  caps: { main: { dailyUsd: 0.25, monthlyUsd: null, dailyCredits: 10, monthlyCredits: null } },
+  checks: {
+    main: [
+      { field: "dailyUsd", period: "day", unit: "usd", cap: 0.25, used: 0.2, complete: true, percent: 80, warn: true, reached: false },
+      { field: "dailyCredits", period: "day", unit: "credits", cap: 10, used: 0, complete: false, percent: 0, warn: false, reached: false },
+    ],
+  },
+};
+
 let fetchMock: ReturnType<typeof vi.fn>;
 beforeEach(() => {
-  fetchMock = vi.fn(async () => new Response(JSON.stringify({ available: true, report: report() })));
+  fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/setup-api/ai-models/spend-caps") {
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        return new Response(JSON.stringify({ ok: true, ...CAPS, caps: { main: body.caps }, checks: {} }));
+      }
+      return new Response(JSON.stringify(CAPS));
+    }
+    return new Response(JSON.stringify({ available: true, report: report() }));
+  });
   vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -86,7 +106,7 @@ describe("AgentSpendCard", () => {
       raw("default", "custom", "claude-haiku-5-5", 3_000_000, 0, { baseUrl: "https://b.example/v1" }),
     ];
     const hermes = { ...report(), runtime: "hermes" as const, agents: buildAgentSpend(["default"], rows, rows, kindOf) };
-    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ available: true, report: hermes })));
+    fetchMock.mockImplementation(async (url: string) => new Response(JSON.stringify(url === "/setup-api/ai-models/spend" ? { available: true, report: hermes } : { caps: {}, checks: {} })));
     render(<AgentSpendCard />);
     const agent = await screen.findByTestId("agent-spend-default");
     const shown = within(agent).getAllByTestId("agent-spend-row");
@@ -105,5 +125,37 @@ describe("AgentSpendCard", () => {
     render(<AgentSpendCard />);
     expect(await screen.findByTestId("agent-spend-unavailable")).toHaveTextContent("The spend could not be read right now.");
     expect(screen.queryByText("$0.00")).not.toBeInTheDocument();
+  });
+  it("shows each agent's caps with how much of them is used, and credits it cannot measure as not measured", async () => {
+    render(<AgentSpendCard />);
+    const caps = await screen.findByTestId("agent-spend-caps-main");
+    expect(within(caps).getByTestId("agent-spend-cap-dailyUsd")).toHaveValue(0.25);
+    expect(within(caps).getByTestId("agent-spend-cap-monthlyUsd")).toHaveValue(null);
+    expect(within(caps).getByTestId("agent-spend-cap-state-dailyUsd")).toHaveTextContent("$0.20 of $0.25 (80%)");
+    expect(within(caps).getByText("Not measured")).toBeInTheDocument();
+    expect(within(caps).getByText(/credit cap cannot stop an agent yet/)).toBeInTheDocument();
+  });
+
+  it("saves an agent's caps, an empty field as no cap", async () => {
+    render(<AgentSpendCard />);
+    const caps = await screen.findByTestId("agent-spend-caps-main");
+    fireEvent.change(within(caps).getByTestId("agent-spend-cap-dailyUsd"), { target: { value: "2" } });
+    fireEvent.change(within(caps).getByTestId("agent-spend-cap-dailyCredits"), { target: { value: "" } });
+    fireEvent.click(within(caps).getByTestId("agent-spend-caps-save-main"));
+    await waitFor(() => expect(within(caps).getByRole("status")).toHaveTextContent("Caps saved."));
+    const put = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "PUT");
+    expect(JSON.parse(String((put![1] as RequestInit).body))).toEqual({
+      agentId: "main",
+      caps: { dailyUsd: 2, monthlyUsd: null, dailyCredits: null, monthlyCredits: null },
+    });
+  });
+
+  it("refuses a cap that is not a number above 0 before asking the box", async () => {
+    render(<AgentSpendCard />);
+    const caps = await screen.findByTestId("agent-spend-caps-main");
+    fireEvent.change(within(caps).getByTestId("agent-spend-cap-monthlyUsd"), { target: { value: "-3" } });
+    fireEvent.click(within(caps).getByTestId("agent-spend-caps-save-main"));
+    expect(await within(caps).findByRole("status")).toHaveTextContent("Each cap must be a number above 0, or empty.");
+    expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "PUT")).toBe(false);
   });
 });

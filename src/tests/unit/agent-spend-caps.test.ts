@@ -1,0 +1,166 @@
+import { describe, expect, it, vi } from "vitest";
+import { buildAgentSpend, classifySpend, type RawSpendRow, type SpendReport } from "@/lib/agent-spend";
+import { NO_CAPS, parseCapsSave, readCapsFile, type AgentCaps, type CapsFile } from "@/lib/agent-spend-caps";
+import { createSpendCaps, type SpendCapDeps } from "@/lib/agent-spend-caps-server";
+import { agentSpendEn } from "@/lib/edition-translations/en-agent-spend";
+
+const CLAWAI = "https://clawbox.com/api/ai";
+const classifier = { clawaiProviders: new Set(["deepseek"]), clawaiUrls: [CLAWAI] };
+
+const raw = (agentId: string, provider: string, model: string, input: number, output = 0): RawSpendRow => ({
+  agentId, provider, model, calls: 1, input, output, cacheRead: 0, cacheWrite: 0, unmeasured: 0,
+});
+
+/** A report where agent `main` spent `usdToday` today on Haiku ($0.10 per million input tokens) and used ClawBox AI. */
+function report(usdToday: number, day = "2026-12-18"): SpendReport {
+  const today = [raw("main", "anthropic", "claude-haiku-5-5", Math.round(usdToday * 10_000_000)), raw("main", "deepseek", "deepseek-v4-flash", 5000)];
+  const kindOf = (r: RawSpendRow) => classifySpend(r.provider, r.baseUrl, classifier);
+  return {
+    runtime: "openclaw", timeZone: "UTC", day, month: day.slice(0, 7),
+    agents: buildAgentSpend(["main", "coder"], today, today, kindOf),
+    notes: [], complete: true, measuredAt: 0,
+  };
+}
+
+const t = (key: string, params: Record<string, string | number> = {}) =>
+  (agentSpendEn[key] ?? key).replace(/\{(\w+)\}/g, (w, k: string) => (k in params ? String(params[k]) : w));
+
+function harness(initial: Record<string, Partial<AgentCaps>> = {}, usd = 0) {
+  let file: CapsFile = { version: 1, runtimes: { openclaw: Object.fromEntries(Object.entries(initial).map(([id, c]) => [id, { ...NO_CAPS, ...c }])) } };
+  let notices: Record<string, number> = {};
+  const state = { usd, day: "2026-12-18", corrupt: false };
+  const notify = vi.fn(async () => {});
+  const readSpend = vi.fn(async () => report(state.usd, state.day));
+  const deps: SpendCapDeps = {
+    runtime: () => "openclaw",
+    readCaps: async () => readCapsFile(JSON.parse(JSON.stringify(file))),
+    readCapsForWrite: async () => {
+      if (state.corrupt) throw new Error("not JSON");
+      return readCapsFile(JSON.parse(JSON.stringify(file)));
+    },
+    writeCaps: async (next) => { file = next; },
+    readSpend,
+    classifier: async () => classifier,
+    readNotices: async () => ({ ...notices }),
+    writeNotices: async (sent) => { notices = { ...sent }; },
+    notify,
+    translator: async () => t,
+    now: () => 1,
+  };
+  const caps = createSpendCaps(deps);
+  // Let the fire-and-forget notice chain settle.
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+  return { caps, notify, readSpend, state, settle, notices: () => notices, file: () => file };
+}
+
+const ownKeyCall = { agentId: "main", provider: "anthropic", model: "claude-haiku-5-5" };
+
+describe("no cap set: no change", () => {
+  it("lets every call of an uncapped agent go without reading any spend", async () => {
+    const h = harness({ coder: { dailyUsd: 1 } }, 50);
+    expect(await h.caps.checkSpendGate(ownKeyCall)).toEqual({ allowed: true, capped: false });
+    expect(h.readSpend).not.toHaveBeenCalled();
+    await h.settle();
+    expect(h.notify).not.toHaveBeenCalled();
+  });
+});
+
+describe("80% notice", () => {
+  it("tells the owner once per period, not on every call", async () => {
+    const h = harness({ main: { dailyUsd: 1 } }, 0.85);
+    expect((await h.caps.checkSpendGate(ownKeyCall)).allowed).toBe(true);
+    await h.settle();
+    await h.caps.checkSpendGate(ownKeyCall);
+    await h.caps.sweepSpendCaps();
+    await h.settle();
+    expect(h.notify).toHaveBeenCalledTimes(1);
+    expect(h.notify).toHaveBeenCalledWith("Agent “main” has used 85% of its daily spending cap: $0.85 of $1.00.");
+    expect(Object.keys(h.notices())).toEqual(["openclaw:main:dailyUsd:2026-12-18:1"]);
+  });
+
+  it("tells the owner again on the next day, and drops the old record", async () => {
+    const h = harness({ main: { dailyUsd: 1 } }, 0.9);
+    await h.caps.sweepSpendCaps();
+    h.state.day = "2026-12-19";
+    await h.caps.sweepSpendCaps();
+    expect(h.notify).toHaveBeenCalledTimes(2);
+    expect(Object.keys(h.notices())).toEqual(["openclaw:main:dailyUsd:2026-12-19:1"]);
+  });
+
+  it("stays quiet below 80% and never warns about a cap it cannot measure", async () => {
+    const h = harness({ main: { dailyUsd: 1, dailyCredits: 1 } }, 0.79);
+    await h.caps.sweepSpendCaps();
+    expect(h.notify).not.toHaveBeenCalled();
+  });
+});
+
+describe("100% refusal", () => {
+  it("refuses the agent's next own-key call with a reason naming the cap", async () => {
+    const h = harness({ main: { dailyUsd: 1 } }, 1.2);
+    const answer = await h.caps.checkSpendGate(ownKeyCall);
+    expect(answer.allowed).toBe(false);
+    expect(answer.reason).toBe(
+      "This agent has reached its daily spending cap ($1.20 of $1.00), so the model was not asked. The box owner can raise the cap in Settings → AI Providers → Spend per agent.",
+    );
+  });
+
+  it("names the monthly cap when only that one is reached", async () => {
+    const h = harness({ main: { dailyUsd: 5, monthlyUsd: 1 } }, 1.5);
+    expect((await h.caps.checkSpendGate(ownKeyCall)).reason).toMatch(/^This agent has reached its monthly spending cap \(\$1\.50 of \$1\.00\)/);
+  });
+
+  it("never refuses a local model, and holds a USD cap only to own-key calls", async () => {
+    const h = harness({ main: { dailyUsd: 1 } }, 3);
+    expect((await h.caps.checkSpendGate({ agentId: "main", provider: "llamacpp", model: "gemma" })).allowed).toBe(true);
+    expect((await h.caps.checkSpendGate({ agentId: "main", provider: "deepseek", model: "deepseek-v4-flash" })).allowed).toBe(true);
+  });
+
+  it("never refuses on credits it cannot measure (ClawBox AI credits per agent)", async () => {
+    const h = harness({ main: { dailyCredits: 0.001 } }, 3);
+    const answer = await h.caps.checkSpendGate({ agentId: "main", provider: "deepseek", model: "deepseek-v4-flash" });
+    expect(answer.allowed).toBe(true);
+    expect(answer.checks?.[0]).toMatchObject({ unit: "credits", used: 0, complete: false, reached: false });
+  });
+});
+
+describe("raising the cap resumes the agent", () => {
+  it("lets calls through again once the owner raises the cap, and warns afresh at the new 80%", async () => {
+    const h = harness({ main: { dailyUsd: 1 } }, 1.2);
+    expect((await h.caps.checkSpendGate(ownKeyCall)).allowed).toBe(false);
+    await h.settle();
+    await h.caps.saveAgentCaps("main", { ...NO_CAPS, dailyUsd: 1.4 });
+    expect(await h.caps.checkSpendGate(ownKeyCall)).toMatchObject({ allowed: true, capped: true });
+    await h.settle();
+    // Warned at $1 (85%+), and again for the $1.40 cap (1.2 / 1.4 = 85%).
+    expect(h.notify).toHaveBeenCalledTimes(2);
+  });
+
+  it("never writes another agent's caps away over a caps file it cannot read", async () => {
+    const h = harness({ main: { dailyUsd: 1 }, coder: { monthlyUsd: 9 } }, 0);
+    h.state.corrupt = true;
+    await expect(h.caps.saveAgentCaps("main", { ...NO_CAPS, dailyUsd: 2 })).rejects.toThrow("not JSON");
+    expect(Object.keys(h.file().runtimes.openclaw ?? {})).toEqual(["main", "coder"]);
+  });
+
+  it("removes an agent's caps when all of them are cleared", async () => {
+    const h = harness({ main: { dailyUsd: 1 } }, 1.2);
+    await h.caps.saveAgentCaps("main", { ...NO_CAPS });
+    expect(h.file().runtimes).toEqual({});
+    expect(await h.caps.checkSpendGate(ownKeyCall)).toEqual({ allowed: true, capped: false });
+  });
+});
+
+describe("the caps file and the owner's save", () => {
+  it("reads leniently: a bad or empty entry is no cap", () => {
+    expect(readCapsFile(null)).toEqual({ version: 1, runtimes: {} });
+    expect(readCapsFile({ runtimes: { openclaw: { main: { dailyUsd: -1 }, "../x": { dailyUsd: 1 }, coder: { monthlyUsd: 2, dailyUsd: "3" } } } }))
+      .toEqual({ version: 1, runtimes: { openclaw: { coder: { ...NO_CAPS, monthlyUsd: 2 } } } });
+  });
+
+  it("refuses a malformed save whole", () => {
+    expect(parseCapsSave({ agentId: "main", caps: { dailyUsd: 2, monthlyUsd: null } })).toEqual({ ok: true, agentId: "main", caps: { ...NO_CAPS, dailyUsd: 2 } });
+    expect(parseCapsSave({ agentId: "main", caps: { dailyUsd: 0 } }).ok).toBe(false);
+    expect(parseCapsSave({ agentId: "main", caps: { weeklyUsd: 1 } }).ok).toBe(false);
+    expect(parseCapsSave({ agentId: "../etc", caps: {} }).ok).toBe(false);
+  });
+});
