@@ -1334,6 +1334,7 @@ const table: Record<string, string> = {
   "codingAgent.acceptanceNoDraft": "エージェントがチェックを書かなかったため、実行はこれまでどおりに判定されました。",
   "codingAgent.acceptanceNotChecked": "チェックなし: {reason}",
   "codingAgent.acceptanceOpenScreenshot": "スクリーンショットを開く",
+  "codingAgent.acceptanceOutside": "これらのチェックの範囲外の変更 — どのチェックも対象にしていません:",
   "codingAgent.acceptanceRefusedBadEvidence": "各チェックに必要な証拠を選んでください。",
   "codingAgent.acceptanceRefusedBadText": "チェックは 1 行、300 文字以内です。",
   "codingAgent.acceptanceRefusedNotEditable": "これらのチェックはもう変更できません: 実行が終了したか、チェッカーがすでに確認しました。",

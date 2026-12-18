@@ -1334,6 +1334,7 @@ const table: Record<string, string> = {
   "codingAgent.acceptanceNoDraft": "代理没有写出检查，因此运行按以往方式评判。",
   "codingAgent.acceptanceNotChecked": "未检查：{reason}",
   "codingAgent.acceptanceOpenScreenshot": "打开截图",
+  "codingAgent.acceptanceOutside": "在这些检查之外的更改——没有任何检查覆盖它：",
   "codingAgent.acceptanceRefusedBadEvidence": "请为每项检查选择所需的证据。",
   "codingAgent.acceptanceRefusedBadText": "每项检查是一行，最多 300 个字符。",
   "codingAgent.acceptanceRefusedNotEditable": "这些检查已无法更改：运行已结束，或检查者已经看过它们。",

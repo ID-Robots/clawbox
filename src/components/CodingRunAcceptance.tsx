@@ -104,10 +104,13 @@ export function checkShown(a: RunAcceptance, id: string): CheckShown {
   return a.results.find((r) => r.id === id)?.result ?? "pending";
 }
 
-/** Every check — and the deliverable, when it was judged — passed: the card is one quiet line. */
+/**
+ * Every check — and the deliverable, when it was judged — passed, and the
+ * checker found no change outside them: the card is one quiet line.
+ */
 export function acceptanceAllPassed(a: RunAcceptance): boolean {
   return a.state === "passed" && a.checks.length > 0 && a.checks.every((c) => checkShown(a, c.id) === "pass")
-    && a.results.every((r) => r.result === "pass");
+    && a.results.every((r) => r.result === "pass") && (a.outside ?? []).length === 0;
 }
 
 /** May the owner still change the list: the run has not settled and the checker has not looked. */
@@ -198,6 +201,7 @@ export default function CodingRunAcceptance({ run, checker, runChip, onSaved }: 
   const belowSize = !live && run.status === "completed" && (a.state === "ready" || (a.state === "drafting" && a.checks.length === 0)) && !a.given && run.filesTouched.length < a.minFiles;
   const settledUnlooked = !live && (a.state === "ready" || a.state === "drafting");
   const stateKey = settledUnlooked ? STATE_KEY.unchecked : STATE_KEY[a.state];
+  const outside = a.outside ?? [];
   const why = belowSize
     ? t("codingAgent.acceptanceBelowSize", { files: run.filesTouched.length, min: a.minFiles })
     : a.state === "drafting"
@@ -297,6 +301,20 @@ export default function CodingRunAcceptance({ run, checker, runChip, onSaved }: 
             </li>
           )}
         </ul>
+      )}
+
+      {outside.length > 0 && !editing && (
+        <div className="mt-2 text-[11px] text-amber-300/90 break-words" data-testid="coding-agent-acceptance-outside">
+          <p>{t("codingAgent.acceptanceOutside")}</p>
+          <ul className="mt-1 flex flex-col gap-0.5">
+            {outside.map((o, i) => (
+              <li key={i} className="flex items-start gap-1.5" data-testid={`coding-agent-acceptance-outside-${i}`}>
+                <span className="material-symbols-rounded shrink-0" style={{ fontSize: 14 }} aria-hidden="true">warning</span>
+                <span className="min-w-0"><span className="font-mono">{o.file}</span> — {o.change}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {(a.fixRounds > 0 || checkerChip) && !editing && (

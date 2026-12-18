@@ -855,6 +855,7 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.acceptanceBelowSize": "Not run — files changed: {files}, fewer than the {min} set in Settings.",
   "codingAgent.acceptanceFixing": "The failed checks went back to the agent; the checker looks again when it finishes.",
   "codingAgent.acceptanceNotChecked": "Not checked: {reason}",
+  "codingAgent.acceptanceOutside": "Changed outside these checks — no check covers it:",
   "codingAgent.acceptanceEdit": "Edit checks",
   "codingAgent.acceptanceAdd": "Add checks",
   "codingAgent.acceptanceAddCheck": "Add a check",

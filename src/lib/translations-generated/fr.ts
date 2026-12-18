@@ -1334,6 +1334,7 @@ const table: Record<string, string> = {
   "codingAgent.acceptanceNoDraft": "L'agent n'a rédigé aucun critère, l'exécution a donc été jugée comme avant.",
   "codingAgent.acceptanceNotChecked": "Non vérifiés : {reason}",
   "codingAgent.acceptanceOpenScreenshot": "Ouvrir la capture d'écran",
+  "codingAgent.acceptanceOutside": "Modifié en dehors de ces critères — aucun critère ne le couvre :",
   "codingAgent.acceptanceRefusedBadEvidence": "Choisissez la preuve dont chaque critère a besoin.",
   "codingAgent.acceptanceRefusedBadText": "Chaque critère tient en une ligne d'au plus 300 caractères.",
   "codingAgent.acceptanceRefusedNotEditable": "Ces critères ne peuvent plus être modifiés : l'exécution est terminée, ou son vérificateur les a déjà examinés.",

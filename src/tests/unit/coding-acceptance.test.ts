@@ -16,6 +16,8 @@ import {
   MAX_CHECK_TEXT_CHARS,
   MAX_EVIDENCE_CHARS,
   MAX_DRAFT_ROUNDS,
+  MAX_OUTSIDE,
+  MAX_OUTSIDE_CHARS,
   acceptanceBrief,
   acceptanceChecksOnFrom,
   acceptanceDraftNudge,
@@ -258,6 +260,35 @@ describe("what the builder and the checker are told", () => {
     const inCopy = checkerTask({ runId: "run-abcd1234", task: "t", checks: checks().slice(0, 1), files: [], place: { folder: "/p/.clawbox/worktrees/check-run-abcd1234-1", checkout: null, copyOf: "/p" } });
     expect(inCopy).toContain("a throwaway copy of the run's folder /p");
     expect(inCopy).toContain("Nothing you write here is kept.");
+    // A team's checker is not asked for changes outside its task's list.
+    expect(inCopy).not.toContain('"outside"');
+  });
+
+  it("shows the checker the FINAL diff — the review pass's files marked — and asks for the changes no check covers (TASK-3515)", () => {
+    const task = checkerTask({
+      runId: "run-abcd1234",
+      task: "t",
+      checks: checks(),
+      files: ["src/a.ts"],
+      reviewFiles: ["src/a.ts", "src/retry.ts"],
+      diff: { base: "abc1234", text: "diff --git a/src/retry.ts b/src/retry.ts\n+export const retries = 3;" },
+      askOutside: true,
+      place: { folder: "/p/.clawbox/worktrees/check-run-abcd1234-1", checkout: { branch: "clawbox/run-abcd1234", project: "/p" } },
+    });
+    expect(task).toContain("- src/a.ts (changed by its review pass)");
+    expect(task).toContain("- src/retry.ts (changed by its review pass)");
+    expect(task).toContain("The run's final diff, its review pass's changes included (git diff abc1234):");
+    expect(task).toContain("+export const retries = 3;");
+    expect(task).toContain('add "outside": [{"file": "path", "change": "what it changes"}] naming every change in these files that none of the checks covers');
+    expect(task).toContain("favicon.png and favicon.ico are drawn by this device, not by the run: leave them out.");
+    // A long diff is cut, and the checker told how to read the rest.
+    const long = checkerTask({
+      runId: "run-abcd1234", task: "t", checks: checks(), files: [], askOutside: true,
+      diff: { base: "abc1234", text: `+${"x".repeat(20_000)}` },
+      place: { folder: "/p", checkout: null, copyOf: "/q" },
+    });
+    expect(long).toContain("… cut here: read the changed files for the rest.");
+    expect(long.length).toBeLessThan(16_000);
   });
 
   it("hands back ONLY the failed checks and their evidence, and says not to start over", () => {
@@ -288,6 +319,43 @@ describe("what the builder and the checker are told", () => {
   });
 });
 
+describe("parseCheckerAnswer — the changes outside the list (TASK-3515)", () => {
+  const answer = (outside: unknown) => `done\n${JSON.stringify({ checks: checks().map((c) => ({ id: c.id, result: "pass", evidence: "ok" })), outside })}`;
+
+  it("reads them, flattened, redacted and bounded — leniently: a bad entry is left out, never the whole answer", () => {
+    const read = parseCheckerAnswer(answer([
+      { file: "src/retry.ts", change: "adds a retry loop\nwith the key sk-SECRET" },
+      { file: 5, change: "not a file" },
+      "not an object",
+      { file: "x.ts", change: "y".repeat(MAX_OUTSIDE_CHARS + 50) },
+    ]), checks(), (t) => t.replace("sk-SECRET", "[redacted]"));
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect(read.results.every((r) => r.result === "pass")).toBe(true);
+    expect(read.outside[0]).toEqual({ file: "src/retry.ts", change: "adds a retry loop with the key [redacted]" });
+    expect(read.outside).toHaveLength(2);
+    expect(read.outside[1].change.length).toBe(MAX_OUTSIDE_CHARS);
+  });
+
+  it("is none when the answer has no list, and at most MAX_OUTSIDE", () => {
+    const none = parseCheckerAnswer(answer(undefined), checks());
+    expect(none.ok && none.outside).toEqual([]);
+    const many = parseCheckerAnswer(answer(Array.from({ length: 30 }, (_, i) => ({ file: `f${i}`, change: "c" }))), checks());
+    expect(many.ok && many.outside.length).toBe(MAX_OUTSIDE);
+  });
+
+  it("is kept on the record, and a record from before it reads as none and no draft rounds", () => {
+    const a = { ...newRunAcceptance(3, checks()), drafts: 2, outside: [{ file: "src/retry.ts", change: "adds a retry loop" }] };
+    expect(parseRunAcceptance(JSON.parse(JSON.stringify(a)))).toEqual(a);
+    const older = JSON.parse(JSON.stringify(newRunAcceptance(3, checks()))) as Record<string, unknown>;
+    delete older.drafts;
+    delete older.outside;
+    expect(parseRunAcceptance(older)).toMatchObject({ drafts: 0, outside: [] });
+    expect(parseRunAcceptance({ ...a, outside: [{ file: "a\nb", change: "c" }] })).toBeNull();
+    expect(parseRunAcceptance({ ...a, drafts: MAX_DRAFT_ROUNDS + 1 })).toBeNull();
+  });
+});
+
 describe("parseCheckerAnswer — strict, like the team reviewer's verdict", () => {
   const answer = (entries: unknown) => JSON.stringify({ checks: entries });
   const all = [
@@ -299,7 +367,7 @@ describe("parseCheckerAnswer — strict, like the team reviewer's verdict", () =
   it("reads one result per check from the object written last, after any prose", () => {
     const text = `I ran everything. An earlier sketch: {"checks": []}\n\nFinal:\n${answer(all)}`;
     const read = parseCheckerAnswer(text, checks());
-    expect(read).toEqual({ ok: true, results: all });
+    expect(read).toEqual({ ok: true, results: all, outside: [] });
   });
 
   it("flattens and bounds the evidence", () => {

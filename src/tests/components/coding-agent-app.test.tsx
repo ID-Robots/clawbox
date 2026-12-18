@@ -3307,6 +3307,26 @@ describe("CodingAgentApp — the run page's honesty", () => {
       expect(within(card).queryByTestId("coding-agent-acceptance-verdict")).toBeNull();
     });
 
+    it("flags a change outside the checks on a passed run instead of the one quiet line (TASK-3515)", async () => {
+      const at = Date.now();
+      const flagged = {
+        ...RUN, id: "run-acc00006",
+        acceptance: {
+          ...LIST, state: "passed", rounds: 1, checkerRunId: "run-checker6", checkedAt: at,
+          results: LIST.checks.map((c) => ({ id: c.id, result: "pass", evidence: "ok", checkedAt: at })),
+          outside: [{ file: "src/retry.ts", change: "adds a retry loop the review pass wrote" }],
+        },
+      };
+      stubFetch({ enabled: true, readiness: READY }, [flagged], { projects: [SITE_PROJECT] });
+      const page = await openRun(flagged.id);
+      const card = within(page).getByTestId("coding-agent-acceptance");
+      expect(card.tagName).toBe("DIV");
+      expect(within(card).queryByTestId("coding-agent-acceptance-verdict")).toBeNull();
+      const outside = within(card).getByTestId("coding-agent-acceptance-outside");
+      expect(outside).toHaveTextContent(t("codingAgent.acceptanceOutside"));
+      expect(within(outside).getByTestId("coding-agent-acceptance-outside-0")).toHaveTextContent("src/retry.ts — adds a retry loop the review pass wrote");
+    });
+
     it("opens a fresh editor for each run: one run's unsaved edit never carries over to another run's list", async () => {
       const a = { ...RUN, id: "run-acc0000a", status: "running", completedAt: null, acceptance: { ...LIST } };
       const b = {

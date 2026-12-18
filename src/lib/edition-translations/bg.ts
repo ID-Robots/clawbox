@@ -1232,6 +1232,7 @@ export const bg: Record<string, string> = {
   "codingAgent.acceptanceBelowSize": "Не са пуснати — променени файлове: {files}, по-малко от зададените в Настройки {min}.",
   "codingAgent.acceptanceFixing": "Неуспешните проверки се върнаха към агента; проверяващият поглежда отново, когато той приключи.",
   "codingAgent.acceptanceNotChecked": "Не са проверени: {reason}",
+  "codingAgent.acceptanceOutside": "Променено извън тези проверки — никоя проверка не го покрива:",
   "codingAgent.acceptanceEdit": "Редактирай проверките",
   "codingAgent.acceptanceAdd": "Добави проверки",
   "codingAgent.acceptanceAddCheck": "Добави проверка",

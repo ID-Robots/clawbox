@@ -1245,6 +1245,7 @@ export const de: Record<string, string> = {
   "codingAgent.acceptanceBelowSize": "Nicht ausgeführt – geänderte Dateien: {files}, weniger als die in den Einstellungen festgelegten {min}.",
   "codingAgent.acceptanceFixing": "Die fehlgeschlagenen Prüfungen gingen an den Agenten zurück; der Prüfer sieht erneut nach, wenn er fertig ist.",
   "codingAgent.acceptanceNotChecked": "Nicht geprüft: {reason}",
+  "codingAgent.acceptanceOutside": "Außerhalb dieser Prüfungen geändert – keine Prüfung deckt es ab:",
   "codingAgent.acceptanceEdit": "Prüfungen bearbeiten",
   "codingAgent.acceptanceAdd": "Prüfungen hinzufügen",
   "codingAgent.acceptanceAddCheck": "Prüfung hinzufügen",

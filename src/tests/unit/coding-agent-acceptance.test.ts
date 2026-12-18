@@ -1007,6 +1007,45 @@ describe("a list the caller GAVE", () => {
   });
 });
 
+describe("the review pass's changes (TASK-3515)", () => {
+  it("are in what the checker is shown — the final diff, its files marked — and a change it finds outside the list is flagged on the record", async () => {
+    initGitRepo(projectDir);
+    writeConfig({ coding_agent_review_pass: true });
+    newestCommitSince.mockResolvedValue("abc1234");
+    const commit = (file: string, body: string, msg: string) =>
+      `printf '%s\\n' ${JSON.stringify(body)} > ${file} && git add -A && git -c user.email=t@example.com -c user.name=T commit -qm ${msg}\n`;
+    // The box's own favicon in the same commit: not the run's change, never flagged.
+    builderDoes(1, `printf 'png' > favicon.png\n${commit("health.js", "export const health = () => 200;", "work")}`);
+    // The review pass (the next builder-side turn) adds something no check is about.
+    builderDoes(2, commit("retry.js", "export const retries = 3;", "review"));
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), stream([init("sess-checker-1"), result(`I ran them.\n${JSON.stringify({
+      checks: [{ id: "c1", result: "pass", evidence: "npm test: ok" }, { id: "c2", result: "pass", evidence: "200" }],
+      outside: [{ file: "retry.js", change: "adds a retry count, written by the review pass" }],
+    })}`)]));
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const run = await settledForGood(started.id);
+
+    expect(lib.listRuns().some((r) => r.reviewOf === run.id)).toBe(true);
+    const [turn] = checkerTurns();
+    expect(turn.stdin).toContain("retry.js (changed by its review pass)");
+    expect(turn.stdin).toContain("The run's final diff, its review pass's changes included (git diff ");
+    expect(turn.stdin).toContain("+export const health = () => 200;");
+    expect(turn.stdin).toContain("+export const retries = 3;");
+    expect(turn.stdin).toContain("none of the checks covers");
+    // Neither among the files the checker is told about, nor in the diff.
+    expect(turn.stdin).toContain("- health.js");
+    expect(turn.stdin).not.toContain("- favicon.png");
+    expect(turn.stdin).not.toContain("a/favicon.png");
+    // A flag beside the verdict, not a failure.
+    expect(run.acceptance).toMatchObject({
+      state: "passed",
+      outside: [{ file: "retry.js", change: "adds a retry count, written by the review pass" }],
+    });
+    expect(run.status).toBe("completed");
+    expect(noticesOf(run.id)).toHaveLength(1);
+  });
+});
+
 describe("the round hook", () => {
   it("`off` leaves the box's own one round", async () => {
     const hook = vi.fn(async () => ({ action: "off" as const }));

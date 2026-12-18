@@ -1242,6 +1242,7 @@ export const sv: Record<string, string> = {
   "codingAgent.acceptanceBelowSize": "Inte körda — ändrade filer: {files}, färre än de {min} som är inställda i Inställningar.",
   "codingAgent.acceptanceFixing": "De underkända kontrollerna gick tillbaka till agenten; granskaren tittar igen när den är klar.",
   "codingAgent.acceptanceNotChecked": "Inte kontrollerade: {reason}",
+  "codingAgent.acceptanceOutside": "Ändrat utanför dessa kontroller — ingen kontroll täcker det:",
   "codingAgent.acceptanceEdit": "Redigera kontroller",
   "codingAgent.acceptanceAdd": "Lägg till kontroller",
   "codingAgent.acceptanceAddCheck": "Lägg till en kontroll",

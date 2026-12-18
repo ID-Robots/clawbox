@@ -1334,6 +1334,7 @@ const table: Record<string, string> = {
   "codingAgent.acceptanceNoDraft": "Агентът не написа проверки, затова изпълнението беше оценено както досега.",
   "codingAgent.acceptanceNotChecked": "Не са проверени: {reason}",
   "codingAgent.acceptanceOpenScreenshot": "Отвори екранната снимка",
+  "codingAgent.acceptanceOutside": "Променено извън тези проверки — никоя проверка не го покрива:",
   "codingAgent.acceptanceRefusedBadEvidence": "Изберете доказателството, което всяка проверка изисква.",
   "codingAgent.acceptanceRefusedBadText": "Всяка проверка е един ред от най-много 300 знака.",
   "codingAgent.acceptanceRefusedNotEditable": "Тези проверки вече не могат да се променят: изпълнението е приключило или проверяващият вече ги е разгледал.",

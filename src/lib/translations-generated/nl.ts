@@ -1334,6 +1334,7 @@ const table: Record<string, string> = {
   "codingAgent.acceptanceNoDraft": "De agent schreef geen controles, dus de run werd beoordeeld zoals eerst.",
   "codingAgent.acceptanceNotChecked": "Niet gecontroleerd: {reason}",
   "codingAgent.acceptanceOpenScreenshot": "Schermafbeelding openen",
+  "codingAgent.acceptanceOutside": "Gewijzigd buiten deze controles — geen controle dekt het:",
   "codingAgent.acceptanceRefusedBadEvidence": "Kies het bewijs dat elke controle nodig heeft.",
   "codingAgent.acceptanceRefusedBadText": "Elke controle is één regel van hoogstens 300 tekens.",
   "codingAgent.acceptanceRefusedNotEditable": "Deze controles kunnen niet meer worden gewijzigd: de run is klaar, of zijn controleur heeft ze al bekeken.",

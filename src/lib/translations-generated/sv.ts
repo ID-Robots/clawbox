@@ -1334,6 +1334,7 @@ const table: Record<string, string> = {
   "codingAgent.acceptanceNoDraft": "Agenten skrev inga kontroller, så körningen bedömdes som förut.",
   "codingAgent.acceptanceNotChecked": "Inte kontrollerade: {reason}",
   "codingAgent.acceptanceOpenScreenshot": "Öppna skärmbilden",
+  "codingAgent.acceptanceOutside": "Ändrat utanför dessa kontroller — ingen kontroll täcker det:",
   "codingAgent.acceptanceRefusedBadEvidence": "Välj det bevis som varje kontroll behöver.",
   "codingAgent.acceptanceRefusedBadText": "Varje kontroll är en rad på högst 300 tecken.",
   "codingAgent.acceptanceRefusedNotEditable": "De här kontrollerna kan inte längre ändras: körningen är klar, eller dess granskare har redan tittat på dem.",

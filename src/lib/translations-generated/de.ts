@@ -1334,6 +1334,7 @@ const table: Record<string, string> = {
   "codingAgent.acceptanceNoDraft": "Der Agent hat keine Prüfungen geschrieben, daher wurde der Lauf wie bisher beurteilt.",
   "codingAgent.acceptanceNotChecked": "Nicht geprüft: {reason}",
   "codingAgent.acceptanceOpenScreenshot": "Bildschirmfoto öffnen",
+  "codingAgent.acceptanceOutside": "Außerhalb dieser Prüfungen geändert – keine Prüfung deckt es ab:",
   "codingAgent.acceptanceRefusedBadEvidence": "Wählen Sie den Nachweis, den jede Prüfung braucht.",
   "codingAgent.acceptanceRefusedBadText": "Jede Prüfung ist eine Zeile mit höchstens 300 Zeichen.",
   "codingAgent.acceptanceRefusedNotEditable": "Diese Prüfungen können nicht mehr geändert werden: Der Lauf ist beendet, oder sein Prüfer hat sie bereits angesehen.",

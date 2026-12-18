@@ -1247,6 +1247,7 @@ export const ja: Record<string, string> = {
   "codingAgent.acceptanceBelowSize": "実行されませんでした: 変更されたファイルは {files} 個で、設定の {min} 個より少なかったためです。",
   "codingAgent.acceptanceFixing": "不合格のチェックはエージェントに戻されました。終わるとチェッカーがもう一度確認します。",
   "codingAgent.acceptanceNotChecked": "チェックなし: {reason}",
+  "codingAgent.acceptanceOutside": "これらのチェックの範囲外の変更 — どのチェックも対象にしていません:",
   "codingAgent.acceptanceEdit": "チェックを編集",
   "codingAgent.acceptanceAdd": "チェックを追加",
   "codingAgent.acceptanceAddCheck": "チェックを 1 つ追加",

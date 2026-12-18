@@ -1246,6 +1246,7 @@ export const nl: Record<string, string> = {
   "codingAgent.acceptanceBelowSize": "Niet uitgevoerd — gewijzigde bestanden: {files}, minder dan de {min} uit Instellingen.",
   "codingAgent.acceptanceFixing": "De mislukte controles gingen terug naar de agent; de controleur kijkt opnieuw als hij klaar is.",
   "codingAgent.acceptanceNotChecked": "Niet gecontroleerd: {reason}",
+  "codingAgent.acceptanceOutside": "Gewijzigd buiten deze controles — geen controle dekt het:",
   "codingAgent.acceptanceEdit": "Controles bewerken",
   "codingAgent.acceptanceAdd": "Controles toevoegen",
   "codingAgent.acceptanceAddCheck": "Een controle toevoegen",

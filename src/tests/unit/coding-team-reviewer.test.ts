@@ -315,7 +315,7 @@ describe("a reviewer's acceptance checks (TASK-3451)", () => {
     expect(reviewChecks(answer, checks, false)).toEqual({ ok: true, results: [
       { id: "c1", result: "pass", evidence: "npm test: 12 passed" },
       { id: "c2", result: "fail", evidence: "index.html has no <title>" },
-    ] });
+    ], outside: [] });
     // No results, or not one for every check: no answer — the verdict is the reviewer's alone.
     expect(reviewChecks('{"verdict":"accepted","notes":""}', checks, false)).toMatchObject({ ok: false });
     expect(reviewChecks(JSON.stringify({ verdict: "accepted", notes: "", checks: [{ id: "c1", result: "pass", evidence: "ok" }] }), checks, false)).toMatchObject({ ok: false, reason: expect.stringMatching(/did not answer for c2/) });
@@ -330,7 +330,7 @@ describe("a reviewer's acceptance checks (TASK-3451)", () => {
     expect(read).toEqual({ ok: true, results: [
       { id: "c1", result: "unverified", evidence: "Not run: the reviewer may run nothing that writes here. It said fail: could not run npm test" },
       { id: "c2", result: "fail", evidence: "index.html has no <title>" },
-    ] });
+    ], outside: [] });
     // With a shell, the same answer fails both.
     expect(reviewChecks(answer, checks, false)).toMatchObject({ ok: true, results: [{ result: "fail" }, { result: "fail" }] });
   });

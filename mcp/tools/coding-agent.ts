@@ -685,6 +685,8 @@ export function describeAcceptanceState(run: AcceptanceHolder): string | null {
   }
   const d = a.results.find((x) => x.id === DELIVERABLE_CHECK_ID);
   if (d) lines.push(`- the run's deliverable ${CHECK_RESULT_WORDS[d.result] ?? d.result}: ${redact(boundText(d.evidence, 300))}`);
+  // What the checker found in the final diff that no check covers (TASK-3515).
+  for (const o of a.outside ?? []) lines.push(`- OUTSIDE the checks, verified by none: ${redact(boundText(o.file, 160))} — ${redact(boundText(o.change, 300))}`);
   return lines.join("\n");
 }
 
@@ -706,6 +708,7 @@ function acceptanceRow(run: AcceptanceHolder): Record<string, unknown> | null {
   return {
     state: acceptanceStateSentence(run, a),
     checks: [...a.checks.map((c) => row(c.id, c.evidence, c.text)), ...d],
+    ...((a.outside ?? []).length ? { outside_the_checks: (a.outside ?? []).map((o) => redact(boundText(`${o.file}: ${o.change}`, 160))) } : {}),
     ...(a.fixRounds > 0 ? { fix_rounds: a.fixRounds } : {}),
     ...(a.checkerRunId ? { checker_run_id: a.checkerRunId } : {}),
   };

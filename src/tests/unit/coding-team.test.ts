@@ -5798,7 +5798,7 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
     expect(single.team).toBeUndefined();
     expect(single.acceptance).toEqual(CHECKS);
     // The planner's checks keep their origin on the task; the results are the run's.
-    expect(done.tasks[0].acceptance).toEqual({ ...ran, checks: HELD, drafts: 0 });
+    expect(done.tasks[0].acceptance).toEqual({ ...ran, checks: HELD, drafts: 0, outside: [] });
   });
 
   /**

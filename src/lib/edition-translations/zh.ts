@@ -1256,6 +1256,7 @@ export const zh: Record<string, string> = {
   "codingAgent.acceptanceBelowSize": "未执行：运行更改了 {files} 个文件，少于设置中的 {min} 个。",
   "codingAgent.acceptanceFixing": "未通过的检查已退回给代理；它完成后检查者会再看一次。",
   "codingAgent.acceptanceNotChecked": "未检查：{reason}",
+  "codingAgent.acceptanceOutside": "在这些检查之外的更改——没有任何检查覆盖它：",
   "codingAgent.acceptanceEdit": "编辑检查",
   "codingAgent.acceptanceAdd": "添加检查",
   "codingAgent.acceptanceAddCheck": "添加一项检查",

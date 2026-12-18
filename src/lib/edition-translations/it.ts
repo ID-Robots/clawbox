@@ -1257,6 +1257,7 @@ export const it: Record<string, string> = {
   "codingAgent.acceptanceBelowSize": "Non verificati — file cambiati: {files}, meno dei {min} impostati nelle Impostazioni.",
   "codingAgent.acceptanceFixing": "I criteri non superati sono tornati all'agente; il verificatore ricontrolla quando finisce.",
   "codingAgent.acceptanceNotChecked": "Non verificati: {reason}",
+  "codingAgent.acceptanceOutside": "Cambiato fuori da questi criteri — nessun criterio lo copre:",
   "codingAgent.acceptanceEdit": "Modifica i criteri",
   "codingAgent.acceptanceAdd": "Aggiungi criteri",
   "codingAgent.acceptanceAddCheck": "Aggiungi un criterio",

@@ -1334,6 +1334,7 @@ const table: Record<string, string> = {
   "codingAgent.acceptanceNoDraft": "The agent wrote no checks, so the run was judged as before.",
   "codingAgent.acceptanceNotChecked": "Not checked: {reason}",
   "codingAgent.acceptanceOpenScreenshot": "Open the screenshot",
+  "codingAgent.acceptanceOutside": "Changed outside these checks — no check covers it:",
   "codingAgent.acceptanceRefusedBadEvidence": "Choose the evidence each check needs.",
   "codingAgent.acceptanceRefusedBadText": "Each check is one line of at most 300 characters.",
   "codingAgent.acceptanceRefusedNotEditable": "These checks can no longer be changed: the run has finished, or its checker has already looked at them.",

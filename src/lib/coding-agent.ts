@@ -418,6 +418,7 @@ import {
   MAX_ACCEPTANCE_MIN_FILES,
   MAX_ACCEPTANCE_NOTE_CHARS,
   MAX_DRAFT_ROUNDS,
+  MAX_OUTSIDE_CHARS,
   MIN_ACCEPTANCE_MIN_FILES,
   acceptanceBrief,
   acceptanceChecksOnFrom,
@@ -438,6 +439,7 @@ import {
   readAcceptanceInput,
   type AcceptanceRefusalCode,
   type AcceptanceResult,
+  type CheckerDiff,
   type RunAcceptance,
 } from "@/lib/coding-acceptance";
 import { acceptanceDraftPath, addCheckCheckout, addCheckCopy, askAcceptanceRound, readAcceptanceDraft, removeCheckCheckout } from "@/lib/coding-acceptance-check";
@@ -466,7 +468,7 @@ import {
   type RunExperience,
 } from "@/lib/coding-experience";
 import { closeSessionsForRun } from "@/lib/browser-sessions";
-import { ensureProjectIcon } from "@/lib/project-icon";
+import { BOX_FAVICONS, ensureProjectIcon } from "@/lib/project-icon";
 import { webappIconPath } from "@/lib/webapp-icon";
 import {
   findRunScopeUnit,
@@ -13103,10 +13105,19 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
     if (made.ok) copy = made.path;
     else console.error(`[coding-agent] ${origin.id}: no copy for the acceptance check, checking read-only in place: ${made.detail}`);
   }
+  // What the checker judges is the work as it ships (TASK-3515): the files the
+  // review pass changed beside the builder's, and the final diff.
+  // The box's own favicons are no change of the run's: never named, never in the diff.
+  const ownFile = (f: string) => !BOX_FAVICONS.includes(f);
+  const reviewFiles = [...new Set(loadRuns().filter((r) => r.reviewOf === origin.id).flatMap((r) => r.filesTouched))].filter(ownFile);
+  const found = await checkerDiff(origin, checkout);
+  // Redacted like the checker's answer will be: the diff is quoted in a task the record keeps.
+  const diff = found ? { ...found, text: redactSecrets(redactForRun(origin.id, found.text), acceptanceScrub.get(origin.id) ?? []) } : null;
   a.rounds = round;
   a.state = "checking";
   a.checkerRunId = null;
   a.results = [];
+  a.outside = [];
   a.note = null;
   a.chain = { runId: finished.id, review };
   a.checkout = checkout ? { path: checkout.path, project: checkout.project } : copy ? { path: copy, project: origin.directory } : null;
@@ -13117,7 +13128,10 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
         runId: origin.id,
         task: origin.task,
         checks: a.checks,
-        files: origin.filesTouched,
+        files: origin.filesTouched.filter(ownFile),
+        reviewFiles,
+        diff,
+        askOutside: true,
         place: checkout
           ? { folder: checkout.path, checkout: { branch: checkout.branch, project: checkout.project } }
           : copy ? { folder: copy, checkout: null, copyOf: origin.directory } : { folder: origin.directory, checkout: null },
@@ -13142,6 +13156,34 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
     markAcceptanceUnchecked(origin, a, `the checker could not start: ${err instanceof Error ? err.message : String(err)}`);
     console.error(`[coding-agent] acceptance checker of ${origin.id} not started:`, err instanceof Error ? err.message : err);
     return "skipped";
+  }
+}
+
+/** Past this many changed lines the checker is shown the diff's per-file counts, not the diff itself. */
+const MAX_CHECKER_DIFF_LINES = 1_500;
+
+/**
+ * The run's final diff for its checker (TASK-3515): from where the folder
+ * stood when the run began (`headAtStart`) to the tip of its branch — the
+ * review pass's commits included — or, with no checkout, to the run's folder
+ * as it is. A large one is its per-file line counts, which the checker can
+ * open itself. Null when there is no base to take it from. Never throws.
+ */
+async function checkerDiff(origin: CodingRun, checkout: { project: string; branch: string } | null): Promise<CheckerDiff | null> {
+  const base = origin.headAtStart;
+  if (!base || origin.multiFolder) return null;
+  const dir = checkout?.project ?? origin.directory;
+  // Less the box's own favicons in the run's folder (BOX_FAVICONS): drawn by the box, not the run's work.
+  const range = [...(checkout ? [`${base}..${checkout.branch}`] : [base]), "--", ".", ...BOX_FAVICONS.map((f) => `:(exclude)${f}`)];
+  try {
+    const counts = await gitIn(dir, ["diff", "--no-color", "--no-ext-diff", "--numstat", ...range]);
+    if (counts.code !== 0 || !counts.stdout.trim()) return null;
+    const lines = counts.stdout.trim().split("\n").reduce((n, l) => n + l.split("\t").slice(0, 2).reduce((m, x) => m + (Number(x) || 0), 0), 0);
+    if (lines > MAX_CHECKER_DIFF_LINES) return { base, text: `(${lines} changed lines: per-file counts, added and removed)\n${counts.stdout.trim()}` };
+    const patch = await gitIn(dir, ["diff", "--no-color", "--no-ext-diff", ...range]);
+    return patch.code === 0 && patch.stdout.trim() ? { base, text: patch.stdout.trim() } : null;
+  } catch {
+    return null;
   }
 }
 
@@ -13297,6 +13339,10 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
       });
     }
     a.results = results;
+    // Changes outside the list (TASK-3515), scrubbed like the evidence: a
+    // flag on the record, never a failed check.
+    const outsideLine = (text: string): string => boundEvidence(scrub(text)).slice(0, MAX_OUTSIDE_CHARS).trim();
+    a.outside = answer.outside.map((o) => ({ file: outsideLine(o.file), change: outsideLine(o.change) })).filter((o) => o.file && o.change);
     a.checkedAt = now;
     const failed = failedChecks(a, deliverable ? describeDeliverable(deliverable) : null);
     if (failed.length === 0) {
