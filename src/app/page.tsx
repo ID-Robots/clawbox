@@ -77,7 +77,7 @@ import {
 import { TOAST_EVENT } from "@/components/ToastHost";
 import { claimTrialPasswordPrompt, trialDesktopFirstRender } from "@/lib/trial-client";
 import { UPDATE_LOCK_HEADER, UPDATING_PAGE } from "@/lib/update-constants";
-import { readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst } from "@/lib/mobile-chat-first";
+import { chooseDeviceLayout, keptDesktopDockWidth, readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst, tabletChatPanelWidth, type DeviceLayout } from "@/lib/mobile-chat-first";
 import { CHAT_MOBILE_BACK, MobileBackSuspended, runMobileBack, useMobileBackDepth } from "@/lib/mobile-back";
 import PhoneGestureLayer from "@/components/PhoneGestureLayer";
 import PhoneRecents, { phoneWindowRef } from "@/components/PhoneRecents";
@@ -1766,10 +1766,15 @@ function ChromeDesktopInner() {
   // window vertically left the icons laid out for the old height.
   // `portrait` and `pageRows`: the phone held upright draws its home screen as
   // pages of `pageRows` rows (TASK-3386, src/lib/phone-home-pages.ts).
-  const [gridDims, setGridDims] = useState({ cols: 10, cellW: 100, mobile: false, rowsPerColumn: 6, portrait: false, pageRows: 6 });
+  // `tabletChat`: the tablet layout's docked chat width (TASK-3705,
+  // `chooseDeviceLayout`), 0 on the phone and the desktop.
+  const [gridDims, setGridDims] = useState({ cols: 10, cellW: 100, mobile: false, rowsPerColumn: 6, portrait: false, pageRows: 6, tabletChat: 0 });
   // The kiosk bar's room above the icons, and a trial box's banner's (0 without either).
   const kioskIconReserve = kioskBarInset + trialBannerInset;
   useEffect(() => {
+    // The pointer is half of the tablet's rule: a convertible that loses its
+    // keyboard becomes one without a resize.
+    const coarse = typeof window.matchMedia === "function" ? window.matchMedia("(pointer: coarse)") : null;
     const update = () => {
       // The icons live on the main monitor (the viewport with one screen).
       const area = mainScreen();
@@ -1780,18 +1785,33 @@ function ChromeDesktopInner() {
       const rowsPerColumn = Math.max(1, Math.floor((area.height - TASKBAR_RESERVE - kioskIconReserve) / CELL_H));
       const portrait = isPhonePortrait(w, area.height);
       const pageRows = phonePageRows(area.height, PHONE_HOME_TOP_PX + kioskIconReserve, CELL_H);
+      const tabletChat = chooseDeviceLayout({ width: w, coarsePointer: coarse?.matches === true }) === "tablet" ? tabletChatPanelWidth(w) : 0;
       setGridDims((prev) =>
-        prev.cols === cols && prev.cellW === cellW && prev.mobile === w < 768 && prev.rowsPerColumn === rowsPerColumn && prev.portrait === portrait && prev.pageRows === pageRows
+        prev.cols === cols && prev.cellW === cellW && prev.mobile === w < 768 && prev.rowsPerColumn === rowsPerColumn && prev.portrait === portrait && prev.pageRows === pageRows && prev.tabletChat === tabletChat
           ? prev
-          : { cols, cellW, mobile: w < 768, rowsPerColumn, portrait, pageRows },
+          : { cols, cellW, mobile: w < 768, rowsPerColumn, portrait, pageRows, tabletChat },
       );
     };
     update();
     window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
+    coarse?.addEventListener?.("change", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      coarse?.removeEventListener?.("change", update);
+    };
   }, [kioskIconReserve, deskScreens]);
   const GRID_COLS = gridDims.cols;
   const isMobile = gridDims.mobile;
+  // The tablet (TASK-3705): this desktop, with the chat docked beside it at
+  // `tabletChatWidth` while it is open, and finger-sized targets (globals.css).
+  const tabletChatWidth = gridDims.tabletChat;
+  const isTablet = tabletChatWidth > 0;
+  // Read by the dock-width write, which a layout change alone must not run.
+  const deviceLayout: DeviceLayout = isMobile ? "phone" : isTablet ? "tablet" : "desktop";
+  const deviceLayoutRef = useRef(deviceLayout);
+  useLayoutEffect(() => {
+    deviceLayoutRef.current = deviceLayout;
+  }, [deviceLayout]);
   // The phone held upright (TASK-3386): its home screen is every app, on pages.
   const phonePortrait = isMobile && gridDims.portrait;
   const phonePageRowCount = gridDims.pageRows;
@@ -1831,7 +1851,11 @@ function ChromeDesktopInner() {
   // width.
   // Over a row of monitors the strip is the width the chat is DRAWN at, held to
   // the main monitor (`dockedChatWidth`); the owner's width is what persists.
-  const chatPanelInset = !isMobile && chatPanelWidth > 0 ? dockedChatWidth(chatPanelWidth, deskScreens !== null) + CHAT_PANEL_GAP : 0;
+  // A TABLET's strip is its layout's: the chat's width while it is open,
+  // whatever the owner's own dock says (ChatPopup's `tabletPanelWidth`).
+  const chatPanelInset = isTablet
+    ? (chatOpen ? tabletChatWidth + CHAT_PANEL_GAP : 0)
+    : !isMobile && chatPanelWidth > 0 ? dockedChatWidth(chatPanelWidth, deskScreens !== null) + CHAT_PANEL_GAP : 0;
   const [iconPositions, setIconPositions] = useState<IconLayout>({});
   const [draggingIcon, setDraggingIcon] = useState<string | null>(null);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
@@ -1921,8 +1945,12 @@ function ChromeDesktopInner() {
   // zero threw the docked layout away, so the panel came back on one reload and
   // was gone on the next. Closing a docked chat is not undocking it. A 0 while
   // the chat is OPEN is the dock button, and that one is saved.
+  // Not on a TABLET or a PHONE (TASK-3705, `keptDesktopDockWidth`): a chat
+  // opened there — after a desktop dock was closed, `chatPanelWidth` 0 —
+  // keeps the owner's desktop width as it was. The layout is read through a
+  // ref, so a layout change alone (a rotation, a resize) writes nothing.
   useEffect(() => {
-    if (chatOpen) dockWidthRef.current = chatPanelWidth || 0;
+    dockWidthRef.current = keptDesktopDockWidth(dockWidthRef.current, { chatOpen, layout: deviceLayoutRef.current, panelWidth: chatPanelWidth });
     savePreferences({ ui_chat_panel_width: dockWidthRef.current, ui_chat_open: chatOpen ? 1 : 0 });
   }, [chatPanelWidth, chatOpen, savePreferences]);
 
@@ -4849,6 +4877,7 @@ function ChromeDesktopInner() {
           mascotX={mascotHidden ? 85 : mascotX}
           trayMode={mascotHidden}
           mobile={isMobile}
+          tabletPanelWidth={isTablet ? tabletChatWidth : undefined}
         />
       )}
 
