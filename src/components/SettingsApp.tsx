@@ -9,6 +9,7 @@ import StatusMessage from "./StatusMessage";
 import SignalBars from "./SignalBars";
 import AIProviderIcon from "./AIProviderIcon";
 import AiProviderList from "./AiProviderList";
+import AgentSpendCard from "./AgentSpendCard";
 import { CloudProvidersSettings } from "./CloudProvidersPanel";
 import HarnessPicker from "./HarnessPicker";
 import MailDraftApprovalPanel from "./MailDraftApprovalPanel";
@@ -4701,6 +4702,9 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
               showAnthropicAccounts={showAnthropicAccounts}
               onAnthropicAccountsShown={anthropicAccountsShown}
             />
+
+            {/* What each agent spent (TASK-3707): the owner's alone. */}
+            {sessionUser?.isOwner === true && <AgentSpendCard />}
 
             {/* No status card here. The AI Providers panel below opens with the
                 hero, which names the active provider, its model and its

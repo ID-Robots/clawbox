@@ -1,0 +1,173 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useT } from "@/lib/i18n";
+import { formatTokens, formatUsd, type AgentSpend, type SpendReport, type SpendRow, type SpendTotals } from "@/lib/agent-spend";
+
+/**
+ * Settings → AI Providers: what each agent spent today and this month, per
+ * model (TASK-3707). The owner's alone (SettingsApp draws it only for them,
+ * and the route answers nobody else).
+ *
+ * Fed by `/setup-api/ai-models/spend`. Every figure is one the box measured:
+ * an own-key model priced from the rate table, a local model free, and
+ * "Not measured" wherever nothing on the box measures it — ClawBox AI credits
+ * per agent, a model with no rate — never a zero or a guess in its place.
+ */
+
+const POLL_MS = 60_000;
+
+const CARD_CLASS = "rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5";
+
+type SpendResponse = { available: true; report: SpendReport } | { available: false; reason: string };
+
+type Translate = (key: string, params?: Record<string, string | number>) => string;
+
+/** The money figure of one row: USD for an own-key model, free for a local one, else not measured. */
+function rowFigure(row: SpendRow, t: Translate): string {
+  if (row.kind === "local") return t("agentSpend.free");
+  if (row.kind === "own-key" && row.usd !== null) return formatUsd(row.usd);
+  if (row.kind === "clawai" && row.credits !== null) return t("agentSpend.credits", { count: row.credits });
+  return t("agentSpend.notMeasured");
+}
+
+function RowCell({ row, t }: { row: SpendRow | undefined; t: Translate }) {
+  if (!row) return <span className="text-[var(--text-muted)]">{t("agentSpend.noCalls")}</span>;
+  const tokens = row.input + row.output + row.cacheRead + row.cacheWrite;
+  const measured = !(row.kind === "unknown" || (row.kind === "own-key" && row.usd === null) || (row.kind === "clawai" && row.credits === null));
+  return (
+    <span className="flex flex-col items-end">
+      <span className={measured ? "text-[var(--text-primary)] font-medium" : "text-[var(--text-muted)] italic"} data-kind={row.kind}>
+        {rowFigure(row, t)}
+      </span>
+      <span className="text-[10px] text-[var(--text-muted)]">
+        {t("agentSpend.tokens", { tokens: formatTokens(tokens), calls: row.calls })}
+      </span>
+      {row.unmeasured > 0 && (
+        <span className="text-[10px] text-amber-400">{t("agentSpend.unmeasured", { count: row.unmeasured })}</span>
+      )}
+    </span>
+  );
+}
+
+function TotalCell({ totals, hasClawai, t }: { totals: SpendTotals; hasClawai: boolean; t: Translate }) {
+  return (
+    <span className="flex flex-col items-end">
+      <span className="text-[var(--text-primary)] font-semibold">
+        {formatUsd(totals.usd)}
+        {!totals.usdComplete && <span className="ml-1 text-[10px] font-normal italic text-[var(--text-muted)]">{t("agentSpend.plusNotMeasured")}</span>}
+      </span>
+      {hasClawai && !totals.creditsComplete && (
+        <span className="text-[10px] italic text-[var(--text-muted)]">{t("agentSpend.creditsNotMeasured")}</span>
+      )}
+    </span>
+  );
+}
+
+const rowLabel = (r: SpendRow) => `${r.provider}/${r.model}`;
+const rowId = (r: SpendRow) => `${rowLabel(r)}\u0000${r.baseUrl ?? ""}`;
+
+function AgentBlock({ agent, t }: { agent: AgentSpend; t: Translate }) {
+  const ids: string[] = [];
+  const labels = new Map<string, string>();
+  const today = new Map<string, SpendRow>();
+  const month = new Map<string, SpendRow>();
+  for (const r of agent.month.rows) {
+    month.set(rowId(r), r);
+    labels.set(rowId(r), rowLabel(r));
+    if (!ids.includes(rowId(r))) ids.push(rowId(r));
+  }
+  for (const r of agent.today.rows) {
+    today.set(rowId(r), r);
+    labels.set(rowId(r), rowLabel(r));
+    if (!ids.includes(rowId(r))) ids.push(rowId(r));
+  }
+  const hasClawai = [...agent.month.rows, ...agent.today.rows].some((r) => r.kind === "clawai" || r.kind === "unknown");
+  return (
+    <section className="mt-4" data-testid={`agent-spend-${agent.agentId}`}>
+      <div className="flex items-center gap-2">
+        <span className="material-symbols-rounded text-[var(--text-secondary)]" aria-hidden="true" style={{ fontSize: 16 }}>smart_toy</span>
+        <h4 className="text-xs font-semibold text-[var(--text-primary)]">{agent.agentId}</h4>
+      </div>
+      {ids.length === 0 ? (
+        <p className="mt-1 text-xs text-[var(--text-muted)]">{t("agentSpend.empty")}</p>
+      ) : (
+        <table className="mt-2 w-full text-xs">
+          <thead>
+            <tr className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+              <th className="text-left font-medium pb-1">{t("agentSpend.colModel")}</th>
+              <th className="text-right font-medium pb-1">{t("agentSpend.colToday")}</th>
+              <th className="text-right font-medium pb-1">{t("agentSpend.colMonth")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ids.map((id) => (
+              <tr key={id} className="border-t border-[var(--border-subtle)] align-top" data-testid="agent-spend-row">
+                <td className="py-1.5 pr-2 text-[var(--text-secondary)] break-all">{labels.get(id)}</td>
+                <td className="py-1.5 text-right"><RowCell row={today.get(id)} t={t} /></td>
+                <td className="py-1.5 pl-2 text-right"><RowCell row={month.get(id)} t={t} /></td>
+              </tr>
+            ))}
+            <tr className="border-t border-[var(--border-subtle)] align-top" data-testid="agent-spend-total">
+              <td className="py-1.5 pr-2 font-semibold text-[var(--text-primary)]">{t("agentSpend.total")}</td>
+              <td className="py-1.5 text-right"><TotalCell totals={agent.today.totals} hasClawai={hasClawai} t={t} /></td>
+              <td className="py-1.5 pl-2 text-right"><TotalCell totals={agent.month.totals} hasClawai={hasClawai} t={t} /></td>
+            </tr>
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+export default function AgentSpendCard() {
+  const { t } = useT();
+  const [response, setResponse] = useState<SpendResponse | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      fetch("/setup-api/ai-models/spend", { cache: "no-store" })
+        .then((res) => res.json() as Promise<SpendResponse>)
+        .then((body) => {
+          if (!cancelled && body && typeof body === "object") setResponse(body);
+        })
+        .catch(() => {
+          if (!cancelled) setResponse({ available: false, reason: "unreachable" });
+        });
+    };
+    load();
+    const timer = setInterval(load, POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, []);
+
+  const report = response?.available ? response.report : null;
+  const anyClawai = !!report?.agents.some((a) => a.month.rows.some((r) => r.kind === "clawai"));
+  return (
+    <div className={CARD_CLASS} data-testid="agent-spend-card" aria-busy={response ? undefined : "true"}>
+      <div className="flex items-center gap-2">
+        <span className="material-symbols-rounded text-orange-400" aria-hidden="true" style={{ fontSize: 18 }}>payments</span>
+        <h3 className="text-sm font-semibold text-[var(--text-primary)]">{t("agentSpend.title")}</h3>
+      </div>
+      {!response && <p className="mt-3 text-xs text-[var(--text-muted)]">{t("agentSpend.loading")}</p>}
+      {response && !response.available && (
+        <p className="mt-3 text-xs text-[var(--text-muted)]" data-testid="agent-spend-unavailable">{t("agentSpend.unreadable")}</p>
+      )}
+      {report && (
+        <>
+          <p className="mt-2 text-xs text-[var(--text-muted)] leading-relaxed">
+            {t("agentSpend.helper", { zone: report.timeZone })}
+          </p>
+          {report.agents.map((agent) => <AgentBlock key={agent.agentId} agent={agent} t={t} />)}
+          {anyClawai && <p className="mt-3 text-[11px] text-[var(--text-muted)] leading-relaxed">{t("agentSpend.clawaiNote")}</p>}
+          {!report.complete && (
+            <p className="mt-2 text-[11px] text-amber-400 leading-relaxed" data-testid="agent-spend-partial">{t("agentSpend.partial")}</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

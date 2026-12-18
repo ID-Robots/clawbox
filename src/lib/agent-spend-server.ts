@@ -1,0 +1,299 @@
+/**
+ * Server side of the per-agent spend (TASK-3707): reads the ACTIVE runtime's
+ * own record of its model calls and hands it to agent-spend.ts to price.
+ *
+ *   OpenClaw — every agent database, read-only, the way `clawbox tokens
+ *     --source db` reads it (scripts/openclaw-token-usage.mjs). The days of
+ *     this month before today do not change, so they are read once a day; a
+ *     refresh reads today only.
+ *   Hermes — each profile's state.db `session_model_usage` (the root
+ *     HERMES_HOME is agent `default`, `<HERMES_HOME>/profiles/<name>` is agent
+ *     `<name>`).
+ *
+ * The reading runs in a child process (scripts/agent-spend-scan.mjs): a scan
+ * of a multi-GB agent database is synchronous SQLite work that must never hold
+ * the web server's event loop.
+ *
+ * {@link readAgentSpend} is the ONE function the rest of the server reads
+ * spend through — the Settings card's route and the caps' gate alike — so
+ * both always show and enforce the same numbers.
+ *
+ * SERVER ONLY.
+ */
+
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "./runtime-path";
+import {
+  addRawRows,
+  buildAgentSpend,
+  classifySpend,
+  isClawboxAiUrl,
+  spendPeriods,
+  validTimeZone,
+  type RawSpendRow,
+  type SpendClassifier,
+  type SpendReport,
+  type SpendRuntime,
+} from "@/lib/agent-spend";
+import { CLAWBOX_AI_PROXY_URLS, clawboxAiProxyUrl } from "@/lib/clawbox-ai-models";
+import { isClawboxAiToken } from "@/lib/clawai-token";
+import { CONFIG_ROOT } from "@/lib/config-store";
+import { hasHermesHarness } from "@/lib/edition-source";
+import { hermesHome } from "@/lib/hermes-env";
+import { configuredAgentIds } from "@/lib/openclaw-default-agent";
+
+/** What one scan window answered. */
+export interface ScanWindow {
+  rows: RawSpendRow[];
+  notes: string[];
+  complete: boolean;
+}
+
+export interface ScanRequest {
+  runtime: SpendRuntime;
+  windows: Array<{ key: string; startMs: number; endMs: number }>;
+  stateDir?: string;
+  agents?: Array<{ agentId: string; dbPath: string }>;
+}
+
+export interface AgentSpendDeps {
+  runtime(): SpendRuntime;
+  timeZone(): string;
+  now(): number;
+  /** The OpenClaw state dir (`~/.openclaw`). */
+  openclawStateDir(): string;
+  /** The parsed openclaw.json, `{}` when unreadable. */
+  readOpenclawConfig(): Promise<unknown>;
+  hermesHome(): string;
+  runScan(req: ScanRequest): Promise<Record<string, ScanWindow>>;
+}
+
+const SCAN_TIMEOUT_MS = 120_000;
+const PROFILE_RE = /^[A-Za-z0-9._-]{1,64}$/;
+
+function boxTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
+/** OpenClaw's home, resolved the way openclaw-config.ts resolves it. */
+function openclawStateDir(): string {
+  return process.env.CLAWBOX_OPENCLAW_HOME
+    || process.env.OPENCLAW_HOME
+    || path.join(process.env.HOME || "/home/clawbox", ".openclaw");
+}
+
+/** Run scripts/agent-spend-scan.mjs on the request and read its answer. */
+function runScanChild(req: ScanRequest): Promise<Record<string, ScanWindow>> {
+  const script = path.join(CONFIG_ROOT, "scripts", "agent-spend-scan.mjs");
+  return new Promise((resolve, reject) => {
+    execFile(
+      process.execPath,
+      [script, JSON.stringify(req)],
+      { timeout: SCAN_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, NO_COLOR: "1" } },
+      (err, stdout, stderr) => {
+        if (err) {
+          reject(new Error(`${String(stderr || err.message).trim().split("\n").pop()?.slice(0, 300) || "spend scan failed"}`));
+          return;
+        }
+        try {
+          resolve((JSON.parse(stdout) as { windows: Record<string, ScanWindow> }).windows);
+        } catch {
+          reject(new Error("the spend scan printed no JSON"));
+        }
+      },
+    );
+  });
+}
+
+const DEFAULT_DEPS: AgentSpendDeps = {
+  runtime: () => (hasHermesHarness() ? "hermes" : "openclaw"),
+  timeZone: boxTimeZone,
+  now: () => Date.now(),
+  openclawStateDir,
+  readOpenclawConfig: async () => {
+    const { readConfig } = await import("@/lib/openclaw-config");
+    return readConfig();
+  },
+  hermesHome,
+  runScan: runScanChild,
+};
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+/** The ClawBox AI proxies, this box's own (env) first. */
+export function clawaiUrls(): string[] {
+  return [...new Set([clawboxAiProxyUrl(), ...CLAWBOX_AI_PROXY_URLS])];
+}
+
+/** OpenClaw: which configured providers are ClawBox AI — an endpoint on the proxy, or a `claw_` portal token. */
+export function openclawClassifier(config: unknown, urls: readonly string[] = clawaiUrls()): SpendClassifier {
+  const providers = isRecord(config) && isRecord(config.models) && isRecord(config.models.providers) ? config.models.providers : {};
+  const clawai = new Set<string>();
+  for (const [id, entry] of Object.entries(providers)) {
+    if (!isRecord(entry)) continue;
+    const baseUrl = typeof entry.baseUrl === "string" ? entry.baseUrl : "";
+    const apiKey = typeof entry.apiKey === "string" ? entry.apiKey : "";
+    if (isClawboxAiUrl(baseUrl, urls) || isClawboxAiToken(apiKey)) clawai.add(id.toLowerCase());
+  }
+  return { clawaiProviders: clawai, clawaiUrls: urls };
+}
+
+/** Hermes' agents: `default` (the root home) and every profile, each with its state.db. */
+export function hermesAgents(home: string): Array<{ agentId: string; dbPath: string }> {
+  const agents = [{ agentId: "default", dbPath: path.join(home, "state.db") }];
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(path.join(home, "profiles"), { withFileTypes: true })
+      .filter((e) => e.isDirectory() && PROFILE_RE.test(e.name) && !e.name.startsWith("."))
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    // No profiles: the root home alone.
+  }
+  for (const name of names) agents.push({ agentId: name, dbPath: path.join(home, "profiles", name, "state.db") });
+  return agents;
+}
+
+const existing = (agents: Array<{ agentId: string; dbPath: string }>) =>
+  agents.filter(({ dbPath }) => {
+    try {
+      return fs.statSync(dbPath).isFile();
+    } catch {
+      return false;
+    }
+  });
+
+interface ReaderState {
+  last: SpendReport | null;
+  /** The reading in flight, and the runtime and day it was started for. */
+  pending: { key: string; report: Promise<SpendReport> } | null;
+  /** OpenClaw: this month's days before today, read once per day. */
+  before: { runtime: SpendRuntime; day: string; window: ScanWindow } | null;
+}
+
+export interface ReadAgentSpendOptions {
+  /** A report at most this old is answered as it is (default 15 s). */
+  maxAgeMs?: number;
+  /**
+   * Wait at most this long for a refresh, then answer the last report of the
+   * same day instead (the caps' gate: a model call is not held on a slow scan).
+   */
+  waitMs?: number;
+}
+
+export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
+  const state: ReaderState = { last: null, pending: null, before: null };
+
+  async function measure(nowMs: number): Promise<SpendReport> {
+    const runtime = deps.runtime();
+    const periods = spendPeriods(nowMs, validTimeZone(deps.timeZone()));
+    const today = { key: "today", startMs: periods.dayStartMs, endMs: nowMs };
+    let agentIds: string[];
+    let todayWin: ScanWindow;
+    let monthWin: ScanWindow;
+    let classifier: SpendClassifier;
+    if (runtime === "hermes") {
+      const all = hermesAgents(deps.hermesHome());
+      agentIds = all.map((a) => a.agentId);
+      classifier = { clawaiProviders: new Set(), clawaiUrls: clawaiUrls() };
+      const agents = existing(all);
+      const windows = agents.length
+        ? await deps.runScan({ runtime, agents, windows: [today, { key: "month", startMs: periods.monthStartMs, endMs: nowMs }] })
+        : {};
+      todayWin = windows.today ?? { rows: [], notes: [], complete: true };
+      monthWin = windows.month ?? { rows: [], notes: [], complete: true };
+    } else {
+      const config = await deps.readOpenclawConfig();
+      agentIds = configuredAgentIds(config);
+      classifier = openclawClassifier(config);
+      const stateDir = deps.openclawStateDir();
+      const windows: ScanRequest["windows"] = [today];
+      const needBefore = periods.monthStartMs < periods.dayStartMs
+        && !(state.before?.runtime === runtime && state.before.day === periods.day);
+      if (needBefore) windows.push({ key: "before", startMs: periods.monthStartMs, endMs: periods.dayStartMs - 1 });
+      const answer = await deps.runScan({ runtime, stateDir, windows });
+      todayWin = answer.today ?? { rows: [], notes: [], complete: true };
+      const readBefore = answer.before ?? { rows: [], notes: [], complete: true };
+      // Kept for the day only when it was read in full: a database that could
+      // not be read this time is read again on the next refresh.
+      if (needBefore && readBefore.complete) state.before = { runtime, day: periods.day, window: readBefore };
+      const before = periods.monthStartMs >= periods.dayStartMs
+        ? { rows: [], notes: [], complete: true }
+        : needBefore ? readBefore : state.before?.window ?? { rows: [], notes: [], complete: true };
+      monthWin = {
+        rows: addRawRows(before.rows, todayWin.rows),
+        notes: [...before.notes, ...todayWin.notes],
+        complete: before.complete && todayWin.complete,
+      };
+    }
+    const kindOf = (r: RawSpendRow) => classifySpend(r.provider, r.baseUrl, classifier);
+    return {
+      runtime,
+      timeZone: periods.timeZone,
+      day: periods.day,
+      month: periods.month,
+      agents: buildAgentSpend(agentIds, todayWin.rows, monthWin.rows, kindOf),
+      notes: [...new Set([...todayWin.notes, ...monthWin.notes])],
+      complete: todayWin.complete && monthWin.complete,
+      measuredAt: nowMs,
+    };
+  }
+
+  /**
+   * A reading for `key` (runtime and day): the one in flight when it was
+   * started for the same, else a new one — after the one in flight, so two
+   * scans never run at once — and never a reading of another day or runtime.
+   */
+  function refresh(key: string, nowMs: number): Promise<SpendReport> {
+    if (state.pending?.key === key) return state.pending.report;
+    const before = state.pending?.report.catch(() => undefined) ?? Promise.resolve(undefined);
+    const report = before.then(() => measure(Math.max(nowMs, deps.now()))).then((r) => {
+      state.last = r;
+      return r;
+    });
+    const entry = { key, report };
+    state.pending = entry;
+    void report.catch(() => undefined).finally(() => {
+      if (state.pending === entry) state.pending = null;
+    });
+    return report;
+  }
+
+  /**
+   * Every agent of the active runtime, today and this month, per model. A
+   * report younger than `maxAgeMs` is answered without reading again.
+   */
+  async function readAgentSpend(opts: ReadAgentSpendOptions = {}): Promise<SpendReport> {
+    const maxAgeMs = opts.maxAgeMs ?? 15_000;
+    const nowMs = deps.now();
+    const runtime = deps.runtime();
+    const day = spendPeriods(nowMs, validTimeZone(deps.timeZone())).day;
+    const last = state.last && state.last.runtime === runtime && state.last.day === day ? state.last : null;
+    if (last && nowMs - last.measuredAt <= maxAgeMs) return last;
+    const fresh = refresh(`${runtime}\u0000${day}`, nowMs);
+    if (opts.waitMs === undefined || !last) return fresh;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stale = new Promise<SpendReport>((resolve) => {
+      timer = setTimeout(() => resolve(last), opts.waitMs);
+    });
+    try {
+      return await Promise.race([fresh.catch(() => last), stale]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  return { readAgentSpend };
+}
+
+const reader = createAgentSpendReader();
+
+/** The spend of every agent of the active runtime: see {@link createAgentSpendReader}. */
+export const readAgentSpend = reader.readAgentSpend;
