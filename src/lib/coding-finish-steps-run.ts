@@ -19,6 +19,7 @@ import {
   GIT_IDENTITY_STEP_ID,
   parseProjectFinishSteps,
   planFinishSteps,
+  PRE_EXISTING_REASON,
   type FinishStepOutcome,
   type FinishStepPhase,
   type FinishStepPlan,
@@ -31,6 +32,7 @@ import { resolveCodingGitIdentity, type CodingGitIdentity } from "@/lib/coding-g
 import { isProjectScope } from "@/lib/project-mcp-servers";
 import path from "@/lib/runtime-path";
 import fs from "fs/promises";
+import os from "os";
 
 /** The owner's switch for every project. Absent means ON. */
 export const FINISH_STEPS_CONFIG_KEY = "coding_agent_finish_steps";
@@ -43,6 +45,22 @@ export const FINISH_STEP_TIMEOUT_MS: Readonly<Record<FinishStepPhase, number>> =
 const GIT_LOOK_TIMEOUT_MS = 15_000;
 /** How many commits a failed identity check names. */
 const NAMED_COMMITS = 5;
+/** A commit this much older than the run's start was not made by it: newestCommitSince's minute of clock slack. */
+const OWN_COMMIT_SLACK_MS = 60_000;
+/** How much of a detected step's output is read for the files it names; a longer one is not read as naming none. */
+const READ_CHARS = 1_000_000;
+/** How long checking out the commit the run started from may take. */
+const CHECKOUT_TIMEOUT_MS = 2 * 60_000;
+/**
+ * Untracked folders a project's tools live in, lent (linked) to that checkout
+ * so a lint or a test there runs with the same tools — never to a build, whose
+ * generators (a `prisma generate`) would write the starting commit into them.
+ */
+const TOOL_DIRS = ["node_modules", ".venv", "venv"];
+/** The largest ignored top-level file (a `.env`) copied into that checkout. */
+const COPIED_FILE_BYTES = 1_000_000;
+/** A starting commit as the record holds it. */
+const COMMIT_RE = /^[0-9a-f]{7,64}$/;
 
 /** Is the owner's switch on? Anything but an explicit `false` is on. */
 export async function readFinishStepsSwitch(): Promise<boolean> {
@@ -164,8 +182,10 @@ export function readStepOutcome(step: Pick<FinishStepPlan, "id" | "name" | "comm
 export interface RunFinishStepsOptions {
   /** The sandbox, asked for only once a command is about to run. */
   sandbox: () => Promise<DeliverableSandbox | null>;
-  /** The commit the run started from: the identity check looks at what came after it. */
+  /** The commit the run started from: the identity check looks at what came after it, and a failing step is run on it once. */
   since: string | null;
+  /** When the run started (ms): the identity check holds only the commits made since then to the identity. */
+  startedAt?: number | null;
   /** Each outcome as it lands — the runner's progress line. */
   onStep?: (outcome: FinishStepOutcome) => void;
 }
@@ -191,7 +211,7 @@ export async function runFinishSteps(directory: string, plan: readonly FinishSte
     }
     const started = Date.now();
     if (step.id === GIT_IDENTITY_STEP_ID && step.source === "builtin") {
-      say({ ...(await checkCommitIdentity(directory, opts.since)), id: step.id, name: step.name, command: step.command, durationMs: Date.now() - started });
+      say({ ...(await checkCommitIdentity(directory, opts.since, opts.startedAt ?? null)), id: step.id, name: step.name, command: step.command, durationMs: Date.now() - started });
       continue;
     }
     if (box === undefined) box = await opts.sandbox().catch(() => null);
@@ -203,29 +223,151 @@ export async function runFinishSteps(directory: string, plan: readonly FinishSte
       say({ ...base, result: "skipped", reason: `${step.tool} is not installed on this box` });
       continue;
     }
+    // The owner's own steps and commands are held as they always were; a detected one is judged on the run's own changes.
+    const detected = step.source === "detected" && step.detectedCommand === null;
     let ran: SandboxedOutcome;
     try {
-      ran = await runSandboxed(directory, step.command, box, { timeoutMs: FINISH_STEP_TIMEOUT_MS[step.phase], keepChars: FINISH_STEP_OUTPUT_CHARS * 4 });
+      // A detected step's output is kept whole enough to read which files it names (againstStart).
+      ran = await runSandboxed(directory, step.command, box, { timeoutMs: FINISH_STEP_TIMEOUT_MS[step.phase], keepChars: detected ? READ_CHARS : FINISH_STEP_OUTPUT_CHARS * 4 });
     } catch (err) {
       ran = { code: null, output: "", timedOut: false, error: err instanceof Error ? err.message : String(err) };
     }
-    say(readStepOutcome(step, ran, Date.now() - started));
+    const outcome = readStepOutcome(step, ran, Date.now() - started);
+    say(outcome.result === "fail" && detected ? await againstStart(directory, step, ran, outcome, box, opts.since) : outcome);
   }
   return outcomes;
 }
 
 /**
- * The built-in step: every commit since the run started is authored as the
- * identity the box commits as. Skipped where no identity is set, where the
- * starting commit is unknown, or where git could not be asked — the box's own
- * blind spots are never the run's failure.
+ * A detected step that failed, run ONCE more on the commit the run started
+ * from (TASK-3751): what the project already failed there is not the run's
+ * failure. Failing there the same way while none of the files it names is
+ * one the run changed, it is skipped with that said — never the run's
+ * failure, never handed back. A problem that names the run's own files fails
+ * exactly as before. Where that cannot be told (no starting commit, no
+ * checkout of it, a run there that could not be made), the failure stands as
+ * it was, with why.
  */
-export async function checkCommitIdentity(directory: string, since: string | null): Promise<Pick<FinishStepOutcome, "result" | "reason" | "output">> {
-  const expected = await identityFor(directory);
-  if (!expected) return { result: "skipped", reason: "no git identity is set for this box", output: "" };
-  if (!since || !/^[0-9a-f]{7,64}$/.test(since)) return { result: "skipped", reason: "the commit the run started from is not known", output: "" };
-  const r = await runChild("git", ["-C", directory, "log", "--no-merges", "--format=%h%x09%an%x09%ae", `${since}..HEAD`], {
-    timeoutMs: GIT_LOOK_TIMEOUT_MS,
+async function againstStart(directory: string, step: FinishStepPlan, ran: SandboxedOutcome, failed: FinishStepOutcome, box: DeliverableSandbox, since: string | null): Promise<FinishStepOutcome> {
+  if (!since || !COMMIT_RE.test(since)) {
+    console.error(`[coding-finish-steps] ${step.name} failed and was not run on the starting commit: the commit the run started from is not known`);
+    return failed;
+  }
+  const standing = (why: string): FinishStepOutcome => ({ ...failed, reason: `${failed.reason}; ${why}` });
+  if (ran.output.length >= READ_CHARS) return standing("the starting commit was not checked: its output is too long to read whole");
+  const files = await changedFiles(directory, since);
+  if (!files) return standing("the starting commit was not checked: git could not list the run's files");
+  if (namesAnyFile(ran.output, files, [directory, await fs.realpath(directory).catch(() => directory)])) return failed;
+  const there = await runAtCommit(directory, since, step, box);
+  if (typeof there === "string") return standing(`the starting commit could not be checked: ${there}`);
+  const atStart = readStepOutcome(step, there, 0);
+  if (atStart.result === "pass") return failed;
+  if (atStart.result === "skipped") return standing(`the starting commit could not be checked: ${atStart.reason}`);
+  if (there.code !== ran.code || there.timedOut !== ran.timedOut) return standing(`on the starting commit it fails differently: ${atStart.reason}`);
+  return { ...failed, result: "skipped", reason: PRE_EXISTING_REASON };
+}
+
+/** The files the run changed, relative to `directory`: committed since `since`, not yet committed, or new. Null when git could not say. */
+async function changedFiles(directory: string, since: string): Promise<string[] | null> {
+  const [diff, untracked] = await Promise.all([
+    gitLook(directory, ["diff", "--name-only", "--relative", "--no-renames", "-z", since]),
+    gitLook(directory, ["ls-files", "--others", "--exclude-standard", "-z"]),
+  ]);
+  if (diff.code !== 0 || untracked.code !== 0) return null;
+  return `${diff.stdout}\0${untracked.stdout}`.split("\0").filter(Boolean);
+}
+
+/**
+ * Does a step's output name any of `files` (relative to its folder)? As
+ * printed absolute under one of `roots`, relative or `./`-led; as the tail of
+ * the file's path (a package's own lint printing `src/a.ts`); or inside a
+ * longer printed path (a workspace member's `crates/foo/src/lib.rs`, a file
+ * in a changed submodule) — leaning towards yes, which only keeps a failure
+ * standing.
+ */
+export function namesAnyFile(output: string, files: readonly string[], roots: readonly string[]): boolean {
+  let text = output.replace(/\u001b\[[0-9;]*m/g, "");
+  for (const root of roots) text = text.split(`${root.replace(/\/+$/, "")}/`).join("");
+  const named = new Set<string>();
+  // Every path inside a printed one: its tails and its folders.
+  const within = new Set<string>();
+  for (const word of text.split(/[\s'"`()[\]{}<>,;]+/)) {
+    const name = word.split(":")[0].replace(/^(\.\/)+/, "");
+    if (!name) continue;
+    named.add(name);
+    for (let at = name.indexOf("/"); at !== -1; at = name.indexOf("/", at + 1)) {
+      within.add(name.slice(at + 1));
+      within.add(name.slice(0, at));
+    }
+  }
+  return files.some((file) => {
+    // A name the words above would split is looked for as it is.
+    if (/[\s'"`()[\]{}<>,;:]/.test(file)) return text.includes(file);
+    if (within.has(file)) return true;
+    const tails = [file];
+    for (let at = file.indexOf("/"); at !== -1; at = file.indexOf("/", at + 1)) tails.push(file.slice(at + 1));
+    return tails.some((tail) => tail !== "" && named.has(tail));
+  });
+}
+
+/**
+ * The step's command run once on a checkout of `since`: a detached worktree
+ * of the run's repository in a temporary folder, with the folder's small
+ * ignored top-level files (a `.env`) copied and, for a lint or a test, its
+ * tool folders lent; removed again afterwards. A string says why it could not
+ * be run. Never throws.
+ */
+async function runAtCommit(directory: string, since: string, step: FinishStepPlan, box: DeliverableSandbox): Promise<SandboxedOutcome | string> {
+  const [prefix, ignored] = await Promise.all([
+    gitLook(directory, ["rev-parse", "--show-prefix"]),
+    gitLook(directory, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]),
+  ]);
+  if (prefix.code !== 0 || ignored.code !== 0) return "git could not read its repository";
+  let tmp: string | null = null;
+  const lent: string[] = [];
+  try {
+    tmp = await fs.mkdtemp(path.join(os.tmpdir(), "clawbox-finish-start-"));
+    const tree = path.join(tmp, "tree");
+    // No hooks: the project's own post-checkout hook runs nowhere outside the sandbox.
+    const add = await gitLook(directory, ["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "--quiet", tree, since], CHECKOUT_TIMEOUT_MS);
+    if (add.code !== 0) return "git could not check it out";
+    const where = path.join(tree, prefix.stdout.trim());
+    // A folder comes back as `name/`; only files at the top are copied.
+    for (const name of ignored.stdout.split("\0").filter((n) => n && !n.includes("/"))) {
+      const from = path.join(directory, name);
+      const stat = await fs.lstat(from).catch(() => null);
+      if (stat?.isFile() && stat.size <= COPIED_FILE_BYTES && !(await exists(path.join(where, name)))) await fs.copyFile(from, path.join(where, name));
+    }
+    for (const name of step.phase === "build" ? [] : TOOL_DIRS) {
+      const from = path.join(directory, name);
+      const to = path.join(where, name);
+      if ((await exists(from)) && !(await exists(to))) {
+        await fs.symlink(from, to);
+        lent.push(to);
+      }
+    }
+    return await runSandboxed(where, step.command, box, { timeoutMs: FINISH_STEP_TIMEOUT_MS[step.phase], keepChars: FINISH_STEP_OUTPUT_CHARS * 4 });
+  } catch (err) {
+    return `the checkout could not be prepared: ${err instanceof Error ? err.message : String(err)}`;
+  } finally {
+    // The lent folders are unlinked first: nothing below ever walks into the run's own.
+    for (const link of lent) await fs.unlink(link).catch(() => undefined);
+    if (tmp) {
+      // Twice forced: a checkout killed at its time box leaves the worktree locked.
+      await gitLook(directory, ["worktree", "remove", "--force", "--force", path.join(tmp, "tree")], CHECKOUT_TIMEOUT_MS).catch(() => null);
+      await fs.rm(tmp, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+}
+
+async function exists(p: string): Promise<boolean> {
+  return fs.lstat(p).then(() => true, () => false);
+}
+
+/** A git look in `directory`, with no prompt, no system config and no colour. */
+function gitLook(directory: string, args: string[], timeoutMs: number = GIT_LOOK_TIMEOUT_MS) {
+  return runChild("git", ["-C", directory, ...args], {
+    timeoutMs,
     env: {
       PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
       HOME: process.env.HOME ?? "/tmp",
@@ -235,8 +377,28 @@ export async function checkCommitIdentity(directory: string, since: string | nul
       LANG: "C",
     },
   });
+}
+
+/**
+ * The built-in step: every commit the run made is authored as the identity
+ * the box commits as. Skipped where no identity is set, where the starting
+ * commit is unknown, or where git could not be asked — the box's own blind
+ * spots are never the run's failure.
+ *
+ * Only the run's OWN commits (TASK-3751): one authored before the run
+ * started (`startedAt`) — on a pull request's branch it reset, fast-forwarded
+ * or rebased onto, on a base it merged — is someone else's, and not judged.
+ */
+export async function checkCommitIdentity(directory: string, since: string | null, startedAt: number | null = null): Promise<Pick<FinishStepOutcome, "result" | "reason" | "output">> {
+  const expected = await identityFor(directory);
+  if (!expected) return { result: "skipped", reason: "no git identity is set for this box", output: "" };
+  if (!since || !COMMIT_RE.test(since)) return { result: "skipped", reason: "the commit the run started from is not known", output: "" };
+  // The author's time: a rebase or a cherry-pick of someone else's commit gives it a new committer's time, never a new author's.
+  const r = await gitLook(directory, ["log", "--no-merges", "--format=%h%x09%an%x09%ae%x09%at", `${since}..HEAD`]);
   if (r.code !== 0) return { result: "skipped", reason: "git could not list the run's commits", output: tail(r.stderr) };
-  const commits = r.stdout.split("\n").map((l) => l.split("\t")).filter((p) => p.length === 3);
+  const listed = r.stdout.split("\n").map((l) => l.split("\t")).filter((p) => p.length === 4);
+  const commits = startedAt === null ? listed : listed.filter(([, , , at]) => Number(at) * 1000 >= startedAt - OWN_COMMIT_SLACK_MS);
+  const before = listed.length - commits.length;
   if (!commits.length) return { result: "skipped", reason: "the run made no commits", output: "" };
   const wrong = commits.filter(([, name, email]) => name !== expected.name || email.toLowerCase() !== expected.email.toLowerCase());
   if (!wrong.length) return { result: "pass", reason: null, output: "" };
@@ -245,6 +407,8 @@ export async function checkCommitIdentity(directory: string, since: string | nul
   return {
     result: "fail",
     reason: `${wrong.length} of the run's ${commits.length} commits are not authored as ${expected.name} <${expected.email}>`,
-    output: tail(`${named.join("\n")}${more}\nRe-author them, e.g. git rebase ${since} --exec "git commit --amend --no-edit --reset-author"`),
+    output: tail(before
+      ? `${named.join("\n")}${more}\nRe-author only these; the ${before} commit${before === 1 ? "" : "s"} from before the run started ${before === 1 ? "is" : "are"} not the run's, leave ${before === 1 ? "it" : "them"} as ${before === 1 ? "it is" : "they are"}.`
+      : `${named.join("\n")}${more}\nRe-author them, e.g. git rebase ${since} --exec "git commit --amend --no-edit --reset-author"`),
   };
 }

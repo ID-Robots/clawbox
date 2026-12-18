@@ -13,6 +13,9 @@
  *     is exactly the behaviour before this feature;
  *   - a tool that is not installed is a SKIPPED step with its reason, never a
  *     failure — the box's own shortcomings are not the run's;
+ *   - a detected step that fails the same way on the commit the run started
+ *     from, in none of the run's files, is the project's failure, not the
+ *     run's: skipped, said, and named in the run's summary;
  *   - a failed step goes back to the SAME run once, with its bounded output;
  *     the steps then run once more, and a second failure settles the run as
  *     needing the owner, naming the step and its output.
@@ -110,6 +113,20 @@ export interface FinishStepOutcome {
   durationMs: number;
   /** The tail of what it printed, bounded by FINISH_STEP_OUTPUT_CHARS. */
   output: string;
+}
+
+/**
+ * The reason a step carries when it fails the same way on the commit the run
+ * started from, naming none of the files the run changed (TASK-3751): the
+ * project's failure, not the run's — skipped, never handed back.
+ */
+export const PRE_EXISTING_REASON = "pre-existing: also fails on the starting commit, none in the run's files";
+
+/** The line a run's summary gains for its pre-existing steps, or null when it has none. */
+export function preExistingSummaryNote(steps: readonly FinishStepOutcome[]): string | null {
+  const pre = steps.filter((s) => s.result === "skipped" && s.reason?.startsWith(PRE_EXISTING_REASON));
+  if (!pre.length) return null;
+  return pre.map((s) => `Finish step "${s.name}" (\`${s.command}\`) was not held against this run — ${s.reason}.`).join("\n");
 }
 
 /**

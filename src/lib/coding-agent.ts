@@ -439,7 +439,7 @@ import {
   type RunAcceptance,
 } from "@/lib/coding-acceptance";
 import { acceptanceDraftPath, addCheckCheckout, addCheckCopy, askAcceptanceRound, readAcceptanceDraft, removeCheckCheckout } from "@/lib/coding-acceptance-check";
-import { decideFinishSteps, failedSteps, finishStepsNeedOwnerReason, finishStepsNudge, parseFinishStepsRecord, type FinishStepOutcome, type FinishStepsRecord } from "@/lib/coding-finish-steps";
+import { decideFinishSteps, failedSteps, finishStepsNeedOwnerReason, finishStepsNudge, parseFinishStepsRecord, preExistingSummaryNote, type FinishStepOutcome, type FinishStepsRecord } from "@/lib/coding-finish-steps";
 import { FINISH_STEPS_CONFIG_KEY, projectFinishStepsPlan, readFinishStepsSwitch, runFinishSteps } from "@/lib/coding-finish-steps-run";
 import { commitRunWork, headCommitShort, lastCommit, type LastCommit, newestCommitSince } from "@/lib/coding-git";
 import { healWorktreePaths } from "@/lib/coding-worktree-heal";
@@ -13515,6 +13515,8 @@ async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarr
         const outcomes = (await runFinishSteps(run.directory, plan, {
           sandbox: () => finishStepsSandbox(run),
           since: run.headAtStart,
+          // When the run began: its first timeline line's time, which a Resume does not move as it does startedAt.
+          startedAt: Math.min(run.startedAt, run.progressAt[0] ?? run.startedAt),
           onStep: (step) => {
             const o = scrub(step);
             pushProgress(run, o.result === "pass"
@@ -13525,6 +13527,15 @@ async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarr
         })).map(scrub);
         decided = decideFinishSteps(run.finishSteps, outcomes);
         run.finishSteps = decided.record;
+        // A step the project already failed where the run started is named in its summary (TASK-3751).
+        const note = preExistingSummaryNote(outcomes);
+        const said = run.resultText ?? run.summary ?? "";
+        if (note && !said.includes(note)) {
+          // Kept the way the result is: the summary capped, the whole text beside it when it is longer (readers take resultText ?? summary).
+          const text = `${said}\n\n${note}`.trim();
+          run.summary = text.slice(0, MAX_SUMMARY_CHARS);
+          run.resultText = text.length > MAX_SUMMARY_CHARS ? text : null;
+        }
       }
     }
   } catch (err) {

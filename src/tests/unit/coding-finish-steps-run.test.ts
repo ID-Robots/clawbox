@@ -30,6 +30,7 @@ import type { FinishStepPlan } from "@/lib/coding-finish-steps";
 import {
   checkCommitIdentity,
   deleteProjectFinishSteps,
+  namesAnyFile,
   FINISH_STEPS_CONFIG_KEY,
   projectFinishStepsPlan,
   readFinishStepsSwitch,
@@ -128,6 +129,114 @@ describe("running the steps", () => {
   });
 });
 
+describe("a step that already fails on the commit the run started from (TASK-3751)", () => {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" }, encoding: "utf8" }).trim();
+  // An eslint-like lint: each *.txt holding BAD, as an absolute path and a problem line under it.
+  // Its tool lives in node_modules, which is not in the repository: without it, it exits 2.
+  const LINT_SH = [
+    '[ -d node_modules ] || { echo "Cannot find module eslint"; exit 2; }',
+    'files=$(grep -rl --include="*.txt" "${PATTERN:-BAD}" . | sort)',
+    '[ -z "$files" ] && exit 0',
+    'for f in $files; do echo "$PWD/${f#./}"; echo "  1:1  error  BAD is not allowed  no-bad"; done',
+    "exit 1",
+  ].join("\n");
+  const LINT = step({ id: "node-lint", name: "Lint", command: "sh lint.sh", phase: "lint" });
+  let since: string;
+
+  beforeEach(() => {
+    fs.writeFileSync(path.join(dir, "lint.sh"), LINT_SH);
+    fs.writeFileSync(path.join(dir, ".gitignore"), "node_modules\n.env\n");
+    fs.writeFileSync(path.join(dir, "legacy.txt"), "BAD\n");
+    fs.writeFileSync(path.join(dir, "work.txt"), "fine\n");
+    fs.mkdirSync(path.join(dir, "node_modules", "eslint"), { recursive: true });
+    git("init", "-q");
+    git("add", "-A");
+    git("commit", "-q", "-m", "start");
+    since = git("rev-parse", "--short", "HEAD");
+  });
+
+  const run = (plan: FinishStepPlan[], from: string | null = since) => runFinishSteps(dir, plan, { sandbox: async () => passThrough(), since: from });
+
+  it("a lint failing there too, in none of the run's files, is skipped with that said — and the checkout is gone afterwards", async () => {
+    fs.writeFileSync(path.join(dir, "work.txt"), "still fine\n");
+    git("commit", "-qam", "the run's change");
+    const [lint] = await run([LINT]);
+    expect(lint).toMatchObject({ result: "skipped", reason: "pre-existing: also fails on the starting commit, none in the run's files" });
+    expect(lint.output).toContain("legacy.txt");
+    // The temporary checkout is removed, and the tools it was lent are still the project's.
+    expect(git("worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("worktree "))).toHaveLength(1);
+    expect(fs.existsSync(path.join(dir, "node_modules", "eslint"))).toBe(true);
+  });
+
+  it("a lint problem in a file the run changed — committed or not — still fails exactly as before", async () => {
+    fs.writeFileSync(path.join(dir, "work.txt"), "BAD\n");
+    git("commit", "-qam", "the run's change");
+    expect((await run([LINT]))[0]).toMatchObject({ result: "fail", reason: "it exited 1" });
+    git("reset", "-q", "--hard", since);
+    fs.writeFileSync(path.join(dir, "new.txt"), "BAD\n");
+    expect((await run([LINT]))[0]).toMatchObject({ result: "fail", reason: "it exited 1" });
+  });
+
+  it("a failure the starting commit does not have, or has differently, is the run's", async () => {
+    // A project whose lint passes where the run starts…
+    git("rm", "-q", "legacy.txt");
+    git("commit", "-q", "-m", "clean");
+    since = git("rev-parse", "--short", "HEAD");
+    // …and a run that made the lint stricter: it now fails on work.txt, which the run did not change.
+    fs.writeFileSync(path.join(dir, "lint.sh"), LINT_SH.replace("${PATTERN:-BAD}", "BAD\\|fine"));
+    git("commit", "-qam", "the run's change");
+    expect((await run([LINT]))[0]).toMatchObject({ result: "fail", reason: "it exited 1" });
+    // Tests failing there with another exit code: not the same failure.
+    const tests = step({ id: "node-test", command: "[ -f lint.sh ] && grep -q fine lint.sh && exit 1; exit 3" });
+    expect((await run([tests]))[0]).toMatchObject({ result: "fail", reason: "it exited 1; on the starting commit it fails differently: it exited 3" });
+  });
+
+  it("tests and builds failing there too are skipped with the note; the owner's own steps and commands and an unknown start stay as they were", async () => {
+    // The folder's ignored .env is copied to the starting commit's checkout: without it the tests there would exit 3.
+    fs.writeFileSync(path.join(dir, ".env"), "DATABASE_URL=sqlite://test\n");
+    fs.writeFileSync(path.join(dir, "work.txt"), "still fine\n");
+    git("commit", "-qam", "the run's change");
+    const failing = "[ -f .env ] || exit 3; echo 'FAIL legacy.test' >&2; exit 1";
+    const plan = [
+      step({ id: "node-test", command: failing }),
+      step({ id: "node-build", command: failing, phase: "build" }),
+      step({ id: "custom-smoke", command: failing, phase: "build", source: "custom" }),
+      step({ id: "node-typecheck", command: failing, phase: "build", detectedCommand: "npm run typecheck" }),
+    ];
+    expect((await run(plan)).map((o) => [o.id, o.result, o.reason])).toEqual([
+      ["node-test", "skipped", "pre-existing: also fails on the starting commit, none in the run's files"],
+      ["node-build", "skipped", "pre-existing: also fails on the starting commit, none in the run's files"],
+      ["custom-smoke", "fail", "it exited 1"],
+      ["node-typecheck", "fail", "it exited 1"],
+    ]);
+    // A failure that names a file the run changed is the run's, a test's or a build's too.
+    expect((await run([step({ id: "node-test", command: "echo 'FAIL work.txt' >&2; exit 1" })]))[0]).toMatchObject({ result: "fail", reason: "it exited 1" });
+    // A build is lent none of the folder's tools: it could write the starting commit into them.
+    const build = step({ id: "node-build", command: "[ -d node_modules ] && exit 1; exit 2", phase: "build" });
+    expect((await run([build]))[0]).toMatchObject({ result: "fail", reason: "it exited 1; on the starting commit it fails differently: it exited 2" });
+    // No starting commit: every step exactly as before.
+    expect((await run([LINT, ...plan], null)).map((o) => [o.result, o.reason])).toEqual([
+      ["fail", "it exited 1"], ["fail", "it exited 1"], ["fail", "it exited 1"], ["fail", "it exited 1"], ["fail", "it exited 1"],
+    ]);
+  });
+
+  it("reads the files a step names absolute, relative, as a tail of the run's path, or inside a longer path", () => {
+    const roots = ["/w/proj"];
+    expect(namesAnyFile("/w/proj/src/a.ts\n  1:1  error  x", ["src/a.ts"], roots)).toBe(true);
+    expect(namesAnyFile("src/a.py:3:1: F401 unused", ["src/a.py"], roots)).toBe(true);
+    expect(namesAnyFile("./src/a.py:3:1: E1", ["src/a.py"], roots)).toBe(true);
+    // A workspace member's lint printing from the repository's root, a package's from its own.
+    expect(namesAnyFile("  --> crates/foo/src/lib.rs:3:5", ["src/lib.rs"], roots)).toBe(true);
+    expect(namesAnyFile("src/a.ts(3,5): error TS2322", ["apps/web/src/a.ts"], roots)).toBe(true);
+    // A changed submodule, and a name with a space.
+    expect(namesAnyFile("libs/sub/src/a.ts:1:1 bad", ["libs/sub"], roots)).toBe(true);
+    expect(namesAnyFile("'my file.js' 1:1 error", ["my file.js"], roots)).toBe(true);
+    // Another file of the same name elsewhere is not the run's.
+    expect(namesAnyFile("/w/proj/packages/x/index.ts\n  1:1  error  x", ["src/index.ts"], roots)).toBe(false);
+    expect(namesAnyFile("legacy.py:1:1: F401", ["src/a.py"], roots)).toBe(false);
+  });
+});
+
 describe("the commit-identity step", () => {
   const git = (args: string[], env: Record<string, string> = {}) => execFileSync("git", args, { cwd: dir, env: { ...process.env, ...env }, encoding: "utf8" }).trim();
 
@@ -149,6 +258,41 @@ describe("the commit-identity step", () => {
     expect(red.reason).toBe("1 of the run's 2 commits are not authored as Ada <ada@example.com>");
     expect(red.output).toContain("Claude Code <bot@example.com>");
     expect(red.output).toContain("--reset-author");
+  });
+
+  it("judges only the run's own commits: another author's, made before the run started, is not the run's (TASK-3751)", async () => {
+    const since = git(["rev-parse", "HEAD"]);
+    // A pull request's branch, committed by someone else before the run started…
+    const old = { GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" };
+    const other = { GIT_AUTHOR_NAME: "Other Author", GIT_AUTHOR_EMAIL: "other@example.com", GIT_COMMITTER_NAME: "Other Author", GIT_COMMITTER_EMAIL: "other@example.com", ...old };
+    git(["checkout", "-q", "-b", "their-pr"]);
+    git(["commit", "-q", "--allow-empty", "-m", "theirs"], other);
+    git(["checkout", "-q", "-"]);
+    // …which the run fast-forwards to, then commits on as the box.
+    const startedAt = Date.now();
+    git(["merge", "-q", "--ff-only", "their-pr"]);
+    git(["commit", "-q", "--allow-empty", "-m", "mine"]);
+    expect(await checkCommitIdentity(dir, since, startedAt)).toMatchObject({ result: "pass" });
+    // Without the run's start every commit since counts, as before.
+    expect((await checkCommitIdentity(dir, since)).reason).toBe("1 of the run's 2 commits are not authored as Ada <ada@example.com>");
+    // A wrong-author commit the run made itself still fails.
+    git(["commit", "-q", "--allow-empty", "-m", "mine, wrong"], { GIT_AUTHOR_NAME: "Claude Code", GIT_AUTHOR_EMAIL: "bot@example.com" });
+    const red = await checkCommitIdentity(dir, since, startedAt);
+    expect(red).toMatchObject({ result: "fail", reason: "1 of the run's 2 commits are not authored as Ada <ada@example.com>" });
+    expect(red.output).toContain("Claude Code <bot@example.com>");
+    expect(red.output).not.toContain("Other Author");
+    expect(red.output).toContain("the 1 commit from before the run started is not the run's");
+    // Only commits from before the run: it made none of its own.
+    git(["reset", "-q", "--hard", "their-pr"]);
+    expect(await checkCommitIdentity(dir, since, startedAt)).toMatchObject({ result: "skipped", reason: "the run made no commits" });
+    // Rebased or cherry-picked by the run, their commit gets a new committer's time but keeps its author's: still not the run's.
+    git(["reset", "-q", "--hard", since]);
+    git(["cherry-pick", "--allow-empty", "--keep-redundant-commits", "their-pr"]);
+    const [author, authoredAt, committedAt] = git(["log", "-1", "--format=%an%x09%at%x09%ct"]).split("\t");
+    expect([author, authoredAt]).toEqual(["Other Author", "1767225600"]);
+    expect(Number(committedAt) * 1000).toBeGreaterThanOrEqual(startedAt - 60_000);
+    git(["commit", "-q", "--allow-empty", "-m", "mine"]);
+    expect(await checkCommitIdentity(dir, since, startedAt)).toMatchObject({ result: "pass" });
   });
 
   it("is skipped where the starting commit is unknown", async () => {

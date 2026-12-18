@@ -343,6 +343,47 @@ describe("a run in a copy of its own (a git project)", () => {
     expect(git(gitProject, "log", "--format=%s", "main")).toBe("first");
   });
 
+  describe("whose lint already fails where the run started (TASK-3751)", () => {
+    // An eslint-like lint: each *.txt holding BAD, as an absolute path and a problem line under it.
+    const LINT: FinishStepPlan = {
+      id: "node-lint", name: "Lint", command: "sh lint.sh", phase: "lint", source: "detected", tool: null, enabled: true, detectedCommand: null,
+    };
+
+    beforeEach(() => {
+      fs.writeFileSync(path.join(gitProject, "lint.sh"), 'files=$(grep -rl --include="*.txt" BAD . | sort); [ -z "$files" ] && exit 0; for f in $files; do echo "$PWD/${f#./}"; echo "  1:1  error  BAD is not allowed  no-bad"; done; exit 1\n');
+      fs.writeFileSync(path.join(gitProject, "legacy.txt"), "BAD\n");
+      git(gitProject, "add", "-A");
+      git(gitProject, "commit", "--quiet", "-m", "legacy");
+      plan.steps = [LINT];
+    });
+
+    it("is not held against a run that changed other files cleanly: completed, no fix round, and said", async () => {
+      installHarness(Infinity, "echo fine >> \"$PWD/work.txt\"; git add -A && git commit -qm work");
+      const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+      const run = await settledForGood(started.id);
+      expect(run.status).toBe("completed");
+      expect(stdinLog()).toHaveLength(1);
+      expect(run.fixRounds ?? null).toBeNull();
+      expect(run.finishSteps).toMatchObject({ round: 1, handedBack: false, verdict: "passed" });
+      expect(run.finishSteps?.steps[0]).toMatchObject({ result: "skipped", reason: "pre-existing: also fails on the starting commit, none in the run's files" });
+      expect(run.finishSteps?.steps[0].output).toContain("legacy.txt");
+      expect(run.summary).toBe("Done.\n\nFinish step \"Lint\" (`sh lint.sh`) was not held against this run — pre-existing: also fails on the starting commit, none in the run's files.");
+      expect(run.progress.join("\n")).toContain("Finish step skipped: Lint — pre-existing: also fails on the starting commit, none in the run's files");
+    });
+
+    it("still fails a run that put a problem in its own file: handed back once, then the owner", async () => {
+      installHarness(Infinity, "echo BAD >> \"$PWD/work.txt\"; git add -A && git commit -qm work");
+      const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+      const run = await settledForGood(started.id);
+      expect(run.status).toBe("gave_up");
+      expect(stdinLog()).toHaveLength(2);
+      expect(stdinLog()[1]).toContain("work.txt");
+      expect(run.finishSteps).toMatchObject({ round: 2, handedBack: true, verdict: "needs_owner" });
+      expect(run.finishSteps?.steps[0]).toMatchObject({ result: "fail", reason: "it exited 1" });
+      expect(run.summary).not.toContain("pre-existing");
+    });
+  });
+
   it("with pull requests on, a run whose steps still fail opens none and is told about once", async () => {
     writeConfig({ coding_agent_default_directory: path.dirname(gitProject), coding_agent_auto_pr: true });
     installHarness(Infinity, "echo x >> \"$PWD/work.txt\"; git add -A && git commit -qm work");
