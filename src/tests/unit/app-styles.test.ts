@@ -34,6 +34,9 @@ describe("injectAppStyle", () => {
     expect(injectAppStyle(`<!doctype html>${rest}`, "03-swiss-grid")).toMatch(new RegExp(`^<!doctype html>\\n${opening}[\\s\\S]*?</style>\\n${rest.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
     // Comments before the real <head>, empty ones too, are passed over.
     expect(injectAppStyle("<!-- <head> --><!--><html>\n<!-- x --><head><title>t</title></head></html>", "03-swiss-grid")).toContain(`<!-- x --><head>\n${opening}`);
+    // A ">" in a quoted attribute of <html> or <head> does not end the tag.
+    expect(injectAppStyle(`<html data-note=">"><head data-note='>'><title>t</title></head></html>`, "03-swiss-grid").startsWith(`<html data-note=">"><head data-note='>'>\n${opening}`)).toBe(true);
+    expect(injectAppStyle(`<html data-note=">"><body>x</body></html>`, "03-swiss-grid").startsWith(`<html data-note=">">\n<head>\n${opening}`)).toBe(true);
   });
 
   it("replaces another style's block instead of adding a second one", () => {

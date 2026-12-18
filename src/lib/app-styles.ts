@@ -90,9 +90,10 @@ export function appStyleOf(html: string): string | null {
  * <!…> / <?…?>; between it and <head> only space and comments. A "<head>"
  * after any content (script or style text, an attribute, <xmp>) is not the
  * head, and a browser ignores it, so it is never looked for.
- * Groups: 1 <html …>, 2 what follows it before <head>, 3 <head …>.
+ * Groups: 1 <html …>, 2 what follows it before <head>, 3 <head …>; a quoted
+ * attribute value of either tag may hold a ">".
  */
-const PROLOGUE_RE = /^(?:\s|<!--(?:-?>|[\s\S]*?-->)|<!(?!--)[^>]*>|<\?[^>]*>)*(?:(<html(?=[\s/>])[^>]*>)((?:\s|<!--(?:-?>|[\s\S]*?-->))*))?(<head(?=[\s/>])[^>]*>)?/i;
+const PROLOGUE_RE = /^(?:\s|<!--(?:-?>|[\s\S]*?-->)|<!(?!--)[^>]*>|<\?[^>]*>)*(?:(<html(?=[\s/>])(?:"[^"]*"|'[^']*'|[^'">])*>)((?:\s|<!--(?:-?>|[\s\S]*?-->))*))?(<head(?=[\s/>])(?:"[^"]*"|'[^']*'|[^'">])*>)?/i;
 
 /**
  * The page with the style's CSS as the first thing in <head>, so the page's
