@@ -2,6 +2,9 @@
  * Server side of the per-agent caps (TASK-3706); the rules are in
  * agent-spend-caps.ts.
  *
+ *   - Caps, gate and notices are the ACTIVE runtime's (activeSpendRuntime: the
+ *     harness switch's persisted choice on a dual box), never "Hermes because
+ *     it is installed".
  *   - data/agent-spend-caps.json holds the caps, written atomically. The
  *     runtimes' spend-cap plugins read it themselves: an agent with no entry is
  *     never asked about, so no cap means no change at all.
@@ -10,9 +13,17 @@
  *     bearer): the spend comes from readAgentSpend, the one reader the card
  *     shows too. It also owes the owner the 80% notice.
  *   - data/agent-spend-notices.json remembers which 80% notices were sent, per
- *     agent, cap, period and cap amount, written BEFORE the notice goes: a
- *     crash can lose one notice but never repeat it. A raised cap warns again
- *     at its own 80%.
+ *     agent, cap, period and cap amount, written only AFTER the notice was
+ *     handed to the owner-notice ring: one that could not be published is
+ *     offered again by the next sweep; a crash between the two can repeat it
+ *     once. A raised cap warns again at its own 80%.
+ *     The desktop notice itself is BEST-EFFORT: the ring keeps it for a minute
+ *     and nothing acknowledges that a desktop showed it, so an owner with no
+ *     desktop open in that minute never sees it, and the sweep does not reissue
+ *     it (the key is recorded). What lasts is the cap's amber 80% state on the
+ *     Settings card, read from the spend each time it is opened, and the
+ *     journal line. A notice that waits for the owner needs an acknowledged
+ *     inbox, which the ring is not.
  *   - {@link startSpendCapSweep}: every five minutes, while any cap is set, the
  *     capped agents are checked for the 80% notice, so an agent that went
  *     quiet just past 80% still gets its owner told.
@@ -38,9 +49,8 @@ import {
   type CapsFile,
   type Translate,
 } from "@/lib/agent-spend-caps";
-import { clawaiUrls, openclawClassifier, readAgentSpend, type ReadAgentSpendOptions } from "@/lib/agent-spend-server";
+import { activeSpendRuntime, clawaiUrls, openclawClassifier, readAgentSpend, type ReadAgentSpendOptions } from "@/lib/agent-spend-server";
 import { DATA_DIR, get as configGet } from "@/lib/config-store";
-import { hasHermesHarness } from "@/lib/edition-source";
 import { agentSpendEn } from "@/lib/edition-translations/en-agent-spend";
 import type { NotifyAction } from "@/lib/notify-action";
 
@@ -94,7 +104,7 @@ async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
 }
 
 export interface SpendCapDeps {
-  runtime(): SpendRuntime;
+  runtime(): SpendRuntime | Promise<SpendRuntime>;
   readCaps(): Promise<CapsFile>;
   /** The caps for a save: a file that exists and cannot be parsed throws, so a save never writes the other agents' caps away. */
   readCapsForWrite(): Promise<CapsFile>;
@@ -109,7 +119,7 @@ export interface SpendCapDeps {
 }
 
 const DEFAULT_DEPS: SpendCapDeps = {
-  runtime: () => (hasHermesHarness() ? "hermes" : "openclaw"),
+  runtime: activeSpendRuntime,
   readCaps: async () => readCapsFile(await readJson(CAPS_FILE)),
   readCapsForWrite: async () => {
     let text: string;
@@ -174,7 +184,7 @@ export function createSpendCaps(deps: SpendCapDeps = DEFAULT_DEPS) {
   /** Replace one agent's caps; answers the active runtime's caps after the save. */
   async function saveAgentCaps(agentId: string, caps: AgentCaps): Promise<{ runtime: SpendRuntime; caps: Record<string, AgentCaps> }> {
     const run = capsChain.then(async () => {
-      const runtime = deps.runtime();
+      const runtime = await deps.runtime();
       const next = withAgentCaps(await deps.readCapsForWrite(), runtime, agentId, caps);
       await deps.writeCaps(next);
       return { runtime, caps: next.runtimes[runtime] ?? {} };
@@ -192,17 +202,21 @@ export function createSpendCaps(deps: SpendCapDeps = DEFAULT_DEPS) {
       const kept = Object.fromEntries(Object.entries(sent).filter(([key]) => noticeKeyCurrent(key, report)));
       const fresh = due.filter((c) => !Object.hasOwn(kept, noticeKey(runtime, agentId, c, report)));
       if (fresh.length === 0) return;
-      for (const c of fresh) kept[noticeKey(runtime, agentId, c, report)] = deps.now();
-      // Recorded first: a notice that fails to show is lost, never repeated.
-      await deps.writeNotices(kept);
       const t = await deps.translator();
+      // Recorded only once published: a notice that could not be handed over
+      // is offered again by the next sweep. Delivery to a desktop stays
+      // best-effort (see the header).
       for (const c of fresh) {
         const text = noticeText(agentId, c, t);
         console.log(`[agent-spend] notice: ${text}`);
-        await deps.notify(text).catch((err: unknown) => {
+        try {
+          await deps.notify(text);
+          kept[noticeKey(runtime, agentId, c, report)] = deps.now();
+        } catch (err) {
           console.error("[agent-spend] desktop notice failed:", err instanceof Error ? err.message : err);
-        });
+        }
       }
+      await deps.writeNotices(kept);
     });
     noticeChain = run.catch(() => undefined);
     return run;
@@ -214,7 +228,7 @@ export function createSpendCaps(deps: SpendCapDeps = DEFAULT_DEPS) {
    * local model, an unattributed one) always goes.
    */
   async function checkSpendGate(req: GateRequest): Promise<GateAnswer> {
-    const runtime = deps.runtime();
+    const runtime = await deps.runtime();
     const caps = capsOf(await deps.readCaps(), runtime, req.agentId);
     if (!caps) return { allowed: true, capped: false };
     const kind = classifySpend(req.provider, req.baseUrl, await deps.classifier(runtime));
@@ -232,7 +246,7 @@ export function createSpendCaps(deps: SpendCapDeps = DEFAULT_DEPS) {
 
   /** The 80% notices of every capped agent of the active runtime. Nothing is read while no cap is set. */
   async function sweepSpendCaps(): Promise<void> {
-    const runtime = deps.runtime();
+    const runtime = await deps.runtime();
     const agents = (await deps.readCaps()).runtimes[runtime] ?? {};
     const ids = Object.keys(agents);
     if (ids.length === 0) return;
@@ -245,7 +259,7 @@ export function createSpendCaps(deps: SpendCapDeps = DEFAULT_DEPS) {
 
   /** The caps of the active runtime's agents with each one's state now, for the card. */
   async function capsWithState(): Promise<{ runtime: SpendRuntime; caps: Record<string, AgentCaps>; checks: Record<string, CapCheck[]> }> {
-    const runtime = deps.runtime();
+    const runtime = await deps.runtime();
     const caps = (await deps.readCaps()).runtimes[runtime] ?? {};
     const checks: Record<string, CapCheck[]> = {};
     if (Object.keys(caps).length) {

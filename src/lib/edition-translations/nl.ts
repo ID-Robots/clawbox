@@ -2465,6 +2465,8 @@ export const nl: Record<string, string> = {
   "agentSpend.saving": "Opslaan…",
   "agentSpend.saved": "Limieten opgeslagen.",
   "agentSpend.saveFailed": "De limieten konden niet worden opgeslagen: {error}",
+  "agentSpend.runtime": "Agent-runtime: {runtime}",
+  "agentSpend.runtimeMismatch": "Deze limieten zijn opgeslagen voor {saved}, niet voor het hier getoonde {shown}: de actieve agent-runtime is gewisseld. Laad Instellingen opnieuw en controleer de limieten.",
   "agentSpend.invalidCap": "Elke limiet moet een getal boven 0 zijn, of leeg.",
   "agentSpend.noticeDay": "Agent ‘{agent}’ heeft {percent}% van zijn dagelijkse uitgavenlimiet gebruikt: {used} van {cap}.",
   "agentSpend.noticeMonth": "Agent ‘{agent}’ heeft {percent}% van zijn maandelijkse uitgavenlimiet gebruikt: {used} van {cap}.",

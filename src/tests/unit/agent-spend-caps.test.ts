@@ -87,6 +87,18 @@ describe("80% notice", () => {
     expect(Object.keys(h.notices())).toEqual(["openclaw:main:dailyUsd:2026-12-19:1"]);
   });
 
+  it("records a notice only once it was published, so the next sweep offers a failed one again", async () => {
+    const h = harness({ main: { dailyUsd: 1 } }, 0.85);
+    h.notify.mockRejectedValueOnce(new Error("ring unavailable"));
+    await h.caps.sweepSpendCaps();
+    expect(h.notify).toHaveBeenCalledTimes(1);
+    expect(h.notices()).toEqual({});
+    await h.caps.sweepSpendCaps();
+    await h.caps.sweepSpendCaps();
+    expect(h.notify).toHaveBeenCalledTimes(2);
+    expect(Object.keys(h.notices())).toEqual(["openclaw:main:dailyUsd:2026-12-18:1"]);
+  });
+
   it("stays quiet below 80% and never warns about a cap it cannot measure", async () => {
     const h = harness({ main: { dailyUsd: 1, dailyCredits: 1 } }, 0.79);
     await h.caps.sweepSpendCaps();
@@ -162,5 +174,38 @@ describe("the caps file and the owner's save", () => {
     expect(parseCapsSave({ agentId: "main", caps: { dailyUsd: 0 } }).ok).toBe(false);
     expect(parseCapsSave({ agentId: "main", caps: { weeklyUsd: 1 } }).ok).toBe(false);
     expect(parseCapsSave({ agentId: "../etc", caps: {} }).ok).toBe(false);
+  });
+});
+
+describe("the active runtime", () => {
+  it("saves, gates and lists the caps of the runtime the box runs now, asked on every call", async () => {
+    let file: CapsFile = { version: 1, runtimes: { hermes: { main: { ...NO_CAPS, dailyUsd: 1 } } } };
+    let active: "openclaw" | "hermes" = "openclaw";
+    const readSpend = vi.fn(async () => report(5));
+    const caps = createSpendCaps({
+      runtime: async () => active,
+      readCaps: async () => readCapsFile(JSON.parse(JSON.stringify(file))),
+      readCapsForWrite: async () => readCapsFile(JSON.parse(JSON.stringify(file))),
+      writeCaps: async (next) => { file = next; },
+      readSpend,
+      classifier: async () => classifier,
+      readNotices: async () => ({}),
+      writeNotices: async () => {},
+      notify: async () => {},
+      translator: async () => t,
+      now: () => 1,
+    });
+    // OpenClaw active: Hermes' cap on `main` is not OpenClaw's.
+    expect(await caps.checkSpendGate(ownKeyCall)).toEqual({ allowed: true, capped: false });
+    const saved = await caps.saveAgentCaps("main", { ...NO_CAPS, dailyUsd: 2 });
+    expect(saved.runtime).toBe("openclaw");
+    expect(file.runtimes.openclaw?.main.dailyUsd).toBe(2);
+    expect(file.runtimes.hermes?.main.dailyUsd).toBe(1);
+    expect((await caps.capsWithState()).runtime).toBe("openclaw");
+    // Switched to Hermes: its own cap applies again.
+    active = "hermes";
+    expect((await caps.checkSpendGate(ownKeyCall)).allowed).toBe(false);
+    expect((await caps.saveAgentCaps("main", { ...NO_CAPS, dailyUsd: 9 })).runtime).toBe("hermes");
+    expect(file.runtimes.openclaw?.main.dailyUsd).toBe(2);
   });
 });

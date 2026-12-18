@@ -2465,6 +2465,8 @@ export const ja: Record<string, string> = {
   "agentSpend.saving": "保存中…",
   "agentSpend.saved": "上限を保存しました。",
   "agentSpend.saveFailed": "上限を保存できませんでした: {error}",
+  "agentSpend.runtime": "エージェントのランタイム: {runtime}",
+  "agentSpend.runtimeMismatch": "この上限はここに表示されている {shown} ではなく {saved} に保存されました。有効なエージェントのランタイムが切り替わっています。設定を再読み込みして上限を確認してください。",
   "agentSpend.invalidCap": "上限は 0 より大きい数値にするか、空欄にしてください。",
   "agentSpend.noticeDay": "エージェント「{agent}」が 1 日の利用上限の {percent}% を使いました: {cap} 中 {used}。",
   "agentSpend.noticeMonth": "エージェント「{agent}」が 1 か月の利用上限の {percent}% を使いました: {cap} 中 {used}。",

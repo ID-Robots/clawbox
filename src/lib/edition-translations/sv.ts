@@ -2461,6 +2461,8 @@ export const sv: Record<string, string> = {
   "agentSpend.saving": "Sparar…",
   "agentSpend.saved": "Taken har sparats.",
   "agentSpend.saveFailed": "Taken kunde inte sparas: {error}",
+  "agentSpend.runtime": "Agentens körmiljö: {runtime}",
+  "agentSpend.runtimeMismatch": "Taken sparades för {saved}, inte för {shown} som visas här: agentens aktiva körmiljö har bytts. Ladda om Inställningar och kontrollera taken.",
   "agentSpend.invalidCap": "Varje tak måste vara ett tal över 0, eller tomt.",
   "agentSpend.noticeDay": "Agenten ”{agent}” har använt {percent} % av sitt dagliga kostnadstak: {used} av {cap}.",
   "agentSpend.noticeMonth": "Agenten ”{agent}” har använt {percent} % av sitt månatliga kostnadstak: {used} av {cap}.",

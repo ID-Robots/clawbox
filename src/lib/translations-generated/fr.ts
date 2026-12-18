@@ -31,6 +31,8 @@ const table: Record<string, string> = {
   "agentSpend.plusNotMeasured": "+ non mesuré",
   "agentSpend.refusedDay": "Cet agent a atteint son plafond de dépenses quotidien ({used} sur {cap}) : le modèle n'a donc pas été sollicité. Le propriétaire de l'appareil peut relever le plafond dans Paramètres → Fournisseurs d'IA → Dépenses par agent.",
   "agentSpend.refusedMonth": "Cet agent a atteint son plafond de dépenses mensuel ({used} sur {cap}) : le modèle n'a donc pas été sollicité. Le propriétaire de l'appareil peut relever le plafond dans Paramètres → Fournisseurs d'IA → Dépenses par agent.",
+  "agentSpend.runtime": "Environnement de l'agent : {runtime}",
+  "agentSpend.runtimeMismatch": "Ces plafonds ont été enregistrés pour {saved}, et non pour {shown} affiché ici : l'environnement actif de l'agent a changé. Rechargez les Réglages et vérifiez les plafonds.",
   "agentSpend.save": "Enregistrer les plafonds",
   "agentSpend.saveFailed": "Les plafonds n'ont pas pu être enregistrés : {error}",
   "agentSpend.saved": "Plafonds enregistrés.",

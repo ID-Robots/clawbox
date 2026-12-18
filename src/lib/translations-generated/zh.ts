@@ -31,6 +31,8 @@ const table: Record<string, string> = {
   "agentSpend.plusNotMeasured": "+ 未计量",
   "agentSpend.refusedDay": "此代理已达到其每日花费上限（{used} / {cap}），因此未调用模型。设备所有者可以在 设置 → AI 提供商 → 各代理的花费 中提高上限。",
   "agentSpend.refusedMonth": "此代理已达到其每月花费上限（{used} / {cap}），因此未调用模型。设备所有者可以在 设置 → AI 提供商 → 各代理的花费 中提高上限。",
+  "agentSpend.runtime": "智能体运行时：{runtime}",
+  "agentSpend.runtimeMismatch": "这些上限已保存到 {saved}，而不是此处显示的 {shown}：当前的智能体运行时已切换。请重新加载设置并检查上限。",
   "agentSpend.save": "保存上限",
   "agentSpend.saveFailed": "无法保存上限：{error}",
   "agentSpend.saved": "上限已保存。",

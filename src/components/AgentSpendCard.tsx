@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
-import { formatTokens, formatUsd, type AgentSpend, type SpendReport, type SpendRow, type SpendTotals } from "@/lib/agent-spend";
+import { formatTokens, formatUsd, type AgentSpend, type SpendReport, type SpendRow, type SpendRuntime, type SpendTotals } from "@/lib/agent-spend";
 import { CAP_FIELDS, NO_CAPS, formatCapAmount, type AgentCaps, type CapCheck, type CapField } from "@/lib/agent-spend-caps";
 
 /**
@@ -27,6 +27,8 @@ const CARD_CLASS = "rounded-2xl border border-[var(--border-subtle)] bg-[var(--s
 type SpendResponse = { available: true; report: SpendReport } | { available: false; reason: string };
 
 type CapsResponse = { caps: Record<string, AgentCaps>; checks: Record<string, CapCheck[]> };
+
+const RUNTIME_LABEL: Record<SpendRuntime, string> = { openclaw: "OpenClaw", hermes: "Hermes" };
 
 const CAP_LABEL_KEY: Record<CapField, string> = {
   dailyUsd: "agentSpend.capDailyUsd",
@@ -102,8 +104,10 @@ function CapState({ check, t }: { check: CapCheck; t: Translate }) {
   );
 }
 
-function CapsEditor({ agentId, caps, checks, onSaved, t }: {
+function CapsEditor({ agentId, runtime, caps, checks, onSaved, t }: {
   agentId: string;
+  /** The runtime the card shows; a save answered for another one is an error. */
+  runtime: SpendRuntime;
   caps: AgentCaps | undefined;
   checks: CapCheck[];
   onSaved: (next: CapsResponse) => void;
@@ -137,9 +141,13 @@ function CapsEditor({ agentId, caps, checks, onSaved, t }: {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ agentId, caps: next }),
       });
-      const body = (await res.json().catch(() => ({}))) as Partial<CapsResponse> & { error?: string };
+      const body = (await res.json().catch(() => ({}))) as Partial<CapsResponse> & { error?: string; runtime?: SpendRuntime };
       if (!res.ok || !body.caps) {
         setStatus({ kind: "error", text: t("agentSpend.saveFailed", { error: body.error ?? String(res.status) }) });
+        return;
+      }
+      if (body.runtime && body.runtime !== runtime) {
+        setStatus({ kind: "error", text: t("agentSpend.runtimeMismatch", { saved: RUNTIME_LABEL[body.runtime] ?? body.runtime, shown: RUNTIME_LABEL[runtime] }) });
         return;
       }
       onSaved({ caps: body.caps, checks: body.checks ?? {} });
@@ -202,8 +210,9 @@ function CapsEditor({ agentId, caps, checks, onSaved, t }: {
 const rowLabel = (r: SpendRow) => `${r.provider}/${r.model}`;
 const rowId = (r: SpendRow) => `${rowLabel(r)}\u0000${r.baseUrl ?? ""}`;
 
-function AgentBlock({ agent, caps, onCapsSaved, t }: {
+function AgentBlock({ agent, runtime, caps, onCapsSaved, t }: {
   agent: AgentSpend;
+  runtime: SpendRuntime;
   caps: CapsResponse | null;
   onCapsSaved: (next: CapsResponse) => void;
   t: Translate;
@@ -259,6 +268,7 @@ function AgentBlock({ agent, caps, onCapsSaved, t }: {
       {caps && (
         <CapsEditor
           agentId={agent.agentId}
+          runtime={runtime}
           caps={caps.caps[agent.agentId]}
           checks={caps.checks[agent.agentId] ?? []}
           onSaved={onCapsSaved}
@@ -331,7 +341,10 @@ export default function AgentSpendCard() {
           <p className="mt-2 text-xs text-[var(--text-muted)] leading-relaxed">
             {t("agentSpend.helper", { zone: report.timeZone })}
           </p>
-          {report.agents.map((agent) => <AgentBlock key={agent.agentId} agent={agent} caps={caps} onCapsSaved={onCapsSaved} t={t} />)}
+          <p className="mt-1 text-xs text-[var(--text-muted)]" data-testid="agent-spend-runtime" data-runtime={report.runtime}>
+            {t("agentSpend.runtime", { runtime: RUNTIME_LABEL[report.runtime] ?? report.runtime })}
+          </p>
+          {report.agents.map((agent) => <AgentBlock key={agent.agentId} agent={agent} runtime={report.runtime} caps={caps} onCapsSaved={onCapsSaved} t={t} />)}
           {anyClawai && <p className="mt-3 text-[11px] text-[var(--text-muted)] leading-relaxed">{t("agentSpend.clawaiNote")}</p>}
           {!report.complete && (
             <p className="mt-2 text-[11px] text-amber-400 leading-relaxed" data-testid="agent-spend-partial">{t("agentSpend.partial")}</p>

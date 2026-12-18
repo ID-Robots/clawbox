@@ -31,6 +31,8 @@ const table: Record<string, string> = {
   "agentSpend.plusNotMeasured": "+ 計測なし",
   "agentSpend.refusedDay": "このエージェントは 1 日の利用上限に達したため（{cap} 中 {used}）、モデルは呼び出されませんでした。本体の所有者は 設定 → AI プロバイダー → エージェント別の利用額 で上限を引き上げられます。",
   "agentSpend.refusedMonth": "このエージェントは 1 か月の利用上限に達したため（{cap} 中 {used}）、モデルは呼び出されませんでした。本体の所有者は 設定 → AI プロバイダー → エージェント別の利用額 で上限を引き上げられます。",
+  "agentSpend.runtime": "エージェントのランタイム: {runtime}",
+  "agentSpend.runtimeMismatch": "この上限はここに表示されている {shown} ではなく {saved} に保存されました。有効なエージェントのランタイムが切り替わっています。設定を再読み込みして上限を確認してください。",
   "agentSpend.save": "上限を保存",
   "agentSpend.saveFailed": "上限を保存できませんでした: {error}",
   "agentSpend.saved": "上限を保存しました。",

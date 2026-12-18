@@ -31,6 +31,8 @@ const table: Record<string, string> = {
   "agentSpend.plusNotMeasured": "+ niet gemeten",
   "agentSpend.refusedDay": "Deze agent heeft zijn dagelijkse uitgavenlimiet bereikt ({used} van {cap}), dus het model is niet gevraagd. De eigenaar van het apparaat kan de limiet verhogen via Instellingen → AI-providers → Uitgaven per agent.",
   "agentSpend.refusedMonth": "Deze agent heeft zijn maandelijkse uitgavenlimiet bereikt ({used} van {cap}), dus het model is niet gevraagd. De eigenaar van het apparaat kan de limiet verhogen via Instellingen → AI-providers → Uitgaven per agent.",
+  "agentSpend.runtime": "Agent-runtime: {runtime}",
+  "agentSpend.runtimeMismatch": "Deze limieten zijn opgeslagen voor {saved}, niet voor het hier getoonde {shown}: de actieve agent-runtime is gewisseld. Laad Instellingen opnieuw en controleer de limieten.",
   "agentSpend.save": "Limieten opslaan",
   "agentSpend.saveFailed": "De limieten konden niet worden opgeslagen: {error}",
   "agentSpend.saved": "Limieten opgeslagen.",

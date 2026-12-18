@@ -193,6 +193,31 @@ describe("AgentSpendCard", () => {
     }
   });
 
+  it("names the runtime whose agents it shows", async () => {
+    render(<AgentSpendCard />);
+    const line = await screen.findByTestId("agent-spend-runtime");
+    expect(line).toHaveTextContent("Agent runtime: OpenClaw");
+    expect(line).toHaveAttribute("data-runtime", "openclaw");
+  });
+
+  it("says so, and keeps the caps on screen, when the save went to another runtime than the one shown", async () => {
+    const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      init?.method === "PUT"
+        ? new Response(JSON.stringify({ ok: true, runtime: "hermes", caps: { main: { ...CAPS.caps.main, dailyUsd: 2 } }, checks: {} }))
+        : base(url, init));
+    render(<AgentSpendCard />);
+    const caps = await screen.findByTestId("agent-spend-caps-main");
+    fireEvent.change(within(caps).getByTestId("agent-spend-cap-dailyUsd"), { target: { value: "2" } });
+    fireEvent.click(within(caps).getByTestId("agent-spend-caps-save-main"));
+    const status = await within(caps).findByRole("status");
+    await waitFor(() => expect(status).toHaveTextContent(
+      "These caps were saved to Hermes, not to OpenClaw shown here: the active agent runtime changed. Reload Settings and check the caps.",
+    ));
+    expect(status).toHaveClass("text-red-400");
+    expect(status).not.toHaveTextContent("Caps saved.");
+  });
+
   it("refuses a cap that is not a number above 0 before asking the box", async () => {
     render(<AgentSpendCard />);
     const caps = await screen.findByTestId("agent-spend-caps-main");

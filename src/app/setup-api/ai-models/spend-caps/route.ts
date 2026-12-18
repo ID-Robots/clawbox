@@ -17,7 +17,8 @@ const NO_STORE = { "Cache-Control": "no-store" };
  *   for the active runtime; an agent with no cap is not listed.
  * PUT `{ agentId, caps: { dailyUsd, monthlyUsd, dailyCredits, monthlyCredits } }`
  *   (each a number above 0, or null for none; all null removes the agent's
- *   caps) → `{ ok: true, runtime, caps, checks }` as GET answers after the save.
+ *   caps) → `{ ok: true, runtime, caps, checks }` as GET answers after the save;
+ *   `runtime` is always the runtime the caps were written to.
  */
 export async function GET(request: Request): Promise<NextResponse> {
   const denied = await requireSession(request, { ownerOnly: true });
@@ -53,7 +54,12 @@ export async function PUT(request: Request): Promise<NextResponse> {
   }
   console.log(`[agent-spend] caps of agent ${save.agentId} saved: ${JSON.stringify(save.caps)}`);
   try {
-    return NextResponse.json({ ok: true, ...(await capsWithState()) }, { headers: NO_STORE });
+    // `runtime` is the one the caps were WRITTEN to: the card compares it with
+    // the runtime it showed, so a harness switched meanwhile is never reported
+    // as a save of the caps on screen.
+    const now = await capsWithState();
+    const after = now.runtime === saved.runtime ? now : { ...saved, checks: {} };
+    return NextResponse.json({ ok: true, ...after }, { headers: NO_STORE });
   } catch {
     // Saved; only the spend beside it could not be read just now.
     return NextResponse.json({ ok: true, ...saved, checks: {} }, { headers: NO_STORE });

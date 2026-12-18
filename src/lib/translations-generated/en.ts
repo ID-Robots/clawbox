@@ -31,6 +31,8 @@ const table: Record<string, string> = {
   "agentSpend.plusNotMeasured": "+ not measured",
   "agentSpend.refusedDay": "This agent has reached its daily spending cap ({used} of {cap}), so the model was not asked. The box owner can raise the cap in Settings → AI Providers → Spend per agent.",
   "agentSpend.refusedMonth": "This agent has reached its monthly spending cap ({used} of {cap}), so the model was not asked. The box owner can raise the cap in Settings → AI Providers → Spend per agent.",
+  "agentSpend.runtime": "Agent runtime: {runtime}",
+  "agentSpend.runtimeMismatch": "These caps were saved to {saved}, not to {shown} shown here: the active agent runtime changed. Reload Settings and check the caps.",
   "agentSpend.save": "Save caps",
   "agentSpend.saveFailed": "The caps could not be saved: {error}",
   "agentSpend.saved": "Caps saved.",

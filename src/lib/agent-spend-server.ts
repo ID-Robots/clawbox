@@ -39,7 +39,7 @@ import {
 import { CLAWBOX_AI_PROXY_URLS, clawboxAiProxyUrl } from "@/lib/clawbox-ai-models";
 import { isClawboxAiToken } from "@/lib/clawai-token";
 import { CONFIG_ROOT } from "@/lib/config-store";
-import { hasHermesHarness } from "@/lib/edition-source";
+import { getActiveHarness } from "@/lib/harness";
 import { hermesHome } from "@/lib/hermes-env";
 import { configuredAgentIds } from "@/lib/openclaw-default-agent";
 
@@ -58,7 +58,7 @@ export interface ScanRequest {
 }
 
 export interface AgentSpendDeps {
-  runtime(): SpendRuntime;
+  runtime(): SpendRuntime | Promise<SpendRuntime>;
   timeZone(): string;
   now(): number;
   /** The OpenClaw state dir (`~/.openclaw`). */
@@ -110,8 +110,17 @@ function runScanChild(req: ScanRequest): Promise<Record<string, ScanWindow>> {
   });
 }
 
+/**
+ * The runtime whose agents are metered and capped: the ACTIVE harness — the
+ * owner's persisted choice on a dual box, the edition's own on a single one.
+ * Not "is Hermes installed": a dual box running OpenClaw has Hermes too.
+ */
+export function activeSpendRuntime(): Promise<SpendRuntime> {
+  return getActiveHarness();
+}
+
 const DEFAULT_DEPS: AgentSpendDeps = {
-  runtime: () => (hasHermesHarness() ? "hermes" : "openclaw"),
+  runtime: activeSpendRuntime,
   timeZone: boxTimeZone,
   now: () => Date.now(),
   openclawStateDir,
@@ -191,8 +200,7 @@ export interface ReadAgentSpendOptions {
 export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
   const state: ReaderState = { last: null, pending: null, before: null };
 
-  async function measure(nowMs: number): Promise<SpendReport> {
-    const runtime = deps.runtime();
+  async function measure(runtime: SpendRuntime, nowMs: number): Promise<SpendReport> {
     const periods = spendPeriods(nowMs, validTimeZone(deps.timeZone()));
     const today = { key: "today", startMs: periods.dayStartMs, endMs: nowMs };
     let agentIds: string[];
@@ -254,10 +262,11 @@ export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
    * started for the same, else a new one — after the one in flight, so two
    * scans never run at once — and never a reading of another day or runtime.
    */
-  function refresh(key: string, nowMs: number): Promise<SpendReport> {
+  function refresh(runtime: SpendRuntime, day: string, nowMs: number): Promise<SpendReport> {
+    const key = `${runtime}\u0000${day}`;
     if (state.pending?.key === key) return state.pending.report;
     const before = state.pending?.report.catch(() => undefined) ?? Promise.resolve(undefined);
-    const report = before.then(() => measure(Math.max(nowMs, deps.now()))).then((r) => {
+    const report = before.then(() => measure(runtime, Math.max(nowMs, deps.now()))).then((r) => {
       state.last = r;
       return r;
     });
@@ -276,11 +285,11 @@ export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
   async function readAgentSpend(opts: ReadAgentSpendOptions = {}): Promise<SpendReport> {
     const maxAgeMs = opts.maxAgeMs ?? 15_000;
     const nowMs = deps.now();
-    const runtime = deps.runtime();
+    const runtime = await deps.runtime();
     const day = spendPeriods(nowMs, validTimeZone(deps.timeZone())).day;
     const last = state.last && state.last.runtime === runtime && state.last.day === day ? state.last : null;
     if (last && nowMs - last.measuredAt <= maxAgeMs) return last;
-    const fresh = refresh(`${runtime}\u0000${day}`, nowMs);
+    const fresh = refresh(runtime, day, nowMs);
     if (opts.waitMs === undefined || !last) return fresh;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const stale = new Promise<SpendReport>((resolve) => {

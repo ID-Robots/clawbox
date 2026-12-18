@@ -2473,6 +2473,8 @@ export const zh: Record<string, string> = {
   "agentSpend.saving": "正在保存…",
   "agentSpend.saved": "上限已保存。",
   "agentSpend.saveFailed": "无法保存上限：{error}",
+  "agentSpend.runtime": "智能体运行时：{runtime}",
+  "agentSpend.runtimeMismatch": "这些上限已保存到 {saved}，而不是此处显示的 {shown}：当前的智能体运行时已切换。请重新加载设置并检查上限。",
   "agentSpend.invalidCap": "每个上限必须是大于 0 的数字，或留空。",
   "agentSpend.noticeDay": "代理“{agent}”已用掉其每日花费上限的 {percent}%：{used} / {cap}。",
   "agentSpend.noticeMonth": "代理“{agent}”已用掉其每月花费上限的 {percent}%：{used} / {cap}。",

@@ -31,6 +31,8 @@ const table: Record<string, string> = {
   "agentSpend.plusNotMeasured": "+ nicht gemessen",
   "agentSpend.refusedDay": "Dieser Agent hat sein tägliches Ausgabenlimit erreicht ({used} von {cap}), daher wurde das Modell nicht gefragt. Der Besitzer des Geräts kann das Limit unter Einstellungen → KI-Anbieter → Ausgaben pro Agent erhöhen.",
   "agentSpend.refusedMonth": "Dieser Agent hat sein monatliches Ausgabenlimit erreicht ({used} von {cap}), daher wurde das Modell nicht gefragt. Der Besitzer des Geräts kann das Limit unter Einstellungen → KI-Anbieter → Ausgaben pro Agent erhöhen.",
+  "agentSpend.runtime": "Agent-Laufzeit: {runtime}",
+  "agentSpend.runtimeMismatch": "Diese Limits wurden für {saved} gespeichert, nicht für das hier angezeigte {shown}: Die aktive Agent-Laufzeit hat gewechselt. Laden Sie die Einstellungen neu und prüfen Sie die Limits.",
   "agentSpend.save": "Limits speichern",
   "agentSpend.saveFailed": "Die Limits konnten nicht gespeichert werden: {error}",
   "agentSpend.saved": "Limits gespeichert.",

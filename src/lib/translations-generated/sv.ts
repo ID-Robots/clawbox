@@ -31,6 +31,8 @@ const table: Record<string, string> = {
   "agentSpend.plusNotMeasured": "+ ej uppmätt",
   "agentSpend.refusedDay": "Den här agenten har nått sitt dagliga kostnadstak ({used} av {cap}), så modellen tillfrågades inte. Enhetens ägare kan höja taket under Inställningar → AI-leverantörer → Kostnad per agent.",
   "agentSpend.refusedMonth": "Den här agenten har nått sitt månatliga kostnadstak ({used} av {cap}), så modellen tillfrågades inte. Enhetens ägare kan höja taket under Inställningar → AI-leverantörer → Kostnad per agent.",
+  "agentSpend.runtime": "Agentens körmiljö: {runtime}",
+  "agentSpend.runtimeMismatch": "Taken sparades för {saved}, inte för {shown} som visas här: agentens aktiva körmiljö har bytts. Ladda om Inställningar och kontrollera taken.",
   "agentSpend.save": "Spara tak",
   "agentSpend.saveFailed": "Taken kunde inte sparas: {error}",
   "agentSpend.saved": "Taken har sparats.",
