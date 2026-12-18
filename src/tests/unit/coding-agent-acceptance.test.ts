@@ -519,6 +519,24 @@ describe("with the switch on (absent = on)", () => {
     expect(run.status).toBe("completed");
   });
 
+  it("keeps the work's own summary when its draft round is carried on past an outgrown context window (TASK-3514)", async () => {
+    builderWrites(1, ["a.js", "b.js", "c.js"], projectDir, "Built a.js, b.js and c.js; open index.html to see them.");
+    // Turn 2, the draft round, outgrows its window; turn 3 carries it on in its session and writes the list.
+    const outgrown = "API Error: 400 This model's maximum context length is 1048576 tokens. However, you requested 1049351 tokens (1017351 in the messages, 32000 in the completion). Please reduce the length of the messages or completion.";
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), { type: "result", subtype: "success", is_error: true, result: outgrown, num_turns: 1 }]));
+    builderDrafts(3, { checks: DRAFT });
+    fs.writeFileSync(path.join(base, "builder-3.jsonl"), stream([init("sess-builder"), result("Wrote the acceptance checks.")]));
+    checkerAnswers(1, { c1: "pass", c2: "pass", c3: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const run = await settledForGood(started.id);
+
+    expect(builderTurns()).toHaveLength(3);
+    expect(builderTurns()[2].argv).toContain("--resume sess-builder");
+    expect(run.acceptance).toMatchObject({ state: "passed", drafts: 1 });
+    expect(run.summary).toBe("Built a.js, b.js and c.js; open index.html to see them.");
+    expect(run.status).toBe("completed");
+  });
+
   it("carries a review pass that did not finish cleanly through the draft round: its pull request is not marked reviewed (TASK-3514)", async () => {
     initGitRepo(projectDir);
     writeConfig({ coding_agent_review_pass: true, coding_agent_auto_pr: true });

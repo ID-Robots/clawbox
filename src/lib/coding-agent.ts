@@ -14872,9 +14872,12 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
             resetsAt: new Date(resetsAt).toISOString(),
             message: accountLimit.text.slice(0, MAX_PAUSE_MESSAGE_CHARS),
           };
-          // The closing words were the limit line, not a report.
-          run.summary = null;
-          run.resultText = null;
+          // The closing words were the limit line, not a report — but a draft
+          // round's never reached the summary, which is still the work's.
+          if (!draftRoundSettle(run)) {
+            run.summary = null;
+            run.resultText = null;
+          }
           pushProgress(run, RUNNER_STEP.accountsWaiting(formatResetClock(resetsAt)));
           accountDecision = "wait";
         } else {
@@ -14923,9 +14926,12 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     run.exitCode = null;
     run.error = null;
     // The limit line arrived as the result event's text; a continuation that
-    // dies without a result must not file it as the run's report.
-    run.summary = null;
-    run.resultText = null;
+    // dies without a result must not file it as the run's report. Not a draft
+    // round's: its text never reached the summary, which is still the work's.
+    if (!draftRoundSettle(run)) {
+      run.summary = null;
+      run.resultText = null;
+    }
     run.lastActivityAt = Date.now();
     persist(true);
     const why: AccountTrouble = accountDecision === "switch" && accountLimit
@@ -14952,9 +14958,12 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     run.exitCode = null;
     run.error = null;
     // The refusal arrived as the result event's text; a continuation that
-    // dies without a result must not file it as the run's report.
-    run.summary = null;
-    run.resultText = null;
+    // dies without a result must not file it as the run's report. Not a draft
+    // round's: its text never reached the summary, which is still the work's.
+    if (!draftRoundSettle(run)) {
+      run.summary = null;
+      run.resultText = null;
+    }
     run.lastActivityAt = Date.now();
     pushProgress(run, RUNNER_STEP.contextCompacted(attempt, MAX_CONTEXT_RECOVERIES, overflow.context, overflow.window));
     persist(true);
