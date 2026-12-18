@@ -10,6 +10,7 @@
     { "key": "ai.plan", "locales": ["es"], "reason": "\"Plan\" is the Spanish word." },
     { "key": "ai.planFeatureFlashModel", "locales": "*", "reason": "DeepSeek V4 Flash is a model name." },
     { "key": "app.chat", "locales": ["de", "es", "it", "nl"], "reason": "\"Chat\" is the everyday loanword in these languages." },
+    { "key": "desktop.liveActivity.kind.chat", "locales": ["de"], "reason": "\"Chat\" is the everyday German loanword, as for app.chat." },
     { "key": "app.openclaw", "locales": "*", "reason": "OpenClaw is the product name." },
     { "key": "app.skills", "locales": ["de", "nl", "sv"], "reason": "\"Skills\" is the loanword these languages use for agent skills." },
     { "key": "app.store", "locales": ["de", "it"], "reason": "\"Store\" is the loanword in German and Italian." },
