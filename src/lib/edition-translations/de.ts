@@ -2455,7 +2455,7 @@ export const de: Record<string, string> = {
   "agentSpend.capMonthlyUsd": "Monatlich, USD",
   "agentSpend.capDailyCredits": "Täglich, Credits",
   "agentSpend.capMonthlyCredits": "Monatlich, Credits",
-  "agentSpend.capsHelper": "Modelle mit Ihren eigenen Schlüsseln unterliegen den USD-Limits, ClawBox AI den Credit-Limits. Lassen Sie ein Feld leer, wenn Sie kein Limit wünschen. Bei 80 % erhalten Sie eine Desktop-Mitteilung; bei 100 % wird der nächste Modellaufruf des Agenten abgelehnt, bis Sie das Limit erhöhen.",
+  "agentSpend.capsHelper": "Modelle mit Ihren eigenen Schlüsseln unterliegen den USD-Limits, ClawBox AI den Credit-Limits. Lassen Sie ein Feld leer, wenn Sie kein Limit wünschen. Bei 80 % erhalten Sie eine Desktop-Mitteilung; bei 100 % eines USD-Limits wird der nächste Modellaufruf des Agenten mit Ihren eigenen Schlüsseln (bei Hermes sein nächster Durchgang) abgelehnt, bis Sie das Limit erhöhen oder der Tag bzw. Monat endet. Modelle auf diesem Gerät werden nie abgelehnt, und nicht gemessene Ausgaben zählen nicht zum Limit.",
   "agentSpend.capsCreditsUnmeasured": "ClawBox-AI-Credits werden auf diesem Gerät nicht pro Agent gemessen, daher kann ein Credit-Limit einen Agenten noch nicht stoppen.",
   "agentSpend.capUsed": "{used} von {cap} ({percent} %)",
   "agentSpend.capReached": "Erreicht: Aufrufe werden abgelehnt",

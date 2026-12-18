@@ -10,7 +10,7 @@ const table: Record<string, string> = {
   "agentSpend.capReached": "Reached: calls refused",
   "agentSpend.capUsed": "{used} of {cap} ({percent}%)",
   "agentSpend.capsCreditsUnmeasured": "ClawBox AI credits are not measured per agent on this box, so a credit cap cannot stop an agent yet.",
-  "agentSpend.capsHelper": "Models on your own keys are held to the USD caps, ClawBox AI to the credit caps. Leave a field empty for no cap. At 80% you get a desktop notice; at 100% the agent's next model call is refused until you raise the cap.",
+  "agentSpend.capsHelper": "Models on your own keys are held to the USD caps, ClawBox AI to the credit caps. Leave a field empty for no cap. At 80% you get a desktop notice; at 100% of a USD cap the agent's next model call on your own keys (on Hermes, its next turn) is refused until you raise the cap or the day or month ends. Models on this box are never refused, and spend that is not measured does not count toward a cap.",
   "agentSpend.capsTitle": "Caps",
   "agentSpend.clawaiNote": "ClawBox AI counts credits for your whole account, not per agent, so an agent's ClawBox AI credits show as not measured. Its calls and tokens are counted.",
   "agentSpend.colModel": "Model",

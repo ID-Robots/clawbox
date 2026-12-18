@@ -2467,7 +2467,7 @@ export const it: Record<string, string> = {
   "agentSpend.capMonthlyUsd": "Mensile, USD",
   "agentSpend.capDailyCredits": "Giornaliero, crediti",
   "agentSpend.capMonthlyCredits": "Mensile, crediti",
-  "agentSpend.capsHelper": "I modelli con le tue chiavi sono soggetti ai limiti in USD, ClawBox AI ai limiti in crediti. Lascia un campo vuoto per non porre limiti. All'80% ricevi un avviso sul desktop; al 100% la prossima chiamata a un modello dell'agente viene rifiutata finché non alzi il limite.",
+  "agentSpend.capsHelper": "I modelli con le tue chiavi sono soggetti ai limiti in USD, ClawBox AI ai limiti in crediti. Lascia un campo vuoto per non porre limiti. All'80% ricevi un avviso sul desktop; al 100% di un limite in USD la prossima chiamata dell'agente a un modello con le tue chiavi (su Hermes, il suo prossimo turno) viene rifiutata finché non alzi il limite o non finisce il giorno o il mese. I modelli su questo dispositivo non vengono mai rifiutati e la spesa non misurata non conta per il limite.",
   "agentSpend.capsCreditsUnmeasured": "I crediti ClawBox AI non sono misurati per agente su questo dispositivo, quindi un limite in crediti non può ancora fermare un agente.",
   "agentSpend.capUsed": "{used} su {cap} ({percent}%)",
   "agentSpend.capReached": "Raggiunto: chiamate rifiutate",

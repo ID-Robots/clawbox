@@ -2452,7 +2452,7 @@ export const sv: Record<string, string> = {
   "agentSpend.capMonthlyUsd": "Per månad, USD",
   "agentSpend.capDailyCredits": "Per dag, krediter",
   "agentSpend.capMonthlyCredits": "Per månad, krediter",
-  "agentSpend.capsHelper": "Modeller med dina egna nycklar omfattas av taken i USD, ClawBox AI av taken i krediter. Lämna ett fält tomt för inget tak. Vid 80 % får du en avisering på skrivbordet; vid 100 % nekas agentens nästa modellanrop tills du höjer taket.",
+  "agentSpend.capsHelper": "Modeller med dina egna nycklar omfattas av taken i USD, ClawBox AI av taken i krediter. Lämna ett fält tomt för inget tak. Vid 80 % får du en avisering på skrivbordet; vid 100 % av ett USD-tak nekas agentens nästa modellanrop med dina egna nycklar (på Hermes nästa tur) tills du höjer taket eller dagen eller månaden är slut. Modeller på den här enheten nekas aldrig, och kostnader som inte mäts räknas inte mot taket.",
   "agentSpend.capsCreditsUnmeasured": "ClawBox AI-krediter mäts inte per agent på den här enheten, så ett kredittak kan ännu inte stoppa en agent.",
   "agentSpend.capUsed": "{used} av {cap} ({percent} %)",
   "agentSpend.capReached": "Nått: anrop nekas",

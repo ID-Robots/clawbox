@@ -74,7 +74,8 @@ export function readHermesUsage(dbPath, sinceMs) {
         api_call_count AS calls, input_tokens AS input, output_tokens AS output,
         cache_read_tokens AS cacheRead, cache_write_tokens AS cacheWrite,
         first_seen AS firstSeen, last_seen AS lastSeen
-      FROM session_model_usage WHERE coalesce(last_seen, first_seen, 0) >= ?`).all(sinceMs / 1000);
+      FROM session_model_usage
+      WHERE coalesce(last_seen, first_seen) IS NULL OR coalesce(last_seen, first_seen) >= ?`).all(sinceMs / 1000);
   } finally {
     db.close();
   }

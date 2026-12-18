@@ -204,8 +204,11 @@ export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
       agentIds = all.map((a) => a.agentId);
       classifier = { clawaiProviders: new Set(), clawaiUrls: clawaiUrls() };
       const agents = existing(all);
+      // Open-ended: usage Hermes records while the scan runs (after nowMs)
+      // is still this period's, not a conversation that ran past the window.
+      const open = Number.MAX_SAFE_INTEGER;
       const windows = agents.length
-        ? await deps.runScan({ runtime, agents, windows: [today, { key: "month", startMs: periods.monthStartMs, endMs: nowMs }] })
+        ? await deps.runScan({ runtime, agents, windows: [{ ...today, endMs: open }, { key: "month", startMs: periods.monthStartMs, endMs: open }] })
         : {};
       todayWin = windows.today ?? { rows: [], notes: [], complete: true };
       monthWin = windows.month ?? { rows: [], notes: [], complete: true };

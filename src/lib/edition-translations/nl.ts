@@ -2456,7 +2456,7 @@ export const nl: Record<string, string> = {
   "agentSpend.capMonthlyUsd": "Per maand, USD",
   "agentSpend.capDailyCredits": "Per dag, credits",
   "agentSpend.capMonthlyCredits": "Per maand, credits",
-  "agentSpend.capsHelper": "Modellen op uw eigen sleutels vallen onder de USD-limieten, ClawBox AI onder de creditlimieten. Laat een veld leeg voor geen limiet. Bij 80% krijgt u een melding op het bureaublad; bij 100% wordt de volgende modelaanroep van de agent geweigerd tot u de limiet verhoogt.",
+  "agentSpend.capsHelper": "Modellen op uw eigen sleutels vallen onder de USD-limieten, ClawBox AI onder de creditlimieten. Laat een veld leeg voor geen limiet. Bij 80% krijgt u een melding op het bureaublad; bij 100% van een USD-limiet wordt de volgende modelaanroep van de agent op uw eigen sleutels (bij Hermes de volgende beurt) geweigerd tot u de limiet verhoogt of de dag of maand voorbij is. Modellen op dit apparaat worden nooit geweigerd, en uitgaven die niet gemeten worden tellen niet mee voor de limiet.",
   "agentSpend.capsCreditsUnmeasured": "ClawBox AI-credits worden op dit apparaat niet per agent gemeten, dus een creditlimiet kan een agent nog niet stoppen.",
   "agentSpend.capUsed": "{used} van {cap} ({percent}%)",
   "agentSpend.capReached": "Bereikt: aanroepen geweigerd",

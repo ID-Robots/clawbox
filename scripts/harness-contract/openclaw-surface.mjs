@@ -240,7 +240,11 @@ if (hookSetFiles.length === 1 && hookTableFiles.length === 0) {
   let vouched = true;
   const seen = new Set();
   const collect = (name, depth) => {
-    if (seen.has(name) || depth > 4) return;
+    if (seen.has(name)) return;
+    if (depth > 4) {
+      vouched = false;
+      return;
+    }
     seen.add(name);
     const table = tableOf(hookTableFiles[0], name);
     if (!table) {

@@ -10,7 +10,7 @@ const table: Record<string, string> = {
   "agentSpend.capReached": "Bereikt: aanroepen geweigerd",
   "agentSpend.capUsed": "{used} van {cap} ({percent}%)",
   "agentSpend.capsCreditsUnmeasured": "ClawBox AI-credits worden op dit apparaat niet per agent gemeten, dus een creditlimiet kan een agent nog niet stoppen.",
-  "agentSpend.capsHelper": "Modellen op uw eigen sleutels vallen onder de USD-limieten, ClawBox AI onder de creditlimieten. Laat een veld leeg voor geen limiet. Bij 80% krijgt u een melding op het bureaublad; bij 100% wordt de volgende modelaanroep van de agent geweigerd tot u de limiet verhoogt.",
+  "agentSpend.capsHelper": "Modellen op uw eigen sleutels vallen onder de USD-limieten, ClawBox AI onder de creditlimieten. Laat een veld leeg voor geen limiet. Bij 80% krijgt u een melding op het bureaublad; bij 100% van een USD-limiet wordt de volgende modelaanroep van de agent op uw eigen sleutels (bij Hermes de volgende beurt) geweigerd tot u de limiet verhoogt of de dag of maand voorbij is. Modellen op dit apparaat worden nooit geweigerd, en uitgaven die niet gemeten worden tellen niet mee voor de limiet.",
   "agentSpend.capsTitle": "Limieten",
   "agentSpend.clawaiNote": "ClawBox AI telt credits voor uw hele account, niet per agent, dus de ClawBox AI-credits van een agent worden als niet gemeten getoond. Zijn aanroepen en tokens worden wel geteld.",
   "agentSpend.colModel": "AI-model",

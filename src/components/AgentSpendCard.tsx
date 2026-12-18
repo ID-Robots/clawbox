@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { formatTokens, formatUsd, type AgentSpend, type SpendReport, type SpendRow, type SpendTotals } from "@/lib/agent-spend";
 import { CAP_FIELDS, NO_CAPS, formatCapAmount, type AgentCaps, type CapCheck, type CapField } from "@/lib/agent-spend-caps";
@@ -166,12 +166,13 @@ function CapsEditor({ agentId, caps, checks, onSaved, t }: {
                 name={`${agentId}-${f}`}
                 data-testid={`agent-spend-cap-${f}`}
                 value={drafts[f]}
+                disabled={status.kind === "saving"}
                 onChange={(e) => {
                   const value = e.target.value;
                   setDrafts((d) => ({ ...d, [f]: value }));
                   setStatus({ kind: "idle" });
                 }}
-                className="rounded-lg border border-[var(--border-subtle)] bg-transparent px-2 py-1 text-xs text-[var(--text-primary)]"
+                className="rounded-lg border border-[var(--border-subtle)] bg-transparent px-2 py-1 text-xs text-[var(--text-primary)] disabled:opacity-60"
               />
               {check && <CapState check={check} t={t} />}
             </label>
@@ -272,14 +273,21 @@ export default function AgentSpendCard() {
   const { t } = useT();
   const [response, setResponse] = useState<SpendResponse | null>(null);
   const [caps, setCaps] = useState<CapsResponse | null>(null);
+  // Bumped by a save: a caps read started before it must not undo it.
+  const capsGen = useRef(0);
 
   const loadCaps = useCallback(() => {
+    const gen = capsGen.current;
     fetch("/setup-api/ai-models/spend-caps", { cache: "no-store" })
       .then((res) => (res.ok ? (res.json() as Promise<CapsResponse>) : null))
       .then((body) => {
-        if (body && typeof body === "object" && body.caps) setCaps({ caps: body.caps, checks: body.checks ?? {} });
+        if (body && typeof body === "object" && body.caps && gen === capsGen.current) setCaps({ caps: body.caps, checks: body.checks ?? {} });
       })
       .catch(() => {});
+  }, []);
+  const onCapsSaved = useCallback((next: CapsResponse) => {
+    capsGen.current += 1;
+    setCaps(next);
   }, []);
 
   useEffect(() => {
@@ -323,7 +331,7 @@ export default function AgentSpendCard() {
           <p className="mt-2 text-xs text-[var(--text-muted)] leading-relaxed">
             {t("agentSpend.helper", { zone: report.timeZone })}
           </p>
-          {report.agents.map((agent) => <AgentBlock key={agent.agentId} agent={agent} caps={caps} onCapsSaved={setCaps} t={t} />)}
+          {report.agents.map((agent) => <AgentBlock key={agent.agentId} agent={agent} caps={caps} onCapsSaved={onCapsSaved} t={t} />)}
           {anyClawai && <p className="mt-3 text-[11px] text-[var(--text-muted)] leading-relaxed">{t("agentSpend.clawaiNote")}</p>}
           {!report.complete && (
             <p className="mt-2 text-[11px] text-amber-400 leading-relaxed" data-testid="agent-spend-partial">{t("agentSpend.partial")}</p>

@@ -121,6 +121,13 @@ def provider_of(home: Any) -> Tuple[str, str]:
     return provider, base_url
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect is an error here: urllib would re-send the bearer to wherever it points."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def ask_box(body: dict) -> Any:
     """POST /setup-api/ai-models/spend-caps/gate with the box's MCP bearer."""
     paths = _paths()
@@ -136,7 +143,8 @@ def ask_box(body: dict) -> Any:
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(request, timeout=ASK_TIMEOUT_S) as response:  # noqa: S310 - loopback, fixed path
+    opener = urllib.request.build_opener(_NoRedirect)
+    with opener.open(request, timeout=ASK_TIMEOUT_S) as response:  # noqa: S310 - loopback, fixed path
         return json.loads(response.read().decode("utf-8"))
 
 

@@ -10,7 +10,7 @@ const table: Record<string, string> = {
   "agentSpend.capReached": "到達: 呼び出しは拒否されます",
   "agentSpend.capUsed": "{cap} 中 {used}（{percent}%）",
   "agentSpend.capsCreditsUnmeasured": "この本体では ClawBox AI のクレジットをエージェントごとに計測していないため、クレジットの上限ではまだエージェントを止められません。",
-  "agentSpend.capsHelper": "ご自身のキーで使うモデルには USD の上限、ClawBox AI にはクレジットの上限が適用されます。上限を設けない場合は空欄のままにしてください。80% に達するとデスクトップに通知が届き、100% に達すると上限を引き上げるまでエージェントの次のモデル呼び出しは拒否されます。",
+  "agentSpend.capsHelper": "ご自身のキーで使うモデルには USD の上限、ClawBox AI にはクレジットの上限が適用されます。上限を設けない場合は空欄のままにしてください。80% に達するとデスクトップに通知が届き、USD の上限の 100% に達すると、上限を引き上げるか日または月が終わるまで、ご自身のキーでのエージェントの次のモデル呼び出し（Hermes では次のターン）は拒否されます。この本体上のモデルは拒否されず、計測されない利用分は上限に数えられません。",
   "agentSpend.capsTitle": "上限",
   "agentSpend.clawaiNote": "ClawBox AI のクレジットはエージェント単位ではなくアカウント全体で計上されるため、エージェントの ClawBox AI クレジットは「計測なし」と表示されます。呼び出し回数とトークンは集計されます。",
   "agentSpend.colModel": "モデル",

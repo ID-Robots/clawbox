@@ -217,6 +217,24 @@ describe("the scan: the runtimes' own records, read-only", () => {
     expect(rows).toEqual([]);
     expect(unplaced).toBe(1);
   });
+
+  it("Hermes: the database's no-time records reach that note, and usage recorded while the scan runs stays today's", () => {
+    const file = path.join(tmp, "state.db");
+    const db = new DatabaseSync(file);
+    db.exec(`CREATE TABLE session_model_usage (model TEXT, billing_provider TEXT, billing_base_url TEXT, api_call_count INTEGER, input_tokens INTEGER,
+      output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER, first_seen REAL, last_seen REAL)`);
+    const ins = db.prepare("INSERT INTO session_model_usage VALUES (?, 'anthropic', '', ?, ?, 0, 0, 0, ?, ?)");
+    ins.run("no-time", 1, 10, null, null);
+    // Began today; its last call landed after the reading's "now" was taken.
+    ins.run("claude-haiku-5-5", 2, 500, (DAY + 3_600_000) / 1000, (NOW + 5_000) / 1000);
+    db.close();
+    const out = scan({ runtime: "hermes", agents: [{ agentId: "default", dbPath: file }], windows: [
+      { key: "today", startMs: DAY, endMs: Number.MAX_SAFE_INTEGER },
+    ] }).windows.today;
+    expect(out.complete).toBe(false);
+    expect(out.notes).toEqual(["agent default: 1 usage record(s) without a time"]);
+    expect(out.rows).toEqual([expect.objectContaining({ model: "claude-haiku-5-5", calls: 2, input: 500, unmeasured: 0 })]);
+  });
 });
 
 describe("readAgentSpend", () => {
@@ -323,5 +341,17 @@ describe("readAgentSpend", () => {
     const report = await createAgentSpendReader(deps).readAgentSpend();
     expect(report.agents.map((a) => a.agentId)).toEqual(["default"]);
     expect(requests).toEqual([]);
+  });
+
+  it("Hermes: today and this month are open-ended, so usage recorded during the scan is not 'ran past the window'", async () => {
+    const home = mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "clawbox-spend-hermes-"));
+    try {
+      new DatabaseSync(path.join(home, "state.db")).close();
+      const { deps, requests } = fakeDeps("hermes", () => ({}));
+      await createAgentSpendReader({ ...deps, hermesHome: () => home }).readAgentSpend();
+      expect(requests[0].windows.map((w) => [w.key, w.endMs])).toEqual([["today", Number.MAX_SAFE_INTEGER], ["month", Number.MAX_SAFE_INTEGER]]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

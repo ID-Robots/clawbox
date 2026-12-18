@@ -158,7 +158,9 @@ print(json.dumps([agent_id_of("/srv/box/.hermes"), agent_id_of("/srv/box/.hermes
 
   it("ends a capped agent's turn with the reason, leaves an uncapped one alone, and lets a turn go when the box fails", () => {
     const out = py<Record<string, unknown>>(`
-import tempfile, os
+import tempfile, os, types
+# The profile's YAML through a stand-in loader: the host's python3 may have neither Hermes' nor PyYAML.
+sys.modules["hermes_yaml"] = types.SimpleNamespace(safe_load=lambda text: {"model": {"provider": "anthropic", "default": "claude-haiku-5-5"}})
 import clawbox_spend_cap as plugin
 from clawbox_spend_cap.spend_cap import Gate
 home = tempfile.mkdtemp()
@@ -201,6 +203,36 @@ open(os.path.join(home, "config.yaml"), "w").write("model: {}")
 print(json.dumps(list(provider_of(home)) + seen))
 `);
     expect(out).toEqual(["clawai", "https://proxy.example/api/ai", "hermes_yaml"]);
+  });
+
+  it("never follows a redirect with the bearer", () => {
+    const out = py<{ error: string; seen: Array<string | null> }>(`
+import os, threading, http.server
+seen = []
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        seen.append(self.headers.get("Authorization"))
+        self.send_response(302)
+        self.send_header("Location", "http://127.0.0.1:%d/elsewhere" % self.server.server_port)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+    do_GET = do_POST
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+os.environ["CLAWBOX_MCP_TOKEN"] = "a" * 32
+from clawbox_spend_cap import spend_cap
+spend_cap._paths = lambda: {"apiBase": "http://127.0.0.1:%d" % srv.server_port, "token": "/nonexistent"}
+try:
+    spend_cap.ask_box({"agentId": "default", "provider": "anthropic"})
+    error = ""
+except Exception as err:
+    error = type(err).__name__
+srv.shutdown()
+print(json.dumps({"error": error, "seen": seen}))
+`);
+    expect(out.error).toBe("HTTPError");
+    expect(out.seen).toEqual([`Bearer ${"a".repeat(32)}`]);
   });
 
   it("registers the pre_llm_call hook its manifest declares", () => {

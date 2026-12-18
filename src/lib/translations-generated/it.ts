@@ -10,7 +10,7 @@ const table: Record<string, string> = {
   "agentSpend.capReached": "Raggiunto: chiamate rifiutate",
   "agentSpend.capUsed": "{used} su {cap} ({percent}%)",
   "agentSpend.capsCreditsUnmeasured": "I crediti ClawBox AI non sono misurati per agente su questo dispositivo, quindi un limite in crediti non può ancora fermare un agente.",
-  "agentSpend.capsHelper": "I modelli con le tue chiavi sono soggetti ai limiti in USD, ClawBox AI ai limiti in crediti. Lascia un campo vuoto per non porre limiti. All'80% ricevi un avviso sul desktop; al 100% la prossima chiamata a un modello dell'agente viene rifiutata finché non alzi il limite.",
+  "agentSpend.capsHelper": "I modelli con le tue chiavi sono soggetti ai limiti in USD, ClawBox AI ai limiti in crediti. Lascia un campo vuoto per non porre limiti. All'80% ricevi un avviso sul desktop; al 100% di un limite in USD la prossima chiamata dell'agente a un modello con le tue chiavi (su Hermes, il suo prossimo turno) viene rifiutata finché non alzi il limite o non finisce il giorno o il mese. I modelli su questo dispositivo non vengono mai rifiutati e la spesa non misurata non conta per il limite.",
   "agentSpend.capsTitle": "Limiti",
   "agentSpend.clawaiNote": "ClawBox AI conta i crediti per l'intero account, non per agente, quindi i crediti ClawBox AI di un agente risultano non misurati. Le sue chiamate e i suoi token vengono conteggiati.",
   "agentSpend.colModel": "Modello",

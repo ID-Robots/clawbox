@@ -150,6 +150,49 @@ describe("AgentSpendCard", () => {
     });
   });
 
+  it("locks the caps while a save is pending", async () => {
+    let finish!: (r: Response) => void;
+    const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      init?.method === "PUT" ? new Promise<Response>((resolve) => { finish = resolve; }) : base(url, init));
+    render(<AgentSpendCard />);
+    const caps = await screen.findByTestId("agent-spend-caps-main");
+    fireEvent.change(within(caps).getByTestId("agent-spend-cap-dailyUsd"), { target: { value: "2" } });
+    fireEvent.click(within(caps).getByTestId("agent-spend-caps-save-main"));
+    await waitFor(() => expect(within(caps).getByTestId("agent-spend-cap-monthlyUsd")).toBeDisabled());
+    finish(new Response(JSON.stringify({ ...CAPS, caps: { main: { ...CAPS.caps.main, dailyUsd: 2 } }, checks: {} })));
+    await waitFor(() => expect(within(caps).getByRole("status")).toHaveTextContent("Caps saved."));
+    expect(within(caps).getByTestId("agent-spend-cap-monthlyUsd")).not.toBeDisabled();
+  });
+
+  it("does not let a caps read started before a save undo it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      let polled!: (r: Response) => void;
+      let gets = 0;
+      const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url === "/setup-api/ai-models/spend-caps" && !init?.method && ++gets === 2) {
+          return new Promise<Response>((resolve) => { polled = resolve; });
+        }
+        return base(url, init);
+      });
+      render(<AgentSpendCard />);
+      const caps = await screen.findByTestId("agent-spend-caps-main");
+      vi.advanceTimersByTime(60_000);
+      await waitFor(() => expect(gets).toBe(2));
+      fireEvent.change(within(caps).getByTestId("agent-spend-cap-dailyUsd"), { target: { value: "2" } });
+      fireEvent.click(within(caps).getByTestId("agent-spend-caps-save-main"));
+      await waitFor(() => expect(within(caps).getByRole("status")).toHaveTextContent("Caps saved."));
+      // The poll answers late, with the caps from before the save.
+      polled(new Response(JSON.stringify(CAPS)));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(within(caps).getByTestId("agent-spend-cap-dailyUsd")).toHaveValue(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("refuses a cap that is not a number above 0 before asking the box", async () => {
     render(<AgentSpendCard />);
     const caps = await screen.findByTestId("agent-spend-caps-main");

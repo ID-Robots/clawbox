@@ -2456,7 +2456,7 @@ export const ja: Record<string, string> = {
   "agentSpend.capMonthlyUsd": "1か月あたり、USD",
   "agentSpend.capDailyCredits": "1日あたり、クレジット",
   "agentSpend.capMonthlyCredits": "1か月あたり、クレジット",
-  "agentSpend.capsHelper": "ご自身のキーで使うモデルには USD の上限、ClawBox AI にはクレジットの上限が適用されます。上限を設けない場合は空欄のままにしてください。80% に達するとデスクトップに通知が届き、100% に達すると上限を引き上げるまでエージェントの次のモデル呼び出しは拒否されます。",
+  "agentSpend.capsHelper": "ご自身のキーで使うモデルには USD の上限、ClawBox AI にはクレジットの上限が適用されます。上限を設けない場合は空欄のままにしてください。80% に達するとデスクトップに通知が届き、USD の上限の 100% に達すると、上限を引き上げるか日または月が終わるまで、ご自身のキーでのエージェントの次のモデル呼び出し（Hermes では次のターン）は拒否されます。この本体上のモデルは拒否されず、計測されない利用分は上限に数えられません。",
   "agentSpend.capsCreditsUnmeasured": "この本体では ClawBox AI のクレジットをエージェントごとに計測していないため、クレジットの上限ではまだエージェントを止められません。",
   "agentSpend.capUsed": "{cap} 中 {used}（{percent}%）",
   "agentSpend.capReached": "到達: 呼び出しは拒否されます",

@@ -10,7 +10,7 @@ const table: Record<string, string> = {
   "agentSpend.capReached": "已达到：调用被拒绝",
   "agentSpend.capUsed": "{used} / {cap}（{percent}%）",
   "agentSpend.capsCreditsUnmeasured": "本设备不按代理计量 ClawBox AI 积分，因此积分上限暂时无法阻止代理。",
-  "agentSpend.capsHelper": "使用您自己密钥的模型受美元上限约束，ClawBox AI 受积分上限约束。留空表示不设上限。达到 80% 时您会收到桌面通知；达到 100% 时，代理的下一次模型调用将被拒绝，直到您提高上限。",
+  "agentSpend.capsHelper": "使用您自己密钥的模型受美元上限约束，ClawBox AI 受积分上限约束。留空表示不设上限。达到 80% 时您会收到桌面通知；达到美元上限的 100% 时，代理使用您自己密钥的下一次模型调用（在 Hermes 上为下一轮对话）将被拒绝，直到您提高上限或当天或当月结束。本设备上的模型永远不会被拒绝，未计量的花费不计入上限。",
   "agentSpend.capsTitle": "上限",
   "agentSpend.clawaiNote": "ClawBox AI 按整个账户计算积分，而不是按代理计算，因此代理的 ClawBox AI 积分显示为未计量。其调用次数和令牌会被计入。",
   "agentSpend.colModel": "模型",
