@@ -2819,9 +2819,9 @@ if _codex_refs or agents_models:
 #
 # Second, `channels.discord.dmPolicy: "allowlist"` can be an INTENTIONAL, owned
 # value rather than inherited drift. When the owner picks the allowlist over the
-# pairing default, a box-side guard re-applies it every 15 minutes; deleting it
-# on every boot made the two fight over the same key and cost a DM-allowlist
-# flap at two consecutive boots. So a discord `allowlist` is preserved here;
+# pairing default (ClawBox never writes it), deleting it on every boot undid
+# that choice at each start, and an owner who re-applies it fought the boot over
+# the same key. So a discord `allowlist` is preserved here;
 # legacy "open", "pairing" and any other shape are still removed, which keeps
 # older devices self-securing.
 channels = cfg.get("channels")
@@ -8836,7 +8836,6 @@ update_owns_box() {
 MEMORY_STATE="$CLAWBOX_ROOT/data/local-embeddings.state"
 MEMORY_REINDEX_LOG="$CLAWBOX_ROOT/data/memory-reindex.log"
 if [ -f "$MEMORY_STATE" ] && ! update_owns_box && grep -Eq '^reindex_pending=1$' "$MEMORY_STATE"; then
-  echo "  memory index rebuild owed: rebuilding before the gateway takes state (log: $MEMORY_REINDEX_LOG)"
   # 25 min, not the unit's full 30: the rebuild is one step of a long ExecStartPre
   # and systemd's TimeoutStartSec is the whole thing's budget, not this step's.
   # At equal values systemd SIGKILLs the pre-start at the deadline before `timeout`
@@ -8844,11 +8843,34 @@ if [ -f "$MEMORY_STATE" ] && ! update_owns_box && grep -Eq '^reindex_pending=1$'
   # rebuild took the gateway down with it instead of leaving it up and
   # fail-closed. The 5 minutes left over cover the rest of pre-start and the kill
   # window.
-  if timeout 1500 "$OPENCLAW_BIN" memory index --force >>"$MEMORY_REINDEX_LOG" 2>&1; then
-    sed -i 's/^reindex_pending=.*/reindex_pending=0/' "$MEMORY_STATE" 2>/dev/null || true
-    echo "  memory index rebuilt"
+  # And never past what the unit really allows: a unit without the raise (an x64
+  # PC installed before it, whose updates do not rewrite the unit, or a Jetson
+  # whose drop-in step failed) still kills ExecStartPre at 600 s, and a rebuild
+  # bounded past that would die with it on every restart while the marker stays
+  # set. Under a minute left, the marker stays set for a start that has room.
+  _mr_unit_s=0
+  for _mr_t in $(systemctl show "${CLAWBOX_GATEWAY_UNIT:-clawbox-gateway.service}" -p TimeoutStartUSec --value 2>/dev/null); do
+    if [ "$_mr_t" = infinity ]; then _mr_unit_s=86400
+    elif [[ "$_mr_t" =~ ^([0-9]+)(h|min|s)$ ]]; then
+      case "${BASH_REMATCH[2]}" in h) _mr_mul=3600 ;; min) _mr_mul=60 ;; *) _mr_mul=1 ;; esac
+      _mr_unit_s=$(( _mr_unit_s + 10#${BASH_REMATCH[1]} * _mr_mul ))
+    fi
+  done
+  [ "$_mr_unit_s" -gt 0 ] || _mr_unit_s=600
+  "${CLAWBOX_ELAPSED:-:}"
+  _mr_budget=$(( _mr_unit_s - 300 - ${CLAWBOX_PRESTART_ELAPSED_S:-0} ))
+  [ "$_mr_budget" -le 1500 ] || _mr_budget=1500
+  if [ "$_mr_budget" -lt 60 ]; then
+    echo "  memory index rebuild owed, but the gateway's ${_mr_unit_s}s start budget has no room for it; it stays pending for a later start"
   else
-    echo "  WARN: memory index rebuild failed; memory search stays fail-closed until the next attempt (log: $MEMORY_REINDEX_LOG)"
+    echo "  memory index rebuild owed: rebuilding before the gateway takes state (up to ${_mr_budget}s, log: $MEMORY_REINDEX_LOG)"
+    if ! timeout -k 10 "$_mr_budget" "${OPENCLAW_RETRY:-/usr/bin/env}" "$OPENCLAW_BIN" memory index --force </dev/null >>"$MEMORY_REINDEX_LOG" 2>&1; then
+      echo "  WARN: memory index rebuild failed; memory search stays fail-closed until the next attempt (log: $MEMORY_REINDEX_LOG)"
+    elif sed -i 's/^reindex_pending=.*/reindex_pending=0/' "$MEMORY_STATE" 2>/dev/null; then
+      echo "  memory index rebuilt"
+    else
+      echo "  WARN: memory index rebuilt, but reindex_pending could not be cleared in $MEMORY_STATE; the next start rebuilds it again"
+    fi
   fi
 fi
 LOCAL_EMBEDDINGS="$SCRIPT_DIR/ensure-local-embeddings.sh"

@@ -142,9 +142,8 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh channel security", () => {
     });
 
     it("preserves an owned discord allowlist policy", () => {
-      // An owner who picks the allowlist over the pairing default has it
-      // re-applied by a box-side guard every 15 minutes. Deleting it at boot
-      // made the boot script and that guard fight over the same key.
+      // An owner who picks the allowlist over the pairing default (ClawBox
+      // never writes it) had it deleted at every boot.
       const out = applyPolicy({
         channels: { discord: { enabled: true, dmPolicy: "allowlist", allowFrom: [OWNER] } },
       });

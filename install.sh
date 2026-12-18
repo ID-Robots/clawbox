@@ -15156,7 +15156,7 @@ CONF
   # A pending memory-index rebuild runs in the gateway's ExecStartPre and can
   # take several minutes on a Jetson; the unit's 10-minute default would kill
   # it mid-write, leaving the index half-foreign and the marker still set. The
-  # limit only matters while a rebuild is actually running.
+  # limit is the whole pre-start's; only a rebuild comes near it.
   cat > /etc/systemd/system/clawbox-gateway.service.d/30-memory-reindex.conf <<'CONF'
 [Service]
 # A pending memory-index rebuild runs in ExecStartPre and can take several

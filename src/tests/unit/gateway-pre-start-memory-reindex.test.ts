@@ -49,7 +49,13 @@ interface Outcome {
   calls: string;
 }
 
-function run(opts: { pending: "0" | "1"; updateOwnsBox?: boolean; binExit?: number }): Outcome {
+function run(opts: {
+  pending: "0" | "1";
+  updateOwnsBox?: boolean;
+  binExit?: number;
+  /** What `systemctl show -p TimeoutStartUSec --value` answers for the unit. */
+  unitTimeout?: string;
+}): Outcome {
   const bin = path.join(root, "openclaw-stub.sh");
   writeFileSync(bin, `#!/bin/sh\necho "$@" >> "${root}/data/calls.log"\nexit ${opts.binExit ?? 0}\n`);
   chmodSync(bin, 0o755);
@@ -60,6 +66,7 @@ function run(opts: { pending: "0" | "1"; updateOwnsBox?: boolean; binExit?: numb
 
   const program = [
     `update_owns_box() { return ${opts.updateOwnsBox ? 0 : 1}; }`,
+    `systemctl() { echo "${opts.unitTimeout ?? "30min"}"; }`,
     `CLAWBOX_ROOT="${root}"`,
     `OPENCLAW_BIN="${bin}"`,
     BLOCK,
@@ -83,6 +90,7 @@ describe.skipIf(!hasBash)("gateway-pre-start.sh memory index rebuild", () => {
     expect(out.calls).toBe("memory index --force");
     expect(out.pending).toBe("0");
     expect(out.stdout).toContain("memory index rebuilt");
+    expect(out.stdout).toContain("up to 1500s");
   });
 
   it("leaves a clean index untouched", () => {
@@ -104,13 +112,30 @@ describe.skipIf(!hasBash)("gateway-pre-start.sh memory index rebuild", () => {
     expect(out.pending).toBe("1");
     expect(out.stdout).toContain("WARN: memory index rebuild failed");
   });
+
+  it("bounds the rebuild by the unit's own budget when the unit never got the raise", () => {
+    // An x64 PC's updates do not rewrite its unit, and a Jetson's drop-in step
+    // can fail: such a unit still kills ExecStartPre at 600 s, so a 25-min bound
+    // would be killed with it on every restart while the marker stays set.
+    const out = run({ pending: "1", unitTimeout: "10min" });
+    expect(out.stdout).toContain("up to 300s");
+    expect(out.calls).toBe("memory index --force");
+    expect(out.pending).toBe("0");
+  });
+
+  it("leaves the rebuild to the post-start check when the unit's budget has no room", () => {
+    const out = run({ pending: "1", unitTimeout: "5min" });
+    expect(out.calls).toBe("");
+    expect(out.pending).toBe("1");
+    expect(out.stdout).toContain("stays pending for a later start");
+  });
   // systemd's TimeoutStartSec is the budget for the WHOLE ExecStartPre, and this
   // rebuild is one step of it. At equal values systemd SIGKILLs the pre-start at
   // the deadline before `timeout` can return 124, so the warn-and-continue path
   // never runs and a slow rebuild takes the gateway down instead of leaving it
   // up and fail-closed. The rebuild must therefore finish inside the budget.
   it("bounds the rebuild inside the unit's start budget", () => {
-    const mine = Number(/timeout (\d+) "\$OPENCLAW_BIN" memory index --force/.exec(BLOCK)?.[1]);
+    const mine = Number(/\|\| _mr_budget=(\d+)/.exec(BLOCK)?.[1]);
     expect(mine).toBeGreaterThan(0);
 
     // The Jetson unit gets its budget from install.sh's drop-in.
