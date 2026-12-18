@@ -249,7 +249,7 @@ export function leanSystemPrompt(opts = {}) {
     `- Open a page in the desktop browser: ${call("clawbox__browser_open", '"url": "https://..."')}.`,
     // Only while the Coding Agent's tools are offered (`opts.coding`, read by index.mjs).
     ...(opts.coding ? [
-      `- A task too big for you (coding, a real app, research, or the user asks for an agent): ${call("clawbox__coding_agent_run", '"task": "..."')}; set "provider" only if the user names one: "anthropic" (Claude), "openai" (Codex), "clawbox-ai". A cloud model does it in the background: say so and stop.`,
+      `- A task too big for you (coding, a real app, research, or the user asks for an agent): ${call("clawbox__coding_agent_run", '"task": "..."')}. If it must stay on this box (private, local), add "provider": "local"; else set "provider" only if the user names one: "anthropic" (Claude), "openai" (Codex), "clawbox-ai". It runs in the background: say so and stop.`,
       `- A coding run finished: ${call("clawbox__coding_agent_status", '"run_id": "run-..."')}, then tell the user what it built and in which folder. The run did the work: never build or create it again yourself.`,
     ] : []),
     "",

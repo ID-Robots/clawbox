@@ -173,15 +173,45 @@ export function getLlamaCppContextWindow(): number {
 export const HERMES_LLAMACPP_CONTEXT_WINDOW = 65536;
 
 /**
+ * The windows coding runs on the box's own engine hold the server at, by run
+ * (TASK-3660 P7): a Claude Code run needs MIN_LOCAL_CODING_CONTEXT_TOKENS, and
+ * the chat's own window (32k on OpenClaw) is too small for it. Kept on
+ * globalThis because the run's start and the engine's routes are separate
+ * bundles of one server; kept in memory on purpose, so a restart can never
+ * leave the box's window raised.
+ */
+const RAISED_KEY: unique symbol = Symbol.for("clawbox.llamacpp.raised-window");
+const raisedState = globalThis as typeof globalThis & { [RAISED_KEY]?: Map<string, number> };
+const raisedWindows = (): Map<string, number> => (raisedState[RAISED_KEY] ??= new Map());
+
+/** Hold llama-server at a window of at least `floor` tokens for `holder` (a run's id) until restoreLlamaCppWindow. */
+export function raiseLlamaCppWindow(holder: string, floor: number): void {
+  if (Number.isFinite(floor) && floor > 0) raisedWindows().set(holder, Math.floor(floor));
+}
+
+/** Let go of `holder`'s raise: with none left the window is the box's own again, which the next wake starts it at. */
+export function restoreLlamaCppWindow(holder: string): void {
+  raisedWindows().delete(holder);
+}
+
+/** The window the coding runs now hold the server at; 0 when none does. */
+export function getLlamaCppRaisedWindow(): number {
+  return Math.max(0, ...raisedWindows().values());
+}
+
+/**
  * The `--ctx-size` llama-server is started with: the same number OpenClaw is
  * told (getLlamaCppContextWindow), raised to Hermes' floor while Hermes is the
  * runtime. It used to be 0 when the variable was unset — "the model's trained
  * size", 128k for Gemma 4 — while OpenClaw was told the default, so the two
- * only agreed by coincidence.
+ * only agreed by coincidence. Raised further while a coding run on the box's
+ * own engine holds it (raiseLlamaCppWindow, TASK-3660 P7); a server at another
+ * size is restarted at this one by the next wake (retireMisfitLlamaCpp).
  */
 export function getLlamaCppServerContextSize(harness: Harness = "openclaw"): number {
   const contextWindow = getLlamaCppContextWindow();
-  return harness === "hermes" ? Math.max(contextWindow, HERMES_LLAMACPP_CONTEXT_WINDOW) : contextWindow;
+  const own = harness === "hermes" ? Math.max(contextWindow, HERMES_LLAMACPP_CONTEXT_WINDOW) : contextWindow;
+  return Math.max(own, getLlamaCppRaisedWindow());
 }
 
 /**

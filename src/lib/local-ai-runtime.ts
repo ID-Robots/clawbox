@@ -370,6 +370,9 @@ async function startOllamaIfNeeded(): Promise<void> {
   await startOllamaService();
 }
 
+/** How long a wake waits for another stream to end before restarting a server too small for its window. */
+const TOO_SMALL_WAIT_MS = 180_000;
+
 /** How long a retired llama-server may take to stop answering before the start goes ahead anyway. */
 const RETIRE_SETTLE_MS = 5_000;
 
@@ -389,18 +392,31 @@ const RETIRE_SETTLE_MS = 5_000;
  * Left alone when this cannot be decided or would cost a request: a window the
  * server does not report, a runtime answered only by default (the edition lock
  * mid-rewrite, an unreadable store — not proof of which runtime runs), and a
- * server another request is still streaming from (a counted use still waiting
- * for this wake is not one; the next wake repairs it). The
+ * server bigger than needed that another request is still streaming from (a
+ * counted use still waiting for this wake is not one; the next wake repairs
+ * it). One too small waits for that stream to end instead. The
  * stop is followed until the old server has stopped answering, so the start
  * does not find it still up and take it for the new one.
  */
 async function retireMisfitLlamaCpp(alias: string): Promise<void> {
-  if (runtimeStates.llamacpp.activeRequests > runtimeStates.llamacpp.waking) return;
+  const streaming = () => runtimeStates.llamacpp.activeRequests > runtimeStates.llamacpp.waking;
   const { active: harness, defaulted } = await getActiveHarnessSource();
   if (defaulted) return;
   const spec = getLlamaCppLaunchSpec(alias, harness);
-  const served = await queryLlamaCppServedContext(spec.baseUrl);
+  let served = await queryLlamaCppServedContext(spec.baseUrl);
   if (served === null || served === spec.contextWindow) return;
+  if (streaming()) {
+    // A server too BIG for the window is left to the next wake. One too SMALL
+    // cannot serve this request — a coding run that raised the window
+    // (TASK-3660 P7) would run on the chat's 32k — so the wake waits for the
+    // other stream to end (never cutting it), then restarts the server.
+    if (served > spec.contextWindow) return;
+    const until = Date.now() + TOO_SMALL_WAIT_MS;
+    while (streaming() && Date.now() < until) await sleep(250);
+    if (streaming()) return;
+    served = await queryLlamaCppServedContext(spec.baseUrl);
+    if (served === null || served === spec.contextWindow) return;
+  }
   console.log(
     `[local-ai] llama.cpp serves a ${served}-token window and ${harness} runs it at ${spec.contextWindow}; restarting it`,
   );

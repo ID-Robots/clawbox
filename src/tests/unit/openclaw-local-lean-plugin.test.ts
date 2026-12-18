@@ -117,9 +117,9 @@ describe("the prompt build answer", () => {
     expect(direct).toContain('call clawbox__coding_agent_status with {"run_id": ');
     expect(direct).not.toContain("code_project_init");
     // Any provider the owner has connected, named only when the user names one —
-    // never the box's own engine, which is this model.
+    // and the box's own engine when the user wants the work kept on the box (TASK-3660 P7).
     for (const provider of ['"anthropic"', '"openai"', '"clawbox-ai"']) expect(direct).toContain(provider);
-    expect(direct).not.toContain('"local"');
+    expect(direct).toContain('If it must stay on this box (private, local), add "provider": "local"');
     expect(leanSystemPrompt({ coding: true, language: "bg", workspaceDir: "/home/clawbox/.openclaw/workspace" }).length).toBeLessThan(2_000);
   });
 

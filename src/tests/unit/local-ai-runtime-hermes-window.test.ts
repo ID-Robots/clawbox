@@ -149,6 +149,21 @@ describe("the llama.cpp wake on a Hermes box", () => {
     runtime.endLocalAiUse("llamacpp");
   });
 
+  it("waits for another stream to end, then restarts a server too small for the window (TASK-3660 P7)", async () => {
+    getActiveHarnessMock.mockResolvedValue("hermes");
+    servedContextMock.mockResolvedValueOnce(32768).mockResolvedValueOnce(32768).mockResolvedValue(null);
+    vi.resetModules();
+    const runtime = await import("@/lib/local-ai-runtime");
+    const epoch = runtime.beginLocalAiUse("llamacpp");
+    const wake = runtime.ensureLocalAiReady("llamacpp");
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    // The other stream is still being read: nothing is cut.
+    expect(stopLlamaCppServerMock).not.toHaveBeenCalled();
+    runtime.endLocalAiUse("llamacpp", epoch);
+    await wake;
+    expect(calls).toEqual(["stop", "start"]);
+  });
+
   it("still restarts it for a proxied wake, whose own use is counted before the wake (TASK-3660)", async () => {
     getActiveHarnessMock.mockResolvedValue("hermes");
     servedContextMock.mockResolvedValueOnce(32768).mockResolvedValue(null);
@@ -201,9 +216,9 @@ describe("the llama.cpp wake on a Hermes box", () => {
     runtime.endLocalAiUse("llamacpp");
 
     // None of them is still counted as waiting: a stream another request
-    // reads from a misfit server is left alone by the next wake.
+    // reads from a server bigger than the window is left alone by the next wake.
     calls.length = 0;
-    servedContextMock.mockResolvedValueOnce(32768);
+    servedContextMock.mockResolvedValueOnce(131072);
     runtime.beginLocalAiUse("llamacpp");
     await runtime.ensureLocalAiReady("llamacpp");
     expect(stopLlamaCppServerMock).toHaveBeenCalledTimes(1);

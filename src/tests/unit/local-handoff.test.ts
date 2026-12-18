@@ -134,9 +134,10 @@ describe("which model answered the turn that called the tool (TASK-3660 P2)", ()
 
 describe("the provider a hand-off runs on", () => {
   const ready = (ids: string[]) => (id: string) => ids.includes(id);
-  it("is the one the user named, never local", () => {
+  it("is the one the user named, the box's own engine too (TASK-3660 P7)", () => {
     expect(pickHandoffProvider("openai", "clawbox-ai", ready([]))).toBe("openai");
-    expect(pickHandoffProvider("local", "clawbox-ai", ready(["clawbox-ai", "local"]))).toBe("clawbox-ai");
+    expect(pickHandoffProvider("local", "clawbox-ai", ready(["clawbox-ai", "local"]))).toBe("local");
+    expect(pickHandoffProvider("local", "anthropic", ready(["anthropic"]))).toBe("local");
   });
   it("else the owner's default when it is a ready cloud provider, else the first ready cloud provider", () => {
     expect(pickHandoffProvider(undefined, "anthropic", ready(["clawbox-ai", "anthropic"]))).toBe("anthropic");
@@ -191,9 +192,14 @@ describe("settleLocalHandoff", () => {
     }
   });
 
-  it("drops a model that came with no provider the user named", async () => {
-    const answer = await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: "local", model: "local-engine" });
-    expect(answer).toMatchObject({ ok: true, provider: "clawbox-ai", model: undefined });
+  it("runs a hand-off that asks for \"local\" on the box's own engine, never on a cloud provider (TASK-3660 P7)", async () => {
+    coding.ready = new Set(["clawbox-ai", "local"]);
+    const answer = await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: "local", model: undefined });
+    expect(answer).toMatchObject({ ok: true, provider: "local", directory: path.join(coding.base, "build-a-one-page-app") });
+    // The engine not ready is the engine's refusal, not a cloud run instead.
+    coding.ready = new Set(["clawbox-ai"]);
+    expect(await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: "local", model: undefined }))
+      .toEqual({ ok: false, error: "local needs a sign-in.", code: "not_ready" });
   });
 
   it("refuses in words the model can relay when no cloud provider is ready, and makes no folder", async () => {
@@ -220,6 +226,8 @@ describe("settleLocalHandoff", () => {
     coding.ready = new Set(["local"]);
     expect(await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: undefined, resumeRunId: "run-local" })).toEqual(refused);
     expect(LOCAL_RESUME_TEXT).toMatch(/cannot be continued from this chat.*new task.*Coding Agent app/);
+    // Asked for on the box's own engine, it continues there (TASK-3660 P7).
+    expect(await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: "local", model: undefined, resumeRunId: "run-local" })).toBeNull();
     // A resume of a cloud run keeps inheriting its provider, as it did.
     expect(await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: "claude-opus-5-5", resumeRunId: "run-cloud" })).toBeNull();
     expect(fs.readdirSync(coding.base)).toEqual([]);

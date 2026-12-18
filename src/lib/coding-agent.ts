@@ -182,7 +182,8 @@ import {
 // The local-only AI lock (TASK-2501), read by its stored value and FAILING
 // CLOSED, and the box's own engine a `local` run answers from (PR-E).
 import { cloudAiLockOn } from "@/lib/feature-engine";
-import { localCodingEngine } from "@/lib/local-anthropic-route";
+import { localCodingEngine, MIN_LOCAL_CODING_CONTEXT_TOKENS } from "@/lib/local-anthropic-route";
+import { raiseLlamaCppWindow, restoreLlamaCppWindow } from "@/lib/llamacpp";
 import { getLocalAiProxyRootUrl } from "@/lib/local-ai-proxy-url";
 import { getAnthropicConnection, verifyAnthropicKey, type AnthropicSource } from "@/lib/coding-anthropic";
 import {
@@ -4841,8 +4842,9 @@ async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider:
     // round trip at most once a minute.
     probeSystemdRun(),
     // The box's own engine, for `local` (TASK-2501 PR-E): a store read, and
-    // for an Ollama model one `show` — no inference.
-    localCodingEngine(),
+    // for an Ollama model one `show` — no inference. As a run would use it: its
+    // llama.cpp window is raised for the run (TASK-3660 P7).
+    localCodingEngine({ forRun: true }),
   ]);
   const claudeInstalled = claudePath !== null;
   const capabilityDropAvailable = setprivPath !== null;
@@ -5121,7 +5123,7 @@ async function assertProviderReady(provider: CodingProvider): Promise<void> {
     throw Object.assign(new CodingAgentError("not_ready", lockedProviderRefusal(provider)), { code: CLOUD_AI_LOCKED_CODE });
   }
   if (runsOnLocalEngine(provider)) {
-    const engine = await localCodingEngine();
+    const engine = await localCodingEngine({ forRun: true });
     if (!engine.ok) throw new CodingAgentError("not_ready", engine.error);
     return;
   }
@@ -6635,6 +6637,8 @@ function reattach(run: CodingRun, tools: SpawnTools): void {
   // tail (`followStream`) is what moves the clock from now on.
   run.lastActivityAt = Date.now();
   const state = detachedState(run, tools, false);
+  // Held again by this server, which did not see it start (TASK-3660 P7).
+  if (runsOnLocalEngine(run.provider)) raiseLlamaCppWindow(run.id, MIN_LOCAL_CODING_CONTEXT_TOKENS);
   live.set(run.id, state);
   if (!unscrubbableChecker(run)) followStream(run, state);
   // What its hook handed over while no server was watching.
@@ -14457,6 +14461,8 @@ export async function armAnthropicAccounts(): Promise<void> {
 }
 
 function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): void {
+  // The engine's window is the box's own again (TASK-3660 P7); a respawn below raises it once more.
+  restoreLlamaCppWindow(run.id);
   // The process is gone and its hook with it: what the hook handed over is
   // recorded, the rest is queued again for the next start (settleRunInbox),
   // and the inbox goes — a respawn makes a fresh one.
@@ -15610,6 +15616,10 @@ function spawnRun(
     stderr: "",
   };
   state.timeout.unref();
+  // A run on the box's own engine holds llama.cpp at the window Claude Code
+  // needs, for its length (TASK-3660 P7): the next request to the engine
+  // restarts the server at it. finishRun puts the box's own window back.
+  if (runsOnLocalEngine(run.provider)) raiseLlamaCppWindow(run.id, MIN_LOCAL_CODING_CONTEXT_TOKENS);
   live.set(run.id, state);
   // Recorded now rather than derived at settle: by then the child object is the
   // only thing that still knows the group, and a leftover server has to be
@@ -16617,6 +16627,13 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       settings.generateImages = false;
       settings.generateAudio = false;
       settings.reviewPass = false;
+    }
+    // Nor does a run on the box's own engine (TASK-3660 P7): pictures, clips and
+    // the project's icon are drawn by ClawBox AI's cloud, and such a run's words
+    // stay on the box, as under the local-only AI lock.
+    if (runsOnLocalEngine(settings.provider)) {
+      settings.generateImages = false;
+      settings.generateAudio = false;
     }
     const run = newRunRecord({
       ...(queuedRunId ? { id: queuedRunId } : announcedId ? { id: announcedId } : {}),

@@ -11,10 +11,13 @@
  *    names none, or one that does not exist. Such a run gets a fresh folder in
  *    the owner's project folder, named from the task. A call from a cloud model
  *    keeps the refusal that makes it pick the project the user means.
- *  - ON WHAT. Never the box's own engine — that is the model handing off. The
- *    provider the user named wins (refused when it is not ready); otherwise the Coding Agent's default when it
- *    is a cloud provider and ready, else the first ready cloud provider. None
- *    ready is a refusal the model can relay.
+ *  - ON WHAT. The provider the user named wins (refused when it is not ready):
+ *    "local" is the box's own engine, Gemma on llama.cpp, run at a window of
+ *    MIN_LOCAL_CODING_CONTEXT_TOKENS for the run's length (TASK-3660 P7) and
+ *    never swapped for a cloud provider. Otherwise never the box's own engine —
+ *    that is the model handing off: the Coding Agent's default when it is a
+ *    cloud provider and ready, else the first ready cloud provider. None ready
+ *    is a refusal the model can relay.
  *
  * A resume keeps the folder of the run it continues and the provider it ran
  * on. A run on the box's own engine cannot be continued from this chat: its
@@ -44,7 +47,7 @@ export const NO_CLOUD_PROVIDER_TEXT =
   "No cloud model is ready for coding runs on this ClawBox: connect Claude, Codex or ClawBox AI in the Coding Agent app.";
 export const LOCAL_RESUME_CODE = "local_resume";
 export const LOCAL_RESUME_TEXT =
-  "That coding run ran on this ClawBox's own engine, so it cannot be continued from this chat. Start it as a new task (it then runs on a cloud model), or continue it in the Coding Agent app.";
+  "That coding run ran on this ClawBox's own engine, so it cannot be continued from this chat on a cloud model. Resume it with provider \"local\", start it as a new task, or continue it in the Coding Agent app.";
 
 /**
  * Where the chat runtimes' lean plugins leave, for each `coding_agent_run` call
@@ -125,6 +128,8 @@ export function pickHandoffProvider(
   ownerDefault: CodingProvider,
   ready: (id: CodingProvider) => boolean,
 ): CodingProvider | null {
+  // Asked for on the box's own engine: run there, never sent to a cloud provider (TASK-3660 P7).
+  if (named === "local") return "local";
   if (typeof named === "string" && (HANDOFF_PROVIDERS as readonly string[]).includes(named)) return named as CodingProvider;
   const order = HANDOFF_PROVIDERS.includes(ownerDefault) ? [ownerDefault, ...HANDOFF_PROVIDERS] : [...HANDOFF_PROVIDERS];
   return order.find(ready) ?? null;
@@ -169,7 +174,10 @@ export async function settleLocalHandoff(input: {
   const resumeRunId = typeof input.resumeRunId === "string" ? input.resumeRunId.trim() : "";
   if (resumeRunId) {
     // A run on the box's own engine: on any other provider its conversation is not there, so the run would fail.
-    if (getRun(resumeRunId)?.provider === "local") return { ok: false, error: LOCAL_RESUME_TEXT, code: LOCAL_RESUME_CODE };
+    // Asked for on that engine (TASK-3660 P7), it continues there, as it came.
+    if (getRun(resumeRunId)?.provider === "local") {
+      return input.provider === "local" ? null : { ok: false, error: LOCAL_RESUME_TEXT, code: LOCAL_RESUME_CODE };
+    }
     // A resume naming no provider keeps the one its run ran on.
     if (!namedProvider) return null;
   }

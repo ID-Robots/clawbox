@@ -256,9 +256,9 @@ def _tool_lines(names: dict[str, str]) -> list[str]:
     if "coding_agent_run" in names:
         lines.append(
             "- A task too big for you (coding, a real app, research, or the user asks for an agent): call "
-            f'{names["coding_agent_run"]} with {{"task": "..."}}; set "provider" only if the '
-            'user names one: "anthropic" (Claude), "openai" (Codex), "clawbox-ai". A cloud model does it in the '
-            "background: say so and stop.")
+            f'{names["coding_agent_run"]} with {{"task": "..."}}. If it must stay on this box (private, local), '
+            'add "provider": "local"; else set "provider" only if the user names one: "anthropic" (Claude), '
+            '"openai" (Codex), "clawbox-ai". It runs in the background: say so and stop.')
     if "coding_agent_status" in names:
         lines.append(f'- A coding run finished: call {names["coding_agent_status"]} with {{"run_id": "run-..."}}, '
                      "then tell the user what it built and in which folder. The run did the work: never build or "

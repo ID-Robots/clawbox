@@ -262,7 +262,8 @@ d("Hermes clawbox_local_lean middleware — the lean request", () => {
     expect(prompt).toContain("never build or create it again yourself");
     expect(prompt).toContain('call mcp__clawbox__coding_agent_status with {"run_id": ');
     for (const provider of ['"anthropic"', '"openai"', '"clawbox-ai"']) expect(prompt).toContain(provider);
-    expect(prompt).not.toContain('"local"');
+    // The box's own engine when the user wants the work kept on the box (TASK-3660 P7).
+    expect(prompt).toContain('If it must stay on this box (private, local), add "provider": "local"');
     expect(prompt.length).toBeLessThan(2_000);
   });
 
