@@ -225,18 +225,28 @@ export function wallMsOf(run, fallbackMs = null) {
 
 /**
  * One task's row in the report. `run` is the last record seen, `review` the
- * automatic review pass's record (or null), `diff` diffTrees' answer, `check`
+ * automatic review pass's record (or null), `checkers` its acceptance checker
+ * runs' records and `earlierReviews` the review passes before the last one
+ * (their tokens and wall time count in the totals, like the review's), `diff` diffTrees' answer, `check`
  * runCheck's. Accepted = the check passed and neither the run nor its review
  * pass was cut off by the bench (deadline, pause, lost polling, a queue that
  * never moved, the review's own deadline).
  */
-export function taskRow({ task, run = null, review = null, diff = null, check = null, timedOut = false, stoppedByBench = false, reviewStoppedByBench = false, seenFirstSignMs = null, fallbackWallMs = null, error = null, startError = null, queuedMs = null, pass = 1 }) {
+export function taskRow({ task, run = null, review = null, checkers = [], earlierReviews = [], diff = null, check = null, timedOut = false, stoppedByBench = false, reviewStoppedByBench = false, seenFirstSignMs = null, fallbackWallMs = null, error = null, startError = null, queuedMs = null, pass = 1 }) {
   const tokens = tokensOf(run);
   const reviewTokens = tokensOf(review);
   const reviewWall = review ? wallMsOf(review) : null;
   const wallMs = wallMsOf(run, fallbackWallMs);
-  const totalTokens = tokens?.total !== null && tokens?.total !== undefined
-    ? tokens.total + (reviewTokens?.total ?? 0)
+  // The acceptance checker runs (acceptanceOf = this run), and the review
+  // passes before the last one (one per fix round): their cost is the task's too.
+  // `checkers: null` — not read, or the list could not be read — leaves a run
+  // held to checks with its totals unknown; a run without them has none to read.
+  const costKnown = checkers !== null || !run?.acceptance;
+  const followUps = [...(checkers ?? []), ...earlierReviews];
+  const checkerTokens = followUps.reduce((a, c) => a + (tokensOf(c)?.total ?? 0), 0);
+  const checkerWall = followUps.reduce((a, c) => a + (wallMsOf(c) ?? 0), 0);
+  const totalTokens = costKnown && tokens?.total !== null && tokens?.total !== undefined
+    ? tokens.total + (reviewTokens?.total ?? 0) + checkerTokens
     : null;
   return {
     id: task.id,
@@ -258,7 +268,7 @@ export function taskRow({ task, run = null, review = null, diff = null, check = 
     provider: typeof run?.provider === "string" ? run.provider : null,
     model: typeof run?.model === "string" ? run.model : null,
     wallMs,
-    totalWallMs: wallMs !== null ? wallMs + (reviewWall ?? 0) : null,
+    totalWallMs: costKnown && wallMs !== null ? wallMs + (reviewWall ?? 0) + checkerWall : null,
     queuedMs,
     firstSignMs: run ? firstSignMs(run, seenFirstSignMs) : null,
     turns: num(run?.numTurns),
@@ -277,6 +287,29 @@ export function taskRow({ task, run = null, review = null, diff = null, check = 
     linesRemoved: diff?.linesRemoved ?? null,
     files: diff?.files?.map((f) => `${f.change === "added" ? "+" : f.change === "removed" ? "-" : "~"}${f.path}`) ?? [],
     error: startError ?? error ?? run?.error ?? null,
+    // Only for a run held to acceptance checks: a run without the record keeps today's row.
+    ...(run?.acceptance && typeof run.acceptance === "object" ? { acceptance: acceptanceOf(run.acceptance, checkers) } : {}),
+  };
+}
+
+/** What the acceptance checks came to on a row: the list, its results, the rounds and the checker runs' cost. */
+function acceptanceOf(a, checkers) {
+  // Unknown (the run list could not be read): no ids and no cost, never an empty list.
+  const known = checkers !== null;
+  const results = Array.isArray(a.results) ? a.results : [];
+  const count = (v) => results.filter((r) => r?.result === v).length;
+  return {
+    state: typeof a.state === "string" ? a.state : null,
+    given: a.given === true,
+    checks: Array.isArray(a.checks) ? a.checks.length : 0,
+    pass: count("pass"),
+    fail: count("fail"),
+    unverified: count("unverified"),
+    rounds: num(a.rounds) ?? 0,
+    fixRounds: num(a.fixRounds) ?? 0,
+    checkerRunIds: known ? checkers.map((c) => c.id ?? null).filter(Boolean) : null,
+    checkerTokens: known && checkers.length ? checkers.reduce((t, c) => t + (tokensOf(c)?.total ?? 0), 0) : null,
+    checkerWallMs: known && checkers.length ? checkers.reduce((t, c) => t + (wallMsOf(c) ?? 0), 0) : null,
   };
 }
 
@@ -297,6 +330,12 @@ export function summarize(rows) {
     totalTokens: tokenRows.length ? tokenRows.reduce((a, r) => a + r.totalTokens, 0) : null,
     tokensKnownFor: tokenRows.length,
     linesChanged: list.reduce((a, r) => a + (r.linesAdded ?? 0) + (r.linesRemoved ?? 0), 0),
+    // Only when a row was held to acceptance checks: a set without them keeps today's summary.
+    ...(list.some((r) => r.acceptance) ? {
+      tasksChecked: list.filter((r) => (r.acceptance?.rounds ?? 0) > 0).length,
+      checksFailedAtEnd: list.filter((r) => r.acceptance?.state === "failed").length,
+      acceptanceFixRounds: list.reduce((a, r) => a + (r.acceptance?.fixRounds ?? 0), 0),
+    } : {}),
   };
 }
 

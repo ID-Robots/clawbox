@@ -263,31 +263,46 @@ describe("applyTrialRelogin (TASK-3569)", () => {
     vi.spyOn(fsp, "stat").mockResolvedValue({} as fs.Stats);
     await applyTrialClaim(parseTrialClaim(raw(), NOW)!, NOW);
     const claimed = store.get(TRIAL_RECORD_KEY) as Record<string, unknown>;
-    await expect(consumeTrialLoginToken(TOKEN, NOW + 1)).resolves.toBe(true);
+    await expect(consumeTrialLoginToken(TOKEN, NOW + 1)).resolves.toBe("first");
     await expect(consumeTrialLoginToken(FRESH, NOW + 2)).resolves.toBe(false);
 
-    await expect(applyTrialRelogin(fresh())).resolves.toBe("stored");
+    await expect(applyTrialRelogin(fresh(), NOW + 2)).resolves.toBe("stored");
     expect(store.get(TRIAL_RECORD_KEY)).toEqual({ ...claimed, loginTokenSha256: sha256Hex(FRESH), loginTokenExpiresAt: new Date(NOW + 120_000).toISOString() });
     expect(store.has("trial_login_used_at")).toBe(false);
     expect(store.get(TRIAL_PASSWORD_PENDING_KEY)).toBe(true);
     expect(JSON.stringify([...store.entries()])).not.toContain(FRESH);
     // The spent token stays spent; the fresh one signs in once, by the same path.
     await expect(consumeTrialLoginToken(TOKEN, NOW + 3)).resolves.toBe(false);
-    await expect(consumeTrialLoginToken(FRESH, NOW + 4)).resolves.toBe(true);
+    await expect(consumeTrialLoginToken(FRESH, NOW + 4)).resolves.toBe("again");
     await expect(consumeTrialLoginToken(FRESH, NOW + 5)).resolves.toBe(false);
+    // TASK-3657's rules hold for a re-login too: the same token again opens nothing, a replaced one never reopens.
+    await expect(applyTrialRelogin(fresh(), NOW + 6)).resolves.toBe("stored");
+    await expect(consumeTrialLoginToken(FRESH, NOW + 7)).resolves.toBe(false);
+    await expect(applyTrialRelogin(fresh({ loginToken: TOKEN }), NOW + 8)).resolves.toBe("stale_login_hash");
+    await expect(consumeTrialLoginToken(TOKEN, NOW + 9)).resolves.toBe(false);
+  });
+
+  it("takes a fresh login after the claim's link expired unused", async () => {
+    vi.spyOn(fsp, "stat").mockResolvedValue({} as fs.Stats);
+    await applyTrialClaim(parseTrialClaim(raw(), NOW)!, NOW);
+    const later = Date.parse(String((store.get(TRIAL_RECORD_KEY) as Record<string, unknown>).loginTokenExpiresAt)) + 60_000;
+    await expect(consumeTrialLoginToken(TOKEN, later)).resolves.toBe(false);
+    await expect(applyTrialRelogin(fresh({ loginTokenExpiresAt: new Date(later + 120_000).toISOString() }), later)).resolves.toBe("stored");
+    await expect(consumeTrialLoginToken(FRESH, later + 1)).resolves.toBe("first");
+    await expect(consumeTrialLoginToken(FRESH, later + 2)).resolves.toBe(false);
   });
 
   it("stores nothing once the owner has a password, for another claim, or on a box without one", async () => {
     vi.spyOn(fsp, "stat").mockResolvedValue({} as fs.Stats);
-    await expect(applyTrialRelogin(fresh())).resolves.toBe("not_claimed");
+    await expect(applyTrialRelogin(fresh(), NOW)).resolves.toBe("not_claimed");
     expect(store.size).toBe(0);
     await applyTrialClaim(parseTrialClaim(raw(), NOW)!, NOW);
     await consumeTrialLoginToken(TOKEN, NOW + 1);
     store.set("password_configured_at", new Date(NOW + 60_000).toISOString());
     const before = { record: store.get(TRIAL_RECORD_KEY), used: store.get("trial_login_used_at") };
-    await expect(applyTrialRelogin(fresh())).resolves.toBe("password_set");
+    await expect(applyTrialRelogin(fresh(), NOW + 2)).resolves.toBe("password_set");
     store.delete("password_configured_at");
-    await expect(applyTrialRelogin(fresh({ claimId: "claim_2" }))).resolves.toBe("claim_mismatch");
+    await expect(applyTrialRelogin(fresh({ claimId: "claim_2" }), NOW + 2)).resolves.toBe("claim_mismatch");
     expect({ record: store.get(TRIAL_RECORD_KEY), used: store.get("trial_login_used_at") }).toEqual(before);
     expect(before.used).toEqual(expect.any(String));
     await expect(consumeTrialLoginToken(FRESH, NOW + 2)).resolves.toBe(false);
@@ -349,7 +364,7 @@ describe("consumeTrialLoginToken", () => {
     await expect(consumeTrialLoginToken(TOKEN, NOW + 1)).resolves.toBe(false);
     expect(store.has("trial_login_used_at")).toBe(false);
     unreadable.clear();
-    await expect(consumeTrialLoginToken(TOKEN, NOW + 2)).resolves.toBe(true);
+    await expect(consumeTrialLoginToken(TOKEN, NOW + 2)).resolves.toBe("first");
     await expect(consumeTrialLoginToken(TOKEN, NOW + 3)).resolves.toBe(false);
   });
 });

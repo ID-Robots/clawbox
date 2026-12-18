@@ -10,6 +10,8 @@ import { holdsResumableSession, isHeld, isLive, isSettled, type CodingPauseReaso
 import { pauseReasonText } from "@/lib/coding-pause-reason-copy";
 import { isPrPending, type PrState } from "@/lib/coding-pr-state";
 import type { Deliverable, DeliverableVerdict, RunAttempt } from "@/lib/coding-deliverable";
+import type { RunAcceptance } from "@/lib/coding-acceptance";
+import CodingRunAcceptance from "./CodingRunAcceptance";
 import type { FinishStepsRecord } from "@/lib/coding-finish-steps";
 import { foldReviewChecks, type ReviewLoop } from "@/lib/coding-review-state";
 import { FIX_CAP_REASON_KEYS, type FixRounds } from "@/lib/coding-fix-rounds";
@@ -73,6 +75,7 @@ import { copyToClipboard } from "@/lib/clipboard";
 import { taskTitle } from "@/lib/task-title";
 import { monotonicNow } from "@/lib/visible-interval";
 import type { AgentStatus, CodingProviderId, Effort, GitHubState } from "./CodingAgentSettingsPanel";
+import { CLAUDE_REPAIR_REASON_KEY } from "./CodingAgentSettingsPanel";
 import { CODING_PROVIDER_NAME_KEY } from "@/lib/coding-provider";
 import type { ModelRole } from "@/lib/coding-role-models";
 
@@ -173,6 +176,12 @@ interface Run {
   transcriptPath?: string | null;
   /** The run this one is the automatic review pass of, when it is one. */
   reviewOf?: string | null;
+  /** The run whose acceptance checks this one is the CHECKER of, when it is one. Absent on an older server. */
+  acceptanceOf?: string | null;
+  /** The checks that define done for this run and what its checker found
+   *  (src/lib/coding-acceptance.ts). Absent on an older server, null on a run
+   *  the feature was off for — and then nothing is drawn. */
+  acceptance?: RunAcceptance | null;
   /** The run whose pull request this one is a REVIEW ROUND of, when it is one. */
   reviewLoopOf?: string | null;
   /** Which round of that loop it is, 1-based. Absent on a run recorded before
@@ -292,6 +301,13 @@ const ARTIFACT_PREVIEW = 4;
 const CHANGED_FILES_PREVIEW = 6;
 const RUNS_PAGE = 10;
 const POLL_MS = 5_000;
+/**
+ * How long a timed status read (a tick of `load`) may stay out before it is
+ * given up. While one is out no tick starts another, so one the box never
+ * answered stopped every timed status read for good — the one after a failed
+ * `claude` repair's backoff included. As in CodingAgentSettingsPanel.tsx.
+ */
+const TIMED_READ_DEADLINE_MS = 30_000;
 /**
  * How often the LIVE poll re-asks whether a GitHub account is connected.
  * That read is `gh auth status` on the box — a process and a round trip to
@@ -751,13 +767,20 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     // wait for the slowest reader.
     const status = read("status", () => {
       const sentAt = Date.now();
-      return fetch("/setup-api/coding-agent/status", { cache: "no-store" }).then(async (s) => {
+      // A tick's read has a deadline (TIMED_READ_DEADLINE_MS); given up, it
+      // changes nothing on screen, and `read` lets the next tick ask again.
+      const abort = tick ? new AbortController() : null;
+      const deadline = abort ? setTimeout(() => abort.abort(), TIMED_READ_DEADLINE_MS) : undefined;
+      return fetch("/setup-api/coding-agent/status", { cache: "no-store", ...(abort ? { signal: abort.signal } : {}) }).then(async (s) => {
         // The window's "N ago"s and run clocks are the box's (src/lib/box-clock.ts),
         // and on its own page this is the read that says what that clock reads.
         noteBoxClock(s, sentAt);
         if (!s.ok) throw new Error("status");
-        setStatus(await s.json() as AppStatus);
-      });
+        const next = await s.json() as AppStatus;
+        if (abort?.signal.aborted) return;
+        setStatus(next);
+      }).catch((err: unknown) => { if (!abort?.signal.aborted) throw err; })
+        .finally(() => clearTimeout(deadline));
     });
     // A tick reads the settled runs SLIM — their progress lines and result
     // text emptied on the box (`?slim=1`, src/lib/coding-agent-slim.ts) —
@@ -935,14 +958,37 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   // window is open. Read on the live poll's beat until the flag is gone; a
   // hidden page waits for its visible edge. No flag (every physical box), no timer.
   const clawaiPending = status?.readiness?.clawaiPending === true;
+  // The same beat while the box installs a missing `claude` again by itself
+  // (TASK-3412): about a minute, and the line goes once it is back.
+  const claudeInstalling = status?.readiness?.claudeRepair?.state === "installing";
   useEffect(() => {
-    if (!clawaiPending) return;
+    if (!clawaiPending && !claudeInstalling) return;
     const id = setInterval(() => {
       if (document.visibilityState === "hidden") return;
       void load({ tick: true });
     }, POLL_MS);
     return () => clearInterval(id);
-  }, [clawaiPending, load]);
+  }, [clawaiPending, claudeInstalling, load]);
+  // After a failed attempt the box tries again on the first status read past
+  // `retryAt`, and nothing else reads an idle window: one read then, a beat
+  // late, on the box's clock (`retryAt` is the box's time). Each answer
+  // re-arms it, so what is left of a skew is waited out a beat at a time; a
+  // hidden page reads nothing and waits for its visible edge. A read that
+  // fails changes nothing and so re-arms nothing, that edge's read included:
+  // the beat goes on, hidden or not, until an answer replaces `claudeRepair`
+  // and this effect's cleanup clears that timer.
+  const claudeRepair = status?.readiness?.claudeRepair;
+  useEffect(() => {
+    if (claudeRepair?.state !== "failed") return;
+    let id: ReturnType<typeof setTimeout>;
+    const read = () => {
+      id = setTimeout(read, POLL_MS);
+      if (document.visibilityState === "hidden") return;
+      void load({ tick: true });
+    };
+    id = setTimeout(read, Math.max(claudeRepair.retryAt - boxNowMs(), 0) + POLL_MS);
+    return () => clearTimeout(id);
+  }, [claudeRepair, load]);
   // The clock the progress estimate reads. Held in state, ticking once a
   // second while a run is live (as the activity pill does), so the bar
   // moves between polls and render stays pure — a Date.now() in render
@@ -1073,6 +1119,24 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("codingAgent.harnessRetryFailed"));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /**
+   * The owner's Retry after the box failed to install a missing `claude`
+   * again (TASK-3412): a new attempt now rather than after the backoff.
+   */
+  const retryClaudeInstall = async () => {
+    setBusy("claude-install");
+    setError(null);
+    try {
+      const res = await fetch("/setup-api/coding-agent/claude-install", { method: "POST" });
+      if (!res.ok) throw new Error(t("codingAgent.claudeInstallRetryFailed"));
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("codingAgent.claudeInstallRetryFailed"));
     } finally {
       setBusy(null);
     }
@@ -1462,9 +1526,18 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     && (!clawaiOwn || readiness.problems.every((m) => clawaiOwn.includes(m)));
   // Only what is missing is ever listed, so a check carries only the words
   // for that.
+  // A missing `claude` the box failed to install again by itself says why,
+  // in place of a bare "missing" (TASK-3412).
+  const claudeRepairFailed = readiness?.claudeRepair?.state === "failed" ? readiness.claudeRepair : null;
   const checks: { label: string; ok: boolean; badText: string }[] = readiness
     ? [
-      { label: t("codingAgent.claudeCode"), ok: readiness.claudeInstalled, badText: t("codingAgent.missing") },
+      {
+        label: t("codingAgent.claudeCode"),
+        ok: readiness.claudeInstalled,
+        badText: claudeRepairFailed
+          ? t("codingAgent.claudeInstallFailed", { reason: t(CLAUDE_REPAIR_REASON_KEY[claudeRepairFailed.reason] ?? CLAUDE_REPAIR_REASON_KEY.installer) })
+          : t("codingAgent.missing"),
+      },
       { label: t("codingAgent.wrapper"), ok: readiness.wrapperInstalled, badText: t("codingAgent.missing") },
       { label: t("codingAgent.clawai"), ok: readiness.clawaiConnected, badText: t("codingAgent.notConnected") },
       // A row of its own rather than a line in `problems` alone, because this
@@ -1527,6 +1600,19 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
       : <span data-testid={testId} className={className}>{label}</span>;
   };
 
+  /**
+   * The title of a run the box started as another run's FOLLOW-UP — its
+   * automatic review pass, or the checker of its acceptance checks — whose
+   * task text is the box's own brief rather than anything the owner wrote.
+   * Null for every other run, which is titled by its task.
+   */
+  const followUpTitle = (run: Pick<Run, "reviewOf" | "acceptanceOf">): string | null =>
+    run.reviewOf
+      ? t("codingAgent.reviewPassTitle", { id: run.reviewOf })
+      : run.acceptanceOf
+        ? t("codingAgent.acceptanceCheckTitle", { id: run.acceptanceOf })
+        : null;
+
   /** Which run reviewed which: one pass over the list, read per row. */
   const reviewerOf = new Map<string, Run>();
   for (const r of runs) if (r.reviewOf) reviewerOf.set(r.reviewOf, r);
@@ -1537,6 +1623,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     return (
       <>
         {run.reviewOf && runChip(run.reviewOf, t("codingAgent.reviewOf", { id: run.reviewOf }), "coding-agent-review-of")}
+        {run.acceptanceOf && runChip(run.acceptanceOf, t("codingAgent.acceptanceCheckOf", { id: run.acceptanceOf }), "coding-agent-acceptance-of")}
         {run.reviewLoopOf && runChip(run.reviewLoopOf, run.reviewRound
           ? t("codingAgent.reviewLoopRoundOf", { round: run.reviewRound, id: run.reviewLoopOf })
           : t("codingAgent.reviewLoopOf", { id: run.reviewLoopOf }), "coding-agent-review-loop-of")}
@@ -1737,6 +1824,28 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
               : t("codingAgent.deliverableMissing", { reason: check.missing ?? "" })}
         </p>
       </div>
+    );
+  };
+
+  /**
+   * The checks that define done for the run and what its checker found
+   * (CodingRunAcceptance) — beside the deliverable, in both orders. Nothing
+   * for a run without a list record. A save re-reads the list.
+   */
+  const acceptanceCard = (run: Run) => {
+    if (!run.acceptance) return null;
+    const checkerId = run.acceptance.checkerRunId;
+    // Either list: a run and its checker that came in through Show older are in `olderRuns`.
+    const checker = checkerId ? runs.find((r) => r.id === checkerId) ?? olderRuns.find((r) => r.id === checkerId) ?? null : null;
+    return (
+      <CodingRunAcceptance
+        // One editor per run: an unsaved edit of one run's list never reaches another's.
+        key={run.id}
+        run={run}
+        checker={checker}
+        runChip={runChip}
+        onSaved={() => { void load(); }}
+      />
     );
   };
 
@@ -2100,7 +2209,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                 {prChip(run)}
               </div>
               <p className="text-xs text-[var(--text-primary)] mt-1 line-clamp-2 break-words">
-                {run.reviewOf ? t("codingAgent.reviewPassTitle", { id: run.reviewOf }) : firstLine(run.task, 120)}
+                {followUpTitle(run) ?? firstLine(run.task, 120)}
               </p>
               {/* One line under the task: what the run is doing NOW while it
                   works, its figures once it has stopped. */}
@@ -2205,7 +2314,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   const headerTitle = view.face === "settings"
     ? t("codingAgent.openSettings")
     : view.face === "run"
-      ? (view.run.reviewOf ? t("codingAgent.reviewPassTitle", { id: view.run.reviewOf }) : firstLine(view.run.task, 160))
+      ? (followUpTitle(view.run) ?? firstLine(view.run.task, 160))
       : view.face === "team"
         ? (view.team ? firstLine(view.team.goal, 160) : t("codingAgent.team.pageTitle"))
         : t("codingAgent.title");
@@ -2422,7 +2531,16 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
             <p className="min-w-0 text-xs text-[var(--text-primary)]" role="status">{t("ai.settingUp", { provider: t("codingAgent.clawai") })}</p>
           </div>
         )}
-        {readiness && !readiness.ready && !clawaiSettingUp && (() => {
+        {/* `claude` went missing and the box is installing it again by
+            itself (TASK-3412): the same calm line for that minute. Whatever
+            else is missing is named once it is done. */}
+        {readiness && !readiness.ready && !clawaiSettingUp && claudeInstalling && (
+          <div className={`mt-3 ${CARD_SURFACE} px-3 py-2 flex items-center gap-3`} data-testid="coding-agent-claude-installing">
+            <span className="material-symbols-rounded text-[var(--text-muted)] shrink-0 animate-spin" style={{ fontSize: 18 }} aria-hidden="true">progress_activity</span>
+            <p className="min-w-0 text-xs text-[var(--text-primary)]" role="status">{t("codingAgent.claudeInstalling")}</p>
+          </div>
+        )}
+        {readiness && !readiness.ready && !clawaiSettingUp && !claudeInstalling && (() => {
           const failing = checks.find((c) => !c.ok);
           const what = failing ? `${failing.label} · ${failing.badText}` : (readiness.problems[0] ?? "");
           return (
@@ -2450,6 +2568,19 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                     className={BTN_SECONDARY}
                   >
                     {busy === "harness-fault" ? t("codingAgent.harnessRetrying") : t("codingAgent.harnessRetry")}
+                  </button>
+                )}
+                {/* And the box's own install of a missing `claude`, which
+                    failed and waits to try again: Retry tries now. */}
+                {claudeRepairFailed && (
+                  <button
+                    type="button"
+                    onClick={() => void retryClaudeInstall()}
+                    disabled={busy === "claude-install"}
+                    data-testid="coding-agent-claude-retry"
+                    className={BTN_SECONDARY}
+                  >
+                    {busy === "claude-install" ? t("codingAgent.claudeInstallRetrying") : t("codingAgent.claudeInstallRetry")}
                   </button>
                 )}
                 <button
@@ -2689,8 +2820,9 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
           // own capped height, so showing all of them costs nothing.
           const activity = run.progress;
           const activityAt = run.progressAt?.length === run.progress.length ? run.progressAt : [];
-          const title = run.reviewOf ? t("codingAgent.reviewPassTitle", { id: run.reviewOf }) : firstLine(run.task, 160);
-          const fullTask = !run.reviewOf && run.task.trim() !== firstLine(run.task, 160) ? run.task : null;
+          const followUp = followUpTitle(run);
+          const title = followUp ?? firstLine(run.task, 160);
+          const fullTask = !followUp && run.task.trim() !== firstLine(run.task, 160) ? run.task : null;
           // The summary is the run's closing message, and that is markdown.
           // Drawn through the chat's renderer, which builds elements from
           // the text and never injects HTML — what lets agent-written words
@@ -2722,7 +2854,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
             : null;
           // The dialog: the rest of a long task, and the files the run was
           // given. A one-line task that was handed nothing draws neither.
-          const taskDialog = fullTask ?? (hasRunInputs(run.inputs) && !run.reviewOf ? run.task : null);
+          const taskDialog = fullTask ?? (hasRunInputs(run.inputs) && !followUp ? run.task : null);
           const pullRequestOpen = Boolean(run.pr && run.pr.phase !== "failed");
           const worktreeLine = Boolean(run.worktree && isSettled(run.status) && worktreeCardApplies(run.worktree, pullRequestOpen));
           const webApp = Boolean(project && (project.onDesktop || project.app?.port));
@@ -3087,11 +3219,13 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
 
               {/* 3 (settled). RESULT first among the outcome cards (the
                   2026-10-12 ruling): the run's closing message filed as
-                  Markdown, then the deliverable's verdict, the review loop
-                  and the pull request's CI with Fix CI. */}
+                  Markdown, then the deliverable's verdict and the
+                  acceptance checks, the review loop and the pull request's
+                  CI with Fix CI. */}
               {!working && summaryCard}
               {!working && run.finishSteps && <CodingRunFinishSteps record={run.finishSteps} />}
               {!working && deliverableCard(run)}
+              {!working && acceptanceCard(run)}
               {!working && reviewCard(run)}
               {!working && fixCapCard(run)}
               {!working && run.ci && (
@@ -3366,11 +3500,12 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                 />
               )}
 
-              {/* 10 (live). The review loop, the deliverable and the pull
-                  request's CI, where a run that is still going has them; then
-                  the evidence it has filed so far. */}
+              {/* 10 (live). The review loop, the deliverable, the acceptance
+                  checks and the pull request's CI, where a run that is still
+                  going has them; then the evidence it has filed so far. */}
               {working && run.finishSteps && <CodingRunFinishSteps record={run.finishSteps} />}
               {working && deliverableCard(run)}
+              {working && acceptanceCard(run)}
               {working && reviewCard(run)}
               {working && fixCapCard(run)}
               {working && run.ci && (

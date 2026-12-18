@@ -1306,6 +1306,138 @@ describe("closeRejected: a rejection with no attempt left", () => {
   });
 });
 
+/**
+ * TASK-3451: a task's acceptance record — the type a run carries — on the
+ * board: posted with the task while the owner's switch is on, null for a
+ * board from before the field, replaced only by the system, and kept through
+ * every reopen and hold, whichever attempt works to it.
+ */
+describe("a task's acceptance checks (TASK-3451)", () => {
+  type Acceptance = import("@/lib/coding-acceptance").RunAcceptance;
+  let acc: typeof import("@/lib/coding-acceptance");
+  beforeEach(async () => {
+    acc = await import("@/lib/coding-acceptance");
+  });
+  const listed = () => [
+    { id: "c1", text: "npm test passes", evidence: "test" as const, origin: "agent" as const },
+    { id: "c2", text: "index.html has a <title>", evidence: "file" as const, origin: "agent" as const },
+    { id: "c3", text: "curl / answers 200", evidence: "command" as const, origin: "agent" as const },
+  ];
+  const record = (): Acceptance => acc.newRunAcceptance(3, listed());
+
+  it("holds the record it was posted with — given, ready — and null when posted without one", () => {
+    const b = board();
+    const t1 = lib.postTask(b, PLANNER, { task_description: "Scaffold", acceptance: record() });
+    const t2 = lib.postTask(b, PLANNER, { task_description: "Wire" });
+    expect(t1.acceptance).toEqual({ ...record(), given: true, state: "ready" });
+    expect(t2.acceptance).toBeNull();
+    // Taken as the box writes it: a record that is not one is no list.
+    expect(lib.postTask(b, PLANNER, { task_description: "Odd", acceptance: { ...record(), state: "maybe" } as unknown as Acceptance }).acceptance).toBeNull();
+  });
+
+  it("reads a board from before the field — and a record the box did not write — as a task with no list", () => {
+    const b = board();
+    lib.postTask(b, PLANNER, { task_description: "Scaffold", acceptance: record() });
+    lib.postTask(b, PLANNER, { task_description: "Wire", acceptance: record() });
+    lib.saveBoard(b);
+    const file = path.join(root, "data", "coding-team", `${b.id}.json`);
+    const raw = JSON.parse(fs.readFileSync(file, "utf-8"));
+    delete raw.tasks[0].acceptance;
+    raw.tasks[1].acceptance.checks[0].id = "c7";
+    fs.writeFileSync(file, JSON.stringify(raw));
+    expect(lib.loadBoard(b.id)?.tasks.map((t) => t.acceptance)).toEqual([null, null]);
+    lib.postTask(b, PLANNER, { task_description: "Docs", acceptance: record() });
+    lib.saveBoard(b);
+    expect(lib.loadBoard(b.id)?.tasks[2].acceptance).toEqual(record());
+  });
+
+  it("is kept through a rejection, a CI or final-review re-offer, a stop's re-offer, a hold and a close", () => {
+    const b = board();
+    const kept = { ...record(), state: "failed" as const, rounds: 1, fixRounds: 1, results: [{ id: "c1", result: "fail" as const, evidence: "2 failed", checkedAt: 5 }] };
+    const step = (id: string, w: string) => {
+      lib.assignTask(b, SYSTEM, id, w);
+      lib.updateStatus(b, worker(w), id, "in_progress");
+    };
+    lib.postTask(b, PLANNER, { task_description: "Base", acceptance: kept });
+    lib.postTask(b, PLANNER, { task_description: "On top", depends_on: ["t1"], acceptance: kept });
+    step("t1", "run-aaaaaaaa");
+    lib.updateStatus(b, worker("run-aaaaaaaa"), "t1", "complete");
+    lib.reviewTask(b, REVIEWER, "t1", "rejected", "c1 failed");
+    expect(b.tasks[0].status).toBe("pending");
+    expect(b.tasks[0].acceptance).toEqual(kept);
+    step("t1", "run-bbbbbbbb");
+    lib.updateStatus(b, worker("run-bbbbbbbb"), "t1", "complete");
+    lib.reviewTask(b, REVIEWER, "t1", "accepted", "");
+    lib.reopenForCi(b, SYSTEM, "t1", "red");
+    expect(b.tasks[0].acceptance).toEqual(kept);
+    step("t1", "run-cccccccc");
+    lib.updateStatus(b, worker("run-cccccccc"), "t1", "complete");
+    lib.reviewTask(b, REVIEWER, "t1", "accepted", "");
+    step("t2", "run-dddddddd");
+    lib.holdTask(b, SYSTEM, "t2", "t1", "t1 was reopened");
+    expect(b.tasks[1].acceptance).toEqual(kept);
+    step("t2", "run-eeeeeeee");
+    lib.reopenAfterStop(b, SYSTEM, "t2", "paused too long");
+    expect(b.tasks[1].acceptance).toEqual(kept);
+    lib.recordFinalReview(b, REVIEWER, "rejected", "t1 is wrong");
+    lib.reopenForFinalReview(b, SYSTEM, "t1", "fix t1");
+    expect(b.tasks[0].acceptance).toEqual(kept);
+    step("t1", "run-ffffffff");
+    lib.updateStatus(b, worker("run-ffffffff"), "t1", "complete");
+    lib.reviewTask(b, REVIEWER, "t1", "rejected", "still wrong");
+    lib.closeRejected(b, SYSTEM, "t1");
+    expect(b.tasks[0].status).toBe("rejected");
+    expect(b.tasks[0].acceptance).toEqual(kept);
+  });
+
+  it("is replaced only by the system, only on a task that holds one, only with a record the box writes — with a note on the log", () => {
+    const b = board();
+    lib.postTask(b, PLANNER, { task_description: "Scaffold", acceptance: acc.newRunAcceptance(3, null) });
+    lib.postTask(b, PLANNER, { task_description: "Wire" });
+    const drafted = { ...acc.newRunAcceptance(3, null), checks: listed(), state: "ready" as const };
+    for (const who of [PLANNER, REVIEWER, OWNER, worker("run-aaaaaaaa")]) {
+      expect(() => lib.setTaskAcceptance(b, who, "t1", drafted)).toThrow(lib.BoardAccessError);
+    }
+    expect(() => lib.setTaskAcceptance(b, SYSTEM, "t2", drafted)).toThrow(/holds no acceptance checks/);
+    expect(() => lib.setTaskAcceptance(b, SYSTEM, "t1", { ...drafted, checkerRunId: "nobody" })).toThrow(/not one the box writes/);
+    lib.setTaskAcceptance(b, SYSTEM, "t1", drafted, "Task t1's worker drafted 3 acceptance checks.");
+    expect(b.tasks[0].acceptance).toEqual(drafted);
+    expect(b.log.at(-1)).toMatchObject({ type: "note", task_id: "t1", message: "Task t1's worker drafted 3 acceptance checks.", actor: SYSTEM });
+  });
+
+  it("closes a rejection that carries the round hook's stop in the same write: the board on disk never offers the task again", async () => {
+    const { TeamBus, validateMessage } = await import("@/lib/coding-team-bus");
+    const b = board();
+    const bus = new TeamBus(b);
+    lib.postTask(b, PLANNER, { task_description: "Scaffold", acceptance: record() });
+    lib.assignTask(b, SYSTEM, "t1", "run-aaaaaaaa");
+    lib.updateStatus(b, worker("run-aaaaaaaa"), "t1", "in_progress");
+    lib.updateStatus(b, worker("run-aaaaaaaa"), "t1", "complete");
+    // What a subscriber sees, and what is on disk, at the moment the review is delivered.
+    let seen: string | null = null;
+    bus.subscribe(() => { seen = lib.loadBoard(b.id)?.tasks[0].status ?? null; });
+    expect(validateMessage({ type: "review", task_id: "t1", verdict: "rejected", notes: "x", close: "yes" })).toMatch(/close/);
+    bus.send(REVIEWER, { type: "review", task_id: "t1", verdict: "rejected", notes: "c1 failed; no further attempt", close: true });
+    expect(seen).toBe("rejected");
+    expect(lib.loadBoard(b.id)?.tasks[0]).toMatchObject({ status: "rejected", assigned_to: null, review: { verdict: "rejected" } });
+  });
+
+  it("goes through the bus: a task message's record and the system's acceptance message are shape-checked first", async () => {
+    const { TeamBus, validateMessage } = await import("@/lib/coding-team-bus");
+    const b = board();
+    const bus = new TeamBus(b);
+    expect(validateMessage({ type: "task", task_description: "x", acceptance: { checks: [] } })).toMatch(/not an acceptance record/);
+    expect(validateMessage({ type: "acceptance", task_id: "t1", acceptance: null })).toMatch(/one the box writes/);
+    expect(validateMessage({ type: "acceptance", task_id: "t1", acceptance: record() })).toBeNull();
+    bus.send(PLANNER, { type: "task", task_description: "Scaffold", acceptance: record() });
+    const passed = { ...record(), state: "passed" as const, rounds: 1, checkedAt: 9, results: listed().map((c) => ({ id: c.id, result: "pass" as const, evidence: "ok", checkedAt: 9 })) };
+    const delivered = bus.send(SYSTEM, { type: "acceptance", task_id: "t1", acceptance: passed, note: "Task t1's acceptance checks: 3 passed." });
+    expect(delivered.task?.acceptance).toEqual(passed);
+    expect(() => bus.send(REVIEWER, { type: "acceptance", task_id: "t1", acceptance: passed })).toThrow(lib.BoardAccessError);
+    expect(b.log.filter((e) => e.type === "alert").map((e) => e.message)).toEqual([expect.stringMatching(/Refused acceptance from reviewer: Only the system/)]);
+  });
+});
+
 describe("the fix-round cap on a task (TASK-3448)", () => {
   /** A board with one task, done and waiting for its review, under `cap`. */
   function onReview(cap: number | undefined) {

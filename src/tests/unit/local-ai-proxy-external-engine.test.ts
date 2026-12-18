@@ -16,6 +16,7 @@ vi.mock("@/lib/local-ai-runtime", () => ({
   endLocalAiUse: vi.fn(),
   ensureLocalAiReady: vi.fn(async () => {}),
   getOllamaBaseUrl: vi.fn(() => "http://127.0.0.1:11434"),
+  renewLocalAiUse: vi.fn((_provider: string, epoch: number) => epoch),
 }));
 vi.mock("@/lib/llamacpp", () => ({ getLlamaCppBaseUrl: vi.fn(() => "http://127.0.0.1:8080/v1") }));
 vi.mock("@/lib/ollama-capabilities", () => ({ ollamaModelCanThink: vi.fn(async () => false) }));
@@ -58,7 +59,7 @@ describe("proxyLocalAiRequest with an external engine selected", () => {
     selected.mockResolvedValue(true);
     const res = await proxyLocalAiRequest(chat("embed"), "embed", ["models"]);
     expect(res.status).toBe(200);
-    expect(ensureLocalAiReady).toHaveBeenCalledWith("embed");
+    expect(ensureLocalAiReady).toHaveBeenCalledWith("embed", { counted: true });
   });
 });
 
@@ -66,6 +67,6 @@ describe("proxyLocalAiRequest with no external engine (the appliance default)", 
   it("wakes llama.cpp exactly as before", async () => {
     const res = await proxyLocalAiRequest(chat("llamacpp"), "llamacpp", ["models"]);
     expect(res.status).toBe(200);
-    expect(ensureLocalAiReady).toHaveBeenCalledWith("llamacpp");
+    expect(ensureLocalAiReady).toHaveBeenCalledWith("llamacpp", { counted: true });
   });
 });

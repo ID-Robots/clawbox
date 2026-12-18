@@ -51,6 +51,7 @@ function run({ cloudVm, userExists, journalGroup }: { cloudVm: boolean; userExis
   stub("getent", `[ "$2" = systemd-journal ] && exit ${journalGroup ? 0 : 2}; exit 2`);
   stub("usermod", "exit 0");
   stub("useradd", "exit 0");
+  stub("loginctl", "exit 0");
   const script = [
     "set -e",
     `CLAWBOX_USER=clawbox CLAWBOX_CLOUD_VM=${cloudVm ? 1 : 0}`,
@@ -80,6 +81,14 @@ describe("step_ensure_user and the journal (TASK-3179)", () => {
 
   it("leaves a box that is not a cloud VM as it was", () => {
     expect(run({ cloudVm: false, userExists: true, journalGroup: true }).filter((c) => c.startsWith("usermod"))).toEqual([]);
+  });
+
+  it("enables lingering on a cloud VM, so a coding run has a user manager to outlive the web server", () => {
+    expect(run({ cloudVm: true, userExists: true, journalGroup: true })).toContain("loginctl enable-linger clawbox");
+  });
+
+  it("leaves lingering alone on a box that is not a cloud VM", () => {
+    expect(run({ cloudVm: false, userExists: true, journalGroup: true }).filter((c) => c.startsWith("loginctl"))).toEqual([]);
   });
 
   it("does nothing where the system has no systemd-journal group", () => {

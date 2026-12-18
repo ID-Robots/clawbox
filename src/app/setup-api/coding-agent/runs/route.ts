@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { clearFinishedRuns, getRun, listOlderRuns, listRuns, MAX_WAIT_MS, transcriptPath, waitForRun } from "@/lib/coding-agent";
+import { clearFinishedRuns, getRun, listOlderRuns, listRuns, MAX_WAIT_MS, runChainOpen, transcriptPath, waitForRun } from "@/lib/coding-agent";
 import { listArtifacts } from "@/lib/coding-agent-artifacts";
 import { runSummaryLine, slimRun } from "@/lib/coding-agent-slim";
 import { listCodingStarts } from "@/lib/coding-run-starts";
@@ -18,6 +18,8 @@ export const dynamic = "force-dynamic";
  *
  * Every run carries `summaryLine` — the first sentence of its result, at
  * most 160 characters — beside the record, for the chat's settled card.
+ * A run read by `?id=` carries `chainOpen` too: true while its settle chain
+ * (review pass, acceptance checker, a fix round) is still going.
  *
  * Beside `runs`, `starting`: the starts on their way (a run from its
  * request until its record is written) and the runs and teams the box
@@ -112,7 +114,9 @@ export async function GET(request: Request) {
       if (!run) {
         return NextResponse.json({ error: "There is no coding run with that id.", kind: "not_found" }, { status: 404 });
       }
-      return NextResponse.json({ run: view(withDerived(run, withArtifacts)) });
+      // `chainOpen`: the run's settle chain (review pass, acceptance checker,
+      // a fix round) is still going though its status may read settled.
+      return NextResponse.json({ run: { ...view(withDerived(run, withArtifacts)), chainOpen: runChainOpen(run.id) } });
     }
     if (url.searchParams.get("history") === "1") {
       const offsetRaw = Number(url.searchParams.get("offset") ?? "0");

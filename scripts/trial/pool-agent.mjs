@@ -4,12 +4,14 @@
 // A pool VM waits for its owner: tunnel up → a ready ping every 60 s → a 25 s
 // long-poll for a claim → the claim applied on this box → an ack to the portal.
 // Then the VM belongs to its owner: it keeps the ready ping going with state
-// "claimed", and reports the owner's first desktop (the journey event) once the
-// web server leaves the request for it. While the owner has no password, the
-// claim long-poll goes on for a fresh one-time login (SPEC section 3a).
+// "claimed", reports the owner's first desktop (the journey event) once the
+// web server leaves the request for it, and long-polls for a new sign-in link
+// the portal issues the owner (TASK-3657). While the owner has no password,
+// the claim long-poll goes on for a fresh one-time login (SPEC section 3a).
 //
 // The contract is docs/trial-vm SPEC sections 0-3 and the portal's routes under
-// /api/portal/trial-pool/ (ready, claim, claim-ack, journey); see `PORTAL`.
+// /api/portal/trial-pool/ (ready, claim, claim-ack, journey, login-refresh and
+// its ack); see `PORTAL`.
 //
 // Runs as root from the root-owned copy scripts/trial/build-image.sh installs
 // (/usr/local/libexec/clawbox/trial/pool-agent.mjs), started by
@@ -38,6 +40,9 @@ export const PORTAL = {
   claimPath: "/api/portal/trial-pool/claim",
   ackPath: "/api/portal/trial-pool/claim-ack",
   journeyPath: "/api/portal/trial-pool/journey",
+  /** A claimed VM's long-poll for a new sign-in link (TASK-3657), and its ack. */
+  loginRefreshPath: "/api/portal/trial-pool/login-refresh",
+  loginRefreshAckPath: "/api/portal/trial-pool/login-refresh/ack",
 };
 
 export const DEFAULTS = {
@@ -46,6 +51,7 @@ export const DEFAULTS = {
   applyPath: "/setup-api/trial/apply",
   tunnelPath: "/setup-api/trial/tunnel",
   reloginPath: "/setup-api/trial/relogin",
+  loginRefreshPath: "/setup-api/trial/login-refresh",
   tunnelUrlFile: "/home/clawbox/clawbox/data/cloudflared/tunnel.url",
   buildInfoFile: "/home/clawbox/clawbox/.next/build-info.json",
   desktopMarker: "/home/clawbox/clawbox/data/trial-desktop-reached",
@@ -90,6 +96,10 @@ export const DEFAULTS = {
    * still running then. Past it the file goes, whatever the box answers.
    */
   clawaiReplayMs: 40 * 60_000,
+  /** A login refresh's hand-over to the web server and its ack together (TASK-3657): under TimeoutStopSec=180. */
+  loginRefreshSettleMs: 75_000,
+  /** Hand-overs while the web server gives no answer. */
+  loginRefreshAttempts: 3,
 };
 
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -100,6 +110,9 @@ const TUNNEL_URL_RE = /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:trycl
 const LOCALE_RE = /^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?$/;
 const SHA_RE = /^[0-9a-f]{7,40}$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
+/** An error code the web server answered, passed on in an ack; anything else is `http_<status>`. */
+const CODE_RE = /^[a-z][a-z0-9_]{0,63}$/;
 
 /** A string the pattern matches: `RegExp.test` would stringify anything else. */
 function matches(re, value) {
@@ -171,6 +184,26 @@ export function parseClaim(body, now = Date.now()) {
   }
   if (Object.keys(owner).length) claim.owner = owner;
   return claim;
+}
+
+/**
+ * A new sign-in link the portal issued for this claimed VM (TASK-3657), or
+ * null: `{claimId, refreshId, loginTokenSha256, loginTokenExpiresAt}`. Only
+ * the token's SHA-256 travels; the web server checks the claim and the expiry's
+ * bound again (`refreshTrialLogin`).
+ */
+export function parseLoginRefresh(body, now = Date.now()) {
+  if (!body || typeof body !== "object") return null;
+  if (!matches(ID_RE, body.claimId) || !matches(ID_RE, body.refreshId)) return null;
+  if (!matches(SHA256_HEX_RE, body.loginTokenSha256)) return null;
+  const expires = typeof body.loginTokenExpiresAt === "string" ? Date.parse(body.loginTokenExpiresAt) : NaN;
+  if (!Number.isFinite(expires) || expires <= now) return null;
+  return {
+    claimId: body.claimId,
+    refreshId: body.refreshId,
+    loginTokenSha256: body.loginTokenSha256.toLowerCase(),
+    loginTokenExpiresAt: new Date(expires).toISOString(),
+  };
 }
 
 /** A small clawbox-owned file, read by root: no link anywhere on its path, no
@@ -485,22 +518,148 @@ function persistClaimed(deps) {
 /**
  * One try at the claim's ack, `{vmId, claimId, ok, error?, timings}`:
  * "acked" when the portal took it, "refused" when it answered for good (a 409:
- * too late), "retry" otherwise.
+ * too late), "retry" otherwise. A login refresh's ack goes the same way to its
+ * own path (`what` names it in the log).
  */
-async function sendAck(deps, body, timeoutMs) {
+async function sendAck(deps, body, timeoutMs, { path = PORTAL.ackPath, what = "ack" } = {}) {
   const { config } = deps;
   try {
-    const res = await request(deps, `${config.portalUrl}${PORTAL.ackPath}`, {
+    const res = await request(deps, `${config.portalUrl}${path}`, {
       bearer: config.secret,
       body: { vmId: config.vmId, ...body },
       ...(timeoutMs ? { timeoutMs } : {}),
     });
     if (res.ok) return "acked";
-    deps.log(`ack answered HTTP ${res.status}`);
+    deps.log(`${what} answered HTTP ${res.status}`);
     return retryable(res.status) ? "retry" : "refused";
   } catch (err) {
-    deps.log(`ack failed: ${err?.name || "error"}`);
+    deps.log(`${what} failed: ${err?.name || "error"}`);
     return "retry";
+  }
+}
+
+const LOGIN_REFRESH_ACK = { path: PORTAL.loginRefreshAckPath, what: "login refresh ack" };
+
+/**
+ * One login refresh (TASK-3657): handed to the web server, which replaces the
+ * record's login hash and expiry under the trial lock, then acked to the
+ * portal, `{vmId, refreshId, ok, error?}`. No answer from the web server (a
+ * timeout, a 5xx, a success whose body was lost) is asked again, up to
+ * `loginRefreshAttempts` times: the same hash twice is `already` there and
+ * opens nothing again; still none is acked `refresh_unconfirmed`. A try that
+ * got no answer may have stored the link, so a refusal a later try gets (the
+ * claim state unreadable, the expiry passed meanwhile) is acked
+ * `refresh_unconfirmed` too, never as that refusal. Both within
+ * `loginRefreshSettleMs`, whether or not the unit is being stopped.
+ */
+async function handOverLoginRefresh(deps, refresh) {
+  const o = deps.options;
+  const settleBy = deps.now() + o.loginRefreshSettleMs;
+  const timeoutFor = () => Math.max(1_000, Math.min(o.requestTimeoutMs, settleBy - deps.now()));
+  const id = short(refresh.refreshId);
+  let ok = false;
+  let error = null;
+  let mayHaveStored = false;
+  for (let attempt = 1; ; attempt += 1) {
+    let unanswered = false;
+    try {
+      const res = await request(deps, `${o.localUrl}${o.loginRefreshPath}`, {
+        body: { claimId: refresh.claimId, loginTokenSha256: refresh.loginTokenSha256, loginTokenExpiresAt: refresh.loginTokenExpiresAt },
+        timeoutMs: timeoutFor(),
+      });
+      let body = null;
+      try {
+        body = await res.json();
+      } catch {
+        /* below */
+      }
+      ok = res.ok && body?.ok === true;
+      unanswered = !ok && (retryable(res.status) || (res.status >= 200 && res.status < 300));
+      // A code is the route's own answer (nothing stored). Without one the web
+      // server may still have stored it, so the ack says that rather than a
+      // failure; a hand-over asked again is `already` there.
+      error = ok ? null : matches(CODE_RE, body?.code) ? body.code : unanswered ? "refresh_unconfirmed" : `http_${res.status}`;
+    } catch (err) {
+      error = "refresh_unconfirmed";
+      unanswered = true;
+      deps.log(`login refresh ${id}: the web server did not answer: ${err?.name || "error"}`);
+    }
+    if (error === "refresh_unconfirmed") mayHaveStored = true;
+    if (ok || !unanswered || attempt >= o.loginRefreshAttempts || settleBy - deps.now() <= o.requestTimeoutMs + 2_000) break;
+    await deps.sleep(2_000);
+  }
+  if (!ok && mayHaveStored && error !== "refresh_unconfirmed") {
+    deps.log(`login refresh ${id}: a later try answered ${error}, but an earlier one may have stored it`);
+    error = "refresh_unconfirmed";
+  }
+  deps.log(ok ? `login refresh ${id}: the new sign-in link is in place` : `login refresh ${id}: not taken (${error})`);
+  const ack = { refreshId: refresh.refreshId, ok, ...(error ? { error } : {}) };
+  let outcome = "retry";
+  for (let attempt = 1; attempt <= o.ackAttempts && outcome === "retry" && settleBy > deps.now(); attempt += 1) {
+    outcome = await sendAck(deps, ack, timeoutFor(), LOGIN_REFRESH_ACK);
+    if (outcome === "retry" && attempt < o.ackAttempts) {
+      const wait = Math.min(backoffMs(attempt, { maxMs: o.ackBackoffMaxMs }), settleBy - deps.now());
+      if (wait > 0) await deps.sleep(wait);
+    }
+  }
+  if (outcome !== "acked") deps.log(`login refresh ${id}: ${outcome === "refused" ? "the portal refused the ack" : "the portal did not take the ack"}`);
+  return ok;
+}
+
+/**
+ * A claimed VM's long-poll for a new sign-in link (TASK-3657):
+ * `GET …/login-refresh?vmId=<id>` with the bearer, held up to 25 s. `204` is
+ * asked again at once, never more than once a second; `200` is a refresh,
+ * handed over and acked before the next ask. Failures back off as the claim
+ * poll does. A refresh with a bad field is acked `invalid_refresh` when it
+ * names itself, and nothing reaches the web server.
+ */
+async function pollLoginRefresh(deps, signal) {
+  const { config, options: o } = deps;
+  const url = `${config.portalUrl}${PORTAL.loginRefreshPath}?vmId=${encodeURIComponent(config.vmId)}`;
+  let failures = 0;
+  while (!signal.aborted) {
+    const started = deps.now();
+    let res;
+    try {
+      res = await request(deps, url, { method: "GET", bearer: config.secret, timeoutMs: (o.claimWaitSeconds + 10) * 1000, signal });
+    } catch (err) {
+      if (signal.aborted) break;
+      failures += 1;
+      deps.log(`login refresh poll failed: ${err?.name || "error"}`);
+      await deps.sleep(backoffMs(failures, { maxMs: o.backoffMaxMs }), signal);
+      continue;
+    }
+    if (res.status === 200) {
+      let body = null;
+      try {
+        body = await res.json();
+      } catch {
+        /* below */
+      }
+      const refresh = parseLoginRefresh(body, deps.now());
+      if (!refresh) {
+        failures += 1;
+        deps.log("login refresh refused by this box: missing or invalid fields");
+        if (matches(ID_RE, body?.refreshId)) {
+          await sendAck(deps, { refreshId: body.refreshId, ok: false, error: "invalid_refresh" }, undefined, LOGIN_REFRESH_ACK);
+        }
+        await deps.sleep(backoffMs(failures, { maxMs: o.backoffMaxMs }), signal);
+        continue;
+      }
+      failures = 0;
+      await handOverLoginRefresh(deps, refresh);
+    } else if (res.status === 204) {
+      failures = 0;
+    } else {
+      failures += 1;
+      deps.log(`login refresh poll answered HTTP ${res.status}`);
+      const refused = res.status === 401 || res.status === 403;
+      await deps.sleep(backoffMs(failures, { maxMs: refused ? o.refusedBackoffMaxMs : retryable(res.status) ? o.backoffMaxMs : o.refusedBackoffMaxMs }), signal);
+      continue;
+    }
+    const elapsed = deps.now() - started;
+    if (elapsed < o.minClaimSpacingMs) await deps.sleep(o.minClaimSpacingMs - elapsed, signal);
   }
 }
 
@@ -1055,8 +1214,11 @@ export async function runAgent(deps, signal = new AbortController().signal) {
  * server (which never sees the bearer) only leaves the request: the file
  * `data/trial-desktop-reached`. An ack the pool phase could not deliver is
  * sent first (a failed claim's too, and nothing more for it), and a marker
- * the disk did not take is written again. While the owner has no password,
- * the claim long-poll takes a fresh one-time login for them (`pollRelogin`).
+ * the disk did not take is written again. Once the tunnel answers, the
+ * long-poll for the owner's new sign-in links runs beside it all
+ * (`pollLoginRefresh`, TASK-3657); a failed claim never starts it. While the
+ * owner has no password, the claim long-poll takes a fresh one-time login for
+ * them (`pollRelogin`).
  */
 export async function runClaimed(deps, signal = new AbortController().signal) {
   const { config, options: o } = deps;
@@ -1143,6 +1305,8 @@ export async function runClaimed(deps, signal = new AbortController().signal) {
   const st = { tunnelUrl: await waitForTunnel(deps, signal, owed), state: "claimed", handedTokens: new Set() };
   if (!st.tunnelUrl) return "stopped";
   const relogins = pollRelogin(deps, st, record.claimId, signal).catch((err) => deps.log(`re-login poll stopped: ${err?.name || "error"}`));
+  // The owner's new sign-in links, beside everything below: the tunnel answers, so the web server does.
+  const refreshing = pollLoginRefresh(deps, signal).catch((err) => deps.log(`login refresh poll stopped: ${err?.name || "error"}`));
   let journeyDone = typeof record.journeyAt === "string" || !matches(ID_RE, record.journeyId);
   let journeyFailures = 0;
   let nextJourney = 0;
@@ -1192,6 +1356,7 @@ export async function runClaimed(deps, signal = new AbortController().signal) {
     await sleepUntil(until);
   }
   await relogins;
+  await refreshing;
   return "stopped";
 }
 

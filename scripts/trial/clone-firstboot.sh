@@ -23,7 +23,8 @@
 # bound to (the gateway bootstraps both again on its next start), the
 # ClawBox Vault's key (the vault initialises a new store on its next start),
 # OpenClaw's config-journal fingerprint key, the box browser's profile and
-# the Next.js / Chrome for Testing install ids.
+# the Next.js / Chrome for Testing / Google Chrome install ids. The browser
+# the image selected (~/.cache/clawbox/browser.env) is kept.
 set -euo pipefail
 
 CLAWBOX_USER=clawbox
@@ -92,12 +93,14 @@ wipe_clawbox_secrets() {
   # Per-install ids and keys their owners mint again when missing: OpenClaw's
   # config-journal HMAC key, the box browser's profile (launch-browser.sh makes
   # a new one; it holds no owner data yet), Next.js' anonymous telemetry id and
-  # Chrome for Testing's crash-report client id.
+  # the crash-report client ids of Chrome for Testing and of Google Chrome, the
+  # image's browser (TASK-3481), each in its own default config directory.
   as_clawbox rm -f -- "$CLAWBOX_HOME/.openclaw/config-journal-fingerprint.key" \
     "$CLAWBOX_HOME/.config/nextjs-nodejs/config.json" || { log "ERROR: per-machine data was not removed"; return 1; }
   as_clawbox rm -rf -- "$CLAWBOX_HOME/.config/clawbox-browser" \
     "$CLAWBOX_HOME/.cache/clawbox-browser" \
-    "$CLAWBOX_HOME/.config/google-chrome-for-testing" || { log "ERROR: per-machine data was not removed"; return 1; }
+    "$CLAWBOX_HOME/.config/google-chrome-for-testing" \
+    "$CLAWBOX_HOME/.config/google-chrome" || { log "ERROR: per-machine data was not removed"; return 1; }
   # The gateway token: gateway-pre-start.sh mints a strong one when it is
   # absent. Out of OpenClaw's own copies of the file too (.bak*, .last-good),
   # so no restore can bring the image's token back. Required: a token left

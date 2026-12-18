@@ -35,6 +35,9 @@ vi.mock("@/lib/config-store", () => ({
   resolveConfigRoot: () => process.env.CLAWBOX_ROOT || "/tmp",
 }));
 vi.mock("@/app/setup-api/hermes/provider-key/route", () => ({ POST: saveKeyMock }));
+// The local chat model's make-room window (local-ai-runtime.ts, tested there).
+const localAi = vi.hoisted(() => ({ endMakeRoomWindow: vi.fn(() => true) }));
+vi.mock("@/lib/local-ai-runtime", () => localAi);
 vi.mock("@/lib/provider-status", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/provider-status")>()),
   readProviderStatus: vi.fn(async () => ({
@@ -192,5 +195,18 @@ describe("POST /setup-api/hermes/models — the local-only AI lock (TASK-2501)",
   it("saves the same cloud provider once the lock is off", async () => {
     const res = await post({ provider: "anthropic", model: "anthropic/claude-opus-5" });
     expect(res.status).toBe(200);
+  });
+});
+
+describe("POST /setup-api/hermes/models — back on the on-device model (TASK-3614)", () => {
+  it("gives the local model its ordinary standby back when Hermes comes back to it from a cloud model", async () => {
+    localAi.endMakeRoomWindow.mockClear();
+    const local = { id: "clawlocal", name: "Gemma 4 (on-device)", authenticated: true, verified: null, isUserDefined: true, source: "dashboard", total: 1, models: [{ id: "gemma-4-e2b", description: "" }] };
+    getModelOptionsMock.mockImplementation(async () => ({ ...structuredClone(PAYLOAD), providers: [...PAYLOAD.providers, local] }));
+    // PAYLOAD.current is OpenRouter: cloud to cloud first, then cloud to the box.
+    expect((await post({ provider: "anthropic", model: "anthropic/claude-opus-5" })).status).toBe(200);
+    expect(localAi.endMakeRoomWindow).not.toHaveBeenCalled();
+    expect((await post({ provider: "clawlocal", model: "gemma-4-e2b" })).status).toBe(200);
+    expect(localAi.endMakeRoomWindow).toHaveBeenCalledTimes(1);
   });
 });

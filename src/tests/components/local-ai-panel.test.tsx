@@ -12,6 +12,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { I18nProvider } from "@/lib/i18n";
+import { clawkeepTranslations } from "@/lib/clawkeep-translations";
 import LocalAiPanel from "@/components/LocalAiPanel";
 import { OPEN_APP_EVENT, PROVIDERS_CHANGED_EVENT } from "@/lib/ui-events";
 
@@ -1014,6 +1015,56 @@ describe("LocalAiPanel", () => {
     await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/embed/install", body: { force: false } }));
     // A download, not a switch: memory search was not moved off the cloud.
     expect(posts.some((p) => p.url === "/setup-api/clawkeep/memory/provider")).toBe(false);
+  });
+
+  // TASK-3413: a cloud VM offers no model for memory search on the box.
+  describe("the memory row on a cloud VM", () => {
+    const LINE = clawkeepTranslations.en["localModels.embed.unavailable.cloudVm"];
+    const absent = () => MODELS.map((m) => (m.id === "embedding"
+      ? { ...m, installed: false, enabled: null, running: "not-installed", control: "none", detail: "Not installed. Set it up in Memory Shard." }
+      : m));
+
+    it("has no Install, and says why in place of the line that points at a setup", async () => {
+      stubFetch({ models: absent(), embedStatus: { ...EMBED_STATUS, installed: false, modelAvailable: false, localOffered: false, reason: "cloud_vm", detail: "synthetic" } });
+      renderPanel();
+      const row = await screen.findByTestId("local-model-embedding");
+      await waitFor(() => expect(row).toHaveTextContent(LINE));
+      expect(row).not.toHaveTextContent("Set it up in Memory Shard");
+      expect(screen.queryByTestId("local-model-action-embedding-install")).not.toBeInTheDocument();
+      // The other engines keep theirs.
+      expect(screen.getByTestId("local-model-action-whisper-enable")).toBeInTheDocument();
+      expect(posts.some((p) => p.url === "/setup-api/embed/install")).toBe(false);
+    });
+
+    it("keeps it that way when the panel is opened again and the status read fails", async () => {
+      stubFetch({ models: absent(), embedStatus: { ...EMBED_STATUS, installed: false, modelAvailable: false, localOffered: false, reason: "cloud_vm", detail: "synthetic" } });
+      const { rerender } = renderPanel();
+      const row = await screen.findByTestId("local-model-embedding");
+      await waitFor(() => expect(row).toHaveTextContent(LINE));
+
+      rerender(<I18nProvider><LocalAiPanel active={false} edition="openclaw" /></I18nProvider>);
+      const inner = globalThis.fetch;
+      let refused = 0;
+      vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+        if (input.toString().startsWith("/setup-api/embed/status")) {
+          refused += 1;
+          return new Response(JSON.stringify({ error: "busy" }), { status: 503, headers: { "content-type": "application/json" } });
+        }
+        return inner(input, init);
+      }));
+      rerender(<I18nProvider><LocalAiPanel active edition="openclaw" /></I18nProvider>);
+      await waitFor(() => expect(refused).toBe(1));
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      expect(screen.getByTestId("local-model-embedding")).toHaveTextContent(LINE);
+      expect(screen.queryByTestId("local-model-action-embedding-install")).not.toBeInTheDocument();
+    });
+
+    it("keeps Install on a physical box that says the model is offered", async () => {
+      stubFetch({ models: absent(), embedStatus: { ...EMBED_STATUS, installed: false, modelAvailable: false, localOffered: true, reason: null, detail: null } });
+      renderPanel();
+      expect(await screen.findByTestId("local-model-action-embedding-install")).toBeInTheDocument();
+      expect(screen.getByTestId("local-model-embedding")).not.toHaveTextContent(LINE);
+    });
   });
 
   it("installs an absent Whisper through the engine form of its route, and the embedder through its own", async () => {

@@ -2,14 +2,92 @@ import { describe, expect, it } from "vitest";
 import {
   PHONE_CHAT_CLOSED_KEY,
   PHONE_MAX_WIDTH,
+  TABLET_MAX_WIDTH,
+  chooseDeviceLayout,
+  type DeviceLayout,
   isPhonePortraitViewport,
   isPhoneViewport,
+  keptDesktopDockWidth,
   readChatFirstEnvironment,
   readPhoneChatClosed,
   rememberPhoneChatClosed,
   shouldAutoFocusChatInput,
   shouldOpenChatFirst,
+  tabletChatPanelWidth,
 } from "@/lib/mobile-chat-first";
+
+/**
+ * The layout a viewport gets (TASK-3705): the phone under 768px whatever the
+ * pointer, the tablet from 768 to 1200px (both included) with a finger, the
+ * desktop everywhere else — a mouse at any width of 768 or more, a touch
+ * screen wider than a tablet, and a missing width.
+ */
+describe("chooseDeviceLayout", () => {
+  const cases: Array<[width: number, pointer: "fine" | "coarse", layout: DeviceLayout]> = [
+    [390, "fine", "phone"],
+    [390, "coarse", "phone"],
+    [767, "fine", "phone"],
+    [767, "coarse", "phone"],
+    [768, "coarse", "tablet"],
+    [820, "coarse", "tablet"],
+    [1024, "coarse", "tablet"],
+    [1180, "coarse", "tablet"],
+    [1200, "coarse", "tablet"],
+    [768, "fine", "desktop"],
+    [820, "fine", "desktop"],
+    [1024, "fine", "desktop"],
+    [1180, "fine", "desktop"],
+    [1200, "fine", "desktop"],
+    [1201, "coarse", "desktop"],
+    [1440, "coarse", "desktop"],
+    [0, "coarse", "desktop"],
+    [0, "fine", "desktop"],
+    [Number.NaN, "coarse", "desktop"],
+    [Number.NaN, "fine", "desktop"],
+  ];
+
+  it.each(cases)("%s px with a %s pointer is the %s", (width, pointer, layout) => {
+    expect(chooseDeviceLayout({ width, coarsePointer: pointer === "coarse" })).toBe(layout);
+  });
+
+  it("keeps the desktop for a 900px window with a mouse", () => {
+    expect(chooseDeviceLayout({ width: 900, coarsePointer: false })).toBe("desktop");
+    expect(chooseDeviceLayout({ width: 900, coarsePointer: true })).toBe("tablet");
+  });
+
+  it("ends the tablet at TABLET_MAX_WIDTH and starts it at the phone's breakpoint", () => {
+    expect(TABLET_MAX_WIDTH).toBe(1200);
+    expect(chooseDeviceLayout({ width: PHONE_MAX_WIDTH - 1, coarsePointer: true })).toBe("phone");
+    expect(chooseDeviceLayout({ width: PHONE_MAX_WIDTH, coarsePointer: true })).toBe("tablet");
+    expect(chooseDeviceLayout({ width: TABLET_MAX_WIDTH, coarsePointer: true })).toBe("tablet");
+    expect(chooseDeviceLayout({ width: TABLET_MAX_WIDTH + 1, coarsePointer: true })).toBe("desktop");
+  });
+
+  it("docks the tablet's chat at half the screen, either way up", () => {
+    expect(tabletChatPanelWidth(820)).toBe(410);
+    expect(tabletChatPanelWidth(1180)).toBe(590);
+    expect(tabletChatPanelWidth(PHONE_MAX_WIDTH)).toBeGreaterThanOrEqual(340);
+  });
+});
+
+/**
+ * The owner's desktop dock width (review of #1749): only the desktop layout's
+ * open chat speaks for it, so the tablet's layout-owned panel and the phone's
+ * full-screen chat never save their 0 over it, while the desktop's own Undock
+ * still does.
+ */
+describe("keptDesktopDockWidth", () => {
+  it("takes the open desktop chat's width, 0 included (the Undock button)", () => {
+    expect(keptDesktopDockWidth(858, { chatOpen: true, layout: "desktop", panelWidth: 600 })).toBe(600);
+    expect(keptDesktopDockWidth(858, { chatOpen: true, layout: "desktop", panelWidth: 0 })).toBe(0);
+  });
+
+  it("keeps the saved width for a closed chat, a tablet and a phone", () => {
+    expect(keptDesktopDockWidth(858, { chatOpen: false, layout: "desktop", panelWidth: 0 })).toBe(858);
+    expect(keptDesktopDockWidth(858, { chatOpen: true, layout: "tablet", panelWidth: 0 })).toBe(858);
+    expect(keptDesktopDockWidth(858, { chatOpen: true, layout: "phone", panelWidth: 0 })).toBe(858);
+  });
+});
 
 /**
  * Where the page lands: the chat on a phone and in the installed home-screen
@@ -26,8 +104,16 @@ describe("shouldOpenChatFirst", () => {
 
   it("keeps the desktop on a big screen in a browser", () => {
     expect(shouldOpenChatFirst({ width: 1440, standalone: false, coarsePointer: false })).toBe(false);
-    // A touch laptop or tablet in the browser tab keeps its desktop.
-    expect(shouldOpenChatFirst({ width: 1024, standalone: false, coarsePointer: true })).toBe(false);
+    // A touch screen wider than a tablet, in the browser tab, keeps its desktop.
+    expect(shouldOpenChatFirst({ width: 1440, standalone: false, coarsePointer: true })).toBe(false);
+    // So does a tablet-wide window with a mouse.
+    expect(shouldOpenChatFirst({ width: 1024, standalone: false, coarsePointer: false })).toBe(false);
+  });
+
+  it("opens the chat on a tablet in the browser, where it docks beside the desktop (TASK-3705)", () => {
+    expect(shouldOpenChatFirst({ width: 1024, standalone: false, coarsePointer: true })).toBe(true);
+    expect(shouldOpenChatFirst({ width: 820, height: 1180, standalone: false, coarsePointer: true })).toBe(true);
+    expect(shouldOpenChatFirst({ width: 1180, height: 820, standalone: false, coarsePointer: true })).toBe(true);
   });
 
   it("opens the chat when launched from the home screen on a touch device wider than a phone", () => {

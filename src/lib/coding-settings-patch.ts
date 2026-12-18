@@ -36,6 +36,10 @@
  *   - `setupComplete`, `clearHarnessFault` — the wizard's and the fault's
  *     state, the owner's to move.
  *
+ * HALF-SETTABLE: `acceptanceChecks` and `acceptanceMinFiles` check the
+ * assistant's own runs, so it may switch them on or lower the size, while
+ * switching them off or raising the size is the owner's (`owner_setting`).
+ *
  * PURE VALIDATION FIRST, then the writes: a patch is checked WHOLE and refused
  * before any setter runs, the way the enable route checks its body, so a body
  * carrying a good effort and a bad parallel-run count moves nothing.
@@ -44,6 +48,7 @@ import {
   checkProjectReviewRounds,
   checkRoleModelsPatch,
   CodingAgentError,
+  getAcceptanceMinFiles,
   getCodingAgentStatus,
   getProjectReviewRounds,
   getReviewBots,
@@ -63,6 +68,8 @@ import {
   setProjectReviewRounds,
   setReviewBots,
   setReviewPass,
+  setAcceptanceChecks,
+  setAcceptanceMinFiles,
   setReviewRounds,
   setRoleModels,
   setTeamDynamic,
@@ -76,6 +83,7 @@ import {
   type CodingAgentStatus,
   type HistoryRetentionChange,
 } from "./coding-agent";
+import { MAX_ACCEPTANCE_MIN_FILES, MIN_ACCEPTANCE_MIN_FILES } from "./coding-acceptance";
 import {
   applyProjectFinishStepsPatch,
   MAX_CUSTOM_FINISH_STEPS,
@@ -135,6 +143,12 @@ export interface CodingSettingsView {
   /** The models a role may be pinned to on each connected provider. */
   providerModels: Record<string, readonly string[]>;
   reviewPass: boolean;
+  /** Acceptance checks (src/lib/coding-acceptance.ts): the switch, absent = on. */
+  acceptanceChecks: boolean;
+  /** The files a run must change before a list its builder drafted is checked, and the range offered. */
+  acceptanceMinFiles: number;
+  minAcceptanceMinFiles: number;
+  maxAcceptanceMinFiles: number;
   autoPr: boolean;
   autoMerge: boolean;
   prBodyIncludesTask: CodingAgentStatus["prBodyIncludesTask"];
@@ -221,6 +235,10 @@ export function settingsViewFrom(status: CodingAgentStatus): CodingSettingsView 
     connectedProviders: status.connectedProviders,
     providerModels: Object.fromEntries(status.connectedProviders.map((p) => [p, roleModelOptions(p)])),
     reviewPass: status.reviewPass,
+    acceptanceChecks: status.acceptanceChecks,
+    acceptanceMinFiles: status.acceptanceMinFiles,
+    minAcceptanceMinFiles: MIN_ACCEPTANCE_MIN_FILES,
+    maxAcceptanceMinFiles: MAX_ACCEPTANCE_MIN_FILES,
     autoPr: status.autoPr,
     autoMerge: status.autoMerge,
     prBodyIncludesTask: status.prBodyIncludesTask,
@@ -279,9 +297,13 @@ export const REVIEW_BOTS_OWNER_REFUSAL =
 export const FIX_ROUNDS_OFF_OWNER_REFUSAL =
   "Turning the fix-round cap off (0) is not the assistant's to do: a pull request is then merged once its checks pass, with no review read. The assistant may set 1 or more.";
 
+/** Raising the acceptance size is the owner's: the assistant's runs are what it checks. */
+const ACCEPTANCE_SIZE_OWNER_REFUSAL = `Raising the number of changed files a run's own acceptance checks wait for is the owner's alone. ${SETTINGS_PAGE_SENTENCE}`;
+
 /** The sentence a bad switch value gets — the setters' own wording, per switch. */
 const SWITCH_REFUSAL: Readonly<Record<string, string>> = {
   reviewPass: "The review pass switch must be true or false.",
+  acceptanceChecks: "The acceptance checks switch must be true or false.",
   autoPr: "The pull-request switch must be true or false.",
   autoMerge: "The merge switch must be true or false.",
   generateMedia: "The media switch must be true or false.",
@@ -346,6 +368,23 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     const runs = patch.maxParallelRuns;
     if (typeof runs !== "number" || !Number.isInteger(runs) || runs < MIN_MAX_PARALLEL_RUNS || runs > hostMaxParallelRuns()) {
       return refuse(`The number of runs at once must be a whole number between ${MIN_MAX_PARALLEL_RUNS} and ${hostMaxParallelRuns()}.`);
+    }
+  }
+  if ("acceptanceMinFiles" in patch) {
+    const files = patch.acceptanceMinFiles;
+    if (typeof files !== "number" || !Number.isInteger(files) || files < MIN_ACCEPTANCE_MIN_FILES || files > MAX_ACCEPTANCE_MIN_FILES) {
+      return refuse(`The number of changed files must be a whole number between ${MIN_ACCEPTANCE_MIN_FILES} and ${MAX_ACCEPTANCE_MIN_FILES}.`);
+    }
+  }
+  // The acceptance checks are the check on the assistant's own work: it may
+  // switch them on and have them run on smaller runs, never switch them off or
+  // raise the size — the owner's alone, refused like a finish step's command.
+  if (opts.owner !== true) {
+    if (patch.acceptanceChecks === false) {
+      return refuse(`Switching the acceptance checks off is the owner's alone. ${SETTINGS_PAGE_SENTENCE}`, OWNER_SETTING_KIND);
+    }
+    if ("acceptanceMinFiles" in patch && (patch.acceptanceMinFiles as number) > (await getAcceptanceMinFiles())) {
+      return refuse(ACCEPTANCE_SIZE_OWNER_REFUSAL, OWNER_SETTING_KIND);
     }
   }
   if ("teamsAtOnce" in patch) {
@@ -506,6 +545,21 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     const saved = await setReviewPass(patch.reviewPass);
     console.error(`[coding-agent] review pass switched ${saved ? "on" : "off"} ${by}`);
     changed.push("reviewPass");
+  }
+  if ("acceptanceChecks" in patch) {
+    const saved = await setAcceptanceChecks(patch.acceptanceChecks);
+    console.error(`[coding-agent] acceptance checks switched ${saved ? "on" : "off"} ${by}`);
+    changed.push("acceptanceChecks");
+  }
+  if ("acceptanceMinFiles" in patch) {
+    // The assistant's rule again, against the size as committed when it is
+    // written: an owner who lowered it meanwhile keeps theirs.
+    const files = patch.acceptanceMinFiles as number;
+    if (actor === "owner") await setAcceptanceMinFiles(files);
+    else await setAcceptanceMinFiles(files, async () => (files > (await getAcceptanceMinFiles()) ? ACCEPTANCE_SIZE_OWNER_REFUSAL : null));
+    // The number is not in the line, for the reason the runs at once give.
+    console.error(`[coding-agent] the size a run must reach before its drafted acceptance checks are run was changed ${by}`);
+    changed.push("acceptanceMinFiles");
   }
   if ("autoPr" in patch) {
     const saved = await setAutoPr(patch.autoPr);

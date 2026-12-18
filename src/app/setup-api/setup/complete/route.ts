@@ -6,6 +6,7 @@ import { getSessionSigningSecret, createSessionCookie, getSessionGeneration } fr
 import { requireSession } from "@/lib/route-auth";
 import { applyDeferredLanguagePersona, retireOnboardingRitual } from "@/lib/language-persona";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { runBrowserDefaultJob } from "@/lib/browser-default";
 
 export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
@@ -42,6 +43,12 @@ export async function POST(request: Request) {
     // ExecStartPre, so a failure here costs minutes, not the setup.
     await retireOnboardingRitual();
     await applyDeferredLanguagePersona();
+
+    // Google Chrome as a new box's browser (TASK-3481): where the boot job
+    // could not install it yet — a factory-reset box has no internet before
+    // the wizard — it tries again now. Not awaited: never rejects, and setup
+    // never waits for a browser install.
+    void runBrowserDefaultJob("setup-complete");
 
     // Auto-login after first setup so user isn't shown the login screen
     const res = NextResponse.json({ success: true });

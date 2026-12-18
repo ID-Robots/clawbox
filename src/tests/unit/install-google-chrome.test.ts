@@ -47,7 +47,7 @@ function stub(name: string, body: string) {
  * The step with `arch` as the box's dpkg architecture and `release` as what
  * Google's Release file says (null: it cannot be fetched).
  */
-function runStep(installer: string, arch: string, release: string | null) {
+function runStep(installer: string, arch: string, release: string | null, mode: { testMode?: boolean; cloudVm?: boolean } = {}) {
   const source = readFileSync(path.join(ROOT, installer), "utf8");
   const calls = path.join(dir, "calls");
   stub("dpkg", `[ "\${1:-}" = "--print-architecture" ] && echo ${arch}`);
@@ -68,7 +68,8 @@ function runStep(installer: string, arch: string, release: string | null) {
     `GOOGLE_CHROME_SOURCE_LIST="${etc}/google-chrome.list"`,
     `GOOGLE_CHROME_DEFAULTS="${etc}/default-google-chrome"`,
     `GOOGLE_CHROME_RELEASE_URL="https://dl.google.com/linux/chrome/deb/dists/stable/Release"`,
-    "is_test_mode() { return 1; }",
+    `is_test_mode() { return ${mode.testMode ? 0 : 1}; }`,
+    `is_cloud_vm() { return ${mode.cloudVm ? 0 : 1}; }`,
     "wait_for_apt() { :; }",
     "google_chrome_installed() { return 1; }",
     sliceFunction(source, "google_chrome_repo_arches"),
@@ -117,12 +118,35 @@ describe.each(["install.sh", "install-x64.sh"])("%s step_google_chrome_install",
   });
 });
 
-describe("install.sh's full install", () => {
-  it("adds Chrome where it always did, and leaves it to Settings on a Jetson", () => {
-    const source = readFileSync(path.join(ROOT, "install.sh"), "utf8");
-    const at = source.indexOf('log "Installing Google Chrome (amd64 only)..."');
+describe("install.sh step_google_chrome_install in test mode (TASK-3481)", () => {
+  it("installs on a cloud VM — the trial image — which is test mode too", () => {
+    const r = runStep("install.sh", "amd64", null, { testMode: true, cloudVm: true });
+    expect(r.out).toContain("rc=0");
+    expect(r.out).not.toContain("skipping Google Chrome install");
+    expect(r.calls).toContain("apt-get install -y -qq google-chrome-stable");
+  });
+
+  it("still skips in the e2e container: test mode with no cloud-vm.env", () => {
+    const r = runStep("install.sh", "amd64", null, { testMode: true, cloudVm: false });
+    expect(r.out).toContain("CLAWBOX_TEST_MODE=1, skipping Google Chrome install");
+    expect(r.out).toContain("rc=0");
+    expect(r.calls).toBe("");
+  });
+});
+
+describe("install.sh's full install (TASK-3481)", () => {
+  const source = readFileSync(path.join(ROOT, "install.sh"), "utf8");
+  const at = source.indexOf('log "Installing Google Chrome..."');
+  const block = source.slice(at, source.indexOf('\nlog "', at + 1));
+
+  it("installs Chrome on every architecture Google builds it for, a Jetson too: no amd64 gate", () => {
     expect(at).toBeGreaterThan(0);
-    const block = source.slice(at, source.indexOf("\nfi\n", at));
-    expect(block).toMatch(/if \[ "\$\(dpkg --print-architecture 2>\/dev\/null \|\| true\)" = amd64 \]; then\n\s+step_google_chrome_install/);
+    expect(source).not.toContain("Installing Google Chrome (amd64 only)");
+    expect(block).not.toMatch(/dpkg --print-architecture/);
+    expect(block).toMatch(/^step_google_chrome_install \\$/m);
+  });
+
+  it("never aborts the install over it: a failed Chrome is a warning", () => {
+    expect(block).toMatch(/step_google_chrome_install \\\n\s+\|\| echo "  Warning: Google Chrome did not install/);
   });
 });
