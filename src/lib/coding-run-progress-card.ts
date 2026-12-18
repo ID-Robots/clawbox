@@ -29,7 +29,10 @@
  *      the delegation, so an old plan's first step (17.12) is never taken for
  *      the run's — and only while that step still reads the same and is not
  *      done. Work that finishes before that note is due reads the card at the
- *      finish by the same rule, if nobody has written it since.
+ *      finish by the same rule, if nobody has written it since. Text alone is
+ *      no proof of ownership, so this link ticks nothing when it is ambiguous:
+ *      two unfinished steps read the same, or other work of the same chat that
+ *      is still running noted the same step.
  *
  * Only a run that really completed ticks: not one that failed, was stopped or
  * gave up, nor one whose declared deliverable is missing or that left work
@@ -107,8 +110,9 @@ export function tickDelegatedSteps(steps: readonly CardStep[], ids: readonly str
   const named = steps.map((s) => wanted.some((id) => namesId(s.step, id)));
   let targets = named.some(Boolean) ? named : steps.map(() => false);
   if (!named.some(Boolean) && delegatedStep !== null) {
-    const at = steps.findIndex((s) => s.step === delegatedStep);
-    if (at >= 0) targets = steps.map((_, i) => i === at);
+    // Only when the text names ONE unfinished step: with two, which one this work did is not known.
+    const matches = steps.map((s) => s.step === delegatedStep && s.status !== "completed");
+    if (matches.filter(Boolean).length === 1) targets = matches;
   }
   let changed = false;
   const out = steps.map((s, i) => {
@@ -196,6 +200,36 @@ function delegatedStepFor(ids: readonly string[], origin: string): string | null
   return null;
 }
 
+/**
+ * Whether other work of the same chat that has not ended noted the same step:
+ * then the step's text does not tell which of them it belongs to.
+ */
+function noteHeldByOtherWork(ids: readonly string[], origin: string, step: string): boolean {
+  for (const [name, raw] of Object.entries(kvGetAll(DELEGATED_STEP_KEY_PREFIX))) {
+    if (ids.includes(name.slice(DELEGATED_STEP_KEY_PREFIX.length))) continue;
+    try {
+      const record = JSON.parse(raw) as { origin?: unknown; step?: unknown; ended?: unknown };
+      if (record.origin === origin && record.step === step && record.ended !== true) return true;
+    } catch {
+      /* an unreadable record holds nothing */
+    }
+  }
+  return false;
+}
+
+/** Work that ended without completing keeps its note for a resume, marked as no longer running. */
+function markNotesEnded(ids: readonly string[]): void {
+  for (const id of ids) {
+    if (!WORK_ID_RE.test(id)) continue;
+    try {
+      const raw = kvGet(`${DELEGATED_STEP_KEY_PREFIX}${id}`);
+      if (raw !== null) kvSet(`${DELEGATED_STEP_KEY_PREFIX}${id}`, JSON.stringify({ ...JSON.parse(raw), ended: true }));
+    } catch {
+      /* the record ages out past the cap */
+    }
+  }
+}
+
 /** Work whose finish has been handled: a snapshot timer still pending for it writes nothing. */
 const finished = new Set<string>();
 /** The tick in flight per chat, so that chat's ticks run one after another. */
@@ -212,7 +246,10 @@ export async function tickDelegatedStepOnCard(
   const origin = work.originSessionKey;
   const id = work.ids[0];
   if (!origin || !isChatOriginKey(origin) || !id || !WORK_ID_RE.test(id)) return "skipped";
-  if (!work.completed) return "skipped";
+  if (!work.completed) {
+    markNotesEnded(work.ids);
+    return "skipped";
+  }
   finished.add(id);
   if (finished.size > 500) finished.delete(finished.values().next().value as string);
   const previous = ticking.get(origin) ?? Promise.resolve();
@@ -234,7 +271,9 @@ async function tick(origin: string, id: string, ids: readonly string[], startedA
     // the card itself, if it is still as the delegating turn left it.
     const delegated = delegatedStepFor(ids, origin)
       ?? (startedAt !== undefined ? delegatedStepOf(card, startedAt, ids, startedAt + DELEGATED_STEP_SNAPSHOT_DELAY_MS) : null);
-    const next = steps ? tickDelegatedSteps(steps, ids, delegated) : null;
+    // A step that names this work is ticked whatever; the text link only when no other running work holds it too.
+    const shared = delegated !== null && noteHeldByOtherWork(ids, origin, delegated);
+    const next = steps ? tickDelegatedSteps(steps, ids, shared ? null : delegated) : null;
     if (!next) return "unchanged";
     const markdown = typeof (card as { markdown?: unknown }).markdown === "string" ? (card as { markdown: string }).markdown : "";
     const { gatewayWsSessionCall } = await import("@/lib/openclaw-gateway-ws");

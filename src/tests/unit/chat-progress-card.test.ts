@@ -419,4 +419,17 @@ describe("a note that waits for the owner (TASK-3662)", () => {
     expect(isProgressCardStale({ ...card, markdown: "" }, at + 11 * 3_600_000)).toBe(true);
     expect(progressCardCounts({ ...card, markdown: "" })).toEqual({ done: 1, total: 2, blocked: 0 });
   });
+
+  it("does not block an unrelated step in progress when a step itself waits", () => {
+    const steps = [
+      { step: "Ship", status: "in_progress" as const },
+      { step: "Waiting for you: approve the release notes", status: "pending" as const },
+    ];
+    // Only the waiting step is blocked, with or without a note saying so too.
+    expect(progressCardCounts({ ...card, steps })).toEqual({ done: 0, total: 2, blocked: 1 });
+    expect(progressCardCounts({ ...card, steps, markdown: "" })).toEqual({ done: 0, total: 2, blocked: 1 });
+    // "Ship" is still being worked on, so an old card with it in progress is stale.
+    expect(isProgressCardStale({ ...card, steps }, at + 11 * 3_600_000)).toBe(true);
+    expect(isProgressCardStale({ ...card, steps, markdown: "" }, at + 11 * 3_600_000)).toBe(true);
+  });
 });

@@ -1,5 +1,3 @@
-import fs from "fs";
-import path from "path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodingRun } from "@/lib/coding-agent";
 
@@ -30,8 +28,24 @@ vi.mock("@/lib/openclaw-gateway-ws", () => gateway);
 vi.mock("@/lib/mcp-token", () => ({ getMcpToken: () => "mcp-bearer-for-the-test" }));
 const waitForRun = vi.hoisted(() => vi.fn(async () => null));
 vi.mock("@/lib/coding-agent", () => ({ waitForRun }));
+// The kv-store in memory, this file's own: test files running beside it share one data folder,
+// and one of them deletes kv.json before each of its tests.
+const kvData = vi.hoisted(() => new Map<string, string>());
+vi.mock("@/lib/kv-store", () => {
+  const all = (prefix = "") => Object.fromEntries([...kvData].filter(([k]) => k.startsWith(prefix)));
+  const replace = (data: Record<string, string>) => { kvData.clear(); for (const [k, v] of Object.entries(data)) kvData.set(k, v); };
+  return {
+    kvGet: (key: string) => kvData.get(key) ?? null,
+    kvSet: (key: string, value: string) => { kvData.set(key, value); },
+    kvDelete: (key: string) => { kvData.delete(key); },
+    kvGetAll: all,
+    kvSetMany: (entries: Record<string, string>) => { for (const [k, v] of Object.entries(entries)) kvData.set(k, v); },
+    kvClear: () => { kvData.clear(); },
+    kvReadStrict: () => all(),
+    kvUpdateStrict: <T,>(mutate: (data: Record<string, string>) => T): T => { const data = all(); const result = mutate(data); replace(data); return result; },
+  };
+});
 
-import { DATA_DIR } from "@/lib/config-store";
 import { kvGet } from "@/lib/kv-store";
 import {
   DELEGATED_STEP_KEY_PREFIX,
@@ -45,7 +59,6 @@ import {
 import { announceCodingAgent, recordRunChatOrigin } from "@/lib/coding-agent-notify";
 import { ENDED_WITH_LIVE_WORK } from "@/lib/coding-agent-progress";
 
-const KV = path.join(DATA_DIR, "kv.json");
 const TAB = "agent:main:clawbox-abc123def456";
 const HOUR = 3_600_000;
 
@@ -92,7 +105,7 @@ function run(over: Partial<CodingRun> = {}): CodingRun {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  fs.rmSync(KV, { recursive: true, force: true });
+  kvData.clear();
   getActiveHarness.mockResolvedValue("openclaw");
   // The chat leg and Telegram are other tests'; here only the card may leave the box.
   process.env.CLAWBOX_CODING_AGENT_TELEGRAM = "off";
@@ -251,6 +264,46 @@ describe("a run done before the note was due", () => {
     await expect(tickDelegatedStepOnCard({ ids: ["run-quick002"], originSessionKey: "main", startedAt, completed: true })).resolves.toBe("unchanged");
     gatewayWith({ revision: 9, updatedAt: startedAt - 11 * HOUR, steps: plan });
     await expect(tickDelegatedStepOnCard({ ids: ["run-quick003"], originSessionKey: "main", startedAt, completed: true })).resolves.toBe("unchanged");
+  });
+});
+
+describe("an ambiguous text link", () => {
+  it("ticks nothing while other running work of the chat noted the same step, or two unfinished steps read the same", async () => {
+    const startedAt = Date.now();
+    const plan = [
+      { step: "Plan the app", status: "completed" },
+      { step: "Build the app", status: "in_progress" },
+      { step: "Check it", status: "pending" },
+    ];
+    gatewayWith({ revision: 3, updatedAt: startedAt, steps: plan });
+    noteDelegatedStep({ ids: ["run-amb00001"], originSessionKey: "main", startedAt }, 0);
+    noteDelegatedStep({ ids: ["run-amb00002"], originSessionKey: "main", startedAt }, 0);
+    await vi.waitFor(() => expect(kvGet(`${DELEGATED_STEP_KEY_PREFIX}run-amb00002`)).not.toBeNull());
+    await vi.waitFor(() => expect(kvGet(`${DELEGATED_STEP_KEY_PREFIX}run-amb00001`)).not.toBeNull());
+
+    // The first to finish cannot tell the step is its own: the other run, still going, noted it too.
+    let puts = gatewayWith({ revision: 4, updatedAt: startedAt, steps: plan });
+    await expect(tickDelegatedStepOnCard({ ids: ["run-amb00001"], originSessionKey: "main", startedAt, completed: true })).resolves.toBe("unchanged");
+    expect(puts).toEqual([]);
+    // The last one to finish holds the step alone and ticks it.
+    puts = gatewayWith({ revision: 4, updatedAt: startedAt, steps: plan });
+    await expect(tickDelegatedStepOnCard({ ids: ["run-amb00002"], originSessionKey: "main", startedAt, completed: true })).resolves.toBe("ticked");
+    expect((puts[0].params.plan as CardStep[]).map((s) => s.status)).toEqual(["completed", "completed", "pending"]);
+
+    // Two unfinished steps with the noted text: which one is not known.
+    expect(tickDelegatedSteps([...plan, { step: "Build the app", status: "pending" }] as CardStep[], ["run-amb00003"], "Build the app")).toBeNull();
+
+    // Other work that ended without completing keeps its note for a resume, but no longer holds the step.
+    gatewayWith({ revision: 5, updatedAt: startedAt, steps: plan });
+    noteDelegatedStep({ ids: ["run-amb00004"], originSessionKey: "main", startedAt }, 0);
+    noteDelegatedStep({ ids: ["run-amb00005"], originSessionKey: "main", startedAt }, 0);
+    await vi.waitFor(() => expect(kvGet(`${DELEGATED_STEP_KEY_PREFIX}run-amb00004`)).not.toBeNull());
+    await vi.waitFor(() => expect(kvGet(`${DELEGATED_STEP_KEY_PREFIX}run-amb00005`)).not.toBeNull());
+    await expect(tickDelegatedStepOnCard({ ids: ["run-amb00004"], originSessionKey: "main", startedAt, completed: false })).resolves.toBe("skipped");
+    expect(JSON.parse(kvGet(`${DELEGATED_STEP_KEY_PREFIX}run-amb00004`)!)).toEqual({ origin: "main", step: "Build the app", ended: true });
+    puts = gatewayWith({ revision: 5, updatedAt: startedAt, steps: plan });
+    await expect(tickDelegatedStepOnCard({ ids: ["run-amb00005"], originSessionKey: "main", startedAt, completed: true })).resolves.toBe("ticked");
+    expect(puts).toHaveLength(1);
   });
 });
 

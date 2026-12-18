@@ -171,6 +171,8 @@ export function ChatProgressCard({
   const current = progressCardCurrentStep(card);
   const summary = current?.step ?? firstLine(blocks);
   const waitingFor = progressCardWaitingFor(card);
+  // Only a note that waits, with no step saying so, blocks the step in progress (progressCardCounts' rule).
+  const noteWaiting = waitingFor !== null && !card.steps.some((s) => progressStepWaitingFor(s) !== null);
   const staleMinutes = useProgressCardStaleMinutes();
   const stale = staleMinutes !== null && isProgressCardStale(card, now, staleMinutes);
 
@@ -480,8 +482,8 @@ export function ChatProgressCard({
                 style={{ listStyle: "none", margin: blocks.length > 0 ? "8px 0 0" : "6px 0 0", padding: 0, display: "flex", flexDirection: "column", gap: 4 }}
               >
                 {card.steps.map((step, index) => {
-                  // The note saying the card waits for the owner blocks the step in progress too.
-                  const waiting = progressStepWaitingFor(step) !== null || (step.status === "in_progress" && waitingFor !== null);
+                  // A note that waits for the owner, when no step does, blocks the step in progress too.
+                  const waiting = progressStepWaitingFor(step) !== null || (step.status === "in_progress" && noteWaiting);
                   const active = step.status === "in_progress" && !waiting;
                   return (
                     <li

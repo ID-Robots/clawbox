@@ -272,10 +272,10 @@ export function parseProgressCardStaleMinutes(raw: unknown): number {
 }
 
 /**
- * Whether the card is stale: it has a step in progress, does not wait for
- * the owner (a step or note line "Waiting for you:"), and was last written
- * `staleMinutes` or more ago on the box's clock. A card with no time is
- * never called stale.
+ * Whether the card is stale: it has a step in progress that does not wait
+ * for the owner (the step itself says "Waiting for you:", or only the note
+ * does), and was last written `staleMinutes` or more ago on the box's clock.
+ * A card with no time is never called stale.
  */
 export function isProgressCardStale(
   card: Pick<ProgressCard, "steps" | "updatedAt"> & { markdown?: string },
@@ -283,9 +283,10 @@ export function isProgressCardStale(
   staleMinutes: number = DEFAULT_PROGRESS_CARD_STALE_MINUTES,
 ): boolean {
   if (card.updatedAt === null) return false;
-  // A card that waits for the owner is blocked, not being worked on: nothing to chase.
-  if (progressCardWaitingFor(card) !== null) return false;
-  if (!card.steps.some((s) => s.status === "in_progress")) return false;
+  // A step in progress that waits for the owner — in its own words, or through the note when no
+  // step says so (progressCardCounts' rule) — is blocked, not being worked on: nothing to chase.
+  const noteWaits = !card.steps.some((s) => progressStepWaitingFor(s) !== null) && progressCardWaitingFor(card) !== null;
+  if (!card.steps.some((s) => s.status === "in_progress" && progressStepWaitingFor(s) === null && !noteWaits)) return false;
   return now - card.updatedAt >= staleMinutes * 60_000;
 }
 

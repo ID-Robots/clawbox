@@ -814,4 +814,27 @@ describe("ChatProgressCard — stale and waiting (TASK-3662)", () => {
     expect(screen.queryByTestId("chat-progress-card-body")).toBeNull();
     expect(screen.getByTestId("chat-progress-card-waiting")).toBeInTheDocument();
   });
+
+  it("keeps an unrelated step in progress spinning when a pending step waits; only a note-only wait blocks it", async () => {
+    const steps: ProgressCard["steps"] = [
+      { step: "Build the app", status: "in_progress" },
+      { step: "Waiting for you: approve the release notes", status: "pending" },
+    ];
+    const view = await renderAt(card({ updatedAt: Date.now() - 5 * 60_000, markdown: "", steps }));
+    await waitFor(() => expect(screen.getByTestId("chat-progress-card-blocked")).toHaveTextContent("1"));
+    let [build, approve] = screen.getAllByTestId("chat-progress-step");
+    expect(build).toHaveAttribute("data-status", "in_progress");
+    expect(build).toHaveAttribute("aria-current", "step");
+    expect(build.querySelector(".chat-progress-spinner")).not.toBeNull();
+    expect(approve).toHaveAttribute("data-status", "waiting");
+    expect(screen.getByTestId("chat-progress-card-count-label")).toHaveTextContent("0 of 2 steps done, 1 waiting for you");
+
+    // The same wait said only in the note: the step in progress is the one blocked.
+    view.update(card({ revision: 4, updatedAt: Date.now() - 5 * 60_000, markdown: "Waiting for you: approve the release notes", steps: [steps[0], { step: "Ship it", status: "pending" }] }));
+    [build] = screen.getAllByTestId("chat-progress-step");
+    expect(build).toHaveAttribute("data-status", "waiting");
+    expect(build).not.toHaveAttribute("aria-current");
+    expect(screen.getByTestId("chat-progress-card").querySelector(".chat-progress-spinner")).toBeNull();
+    expect(screen.getByTestId("chat-progress-card-blocked")).toHaveTextContent("1");
+  });
 });
