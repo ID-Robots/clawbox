@@ -246,6 +246,16 @@ const USER_ASKED_AGAIN_DESCRIPTION = "true ONLY when the user asked, in a messag
 
 const RUN_RULES: ErrorRule[] = [
   OWNER_STOPPED_RULE,
+  // A turn on the on-device model handing a folder that holds files to a cloud
+  // model (TASK-3660): nothing started, and only the owner's answer on the
+  // desktop card starts it — nothing the assistant sends can.
+  {
+    status: 409,
+    match: /"code":\s*"owner_confirm"/,
+    code: "CONFLICT",
+    message: "It has NOT started: the owner must first answer on the ClawBox desktop whether this folder's files may go to a cloud model.",
+    next: "Do not retry and do not start it another way. Tell the user it has not started and waits for the owner's answer on the card (Send to the cloud, No, or Do it locally), and stop.",
+  },
   {
     status: 409,
     match: /"kind":\s*"disabled"/,

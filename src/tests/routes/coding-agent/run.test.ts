@@ -51,7 +51,7 @@ vi.mock("@/lib/local-ai-runtime", async () => ({
 }));
 
 // A hand-off from the local chat model (local-handoff.ts, tested there): not unless a case says so.
-const handoff = vi.hoisted(() => ({ chatOnLocalModel: vi.fn(), settleLocalHandoff: vi.fn() }));
+const handoff = vi.hoisted(() => ({ chatOnLocalModel: vi.fn(), settleLocalHandoff: vi.fn(), holdForOwner: vi.fn() }));
 vi.mock("@/lib/local-handoff", () => handoff);
 
 const MCP_TOKEN = "mcp-bearer-token-for-the-agent-0123456789";
@@ -90,6 +90,7 @@ beforeEach(async () => {
   chat.findChatOrigin.mockResolvedValue(null);
   localAi.standByLocalChatModelSoon.mockResolvedValue(true);
   handoff.chatOnLocalModel.mockResolvedValue(false);
+  handoff.holdForOwner.mockResolvedValue(null);
   startOrQueueRun.mockImplementation(async (input: unknown) => ({ run: await startRun(input), queued: false }));
   const lib = await import("@/lib/coding-agent");
   CodingAgentError = lib.CodingAgentError;
@@ -165,6 +166,31 @@ describe("the memory the local chat model holds (TASK-3583)", () => {
 });
 
 describe("a hand-off from the local chat model (TASK-3583)", () => {
+  it("asks the turn's own model by its task (TASK-3660 P2)", async () => {
+    await POST(req({ auth: "bearer", body: { task: "Build a cube" } }));
+    expect(handoff.chatOnLocalModel).toHaveBeenCalledWith("Build a cube");
+  });
+
+  it("starts no run when the owner must be asked first, and says so (TASK-3660 GUARD)", async () => {
+    handoff.chatOnLocalModel.mockResolvedValue(true);
+    handoff.settleLocalHandoff.mockResolvedValue({ ok: true, projectId: null, directory: "/home/clawbox/Projects/payroll-2026", provider: "clawbox-ai", model: undefined });
+    handoff.holdForOwner.mockResolvedValue({ error: "Nothing has started: the owner is asked on the ClawBox desktop first.", code: "owner_confirm" });
+    const res = await POST(req({ auth: "bearer", body: { task: "Make report.html in payroll-2026", effort: "high" } }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ kind: "owner_confirm", code: "owner_confirm", error: expect.stringContaining("Nothing has started") });
+    expect(handoff.holdForOwner).toHaveBeenCalledWith(expect.objectContaining({ task: "Make report.html in payroll-2026", directory: "/home/clawbox/Projects/payroll-2026", provider: "clawbox-ai", effort: "high" }));
+    expect(startRun).not.toHaveBeenCalled();
+    // Work the owner stopped is refused as it was, never turned into a card.
+    handoff.holdForOwner.mockClear();
+    hold.ownerStopRefusal.mockReturnValueOnce({ message: "The owner stopped coding team team-k3x9q2ab on this work.", kind: "busy", code: "owner_stopped" });
+    expect(await (await POST(req({ auth: "bearer", body: { task: "Make report.html in payroll-2026" } }))).json()).toMatchObject({ code: "owner_stopped" });
+    expect(handoff.holdForOwner).not.toHaveBeenCalled();
+    // A folder the owner need not be asked about: the run goes ahead as before.
+    handoff.holdForOwner.mockResolvedValue(null);
+    expect((await POST(req({ auth: "bearer", body: { task: "Build a landing page" } }))).status).toBe(202);
+    expect(startRun).toHaveBeenCalledTimes(1);
+  });
+
   it("runs where and on what the hand-off settles", async () => {
     handoff.chatOnLocalModel.mockResolvedValue(true);
     handoff.settleLocalHandoff.mockResolvedValue({ ok: true, projectId: null, directory: "/home/clawbox/Projects/build-a-cube", provider: "clawbox-ai", model: undefined });

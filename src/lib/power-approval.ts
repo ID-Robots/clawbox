@@ -6,13 +6,17 @@ import { pushPendingAction } from "@/lib/pending-actions";
 
 export class PowerApprovalConflict extends Error {}
 
-export type PowerAction = "restart" | "shutdown" | "update";
+export type PowerAction = "restart" | "shutdown" | "update" | "coding_handoff";
+/** The owner's answer to a held hand-off (TASK-3660): approve with "cloud" or "local", or deny ("No"). */
+export type HandoffChoice = "cloud" | "local";
 export interface PowerApproval {
   id: string;
   action: PowerAction;
   reason: string;
   expiresAt: number;
   messages: { chatId: string; messageId: number }[];
+  /** A held hand-off's request (src/lib/local-handoff.ts), started only by the owner's answer. Never shown or sent anywhere. */
+  handoff?: unknown;
 }
 const key: unique symbol = Symbol.for("clawbox.power-approval");
 const runtime = globalThis as typeof globalThis & {
@@ -112,16 +116,27 @@ export function isPowerAction(action: unknown): action is "restart" | "shutdown"
   return action === "restart" || action === "shutdown";
 }
 
-/** Every action the owner can confirm: power plus a software update asked for in chat. */
+/** Every action the owner can confirm: power, a software update asked for in chat, and a held coding hand-off. */
 export function isApprovalAction(action: unknown): action is PowerAction {
-  return isPowerAction(action) || action === "update";
+  return isPowerAction(action) || action === "update" || action === "coding_handoff";
+}
+
+export function isHandoffChoice(choice: unknown): choice is HandoffChoice {
+  return choice === "cloud" || choice === "local";
 }
 
 const QUESTION: Record<PowerAction, { ask: string; yes: string; failed: string }> = {
   restart: { ask: "Restart this ClawBox?", yes: "Restart", failed: "The power command failed." },
   shutdown: { ask: "Shut down this ClawBox?", yes: "Shut down", failed: "The power command failed." },
   update: { ask: "Install the ClawBox software update now? The desktop and chat go offline for a few minutes while it installs.", yes: "Update", failed: "The update could not be started." },
+  coding_handoff: { ask: "Send this coding task and its folder's files to a cloud model?", yes: "Send to the cloud", failed: "The coding run could not be started." },
 };
+
+/**
+ * How long a question stands. A held coding hand-off waits longer than a power
+ * request: nothing is running meanwhile, and the owner may be away from the desk.
+ */
+const APPROVAL_TTL_MS: Record<PowerAction, number> = { restart: 120_000, shutdown: 120_000, update: 120_000, coding_handoff: 10 * 60_000 };
 
 /** Pending requests deliberately expire across a server restart; they never execute unattended. */
 export function pendingPowerApproval(): PowerApproval | null {
@@ -154,6 +169,8 @@ async function refuseUpdateInFlight(): Promise<void> {
 }
 
 export async function dispatchPowerAction(action: PowerAction): Promise<void> {
+  // A held hand-off is started with its request and the owner's choice (resolvePowerApproval), never from here.
+  if (action === "coding_handoff") throw new Error("A coding hand-off is started from its own approval");
   if (action === "update") {
     await refuseUpdateInFlight();
     const { startUpdate, UPDATE_ALREADY_IN_PROGRESS } = await import("@/lib/updater");
@@ -173,11 +190,12 @@ export async function dispatchPowerAction(action: PowerAction): Promise<void> {
 }
 
 /** One bounded question, not an agent-controlled stream of confirmation popups. */
-export async function requestPowerApproval(action: PowerAction, reason: string): Promise<PowerApproval> {
+export async function requestPowerApproval(action: PowerAction, reason: string, handoff?: unknown): Promise<PowerApproval> {
   if (action === "update") await refuseUpdateInFlight();
   const existing = pendingPowerApproval();
   if (existing) {
-    if (existing.action !== action) throw new PowerApprovalConflict("Another power request is already awaiting confirmation");
+    // A second hand-off is another request, never folded into the one on screen.
+    if (existing.action !== action || action === "coding_handoff") throw new PowerApprovalConflict("Another power request is already awaiting confirmation");
     return existing;
   }
   if (state.deniedAt !== undefined && Date.now() - state.deniedAt < DENIAL_COOLDOWN_MS) {
@@ -185,13 +203,17 @@ export async function requestPowerApproval(action: PowerAction, reason: string):
   }
   const prompt: PowerApproval = {
     id: crypto.randomBytes(16).toString("hex"), action, reason: reason.slice(0, 200),
-    expiresAt: Date.now() + 120_000, messages: [],
+    expiresAt: Date.now() + APPROVAL_TTL_MS[action], messages: [],
+    ...(handoff !== undefined ? { handoff } : {}),
   };
   state.pending = prompt;
   armExpiry(prompt);
   // Before the Telegram round trips below: the desktop is where the owner
   // most likely is, and it should not wait on a chat delivery to see this.
   announce(prompt, "asked");
+  // A held hand-off is asked on the desktop only: its question names a task the
+  // owner wanted kept on the box, which a chat message would carry off it (TASK-3660).
+  if (action === "coding_handoff") return prompt;
   // Use the existing dedicated approvals bot, never a second consumer of the
   // harness's main Telegram bot. No configured bot simply means desktop-only.
   try {
@@ -228,10 +250,14 @@ function retirePowerKeyboards(prompt: PowerApproval): void {
   })().catch(() => undefined);
 }
 
-/** Claim before dispatch: duplicate taps and competing desktop/chat decisions cannot run twice. */
-export async function resolvePowerApproval(id: string, action: PowerAction, approve: boolean): Promise<boolean> {
+/**
+ * Claim before dispatch: duplicate taps and competing desktop/chat decisions cannot run twice.
+ * A held hand-off's yes names where it runs (`choice`); its "No" starts nothing.
+ */
+export async function resolvePowerApproval(id: string, action: PowerAction, approve: boolean, choice?: HandoffChoice): Promise<boolean> {
   const prompt = pendingPowerApproval();
   if (!prompt || prompt.id !== id || prompt.action !== action) return false;
+  if (action === "coding_handoff" && approve && !isHandoffChoice(choice)) return false;
   state.pending = null;
   clearExpiry();
   if (!approve) state.deniedAt = Date.now();
@@ -239,7 +265,10 @@ export async function resolvePowerApproval(id: string, action: PowerAction, appr
   // Every other desktop takes the question down — this one did, or the owner
   // answered in Telegram — whichever way it went.
   announce(prompt, "settled");
-  if (approve) await dispatchPowerAction(prompt.action);
+  if (approve && prompt.action === "coding_handoff") {
+    const { startHeldHandoff } = await import("@/lib/local-handoff");
+    await startHeldHandoff(prompt.handoff, choice as HandoffChoice);
+  } else if (approve) await dispatchPowerAction(prompt.action);
   return true;
 }
 

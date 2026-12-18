@@ -24,15 +24,25 @@ const coding = vi.hoisted(() => ({
   base: "",
   existing: new Set<string>(),
   shared: [] as string[],
-  runs: new Map<string, { provider: string }>(),
+  runs: new Map<string, { provider: string; directory?: string }>(),
+  started: [] as Array<Record<string, unknown>>,
 }));
+vi.mock("@/lib/pending-actions", () => ({ pushPendingAction: async () => ({}) }));
+vi.mock("@/lib/local-ai-runtime", () => ({ standByLocalChatModelSoon: async () => true }));
 vi.mock("@/lib/coding-agent", () => ({
   checkReadiness: async () => ({ problems: coding.shared, providers: ["clawbox-ai", "anthropic", "openai", "local"].map((id) => ({ id, ready: coding.ready.has(id), problems: coding.ready.has(id) ? [] : [`${id} needs a sign-in.`] })) }),
   getCodingProvider: async () => coding.owner,
   getRun: (id: string) => coding.runs.get(id) ?? null,
   ensureProjectFolder: async () => coding.base,
+  // The start a held hand-off makes once the owner has answered (TASK-3660).
+  startOrQueueRun: async (input: Record<string, unknown>) => {
+    if (input.task === "boom") throw new Error("the disk is full");
+    coding.started.push(input);
+    return { run: { id: "run-started", projectId: null, provider: input.provider }, queued: false };
+  },
+  CodingAgentError: class CodingAgentError extends Error {},
   resolveWorkingDirectory: async ({ projectId, directory }: { projectId: string | null; directory: string | null }) => {
-    const name = projectId ?? directory;
+    const name = projectId ?? (directory && path.isAbsolute(directory) ? path.relative(coding.base, directory) : directory);
     if (name && coding.existing.has(name)) return { directory: path.join(coding.base, name), projectId };
     throw new Error("That folder does not exist on this ClawBox.");
   },
@@ -43,6 +53,10 @@ import {
   folderNameFor,
   LOCAL_RESUME_TEXT,
   NO_CLOUD_PROVIDER_TEXT,
+  holdForOwner,
+  OWNER_BUSY_TEXT,
+  startHeldHandoff,
+  OWNER_CONFIRM_TEXT,
   pickHandoffProvider,
   settleLocalHandoff,
   TURN_NOTE_TTL_MS,
@@ -58,6 +72,7 @@ beforeEach(() => {
   coding.existing = new Set();
   coding.shared = [];
   coding.runs = new Map([["run-local", { provider: "local" }], ["run-cloud", { provider: "anthropic" }]]);
+  coding.started = [];
   lock.on = false;
 });
 afterEach(() => {
@@ -259,5 +274,110 @@ describe("settleLocalHandoff", () => {
     const refused = await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: "gpt-nonexistent" });
     expect(refused).toMatchObject({ ok: false, code: "provider" });
     expect(fs.readdirSync(coding.base)).toEqual([]);
+  });
+});
+
+describe("the owner's say before a local turn's files go to a cloud model (TASK-3660 GUARD)", () => {
+  const TASK = "Make report.html from employees.csv in payroll-2026";
+  let approval: typeof import("@/lib/power-approval");
+  beforeEach(async () => {
+    approval = await import("@/lib/power-approval");
+    const old = approval.pendingPowerApproval();
+    if (old) await approval.resolvePowerApproval(old.id, old.action, false);
+    delete (globalThis as typeof globalThis & { [key: symbol]: { deniedAt?: number } })[Symbol.for("clawbox.power-approval")].deniedAt;
+    coding.ready = new Set(["clawbox-ai", "local"]);
+    coding.existing.add("payroll-2026");
+    fs.mkdirSync(path.join(coding.base, "payroll-2026"));
+  });
+  // The run request a local turn hands to the cloud provider, after the hand-off settled it.
+  const ask = async (extra: Record<string, unknown> = {}) => {
+    const settled = await settleLocalHandoff({ task: TASK, projectId: undefined, directory: undefined, provider: undefined, model: undefined });
+    if (!settled?.ok) throw new Error("not settled");
+    return holdForOwner({ task: TASK, projectId: settled.projectId, directory: settled.directory, provider: settled.provider, model: settled.model, ...extra });
+  };
+
+  it("starts no run for a folder that holds files and raises the owner's card, with no answer the model can give", async () => {
+    fs.writeFileSync(path.join(coding.base, "payroll-2026", "employees.csv"), "id,name\n");
+    expect(await ask()).toEqual({ error: OWNER_CONFIRM_TEXT, code: "owner_confirm" });
+    expect(coding.started).toEqual([]);
+    const card = approval.pendingPowerApproval();
+    expect(card).toMatchObject({ action: "coding_handoff", messages: [] });
+    expect(card?.reason).toContain("payroll-2026");
+    // A second request while the card is up is refused, never folded into it, and starts nothing.
+    expect(await ask()).toEqual({ error: OWNER_BUSY_TEXT, code: "owner_confirm" });
+    expect(coding.started).toEqual([]);
+  });
+
+  it("leaves an empty or new folder as it was: no card, the run goes ahead", async () => {
+    expect(await ask()).toBeNull();
+    expect(await holdForOwner({ task: "Build a landing page", directory: path.join(coding.base, "landing"), provider: "clawbox-ai" })).toBeNull();
+    expect(approval.pendingPowerApproval()).toBeNull();
+  });
+
+  it("starts nothing on No, the local run on Do it locally, and the cloud run on Send to the cloud", async () => {
+    fs.writeFileSync(path.join(coding.base, "payroll-2026", "employees.csv"), "id,name\n");
+    const folder = path.join(coding.base, "payroll-2026");
+    const answer = async (approve: boolean, choice?: "cloud" | "local") => {
+      await ask();
+      const card = approval.pendingPowerApproval();
+      if (!card) throw new Error("no card");
+      expect(await approval.resolvePowerApproval(card.id, "coding_handoff", approve, choice)).toBe(true);
+      delete (globalThis as typeof globalThis & { [key: symbol]: { deniedAt?: number } })[Symbol.for("clawbox.power-approval")].deniedAt;
+    };
+    await answer(false);
+    expect(coding.started).toEqual([]);
+    await answer(true, "local");
+    expect(coding.started).toEqual([expect.objectContaining({ task: TASK, directory: folder, provider: "local", model: undefined, source: "agent" })]);
+    await answer(true, "cloud");
+    expect(coding.started[1]).toMatchObject({ task: TASK, directory: folder, provider: "clawbox-ai", source: "agent" });
+    expect(coding.started).toHaveLength(2);
+  });
+
+  it("also asks when the task points the run at files elsewhere by path, or names several folders", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "handoff-home-"));
+    const savedHome = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      fs.mkdirSync(path.join(home, "Documents"));
+      fs.writeFileSync(path.join(home, "Documents", "payroll.xlsx"), "x");
+      const fresh = path.join(coding.base, "summary");
+      fs.mkdirSync(fresh);
+      coding.existing.add("summary");
+      expect(await holdForOwner({ task: "Summarise ~/Documents/payroll.xlsx for me", directory: fresh, provider: "clawbox-ai" }))
+        .toMatchObject({ code: "owner_confirm" });
+      expect(approval.pendingPowerApproval()?.reason).toMatch(/^payroll\.xlsx → clawbox-ai/);
+      await approval.resolvePowerApproval(approval.pendingPowerApproval()!.id, "coding_handoff", false);
+      delete (globalThis as typeof globalThis & { [key: symbol]: { deniedAt?: number } })[Symbol.for("clawbox.power-approval")].deniedAt;
+      // Two project folders named: the hand-off made a fresh one, and the guard still sees the one with files.
+      fs.mkdirSync(path.join(coding.base, "site-2026"));
+      fs.writeFileSync(path.join(coding.base, "payroll-2026", "employees.csv"), "id,name\n");
+      expect(await holdForOwner({ task: "Compare payroll-2026 with site-2026", directory: fresh, provider: "clawbox-ai" }))
+        .toMatchObject({ code: "owner_confirm" });
+    } finally {
+      if (savedHome === undefined) delete process.env.HOME;
+      else process.env.HOME = savedHome;
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a Fix CI continuation one when the owner sends it to the cloud, and says a failed start on the card", async () => {
+    fs.writeFileSync(path.join(coding.base, "payroll-2026", "employees.csv"), "id,name\n");
+    coding.runs.set("run-ci", { provider: "clawbox-ai", directory: path.join(coding.base, "payroll-2026") });
+    expect(await holdForOwner({ task: "Fix CI", resumeRunId: "run-ci", fixCi: true })).toMatchObject({ code: "owner_confirm" });
+    const card = approval.pendingPowerApproval()!;
+    await approval.resolvePowerApproval(card.id, "coding_handoff", true, "cloud");
+    expect(coding.started[0]).toMatchObject({ resumeRunId: "run-ci", fixCi: true, provider: undefined });
+    // The question is gone once answered: the card says why the start failed, never "ask again".
+    await expect(startHeldHandoff({ task: "boom", provider: "clawbox-ai" }, "local"))
+      .rejects.toMatchObject({ name: expect.any(String), message: "The coding run could not be started: the disk is full" });
+    await expect(startHeldHandoff({ task: "boom" }, "local")).rejects.toBeInstanceOf(approval.PowerApprovalConflict);
+  });
+
+  it("never asks for a run on the box's own engine, nor under the local-only AI lock", async () => {
+    fs.writeFileSync(path.join(coding.base, "payroll-2026", "employees.csv"), "id,name\n");
+    expect(await ask({ provider: "local" })).toBeNull();
+    lock.on = true;
+    expect(await holdForOwner({ task: TASK, directory: path.join(coding.base, "payroll-2026"), provider: "clawbox-ai" })).toBeNull();
+    expect(approval.pendingPowerApproval()).toBeNull();
   });
 });

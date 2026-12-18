@@ -29,6 +29,7 @@
 
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "./runtime-path";
 import { resolveConfigRoot } from "@/lib/config-store";
 import { getActiveHarness } from "@/lib/harness";
@@ -214,6 +215,17 @@ export async function settleLocalHandoff(input: {
     }
   }
   const base = await ensureProjectFolder();
+  // The one folder the task itself names (TASK-3660): the run works there, and the owner's guard
+  // (holdForOwner) sees the files it holds. A fresh folder only when the task names none, or several.
+  const inTask = await foldersNamedInTask(input.task, base);
+  if (inTask.length === 1) {
+    try {
+      await resolveWorkingDirectory({ directory: inTask[0] });
+      return { ok: true, projectId: null, directory: inTask[0], provider, model };
+    } catch {
+      // A folder no run may work in: a fresh one, as with none.
+    }
+  }
   const name = await folderNameFor(input.task, async (n) => {
     try {
       await fs.promises.mkdir(/* turbopackIgnore: true */ path.join(base, n));
@@ -225,4 +237,169 @@ export async function settleLocalHandoff(input: {
   });
   const made = path.join(base, name);
   return { ok: true, projectId: null, directory: made, provider, model, madeFolder: made };
+}
+
+// ─── The owner's say before a local turn's files go to a cloud model (TASK-3660) ──
+
+export const OWNER_CONFIRM_CODE = "owner_confirm";
+export const OWNER_CONFIRM_TEXT =
+  "Nothing has started: this task would send files already in its folder to a cloud model, so the owner is asked on the ClawBox desktop first (Send to the cloud, No, or Do it locally). Tell the user that, and stop.";
+export const OWNER_BUSY_TEXT =
+  "Nothing has started: the owner is already being asked about another request on the ClawBox desktop, or just said no to this one. Tell the user that, and stop.";
+
+/** What a held hand-off starts with once the owner has answered: the run request as the route would have started it. */
+export interface HeldHandoff {
+  task: string;
+  projectId?: unknown;
+  directory?: unknown;
+  resumeRunId?: unknown;
+  provider?: unknown;
+  model?: unknown;
+  effort?: unknown;
+  deliverable?: unknown;
+  acceptance?: unknown;
+  inputs?: unknown;
+  experience?: unknown;
+  baseBranch?: unknown;
+  fixCi?: unknown;
+  /** The run's own folder: where "Do it locally" runs a resume's task. */
+  folder?: string;
+}
+
+/** Does the folder hold anything at all? A folder that cannot be read is treated as holding files. */
+async function holdsFiles(folder: string): Promise<boolean> {
+  try {
+    return (await fs.promises.readdir(/* turbopackIgnore: true */ folder)).length > 0;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code !== "ENOENT";
+  }
+}
+
+/** The files and folders that exist which a task names by path, absolute or `~/…` (the account's home). */
+async function pathsNamedInTask(task: string): Promise<string[]> {
+  const home = os.homedir();
+  const found: string[] = [];
+  for (const raw of task.match(/(?:~\/|\/)[^\s"'`<>()[\]{},;]+/g) ?? []) {
+    const candidate = path.resolve(/* turbopackIgnore: true */ raw.startsWith("~/") ? path.join(home, raw.slice(2)) : raw).replace(/[.:!?]+$/, "");
+    const stat = await fs.promises.stat(/* turbopackIgnore: true */ candidate).catch(() => null);
+    if (stat?.isFile() || stat?.isDirectory()) found.push(candidate);
+  }
+  return found;
+}
+
+/**
+ * The folders under the owner's project folder that a task names: by path
+ * (absolute or `~/…`; a file's own folder), or by a top-level folder's own
+ * name when that name is no plain word (`payroll-2026`). A small model names
+ * the folder in the task far more often than in `directory`.
+ */
+export async function foldersNamedInTask(task: string, base: string): Promise<string[]> {
+  const found = new Set<string>();
+  const inside = (p: string) => p !== base && p.startsWith(base + path.sep);
+  for (let candidate of await pathsNamedInTask(task)) {
+    const stat = await fs.promises.stat(/* turbopackIgnore: true */ candidate).catch(() => null);
+    if (stat?.isFile()) candidate = path.dirname(candidate);
+    if (inside(candidate)) found.add(path.join(base, path.relative(base, candidate).split(path.sep)[0]));
+  }
+  const entries = await fs.promises.readdir(/* turbopackIgnore: true */ base, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.length < 4 || /^[a-z]+$/i.test(entry.name)) continue;
+    const escaped = entry.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`(^|[^\\w-])${escaped}($|[^\\w-])`).test(task)) found.add(path.join(base, entry.name));
+  }
+  return [...found];
+}
+
+/**
+ * GUARD (TASK-3660): a turn on the local model handing coding work to a CLOUD
+ * provider in a folder that already holds files does not start the run. The
+ * owner is asked on the desktop card instead — "Send to the cloud", "No" or
+ * "Do it locally" — and only that answer starts it (startHeldHandoff). Nothing
+ * the model sends can answer it: the card is the owner's alone (the approval
+ * route takes the owner's session, never the assistant's bearer), and no
+ * argument of the run tool skips it. An empty or new folder runs as before.
+ * Null: the request runs as it came.
+ */
+export async function holdForOwner(held: HeldHandoff): Promise<{ error: string; code: string } | null> {
+  // Under the local-only AI lock nothing reaches a cloud model at all.
+  if (await cloudAiLockOn()) return null;
+  const resumeId = typeof held.resumeRunId === "string" ? held.resumeRunId.trim() : "";
+  const resumed = resumeId ? getRun(resumeId) : null;
+  const named = held.provider !== undefined && held.provider !== null && held.provider !== "";
+  const provider = named ? held.provider : resumed ? resumed.provider : await getCodingProvider();
+  if (provider === "local") return null;
+  const folder = resumed
+    ? resumed.directory
+    : await resolveWorkingDirectory({
+      projectId: typeof held.projectId === "string" ? held.projectId : null,
+      directory: typeof held.directory === "string" ? held.directory : null,
+    }).then((r) => r.directory, () => null);
+  // Not only the run's folder: the files the task points the run at by path, anywhere in the
+  // account's home, and the project folders it names (several of them, so the hand-off made a fresh one).
+  const home = os.homedir();
+  const base = await ensureProjectFolder().catch(() => null);
+  const inTask = [
+    ...(base ? await foldersNamedInTask(held.task, base) : []),
+    ...(await pathsNamedInTask(held.task)).filter((p) => p.startsWith(home + path.sep)),
+  ];
+  let holding: string | null = folder && (await holdsFiles(folder)) ? folder : null;
+  for (const p of inTask) {
+    if (holding) break;
+    if (await holdsFiles(p)) holding = p;
+  }
+  if (!holding) return null;
+  const { requestPowerApproval, PowerApprovalConflict } = await import("@/lib/power-approval");
+  const where = typeof provider === "string" ? provider : "cloud";
+  try {
+    await requestPowerApproval("coding_handoff", `${path.basename(holding)} → ${where}: ${held.task}`, { ...held, folder: folder ?? undefined });
+  } catch (err) {
+    if (err instanceof PowerApprovalConflict) return { error: OWNER_BUSY_TEXT, code: OWNER_CONFIRM_CODE };
+    throw err;
+  }
+  return { error: OWNER_CONFIRM_TEXT, code: OWNER_CONFIRM_CODE };
+}
+
+/**
+ * Start a held hand-off with the owner's answer (src/lib/power-approval.ts):
+ * "cloud" as the model asked for it, "local" on the box's own engine (the P7
+ * path) in the same folder — a resume's task as a new run there, since a cloud
+ * session cannot continue on the engine. A refusal is said on the card.
+ */
+export async function startHeldHandoff(request: unknown, choice: "cloud" | "local"): Promise<void> {
+  const held = request as HeldHandoff;
+  if (!held || typeof held.task !== "string") throw new Error("No held coding request");
+  const { startOrQueueRun, CodingAgentError } = await import("@/lib/coding-agent");
+  const { PowerApprovalConflict } = await import("@/lib/power-approval");
+  const local = choice === "local";
+  const resumed = typeof held.resumeRunId === "string" && held.resumeRunId.trim() !== "";
+  const text = (v: unknown) => (typeof v === "string" ? v : null);
+  try {
+    const { run, queued } = await startOrQueueRun({
+      task: held.task,
+      projectId: local && resumed ? null : text(held.projectId),
+      directory: local && resumed ? held.folder ?? null : text(held.directory),
+      resumeRunId: local ? null : text(held.resumeRunId),
+      provider: local ? "local" : held.provider,
+      model: local ? undefined : held.model,
+      ...(held.effort !== undefined && held.effort !== null ? { effort: held.effort } : {}),
+      source: "agent",
+      deliverable: held.deliverable,
+      ...(held.acceptance !== undefined && held.acceptance !== null ? { acceptance: held.acceptance } : {}),
+      inputs: held.inputs,
+      experience: held.experience,
+      ...(held.baseBranch !== undefined && held.baseBranch !== null ? { baseBranch: held.baseBranch } : {}),
+      // A Fix CI continuation stays one on the cloud; a new run on the engine has no run of its own to fix.
+      ...(held.fixCi === true && !local ? { fixCi: true } : {}),
+    });
+    const { pushPendingAction } = await import("@/lib/pending-actions");
+    void pushPendingAction({ type: "coding_run", phase: queued ? "queued" : "started", runId: run.id, projectId: run.projectId }, `coding-run:${run.id}`).catch(() => {});
+    if (!local) {
+      const { standByLocalChatModelSoon } = await import("@/lib/local-ai-runtime");
+      void standByLocalChatModelSoon().catch(() => {});
+    }
+  } catch (err) {
+    // Said on the card in the start's own words: the question is answered and gone, so there is nothing to retry there.
+    if (err instanceof CodingAgentError) throw new PowerApprovalConflict(err.message);
+    throw new PowerApprovalConflict(`The coding run could not be started: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }

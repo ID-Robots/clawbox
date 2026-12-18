@@ -173,6 +173,18 @@ describe("coding_agent_run", () => {
     expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/run", { task: "Finish the invoice app", projectId: "site" }, expect.anything());
   });
 
+  it("answers the box's owner_confirm hold with CONFLICT: nothing started, the owner decides on the card (TASK-3660)", async () => {
+    apiPost.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: "Nothing has started: the owner is asked on the ClawBox desktop first.", kind: "owner_confirm", code: "owner_confirm" })));
+    const out = await harness().call("coding_agent_run", { task: "Make report.html in payroll-2026" });
+    expect(out.isError).toBe(true);
+    if (!out.isError) return;
+    expect(out.error.code).toBe("CONFLICT");
+    expect(out.error.message).toMatch(/It has NOT started: the owner must first answer on the ClawBox desktop/);
+    expect(out.error.next).toMatch(/Do not retry and do not start it another way/);
+    expect(out.error.next).toMatch(/Tell the user it has not started/);
+    expect(out.error.next).toMatch(/Send to the cloud, No, or Do it locally/);
+  });
+
   it("coding_agent_resume: answers owner_stopped with CONFLICT, and sends userAskedAgain only for user_asked_again true", async () => {
     apiGet.mockResolvedValue({ run: { ...RUN, status: "gave_up", source: "agent" } });
     apiPost.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: "The owner stopped coding team team-k3x9q2ab on this work.", kind: "busy", code: "owner_stopped" })));
