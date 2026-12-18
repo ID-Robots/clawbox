@@ -36,6 +36,7 @@ const table: Record<string, string> = {
   "agentSpend.save": "Save caps",
   "agentSpend.saveFailed": "The caps could not be saved: {error}",
   "agentSpend.saved": "Caps saved.",
+  "agentSpend.savedAfterSwitch": "The caps you entered for agent “{agent}” under {edited} were saved to {saved}. The active agent runtime changed during the save; this card now shows {shown}.",
   "agentSpend.saving": "Saving…",
   "agentSpend.title": "Spend per agent",
   "agentSpend.tokens": "{tokens} tokens · {calls} calls",

@@ -36,6 +36,7 @@ const table: Record<string, string> = {
   "agentSpend.save": "Limieten opslaan",
   "agentSpend.saveFailed": "De limieten konden niet worden opgeslagen: {error}",
   "agentSpend.saved": "Limieten opgeslagen.",
+  "agentSpend.savedAfterSwitch": "De limieten die u voor agent ‘{agent}’ onder {edited} hebt ingevoerd, zijn opgeslagen voor {saved}. De actieve agent-runtime is tijdens het opslaan gewisseld; deze kaart toont nu {shown}.",
   "agentSpend.saving": "Opslaan…",
   "agentSpend.title": "Uitgaven per agent",
   "agentSpend.tokens": "{tokens} tokens · {calls} aanroepen",

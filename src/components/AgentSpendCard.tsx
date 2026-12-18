@@ -28,6 +28,11 @@ type SpendResponse = { available: true; report: SpendReport } | { available: fal
 
 /** The caps of one runtime: shown only under that runtime's spend. */
 type CapsResponse = { runtime: SpendRuntime; caps: Record<string, AgentCaps>; checks: Record<string, CapCheck[]> };
+/**
+ * A save's answer, handed to the card with the runtime its editor showed;
+ * false when it is not shown as that runtime's caps (see AgentSpendCard).
+ */
+type OnCapsSaved = (agentId: string, next: CapsResponse, editedOn: SpendRuntime) => boolean;
 
 const RUNTIME_LABEL: Record<SpendRuntime, string> = { openclaw: "OpenClaw", hermes: "Hermes" };
 
@@ -111,8 +116,7 @@ function CapsEditor({ agentId, runtime, caps, checks, onSaved, t }: {
   runtime: SpendRuntime;
   caps: AgentCaps | undefined;
   checks: CapCheck[];
-  /** False when the card no longer shows the saved runtime: the save is not shown as this runtime's caps. */
-  onSaved: (next: CapsResponse) => boolean;
+  onSaved: OnCapsSaved;
   t: Translate;
 }) {
   const [drafts, setDrafts] = useState<Drafts>(() => draftsOf(caps));
@@ -148,9 +152,9 @@ function CapsEditor({ agentId, runtime, caps, checks, onSaved, t }: {
         setStatus({ kind: "error", text: t("agentSpend.saveFailed", { error: body.error ?? String(res.status) }) });
         return;
       }
-      // Checked against the runtime shown when the save started AND the one the
-      // card shows now (onSaved): the runtime may have changed while it ran.
-      if (body.runtime !== runtime || !onSaved({ runtime: body.runtime, caps: body.caps, checks: body.checks ?? {} })) {
+      // The card checks it against the runtime shown when the save started AND
+      // the one it shows now: the runtime may have changed while it ran.
+      if (!onSaved(agentId, { runtime: body.runtime, caps: body.caps, checks: body.checks ?? {} }, runtime)) {
         setStatus({ kind: "error", text: t("agentSpend.runtimeMismatch", { saved: RUNTIME_LABEL[body.runtime] ?? body.runtime, shown: RUNTIME_LABEL[runtime] }) });
         return;
       }
@@ -217,7 +221,7 @@ function AgentBlock({ agent, runtime, caps, onCapsSaved, t }: {
   agent: AgentSpend;
   runtime: SpendRuntime;
   caps: CapsResponse | null;
-  onCapsSaved: (next: CapsResponse) => boolean;
+  onCapsSaved: OnCapsSaved;
   t: Translate;
 }) {
   const ids: string[] = [];
@@ -292,6 +296,10 @@ export default function AgentSpendCard() {
   const capsGen = useRef(0);
   // The runtime the card shows now, for a save that ends after it changed.
   const shownRuntime = useRef<SpendRuntime | null>(null);
+  // The runtime of the caps the card holds: an editor shows only while it is the shown runtime too.
+  const capsRuntime = useRef<SpendRuntime | null>(null);
+  // A save that ended after the card moved to another runtime: its editor is gone, so the card says where it went.
+  const [savedAfterSwitch, setSavedAfterSwitch] = useState<{ agentId: string; edited: SpendRuntime; saved: SpendRuntime; shown: SpendRuntime } | null>(null);
 
   const loadCaps = useCallback(() => {
     const gen = capsGen.current;
@@ -299,16 +307,32 @@ export default function AgentSpendCard() {
       .then((res) => (res.ok ? (res.json() as Promise<Partial<CapsResponse>>) : null))
       .then((body) => {
         if (body && typeof body === "object" && body.caps && body.runtime && gen === capsGen.current) {
+          capsRuntime.current = body.runtime;
           setCaps({ runtime: body.runtime, caps: body.caps, checks: body.checks ?? {} });
         }
       })
       .catch(() => {});
   }, []);
-  const onCapsSaved = useCallback((next: CapsResponse) => {
-    if (next.runtime !== shownRuntime.current) return false;
-    capsGen.current += 1;
-    setCaps(next);
-    return true;
+  const onCapsSaved = useCallback<OnCapsSaved>((agentId, next, editedOn) => {
+    const shown = shownRuntime.current;
+    const held = capsRuntime.current;
+    const editorOnScreen = shown === editedOn && held === editedOn;
+    // What the box holds now for the runtime on screen, whichever editor sent it.
+    if (next.runtime === shown) {
+      capsGen.current += 1;
+      capsRuntime.current = next.runtime;
+      setCaps(next);
+    }
+    if (editorOnScreen) {
+      // A save answered for another runtime is said by the editor itself.
+      if (next.runtime === editedOn) setSavedAfterSwitch(null);
+      return next.runtime === editedOn;
+    }
+    // The PUT went through all the same, and the editor that sent it is gone
+    // (the spend or the caps moved on first): the card says where it went.
+    const movedTo = shown !== editedOn ? shown : held;
+    if (movedTo) setSavedAfterSwitch({ agentId, edited: editedOn, saved: next.runtime, shown: movedTo });
+    return false;
   }, []);
 
   useEffect(() => {
@@ -359,6 +383,16 @@ export default function AgentSpendCard() {
           <p className="mt-1 text-xs text-[var(--text-muted)]" data-testid="agent-spend-runtime" data-runtime={report.runtime}>
             {t("agentSpend.runtime", { runtime: RUNTIME_LABEL[report.runtime] ?? report.runtime })}
           </p>
+          {savedAfterSwitch?.shown === report.runtime && (
+            <p className="mt-2 text-[11px] text-amber-400 leading-relaxed" role="status" data-testid="agent-spend-saved-after-switch">
+              {t("agentSpend.savedAfterSwitch", {
+                agent: savedAfterSwitch.agentId,
+                edited: RUNTIME_LABEL[savedAfterSwitch.edited] ?? savedAfterSwitch.edited,
+                saved: RUNTIME_LABEL[savedAfterSwitch.saved] ?? savedAfterSwitch.saved,
+                shown: RUNTIME_LABEL[savedAfterSwitch.shown] ?? savedAfterSwitch.shown,
+              })}
+            </p>
+          )}
           {report.agents.map((agent) => <AgentBlock key={agent.agentId} agent={agent} runtime={report.runtime} caps={caps} onCapsSaved={onCapsSaved} t={t} />)}
           {anyClawai && <p className="mt-3 text-[11px] text-[var(--text-muted)] leading-relaxed">{t("agentSpend.clawaiNote")}</p>}
           {!report.complete && (

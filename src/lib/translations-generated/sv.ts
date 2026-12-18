@@ -36,6 +36,7 @@ const table: Record<string, string> = {
   "agentSpend.save": "Spara tak",
   "agentSpend.saveFailed": "Taken kunde inte sparas: {error}",
   "agentSpend.saved": "Taken har sparats.",
+  "agentSpend.savedAfterSwitch": "Taken du angav för agenten ”{agent}” under {edited} sparades för {saved}. Agentens aktiva körmiljö byttes medan de sparades; kortet visar nu {shown}.",
   "agentSpend.saving": "Sparar…",
   "agentSpend.title": "Kostnad per agent",
   "agentSpend.tokens": "{tokens} token · {calls} anrop",

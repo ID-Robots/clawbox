@@ -36,6 +36,7 @@ const table: Record<string, string> = {
   "agentSpend.save": "上限を保存",
   "agentSpend.saveFailed": "上限を保存できませんでした: {error}",
   "agentSpend.saved": "上限を保存しました。",
+  "agentSpend.savedAfterSwitch": "{edited} でエージェント「{agent}」に入力した上限は {saved} に保存されました。保存中に有効なエージェントのランタイムが切り替わったため、このカードには現在 {shown} が表示されています。",
   "agentSpend.saving": "保存中…",
   "agentSpend.title": "エージェント別の利用額",
   "agentSpend.tokens": "{tokens} トークン · {calls} 回",

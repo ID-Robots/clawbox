@@ -36,6 +36,7 @@ const table: Record<string, string> = {
   "agentSpend.save": "Enregistrer les plafonds",
   "agentSpend.saveFailed": "Les plafonds n'ont pas pu être enregistrés : {error}",
   "agentSpend.saved": "Plafonds enregistrés.",
+  "agentSpend.savedAfterSwitch": "Les plafonds saisis pour l'agent « {agent} » sous {edited} ont été enregistrés pour {saved}. L'environnement actif de l'agent a changé pendant l'enregistrement ; cette carte affiche maintenant {shown}.",
   "agentSpend.saving": "Enregistrement…",
   "agentSpend.title": "Dépenses par agent",
   "agentSpend.tokens": "{tokens} jetons · {calls} appels",

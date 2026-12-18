@@ -2462,6 +2462,7 @@ export const es: Record<string, string> = {
   "agentSpend.saveFailed": "No se pudieron guardar los límites: {error}",
   "agentSpend.runtime": "Entorno del agente: {runtime}",
   "agentSpend.runtimeMismatch": "Estos límites se guardaron en {saved}, no en {shown}, que es lo que se muestra aquí: el entorno activo del agente cambió. Recargue Configuración y revise los límites.",
+  "agentSpend.savedAfterSwitch": "Los límites que introdujo para el agente «{agent}» en {edited} se guardaron en {saved}. El entorno activo del agente cambió durante el guardado; esta tarjeta muestra ahora {shown}.",
   "agentSpend.invalidCap": "Cada límite debe ser un número mayor que 0 o quedar vacío.",
   "agentSpend.noticeDay": "El agente «{agent}» ha usado el {percent} % de su límite de gasto diario: {used} de {cap}.",
   "agentSpend.noticeMonth": "El agente «{agent}» ha usado el {percent} % de su límite de gasto mensual: {used} de {cap}.",

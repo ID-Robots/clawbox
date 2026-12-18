@@ -46,6 +46,7 @@ export const agentSpendEn: Record<string, string> = {
   "agentSpend.saveFailed": "The caps could not be saved: {error}",
   "agentSpend.runtime": "Agent runtime: {runtime}",
   "agentSpend.runtimeMismatch": "These caps were saved to {saved}, not to {shown} shown here: the active agent runtime changed. Reload Settings and check the caps.",
+  "agentSpend.savedAfterSwitch": "The caps you entered for agent “{agent}” under {edited} were saved to {saved}. The active agent runtime changed during the save; this card now shows {shown}.",
   "agentSpend.invalidCap": "Each cap must be a number above 0, or empty.",
 
   // What the server words in the box's language: the owner's 80% desktop

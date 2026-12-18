@@ -2453,6 +2453,7 @@ export const bg: Record<string, string> = {
   "agentSpend.saveFailed": "Лимитите не можаха да бъдат запазени: {error}",
   "agentSpend.runtime": "Среда на агента: {runtime}",
   "agentSpend.runtimeMismatch": "Лимитите бяха запазени за {saved}, а не за показания тук {shown}: активната среда на агента се смени. Презаредете Настройки и проверете лимитите.",
+  "agentSpend.savedAfterSwitch": "Лимитите, въведени за агента „{agent}“ в {edited}, бяха запазени за {saved}. Активната среда на агента се смени по време на запазването; картата вече показва {shown}.",
   "agentSpend.invalidCap": "Всеки лимит трябва да е число над 0 или да е празен.",
   "agentSpend.noticeDay": "Агентът „{agent}“ използва {percent}% от дневния си лимит за разходи: {used} от {cap}.",
   "agentSpend.noticeMonth": "Агентът „{agent}“ използва {percent}% от месечния си лимит за разходи: {used} от {cap}.",

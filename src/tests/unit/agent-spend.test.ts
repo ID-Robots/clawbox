@@ -11,6 +11,7 @@ import {
   spendTotals,
   type RawSpendRow,
   type SpendClassifier,
+  type SpendReport,
 } from "@/lib/agent-spend";
 import { createAgentSpendReader, hermesAgents, openclawClassifier, type AgentSpendDeps, type ScanRequest, type ScanWindow } from "@/lib/agent-spend-server";
 import { hermesWindowRows, scan } from "../../../scripts/agent-spend-scan.mjs";
@@ -321,6 +322,31 @@ describe("readAgentSpend", () => {
     release();
     await first;
     expect((await after).day).toBe("2026-12-19");
+  });
+
+  it("past midnight, answers a gate's brief wait with the previous day's month while the day's first reading runs — never another month's", async () => {
+    const { deps, advance } = fakeDeps("openclaw", (req) => Object.fromEntries(req.windows.map((w) => [w.key, win([raw("main", "anthropic", "claude-haiku-5-5", 1_000_000, 0)])])));
+    let calls = 0;
+    const slow: AgentSpendDeps = {
+      ...deps,
+      // The first reading answers; every later one runs past the gate's wait.
+      runScan: (req) => (++calls === 1 ? deps.runScan(req) : new Promise(() => {})),
+    };
+    const { readAgentSpend } = createAgentSpendReader(slow);
+    const first = await readAgentSpend();
+    expect(first.agents[0].month.totals.usd).toBeCloseTo(0.2, 6);
+    const hung = (p: Promise<unknown>) => Promise.race([p, new Promise((r) => setTimeout(() => r("still waiting"), 100))]);
+
+    advance(13 * 3_600_000); // 2026-12-19 01:00 UTC: the same month
+    const midnight = await hung(readAgentSpend({ maxAgeMs: 10_000, waitMs: 5 })) as SpendReport;
+    expect(midnight).toMatchObject({ runtime: "openclaw", day: "2026-12-19", month: "2026-12" });
+    expect(midnight.agents[0].month.totals.usd).toBeCloseTo(0.2, 6);
+    expect(midnight.agents[0].today.totals).toMatchObject({ usd: 0, calls: 0 });
+    // Only the gate's brief wait gets it: the card waits for the reading itself.
+    expect(await hung(readAgentSpend())).toBe("still waiting");
+
+    advance(13 * 24 * 3_600_000); // 2027-01-01: last month's spend is not this month's
+    expect(await hung(readAgentSpend({ waitMs: 5 }))).toBe("still waiting");
   });
 
   it("reads the days before today again when they could not all be read", async () => {

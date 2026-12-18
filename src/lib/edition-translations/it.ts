@@ -2478,6 +2478,7 @@ export const it: Record<string, string> = {
   "agentSpend.saveFailed": "Impossibile salvare i limiti: {error}",
   "agentSpend.runtime": "Runtime dell'agente: {runtime}",
   "agentSpend.runtimeMismatch": "Questi limiti sono stati salvati per {saved}, non per {shown} mostrato qui: il runtime attivo dell'agente è cambiato. Ricarica le Impostazioni e controlla i limiti.",
+  "agentSpend.savedAfterSwitch": "I limiti inseriti per l'agente «{agent}» in {edited} sono stati salvati per {saved}. Il runtime attivo dell'agente è cambiato durante il salvataggio; questa scheda ora mostra {shown}.",
   "agentSpend.invalidCap": "Ogni limite deve essere un numero maggiore di 0, oppure vuoto.",
   "agentSpend.noticeDay": "L'agente «{agent}» ha usato il {percent}% del suo limite di spesa giornaliero: {used} su {cap}.",
   "agentSpend.noticeMonth": "L'agente «{agent}» ha usato il {percent}% del suo limite di spesa mensile: {used} su {cap}.",

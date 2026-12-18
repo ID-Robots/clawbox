@@ -33,6 +33,7 @@ import {
   validTimeZone,
   type RawSpendRow,
   type SpendClassifier,
+  type SpendPeriods,
   type SpendReport,
   type SpendRuntime,
 } from "@/lib/agent-spend";
@@ -179,6 +180,18 @@ const existing = (agents: Array<{ agentId: string; dbPath: string }>) =>
     }
   });
 
+/**
+ * `prev`, a reading of an earlier day of the same month, standing in for
+ * today's: its month as it was read, nothing spent today yet. Null when it is
+ * another runtime's, zone's or month's.
+ */
+function monthSoFar(prev: SpendReport | null, runtime: SpendRuntime, periods: SpendPeriods): SpendReport | null {
+  if (!prev || prev.runtime !== runtime || prev.timeZone !== periods.timeZone) return null;
+  if (prev.month !== periods.month || prev.day >= periods.day) return null;
+  const nothingToday = (agentId: string) => buildAgentSpend([agentId], [], [], () => "local")[0].today;
+  return { ...prev, day: periods.day, agents: prev.agents.map((a) => ({ ...a, today: nothingToday(a.agentId) })) };
+}
+
 interface ReaderState {
   last: SpendReport | null;
   /** The reading in flight, and the runtime and day it was started for. */
@@ -192,7 +205,8 @@ export interface ReadAgentSpendOptions {
   maxAgeMs?: number;
   /**
    * Wait at most this long for a refresh, then answer the last report of the
-   * same day instead (the caps' gate: a model call is not held on a slow scan).
+   * same day instead (the caps' gate: a model call is not held on a slow scan)
+   * — on a new day, the previous day's month with nothing spent today.
    */
   waitMs?: number;
   /**
@@ -292,17 +306,23 @@ export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
     const maxAgeMs = opts.maxAgeMs ?? 15_000;
     const nowMs = deps.now();
     const runtime = opts.runtime ?? await deps.runtime();
-    const day = spendPeriods(nowMs, validTimeZone(deps.timeZone())).day;
+    const periods = spendPeriods(nowMs, validTimeZone(deps.timeZone()));
+    const day = periods.day;
     const last = state.last && state.last.runtime === runtime && state.last.day === day ? state.last : null;
     if (last && nowMs - last.measuredAt <= maxAgeMs) return last;
     const fresh = refresh(runtime, day, nowMs);
-    if (opts.waitMs === undefined || !last) return fresh;
+    // A day's first reading (on OpenClaw it reads the month's earlier days
+    // too) can outlast the gate's wait, and the plugins let a call go once
+    // they stop waiting: meanwhile the previous day's reading of the same
+    // month stands in, so a monthly cap already reached holds past midnight.
+    const standIn = last ?? (opts.waitMs === undefined ? null : monthSoFar(state.last, runtime, periods));
+    if (opts.waitMs === undefined || !standIn) return fresh;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const stale = new Promise<SpendReport>((resolve) => {
-      timer = setTimeout(() => resolve(last), opts.waitMs);
+      timer = setTimeout(() => resolve(standIn), opts.waitMs);
     });
     try {
-      return await Promise.race([fresh.catch(() => last), stale]);
+      return await Promise.race([fresh.catch(() => standIn), stale]);
     } finally {
       if (timer) clearTimeout(timer);
     }

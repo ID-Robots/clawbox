@@ -216,6 +216,8 @@ describe("AgentSpendCard", () => {
     ));
     expect(status).toHaveClass("text-red-400");
     expect(status).not.toHaveTextContent("Caps saved.");
+    // The editor that saved is on screen and says it: the card does not repeat it.
+    expect(screen.queryByTestId("agent-spend-saved-after-switch")).not.toBeInTheDocument();
   });
 
   it("does not show one runtime's caps under another runtime's spend", async () => {
@@ -258,6 +260,84 @@ describe("AgentSpendCard", () => {
       await new Promise((r) => setTimeout(r, 20));
       expect(mainCap()).toHaveValue(5);
       expect(screen.queryByText("Caps saved.")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    // Saved to OpenClaw: Hermes' caps on screen stay as they are.
+    ["OpenClaw, the runtime it was entered for", "openclaw", "saved to OpenClaw", 5],
+    // Saved to Hermes, the runtime on screen now: its caps show what the box holds.
+    ["Hermes, the runtime the box switched to before it landed", "hermes", "saved to Hermes", 2],
+  ] as const)("says on the card where a save went when the card switched runtime before it ended: %s", async (_case, savedTo, where, hermesDaily) => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      let runtime: "openclaw" | "hermes" = "openclaw";
+      let finish!: (r: Response) => void;
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (init?.method === "PUT") return new Promise<Response>((resolve) => { finish = resolve; });
+        if (url === "/setup-api/ai-models/spend-caps") {
+          return new Response(JSON.stringify(runtime === "hermes" ? { runtime, caps: { main: { ...CAPS.caps.main, dailyUsd: 5 } }, checks: {} } : CAPS));
+        }
+        return new Response(JSON.stringify({ available: true, report: { ...report(), runtime } }));
+      });
+      render(<AgentSpendCard />);
+      const caps = await screen.findByTestId("agent-spend-caps-main");
+      fireEvent.change(within(caps).getByTestId("agent-spend-cap-dailyUsd"), { target: { value: "2" } });
+      fireEvent.click(within(caps).getByTestId("agent-spend-caps-save-main"));
+      runtime = "hermes";
+      vi.advanceTimersByTime(60_000);
+      await waitFor(() => expect(screen.getByTestId("agent-spend-runtime")).toHaveAttribute("data-runtime", "hermes"));
+      await waitFor(() => expect(within(screen.getByTestId("agent-spend-caps-main")).getByTestId("agent-spend-cap-dailyUsd")).toHaveValue(5));
+      // The editor that sent the save is gone; the PUT still saved the caps.
+      finish(new Response(JSON.stringify({ ok: true, runtime: savedTo, caps: { main: { ...CAPS.caps.main, dailyUsd: 2 } }, checks: {} })));
+      const notice = await screen.findByTestId("agent-spend-saved-after-switch");
+      expect(notice).toHaveTextContent(
+        `The caps you entered for agent “main” under OpenClaw were ${where}. The active agent runtime changed during the save; this card now shows Hermes.`,
+      );
+      expect(within(screen.getByTestId("agent-spend-caps-main")).getByTestId("agent-spend-cap-dailyUsd")).toHaveValue(hermesDaily);
+      // Back on OpenClaw, the card no longer says it shows Hermes.
+      runtime = "openclaw";
+      vi.advanceTimersByTime(60_000);
+      await waitFor(() => expect(screen.getByTestId("agent-spend-runtime")).toHaveAttribute("data-runtime", "openclaw"));
+      expect(screen.queryByTestId("agent-spend-saved-after-switch")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says where a save went when the caps moved to another runtime before the spend did", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      let capsRuntime: "openclaw" | "hermes" = "openclaw";
+      let spendRuntime: "openclaw" | "hermes" = "openclaw";
+      let finish!: (r: Response) => void;
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (init?.method === "PUT") return new Promise<Response>((resolve) => { finish = resolve; });
+        if (url === "/setup-api/ai-models/spend-caps") {
+          return new Response(JSON.stringify(capsRuntime === "hermes" ? { runtime: "hermes", caps: {}, checks: {} } : CAPS));
+        }
+        return new Response(JSON.stringify({ available: true, report: { ...report(), runtime: spendRuntime } }));
+      });
+      render(<AgentSpendCard />);
+      const caps = await screen.findByTestId("agent-spend-caps-main");
+      fireEvent.change(within(caps).getByTestId("agent-spend-cap-dailyUsd"), { target: { value: "2" } });
+      fireEvent.click(within(caps).getByTestId("agent-spend-caps-save-main"));
+      // The caps poll answers Hermes first; the spend still says OpenClaw, so the editor is gone.
+      capsRuntime = "hermes";
+      vi.advanceTimersByTime(60_000);
+      await waitFor(() => expect(screen.queryByTestId("agent-spend-caps-main")).not.toBeInTheDocument());
+      expect(screen.getByTestId("agent-spend-runtime")).toHaveAttribute("data-runtime", "openclaw");
+      // The save lands in Hermes.
+      finish(new Response(JSON.stringify({ ok: true, runtime: "hermes", caps: { main: { ...CAPS.caps.main, dailyUsd: 2 } }, checks: {} })));
+      await new Promise((r) => setTimeout(r, 20));
+      // Then the spend moves to Hermes too: the card says where the caps went.
+      spendRuntime = "hermes";
+      vi.advanceTimersByTime(60_000);
+      expect(await screen.findByTestId("agent-spend-saved-after-switch")).toHaveTextContent(
+        "The caps you entered for agent “main” under OpenClaw were saved to Hermes. The active agent runtime changed during the save; this card now shows Hermes.",
+      );
     } finally {
       vi.useRealTimers();
     }

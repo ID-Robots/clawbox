@@ -36,6 +36,7 @@ const table: Record<string, string> = {
   "agentSpend.save": "Запази лимитите",
   "agentSpend.saveFailed": "Лимитите не можаха да бъдат запазени: {error}",
   "agentSpend.saved": "Лимитите са запазени.",
+  "agentSpend.savedAfterSwitch": "Лимитите, въведени за агента „{agent}“ в {edited}, бяха запазени за {saved}. Активната среда на агента се смени по време на запазването; картата вече показва {shown}.",
   "agentSpend.saving": "Запазване…",
   "agentSpend.title": "Разходи по агенти",
   "agentSpend.tokens": "{tokens} токена · {calls} извиквания",

@@ -36,6 +36,7 @@ const table: Record<string, string> = {
   "agentSpend.save": "保存上限",
   "agentSpend.saveFailed": "无法保存上限：{error}",
   "agentSpend.saved": "上限已保存。",
+  "agentSpend.savedAfterSwitch": "你在 {edited} 下为智能体“{agent}”输入的上限已保存到 {saved}。保存期间当前的智能体运行时已切换；此卡片现在显示的是 {shown}。",
   "agentSpend.saving": "正在保存…",
   "agentSpend.title": "各代理的花费",
   "agentSpend.tokens": "{tokens} 个令牌 · {calls} 次调用",

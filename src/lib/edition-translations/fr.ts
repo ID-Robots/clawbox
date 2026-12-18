@@ -2467,6 +2467,7 @@ export const fr: Record<string, string> = {
   "agentSpend.saveFailed": "Les plafonds n'ont pas pu être enregistrés : {error}",
   "agentSpend.runtime": "Environnement de l'agent : {runtime}",
   "agentSpend.runtimeMismatch": "Ces plafonds ont été enregistrés pour {saved}, et non pour {shown} affiché ici : l'environnement actif de l'agent a changé. Rechargez les Réglages et vérifiez les plafonds.",
+  "agentSpend.savedAfterSwitch": "Les plafonds saisis pour l'agent « {agent} » sous {edited} ont été enregistrés pour {saved}. L'environnement actif de l'agent a changé pendant l'enregistrement ; cette carte affiche maintenant {shown}.",
   "agentSpend.invalidCap": "Chaque plafond doit être un nombre supérieur à 0, ou rester vide.",
   "agentSpend.noticeDay": "L'agent « {agent} » a utilisé {percent} % de son plafond de dépenses quotidien : {used} sur {cap}.",
   "agentSpend.noticeMonth": "L'agent « {agent} » a utilisé {percent} % de son plafond de dépenses mensuel : {used} sur {cap}.",

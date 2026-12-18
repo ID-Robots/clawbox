@@ -36,6 +36,7 @@ const table: Record<string, string> = {
   "agentSpend.save": "Salva limiti",
   "agentSpend.saveFailed": "Impossibile salvare i limiti: {error}",
   "agentSpend.saved": "Limiti salvati.",
+  "agentSpend.savedAfterSwitch": "I limiti inseriti per l'agente «{agent}» in {edited} sono stati salvati per {saved}. Il runtime attivo dell'agente è cambiato durante il salvataggio; questa scheda ora mostra {shown}.",
   "agentSpend.saving": "Salvataggio…",
   "agentSpend.title": "Spesa per agente",
   "agentSpend.tokens": "{tokens} token · {calls} chiamate",

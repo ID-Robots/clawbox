@@ -2466,6 +2466,7 @@ export const de: Record<string, string> = {
   "agentSpend.saveFailed": "Die Limits konnten nicht gespeichert werden: {error}",
   "agentSpend.runtime": "Agent-Laufzeit: {runtime}",
   "agentSpend.runtimeMismatch": "Diese Limits wurden für {saved} gespeichert, nicht für das hier angezeigte {shown}: Die aktive Agent-Laufzeit hat gewechselt. Laden Sie die Einstellungen neu und prüfen Sie die Limits.",
+  "agentSpend.savedAfterSwitch": "Die Limits, die Sie für Agent „{agent}“ unter {edited} eingegeben haben, wurden für {saved} gespeichert. Die aktive Agent-Laufzeit hat während des Speicherns gewechselt; diese Karte zeigt jetzt {shown}.",
   "agentSpend.invalidCap": "Jedes Limit muss eine Zahl über 0 sein oder leer bleiben.",
   "agentSpend.noticeDay": "Agent „{agent}“ hat {percent} % seines täglichen Ausgabenlimits verbraucht: {used} von {cap}.",
   "agentSpend.noticeMonth": "Agent „{agent}“ hat {percent} % seines monatlichen Ausgabenlimits verbraucht: {used} von {cap}.",
