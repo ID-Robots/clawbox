@@ -1335,6 +1335,7 @@ export const bg: Record<string, string> = {
   "codingAgent.proof.stepNotJudged": "Неоценено",
   "codingAgent.proof.stepSkipped": "Пропуснато",
   "codingAgent.proof.diffTotals": "Файлове: {files} · Редове: +{added} −{removed} · Комити: {commits}",
+  "codingAgent.proof.atLeast": "поне {n}",
   "codingAgent.proof.files": "Файлове",
   "codingAgent.proof.commits": "Комити",
   "codingAgent.proof.more": "и още {n}",

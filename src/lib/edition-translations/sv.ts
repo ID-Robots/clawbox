@@ -1345,6 +1345,7 @@ export const sv: Record<string, string> = {
   "codingAgent.proof.stepNotJudged": "Ej bedömd",
   "codingAgent.proof.stepSkipped": "Hoppades över",
   "codingAgent.proof.diffTotals": "Filer: {files} · Rader: +{added} −{removed} · Incheckningar: {commits}",
+  "codingAgent.proof.atLeast": "minst {n}",
   "codingAgent.proof.files": "Filer",
   "codingAgent.proof.commits": "Incheckningar",
   "codingAgent.proof.more": "och {n} till",

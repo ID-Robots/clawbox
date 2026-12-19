@@ -2115,6 +2115,7 @@ const table: Record<string, string> = {
   "codingAgent.projectStartRun": "New run in the chat",
   "codingAgent.projectStartTeam": "New team in the chat",
   "codingAgent.projectsTitle": "Projects",
+  "codingAgent.proof.atLeast": "at least {n}",
   "codingAgent.proof.attached": "Attached files",
   "codingAgent.proof.checkFail": "Failed",
   "codingAgent.proof.checkNotChecked": "Not checked",

@@ -532,6 +532,17 @@ describe("coding_agent_status", () => {
     expect(block).not.toContain("carries the pack");
   });
 
+  it("says a commit count git could not give past the listed fifty is at least that many (CodeRabbit 4990274467)", async () => {
+    const commits = Array.from({ length: 50 }, (_, i) => ({ sha: `abc${String(i).padStart(4, "0")}`, subject: `c${i}` }));
+    const reason = "git could not count the run's commits: at least 50";
+    const diff = { status: "present", reason, files: [], totals: { files: 3, added: 40, removed: 2, commits: 50 }, commits };
+    apiGet.mockResolvedValue({ run: { ...RUN, proofPack: { version: 1, runId: RUN.id, writtenAt: 1, complete: true, reason: null, diff, pr: null } } });
+    const out = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });
+    expect(out.isError).toBe(false);
+    if (out.isError) return;
+    expect(out.text).toContain(`- diff: present (3 files, +40 -2, at least 50 commits) — ${reason}`);
+  });
+
   it("says a settled run has no pack, and why; a live run has no block at all", async () => {
     apiGet.mockResolvedValue({ run: { ...RUN, proofPack: { complete: false, reason: "the box wrote no proof pack for this run" } } });
     const none = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });

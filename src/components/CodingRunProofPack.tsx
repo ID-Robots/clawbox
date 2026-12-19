@@ -153,11 +153,14 @@ function SectionBody({ pack, section, tr }: { pack: ProofPack; section: ProofSec
     );
   }
   if (section === "diff") {
-    const { files, commits, totals } = pack.diff;
+    const { files, commits, totals, reason } = pack.diff;
+    // proofDiff's reason when git could not count the commits and the list is full: the count is a floor.
+    const floor = /could not count the run's commits: at least \d/.test(reason ?? "");
+    const commitCount = floor ? tr("codingAgent.proof.atLeast", "at least {n}", { n: totals.commits }) : totals.commits;
     return (
       <div className="mt-1 space-y-1">
         <p className="text-[var(--text-secondary)]" data-testid="coding-run-proof-diff-totals">
-          {tr("codingAgent.proof.diffTotals", "Files: {files} · Lines: +{added} −{removed} · Commits: {commits}", totals)}
+          {tr("codingAgent.proof.diffTotals", "Files: {files} · Lines: +{added} −{removed} · Commits: {commits}", { ...totals, commits: commitCount })}
         </p>
         {files.length > 0 && (
           <details>

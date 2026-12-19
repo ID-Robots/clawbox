@@ -1350,6 +1350,7 @@ export const ja: Record<string, string> = {
   "codingAgent.proof.stepNotJudged": "判定なし",
   "codingAgent.proof.stepSkipped": "スキップ",
   "codingAgent.proof.diffTotals": "ファイル: {files} · 行: +{added} −{removed} · コミット: {commits}",
+  "codingAgent.proof.atLeast": "{n} 以上",
   "codingAgent.proof.files": "ファイル",
   "codingAgent.proof.commits": "コミット",
   "codingAgent.proof.more": "ほか {n} 件",

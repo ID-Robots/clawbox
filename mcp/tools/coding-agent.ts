@@ -797,8 +797,11 @@ function proofSectionDetail(key: (typeof PROOF_SECTION_LABELS)[number][0], s: Pr
       const checks = s.checks ?? [];
       return `${s.state ?? "recorded"}, ${checks.filter((c) => c.result === "pass").length} of ${checks.length} passed`;
     }
-    case "diff":
-      return `${many(n(s.totals?.files), "file")}, +${n(s.totals?.added)} -${n(s.totals?.removed)}, ${many(n(s.totals?.commits), "commit")}`;
+    case "diff": {
+      // proofDiff's reason when git could not count the commits and the list is full: the count is a floor.
+      const floor = /could not count the run's commits: at least \d/.test(s.reason ?? "") ? "at least " : "";
+      return `${many(n(s.totals?.files), "file")}, +${n(s.totals?.added)} -${n(s.totals?.removed)}, ${floor}${many(n(s.totals?.commits), "commit")}`;
+    }
     case "screens":
       return many((s.shots ?? []).length, "screenshot");
     case "custom":

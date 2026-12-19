@@ -1359,6 +1359,7 @@ export const zh: Record<string, string> = {
   "codingAgent.proof.stepNotJudged": "未评判",
   "codingAgent.proof.stepSkipped": "已跳过",
   "codingAgent.proof.diffTotals": "文件：{files} · 行：+{added} −{removed} · 提交：{commits}",
+  "codingAgent.proof.atLeast": "至少 {n}",
   "codingAgent.proof.files": "文件",
   "codingAgent.proof.commits": "提交",
   "codingAgent.proof.more": "另有 {n} 项",

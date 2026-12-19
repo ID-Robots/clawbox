@@ -2115,6 +2115,7 @@ const table: Record<string, string> = {
   "codingAgent.projectStartRun": "在聊天中开始新的运行",
   "codingAgent.projectStartTeam": "在聊天中组建新团队",
   "codingAgent.projectsTitle": "项目",
+  "codingAgent.proof.atLeast": "至少 {n}",
   "codingAgent.proof.attached": "附加的文件",
   "codingAgent.proof.checkFail": "失败",
   "codingAgent.proof.checkNotChecked": "未检查",

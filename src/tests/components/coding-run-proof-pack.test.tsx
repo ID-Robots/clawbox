@@ -123,6 +123,14 @@ describe("a settled run's proof pack card", () => {
     expect(card.querySelectorAll("input, textarea, select")).toHaveLength(0);
   });
 
+  it("shows a commit count git could not give past the listed fifty as at least that many (CodeRabbit 4990274467)", () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ error: "unexpected" }, 404)));
+    const commits = Array.from({ length: 50 }, (_, i) => ({ sha: `abc${String(i).padStart(4, "0")}`, subject: `c${i}` }));
+    const capped: ProofPack = { ...FULL, diff: { ...FULL.diff, reason: "git could not count the run's commits: at least 50", totals: { ...FULL.diff.totals, commits: 50 }, commits } };
+    render(<CodingRunProofPack runId={RUN} pack={capped} />);
+    expect(screen.getByTestId("coding-run-proof-diff-totals")).toHaveTextContent("Files: 2 · Lines: +52 −3 · Commits: at least 50");
+  });
+
   it("shows a missing or not applicable section with its reason, and no pull request where there is none", () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ error: "unexpected" }, 404)));
     render(<CodingRunProofPack runId={RUN} pack={SPARSE} />);

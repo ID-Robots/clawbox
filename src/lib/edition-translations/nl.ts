@@ -1349,6 +1349,7 @@ export const nl: Record<string, string> = {
   "codingAgent.proof.stepNotJudged": "Niet beoordeeld",
   "codingAgent.proof.stepSkipped": "Overgeslagen",
   "codingAgent.proof.diffTotals": "Bestanden: {files} · Regels: +{added} −{removed} · Commits: {commits}",
+  "codingAgent.proof.atLeast": "minstens {n}",
   "codingAgent.proof.files": "Bestanden",
   "codingAgent.proof.commits": "Commitlijst",
   "codingAgent.proof.more": "en nog {n}",

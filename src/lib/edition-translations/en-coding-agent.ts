@@ -958,6 +958,7 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.proof.stepNotJudged": "Not judged",
   "codingAgent.proof.stepSkipped": "Skipped",
   "codingAgent.proof.diffTotals": "Files: {files} · Lines: +{added} −{removed} · Commits: {commits}",
+  "codingAgent.proof.atLeast": "at least {n}",
   "codingAgent.proof.files": "Files",
   "codingAgent.proof.commits": "Commits",
   "codingAgent.proof.more": "and {n} more",

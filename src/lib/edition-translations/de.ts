@@ -1348,6 +1348,7 @@ export const de: Record<string, string> = {
   "codingAgent.proof.stepNotJudged": "Nicht bewertet",
   "codingAgent.proof.stepSkipped": "Übersprungen",
   "codingAgent.proof.diffTotals": "Dateien: {files} · Zeilen: +{added} −{removed} · Commits: {commits}",
+  "codingAgent.proof.atLeast": "mindestens {n}",
   "codingAgent.proof.files": "Dateien",
   "codingAgent.proof.commits": "Commit-Verlauf",
   "codingAgent.proof.more": "und {n} weitere",

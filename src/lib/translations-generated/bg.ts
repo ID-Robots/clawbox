@@ -2115,6 +2115,7 @@ const table: Record<string, string> = {
   "codingAgent.projectStartRun": "Ново изпълнение в чата",
   "codingAgent.projectStartTeam": "Нов екип в чата",
   "codingAgent.projectsTitle": "Проекти",
+  "codingAgent.proof.atLeast": "поне {n}",
   "codingAgent.proof.attached": "Приложени файлове",
   "codingAgent.proof.checkFail": "Неуспешно",
   "codingAgent.proof.checkNotChecked": "Непроверено",
