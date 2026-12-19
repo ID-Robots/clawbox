@@ -89,8 +89,9 @@ export async function DELETE(request: Request) {
  *  UIs, only one of which renders artifacts.
  *
  *  `proofPack` (src/lib/coding-proof-pack.ts) rides with a `?id=` read and
- *  with `?artifacts=1`, never with the slim poll: the run's proof-pack.json
- *  parsed, `{ complete: false, reason }` for a settled run that has none, and
+ *  with `?artifacts=1`, never with the slim poll: the box's own copy of the
+ *  run's pack parsed (never the evidence folder's export a run can write),
+ *  `{ complete: false, reason }` for a settled run that has none, and
  *  null while the run is live. */
 function withDerived<T extends { id: string; status: CodingRunStatus; summary?: string | null; resultText?: string | null } & Parameters<typeof transcriptPath>[0]>(run: T, withArtifacts: boolean, withProof = withArtifacts) {
   return {

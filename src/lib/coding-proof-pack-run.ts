@@ -10,10 +10,13 @@
  * project nobody touched has no row, and gets the safe summary on its pull
  * requests, screenshots on, and no proof command.
  *
- * THE FILES are `proof-pack.json` and `proof-pack.md` in the run's evidence
- * folder, each written to a dotfile and renamed into place, so a reader sees
- * the old pack or the new one and never half of one, a restart included. The
- * box's write replaces whatever a run may have left under those names.
+ * THE FILES are the box's own copy, `<runId>.json` in proofPacksDir() beside
+ * the run records — the one read back, shown and published, because no run
+ * can write there — and `proof-pack.json` and `proof-pack.md` in the run's
+ * evidence folder, exports a run could overwrite. Each is written to a dotfile
+ * and renamed into place, so a reader sees the old pack or the new one and
+ * never half of one, a restart included. The box's write replaces whatever a
+ * run may have left under those names.
  *
  * Nothing here throws on a run's behalf: a pack the box could not complete
  * says what is missing and why, and the run it is about settles as it would
@@ -26,7 +29,7 @@ import fsp from "fs/promises";
 import path from "@/lib/runtime-path";
 import { runChild } from "@/lib/child-run";
 import { get as configGet, set as configSet } from "@/lib/config-store";
-import { ARTIFACT_RUN_ID_RE, artifactsDir } from "@/lib/coding-agent-artifacts";
+import { ARTIFACT_RUN_ID_RE, artifactsDir, proofPacksDir } from "@/lib/coding-agent-artifacts";
 import type { RunAcceptance } from "@/lib/coding-acceptance";
 import { isSettled, type CodingRunStatus } from "@/lib/coding-agent-status";
 import { runSandboxed, type DeliverableSandbox } from "@/lib/coding-deliverable-check";
@@ -132,12 +135,16 @@ export function deleteProjectProofPack(project: string): Promise<void> {
 
 // ─── Reading and writing a run's pack ────────────────────────────────────────
 
-/** A run's pack off disk, or null when it has none (or none that reads). Never throws. */
+/**
+ * A run's pack as the box wrote it — its own copy, never the evidence
+ * folder's export a run can overwrite — or null when it has none (or none
+ * that reads). Never throws.
+ */
 export function readProofPack(runId: string): ProofPack | null {
   if (!ARTIFACT_RUN_ID_RE.test(runId)) return null;
   let fd: number | null = null;
   try {
-    const file = path.join(artifactsDir(runId), PROOF_PACK_FILE);
+    const file = path.join(proofPacksDir(), `${runId}.json`);
     // One descriptor, opened without following a link: the file checked is the file read.
     fd = fs.openSync(/* turbopackIgnore: true */ file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     const stat = fs.fstatSync(/* turbopackIgnore: true */ fd);
@@ -189,17 +196,22 @@ function writeAtomic(dir: string, name: string, body: string): void {
 }
 
 /**
- * Write a run's pack — `proof-pack.md` first, then `proof-pack.json`, each
- * renamed into place over whatever was there (a run's own file of that name
- * included). Answers whether both landed. Never throws.
+ * Write a run's pack — the box's own copy first, then the exports
+ * `proof-pack.md` and `proof-pack.json`, each renamed into place over whatever
+ * was there (a run's own file of that name included). Answers whether all
+ * three landed. Never throws.
  */
 export function writeProofPack(pack: ProofPack): boolean {
   if (!ARTIFACT_RUN_ID_RE.test(pack.runId)) return false;
   try {
+    const own = proofPacksDir();
     const dir = artifactsDir(pack.runId);
+    fs.mkdirSync(own, { recursive: true, mode: 0o700 });
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const json = `${JSON.stringify(pack, null, 2)}\n`;
+    writeAtomic(own, `${pack.runId}.json`, json);
     writeAtomic(dir, PROOF_PACK_MD_FILE, renderProofPackMarkdown(pack));
-    writeAtomic(dir, PROOF_PACK_FILE, `${JSON.stringify(pack, null, 2)}\n`);
+    writeAtomic(dir, PROOF_PACK_FILE, json);
     return true;
   } catch (err) {
     console.warn(`[coding-agent] could not save the proof pack of ${pack.runId}:`, err instanceof Error ? err.message : err);

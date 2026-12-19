@@ -126,6 +126,17 @@ export function artifactsRoot(): string {
   return path.join(DATA_DIR, CODING_AGENT_ARTIFACTS_SUBTREE);
 }
 
+/**
+ * The box's own copy of each run's proof pack, `<runId>.json`, beside the run
+ * records: outside the public subtrees, so no run can write it. It is the copy
+ * the box shows and publishes; the evidence folder's are exports.
+ */
+export const PROOF_PACKS_SUBTREE = "coding-agent-proof-packs";
+
+export function proofPacksDir(): string {
+  return path.join(DATA_DIR, PROOF_PACKS_SUBTREE);
+}
+
 /** The MIME type an artifact may be served inline with, or null → text/plain. */
 export function artifactMimeType(name: string): string | null {
   const ext = path.extname(name).toLowerCase();
@@ -420,10 +431,11 @@ export async function pruneArtifacts(runId: string): Promise<PrunedArtifact[]> {
   return pruned;
 }
 
-/** Delete a dropped run's folder. Never throws — cleanup must not break its caller. */
+/** Delete a dropped run's folder, and the box's copy of its proof pack. Never throws — cleanup must not break its caller. */
 export function removeArtifacts(runId: string): void {
   if (!ARTIFACT_RUN_ID_RE.test(runId)) return;
   try {
+    fs.rmSync(path.join(proofPacksDir(), `${runId}.json`), { force: true });
     fs.rmSync(artifactsDir(runId), { recursive: true, force: true });
   } catch (err) {
     console.error(`[coding-agent] could not remove artifacts of ${runId}:`, err instanceof Error ? err.message : err);

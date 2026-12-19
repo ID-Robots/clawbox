@@ -28,11 +28,12 @@ vi.mock("@/lib/child-run", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/child-run")>();
   return { ...actual, runChild: vi.fn(actual.runChild) };
 });
-// Each test's evidence folders in a temporary root of its own.
-const evidence = vi.hoisted(() => ({ root: "" }));
+// Each test's evidence folders, and the box's own copies of the packs, in a temporary root of its own.
+const evidence = vi.hoisted(() => ({ root: "", packs: "" }));
 vi.mock("@/lib/coding-agent-artifacts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-agent-artifacts")>()),
   artifactsDir: (runId: string) => `${evidence.root}/${runId}`,
+  proofPacksDir: () => evidence.packs,
 }));
 
 import { runChild } from "@/lib/child-run";
@@ -72,6 +73,7 @@ beforeEach(() => {
   config.clear();
   base = fs.mkdtempSync(path.join(os.tmpdir(), "proof-pack-"));
   evidence.root = path.join(base, "evidence");
+  evidence.packs = path.join(base, "packs");
   fs.mkdirSync(evidence.root, { recursive: true });
 });
 
@@ -367,6 +369,28 @@ describe("collectProofPack, the writer and the reader", () => {
     expect(fs.readdirSync(dir).sort()).toEqual([PROOF_PACK_FILE, PROOF_PACK_MD_FILE]);
   });
 
+  it("reads back, shows and publishes only the box's own copy: a pack in the evidence folder is an export the run can write (CodeRabbit 4990274480)", async () => {
+    const dir = path.join(evidence.root, RUN);
+    fs.mkdirSync(dir, { recursive: true });
+    const pack = await collectProofPack(run, { complete: true, project: "site", heavy: heavy() });
+    const forged: ProofPack = { ...pack, diff: { ...pack.diff, totals: { ...pack.diff.totals, files: 99 } } };
+    // A pack the run wrote itself, before the box wrote one: not the box's.
+    fs.writeFileSync(path.join(dir, PROOF_PACK_FILE), JSON.stringify(forged));
+    expect(readProofPack(RUN)).toBeNull();
+    expect(proofPackView({ id: RUN, status: "completed" })).toEqual({ complete: false, reason: NO_PROOF_PACK_REASON });
+    expect(await publicProofSections([RUN], "site")).toEqual([]);
+    // The box's write: its own copy beside the run records, and the export.
+    expect(writeProofPack(pack)).toBe(true);
+    expect(fs.readdirSync(evidence.packs)).toEqual([`${RUN}.json`]);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, PROOF_PACK_FILE), "utf-8"))).toEqual(pack);
+    // The run overwrites the export after the box: what is read and published is still the box's.
+    fs.writeFileSync(path.join(dir, PROOF_PACK_FILE), JSON.stringify(forged));
+    expect(readProofPack(RUN)).toEqual(pack);
+    const [summary] = await publicProofSections([RUN], "site");
+    expect(summary).toContain("- Diff: 1 file changed, +1 −1, 1 commit");
+    expect(summary).not.toContain("99 files");
+  });
+
   it("never writes through a link the run planted at a temporary name", async () => {
     const dir = path.join(evidence.root, RUN);
     fs.mkdirSync(dir, { recursive: true });
@@ -397,6 +421,7 @@ describe("collectProofPack, the writer and the reader", () => {
       full.mockRestore();
     }
     expect(fs.readdirSync(path.join(evidence.root, RUN)).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+    expect(fs.readdirSync(evidence.packs).filter((n) => n.endsWith(".tmp"))).toEqual([]);
   });
 
   it("answers the route: null while live, the pack once settled, and a reason where there is none", async () => {

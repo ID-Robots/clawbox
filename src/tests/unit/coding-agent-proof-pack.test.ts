@@ -101,6 +101,11 @@ function evidenceDir(runId: string): string {
   return path.join(root, "data", "coding-agent-artifacts", runId);
 }
 
+/** The box's own copy of a run's pack, beside the run records: the one it reads back. */
+function boxPackFile(runId: string): string {
+  return path.join(root, "data", "coding-agent-proof-packs", `${runId}.json`);
+}
+
 function readPack(runId: string): ProofPack | null {
   try {
     return JSON.parse(fs.readFileSync(path.join(evidenceDir(runId), "proof-pack.json"), "utf-8")) as ProofPack;
@@ -165,6 +170,8 @@ describe("a single run", () => {
 
     expect(pack).toMatchObject({ version: 1, runId: started.id, complete: true, reason: null, pr: null });
     expectEverySectionAccountedFor(pack);
+    // The evidence folder's is an export: the box's own copy is beside the run records.
+    expect(JSON.parse(fs.readFileSync(boxPackFile(started.id), "utf-8"))).toEqual(pack);
     // The finish steps the box ran, off the run's record.
     expect(pack.finishSteps).toMatchObject({ status: "present", verdict: "passed", steps: [expect.objectContaining({ id: "custom-ok", result: "pass", output: "fine" })] });
     // A code project is no git repository: the diff says so.
@@ -178,6 +185,12 @@ describe("a single run", () => {
     // Listed with the run's other evidence.
     const { listArtifacts } = await import("@/lib/coding-agent-artifacts");
     expect(listArtifacts(started.id).map((a) => a.name)).toEqual(expect.arrayContaining(["proof-pack.json", "proof-pack.md", "proof-file-result.txt"]));
+  });
+
+  it("keeps the box's own copies from every run by name, before the first pack makes their folder (CodeRabbit 4990274480)", () => {
+    const folder = path.dirname(boxPackFile("run-00000000"));
+    expect(fs.existsSync(folder)).toBe(false);
+    expect(lib.denyRulesCover(lib.fileDenyRules(), folder)).toBe(true);
   });
 
   it("in a git project, names the files and commits it made from where it started", async () => {
@@ -330,7 +343,9 @@ describe("a run a restart cut short in its finish steps", () => {
     const done = await completePack(started.id);
     await lib._resetCodingAgentStateForTests();
     // What the box had written when it went: the settle's pack, the chain not over.
-    fs.writeFileSync(path.join(evidenceDir(started.id), "proof-pack.json"), JSON.stringify({ ...done, complete: false, reason: "the run's chain is still going" }));
+    // Its own copy says so, whatever became of the export.
+    fs.writeFileSync(boxPackFile(started.id), JSON.stringify({ ...done, complete: false, reason: "the run's chain is still going" }));
+    fs.rmSync(path.join(evidenceDir(started.id), "proof-pack.json"));
     await lib._resetCodingAgentStateForTests();
     vi.resetModules();
     lib = await import("@/lib/coding-agent");
@@ -355,7 +370,8 @@ describe("a run a restart cut short in its finish steps", () => {
       pr: { phase: "merged", number: 7, url: "https://github.com/o/site/pull/7", branch: "clawbox/site", base: "main", startedAt: 1, endedAt: 2 },
       multiFolder: { project: path.join(base, "home"), folders: [folder("api", 11), folder("web", 12)] },
     } : r))));
-    fs.writeFileSync(path.join(evidenceDir(started.id), "proof-pack.json"), JSON.stringify({ ...done, complete: false, reason: "the run's chain is still going" }));
+    fs.writeFileSync(boxPackFile(started.id), JSON.stringify({ ...done, complete: false, reason: "the run's chain is still going" }));
+    fs.rmSync(path.join(evidenceDir(started.id), "proof-pack.json"));
     for (const n of [7, 11, 12]) prBodies.set(n, `Body.\n\n<!-- clawbox:proof-pack -->\nstill being completed\n<!-- /clawbox:proof-pack -->`);
     writeConfig(cfg);
     await lib._resetCodingAgentStateForTests();
