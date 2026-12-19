@@ -250,3 +250,26 @@ describe("a registered server app's page", () => {
     expect(asWritten(await res.text())).toBe(app);
   });
 });
+
+// TASK-3482: an app style's CSS could carry a stub past LEGACY_STUB_MAX_BYTES,
+// and GET would then serve the redirect as an ordinary page.
+describe("a legacy stub sent with an app style", () => {
+  it("is refused, so GET still knows the stub for one", async () => {
+    // The kit is read from the install (src/lib/app-styles.ts); this checkout is one.
+    fs.symlinkSync(path.join(process.cwd(), "public"), path.join(root, "public"));
+    const free = await listen();
+    await free.close();
+    appProxy._resetListenerCacheForTests();
+    const stub = legacyStub(free.port).replace("</body>", `<!-- ${"x".repeat(3000)} --></body>`);
+    installApp("cool-game", "Cool Game", stub);
+    const { POST } = await import("@/app/setup-api/webapps/route");
+    const post = (body: object) => POST(new NextRequest(new URL("http://localhost/setup-api/webapps"), { method: "POST", body: JSON.stringify(body) }));
+
+    const update = await post({ appId: "cool-game", html: stub, style: "03-swiss-grid" });
+    expect((await get("cool-game")).status).toBe(502);
+    expect(update.status).toBe(400);
+    expect(fs.readFileSync(path.join(root, "data", "webapps", "cool-game", "index.html"), "utf8")).toBe(stub);
+    expect((await post({ appId: "new-game", name: "New Game", html: stub, style: "03-swiss-grid" })).status).toBe(400);
+    expect(fs.existsSync(path.join(root, "data", "webapps", "new-game"))).toBe(false);
+  });
+});

@@ -308,6 +308,11 @@ export async function POST(request: NextRequest) {
     if (style != null && (typeof style !== "string" || !appStyleById(style))) {
       return NextResponse.json({ error: unknownAppStyleMessage(String(style)) }, { status: 400 });
     }
+    // A legacy host:port stub takes no style: the CSS could push it past
+    // LEGACY_STUB_MAX_BYTES, and GET would then serve it as an ordinary page.
+    if (style != null && legacyRedirectPort(html) !== null) {
+      return NextResponse.json({ error: "This page is a redirect to a server app's port, which takes no app style: send it without one." }, { status: 400 });
+    }
 
     // Distinguish a create from an update by whether the payload carries a
     // `name` property — not its truthiness. A POST with `name: ""` is an
