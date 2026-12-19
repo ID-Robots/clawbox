@@ -34,6 +34,7 @@ import {
   raiseAlert,
   recordFinalReview,
   recordTeamPr,
+  reopenAfterMachineLoss,
   reopenAfterStop,
   reopenForCi,
   reopenForFinalReview,
@@ -51,8 +52,11 @@ import { MAX_TEAM_MESSAGE_CHARS, NOTED_REFUSALS, TEAM_MESSAGE_TARGETS, type Team
 import { parseRunAcceptance, type RunAcceptance } from "@/lib/coding-acceptance";
 
 export type TeamMessage =
-  /** `acceptance`: the task's checks record, set only while the owner's acceptance switch is on (src/lib/coding-acceptance.ts). */
-  | { type: "task"; task_description: string; depends_on?: string[]; files_hint?: string[]; origin?: "plan" | "lead"; note?: string; acceptance?: RunAcceptance | null }
+  /**
+   * `machine`: the planner's pin (local, auto or a machine's name); one that is not a placement is dropped (postTask).
+   * `acceptance`: the task's checks record, set only while the owner's acceptance switch is on (src/lib/coding-acceptance.ts).
+   */
+  | { type: "task"; task_description: string; depends_on?: string[]; files_hint?: string[]; origin?: "plan" | "lead"; note?: string; machine?: string; acceptance?: RunAcceptance | null }
   /** The planner sizes the team; `box_width` is how many runs the box allows at once, for the log line (setShape). */
   | { type: "shape"; parallelism: number; review: ReviewMode; rationale: string; box_width?: number }
   /** The planner's map of what the goal touches (setRepoMap): every worker and reviewer is handed it. */
@@ -71,6 +75,8 @@ export type TeamMessage =
   | { type: "final_reopen"; task_id: string; notes: string }
   /** The team stopped a worker held past its budget: the system re-offers the task once (reopenAfterStop). */
   | { type: "budget_reopen"; task_id: string; notes: string }
+  /** The coding machine a worker ran on was lost: the system re-offers the task, uncounted (reopenAfterMachineLoss). */
+  | { type: "machine_reopen"; task_id: string; machine_id: string; branch: string | null; notes: string }
   /** The system records where the team's pull request stands (recordTeamPr). */
   | { type: "pr"; pr: TeamPr; note: string }
   /** The system replaces a task's acceptance record — a drafted list copied on, a reviewer's or checker's results (setTaskAcceptance). */
@@ -110,6 +116,7 @@ export function validateMessage(m: unknown): string | null {
       if (msg.files_hint !== undefined && (!Array.isArray(msg.files_hint) || !msg.files_hint.every((f) => typeof f === "string"))) return "files_hint must be a list of paths.";
       if (msg.origin !== undefined && msg.origin !== "plan" && msg.origin !== "lead") return "A task's origin is plan or lead.";
       if (msg.note !== undefined && typeof msg.note !== "string") return "A task's note must be text.";
+      if (msg.machine !== undefined && typeof msg.machine !== "string") return "A task's machine must be text.";
       if (msg.acceptance !== undefined && msg.acceptance !== null && parseRunAcceptance(msg.acceptance) === null) return "A task's acceptance is not an acceptance record.";
       return null;
     case "acceptance":
@@ -144,6 +151,12 @@ export function validateMessage(m: unknown): string | null {
     case "budget_reopen":
       if (typeof msg.task_id !== "string" || !TASK_ID.test(msg.task_id)) return "A re-offer after a stop needs a task_id.";
       if (typeof msg.notes !== "string" || !msg.notes.trim()) return "A re-offer after a stop needs the why as its notes.";
+      return null;
+    case "machine_reopen":
+      if (typeof msg.task_id !== "string" || !TASK_ID.test(msg.task_id)) return "A re-offer after a machine loss needs a task_id.";
+      if (typeof msg.machine_id !== "string") return "A re-offer after a machine loss names the machine.";
+      if (msg.branch !== null && typeof msg.branch !== "string") return "A re-offer after a machine loss names the lost attempt's branch, or null.";
+      if (typeof msg.notes !== "string" || !msg.notes.trim()) return "A re-offer after a machine loss needs the why as its notes.";
       return null;
     case "pr": {
       const pr = msg.pr as Record<string, unknown> | undefined;
@@ -249,6 +262,7 @@ export class TeamBus {
         case "ci_reopen": task = reopenForCi(this.board, actor, message.task_id, message.notes); break;
         case "final_reopen": task = reopenForFinalReview(this.board, actor, message.task_id, message.notes); break;
         case "budget_reopen": task = reopenAfterStop(this.board, actor, message.task_id, message.notes); break;
+        case "machine_reopen": task = reopenAfterMachineLoss(this.board, actor, message.task_id, message.machine_id, message.branch, message.notes); break;
         case "pr": recordTeamPr(this.board, actor, message.pr, message.note); break;
         case "acceptance": task = setTaskAcceptance(this.board, actor, message.task_id, message.acceptance, message.note); break;
         case "final_review": recordFinalReview(this.board, actor, message.verdict, message.notes); break;

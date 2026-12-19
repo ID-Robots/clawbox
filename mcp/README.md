@@ -148,6 +148,7 @@ chronically-failing tool takes *every* ClawBox tool offline for the agent.
 | Coding family (`bash`, `job_status`, `job_stop`, `read_file`, `write_file`, `edit_file`, `notebook_edit`, `web_fetch`, `web_search`) | **no** by default — `CLAWBOX_MCP_CODING_TOOLS=1` registers it | **no** by default — the same variable registers it. Hermes ships its own, and a second unguarded shell doubles the attack surface for no gain |
 | Coding agent (`coding_agent_run/status/stop`, `coding_secret_list`) | when the owner switched it on | when the owner switched it on |
 | Coding team (`coding_team_run/status/stop`) | when the owner switched it on | when the owner switched it on |
+| Coding machines (`coding_machine_list`, `coding_machine_add`, `coding_machine_remove`, `coding_machine_test`) | when the owner switched the coding agent on | same |
 | Publishing to the ClawBox Store (`app_publish`) | when the owner switched the coding agent on | same |
 | Steering and following runs (`coding_run_message`, `coding_run_list`, `coding_agent_resume`, `coding_project_status`, `coding_project_import`, `coding_project_create`, `coding_project_folder_add`, `coding_project_folder_remove`, `coding_project_folders`) | when the owner switched the coding agent on | same |
 | The coding team's settings (`coding_settings_get`, `coding_settings_set`) | when the owner switched the coding agent on | same |
@@ -873,8 +874,8 @@ unnoticed is how a device ends up in a posture nobody chose.
 | `coding_secret_list` | Names — never values — of the owner's stored secrets and whether runs get them. |
 | `coding_project_import` | Bring an EXISTING project into the owner's project folder, only when the user asks: clone one of their GitHub repositories (`github_repo`, owner/name) or copy a folder on the box (`directory`, under the owner's home; `node_modules` left behind). Nothing is merged or overwritten; the reply ends `project_id: <id>`. The route's refusals come back typed — `exists`, `no_gh`/`not_connected` (connect GitHub in Settings), `refused` (outside the home, a credential store, the checkout), `too_big`/`no_space`. This replaced the app's Import panel on 2026-10-30; the app carries no inputs. |
 | `coding_project_create` · `coding_project_folder_add` · `coding_project_folder_remove` · `coding_project_folders` | MULTI-FOLDER projects (TASK-2757): one project name for several git repositories of the owner's project folder, kept in `coding_agent_project_folders` (`src/lib/project-folders.ts`) through `GET`/`POST /setup-api/coding-agent/project-folders` (owner cookie or the MCP bearer). `coding_agent_run` with that name as `project_id` gives the run a worktree of EACH repository side by side and, with auto-PR on, one pull request per repository that changed, each naming the others. Create, add or remove only when the user asks. |
-| `coding_settings_get` | The owner's coding-TEAM settings in one readable block, each with its valid choices beside it: effort (`effortLevels`), every role's stored provider/model/effort and what it resolves to right now (`roleModelMap`, with NOT READY and why), the review pass, acceptance checks (`acceptance_checks`, and `acceptance_min_files` with its range, 1–100), auto PR and merge, the PR body mode, the dynamic team, runs at once and this box's range, teams at once (1–4) and teams per project (`single`/`multi`), the fix-round cap (`fix_rounds`, 0–6, 0 = off; every review-and-fix round of one change counts, and at the cap the change stops for the owner) with the projects that have one of their own, the review bots (GitHub logins and check names the pull-request loop treats as a review bot; default `coderabbitai`, `coderabbit`), history retention, media, the commit identity, the finish steps (`finish_steps`; with `project`, that project's detected, edited and custom steps) — and the connected providers with the models a role may be pinned to on each. Call it before `coding_settings_set`. |
-| `coding_settings_set` | Change any subset of those settings — one optional parameter per field; a role's halves as `planner_provider` / `planner_model` / `planner_effort`, `worker_*`, `reviewer_*`, where `auto` or `default` puts a half back to the role's default; `acceptance_checks` and `acceptance_min_files` (1–100) for acceptance checks — the assistant may switch them on or lower the size, never off or up (CONFLICT, the owner's); `finish_steps` for every project's finish steps, and `project` with `finish_steps_off` / `finish_steps_on` for one project's steps (a step's command is the owner's); `fix_rounds_project` + `fix_rounds_project_rounds` give one project a cap of its own (`default` takes it off); a cap of 0 (off) is refused, for the owner's cap and a project's alike, as is taking a project's cap off while the owner's is 0 — off hands a pull request to the checks-only watcher, which merges on green and reads no review, so it is the owner's alone; and `review_bots: ["default"]` puts the default review-bot list back unless the owner has set a list of their own (naming bots is the owner's alone: any other list is refused, as is the default over the owner's own list, since the list decides whose change request the pull-request loop may take as answered). Posts only the fields given to `POST /setup-api/coding-agent/settings` and answers what changed plus the final values. The description tells the assistant these are the owner's preferences and to CONFIRM before changing cost-bearing ones (effort, a model, runs at once) unless the user just asked for exactly that. A refused value comes back as BAD_ARGUMENT in the route's own sentence; a field the owner keeps (below) as CONFLICT naming the Settings page. |
+| `coding_settings_get` | The owner's coding-TEAM settings in one readable block, each with its valid choices beside it: effort (`effortLevels`), every role's stored provider/model/effort and what it resolves to right now (`roleModelMap`, with NOT READY and why), the review pass, acceptance checks (`acceptance_checks`, and `acceptance_min_files` with its range, 1–100), auto PR and merge, the PR body mode, the dynamic team, runs at once and this box's range, teams at once (1–4) and teams per project (`single`/`multi`), the fix-round cap (`fix_rounds`, 0–6, 0 = off; every review-and-fix round of one change counts, and at the cap the change stops for the owner) with the projects that have one of their own, the review bots (GitHub logins and check names the pull-request loop treats as a review bot; default `coderabbitai`, `coderabbit`), history retention, media, the commit identity, the finish steps (`finish_steps`; with `project`, that project's detected, edited and custom steps), the Remote machines switch (`machines_enabled`) and, while it is on, where workers and reviewers run (`worker_machine` · `reviewer_machine`) — and the connected providers with the models a role may be pinned to on each. Call it before `coding_settings_set`. |
+| `coding_settings_set` | Change any subset of those settings — one optional parameter per field; a role's halves as `planner_provider` / `planner_model` / `planner_effort`, `worker_*`, `reviewer_*`, where `auto` or `default` puts a half back to the role's default; `acceptance_checks` and `acceptance_min_files` (1–100) for acceptance checks — the assistant may switch them on or lower the size, never off or up (CONFLICT, the owner's); `finish_steps` for every project's finish steps, and `project` with `finish_steps_off` / `finish_steps_on` for one project's steps (a step's command is the owner's); `machines_enabled` is the owner's Remote machines switch (off by default; set it only when the user asks); `worker_machine` / `reviewer_machine` set where a team's workers and reviewers run (`local`, `auto` or a machine's name from `coding_machine_list`; the planner always runs on the box; posted as `rolePlacement`, and a name that is not one of the box's machines is refused; while Remote machines are off, CONFLICT `machines_off` unless the same call turns them on); `fix_rounds_project` + `fix_rounds_project_rounds` give one project a cap of its own (`default` takes it off); a cap of 0 (off) is refused, for the owner's cap and a project's alike, as is taking a project's cap off while the owner's is 0 — off hands a pull request to the checks-only watcher, which merges on green and reads no review, so it is the owner's alone; and `review_bots: ["default"]` puts the default review-bot list back unless the owner has set a list of their own (naming bots is the owner's alone: any other list is refused, as is the default over the owner's own list, since the list decides whose change request the pull-request loop may take as answered). Posts only the fields given to `POST /setup-api/coding-agent/settings` and answers what changed plus the final values. The description tells the assistant these are the owner's preferences and to CONFIRM before changing cost-bearing ones (effort, a model, runs at once) unless the user just asked for exactly that. A refused value comes back as BAD_ARGUMENT in the route's own sentence; a field the owner keeps (below) as CONFLICT naming the Settings page. |
 
 `app_publish` sits behind the same switch: it publishes one of the owner's
 projects that carries a `clawbox.json` to the ClawBox Store, through
@@ -1311,6 +1312,51 @@ reports without being asked. This tool sends nothing extra for that: the run
 route works out which chat asked from whichever of the owner's chats has a
 turn running when the call arrives (Hermes' live turns on the box, the
 OpenClaw gateway's busy sessions).
+
+### Coding machines (both editions, the same switch)
+
+`coding_machine_list` · `coding_machine_add` · `coding_machine_remove` ·
+`coding_machine_test` (`mcp/tools/coding-machines.ts`, TASK-3655), and
+`coding_team_run`'s `machines`.
+
+Where a coding team's WORKERS and REVIEWERS may run besides the box: an SSH
+host the user already has, or AWS EC2 instances the box starts on demand
+(`docs/agents/coding-machines.md` has the whole design). Each tool calls
+`/setup-api/coding-agent/machines` with the MCP bearer, the same routes the
+Settings → Coding Agent → Machines card uses. No answer carries a private key
+or an AWS secret: the routes never send one back (a machine says `has_key`),
+and the tools repeat nothing the caller passed in.
+
+All of it sits behind the owner's **Remote machines** switch, OFF by default
+(`coding_settings_set`'s `machines_enabled`, `machinesEnabled` on
+`POST coding-agent/settings`). Off, the routes answer 409 `machines_off`, and
+every `coding_machine_*` tool, a `coding_team_run` `machines` value and
+`coding_settings_set`'s `worker_machine` / `reviewer_machine` answer CONFLICT
+"Remote machines are off on this ClawBox." with the next step: the user turns
+on Remote machines in Settings → Coding Agent; until then every run works on
+the box. Turning it off deletes no machine.
+
+| Tool | What it does |
+|---|---|
+| `coding_machine_list` | Every machine: id, name, kind, where (SSH: host, port, user, pinned fingerprint; EC2: region, instance types, AMI or launch template, user, idle minutes, lifetime hours), `has_key`, `busy`, `healthy` and its last test — after one line of this month's cloud budget (spent, cap, left, forecast; EC2 only, SSH hosts cost nothing; CAPPED or over 80% said). With none: every run works on the box. |
+| `coding_machine_add` | `kind: "ssh"` takes TWO calls, on purpose: the first, WITHOUT `host_key`, reads the host's key (`POST machines/probe`) and answers its type and `SHA256:` fingerprint, saving nothing; the assistant shows it and the user compares it with their machine's own; only then the second call, with the same fields plus `private_key` and `host_key` (that fingerprint), saves — pinned to that key for good, the key in the box's secret store. A host that now presents another key is CONFLICT `host_key_mismatch` (read it again; never retry the same value). `kind: "ec2"`: `region`, `instance_types` (comma-separated, ≤ 8), `ami` or `launch_template`, `access_key_id`, `secret_access_key`, optional `subnet_id`, `security_group_id`, `volume_gb` (30), `idle_minutes` (20), `ttl_hours` (8), `user` (`ubuntu`); nothing starts. |
+| `coding_machine_remove` | Remove a machine (name or id) and its stored keys, when the user asks; refused while a run holds it. An EC2 machine's instances are terminated first, and the removal is refused when AWS cannot be reached (with keys AWS refuses, or none, it goes ahead: end such an instance in AWS). |
+| `coding_machine_test` | SSH: reachable with the pinned key, free disk (≥ 2 GiB), git, node, Claude Code — installed there when missing. EC2: starts nothing — DryRun calls check the keys, a price for each type, and the launch settings. Answers PASSED or FAILED with the reason; a timeout (installing can take minutes) says to read `coding_machine_list` later rather than start it again. |
+
+`coding_team_run` takes an optional `machines` (≤ 120 characters): `local`,
+`auto` or a machine's name for both roles, or `worker=<…>,reviewer=<…>` — this
+team's placement over the owner's (`coding_agent_role_placement`, set by
+`coding_settings_set`'s `worker_machine` / `reviewer_machine`, default
+`local`). Omitted, it is NOT sent and the owner's stands. A value that is not
+a placement, names the planner, or names a machine the box does not have is
+refused with the route's sentence (`code: "machines"`) and the advice to read
+`coding_machine_list`, not to retry; any value while Remote machines are off is
+CONFLICT `machines_off` (above). The planner may also pin one task to a
+machine. `coding_team_status` says where each run went — `on <name>`, or `on
+this box: <why>` (no free machine, busy, unhealthy, gone, cloud budget spent,
+a run that cannot be sent, a lost connection) — and the team's own placement;
+a fallback never fails a task. Adding a machine and its keys stays the user's
+choice: the assistant adds one only with the details the user gave.
 
 ### Memory Shard
 

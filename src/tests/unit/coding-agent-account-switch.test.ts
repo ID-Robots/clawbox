@@ -32,6 +32,9 @@ vi.mock("@/lib/coding-agent-notify", () => ({
   announceAnthropicLimit,
 }));
 vi.mock("@/lib/mem-available", () => ({ memAvailableMb: vi.fn(async () => 8000) }));
+// A team's run placed on a coding machine (TASK-3655): the machine store, answered below by the cases that place one.
+const machineStore = vi.hoisted(() => ({ getMachine: vi.fn(), acquireMachine: vi.fn(), releaseMachine: vi.fn(), sshCommand: vi.fn() }));
+vi.mock("@/lib/coding-machines", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-machines")>()), ...machineStore }));
 vi.mock("@/lib/project-icon", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/project-icon")>()),
   ensureProjectIcon: vi.fn(async () => ({ icon: "skipped", favicon: false })),
@@ -709,6 +712,85 @@ describe("a swap another consumer caused (TASK-1260)", () => {
     await pool.reorderAccounts([personal.id, work.id]);
     await (await import("@/lib/anthropic-swap")).whenSwapsSettled();
     expect(lib.getRun(started.id)).toMatchObject({ status: "running", anthropicAccount: work.id });
+    expect(calls()).toHaveLength(1);
+  });
+});
+
+// ── TASK-3655: a team's run placed on a coding machine ───────────────────────
+
+describe("a run on a coding machine (TASK-3655)", () => {
+  const MACHINE = { id: "m-build001", name: "build-pc" };
+  const TARGET = { machineId: MACHINE.id, name: MACHINE.name, host: "203.0.113.7", port: 22, user: "dev", hostKey: "203.0.113.7 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnly" };
+  const team = { id: "team-abcdefgh", role: "worker" as const, taskId: "t1" };
+
+  /**
+   * The harness on the machine, played by a fake `ssh` on the box: it reads the
+   * env block the run sends first — logging the key it carried — and the first
+   * turn, then does what line N of the plan says, as installWrapper's does.
+   */
+  function installRemote(plan: readonly ("limit" | "ok" | "hang")[]): void {
+    installWrapper(plan);
+    const ssh = path.join(binDir, "fake-ssh");
+    fs.writeFileSync(ssh, [
+      "#!/usr/bin/env bash",
+      'cred=""',
+      'while IFS= read -r l; do [ -n "$l" ] || break; case "$l" in ANTHROPIC_API_KEY=*) cred="api_key:${l#ANTHROPIC_API_KEY=}:" ;; esac; done',
+      readFirstTurn(),
+      `counter=${sq(path.join(base, "counter"))}`,
+      'n=$(cat "$counter" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$counter"',
+      `printf 'call %s cred=%s args=\\n' "$n" "$cred" >> ${sq(callsLog())}`,
+      `mode=$(sed -n "\${n}p" ${sq(path.join(base, "plan"))})`,
+      'case "$mode" in',
+      `  limit) printf '%s\\n' ${sq(INIT)} ${sq(SYNTHETIC_LIMIT)} ${sq(LIMIT_RESULT)}; exit 1 ;;`,
+      `  hang) printf '%s\\n' ${sq(INIT)}; sleep 30; exit 0 ;;`,
+      `  *) printf '%s\\n' ${sq(INIT)} ${sq(OK_RESULT)}; exit 0 ;;`,
+      "esac",
+    ].join("\n"), { mode: 0o755 });
+    machineStore.getMachine.mockResolvedValue({ ...TARGET, id: MACHINE.id, kind: "ssh", createdAt: 1, fingerprint: `SHA256:${"a".repeat(43)}` });
+    machineStore.acquireMachine.mockResolvedValue({ ok: true, target: TARGET });
+    machineStore.releaseMachine.mockResolvedValue(true);
+    machineStore.sshCommand.mockImplementation(async (_t: unknown, remoteArgv: string[]) => ({ bin: ssh, argv: ["--", "203.0.113.7", remoteArgv.join(" ")], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home }, cleanup: () => {} }));
+  }
+
+  beforeEach(() => {
+    // A fresh remote state per case (it lives in the process store, like the live runs).
+    (globalThis as unknown as Record<symbol, Map<string, unknown> | undefined>)[Symbol.for("clawbox.process-store")]?.delete("coding-machines-remote");
+  });
+
+  it("goes on after a limit on the next account whose credential can travel, never the box's sign-in", async () => {
+    installRemote(["limit", "ok"]);
+    makeProject("site");
+    const work = await pool.addApiKeyAccount({ label: "Work", key: KEY_A });
+    // The owner's `claude` sign-in, second in the order: it cannot travel to a machine.
+    fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".claude", ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "native" } }));
+    const personal = await pool.addApiKeyAccount({ label: "Personal", key: KEY_B });
+    const login = (await pool.readAccounts()).find((a) => a.kind === "login")!;
+    await pool.reorderAccounts([work.id, login.id, personal.id]);
+
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic", team, machine: MACHINE });
+    const run = await settled(started.id);
+    expect(run.status).toBe("completed");
+    expect(run.anthropicAccount).toBe(personal.id);
+    expect(calls().map((c) => c.cred)).toEqual([`api_key:${KEY_A}:`, `api_key:${KEY_B}:`]);
+  });
+
+  it.each([
+    ["another account to move to", true],
+    ["no other account, where a pause would resume it there", false],
+  ])("is never started a second time on its machine once the box ended it there to move it: it ends as a machine lost — %s", async (_case, two) => {
+    installRemote(["hang", "ok"]);
+    makeProject("site");
+    const work = two ? (await twoAccounts()).work : await pool.addApiKeyAccount({ label: "Only", key: KEY_A });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic", team, machine: MACHINE });
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.sessionId).toBe(SESSION), { timeout: 10_000 });
+
+    expect(lib.simulateAnthropicLimit(work.id, Date.now() + 30 * 60_000)).toEqual([started.id]);
+    const run = await settled(started.id);
+    expect(run.status).toBe("failed");
+    // Its team brings the work back — ending what is left of it there first — and offers the task again.
+    const { remoteRunLost } = await import("@/lib/coding-machines-remote");
+    expect(remoteRunLost(run)).toBe(true);
     expect(calls()).toHaveLength(1);
   });
 });

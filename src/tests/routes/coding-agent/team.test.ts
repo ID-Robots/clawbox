@@ -26,6 +26,12 @@ const hasOwnerSession = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/owner-session", () => ({ hasPersonSession, hasOwnerSession }));
 const findChatOrigin = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/coding-agent-notify", () => ({ findChatOrigin }));
+// The owner's coding machines (TASK-3655): read only when `machines` names one.
+const listMachines = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/coding-machines", () => ({ listMachines }));
+// The owner's Remote machines switch: on unless a case turns it off.
+const getMachinesEnabled = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/coding-agent", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-agent")>()), getMachinesEnabled }));
 
 let GET: (req: Request) => Promise<Response>;
 let POST: (req: Request) => Promise<Response>;
@@ -43,10 +49,12 @@ function req(path: string, body?: unknown): Request {
 beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
+  getMachinesEnabled.mockResolvedValue(true);
   requireSession.mockResolvedValue(null);
   hasPersonSession.mockResolvedValue(false);
   hasOwnerSession.mockResolvedValue(false);
   findChatOrigin.mockResolvedValue(null);
+  listMachines.mockResolvedValue([{ id: "m-build001", name: "build-pc" }]);
   team.startTeam.mockResolvedValue(BOARD);
   team.stopTeam.mockReturnValue({ ...BOARD, status: "stopped" });
   team.getTeam.mockReturnValue(BOARD);
@@ -307,6 +315,60 @@ describe("POST effort", () => {
       expect(await res.json()).toMatchObject({ kind: "invalid", code: "effort" });
       expect(team.startTeam).not.toHaveBeenCalled();
     }
+  });
+});
+
+/**
+ * `machines` on POST (TASK-3655) — where the team's workers and reviewers run,
+ * over the owner's placement: passed to the orchestrator as sent when it is a
+ * placement, left out when not given, and refused here — 400 with a code, as
+ * the effort is — when it is none or names a machine the box does not have.
+ */
+describe("POST machines", () => {
+  it("hands a placement to startTeam as sent and leaves it out when none was named", async () => {
+    for (const machines of ["local", "worker=build-pc,reviewer=auto", " Reviewer = LOCAL ", { worker: "auto" }]) {
+      team.startTeam.mockClear();
+      const res = await POST(req("team", { goal: "Build it", directory: "site", machines }));
+      expect(res.status, JSON.stringify(machines)).toBe(202);
+      expect(team.startTeam).toHaveBeenCalledWith({ goal: "Build it", projectId: null, directory: "site", source: "agent", machines });
+    }
+    // The store is read only for a value that names a machine.
+    expect(listMachines).toHaveBeenCalledTimes(1);
+    team.startTeam.mockClear();
+    for (const machines of [undefined, null, ""]) await POST(req("team", { goal: "Build it", directory: "site", machines }));
+    for (const call of team.startTeam.mock.calls) expect(call[0]).not.toHaveProperty("machines");
+  });
+
+  it("refuses what is no placement, the planner, and a machine the box does not have, with 400 and a code, before startTeam", async () => {
+    for (const machines of ["everywhere please", "worker=build-pc,worker=auto", "planner=build-pc", "tester=auto", "worker=", "m-build001", 7, ["local"], "x".repeat(200), "worker=nowhere"]) {
+      team.startTeam.mockClear();
+      const res = await POST(req("team", { goal: "Build it", directory: "site", machines }));
+      expect(res.status, JSON.stringify(machines)).toBe(400);
+      expect(await res.json()).toMatchObject({ kind: "invalid", code: "machines" });
+      expect(team.startTeam).not.toHaveBeenCalled();
+    }
+    // The unknown name says which machines there are.
+    const res = await POST(req("team", { goal: "Build it", directory: "site", machines: "nowhere" }));
+    expect((await res.json()).error).toMatch(/"nowhere" is not one of this box's machines \(build-pc\)/);
+    // A list that cannot be read is said as that, not as an unknown name.
+    listMachines.mockRejectedValueOnce(new Error("EACCES"));
+    team.startTeam.mockClear();
+    const unread = await POST(req("team", { goal: "Build it", directory: "site", machines: "worker=build-pc" }));
+    expect(unread.status).toBe(503);
+    expect(await unread.json()).toMatchObject({ kind: "store_unreadable", code: "machines" });
+    expect(team.startTeam).not.toHaveBeenCalled();
+  });
+
+  it("refuses any value with 409 machines_off while Remote machines are off, before the store or startTeam, and starts a team that names none", async () => {
+    getMachinesEnabled.mockResolvedValue(false);
+    for (const machines of ["auto", "worker=build-pc", "everywhere please", { worker: "auto" }]) {
+      const res = await POST(req("team", { goal: "Build it", directory: "site", machines }));
+      expect(res.status, JSON.stringify(machines)).toBe(409);
+      expect(await res.json()).toMatchObject({ kind: "machines_off", code: "machines_off", error: expect.stringMatching(/Settings -> Coding Agent/) });
+    }
+    expect(listMachines).not.toHaveBeenCalled();
+    expect(team.startTeam).not.toHaveBeenCalled();
+    expect((await POST(req("team", { goal: "Build it", directory: "site", machines: "" }))).status).toBe(202);
   });
 });
 

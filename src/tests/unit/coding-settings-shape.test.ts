@@ -5,7 +5,7 @@
  * copies safe: a change to either side fails here.
  */
 import { describe, expect, it } from "vitest";
-import { HISTORY_RETENTION_MODES, MAX_TEAMS_AT_ONCE, OFFERED_EFFORT_LEVELS, TEAMS_PER_PROJECT_MODES } from "@/lib/coding-agent";
+import { HISTORY_RETENTION_MODES, MAX_TEAMS_AT_ONCE, OFFERED_EFFORT_LEVELS, TEAMS_PER_PROJECT_MODES, type CodingAgentStatus } from "@/lib/coding-agent";
 import { MAX_FIX_ROUNDS } from "@/lib/coding-fix-rounds";
 import { MAX_REVIEW_BOTS } from "@/lib/coding-review-state";
 import { ROLE_AUTO } from "@/lib/coding-role-models";
@@ -40,6 +40,17 @@ describe("the restated lists", () => {
     expect(AGENT_MAX_FIX_ROUNDS).toBe(MAX_FIX_ROUNDS);
     expect(AGENT_MAX_REVIEW_BOTS).toBe(MAX_REVIEW_BOTS);
     for (const field of ["fixRounds", "fixRoundsByProject", "reviewBots"]) expect(AGENT_SETTABLE_FIELDS, field).toContain(field);
+  });
+
+  it("lets the assistant set where a team's runs go, as a field of its own beside the role models (TASK-3655)", () => {
+    expect(AGENT_SETTABLE_FIELDS.indexOf("rolePlacement")).toBe(AGENT_SETTABLE_FIELDS.indexOf("roleModels") + 1);
+  });
+
+  it("lets the assistant set the Remote machines switch, read off the status, off when the status says so (TASK-3655)", () => {
+    expect(AGENT_SETTABLE_FIELDS).toContain("machinesEnabled");
+    const view = (machinesEnabled: boolean) => settingsViewFrom({ connectedProviders: [], machinesEnabled } as unknown as CodingAgentStatus).machinesEnabled;
+    expect(view(false)).toBe(false);
+    expect(view(true)).toBe(true);
   });
 
   it("maps its reset words onto the panel's auto", () => {

@@ -52,6 +52,7 @@ import { ENDED_WITH_LIVE_WORK } from "@/lib/coding-agent-progress";
 import type { TeamBoard } from "@/lib/coding-team-board";
 import { formatResetClock } from "@/lib/anthropic-limit";
 import { OPEN_ANTHROPIC_ACCOUNTS_SETTINGS } from "@/lib/notify-action";
+import type { CloudBudgetStatus } from "@/lib/coding-machines-budget";
 
 const MAX_TOAST_CHARS = 280;
 
@@ -114,8 +115,8 @@ async function notifyDesktop(run: CodingRun, message: string): Promise<void> {
   }
 }
 
-/** The shared Telegram fan-out (src/lib/owner-telegram.ts), logged as this module's. */
-function notifyTelegram(message: string): Promise<void> {
+/** The shared Telegram fan-out (src/lib/owner-telegram.ts), logged as this module's; true when a message really went out. */
+function notifyTelegram(message: string): Promise<boolean> {
   return notifyOwnerTelegram(message, "coding-agent");
 }
 
@@ -852,6 +853,41 @@ export function buildAnthropicLimitNotice(notice: AnthropicLimitNotice, timeZone
   const when = notice.resetAt !== null ? `at ${formatResetClock(notice.resetAt, timeZone)}` : "as soon as one is back";
   return `Every Anthropic account on this ClawBox is at its usage limit.`
     + ` Coding runs and the chat's Claude work are waiting instead of failing, and pick up again ${when}.`;
+}
+
+/**
+ * The coding Machines' monthly cloud budget (TASK-3655,
+ * src/lib/coding-machines-budget.ts) passed 80% of its cap, or the cap — said
+ * once a month, the way the account-limit notices below are: a plain desktop
+ * notice (its ring entry lives 60 s) and the owner's Telegram.
+ */
+export function buildCloudBudgetNotice(status: CloudBudgetStatus): string {
+  const eur = (n: number) => `EUR ${n.toFixed(2)}`;
+  const share = status.capEur > 0 ? Math.round((status.spentEur / status.capEur) * 100) : 100;
+  const head = `Coding Agent cloud budget: ${eur(status.spentEur)} of ${eur(status.capEur)} spent in ${status.month} (${share}%).`;
+  if (status.level === "capped") {
+    return `${head} No new EC2 machines start this month; running ones stop once their current task ends. Raise the cap in Coding Agent Settings → Machines.`;
+  }
+  return `${head} Forecast for the month: ${eur(status.forecastEur)}. At the cap no new EC2 machines start. Coding Agent Settings → Machines has the cap and the prices.`;
+}
+
+/** Answers whether the notice reached at least one channel (none: the caller tries again later). */
+export async function announceCloudBudget(status: CloudBudgetStatus): Promise<boolean> {
+  const message = buildCloudBudgetNotice(status);
+  let delivered = false;
+  try {
+    await pushPendingAction({ type: "notify", message: message.slice(0, MAX_TOAST_CHARS) });
+    delivered = true;
+  } catch (err) {
+    console.error("[coding-machines] desktop notice failed:", err instanceof Error ? err.message : err);
+  }
+  try {
+    // No bot, nobody approved or every send refused is no delivery.
+    if (await notifyTelegram(message)) delivered = true;
+  } catch (err) {
+    console.error("[coding-machines] telegram notice failed:", err instanceof Error ? err.message : err);
+  }
+  return delivered;
 }
 
 export async function announceAnthropicLimit(notice: AnthropicLimitNotice): Promise<void> {

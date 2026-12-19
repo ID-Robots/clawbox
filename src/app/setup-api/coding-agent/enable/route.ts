@@ -19,6 +19,7 @@ import {
   setCodingProvider,
   setConnectedProviders,
   checkRoleModelsPatch,
+  checkRolePlacementPatch,
   setDefaultDirectory,
   setEffort,
   setAutoMerge,
@@ -32,6 +33,9 @@ import {
   setAcceptanceChecks,
   setAcceptanceMinFiles,
   setRoleModels,
+  setMachinesEnabled,
+  getMachinesEnabled,
+  setRolePlacement,
   setSetupComplete,
   setTeamDynamic,
   trialPlanGate,
@@ -41,6 +45,7 @@ import {
   MIN_TEAMS_AT_ONCE,
   TEAMS_PER_PROJECT_MODES,
 } from "@/lib/coding-agent";
+import { MACHINES_OFF_KIND, MACHINES_OFF_REFUSAL } from "@/lib/coding-machines-placement";
 import { MAX_ACCEPTANCE_MIN_FILES, MIN_ACCEPTANCE_MIN_FILES } from "@/lib/coding-acceptance";
 import { CODING_AGENT_PROVIDER_CONFIG_KEY, codingProviderFrom } from "@/lib/coding-provider";
 import { get as configGet } from "@/lib/config-store";
@@ -120,6 +125,15 @@ function forbidden() {
  * anything in the body is saved, on an unknown role or field or a provider and
  * model that do not go together. Storing a provider does not require it to be
  * connected; a team run of that role does.
+ * POST { machinesEnabled: boolean } → the owner's Remote machines switch
+ * (src/lib/coding-machines-placement.ts). OFF when absent; off, every run is
+ * on the box and the saved machines are kept, and a `rolePlacement` is 409
+ * `machines_off` unless the same body turns it on.
+ * POST { rolePlacement: { worker?, reviewer? } } → where a coding team's
+ * workers and reviewers run (src/lib/coding-machines-placement.ts): "local"
+ * (this box), "auto" (a free healthy machine) or the name of one of the
+ * owner's machines. Either half alone; the planner always runs on the box. A
+ * name that is not a machine of this box is refused before anything is saved.
  * POST { autoPr: boolean } → branch, open a pull request into the repo's
  * default branch, wait for GitHub Actions, and merge when at least one real
  * check has passed. See @/lib/coding-pr for the guardrails.
@@ -254,6 +268,8 @@ export async function POST(request: Request) {
     gitAuthorEmail?: unknown;
     historyRetention?: unknown;
     roleModels?: unknown;
+    rolePlacement?: unknown;
+    machinesEnabled?: unknown;
   };
   const hasEnabled = typeof fields.enabled === "boolean";
   const hasReviewPass = typeof fields.reviewPass === "boolean";
@@ -296,17 +312,21 @@ export async function POST(request: Request) {
   // A team's per-role model and effort (src/lib/coding-role-models.ts):
   // presence decides, and a wrong shape is refused below, whole.
   const hasRoleModels = "roleModels" in fields;
+  // Where a team's runs go: presence decides, a wrong shape is refused below.
+  const hasRolePlacement = "rolePlacement" in fields;
+  // Presence decides: a non-boolean switch is refused below, never ignored.
+  const hasMachinesEnabled = "machinesEnabled" in fields;
   // These are the owner's alone, refused to another signed-in person the
   // way the sibling settings route refuses them, before anything is written —
   // the provider also when a `providers` list without it would move it: the
   // STORED one, which the local-only lock hides from a run but keeps. The
   // acceptance switch and its size with the finish steps: both are the check
   // on the agent's own work.
-  if (!who.isOwner && (hasFinishSteps || hasAcceptanceChecks || hasAcceptanceMinFiles || hasReviewPass || hasProvider || hasAutoPr
+  if (!who.isOwner && (hasFinishSteps || hasAcceptanceChecks || hasAcceptanceMinFiles || hasReviewPass || hasProvider || hasAutoPr || hasMachinesEnabled
     || (hasProviders && !(fields.providers as unknown[]).includes(codingProviderFrom(await configGet(CODING_AGENT_PROVIDER_CONFIG_KEY)))))) {
     return NextResponse.json({ error: "Only the box owner can change the coding team's settings.", kind: "owner_only" }, { status: 403 });
   }
-  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasFinishSteps && !hasAcceptanceChecks && !hasAcceptanceMinFiles && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !clearsFault) {
+  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasFinishSteps && !hasAcceptanceChecks && !hasAcceptanceMinFiles && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !hasRolePlacement && !hasMachinesEnabled && !clearsFault) {
     return NextResponse.json(
       {
         error:
@@ -323,6 +343,7 @@ export async function POST(request: Request) {
           + "{ gitAuthorName: string | null }, { gitAuthorEmail: string | null }, "
           + "{ prBodyIncludesTask: string }, "
           + "{ roleModels: { planner?|worker?|reviewer?: { provider?, model?, effort? } } }, "
+          + "{ rolePlacement: { worker?, reviewer? } }, { machinesEnabled: boolean }, "
           + "{ setupComplete: boolean }, { autoPr: boolean } or { clearHarnessFault: true }.",
       },
       { status: 400 },
@@ -390,6 +411,9 @@ export async function POST(request: Request) {
     );
   }
   // The history setting, checked before any setter runs for the same reason.
+  if (hasMachinesEnabled && typeof fields.machinesEnabled !== "boolean") {
+    return NextResponse.json({ error: "The Remote machines switch is true or false.", kind: "invalid" }, { status: 400 });
+  }
   if (hasHistoryRetention && !(HISTORY_RETENTION_MODES as readonly unknown[]).includes(fields.historyRetention)) {
     return NextResponse.json(
       { error: `The run history setting must be one of: ${HISTORY_RETENTION_MODES.join(", ")}.`, kind: "invalid" },
@@ -419,6 +443,14 @@ export async function POST(request: Request) {
     const roleModelsRefusal = hasRoleModels ? await checkRoleModelsPatch(fields.roleModels) : null;
     if (roleModelsRefusal) {
       return NextResponse.json({ error: roleModelsRefusal, kind: "invalid" }, { status: 400 });
+    }
+    // Remote machines off (and not turned on by this body): no placement, and no machine read for one.
+    if (hasRolePlacement && !(hasMachinesEnabled ? fields.machinesEnabled === true : await getMachinesEnabled())) {
+      return NextResponse.json({ error: MACHINES_OFF_REFUSAL, kind: MACHINES_OFF_KIND }, { status: 409 });
+    }
+    const rolePlacementRefusal = hasRolePlacement ? await checkRolePlacementPatch(fields.rolePlacement) : null;
+    if (rolePlacementRefusal) {
+      return NextResponse.json({ error: rolePlacementRefusal, kind: "invalid" }, { status: 400 });
     }
     // The family's availability BEFORE the write, read only on requests that
     // can actually move it. `ready` — not the raw switch — because `ready` is
@@ -472,6 +504,15 @@ export async function POST(request: Request) {
     if (hasRoleModels) {
       const saved = await setRoleModels(fields.roleModels);
       console.error(`[coding-agent] team role models set by the owner: ${JSON.stringify(saved)}`);
+    }
+    if (hasMachinesEnabled) {
+      const saved = await setMachinesEnabled(fields.machinesEnabled);
+      console.error(`[coding-agent] remote machines switched ${saved ? "on" : "off"} by the owner`);
+    }
+    if (hasRolePlacement) {
+      await setRolePlacement(fields.rolePlacement);
+      // Not the names: a machine's name is the owner's.
+      console.error("[coding-agent] where the team's workers and reviewers run was changed by the owner");
     }
     // The list first, the default second: the default must be on the list.
     if (hasProviders) {

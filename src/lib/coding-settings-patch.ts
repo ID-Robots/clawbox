@@ -47,9 +47,11 @@
 import {
   checkProjectReviewRounds,
   checkRoleModelsPatch,
+  checkRolePlacementPatch,
   CodingAgentError,
   getAcceptanceMinFiles,
   getCodingAgentStatus,
+  getMachinesEnabled,
   getProjectReviewRounds,
   getReviewBots,
   getReviewRounds,
@@ -63,6 +65,7 @@ import {
   setEffort,
   setGenerateMedia,
   setHistoryRetention,
+  setMachinesEnabled,
   setMaxParallelRuns,
   setPrBodyIncludesTask,
   setProjectReviewRounds,
@@ -72,6 +75,7 @@ import {
   setAcceptanceMinFiles,
   setReviewRounds,
   setRoleModels,
+  setRolePlacement,
   setTeamDynamic,
   setTeamsAtOnce,
   setTeamsPerProject,
@@ -99,6 +103,7 @@ import { CODING_GIT_EMAIL_REFUSAL, CODING_GIT_NAME_REFUSAL, normalizeCodingGitEm
 import { MAX_FIX_ROUNDS, MIN_FIX_ROUNDS } from "./coding-fix-rounds";
 import { DEFAULT_REVIEW_BOTS, normalizeReviewBots } from "./coding-review-state";
 import { PR_BODY_TASK_MODES } from "./coding-pr-body";
+import { MACHINES_OFF_KIND, MACHINES_OFF_REFUSAL } from "./coding-machines-placement";
 import { isCodingProvider, type CodingProvider } from "./coding-provider";
 import { MODEL_ROLES, ROLE_AUTO, ROLE_EFFORT_LEVELS, ROLE_MODEL_TIERS, roleModelOptions } from "./coding-role-models";
 import {
@@ -134,6 +139,10 @@ export interface CodingSettingsView {
   roleModels: CodingAgentStatus["roleModels"];
   /** What each role resolves to right now, and whether its provider can run. */
   roleModelMap: CodingAgentStatus["roleModelMap"];
+  /** The owner's Remote machines switch: off, every run is on the box and a placement is refused. */
+  machinesEnabled: boolean;
+  /** Where a team's workers and reviewers run: local, auto or a machine's name. */
+  rolePlacement: CodingAgentStatus["rolePlacement"];
   /** `auto` resets a half; a role's `model` may also be one of these tiers or a model id of its provider. */
   roleModelTiers: readonly string[];
   /** The levels a role's own `effort` may be pinned to (a planner or reviewer never runs above xhigh). */
@@ -230,6 +239,8 @@ export function settingsViewFrom(status: CodingAgentStatus): CodingSettingsView 
     effortLevels: status.effortLevels,
     roleModels: status.roleModels,
     roleModelMap: status.roleModelMap,
+    machinesEnabled: status.machinesEnabled,
+    rolePlacement: status.rolePlacement,
     roleModelTiers: ROLE_MODEL_TIERS,
     roleEffortLevels: ROLE_EFFORT_LEVELS,
     connectedProviders: status.connectedProviders,
@@ -273,13 +284,13 @@ export type CodingSettingsPatch = Partial<Record<AgentSettableField, unknown>>;
 
 export type CodingSettingsCheck =
   | { ok: true; patch: CodingSettingsPatch; fields: AgentSettableField[] }
-  | { ok: false; error: string; kind: typeof OWNER_SETTING_KIND | "invalid" };
+  | { ok: false; error: string; kind: typeof OWNER_SETTING_KIND | typeof MACHINES_OFF_KIND | "invalid" };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-const refuse = (error: string, kind: typeof OWNER_SETTING_KIND | "invalid" = "invalid"): CodingSettingsCheck => ({ ok: false, error, kind });
+const refuse = (error: string, kind: typeof OWNER_SETTING_KIND | typeof MACHINES_OFF_KIND | "invalid" = "invalid"): CodingSettingsCheck => ({ ok: false, error, kind });
 
 /**
  * What the assistant is told when it names review bots. `invalid`, not
@@ -308,6 +319,7 @@ const SWITCH_REFUSAL: Readonly<Record<string, string>> = {
   autoMerge: "The merge switch must be true or false.",
   generateMedia: "The media switch must be true or false.",
   teamDynamic: "The team lead switch must be true or false.",
+  machinesEnabled: "The remote machines switch must be true or false.",
   finishSteps: "The finish steps switch must be true or false.",
 };
 
@@ -461,6 +473,13 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     const refusal = await checkRoleModelsPatch(patch.roleModels);
     if (refusal) return refuse(refusal);
   }
+  if ("rolePlacement" in patch) {
+    // Remote machines off (and not turned on by this patch): no placement at all.
+    if (!("machinesEnabled" in patch ? patch.machinesEnabled === true : await getMachinesEnabled())) return refuse(MACHINES_OFF_REFUSAL, MACHINES_OFF_KIND);
+    // Either half; a name must be one of the machines the owner added.
+    const refusal = await checkRolePlacementPatch(patch.rolePlacement);
+    if (refusal) return refuse(refusal);
+  }
 
   if ("projectFinishSteps" in patch) {
     // One project's steps: `{ project, steps?, custom? }`. A command is the
@@ -540,6 +559,17 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     const saved = await setRoleModels(patch.roleModels);
     console.error(`[coding-agent] team role models set ${by}: ${JSON.stringify(saved)}`);
     changed.push("roleModels");
+  }
+  if ("machinesEnabled" in patch) {
+    const saved = await setMachinesEnabled(patch.machinesEnabled);
+    console.error(`[coding-agent] remote machines switched ${saved ? "on" : "off"} ${by}`);
+    changed.push("machinesEnabled");
+  }
+  if ("rolePlacement" in patch) {
+    await setRolePlacement(patch.rolePlacement);
+    // Not the names: a machine's name is the owner's.
+    console.error(`[coding-agent] where the team's workers and reviewers run was changed ${by}`);
+    changed.push("rolePlacement");
   }
   if ("reviewPass" in patch) {
     const saved = await setReviewPass(patch.reviewPass);

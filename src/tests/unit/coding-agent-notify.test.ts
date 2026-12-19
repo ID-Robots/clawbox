@@ -32,8 +32,9 @@ const readTelegramAllowFrom = vi.hoisted(() => vi.fn());
 const readConfigStrict = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/openclaw-config", () => ({ readTelegramAllowFrom, readConfigStrict }));
 
-import { announceAnthropicLimit, announceCodingAgent, announceCodingTeam, buildAnnouncement, buildAnthropicLimitNotice, buildTeamAnnouncement } from "@/lib/coding-agent-notify";
+import { announceAnthropicLimit, announceCloudBudget, announceCodingAgent, announceCodingTeam, buildAnnouncement, buildAnthropicLimitNotice, buildTeamAnnouncement } from "@/lib/coding-agent-notify";
 import type { TeamBoard } from "@/lib/coding-team-board";
+import type { CloudBudgetStatus } from "@/lib/coding-machines-budget";
 
 const SECRET_TASK = "Add the API key sk-live-DO-NOT-LEAK to config";
 const SECRET_SUMMARY = "I wrote the key sk-live-DO-NOT-LEAK into config.js";
@@ -652,5 +653,23 @@ describe("the Anthropic account-limit notices", () => {
     readTelegramAllowFrom.mockRejectedValue(new Error("no file"));
     kvSet.mockImplementation(() => { throw new Error("disk full"); });
     await expect(announceAnthropicLimit({ kind: "all_limited", resetAt: null, runId: null })).resolves.toBeUndefined();
+  });
+});
+
+describe("the cloud budget notice (TASK-3655)", () => {
+  const status: CloudBudgetStatus = { month: "2026-12", spentEur: 170, capEur: 200, leftEur: 30, forecastEur: 230, level: "warn" };
+
+  it("says delivered only when a channel really delivered: a Telegram leg that sent nothing is no delivery", async () => {
+    kvSet.mockImplementation(() => { throw new Error("disk full"); });
+    // No bot configured: nothing went out.
+    expect(await announceCloudBudget(status)).toBe(false);
+    // A bot and an approved user, but every send refused.
+    getActiveHarness.mockResolvedValue("hermes");
+    readHermesApprovedUsers.mockResolvedValue([{ id: "42" }]);
+    notifyHermesTelegramUser.mockResolvedValue(false);
+    expect(await announceCloudBudget(status)).toBe(false);
+    // The send really went out.
+    notifyHermesTelegramUser.mockResolvedValue(true);
+    expect(await announceCloudBudget(status)).toBe(true);
   });
 });

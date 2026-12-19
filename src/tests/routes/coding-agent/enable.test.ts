@@ -55,6 +55,12 @@ vi.mock("@/lib/hermes-mcp-reload", async (importOriginal) => ({
   reloadMcpServers: reloadMcp,
 }));
 
+// The owner's coding machines (TASK-3655): one, by name — the host's own store is not the fixture.
+vi.mock("@/lib/coding-machines", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-machines")>()),
+  listMachines: vi.fn(async () => [{ id: "m-build001", name: "build-pc" }]),
+}));
+
 // The local-only AI lock: the real reading unless a case switches it on.
 const cloudAiLock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/feature-engine", async (importOriginal) => {
@@ -161,7 +167,7 @@ describe("who may flip the switch", () => {
   describe("the owner-only switches", () => {
     const ALICE = { username: "alice", createdAt: "2026-09-27T10:00:00.000Z", sv: "a1b2c3d4e5f60718" };
     const aliceCookie = () => `clawbox_session=${createSessionCookie(3600, SESSION_SECRET, 0, { u: ALICE.username, sv: ALICE.sv })}`;
-    const OWNER_ONLY = [{ finishSteps: false }, { acceptanceChecks: false }, { acceptanceMinFiles: 8 }, { reviewPass: true }, { provider: "clawbox-ai" }, { autoPr: true }];
+    const OWNER_ONLY = [{ finishSteps: false }, { acceptanceChecks: false }, { acceptanceMinFiles: 8 }, { reviewPass: true }, { provider: "clawbox-ai" }, { autoPr: true }, { machinesEnabled: true }];
     const STORED_AS: Record<string, string> = {
       finishSteps: "coding_agent_finish_steps",
       acceptanceChecks: "coding_agent_acceptance_checks",
@@ -169,6 +175,7 @@ describe("who may flip the switch", () => {
       reviewPass: "coding_agent_review_pass",
       provider: "coding_agent_provider",
       autoPr: "coding_agent_auto_pr",
+      machinesEnabled: "coding_agent_machines_enabled",
     };
 
     beforeEach(() => {
@@ -721,6 +728,55 @@ describe("the paid-plan gate", () => {
     const res = await POST(request({ cookie: ownerCookie(), body: { effort: "low" } }));
     expect(res.status).toBe(200);
     expect(setEffort).toHaveBeenCalledWith("low");
+  });
+});
+
+describe("where a team's workers and reviewers run (TASK-3655)", () => {
+  beforeEach(() => {
+    vi.mocked(configGet).mockImplementation(async (key: string) =>
+      key === "coding_agent_machines_enabled" ? true : key === "clawai_plan_tier" ? "flash" : undefined);
+  });
+
+  it("refuses a placement with 409 machines_off while Remote machines are off, unless the same body turns them on", async () => {
+    vi.mocked(configGet).mockImplementation(async (key: string) => (key === "clawai_plan_tier" ? "flash" : undefined));
+    const off = await POST(request({ cookie: ownerCookie(), body: { effort: "low", rolePlacement: { worker: "build-pc" } } }));
+    expect(off.status).toBe(409);
+    expect(await off.json()).toEqual({ kind: "machines_off", error: expect.stringMatching(/Settings -> Coding Agent/) });
+    expect(setEffort).not.toHaveBeenCalled();
+    expect(configSet).not.toHaveBeenCalled();
+    const on = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, rolePlacement: { worker: "build-pc" } } }));
+    expect(on.status).toBe(200);
+    expect(configSet).toHaveBeenCalledWith("coding_agent_machines_enabled", true);
+    expect(configSet).toHaveBeenCalledWith("coding_agent_role_placement", { worker: "build-pc", reviewer: "local" });
+  });
+
+  it("refuses a Remote machines switch that is not true or false, before any setting in the same body is written", async () => {
+    for (const machinesEnabled of [null, "true", 1]) {
+      const res = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled, effort: "high" } }));
+      expect(res.status, JSON.stringify(machinesEnabled)).toBe(400);
+      expect((await res.json()).kind).toBe("invalid");
+    }
+    expect(setEffort).not.toHaveBeenCalled();
+    expect(configSet).not.toHaveBeenCalled();
+    const off = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: false } }));
+    expect(off.status).toBe(200);
+    expect(configSet).toHaveBeenCalledWith("coding_agent_machines_enabled", false);
+  });
+
+  it("saves either half through the real validator, the other kept as stored", async () => {
+    const res = await POST(request({ cookie: ownerCookie(), body: { rolePlacement: { worker: "build-pc" } } }));
+    expect(res.status).toBe(200);
+    expect(configSet).toHaveBeenCalledWith("coding_agent_role_placement", { worker: "build-pc", reviewer: "local" });
+  });
+
+  it("refuses a machine the box has not got, or the planner, BEFORE any setting in the same body is written", async () => {
+    for (const rolePlacement of [{ worker: "gpu-box" }, { planner: "auto" }, "auto"]) {
+      const res = await POST(request({ cookie: ownerCookie(), body: { effort: "low", rolePlacement } }));
+      expect(res.status, JSON.stringify(rolePlacement)).toBe(400);
+      expect((await res.json()).kind).toBe("invalid");
+    }
+    expect(setEffort).not.toHaveBeenCalled();
+    expect(configSet).not.toHaveBeenCalled();
   });
 });
 

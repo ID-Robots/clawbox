@@ -212,6 +212,10 @@ const HARD_SEGMENTS: readonly string[] = [
   // …and its audit trail (src/lib/secrets-audit.ts): names, never values, but
   // which project holds which credential and which runs were handed it.
   "secrets-audit.log",
+  // The coding Machines (src/lib/coding-machines.ts): hosts, users and pinned
+  // host keys of every machine a run may be sent to. Their keys are in the
+  // secret store above, never here; the list itself is still the owner's.
+  "coding-machines.json",
 ];
 
 /** Kernel and system trees a rule has no business naming. */

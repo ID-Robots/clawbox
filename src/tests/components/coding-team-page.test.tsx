@@ -70,11 +70,21 @@ let posts: { url: string; body: unknown }[];
 let reads: string[];
 /** The whole copy of a board, as `GET team?id=` answers it. */
 let whole: Record<string, TeamView>;
+/** What `GET /setup-api/coding-agent/machines` answers (TASK-3655); null for a 404. */
+let machinesAnswer: { machines: { kind: string }[]; budget: Record<string, unknown> } | null;
+let machineReads: string[];
+/** The owner's Remote machines switch is off: the route answers 409 machines_off. */
+let machinesOff: boolean;
 
 function stub() {
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = input.toString();
     if (url === "/setup-api/users/me") return json({ username: "clawbox", isOwner: true });
+    if (url === "/setup-api/coding-agent/machines") {
+      machineReads.push(url);
+      if (machinesOff) return json({ error: "Remote machines are off on this ClawBox.", kind: "machines_off" }, 409);
+      return machinesAnswer ? json(machinesAnswer) : json({ error: "unexpected" }, 404);
+    }
     if (url === "/setup-api/coding-agent/team/stop" && init?.method === "POST") {
       const body = JSON.parse(String(init.body)) as { id: string };
       posts.push({ url, body });
@@ -107,6 +117,9 @@ beforeEach(() => {
   posts = [];
   reads = [];
   whole = {};
+  machinesAnswer = null;
+  machinesOff = false;
+  machineReads = [];
   stub();
 });
 
@@ -357,5 +370,72 @@ describe("a team the fix-round cap stopped (TASK-3448)", () => {
   it("draws nothing of the kind on a team the cap never stopped", () => {
     render(<Page team={{ ...WORKING, fixRoundCap: 2 }} />);
     expect(screen.queryByTestId("coding-team-fix-cap")).toBeNull();
+  });
+});
+
+describe("where each run ran (TASK-3655)", () => {
+  const PLACED: TeamView = {
+    ...WORKING,
+    runs: [
+      { id: "run-00000001", role: "planner", taskId: null },
+      { id: "run-00000002", role: "worker", taskId: "t1", machine: "build-1" },
+      { id: "run-00000004", role: "reviewer", taskId: "t1", placementNote: "machine_busy" },
+      { id: "run-00000003", role: "worker", taskId: "t2", placementNote: "no_free_machine" },
+    ],
+  };
+  const BUDGET = { month: "2026-12", capEur: 200, spentEur: 170, leftEur: 30, forecastEur: 260, level: "warn" };
+
+  it("names the machine each placed run ran on, and gives one line per run that stayed on this box — in words, no field", async () => {
+    render(<Page team={PLACED} />);
+    const card = screen.getByTestId("coding-team-placement");
+    const lines = within(card).getAllByTestId("coding-team-placement-run");
+    expect(lines.map((l) => l.getAttribute("data-run"))).toEqual(["run-00000002", "run-00000004", "run-00000003"]);
+    expect(lines[0]).toHaveTextContent(t("codingAgent.team.roleWorker", { task: "t1" }));
+    expect(lines[0]).toHaveTextContent(t("codingAgent.team.placement.onMachine", { machine: "build-1" }));
+    expect(lines[0]).toHaveAttribute("data-machine", "build-1");
+    expect(lines[1]).toHaveTextContent(t("codingAgent.team.roleReviewer", { task: "t1" }));
+    expect(lines[1]).toHaveTextContent(t("codingAgent.team.placement.note.machineBusy"));
+    expect(lines[2]).toHaveAttribute("data-note", "no_free_machine");
+    expect(lines[2]).toHaveTextContent(t("codingAgent.team.placement.note.noFreeMachine"));
+    expect(t("codingAgent.team.placement.note.noFreeMachine")).toBe("ran on this ClawBox: no machine was free");
+    // Read-only: this page draws no field (coding-agent-no-inputs.test.tsx).
+    expect(screen.getByTestId("coding-agent-team-page").querySelector("input, select, textarea")).toBeNull();
+    // Only SSH hosts on the box (here: the route has none to show): no cloud line.
+    await waitFor(() => expect(machineReads).toHaveLength(1));
+    expect(screen.queryByTestId("coding-team-cloud-budget")).toBeNull();
+  });
+
+  it("adds this month's spent, left and forecast once the box has an EC2 machine", async () => {
+    machinesAnswer = { machines: [{ kind: "ssh" }, { kind: "ec2" }], budget: BUDGET };
+    render(<Page team={PLACED} />);
+    const line = await screen.findByTestId("coding-team-cloud-budget");
+    expect(line).toHaveTextContent(t("codingAgent.team.placement.cloudBudget", { spent: "€170.00", left: "€30.00", forecast: "€260.00" }));
+    expect(line).toHaveAttribute("data-level", "warn");
+  });
+
+  it("leaves the cloud line out with SSH hosts only — they cost nothing", async () => {
+    machinesAnswer = { machines: [{ kind: "ssh" }], budget: BUDGET };
+    render(<Page team={PLACED} />);
+    await waitFor(() => expect(machineReads).toHaveLength(1));
+    expect(screen.getByTestId("coding-team-placement")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-team-cloud-budget")).toBeNull();
+  });
+
+  it("leaves the cloud line out while Remote machines are off — the route refuses with machines_off", async () => {
+    machinesAnswer = { machines: [{ kind: "ec2" }], budget: BUDGET };
+    machinesOff = true;
+    render(<Page team={PLACED} />);
+    await waitFor(() => expect(machineReads).toHaveLength(1));
+    expect(screen.getByTestId("coding-team-placement")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-team-cloud-budget")).toBeNull();
+  });
+
+  it("draws nothing new and reads nothing more for a team that never asked for a machine", async () => {
+    machinesAnswer = { machines: [{ kind: "ec2" }], budget: BUDGET };
+    render(<Page team={WORKING} />);
+    await screen.findByTestId("coding-team-tasks");
+    expect(screen.queryByTestId("coding-team-placement")).toBeNull();
+    expect(screen.queryByTestId("coding-team-cloud-budget")).toBeNull();
+    expect(machineReads).toEqual([]);
   });
 });

@@ -7,7 +7,10 @@ import { describe, expect, it } from "vitest";
 import {
   GEOMETRY,
   GEOMETRY_COMPACT,
+  GEOMETRY_COMPACT_MACHINE,
+  GEOMETRY_MACHINE,
   HELPERS_PER_ROW,
+  MACHINE_LINE,
   directionOfKey,
   isActiveState,
   layoutGraph,
@@ -16,6 +19,7 @@ import {
   stateOfRunStatus,
   taskProgress,
   teamGraph,
+  teamHasMachines,
   tokensByRole,
   type AgentGraph,
   type GraphLayout,
@@ -286,7 +290,8 @@ function boxes(layout: GraphLayout) {
 }
 
 describe("layoutGraph — nothing overlaps, however many tasks and attempts", () => {
-  for (const [name, geometry] of [["wide", GEOMETRY], ["compact", GEOMETRY_COMPACT]] as const) {
+  // The machine variants (TASK-3655) keep a second line under the model: the same checks hold.
+  for (const [name, geometry] of [["wide", GEOMETRY], ["compact", GEOMETRY_COMPACT], ["wide, machine line", GEOMETRY_MACHINE], ["compact, machine line", GEOMETRY_COMPACT_MACHINE]] as const) {
     it(`places eight tasks with their attempts without overlap (${name})`, () => {
       const layout = layoutGraph(teamGraph(EIGHT, runOf), geometry);
       const b = boxes(layout);
@@ -306,6 +311,19 @@ describe("layoutGraph — nothing overlaps, however many tasks and attempts", ()
       expect(new Set(Object.values(layout.nodes).map((p) => p.y)).size).toBe(9);
     });
   }
+
+  it("keeps the machine line only where a run was placed on a machine, and leaves the rest of the outline as it was", () => {
+    expect(teamHasMachines(EIGHT)).toBe(false);
+    expect(teamHasMachines({ runs: [{ id: "run-w1000001", role: "worker", taskId: "t1", machine: "build-1" }] })).toBe(true);
+    expect(teamHasMachines({ runs: [{ id: "run-w1000001", role: "worker", taskId: "t1", machine: null }] })).toBe(false);
+    for (const [plain, placed] of [[GEOMETRY, GEOMETRY_MACHINE], [GEOMETRY_COMPACT, GEOMETRY_COMPACT_MACHINE]] as const) {
+      expect(placed).toEqual({ ...plain, modelLine: plain.modelLine + MACHINE_LINE, row: plain.row + MACHINE_LINE });
+      const a = layoutGraph(teamGraph(EIGHT, runOf), plain);
+      const b = layoutGraph(teamGraph(EIGHT, runOf), placed);
+      expect(b.width).toBe(a.width);
+      for (const [key, p] of Object.entries(a.nodes)) expect(b.nodes[key].x).toBe(p.x);
+    }
+  });
 
   it("is narrower and shorter compact, so a phone holds it", () => {
     const wide = layoutGraph(teamGraph(EIGHT, runOf), GEOMETRY);

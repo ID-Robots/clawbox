@@ -45,6 +45,10 @@ const runner = vi.hoisted(() => ({
   getTeamsAtOnce: vi.fn(),
   getTeamsPerProject: vi.fn(),
   getDefaultDirectory: vi.fn(),
+  getRolePlacement: vi.fn(),
+  getMachinesEnabled: vi.fn(),
+  liveRunMachineIds: vi.fn(),
+  remoteCapableRole: vi.fn(),
   getAcceptanceChecks: vi.fn(),
   getAcceptanceMinFiles: vi.fn(),
   waitForRunHome: vi.fn(),
@@ -57,6 +61,21 @@ vi.mock("@/lib/coding-agent", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-agent")>();
   return { ...actual, ...runner, get MAX_TEAM_WORKERS() { return teamSlots.value ?? actual.MAX_TEAM_WORKERS; } };
 });
+// The owner's coding machines (TASK-3655): none, unless a case adds one.
+const machineStore = vi.hoisted(() => ({
+  machineViews: vi.fn(),
+  listMachines: vi.fn(),
+  isMachineFree: vi.fn(),
+}));
+vi.mock("@/lib/coding-machines", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-machines")>()), ...machineStore }));
+// A run placed on a machine has its checkout sent there and closed after it
+// (coding-machines-remote.ts): both answer at once here, nothing coming back —
+// coding-team-remote.test.ts has what they do.
+const remoteBoundary = vi.hoisted(() => ({
+  sendCheckout: vi.fn(async () => ({ ok: true as const, name: "team-x-t1-1" })),
+  closeCheckout: vi.fn(async () => ({ reached: true, commits: 0, detail: null })),
+}));
+vi.mock("@/lib/coding-machines-remote", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-machines-remote")>()), ...remoteBoundary }));
 // The owner's multi-folder projects: none, unless a case names one.
 const multiFolders = vi.hoisted(() => ({ list: {} as Record<string, Array<{ folder: string; base?: string }>>, onRead: null as (() => void) | null }));
 vi.mock("@/lib/project-folders", async (importOriginal) => {
@@ -242,6 +261,14 @@ beforeEach(async () => {
   // The owner's team settings as on every box that never touched them: one team at a time, one per project.
   runner.getTeamsAtOnce.mockResolvedValue(1);
   runner.getTeamsPerProject.mockResolvedValue("single");
+  // Every run on the box, as on every box with no machine (TASK-3655).
+  runner.getRolePlacement.mockResolvedValue({ worker: "local", reviewer: "local" });
+  runner.getMachinesEnabled.mockResolvedValue(true);
+  runner.liveRunMachineIds.mockReturnValue(new Set());
+  runner.remoteCapableRole.mockResolvedValue(true);
+  machineStore.machineViews.mockResolvedValue([]);
+  machineStore.listMachines.mockResolvedValue([]);
+  machineStore.isMachineFree.mockReturnValue(true);
   // The project's own suite runs through `env` instead of `setpriv`, which a
   // test runner cannot use; only a case with a suite on disk ever asks.
   runner.suiteSandbox.mockResolvedValue({ bin: "/usr/bin/env", args: ["PYTHONDONTWRITEBYTECODE=1"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root } });
@@ -5358,6 +5385,84 @@ describe("a plan run as a single run: each task's named files", () => {
     expect(team.insidePlace(place, "../beside.md")).toBe(true);
     expect(team.insidePlace({ dir: site, branch: null }, artifacts)).toBe(false);
     expect(team.namedDeliverables(["scripts/", "VERIFICATION.md", `${artifacts}/`]).filter((n) => team.insidePlace(place, n))).toEqual(["scripts", "VERIFICATION.md"]);
+  });
+});
+
+/**
+ * Placement (TASK-3655): a team's worker and reviewer go where the task's pin,
+ * the team's `machines` or the owner's setting says — decided just before each
+ * start and recorded on the run and the cast list; the spawn does not read it
+ * yet. With every role on the box nothing on the board changes.
+ */
+describe("placement of a team's runs", () => {
+  const view = (over: Partial<import("@/lib/coding-machines-shape").MachineView> & { id: string; name: string }) => ({
+    kind: "ssh" as const, user: "dev", createdAt: 1, host: "203.0.113.7", port: 22, hostKey: "203.0.113.7 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA", fingerprint: `SHA256:${"a".repeat(43)}`,
+    hasKey: true, busy: false, healthy: true, ...over,
+  });
+  const machinesOf = (role: string) => starts.filter((s) => (s.team as { role?: string } | null)?.role === role).map((s) => s.machine ?? null);
+
+  it("changes nothing while every role is on the box: no machine read, no field on the runs or the board", async () => {
+    outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(machineStore.machineViews).not.toHaveBeenCalled();
+    expect(starts.every((s) => !("machine" in s))).toBe(true);
+    expect(done).not.toHaveProperty("placement");
+    for (const ref of done.runs) {
+      expect(ref).not.toHaveProperty("machine");
+      expect(ref).not.toHaveProperty("placementNote");
+    }
+    expect(done.tasks.every((t) => !("machine" in t))).toBe(true);
+  });
+
+  it("sends workers to a free healthy machine on auto, keeps reviewers on the box, and names the machine on the cast list", async () => {
+    runner.getRolePlacement.mockResolvedValue({ worker: "auto", reviewer: "local" });
+    machineStore.machineViews.mockResolvedValue([view({ id: "m-sick0001", name: "old-pc", healthy: false }), view({ id: "m-build001", name: "build-pc" })]);
+    outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(machinesOf("worker")).toEqual([{ id: "m-build001", name: "build-pc" }, { id: "m-build001", name: "build-pc" }]);
+    expect(machinesOf("reviewer")).toEqual([null, null]);
+    expect(done.runs.filter((r) => r.role === "worker").map((r) => r.machine)).toEqual(["build-pc", "build-pc"]);
+    expect(done.runs.filter((r) => r.role !== "worker").every((r) => !("machine" in r) && !("placementNote" in r))).toBe(true);
+  });
+
+  it("puts a task the planner pinned to a machine that is gone on the box, with the note, for its worker and its reviewer", async () => {
+    runner.getRolePlacement.mockResolvedValue({ worker: "auto", reviewer: "auto" });
+    machineStore.machineViews.mockResolvedValue([view({ id: "m-build001", name: "build-pc" })]);
+    const pinned = JSON.stringify([
+      { task_description: "Scaffold index.html", files_hint: ["index.html"], machine: "GPU-Box" },
+      { task_description: "Wire app.js", depends_on: ["t1"], files_hint: ["app.js"] },
+    ]);
+    outcomes = [{ summary: pinned }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.tasks.map((t) => t.machine)).toEqual(["gpu-box", undefined]);
+    const t1 = done.runs.filter((r) => r.taskId === "t1");
+    expect(t1.map((r) => r.role)).toEqual(["worker", "reviewer"]);
+    for (const ref of t1) {
+      expect(ref).not.toHaveProperty("machine");
+      expect(ref.placementNote).toBe("machine_missing");
+    }
+    // The task beside it is not pinned: the owner's auto sends both its runs to the free machine.
+    expect(done.runs.filter((r) => r.taskId === "t2").map((r) => r.machine)).toEqual(["build-pc", "build-pc"]);
+  });
+
+  it("keeps the team's own machines on its board, over the owner's setting, and refuses a name the box has no machine of", async () => {
+    machineStore.listMachines.mockResolvedValue([view({ id: "m-build001", name: "build-pc" })]);
+    machineStore.machineViews.mockResolvedValue([view({ id: "m-build001", name: "build-pc", busy: true })]);
+    outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner", machines: "worker=build-pc" });
+    expect(board.placement).toEqual({ worker: "build-pc" });
+    const done = await finished(board.id);
+    // Busy: the box, with the note — never a wait, never a failed task.
+    expect(done.status).toBe("done");
+    expect(done.runs.filter((r) => r.role === "worker").map((r) => r.placementNote)).toEqual(["machine_busy", "machine_busy"]);
+    await expect(team.startTeam({ goal: "Build it again", directory: "site", source: "owner", machines: "worker=nowhere" })).rejects.toThrow(/not one of this box's machines/);
+    await expect(team.startTeam({ goal: "Build it again", directory: "site", source: "owner", machines: "planner=build-pc" })).rejects.toThrow(/planner always runs on the box/);
   });
 });
 

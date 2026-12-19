@@ -686,6 +686,36 @@ describe("the planner's rule for integration tasks", () => {
 });
 
 /**
+ * The planner's pin (TASK-3655): a task may carry `machine` — where its worker
+ * and reviewer run. Advice, not a contract: one that is not a placement is
+ * dropped, never a fault that costs the plan.
+ */
+describe("a task's machine pin", () => {
+  it("is asked for in one sentence of the brief, outside the plan's JSON shape", () => {
+    expect(PLANNER_BRIEF).toMatch(/A task may carry "machine": "local" or the name of one of the owner's machines, only where the goal asks for that task to run there; leave it out otherwise\./);
+    expect(PLANNER_BRIEF).toContain('"files_hint": ["path", ...]}]}');
+  });
+
+  it("is read as a placement, lowercased, and dropped — not refused — when it is none", () => {
+    const out = parsePlan(JSON.stringify({
+      tasks: [
+        { task_description: "Train the model", files_hint: ["train.py"], machine: " GPU-Box " },
+        { task_description: "Run it here", machine: "local" },
+        { task_description: "Anywhere free", machine: "auto" },
+        { task_description: "An id is no name", machine: "m-abcd1234" },
+        { task_description: "Nonsense", machine: "../../etc" },
+        { task_description: "Not text", machine: 7 },
+        { task_description: "No pin" },
+      ],
+    }));
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.tasks.map((t) => t.machine)).toEqual(["gpu-box", "local", "auto", undefined, undefined, undefined, undefined]);
+    for (const t of out.tasks.slice(3)) expect(t).not.toHaveProperty("machine");
+  });
+});
+
+/**
  * TASK-3451: while the owner's acceptance switch is on, the planner is asked
  * for each task's checks — through a wrapper, so PLANNER_BRIEF is the brief,
  * byte for byte, when it is off — and reads them with the acceptance reader:
