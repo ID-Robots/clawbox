@@ -99,10 +99,13 @@ function scriptsOf(pkg: unknown): Record<string, string> {
  */
 const PLAIN_SCRIPT_WORDS = new Set([".", "run", "--run", "--ci", "--passWithNoTests", "--silent"]);
 
-/** A script that is that tool alone (past an `npx` / `bunx` in front of it), with only PLAIN_SCRIPT_WORDS beside it. */
-function scriptRuns(script: string | undefined, tool: RegExp): boolean {
+/** The same for ESLint, which reads `run` as a path to lint, not a subcommand. */
+const PLAIN_LINT_WORDS = new Set([...PLAIN_SCRIPT_WORDS].filter((word) => word !== "run"));
+
+/** A script that is that tool alone (past an `npx` / `bunx` in front of it), with only `words` beside it. */
+function scriptRuns(script: string | undefined, tool: RegExp, words: ReadonlySet<string> = PLAIN_SCRIPT_WORDS): boolean {
   const m = script ? new RegExp(`^(?:npx\\s+|bunx\\s+)?(?:${tool.source})(?:\\s+([\\s\\S]*))?$`).exec(script.trim()) : null;
-  return !!m && (m[1] ?? "").split(/\s+/).filter(Boolean).every((word) => PLAIN_SCRIPT_WORDS.has(word));
+  return !!m && (m[1] ?? "").split(/\s+/).filter(Boolean).every((word) => words.has(word));
 }
 
 /** How a `test` script's runner is limited to the run's changed files, if it is one this knows. */
@@ -159,7 +162,7 @@ export async function detectFinishSteps(directory: string): Promise<DetectedFini
     steps.push({ id: "make-lint", name: "Lint (make)", command: "make lint", phase: "lint", tool: "make" });
   } else {
     if (scripts.lint) {
-      steps.push({ id: "node-lint", name: "Lint", command: run("lint"), phase: "lint", tool: runner, ...(scriptRuns(scripts.lint, /eslint|next\s+lint/) ? { scope: "eslint" as const } : {}) });
+      steps.push({ id: "node-lint", name: "Lint", command: run("lint"), phase: "lint", tool: runner, ...(scriptRuns(scripts.lint, /eslint|next\s+lint/, PLAIN_LINT_WORDS) ? { scope: "eslint" as const } : {}) });
     }
     const python = await pythonLinter(directory, has);
     if (python) steps.push(python);

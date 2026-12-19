@@ -91,6 +91,11 @@ describe("detection, per stack", () => {
     expect((await detectFinishSteps(dir)).map((s) => s.scope ?? null)).toEqual(["eslint", "bun-test"]);
   });
 
+  it("reads `run` beside eslint as the path it lints, so that script is left unscoped; beside vitest it is the subcommand", async () => {
+    write({ "package.json": pkg({ lint: "eslint run", test: "vitest run" }) });
+    expect((await detectFinishSteps(dir)).map((s) => s.scope ?? null)).toEqual([null, "vitest"]);
+  });
+
   it("reads a package.json past 64 KB whole, and none past 1 MB", async () => {
     write({ "package.json": pkg({ lint: "eslint ." }, { description: "x".repeat(70_000) }) });
     expect(ids(await detectFinishSteps(dir))).toEqual(["node-lint"]);
