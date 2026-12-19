@@ -307,6 +307,37 @@ describe("a web server restart under a live builder", () => {
     expect(done.acceptance?.state).toBe("unchecked");
   });
 
+  it("keeps on its record that its output was passed over: a later restart that can read its values back does not report it lost", async () => {
+    await withSecrets(false);
+    hold("builder", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+
+    // The first restart cannot read the store (a passing fault): what the run prints, its closing result too, is passed over.
+    await restart({ runs: left.runs, secrets: "not json" }, started.id);
+    expect(lib.getRun(started.id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    const text = stream([init("sess-builder"), said(`I put ${STORED} in token.txt`), result(`Done. The deploy token is ${STORED}.`)]);
+    fs.mkdirSync(path.dirname(streamLog(started.id)), { recursive: true });
+    fs.writeFileSync(streamLog(started.id), text);
+    const passed = await leftOnDisk(started.id, (r) => r.status === "running" && r.streamOffset === Buffer.byteLength(text));
+
+    // That server goes too before the run's end reaches it; the next one reads the store, and the run's scope is gone.
+    await lib._resetCodingAgentStateForTests();
+    scopes.active.clear();
+    fs.writeFileSync(runsFile(), JSON.stringify(passed.runs.map((r) => (r.id === started.id ? { ...r, status: "running", unit: unitOf(started.id), pgid: null } : r))));
+    fs.writeFileSync(secretsFile(), left.secrets);
+    fs.writeFileSync(streamLog(started.id), text);
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(await lib.reconcileAfterRestart()).toBe(1);
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/the rest of its output was not read/);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
   it("fails closed for a record with no scopes on it (from before they were kept) whose project entry was removed since: the box's entry of that name never stands in", async () => {
     await withSecrets(false);
     const secrets = await import("@/lib/project-secrets");

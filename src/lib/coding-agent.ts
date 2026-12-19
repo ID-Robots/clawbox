@@ -2114,6 +2114,13 @@ export interface CodingRun {
    * is never read back.
    */
   secretScopes?: Record<string, string>;
+  /**
+   * This spawn's log was passed over unread after a restart (passOverStream):
+   * a later server that can read it on starts past what was skipped, where
+   * its closing result may have been, and says so (finishRun) rather than
+   * "lost" or "no result". Cleared by the next spawn.
+   */
+  outputUnread?: boolean;
   /** The effort the run was started with. Recorded per-run because the owner
    *  can change the setting while a run is in flight. */
   effort: CodingEffort;
@@ -5511,6 +5518,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
         .filter((e): e is [string, string] => SECRET_NAME_RE.test(e[0]) && typeof e[1] === "string")
         .slice(0, MAX_SECRETS));
     })(),
+    ...((raw as { outputUnread?: unknown }).outputUnread === true ? { outputUnread: true } : {}),
     effort: isEffort(raw.effort) ? raw.effort : DEFAULT_EFFORT,
     // A record written before this field existed, or one left by a restart,
     // has no live sub-agents by definition.
@@ -6702,6 +6710,8 @@ function detachedState(run: CodingRun, tools: SpawnTools, lostToRestart: boolean
     inboxPosted: new Set<string>(run.midTurn === true ? safeInboxPending(run.id) : []),
     streamInputRefused: false,
     lostToRestart,
+    // What an earlier server passed over unread (CodingRun.outputUnread).
+    outputUnread: run.outputUnread === true,
     openSubagents: new Map<string, ActiveSubagent>(),
     billedMessageIds: new Set<string>(),
     outputBilledInSegment: 0,
@@ -6904,6 +6914,7 @@ async function restoreSecretsAfterRestart(run: CodingRun): Promise<boolean> {
  */
 function passOverStream(run: CodingRun, state: LiveRun): void {
   state.outputUnread = true;
+  run.outputUnread = true;
   const log = streamLogPath(run.id);
   const passOver = () => {
     let size: number;
@@ -16109,6 +16120,7 @@ function spawnRun(
   // The web server tails the log instead — see STREAM_DIR.
   const logs = openStreamLogs(run.id);
   run.streamOffset = 0;
+  delete run.outputUnread;
   // The secrets were resolved on the async path just before this call
   // (prepareRunSecrets), or put back for the transient retry, which respawns
   // from a `close` handler and cannot read the disk (restoreRunSecrets).
