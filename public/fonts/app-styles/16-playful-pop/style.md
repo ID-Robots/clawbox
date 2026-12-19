@@ -107,9 +107,9 @@ No endless animation. Everything is switched off under `prefers-reduced-motion: 
 - **Buttons:** Pill, 56px, 3D bottom shadow. Primary: lemon on the grape card / grape elsewhere. Secondary: white with grape text and grey 3D edge.
 - **Inputs:** 56px pill, surface2 well, 2px dashed grape border on focus.
 - **Cards:** White, 30px radius, 3D card shadow; the timer card is grape with confetti shapes.
-- **Lists:** Each habit is a candy-coloured chip (pink, lemon, mint, sky, lilac) with a big round white check that pops when done.
+- **Lists:** Each habit is a candy-coloured chip (pink, lemon, mint, sky, lilac) with a big round check that pops when done: a white circle with a 3px grape-ink ring (6.16:1 on pink to 11.00:1 on lemon) and a grape-ink tick (15.89:1 on the white), never a white check on the candy (1.44:1 on lemon).
 - **Charts:** Rounded candy bars, each day its own colour, best day with a crown dot.
-- **Toggles:** 64×36 pill, on = mint with a white knob that bounces across.
+- **Toggles:** 64×36 pill with a 2px grape-ink border, so the track stands out from the page (14.74:1 on bg, 15.89:1 on cards; mint alone is 1.82:1 on white); on = mint with a grape-ink knob that bounces across (8.73:1), off = surface2 with the same knob on the left (13.90:1).
 
 ## Do
 
