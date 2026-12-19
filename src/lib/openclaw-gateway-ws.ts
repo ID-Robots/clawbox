@@ -144,6 +144,20 @@ export async function gatewayWsChatSendMain(
 }
 
 /**
+ * One request about a session, where `null` names the main chat session —
+ * resolved from THIS handshake, as {@link gatewayWsChatSendMain} does — and a
+ * string names that session. Rejects as {@link gatewayWsCall} does.
+ */
+export async function gatewayWsSessionCall(
+  method: string,
+  sessionKey: string | null,
+  params: Record<string, unknown>,
+  options: GatewayWsCallOptions = {},
+): Promise<Record<string, unknown>> {
+  return callAfterHello(method, (hello) => ({ ...params, sessionKey: sessionKey ?? mainSessionKeyOf(hello) }), options);
+}
+
+/**
  * Read the newest message of the main chat session — the `chat.history` the
  * web chat sends the moment it opens, for the session it binds to (the key
  * from THIS hello, as {@link gatewayWsChatSendMain} takes it). `/healthz`

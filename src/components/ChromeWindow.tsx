@@ -49,6 +49,8 @@ interface ChromeWindowProps {
   onGeometryChange?: (geo: { x: number; y: number; width: number; height: number }) => void;
   minimized?: boolean;
   rightInset?: number;
+  /** The strip a chat docked to the LEFT takes, as `rightInset` is the right-hand one's. */
+  leftInset?: number;
   /** Bumped by the desktop when something asks for this window maximized; each new value maximizes. */
   maximizeSignal?: number;
   /**
@@ -88,11 +90,11 @@ function getSavedSize(appId: string | undefined, defaultWidth: number, defaultHe
 }
 
 // Calculate initial centered position within available space
-function getInitialPosition(width: number, height: number, rInset = 0) {
+function getInitialPosition(width: number, height: number, rInset = 0, lInset = 0) {
   if (typeof window === "undefined") return { x: 100, y: 50 };
   // Centred on the MAIN monitor's work area — the viewport with one screen:
   // the strip between the kiosk bar (0 without one) and the shelf.
-  const area = workArea(mainScreen(), rInset);
+  const area = workArea(mainScreen(), rInset, lInset);
   const maxWidth = area.width;
   const top = area.y;
   const maxHeight = area.height;
@@ -102,7 +104,7 @@ function getInitialPosition(width: number, height: number, rInset = 0) {
     // of a strip-wide window — where its controls live — under the panel, so
     // the window ends DESKTOP_GAP before the chat's edge, the margin the
     // desktop's floating surfaces keep from each other.
-    x: devicePx(area.x + (rInset > 0 ? Math.min(centredX, Math.max(DESKTOP_GAP, maxWidth - DESKTOP_GAP - width)) : centredX)),
+    x: devicePx(area.x + (rInset > 0 || lInset > 0 ? Math.min(centredX, Math.max(DESKTOP_GAP, maxWidth - DESKTOP_GAP - width)) : centredX)),
     y: devicePx(top + Math.max(20, (maxHeight - height) / 2)),
   };
 }
@@ -138,6 +140,7 @@ function ChromeWindow({
   onGeometryChange,
   minimized = false,
   rightInset = 0,
+  leftInset = 0,
   maximizeSignal,
   initialMaximized = false,
   initialSnapped = null,
@@ -158,7 +161,7 @@ function ChromeWindow({
   // rect it had on the one it was saved on.
   const [initialSnapRect] = useState(() => (initialSnapped && typeof window !== "undefined"
     // On the monitor it was saved on, when the saved rect says which.
-    ? getSnapRect(initialSnapped, rightInset, initialPosition && initialSize ? anchorOf({ ...initialPosition, ...initialSize }) : undefined)
+    ? getSnapRect(initialSnapped, rightInset, initialPosition && initialSize ? anchorOf({ ...initialPosition, ...initialSize }) : undefined, leftInset)
     : null));
   const [size, setSize] = useState(() => initialSnapRect
     ? { width: initialSnapRect.width, height: initialSnapRect.height }
@@ -166,13 +169,13 @@ function ChromeWindow({
       // Restored to a place: fitted where it stands (a window stretched over
       // two monitors keeps its width; see `fitPlacedWindow`).
       ? fitPlacedWindow({ ...initialPosition, ...(initialSize || getSavedSize(appId, defaultWidth, defaultHeight)) })
-      : fitWindowSize(initialSize || getSavedSize(appId, defaultWidth, defaultHeight), rightInset));
+      : fitWindowSize(initialSize || getSavedSize(appId, defaultWidth, defaultHeight), rightInset, undefined, leftInset));
   const [position, setPosition] = useState(() => (
     initialSnapRect
       ? { x: initialSnapRect.x, y: initialSnapRect.y }
       : initialPosition
         ? clampWindowPosition({ ...initialPosition, ...size })
-        : getInitialPosition(size.width, size.height, rightInset)
+        : getInitialPosition(size.width, size.height, rightInset, leftInset)
   ));
   const [maximized, setMaximized] = useState(initialMaximized);
   const [snapped, setSnapped] = useState<SnapZone>(initialSnapRect ? initialSnapped : null);
@@ -226,6 +229,7 @@ function ChromeWindow({
   const currentPosRef = useRef(position);
   const prevMinimizedRef = useRef(minimized);
   const rightInsetRef = useRef(rightInset);
+  const leftInsetRef = useRef(leftInset);
   // Read through refs by the pointer listeners, so a desktop that hands a
   // fresh callback on every render does not tear down and re-add the four
   // window listeners each time (they are installed once per window).
@@ -245,7 +249,8 @@ function ChromeWindow({
 
   useLayoutEffect(() => {
     rightInsetRef.current = rightInset;
-  }, [rightInset]);
+    leftInsetRef.current = leftInset;
+  }, [rightInset, leftInset]);
 
   useLayoutEffect(() => {
     onGeometryChangeRef.current = onGeometryChange;
@@ -479,7 +484,7 @@ function ChromeWindow({
       // Read BEFORE the write below: the snap test measures the shelf, and a
       // measurement taken after a style write forces a synchronous layout on
       // every pointer move.
-      const snapAt = snapTargetAt(clientX, clientY, rightInsetRef.current, null);
+      const snapAt = snapTargetAt(clientX, clientY, rightInsetRef.current, null, leftInsetRef.current);
 
       // Direct DOM update — no React re-render during drag — and a TRANSFORM
       // from where the drag started, not left/top: the window is on a layer
@@ -562,9 +567,9 @@ function ChromeWindow({
       if (release) {
         const point = "changedTouches" in e ? e.changedTouches[0] : (e as MouseEvent);
         if (point) {
-          zone = getSnapZone(point.clientX, point.clientY, rightInsetRef.current);
+          zone = getSnapZone(point.clientX, point.clientY, rightInsetRef.current, leftInsetRef.current);
           // On the monitor the window was dropped on.
-          rect = getSnapRect(zone, rightInsetRef.current, { x: point.clientX, y: point.clientY });
+          rect = getSnapRect(zone, rightInsetRef.current, { x: point.clientX, y: point.clientY }, leftInsetRef.current);
           if (!rect) zone = null;
         }
       }
@@ -742,7 +747,7 @@ function ChromeWindow({
         const saved = savedSnapAnchorRef.current;
         const at = saved && saved.zone === snapped ? saved.at : anchorOf({ ...currentPosRef.current, ...currentSizeRef.current });
         if (deskScreens) savedSnapAnchorRef.current = null;
-        const rect = getSnapRect(snapped, rightInset, at);
+        const rect = getSnapRect(snapped, rightInset, at, leftInset);
         if (!rect) return;
         // The desktop's shape is external state this window synchronises to.
         setPosition((p) => (p.x === rect.x && p.y === rect.y ? p : { x: rect.x, y: rect.y }));
@@ -773,7 +778,7 @@ function ChromeWindow({
     relayout();
     window.addEventListener("resize", relayout);
     return () => window.removeEventListener("resize", relayout);
-  }, [maximized, snapped, rightInset, barInset, deskScreens]);
+  }, [maximized, snapped, rightInset, leftInset, barInset, deskScreens]);
 
   // Maximized, snapped, set free: the desktop hears each change (not the
   // mount — it already knows how the window started) so a refresh brings the
@@ -822,14 +827,15 @@ function ChromeWindow({
   // Over a row of monitors (`deskScreens`) it fills the monitor its free rect
   // is on — the main one stops above the shelf and short of a docked chat,
   // another is filled whole.
-  const maxRect = maximized && deskScreens ? maximizedRect(rightInset, anchorOf({ ...position, ...size })) : null;
+  const maxRect = maximized && deskScreens ? maximizedRect(rightInset, anchorOf({ ...position, ...size }), leftInset) : null;
   const windowStyle = maxRect
     ? { left: maxRect.x, top: maxRect.y, width: maxRect.width, height: maxRect.height }
     : maximized
     ? {
-      left: 0,
+      // Beside a chat docked to the left it starts at the chat's right edge.
+      left: leftInset,
       top: barInset,
-      width: rightInset > 0 ? `calc(100% - ${rightInset}px)` : "100%",
+      width: rightInset + leftInset > 0 ? `calc(100% - ${rightInset + leftInset}px)` : "100%",
       height: `calc(100vh - ${SHELF_HEIGHT + barInset}px - env(safe-area-inset-bottom, 0px))`,
     }
       : { left: position.x, top: position.y, width: size.width, height: size.height };
@@ -947,7 +953,7 @@ function ChromeWindow({
 
       {/* Snap preview overlay */}
       {snapPreview && createPortal(
-        <SnapPreviewOverlay zone={snapPreview.zone} at={snapPreview.at} rightInset={rightInset} />,
+        <SnapPreviewOverlay zone={snapPreview.zone} at={snapPreview.at} rightInset={rightInset} leftInset={leftInset} />,
         document.body
       )}
     </div>

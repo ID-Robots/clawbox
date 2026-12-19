@@ -92,9 +92,11 @@ const CHIP_TONE: Record<ProgressDescription["kind"], React.CSSProperties> = {
 };
 
 /** One word per status — every status, so a new one cannot ship unlabelled. */
-export interface CodingAgentCardLabels extends Record<Exclude<CodingRunStatus, "queued">, string> {
+export interface CodingAgentCardLabels extends Record<Exclude<CodingRunStatus, "queued" | "finishing">, string> {
   /** A run waiting for a slot; a host from before it falls back to its draft word. */
   queued?: string;
+  /** A run in its finish steps (TASK-3760); a host from before it falls back to its finished word. */
+  finishing?: string;
   /** The owner-started variant of "running". */
   runningOwner: string;
   /** Follows "≈ 12 min" under the progress bar. */
@@ -464,7 +466,8 @@ function CodingAgentActivityPill(
       ? (labels.startFailed ?? "Could not start")
       : live && run.source === "owner"
         ? labels.runningOwner
-        : status === "queued" ? (labels.queued ?? labels.draft) : labels[status];
+        : status === "queued" ? (labels.queued ?? labels.draft)
+          : status === "finishing" ? (labels.finishing ?? labels.completed) : labels[status];
   const startLine = startStep ? (labels.startSteps?.[startStep] ?? START_STEP_FALLBACK[startStep]) : null;
   const title = firstLine(run.task) || run.projectId || label;
 

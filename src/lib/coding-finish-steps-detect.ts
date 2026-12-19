@@ -17,12 +17,16 @@
  *
  * Whether a step's tool is installed is NOT asked here: that is the box's
  * answer at run time, in the run's own environment, and a missing tool is a
- * skipped step there rather than a step the owner never gets to see.
+ * step not judged there rather than a step the owner never gets to see.
+ *
+ * A step this knows how to limit to a run's changed files carries its
+ * `scope` (TASK-3760): an eslint (or `next lint`) lint script, ruff, flake8,
+ * a vitest or jest test script, `bun test`, unittest.
  */
 
 import fs from "fs/promises";
 import path from "@/lib/runtime-path";
-import type { DetectedFinishStep } from "@/lib/coding-finish-steps";
+import type { DetectedFinishStep, FinishStepScope } from "@/lib/coding-finish-steps";
 import { detectSuites } from "@/lib/coding-team-suite";
 
 const MAKEFILES = ["GNUmakefile", "makefile", "Makefile"];
@@ -87,12 +91,38 @@ function scriptsOf(pkg: unknown): Record<string, string> {
   return out;
 }
 
-/** The suite command's step: its id, its name and the tool it needs. */
-function suiteStep(command: string): DetectedFinishStep {
-  if (command === "python3 -m unittest discover -s tests") return { id: "python-unittest-tests", name: "Tests (unittest, tests/)", command, phase: "test", tool: "python3" };
-  if (command.startsWith("python3 ")) return { id: "python-unittest", name: "Tests (unittest)", command, phase: "test", tool: "python3" };
-  if (command === "bun test") return { id: "bun-test", name: "Tests (bun)", command, phase: "test", tool: "bun" };
-  return { id: "node-test", name: "Tests", command, phase: "test", tool: command.startsWith("bun ") ? "bun" : "npm" };
+/**
+ * The words a script may carry beside its tool and still be swapped for the
+ * scoped command: none changes which files are judged or how. Anything else —
+ * `--config`, `--preload`, `--max-warnings=0`, a path, a second command — the
+ * scoped command would drop, so that script is left unscoped (cheap or not judged).
+ */
+const PLAIN_SCRIPT_WORDS = new Set([".", "run", "--run", "--ci", "--passWithNoTests", "--silent"]);
+
+/** The same for ESLint, which reads `run` as a path to lint, not a subcommand. */
+const PLAIN_LINT_WORDS = new Set([...PLAIN_SCRIPT_WORDS].filter((word) => word !== "run"));
+
+/** A script that is that tool alone (past an `npx` / `bunx` in front of it), with only `words` beside it. */
+function scriptRuns(script: string | undefined, tool: RegExp, words: ReadonlySet<string> = PLAIN_SCRIPT_WORDS): boolean {
+  const m = script ? new RegExp(`^(?:npx\\s+|bunx\\s+)?(?:${tool.source})(?:\\s+([\\s\\S]*))?$`).exec(script.trim()) : null;
+  return !!m && (m[1] ?? "").split(/\s+/).filter(Boolean).every((word) => words.has(word));
+}
+
+/** How a `test` script's runner is limited to the run's changed files, if it is one this knows. */
+function testScriptScope(script: string | undefined): FinishStepScope | undefined {
+  if (scriptRuns(script, /vitest/)) return "vitest";
+  if (scriptRuns(script, /jest/)) return "jest";
+  if (scriptRuns(script, /bun\s+test/)) return "bun-test";
+  return undefined;
+}
+
+/** The suite command's step: its id, its name, the tool it needs and how it is limited to the run's changed files. */
+function suiteStep(command: string, testScript: string | undefined, both: boolean): DetectedFinishStep {
+  if (command === "python3 -m unittest discover -s tests") return { id: "python-unittest-tests", name: "Tests (unittest, tests/)", command, phase: "test", tool: "python3", scope: "unittest-tests" };
+  if (command.startsWith("python3 ")) return { id: "python-unittest", name: "Tests (unittest)", command, phase: "test", tool: "python3", scope: both ? "unittest-top" : "unittest" };
+  if (command === "bun test") return { id: "bun-test", name: "Tests (bun)", command, phase: "test", tool: "bun", scope: "bun-test" };
+  const scope = testScriptScope(testScript);
+  return { id: "node-test", name: "Tests", command, phase: "test", tool: command.startsWith("bun ") ? "bun" : "npm", ...(scope ? { scope } : {}) };
 }
 
 /**
@@ -131,7 +161,9 @@ export async function detectFinishSteps(directory: string): Promise<DetectedFini
   if (make.has("lint")) {
     steps.push({ id: "make-lint", name: "Lint (make)", command: "make lint", phase: "lint", tool: "make" });
   } else {
-    if (scripts.lint) steps.push({ id: "node-lint", name: "Lint", command: run("lint"), phase: "lint", tool: runner });
+    if (scripts.lint) {
+      steps.push({ id: "node-lint", name: "Lint", command: run("lint"), phase: "lint", tool: runner, ...(scriptRuns(scripts.lint, /eslint|next\s+lint/, PLAIN_LINT_WORDS) ? { scope: "eslint" as const } : {}) });
+    }
     const python = await pythonLinter(directory, has);
     if (python) steps.push(python);
     if (cargo) {
@@ -145,7 +177,9 @@ export async function detectFinishSteps(directory: string): Promise<DetectedFini
   if (make.has("test")) {
     steps.push({ id: "make-test", name: "Tests (make)", command: "make test", phase: "test", tool: "make" });
   } else {
-    for (const command of await detectSuites(directory).catch(() => [] as string[])) steps.push(suiteStep(command));
+    const suites = await detectSuites(directory).catch(() => [] as string[]);
+    const both = suites.includes("python3 -m unittest discover -s tests") && suites.includes("python3 -m unittest discover");
+    for (const command of suites) steps.push(suiteStep(command, scripts.test, both));
     if (cargo) steps.push({ id: "cargo-test", name: "Tests (cargo)", command: "cargo test", phase: "test", tool: "cargo" });
     if (go) steps.push({ id: "go-test", name: "Tests (go)", command: "go test ./...", phase: "test", tool: "go" });
   }
@@ -162,10 +196,10 @@ export async function detectFinishSteps(directory: string): Promise<DetectedFini
 async function pythonLinter(directory: string, has: (name: string) => boolean): Promise<DetectedFinishStep | null> {
   const section = async (file: string, re: RegExp) => has(file) && re.test((await readHead(path.join(directory, file))) ?? "");
   if (has("ruff.toml") || has(".ruff.toml") || (await section("pyproject.toml", /^\[tool\.ruff[\].]/m))) {
-    return { id: "python-ruff", name: "Lint (ruff)", command: "ruff check .", phase: "lint", tool: "ruff" };
+    return { id: "python-ruff", name: "Lint (ruff)", command: "ruff check .", phase: "lint", tool: "ruff", scope: "ruff" };
   }
   if (has(".flake8") || (await section("setup.cfg", /^\[flake8\]/m)) || (await section("tox.ini", /^\[flake8\]/m))) {
-    return { id: "python-flake8", name: "Lint (flake8)", command: "flake8", phase: "lint", tool: "flake8" };
+    return { id: "python-flake8", name: "Lint (flake8)", command: "flake8", phase: "lint", tool: "flake8", scope: "flake8" };
   }
   return null;
 }

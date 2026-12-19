@@ -245,6 +245,14 @@ describe("restoring a conversation (TASK-1158)", () => {
     await waitFor(() => expect(restorePanel()).toBeNull());
   });
 
+  it("failed in a tab's own window: Try again is offered, a new chat is not — that is the main chat's (TASK-3648)", async () => {
+    historyAnswer = "unknown-session";
+    render(<ChatPopup isOpen onClose={() => {}} windowSession="agent:main:clawbox-abcdefabcdef" windowTitle="Lisbon trip" />);
+    await screen.findByTestId("chat-restore-failed", {}, { timeout: 3_000 });
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start a new chat" })).toBeNull();
+  });
+
   it("busy send: a turn the gateway never acknowledges is not 'send it again' — it offers the way out", async () => {
     await mount();
     await screen.findByText("Welcome back — here is where we left off.");
