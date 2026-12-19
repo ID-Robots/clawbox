@@ -203,6 +203,8 @@ function collectChild(start: (stdio: Stdio) => ChildProcess, opts: RunChildOptio
     // the slice happens only on the chunks that cross the cap, so a caller
     // with no cap and a caller with a generous one both pay nothing extra.
     const cap = opts.maxStdoutChars;
+    // Decoded by the stream, so a character split across two chunks arrives whole (a path in `rawStdout`).
+    child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (c) => {
       stdout += String(c);
       if (cap !== undefined && stdout.length > cap) stdout = stdout.slice(-cap);

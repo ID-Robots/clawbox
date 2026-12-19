@@ -74,3 +74,12 @@ describe("runChild's stdout cap", () => {
     expect(result.stdout).toContain("line4999");
   });
 });
+
+describe("stdout decoding", () => {
+  it("keeps a UTF-8 character whole when it is split across two chunks", async () => {
+    // "é" is two bytes; the child writes them apart, so they arrive as two chunks.
+    const r = await runChild(process.execPath, ["-e", "process.stdout.write(Buffer.from([0x61, 0xc3])); setTimeout(() => process.stdout.write(Buffer.from([0xa9, 0x00])), 150);"], { timeoutMs: 10_000, env: ENV, rawStdout: true });
+    expect(r.code).toBe(0);
+    expect(r.stdout).toBe("a\u00e9\0");
+  });
+});
