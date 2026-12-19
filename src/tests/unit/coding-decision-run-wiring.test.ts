@@ -561,6 +561,11 @@ describe("answering a review loop's entry", () => {
     await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: false, detail: expect.stringContaining("moved") });
     expect(github.mergePullRequest).not.toHaveBeenCalled();
     expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner");
+    // Merged on GitHub meanwhile, a check still running beside it: merged is merged.
+    github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, state: "MERGED", checks: { total: 2, passed: 1, failed: 0, pending: 1 } });
+    await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: true });
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+    expect(lib.getRun(RUN_ID)?.review?.state).toBe("merged");
   });
 
   it("a loop an answer re-armed merges nothing when its head's own checks are not the green ones it read", async () => {
@@ -572,6 +577,23 @@ describe("answering a review loop's entry", () => {
     await store.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER);
     await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
     expect(github.readPullRequestAtHead).toHaveBeenCalledWith(home, PR_NUMBER);
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  it("a loop an answer re-armed turns off the auto-merge the box armed before its bound merge: a refused merge leaves nothing unbound on", async () => {
+    await boot({ coding_agent_auto_merge: true });
+    writeEnded({ state: "needs_owner" });
+    const runs = JSON.parse(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8")) as Array<Record<string, unknown>>;
+    runs[0].pr = { ...(runs[0].pr as Record<string, unknown>), autoMergeAt: Date.now() - 60 * 60_000 };
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify(runs));
+    await boot({ coding_agent_auto_merge: true });
+    const entry = store.openDecision(state.reviewDecision({ runId: RUN_ID, projectId: null, prNumber: PR_NUMBER, base: "beta", round: 0, maxRounds: 3, reason: "reviewStalled" }))!;
+    github.readAutoMergeFacts.mockResolvedValue({ ...FACTS, enabled: true });
+    review.readReviewSnapshot.mockResolvedValue(snap({ headSha: HEAD_SHA }));
+    github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, headSha: "fedcba9876543210fedcba9876543210fedcba98" });
+    await store.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER);
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
+    expect(github.disableAutoMerge).toHaveBeenCalledWith(home, PR_NUMBER);
     expect(github.mergePullRequest).not.toHaveBeenCalled();
   });
 

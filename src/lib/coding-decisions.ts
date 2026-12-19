@@ -301,6 +301,8 @@ export async function answerDecision(
           list.push(entry);
         }
         entry.outcome = { ok: outcome.ok, detail: outcome.detail ? outcome.detail.slice(0, 1_000) : null, at: Date.now() };
+        // Marked superseded while it ran (supersedeDecisions), but carried out: it was answered.
+        if (outcome.ok && entry.closedReason === "superseded" && entry.answer) entry.closedReason = "answered";
         // Any later entry for the same wait, open or already answered, carries it now.
         // (Entries are kept in the order they were opened: later is further on.)
         const at = list.indexOf(entry);

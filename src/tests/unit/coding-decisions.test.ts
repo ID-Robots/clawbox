@@ -335,6 +335,16 @@ describe("answering an entry", () => {
     });
     const { entry: retry } = await store.answerDecision(next.id, { choiceId: "tryAgain" }, OWNER);
     expect(retry).toMatchObject({ status: "open", outcome: { ok: false } });
+
+    // Ended elsewhere while it ran, but carried out: answered, as it was.
+    let finish: (v: unknown) => void = () => {};
+    let going = false;
+    engine.resumeRun.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; going = true; }));
+    const carried = store.answerDecision(retry.id, { choiceId: "tryAgain" }, OWNER);
+    await vi.waitFor(() => { expect(going).toBe(true); });
+    store.supersedeDecisions({ runId: RUN });
+    finish({ id: RUN });
+    expect((await carried).entry).toMatchObject({ status: "closed", closedReason: "answered", outcome: { ok: true } });
   });
 
   it("refuses an unknown entry, a choice the entry does not offer, and a reply with nothing typed", async () => {

@@ -11719,6 +11719,7 @@ async function mergeOrFindMerged(dir: string, number: number, headSha?: string |
   if (headSha) {
     const at = await readPullRequestAtHead(dir, number);
     if ("error" in at) return { ok: false, detail: `The pull request could not be read from GitHub: ${at.error}` };
+    if (at.state === "MERGED") return { ok: true };
     if (at.headSha !== headSha) return { ok: false, detail: `Pull request #${number} moved while it was being checked, so it was not merged. Answer again.` };
     if (at.checks.failed > 0 || at.checks.pending > 0) {
       return { ok: false, detail: `Pull request #${number} was not merged: a check on the commit it would merge is failing or still running.` };
@@ -12301,7 +12302,9 @@ function watchReviewLoop(runId: string): void {
     // no — see reconcileAutoMerge. Never before the merge this tick is about
     // to make itself, and not over a pull request that is no longer open.
     let autoMergeState: AutoMergeReconciled | null = null;
-    if (verdict.action !== "merge" && snapshot.state === "OPEN") {
+    // …except for a loop an answer re-armed: an auto-merge the box armed before
+    // goes off first, so a bound merge that is refused leaves nothing unbound on.
+    if ((verdict.action !== "merge" || review.rearmedByAnswer === true) && snapshot.state === "OPEN") {
       autoMergeState = await reconcileAutoMerge(runId, {
         refusal: !autoMerge
           ? "merging by itself is switched off"
@@ -12650,15 +12653,6 @@ function noteFixCapDecision(origin: CodingRun): void {
 }
 
 /**
- * The answer "One more round" to a `fixRoundsOut` entry (coding-decision-effects.ts):
- * exactly ONE fix round more for a run the cap stopped with no review loop.
- * The stop is cleared and the cap becomes the rounds used + 1, that round
- * spent on the resume itself — the run goes back to work in its own session
- * with what is still open (`resumeRun`), its finish steps judge it again when
- * it settles, and the next finding stops it again. A resume that does not go
- * through gives the round back, so the stop and its entry stay as they were.
- */
-/**
  * Runs whose One more round (answerFixCapDecision) is starting: a launch that
  * fails settles the record `failed` for a moment, and the normal settle would
  * merge that unverified copy home before the answer puts the run back as it
@@ -12666,6 +12660,15 @@ function noteFixCapDecision(origin: CodingRun): void {
  */
 const capAnswerLaunching = new Set<string>();
 
+/**
+ * The answer "One more round" to a `fixRoundsOut` entry (coding-decision-effects.ts):
+ * exactly ONE fix round more for a run the cap stopped with no review loop.
+ * The stop is cleared and the cap becomes the rounds used + 1, that round
+ * spent on the resume itself — the run goes back to work in its own session
+ * with what is still open (`resumeRun`, and the open point as a message), its
+ * checker judges it again when it settles, and the next finding stops it again. A resume that does not go
+ * through gives the round back, so the stop and its entry stay as they were.
+ */
 export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean; detail: string | null }> {
   const run = loadRuns().find((r) => r.id === runId);
   if (!run) return { ok: false, detail: `There is no coding run ${runId} any more.` };
@@ -12675,7 +12678,8 @@ export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean
   if (run.status !== "gave_up" && run.status !== "paused") return { ok: false, detail: `Run ${runId} is ${run.status}, so it cannot be resumed for one more round.` };
   const max = before.used + 1;
   // How it waited, for a launch that never started (below).
-  const waited = { status: run.status, error: run.error, completedAt: run.completedAt, resumable: run.resumable };
+  const waited = { status: run.status, error: run.error, completedAt: run.completedAt, resumable: run.resumable, pauseReason: run.pauseReason, pr: run.pr };
+  const attempts = run.attempts.length;
   run.fixRounds = countFixRound({ ...before, max, stop: null }, stop.source, max);
   persist(true);
   const giveBack = (why: string): { ok: false; detail: string } => {
@@ -12705,6 +12709,8 @@ export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean
     await waitForRunSettled(runId);
     const current = loadRuns().find((r) => r.id === runId);
     if (current?.status === "failed") {
+      // The attempt the resume opened never ran: taken off again.
+      current.attempts.splice(attempts);
       Object.assign(current, waited);
       persist(true);
     }

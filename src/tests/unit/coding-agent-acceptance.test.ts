@@ -1291,6 +1291,9 @@ describe("One more round on a checker's cap stop whose launch never starts (TASK
     expect(await lib.waitForRunSettled(started.id, 20_000)).toBe(true);
     const kept = lib.getRun(started.id)!;
     expect(kept).toMatchObject({ status: "gave_up", resumable: true, fixRounds: { stop: expect.objectContaining({ source: "checker" }) } });
+    // As it waited: no attempt added by the launch that never ran, its pull-request step as it was.
+    expect(kept.attempts).toEqual(run.attempts);
+    expect(kept.pr ?? null).toEqual(run.pr ?? null);
     // Nothing unverified went home: the copy is still there, the project folder without its work.
     expect(kept.worktree?.removed).toBe(false);
     expect(fs.existsSync(kept.worktree!.path)).toBe(true);

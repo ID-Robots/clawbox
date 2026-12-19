@@ -367,9 +367,10 @@ export interface TeamPr {
   maxCiRounds?: number;
   /**
    * The owner's "Check again" (an answer in the decision inbox): the team's
-   * next look reads the pull request as it is on GitHub, pushing nothing —
-   * there is no local fix to send, and a stale branch must not go over it.
-   * Gone once that look has started. Absent: the push, as always.
+   * next look reads the pull request as it is on GitHub, its head merged into
+   * the team branch first — pushing only work the team did since, never a
+   * stale branch over it. Kept while that watch runs (a restart watches
+   * again), gone when it ends. Absent: the push, as always.
    */
   watchOnly?: boolean;
   /**

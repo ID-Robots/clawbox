@@ -164,7 +164,7 @@ beforeEach(async () => {
   const done = (stdout: string) => ({ code: 0, stdout, stderr: "", signal: null, timedOut: false });
   plumbing.gitIn.mockImplementation(async (dir: string, args: string[]) => {
     if (args[0] === "fetch") return done("");
-    if (args.includes("FETCH_HEAD..HEAD")) return done(`${remote.ahead}\n`);
+    if (args[0] === "rev-list" && String(args[args.length - 1]).startsWith("refs/remotes/origin/")) return done(`${remote.ahead}\n`);
     return actualPlumbing.gitIn(dir, args);
   });
   suite.runProjectSuite.mockResolvedValue({ kind: "none" });
@@ -491,9 +491,9 @@ describe("the team's pull request, after an answer (TASK-3449)", () => {
     github.readPullRequest.mockResolvedValueOnce(RED).mockResolvedValue(GREEN);
     await inbox.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER);
     await until(() => team.getTeam(id)?.pr?.phase === "green", "the repaired pull request green");
-    expect(plumbing.gitIn).toHaveBeenCalledWith(DIR, ["fetch", "--quiet", "origin", `refs/heads/clawbox/${id}`]);
-    // GitHub's head came in first, the repair's branch after it.
-    expect(plumbing.mergeWorkerBranch.mock.calls[0].slice(0, 2)).toEqual([DIR, "FETCH_HEAD"]);
+    expect(plumbing.gitIn).toHaveBeenCalledWith(DIR, ["fetch", "--quiet", "origin", `+refs/heads/clawbox/${id}:refs/remotes/origin/clawbox/${id}`]);
+    // GitHub's head came in first (its own tracking ref, never FETCH_HEAD), the repair's branch after it.
+    expect(plumbing.mergeWorkerBranch.mock.calls[0].slice(0, 2)).toEqual([DIR, `refs/remotes/origin/clawbox/${id}`]);
     expect(plumbing.mergeWorkerBranch.mock.calls.length).toBeGreaterThan(1);
     expect(workersOf("t2")).toHaveLength(2);
     expect(github.pushBranch).toHaveBeenCalledTimes(1);

@@ -4737,13 +4737,15 @@ async function teamPullRequest(team: LiveTeam, asked: boolean): Promise<{ kind: 
       record({ ...watched, phase: "left_open", detail }, `Pull request #${watched.number} is left open: ${firstLine(detail, 300)}`);
       return { kind: "done" as const };
     };
-    const fetched = await gitIn(board.directory, ["fetch", "--quiet", "origin", `refs/heads/${board.pr.branch}`]);
+    // Into its own remote-tracking ref, never FETCH_HEAD: a run's settle fetches the base in this folder too.
+    const tracking = `refs/remotes/origin/${board.pr.branch}`;
+    const fetched = await gitIn(board.directory, ["fetch", "--quiet", "origin", `+refs/heads/${board.pr.branch}:${tracking}`]);
     if (team.stopRequested) return null;
     if (fetched.code !== 0) return left(`its branch could not be read from GitHub: ${firstLine(fetched.stderr || fetched.stdout, 300)}`);
-    const synced = await mergeWorkerBranch(board.directory, "FETCH_HEAD", `Coding team ${board.id}: pull request #${board.pr.number} as it is on GitHub`);
+    const synced = await mergeWorkerBranch(board.directory, tracking, `Coding team ${board.id}: pull request #${board.pr.number} as it is on GitHub`);
     if (team.stopRequested) return null;
     if (!synced.ok) return left(`its branch on GitHub could not be brought into the team's: ${firstLine(synced.detail, 300)}`);
-    const ahead = await gitIn(board.directory, ["rev-list", "--count", "FETCH_HEAD..HEAD"]);
+    const ahead = await gitIn(board.directory, ["rev-list", "--count", `${tracking}..HEAD`]);
     if (ahead.code === 0 && ahead.stdout.trim() === "0") {
       pr = record({ ...board.pr, phase: "checks", detail: null }, `Watching pull request #${board.pr.number} again, as it is on GitHub.`);
     } else {
