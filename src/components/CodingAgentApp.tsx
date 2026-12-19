@@ -3868,19 +3868,24 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                 </div>
               )}
               {/* Activity · Files · Changes. A team is a row in Activity and
-                  a page of its own (CodingTeamPage) — no Team tab. */}
-              <CodingProjectWorkspace
-                key={`workspace-${projectQuery}`}
-                query={projectQuery}
-                initialTab={workspaceTab?.directory === p.directory ? workspaceTab.tab : undefined}
-                initialRef={workspaceTab?.directory === p.directory ? workspaceTab.ref ?? null : null}
-                live={projectLive}
-                fill
-                directory={p.directory}
-                filesDirectory={!standalone && p.kind === "folder" ? p.directory : undefined}
-                activityLive={projectLive || teamLive !== null}
-                activity={<div className="pt-1" data-testid="coding-agent-project-runs">{activityList}</div>}
-              />
+                  a page of its own (CodingTeamPage) — no Team tab. It fills
+                  what the page leaves, but never less than a usable pane: the
+                  folded cards below scroll the page instead of squeezing the
+                  Files tree to nothing. */}
+              <div className="flex-1 min-h-[22rem] flex flex-col">
+                <CodingProjectWorkspace
+                  key={`workspace-${projectQuery}`}
+                  query={projectQuery}
+                  initialTab={workspaceTab?.directory === p.directory ? workspaceTab.tab : undefined}
+                  initialRef={workspaceTab?.directory === p.directory ? workspaceTab.ref ?? null : null}
+                  live={projectLive}
+                  fill
+                  directory={p.directory}
+                  filesDirectory={!standalone && p.kind === "folder" ? p.directory : undefined}
+                  activityLive={projectLive || teamLive !== null}
+                  activity={<div className="pt-1" data-testid="coding-agent-project-runs">{activityList}</div>}
+                />
+              </div>
               {/* What earlier runs here learned (src/lib/coding-run-notes.ts),
                   read-only — every run and team role reads it, runs add to it,
                   and a change is asked for in the chat, where the assistant
