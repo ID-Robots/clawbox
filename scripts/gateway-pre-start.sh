@@ -8873,11 +8873,25 @@ if [ -f "$MEMORY_STATE" ] && ! update_owns_box && grep -Eq '^reindex_pending=1$'
     echo "  memory index rebuild owed, but the local embeddings lock ($MEMORY_STATE.lock) is busy or cannot be taken; it stays pending for a later start"
   elif ! grep -Eq '^reindex_pending=1$' "$MEMORY_STATE"; then
     echo "  memory index rebuild no longer owed: it was rebuilt before this start took the lock"
+  # Two attempts that did not finish and a store that needs longer than the
+  # budget would cost every later start (reboot, Restart=always) the same wait,
+  # forever: from then on starts skip it. The count lives in the state file and
+  # is cleared by a successful rebuild. The helper's state_write rewrites that
+  # file whole, so every marker it sets drops the count: a new marker is owed
+  # two attempts of its own.
+  elif _mr_fails=$(sed -n 's/^reindex_prestart_failures=\([0-9]\{1,4\}\)$/\1/p' "$MEMORY_STATE" | head -1); [ "${_mr_fails:-0}" -ge 2 ]; then
+    echo "  memory index rebuild owed, but skipped: it did not finish in $_mr_fails earlier starts (failed, timed out or cut off). Memory search stays fail-closed until a rebuild succeeds. To rebuild by hand, stop the gateway and run as $(id -un 2>/dev/null || echo clawbox): env -u OPENCLAW_HOME OPENCLAW_CONFIG_PATH=$OPENCLAW_CONFIG OPENCLAW_STATE_DIR=$OPENCLAW_STATE_DIR $OPENCLAW_BIN memory index --force, then set reindex_pending=0 in $MEMORY_STATE; or delete its reindex_prestart_failures line and the next start tries again"
   else
-    echo "  memory index rebuild owed: rebuilding before the gateway takes state (up to ${_mr_budget}s, log: $MEMORY_REINDEX_LOG)"
+    # Counted before it runs and cleared only by a success, so a start cut off
+    # mid-rebuild (a power cut or a stop during the long boot) counts as well.
+    # $a before the delete: the old count is often the last line, and d ends its cycle.
+    _mr_fails=$(( 10#${_mr_fails:-0} + 1 ))
+    sed -i -e "\$a reindex_prestart_failures=$_mr_fails" -e '/^reindex_prestart_failures=/d' "$MEMORY_STATE" 2>/dev/null \
+      || echo "  WARN: this rebuild attempt could not be counted in $MEMORY_STATE"
+    echo "  memory index rebuild owed: rebuilding before the gateway takes state (attempt $_mr_fails, up to ${_mr_budget}s, log: $MEMORY_REINDEX_LOG)"
     if ! timeout -k 10 "$_mr_budget" "${OPENCLAW_RETRY:-/usr/bin/env}" "$OPENCLAW_BIN" memory index --force </dev/null >>"$MEMORY_REINDEX_LOG" 2>&1 9>&-; then
-      echo "  WARN: memory index rebuild failed; memory search stays fail-closed until the next attempt (log: $MEMORY_REINDEX_LOG)"
-    elif sed -i 's/^reindex_pending=.*/reindex_pending=0/' "$MEMORY_STATE" 2>/dev/null; then
+      echo "  WARN: memory index rebuild failed (attempt $_mr_fails; after 2, later starts skip it); memory search stays fail-closed until a rebuild succeeds (log: $MEMORY_REINDEX_LOG)"
+    elif sed -i -e 's/^reindex_pending=.*/reindex_pending=0/' -e '/^reindex_prestart_failures=/d' "$MEMORY_STATE" 2>/dev/null; then
       echo "  memory index rebuilt"
     else
       echo "  WARN: memory index rebuilt, but reindex_pending could not be cleared in $MEMORY_STATE; the next start rebuilds it again"

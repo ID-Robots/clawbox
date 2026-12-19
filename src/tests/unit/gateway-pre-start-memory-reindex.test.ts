@@ -45,6 +45,8 @@ interface Outcome {
   stdout: string;
   /** `reindex_pending` after the block ran. */
   pending: string;
+  /** `reindex_prestart_failures` after the block ran. */
+  failures: string;
   /** Every argv the stub binary was called with, one per line. */
   calls: string;
   /** The arguments the rebuild handed `timeout`, empty when it never ran. */
@@ -52,21 +54,29 @@ interface Outcome {
 }
 
 function run(opts: {
-  pending: "0" | "1";
+  /** Seeds a fresh state file; "keep" leaves the one the last start left. */
+  pending: "0" | "1" | "keep";
   updateOwnsBox?: boolean;
   binExit?: number;
+  /** The start dies mid-rebuild (power cut, a stop): the stub SIGKILLs the shell. */
+  cutOff?: boolean;
   /** What `systemctl show -p TimeoutStartUSec --value` answers for the unit. */
   unitTimeout?: string;
   /** Seconds the pre-start has already spent when the block runs. */
   elapsed?: number;
 }): Outcome {
   const bin = path.join(root, "openclaw-stub.sh");
-  writeFileSync(bin, `#!/bin/sh\necho "$@" >> "${root}/data/calls.log"\nexit ${opts.binExit ?? 0}\n`);
+  const end = opts.cutOff ? `kill -KILL "$PPID"; exit 1` : `exit ${opts.binExit ?? 0}`;
+  writeFileSync(bin, `#!/bin/sh\necho "$@" >> "${root}/data/calls.log"\n${end}\n`);
   chmodSync(bin, 0o755);
-  writeFileSync(
-    path.join(root, "data/local-embeddings.state"),
-    `model=qwen3-embedding-0.6b\nreindex_pending=${opts.pending}\n`,
-  );
+  rmSync(path.join(root, "data/calls.log"), { force: true });
+  rmSync(path.join(root, "data/timeout.log"), { force: true });
+  if (opts.pending !== "keep") {
+    writeFileSync(
+      path.join(root, "data/local-embeddings.state"),
+      `model=qwen3-embedding-0.6b\nreindex_pending=${opts.pending}\n`,
+    );
+  }
 
   const program = [
     `update_owns_box() { return ${opts.updateOwnsBox ? 0 : 1}; }`,
@@ -81,9 +91,16 @@ function run(opts: {
     BLOCK,
   ].join("\n");
 
-  const stdout = execFileSync("bash", ["-c", program], { encoding: "utf-8" });
+  let stdout: string;
+  try {
+    stdout = execFileSync("bash", ["-c", program], { encoding: "utf-8" });
+  } catch (err) {
+    if (!opts.cutOff) throw err;
+    stdout = String((err as { stdout?: string }).stdout ?? "");
+  }
   const state = readFileSync(path.join(root, "data/local-embeddings.state"), "utf-8");
   const pending = /^reindex_pending=(.*)$/m.exec(state)?.[1] ?? "missing";
+  const failures = /^reindex_prestart_failures=(.*)$/m.exec(state)?.[1] ?? "missing";
   let calls = "";
   try {
     calls = readFileSync(path.join(root, "data/calls.log"), "utf-8").trim();
@@ -96,7 +113,24 @@ function run(opts: {
   } catch {
     // no timeout file: the rebuild never ran
   }
-  return { stdout, pending, calls, timeout };
+  return { stdout, pending, failures, calls, timeout };
+}
+
+/**
+ * Set a new marker the way the only writer of reindex_pending=1 does:
+ * ensure-local-embeddings.sh's state helpers, extracted verbatim.
+ */
+function setMarkerLikeTheHelper(): void {
+  const src = readFileSync(path.resolve(process.cwd(), "scripts/ensure-local-embeddings.sh"), "utf-8");
+  const start = src.indexOf("state_get() {");
+  const end = src.indexOf("# --- is the model there?", start);
+  if (start < 0 || end < 0) throw new Error("state helpers not found");
+  const program = [
+    `EMBED_STATE_FILE="${root}/data/local-embeddings.state"`,
+    src.slice(start, end),
+    "state_set_reindex_pending 1",
+  ].join("\n");
+  execFileSync("bash", ["-c", program]);
 }
 
 describe.skipIf(!hasBash)("gateway-pre-start.sh memory index rebuild", () => {
@@ -127,6 +161,63 @@ describe.skipIf(!hasBash)("gateway-pre-start.sh memory index rebuild", () => {
     expect(out.calls).toBe("memory index --force");
     expect(out.pending).toBe("1");
     expect(out.stdout).toContain("WARN: memory index rebuild failed");
+  });
+
+  // A store that needs longer than the budget fails the same way on every start:
+  // without a stop, each reboot or Restart=always loses up to 25 min to it.
+  it("skips the rebuild after two failed or timed-out starts", () => {
+    const first = run({ pending: "1", binExit: 1 });
+    expect(first.calls).toBe("memory index --force");
+    expect(first.failures).toBe("1");
+
+    // 124: what `timeout` answers when the rebuild ran out of time.
+    const second = run({ pending: "keep", binExit: 124 });
+    expect(second.calls).toBe("memory index --force");
+    expect(second.failures).toBe("2");
+
+    const third = run({ pending: "keep" });
+    expect(third.calls).toBe("");
+    expect(third.timeout).toBe("");
+    expect(third.pending).toBe("1");
+    expect(third.failures).toBe("2");
+    expect(third.stdout).toContain("memory index rebuild owed, but skipped: it did not finish in 2 earlier starts");
+    expect(third.stdout).toContain("memory index --force, then set reindex_pending=0");
+  });
+
+  // Counted before the rebuild runs: an owner who power-cycles a box stuck in
+  // the long boot must not leave the next start to run the same rebuild again.
+  it("counts a start that is cut off mid-rebuild", () => {
+    const first = run({ pending: "1", cutOff: true });
+    expect(first.calls).toBe("memory index --force");
+    expect(first.stdout).not.toContain("WARN: memory index rebuild failed");
+    expect(first.failures).toBe("1");
+
+    expect(run({ pending: "keep", cutOff: true }).failures).toBe("2");
+    const third = run({ pending: "keep" });
+    expect(third.calls).toBe("");
+    expect(third.pending).toBe("1");
+  });
+
+  it("clears the failure count once a rebuild succeeds", () => {
+    expect(run({ pending: "1", binExit: 1 }).failures).toBe("1");
+    const out = run({ pending: "keep" });
+    expect(out.calls).toBe("memory index --force");
+    expect(out.pending).toBe("0");
+    expect(out.failures).toBe("missing");
+    expect(out.stdout).toContain("memory index rebuilt");
+  });
+
+  it("rebuilds again for a new marker after the rebuild was skipped", () => {
+    run({ pending: "1", binExit: 1 });
+    run({ pending: "keep", binExit: 1 });
+    expect(run({ pending: "keep" }).calls).toBe("");
+
+    // A new embedding identity is owed a rebuild of its own.
+    setMarkerLikeTheHelper();
+    const out = run({ pending: "keep" });
+    expect(out.calls).toBe("memory index --force");
+    expect(out.pending).toBe("0");
+    expect(out.failures).toBe("missing");
   });
 
   it("bounds the rebuild by the unit's own budget when the unit never got the raise", () => {
