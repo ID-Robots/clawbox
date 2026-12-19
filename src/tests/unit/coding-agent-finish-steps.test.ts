@@ -238,6 +238,21 @@ describe("a run in a copy of its own (a git project)", () => {
     expect(git(gitProject, "show", "main:work.txt")).toBe("x");
     expect(stdinLog()).toHaveLength(1);
   });
+
+  it("keeps its copy while the steps run, and the owner's Stop then leaves its branch unmerged", async () => {
+    plan.steps = [{ ...FIXED, command: `sleep 2; ${FIXED.command}` }, { ...FIXED, id: "custom-after", name: "After" }];
+    installHarness(Infinity, "echo x >> \"$PWD/work.txt\"; git add -A && git commit -qm work");
+    const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+    await vi.waitFor(() => expect(lib.finishStepsRunning(started.id)).toBe(true), { timeout: 20_000, interval: 20 });
+    await expect(lib.removeRunWorktreeFor(started.id)).rejects.toMatchObject({ kind: "busy" });
+    lib.stopRun(started.id);
+    const run = await settledForGood(started.id);
+    expect(run.status).toBe("completed");
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.worktree?.result).toMatchObject({ kind: "unmerged", reason: "stopped" }), { timeout: 20_000 });
+    // Its work is on its branch, not in the project.
+    expect(() => git(gitProject, "show", "main:work.txt")).toThrow();
+    expect(git(gitProject, "show", `${run.worktree!.branch}:work.txt`)).toBe("x");
+  });
 });
 
 describe("a step that prints one of the run's secrets", () => {
@@ -359,10 +374,12 @@ describe("while a run's finish steps are running", () => {
   });
 
   it("remembers the owner's Stop: the steps' results are kept, the run completes, and it is told about once", async () => {
-    plan.steps = [SLOW, { ...FIXED, id: "custom-after", name: "After" }];
+    plan.steps = [{ ...SLOW, command: `touch step-started; ${SLOW.command}` }, { ...FIXED, id: "custom-after", name: "After" }];
     installHarness();
     const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
     await stepsRunning(started.id);
+    // Its command has started: a Stop before that starts none (runFinishSteps).
+    await vi.waitFor(() => expect(fs.existsSync(path.join(projectDir, "step-started"))).toBe(true), { timeout: 20_000, interval: 20 });
     lib.stopRun(started.id);
     const run = await settledForGood(started.id);
     expect(stdinLog()).toHaveLength(1);
@@ -403,5 +420,36 @@ describe("a record a restart left finishing", () => {
       ["fail", "it exited 1"],
       ["not_judged", "not run: the web server restarted while the finish steps ran"],
     ]);
+  });
+
+  it("carries its chain on: acceptance checks its checker never started are marked unchecked, and it is told about", async () => {
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner", acceptance: [{ text: "npm test passes", evidence: "test" }] });
+    await settledForGood(started.id);
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    await lib._resetCodingAgentStateForTests();
+    const runs = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    // Cut off in its finish steps: its checker never started, so its list still reads ready.
+    fs.writeFileSync(runsFile, JSON.stringify(runs
+      .filter((r) => r.acceptanceOf !== started.id)
+      .map((r) => (r.id === started.id ? {
+        ...r,
+        status: "finishing",
+        acceptance: { ...(r.acceptance as Record<string, unknown>), state: "ready", rounds: 0, checkerRunId: null, checkedAt: null, results: [] },
+        finishSteps: { verdict: "passed", checkedAt: 1, steps: [{ id: "custom-fixed", name: "Fixed file", command: FIXED.command, result: "not_judged", reason: "not run yet", durationMs: 0, output: "" }] },
+      } : r))));
+    await lib._resetCodingAgentStateForTests();
+    announceCodingAgent.mockClear();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    await vi.waitFor(() => {
+      const run = lib.getRun(started.id)!;
+      expect(run.status).toBe("completed");
+      expect(run.acceptance).toMatchObject({ state: "unchecked", note: expect.stringContaining("restarted while its finish steps ran") });
+      expect(announceCodingAgent).toHaveBeenCalledTimes(1);
+    }, { timeout: 20_000, interval: 50 });
+    // No checker was made for it after the restart: unchecked is the answer.
+    expect(lib.listRuns().filter((r) => r.acceptanceOf === started.id)).toHaveLength(0);
   });
 });

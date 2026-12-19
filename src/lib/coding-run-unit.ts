@@ -521,12 +521,14 @@ export async function finishStepLauncher(token: string | null): Promise<{ prefix
 /**
  * Stop every finish-step scope still up under a run's name: a web server that
  * went while the steps ran left them working in scopes it no longer watches
- * (reconcileAfterRestart). Never throws.
+ * (reconcileAfterRestart). Answers whether systemd listed them and took
+ * every stop — false when it could not be asked, so the caller keeps what
+ * they may still be working in. Never throws.
  */
-export async function stopFinishStepScopes(runId: string): Promise<void> {
-  if (typeof runId !== "string" || !RUN_ID.test(runId)) return;
+export async function stopFinishStepScopes(runId: string): Promise<boolean> {
+  if (typeof runId !== "string" || !RUN_ID.test(runId)) return false;
   const binary = await findSystemdTool("systemctl");
-  if (!binary) return;
+  if (!binary) return false;
   const prefix = `${RUN_UNIT_PREFIX}${runId}-finish`;
   try {
     const { stdout } = await execFileAsync(binary, ["--user", "list-units", "--all", "--plain", "--no-legend", "--no-pager", `${prefix}*.scope`], {
@@ -536,8 +538,9 @@ export async function stopFinishStepScopes(runId: string): Promise<void> {
     const units = stdout.split("\n")
       .map((line) => line.replace(/^\s*[●*]?\s*/, "").split(/\s+/)[0])
       .filter((unit) => isRunScopeUnit(unit) && unit.startsWith(prefix));
-    await Promise.all(units.map((unit) => stopUnit(unit)));
+    return (await Promise.all(units.map((unit) => stopUnit(unit)))).every(Boolean);
   } catch {
     // systemd could not be asked: nothing more this can do.
+    return false;
   }
 }

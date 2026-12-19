@@ -6357,10 +6357,11 @@ export async function reconcileAfterRestart(): Promise<number> {
   // fails transiently may still take its one automatic retry, and that retry
   // needs the same two tools a fresh spawn does.
   const tools: SpawnTools = await reattachTools();
+  const cutFinishing: string[] = [];
   for (const run of list) {
     // Its finish steps were running when the web server went (TASK-3760):
-    // the run completed, the steps not run yet are not judged, and what the
-    // cut-off ones left working in their scopes is stopped.
+    // the run completed, the steps not run yet are not judged, and the rest
+    // of its chain goes on below (resumeCutFinishing).
     if (run.status === "finishing" && !runsInFinishSteps.has(run.id)) {
       run.status = "completed";
       if (run.finishSteps) {
@@ -6369,7 +6370,7 @@ export async function reconcileAfterRestart(): Promise<number> {
           : s)), run.finishSteps.checkedAt);
       }
       pushProgress(run, RUNNER_STEP.finished(run.status));
-      void stopFinishStepScopes(run.id);
+      cutFinishing.push(run.id);
       changed = true;
     }
     const orphaned = run.status === "running" && !live.has(run.id);
@@ -6456,7 +6457,29 @@ export async function reconcileAfterRestart(): Promise<number> {
     }
   }
   reconcileAcceptanceChecks();
+  for (const id of cutFinishing) trackSettleWork(resumeCutFinishing(id), id);
   return repaired;
+}
+
+/**
+ * The chain of a run a restart cut off in its finish steps, carried on the
+ * way reconcileAcceptanceChecks carries on one whose checker was never made:
+ * what the cut-off steps left in their scopes is stopped first (unconfirmed,
+ * its copy is kept — keepTrees), checks no checker ever looked at are
+ * unchecked, and its pull request, deliverable gate and copy settle follow.
+ * Its finish notice too, unless the gate sends it. Never throws.
+ */
+async function resumeCutFinishing(id: string): Promise<void> {
+  const run = loadRuns().find((r) => r.id === id);
+  if (!run || run.status !== "completed") return;
+  if (!(await stopFinishStepScopes(run.id))) store.keepTrees.add(run.id);
+  const a = run.acceptance;
+  if (a && run.acceptanceOf === null && a.checks.length > 0 && (a.state === "ready" || a.state === "fixing")) {
+    markAcceptanceUnchecked(run, a, "the box restarted while its finish steps ran, before its checker started");
+  }
+  persist(true);
+  if (!deliverableGateApplies(run)) announceGatedRun(run);
+  await continueAcceptanceChain(run, "skipped");
 }
 
 /**
@@ -10931,13 +10954,15 @@ async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Pr
   // After ALL of it: the review pass, another go at the deliverable and the
   // review loop all work in this very tree, and `settleRunWorktree` steps
   // aside while any of them is live. Whichever record settles last is the one
-  // that finds the tree idle and decides what becomes of it.
-  await settleRunCopies(run);
+  // that finds the tree idle and decides what becomes of it. The owner's
+  // Stop goes with it: a run stopped during its finish steps reads
+  // `completed`, and its branch still stays unmerged (TASK-3760).
+  await settleRunCopies(run, ended === "stop");
 }
 
-/** The run's copies settled, whichever kind it has. */
-function settleRunCopies(run: CodingRun): Promise<void> {
-  return run.multiFolder ? settleRunFolders(run, run.multiFolder) : settleRunWorktree(run);
+/** The run's copies settled, whichever kind it has. `stopped`: the owner's Stop ended it, whatever its status reads. */
+function settleRunCopies(run: CodingRun, stopped = false): Promise<void> {
+  return run.multiFolder ? settleRunFolders(run, run.multiFolder) : settleRunWorktree(run, run.worktree, undefined, stopped);
 }
 
 /**
@@ -13529,8 +13554,9 @@ async function runFinishRound(run: CodingRun, plan: readonly FinishStepPlan[], c
     },
     cancelled: () => held?.stop === true,
   });
-  if (!release) {
-    // Stopped while it waited its turn: nothing ran.
+  if (!release || held?.stop === true) {
+    // Stopped while it waited its turn, or as it got it: nothing ran, and the turn goes on.
+    release?.();
     run.finishSteps = finishStepsRecord(plan.map((s) => pending(s, "the owner stopped the run first")));
     return;
   }
@@ -16096,7 +16122,7 @@ function liveRunsIn(directory: string): CodingRun[] {
  * Never throws: this is the settle path, and a run whose tree could not be
  * tidied is still a run that finished.
  */
-async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.worktree, folder?: { name: string; prOwned: boolean }): Promise<void> {
+async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.worktree, folder?: { name: string; prOwned: boolean }, stopped = false): Promise<void> {
   if (!wt || wt.removed) return;
   // One repository of a multi-folder run says which, on every line it adds.
   const say = (line: string) => pushProgress(run, folder ? `${folder.name}: ${line}` : line);
@@ -16200,7 +16226,7 @@ async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.wo
       say(RUNNER_STEP.worktreeParked(wt.branch, reason));
       persist(true);
     };
-    if (run.status === "stopped") {
+    if (run.status === "stopped" || stopped) {
       wt.result = { kind: "unmerged", reason: "stopped", detail: STOPPED_UNMERGED, base: null, commit: null };
       await park(STOPPED_UNMERGED);
       return;
@@ -16266,7 +16292,8 @@ export async function removeRunWorktreeFor(id: string): Promise<CodingRun> {
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   const wt = run.worktree;
   if (!wt) throw new CodingAgentError("invalid", "That run worked in the project folder itself, so there is no copy to remove.");
-  if (isLive(run.status) || liveRunsIn(wt.path).length > 0) {
+  // Its finish steps running count too: they work in this copy (TASK-3760).
+  if (isLive(run.status) || runsInFinishSteps.has(run.id) || liveRunsIn(wt.path).length > 0) {
     throw new CodingAgentError("busy", "A run is still working in that copy of the project. Stop it first.");
   }
   if (!wt.removed) {

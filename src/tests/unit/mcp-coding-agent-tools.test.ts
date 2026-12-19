@@ -543,6 +543,18 @@ describe("coding_agent_stop", () => {
     expect(out.error.next).toMatch(/Coding Agent app/);
   });
 
+  it("sends the Stop to a run in its finish steps, and says what it does there (TASK-3760)", async () => {
+    apiGet.mockResolvedValue({ run: { ...RUN, status: "finishing" } });
+    apiPost.mockResolvedValue({ run: { ...RUN, status: "finishing" } });
+    const out = await harness().call("coding_agent_stop", { run_id: "run-k3x9q2ab" });
+    expect(out.isError).toBe(false);
+    if (out.isError) return;
+    expect(apiPost).toHaveBeenCalledWith("/setup-api/coding-agent/stop", { runId: "run-k3x9q2ab" }, expect.anything());
+    expect(out.text).toMatch(/stop during its finish steps/);
+    expect(out.text).toMatch(/stays on its branch, unmerged/);
+    expect(out.text).not.toMatch(/Stopped run/);
+  });
+
   it("is honest when the process has not exited yet", async () => {
     apiGet.mockResolvedValue({ run: { ...RUN, status: "running" } });
     apiPost.mockResolvedValue({ run: { ...RUN, status: "running" } });
@@ -1083,7 +1095,7 @@ describe("what a command deliverable's failure tells the AGENT", () => {
     expect(out.text).toContain("app.js was not created.");
   });
 
-  it("says a run in its finish steps is finishing: advisory, nothing to stop, resume or start again (TASK-3760)", async () => {
+  it("says a run in its finish steps is finishing: advisory, nothing to resume or start again, a Stop only when asked (TASK-3760)", async () => {
     apiGet.mockResolvedValue({ run: { ...RUN, status: "finishing" } });
     const out = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });
     expect(out.isError).toBe(false);
@@ -1091,7 +1103,8 @@ describe("what a command deliverable's failure tells the AGENT", () => {
     expect(out.text).toContain("Run run-k3x9q2ab: finishing after");
     expect(out.text).toContain("the box is running the project's finish steps");
     expect(out.text).toContain("They are advisory and never send the run back to work.");
-    expect(out.text).toContain("do not stop or resume it");
+    expect(out.text).toContain("do not resume it");
+    expect(out.text).toContain("Stop it only when the user asks");
   });
 });
 

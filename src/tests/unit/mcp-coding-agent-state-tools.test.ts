@@ -503,6 +503,15 @@ describe("coding_project_status", () => {
     expect(projects[1]).toMatchObject({ project: "notes", runs_working: 0 });
   });
 
+  it("counts a run in its finish steps as working, not as a settled branch left unmerged (TASK-3760)", async () => {
+    apiGet.mockResolvedValue(PROJECTS);
+    apiTry.mockResolvedValue({ runs: [{ ...RUN, id: "run-fin00001", status: "finishing", leftover: false }] });
+    const out = await harness().call("coding_project_status", {});
+    if (out.isError) throw new Error("expected the table");
+    const { projects } = JSON.parse(out.text) as { projects: Record<string, unknown>[] };
+    expect(projects[0]).toMatchObject({ project: "site", runs_working: 1, branches_not_merged: 0 });
+  });
+
   it("keeps the table when the run list cannot be read", async () => {
     apiGet.mockResolvedValue(PROJECTS);
     apiTry.mockResolvedValue(null);

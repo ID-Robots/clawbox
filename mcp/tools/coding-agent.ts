@@ -865,7 +865,8 @@ function describeRun(run: RunPayload, tail: number): string {
     parts.push(
       "Finishing: the run said it is done and its work is committed; the box is running the project's finish steps (lint and tests on the files it changed)"
       + " before its review, pull request and acceptance checks. They are advisory and never send the run back to work."
-      + " It reads completed within minutes — do not stop or resume it, and do not start another run for the same task.",
+      + " It reads completed within minutes — do not resume it, and do not start another run for the same task."
+      + " Stop it only when the user asks: no further step starts, nothing is reviewed or pushed, and its work stays on its branch, unmerged.",
     );
   } else if (run.status === "completed") {
     parts.push("Finished. Relay the summary to the user; if it was a code project, call code_project_build to install the result on the desktop.");
@@ -1214,9 +1215,10 @@ function projectRow(project: ProjectPayload, runs: RunPayload[] | null): Record<
     ...(app ? { app } : {}),
     ...(project.copies?.length ? { run_copies: project.copies.length } : {}),
     latest_run: project.latestRun ? `${project.latestRun.id} (${project.latestRun.status})` : "none",
-    runs_working: count((r) => r.status === "running"),
+    // A run in its finish steps is still at work in its copy (TASK-3760).
+    runs_working: count((r) => r.status === "running" || r.status === "finishing"),
     runs_waiting: count((r) => r.status === "paused" || r.status === "gave_up" || r.status === "draft" || r.status === "queued"),
-    branches_not_merged: count((r) => !!r.worktree && !r.worktree.removed && r.worktree.result?.kind !== "merged" && r.status !== "running"),
+    branches_not_merged: count((r) => !!r.worktree && !r.worktree.removed && r.worktree.result?.kind !== "merged" && r.status !== "running" && r.status !== "finishing"),
     left_running: count((r) => r.leftover === true),
   };
 }
@@ -1759,7 +1761,8 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       if (was && was.status === "queued") {
         return text(`Run ${run_id} is queued and has not started, so there is nothing to stop. Only the owner can take it out of the queue, in the Coding Agent app; otherwise it starts by itself when a slot frees. Tell the user that.`);
       }
-      if (was && was.status !== "running") {
+      // A run in its finish steps takes the Stop too: no further step starts, and its branch stays unmerged.
+      if (was && was.status !== "running" && was.status !== "finishing") {
         if (was.leftover && end_leftovers === true) {
           await apiPost("/setup-api/coding-agent/kill", { runId: run_id }, { timeoutMs: 15_000, rules: STOP_RULES });
           return text(`Run ${run_id} had already finished (${was.status}); what it left running has now been ended.`);
@@ -1784,6 +1787,12 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       const status = after.run?.status ?? "unknown";
       if (status === "running") {
         return text(`Asked run ${run_id} to stop; it has not exited yet. Call coding_agent_status in a moment to confirm.`);
+      }
+      if (status === "finishing") {
+        return text(
+          `Asked run ${run_id} to stop during its finish steps: the step running now ends on its own, no further step starts,`
+          + " nothing is reviewed or pushed, and its work stays on its branch, unmerged. It reads completed in a moment; call coding_agent_status to confirm.",
+        );
       }
       return text(`Stopped run ${run_id} (${status}). Its files and progress are kept; call coding_agent_status for details.`);
     },
