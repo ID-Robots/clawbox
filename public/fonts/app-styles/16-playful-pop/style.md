@@ -45,7 +45,7 @@ Fredoka at 600–700 for anything that matters, slightly widened (font-stretch 1
 | yellow | `#ffd23f` | Lemon |
 | mint | `#38d996` | Mint |
 | sky | `#46c2f0` | Sky |
-| success | `#16a06a` | Done text/marks |
+| success | `#16a06a` | Done marks only (not text: done text stays grape ink) |
 | warning | `#e8590c` | Streak flame |
 | danger | `#e03157` | Errors |
 
