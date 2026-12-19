@@ -684,10 +684,10 @@ export type ProjectProofPackPatchCheck =
  *
  *   - a COMMAND is the owner's alone — the box runs it outside Claude Code's
  *     permission layer; so is the time box it runs in;
- *   - publishing `detailed` is the owner's alone — it puts more of the pack
- *     on a public page; so is any mode above the one the project stores
- *     (`none` back to `summary`), checked against the stored mode by the
- *     settings door (raisesProofPublish), not here;
+ *   - publishing more than the project stores is the owner's alone — `detailed`
+ *     puts more of the pack on a public page, and `none` back to `summary` is
+ *     a raise too — checked against the stored mode by the settings door
+ *     (raisesProofPublish), not here: keeping `detailed` is not a raise;
  *   - switching screenshots and clearing the command are anyone's: they only
  *     ever make the box do less.
  */
@@ -699,7 +699,6 @@ export function readProjectProofPackPatch(raw: unknown, owner: boolean): Project
   const patch: ProjectProofPackPatch = {};
   if ("publish" in raw) {
     if (!isProofPublishMode(raw.publish)) return { ok: false, error: `publish must be one of ${PROOF_PUBLISH_MODES.join(", ")}.` };
-    if (raw.publish === "detailed" && !owner) return ownerOnly("publish the detailed proof pack");
     patch.publish = raw.publish;
   }
   if ("screens" in raw) {

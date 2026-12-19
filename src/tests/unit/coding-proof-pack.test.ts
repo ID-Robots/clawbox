@@ -281,9 +281,10 @@ describe("a project's settings", () => {
     expect(parseProjectProofPack({ command: "a\nb" }).command).toBeNull();
   });
 
-  it("keeps a command, detailed publishing and the time box the owner's alone", () => {
+  it("keeps a command and the time box the owner's alone; detailed publishing is judged against the stored mode (CodeRabbit 4990274491)", () => {
     expect(readProjectProofPackPatch({ command: "make proof" }, false)).toMatchObject({ ok: false, ownerOnly: true });
-    expect(readProjectProofPackPatch({ publish: "detailed" }, false)).toMatchObject({ ok: false, ownerOnly: true });
+    // Keeping `detailed` is the assistant's too; raising to it is refused by the settings door (raisesProofPublish).
+    expect(readProjectProofPackPatch({ publish: "detailed" }, false)).toEqual({ ok: true, patch: { publish: "detailed" } });
     expect(readProjectProofPackPatch({ timeoutSec: 60 }, false)).toMatchObject({ ok: false, ownerOnly: true });
     expect(readProjectProofPackPatch({ command: "make proof", publish: "detailed", timeoutSec: 60 }, true)).toEqual({ ok: true, patch: { command: "make proof", publish: "detailed", timeoutSec: 60 } });
   });

@@ -1596,7 +1596,7 @@ export function describeSettings(s: SettingsPayload): string {
       ? `${proof.command} (time limit ${proof.timeoutSec} s${typeof proof.minTimeoutSec === "number" ? `, ${proof.minTimeoutSec}–${proof.maxTimeoutSec}` : ""})`
       : "none";
     lines.push(
-      `Proof pack of ${proof.project} (the box's proof on every finished run, on its page and in coding_agent_status): proof_publish: ${proof.publish} (${modes}; what its pull requests carry, public-safe only; detailed, or more than it publishes now, is the owner's) · proof_screens: ${onOff(proof.screens)} · proof command: ${command} (setting one is the owner's, in the app)`,
+      `Proof pack of ${proof.project} (the box's proof on every finished run, on its page and in coding_agent_status): proof_publish: ${proof.publish} (${modes}; what its pull requests carry, public-safe only; publishing more than it does now is the owner's) · proof_screens: ${onOff(proof.screens)} · proof command: ${command} (setting one is the owner's, in the app)`,
     );
   }
   const models = Object.entries(s.providerModels ?? {}).map(([p, ids]) => `${p}: ${ids.join(", ")}`).join("; ");
@@ -2600,7 +2600,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       project: zOptText(64, "The project finish_steps_off / finish_steps_on and the proof_* fields are about (its folder name)."),
       finish_steps_off: zOptText(400, "Finish step ids to switch off for that project, comma-separated; coding_settings_get with project lists them."),
       finish_steps_on: zOptText(400, "Finish step ids to switch back on for that project, comma-separated."),
-      proof_publish: zEnumOf(AGENT_PROOF_PUBLISH_MODES, "What its pull requests carry of each run's proof pack. Default summary; detailed, or a raise, is the owner's alone.").optional(),
+      proof_publish: zEnumOf(AGENT_PROOF_PUBLISH_MODES, "What its pull requests carry of each run's proof pack. Default summary; publishing more than now is the owner's alone.").optional(),
       proof_screens: z.boolean().optional().describe("Box screenshots of that project's changed pages in each run's proof pack (default on)."),
       proof_command_clear: z.boolean().optional().describe("true removes that project's proof command. Setting one is the owner's alone, in the app."),
     },

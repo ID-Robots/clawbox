@@ -786,6 +786,32 @@ describe("a project's proof pack", () => {
     expect(await proofOf(agent())).toMatchObject({ publish: "summary", screens: false });
   });
 
+  it("lets the MCP bearer keep the detailed part the owner set, and refuses it raising summary or none to detailed (CodeRabbit 4990274491)", async () => {
+    expect((await POST(post({ projectProofPack: { project: "site", publish: "detailed" } }, owner()))).status).toBe(200);
+    const kept = await POST(post({ projectProofPack: { project: "site", publish: "detailed", screens: false } }, agent()));
+    expect(kept.status).toBe(200);
+    expect((await kept.json()).settings.projectProofPack).toMatchObject({ publish: "detailed", screens: false });
+    for (const stored of ["summary", "none"] as const) {
+      expect((await POST(post({ projectProofPack: { project: "site", publish: stored } }, owner()))).status).toBe(200);
+      const raised = await POST(post({ projectProofPack: { project: "site", publish: "detailed" } }, agent()));
+      expect(raised.status, stored).toBe(400);
+      const json = await raised.json();
+      expect(json.kind).toBe("owner_setting");
+      expect(json.error).toMatch(/^Only the owner can publish more of the proof pack .*Settings page\.$/);
+      expect(await proofOf(owner())).toMatchObject({ publish: stored });
+    }
+    // Kept as checked, a raise as written: an owner who lowered it meanwhile keeps theirs.
+    const seam = await import("@/lib/coding-settings-patch");
+    const store = await import("@/lib/coding-proof-pack-run");
+    await store.setProjectProofPack("site", { publish: "detailed" });
+    const checked = await seam.checkCodingSettingsPatch({ projectProofPack: { project: "site", publish: "detailed" } }, []);
+    expect(checked.ok).toBe(true);
+    if (!checked.ok) return;
+    await store.setProjectProofPack("site", { publish: "summary" });
+    expect(await seam.applyCodingSettingsPatch(checked.patch, "assistant").then(() => null, (err: unknown) => err)).toMatchObject({ kind: "owner_setting" });
+    expect(await proofOf(owner())).toMatchObject({ publish: "summary" });
+  });
+
   it("re-checks the assistant's mode inside the write: an owner who turned publishing off meanwhile keeps none", async () => {
     const seam = await import("@/lib/coding-settings-patch");
     const store = await import("@/lib/coding-proof-pack-run");

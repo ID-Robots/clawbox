@@ -535,9 +535,9 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
 
   if ("projectProofPack" in patch) {
     // One project's proof pack: `{ project, publish?, screens?, command?, timeoutSec? }`.
-    // A command, its time limit and publishing the detailed part are the
-    // owner's alone (readProjectProofPackPatch says why), refused to anyone
-    // else as the owner's setting they are.
+    // A command and its time limit are the owner's alone, and so is publishing
+    // more than the project does now (readProjectProofPackPatch says why),
+    // refused to anyone else as the owner's setting they are.
     const raw = patch.projectProofPack;
     const project = isPlainObject(raw) ? raw.project : undefined;
     if (typeof project !== "string" || !isProjectScope(project)) {
