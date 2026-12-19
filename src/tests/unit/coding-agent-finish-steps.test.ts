@@ -452,4 +452,30 @@ describe("a record a restart left finishing", () => {
     // No checker was made for it after the restart: unchecked is the answer.
     expect(lib.listRuns().filter((r) => r.acceptanceOf === started.id)).toHaveLength(0);
   });
+
+  it("keeps the owner's Stop from before the restart: nothing is opened, its checks read stopped first", async () => {
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner", acceptance: [{ text: "npm test passes", evidence: "test" }] });
+    await settledForGood(started.id);
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    await lib._resetCodingAgentStateForTests();
+    const runs = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    fs.writeFileSync(runsFile, JSON.stringify(runs
+      .filter((r) => r.acceptanceOf !== started.id)
+      .map((r) => (r.id === started.id ? {
+        ...r,
+        status: "finishing",
+        progress: [...(r.progress as string[]), "Stop requested"],
+        acceptance: { ...(r.acceptance as Record<string, unknown>), state: "ready", rounds: 0, checkerRunId: null, checkedAt: null, results: [] },
+        finishSteps: { verdict: "passed", checkedAt: 1, steps: [{ id: "custom-fixed", name: "Fixed file", command: FIXED.command, result: "not_judged", reason: "not run yet", durationMs: 0, output: "" }] },
+      } : r))));
+    await lib._resetCodingAgentStateForTests();
+    openPullRequest.mockClear();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance).toMatchObject({ state: "unchecked", note: expect.stringContaining("stopped first") }), { timeout: 20_000, interval: 50 });
+    expect(lib.getRun(started.id)?.status).toBe("completed");
+    expect(openPullRequest).not.toHaveBeenCalled();
+  });
 });

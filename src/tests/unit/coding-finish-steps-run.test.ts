@@ -311,6 +311,23 @@ describe("a detected step judges the run's own change (TASK-3760)", () => {
     expect(fs.existsSync(path.join(home, "helper-ran"))).toBe(false);
   });
 
+  it("runs no gpg.program the folder's config names to show signatures in its log looks", async () => {
+    repo();
+    const since = git(["rev-parse", "HEAD"]);
+    const gpg = path.join(home, "gpg.sh");
+    fs.writeFileSync(gpg, [
+      "#!/bin/sh",
+      `case "$*" in *--verify*) touch "${path.join(home, "gpg-ran")}"; exit 1;; esac`,
+      "echo '[GNUPG:] SIG_CREATED D 1 8 00 1 X' >&2",
+      "printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nx\\n-----END PGP SIGNATURE-----\\n'",
+    ].join("\n"), { mode: 0o755 });
+    git(["config", "gpg.program", gpg]);
+    git(["commit", "-q", "--allow-empty", "-S", "-m", "signed"]);
+    git(["config", "log.showSignature", "true"]);
+    expect(await checkCommitIdentity(dir, since)).toMatchObject({ result: "pass" });
+    expect(fs.existsSync(path.join(home, "gpg-ran"))).toBe(false);
+  });
+
   it("reads a vitest run that found no related test as skipped, and eslint's crash as a failure unless it names a missing plugin", async () => {
     const fake = (out: string, code: number) => `#!/usr/bin/env bash\necho "${out}"\nexit ${code}\n`;
     repo({ ".gitignore": "node_modules\n", "package.json": JSON.stringify({ scripts: { lint: "eslint .", test: "vitest run" } }), "node_modules/.bin/vitest": fake("No test files found, exiting with code 0", 0), "node_modules/.bin/eslint": fake("Oops! Something went wrong! SyntaxError: eslint.config.js: Unexpected token", 2) });

@@ -6473,13 +6473,23 @@ async function resumeCutFinishing(id: string): Promise<void> {
   const run = loadRuns().find((r) => r.id === id);
   if (!run || run.status !== "completed") return;
   if (!(await stopFinishStepScopes(run.id))) store.keepTrees.add(run.id);
+  // The owner's Stop during the steps, on disk (stopRun): a Stop while the run
+  // worked ends it `stopped`, so on a `completed` record the line is this one.
+  const stopped = run.progress.includes(RUNNER_STEP.stopRequested);
   const a = run.acceptance;
-  if (a && run.acceptanceOf === null && a.checks.length > 0 && (a.state === "ready" || a.state === "fixing")) {
-    markAcceptanceUnchecked(run, a, "the box restarted while its finish steps ran, before its checker started");
+  if (a && run.acceptanceOf === null && a.checks.length > 0 && (a.state === "fixing" || (a.state === "ready" && (stopped || acceptanceGateApplies(run))))) {
+    markAcceptanceUnchecked(run, a, stopped ? "the run was stopped first" : "the box restarted while its finish steps ran, before its checker started");
   }
   persist(true);
   if (!deliverableGateApplies(run)) announceGatedRun(run);
-  await continueAcceptanceChain(run, "skipped");
+  if (!stopped) {
+    await continueAcceptanceChain(run, "skipped");
+    return;
+  }
+  // Stopped: nothing is opened or judged, and the branch stays unmerged — reviewAndShip's tail for a Stop.
+  await maybeOpenPullRequest(run, "stop", "skipped");
+  await enforceDeliverable(run, "stop", "skipped");
+  await settleRunCopies(run, true);
 }
 
 /**
@@ -17394,7 +17404,8 @@ export function stopRun(id: string): CodingRun {
   if (steps && !steps.stop) {
     steps.stop = true;
     pushProgress(run, RUNNER_STEP.stopRequested);
-    persist();
+    // On disk at once: a restart before the steps end still finds the Stop (resumeCutFinishing).
+    persist(true);
   }
   if (run.status !== "running") return cloneRun(run);
   const state = live.get(id);

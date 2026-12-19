@@ -344,12 +344,13 @@ async function executable(p: string): Promise<boolean> {
 
 /**
  * A git look in `directory`, with no prompt, no system config, no colour and
- * no fsmonitor helper: the run can write its folder's .git/config, and a
- * helper named there would run as the web server (as store-publish.ts's ls-files).
+ * no fsmonitor helper and no signature check: the run can write its
+ * folder's .git/config, and a helper or gpg.program named there would run
+ * as the web server (as store-publish.ts's ls-files).
  * `raw`: stdout as git wrote it, for NUL-delimited paths.
  */
 function gitLook(directory: string, args: string[], raw = false) {
-  return runChild("git", ["-C", directory, "-c", "core.fsmonitor=false", ...args], {
+  return runChild("git", ["-C", directory, "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", ...args], {
     timeoutMs: GIT_LOOK_TIMEOUT_MS,
     rawStdout: raw,
     env: {
