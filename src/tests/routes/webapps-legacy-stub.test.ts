@@ -271,5 +271,13 @@ describe("a legacy stub sent with an app style", () => {
     expect(fs.readFileSync(path.join(root, "data", "webapps", "cool-game", "index.html"), "utf8")).toBe(stub);
     expect((await post({ appId: "new-game", name: "New Game", html: stub, style: "03-swiss-grid" })).status).toBe(400);
     expect(fs.existsSync(path.join(root, "data", "webapps", "new-game"))).toBe(false);
+
+    // Nor does a stub inherit the style of the styled page it replaces.
+    const styled = await post({ appId: "old-game", name: "Old Game", html: "<!doctype html><h1>Old Game</h1>", style: "03-swiss-grid" });
+    expect(styled.status).toBe(200);
+    expect(fs.readFileSync(path.join(root, "data", "webapps", "old-game", "index.html"), "utf8")).toContain('data-clawbox-style="03-swiss-grid"');
+    expect((await post({ appId: "old-game", html: stub })).status).toBe(200);
+    expect((await get("old-game")).status).toBe(502);
+    expect(fs.readFileSync(path.join(root, "data", "webapps", "old-game", "index.html"), "utf8")).toBe(stub);
   });
 });

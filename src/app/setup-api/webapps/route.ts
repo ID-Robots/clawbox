@@ -355,7 +355,8 @@ export async function POST(request: NextRequest) {
         if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
       }
       const keep = typeof style === "string" ? style : appStyleOf(current);
-      if (keep) html = injectAppStyle(html, keep);
+      // Nor does a stub inherit one (see the guard above).
+      if (keep && legacyRedirectPort(html) === null) html = injectAppStyle(html, keep);
       await writeWebappIndex(appId, html);
     }
 
