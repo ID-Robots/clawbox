@@ -391,6 +391,23 @@ describe("while a run's finish steps are running", () => {
     await vi.waitFor(() => expect(lib.getRun(next.run.id)?.status).toBe("completed"), { timeout: 25_000 });
   });
 
+  it("hands its slot to a run queued before its steps began, while the steps still run", async () => {
+    writeConfig({ coding_agent_max_parallel_runs: 1 });
+    plan.steps = [{ ...FIXED, command: `sleep 10; ${FIXED.command}` }];
+    installHarness(Infinity, "sleep 1");
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const other = path.join(root, "data", "code-projects", "other");
+    fs.mkdirSync(other, { recursive: true });
+    fs.writeFileSync(path.join(other, "project.json"), JSON.stringify({ projectId: "other", name: "other" }));
+    const next = await lib.startOrQueueRun({ task: "the next one", projectId: "other", source: "owner" });
+    expect(next.queued).toBe(true);
+    await stepsRunning(started.id);
+    await vi.waitFor(() => expect(lib.getRun(next.run.id)?.status).not.toBe("queued"), { timeout: 5_000, interval: 20 });
+    expect(lib.getRun(started.id)?.status).toBe("finishing");
+    await settledForGood(started.id);
+    await vi.waitFor(() => expect(lib.getRun(next.run.id)?.status).toBe("completed"), { timeout: 25_000 });
+  });
+
   it("refuses a second run in the same folder, as busy", async () => {
     writeConfig({ coding_agent_max_parallel_runs: 3 });
     plan.steps = [SLOW];

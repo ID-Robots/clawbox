@@ -13587,6 +13587,8 @@ async function runFinishRound(run: CodingRun, plan: readonly FinishStepPlan[], c
   run.status = "finishing";
   run.finishSteps = finishStepsRecord(plan.map((s) => pending(s)));
   persist(true);
+  // Finishing holds no slot: a run queued behind this one may start now.
+  void pumpRunQueue();
   const release = await takeFinishRound({
     onWait: (running) => {
       pushProgress(run, RUNNER_STEP.finishStepsWaiting(running, MAX_FINISH_ROUNDS));
