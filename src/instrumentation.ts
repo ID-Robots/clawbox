@@ -888,6 +888,17 @@ export async function register() {
     console.error('[instrumentation] Could not arm the scheduled-job alerts:', err instanceof Error ? err.message : err)
   }
   try {
+    // The per-agent spending caps' 80% notice (src/lib/agent-spend-caps-server.ts):
+    // every five minutes, and only while the owner has set a cap, the capped
+    // agents' spend is read and the owner told once per period. The 100% stop
+    // itself is the runtimes' spend-cap plugins, at each model call.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const spendCaps = require('./lib/agent-spend-caps-server')
+    spendCaps.startSpendCapSweep()
+  } catch (err) {
+    console.error('[instrumentation] Could not arm the spending-cap notices:', err instanceof Error ? err.message : err)
+  }
+  try {
     // The weekly update check (src/lib/update-notice.ts): Monday ~10:00 on the
     // box's clock, the updater's own check, and ONE notice per new version —
     // Telegram with an Update button, or the desktop when no bot is connected.

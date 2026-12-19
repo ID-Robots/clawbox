@@ -1,0 +1,7 @@
+{
+  "id": "clawbox-spend-cap",
+  "name": "ClawBox spend caps",
+  "description": "Refuses an agent's model calls once it reaches a spending cap the owner set in ClawBox.",
+  "activation": { "onStartup": true },
+  "configSchema": { "type": "object", "additionalProperties": false }
+}
