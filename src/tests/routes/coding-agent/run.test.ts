@@ -51,7 +51,7 @@ vi.mock("@/lib/local-ai-runtime", async () => ({
 }));
 
 // A hand-off from the local chat model (local-handoff.ts, tested there): not unless a case says so.
-const handoff = vi.hoisted(() => ({ chatOnLocalModel: vi.fn(), settleLocalHandoff: vi.fn(), holdForOwner: vi.fn(), takeTurnNote: vi.fn() }));
+const handoff = vi.hoisted(() => ({ chatOnLocalModel: vi.fn(), settleLocalHandoff: vi.fn(), holdForOwner: vi.fn(), takeTurnNote: vi.fn(), localModelOnBox: vi.fn() }));
 vi.mock("@/lib/local-handoff", () => handoff);
 
 const MCP_TOKEN = "mcp-bearer-token-for-the-agent-0123456789";
@@ -92,6 +92,7 @@ beforeEach(async () => {
   handoff.chatOnLocalModel.mockResolvedValue(false);
   handoff.holdForOwner.mockResolvedValue(null);
   handoff.takeTurnNote.mockResolvedValue(null);
+  handoff.localModelOnBox.mockResolvedValue(false);
   startOrQueueRun.mockImplementation(async (input: unknown) => ({ run: await startRun(input), queued: false }));
   const lib = await import("@/lib/coding-agent");
   CodingAgentError = lib.CodingAgentError;
@@ -198,6 +199,8 @@ describe("a hand-off from the local chat model (TASK-3583)", () => {
       const { takeTurnNote } = await vi.importActual<typeof import("@/lib/local-handoff")>("@/lib/local-handoff");
       handoff.takeTurnNote.mockImplementation(takeTurnNote);
       handoff.holdForOwner.mockResolvedValue(CARD);
+      // A box with the on-device model, where any turn could be a local one.
+      handoff.localModelOnBox.mockResolvedValue(true);
     });
     afterEach(() => {
       restoreRoot();
@@ -205,6 +208,7 @@ describe("a hand-off from the local chat model (TASK-3583)", () => {
     });
 
     it("raises the owner's card over a stale local:false note, even on a box whose chat is a cloud model", async () => {
+      handoff.localModelOnBox.mockResolvedValue(false);
       await plant(false, Date.now() - 30 * 60_000, "a1b2c3d4e5f60718");
       const res = await POST(req({ auth: "bearer", body: { task: TASK } }));
       expect(res.status).toBe(409);
@@ -225,8 +229,11 @@ describe("a hand-off from the local chat model (TASK-3583)", () => {
       expect(startRun).not.toHaveBeenCalled();
     });
 
-    it("raises it with no note at all, or one that cannot be read", async () => {
+    it("raises it with no note at all on a box with the on-device model, or with one that cannot be read", async () => {
       expect((await POST(req({ auth: "bearer", body: { task: TASK } }))).status).toBe(409);
+      // No note on a box without it: no turn there can be a local one (a caller that is no chat runtime).
+      handoff.localModelOnBox.mockResolvedValue(false);
+      expect((await POST(req({ auth: "bearer", body: { task: TASK } }))).status).toBe(202);
       await plant(false, Date.now(), "0011223344556677");
       const { turnNotesDir, turnNoteName } = await vi.importActual<typeof import("@/lib/local-handoff")>("@/lib/local-handoff");
       fs.writeFileSync(path.join(turnNotesDir(), `${turnNoteName(TASK)}.ffeeddccbbaa9988.json`), "{not json");

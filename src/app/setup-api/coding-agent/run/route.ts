@@ -11,7 +11,7 @@ import { pushPendingAction } from "@/lib/pending-actions";
 import { findChatOrigin, forgetRunChatOrigin, recordRunChatOrigin } from "@/lib/coding-agent-notify";
 import { chatOriginKey } from "@/lib/chat-tabs";
 import { standByLocalChatModelSoon } from "@/lib/local-ai-runtime";
-import { chatOnLocalModel, holdForOwner, settleLocalHandoff, takeTurnNote } from "@/lib/local-handoff";
+import { chatOnLocalModel, holdForOwner, localModelOnBox, settleLocalHandoff, takeTurnNote } from "@/lib/local-handoff";
 import { CODING_PROVIDERS, isCodingProvider } from "@/lib/coding-provider";
 
 export const dynamic = "force-dynamic";
@@ -126,15 +126,17 @@ export async function POST(request: Request) {
   const source = (await hasPersonSession(request)) ? "owner" : "agent";
   // The folder a hand-off made for this run: removed again when the run is refused (TASK-3614).
   let handoffFolder: string | null = null;
-  // Which model made the call (TASK-3660 P2): its runtime's note for this call, taken once. Null when
-  // there is none this call can trust; then the owner's guard below runs whatever the chat model is.
+  // Which model made the call (TASK-3660 P2): its runtime's note for this call, taken once. One that
+  // cannot be trusted ("untrusted") decides nothing, and the owner's guard below runs whatever the chat model is.
   const turnNote = source === "agent" ? await takeTurnNote(task) : null;
+  const noted = turnNote === "untrusted" ? null : turnNote;
+  const localTurn = source === "agent" && (noted ? noted.local : await chatOnLocalModel());
 
   // A hand-off from the on-device chat model (TASK-3583): a fresh folder when
   // it named no folder this box has, and a cloud provider, never its own
   // engine (src/lib/local-handoff.ts). A cloud model's call is untouched. Which
   // model made the call is the turn's own, from its runtime's note (TASK-3660 P2).
-  if (source === "agent" && (turnNote ? turnNote.local : await chatOnLocalModel())) {
+  if (localTurn) {
     // Named as startRun reads it: undefined, null and "" name nothing.
     const named = (value: unknown) => value !== undefined && value !== null && value !== "";
     // A provider this box does not have is refused, never swapped for an account the caller did not name.
@@ -186,8 +188,9 @@ export async function POST(request: Request) {
   // GUARD (TASK-3660): this turn's files would go to a cloud model from a folder (or a path the task
   // names) that already holds some. Nothing starts; the owner answers on the desktop card, and only that
   // answer starts it. After the owner's-stop hold: work the owner stopped is refused, never a card.
-  // Fails closed: only this call's own note saying a cloud model made it skips it (takeTurnNote).
-  if (source === "agent" && turnNote?.local !== false) {
+  // Fails closed: only this call's own note saying a cloud model made it skips it (takeTurnNote), or,
+  // for a call that left no note at all, a box where no turn can be on the on-device model.
+  if (source === "agent" && noted?.local !== false && (localTurn || turnNote !== null || await localModelOnBox())) {
     let held: Awaited<ReturnType<typeof holdForOwner>>;
     try {
       held = await holdForOwner({

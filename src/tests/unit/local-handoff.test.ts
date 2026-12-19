@@ -16,6 +16,14 @@ vi.mock("@/lib/openclaw-config", () => ({ readConfig: async () => openclaw.confi
 const hermes = vi.hoisted(() => ({ provider: null as string | null }));
 vi.mock("@/lib/hermes-config-yaml", () => ({ readHermesConfigValue: async (key: string) => (key === "model.provider" ? hermes.provider : null) }));
 vi.mock("@/lib/hermes-local-ai", () => ({ HERMES_LOCAL_PROVIDER: "clawlocal" }));
+// Local AI on llama.cpp, as the config store says it (llamacpp-server.ts, tested there).
+const localAi = vi.hoisted(() => ({ alias: null as string | null | Error }));
+vi.mock("@/lib/llamacpp-server", () => ({
+  getLocalAiConfigStoreAlias: () => {
+    if (localAi.alias instanceof Error) throw localAi.alias;
+    return localAi.alias;
+  },
+}));
 const lock = vi.hoisted(() => ({ on: false }));
 vi.mock("@/lib/feature-engine", () => ({ cloudAiLockOn: async () => lock.on }));
 const coding = vi.hoisted(() => ({
@@ -76,6 +84,7 @@ import {
   OWNER_CONFIRM_TEXT,
   pickHandoffProvider,
   settleLocalHandoff,
+  localModelOnBox,
   takeTurnNote,
   TURN_NOTE_TTL_MS,
   turnNoteName,
@@ -170,26 +179,27 @@ describe("which model answered the turn that called the tool (TASK-3660 P2)", ()
   it("fails closed: a stale, foreign or unreadable note decides nothing", async () => {
     // Stale: from a call long gone.
     leave("deepseek", Date.now() - TURN_NOTE_TTL_MS - 1);
-    expect(await takeTurnNote(TASK)).toBeNull();
+    expect(await takeTurnNote(TASK)).toBe("untrusted");
     expect(left()).toEqual([]);
     // Foreign: another session's call of the same task left a cloud note beside this call's own.
     leave("llamacpp", Date.now(), "0011223344556677");
     leave("deepseek", Date.now(), "8899aabbccddeeff");
-    expect(await takeTurnNote(TASK)).toBeNull();
+    expect(await takeTurnNote(TASK)).toBe("untrusted");
     // Left to go stale, so the other call fails closed too, whichever comes first.
-    expect(await takeTurnNote(TASK)).toBeNull();
+    expect(await takeTurnNote(TASK)).toBe("untrusted");
     expect(left()).toHaveLength(2);
     expect(await takeTurnNote(TASK, Date.now() + TURN_NOTE_TTL_MS + 1_000)).toBeNull();
     expect(left()).toEqual([]);
     // Lost: this call's own note was never written, another call's stale one is all there is.
     leave("deepseek", Date.now() - TURN_NOTE_TTL_MS - 60_000, "8899aabbccddeeff");
-    expect(await takeTurnNote(TASK)).toBeNull();
+    expect(await takeTurnNote(TASK)).toBe("untrusted");
     // Unreadable.
     fs.writeFileSync(path.join(turnNotesDir(), `${turnNoteName(TASK)}.ffeeddccbbaa9988.json`), "{not json");
-    expect(await takeTurnNote(TASK)).toBeNull();
+    expect(await takeTurnNote(TASK)).toBe("untrusted");
     // Two requests at once over one note: only one of them takes it.
     leave("deepseek");
-    expect(await Promise.all([takeTurnNote(TASK), takeTurnNote(TASK)])).toEqual(expect.arrayContaining([null, { local: false }]));
+    const both = await Promise.all([takeTurnNote(TASK), takeTurnNote(TASK)]);
+    expect(both.filter((n) => typeof n === "object" && n !== null)).toEqual([{ local: false }]);
     expect(left()).toEqual([]);
     // Other tasks' notes stay until they are stale.
     const other = path.join(turnNotesDir(), `${"0".repeat(32)}.0011223344556677.json`);
@@ -198,6 +208,17 @@ describe("which model answered the turn that called the tool (TASK-3660 P2)", ()
     expect(fs.existsSync(other)).toBe(true);
     await takeTurnNote(TASK, Date.now() + TURN_NOTE_TTL_MS + 1_000);
     expect(fs.existsSync(other)).toBe(false);
+  });
+
+  it("knows whether any turn on the box could be on the on-device model", async () => {
+    localAi.alias = null;
+    expect(await localModelOnBox()).toBe(false);
+    localAi.alias = "gemma4-e2b-it-q4_0";
+    expect(await localModelOnBox()).toBe(true);
+    // A store that cannot be read: it could be, so the guard runs.
+    localAi.alias = new Error("unreadable");
+    expect(await localModelOnBox()).toBe(true);
+    localAi.alias = null;
   });
 });
 

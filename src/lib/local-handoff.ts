@@ -31,7 +31,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "./runtime-path";
-import { resolveConfigRoot } from "@/lib/config-store";
+import { getAll, resolveConfigRoot } from "@/lib/config-store";
+import { getLocalAiConfigStoreAlias } from "@/lib/llamacpp-server";
 import { getActiveHarness } from "@/lib/harness";
 import { readConfig } from "@/lib/openclaw-config";
 import { readHermesConfigValue } from "@/lib/hermes-config-yaml";
@@ -75,13 +76,13 @@ export function turnNoteName(task: string): string {
 /**
  * The note the runtime left for this call, TAKEN: claimed by a rename, so no
  * two requests ever read the same note. It decides only when it is the one
- * fresh, readable note for the task. None, a stale or unreadable one, or
- * several — another session's call of the same task, a call whose own note was
- * lost beside another's — is null, and the owner's guard then runs (fails
+ * fresh, readable note for the task. A stale or unreadable one, or several —
+ * another session's call of the same task, a call whose own note was lost
+ * beside another's — is "untrusted", and the owner's guard then runs (fails
  * closed). Several are left to go stale, never taken: a request beside this
- * one must find them too, and fail closed as well.
+ * one must find them too, and fail closed as well. Null: no note at all.
  */
-export async function takeTurnNote(task: string, now = Date.now()): Promise<{ local: boolean } | null> {
+export async function takeTurnNote(task: string, now = Date.now()): Promise<{ local: boolean } | "untrusted" | null> {
   const dir = turnNotesDir();
   const stem = `${turnNoteName(task)}.`;
   let names: string[] = [];
@@ -98,21 +99,35 @@ export async function takeTurnNote(task: string, now = Date.now()): Promise<{ lo
     if (stat && now - stat.mtimeMs > TURN_NOTE_TTL_MS) await fs.promises.unlink(/* turbopackIgnore: true */ file).catch(() => {});
     else if (name.startsWith(stem) && name.endsWith(".json")) mine.push(file);
   }
-  if (mine.length !== 1) return null;
+  if (mine.length === 0) return null;
+  if (mine.length > 1) return "untrusted";
   const taken = path.join(dir, `.${path.basename(mine[0])}.${crypto.randomBytes(4).toString("hex")}.taken`);
   try {
     await fs.promises.rename(/* turbopackIgnore: true */ mine[0], taken);
   } catch {
     // Another request took it first: not this call's.
-    return null;
+    return "untrusted";
   }
   try {
     const parsed = JSON.parse(await fs.promises.readFile(/* turbopackIgnore: true */ taken, "utf8")) as { local?: unknown; at?: unknown };
-    return typeof parsed.local === "boolean" && typeof parsed.at === "number" && Math.abs(now - parsed.at) <= TURN_NOTE_TTL_MS ? { local: parsed.local } : null;
+    return typeof parsed.local === "boolean" && typeof parsed.at === "number" && Math.abs(now - parsed.at) <= TURN_NOTE_TTL_MS ? { local: parsed.local } : "untrusted";
   } catch {
-    return null;
+    return "untrusted";
   } finally {
     await fs.promises.unlink(/* turbopackIgnore: true */ taken).catch(() => {});
+  }
+}
+
+/**
+ * Could a turn on this box be on the on-device llama.cpp model at all — the box's chat or any
+ * agent's own? Not without Local AI on llama.cpp. A call that left no note on such a box faces the
+ * owner's guard (fails closed); on a box without it, it cannot be a local turn. Unreadable: it could.
+ */
+export async function localModelOnBox(): Promise<boolean> {
+  try {
+    return getLocalAiConfigStoreAlias(await getAll()) !== null;
+  } catch {
+    return true;
   }
 }
 
