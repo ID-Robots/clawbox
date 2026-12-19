@@ -184,7 +184,8 @@ async function snapshot(id: string, origin: string, work: DelegatedWork & { star
       const names = Object.keys(data).filter((name) => name.startsWith(DELEGATED_STEP_KEY_PREFIX));
       // Oldest first past the cap: a completed run's record goes at its finish; a failed one's waits for its resume.
       for (const name of names.slice(0, Math.max(0, names.length - MAX_DELEGATED_STEP_RECORDS + 1))) delete data[name];
-      data[`${DELEGATED_STEP_KEY_PREFIX}${id}`] = JSON.stringify({ origin, step });
+      // Checked again at the write: CodeQL does not follow noteDelegatedStep's check across the timer.
+      if (WORK_ID_RE.test(id)) data[`${DELEGATED_STEP_KEY_PREFIX}${id}`] = JSON.stringify({ origin, step });
     });
   } catch (err) {
     console.warn("[coding-agent] could not note the step %s was delegated from: %s", id, err instanceof Error ? err.message : String(err));
