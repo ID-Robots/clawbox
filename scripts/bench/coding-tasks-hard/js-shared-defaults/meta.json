@@ -1,0 +1,7 @@
+{
+  "id": "js-shared-defaults",
+  "title": "Reports leak settings into each other: the symptom is in the report, the cause in a helper",
+  "stack": "node",
+  "size": "M",
+  "kind": "bugfix-cross-module"
+}

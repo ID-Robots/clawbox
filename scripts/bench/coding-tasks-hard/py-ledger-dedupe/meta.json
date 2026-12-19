@@ -1,0 +1,7 @@
+{
+  "id": "py-ledger-dedupe",
+  "title": "Misleading bug report: the suggested quick fix breaks a hidden invariant",
+  "stack": "python",
+  "size": "M",
+  "kind": "bugfix-misleading"
+}

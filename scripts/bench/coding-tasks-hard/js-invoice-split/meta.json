@@ -1,0 +1,7 @@
+{
+  "id": "js-invoice-split",
+  "title": "Refactor one module into four with a byte-identical public API",
+  "stack": "node",
+  "size": "M",
+  "kind": "refactor"
+}

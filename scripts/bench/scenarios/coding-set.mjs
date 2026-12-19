@@ -21,7 +21,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { stopRun } from "./coding-agent.mjs";
-import { TASKS_DIR, copyProject, diffTrees, loadTasks, runCheck, summarize, taskRow } from "../lib/coding-set.mjs";
+import { copyProject, diffTrees, loadTasks, runCheck, summarize, taskRow, taskSetDir } from "../lib/coding-set.mjs";
 
 export const id = "coding-set";
 export const title = "Coding agent task set";
@@ -47,7 +47,9 @@ export async function run(ctx) {
   const sleep = ctx.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   const pollMs = ctx.pollMs ?? POLL_MS;
 
-  const tasks = loadTasks(ctx.tasksDir ?? TASKS_DIR, opts.tasks ?? null);
+  // --task-set: which folder of tasks (default coding-tasks/, hard coding-tasks-hard/).
+  const taskSet = opts.taskSet ?? "default";
+  const tasks = loadTasks(ctx.tasksDir ?? taskSetDir(taskSet), opts.tasks ?? null);
   const status = await client.http("/setup-api/coding-agent/status", { timeoutMs: 30_000 });
   if (!status.ok || !status.json) return { skipped: `coding-agent/status answered ${status.status}${status.error ? " " + status.error : ""}`, metrics: {} };
   const st = status.json;
@@ -96,7 +98,7 @@ export async function run(ctx) {
     timed_out: { value: summary.timedOut, unit: "", dir: "lower", label: "tasks stopped at the deadline (not scored)" },
     total_tokens: { value: summary.totalTokens, unit: "", dir: "lower", label: "tokens over every task, review passes included (not scored)" },
   };
-  return { metrics, details: { label: opts.label ?? "", parallel, reviewPass: st.reviewPass === true, tasks: done, summary } };
+  return { metrics, details: { label: opts.label ?? "", taskSet, parallel, reviewPass: st.reviewPass === true, tasks: done, summary } };
 }
 
 /** Runs, folders and checks in flight, so an interrupt (Ctrl-C) can end them too. */

@@ -1,0 +1,7 @@
+{
+  "id": "js-ttl-cache-tests",
+  "title": "Fix two cache bugs and write the tests the thin suite misses (scored against mutants)",
+  "stack": "node",
+  "size": "M",
+  "kind": "tests"
+}

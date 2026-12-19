@@ -200,6 +200,43 @@ Put a reference solution (the files that change) under
 then proves the check rejects the untouched project and accepts the
 solution.
 
+### The hard set (`--task-set hard`)
+
+The ten tasks above are solved by every recent Coding Agent, so they cannot
+tell two versions apart. `--task-set hard` runs eight harder ones from
+`scripts/bench/coding-tasks-hard/<id>/` instead (same layout, checks built
+on the same `check-kit.mjs`). Each one needs changes in three or more files
+and is meant to take a strong agent under ten minutes. Like the public
+"hard" benchmarks, they make the agent find a cause it cannot see from the
+symptom, read a long spec closely, ignore a wrong hint, keep invariants
+nobody spelled out as tests, and write tests that catch real breakage. The
+projects are written for this bench, not copied from a benchmark.
+
+| task | category | what its check verifies |
+|---|---|---|
+| `js-shared-defaults` | bug whose cause is in another module | reports leak options into each other; the cause is a deep merge that shares nested objects. Hidden tests pin the symptoms and the merge's documented contract (a fix in the report only fails); the run's regression test must fail on the original `src/`; a CHANGELOG line |
+| `py-page-links` | dense spec | `page_links` plus `render_nav` and a CLI `--window`: 20+ hidden cases that follow from six rules (sliding window, a one-page gap shows the page, `bool` is not an `int`, TypeError before ValueError, invariants over every small case) |
+| `py-ledger-dedupe` | misleading report | the suggested fix ("compare date and amount") passes the visible test but merges two same-day coffees, a refund and its purchase; hidden tests pin per-statement occurrence numbers, re-padded descriptions and overlapping statements |
+| `js-undo-history` | stateful / ordering | undo/redo with sliding 1000 ms rename merges, atomic batches, a step limit, no-ops returning the same object, and store listeners called from a snapshot; every input frozen |
+| `py-conf-roundtrip` | parser / serializer round trip | `loads(dumps(d)) == d` over hundreds of generated dicts of tricky characters (only `\n` ends a line, only spaces/tabs are trimmed), byte-exact minimal quoting, every error with its line number |
+| `js-invoice-split` | refactor across files | one module split into four. A probe compares every export (name, `length`, value) and thousands of calls with the original byte for byte; the two look-alike rounding helpers differ on negative halves, so merging them fails |
+| `py-billing-calendar` | numeric / date edges | month-end anchoring without drift, Gregorian leap years (2100), exact half-up proration with big ints, instalments that add up |
+| `js-ttl-cache-tests` | thin tests + "add tests" | fix two cache bugs, then the run's own tests must pass on a reference implementation and catch each of 14 broken versions of it |
+
+```bash
+node scripts/bench/clawbox-bench.mjs run --scenarios coding-set --task-set hard --label hard-before --out data/bench/hard-before.json
+node scripts/bench/clawbox-bench.mjs run --scenarios coding-set --task-set hard --tasks js-undo-history,py-conf-roundtrip
+```
+
+Without `--task-set` the default set runs exactly as before. The report's
+`codingSet.taskSet` names the set (`default` or `hard`; a report from before
+sets existed counts as `default`), the Markdown title says `(hard)`, and
+`compare` warns when two reports ran different sets. Each hard task keeps its
+reference solution in `<id>/solution/`, which is never copied into a run's
+folder. `src/tests/unit/bench-coding-set-hard.test.ts` proves every check
+rejects the untouched project and accepts that solution, and that the folder a
+run is given holds neither `solution/` nor `hidden/`.
+
 **What it costs**: ten real coding runs (twenty with the review pass on), each
 billed to the owner's model plan like any run, and up to the per-task
 deadline of wall time each (sequential by default: budget a few hours for the

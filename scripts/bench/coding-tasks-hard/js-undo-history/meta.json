@@ -1,0 +1,7 @@
+{
+  "id": "js-undo-history",
+  "title": "Stateful: undo/redo history with coalescing, batches, a limit and store notifications",
+  "stack": "node",
+  "size": "M",
+  "kind": "feature-stateful"
+}

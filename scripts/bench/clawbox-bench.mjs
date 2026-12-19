@@ -5,7 +5,7 @@
 // shows its desktop, so an update can be scored before and after.
 //
 //   node scripts/bench/clawbox-bench.mjs run [--out file] [--scenarios a,b] [--runs n] [--quick]
-//   node scripts/bench/clawbox-bench.mjs run --scenarios coding-set [--tasks a,b] [--parallel n] [--task-timeout min] [--provider id] [--model id] [--label text]
+//   node scripts/bench/clawbox-bench.mjs run --scenarios coding-set [--task-set hard] [--tasks a,b] [--parallel n] [--task-timeout min] [--provider id] [--model id] [--label text]
 //   node scripts/bench/clawbox-bench.mjs compare before.json after.json
 //   node scripts/bench/clawbox-bench.mjs history [dir]     every report in data/bench, oldest first
 //   node scripts/bench/clawbox-bench.mjs list
@@ -19,7 +19,8 @@
 //          --scenarios <ids> (comma list, default every scenario), --quick
 //          (shorter windows, no coding run), --label <text>.
 //          The coding task set (`coding-set`) is opt-in: it runs only when
-//          named, with --tasks <ids> (default every task), --parallel <n>
+//          named, with --task-set <name> (default: coding-tasks/; hard:
+//          coding-tasks-hard/), --tasks <ids> (default every task of the set), --parallel <n>
 //          (default 1, capped at the box's maxParallelRuns) and --task-timeout
 //          <minutes> (default per task: meta.json, else by size), --provider <id>
 //          and --model <id> (the run's own override; default the box's choice);
@@ -37,7 +38,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createClient } from "./lib/client.mjs";
 import { scoreArea, overallScore, compareReports, median } from "./lib/score.mjs";
-import { codingSetCompareLines, codingSetMarkdown, codingSetSection, compareCodingSets, loadTasks } from "./lib/coding-set.mjs";
+import { codingSetCompareLines, codingSetMarkdown, codingSetSection, compareCodingSets, loadTasks, taskSetDir } from "./lib/coding-set.mjs";
 import * as host from "./lib/host.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -57,6 +58,7 @@ const opts = {
   runs: Math.max(1, Number(opt("--runs", 1))),
   scenarios: opt("--scenarios", null),
   label: opt("--label", ""),
+  taskSet: opt("--task-set", null),
   tasks: opt("--tasks", null),
   parallel: Math.max(1, Number(opt("--parallel", 1)) || 1),
   taskTimeoutMin: Number(opt("--task-timeout", 0)) || null,
@@ -273,8 +275,9 @@ async function main() {
   } else {
     scenarios = scenarios.filter((s) => !s.optIn);
   }
-  // A typo in --tasks fails here, before anything on the box is touched.
-  if (scenarios.some((s) => s.id === "coding-set")) loadTasks(undefined, opts.tasks);
+  // A typo in --task-set or --tasks fails here, before anything on the box is touched.
+  if (opts.taskSet !== null && !scenarios.some((s) => s.id === "coding-set")) throw new Error("--task-set needs --scenarios coding-set");
+  if (scenarios.some((s) => s.id === "coding-set")) loadTasks(taskSetDir(opts.taskSet), opts.tasks);
   const log = (m) => console.log(m);
   const client = await createClient(opts);
   try {

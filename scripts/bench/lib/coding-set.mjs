@@ -14,6 +14,16 @@ import { median } from "./score.mjs";
 
 export const TASKS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "coding-tasks");
 
+/** The task sets `--task-set` can name; without it, `default` (coding-tasks/). */
+export const TASK_SETS = { default: TASKS_DIR, hard: path.resolve(TASKS_DIR, "..", "coding-tasks-hard") };
+
+/** The folder of task set `name` (null/undefined: the default set); an unknown name throws. */
+export function taskSetDir(name) {
+  const key = name ?? "default";
+  if (!Object.hasOwn(TASK_SETS, key)) throw new Error(`unknown coding task set: ${key} (have: ${Object.keys(TASK_SETS).join(", ")})`);
+  return TASK_SETS[key];
+}
+
 /** What a run or the box may add to a folder that is not the project's (the box draws the favicons). */
 export const IGNORED_NAMES = new Set([".git", ".clawbox", ".claude", "node_modules", "__pycache__", ".pytest_cache", "favicon.png", "favicon.ico"]);
 
@@ -369,7 +379,7 @@ export function byTask(rows) {
 export function codingSetSection(detailsList, label = "") {
   const passes = (detailsList ?? []).filter((d) => d && Array.isArray(d.tasks));
   const rows = passes.flatMap((d, i) => d.tasks.map((r) => ({ ...r, pass: i + 1 })));
-  return { label, passes: passes.length, parallel: passes[0]?.parallel ?? 1, reviewPass: passes[0]?.reviewPass ?? null, summary: summarize(rows), perTask: byTask(rows), tasks: rows };
+  return { label, taskSet: passes[0]?.taskSet ?? "default", passes: passes.length, parallel: passes[0]?.parallel ?? 1, reviewPass: passes[0]?.reviewPass ?? null, summary: summarize(rows), perTask: byTask(rows), tasks: rows };
 }
 
 const pctChange = (a, b) => (typeof a === "number" && typeof b === "number" && a !== 0 ? Math.round(((b - a) / Math.abs(a)) * 1000) / 10 : null);
@@ -406,6 +416,9 @@ export function compareCodingSets(a, b) {
     summary: {
       before: sa,
       after: sb,
+      // A report from before task sets existed ran the default set.
+      taskSetBefore: a ? a.taskSet ?? "default" : null,
+      taskSetAfter: b ? b.taskSet ?? "default" : null,
       tasksBefore: ta.size,
       tasksAfter: tb.size,
       common: { tasks: both.length, acceptedBefore: both.filter((t) => t.before.accepted === t.before.runs).length, acceptedAfter: both.filter((t) => t.after.accepted === t.after.runs).length },
@@ -439,7 +452,7 @@ export function codingSetMarkdown(report) {
   const s = cs.summary;
   const models = [...new Set(cs.tasks.filter((r) => r.provider || r.model).map((r) => `${r.provider ?? "?"}/${r.model ?? "default"}`))];
   const lines = [
-    `# Coding task set${cs.label ? ` — ${cell(cs.label)}` : ""}`,
+    `# Coding task set${cs.taskSet && cs.taskSet !== "default" ? ` (${cell(cs.taskSet)})` : ""}${cs.label ? ` — ${cell(cs.label)}` : ""}`,
     "",
     `Commit ${report.box?.clawboxCommit ?? "?"} on ${report.box?.clawboxBranch ?? "?"}, started ${report.startedAt ?? "?"}, ${cs.passes} pass${cs.passes === 1 ? "" : "es"}, ${cs.parallel ?? 1} at a time, review pass ${cs.reviewPass === true ? "on" : cs.reviewPass === false ? "off" : "?"}${models.length ? `, model ${cell(models.join(", "))}` : ""}.`,
     "",
@@ -464,6 +477,7 @@ export function codingSetCompareLines(cmp) {
     "",
     "coding task set",
     `accepted ${s.before.acceptedText} → ${s.after.acceptedText}   median wall ${fmtMs(s.before.medianWallMs)} → ${fmtMs(s.after.medianWallMs)}${s.medianWallPct !== null ? ` (${s.medianWallPct > 0 ? "+" : ""}${s.medianWallPct}%)` : ""}   tokens ${fmtTokens(s.before.totalTokens)} → ${fmtTokens(s.after.totalTokens)}${s.totalTokensPct !== null ? ` (${s.totalTokensPct > 0 ? "+" : ""}${s.totalTokensPct}%)` : ""}`,
+    ...(s.taskSetBefore && s.taskSetAfter && s.taskSetBefore !== s.taskSetAfter ? [`different task sets (${s.taskSetBefore} → ${s.taskSetAfter}): the totals are not comparable`] : []),
     ...(!s.tasksBefore || !s.tasksAfter
       ? [`the ${!s.tasksBefore ? "before" : "after"} report has no coding task set`]
       : s.common.tasks !== s.tasksBefore || s.common.tasks !== s.tasksAfter

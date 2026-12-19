@@ -1,0 +1,7 @@
+{
+  "id": "py-billing-calendar",
+  "title": "Calendar math, rounding and money in cents for a billing schedule",
+  "stack": "python",
+  "size": "M",
+  "kind": "bugfix-numeric"
+}

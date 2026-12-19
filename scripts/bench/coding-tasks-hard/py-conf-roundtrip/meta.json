@@ -1,0 +1,7 @@
+{
+  "id": "py-conf-roundtrip",
+  "title": "Parser and serializer round trip with quoting and escapes",
+  "stack": "python",
+  "size": "M",
+  "kind": "bugfix-roundtrip"
+}

@@ -1,0 +1,7 @@
+{
+  "id": "py-page-links",
+  "title": "Dense spec: page navigation with sliding window and gaps",
+  "stack": "python",
+  "size": "M",
+  "kind": "feature-dense-spec"
+}
