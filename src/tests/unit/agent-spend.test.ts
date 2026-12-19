@@ -375,6 +375,24 @@ describe("readAgentSpend", () => {
     expect(runtime).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a runtime's stand-in for the gate's brief wait after the other runtime was read", async () => {
+    const { deps, advance } = fakeDeps("hermes", (req) => Object.fromEntries(req.windows.map((w) => [w.key, win([raw("main", "anthropic", "claude-haiku-5-5", 1_000_000, 0)])])));
+    let calls = 0;
+    const { readAgentSpend } = createAgentSpendReader({
+      ...deps,
+      // OpenClaw's first reading answers; every later one runs past the gate's wait.
+      runScan: (req) => (++calls === 1 ? deps.runScan(req) : new Promise(() => {})),
+    });
+    // The OpenClaw plugin's gate reads OpenClaw while the switch still says Hermes.
+    const first = await readAgentSpend({ runtime: "openclaw", maxAgeMs: 10_000, waitMs: 5 });
+    expect(first.runtime).toBe("openclaw");
+    advance(60_000);
+    // The card or the sweep reads the active runtime in between.
+    expect((await readAgentSpend()).runtime).toBe("hermes");
+    const hung = (p: Promise<unknown>) => Promise.race([p, new Promise((r) => setTimeout(() => r("still waiting"), 100))]);
+    expect(await hung(readAgentSpend({ runtime: "openclaw", maxAgeMs: 10_000, waitMs: 5 }))).toBe(first);
+  });
+
   it("Hermes: `default` is listed even before it has a state database", async () => {
     const { deps, requests } = fakeDeps("hermes", () => ({}));
     const report = await createAgentSpendReader(deps).readAgentSpend();

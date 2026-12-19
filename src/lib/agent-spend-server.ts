@@ -193,7 +193,12 @@ function monthSoFar(prev: SpendReport | null, runtime: SpendRuntime, periods: Sp
 }
 
 interface ReaderState {
-  last: SpendReport | null;
+  /**
+   * The last reading of each runtime: the gate reads the runtime whose plugin
+   * asks, so a read of the other one (the card, the sweep, during a switch)
+   * must not take its stand-in away.
+   */
+  last: Partial<Record<SpendRuntime, SpendReport>>;
   /** The reading in flight, and the runtime and day it was started for. */
   pending: { key: string; report: Promise<SpendReport> } | null;
   /** OpenClaw: this month's days before today, read once per day. */
@@ -218,7 +223,7 @@ export interface ReadAgentSpendOptions {
 }
 
 export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
-  const state: ReaderState = { last: null, pending: null, before: null };
+  const state: ReaderState = { last: {}, pending: null, before: null };
 
   async function measure(runtime: SpendRuntime, nowMs: number): Promise<SpendReport> {
     const periods = spendPeriods(nowMs, validTimeZone(deps.timeZone()));
@@ -287,7 +292,7 @@ export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
     if (state.pending?.key === key) return state.pending.report;
     const before = state.pending?.report.catch(() => undefined) ?? Promise.resolve(undefined);
     const report = before.then(() => measure(runtime, Math.max(nowMs, deps.now()))).then((r) => {
-      state.last = r;
+      state.last[runtime] = r;
       return r;
     });
     const entry = { key, report };
@@ -308,14 +313,15 @@ export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
     const runtime = opts.runtime ?? await deps.runtime();
     const periods = spendPeriods(nowMs, validTimeZone(deps.timeZone()));
     const day = periods.day;
-    const last = state.last && state.last.runtime === runtime && state.last.day === day ? state.last : null;
+    const prev = state.last[runtime] ?? null;
+    const last = prev && prev.runtime === runtime && prev.day === day ? prev : null;
     if (last && nowMs - last.measuredAt <= maxAgeMs) return last;
     const fresh = refresh(runtime, day, nowMs);
     // A day's first reading (on OpenClaw it reads the month's earlier days
     // too) can outlast the gate's wait, and the plugins let a call go once
     // they stop waiting: meanwhile the previous day's reading of the same
     // month stands in, so a monthly cap already reached holds past midnight.
-    const standIn = last ?? (opts.waitMs === undefined ? null : monthSoFar(state.last, runtime, periods));
+    const standIn = last ?? (opts.waitMs === undefined ? null : monthSoFar(prev, runtime, periods));
     if (opts.waitMs === undefined || !standIn) return fresh;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const stale = new Promise<SpendReport>((resolve) => {
