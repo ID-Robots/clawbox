@@ -191,6 +191,27 @@ describe("proofDiff", () => {
     }
   });
 
+  it("keeps the last listed commit when its subject is empty: a capped list is still at least 50", async () => {
+    // 51 commits: the oldest, one with no message (the 50th listed), then 49 more.
+    const from = git(repo, "rev-parse", "--short", "HEAD~1");
+    git(repo, "commit", "--quiet", "--allow-empty", "--allow-empty-message", "-m", "");
+    for (let n = 1; n < MAX_PROOF_COMMITS; n += 1) git(repo, "commit", "--quiet", "--allow-empty", "-m", `empty ${n}`);
+    const real = vi.mocked(runChild).getMockImplementation()!;
+    vi.mocked(runChild).mockImplementation((bin, args, opts) => (args.includes("rev-list")
+      ? Promise.resolve({ code: 128, stdout: "", stderr: "", signal: null, timedOut: false, startFailed: false, startError: null })
+      : real(bin, args, opts)));
+    try {
+      const diff = await proofDiff({ base: from, directory: repo });
+      if ("status" in diff) throw new Error(diff.reason);
+      expect(diff.commits).toHaveLength(MAX_PROOF_COMMITS);
+      expect(diff.commits[MAX_PROOF_COMMITS - 1]).toEqual({ sha: git(repo, "rev-parse", "--short", `HEAD~${MAX_PROOF_COMMITS - 1}`), subject: "" });
+      expect(diff.commitCount).toBe(MAX_PROOF_COMMITS);
+      expect(diff.reason).toBe(`git could not count the run's commits: at least ${MAX_PROOF_COMMITS}`);
+    } finally {
+      vi.mocked(runChild).mockImplementation(real);
+    }
+  });
+
   it("is missing, with the reason, where there is nothing to compare", async () => {
     expect(await proofDiff({ base: null, directory: repo })).toEqual({ status: "missing", reason: expect.stringContaining("commit the run started from is not known") });
     expect(await proofDiff({ base: start, directory: repo, multiFolder: true })).toEqual({ status: "missing", reason: expect.stringContaining("multi-folder") });

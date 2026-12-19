@@ -268,7 +268,7 @@ export async function proofDiff(source: ProofDiffSource): Promise<Exclude<ProofP
       if (!m) continue;
       files.push({ path: m[3], added: m[1] === "-" ? 0 : Number(m[1]), removed: m[2] === "-" ? 0 : Number(m[2]) });
     }
-    const commits: ProofCommit[] = log.code !== 0 ? [] : log.stdout.split("\n").map((l) => l.split("\t")).filter((p) => p.length >= 2 && /^[0-9a-f]{4,64}$/.test(p[0])).map(([sha, ...rest]) => ({ sha, subject: rest.join("\t").slice(0, 300) }));
+    const commits: ProofCommit[] = log.code !== 0 ? [] : log.stdout.split("\n").map((l) => l.split("\t")).filter((p) => /^[0-9a-f]{4,64}$/.test(p[0])).map(([sha, ...rest]) => ({ sha, subject: rest.join("\t").slice(0, 300) }));
     // A count git could not give is the listed commits only where the list is whole; else the pack says so.
     const listed = log.code === 0;
     const exact = counted.code === 0 && /^\d+$/.test(counted.stdout.trim());
