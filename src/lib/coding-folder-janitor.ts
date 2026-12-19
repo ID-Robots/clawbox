@@ -57,7 +57,7 @@ import os from "os";
 import path from "./runtime-path";
 import { CONFIG_ROOT, DATA_DIR, get as configGet, set as configSet } from "./config-store";
 import { getDefaultDirectory, listRuns, markRunWorktreesRemoved, onRunSettled, projectDirectoryOf, type CodingRun } from "./coding-agent";
-import { isHeld } from "./coding-agent-status";
+import { isHeld, type CodingRunStatus } from "./coding-agent-status";
 import { listBoards } from "./coding-team-board";
 import { isSettledTeamStatus } from "./coding-team-status";
 import { gitIn, isGeneratedArtifact, withDirLock } from "./coding-team-worktree";
@@ -337,6 +337,11 @@ function knownProjectDirs(): Set<string> {
   return known;
 }
 
+/** A run that holds its folders: a held one, or one whose finish steps are running in them (TASK-3760). */
+function inUse(status: CodingRunStatus): boolean {
+  return isHeld(status) || status === "finishing";
+}
+
 function safeRuns(): CodingRun[] {
   try {
     return listRuns(Number.MAX_SAFE_INTEGER);
@@ -388,7 +393,7 @@ async function passContext(projectFolder: string, settings: JanitorSettings, now
   const runBases = new Map<string, string>();
   for (const run of safeRuns()) {
     if (run.worktree?.path && run.worktree.base) runBases.set(path.resolve(run.worktree.path), run.worktree.base);
-    const held = isHeld(run.status);
+    const held = inUse(run.status);
     if (!held && !run.leftover) continue;
     const label = `${run.leftover && !held ? "a process left by run" : `${run.status} run`} ${run.id}`;
     if (typeof run.directory === "string" && run.directory) live.push({ path: path.resolve(run.directory), why: "live_run", label });
@@ -1000,7 +1005,7 @@ function stillFree(p: string): JanitorKeepReason | null {
   const real = realOr(p);
   if (runStartingIn(real)) return "busy";
   for (const run of safeRuns()) {
-    if (!isHeld(run.status) && !run.leftover) continue;
+    if (!inUse(run.status) && !run.leftover) continue;
     for (const d of [run.directory, run.worktree && !run.worktree.removed ? run.worktree.path : null]) {
       if (typeof d !== "string" || !d) continue;
       const lp = realOr(d);
@@ -1252,9 +1257,12 @@ function rearm(): void {
  * folder is that person's ~/Projects, and their idle worktrees and second
  * clones are theirs.
  */
-export function mayArm(home = process.env.HOME, serviceHome = process.env.CLAWBOX_HOME_DIR): boolean {
+export function mayArm(home = process.env.HOME, serviceHome = process.env.CLAWBOX_HOME_DIR, underSystemd = !!process.env.INVOCATION_ID): boolean {
   if (!home) return false;
-  return home === CLAWBOX_ACCOUNT_HOME || home === serviceHome;
+  if (home === CLAWBOX_ACCOUNT_HOME) return true;
+  // The installed service only: systemd sets INVOCATION_ID for every unit it
+  // starts, and a dev shell that copied CLAWBOX_HOME_DIR from the unit has none.
+  return underSystemd && !!serviceHome && home === serviceHome;
 }
 
 /**

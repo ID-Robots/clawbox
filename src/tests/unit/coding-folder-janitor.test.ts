@@ -347,7 +347,7 @@ describe("what is kept, and why", () => {
     expect(entryFor(await janitor.planJanitorPass(), wt)).toMatchObject({ action: "remove" });
   });
 
-  it.each(["running", "paused", "queued", "draft"])("keeps a worktree a %s run is working in", async (status) => {
+  it.each(["running", "paused", "queued", "draft", "finishing"])("keeps a worktree a %s run is working in", async (status) => {
     const alpha = makeRepo("alpha");
     const wt = path.join(alpha, ".clawbox", "worktrees", "run-live1234");
     git(alpha, "worktree", "add", "-q", "-b", "clawbox/run-live1234", wt);
@@ -475,6 +475,17 @@ describe("what is kept, and why", () => {
     expect(fs.existsSync(wt)).toBe(true);
   });
 
+  it("keeps a tree whose run's finish steps started after the plan was made", async () => {
+    const alpha = makeRepo("alpha");
+    const wt = path.join(projects, "alpha-finishing");
+    git(alpha, "worktree", "add", "-q", "-b", "finishing", wt);
+    age(wt, 30);
+    stores.laterRuns = { after: 2, runs: [{ id: "run-fin12345", status: "finishing", directory: wt }] };
+    const result = await janitor.runJanitorPass({ trigger: "manual" });
+    expect(result.removed).toBe(0);
+    expect(fs.existsSync(wt)).toBe(true);
+  });
+
   it("does not make a folder look used by looking at it", async () => {
     const alpha = makeRepo("alpha");
     const wt = path.join(projects, "alpha-dirty");
@@ -539,9 +550,10 @@ describe("the pass itself", () => {
 describe("only on the device's own account or its installed service", () => {
   let restoreHomeDir: () => void;
   beforeEach(() => {
-    restoreHomeDir = saveEnv("CLAWBOX_HOME_DIR");
+    restoreHomeDir = saveEnv("CLAWBOX_HOME_DIR", "INVOCATION_ID");
     // A run of this suite may itself inherit the service's env.
     delete process.env.CLAWBOX_HOME_DIR;
+    delete process.env.INVOCATION_ID;
   });
   afterEach(() => restoreHomeDir());
 
@@ -560,9 +572,13 @@ describe("only on the device's own account or its installed service", () => {
     expect(janitor.nextPassAt()).toBeNull();
   });
 
-  it("arms the daily pass as the installed service on the box's own user (CLAWBOX_HOME_DIR is HOME)", () => {
+  it("arms the daily pass as the installed service on the box's own user (CLAWBOX_HOME_DIR is HOME, started by systemd)", () => {
     const serviceHome = path.join(tmp, "box-user");
     process.env.CLAWBOX_HOME_DIR = serviceHome;
+    // A dev shell that copied the unit's CLAWBOX_HOME_DIR is no service: systemd's INVOCATION_ID is what says so.
+    expect(janitor.mayArm(serviceHome)).toBe(false);
+    expect(janitor.start({ home: serviceHome })).toBe(false);
+    process.env.INVOCATION_ID = "0123456789abcdef0123456789abcdef";
     expect(janitor.mayArm(serviceHome)).toBe(true);
     expect(janitor.start({ home: serviceHome })).toBe(true);
     expect(janitor.nextPassAt()).not.toBeNull();
