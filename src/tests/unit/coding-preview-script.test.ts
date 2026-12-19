@@ -21,8 +21,21 @@ const SCRIPT = path.resolve(__dirname, "../../../scripts/clawbox-preview.mjs");
 const started: ChildProcess[] = [];
 const dirs: string[] = [];
 
+/**
+ * Signal the preview's whole process group: the script, the `sh -c` it starts
+ * and the dummy server under that. `start()` spawns it detached, so the group
+ * is its own; killing only the script would leave the server listening.
+ */
+function killGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-child.pid!, signal);
+  } catch {
+    try { child.kill(signal); } catch { /* gone */ }
+  }
+}
+
 afterEach(() => {
-  for (const child of started.splice(0)) { try { child.kill("SIGKILL"); } catch { /* gone */ } }
+  for (const child of started.splice(0)) killGroup(child, "SIGKILL");
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -40,7 +53,8 @@ function project(files: Record<string, string>): string {
 interface Preview { child: ChildProcess; stdout: () => string; stderr: () => string }
 
 function start(dir: string, args: string[] = []): Preview {
-  const child = spawn(process.execPath, [SCRIPT, "--dir", dir, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+  // Detached: its own process group, which afterEach kills whole.
+  const child = spawn(process.execPath, [SCRIPT, "--dir", dir, ...args], { stdio: ["ignore", "pipe", "pipe"], detached: true });
   started.push(child);
   let out = "";
   let err = "";
@@ -94,7 +108,7 @@ it("serves the build output when the project builds one", async () => {
   const preview = start(dir, ["--ttl", "5"]);
   const [, url] = await waitFor(preview.stdout, /PREVIEW_URL (\S+)/);
   expect(await (await fetch(url)).text()).toContain("built");
-  preview.child.kill("SIGTERM");
+  killGroup(preview.child, "SIGTERM");
   await exited(preview.child);
 });
 
@@ -108,7 +122,7 @@ it("refuses to serve anything outside the folder", async () => {
   }
   // Its own files are still served — the containment is not a blanket refusal.
   expect((await fetch(`${url}secret.txt`)).status).toBe(200);
-  preview.child.kill("SIGTERM");
+  killGroup(preview.child, "SIGTERM");
   await exited(preview.child);
 });
 

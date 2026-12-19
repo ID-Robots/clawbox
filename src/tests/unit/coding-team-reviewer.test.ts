@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { TEAM_TASK_CHARS } from "@/lib/coding-agent";
-import { ANSWER_HEAD_CHARS, answerHead, FINAL_REVIEWER_BRIEF, MAX_NOTES_CHARS, MAX_REVIEW_FILES, parseVerdict, reviewerTask, REVIEWER_BRIEF, REVIEWER_NUDGE, SHELL_REVIEWER_BRIEF } from "@/lib/coding-team-reviewer";
+import { ANSWER_HEAD_CHARS, answerHead, FINAL_REVIEWER_BRIEF, MAX_NOTES_CHARS, MAX_REVIEW_FILES, parseVerdict, restsOnChecksOnly, reviewChecks, reviewerNudge, reviewerTask, REVIEWER_BRIEF, REVIEWER_NUDGE, SHELL_REVIEWER_BRIEF, withReviewChecks } from "@/lib/coding-team-reviewer";
 
 describe("parseVerdict", () => {
   it("reads a bare object, a fenced one, and one buried in prose", () => {
@@ -165,5 +165,173 @@ describe("the final reviewer's task", () => {
     expect(text.length).toBeLessThanOrEqual(TEAM_TASK_CHARS);
     // The digest keeps its full room beside the longest goal.
     expect(finalReviewRoom({ goal: "g".repeat(MAX_TASK_CHARS), ...where })).toBeGreaterThanOrEqual(MAX_DIGEST_CHARS);
+  });
+});
+
+/**
+ * TASK-3451: a task that holds acceptance checks has its reviewer judge them
+ * beside its verdict — one run, the reviewer IS the checker. The briefs are
+ * extended through a wrapper, so the constants are the briefs, byte for byte,
+ * for a task with no list; the answer is read with the checker's own parser.
+ */
+describe("a reviewer's acceptance checks (TASK-3451)", () => {
+  const checks = [
+    { id: "c1", text: "npm test passes", evidence: "test" as const, origin: "agent" as const },
+    { id: "c2", text: "index.html has a <title>", evidence: "file" as const, origin: "agent" as const },
+  ];
+
+  it("asks for a result and evidence per check only through the wrapper — the brief constants name no checks", () => {
+    for (const brief of [REVIEWER_BRIEF, SHELL_REVIEWER_BRIEF]) expect(brief).not.toMatch(/"checks"/);
+    const shell = withReviewChecks(SHELL_REVIEWER_BRIEF, true);
+    expect(shell.startsWith(`${SHELL_REVIEWER_BRIEF} `)).toBe(true);
+    expect(shell).toMatch(/run its test or its command, capture its screenshot/);
+    expect(shell).toMatch(/"checks": \[\{"id": "c1", "result": "pass" \| "fail" \| "unverified", "evidence"/);
+    expect(shell).toMatch(/A failed check rejects the task/);
+    const inPlace = withReviewChecks(REVIEWER_BRIEF, false);
+    expect(inPlace.startsWith(`${REVIEWER_BRIEF} `)).toBe(true);
+    expect(inPlace).toMatch(/answer unverified for a check that needs a run \(a test, a command, a screenshot\)/);
+    expect(inPlace).not.toMatch(/run its test/);
+    expect(reviewerNudge(false)).toBe(REVIEWER_NUDGE);
+    expect(reviewerNudge(true)).toMatch(/"checks": \[\{"id": "c1"/);
+  });
+
+  it("asks a reviewer in place to name its own findings apart from the checks, and reads a rejection as resting on checks only when it said so", () => {
+    expect(withReviewChecks(REVIEWER_BRIEF, false)).toMatch(/If you reject, add "findings": \["…"\] to the object too: each problem you found yourself, apart from the checks[\s\S]*or \[\] when your rejection rests only on checks\.$/);
+    expect(withReviewChecks(SHELL_REVIEWER_BRIEF, true)).not.toMatch(/"findings"/);
+    const said = (extra: Record<string, unknown>) => `Done.\n${JSON.stringify({ verdict: "rejected", notes: "n", ...extra, checks: [] })}`;
+    expect(restsOnChecksOnly(said({ findings: [] }))).toBe(true);
+    expect(restsOnChecksOnly(said({ findings: ["  "] }))).toBe(true);
+    expect(restsOnChecksOnly(said({ findings: ["the footer is gone"] }))).toBe(false);
+    expect(restsOnChecksOnly(said({ findings: "the footer is gone" }))).toBe(false);
+    expect(restsOnChecksOnly(said({ findings: [{ what: "the footer" }] }))).toBe(false);
+    // The shape before the list was asked for: not said, so not resting on checks alone.
+    expect(restsOnChecksOnly(said({}))).toBe(false);
+    expect(restsOnChecksOnly("no object at all")).toBe(false);
+  });
+
+  it("lists the checks in the task text before the worker's report — and a task with none reads as it always did", () => {
+    const base = { taskId: "t1", description: "Scaffold index.html", files: ["index.html"], report: "done", goal: "a site" };
+    expect(reviewerTask({ ...base, checks: [] })).toBe(reviewerTask(base));
+    const text = reviewerTask({ ...base, checks });
+    expect(text).toContain("Acceptance checks — this task is done when they hold; answer a result for each beside your verdict:\n- c1 (test): npm test passes\n- c2 (file): index.html has a <title>");
+    expect(text.indexOf("Acceptance checks")).toBeLessThan(text.indexOf("The worker's report"));
+    expect(reviewerTask({ ...base, report: "r".repeat(TEAM_TASK_CHARS), checks })).toContain("- c2 (file): index.html has a <title>");
+  });
+
+  it("gives the file lists what is left after the task, the goal and the checks: whole paths, and how many were left out", () => {
+    const five = [1, 2, 3].map((n) => ({ id: `c${n}`, text: `check ${n} must hold`, evidence: "file" as const, origin: "agent" as const }));
+    const paths = Array.from({ length: 40 }, (_, i) => `src/${"p".repeat(130)}/module-${String(i).padStart(2, "0")}.ts`);
+    const description = `${"d".repeat(150)} REQUIREMENT: keep the v1 API working. ${"d".repeat(1_000)}`;
+    const text = reviewerTask({ taskId: "t1", description, goal: `${"g".repeat(150)} GOAL-MARK ${"g".repeat(500)}`, files: paths, strayed: paths, report: "r", checks: five });
+    expect(text.length).toBeLessThanOrEqual(TEAM_TASK_CHARS);
+    // The task and the goal are not cut to make room for file lists.
+    expect(text).toContain("REQUIREMENT: keep the v1 API working.");
+    expect(text).toContain("GOAL-MARK");
+    for (const c of five) expect(text).toContain(`- ${c.id} (file): ${c.text}`);
+    // The lists end on whole paths, and say how many they left out.
+    const lines = text.split("\n").filter((l) => l.startsWith("- src/"));
+    expect(lines.every((l) => paths.includes(l.slice(2)))).toBe(true);
+    expect(text).toMatch(/- … and \d+ more/);
+  });
+
+  it("counts the paths outside the hint it left out from all of them, past the 40 it names at most", () => {
+    const five = [1, 2, 3].map((n) => ({ id: `c${n}`, text: `check ${n} must hold`, evidence: "file" as const, origin: "agent" as const }));
+    const files = Array.from({ length: 50 }, (_, i) => `src/${"p".repeat(130)}/module-${String(i).padStart(2, "0")}.ts`);
+    const strayed = Array.from({ length: 50 }, (_, i) => `lib/${"q".repeat(130)}/helper-${String(i).padStart(2, "0")}.ts`);
+    const text = reviewerTask({ taskId: "t1", description: "Add the helpers", goal: "a library", files, strayed, report: "r", checks: five });
+    expect(text.length).toBeLessThanOrEqual(TEAM_TASK_CHARS);
+    const named = (prefix: string, section: string) => section.split("\n").filter((l) => l.startsWith(`- ${prefix}/`)).length;
+    const filesPart = text.slice(text.indexOf("Files the worker changed:"), text.indexOf("Files outside the task's hint"));
+    const strayedPart = text.slice(text.indexOf("Files outside the task's hint"), text.indexOf("The worker's report"));
+    expect(named("lib", strayedPart)).toBeLessThan(50);
+    expect(filesPart).toContain(`- … and ${50 - named("src", filesPart)} more`);
+    expect(strayedPart).toContain(`- … and ${50 - named("lib", strayedPart)} more`);
+  });
+
+  it("keeps every check whole however long the file paths are: the final cut takes file lines or the report, never a check", () => {
+    const five = [1, 2, 3, 4, 5].map((n) => ({ id: `c${n}`, text: `check ${n} ${"t".repeat(285)} end${n}`, evidence: "command" as const, origin: "agent" as const }));
+    const long = (prefix: string, i: number) => `${prefix}/${"deep/".repeat(45)}file-${i}.ts`;
+    const text = reviewerTask({
+      taskId: "t1",
+      description: "d".repeat(6_000),
+      goal: "g".repeat(4_000),
+      files: Array.from({ length: 40 }, (_, i) => long("src", i)),
+      strayed: Array.from({ length: 40 }, (_, i) => long("lib", i)),
+      report: "r".repeat(3_000),
+      checks: five,
+    });
+    expect(text.length).toBeLessThanOrEqual(TEAM_TASK_CHARS);
+    for (const c of five) expect(text).toContain(`- ${c.id} (command): ${c.text}`);
+  });
+
+  it("keeps every check whole at the stored maxima: the description and the goal make room, never the checks", () => {
+    const five = [1, 2, 3, 4, 5].map((n) => ({ id: `c${n}`, text: `check ${n} ${"t".repeat(280)} end${n}`, evidence: "command" as const, origin: "agent" as const }));
+    const text = reviewerTask({
+      taskId: "t1",
+      description: "d".repeat(6_000),
+      goal: "g".repeat(4_000),
+      files: Array.from({ length: 50 }, (_, i) => `src/a/rather/long/path/to/module-${i}/index.ts`),
+      strayed: Array.from({ length: 40 }, (_, i) => `lib/elsewhere/helper-${i}.ts`),
+      report: "r".repeat(3_000),
+      checkout: { folder: "/p/.clawbox/worktrees/review-t1", branch: "clawbox/team-x", base: "main", project: "/p" },
+      checks: five,
+    });
+    expect(text.length).toBeLessThanOrEqual(TEAM_TASK_CHARS);
+    for (const c of five) expect(text).toContain(`- ${c.id} (command): ${c.text}`);
+    expect(text).toContain("Your folder: /p/.clawbox/worktrees/review-t1");
+  });
+
+  it("cuts nothing that fits: a long goal beside a short description reaches the reviewer whole", () => {
+    const goal = `${"g".repeat(3_990)} goal-end`;
+    const text = reviewerTask({
+      taskId: "t1",
+      description: "Add a title to index.html",
+      goal,
+      files: ["index.html"],
+      report: "done",
+      checks: [{ id: "c1", text: "index.html has a <title>", evidence: "file" as const, origin: "agent" as const }],
+    });
+    expect(text).toContain(`Team goal, for context: ${goal}`);
+    expect(text).toContain("- c1 (file): index.html has a <title>");
+  });
+
+  it("redacts a check's evidence before bounding it, as the checker's parser does", () => {
+    const secret = "sk-live-0123456789abcdefghijklmnopqrstuv";
+    const answer = JSON.stringify({ verdict: "accepted", notes: "fine", checks: [
+      { id: "c1", result: "pass", evidence: `${"p".repeat(590)} ${secret}` },
+      { id: "c2", result: "pass", evidence: "ok" },
+    ] });
+    const read = reviewChecks(answer, checks, false, (text) => text.split(secret).join("[redacted]"));
+    expect(read.ok).toBe(true);
+    expect(JSON.stringify(read)).not.toContain(secret.slice(0, 8));
+  });
+
+  it("reads a result per check out of the same object as the verdict, with the checker's parser", () => {
+    const answer = JSON.stringify({ verdict: "accepted", notes: "fine", checks: [
+      { id: "c1", result: "pass", evidence: "npm test: 12 passed" },
+      { id: "c2", result: "fail", evidence: "index.html has no <title>" },
+    ] });
+    expect(parseVerdict(answer)).toEqual({ ok: true, verdict: { verdict: "accepted", notes: "fine" } });
+    expect(reviewChecks(answer, checks, false)).toEqual({ ok: true, results: [
+      { id: "c1", result: "pass", evidence: "npm test: 12 passed" },
+      { id: "c2", result: "fail", evidence: "index.html has no <title>" },
+    ] });
+    // No results, or not one for every check: no answer — the verdict is the reviewer's alone.
+    expect(reviewChecks('{"verdict":"accepted","notes":""}', checks, false)).toMatchObject({ ok: false });
+    expect(reviewChecks(JSON.stringify({ verdict: "accepted", notes: "", checks: [{ id: "c1", result: "pass", evidence: "ok" }] }), checks, false)).toMatchObject({ ok: false, reason: expect.stringMatching(/did not answer for c2/) });
+  });
+
+  it("in place — a read-only reviewer — takes a check that needs a run as unverified, never a failure; a file check stands", () => {
+    const answer = JSON.stringify({ verdict: "rejected", notes: "no title", checks: [
+      { id: "c1", result: "fail", evidence: "could not run npm test" },
+      { id: "c2", result: "fail", evidence: "index.html has no <title>" },
+    ] });
+    const read = reviewChecks(answer, checks, true);
+    expect(read).toEqual({ ok: true, results: [
+      { id: "c1", result: "unverified", evidence: "Not run: the reviewer may run nothing that writes here. It said fail: could not run npm test" },
+      { id: "c2", result: "fail", evidence: "index.html has no <title>" },
+    ] });
+    // With a shell, the same answer fails both.
+    expect(reviewChecks(answer, checks, false)).toMatchObject({ ok: true, results: [{ result: "fail" }, { result: "fail" }] });
   });
 });

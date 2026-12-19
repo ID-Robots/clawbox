@@ -162,3 +162,60 @@ describe("GET /trial-login", () => {
     expect([a.headers.get("location"), b.headers.get("location")].sort()).toEqual(["/", "/login"]);
   });
 });
+
+describe("GET /trial-login after a login refresh (TASK-3657)", () => {
+  const NEW_TOKEN = "Nw".repeat(22);
+
+  async function refresh(token: string) {
+    const { refreshTrialLogin } = await import("@/lib/trial");
+    const result = await refreshTrialLogin({
+      claimId: "claim_1",
+      loginTokenSha256: createHash("sha256").update(token).digest("hex"),
+      loginTokenExpiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+    });
+    expect(result).toEqual({ ok: true, already: false });
+  }
+
+  it("signs the owner in again with the new link, once, and the journey stays the first sign-in's", async () => {
+    const first = await visit(`?t=${TOKEN}`);
+    expect(cookies(first).clawbox_trial_journey).toMatch(/Max-Age=600/);
+    await refresh(NEW_TOKEN);
+
+    // The spent link stays spent; the new one signs in.
+    expect((await visit(`?t=${TOKEN}`)).headers.get("location")).toBe("/login");
+    const again = await visit(`?t=${NEW_TOKEN}`, { "x-forwarded-proto": "https" });
+    expect(again.headers.get("location")).toBe("/");
+    const set = cookies(again);
+    expect(readSessionClaims(set.clawbox_session.split(";")[0].slice("clawbox_session=".length), SECRET, 0)?.u).toBeTruthy();
+    expect(set.clawbox_trial).toMatch(/^clawbox_trial=1;/);
+    expect(set).not.toHaveProperty("clawbox_trial_journey");
+    expect(audit.recordAudit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ event: "login", detail: expect.objectContaining({ via: "trial_link" }) }),
+      expect.anything(),
+    );
+    // Single use, as the first link.
+    const third = await visit(`?t=${NEW_TOKEN}`);
+    expect(third.headers.get("location")).toBe("/login");
+    expect(third.headers.getSetCookie()).toEqual([]);
+  });
+
+  it("refuses the old link once it is refreshed over, even unspent", async () => {
+    await refresh(NEW_TOKEN);
+    expect((await visit(`?t=${TOKEN}`)).headers.get("location")).toBe("/login");
+  });
+
+  it("counts a refreshed link as the first sign-in when the claim's own was never used", async () => {
+    await refresh(NEW_TOKEN);
+    const res = await visit(`?t=${NEW_TOKEN}`);
+    expect(res.headers.get("location")).toBe("/");
+    expect(cookies(res).clawbox_trial_journey).toMatch(/Max-Age=600/);
+  });
+
+  it("keeps the journey reported on a box whose first link was spent before the first-login marker", async () => {
+    store.set("trial_login_used_at", new Date(Date.now() - 3_600_000).toISOString());
+    await refresh(NEW_TOKEN);
+    const res = await visit(`?t=${NEW_TOKEN}`);
+    expect(res.headers.get("location")).toBe("/");
+    expect(cookies(res)).not.toHaveProperty("clawbox_trial_journey");
+  });
+});

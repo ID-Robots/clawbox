@@ -123,3 +123,15 @@ of them kept failing.
   `mcp_servers.clawbox` into `~/.hermes/config.yaml`, and is run by
   `production-server.js` at every web-server boot and by
   `scripts/setup-hermes-edition.sh` at install time.
+- **Sculta, a second MCP server (TASK-3656)** — 3D models from the chat. `sculta-3d` (GPL-3.0-or-later) is a pinned
+  dependency in `package.json`, run as its own process (`node node_modules/sculta-3d/bin/sculta-mcp.mjs --root …`;
+  tools `eval`, `inspect`, `tx`, `export`) and never imported. The same two scripts register it as `sculta`, apart
+  from the ClawBox MCP switch; they drop their own entry when the package or node is missing and never touch a
+  `sculta` entry the owner made (theirs is exactly what the script writes, apart from the node path and the install
+  root in front of `/node_modules/sculta-3d/bin/sculta-mcp.mjs`; any other entry is the owner's). Files go to the
+  owner's `~/Documents/3D-Models` (its first `--root`). The chat shows a preview only from a `MEDIA:` line it can
+  serve: on OpenClaw the server gets a second root, `~/.openclaw/media/3d-previews`, and the `make-3d-models` default
+  skill has the PNG exported there too (an AGENTS.md rule, "## 3D models on this ClawBox", in pre-start and its
+  twin `clawbox-agents-sections.ts`, makes the agent open that skill: in a new session it once used the tools
+  without it and pointed at a preview only it could see); on Hermes a PNG named in the owner's home is copied into the chat media by
+  `hermes-generated-media.ts`, and the skill (`config/hermes-skills/`) reaches Hermes through `skills.external_dirs`.

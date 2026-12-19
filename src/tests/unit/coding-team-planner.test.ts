@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { createBoard, MAX_LEAD_ADDS, MAX_LEAD_RETIRES, MAX_TASK_DESCRIPTION_CHARS, MAX_TEAM_TASKS, postMessage, postTask, reopenAfterStop, type TaskStatus, type TeamBoard } from "@/lib/coding-team-board";
 import { MAX_TEAM_WORKERS, TEAM_TASK_CHARS } from "@/lib/coding-agent";
-import { clippedNote, leadRoom, leadShouldRun, leadTask, MAX_LEAD_INBOX_CHARS, MAX_LEAD_NOTE_CHARS, parsePlan, parseReplan, PLANNER_BRIEF, REPLAN_BRIEF, replanContext, replanTask, SOURCE_NOT_INSPECTED, type ReplanContext } from "@/lib/coding-team-planner";
+import { clippedNote, leadRoom, leadShouldRun, leadTask, MAX_LEAD_INBOX_CHARS, MAX_LEAD_NOTE_CHARS, parsePlan, parseReplan, PLANNER_BRIEF, REPLAN_BRIEF, replanContext, replanTask, SOURCE_NOT_INSPECTED, withPlannedChecks, type ReplanContext } from "@/lib/coding-team-planner";
 
 describe("parsePlan", () => {
   it("reads a bare array, and one fenced in prose", () => {
@@ -682,5 +682,77 @@ describe("the planner's rule for integration tasks", () => {
     const rule = /verifies, integrates or reviews the other tasks' output must list EVERY task it checks in depends_on — never fewer/;
     expect(PLANNER_BRIEF).toMatch(rule);
     expect(REPLAN_BRIEF).toMatch(rule);
+  });
+});
+
+/**
+ * TASK-3451: while the owner's acceptance switch is on, the planner is asked
+ * for each task's checks — through a wrapper, so PLANNER_BRIEF is the brief,
+ * byte for byte, when it is off — and reads them with the acceptance reader:
+ * a list it would refuse is dropped and said, never a failed plan.
+ */
+describe("a plan's acceptance checks (TASK-3451)", () => {
+  const three = [
+    { text: "npm test passes", evidence: "test" },
+    { text: "index.html has a <title>", evidence: "file" },
+    { text: "curl localhost:3000 answers 200", evidence: "command" },
+  ];
+
+  it("asks for them only through the wrapper: PLANNER_BRIEF itself names no checks", () => {
+    expect(PLANNER_BRIEF).not.toMatch(/"checks"/);
+    const asked = withPlannedChecks(PLANNER_BRIEF);
+    expect(asked.startsWith(`${PLANNER_BRIEF} `)).toBe(true);
+    expect(asked).toMatch(/optional "checks" list/);
+    expect(asked).toMatch(/3 to 5 checks/);
+    expect(asked).toMatch(/"evidence": "test" \| "command" \| "screenshot" \| "file"/);
+    expect(asked).toMatch(/a task you give none has its worker draft them/);
+  });
+
+  it("keeps a planned check off git state — branch, commit, git status — which the box moves itself", () => {
+    expect(withPlannedChecks(PLANNER_BRIEF)).toContain("A check is about the files and what the project does, never about which branch the work is on, whether it is committed, or what git status shows: the box moves the work between branches and commits it itself.");
+  });
+
+  it("reads a task's list with the acceptance reader — ids by position, the planner's as the agent's — and leaves a task without one as it was", () => {
+    const out = parsePlan(JSON.stringify({ tasks: [
+      { task_description: "Scaffold index.html", files_hint: ["index.html"], checks: three },
+      { task_description: "Wire app.js", depends_on: ["t1"], files_hint: ["app.js"] },
+    ] }));
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.tasks[0].checks).toEqual([
+      { id: "c1", text: "npm test passes", evidence: "test", origin: "agent" },
+      { id: "c2", text: "index.html has a <title>", evidence: "file", origin: "agent" },
+      { id: "c3", text: "curl localhost:3000 answers 200", evidence: "command", origin: "agent" },
+    ]);
+    expect(out.tasks[1]).toEqual({ task_description: "Wire app.js", depends_on: ["t1"], files_hint: ["app.js"] });
+    expect(out).not.toHaveProperty("droppedChecks");
+  });
+
+  it("drops a list the reader refuses — too few, too many, a bad evidence, a line break, not a list — names each, and still takes the plan", () => {
+    const tasks = [
+      { task_description: "a", checks: three.slice(0, 2) },
+      { task_description: "b", checks: [...three, { text: "d", evidence: "file" }, { text: "e", evidence: "file" }, { text: "f", evidence: "file" }] },
+      { task_description: "c", checks: [{ text: "x", evidence: "video" }, ...three] },
+      { task_description: "d", checks: [{ text: "one\nmore line", evidence: "test" }, ...three] },
+      { task_description: "e", checks: "run the tests" },
+      { task_description: "f", checks: three },
+    ];
+    const out = parsePlan(JSON.stringify(tasks));
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.tasks.map((t) => t.checks?.length ?? 0)).toEqual([0, 0, 0, 0, 0, 3]);
+    expect(out.tasks.slice(0, 5).every((t) => !("checks" in t))).toBe(true);
+    expect(out.droppedChecks).toEqual([
+      { task_id: "t1", reason: expect.stringMatching(/3 to 5 checks/) },
+      { task_id: "t2", reason: expect.stringMatching(/at most 5/) },
+      { task_id: "t3", reason: expect.stringMatching(/evidence must be one of/) },
+      { task_id: "t4", reason: expect.stringMatching(/no line breaks/) },
+      { task_id: "t5", reason: expect.stringMatching(/a list of/) },
+    ]);
+  });
+
+  it("never turns a plan that is otherwise wrong into a right one, nor a right one wrong", () => {
+    expect(parsePlan(JSON.stringify([{ task_description: "", checks: three }]))).toMatchObject({ ok: false, reason: expect.stringMatching(/no task_description/) });
+    expect(parsePlan(JSON.stringify([{ task_description: "a", checks: null }]))).toEqual({ ok: true, tasks: [{ task_description: "a", depends_on: [], files_hint: [] }], shape: null, repoMap: null });
   });
 });

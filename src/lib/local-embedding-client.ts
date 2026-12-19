@@ -44,6 +44,7 @@ export function unavailableReasonKey(reason: LocalModelUnavailableReason | null)
     case "jetson": return "localModels.embed.unavailable.jetson";
     case "not_x86": return "localModels.embed.unavailable.notX86";
     case "no_gpu": return "localModels.embed.unavailable.noGpu";
+    case "cloud_vm": return "localModels.embed.unavailable.cloudVm";
     default: return "localModels.embed.unavailable.gpuMemory";
   }
 }

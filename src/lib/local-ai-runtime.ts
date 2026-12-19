@@ -60,10 +60,16 @@ interface RuntimeState {
   idleTimer: NodeJS.Timeout | null;
   lastUsedAt: number | null;
   startPromise: Promise<void> | null;
+  /** Set by {@link standByLocalChatModelSoon}: until then, an idle stop comes after MAKE_ROOM_STANDBY_MS, not the standby. */
+  makeRoomUntil: number;
+  /** Counted uses still waiting in {@link ensureLocalAiReady} (the proxy's): nothing streams from the server for them yet. */
+  waking: number;
+  /** Bumped by {@link stopLocalAiProvider}, which zeroes `activeRequests`: a use begun before it is no longer in the count. */
+  useEpoch: number;
 }
 
 function freshState(): RuntimeState {
-  return { activeRequests: 0, idleTimer: null, lastUsedAt: null, startPromise: null };
+  return { activeRequests: 0, idleTimer: null, lastUsedAt: null, startPromise: null, makeRoomUntil: 0, waking: 0, useEpoch: 0 };
 }
 
 const runtimeStates: Record<LocalAiProvider, RuntimeState> = {
@@ -228,14 +234,18 @@ function clearIdleTimer(provider: LocalAiProvider) {
   }
 }
 
-function scheduleIdleStop(provider: LocalAiProvider) {
-  const idleTimeoutMs = getLocalAiIdleTimeoutMs();
-  if (idleTimeoutMs <= 0) return;
+function scheduleIdleStop(provider: LocalAiProvider, delayMs?: number) {
+  const standbyMs = getLocalAiIdleTimeoutMs();
+  if (standbyMs <= 0) return;
 
   const state = runtimeStates[provider];
+  const soonMs = delayMs ?? (Date.now() < state.makeRoomUntil ? MAKE_ROOM_STANDBY_MS : standbyMs);
+  const idleTimeoutMs = Math.min(standbyMs, soonMs);
   clearIdleTimer(provider);
   state.idleTimer = setTimeout(() => {
-    if (state.activeRequests > 0) {
+    // A start in flight re-arms this when it settles (ensureLocalAiReady), a
+    // counted use when it ends (endLocalAiUse): never stop under either (TASK-3660).
+    if (state.activeRequests > 0 || state.startPromise) {
       return;
     }
     void stopLocalAiProvider(provider).catch((err) => {
@@ -248,15 +258,31 @@ function scheduleIdleStop(provider: LocalAiProvider) {
   state.idleTimer.unref?.();
 }
 
-export function beginLocalAiUse(provider: LocalAiProvider) {
+/** Count a use; answers the epoch it is counted in, for {@link renewLocalAiUse} and {@link endLocalAiUse}. */
+export function beginLocalAiUse(provider: LocalAiProvider): number {
   const state = runtimeStates[provider];
   clearIdleTimer(provider);
   state.activeRequests += 1;
   state.lastUsedAt = Date.now();
+  return state.useEpoch;
 }
 
-export function endLocalAiUse(provider: LocalAiProvider) {
+/**
+ * A use a stop took out of the count while it waited (TASK-3660) is counted
+ * again before it is served; answers the epoch the use is counted in now.
+ */
+export function renewLocalAiUse(provider: LocalAiProvider, epoch: number): number {
+  return epoch === runtimeStates[provider].useEpoch ? epoch : beginLocalAiUse(provider);
+}
+
+export function endLocalAiUse(provider: LocalAiProvider, epoch?: number) {
   const state = runtimeStates[provider];
+  // Begun before a stop zeroed the count: taking it off again would take
+  // another use's (TASK-3660). The idle stop is still armed when none is counted.
+  if (epoch !== undefined && epoch !== state.useEpoch) {
+    if (state.activeRequests === 0) scheduleIdleStop(provider);
+    return;
+  }
   state.activeRequests = Math.max(0, state.activeRequests - 1);
   state.lastUsedAt = Date.now();
   if (state.activeRequests === 0) {
@@ -363,13 +389,13 @@ const RETIRE_SETTLE_MS = 5_000;
  * Left alone when this cannot be decided or would cost a request: a window the
  * server does not report, a runtime answered only by default (the edition lock
  * mid-rewrite, an unreadable store — not proof of which runtime runs), and a
- * server another request is still streaming from (the proxy counts a request
- * only after this, so these are the others; the next wake repairs it). The
+ * server another request is still streaming from (a counted use still waiting
+ * for this wake is not one; the next wake repairs it). The
  * stop is followed until the old server has stopped answering, so the start
  * does not find it still up and take it for the new one.
  */
 async function retireMisfitLlamaCpp(alias: string): Promise<void> {
-  if (runtimeStates.llamacpp.activeRequests > 0) return;
+  if (runtimeStates.llamacpp.activeRequests > runtimeStates.llamacpp.waking) return;
   const { active: harness, defaulted } = await getActiveHarnessSource();
   if (defaulted) return;
   const spec = getLlamaCppLaunchSpec(alias, harness);
@@ -654,7 +680,21 @@ export async function activateLocalAiProvider(provider: LocalAiProvider): Promis
   await ensureLocalAiReady("llamacpp");
 }
 
-export async function ensureLocalAiReady(provider: LocalAiProvider): Promise<void> {
+export async function ensureLocalAiReady(provider: LocalAiProvider, { counted = false }: { counted?: boolean } = {}): Promise<void> {
+  if (!counted) return readyLocalAi(provider);
+  // The caller's use is already counted (the proxy, TASK-3660) and waits here,
+  // streaming nothing yet: so from before the first await to every exit, or a
+  // wake beside it takes it for a stream (retireMisfitLlamaCpp).
+  const state = runtimeStates[provider];
+  state.waking += 1;
+  try {
+    await readyLocalAi(provider);
+  } finally {
+    state.waking -= 1;
+  }
+}
+
+async function readyLocalAi(provider: LocalAiProvider): Promise<void> {
   // An external AI engine holds the Local AI slot (TASK-2376): the on-device
   // runtimes are not started by any caller — the proxy, the Ollama pull and
   // delete routes, an activation. The memory embedder is not one of them.
@@ -696,7 +736,48 @@ export async function stopLocalAiProvider(provider: LocalAiProvider): Promise<vo
   const state = runtimeStates[provider];
   clearIdleTimer(provider);
   state.activeRequests = 0;
+  state.useEpoch += 1;
   await PROVIDERS[provider].stop();
+}
+
+/** How soon the on-device chat model stands by after its last request while a cloud model needs the room. */
+export const MAKE_ROOM_STANDBY_MS = 30_000;
+/** How long that lasts: the standby's own length, so a turn that wakes the model again is covered too. */
+const MAKE_ROOM_WINDOW_MS = 10 * 60_000;
+
+/**
+ * A cloud model is about to need the memory the on-device chat model holds
+ * (TASK-3583). On an 8 GB box a loaded Gemma holds ~2 GB, and OpenClaw refuses
+ * a Claude or Codex CLI session under 1 GiB free; a coding run's CLI needs the
+ * room too. The idle standby's own stop, brought forward: `delayMs` after the
+ * model's last request ends — now, when none is running — and for the next ten
+ * minutes MAKE_ROOM_STANDBY_MS after each one, instead of after the standby, so
+ * a turn that wakes the model again (its reply after a tool, a run's finish
+ * notice) lets go of it soon too. A request in flight is never cut. Nothing to
+ * do when llama.cpp is not running.
+ */
+export async function standByLocalChatModelSoon(delayMs = MAKE_ROOM_STANDBY_MS): Promise<boolean> {
+  const state = runtimeStates.llamacpp;
+  if (state.activeRequests === 0 && !state.startPromise && !(await PROVIDERS.llamacpp.isUp().catch(() => false))) return false;
+  state.makeRoomUntil = Date.now() + MAKE_ROOM_WINDOW_MS;
+  if (state.activeRequests === 0 && !state.startPromise) scheduleIdleStop("llamacpp", Math.max(0, delayMs));
+  return true;
+}
+
+/**
+ * The chat is back on the on-device model (TASK-3614): the window
+ * {@link standByLocalChatModelSoon} opened ends, so the model keeps the
+ * ordinary standby again — a soon stop already armed included — instead of
+ * unloading after every idle gap of MAKE_ROOM_STANDBY_MS. Answers whether a
+ * window was open.
+ */
+export function endMakeRoomWindow(): boolean {
+  const state = runtimeStates.llamacpp;
+  if (Date.now() >= state.makeRoomUntil) return false;
+  state.makeRoomUntil = 0;
+  if (state.idleTimer) scheduleIdleStop("llamacpp");
+  console.log("[local-ai-runtime] the chat is back on the local model: its make-room window ended");
+  return true;
 }
 
 /** Is the Ollama server answering right now? */

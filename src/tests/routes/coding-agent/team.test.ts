@@ -26,6 +26,9 @@ const hasOwnerSession = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/owner-session", () => ({ hasPersonSession, hasOwnerSession }));
 const findChatOrigin = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/coding-agent-notify", () => ({ findChatOrigin }));
+// The step a team is delegated, noted for its finish to tick (coding-run-progress-card.ts, TASK-3662).
+const progressCard = vi.hoisted(() => ({ noteDelegatedStep: vi.fn() }));
+vi.mock("@/lib/coding-run-progress-card", () => progressCard);
 
 let GET: (req: Request) => Promise<Response>;
 let POST: (req: Request) => Promise<Response>;
@@ -183,6 +186,33 @@ describe("POST", () => {
     expect(team.startTeam).toHaveBeenLastCalledWith({ goal: "Build it", projectId: null, directory: "site", source: "owner" });
   });
 
+  it("notes the step a team is delegated under the team's id, for the chat it is sure of (TASK-3662)", async () => {
+    findChatOrigin.mockResolvedValueOnce({ harness: "openclaw", key: "agent:main:clawbox-tab1", at: 1, sole: true });
+    const before = Date.now();
+    await POST(req("team", { goal: "Build it", directory: "site" }));
+    await vi.waitFor(() => expect(progressCard.noteDelegatedStep).toHaveBeenCalledTimes(1));
+    const [work] = progressCard.noteDelegatedStep.mock.calls[0] as [{ ids: string[]; originSessionKey: string; startedAt: number }];
+    expect(work).toEqual({ ids: ["team-abcd1234"], originSessionKey: "agent:main:clawbox-tab1", startedAt: expect.any(Number) });
+    expect(work.startedAt).toBeGreaterThanOrEqual(before);
+  });
+
+  it("notes no step for a chat it only guessed, nor for the owner's own click (TASK-3662)", async () => {
+    team.startTeam.mockResolvedValueOnce({ ...BOARD, id: "team-guess001" });
+    findChatOrigin.mockResolvedValueOnce({ harness: "openclaw", key: "agent:main:clawbox-tab1", at: 1, sole: false });
+    await POST(req("team", { goal: "Build it", directory: "site" }));
+    team.startTeam.mockResolvedValueOnce({ ...BOARD, id: "team-guess002" });
+    findChatOrigin.mockResolvedValueOnce({ harness: "openclaw", key: "agent:main:clawbox-tab1", at: 1 });
+    await POST(req("team", { goal: "Build it", directory: "site" }));
+    team.startTeam.mockResolvedValueOnce(OWNERS);
+    hasPersonSession.mockResolvedValueOnce(true);
+    await POST(req("team", { goal: "Build it", directory: "site" }));
+    // Then a chat it is sure of: by the time its note arrives, a note of the three above would have too.
+    findChatOrigin.mockResolvedValueOnce({ harness: "openclaw", key: "agent:main:clawbox-tab1", at: 1, sole: true });
+    await POST(req("team", { goal: "Build it", directory: "site" }));
+    await vi.waitFor(() => expect(progressCard.noteDelegatedStep).toHaveBeenCalledWith(expect.objectContaining({ ids: ["team-abcd1234"] })));
+    expect(progressCard.noteDelegatedStep).toHaveBeenCalledTimes(1);
+  });
+
   it("records the owner's cookie as the source", async () => {
     hasPersonSession.mockResolvedValueOnce(true);
     await POST(req("team", { goal: "Build it", projectId: "site" }));
@@ -307,5 +337,15 @@ describe("POST effort", () => {
       expect(await res.json()).toMatchObject({ kind: "invalid", code: "effort" });
       expect(team.startTeam).not.toHaveBeenCalled();
     }
+  });
+});
+
+/** `inputs` on POST (TASK-3483): the run route's files, handed to the orchestrator as sent, and left out when none were named. */
+describe("POST inputs", () => {
+  it("hands the named files to startTeam and leaves them out when none were named", async () => {
+    await POST(req("team", { goal: "Build it", directory: "site", inputs: ["/home/clawbox/Documents/brief.md"] }));
+    expect(team.startTeam).toHaveBeenCalledWith({ goal: "Build it", projectId: null, directory: "site", source: "agent", inputs: ["/home/clawbox/Documents/brief.md"] });
+    await POST(req("team", { goal: "Build it", directory: "site" }));
+    expect(team.startTeam.mock.calls[1][0]).not.toHaveProperty("inputs");
   });
 });

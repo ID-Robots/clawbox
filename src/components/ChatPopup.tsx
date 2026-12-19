@@ -357,6 +357,17 @@ interface ChatPopupProps {
   onThinkingChange?: (thinking: boolean) => void
   onPanelModeChange?: (panelWidth: number) => void
   initialPanelWidth?: number
+  /** The screen edge the docked panel stands against (TASK-3648); the desktop remembers it. */
+  dockSide?: 'left' | 'right'
+  /** The owner docked the chat to this side. */
+  onDockSideChange?: (side: 'left' | 'right') => void
+  /**
+   * The strip a docked chat takes on the right or the left, for a floating
+   * chat — a tab's own window beside the docked one — to snap clear of, as
+   * the app windows do (ChromeWindow's `rightInset`).
+   */
+  rightInset?: number
+  leftInset?: number
   /**
    * Where the FLOATING popup stands in the desktop's stacking order.
    *
@@ -379,7 +390,32 @@ interface ChatPopupProps {
   onFocus?: () => void
   mascotX?: number
   mobile?: boolean
+  /**
+   * The tablet layout (TASK-3705, `chooseDeviceLayout`): the chat is ALWAYS
+   * the side panel docked beside the desktop, at this width. It is the
+   * layout's, not the owner's dock — no Dock/Undock, no resize, and nothing
+   * reported through `onPanelModeChange`, so the desktop's own docked width is
+   * neither changed nor saved from a tablet. Unset (or 0) everywhere else.
+   */
+  tabletPanelWidth?: number
   trayMode?: boolean
+  /**
+   * A chat tab opened in a window of its own (TASK-3648): this popup IS that
+   * window, bound to the one session for its whole life. The main chat keeps
+   * the tab on its strip, so closing the window loses nothing. A window leaves
+   * the strip, the box's "where the owner was" record and the hand-offs from
+   * other apps (a fix-error prompt, an attachment, a draft) to the main chat,
+   * which owns them: two chats acting on one of them would do it twice.
+   */
+  windowSession?: string
+  /** The tab's name as it was when it was opened in this window. */
+  windowTitle?: string
+  /** Where this window first stands, chosen by the chat it was opened from. */
+  windowAt?: { x: number; y: number } | null
+  /** The main chat's "Open in new window": the desktop opens a window for the session. */
+  onOpenInWindow?: (session: string, title: string, at: { x: number; y: number } | null) => void
+  /** A tab left the main chat's strip (closed here or on another device): its window, if any, closes with it. */
+  onTabGone?: (session: string) => void
 }
 
 /**
@@ -1032,8 +1068,11 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
   return Array.from(transcript.querySelectorAll(CODING_CARD_SELECTOR), el => el.getAttribute('data-run-id') ?? '')
 }
 
-function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, floatingZIndex, onFocus, mascotX, mobile = false, trayMode = false }: ChatPopupProps) {
+function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone }: ChatPopupProps) {
   const { t, locale } = useT()
+  // A tab opened in a window of its own (see `windowSession`). Fixed for the
+  // popup's life: the desktop mounts one popup per window.
+  const pinned = !!windowSession
   const tr = useTr()
   // The kiosk bar's height on the laptop, and a trial box's banner's (0
   // everywhere else): the docked panel starts under them.
@@ -1063,7 +1102,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // panel covering the whole home screen. The width itself is kept (the desktop
   // hands it back as `initialPanelWidth`), so widening the window docks the
   // chat again instead of losing the owner's layout.
-  const panelMode = panelWidth !== null && !mobile
+  // A TABLET always draws it, at the layout's width (`tabletPanelWidth`).
+  const tablet = !mobile && (tabletPanelWidth ?? 0) > 0
+  const panelMode = tablet || (panelWidth !== null && !mobile)
   // A phone held upright gets its own input row: text, microphone and Send side
   // by side (TASK-1003); landscape shares one slot between the microphone and
   // Send. Either way up, the rest of the composer folds behind one control
@@ -1589,7 +1630,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // `+` button's gate and the app's NEW_APP_EVENT hand-off are the shared
   // host's (src/components/CodingChatCards.tsx), so the full-page chat has
   // the same card.
-  const newApp = useNewAppCard(openFromChat)
+  const newApp = useNewAppCard(openFromChat, !pinned)
 
   // ── Drag + resize state ──
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
@@ -1623,11 +1664,19 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     setSize(readStoredSize())
   }, [])
 
+  // A tab's own window opens where the chat it came from placed it, once.
+  const windowAtRef = useRef(windowAt ?? null)
   // Re-anchor to the mascot when reopened. The size is deliberately kept: the
   // owner resized it once and expects it to stay that way.
   useEffect(() => {
     burstTakenByDragRef.current = false
-    if (isOpen) { setPos(null); setPreview(null) }
+    if (isOpen) {
+      // Kept on the screen at the size this window opens at (a cascade of them could reach its edge).
+      const at = windowAtRef.current
+      const opening = at ? readStoredSize() : null
+      setPos(at && opening ? clampFloatingRect({ ...at, width: opening.w, height: opening.h }, VIEWPORT_MARGIN) : null)
+      setPreview(null)
+    }
     // The Create planner is NOT closed with the chat: it is a window of its own.
     else setGeneratingImage(false)
   }, [isOpen])
@@ -1897,6 +1946,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // Give the desktop its strip back while the chat is closed, and take the
   // dock back when it opens again.
   useEffect(() => {
+    // Not on a tablet: its panel is the layout's, and the desktop reserves
+    // the strip from the chat being open (page.tsx), so the owner's own dock
+    // is left exactly as the desktop had it.
+    if (tablet) return
     if (!isOpen && panelMode) {
       dockedBeforeCloseRef.current = panelWidth
       setPanelWidth(null)
@@ -1913,7 +1966,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       setPanelWidth(restored)
       onPanelModeChange?.(restored)
     }
-  }, [isOpen, panelMode, panelWidth, mobile, onPanelModeChange])
+  }, [isOpen, panelMode, panelWidth, mobile, tablet, onPanelModeChange])
 
   // The width the panel was docked at before Undock, so Dock to right puts it
   // back rather than at the default: a brief undock used to cost a resized
@@ -1924,18 +1977,20 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // at the default.
   const widthBeforeUndockRef = useRef<number | null>(null)
 
-  const togglePanelMode = useCallback(() => {
+  // Docks to `side` (Dock to left / Dock to right), or undocks a docked panel.
+  const togglePanelMode = useCallback((side: 'left' | 'right') => {
     if (panelMode) {
       widthBeforeUndockRef.current = panelWidth
       setPanelWidth(null)
       onPanelModeChange?.(0)
     } else {
       const width = widthBeforeUndockRef.current ?? DEFAULT_PANEL_WIDTH
+      onDockSideChange?.(side)
       setPanelWidth(width)
       onPanelModeChange?.(width)
     }
     setPos(null)
-  }, [panelMode, panelWidth, onPanelModeChange])
+  }, [panelMode, panelWidth, onPanelModeChange, onDockSideChange])
 
   const handlePanelResizeStart = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     e.preventDefault()
@@ -1945,11 +2000,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // The width the last move wrote, for a gesture that ends without a point
     // of its own to read (see `onCancel`).
     let lastW: number | null = null
+    // The handle is the edge facing the desktop: dragging it toward the
+    // desktop widens the panel — leftward on the right, rightward on the left.
+    const toward = dockSide === 'left' ? -1 : 1
     const onMove = (ev: MouseEvent | TouchEvent) => {
       const cx = 'touches' in ev ? ev.touches[0].clientX : (ev as MouseEvent).clientX
       // At most 60% of the screen it docks on: the MAIN monitor over a row of
       // monitors, where 60% of the whole row covered the main one and more.
-      const newW = Math.max(MIN_CHAT_WIDTH, Math.min(startW - (cx - startX), dockedChatMaxWidth()))
+      const newW = Math.max(MIN_CHAT_WIDTH, Math.min(startW - toward * (cx - startX), dockedChatMaxWidth()))
       lastW = newW
       // Direct DOM update during drag — no React re-renders
       if (popupRef.current) popupRef.current.style.width = newW + 'px'
@@ -1965,7 +2023,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       detach()
       // Commit final width to React state + notify parent
       const cx = 'changedTouches' in ev ? ev.changedTouches[0].clientX : (ev as MouseEvent).clientX
-      const finalW = Math.max(MIN_CHAT_WIDTH, Math.min(startW - (cx - startX), dockedChatMaxWidth()))
+      const finalW = Math.max(MIN_CHAT_WIDTH, Math.min(startW - toward * (cx - startX), dockedChatMaxWidth()))
       setPanelWidth(finalW)
       onPanelModeChange?.(finalW)
     }
@@ -1985,7 +2043,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     window.addEventListener('touchmove', onMove)
     window.addEventListener('touchend', onUp)
     window.addEventListener('touchcancel', onCancel)
-  }, [onPanelModeChange])
+  }, [onPanelModeChange, dockSide])
 
   const onDragStart = useCallback((e: React.PointerEvent) => {
     e.preventDefault()
@@ -2028,7 +2086,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       }
       moved = { x: next.x, y: next.y }
       placeFloating(el, moved)
-      const target = snapTargetAt(ev.clientX, ev.clientY, 0, shownTarget)
+      const target = snapTargetAt(ev.clientX, ev.clientY, rightInset, shownTarget, leftInset)
       if (target !== shownTarget) {
         shownTarget = target
         setSnapPreview(target)
@@ -2049,9 +2107,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // pointerup can arrive without a preceding pointermove (a click that
       // barely moved), and reusing a stale preview would snap on a drag that
       // never reached an edge.
-      const zone = getSnapZone(ev.clientX, ev.clientY)
+      const zone = getSnapZone(ev.clientX, ev.clientY, rightInset, leftInset)
       // On the monitor the chat was dropped on.
-      const rect = getSnapRect(zone, 0, { x: ev.clientX, y: ev.clientY })
+      const rect = getSnapRect(zone, rightInset, { x: ev.clientX, y: ev.clientY }, leftInset)
       if (!rect) {
         if (moved) setPos(moved)
         return
@@ -2086,7 +2144,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', onCancel)
-  }, [])
+  }, [rightInset, leftInset])
 
   const handleResizeStart = useCallback((edge: string, e: React.MouseEvent | React.TouchEvent) => {
     e.preventDefault()
@@ -2144,7 +2202,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       if (last) {
         setSize({ w: last.w, h: last.h })
         setPos({ x: last.x, y: last.y })
-        try { window.localStorage?.setItem(SIZE_STORAGE_KEY, JSON.stringify({ w: last.w, h: last.h })) } catch { /* localStorage unavailable */ }
+        // The remembered size is the main chat's: a tab's window is sized on its own.
+        if (!pinned) try { window.localStorage?.setItem(SIZE_STORAGE_KEY, JSON.stringify({ w: last.w, h: last.h })) } catch { /* localStorage unavailable */ }
       }
     }
     window.addEventListener('mousemove', onMove)
@@ -2152,7 +2211,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     window.addEventListener('touchmove', onMove)
     window.addEventListener('touchend', onUp)
     window.addEventListener('touchcancel', onUp)
-  }, [])
+  }, [pinned])
 
   const wsRef = useRef<WebSocket | null>(null)
   const pendingRef = useRef<Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>>(new Map())
@@ -2165,8 +2224,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const tabsStorageKeyRef = useRef(tabsStorageKeyFor(chatUser))
   const storedTabs = useRef(readStoredTabs(tabsStorageKeyRef.current)).current
   const [tabs, setTabs] = useState<ChatTab[]>(storedTabs.tabs)
-  const [activeTabKey, setActiveTabKey] = useState<string | null>(storedTabs.active)
-  const activeTabKeyRef = useRef<string | null>(storedTabs.active)
+  // A tab's own window shows its tab and no other.
+  const [activeTabKey, setActiveTabKey] = useState<string | null>(windowSession ?? storedTabs.active)
+  const activeTabKeyRef = useRef<string | null>(windowSession ?? storedTabs.active)
   /** Is THIS conversation waiting on a composer picture? See `drawingTabs`. */
   const drawing = drawingTabs.has(activeTabKey)
   const [mainSessionKey, setMainSessionKey] = useState('')
@@ -2183,6 +2243,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // its running one. Restored when the tab is shown again, so text typed for
   // one conversation is never sent into another.
   const tabStashRef = useRef<Map<string, { input: string; queuedSends: QueuedSend[]; attachments: ChatAttachment[]; runId: string | null; voiceTurnKey: string | null; askedTurnKey: string | null; turn?: TurnLine | null }>>(new Map())
+  // Bumped when a closed tab's stash is dropped: the queued-thumbnail sweep
+  // runs again on it, since the queue on screen need not change at all.
+  const [droppedStashes, setDroppedStashes] = useState(0)
   // A run that died in a background tab leaves NOTHING in the transcript to
   // explain itself — the error line is client-side only. It is kept here when
   // the terminal event goes by and handed over when the tab is next shown.
@@ -2244,7 +2307,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
    * Their next arrival asks again.
    */
   const pickFollowTarget = useCallback((current: string, binding = false): string | null => {
-    if (!followPendingRef.current || !boxAnsweredRef.current) return null
+    // A tab's own window never moves to another conversation.
+    if (pinned || !followPendingRef.current || !boxAnsweredRef.current) return null
     const main = mainSessionKeyRef.current
     if (!main) return null
     if (!binding && statusRef.current !== 'connected') return null
@@ -2272,7 +2336,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       }
     }
     return follow
-  }, [markActiveSeen])
+  }, [markActiveSeen, pinned])
   /** A change made here that the box has not been sent yet: the +, a close, a naming. */
   const tabsDirtyRef = useRef(false)
   const markTabsDirty = useCallback(() => {
@@ -2284,8 +2348,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const switchSessionRef = useRef<(key: string, opts?: { auto?: boolean }) => Promise<void>>(async () => {})
   const syncTabs = useCallback(async (opts?: { activity?: { key: string | null } }) => {
     // Before the main session is bound there is no adapter to say which keys
-    // this transport owns; the bind itself syncs.
-    if (!mainSessionKeyRef.current) return
+    // this transport owns; the bind itself syncs. The strip, its stored copy
+    // and the box's record are the main chat's: a tab's own window holds one
+    // tab, and its answer would write that over the main chat's list.
+    if (pinned || !mainSessionKeyRef.current) return
     const seq = ++tabSyncSeqRef.current
     const close = [...closedTabsRef.current]
     const activity = opts?.activity
@@ -2329,7 +2395,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         tabStashRef.current.delete(key)
         tabErrorsRef.current.delete(key)
         busyKeysRef.current.delete(key)
+        onTabGone?.(key)
       }
+      setDroppedStashes(n => n + 1)
       setBusyKeys(new Set(busyKeysRef.current))
       setUnreadKeys(prev => gone.some(k => prev.has(k)) ? new Set([...prev].filter(k => !gone.includes(k))) : prev)
     }
@@ -2352,18 +2420,19 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     const follow = pickFollowTarget(shownGone ? mainSessionKeyRef.current : sessionKeyRef.current)
     if (follow !== null) void switchSessionRef.current(follow, { auto: true })
     else if (shownGone) void switchSessionRef.current(mainSessionKeyRef.current, { auto: true })
-  }, [markActiveSeen, pickFollowTarget])
+  }, [markActiveSeen, pickFollowTarget, pinned, onTabGone])
   const syncTabsRef = useRef(syncTabs)
   // An answer still in flight when the popup goes away belongs to nothing: it
   // must not write a list into the localStorage whoever mounts next reads.
   useEffect(() => () => { tabSyncSeqRef.current += 1 }, [])
   useEffect(() => {
     tabsRef.current = tabs
+    if (pinned) return
     writeStoredTabs(tabsStorageKeyRef.current, { tabs, active: activeTabKey, closed: closedTabsRef.current, seenActiveAt: seenActiveAtRef.current })
     if (!tabsDirtyRef.current) return
     tabsDirtyRef.current = false
     void syncTabs()
-  }, [tabs, activeTabKey, syncTabs])
+  }, [tabs, activeTabKey, syncTabs, pinned])
   /**
    * Bind the popup to its main session: the gateway's, named by the hello, or
    * the desktop transcript on a harness with no handshake to name one.
@@ -2650,7 +2719,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     sessionKeyRef,
     openNewChat: () => newTabRef.current(),
     queueSend: (key, pending) => {
-      const item: QueuedSend = { id: uuid(), text: pending.text, attachments: pending.attachments, voice: pending.voice, asked: pending.asked }
+      // Without `previewUrl`: this turn's thumbnails were released when it
+      // first went out, so its chip shows the image icon instead.
+      const attachments = pending.attachments.map(a => ({ ...a, previewUrl: undefined }))
+      const item: QueuedSend = { id: uuid(), text: pending.text, attachments, voice: pending.voice, asked: pending.asked }
       if (sessionKeyRef.current === key) {
         setQueuedSends(prev => [...prev, item])
         return
@@ -4079,7 +4151,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // conversation when it is picked up again. The tick never moves anyone: a
   // screen the owner is reading is not changed under them from another room.
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen || pinned) return
     followPendingRef.current = true
     void syncTabs()
     const onArrive = () => {
@@ -4096,7 +4168,46 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       window.removeEventListener('focus', onArrive)
       clearInterval(tick)
     }
-  }, [isOpen, syncTabs])
+  }, [isOpen, syncTabs, pinned])
+
+  // A tab's window syncs no strip, so with the main chat closed nothing would
+  // tell it that its tab was closed on another device. It asks the box itself,
+  // on the same arrivals and tick, and closes once the box no longer lists it.
+  // Only a tab the box HAS listed to this window can be missed: one whose first
+  // sync has not landed yet is not closed, and an answer that outlives the
+  // window closes nothing.
+  useEffect(() => {
+    if (!pinned || !isChatTabKey(windowSession)) return
+    let live = true
+    let listed = false
+    let asked = 0
+    const check = async () => {
+      if (document.visibilityState !== 'visible') return
+      // Only the newest question's answer counts: an older one can arrive last.
+      const mine = ++asked
+      try {
+        const res = await fetch(CHAT_TABS_ROUTE, { cache: 'no-store', signal: AbortSignal.timeout(TAB_SYNC_TIMEOUT_MS) })
+        if (!res.ok) return
+        const answer = await res.json() as { tabs?: unknown }
+        if (!Array.isArray(answer?.tabs)) return
+        if (!live || mine !== asked) return
+        if (parseTabList(answer.tabs).some(tb => tb.key === windowSession)) listed = true
+        else if (listed) onClose()
+      } catch {
+        // Offline, or a box too old to have the route: the window stays.
+      }
+    }
+    const onCheck = () => { void check() }
+    document.addEventListener('visibilitychange', onCheck)
+    window.addEventListener('focus', onCheck)
+    const tick = setInterval(onCheck, TAB_SYNC_POLL_MS)
+    return () => {
+      live = false
+      document.removeEventListener('visibilitychange', onCheck)
+      window.removeEventListener('focus', onCheck)
+      clearInterval(tick)
+    }
+  }, [pinned, windowSession, onClose])
 
   // Ask the box where the owner was before the socket names main, so the
   // first bind can open that conversation straight away instead of painting
@@ -4104,6 +4215,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // is synced by the bind, which also sends what this browser holds. Whatever
   // answers later — this or the bind's sync — is weighed the same way.
   useEffect(() => {
+    if (pinned) return
     let cancelled = false
     void (async () => {
       try {
@@ -4121,7 +4233,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       }
     })()
     return () => { cancelled = true }
-  }, [pickFollowTarget])
+  }, [pickFollowTarget, pinned])
 
   // Load chat history, and open the first conversation on a box that has an
   // introduction waiting.
@@ -4586,7 +4698,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
    */
   const newTab = useCallback(async (): Promise<string | null> => {
     const main = mainSessionKeyRef.current
-    if (!main) return null
+    // A tab's own window holds its one session: new tabs are the main chat's.
+    if (pinned || !main) return null
     const key = adapter.newSessionKey(main)
     markTabsDirty()
     setTabs(prev => {
@@ -4601,7 +4714,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     })
     await switchSession(key)
     return sessionKeyRef.current === key ? key : null
-  }, [adapter, switchSession, t, markTabsDirty])
+  }, [adapter, switchSession, t, markTabsDirty, pinned])
   useEffect(() => { newTabRef.current = newTab }, [newTab])
 
   /**
@@ -4624,6 +4737,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     if (!closedTabsRef.current.includes(key)) closedTabsRef.current = [...closedTabsRef.current, key]
     markTabsDirty()
     setTabs(remaining)
+    // A window still showing this tab would be left on a deleted conversation.
+    onTabGone?.(key)
     tabStashRef.current.delete(key)
     tabErrorsRef.current.delete(key)
     setUnreadKeys(prev => {
@@ -4654,10 +4769,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // The neighbour on the left, else the one that slid into its place, else main.
       const next = remaining[idx - 1]?.key ?? remaining[idx]?.key ?? mainSessionKeyRef.current
       void switchSession(next).then(dispose)
+      // On its way out switchSession has just stashed this tab again, queued
+      // turns and all; nothing would ever take that copy back out.
+      tabStashRef.current.delete(key)
     } else {
       void dispose()
     }
-  }, [tabs, switchSession, adapter, markTabsDirty, noteConversationModel])
+    setDroppedStashes(n => n + 1)
+  }, [tabs, switchSession, adapter, markTabsDirty, noteConversationModel, onTabGone])
 
   // A new tab is named after the first thing the owner says in it, once —
   // and everywhere: the name goes to the box with the next sync, and a tab
@@ -5897,7 +6016,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       if (!ours(ev)) return
       // Let go of over the button — the same element, now Stop, or the Stop
       // that replaced it — or dragged away from it, which cancels.
-      const over = button.isConnected ? button : document.querySelector<HTMLElement>('[data-testid="voice-stop"]')
+      // This chat's own Stop: other chat windows may be on the page too.
+      const over = button.isConnected ? button : popupRef.current?.querySelector<HTMLElement>('[data-testid="voice-stop"]') ?? null
       const inside = over ? releasedOver(over.getBoundingClientRect(), ev.clientX, ev.clientY) : true
       applyHold({ type: 'release', source: 'pointer', at: Date.now(), voice: voiceStateRef.current, inside })
     }
@@ -5939,7 +6059,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         applyHold({ type: 'escape' })
         return
       }
-      if (!isHoldToTalkKey(e) || isKeyForwardingTarget(e.target)) return
+      // The key is the main chat's: a tab's own window records with its button,
+      // or one press would start a recording in every chat on screen.
+      if (pinned || !isHoldToTalkKey(e) || isKeyForwardingTarget(e.target)) return
       // Not behind the upright chat's menu or sheets (a hold already running
       // keeps going; Escape above still ends it).
       if (!holdRef.current && phoneOverlayOpenRef.current) return
@@ -5971,7 +6093,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // the panel's own close abandons the capture.
       applyHold({ type: 'interrupt' })
     }
-  }, [isOpen, caps.canTranscribe, applyHold])
+  }, [isOpen, caps.canTranscribe, applyHold, pinned])
   useEffect(() => () => {
     if (holdArmTimerRef.current !== null) window.clearTimeout(holdArmTimerRef.current)
     releasePointerListenersRef.current?.()
@@ -7005,12 +7127,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     setInput('')
     setAttachments([])
     setAttachmentError(null)
-    // Safe here and not later: the thumbnail is only ever rendered by the
-    // composer strip, which this send has just emptied. The queued/pending
-    // copies of these objects are read for `name` and `path` alone.
-    revokePreviews(currentAttachments)
     // Same ref-based decision as enqueueRun, for the same reason: an Enter can
     // land while the drain is mid-handoff and the closure still says idle.
+    // A queued turn keeps its thumbnails: its chip shows them until it leaves
+    // the queue, and the queue releases them then (see queuedPreviewUrlsRef).
     if (sending || sendingRef.current || queuedSendsRef.current.length > 0) {
       // Cap to bound memory; dropping the oldest matches "newest is freshest".
       setQueuedSends(prev => {
@@ -7019,6 +7139,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       })
       return
     }
+    // Sent now: the composer strip that drew these thumbnails is empty, and
+    // the pending copies are read for `name` and `path` alone.
+    revokePreviews(currentAttachments)
     startRun(text, currentAttachments, { asked: true })
   }, [input, sending, attachments, startRun, scrollToBottom])
 
@@ -7036,10 +7159,31 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     setQueuedSends(prev => prev.filter(q => q.id !== id))
   }, [])
 
+  // The object URLs behind queued chips' thumbnails. One goes when no queued
+  // turn holds it any more — drained, cancelled with ×, pushed out by the cap —
+  // and none parked with another tab does either; the rest go on unmount.
+  const queuedPreviewUrlsRef = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    const live = new Set<string>()
+    const hold = (list: QueuedSend[]) => {
+      for (const q of list) for (const a of q.attachments) if (a.previewUrl) live.add(a.previewUrl)
+    }
+    hold(queuedSends)
+    // The tab on screen's own stash entry is a stale copy of `queuedSends`.
+    for (const [key, stash] of tabStashRef.current) if (key !== sessionKeyRef.current) hold(stash.queuedSends)
+    revokePreviews([...queuedPreviewUrlsRef.current].filter(url => !live.has(url)).map(previewUrl => ({ previewUrl })))
+    queuedPreviewUrlsRef.current = live
+  }, [queuedSends, droppedStashes])
+  useEffect(() => () => {
+    revokePreviews([...queuedPreviewUrlsRef.current].map(previewUrl => ({ previewUrl })))
+  }, [])
+
   // Fix-My-Error: queue an investigation prompt for the agent. Mark the
   // auto-greet as already done so loadHistory doesn't race the user's
   // fix-error prompt with a stray "hi".
   useEffect(() => {
+    // Every hand-off below is the main chat's: a tab's own window would act on it a second time.
+    if (pinned) return
     const handler = (e: Event) => {
       const ctx = (e as CustomEvent<FixErrorContext>).detail
       if (!ctx?.message) return
@@ -7050,7 +7194,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
     window.addEventListener(FIX_ERROR_EVENT, handler)
     return () => window.removeEventListener(FIX_ERROR_EVENT, handler)
-  }, [scrollToBottom])
+  }, [scrollToBottom, pinned])
 
   // A message handed over by another app — the Coding Agent's New wizard —
   // goes through the SAME queue as a fix-error prompt, and for the same
@@ -7058,6 +7202,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // the owner's turn in order with anything they typed, and the greet is
   // marked done so loadHistory cannot race it with a stray "hi".
   useEffect(() => {
+    if (pinned) return
     const handler = (e: Event) => {
       const text = (e as CustomEvent<ChatMessageDetail>).detail?.text
       if (typeof text !== 'string' || !text.trim()) return
@@ -7067,7 +7212,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
     window.addEventListener(CHAT_MESSAGE_EVENT, handler)
     return () => window.removeEventListener(CHAT_MESSAGE_EVENT, handler)
-  }, [scrollToBottom])
+  }, [scrollToBottom, pinned])
 
   // A DRAFT handed over by another app — the Coding Agent run page's "Message
   // in chat" — lands in the composer and nowhere else: nothing is queued, nothing
@@ -7076,6 +7221,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // already in the box replaces them, since the hand-off is what they just asked
   // for. page.tsx opens the popup on the same event.
   useEffect(() => {
+    if (pinned) return
     const handler = (e: Event) => {
       const draft = (e as CustomEvent<OpenChatDetail>).detail?.draft
       if (typeof draft !== 'string' || !draft) return
@@ -7089,7 +7235,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
     window.addEventListener(OPEN_CHAT_EVENT, handler)
     return () => window.removeEventListener(OPEN_CHAT_EVENT, handler)
-  }, [])
+  }, [pinned])
 
   // A FILE handed over by another app — Clawdle's Ask in chat, already staged
   // on the box — joins the composer's attachments, UNSENT, with the composer
@@ -7097,6 +7243,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // says so instead (the composer's own refusal line). page.tsx opens the
   // popup on the same event.
   useEffect(() => {
+    if (pinned) return
     const handler = (e: Event) => {
       const file = (e as CustomEvent<ChatAttachDetail>).detail
       if (!file || typeof file.path !== 'string' || !file.path) return
@@ -7113,7 +7260,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
     window.addEventListener(CHAT_ATTACH_EVENT, handler)
     return () => window.removeEventListener(CHAT_ATTACH_EVENT, handler)
-  }, [caps.canAttachImages, caps.canAttachDocuments])
+  }, [caps.canAttachImages, caps.canAttachDocuments, pinned])
 
   // Drain queued sends on connect; flush them as system errors on error
   // so messages don't sit forever in a ref the user has no way to see.
@@ -7776,11 +7923,16 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     if (!isOpen) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
+      // With tabs in windows of their own (TASK-3648) one Escape closes ONE
+      // chat: a tab's window only the key pressed inside it, the main chat
+      // any other — never one pressed in another chat's window.
+      const inChat = e.target instanceof Element ? e.target.closest('[data-testid="chat-popup"]') : null
+      if (pinned ? inChat !== popupRef.current : inChat !== null && inChat !== popupRef.current) return
       onClose()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [isOpen, onClose])
+  }, [isOpen, onClose, pinned])
 
   // The composer grows with what is typed (the textarea's onInput) and only
   // onInput resized it, so a sent three-line message left an empty box three
@@ -7888,6 +8040,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // answer is the confirmation the overlay was standing in for, and it is a
     // truthful one — it comes from the session that now has the skill.
     const skillHandler = (e: Event) => {
+      // A tab's own window leaves a skill change to the main chat: one prompt, not one per window.
+      if (pinned) return
       // The shared type, not a restatement of three of its fields: the local
       // cast used to omit `kind`, which survived only because the object was
       // handed on by reference — one destructure away from every webapp
@@ -8020,7 +8174,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const defaultLeft = Math.max(main.x + 8, Math.min(mascotCenterPx - size.w / 2, main.x + main.width - size.w - 8))
   const posStyle: React.CSSProperties = panelMode
     ? {
-        right: DESKTOP_GAP + ins.right,
+        // Against the edge it was docked to (`dockSide`).
+        ...(dockSide === 'left' ? { left: DESKTOP_GAP + ins.left } : { right: DESKTOP_GAP + ins.right }),
         // Under the kiosk bar on the laptop while it is up; the bar's height
         // is 0 everywhere else, so this is the old DESKTOP_GAP there.
         top: barInset + DESKTOP_GAP + ins.top,
@@ -8044,7 +8199,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // instead of from the popup's centre.
   const anchorLeft = pos ? pos.x : (trayMode ? main.x + main.width - size.w - 8 : defaultLeft)
   const originX = Math.max(20, Math.min(mascotCenterPx - anchorLeft, size.w - 20))
-  const transformOrigin = panelMode ? 'right center' : mobile ? 'center bottom' : `${originX}px bottom`
+  const transformOrigin = panelMode ? `${dockSide} center` : mobile ? 'center bottom' : `${originX}px bottom`
 
   // Shared actions retain the same behaviour in both responsive layouts.
   const renderAttachmentButton = () => (
@@ -8434,6 +8589,30 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     : tb.label
   const activeTabEntry = activeTabKey === null ? undefined : tabs.find(tb => tb.key === activeTabKey)
   const activeTabLabel = activeTabEntry ? tabLabel(activeTabEntry) : 'ClawBox'
+  // The strip: main, then the popup's own sessions — or, in a tab's own
+  // window, that tab alone, named as the main chat's strip names it.
+  const stripTabs = windowSession
+    ? [{ key: windowSession, label: activeTabEntry ? activeTabLabel : windowTitle ?? '', main: false }]
+    : [{ key: mainSessionKey, label: 'ClawBox', main: true }, ...tabs.map(tb => ({ key: tb.key, label: tabLabel(tb), main: false }))]
+  // The main chat and a tab's own window are on the page together, the tab
+  // on both strips: the window names its element ids apart.
+  const idSuffix = windowSession ? `-window-${tabDomId(windowSession)}` : ''
+  // "Open in new window" (TASK-3648): the tab on screen gets a window of its
+  // own beside this chat — on its left where there is room, else on its
+  // right — and this chat goes back to main. The tab stays on the strip, so
+  // closing that window loses nothing. Beside a DOCKED chat it stays on the
+  // desktop's side: the panel stands above every window and would cover it.
+  const openTabInWindow = () => {
+    if (!onOpenInWindow || activeTabKey === null || !activeTabEntry) return
+    const r = popupRef.current?.getBoundingClientRect()
+    const leftOf = r ? r.left - DESKTOP_GAP - size.w : 0
+    const x = !r ? 0
+      : panelMode ? (dockSide === 'left' ? r.right + DESKTOP_GAP : Math.max(VIEWPORT_MARGIN, leftOf))
+      : leftOf >= VIEWPORT_MARGIN ? leftOf : r.right + DESKTOP_GAP
+    const at = r ? clampFloatingRect({ x, y: r.top, width: size.w, height: size.h }, VIEWPORT_MARGIN) : null
+    onOpenInWindow(activeTabKey, activeTabLabel, at)
+    void switchSession(mainSessionKey)
+  }
   const shownSessionKey = activeTabKey ?? mainSessionKey
   // The coding cards this tab draws: the runs and teams asked for from it. A
   // ClawBox user's chat is none the box records a run's origin for.
@@ -8560,6 +8739,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     <NewAppCardSlot card={newApp} />
     <div
       data-testid="chat-popup"
+      // A window the Screenshot overlay can pick, like an app window (TASK-3648)
+      // — on the desktop: a phone's full-screen chat is the screen, not a window.
+      data-chat-window={mobile ? undefined : ''}
       // Hook for the phone-sized touch targets in globals.css (.chat-mobile).
       data-chat-mobile={mobile || undefined}
       data-chat-portrait={portraitComposer || undefined}
@@ -8575,7 +8757,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         position: 'fixed',
         ...posStyle,
         ...(panelMode
-          ? { width: drawnPanelWidth ?? panelWidth, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 16 }
+          ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 16 }
           : mobile
             ? {
                 width: 'auto', height: 'auto', maxHeight: 'none', borderRadius: 0,
@@ -8725,7 +8907,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       )}
       <div
         data-testid="chat-header"
-        id={HEADER_REGION_ID}
+        id={HEADER_REGION_ID + idSuffix}
         // Out of the layout AND the accessibility tree while folded, never just
         // transparent; the strip's toggle is how both get it back.
         hidden={headerHidden || undefined}
@@ -8760,7 +8942,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             data-testid="chat-tabs"
             style={{ display: 'flex', alignItems: 'center', gap: 2, minWidth: 0, flex: 1, overflowX: 'auto', scrollbarWidth: 'none' }}
           >
-            {[{ key: mainSessionKey, label: 'ClawBox', main: true }, ...tabs.map(tb => ({ key: tb.key, label: tabLabel(tb), main: false }))].map(tab => {
+            {stripTabs.map(tab => {
               const active = tab.main ? activeTabKey === null : activeTabKey === tab.key
               const busy = !!tab.key && busyKeys.has(tab.key)
               const unread = !!tab.key && !active && unreadKeys.has(tab.key)
@@ -8807,8 +8989,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                     // One panel for every tab, because the transcript IS the
                     // panel — it is re-read for the conversation that was
                     // selected rather than swapped for a second element.
-                    id={tabDomId(tab.main ? null : tab.key)}
-                    aria-controls={TRANSCRIPT_PANEL_ID}
+                    id={tabDomId(tab.main ? null : tab.key) + idSuffix}
+                    aria-controls={TRANSCRIPT_PANEL_ID + idSuffix}
                     data-testid="chat-tab"
                     data-session-key={tab.key}
                     // Both dots are aria-hidden decoration, so without this a
@@ -8851,7 +9033,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                     )}
                     <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flex: 1 }}>{tab.label}</span>
                   </div>
-                  {!tab.main && active && (
+                  {!tab.main && active && !pinned && (
                     /* ONE click closes — the old first tap only armed a red
                        "Close tab?" in place, which is the confirmation the owner
                        was seeing and did not want. Neutral, on the plate's own
@@ -8922,6 +9104,31 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             </svg>
           </button>
         )}
+        {/* A side tab on screen can move to a window of its own (TASK-3648). */}
+        {onOpenInWindow && !mobile && !pinned && activeTabKey !== null && (
+          <button
+            onPointerDown={stopHeaderDrag}
+            onClick={openTabInWindow}
+            // Not mid-turn: the run on screen is this chat's to finish painting.
+            disabled={status !== 'connected' || sending}
+            title={t('chat.openInWindow')}
+            aria-label={t('chat.openInWindow')}
+            data-testid="chat-open-in-window"
+            style={{
+              background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)',
+              cursor: 'pointer', padding: 4, borderRadius: 6,
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.background = 'rgba(255,255,255,0.1)' }}
+            onMouseLeave={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = 'none' }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3" />
+            </svg>
+          </button>
+        )}
+        {/* New tabs open on the main chat's strip; a tab's own window holds one. */}
+        {!pinned && (
         <button
           onPointerDown={stopHeaderDrag}
           onClick={newTab}
@@ -8943,10 +9150,33 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             <path d="M12 5v14M5 12h14" />
           </svg>
         </button>
-        {!mobile && (
+        )}
+        {/* The dock is the main chat's; a tab's own window floats. Floating,
+            the chat docks to either side (TASK-3648); docked, the one button
+            undocks it, from whichever side. */}
+        {!mobile && !pinned && !panelMode && (
           <button
             onPointerDown={stopHeaderDrag}
-            onClick={togglePanelMode}
+            onClick={() => togglePanelMode('left')}
+            title={tr('chat.dockToLeft', 'Dock to left')}
+            style={{
+              background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)',
+              cursor: 'pointer', padding: 4, borderRadius: 6,
+              display: 'flex', alignItems: 'center', justifyContent: 'center',
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.background = 'rgba(255,255,255,0.1)' }}
+            onMouseLeave={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = 'none' }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <line x1="9" y1="3" x2="9" y2="21" />
+            </svg>
+          </button>
+        )}
+        {!mobile && !pinned && !tablet && (
+          <button
+            onPointerDown={stopHeaderDrag}
+            onClick={() => togglePanelMode('right')}
             title={panelMode ? tr('chat.undockPanel', 'Undock panel') : tr('chat.dockToRight', 'Dock to right')}
             style={{
               background: panelMode ? 'rgba(249,115,22,0.2)' : 'none',
@@ -8960,7 +9190,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="3" y="3" width="18" height="18" rx="2" />
-              <line x1="15" y1="3" x2="15" y2="21" />
+              <line x1={panelMode && dockSide === 'left' ? 9 : 15} y1="3" x2={panelMode && dockSide === 'left' ? 9 : 15} y2="21" />
             </svg>
           </button>
         )}
@@ -9028,9 +9258,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           through. */}
       <div
         ref={transcriptRef}
-        id={TRANSCRIPT_PANEL_ID}
+        id={TRANSCRIPT_PANEL_ID + idSuffix}
         role="tabpanel"
-        aria-labelledby={tabDomId(activeTabKey)}
+        aria-labelledby={tabDomId(activeTabKey) + idSuffix}
         tabIndex={0}
         data-testid="chat-transcript"
         // The phone's text size, applied to each entry of the conversation
@@ -9307,7 +9537,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             window={longChat.offer.window}
             pendingText={longChat.offer.pending?.text ?? null}
             shortening={longChat.shorteningSince > 0}
-            onNewChat={longChat.startNewChat}
+            // A tab's own window opens no new chat: summarising is its way on.
+            onNewChat={pinned ? undefined : longChat.startNewChat}
             onShorten={adapter.compactConversation ? longChat.shorten : undefined}
             onDismiss={longChat.dismiss}
           />
@@ -9355,11 +9586,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                   }}
                   style={{ background: 'rgba(249,115,22,0.2)', border: '1px solid rgba(249,115,22,0.3)', color: '#f97316', borderRadius: 8, padding: '6px 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500 }}
                 >{tr('chat.restore.retry', 'Try again')}</button>
-                <button
+                {/* New chats are the main chat's: a tab's own window holds its one session. */}
+                {!pinned && <button
                   type="button"
                   onClick={newTab}
                   style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.15)', color: 'rgba(255,255,255,0.85)', borderRadius: 8, padding: '6px 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500 }}
-                >{tr('chat.restore.newChat', 'Start a new chat')}</button>
+                >{tr('chat.restore.newChat', 'Start a new chat')}</button>}
               </div>
             </div>
           )
@@ -9402,7 +9634,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
 
         {queuedSends.map((q) => (
           <div key={q.id} style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <div style={{
+            <div data-testid="chat-queued-send" style={{
               maxWidth: '85%', padding: '7px 12px',
               borderRadius: 14,
               background: 'rgba(255,255,255,0.04)',
@@ -9411,7 +9643,20 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               display: 'flex', alignItems: 'center', gap: 8,
               border: '1px dashed rgba(255,255,255,0.25)',
             }}>
-              <span style={{ flex: 1 }}>{q.text}</span>
+              {/* The pictures this turn will send, from the same object URLs
+                  the composer strip drew them with; an image with no preview
+                  (no object URLs here) still shows that one is attached. */}
+              {q.attachments.filter(a => isPreviewableImage(a.type)).map((a, i) => a.previewUrl ? (
+                <img
+                  key={`${a.path}-${i}`}
+                  src={a.previewUrl}
+                  alt={t('chat.attachment.previewAlt', { name: a.name })}
+                  style={{ width: 28, height: 28, borderRadius: 6, objectFit: 'cover', display: 'block', flexShrink: 0, background: 'rgba(0,0,0,0.35)' }}
+                />
+              ) : (
+                <span key={`${a.path}-${i}`} className="material-symbols-rounded" role="img" aria-label={t('chat.attachment.previewAlt', { name: a.name })} style={{ fontSize: 18 }}>image</span>
+              ))}
+              {q.text && <span style={{ flex: 1 }}>{q.text}</span>}
               <button
                 onClick={() => cancelQueuedSend(q.id)}
                 title={t("cancel")}
@@ -9815,7 +10060,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             never rebuilt somewhere else — their popovers, handlers and order
             are exactly the ones every other viewport gets. */}
         {composerExtrasShown && (
-        <div data-testid="chat-composer-row" className="chat-composer-row" id="chat-composer-options">
+        <div data-testid="chat-composer-row" className="chat-composer-row" id={'chat-composer-options' + idSuffix}>
         {/* Shown only where a file staged here can actually reach the model.
             The alternative is worse than a missing button: the picture is drawn
             into the user's own bubble and then dropped, so the customer sees
@@ -10104,13 +10349,15 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           app windows draw, portalled so the popup's own overflow cannot clip
           it. */}
       {!mobile && !panelMode && snapPreview && createPortal(
-        <SnapPreviewOverlay zone={snapPreview.zone} at={snapPreview.at} />,
+        <SnapPreviewOverlay zone={snapPreview.zone} at={snapPreview.at} rightInset={rightInset} leftInset={leftInset} />,
         document.body,
       )}
 
-      {/* Left-edge resize for panel mode */}
-      {!mobile && panelMode && (
-        <div className="absolute left-0 top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-orange-500/30 transition-colors" onMouseDown={handlePanelResizeStart} onTouchStart={handlePanelResizeStart} />
+      {/* Panel-mode resize, on the edge facing the desktop: the left one when
+          docked right, the right one when docked left. Not the tablet's, whose
+          width is the layout's. */}
+      {!mobile && panelMode && !tablet && (
+        <div className={`absolute ${dockSide === 'left' ? 'right-0' : 'left-0'} top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-orange-500/30 transition-colors`} data-testid="chat-panel-resize" onMouseDown={handlePanelResizeStart} onTouchStart={handlePanelResizeStart} />
       )}
 
       {/* Resize edges — desktop only, not in panel mode */}

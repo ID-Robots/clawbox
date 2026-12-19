@@ -70,7 +70,7 @@ import { StringDecoder } from "string_decoder";
 import fs from "fs";
 import os from "os";
 import path, { untraced } from "@/lib/runtime-path";
-import { CAPABILITY_DROP_ARGS, CAPABILITY_DROP_COMMAND } from "@/lib/capability-drop";
+import { CAPABILITY_DROP_ARGS, CAPABILITY_DROP_COMMAND, SETPRIV_PATH } from "@/lib/capability-drop";
 import { randomBytes } from "crypto";
 import { CONFIG_ROOT, DATA_DIR, get as configGet, getAll as configGetAll, set as configSet, setMany as configSetMany } from "@/lib/config-store";
 import { ARTIFACT_RUN_ID_RE, artifactsDir, ensureArtifactsDir, pruneArtifacts, removeArtifacts, writeRunReport, type PrunedArtifact } from "@/lib/coding-agent-artifacts";
@@ -156,6 +156,7 @@ import { createSerialLock } from "@/lib/serial-lock";
 import { beginCodingStart, endCodingStart, failCodingStart, stepCodingStart } from "@/lib/coding-run-starts";
 import { isChatOriginKey } from "@/lib/chat-tabs";
 import { CODING_HARNESS_COMMAND, CODING_HARNESS_WRAPPER_PATH } from "@/lib/coding-harness";
+import { CLAUDE_REPAIR_CONFIG_KEY, claudeRepair, claudeRepairProblem, type ClaudeRepair } from "@/lib/coding-harness-repair";
 import {
   CODING_AGENT_CONNECTED_PROVIDERS_CONFIG_KEY,
   CODING_AGENT_PROVIDER_CONFIG_KEY,
@@ -397,6 +398,7 @@ import {
 } from "@/lib/coding-review";
 import {
   completionNudge,
+  describeDeliverable,
   gaveUpReason,
   MAX_COMPLETION_ATTEMPTS,
   MAX_MISSING_CHARS,
@@ -409,8 +411,36 @@ import {
   type RunAttempt,
 } from "@/lib/coding-deliverable";
 import { checkDeliverable, type DeliverableSandbox } from "@/lib/coding-deliverable-check";
-import { decideFinishSteps, failedSteps, finishStepsNeedOwnerReason, finishStepsNudge, parseFinishStepsRecord, type FinishStepOutcome, type FinishStepsRecord } from "@/lib/coding-finish-steps";
-import { FINISH_STEPS_CONFIG_KEY, projectFinishStepsPlan, readFinishStepsSwitch, runFinishSteps } from "@/lib/coding-finish-steps-run";
+import {
+  ACCEPTANCE_FIX_ROUNDS,
+  CHECKER_BRIEF,
+  DELIVERABLE_CHECK_ID,
+  MAX_ACCEPTANCE_MIN_FILES,
+  MAX_ACCEPTANCE_NOTE_CHARS,
+  MIN_ACCEPTANCE_MIN_FILES,
+  acceptanceBrief,
+  acceptanceChecksOnFrom,
+  acceptanceEditable,
+  acceptanceGaveUpReason,
+  acceptanceMinFilesFrom,
+  acceptanceNudge,
+  acceptanceOpenPoint,
+  boundEvidence,
+  checkerTask,
+  cloneRunAcceptance,
+  failedChecks,
+  isCheckCheckoutPath,
+  newRunAcceptance,
+  parseCheckerAnswer,
+  parseRunAcceptance,
+  readAcceptanceInput,
+  type AcceptanceRefusalCode,
+  type AcceptanceResult,
+  type RunAcceptance,
+} from "@/lib/coding-acceptance";
+import { acceptanceDraftPath, addCheckCheckout, addCheckCopy, askAcceptanceRound, readAcceptanceDraft, removeCheckCheckout } from "@/lib/coding-acceptance-check";
+import { failedSteps, FINISH_STEP_PENDING_REASON, finishStepsRecord, parseFinishStepsRecord, type FinishStepOutcome, type FinishStepPlan, type FinishStepsRecord } from "@/lib/coding-finish-steps";
+import { FINISH_STEPS_CONFIG_KEY, MAX_FINISH_ROUNDS, projectFinishStepsPlan, readFinishStepsSwitch, runFinishSteps, takeFinishRound } from "@/lib/coding-finish-steps-run";
 import { commitRunWork, headCommitShort, lastCommit, type LastCommit, newestCommitSince } from "@/lib/coding-git";
 import { healWorktreePaths } from "@/lib/coding-worktree-heal";
 import {
@@ -448,8 +478,11 @@ import {
   scopeEnv,
   stopUnit,
   unitActive,
+  unitGone,
+  runScopesGone,
   buildScopeArgv,
   RUN_NICE,
+  stopFinishStepScopes,
 } from "@/lib/coding-run-unit";
 import { cpuBudgetBrief, hostCpuCount, MAX_CPU_BUDGET, onBatteryPower, RUN_CPU_BUDGET_ENV, runCpuBudget } from "@/lib/coding-run-cpu";
 import { LESSON_CHANNEL_BRIEF, readRunNotes, runNotesBlock, runNotesHaveRoom, settleRunNotes } from "@/lib/coding-run-notes";
@@ -630,6 +663,24 @@ export const CODING_AGENT_TURNS_CONFIG_KEY = "coding_agent_max_turns";
 export const CODING_AGENT_REVIEW_CONFIG_KEY = "coding_agent_review_pass";
 
 /**
+ * The owner's switch for ACCEPTANCE CHECKS (src/lib/coding-acceptance.ts): a
+ * run holds 3-5 checks that define done before it builds, and a fresh checker
+ * agent reports pass or fail per check after it. Absent means ON — only an
+ * explicit `false` is off, and off is today's run exactly: no prompt text, no
+ * file read, no checker. Frozen on the run when it is made, like the review
+ * pass switch.
+ */
+export const CODING_AGENT_ACCEPTANCE_CONFIG_KEY = "coding_agent_acceptance_checks";
+
+/**
+ * The size a run must reach before a list its builder DRAFTED is checked: the
+ * files it changed (`filesTouched.length`). A list the caller gave is checked
+ * whatever the size. Absent means DEFAULT_ACCEPTANCE_MIN_FILES; frozen on the
+ * run like the switch.
+ */
+export const CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY = "coding_agent_acceptance_min_files";
+
+/**
  * Has the owner been through the setup wizard?
  *
  * The wizard is what collects the consent and the two settings a delegated
@@ -785,8 +836,10 @@ export function hostMaxParallelRuns(
  * for the ordinary gate and for a team's (`teamSpawnSlot`), so the two never
  * disagree about how full the box is.
  */
-function parallelSlotHolders<R extends Pick<CodingRun, "reviewOf">>(live: readonly R[]): R[] {
-  return live.filter((r) => !r.reviewOf);
+function parallelSlotHolders<R extends Pick<CodingRun, "reviewOf" | "acceptanceOf">>(live: readonly R[]): R[] {
+  // An acceptance checker is a review of a finished run too: it takes the
+  // review pool's room, never one of the owner's slots.
+  return live.filter((r) => !r.reviewOf && !r.acceptanceOf);
 }
 
 /** How many runs at once this box allows, from the raw config value. */
@@ -928,6 +981,8 @@ export const CODING_AGENT_RESET_KEYS = [
   CODING_AGENT_EFFORT_CONFIG_KEY,
   CODING_AGENT_TURNS_CONFIG_KEY,
   CODING_AGENT_REVIEW_CONFIG_KEY,
+  CODING_AGENT_ACCEPTANCE_CONFIG_KEY,
+  CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY,
   CODING_AGENT_AUTO_PR_CONFIG_KEY,
   CODING_AGENT_PR_BODY_TASK_CONFIG_KEY,
   CODING_AGENT_REVIEW_ROUNDS_CONFIG_KEY,
@@ -1078,8 +1133,9 @@ async function judgeTeamSlot(
     const othersStarting = Math.max(0, store.startingRuns - atGate);
     const own = live.filter((r) => r.team?.id === team.id).length + ownStarting;
     if (own >= MAX_TEAM_WORKERS) return { ok: false, wait: true, reason: `The team already has ${own} runs going.` };
-    // …and the runs whose finish steps are running: each still holds its slot.
-    const holding = parallelSlotHolders(live).length + othersStarting + ownStarting + runsInFinishSteps.size;
+    // A run in its finish steps holds no slot (TASK-3760): nothing respawns it,
+    // and the steps keep to their own cap of MAX_FINISH_ROUNDS at low priority.
+    const holding = parallelSlotHolders(live).length + othersStarting + ownStarting;
     if (holding >= limit) {
       return { ok: false, wait: true, reason: `This ClawBox is already starting or running ${holding} coding runs at once, which is all it allows; the team waits for a free slot.` };
     }
@@ -1595,6 +1651,14 @@ export function toolsFor(subagents: boolean, effort?: CodingEffort): string {
   return effort === ULTRACODE_EFFORT ? `${tools},${WORKFLOW_TOOL}` : tools;
 }
 
+/** The tools that change a file in place — what an acceptance checker's session is never given. */
+export const EDIT_TOOLS: readonly string[] = ["Edit", "Write", "NotebookEdit"];
+
+/** A `--tools` list without EDIT_TOOLS. */
+function withoutEditTools(tools: string): string {
+  return tools.split(",").filter((t) => !EDIT_TOOLS.includes(t)).join(",");
+}
+
 /**
  * Bash commands that run without asking. Claude Code's rule syntax: a
  * `Bash(prefix:*)` rule matches any command line starting with that prefix.
@@ -1832,6 +1896,15 @@ export interface CodingRun {
   commandsRun: number;
   /** Set on an automatic review pass: the id of the run it reviews. */
   reviewOf: string | null;
+  /**
+   * Set on an ACCEPTANCE CHECKER: the id of the run whose checks it judges
+   * (src/lib/coding-acceptance.ts). A fresh session, never a resume of the
+   * builder's, with no review pass, gate, pull request or finish notice of
+   * its own — treated like `reviewOf` wherever that is tested — and nothing it
+   * writes is kept: its settle hands its answer to the run it checked and
+   * carries that run's chain on.
+   */
+  acceptanceOf: string | null;
   /**
    * Set on a run a coding TEAM spawned (src/lib/coding-team.ts): which team,
    * in which role, for which task. The board is the audit trail; this is the
@@ -2168,6 +2241,15 @@ export interface CodingRun {
    */
   reviewPass: boolean;
   /**
+   * The checks that define done for this run, and what its checker found
+   * (src/lib/coding-acceptance.ts). Null when the owner's switch was off when
+   * the run was made — frozen like `reviewPass` — and on every run that is
+   * never held to a list of its own (a review pass, a review-loop turn, a
+   * checker, a read-only run, a team's planner, lead and reviewer). A record
+   * from before the field reads as null: today's run exactly.
+   */
+  acceptance: RunAcceptance | null;
+  /**
    * Does this run hold the browser and media tools? Decided ONCE, at the
    * first spawn (`looksVisual` over the task and the folder's top-level
    * entries), and kept for every respawn so the tools and the prompt prefix
@@ -2268,8 +2350,8 @@ export interface CodingRun {
   deliverableCheck: DeliverableVerdict | null;
   /**
    * The project's finish steps as the box last ran them once the agent said it
-   * was done (src/lib/coding-finish-steps.ts): each step and what it did, and
-   * whether the run has had its one hand-back. Null when none ran.
+   * was done (src/lib/coding-finish-steps.ts): each step and what it did —
+   * advisory, never holding the run back. Null when none ran.
    */
   finishSteps: FinishStepsRecord | null;
   /**
@@ -2345,6 +2427,7 @@ export interface QueuedStart {
   provider?: unknown;
   model?: unknown;
   deliverable?: unknown;
+  acceptance?: unknown;
   inputs?: unknown;
   experience?: unknown;
   baseBranch?: unknown;
@@ -2634,6 +2717,14 @@ export interface CodingHarnessReadiness {
    * saved. Present only on a trial box.
    */
   clawaiPending?: true;
+  /**
+   * `claude` is missing and the box is putting it back by itself (TASK-3412,
+   * coding-harness-repair.ts): `installing` while the one attempt runs,
+   * `failed` with why and when it tries again while it waits. The sentence in
+   * `problems` says the same in words. Absent when `claude` is there, and
+   * where nothing is ever installed from here (`CLAWBOX_TEST_MODE`).
+   */
+  claudeRepair?: ClaudeRepair;
 }
 
 /** One role of a coding team as its next fresh run would start: the answer `startRun` gives it. */
@@ -2678,6 +2769,10 @@ export interface CodingAgentStatus {
   running: number;
   /** The owner's switch for the automatic review pass after a completed run. */
   reviewPass: boolean;
+  /** The owner's switch for acceptance checks (absent = on) — see CODING_AGENT_ACCEPTANCE_CONFIG_KEY. */
+  acceptanceChecks: boolean;
+  /** The files a run must change before a list its builder drafted is checked. */
+  acceptanceMinFiles: number;
   /** The owner's switch for branch -> pull request -> wait for checks -> merge. */
   autoPr: boolean;
   /** How much of the task that pull request carries, always redacted. */
@@ -2902,6 +2997,18 @@ export interface StartRunInput {
    * not otherwise have. See readDeliverableInput.
    */
   deliverable?: unknown;
+  /**
+   * The checks that define done for this run, as the CALLER sent them —
+   * unvalidated: `{ text, evidence }[]`, 1 to 5 (src/lib/coding-acceptance.ts).
+   * Read through `readAcceptanceInput` and refused with a coded `invalid` when
+   * malformed, like the deliverable. The box never executes a check's text:
+   * only the checker agent reads it. Ignored when the owner's acceptance
+   * switch is off — the switch is the owner's consent to the checker's cost,
+   * and nothing a caller sends widens it. Absent, the builder drafts the list.
+   */
+  acceptance?: unknown;
+  /** Internal: set only by the acceptance step, naming the run whose checks this checker judges. */
+  acceptanceOf?: string | null;
   /**
    * Lessons from earlier verified runs — the training cluster's experience
    * store, as its dispatcher selected it for this task — as the CALLER sent
@@ -3359,6 +3466,7 @@ export async function teamRoleModelMap(): Promise<TeamRoleModelMap> {
     lockedDefaultProvider(codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]), locked),
     locked,
     trial,
+    config[CLAUDE_REPAIR_CONFIG_KEY],
   );
   return roleModelMapFrom(config, readiness, locked);
 }
@@ -3399,6 +3507,45 @@ export async function setReviewPass(on: unknown): Promise<boolean> {
   if (typeof on !== "boolean") throw new CodingAgentError("invalid", "The review pass switch must be true or false.");
   await configSet(CODING_AGENT_REVIEW_CONFIG_KEY, on);
   return on;
+}
+
+/** The owner's switch for acceptance checks. Absent means ON. */
+export async function getAcceptanceChecks(): Promise<boolean> {
+  return acceptanceChecksOnFrom(await configGet(CODING_AGENT_ACCEPTANCE_CONFIG_KEY));
+}
+
+export async function setAcceptanceChecks(on: unknown): Promise<boolean> {
+  if (typeof on !== "boolean") throw new CodingAgentError("invalid", "The acceptance checks switch must be true or false.");
+  await configSet(CODING_AGENT_ACCEPTANCE_CONFIG_KEY, on);
+  return on;
+}
+
+/** The round-cap hook a separate module sets — see setAcceptanceRoundHook in coding-acceptance-check.ts. */
+export { setAcceptanceRoundHook } from "@/lib/coding-acceptance-check";
+
+/** How many files a run must change before a list its builder drafted is checked. Absent means the default. */
+export async function getAcceptanceMinFiles(): Promise<number> {
+  return acceptanceMinFilesFrom(await configGet(CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY));
+}
+
+export async function setAcceptanceMinFiles(files: unknown, recheck?: () => Promise<string | null>): Promise<number> {
+  if (typeof files !== "number" || !Number.isInteger(files)) {
+    throw new CodingAgentError("invalid", "The number of changed files must be a whole number.");
+  }
+  // Refused rather than clamped, like the runs at once: a caller that asked
+  // for more meant something this box does not offer.
+  if (files < MIN_ACCEPTANCE_MIN_FILES || files > MAX_ACCEPTANCE_MIN_FILES) {
+    throw new CodingAgentError("invalid", `The number of changed files must be between ${MIN_ACCEPTANCE_MIN_FILES} and ${MAX_ACCEPTANCE_MIN_FILES}.`);
+  }
+  // In the fix-round settings' queue (fixRoundSettingsWrite): an assistant's
+  // write is re-checked (`recheck`) against the size as committed, so an
+  // owner's write queued before it is never undone by an older, higher one.
+  return fixRoundSettingsWrite(async () => {
+    const refusal = (await recheck?.()) ?? null;
+    if (refusal) throw new CodingAgentError("invalid", refusal);
+    await configSet(CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY, files);
+    return files;
+  });
 }
 
 export async function getAutoPr(): Promise<boolean> {
@@ -3849,6 +3996,19 @@ export class ExperienceChoiceError extends CodingAgentError {
   constructor(readonly code: ExperienceInputRefusal, message: string) {
     super("invalid", message);
     this.name = "ExperienceChoiceError";
+  }
+}
+
+/**
+ * An acceptance list refused, with its stable code: the list's own refusals
+ * (`invalid`, 400) and the run's — the switch was off when it was made (`off`)
+ * or the checker has already looked at the list (`not_editable`), both `busy`,
+ * 409: nothing is wrong with the list, the run cannot take one now.
+ */
+export class AcceptanceChoiceError extends CodingAgentError {
+  constructor(readonly code: AcceptanceRefusalCode | "off" | "not_editable" | "owner_list", message: string) {
+    super(code === "off" || code === "not_editable" ? "busy" : "invalid", message);
+    this.name = "AcceptanceChoiceError";
   }
 }
 
@@ -4322,6 +4482,9 @@ async function describeProject({ base, folder, kind, fromRun }: ProjectCandidate
   // loadRuns() is newest first, so the first match is the latest run. A run
   // given a project id recorded the id as well as the folder.
   const run = loadRuns().find((r) => {
+    // An acceptance checker is part of the run it checked, never a project's
+    // "last run": its task is the box's, not a title.
+    if (r.acceptanceOf) return false;
     // The project the run belongs to — its own copy of it, for a run with a
     // worktree, is two segments deeper and would match nothing here; a team
     // worker's tree and a sibling worktree or copy are their parent's.
@@ -4559,7 +4722,62 @@ export async function checkReadiness(): Promise<CodingHarnessReadiness> {
     lockedDefaultProvider(codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]), locked),
     locked,
     trial,
+    config[CLAUDE_REPAIR_CONFIG_KEY],
   );
+}
+
+/**
+ * Put `claude` back (coding-harness-repair.ts) — or say where that stands —
+ * on a box whose readiness has just found it missing. Never awaited: the
+ * status answers at once, saying an install is under way.
+ */
+function claudeRepairFor(raw: unknown, setprivPath: string, force = false): ClaudeRepair | null {
+  return claudeRepair({
+    raw,
+    force,
+    runnerPath: runnerPath(),
+    setprivPath,
+    installed: async () => (await findExecutableOnPath("claude")) !== null,
+    onInstalled: claudeReinstalled,
+  });
+}
+
+/**
+ * `claude` is back: tell a RUNNING agent, whose coding_agent_* tools the MCP
+ * server registered (or not) on a probe taken while it was missing — the rule
+ * the enable route's `codingToolsRegistered` holds (mcp/lib/context.ts):
+ * switched on, and any provider able to run or a trial's ClawBox AI on its way.
+ * Before, with no `claude`, only a run on the Codex CLI could have been ready.
+ */
+async function claudeReinstalled(): Promise<void> {
+  const status = await getCodingAgentStatus();
+  const before = status.enabled && status.readiness.providers.some((p) => runsOnCodex(p.id) && p.ready);
+  const after = status.enabled && (status.readiness.anyProviderReady || status.readiness.clawaiPending === true);
+  const { refreshCodingAgentToolsIfChanged } = await import("@/lib/coding-agent-mcp-refresh");
+  await refreshCodingAgentToolsIfChanged({ ready: before }, { ready: after });
+}
+
+/**
+ * The setpriv the repair starts through: the system one (SETPRIV_PATH) or
+ * none. Never a lookup on `runnerPath()`, whose first directories are the box
+ * account's own: a file named setpriv there would start with the web server's
+ * capabilities, before any drop, on a plain status read.
+ */
+async function claudeRepairSetpriv(): Promise<string | null> {
+  return (await isExecutableFile(SETPRIV_PATH)) ? SETPRIV_PATH : null;
+}
+
+/**
+ * The owner's Retry after a failed install: a new attempt now, whatever the
+ * backoff says — but never a second one beside an attempt in flight, and
+ * nothing at all when `claude` is already there.
+ */
+export async function retryClaudeInstall(): Promise<void> {
+  if ((await findExecutableOnPath("claude")) !== null) return;
+  // No setpriv, no attempt: the installer never runs with the web server's capabilities.
+  const setprivPath = await claudeRepairSetpriv();
+  if (setprivPath === null) return;
+  claudeRepairFor(await configGet(CLAUDE_REPAIR_CONFIG_KEY), setprivPath, true);
 }
 
 /** Why an `anthropic` run cannot start, in the owner's words. */
@@ -4603,7 +4821,9 @@ const CODEX_MISSING =
  *
  * All three are REQUIRED, including the fault: optional, a caller that forgot
  * it would silently report a box as healthy, which is the one wrong answer
- * that field exists to stop.
+ * that field exists to stop. The stored install failure
+ * (`CLAUDE_REPAIR_CONFIG_KEY`) is required for the same reason: without it a
+ * restarted web server would forget its backoff and download again at once.
  *
  * TWO LAYERS, because they have different remedies. The BOX's half — Claude
  * Code, the wrapper, setpriv, and a remembered harness fault — is wrong for
@@ -4612,7 +4832,7 @@ const CODEX_MISSING =
  * unconnected on the other. `ready` is the box's half plus the DEFAULT
  * provider's, because that is the run a caller who names nothing gets.
  */
-async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider: CodingProvider, locked: boolean, trial: boolean): Promise<CodingHarnessReadiness> {
+async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider: CodingProvider, locked: boolean, trial: boolean, claudeRepairRaw: unknown): Promise<CodingHarnessReadiness> {
   const [wrapperInstalled, claudePath, setprivPath, anthropic, openai, scope, localEngine] = await Promise.all([
     isExecutableFile(wrapperPath()),
     findExecutableOnPath("claude"),
@@ -4636,8 +4856,17 @@ async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider:
   // the SHARED list (the panels and the MCP probe read it) unless an `openai`
   // run is the only thing they would be stopping, which is said per provider.
   const claudeProblems: string[] = [];
+  // A missing `claude` puts itself back (TASK-3412): while that runs, or waits
+  // out its backoff after a failure, the sentence says so instead of sending
+  // the owner to a root shell. It runs through setpriv like a run does, the
+  // system one only (`claudeRepairSetpriv`), so without it nothing starts and
+  // the old sentence stays.
+  const repairSetpriv = claudeInstalled ? null : await claudeRepairSetpriv();
+  const repair = repairSetpriv === null ? null : claudeRepairFor(claudeRepairRaw, repairSetpriv);
   if (!claudeInstalled) {
-    claudeProblems.push("Claude Code is not installed on this ClawBox. Run: sudo bash install.sh --step coding_harness");
+    claudeProblems.push(repair
+      ? claudeRepairProblem(repair)
+      : "Claude Code is not installed on this ClawBox. Run: sudo bash install.sh --step coding_harness");
   }
   if (!wrapperInstalled) {
     claudeProblems.push(`The ${CODING_HARNESS_COMMAND} wrapper is missing from ~/${CODING_HARNESS_WRAPPER_PATH}. Run: sudo bash install.sh --step coding_harness`);
@@ -4727,6 +4956,7 @@ async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider:
     providers,
     anyProviderReady,
     ...(clawaiPending ? { clawaiPending: true as const } : {}),
+    ...(repair ? { claudeRepair: repair } : {}),
   };
 }
 
@@ -4926,7 +5156,7 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
   const storedProvider = codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]);
   const provider = lockedDefaultProvider(storedProvider, locked);
   const [readiness, projectFolders, localEngine] = await Promise.all([
-    readinessWith(config.clawai_token, config[HARNESS_FAULT_CONFIG_KEY], provider, locked, trial),
+    readinessWith(config.clawai_token, config[HARNESS_FAULT_CONFIG_KEY], provider, locked, trial, config[CLAUDE_REPAIR_CONFIG_KEY]),
     readFolderNames(defaultDirectory),
     localCodingEngine(),
   ]);
@@ -4947,6 +5177,8 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
     readiness,
     running: runningCount(),
     reviewPass: config[CODING_AGENT_REVIEW_CONFIG_KEY] === true,
+    acceptanceChecks: acceptanceChecksOnFrom(config[CODING_AGENT_ACCEPTANCE_CONFIG_KEY]),
+    acceptanceMinFiles: acceptanceMinFilesFrom(config[CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY]),
     autoPr: config[CODING_AGENT_AUTO_PR_CONFIG_KEY] === true,
     // Absent means "summary": a box that predates the setting stops pasting a
     // whole task into a public pull request the day it updates.
@@ -5290,6 +5522,9 @@ function normalizeRun(raw: CodingRun): CodingRun {
     // hand-edited record is no reason at all, not a new kind of pause.
     pauseReason: parsePauseReason(raw.pauseReason),
     reviewOf: typeof raw.reviewOf === "string" ? raw.reviewOf : null,
+    acceptanceOf: typeof (raw as { acceptanceOf?: unknown }).acceptanceOf === "string" && RUN_ID_RE.test((raw as { acceptanceOf: string }).acceptanceOf)
+      ? (raw as { acceptanceOf: string }).acceptanceOf
+      : null,
     team: normalizeTeam(raw.team),
     readOnly: raw.readOnly === true,
     extraBrief: typeof raw.extraBrief === "string" && raw.extraBrief ? raw.extraBrief : null,
@@ -5330,6 +5565,9 @@ function normalizeRun(raw: CodingRun): CodingRun {
     // "off" is the truth about that run and not merely a safe default.
     media: normalizeMedia(raw.media),
     reviewPass: raw.reviewPass === true,
+    // Only a list this code could have written counts, the way a deliverable
+    // is read: a record that loses its list this way settles the old way.
+    acceptance: parseRunAcceptance((raw as { acceptance?: unknown }).acceptance),
     // The frozen visual decision (CodingRun.visual). A record from before the
     // decision existed — neither the field nor the `diet` object that arrived
     // with it — was started with every tool, so it reads as `true` and its
@@ -5428,6 +5666,7 @@ function parseQueueEntry(raw: unknown): RunQueueEntry {
       provider: start.provider,
       model: start.model,
       deliverable: start.deliverable,
+      ...(start.acceptance !== undefined ? { acceptance: start.acceptance } : {}),
       inputs: start.inputs,
       experience: start.experience,
       ...(typeof start.baseBranch === "string" ? { baseBranch: start.baseBranch } : {}),
@@ -5644,6 +5883,8 @@ interface StreamFollower {
 }
 
 interface LiveRun {
+  /** The builder's acceptance draft last looked at (`<mtime>:<size>`), so the same file is read once — see takeAcceptanceDraft. */
+  acceptanceDraftSeen?: string;
   /**
    * The process, when THIS server spawned it. Null for a run this server
    * REATTACHED to after a restart: that process belongs to init now, its pipes
@@ -5975,6 +6216,10 @@ interface RunStore {
   keepTrees: Set<string>;
   /** Runs whose finish steps are running, and whether the owner pressed Stop meanwhile — see settleFinishSteps. Optional: a store from an older module. */
   finishStepsRunning?: Map<string, { stop: boolean }>;
+  /** Runs whose checker's verdict is being applied, its chain still to come — see acceptanceDeciding. Optional: a store from an older module. */
+  acceptanceDeciding?: Set<string>;
+  /** Whether what each settled acceptance checker held is confirmed gone — see checkerCleanup. Optional: a store from an older module. */
+  checkerCleanup?: Map<string, Promise<boolean>>;
   /** Runs whose record says settled while their commit is still being made — see waitForRun. */
   unannounced: Set<string>;
   /** One lifecycle change at a time per run — see transitions. */
@@ -6112,7 +6357,24 @@ export async function reconcileAfterRestart(): Promise<number> {
   // fails transiently may still take its one automatic retry, and that retry
   // needs the same two tools a fresh spawn does.
   const tools: SpawnTools = await reattachTools();
+  const cutFinishing: string[] = [];
   for (const run of list) {
+    // Its finish steps were running when the web server went (TASK-3760):
+    // the run completed, the steps not run yet are not judged, and it is
+    // parked the way a Stop parks it — nothing is pushed or merged on a
+    // restart's word (parkCutFinishing, then resumeCutFinishing).
+    if (run.status === "finishing" && !runsInFinishSteps.has(run.id)) {
+      run.status = "completed";
+      if (run.finishSteps) {
+        run.finishSteps = finishStepsRecord(run.finishSteps.steps.map((s) => (s.reason === FINISH_STEP_PENDING_REASON
+          ? { ...s, result: "not_judged", reason: "not run: the web server restarted while the finish steps ran" }
+          : s)), run.finishSteps.checkedAt);
+      }
+      pushProgress(run, RUNNER_STEP.finished(run.status));
+      parkCutFinishing(run);
+      cutFinishing.push(run.id);
+      changed = true;
+    }
     const orphaned = run.status === "running" && !live.has(run.id);
     // Only a run that HAS a unit is asked about, which on a settled record means
     // only one that recorded a leftover (every other settle forgets its unit),
@@ -6196,7 +6458,126 @@ export async function reconcileAfterRestart(): Promise<number> {
       console.error("[coding-agent] could not repair the runs file:", err instanceof Error ? err.message : err);
     }
   }
+  reconcileAcceptanceChecks();
+  for (const id of cutFinishing) trackSettleWork(resumeCutFinishing(id), id);
   return repaired;
+}
+
+/** Why the work of a run a restart cut off in its finish steps is on its branch and not in the project. */
+const RESTART_UNMERGED = "the web server restarted while its finish steps ran, so its work stays on its branch, unmerged; the owner decides whether to merge it";
+
+/**
+ * A run a restart cut off in its finish steps, parked the way a Stop parks it
+ * — at boot, before the startup pull-request watch looks: nothing the restart
+ * cut off is judged or published on its word. Held from here until its
+ * cut-off steps' scopes are known stopped (resumeCutFinishing): its copy is
+ * not removed (Remove copy, the janitor, the settle of a run sharing it) and a
+ * Stop is remembered. Checks no checker looked at are unchecked, a pull
+ * request still `opening` is settled unopened, and the notice is sent. The
+ * owner's Stop on disk from before the restart (stopRun) keeps its own words.
+ */
+function parkCutFinishing(run: CodingRun): void {
+  runsInFinishSteps.set(run.id, { stop: false });
+  const stopped = run.progress.includes(RUNNER_STEP.stopRequested);
+  // Read before the pull request settles, as finishRun held the notice on it.
+  const gated = deliverableGateApplies(run);
+  const a = run.acceptance;
+  if (a && run.acceptanceOf === null && a.checks.length > 0 && (a.state === "fixing" || a.state === "ready")) {
+    markAcceptanceUnchecked(run, a, stopped ? "the run was stopped first" : "the box restarted while its finish steps ran, before its checker started");
+  }
+  if (run.pr?.phase === "opening") {
+    const branch = run.pr.branch ?? runBranchName(run.id);
+    settlePr(run, "failed", stopped
+      ? `Stopped before a pull request was opened. The work stays on ${branch}.`
+      : `The web server restarted while the finish steps ran, so no pull request was opened. The work stays on ${branch}; the owner decides what becomes of it.`);
+  }
+  // The notice, once: the deliverable gate judges nothing over the park, as over a Stop.
+  if (gated) trackSettleWork(enforceDeliverable(run, "stop", "skipped"), run.id);
+  else announceGatedRun(run);
+}
+
+/**
+ * The rest of parkCutFinishing's park, once what the cut-off steps left in
+ * their scopes is stopped: the copy settled with its branch unmerged.
+ * Unconfirmed, the copy is kept and stays held for this server's life.
+ */
+async function resumeCutFinishing(id: string): Promise<void> {
+  const run = loadRuns().find((r) => r.id === id);
+  if (!run || run.status !== "completed") {
+    runsInFinishSteps.delete(id);
+    return;
+  }
+  const confirmed = await stopFinishStepScopes(run.id);
+  // A Stop on disk, from before the restart or during this (stopRun).
+  const why = run.progress.includes(RUNNER_STEP.stopRequested) ? STOPPED_UNMERGED : RESTART_UNMERGED;
+  if (!confirmed) {
+    if (run.worktree && !run.worktree.removed) {
+      run.worktree.result = { kind: "unmerged", reason: "stopped", detail: why, base: null, commit: null };
+      pushProgress(run, RUNNER_STEP.worktreeKept(`the box could not confirm its finish steps' commands stopped; ${why}`));
+    }
+    persist(true);
+    return;
+  }
+  runsInFinishSteps.delete(run.id);
+  await settleRunCopies(run, why);
+}
+
+/**
+ * Acceptance checks a restart cut in two (TASK-3451): a run whose record
+ * still says `checking` with no checker settle to come. Its checker, found
+ * by origin when the record never got its id, is left to a settle that is
+ * on its way (reattached, or settled lost just above) or a Resume; a
+ * terminal checker whose verdict never reached the run has its settle
+ * replayed; and when no checker was ever made, nothing will answer — the
+ * list is unchecked and the run's chain goes on as it always did.
+ *
+ * And a failed verdict whose round decision the restart cut off: written on a
+ * `completed` run after its ending (settleAcceptanceChecker), where an applied
+ * decision would have resumed the run or ended it `gave_up`. The decision is
+ * applied here, once (decideFailedChecks): a round the cap already counted
+ * for it is not counted again.
+ */
+function reconcileAcceptanceChecks(): void {
+  for (const origin of loadRuns()) {
+    const a = origin.acceptance;
+    if (a && origin.acceptanceOf === null && origin.status === "completed" && a.state === "failed" && !acceptanceDeciding.has(origin.id)
+      && a.checkedAt !== null && origin.completedAt !== null && a.checkedAt > origin.completedAt) {
+      const failed = failedChecks(a, origin.deliverable ? describeDeliverable(origin.deliverable) : null);
+      if (failed.length === 0) continue;
+      acceptanceDeciding.add(origin.id);
+      // Not as the run's own settle: the fix round's resume waits for that.
+      trackSettleWork((async () => {
+        try {
+          await decideFailedChecks(origin, origin, failed);
+        } catch (err) {
+          console.error(`[coding-agent] ${origin.id}: acceptance decision after the restart failed:`, err instanceof Error ? err.message : err);
+        } finally {
+          acceptanceDeciding.delete(origin.id);
+        }
+      })());
+      continue;
+    }
+    if (!a || a.state !== "checking" || origin.acceptanceOf !== null) continue;
+    const checker = (a.checkerRunId ? loadRuns().find((r) => r.id === a.checkerRunId) : undefined)
+      ?? loadRuns().filter((r) => r.acceptanceOf === origin.id).sort((x, y) => y.startedAt - x.startedAt)[0];
+    if (checker) {
+      if (a.checkerRunId === null) {
+        a.checkerRunId = checker.id;
+        persist(true);
+      }
+      if (isLive(checker.status) || checker.status === "paused" || checker.status === "queued" || settleChains.has(checker.id)) continue;
+      // No cleanup of this process watched it: its checkout goes only once
+      // systemd confirms it held nothing that is still there.
+      checkerCleanup.set(checker.id, cleanupConfirmedAtRecovery(checker));
+      trackSettleWork(settleAcceptanceChecker(checker, null), checker.id);
+      continue;
+    }
+    const finished = (a.chain ? loadRuns().find((r) => r.id === a.chain?.runId) : undefined) ?? origin;
+    const review = a.chain?.review ?? "skipped";
+    if (a.checkout) trackSettleWork(removeCheckCheckout(a.checkout.project, a.checkout.path));
+    markAcceptanceUnchecked(origin, a, "the box restarted before its checker started");
+    trackSettleWork(continueAcceptanceChain(finished, review), origin.id);
+  }
 }
 
 /** How many times, and how far apart, the boot sweep asks again about a live run's scope systemd did not answer for. */
@@ -6334,7 +6715,7 @@ function reattach(run: CodingRun, tools: SpawnTools): void {
   run.lastActivityAt = Date.now();
   const state = detachedState(run, tools, false);
   live.set(run.id, state);
-  followStream(run, state);
+  if (!unscrubbableChecker(run)) followStream(run, state);
   // What its hook handed over while no server was watching.
   collectInboxReceipts(run, state);
   installExitHook();
@@ -6388,10 +6769,27 @@ function settleLostRun(run: CodingRun, tools: SpawnTools): void {
   state.pgid = null;
   state.unit = null;
   live.set(run.id, state);
-  state.stream = { path: streamLogPath(run.id), offset: run.streamOffset, buffer: "", decoder: new StringDecoder("utf8") };
-  state.stderrPath = stderrLogPath(run.id);
+  if (!unscrubbableChecker(run)) {
+    state.stream = { path: streamLogPath(run.id), offset: run.streamOffset, buffer: "", decoder: new StringDecoder("utf8") };
+    state.stderrPath = stderrLogPath(run.id);
+  }
   drainForSettle(run, state);
   finishRun(run, state, null);
+}
+
+/**
+ * An acceptance checker this server took over from the last one, when the
+ * values its output must be cleared of are gone with that server: its own
+ * table and its builder's (acceptanceScrub) lived only in memory, and a
+ * one-run or since-removed secret cannot be resolved again. Nothing it printed
+ * is read then (reattach, settleLostRun): it ends with no answer, and its run's
+ * chain goes on as for any checker lost to a restart. Fails closed: a builder
+ * record no longer there counts as one that had secrets.
+ */
+function unscrubbableChecker(run: CodingRun): boolean {
+  if (typeof run.acceptanceOf !== "string") return false;
+  const origin = loadRuns().find((r) => r.id === run.acceptanceOf);
+  return !origin || origin.secretNames.length > 0 || run.secretNames.length > 0;
 }
 
 function persist(immediate = false, delayMs: number = FLUSH_INTERVAL_MS): void {
@@ -6476,6 +6874,9 @@ function cloneRun(run: CodingRun): CodingRun {
     queued: run.queued ? { at: run.queued.at, position: queuePosition(run.id) ?? undefined } : null,
     ci: run.ci ? { ...run.ci, checks: [...run.ci.checks], tests: [...run.ci.tests], files: [...run.ci.files], unread: [...run.ci.unread] } : null,
     ciFixOf: run.ciFixOf ? { ...run.ciFixOf } : null,
+    // Nested, for `pr`'s reason: a route holding a clone must not be able to
+    // write the list the checker is held to.
+    acceptance: run.acceptance ? cloneRunAcceptance(run.acceptance) : null,
     finishSteps: run.finishSteps ? { ...run.finishSteps, steps: run.finishSteps.steps.map((s) => ({ ...s })) } : null,
   };
   // The experience block is left out, not copied: it is for the next spawn,
@@ -6750,8 +7151,8 @@ export const RUN_ID_RE = ARTIFACT_RUN_ID_RE;
  * the team builds to TEAM_TASK_CHARS. Those fields are internal: no route
  * passes them through from a request body, so a typed task cannot claim this.
  */
-function isBoxWrittenTask(input: Pick<StartRunInput, "reviewOf" | "reviewLoopOf" | "team">): boolean {
-  return typeof input.reviewOf === "string" || typeof input.reviewLoopOf === "string" || (input.team !== undefined && input.team !== null);
+function isBoxWrittenTask(input: Pick<StartRunInput, "reviewOf" | "reviewLoopOf" | "team" | "acceptanceOf">): boolean {
+  return typeof input.reviewOf === "string" || typeof input.reviewLoopOf === "string" || typeof input.acceptanceOf === "string" || (input.team !== undefined && input.team !== null);
 }
 
 const BOX_TASK_CLIPPED = "\n…(truncated)";
@@ -7193,6 +7594,15 @@ export const HEADLESS_BRIEF = headlessBrief({ reviewedSeparately: false });
  */
 export const PR_DRAFT_BRIEF =
   "If your task asks you to open a pull request, open it as a draft (`gh pr create --draft`; without --draft only when GitHub refuses drafts in that repository): this device watches it, marks it ready for review once its checks pass, which is when CodeRabbit gives its one review, and merges it or hands it back as the owner's settings say. Do not mark it ready, ask for a review or merge it yourself — and do not turn on its auto-merge either: the device does that once nothing on it is outstanding.";
+
+/**
+ * PR_DRAFT_BRIEF's place for a run held to acceptance checks (TASK-3451): its
+ * pull request is the device's step, taken only once the checks have passed
+ * (maybeOpenPullRequest waits for the checker), so a run that ends `gave_up`
+ * on its checks leaves no pull request of its own making open.
+ */
+export const PR_AFTER_CHECKS_BRIEF =
+  "Do not open a pull request yourself, even if your task asks for one: this run is held to acceptance checks, and this device opens its pull request from your branch once they have passed. Commit your work on your branch and say in your final message what the pull request should carry.";
 
 /**
  * Added to the brief under ultracode only: what the Workflow tool is for on
@@ -7690,6 +8100,19 @@ export interface RunArgsOptions { resumeSessionId?: string | null; maxTurns?: nu
    * delegation sentence.
    */
   noHelpers?: boolean;
+  /**
+   * The builder's acceptance instruction (src/lib/coding-acceptance.ts):
+   * draft the checks first, or work to the list it holds. Omitted — the
+   * switch off, or a run never held to a list — is today's prompt, byte for byte.
+   */
+  acceptance?: string | null;
+  /**
+   * An acceptance checker: its session holds no editing tool (Edit, Write,
+   * NotebookEdit — listed nowhere, refused everywhere, its helpers included),
+   * and on Codex it runs in the read-only sandbox unless it stands in a
+   * throwaway checkout. It reads and runs; it never changes the project.
+   */
+  noEdits?: boolean;
 }
 
 /**
@@ -7726,7 +8149,8 @@ export function worktreeCopyBrief(appId: string): string {
 
 export function buildRunSystemPrompt(opts: RunArgsOptions): string {
   const visual = runHoldsVisualTools(opts.visual);
-  const copyOf = !opts.readOnly && !opts.run?.team && opts.run?.directory ? worktreeAppId(opts.run.directory) : null;
+  // Not a checker's: what it says about fixing the copy is the builder's to act on.
+  const copyOf = !opts.readOnly && !opts.noEdits && !opts.run?.team && opts.run?.directory ? worktreeAppId(opts.run.directory) : null;
   // A run whose diff a separate review will read is told not to review it
   // twice — see leanHelpersBrief. A team's run is told it never merges.
   const headless = headlessBrief({
@@ -7759,7 +8183,9 @@ export function buildRunSystemPrompt(opts: RunArgsOptions): string {
     // it below), so it hears nothing about drawing or speaking.
     ...(media?.images && !opts.readOnly ? [MEDIA_BRIEF_IMAGES] : []),
     ...(media?.audio && !opts.readOnly ? [MEDIA_BRIEF_AUDIO] : []),
-    ...(opts.draftPullRequests && !opts.readOnly ? [PR_DRAFT_BRIEF] : []),
+    // A run held to acceptance checks opens none itself: the device opens it
+    // once the checks pass, so a run that gives up on them leaves none open.
+    ...(opts.draftPullRequests && !opts.readOnly ? [opts.acceptance ? PR_AFTER_CHECKS_BRIEF : PR_DRAFT_BRIEF] : []),
     // The run's share of the CPU (src/lib/coding-run-cpu.ts). Not for a
     // read-only run: it runs nothing but read-only git, so no build to cap.
     ...(typeof opts.cpuBudget === "number" && opts.cpuBudget >= 1 && !opts.readOnly ? [cpuBudgetBrief(opts.cpuBudget)] : []),
@@ -7772,6 +8198,9 @@ export function buildRunSystemPrompt(opts: RunArgsOptions): string {
     // a worker's "this is your task among these" — after the device's own
     // words, never instead of them.
     ...(opts.extraBrief ? [opts.extraBrief] : []),
+    // What done means for this run, after its role: draft the checks first,
+    // or work to the list it holds (src/lib/coding-acceptance.ts).
+    ...(opts.acceptance && !opts.readOnly ? [opts.acceptance] : []),
   ].join(" ");
   // The project's run notes (src/lib/coding-run-notes.ts) — what earlier runs
   // in this project learned and the owner kept — then the lessons from earlier
@@ -7892,7 +8321,7 @@ export function buildRunArgs(given: RunArgsOptions): string[] {
   if (opts.hookSettings) args.push("--settings", opts.hookSettings);
   // The three tool flags are variadic and swallow any positional that follows,
   // which is why the task travels on stdin and these come last.
-  args.push("--tools", opts.readOnly ? `${READ_ONLY_TOOLS},Bash` : toolsFor(true, opts.effort));
+  args.push("--tools", opts.readOnly ? `${READ_ONLY_TOOLS},Bash` : opts.noEdits ? withoutEditTools(toolsFor(true, opts.effort)) : toolsFor(true, opts.effort));
   // The Agent tool with nothing to delegate to is a tool that never fires.
   // Per provider: the helper models named in the definitions are the cheap
   // tier of the account that answers, and the two accounts do not share a
@@ -7956,7 +8385,7 @@ export function buildRunArgs(given: RunArgsOptions): string[] {
     // A read-only run, which has Bash for read-only git, is refused all of it
     // and every mutating git command too, in a team or not (READ_ONLY_BASH_DENYLIST).
     // A `local` run is refused the web tools by rule as well (LOCAL_DENIED_TOOLS).
-    args.push("--disallowedTools", ...fileDenyRules(allowRules), ...(opts.readOnly ? READ_ONLY_BASH_DENYLIST : [...BASH_KILL_DENYLIST, ...(opts.run?.team ? TEAM_MERGE_DENYLIST : [])]), ...(mcp?.disallowedTools ?? []), ...(opts.provider && runsOnLocalEngine(opts.provider) ? LOCAL_DENIED_TOOLS : []));
+    args.push("--disallowedTools", ...fileDenyRules(allowRules), ...(opts.readOnly ? READ_ONLY_BASH_DENYLIST : [...BASH_KILL_DENYLIST, ...(opts.run?.team ? TEAM_MERGE_DENYLIST : [])]), ...(mcp?.disallowedTools ?? []), ...(opts.provider && runsOnLocalEngine(opts.provider) ? LOCAL_DENIED_TOOLS : []), ...(opts.noEdits && !opts.readOnly ? EDIT_TOOLS : []));
   }
   return args;
 }
@@ -8117,7 +8546,7 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   await prepareRunMcp(run, project);
   // …and who its own commits are authored as.
   await prepareRunGitIdentity(run);
-  registerRunRedaction(run.id);
+  registerRunRedaction(run.id, run.acceptanceOf);
   run.secretNames = resolved.names;
   if (resolved.names.length > 0) pushProgress(run, RUNNER_STEP.secretsInjected(resolved.names));
   // Said in the run's own feed rather than only in the log: an entry the owner
@@ -8193,6 +8622,16 @@ const runMcpPlan: Map<string, RunMcpPlan> =
 const runContextReply: Map<string, number> =
   store.runContextReply ?? (store.runContextReply = new Map<string, number>());
 
+/**
+ * A team's acceptance checker: what a team with no reviewer per task starts
+ * on the reviewer's role with the checker's brief (coding-team.ts reviewIn).
+ * It carries no `acceptanceOf`, so it is known by that brief — frozen on its
+ * record, so every spawn of it reads the same.
+ */
+function isTeamChecker(run: CodingRun): boolean {
+  return run.team?.role === "reviewer" && (run.extraBrief ?? "").startsWith(CHECKER_BRIEF);
+}
+
 /** How the run's feed names an allowlist entry. */
 function mcpEntryLabel(name: string): string {
   return name === CLAWBOX_READ_ONLY_ENTRY ? "ClawBox read-only tools" : name;
@@ -8210,7 +8649,11 @@ function mcpEntryLabel(name: string): string {
  */
 async function prepareRunMcp(run: CodingRun, project: string | null): Promise<void> {
   runMcpPlan.delete(run.id);
-  if (run.readOnly) return;
+  // Nor an acceptance checker: it judges evidence, and a project's server can
+  // hand it a tool that changes the connected service whatever its verdict —
+  // a run's own checker, or a team's (isTeamChecker). An ordinary reviewer
+  // keeps its grant.
+  if (run.readOnly || run.acceptanceOf !== null || isTeamChecker(run)) return;
   let plan: RunMcpPlan | null = null;
   try {
     plan = await resolveRunMcpPlan(project);
@@ -8292,8 +8735,11 @@ async function prepareRunOpenAIKey(run: CodingRun): Promise<void> {
  * the harness's environment too, so a run that echoes it must not get it onto
  * the record.
  */
-function registerRunRedaction(runId: string): void {
+function registerRunRedaction(runId: string, acceptanceOf?: string | null): void {
   const list = Object.entries(runSecretEnv.get(runId) ?? {}).map(([name, value]) => ({ name, value }));
+  // An acceptance checker: the builder's kept values too (acceptanceScrub). It
+  // may quote what the builder's work holds, a value it was never handed.
+  if (acceptanceOf) list.push(...(acceptanceScrub.get(acceptanceOf) ?? []));
   const account = runAnthropicCredential.get(runId);
   if (account?.credential.secret) list.push({ name: "ANTHROPIC_ACCOUNT", value: account.credential.secret });
   const openaiKey = runOpenAIKey.get(runId);
@@ -8326,7 +8772,7 @@ function restoreRunSecrets(runId: string, env: Record<string, string>, account?:
   if (account) runAnthropicCredential.set(runId, account);
   if (openaiKey) runOpenAIKey.set(runId, openaiKey);
   if (mcp) runMcpPlan.set(runId, mcp);
-  registerRunRedaction(runId);
+  registerRunRedaction(runId, loadRuns().find((r) => r.id === runId)?.acceptanceOf);
 }
 
 /** Every table, emptied for one run. The settle path's own step, and the undo
@@ -8670,7 +9116,10 @@ function cleanupRunResources(run: CodingRun, state: LiveRun | null): void {
   // record is names only.
   dropRunSecrets(run.id);
   noteKeepAlive(run);
-  if ((run.status === "completed" && !run.team) || run.status === "paused") {
+  // A completed acceptance checker keeps nothing running: what it started (a
+  // preview server) ends with it, as a team's verification run's does, before
+  // its throwaway folder goes. A paused checker keeps its resources for Resume.
+  if ((run.status === "completed" && !run.team && run.acceptanceOf === null) || run.status === "paused") {
     // A spawn whose command clock can answer (it ran a command, or its own
     // Stop hook ran with none) is judged by what the RUN started — the
     // keep-alive hook's rule. Its group and its
@@ -8703,14 +9152,53 @@ function cleanupRunResources(run: CodingRun, state: LiveRun | null): void {
     return;
   }
   run.leftover = false;
+  const group = run.pgid;
+  const unit = run.unit;
   // The scope as well as the group: `--collect` removes a scope once its last
   // process is gone, so a unit left active here is a unit with something in it.
-  if (run.unit) void stopUnit(run.unit).catch(() => {});
-  if (killRunGroup(run.pgid)) {
+  const stopping = unit ? stopUnit(unit).catch(() => false) : null;
+  if (killRunGroup(group)) {
     pushProgress(run, RUNNER_STEP.endedLeftovers);
   }
+  // An acceptance checker's throwaway folder goes only once both are confirmed gone (settleAcceptanceChecker);
+  // one settled lost to a restart, whose handles the boot sweep forgot, is asked about at recovery.
+  if (run.acceptanceOf !== null) checkerCleanup.set(run.id, state?.lostToRestart ? cleanupConfirmedAtRecovery(run) : cleanupConfirmed(group, unit, stopping));
   run.pgid = null;
   run.unit = null;
+}
+
+/**
+ * Whether what a settled acceptance checker held is confirmed gone, read by its
+ * settle before the checker's throwaway folder is removed. In the process-shared
+ * store, like every other table of live state.
+ */
+const checkerCleanup: Map<string, Promise<boolean>> = store.checkerCleanup ?? (store.checkerCleanup = new Map<string, Promise<boolean>>());
+
+/**
+ * Is everything a run held confirmed gone — its process group, within the
+ * settle's bounded wait for it (its SIGKILL and a margin), and its scope:
+ * stopped (`stopUnit` waits for the stop), or systemd saying it is? False when
+ * either cannot be confirmed, a scope still on its way out included.
+ */
+async function cleanupConfirmed(pgid: number | null, unit: string | null, stopping: Promise<boolean> | null): Promise<boolean> {
+  const scope = (async () => !unit || (await stopping) === true || (await unitGone(unit).catch(() => null)) === true)();
+  const [groupDown, scopeDown] = await Promise.all([groupGone(pgid, STOP_GRACE_MS + 1_000), scope]);
+  return groupDown && scopeDown;
+}
+
+/**
+ * `cleanupConfirmed` at RECOVERY, for a checker no cleanup in this process
+ * watched: one settled lost to a restart, or a terminal one whose settle is
+ * replayed at boot (reconcileAcceptanceChecks). Nothing on record is not
+ * confirmation. Its process group, signalled by the settle that forgot it or
+ * left in the server's cgroup the restart replaced (reconcileAfterRestart),
+ * can outlive the restart only inside its scope — so every scope systemd
+ * still has under the checker's name, found by name since the record no
+ * longer names it, must be stopped and empty (`runScopesGone`). Could not
+ * ask is not gone.
+ */
+async function cleanupConfirmedAtRecovery(checker: CodingRun): Promise<boolean> {
+  return (await runScopesGone(checker.id).catch(() => null)) === true;
 }
 
 /**
@@ -9855,6 +10343,11 @@ function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
         if (block.is_error === true) hintWorktree(run, state, aimed.tool, aimed.counterpart);
       }
     }
+    // The builder's acceptance draft, read onto the record as soon as a tool
+    // call has written it — by its file tools or its shell — so the owner sees
+    // (and may edit) the list while the run works. One stat per tool result,
+    // and only while a draft is awaited.
+    if (run.acceptance?.state === "drafting") takeAcceptanceDraft(run, state);
     return;
   }
 
@@ -10195,8 +10688,9 @@ async function adoptRunBranchWork(run: CodingRun): Promise<void> {
  */
 async function recordRunWork(run: CodingRun): Promise<void> {
   // A read-only run changed nothing and commits nothing: the only commit the
-  // folder's log could answer with is somebody else's.
-  if (run.readOnly) return;
+  // folder's log could answer with is somebody else's. Nor does an acceptance
+  // checker: nothing it writes is kept, least of all on the run's branch.
+  if (run.readOnly || run.acceptanceOf !== null) return;
   if (run.multiFolder) {
     await commitRunFolders(run, run.multiFolder);
     return;
@@ -10466,7 +10960,7 @@ async function drawProjectIcon(run: CodingRun): Promise<{ icon: string; favicon:
 /** The start-of-run hook: only when the owner left pictures on, never for a review, and never for a team's worker or reviewer — their folder is a worktree named after a task, not a project. */
 function startProjectIcon(run: CodingRun): void {
   // Nor for a multi-folder run: its folder holds its repositories, not pages to link a favicon from.
-  if (!run.media.images || run.reviewOf || (run.team && run.team.role !== "planner") || run.multiFolder) return;
+  if (!run.media.images || run.reviewOf || run.acceptanceOf || (run.team && run.team.role !== "planner") || run.multiFolder) return;
   void drawProjectIcon(run).catch(() => {
     // ensureProjectIcon already logged; a missing icon never reaches the run.
   });
@@ -10474,9 +10968,20 @@ function startProjectIcon(run: CodingRun): void {
 
 /** After the commit and the wake: the project's assets, the review pass, the pull request. */
 async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
+  // An acceptance checker ships nothing of its own: its settle is its answer,
+  // handed to the run it checked, whose chain goes on from there.
+  if (run.acceptanceOf !== null) {
+    await settleAcceptanceChecker(run, ended);
+    return;
+  }
   await commitProjectAssets(run);
   await registerProjectApp(run);
   const review = ended !== null ? "skipped" : await maybeStartReviewPass(run);
+  // The acceptance checker, once the review pass (if any) has settled — its
+  // own settle comes back here — and before the pull request and the
+  // deliverable gate: the checker's verdict decides whether either is due, and
+  // its settle carries the chain on (settleAcceptanceChecker).
+  if (review !== "started" && (await maybeStartAcceptanceCheck(run, ended, review)) === "started") return;
   // After the review pass is decided, not before: when one is starting, the
   // pull request waits for it, because the review's own commits belong in it.
   // Reached after the owner's Stop too — not to open anything then, but so the
@@ -10489,13 +10994,15 @@ async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Pr
   // After ALL of it: the review pass, another go at the deliverable and the
   // review loop all work in this very tree, and `settleRunWorktree` steps
   // aside while any of them is live. Whichever record settles last is the one
-  // that finds the tree idle and decides what becomes of it.
-  await settleRunCopies(run);
+  // that finds the tree idle and decides what becomes of it. The owner's
+  // Stop goes with it: a run stopped during its finish steps reads
+  // `completed`, and its branch still stays unmerged (TASK-3760).
+  await settleRunCopies(run, ended === "stop" ? STOPPED_UNMERGED : null);
 }
 
-/** The run's copies settled, whichever kind it has. */
-function settleRunCopies(run: CodingRun): Promise<void> {
-  return run.multiFolder ? settleRunFolders(run, run.multiFolder) : settleRunWorktree(run);
+/** The run's copies settled, whichever kind it has. `unmerged`: why its branch stays unmerged whatever its status reads — the owner's Stop ended it, or a restart cut its finish steps. */
+function settleRunCopies(run: CodingRun, unmerged: string | null = null): Promise<void> {
+  return run.multiFolder ? settleRunFolders(run, run.multiFolder) : settleRunWorktree(run, run.worktree, undefined, unmerged);
 }
 
 /**
@@ -12072,7 +12579,7 @@ type ReviewPassOutcome = "started" | "skipped" | "refused";
  */
 async function maybeStartReviewPass(finished: CodingRun): Promise<ReviewPassOutcome> {
   if (finished.status !== "completed") return "skipped";
-  if (finished.reviewOf !== null) return "skipped";
+  if (finished.reviewOf !== null || finished.acceptanceOf !== null) return "skipped";
   // A review-loop turn has already had its work reviewed — by GitHub's own
   // checks and by whoever left the comments it just answered. A pass over it
   // would spend a run to review a fix to a review.
@@ -12145,9 +12652,11 @@ function deliverableFor(run: CodingRun): Deliverable | null {
  */
 function deliverableGateApplies(run: CodingRun): boolean {
   if (run.status !== "completed") return false;
-  if (run.reviewOf !== null || run.reviewLoopOf !== null) return false;
+  if (run.reviewOf !== null || run.reviewLoopOf !== null || run.acceptanceOf !== null) return false;
   if (run.readOnly || run.team) return false;
-  return deliverableFor(run) !== null;
+  // The acceptance checker holds the notice the same way: its verdict can
+  // send the run back to work, or end it `gave_up`.
+  return deliverableFor(run) !== null || acceptanceHoldsNotice(run);
 }
 
 /**
@@ -12286,7 +12795,8 @@ function announceGatedRun(run: CodingRun): void {
  * the team's to tell, as in finishRun.
  */
 function announceEndingToChat(run: CodingRun): void {
-  if (run.team) return;
+  // Nor an acceptance checker's: it is part of the run it checked.
+  if (run.team || run.acceptanceOf) return;
   void announceCodingRunToChat(cloneRun(run)).catch((err: unknown) => {
     console.error("[coding-agent] chat notice failed:", err instanceof Error ? err.message : err);
   });
@@ -12311,7 +12821,7 @@ function announceEndingToChat(run: CodingRun): void {
  * Never throws: it runs inside the settle chain, and a thrown error here would
  * leave a record whose notice was held back by `finishRun` and never sent.
  */
-async function enforceDeliverable(finished: CodingRun, ended: "stop" | "pause" | null, review: ReviewPassOutcome): Promise<void> {
+async function enforceDeliverable(finished: CodingRun, ended: "stop" | "pause" | null, review: ReviewPassOutcome, judged: DeliverableVerdict | null = null): Promise<void> {
   // The chain is not over. A review pass is running in this run's own session,
   // and its settle comes back here — the same deferral `maybeOpenPullRequest`
   // makes, for the same reason: the review's commits are part of what the
@@ -12357,8 +12867,13 @@ async function enforceDeliverable(finished: CodingRun, ended: "stop" | "pause" |
     // swallowed. Nor is it announced unconditionally — a run that never had a
     // bar at all reaches this branch too, and `finishRun` announced that one
     // itself, so a second notice here would be a duplicate.
-    if (wasGated(origin)) {
-      closeAttempt(origin, null);
+    //
+    // A run the ACCEPTANCE step held is owed its notice the same way:
+    // `finishRun` held it on `acceptanceHoldsNotice`, which still reads the
+    // same here. No attempt is closed for it: it never had a deliverable's.
+    const deliverableGated = wasGated(origin);
+    if (deliverableGated || acceptanceHoldsNotice(origin)) {
+      if (deliverableGated) closeAttempt(origin, null);
       persist(true);
       announceGatedRun(origin);
     }
@@ -12376,7 +12891,9 @@ async function enforceDeliverable(finished: CodingRun, ended: "stop" | "pause" |
       return;
     }
 
-    const verdict = await checkDeliverable(
+    // The acceptance step judged it in this very settle (`judged`): that
+    // verdict stands — a command is run once per settle, never twice.
+    const verdict = judged && deliverable.kind !== "pr" ? judged : await checkDeliverable(
       { directory: origin.directory, pr: origin.pr ?? (await folderPrForGate(origin)) },
       deliverable,
       deliverable.kind === "command" ? await deliverableSandbox(origin) : null,
@@ -12436,18 +12953,513 @@ function giveUp(run: CodingRun, missing: string, attempts: number): void {
   announceGatedRun(run);
 }
 
+// ─── Acceptance checks: the list that defines done, and its checker ──────────
+//
+// src/lib/coding-acceptance.ts holds the contract; this is the engine. Before
+// it builds, a run holds 3-5 checks (given by the caller, else drafted by the
+// builder first and read back here); after it — once its review pass, if
+// any, has settled — a FRESH checker agent with the reviewer role's model
+// judges each check with evidence (`maybeStartAcceptanceCheck`), and its
+// settle decides: all pass, the chain goes on as it always did; a fail goes
+// back to the builder ONCE, in its own session, and the checker looks again;
+// still failing, the run ends `gave_up` with the failed checks as its reason.
+// A checker that could not start or gave no answer decides nothing: the old
+// gate does, and the record says the checks were not checked.
+
+/**
+ * Will the acceptance checker decide (part of) this run's ending?
+ *
+ * A completed run that is not a team's, read-only, a review, a review-loop
+ * turn or a checker, that holds a list — and was GIVEN it, or changed at least
+ * the owner's number of files. Its finish notice is held on the wider
+ * `acceptanceHoldsNotice`, which leaves the size aside.
+ */
+function acceptanceGateApplies(run: CodingRun): boolean {
+  if (!acceptanceHoldsNotice(run)) return false;
+  const a = run.acceptance!;
+  return a.given || run.filesTouched.length >= a.minFiles;
+}
+
+/**
+ * Does the acceptance step hold this run's finish notice? Every completed run
+ * that holds a list and could be checked — the size aside, because the files a
+ * run changed through its shell are only counted once the settle has committed
+ * them (`noteCommittedFiles`), after `finishRun` decided. The list, the status
+ * and the run's kind cannot move between that decision and the gate that sends
+ * the notice (`enforceDeliverable`), so the two always agree.
+ */
+function acceptanceHoldsNotice(run: CodingRun): boolean {
+  if (run.status !== "completed") return false;
+  if (run.reviewOf !== null || run.reviewLoopOf !== null || run.acceptanceOf !== null) return false;
+  if (run.readOnly || run.team) return false;
+  return (run.acceptance?.checks.length ?? 0) > 0;
+}
+
+/** The builder's acceptance instruction for its next spawn, or null — none when the feature is off for it, none for a checker. */
+function acceptanceBriefOf(run: CodingRun): string | null {
+  if (!run.acceptance || run.acceptanceOf !== null || run.readOnly) return null;
+  return acceptanceBrief({ checks: run.acceptance.checks, draftFile: acceptanceDraftPath(artifactsDir(run.id)) });
+}
+
+/** A note as the record keeps it: one line, bounded. */
+function acceptanceNote(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim().slice(0, MAX_ACCEPTANCE_NOTE_CHARS);
+}
+
+/**
+ * Take the builder's draft onto the record, once it is in its evidence folder.
+ *
+ * Only while a draft is awaited — a list already held (given, drafted, or set
+ * by the owner) is never replaced by the file — and the same file is looked at
+ * once (`state.acceptanceDraftSeen`). A draft the reader refuses is said on
+ * the timeline once per reason, and the run carries on without a list: it
+ * settles the way it always did. Never throws.
+ */
+function takeAcceptanceDraft(run: CodingRun, state?: Pick<LiveRun, "acceptanceDraftSeen">): void {
+  const a = run.acceptance;
+  if (!a || run.acceptanceOf !== null || a.state !== "drafting" || a.checks.length > 0) return;
+  try {
+    const look = readAcceptanceDraft(artifactsDir(run.id));
+    if (!look.read || !look.signature) return;
+    if (state) {
+      if (state.acceptanceDraftSeen === look.signature) return;
+      state.acceptanceDraftSeen = look.signature;
+    }
+    if (!look.read.ok) {
+      const note = acceptanceNote(look.read.error);
+      if (a.note === note) return;
+      a.note = note;
+      pushProgress(run, RUNNER_STEP.acceptanceDraftRefused(note));
+      persist();
+      return;
+    }
+    a.checks = look.read.checks;
+    a.state = "ready";
+    a.note = null;
+    pushProgress(run, RUNNER_STEP.acceptanceDrafted(a.checks.length));
+    persist();
+  } catch (err) {
+    console.error(`[coding-agent] ${run.id}: acceptance draft not read:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/** Neither pass nor fail: said on the record and the timeline. */
+function markAcceptanceUnchecked(run: CodingRun, a: RunAcceptance, reason: string): void {
+  a.state = "unchecked";
+  a.note = acceptanceNote(reason);
+  a.chain = null;
+  a.checkout = null;
+  pushProgress(run, RUNNER_STEP.acceptanceUnchecked(a.note));
+  persist(true);
+}
+
+/**
+ * Start the acceptance checker for the run whose chain this settle is — the
+ * run itself, or its review pass, which comes back here when IT settles.
+ *
+ * "started" means the chain is the checker's now: its settle
+ * (`settleAcceptanceChecker`) opens the pull request, runs the deliverable
+ * gate and settles the copies, or hands the failed checks back. "skipped"
+ * means the chain goes on here exactly as it did before this existed — for a
+ * run the gate does not apply to, and for a checker that could not start.
+ *
+ * The checker is a FRESH run, never a resume of the builder's session (it
+ * must not see the builder's reasoning), on the reviewer role's provider,
+ * model, effort and step cap. It stands in a throwaway checkout of the run's
+ * branch when the run has a copy of its own (the team shell reviewer's way),
+ * else in the run's folder with the editing tools taken out of its session.
+ */
+async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "pause" | null, review: "skipped" | "refused"): Promise<"started" | "skipped"> {
+  // A review-loop turn's chain is the loop's; a paused review pass comes back.
+  if (finished.reviewLoopOf !== null || finished.acceptanceOf !== null) return "skipped";
+  if (finished.reviewOf !== null && finished.status === "paused") return "skipped";
+  const origin = finished.reviewOf === null ? finished : loadRuns().find((r) => r.id === finished.reviewOf);
+  const a = origin?.acceptance;
+  if (!origin || !a) return "skipped";
+  // A fix round whose harness never started (a child start error after its
+  // spawn): the same ending as a spawn that threw (settleAcceptanceChecker) —
+  // the failed verdict stands, gave_up, the copy kept for the Resume.
+  if (fixRoundUnstarted.delete(origin.id) && a.state === "fixing") {
+    acceptanceScrub.delete(origin.id);
+    a.state = "failed";
+    a.note = acceptanceNote(`The fix round could not start: ${origin.error ?? "its harness did not start"}`);
+    await giveUpOnChecks(origin, finished, failedChecks(a, origin.deliverable ? describeDeliverable(origin.deliverable) : null), a.note);
+    // The chain is ended here, as the checker's settle ends it.
+    return "started";
+  }
+  if (ended !== null || !acceptanceGateApplies(origin)) {
+    // No checker comes now: the builder's kept values go (acceptanceScrub).
+    acceptanceScrub.delete(origin.id);
+    // The run ended some other way — the owner's Stop, a failure, a fix round
+    // that did not complete — before its checks were looked at (again).
+    const over = ended !== "pause" && origin.status !== "paused";
+    if (over && a.checks.length > 0 && (a.state === "fixing" || (a.state === "ready" && (ended === "stop" || origin.status !== "completed")))) {
+      markAcceptanceUnchecked(origin, a, ended === "stop" ? "the run was stopped first" : `the run ended ${origin.status} first`);
+    } else if (ended === null && origin.status === "completed" && a.state === "ready" && a.checks.length > 0 && !a.given && origin.filesTouched.length < a.minFiles) {
+      const line = RUNNER_STEP.acceptanceBelowSize(origin.filesTouched.length, a.minFiles);
+      if (!origin.progress.includes(line)) {
+        pushProgress(origin, line);
+        persist(true);
+      }
+    }
+    return "skipped";
+  }
+  // Never two checkers at once.
+  if (a.state === "checking") return "skipped";
+  const round = a.rounds + 1;
+  // Where it stands: a throwaway checkout of the run's branch — the review
+  // pass's commits included — when the run has a copy of its own and its work
+  // is committed there; else the run's own folder, read-only for it.
+  const wt = origin.worktree;
+  let checkout: { path: string; project: string; branch: string } | null = null;
+  if (wt && !wt.removed && !origin.commitError && !origin.multiFolder && fs.existsSync(wt.path)) {
+    const made = await addCheckCheckout(wt.project, wt.branch, origin.id, round).catch((err: unknown) => ({ ok: false as const, detail: err instanceof Error ? err.message : String(err) }));
+    if (made.ok) checkout = { path: made.path, project: wt.project, branch: wt.branch };
+    else console.error(`[coding-agent] ${origin.id}: no checkout for the acceptance check: ${made.detail}`);
+  }
+  // No checkout: a throwaway COPY of the run's folder, so the checker's shell
+  // never writes in the builder's. Only when even that cannot be made does it
+  // stand in the run's own folder — read-only, every check that needs a run
+  // then unverified (settleAcceptanceChecker).
+  let copy: string | null = null;
+  if (!checkout && fs.existsSync(origin.directory)) {
+    const made = await addCheckCopy(origin.directory, origin.id, round).catch((err: unknown) => ({ ok: false as const, detail: err instanceof Error ? err.message : String(err) }));
+    if (made.ok) copy = made.path;
+    else console.error(`[coding-agent] ${origin.id}: no copy for the acceptance check, checking read-only in place: ${made.detail}`);
+  }
+  a.rounds = round;
+  a.state = "checking";
+  a.checkerRunId = null;
+  a.results = [];
+  a.note = null;
+  a.chain = { runId: finished.id, review };
+  a.checkout = checkout ? { path: checkout.path, project: checkout.project } : copy ? { path: copy, project: origin.directory } : null;
+  persist(true);
+  try {
+    const checker = await startRun({
+      task: checkerTask({
+        runId: origin.id,
+        task: origin.task,
+        checks: a.checks,
+        files: origin.filesTouched,
+        place: checkout
+          ? { folder: checkout.path, checkout: { branch: checkout.branch, project: checkout.project } }
+          : copy ? { folder: copy, checkout: null, copyOf: origin.directory } : { folder: origin.directory, checkout: null },
+      }),
+      directory: checkout?.path ?? copy ?? origin.directory,
+      // In the run's own folder it only reads: no shell that could write there.
+      ...(checkout || copy ? {} : { readOnly: true }),
+      source: origin.source,
+      acceptanceOf: origin.id,
+      modelRole: "reviewer",
+      extraBrief: CHECKER_BRIEF,
+    });
+    a.checkerRunId = checker.id;
+    pushProgress(origin, RUNNER_STEP.acceptanceChecking(checker.id));
+    persist(true);
+    console.error(`[coding-agent] ${checker.id} started as the acceptance checker of ${origin.id}`);
+    return "started";
+  } catch (err) {
+    if (checkout) await removeCheckCheckout(checkout.project, checkout.path);
+    if (copy) await removeCheckCheckout(origin.directory, copy);
+    acceptanceScrub.delete(origin.id);
+    markAcceptanceUnchecked(origin, a, `the checker could not start: ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`[coding-agent] acceptance checker of ${origin.id} not started:`, err instanceof Error ? err.message : err);
+    return "skipped";
+  }
+}
+
+/** The chain as it always went on: the pull request, the deliverable gate, the copies. */
+async function continueAcceptanceChain(finished: CodingRun, review: "skipped" | "refused", judged: DeliverableVerdict | null = null): Promise<void> {
+  await maybeOpenPullRequest(finished, null, review);
+  await enforceDeliverable(finished, null, review, judged);
+  await settleRunCopies(finished);
+}
+
+/**
+ * The checker has settled: read its answer onto the run it checked, and carry
+ * that run's chain on.
+ *
+ * - No answer (it could not finish, the owner stopped it, the answer was not
+ *   one): neither pass nor fail — the record says not checked, and the chain
+ *   goes on as it always did, the old gate deciding.
+ * - Nothing failed (`unverified` never fails a run): the chain goes on.
+ * - Something failed — the given deliverable is one more check here, judged by
+ *   the box itself: the round hook is asked; with none (or `off`) the box's own
+ *   rule hands the failed checks back ONCE, in the builder's own session, and
+ *   the checker looks again, fresh, when that settles. Still failing, or the
+ *   hook says stop: `gave_up` (`giveUpOnChecks`).
+ *
+ * Never throws: it is the settle path of the run it checked.
+ */
+async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
+  // Whether what it held is confirmed gone (cleanupRunResources, or the boot
+  // sweep's cleanupConfirmedAtRecovery), taken whatever happens below. None is
+  // no confirmation: the checkout stays.
+  const cleanedUp = checkerCleanup.get(checker.id) ?? Promise.resolve(false);
+  checkerCleanup.delete(checker.id);
+  // A paused checker's chain waits for its Resume, or for its Stop (stopRun).
+  // A Pause that landed after its answer left it `completed`: that answer stands.
+  if (checker.status === "paused") return;
+  const origin = loadRuns().find((r) => r.id === checker.acceptanceOf);
+  const a = origin?.acceptance;
+  // Not the checker the record waits for — an older one the owner resumed: history.
+  if (!origin || !a || a.state !== "checking" || (a.checkerRunId !== null && a.checkerRunId !== checker.id)) return;
+  const chain = a.chain;
+  const finished = (chain ? loadRuns().find((r) => r.id === chain.runId) : null) ?? origin;
+  const review = chain?.review ?? "skipped";
+  // What the checker said, scrubbed with its own values, the builder's table
+  // and the builder's values kept past that table's end (acceptanceScrub).
+  const builderValues = acceptanceScrub.get(origin.id) ?? [];
+  acceptanceScrub.delete(origin.id);
+  const scrub = (text: string): string => redactSecrets(redactForRun(origin.id, redactForRun(checker.id, text)), builderValues);
+  // Held from here to the end of its chain (the finally below), whatever the
+  // verdict: once the record no longer reads `checking`, this is what keeps
+  // the run from the trim and the owner's Clear while the chain still writes
+  // onto it — the pull request, the deliverable gate, the notice, a fix round.
+  acceptanceDeciding.add(origin.id);
+  try {
+    // Not while anything the checker started may still stand in it: its group
+    // and its scope confirmed gone first, or the folder stays, said on the
+    // checker's record (whose folder it is).
+    if (a.checkout && (await cleanedUp)) await removeCheckCheckout(a.checkout.project, a.checkout.path);
+    else if (a.checkout) {
+      pushProgress(checker, RUNNER_STEP.worktreeKept("what the checker started could not be confirmed ended"));
+      console.error(`[coding-agent] ${checker.id}: its cleanup could not be confirmed; its checkout ${a.checkout.path} is kept`);
+    }
+    a.checkout = null;
+    a.chain = null;
+    a.checkerRunId = checker.id;
+    const answer = ended === "stop"
+      ? { ok: false as const, reason: "the checker was stopped before it answered" }
+      : checker.status !== "completed"
+        ? { ok: false as const, reason: `the checker ended ${checker.status}` }
+        : parseCheckerAnswer(checker.resultText ?? checker.summary, a.checks, scrub);
+    if (!answer.ok) {
+      markAcceptanceUnchecked(origin, a, answer.reason);
+      await continueAcceptanceChain(finished, review);
+      return;
+    }
+    const now = Date.now();
+    // Bounded and redacted before it is stored: the evidence quotes what the
+    // checker's commands printed, in this run's environment and the builder's.
+    // A checker that could only read the run's folder ran nothing: a check
+    // that needs a run is unverified whatever it answered, never a failure.
+    const readOnlyAnswer = (r: (typeof answer.results)[number]) => {
+      const check = a.checks.find((c) => c.id === r.id);
+      if (!checker.readOnly || !check || check.evidence === "file" || r.result === "unverified") return r;
+      return { ...r, result: "unverified" as const, evidence: boundEvidence(`Not run: the checker could only read the run's folder. It said ${r.result}: ${r.evidence}`) };
+    };
+    const results: AcceptanceResult[] = answer.results.map(readOnlyAnswer).map((r) => ({
+      id: r.id,
+      result: r.result,
+      evidence: boundEvidence(scrub(r.evidence)),
+      checkedAt: now,
+    }));
+    // The given deliverable is one more check, judged by the box itself — so
+    // a missed file or command fails like any other check, with its fix round,
+    // rather than ending the run on the spot. `pr` stays the gate's, after the
+    // pull-request step.
+    const deliverable = origin.deliverable;
+    if (deliverable && deliverable.kind !== "pr") {
+      const verdict = await checkDeliverable(
+        { directory: origin.directory, pr: null },
+        deliverable,
+        deliverable.kind === "command" ? await deliverableSandbox(origin) : null,
+      );
+      origin.deliverableCheck = verdict;
+      results.push({
+        id: DELIVERABLE_CHECK_ID,
+        result: verdict.ok ? "pass" : "fail",
+        evidence: boundEvidence(verdict.ok ? `${describeDeliverable(deliverable)}: there` : scrub(verdict.missing ?? "")),
+        checkedAt: verdict.checkedAt,
+      });
+    }
+    a.results = results;
+    a.checkedAt = now;
+    const failed = failedChecks(a, deliverable ? describeDeliverable(deliverable) : null);
+    if (failed.length === 0) {
+      a.state = "passed";
+      pushProgress(origin, RUNNER_STEP.acceptancePassed(results.filter((r) => r.result === "pass").length, results.length));
+      persist(true);
+      await continueAcceptanceChain(finished, review, deliverable && deliverable.kind !== "pr" ? origin.deliverableCheck : null);
+      return;
+    }
+    // Held until the decision is applied (above): the record reads `failed`
+    // meanwhile. A restart in between leaves the decision to the boot sweep
+    // (reconcileAcceptanceChecks).
+    a.state = "failed";
+    pushProgress(origin, RUNNER_STEP.acceptanceFailed(failed.length, results.length));
+    persist(true);
+    await decideFailedChecks(origin, finished, failed);
+  } catch (err) {
+    console.error(`[coding-agent] ${origin.id}: acceptance verdict failed:`, err instanceof Error ? err.message : err);
+    // Never left "checking": the run is told nothing was decided, and the
+    // chain goes on the old way.
+    if (a.state === "checking") {
+      markAcceptanceUnchecked(origin, a, `the verdict could not be read: ${err instanceof Error ? err.message : String(err)}`);
+      await continueAcceptanceChain(finished, review).catch(() => undefined);
+    }
+  } finally {
+    acceptanceDeciding.delete(origin.id);
+  }
+}
+
+/**
+ * The round decision over a run's failed checks, applied: the fix round, or
+ * `gave_up` (giveUpOnChecks). Asked BEFORE anything is handed back: the
+ * fix-round cap (TASK-3448) counts this round with the change's others — a
+ * finish step's hand-back, the review loop's — or stops here; `off` (a cap of
+ * 0) is the box's own one round. A round hook, when one is set, answers
+ * instead. A round the cap already counted for this verdict — a restart came
+ * between the count and the hand-back — is handed back as counted, never
+ * counted again (checkerRoundCounted). Held in `acceptanceDeciding` by the caller.
+ */
+async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed: ReturnType<typeof failedChecks>): Promise<void> {
+  const a = origin.acceptance!;
+  const deliverable = origin.deliverable;
+  const openPoint = acceptanceOpenPoint(failed);
+  const beforeCharge = origin.fixRounds;
+  const counted = checkerRoundCounted(origin, failed.length);
+  const decision = counted
+    ?? (await askAcceptanceRound(origin.id, openPoint))
+    ?? (await recordFixRound(origin.id, { source: "checker", openPoint }).catch(() => null));
+  // The count this round charged, given back if the round cannot start (as settleFinishSteps does).
+  const charged = !counted && decision?.action === "fix" && origin.fixRounds !== beforeCharge ? origin.fixRounds : undefined;
+  const round = decision?.action === "fix"
+    ? { round: decision.round, max: decision.max }
+    : decision?.action === "stop"
+      ? null
+      : a.fixRounds < ACCEPTANCE_FIX_ROUNDS ? { round: a.fixRounds + 1, max: ACCEPTANCE_FIX_ROUNDS } : null;
+  if (decision?.action === "stop" && decision.detail) a.note = acceptanceNote(decision.detail);
+  if (round) {
+    try {
+      // A given deliverable's attempt ends here with its own verdict, and
+      // the fix round opens the next — one entry per harness turn at it,
+      // as the owner's Resume does.
+      if (deliverable && deliverable.kind !== "pr" && origin.attempts.some((x) => x.endedAt === null)) {
+        closeAttempt(origin, origin.deliverableCheck?.ok === false ? origin.deliverableCheck.missing : null);
+      }
+      await resumeRun(origin.id, { acceptanceFix: { nudge: acceptanceNudge(failed, round), round } });
+      return;
+    } catch (err) {
+      // The round could not be handed back (no slot, the folder gone): the
+      // run ends here, resumable, as when the rounds are spent — and the
+      // cap's count goes back to what it was, its line off the timeline.
+      a.note = acceptanceNote(`The fix round could not start: ${err instanceof Error ? err.message : String(err)}`);
+      if (charged && origin.fixRounds === charged) {
+        origin.fixRounds = beforeCharge;
+        const at = origin.progress.lastIndexOf(RUNNER_STEP.fixRound(charged.used, charged.max, "checker"));
+        if (at >= 0) {
+          origin.progress.splice(at, 1);
+          origin.progressAt.splice(at, 1);
+        }
+        persist(true);
+      }
+    }
+  }
+  await giveUpOnChecks(origin, finished, failed, decision?.action === "stop" ? (decision.detail || null) : a.note);
+}
+
+/**
+ * The checker's round `recordFixRound` already counted for the failed verdict
+ * on the record — its line after the verdict's on the timeline — when a
+ * restart came between the count and the hand-back; null when there is none.
+ * A cap's stop needs no such look: `recordFixRound` answers a recorded stop
+ * again without counting anything.
+ */
+function checkerRoundCounted(origin: CodingRun, failed: number): { action: "fix"; round: number; max: number } | null {
+  const rounds = origin.fixRounds;
+  const a = origin.acceptance;
+  if (!rounds || !a) return null;
+  const verdictAt = origin.progress.lastIndexOf(RUNNER_STEP.acceptanceFailed(failed, a.results.length));
+  const countedAt = origin.progress.lastIndexOf(RUNNER_STEP.fixRound(rounds.used, rounds.max, "checker"));
+  return verdictAt >= 0 && countedAt > verdictAt ? { action: "fix", round: rounds.used, max: rounds.max } : null;
+}
+
+/**
+ * The ending of a run whose acceptance checks still fail: `gave_up`, resumable
+ * — the session is intact and Resume carries on in it with the failed checks
+ * (`resumeRunOnce`) — with the failed checks as its reason. No pull request is
+ * opened for work that did not pass (the step is settled, not left pending,
+ * and the owner's Resume reopens it), and the run's copy is KEPT for that
+ * Resume rather than merged home (`settleRunWorktree`).
+ */
+async function giveUpOnChecks(origin: CodingRun, finished: CodingRun, failed: ReturnType<typeof failedChecks>, detail: string | null): Promise<void> {
+  const a = origin.acceptance!;
+  a.state = "failed";
+  const reason = acceptanceGaveUpReason(failed, a.fixRounds, detail);
+  if (origin.pr?.phase === "opening") {
+    settlePr(origin, "blocked", `Its acceptance checks failed, so no pull request was opened. The work stays on ${origin.pr.branch ?? runBranchName(origin.id)}.`);
+  }
+  // The open attempt at the deliverable (an implied pull request included)
+  // ends with what was in the way.
+  if (origin.attempts.some((x) => x.endedAt === null)) closeAttempt(origin, `Acceptance checks failed: ${failed.map((f) => f.id).join(", ")}.`);
+  origin.status = "gave_up";
+  origin.error = reason.slice(0, MAX_ERROR_CHARS);
+  origin.resumable = true;
+  origin.completedAt = origin.completedAt ?? Date.now();
+  pushProgress(origin, RUNNER_STEP.finished(origin.status));
+  persist(true);
+  console.error(`[coding-agent] ${origin.id} gave up: acceptance checks still failing (${failed.map((f) => f.id).join(", ")})`);
+  announceGatedRun(origin);
+  await settleRunCopies(finished);
+}
+
+/**
+ * Set a run's acceptance list — the owner's edit, or the assistant's — while
+ * the run is a draft, queued, or running and its checker has not yet looked at
+ * the list. The list becomes the run's given one: it is checked whatever the
+ * run's size, and the builder works to it from its next spawn. Refused with a
+ * code: `off` when the owner's switch was off when the run was made, and
+ * `not_editable` once the run is past it; the list's own refusals as the
+ * reader words them.
+ */
+export function setRunAcceptance(id: string, raw: unknown, source: CodingRunSource): CodingRun {
+  const run = loadRuns().find((r) => r.id === id);
+  if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
+  const a = run.acceptance;
+  if (!a) {
+    throw new AcceptanceChoiceError("off", "This run has no acceptance checks: they were switched off when it was made, or it is not a run that is held to a list.");
+  }
+  const live = run.status === "draft" || run.status === "queued" || run.status === "running";
+  if (!live || !acceptanceEditable(a)) {
+    throw new AcceptanceChoiceError("not_editable", "These acceptance checks can no longer be changed: the run has finished, or its checker has already looked at them.");
+  }
+  const by = source === "owner" ? "owner" : "assistant";
+  // A list the owner set is the owner's to change: the assistant must not be
+  // able to weaken the check on its own work (as with the switch and the size).
+  if (by === "assistant" && a.checks.some((c) => c.origin === "owner")) {
+    throw new AcceptanceChoiceError("owner_list", "These acceptance checks were set by the owner, so only the owner can change them.");
+  }
+  // Every check the owner saves is the owner's, the drafted ones kept as they
+  // were too: a save that only took checks out still holds the list.
+  const read = readAcceptanceInput(raw, by, by === "owner" ? {} : { previous: a.checks });
+  if (read === null) throw new AcceptanceChoiceError("too_few", "Give at least 1 acceptance check.");
+  if (!read.ok) throw new AcceptanceChoiceError(read.code, read.error);
+  a.checks = read.checks;
+  a.given = true;
+  a.state = "ready";
+  a.note = null;
+  pushProgress(run, RUNNER_STEP.acceptanceSet(a.checks.length, by));
+  persist(true);
+  return cloneRun(run);
+}
+
 // ─── Finish steps: the project's own checks, run by the box (TASK-3447) ─────
 
 /**
  * Do the finish steps follow this settle? A single run that COMPLETED, with
  * no Stop or Pause from the owner behind it — never a team's run (its team
  * runs the suite on the merged work), a review pass or a review-loop turn
- * (their run was judged when it settled), a read-only run or a multi-folder
- * one. Synchronous, because `finishRun` holds the finish notice on it.
+ * (their run was judged when it settled), an acceptance checker (its answer is
+ * part of the run it checked, whose own settle ran the steps), a read-only run
+ * or a multi-folder one. Synchronous, because `finishRun` holds the finish
+ * notice on it.
  */
 function finishStepsApply(run: CodingRun, ended: "stop" | "pause" | null): boolean {
   return run.status === "completed" && ended === null && !run.team && !run.readOnly
-    && run.reviewOf === null && run.reviewLoopOf === null && !run.multiFolder;
+    && run.reviewOf === null && run.reviewLoopOf === null && run.acceptanceOf === null && !run.multiFolder;
 }
 
 /** The sandbox a finish step runs in: the run's own, plus the two words a test runner wants (see suiteSandbox). */
@@ -12457,213 +13469,189 @@ async function finishStepsSandbox(run: CodingRun): Promise<DeliverableSandbox | 
 }
 
 /**
- * Run the project's finish steps on what a completed run left, and act on
- * them: every step passed or was skipped → the run goes on to its review pass,
- * pull request and deliverable verdict as before; a step failed for the first
- * time → the SAME record goes back to work in its own session with the failing
- * output (`handed_back`: the settle chain stops here); a step still fails after
- * that → the run settles `gave_up`, resumable, naming the step and its output.
+ * Run the project's finish steps on what a completed run left (TASK-3760:
+ * ADVISORY). The record reads `finishing` while they run and `completed` again
+ * once they end, whatever they found: each step's result is on the record and
+ * the timeline, and the run goes on to its review pass, pull request,
+ * acceptance checker and deliverable verdict as before. Nothing is handed
+ * back, nothing respawns, and no step gives the run up.
  *
  * Sends the finish notice `finishRun` held for it, unless the deliverable gate
- * sends it later or the run is back at work. Never throws; the box failing to
- * run its own steps is logged and never held against the run.
+ * sends it later. Never throws; the box failing to run its own steps is logged
+ * and never held against the run.
  */
-async function settleFinishSteps(run: CodingRun, state: LiveRun, restoreCarried: () => void, carried: readonly RunSecret[]): Promise<"go_on" | "handed_back"> {
-  // The run keeps its parallel-run slot while its steps run (assertCanSpawn):
-  // it is not over, and a hand-back respawns it without asking for one.
+async function settleFinishSteps(run: CodingRun, state: LiveRun, restoreCarried: () => void, carried: readonly RunSecret[]): Promise<void> {
+  // Its record and its folder are kept while the steps run, and a Stop is remembered.
   runsInFinishSteps.set(run.id, { stop: false });
   // The run's secrets, back for as long as the steps run: everything a step
-  // prints is scrubbed with them before it is stored, shown or sent back
-  // (the settle's cleanup dropped them). Dropped again on every way out,
-  // unless the run is back at work holding them.
+  // prints is scrubbed with them before it is stored or shown (the settle's
+  // cleanup dropped them), and dropped again once the steps are over.
   restoreCarried();
-  // …and every value the run was ever carried with: a copy past its date is
-  // out of that table, and out of the next settle's carry after a hand-back,
-  // while a file of the project can still hold it.
-  const scrub = [...(finishStepScrub.get(run.id) ?? []), ...carried];
-  finishStepScrub.set(run.id, scrub);
   try {
-    return await settleFinishStepsHeld(run, state, restoreCarried, scrub);
+    await settleFinishStepsHeld(run, state, carried);
   } finally {
     runsInFinishSteps.delete(run.id);
-    if (run.status !== "running") {
-      dropRunSecrets(run.id);
-      finishStepScrub.delete(run.id);
-    }
+    dropRunSecrets(run.id);
   }
 }
 
 /**
- * Did the finish steps last run on this run's line of work end unpassed? Its
- * own record, else the nearest one on the runs it carries on from: a Continue
- * is a new record in the same copy, holding the same unchecked work.
+ * The builder's secret values, kept from its settle until its acceptance
+ * checker's answer has been scrubbed with them (settleAcceptanceChecker): the
+ * builder's own redaction table is dropped when it settles, and the checker
+ * may quote what the builder's work holds. Never handed to the checker: only
+ * its redaction table holds them (registerRunRedaction).
  */
-function finishStepsUnpassed(run: CodingRun): boolean {
-  const runs = loadRuns();
-  let at: CodingRun | undefined = run;
-  for (let hops = 0; at && hops < 64; hops++) {
-    if (at.finishSteps) return at.finishSteps.verdict !== "passed";
-    const before: string | undefined = at.resumedFrom;
-    at = before ? runs.find((r) => r.id === before) : undefined;
-  }
-  return false;
-}
+const acceptanceScrub = new Map<string, readonly RunSecret[]>();
 
-/** What a run's finish steps scrub from their output, kept from one round to the next across a hand-back. */
-const finishStepScrub = new Map<string, readonly RunSecret[]>();
+/** Acceptance fix rounds whose harness reported a start error after its spawn (spawnRun's `error`): settled as gave_up on the checks. */
+const fixRoundUnstarted = new Set<string>();
 
 /**
- * Runs whose finish steps are running (see settleFinishSteps): each holds its
- * slot in both spawn gates, its record is kept, and a Stop is remembered. In
- * the process-shared store, like every other table of live state.
+ * Runs whose finish steps are running (see settleFinishSteps): each keeps its
+ * record and its folder, and a Stop is remembered. In the process-shared
+ * store, like every other table of live state.
  */
 const runsInFinishSteps: Map<string, { stop: boolean }> =
   store.finishStepsRunning ?? (store.finishStepsRunning = new Map<string, { stop: boolean }>());
 
-/** Are this run's finish steps running? Its record reads `completed` meanwhile. */
+/**
+ * Runs whose checker's verdict is being applied (settleAcceptanceChecker), or
+ * whose failed checks wait on the round decision and its hand-off: the record
+ * no longer says `checking` meanwhile, and is kept (heldOn) until the chain
+ * that writes onto it is over — passed or not checked, its pull request, gate
+ * and notice; failed, the fix round has it or it has given up.
+ */
+const acceptanceDeciding: Set<string> = store.acceptanceDeciding ?? (store.acceptanceDeciding = new Set<string>());
+
+/** Are this run's finish steps running? Its record reads `finishing` meanwhile. */
 export function finishStepsRunning(runId: string): boolean {
   return runsInFinishSteps.has(runId);
 }
 
-async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, restoreCarried: () => void, carried: readonly RunSecret[]): Promise<"go_on" | "handed_back"> {
-  let decided: ReturnType<typeof decideFinishSteps> | null = null;
+/**
+ * Is this run's work still going on after its record says it settled? Its own
+ * settle chain (the commit, the finish steps, the review pass, the acceptance
+ * checker it starts), or a review pass or acceptance checker of it that is
+ * live or still settling — a checker's settle hands a fix round back to the
+ * run. False once the whole chain is over. Read-only: the runs route's
+ * `chainOpen`, for a caller that must not touch the folder before then.
+ */
+export function runChainOpen(runId: string): boolean {
+  if (settleChains.has(runId) || store.unannounced.has(runId) || runsInFinishSteps.has(runId)) return true;
+  // Its checker is still to answer — working, or paused and waiting on the owner.
+  if (loadRuns().find((r) => r.id === runId)?.acceptance?.state === "checking") return true;
+  // A paused review pass or checker counts: its Resume carries the chain on (the
+  // review pass to the checker), and only the owner's Stop ends it.
+  return loadRuns().some((r) => (r.reviewOf === runId || r.acceptanceOf === runId) && (isLive(r.status) || r.status === "paused" || settleChains.has(r.id)));
+}
+
+async function settleFinishStepsHeld(run: CodingRun, state: LiveRun, carried: readonly RunSecret[]): Promise<void> {
+  let ran = false;
   try {
-    // A run that changed nothing has nothing to check — a question answered, a
-    // look taken — unless it carries on work whose steps did not pass.
-    if ((run.filesTouched.length > 0 || run.commit !== null || finishStepsUnpassed(run)) && (await readFinishStepsSwitch())) {
+    // A run that changed nothing has nothing to check — a question answered, a look taken.
+    if ((run.filesTouched.length > 0 || run.commit !== null) && (await readFinishStepsSwitch())) {
       const plan = await projectFinishStepsPlan(run.directory, await projectScopeFor(run));
       if (plan.length > 0) {
-        pushProgress(run, RUNNER_STEP.finishStepsStarted(plan.filter((s) => s.enabled).length));
-        persist(true);
-        // `carried` too: a copy that went past its date while the run worked is
-        // out of the run's table, and a step can still print it (settleFinishSteps).
-        const clean = (text: string): string => redactSecrets(redactForRun(run.id, text), carried);
-        const scrub = (o: FinishStepOutcome): FinishStepOutcome => ({ ...o, output: clean(o.output), reason: o.reason === null ? null : clean(o.reason) });
-        const outcomes = (await runFinishSteps(run.directory, plan, {
-          sandbox: () => finishStepsSandbox(run),
-          since: run.headAtStart,
-          onStep: (step) => {
-            const o = scrub(step);
-            pushProgress(run, o.result === "pass"
-              ? RUNNER_STEP.finishStepPassed(o.name, Math.round(o.durationMs / 1000))
-              : o.result === "fail" ? RUNNER_STEP.finishStepFailed(o.name, o.reason ?? "failed") : RUNNER_STEP.finishStepSkipped(o.name, o.reason ?? "skipped"));
-            persist(true);
-          },
-        })).map(scrub);
-        decided = decideFinishSteps(run.finishSteps, outcomes);
-        run.finishSteps = decided.record;
+        ran = true;
+        await runFinishRound(run, plan, carried);
       }
     }
   } catch (err) {
     console.error(`[coding-agent] ${run.id} finish steps could not be run:`, err instanceof Error ? err.message : err);
+  } finally {
+    // Over, whatever they found: the run completed.
+    if (run.status === "finishing") run.status = "completed";
   }
-
-  const failed = failedSteps(decided?.record);
-  const names = failed.map((s) => s.name).join(", ");
-  // A hand-back is one fix round of the change (TASK-3448), counted when it can
-  // go (see handBackToRun) and before the Stop check below, which a Stop pressed
-  // meanwhile still reaches: past the cap the change stops for the owner instead.
-  let capDetail: string | null = null;
-  // The count as it stood, and as this round's charge left it: a round charged
-  // for a hand-back that then does not go (a Stop, a refusal, a failed launch)
-  // is given back below, unless something counted on top of it meanwhile.
-  const beforeCharge = run.fixRounds;
-  let charged: CodingRun["fixRounds"] | undefined;
-  if (decided?.action === "hand_back" && !runsInFinishSteps.get(run.id)?.stop && run.sessionId && (runsOnLocalEngine(run.provider) || !isCloudAiLockedSync())
-    && loadRuns().includes(run) && fs.existsSync(run.directory)) {
-    const round = await recordFixRound(run.id, { source: "finish_step", openPoint: `Finish steps failed: ${names}.` }).catch(() => null);
-    if (round?.action === "fix") charged = run.fixRounds;
-    if (round?.action === "stop") {
-      capDetail = round.detail;
-      decided = { action: "needs_owner", record: { ...decided.record, handedBack: false, verdict: "needs_owner" } };
-      run.finishSteps = decided.record;
-    }
-  }
-  // The owner pressed Stop while the steps ran: nothing goes back to work, and
-  // the rest of the settle treats the run as stopped (no review pass, no push).
-  if (runsInFinishSteps.get(run.id)?.stop) {
-    state.endRequested = "stop";
-    if (decided?.action === "hand_back") decided = { action: "needs_owner", record: { ...decided.record, handedBack: false, verdict: "needs_owner" } };
-    if (decided) run.finishSteps = decided.record;
-  }
-  const giveBack = (): void => {
-    if (!charged || run.fixRounds !== charged) return;
-    run.fixRounds = beforeCharge;
-    // …and its line off the timeline, so the feed says what the count does.
-    const at = run.progress.lastIndexOf(RUNNER_STEP.fixRound(charged.used, charged.max, "finish_step"));
-    if (at >= 0) {
-      run.progress.splice(at, 1);
-      run.progressAt.splice(at, 1);
-    }
-    persist(true);
-  };
-  if (decided?.action !== "hand_back") giveBack();
-  if (decided?.action === "hand_back") {
-    const handed = handBackToRun(run, state, restoreCarried, finishStepsNudge(failed), names);
-    if (handed === "spawned") return "handed_back";
-    giveBack();
-    if (handed === "failed") return "handed_back";
-    // No session to go back into, or the local-only AI lock went on: the
-    // owner decides, and their Resume gets the hand-back this run did not.
-    decided = { action: "needs_owner", record: { ...decided.record, handedBack: false, verdict: "needs_owner" } };
-    run.finishSteps = decided.record;
-  }
-  if (decided?.action === "needs_owner") {
-    const reason = capDetail ?? finishStepsNeedOwnerReason(failed, decided.record.handedBack);
-    run.status = "gave_up";
-    run.error = reason.slice(0, MAX_ERROR_CHARS);
-    run.resumable = true;
-    run.completedAt = run.completedAt ?? Date.now();
-    // A deliverable attempt still open is closed by this verdict, not left dangling.
-    if (run.attempts.some((a) => a.endedAt === null)) closeAttempt(run, reason);
-    pushProgress(run, RUNNER_STEP.finishStepsNeedOwner(names));
-    persist(true);
-    console.error(`[coding-agent] ${run.id} needs the owner: finish steps still fail (${failed.length})`);
-    announceGatedRun(run);
-    return "go_on";
-  }
-  if (decided?.action === "passed" && decided.record.steps.some((s) => s.result === "pass")) pushProgress(run, RUNNER_STEP.finishStepsPassed);
+  // The owner pressed Stop while the steps ran: the rest of the settle treats
+  // the run as stopped (no review pass, no push).
+  if (runsInFinishSteps.get(run.id)?.stop) state.endRequested = "stop";
+  const failed = ran ? failedSteps(run.finishSteps) : [];
+  if (failed.length) pushProgress(run, RUNNER_STEP.finishStepsFailed(failed.map((s) => s.name).join(", ")));
+  else if (ran && run.finishSteps?.steps.some((s) => s.result === "pass")) pushProgress(run, RUNNER_STEP.finishStepsPassed);
   persist(true);
   // The notice `finishRun` held: the deliverable gate sends it when it has one to judge.
   if (!deliverableGateApplies(run)) announceGatedRun(run);
-  return "go_on";
 }
 
 /**
- * The failing finish steps go back to the SAME record and session, once: back
- * on "running" with nothing downstream told it finished, respawned with the
- * failing output on its stdin — the way the context carry-on goes on in place.
- * `refused` when that cannot be done (no session; a cloud run under the
- * local-only AI lock); `failed` when the spawn itself failed, which
- * `spawnOrSettle` has already settled and said.
+ * One round of the steps on `run`. The record reads `finishing`, each planned
+ * step `not run yet` until its result lands — a restart that cuts the round
+ * short leaves those not judged (reconcileAfterRestart) — and the round waits
+ * its turn while MAX_FINISH_ROUNDS others run on this box, saying so.
  */
-function handBackToRun(run: CodingRun, state: LiveRun, restoreCarried: () => void, nudge: string, names: string): "spawned" | "refused" | "failed" {
-  if (!run.sessionId || (!runsOnLocalEngine(run.provider) && isCloudAiLockedSync())) return "refused";
-  // The record or its folder may have gone while the steps ran: nothing is respawned then.
-  if (!loadRuns().includes(run) || !fs.existsSync(run.directory)) return "refused";
-  run.status = "running";
-  run.completedAt = null;
-  run.exitCode = null;
-  run.error = null;
-  run.lastActivityAt = Date.now();
-  pushProgress(run, RUNNER_STEP.finishStepsHandedBack(names));
+async function runFinishRound(run: CodingRun, plan: readonly FinishStepPlan[], carried: readonly RunSecret[]): Promise<void> {
+  const held = runsInFinishSteps.get(run.id);
+  const pending = (s: FinishStepPlan, reason: string = FINISH_STEP_PENDING_REASON): FinishStepOutcome =>
+    ({ id: s.id, name: s.name, command: s.command, result: s.enabled ? "not_judged" : "skipped", reason: s.enabled ? reason : "switched off for this project", durationMs: 0, output: "" });
+  run.status = "finishing";
+  run.finishSteps = finishStepsRecord(plan.map((s) => pending(s)));
   persist(true);
-  console.error(`[coding-agent] ${run.id}: finish steps failed (${names}); handed back to the run in session ${run.sessionId}`);
-  restoreCarried();
-  try {
-    spawnOrSettle(run, run.sessionId, state.tools, state.settings, nudge, true);
-    return "spawned";
-  } catch {
-    // spawnOrSettle settled the record and woke its waiters; what the settle
-    // chain would have done after them is done here.
-    runGitIdentity.delete(run.id);
-    pushProgress(run, RUNNER_STEP.finished(run.status));
-    persist(true);
-    announceGatedRun(run);
-    emitRunSettled();
-    void pumpRunQueue();
-    return "failed";
+  // Finishing holds no slot: a run queued behind this one may start now.
+  void pumpRunQueue();
+  const release = await takeFinishRound({
+    onWait: (running) => {
+      pushProgress(run, RUNNER_STEP.finishStepsWaiting(running, MAX_FINISH_ROUNDS));
+      persist(true);
+    },
+    cancelled: () => held?.stop === true,
+  });
+  if (!release || held?.stop === true) {
+    // Stopped while it waited its turn, or as it got it: nothing ran, and the turn goes on.
+    release?.();
+    run.finishSteps = finishStepsRecord(plan.map((s) => pending(s, "the owner stopped the run first")));
+    return;
   }
+  try {
+    pushProgress(run, RUNNER_STEP.finishStepsStarted(plan.filter((s) => s.enabled).length));
+    persist(true);
+    // `carried` too: a copy that went past its date while the run worked is
+    // out of the run's table, and a step can still print it.
+    const clean = (text: string): string => redactSecrets(redactForRun(run.id, text), carried);
+    const scrub = (o: FinishStepOutcome): FinishStepOutcome => ({ ...o, output: clean(o.output), reason: o.reason === null ? null : clean(o.reason) });
+    const landed = plan.map((s) => pending(s));
+    let at = 0;
+    const outcomes = (await runFinishSteps(run.directory, plan, {
+      sandbox: () => finishStepsSandbox(run),
+      since: run.headAtStart,
+      base: run.worktree?.base ?? run.prBase ?? null,
+      // When the run began: its first timeline line's time, which a Resume does not move as it does startedAt.
+      startedAt: Math.min(run.startedAt, run.progressAt[0] ?? run.startedAt),
+      authors: runAuthors(run),
+      runId: run.id,
+      stopped: () => held?.stop === true,
+      onStep: (step) => {
+        const o = scrub(step);
+        landed[at++] = o;
+        run.finishSteps = finishStepsRecord(landed);
+        pushProgress(run, o.result === "pass"
+          ? RUNNER_STEP.finishStepPassed(o.name, Math.round(o.durationMs / 1000))
+          : o.result === "fail" ? RUNNER_STEP.finishStepFailed(o.name, o.reason ?? "failed")
+            : o.result === "not_judged" ? RUNNER_STEP.finishStepNotJudged(o.name, o.reason ?? "not judged")
+              : RUNNER_STEP.finishStepSkipped(o.name, o.reason ?? "skipped"));
+        persist(true);
+      },
+    })).map(scrub);
+    run.finishSteps = finishStepsRecord(outcomes);
+  } finally {
+    release();
+  }
+}
+
+/**
+ * Authors the run or its task set, whom the commit-identity step accepts
+ * beside the box's own and the project's: the identity its harness commits
+ * as, and any `Name <address>` its task names.
+ */
+function runAuthors(run: CodingRun): CodingGitIdentity[] {
+  const out: CodingGitIdentity[] = [];
+  const own = runGitIdentity.get(run.id);
+  if (own) out.push(own);
+  for (const m of run.task.matchAll(/([^\s<>"'`,;:()][^<>"'`\n,;:()]{0,79}?)\s*<([^\s<>@]+@[^\s<>]+)>/g)) {
+    if (out.length >= 20) break;
+    out.push({ name: m[1].trim(), email: m[2] });
+  }
+  return out;
 }
 
 
@@ -12759,12 +13747,29 @@ export async function waitForRunHome(runId: string, timeoutMs: number = RUN_SETT
   const deadline = Date.now() + Math.max(0, timeoutMs);
   const left = () => Math.max(0, deadline - Date.now());
   let id = runId;
-  for (let hop = 0; hop < 4; hop++) {
-    await waitForRunSettled(id, left());
-    const pass = loadRuns().filter((r) => r.reviewOf === id).sort((a, b) => b.startedAt - a.startedAt)[0];
-    if (!pass) break;
-    while (isLive(pass.status) && left() > 0) await waitForRun(pass.id, Math.min(left(), 60_000));
-    id = pass.id;
+  const liveNow = (runOrId: string) => isLive(loadRuns().find((r) => r.id === runOrId)?.status ?? "completed");
+  // An acceptance checker carries the chain on in ITS settle — and may hand
+  // the run a fix round, whose own settle starts the chain again — so the
+  // hops are walked again while the run's checks are in flight.
+  for (let round = 0; round < 6; round++) {
+    id = runId;
+    for (let hop = 0; hop < 4; hop++) {
+      await waitForRunSettled(id, left());
+      const pass = loadRuns().filter((r) => r.reviewOf === id).sort((a, b) => b.startedAt - a.startedAt)[0];
+      if (!pass) break;
+      while (isLive(pass.status) && left() > 0) await waitForRun(pass.id, Math.min(left(), 60_000));
+      id = pass.id;
+    }
+    const a = loadRuns().find((r) => r.id === runId)?.acceptance;
+    if (!a || (a.state !== "checking" && a.state !== "fixing") || left() <= 0) {
+      // A verdict already in: the checker's own settle (the pull request, the
+      // deliverable gate, the copies) may still be going — joined, bounded.
+      if (a?.checkerRunId && left() > 0) await waitForRunSettled(a.checkerRunId, left());
+      break;
+    }
+    const waitOn = a.state === "checking" && a.checkerRunId ? a.checkerRunId : runId;
+    while (liveNow(waitOn) && left() > 0) await waitForRun(waitOn, Math.min(left(), 60_000));
+    if (waitOn !== runId) await waitForRunSettled(waitOn, left());
   }
   const record = loadRuns().find((r) => r.id === id);
   return record ? cloneRun(record) : null;
@@ -13988,13 +14993,14 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // Held, not fired and forgotten: this whole chain outlives the run it
   // settles, and until it was tracked nothing — not even the module's own
   // reset — could wait for it. See `trackSettleWork`.
+  // The builder's acceptance draft, read now at the latest — a draft its
+  // stream never showed being written included — so the notice below and the
+  // checker after it see the list the run settled with.
+  takeAcceptanceDraft(run);
   let settled = run.status;
-  // A failing finish step went back to this very record (settleFinishSteps):
-  // the run is at work again, so nobody is told it finished and nothing after
-  // the steps runs — its next settle comes back through here.
-  let handedBack = false;
-  // The owner's secrets as this stretch held them, for that hand-back alone —
-  // the cleanup above has dropped them, as it does for the other carry-ons.
+  // The owner's secrets as this stretch held them, for the finish steps alone
+  // (their output is scrubbed with them) — the cleanup above has dropped them,
+  // as it does for the other carry-ons.
   const restoreCarried = (): void => {
     if (carriedSecrets || carriedAccount || carriedMcp || carriedOpenAIKey) {
       restoreRunSecrets(run.id, withoutPastDueSecrets(carriedSecrets ?? {}, carriedExpiry ?? {}), carriedAccount, carriedMcp, carriedOpenAIKey);
@@ -14016,15 +15022,16 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // FINISH STEPS (TASK-3447): after the work is committed and before
       // anyone is told the run finished, the deliverable is judged or a pull
       // request is opened — the project's own checks, run by the box.
+      // A builder held to acceptance checks: its values outlive its redaction
+      // table, until its checker's answer is scrubbed (acceptanceScrub).
+      if (run.acceptance && run.acceptanceOf === null && carriedSecrets) {
+        acceptanceScrub.set(run.id, [...(acceptanceScrub.get(run.id) ?? []), ...Object.entries(carriedSecrets).map(([name, value]) => ({ name, value }))]);
+      }
       if (finishStepsApply(run, state.endRequested)) {
         const carried = Object.entries(carriedSecrets ?? {}).map(([name, value]) => ({ name, value }));
-        handedBack = (await settleFinishSteps(run, state, restoreCarried, carried)) === "handed_back";
-        if (handedBack) return;
-        // `completed`, or `gave_up` when a step still fails — never back to running here.
-        settled = run.status === "running" ? settled : run.status;
-      } else {
-        // A handed-back run that ended some other way: its steps do not run again.
-        finishStepScrub.delete(run.id);
+        // Advisory (TASK-3760): `finishing` while they run, `completed` after, whatever they found.
+        await settleFinishSteps(run, state, restoreCarried, carried);
+        if (run.status !== "running") settled = run.status;
       }
       // The lessons the run proposed for its project's notes
       // (src/lib/coding-run-notes.ts), vetted and merged before anyone waiting
@@ -14056,11 +15063,10 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     } finally {
       // Woken even when the bookkeeping above threw: a run that is over must
       // not keep every later wait on it for its whole slice.
-      if (!handedBack) wakeWaiters(run.id);
+      wakeWaiters(run.id);
       // A slot is free: the queue's next run, in its turn.
-      if (!handedBack) void pumpRunQueue();
+      void pumpRunQueue();
     }
-    if (handedBack) return;
     console.error(`[coding-agent] ${run.id} ${settled} after ${Math.round(((run.completedAt ?? Date.now()) - run.startedAt) / 1000)}s (${run.numTurns} turns)`);
     // A team's worker or reviewer ends here: its worktree is the
     // orchestrator's to merge and remove the moment it is woken, its
@@ -14098,9 +15104,12 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // A TEAM's run sends none either: the owner hears once, when the team
   // settles (coding-team.ts `announceTeamSettled`), not once per planner,
   // worker and reviewer.
+  // Nor an acceptance checker: its answer is part of the run it checked, whose
+  // own notice says what the run is.
   // Nor one whose finish steps are still to run: `settleFinishSteps` sends it
-  // once they have, or the run is back at work on one of them.
-  if (run.status !== "paused" && !run.team && !deliverableGateApplies(run) && !finishStepsApply(run, state.endRequested)) {
+  // once they have.
+  // Nor an acceptance fix round that never started: its chain ends it gave_up and says so (fixRoundUnstarted).
+  if (run.status !== "paused" && !run.team && run.acceptanceOf === null && !deliverableGateApplies(run) && !finishStepsApply(run, state.endRequested) && !fixRoundUnstarted.has(run.id)) {
     void announceCodingAgent(cloneRun(run)).catch((err: unknown) => {
       console.error("[coding-agent] announce failed:", err instanceof Error ? err.message : err);
     });
@@ -14320,7 +15329,10 @@ export function buildCodexRunArgs(opts: RunArgsOptions & { model: string; readOn
     developerInstructions,
     resumeSessionId: opts.resumeSessionId ?? null,
     mcpServers,
-    readOnly: opts.readOnly === true,
+    // Codex has one shell for everything, so an acceptance checker in the run's
+    // OWN folder is fenced by the read-only sandbox; in a throwaway checkout
+    // nothing it writes is kept, and its checks may need to write (a build).
+    readOnly: opts.readOnly === true || (opts.noEdits === true && !(opts.run?.directory && isCheckCheckoutPath(opts.run.directory))),
   });
 }
 
@@ -14369,7 +15381,8 @@ function spawnRun(
   // the switch stood when the run started — run.reviewPass), a team's
   // reviewer (every task gets one — coding-team-reviewer.ts), or the run IS
   // the pass: in each case the flash reviewer would be a second look.
-  const reviewedSeparately = run.reviewPass || run.reviewOf !== null || run.team !== null;
+  // A checker is itself the second look.
+  const reviewedSeparately = run.reviewPass || run.reviewOf !== null || run.acceptanceOf !== null || run.team !== null;
   // An `openai` run is the Codex CLI, not Claude Code (src/lib/coding-codex.ts).
   const codex = runsOnCodex(run.provider);
   // Streaming input unless this box's harness has been caught refusing the
@@ -14419,7 +15432,7 @@ function spawnRun(
         readOnlyTools: mcpPlan.readOnlyTools,
       }
     : null;
-  const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, runNotes, lessonChannel: !run.readOnly && runNotesHaveRoom(projectNotes), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp };
+  const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, runNotes, lessonChannel: !run.readOnly && !run.acceptanceOf && runNotesHaveRoom(projectNotes), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp, acceptance: acceptanceBriefOf(run), noEdits: run.acceptanceOf !== null };
   if (codex) writeCodexRules(run.id);
   const dropped = codex
     ? buildCodexSpawnArgv(tools.setprivPath, buildCodexRunArgs({ ...runArgs, model: run.requestedModel ?? defaultModelForProvider(run.provider) ?? DEFAULT_OPENAI_MODEL, readOnlyTools: mcpPlan?.readOnlyTools === true }))
@@ -14631,6 +15644,9 @@ function spawnRun(
 
   child.on("error", (err) => {
     // Typically ENOENT: the wrapper is not where install.sh puts it.
+    // An acceptance fix round that never started ends as one whose spawn threw
+    // (maybeStartAcceptanceCheck): its failed verdict stands, its copy kept.
+    if (run.acceptance?.state === "fixing") fixRoundUnstarted.add(run.id);
     run.status = "failed";
     run.error = `Could not start ${codex ? CODEX_COMMAND : CODING_HARNESS_COMMAND}: ${err.message}`.slice(0, MAX_ERROR_CHARS);
     settle(null);
@@ -15101,7 +16117,9 @@ async function teamStillWorkingOn(branch: string): Promise<boolean> {
 }
 
 function liveRunsIn(directory: string): CodingRun[] {
-  return loadRuns().filter((r) => isLive(r.status) && r.directory === directory);
+  // A run whose finish steps work in it counts too, one sharing the folder
+  // included (TASK-3760) — for the folder only: it holds no harness slot.
+  return loadRuns().filter((r) => (isLive(r.status) || r.status === "finishing" || runsInFinishSteps.has(r.id)) && r.directory === directory);
 }
 
 /**
@@ -15148,7 +16166,7 @@ function liveRunsIn(directory: string): CodingRun[] {
  * Never throws: this is the settle path, and a run whose tree could not be
  * tidied is still a run that finished.
  */
-async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.worktree, folder?: { name: string; prOwned: boolean }): Promise<void> {
+async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.worktree, folder?: { name: string; prOwned: boolean }, unmerged: string | null = null): Promise<void> {
   if (!wt || wt.removed) return;
   // One repository of a multi-folder run says which, on every line it adds.
   const say = (line: string) => pushProgress(run, folder ? `${folder.name}: ${line}` : line);
@@ -15164,17 +16182,12 @@ async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.wo
       persist(true);
       return;
     }
-    // Its finish steps still fail (TASK-3447): work whose own checks fail is
-    // not merged. Kept like a paused run's copy, for the owner's Resume.
-    if (run.status === "gave_up" && run.finishSteps?.verdict === "needs_owner") {
-      say(RUNNER_STEP.worktreeKept("its finish steps still fail, and Resume carries on in it"));
-      persist(true);
-      return;
-    }
-    // The same when the hand-back itself could not start, or the run failed
-    // after it: the record still holds the steps that failed.
-    if (run.status === "failed" && finishStepsUnpassed(run)) {
-      say(RUNNER_STEP.worktreeKept("its finish steps failed, and continuing the run carries on in it"));
+    // The run — or the run this review pass reviewed — gave up because its
+    // acceptance checks still fail: its work is not verified, so nothing is
+    // merged home, and the copy stays for the Resume that carries on in it.
+    const owner = run.reviewOf ? loadRuns().find((r) => r.id === run.reviewOf) : run;
+    if (owner?.status === "gave_up" && owner.acceptance?.state === "failed") {
+      say(RUNNER_STEP.worktreeKept("its acceptance checks failed, and Resume carries on in it"));
       persist(true);
       return;
     }
@@ -15257,9 +16270,10 @@ async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.wo
       say(RUNNER_STEP.worktreeParked(wt.branch, reason));
       persist(true);
     };
-    if (run.status === "stopped") {
-      wt.result = { kind: "unmerged", reason: "stopped", detail: STOPPED_UNMERGED, base: null, commit: null };
-      await park(STOPPED_UNMERGED);
+    if (run.status === "stopped" || unmerged) {
+      const why = unmerged ?? STOPPED_UNMERGED;
+      wt.result = { kind: "unmerged", reason: "stopped", detail: why, base: null, commit: null };
+      await park(why);
       return;
     }
     // The pull request may be the ORIGIN's: a review pass or a review-loop
@@ -15323,7 +16337,8 @@ export async function removeRunWorktreeFor(id: string): Promise<CodingRun> {
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   const wt = run.worktree;
   if (!wt) throw new CodingAgentError("invalid", "That run worked in the project folder itself, so there is no copy to remove.");
-  if (isLive(run.status) || liveRunsIn(wt.path).length > 0) {
+  // Its finish steps running count too: they work in this copy (TASK-3760).
+  if (isLive(run.status) || runsInFinishSteps.has(run.id) || liveRunsIn(wt.path).length > 0) {
     throw new CodingAgentError("busy", "A run is still working in that copy of the project. Stop it first.");
   }
   if (!wt.removed) {
@@ -15464,7 +16479,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
   // settings, the worktree, the auto-PR read) — so two starts that arrive
   // together both saw room for one. The same answer `teamSpawnSlot` already
   // gives with its `starting` count.
-  const releaseSlot = await assertCanSpawn(input.team ?? null, intendedProvider, !input.team && typeof input.reviewOf === "string");
+  const releaseSlot = await assertCanSpawn(input.team ?? null, intendedProvider, !input.team && (typeof input.reviewOf === "string" || typeof input.acceptanceOf === "string"));
   // Held beside the slot, and for the same span and the same reason: the folder
   // this run is starting in is claimed the moment `assertDirectoryFree` passes
   // and let go only once the record is visible, so a removal cannot slip
@@ -15500,7 +16515,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       inheritedWorktree = await reopenWorktree(previous);
       inheritedMulti = await reopenRunFolders(previous);
       directory = await realDirectory(previous.directory);
-      releaseDirectory = assertDirectoryFree(directory, undefined, input.team ?? null, input.readOnly === true);
+      releaseDirectory = assertDirectoryFree(directory, chainOriginOf(input), input.team ?? null, input.readOnly === true);
       projectId = previous.projectId;
       // A session poisoned by an authentication or transport failure REPLAYS
       // that failure on every resume — Claude Code persists it in the session,
@@ -15525,7 +16540,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     } else {
       if (input.fixCi === true) throw new CodingAgentError("invalid", "A Fix CI run continues the run whose pull request failed: name it in resumeRunId.");
       ({ directory, projectId } = await resolveWorkingDirectory(input));
-      releaseDirectory = assertDirectoryFree(directory, undefined, input.team ?? null, input.readOnly === true);
+      releaseDirectory = assertDirectoryFree(directory, chainOriginOf(input), input.team ?? null, input.readOnly === true);
     }
 
     // Read once, here: a run keeps the settings it started with even if the
@@ -15589,6 +16604,14 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     const cpuShare = typeof input.cpuShare === "number" && Number.isFinite(input.cpuShare) && input.cpuShare >= 1 ? Math.floor(input.cpuShare) : 1;
     const cpuBudget = runCpuBudget({ cpus: hostCpuCount(), concurrent: Math.max(cpuShare, writersLive + 1), onBattery: await onBatteryPower() });
     const announcedId = queuedRunId ? null : announcedRunId(input);
+    const acceptanceOf = typeof input.acceptanceOf === "string" ? input.acceptanceOf : null;
+    // An acceptance checker draws nothing, speaks nothing and gets no review
+    // pass of its own: it reads and runs the checks, and that is all.
+    if (acceptanceOf) {
+      settings.generateImages = false;
+      settings.generateAudio = false;
+      settings.reviewPass = false;
+    }
     const run = newRunRecord({
       ...(queuedRunId ? { id: queuedRunId } : announcedId ? { id: announcedId } : {}),
       task,
@@ -15598,6 +16621,9 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       status: "running",
       settings,
       deliverable: requireDeliverable(input),
+      // The list a queued run's owner set while it waited, else the caller's.
+      acceptance: runAcceptanceFor(settings, input, queuedRunId ? (loadRuns().find((r) => r.id === queuedRunId && r.status === "queued")?.acceptance ?? null) : undefined),
+      acceptanceOf,
       reviewOf: typeof input.reviewOf === "string" ? input.reviewOf : null,
       reviewLoopOf: typeof input.reviewLoopOf === "string" ? input.reviewLoopOf : null,
       reviewRound: typeof input.reviewRound === "number" && input.reviewRound > 0 ? Math.floor(input.reviewRound) : null,
@@ -15632,6 +16658,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       pushProgress(run, RUNNER_STEP.ciFix(ciFixOf.runId, ciFixOf.attempt, MAX_CI_FIX_ATTEMPTS));
     }
     if (run.reviewOf) pushProgress(run, RUNNER_STEP.reviewPass(run.reviewOf));
+    else if (run.acceptanceOf) pushProgress(run, RUNNER_STEP.acceptanceCheckerOf(run.acceptanceOf));
     else if (run.reviewLoopOf) pushProgress(run, RUNNER_STEP.reviewLoopTurn(run.reviewLoopOf, run.reviewRound));
     else if (resumeSessionId) pushProgress(run, RUNNER_STEP.resuming);
     else if (resumeRunId) pushProgress(run, RUNNER_STEP.startingFresh(resumeRunId));
@@ -15645,7 +16672,9 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     if (resumeRunId) {
       run.worktree = inheritedWorktree;
       if (inheritedMulti) run.multiFolder = inheritedMulti;
-    } else if (!run.team && !run.readOnly) {
+    } else if (!run.team && !run.readOnly && !run.acceptanceOf) {
+      // Not an acceptance checker: it works in a throwaway checkout of the
+      // run it checks, or in that run's folder, and makes no copy of its own.
       stepCodingStart(run.id, "worktree");
       await attachRunCopies(run, directory, givenBase);
     }
@@ -15674,7 +16703,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     // says nothing (goalRefusesPullRequest, shared with the team's goal).
     // A multi-folder run has no ONE branch: its pull requests, one per
     // repository that changed, are opened at settle (`openFolderPullRequests`).
-    if (!run.reviewOf && !run.reviewLoopOf && !run.readOnly && !run.team && !run.multiFolder && !goalRefusesPullRequest(run.task) && (await getAutoPr())) {
+    if (!run.reviewOf && !run.reviewLoopOf && !run.acceptanceOf && !run.readOnly && !run.team && !run.multiFolder && !goalRefusesPullRequest(run.task) && (await getAutoPr())) {
       if (run.worktree) {
         // The worktree IS the branch: `git worktree add -b clawbox/<runId>` has
         // already forked it, off the project's own branch, and the run is
@@ -15802,6 +16831,8 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     if (waited >= 0) {
       const before = list[waited];
       run.messages = before.messages;
+      // Its list as it stands now: one the owner set while this start was on its way included.
+      run.acceptance = before.acceptance ? cloneRunAcceptance(before.acceptance) : null;
       run.progress = [...before.progress, ...run.progress];
       run.progressAt = [...before.progressAt, ...run.progressAt];
       pushProgress(run, RUNNER_STEP.startedFromQueue);
@@ -15889,6 +16920,37 @@ function requireDeliverable(input: StartRunInput): Deliverable | null {
 }
 
 /**
+ * The acceptance record a NEW record starts with (src/lib/coding-acceptance.ts).
+ *
+ * Null — today's run exactly: no prompt text, no file read, no checker — when
+ * the owner's switch was off, and for every run that is never held to a list
+ * of its own: a review pass, a review-loop turn, a checker, a read-only run,
+ * and a team's planner, lead and reviewer. A team's WORKER gets one (the team
+ * reads `run.acceptance`); it is never checked here.
+ *
+ * Otherwise the caller's list, validated and refused with a coded `invalid`
+ * for `requireDeliverable`'s reason — or, with none given, an empty one for
+ * the builder to draft. `held` is the record a queued start replaces: a list
+ * the owner set while it waited is the one it starts with.
+ */
+function runAcceptanceFor(
+  settings: Pick<RunSettings, "acceptance" | "acceptanceMinFiles">,
+  input: Pick<StartRunInput, "acceptance" | "source" | "reviewOf" | "reviewLoopOf" | "acceptanceOf" | "readOnly" | "team">,
+  held?: RunAcceptance | null,
+): RunAcceptance | null {
+  // A queued run's own (`held`, null included): frozen when it was queued,
+  // with the size it was queued with, whatever the switch says now.
+  if (held !== undefined) return held ? cloneRunAcceptance(held) : null;
+  if (!settings.acceptance) return null;
+  if (typeof input.reviewOf === "string" || typeof input.reviewLoopOf === "string" || typeof input.acceptanceOf === "string") return null;
+  if (input.readOnly === true) return null;
+  if (input.team && input.team.role !== "worker") return null;
+  const read = readAcceptanceInput(input.acceptance, input.source === "owner" ? "owner" : "assistant");
+  if (read !== null && !read.ok) throw new AcceptanceChoiceError(read.code, read.error);
+  return newRunAcceptance(settings.acceptanceMinFiles, read?.checks ?? null);
+}
+
+/**
  * The caller's lessons, validated and rendered, or a thrown `invalid` with the
  * code saying why not — refused rather than dropped for `requireDeliverable`'s
  * reason: a dispatcher whose block was quietly ignored would count the run as
@@ -15930,6 +16992,9 @@ interface RunSettings {
   /** The owner's review-pass switch, read with the rest and frozen on the
    *  record (CodingRun.reviewPass): the brief and the pass decide from it. */
   reviewPass: boolean;
+  /** The owner's acceptance switch and size, frozen on the record the same way (CodingRun.acceptance). */
+  acceptance: boolean;
+  acceptanceMinFiles: number;
   /** The owner's permission rules, frozen on the record for the same reason. */
   allowRules: string[];
 }
@@ -15948,13 +17013,15 @@ async function ownerOrRoleProvider(role: ModelRole | null): Promise<CodingProvid
 }
 
 async function readRunSettings(): Promise<RunSettings> {
-  const [provider, effort, maxTurns, generateImages, generateAudio, reviewPass, allowRules, locked] = await Promise.all([
+  const [provider, effort, maxTurns, generateImages, generateAudio, reviewPass, allowRules, locked, acceptance, acceptanceMinFiles] = await Promise.all([
     getCodingProvider(), getEffort(), getMaxTurns(), getGenerateImages(), getGenerateAudio(), getReviewPass(),
     // With the device's own context: these rules are about to be frozen on the
     // record and handed to the CLI, which is exactly where a rule that has gone
     // inert must not travel.
     getAllowRules(allowRuleContext()),
     cloudAiLockOn(),
+    getAcceptanceChecks(),
+    getAcceptanceMinFiles(),
   ]);
   return {
     provider,
@@ -15966,6 +17033,8 @@ async function readRunSettings(): Promise<RunSettings> {
     generateImages: generateImages && !locked,
     generateAudio: generateAudio && !locked,
     reviewPass,
+    acceptance,
+    acceptanceMinFiles,
     allowRules,
   };
 }
@@ -16036,6 +17105,9 @@ function newRunRecord(fields: {
   experience?: RunExperience | null;
   experienceBrief?: string | null;
   deliverable?: Deliverable | null;
+  /** The run's acceptance record, made by `runAcceptanceFor` from the frozen switch; null = off. */
+  acceptance?: RunAcceptance | null;
+  acceptanceOf?: string | null;
 }): CodingRun {
   const now = Date.now();
   const id = fields.id ?? newRunId();
@@ -16095,6 +17167,7 @@ function newRunRecord(fields: {
     // Nothing has paused it, so there is nothing to explain yet.
     pauseReason: null,
     reviewOf: fields.reviewOf ?? null,
+    acceptanceOf: fields.acceptanceOf ?? null,
     reviewLoopOf: fields.reviewLoopOf ?? null,
     reviewRound: fields.reviewRound ?? null,
     team: fields.team ?? null,
@@ -16112,6 +17185,7 @@ function newRunRecord(fields: {
     exitCode: null,
     media: { images: fields.settings.generateImages, audio: fields.settings.generateAudio },
     reviewPass: fields.settings.reviewPass,
+    acceptance: fields.acceptance ?? null,
     // Decided at the first spawn, from the folder as it is then — see CodingRun.visual.
     visual: null,
     mediaGenerated: { images: 0, audio: 0 },
@@ -16227,8 +17301,14 @@ function folderPresent(directory: string): boolean {
  * process. Only the folder's ABSENCE answers no — see folderPresent.
  */
 function heldOn(r: CodingRun): boolean {
-  // A run whose finish steps are running is not history either: its record reads `completed` meanwhile.
+  // A run whose finish steps are running is not history either: its record reads `finishing` meanwhile.
   if (runsInFinishSteps.has(r.id)) return true;
+  // …nor one whose acceptance checker is still to answer: its verdict, and the
+  // removal of the checker's checkout, are written onto this record — nor one
+  // whose checker's verdict is being applied (acceptanceDeciding): its chain
+  // (pull request, gate, notice), or the fix round or the giving up, still
+  // writes onto it.
+  if (r.acceptance?.state === "checking" || r.acceptance?.state === "fixing" || acceptanceDeciding.has(r.id)) return true;
   return holdsResumableSession(r.status) && (isLive(r.status) || folderPresent(r.directory));
 }
 
@@ -16346,17 +17426,21 @@ export function stopRun(id: string): CodingRun {
     // the owner's Stop too, so it goes the same way — the gate announces the
     // origin, judging nothing over a Stop.
     if (run.reviewOf !== null) trackSettleWork(enforceDeliverable(run, "stop", "skipped"), run.id);
+    // A paused acceptance checker held its run's chain the same way: the Stop
+    // is its answer — not checked — and the chain goes on.
+    if (run.acceptanceOf !== null) trackSettleWork(settleAcceptanceChecker(run, "stop"), run.id);
     // The pause told the chat nothing (it is not an ending); this is one.
     announceEndingToChat(run);
     return cloneRun(run);
   }
   // Its finish steps are running (settleFinishSteps): the Stop is remembered,
-  // so no hand-back respawns it; the steps' results are still recorded.
+  // so no further step runs and the rest of its settle treats it as stopped.
   const steps = runsInFinishSteps.get(id);
   if (steps && !steps.stop) {
     steps.stop = true;
     pushProgress(run, RUNNER_STEP.stopRequested);
-    persist();
+    // On disk at once: a restart before the steps end still finds the Stop (resumeCutFinishing).
+    persist(true);
   }
   if (run.status !== "running") return cloneRun(run);
   const state = live.get(id);
@@ -16520,8 +17604,20 @@ function singleFlight(id: string, transition: () => Promise<CodingRun>): Promise
  * where the transcript left off. Runs through the same gates a start does —
  * the owner's switch, readiness, the capability drop, one run at a time.
  */
-export function resumeRun(id: string, opts: { automatic?: boolean } = {}): Promise<CodingRun> {
-  return singleFlight(id, () => resumeRunOnce(id, opts.automatic === true));
+export function resumeRun(id: string, opts: { automatic?: boolean; acceptanceFix?: AcceptanceFixRound } = {}): Promise<CodingRun> {
+  return singleFlight(id, () => resumeRunOnce(id, opts.automatic === true, opts.acceptanceFix ?? null));
+}
+
+/**
+ * The box handing a run's failed acceptance checks back to it
+ * (settleAcceptanceChecker): the SAME record and session, resumed from
+ * `completed` with the nudge — the way the owner's Resume carries
+ * `completionNudge`. Like the limit's resume it is not the owner's gesture, so
+ * the permission rules stay as frozen and the refusal trail is kept.
+ */
+interface AcceptanceFixRound {
+  nudge: string;
+  round: { round: number; max: number };
 }
 
 /**
@@ -16531,7 +17627,7 @@ export function resumeRun(id: string, opts: { automatic?: boolean } = {}): Promi
  * the run was started with stay frozen, and the run is told the limit reset
  * rather than that somebody resumed it.
  */
-async function resumeRunOnce(id: string, automatic = false): Promise<CodingRun> {
+async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRound | null = null): Promise<CodingRun> {
   // The pause's own settle first — its commit and what it decides about the
   // worktree — for the reason `startRun` waits for a resumed run's (see there).
   await waitForRunSettled(id);
@@ -16543,20 +17639,22 @@ async function resumeRunOnce(id: string, automatic = false): Promise<CodingRun> 
   // was simply not the deliverable), its work is on disk, and carrying on in
   // that session is the one thing that helps. It is the only other status this
   // accepts, and the card's Resume button on a `gave_up` run is this call.
-  if (run.status !== "paused" && run.status !== "gave_up") {
+  // ...and a completed one the box hands its failed acceptance checks back to.
+  const resumable = (status: CodingRunStatus) => status === "paused" || status === "gave_up" || (fix !== null && status === "completed");
+  if (!resumable(run.status)) {
     throw new CodingAgentError("invalid", "Only a paused run, or one that gave up, can be resumed in place. Start a new run instead.");
   }
   // The owner's own Resume starts the refused-credential trail afresh
   // (AuthTrail): refusals from an earlier stretch of the run say nothing about
   // the accounts the owner may have signed in again since.
-  if (!automatic) store.anthropicAuthTrail?.delete(run.id);
+  if (!automatic && !fix) store.anthropicAuthTrail?.delete(run.id);
   // The account the session was OPENED on — a resume cannot move to another
   // one, so if that credential is gone the resume is refused rather than
   // quietly re-enacted somewhere else. Handed to the gate rather than checked
   // beside it, so the box's own half and the credential are one verdict.
   // Held from the gate to the flip below, like every other start — see
   // `startingRuns`.
-  const releaseSlot = await assertCanSpawn(run.team ?? null, run.provider, !run.team && typeof run.reviewOf === "string");
+  const releaseSlot = await assertCanSpawn(run.team ?? null, run.provider, !run.team && (typeof run.reviewOf === "string" || typeof run.acceptanceOf === "string"));
   // Held beside the slot — see `startRun`. A resume reaches the same folder a
   // removal may be about to take, and by the same synchronous claim.
   let releaseDirectory: () => void = () => {};
@@ -16579,7 +17677,9 @@ async function resumeRunOnce(id: string, automatic = false): Promise<CodingRun> 
     } catch {
       throw new CodingAgentError("not_found", `The folder this run worked in is gone (${run.directory}), so it cannot be resumed. Start a new run instead.`);
     }
-    releaseDirectory = assertDirectoryFree(run.directory, run.id, run.team ?? null, run.readOnly === true);
+    // A review pass or checker of a run held to its checks resumes inside that
+    // run's chain: the run's hold on the folder is not against it (as at its start).
+    releaseDirectory = assertDirectoryFree(run.directory, chainOriginOf(run) ?? run.id, run.team ?? null, run.readOnly === true);
     // The one place a run's permission rules are RE-READ rather than kept.
     //
     // Everything else about a run is frozen on its record precisely so the tools
@@ -16591,7 +17691,7 @@ async function resumeRunOnce(id: string, automatic = false): Promise<CodingRun> 
     // the run back the refusal the owner just answered, and the button would be a
     // lie. Narrowing works the same way: a rule removed before the resume is gone
     // from the resumed run too.
-    if (!automatic) run.allowRules = await getAllowRules(allowRuleContext());
+    if (!automatic && !fix) run.allowRules = await getAllowRules(allowRuleContext());
     // RE-RESOLVED, like the permission rules just above and for the same reason:
     // a resume is the owner's own deliberate act, so an entry they have un-ticked
     // since the pause is not handed back, and one they have ticked is.
@@ -16623,7 +17723,7 @@ async function resumeRunOnce(id: string, automatic = false): Promise<CodingRun> 
     // (TASK-2501 PR-E, CodeRabbit's finding on #1511). Checked synchronously here,
     // with nothing awaited before the flip below, so no Stop can land in between.
     const live = loadRuns().find((r) => r.id === id);
-    if (!live || live !== run || (run.status !== "paused" && run.status !== "gave_up")) {
+    if (!live || live !== run || !resumable(run.status)) {
       dropRunSecrets(run.id);
       runSecretScopes.delete(run.id);
       runSecretExpiry.delete(run.id);
@@ -16681,9 +17781,13 @@ async function resumeRunOnce(id: string, automatic = false): Promise<CodingRun> 
     // the owner's Resume can actually reach the deliverable it is resumed for.
     if (gaveUp) reopenPullRequestStep(run);
     if (!automatic) openAttempt(run);
-    pushProgress(run, automatic ? RUNNER_STEP.resumedAfterLimit : RUNNER_STEP.resumedByOwner);
+    if (fix && run.acceptance) {
+      run.acceptance.fixRounds += 1;
+      run.acceptance.state = "fixing";
+    }
+    pushProgress(run, fix ? RUNNER_STEP.acceptanceFixRound(fix.round.round, fix.round.max) : automatic ? RUNNER_STEP.resumedAfterLimit : RUNNER_STEP.resumedByOwner);
     persist(true);
-    console.error(`[coding-agent] ${run.id} resumed from ${gaveUp ? "giving up" : automatic ? "waiting for an Anthropic limit to reset" : "pause"}`);
+    console.error(`[coding-agent] ${run.id} resumed from ${fix ? "failed acceptance checks" : gaveUp ? "giving up" : automatic ? "waiting for an Anthropic limit to reset" : "pause"}`);
     startProjectIcon(run);
     // The session already holds the task; replaying it verbatim would read as
     // "start over". Say what actually happened instead — and for a run that gave
@@ -16693,12 +17797,17 @@ async function resumeRunOnce(id: string, automatic = false): Promise<CodingRun> 
     // question.
     const missing = gaveUp ? run.deliverableCheck?.missing?.trim() : null;
     const deliverable = gaveUp ? deliverableFor(run) : null;
-    // …or the finish steps it was settled over (TASK-3447): their output, again.
-    const stepsFailed = gaveUp && run.finishSteps?.verdict === "needs_owner" ? failedSteps(run.finishSteps) : [];
+    // A run that gave up on its acceptance checks is resumed FOR them: the
+    // failed checks, and what showed them, in the nudge.
+    const failedOnChecks = gaveUp && run.acceptance?.state === "failed"
+      ? failedChecks(run.acceptance, run.deliverable ? describeDeliverable(run.deliverable) : null)
+      : [];
     const continuation = !run.sessionId
       ? undefined
-      : stepsFailed.length
-        ? `${finishStepsNudge(stepsFailed, { owner: true })}\n\nYour evidence folder is ${artifactsDir(run.id)}.`
+      : fix
+        ? `${fix.nudge}\n\nYour evidence folder is ${artifactsDir(run.id)}.`
+      : failedOnChecks.length
+        ? `${acceptanceNudge(failedOnChecks)}\n\nThe owner resumed this run themselves. Your evidence folder is ${artifactsDir(run.id)}.`
       : missing && deliverable
         ? `${completionNudge(deliverable, missing)}\n\nThe owner resumed this run themselves. Your evidence folder is ${artifactsDir(run.id)}.`
         : automatic
@@ -16744,6 +17853,9 @@ export async function createDraftRun(input: StartRunInput): Promise<CodingRun> {
     // Validated when the draft is MADE, so a deliverable the box will not
     // accept is refused at the keystroke rather than at the start hours later.
     deliverable: requireDeliverable(input),
+    // The same for the list, frozen with the switch as it stands now — like
+    // the review pass switch, a draft keeps it to its start.
+    acceptance: runAcceptanceFor(settings, input),
   });
   pushProgress(run, RUNNER_STEP.drafted);
   const history = await getHistoryPolicy();
@@ -16778,7 +17890,7 @@ async function startDraftRunOnce(id: string): Promise<CodingRun> {
   // `startingRuns`. Every slot taken: queued, not refused.
   let releaseSlot: () => void;
   try {
-    releaseSlot = await assertCanSpawn(run.team ?? null, run.provider, !run.team && typeof run.reviewOf === "string");
+    releaseSlot = await assertCanSpawn(run.team ?? null, run.provider, !run.team && (typeof run.reviewOf === "string" || typeof run.acceptanceOf === "string"));
   } catch (err) {
     if (err instanceof SlotsFullError && !fromQueue) return queueDraft(run);
     throw err;
@@ -16989,7 +18101,7 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
   const origin = startOrigin(input, seed);
   const settings = await applyProviderChoice(await readRunSettings(), input, inherited);
   const announcedId = announcedRunId(input);
-  const run = newRunRecord({ ...(announcedId ? { id: announcedId } : {}), task, directory, projectId, source: input.source, status: "queued", settings, deliverable: requireDeliverable(input) });
+  const run = newRunRecord({ ...(announcedId ? { id: announcedId } : {}), task, directory, projectId, source: input.source, status: "queued", settings, deliverable: requireDeliverable(input), acceptance: runAcceptanceFor(settings, input) });
   if (origin) run.originSessionKey = origin;
   if (resumeRunId) run.resumedFrom = resumeRunId;
   // Claimed now, so the failure is not offered a second Fix CI while this one waits.
@@ -17005,6 +18117,7 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
       provider: input.provider,
       model: input.model,
       deliverable: input.deliverable,
+      ...(input.acceptance !== undefined ? { acceptance: input.acceptance } : {}),
       inputs: input.inputs,
       experience: input.experience,
       ...(typeof input.baseBranch === "string" ? { baseBranch: input.baseBranch } : {}),
@@ -17059,6 +18172,7 @@ function startQueuedRun(id: string): Promise<CodingRun> {
       provider: start.provider,
       model: start.model,
       deliverable: start.deliverable,
+      ...(start.acceptance !== undefined ? { acceptance: start.acceptance } : {}),
       inputs: start.inputs,
       experience: start.experience,
       ...(start.baseBranch !== undefined ? { baseBranch: start.baseBranch } : {}),
@@ -17330,7 +18444,7 @@ async function assertCanSpawn(team: RunTeam | null = null, provider?: CodingProv
   if (reviewPass) {
     // The automatic review pass has its own small pool, so it never takes a
     // start slot from the owner's runs; the memory guard still applies.
-    const reviewing = live.filter((r) => r.reviewOf).length + store.startingReviews;
+    const reviewing = live.filter((r) => r.reviewOf || r.acceptanceOf).length + store.startingReviews;
     if (reviewing >= REVIEW_PASS_POOL_RUNS) {
       throw new SlotsFullError(`This ClawBox is already running ${reviewing} review passes at once, which is all it allows.`);
     }
@@ -17342,8 +18456,8 @@ async function assertCanSpawn(team: RunTeam | null = null, provider?: CodingProv
   const active = parallelSlotHolders(live);
   // The runs already going PLUS the starts that have passed this gate and have
   // not reached their record yet — see `startingRuns`.
-  // …and the runs whose finish steps are running: each still holds its slot.
-  const going = active.length + store.startingRuns + runsInFinishSteps.size;
+  // A run in its finish steps holds no slot (TASK-3760): see judgeTeamSlot.
+  const going = active.length + store.startingRuns;
   if (going >= limit) {
     throw new SlotsFullError(
       limit === 1 && active.length > 0
@@ -17383,7 +18497,7 @@ async function anthropicPoolWait(): Promise<number | null | undefined> {
  * resuming a worker that gave up while its sibling writes in the same
  * in-place checkout): the exemption needs one of the two to be read-only.
  */
-export function folderHolder<R extends Pick<CodingRun, "id" | "status" | "directory" | "team" | "readOnly">>(
+export function folderHolder<R extends Pick<CodingRun, "id" | "status" | "directory" | "team" | "readOnly"> & Partial<Pick<CodingRun, "acceptance" | "acceptanceOf">>>(
   runs: readonly R[],
   directory: string,
   team: RunTeam | null = null,
@@ -17391,8 +18505,11 @@ export function folderHolder<R extends Pick<CodingRun, "id" | "status" | "direct
   readOnly = false,
 ): R | null {
   return runs.find((r) =>
-    // A run whose finish steps are running works in its folder still, though its record reads `completed`.
-    (isLive(r.status) || runsInFinishSteps.has(r.id))
+    // A run whose finish steps are running works in its folder still, though no harness of it is live.
+    // …and a run held to acceptance checks keeps it until that chain is over:
+    // its checker judges what is in this folder (its review pass and checker
+    // pass `exceptRunId`, as its own fix round does).
+    (isLive(r.status) || runsInFinishSteps.has(r.id) || (!!r.acceptance && r.acceptance.checks.length > 0 && !r.acceptanceOf && runChainOpen(r.id)))
     && r.id !== exceptRunId
     && r.directory === directory
     && !(team && r.team?.id === team.id && (readOnly || r.readOnly === true)),
@@ -17410,6 +18527,11 @@ export function folderHolder<R extends Pick<CodingRun, "id" | "status" | "direct
  * other's half-written files and each settle would commit the other's. A
  * team's own runs do not count against each other — see `folderHolder`.
  */
+/** The run whose acceptance chain a start belongs to (its review pass, checker or review-loop turn): that run's hold on the folder is not against it. */
+function chainOriginOf(input: Pick<StartRunInput, "reviewOf" | "acceptanceOf" | "reviewLoopOf">): string | undefined {
+  return [input.reviewOf, input.acceptanceOf, input.reviewLoopOf].find((id): id is string => typeof id === "string");
+}
+
 function assertDirectoryFree(directory: string, exceptRunId?: string, team: RunTeam | null = null, readOnly = false): () => void {
   // A project the owner is REMOVING right now, before the run store is asked.
   //
@@ -17501,8 +18623,10 @@ function spawnOrSettle(
     endRunSecrets(run);
     // …and neither does the aftermath run, which is where a run's copy of the
     // project is normally decided. A run that never started left nothing on
-    // its branch, so this removes both.
-    trackSettleWork(settleRunCopies(run), run.id);
+    // its branch, so this removes both — but not an acceptance fix round's:
+    // its branch holds work whose checks failed, and the checker's settle
+    // ends that run gave_up and keeps the copy for its Resume (giveUpOnChecks).
+    if (run.acceptance?.state !== "fixing") trackSettleWork(settleRunCopies(run), run.id);
     // The branch made for its pull request is already on the record. Nothing
     // settles the run through finishRun on this path, so the pull request is
     // ended here too, or it stays "opening" — pending — for good.
@@ -17591,7 +18715,8 @@ function endEveryLiveRun(): ChildProcess[] {
   store.unannounced.clear();
   transitions.clear();
   runSecretEnv.clear();
-  finishStepScrub.clear();
+  acceptanceScrub.clear();
+  fixRoundUnstarted.clear();
   runMcpPlan.clear();
   // What ends the watchers' loops: a poll already in flight is waited for by
   // the drain, and neither it nor a timer armed earlier polls again once its

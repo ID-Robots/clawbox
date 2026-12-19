@@ -504,6 +504,29 @@ describe("llama.cpp child supervision", () => {
     ).not.toHaveBeenCalled();
   });
 
+  it("a stop does not clear the pid file a wake wrote while it waited (TASK-3660)", async () => {
+    vi.useFakeTimers();
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
+    try {
+      spawnMock.mockReturnValue(emittingChild(4242));
+      const mod = await loadModule();
+      expect(await mod.startLlamaCppServer("gemma4-e2b-it-q4_0")).toBe("started");
+      llamaCppMocks.clearLlamaCppPid.mockClear();
+
+      const stopping = mod.stopLlamaCppServer();
+      await vi.advanceTimersByTimeAsync(0);
+      // A wake started during the stop's wait and wrote its own pid.
+      llamaCppMocks.readLlamaCppPid.mockResolvedValue(4243);
+      await vi.advanceTimersByTimeAsync(1500);
+      await stopping;
+
+      expect(kill).toHaveBeenCalledWith(4242, "SIGTERM");
+      expect(llamaCppMocks.clearLlamaCppPid, "the stop unlinked the wake's pid record").not.toHaveBeenCalled();
+    } finally {
+      kill.mockRestore();
+    }
+  });
+
   /**
    * The retry handle is one slot, but more than one retry can be pending: two
    * children can be alive at once, and the second death overwrites the handle.

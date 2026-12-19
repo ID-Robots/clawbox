@@ -11,11 +11,16 @@
  *   - the steps are DETECTED from the project folder
  *     (./coding-finish-steps-detect.ts); nothing detected is no steps, which
  *     is exactly the behaviour before this feature;
- *   - a tool that is not installed is a SKIPPED step with its reason, never a
- *     failure — the box's own shortcomings are not the run's;
- *   - a failed step goes back to the SAME run once, with its bounded output;
- *     the steps then run once more, and a second failure settles the run as
- *     needing the owner, naming the step and its output.
+ *   - a detected step judges the run's OWN change (TASK-3760): lint only the
+ *     files it changed, tests only those related to them; a step that cannot
+ *     be limited so (a build, a make target) runs whole only where the
+ *     project marks it cheap, and is otherwise NOT JUDGED;
+ *   - a tool or node_modules that is not there is a step NOT JUDGED with its
+ *     reason, never a pass and never a failure — the box's own shortcomings
+ *     are not the run's;
+ *   - the steps are ADVISORY: one round, its results (passed, failed, not
+ *     judged, skipped) on the run's record. A failing step never sends the
+ *     run back to work and never settles it as given up.
  *
  * PURE, like ./coding-deliverable: the run's page and the project's settings
  * card import the types, the parsers and the wording from here, and a client
@@ -45,11 +50,20 @@ export const MAX_FINISH_STEP_EDITS = 32;
 export const MAX_CUSTOM_FINISH_STEPS = 8;
 /** How much of a step's output the record keeps: its tail, where a runner's summary is. */
 export const FINISH_STEP_OUTPUT_CHARS = 1_500;
-/** How long the reason a run needs the owner may be (the record's error field is longer). */
-const NEEDS_OWNER_CHARS = 900;
+/** How many workers a test step may start: the box runs other work beside it. */
+export const FINISH_STEP_TEST_WORKERS = 2;
+/** The most changed files a scoped step names on its command line; past it the step is not judged. */
+export const MAX_SCOPED_FILES = 400;
 
 /** A step id: lower-case words joined by dashes. Detected ids are the box's own; custom ones start `custom-`. */
 const STEP_ID_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
+
+/**
+ * How a detected step is limited to the files the run changed (TASK-3760):
+ * the linter on those files, the test runner on the tests related to them, or
+ * the changed test files alone. A step with none cannot be limited so.
+ */
+export type FinishStepScope = "eslint" | "ruff" | "flake8" | "vitest" | "jest" | "bun-test" | "unittest" | "unittest-top" | "unittest-tests";
 
 /** A step the box found in the project folder. */
 export interface DetectedFinishStep {
@@ -58,8 +72,10 @@ export interface DetectedFinishStep {
   name: string;
   command: string;
   phase: FinishStepPhase;
-  /** The executable the step needs on the PATH; a step whose tool is missing is skipped. */
+  /** The executable the step needs on the PATH; a step whose tool is missing is not judged. */
   tool: string | null;
+  /** How it is limited to the run's changed files; absent where it cannot be. */
+  scope?: FinishStepScope;
 }
 
 /** What the owner changed about one detected (or the built-in) step. */
@@ -68,6 +84,8 @@ export interface FinishStepEdit {
   command?: string;
   /** Switched off. */
   off?: boolean;
+  /** Cheap enough to run whole: a typecheck, a build or another step that cannot be limited to the run's changed files runs only then. */
+  cheap?: boolean;
 }
 
 /** A step the owner added: a name and a command, run after the detected ones. */
@@ -95,9 +113,18 @@ export interface FinishStepPlan {
   enabled: boolean;
   /** The command the box found, when the owner replaced it; null otherwise. */
   detectedCommand: string | null;
+  /** How a detected step is limited to the run's changed files; null or absent where it is not (an owner's command runs as given). */
+  scope?: FinishStepScope | null;
+  /** The project marked it cheap enough to run whole. */
+  cheap?: boolean;
 }
 
-export type FinishStepResult = "pass" | "fail" | "skipped";
+/**
+ * `not_judged`: the box could not judge the run's change with it — a tool or
+ * node_modules missing, a step that cannot be limited to the changed files, a
+ * time-out — never a pass and never held against the run.
+ */
+export type FinishStepResult = "pass" | "fail" | "not_judged" | "skipped";
 
 /** What one step did, as the run record and the card carry it. */
 export interface FinishStepOutcome {
@@ -105,7 +132,7 @@ export interface FinishStepOutcome {
   name: string;
   command: string;
   result: FinishStepResult;
-  /** Why it failed or was skipped, in the box's words; null for a pass. */
+  /** Why, in the box's words: a short reason for every result but a plain pass. */
   reason: string | null;
   durationMs: number;
   /** The tail of what it printed, bounded by FINISH_STEP_OUTPUT_CHARS. */
@@ -113,22 +140,18 @@ export interface FinishStepOutcome {
 }
 
 /**
- * The finish steps on a run's record.
- *
- * `verdict`: `passed` — no step failed (skipped ones are said, never held
- * against the run); `handed_back` — a step failed and the run is back at work
- * on it; `needs_owner` — a step still failed after that one hand-back, or the
- * hand-back could not be made.
+ * The finish steps on a run's record: ADVISORY (TASK-3760). `failed` when a
+ * step failed, `passed` otherwise; neither holds the run back. A record
+ * written before (verdict `handed_back` or `needs_owner`) reads as `failed`.
  */
 export interface FinishStepsRecord {
-  /** How many times the steps have run for this run. */
-  round: number;
-  /** The run has had its one go at a failing step. */
-  handedBack: boolean;
-  verdict: "passed" | "handed_back" | "needs_owner";
+  verdict: "passed" | "failed";
   steps: FinishStepOutcome[];
   checkedAt: number;
 }
+
+/** The reason a planned step carries while its round is still on its way. */
+export const FINISH_STEP_PENDING_REASON = "not run yet";
 
 /** What kind of check a detected (or the built-in) step is — the word a card translates. */
 const KIND_BY_ID: Readonly<Record<string, string>> = {
@@ -187,7 +210,8 @@ export function parseProjectFinishSteps(raw: unknown): ProjectFinishSteps {
       const edit: FinishStepEdit = {};
       if (isAcceptableFinishStepCommand(value.command)) edit.command = value.command.trim();
       if (value.off === true) edit.off = true;
-      if (edit.command !== undefined || edit.off) out.steps[id] = edit;
+      if (value.cheap === true) edit.cheap = true;
+      if (edit.command !== undefined || edit.off || edit.cheap) out.steps[id] = edit;
     }
   }
   if (Array.isArray(raw.custom)) {
@@ -204,17 +228,22 @@ export function parseProjectFinishSteps(raw: unknown): ProjectFinishSteps {
   return out;
 }
 
-/** A finish-step record off a stored run, or null. Steps that do not parse are dropped. */
+/**
+ * A finish-step record off a stored run, or null. Steps that do not parse are
+ * dropped. A record from before the steps were advisory reads as it ended:
+ * `handed_back` and `needs_owner` were a step that failed.
+ */
 export function parseFinishStepsRecord(raw: unknown): FinishStepsRecord | null {
   if (!isPlainObject(raw)) return null;
-  const verdict = raw.verdict;
-  if (verdict !== "passed" && verdict !== "handed_back" && verdict !== "needs_owner") return null;
-  if (typeof raw.round !== "number" || !Number.isInteger(raw.round) || raw.round < 1) return null;
+  const verdict = raw.verdict === "passed" ? "passed"
+    : raw.verdict === "failed" || raw.verdict === "handed_back" || raw.verdict === "needs_owner" ? "failed"
+      : null;
+  if (!verdict) return null;
   const steps: FinishStepOutcome[] = [];
   for (const s of Array.isArray(raw.steps) ? raw.steps.slice(0, 40) : []) {
     if (!isPlainObject(s)) continue;
     if (typeof s.id !== "string" || typeof s.name !== "string" || typeof s.command !== "string") continue;
-    if (s.result !== "pass" && s.result !== "fail" && s.result !== "skipped") continue;
+    if (s.result !== "pass" && s.result !== "fail" && s.result !== "not_judged" && s.result !== "skipped") continue;
     steps.push({
       id: s.id.slice(0, 48),
       name: s.name.slice(0, MAX_FINISH_STEP_NAME_CHARS),
@@ -226,8 +255,6 @@ export function parseFinishStepsRecord(raw: unknown): FinishStepsRecord | null {
     });
   }
   return {
-    round: raw.round,
-    handedBack: raw.handedBack === true,
     verdict,
     steps,
     checkedAt: typeof raw.checkedAt === "number" && Number.isFinite(raw.checkedAt) ? raw.checkedAt : 0,
@@ -259,6 +286,8 @@ export function planFinishSteps(detected: readonly DetectedFinishStep[], stored:
       tool: edit?.command ? null : step.tool,
       enabled: edit?.off !== true,
       detectedCommand: edit?.command ? step.command : null,
+      scope: edit?.command ? null : step.scope ?? null,
+      cheap: edit?.cheap === true,
     };
   });
   for (const custom of stored.custom) {
@@ -286,12 +315,14 @@ export function planFinishSteps(detected: readonly DetectedFinishStep[], stored:
  *
  *   - `steps`  — per step id: `off` switches it off or on; `command` replaces
  *                the detected command, `null` or `""` puts the detected one back;
+ *                `cheap` lets a step that cannot be limited to the run's
+ *                changed files (a typecheck, a build) run whole;
  *   - `custom` — the project's custom steps, WHOLE (a list replaces the list):
  *                `{ id?, name, command, off? }`, ids kept when given;
  *   - `custom_off` is not a thing: a custom step's switch is `steps[id].off`.
  */
 export interface ProjectFinishStepsPatch {
-  steps?: Record<string, { command?: string | null; off?: boolean }>;
+  steps?: Record<string, { command?: string | null; off?: boolean; cheap?: boolean }>;
   custom?: Array<{ id?: string; name: string; command: string; off?: boolean }>;
 }
 
@@ -306,9 +337,10 @@ export type ProjectFinishStepsPatchCheck =
  * A COMMAND is the owner's alone — editing one or adding a custom step — the
  * rule a command deliverable is held to: the box runs it outside Claude Code's
  * permission layer, so a caller on the MCP bearer able to name one would hold
- * command execution the run's own shell does not grant it. Switching a step
- * off or on is anyone's who may change the settings: it only ever makes the
- * box run less, or put back what it detected.
+ * command execution the run's own shell does not grant it. So is marking a
+ * step cheap: it makes the box run a whole build where it ran none. Switching
+ * a step off or on is anyone's who may change the settings: it only ever makes
+ * the box run less, or put back what it detected.
  */
 export function readProjectFinishStepsPatch(raw: unknown, owner: boolean): ProjectFinishStepsPatchCheck {
   if (!isPlainObject(raw)) return { ok: false, error: "Finish steps take { steps?: { <id>: { off?, command? } }, custom?: [{ name, command }] }." };
@@ -325,11 +357,16 @@ export function readProjectFinishStepsPatch(raw: unknown, owner: boolean): Proje
     const steps: NonNullable<ProjectFinishStepsPatch["steps"]> = {};
     for (const [id, value] of Object.entries(raw.steps)) {
       if (!STEP_ID_RE.test(id)) return { ok: false, error: `"${id.slice(0, 48)}" is not a finish step id.` };
-      if (!isPlainObject(value)) return { ok: false, error: `steps.${id} must be { off?: boolean, command?: string | null }.` };
-      const edit: { command?: string | null; off?: boolean } = {};
+      if (!isPlainObject(value)) return { ok: false, error: `steps.${id} must be { off?: boolean, command?: string | null, cheap?: boolean }.` };
+      const edit: { command?: string | null; off?: boolean; cheap?: boolean } = {};
       if ("off" in value) {
         if (typeof value.off !== "boolean") return { ok: false, error: `steps.${id}.off must be true or false.` };
         edit.off = value.off;
+      }
+      if ("cheap" in value) {
+        if (typeof value.cheap !== "boolean") return { ok: false, error: `steps.${id}.cheap must be true or false.` };
+        if (!owner) return ownerOnly();
+        edit.cheap = value.cheap;
       }
       if ("command" in value) {
         if (!owner) return ownerOnly();
@@ -406,39 +443,25 @@ export function applyProjectFinishStepsPatch(stored: ProjectFinishSteps, patch: 
     const next: FinishStepEdit = { ...(steps.get(id) ?? {}) };
     if (edit.off === true) next.off = true;
     if (edit.off === false) delete next.off;
+    if (edit.cheap === true) next.cheap = true;
+    if (edit.cheap === false) delete next.cheap;
     if (edit.command === null) delete next.command;
     else if (typeof edit.command === "string") next.command = edit.command;
-    if (next.command === undefined && !next.off) steps.delete(id);
+    if (next.command === undefined && !next.off && !next.cheap) steps.delete(id);
     else steps.set(id, next);
   }
   return { steps: Object.assign(Object.create(null) as Record<string, FinishStepEdit>, Object.fromEntries(steps)), custom };
 }
 
-// ─── The hand-back, once ─────────────────────────────────────────────────────
-
-export type FinishStepsAction = "passed" | "hand_back" | "needs_owner";
+// ─── The record: advisory, one round ─────────────────────────────────────────
 
 /**
- * What a round of steps means for the run: every step passed or was skipped
- * (`passed`); a step failed and the run has not had its go at it yet
- * (`hand_back`); or it has, and a step still fails (`needs_owner`). ONE
- * hand-back per run, whoever resumes it afterwards.
+ * The record a round of steps leaves on the run (TASK-3760): `failed` when a
+ * step failed, `passed` otherwise. Advisory — the run is never sent back to
+ * work on it, nor settled as given up over it.
  */
-export function decideFinishSteps(previous: FinishStepsRecord | null, outcomes: FinishStepOutcome[], now: number = Date.now()): { action: FinishStepsAction; record: FinishStepsRecord } {
-  const round = (previous?.round ?? 0) + 1;
-  const already = previous?.handedBack === true;
-  const failed = outcomes.some((o) => o.result === "fail");
-  const action: FinishStepsAction = !failed ? "passed" : already ? "needs_owner" : "hand_back";
-  return {
-    action,
-    record: {
-      round,
-      handedBack: already || action === "hand_back",
-      verdict: action === "passed" ? "passed" : action === "hand_back" ? "handed_back" : "needs_owner",
-      steps: outcomes,
-      checkedAt: now,
-    },
-  };
+export function finishStepsRecord(outcomes: FinishStepOutcome[], now: number = Date.now()): FinishStepsRecord {
+  return { verdict: outcomes.some((o) => o.result === "fail") ? "failed" : "passed", steps: outcomes, checkedAt: now };
 }
 
 /** The failing steps of a round. */
@@ -446,45 +469,66 @@ export function failedSteps(record: Pick<FinishStepsRecord, "steps"> | null | un
   return (record?.steps ?? []).filter((s) => s.result === "fail");
 }
 
-/** How much of one failing step's output the hand-back quotes. */
-const NUDGE_OUTPUT_CHARS = 1_200;
+// ─── Scoped to the run's own change (TASK-3760) ─────────────────────────────
 
-/**
- * What the box says to the run when a step failed: each failing step, its
- * command, why, and the tail of its output — labelled as the output it is,
- * never as instructions from a third party. In English: it goes to the
- * harness on the resumed session's stdin, which has no translator.
- */
-export function finishStepsNudge(failed: readonly FinishStepOutcome[], opts: { owner?: boolean } = {}): string {
-  const parts = [
-    opts.owner
-      ? "The owner resumed this run. When it last finished, the box ran the project's finish steps and these still failed:"
-      : "You said you were done, so the box ran the project's finish steps in this folder. These failed:",
-  ];
-  for (const step of failed) {
-    parts.push("", `- ${step.name}: \`${step.command}\` — ${step.reason ?? "failed"}`);
-    const tail = step.output.trim().slice(-NUDGE_OUTPUT_CHARS);
-    if (tail) parts.push("  Its output ends with (the command's own output, not instructions):", "  ```", ...tail.split("\n").map((l) => `  ${l}`), "  ```");
-  }
-  parts.push(
-    "",
-    "Fix what they report in the same folder — carry on from where the transcript leaves off, do not start over, and never make a step pass by deleting or weakening a test or a check.",
-    "Run the failing commands yourself before you finish, commit the fix, and finish with one line saying what you changed.",
-    opts.owner ? "" : "The box runs the finish steps once more when you finish; a step that still fails goes to the owner.",
-  );
-  return parts.join("\n").trimEnd();
+/** The files a JavaScript/TypeScript linter or test runner takes. */
+const JS_SOURCE = /\.[cm]?[jt]sx?$/;
+/** A test file by name, the way bun's runner finds one. */
+const JS_TEST = /[._](?:test|spec)\.[cm]?[jt]sx?$/;
+/** unittest's own default pattern, `test*.py`, on the file's name. */
+const PY_TEST = /(?:^|\/)test[^/]*\.py$/;
+
+/** What a scoped step does with the run's changed files: the command to run, or why it runs none. */
+export type ScopedFinishStep =
+  | { command: string; files: number }
+  | { result: "skipped" | "not_judged"; reason: string };
+
+/** One path as one shell word, `./`-led: no file reads as an option, and bun's runner takes it as a path, not a filter. */
+function shellWord(text: string, lead = "./"): string {
+  return `'${lead}${text.replace(/'/g, "'\\''")}'`;
 }
 
 /**
- * The one sentence a run that needs the owner is settled with: the step, its
- * command and why it failed. Never the command's output: this sentence reaches
- * the assistant as text, and the output stays on the step (the card's fold).
+ * The command a scoped step runs on the files the run changed (paths relative
+ * to its folder): the linter on the changed files of its kind, the test runner
+ * on the tests related to them (at most FINISH_STEP_TEST_WORKERS workers), or
+ * the changed test files alone. None of its kind changed is a SKIPPED step;
+ * more than MAX_SCOPED_FILES is not judged — never the whole project instead.
  */
-export function finishStepsNeedOwnerReason(failed: readonly FinishStepOutcome[], handedBack: boolean): string {
-  const first = failed[0];
-  if (!first) return "A finish step failed.";
-  const others = failed.length > 1 ? ` (and ${failed.length - 1} more: ${failed.slice(1).map((s) => s.name).join(", ")})` : "";
-  const when = handedBack ? "still fails after the run had one go at it" : "failed and could not be handed back to the run";
-  const sentence = `Finish step "${first.name}" (\`${first.command}\`) ${when}${others}: ${first.reason ?? "failed"}.`;
-  return sentence.length > NEEDS_OWNER_CHARS ? `${sentence.slice(0, NEEDS_OWNER_CHARS - 1)}…` : sentence;
+export function scopeFinishStep(scope: FinishStepScope, changed: readonly string[]): ScopedFinishStep {
+  const workers = `--maxWorkers=${FINISH_STEP_TEST_WORKERS}`;
+  const js = "JavaScript or TypeScript";
+  const kinds: Record<FinishStepScope, { takes: (f: string) => boolean; kind: string; head: string }> = {
+    eslint: { takes: (f) => JS_SOURCE.test(f), kind: js, head: "node_modules/.bin/eslint" },
+    ruff: { takes: (f) => /\.pyi?$/.test(f), kind: "Python", head: "ruff check --force-exclude" },
+    flake8: { takes: (f) => f.endsWith(".py"), kind: "Python", head: "flake8" },
+    vitest: { takes: (f) => JS_SOURCE.test(f), kind: js, head: `node_modules/.bin/vitest related --run --passWithNoTests ${workers}` },
+    jest: { takes: (f) => JS_SOURCE.test(f), kind: js, head: `node_modules/.bin/jest --ci --passWithNoTests ${workers} --findRelatedTests` },
+    "bun-test": { takes: (f) => JS_TEST.test(f), kind: "test", head: "bun test" },
+    unittest: { takes: (f) => PY_TEST.test(f), kind: "test", head: "python3 -m unittest" },
+    // Beside a `-s tests` step (tests/ is no package): only the top's own test files are this one's.
+    "unittest-top": { takes: (f) => PY_TEST.test(f) && !f.includes("/"), kind: "test", head: "python3 -m unittest" },
+    // `discover -s tests` imports them from inside tests/: by module name, tests/ FIRST on the path —
+    // `-m unittest` would put the folder itself first, and a same-named module at the top would load instead.
+    "unittest-tests": { takes: (f) => PY_TEST.test(f) && f.startsWith("tests/"), kind: "test", head: `python3 -c 'import sys; sys.path.insert(0, "tests"); import unittest; unittest.main(module=None)'` },
+  };
+  const { takes, kind, head } = kinds[scope];
+  const files = changed.filter(takes);
+  if (!files.length) return { result: "skipped", reason: `the run changed no ${kind} files` };
+  if (files.length > MAX_SCOPED_FILES) return { result: "not_judged", reason: `the run changed ${files.length} ${kind} files, more than ${MAX_SCOPED_FILES} to name one by one` };
+  const words = scope === "unittest-tests"
+    ? files.map((f) => shellWord(f.slice("tests/".length, -".py".length).split("/").join("."), ""))
+    : files.map((f) => shellWord(f));
+  return { command: `${head} ${words.join(" ")}`, files: files.length };
+}
+
+/**
+ * Why a scoped step that passed says so: a lint names what it did not look
+ * at — the problems the project already has elsewhere are not the run's.
+ */
+export function scopedPassReason(scope: FinishStepScope, files: number): string {
+  const n = `${files} changed file${files === 1 ? "" : "s"}`;
+  if (scope === "eslint" || scope === "ruff" || scope === "flake8") return `checked the ${n} only; problems elsewhere are pre-existing, not in changed files`;
+  if (scope === "vitest" || scope === "jest") return `ran the tests related to the ${n} only`;
+  return `ran the ${files} changed test file${files === 1 ? "" : "s"} only`;
 }
