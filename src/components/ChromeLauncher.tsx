@@ -36,6 +36,8 @@ interface DocumentHit {
 interface SearchResults {
   query: string;
   files?: FileHit[] | null;
+  /** Files stopped at its scan cap: no row there does not mean no such file. */
+  filesCut?: boolean;
   documents?: DocumentHit[] | null;
 }
 
@@ -52,18 +54,19 @@ function isFileHit(v: unknown): v is FileHit {
 // OpenClaw's or whose Memory Shard is off, a 503, bad JSON, no network — leaves
 // that group out. The launcher has nothing to say about a search the box
 // cannot run.
-async function searchFiles(query: string, signal: AbortSignal): Promise<FileHit[] | null> {
+async function searchFiles(query: string, signal: AbortSignal): Promise<Pick<SearchResults, "files" | "filesCut">> {
   try {
     const res = await fetch(`/setup-api/files?dir=&search=${encodeURIComponent(query)}`, { signal });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { files?: unknown } | null;
-    if (!Array.isArray(data?.files)) return null;
-    return data.files
+    if (!res.ok) return { files: null };
+    const data = (await res.json()) as { files?: unknown; stoppedBy?: unknown } | null;
+    if (!Array.isArray(data?.files)) return { files: null };
+    const files = data.files
       .filter(isFileHit)
       .slice(0, SEARCH_GROUP_ROWS)
       .map(({ name, type, path }) => ({ name, type, path }));
+    return { files, filesCut: data.stoppedBy === "scanned" };
   } catch {
-    return null;
+    return { files: null };
   }
 }
 
@@ -238,7 +241,7 @@ function ChromeLauncher({
       setResults((prev) => ({ ...(prev.query === query ? prev : { query }), ...part }));
     };
     const timer = window.setTimeout(() => {
-      void searchFiles(query, signal).then((files) => land({ files }));
+      void searchFiles(query, signal).then(land);
       void searchDocuments(query, signal).then((documents) => land({ documents }));
     }, SEARCH_DEBOUNCE_MS);
     return () => {
@@ -485,8 +488,10 @@ function ChromeLauncher({
                   else if (doc) openDocumentHit(doc);
                   // Nothing found: the store's search, as Enter always did — but
                   // only once both searches have answered this query, so an
-                  // Enter typed ahead of a local row does not leave for the store.
-                  else if (filesIn && results.documents !== undefined) {
+                  // Enter typed ahead of a local row does not leave for the store,
+                  // and never after Files stopped at its scan cap: a file past it
+                  // may still match, so the store stays the Store app's to open.
+                  else if (filesIn && !results.filesCut && results.documents !== undefined) {
                     openInKiosk(`https://clawbox.com/store?q=${encodeURIComponent(query)}`);
                   }
                 }}

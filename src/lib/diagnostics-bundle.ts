@@ -120,12 +120,12 @@ const PLACEHOLDER_VALUE_RE = /^(?:\[redacted\]?|<redacted>)\s*$/;
 
 /**
  * A value a rule already replaced, or one that only names a secret held
- * elsewhere — a reference with no space in it: `{{ .pw | default "…" }}` can
- * carry the secret itself.
+ * elsewhere — a plain reference, never one with a default or other literal in
+ * it (`${P:-…}`, `{{ .pw | default "…" }}` carry the secret itself).
  */
 function keepValue(value: string): boolean {
   return PLACEHOLDER_VALUE_RE.test(value.replace(/^(?:bearer|basic)\s+/i, ""))
-    || (isSecretReference(value) && !/\s/.test(value));
+    || isSecretReference(value);
 }
 
 /** A literal secret shorter than this is a word: matching it would cut ordinary text apart. */

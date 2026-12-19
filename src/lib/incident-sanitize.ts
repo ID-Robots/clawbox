@@ -246,9 +246,11 @@ export function quotedCredentialValueRule(names: string): RegExp {
 }
 
 /** A value that only names a secret held elsewhere: `${DB_PASSWORD}`,
- *  `${{ secrets.GITHUB_TOKEN }}`, `{{ .Values.apiToken }}`, `$TOKEN`, `%TOKEN%`. */
+ *  `${{ secrets.GITHUB_TOKEN }}`, `{{ .Values.apiToken }}`, `$TOKEN`, `%TOKEN%`.
+ *  A name and nothing else: `${P:-hunter2}`, `${P:=…}` and
+ *  `{{ .pw | default "…" }}` carry a literal of their own, so are not one. */
 export function isSecretReference(value: string): boolean {
-  return /^(?:\$?\{\{[^{}]*\}\}|\$\{[^{}]*\}|\$\w+|%\w+%)$/.test(value);
+  return /^(?:\$?\{\{[ \t]*\.?\w+(?:\.\w+)*[ \t]*\}\}|\$\{\w+\}|\$\w+|%\w+%)$/.test(value);
 }
 
 /** The names SECRET_KEYWORD_RE knows. */

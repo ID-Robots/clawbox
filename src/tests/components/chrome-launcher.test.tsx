@@ -337,6 +337,20 @@ describe("ChromeLauncher search", () => {
     expect(openInKiosk).toHaveBeenCalledWith("https://clawbox.com/store?q=weather");
   });
 
+  it("does not search the store on Enter when Files stopped at its scan cap", async () => {
+    const fetchMock = mockBox({
+      files: ok({ ...FILES, files: [], truncated: true, stoppedBy: "scanned" }),
+      documents: ok({ results: [] }),
+    });
+    launcher({ apps: searchApps() });
+    type("weather");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    fireEvent.keyDown(screen.getByPlaceholderText(/^Search apps/), { key: "Enter" });
+    await act(async () => {});
+    expect(openInKiosk).not.toHaveBeenCalled();
+  });
+
   it("does not open an older query's file on Enter", async () => {
     mockBox({ files: ok(FILES), documents: ok(DOCUMENTS) });
     const { opened, stop } = openedApps();

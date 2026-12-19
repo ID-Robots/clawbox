@@ -202,6 +202,30 @@ describe("diagnostics bundle", () => {
     expect(scrubDiagnosticsText(`--token [redacted],${val(24)}`)).toBe("--token [redacted]");
   });
 
+  it("keeps a plain reference, and redacts one that carries a default", () => {
+    const canary = val(25);
+    for (const op of [":-", "-", ":=", ":?", ":+"]) {
+      for (const line of [`DB_PASSWORD="\${P${op}${canary}}"`, `DB_PASSWORD='\${P${op}${canary}}'`, `--password \${P${op}${canary}}`, `password: "\${P${op}${canary}}"`]) {
+        const out = scrubDiagnosticsText(line);
+        expect(out.includes(canary), `${line} => ${out}`).toBe(false);
+        expect(out, line).toContain("[redacted]");
+      }
+    }
+    for (const kept of ['DB_PASSWORD="${P}"', "DB_PASSWORD=${P}", "--password ${P}", 'DB_PASSWORD="$P"', "--password $P", "DB_PASSWORD=%P%", 'DB_PASSWORD="%P%"', 'DB_PASSWORD="{{ .Name }}"', "DB_PASSWORD='{{ .Name }}'"]) {
+      expect(scrubDiagnosticsText(kept)).toBe(kept);
+    }
+  });
+
+  it("leaves no reference default in the zip", async () => {
+    const canary = val(26);
+    const entries = await collectZip({
+      ...baseDeps(modelExec({ "clawbox-setup": [`${HOST} node[812]: DB_PASSWORD="\${P:-${canary}}"`, `${HOST} node[812]: --password \${P:-${canary}}`, `${HOST} node[812]: DB_PASSWORD="\${P}"`] }).exec),
+    });
+    const all = [...entries.values()].join("\n");
+    expect(all).not.toContain(canary);
+    expect(all).toContain('DB_PASSWORD="${P}"');
+  });
+
   it("puts only the end of a long update log in, and says so", async () => {
     const filler = "x".repeat(99);
     const lines = Array.from({ length: Math.ceil((DIAGNOSTICS_UPDATE_LOG_TAIL_BYTES * 1.5) / 100) }, () => filler);

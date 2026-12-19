@@ -215,6 +215,12 @@ describe("the quoted-value pass after redactCredentialShapes — a quoted value 
     }
   });
 
+  it("redacts a quoted reference that carries a literal default", () => {
+    for (const value of ["${P:-hunter2hunter2}", "${P-hunter2hunter2}", "${P:=hunter2hunter2}", '{{ .pw | default "hunter2hunter2" }}']) {
+      expect(quoted(`password: '${value}'`)).toBe("password: '[redacted]'");
+    }
+  });
+
   it("keeps the scheme word of a quoted Bearer value", () => {
     const once = quoted('Authorization: "Bearer AbCdEf0123456789xyz"');
     expect(once).toBe('Authorization: "Bearer [redacted]"');
