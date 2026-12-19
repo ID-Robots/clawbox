@@ -48,6 +48,15 @@ vi.mock("@/lib/coding-finish-steps-run", async (importOriginal) => ({
   projectFinishStepsPlan: vi.fn(async () => plan.steps),
   readFinishStepsSwitch: vi.fn(async () => true),
 }));
+// The box's camera (src/lib/coding-proof-screens.ts): no browser here, only what it was asked.
+const captureProofScreens = vi.hoisted(() => vi.fn(async (input: { runId: string }) => {
+  void input;
+  return { shots: [{ name: "proof-screen-1-desktop.png", page: "/", viewport: "desktop" as const }], reason: null };
+}));
+vi.mock("@/lib/coding-proof-screens", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-proof-screens")>()),
+  captureProofScreens,
+}));
 
 type Lib = typeof import("@/lib/coding-agent");
 
@@ -121,6 +130,7 @@ beforeEach(async () => {
   writeConfig({ coding_agent_project_proof_pack: { site: { command: PROOF_COMMAND } } });
   plan.steps = [STEP];
   openPullRequest.mockClear();
+  captureProofScreens.mockClear();
   vi.resetModules();
   lib = await import("@/lib/coding-agent");
   const projectDir = path.join(root, "data", "code-projects", "site");
@@ -176,6 +186,65 @@ describe("a single run", () => {
     // Not a file anyone looks at on a screen: no screenshots to take.
     expect(pack.screens).toMatchObject({ status: "not_applicable", reason: "no file the run changed shows on a screen" });
     expect(pack.custom).toMatchObject({ status: "not_applicable", reason: "the project set no proof command" });
+  });
+});
+
+describe("screenshots", () => {
+  /** A git project `alpha` in the owner's project folder, with one commit. */
+  function gitProject(cfg: Record<string, unknown> = {}): void {
+    const projects = path.join(base, "home", "Projects");
+    const repo = path.join(projects, "alpha");
+    fs.mkdirSync(repo, { recursive: true });
+    fs.writeFileSync(path.join(repo, "README.md"), "# alpha\n");
+    const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
+    git("init", "--quiet", "-b", "main");
+    git("add", "-A");
+    git("commit", "--quiet", "-m", "first");
+    writeConfig({ coding_agent_default_directory: projects, ...cfg });
+  }
+  const COMMIT_PAGE = "echo '<h1>hi</h1>' > \"$PWD/index.html\"; git add -A && git -c user.name=t -c user.email=t@example.com commit -qm 'add page'";
+
+  it("asks the box's camera for the pages a change to the interface touched, in the finish steps' sandbox at low priority", async () => {
+    gitProject();
+    installHarness(COMMIT_PAGE);
+    const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+    const pack = await completePack(started.id);
+    expectEverySectionAccountedFor(pack);
+    // Once, at the end of the run's chain — not at its settle as well.
+    expect(captureProofScreens).toHaveBeenCalledTimes(1);
+    const input = captureProofScreens.mock.calls[0][0] as unknown as Record<string, unknown>;
+    expect(input).toMatchObject({
+      runId: started.id,
+      changedFiles: ["index.html"],
+      previewScript: lib.previewScriptPath(),
+      sandbox: { bin: expect.any(String), args: expect.any(Array), env: expect.objectContaining({ CI: "1" }) },
+      prefix: expect.any(Array),
+      deadlineMs: expect.any(Number),
+    });
+    expect(input.previewScript).toMatch(/scripts[\\/]clawbox-preview\.mjs$/);
+    expect(fs.existsSync(input.directory as string)).toBe(true);
+    // Bounded: the camera's own deadline is the pack's.
+    expect(input.deadlineMs).toBeLessThanOrEqual(3 * 60_000);
+    expect(pack.screens).toMatchObject({ status: "present", reason: null, shots: [{ name: "proof-screen-1-desktop.png", page: "/", viewport: "desktop" }] });
+  });
+
+  it("are not taken where the project switched them off, and the pack says so", async () => {
+    gitProject({ coding_agent_project_proof_pack: { alpha: { screens: false } } });
+    installHarness(COMMIT_PAGE);
+    const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+    const pack = await completePack(started.id);
+    expectEverySectionAccountedFor(pack);
+    expect(captureProofScreens).not.toHaveBeenCalled();
+    expect(pack.screens).toMatchObject({ status: "not_applicable", reason: "screenshots are switched off for this project", shots: [] });
+  });
+
+  it("are not taken for a change no screen shows, and the pack says so", async () => {
+    gitProject();
+    installHarness("printf 'a\\n' > \"$PWD/work.txt\"; git add -A && git -c user.name=t -c user.email=t@example.com commit -qm 'add work'");
+    const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+    const pack = await completePack(started.id);
+    expect(captureProofScreens).not.toHaveBeenCalled();
+    expect(pack.screens).toMatchObject({ status: "not_applicable", reason: "no file the run changed shows on a screen" });
   });
 });
 

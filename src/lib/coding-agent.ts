@@ -458,6 +458,7 @@ import { failedSteps, FINISH_STEP_PENDING_REASON, finishStepsRecord, parseFinish
 import { FINISH_STEPS_CONFIG_KEY, MAX_FINISH_ROUNDS, projectFinishStepsPlan, readFinishStepsSwitch, runFinishSteps, takeFinishRound } from "@/lib/coding-finish-steps-run";
 import { withProofSection, type ProofAbsent } from "@/lib/coding-proof-pack";
 import { collectProofPack, publicProofSections, readProofPack, writeProofPack, type CaptureScreens, type ProofPackHeavy } from "@/lib/coding-proof-pack-run";
+import { captureProofScreens } from "@/lib/coding-proof-screens";
 import { commitRunWork, headCommitShort, lastCommit, type LastCommit, newestCommitSince } from "@/lib/coding-git";
 import { healWorktreePaths } from "@/lib/coding-worktree-heal";
 import {
@@ -11012,10 +11013,13 @@ function startProjectIcon(run: CodingRun): void {
 // ─── The proof pack (src/lib/coding-proof-pack.ts) ───────────────────────────
 
 /**
- * What takes a proof pack's screenshots: none on this box yet, so a pack
- * whose run changed a page says its screenshots are missing, and why.
+ * What takes a proof pack's screenshots: the box's own camera
+ * (src/lib/coding-proof-screens.ts), handed the run's preview script, the
+ * finish steps' sandbox and their low-priority launcher by collectProofPack,
+ * and only where the project's screens switch is on and a changed file shows
+ * on a screen. Bounded by its own deadline; never throws.
  */
-const PROOF_SCREENS: CaptureScreens | null = null;
+const PROOF_SCREENS: CaptureScreens = (request) => captureProofScreens(request);
 
 /**
  * The owner's secret values as a run's settle carried them, kept until the
