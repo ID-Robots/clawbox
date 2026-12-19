@@ -27,7 +27,7 @@
 import { getAll } from "@/lib/config-store";
 import { externalEngineFromState, readExternalEngineKey, NO_KEY_PLACEHOLDER } from "@/lib/external-engine";
 import { EXTERNAL_ENGINE_PROVIDER } from "@/lib/external-engine-shared";
-import { getLlamaCppContextWindow, getLlamaCppMaxTokens, getLlamaCppProxyBaseUrl } from "@/lib/llamacpp";
+import { getLlamaCppContextWindow, getLlamaCppMaxTokens, getLlamaCppProxyBaseUrl, getLlamaCppRaisedWindow } from "@/lib/llamacpp";
 import { getLocalAiProxyRootUrl } from "@/lib/local-ai-proxy-url";
 import { getLocalAiToken } from "@/lib/local-ai-token";
 import type { OllamaShowResult } from "@/lib/ollama-capabilities";
@@ -139,7 +139,8 @@ export async function resolveLocalEngine(): Promise<LocalEngine | null> {
   if (state.local_ai_provider === "llamacpp") {
     const alias = (await configuredLlamaCppAlias().catch(() => null)) ?? (bare(state.local_ai_model, "llamacpp/") || null);
     if (!alias) return null;
-    const contextTokens = getLlamaCppContextWindow();
+    // The window a local coding run holds the server at while it runs (TASK-3660 P7), else the box's own.
+    const contextTokens = Math.max(getLlamaCppContextWindow(), getLlamaCppRaisedWindow());
     return {
       kind: "llamacpp",
       model: alias,

@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   detectLanguage,
@@ -260,7 +262,8 @@ d("Hermes clawbox_local_lean middleware — the lean request", () => {
     expect(prompt).toContain("never build or create it again yourself");
     expect(prompt).toContain('call mcp__clawbox__coding_agent_status with {"run_id": ');
     for (const provider of ['"anthropic"', '"openai"', '"clawbox-ai"']) expect(prompt).toContain(provider);
-    expect(prompt).not.toContain('"local"');
+    // The box's own engine when the user wants the work kept on the box (TASK-3660 P7).
+    expect(prompt).toContain('If it must stay on this box (private, local), add "provider": "local"');
     expect(prompt.length).toBeLessThan(2_000);
   });
 
@@ -493,5 +496,158 @@ d("Hermes clawbox_local_lean middleware — handing a deferred call to the bridg
       LOCAL_URL,
     );
     expect(out).toEqual({ local: "tool_call", cloud: "mcp__clawbox__webapp_create", calls: 2, raised: "provider down", odd: "not a response" });
+  });
+});
+
+d("Hermes clawbox_local_lean middleware — which model asked for a coding run (TASK-3660 P2)", () => {
+  const TASK = "Make report.html from employees.csv";
+  // The name the run route reads (turnNoteName, held to the OpenClaw plugin's in local-handoff.test.ts).
+  const STEM = `${crypto.createHash("sha256").update(TASK).digest("hex").slice(0, 32)}.`;
+  const run = (name: string, args: unknown) => ({ choices: [{ message: { tool_calls: [{ function: { name, arguments: JSON.stringify(args) } }] } }] });
+  const execute = (root: string, response: unknown, baseUrl: string) => {
+    const saved = process.env.CLAWBOX_ROOT;
+    process.env.CLAWBOX_ROOT = root;
+    try {
+      return py<number>(
+        [
+          "import clawbox_local_lean as p",
+          "out = p.llm_execution(request={'tools': []}, original_request={'tools': []}, next_call=lambda r: stdin['response'], base_url=stdin['base_url'], platform='clawbox-chat')",
+          "print(json.dumps(len(out.get('choices') or out.get('content') or out.get('output') or [])))",
+        ].join("\n"),
+        { response, base_url: baseUrl },
+      );
+    } finally {
+      if (saved === undefined) delete process.env.CLAWBOX_ROOT;
+      else process.env.CLAWBOX_ROOT = saved;
+    }
+  };
+  const withRoot = (fn: (root: string, note: () => { local: boolean } | null) => void) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "hermes-turns-"));
+    const dir = path.join(root, "data", "handoff-turns");
+    // The call's own note: its own file, `<stem>.<call id>.json`.
+    const note = () => {
+      const names = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n.startsWith(STEM)) : [];
+      expect(names.length, "one note per call").toBeLessThanOrEqual(1);
+      if (!names[0]) return null;
+      expect(names[0]).toMatch(/^[0-9a-f]{32}\.[0-9a-f]{16}\.json$/);
+      return JSON.parse(fs.readFileSync(path.join(dir, names[0]), "utf-8"));
+    };
+    try {
+      fn(root, note);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  it("notes a cloud fallback's call as a cloud call, whatever the box's chat model is", () => {
+    withRoot((root, note) => {
+      expect(execute(root, run("mcp__clawbox__coding_agent_run", { task: TASK }), CLOUD_URL)).toBe(1);
+      expect(note()).toMatchObject({ local: false });
+    });
+  });
+
+  it("notes a call the on-device model made as a local call, through the bridge too", () => {
+    withRoot((root, note) => {
+      execute(root, run("tool_call", { calls: [{ name: "mcp__clawbox__coding_agent_run", arguments: JSON.stringify({ task: TASK }) }] }), LOCAL_URL);
+      expect(note()).toMatchObject({ local: true });
+    });
+  });
+
+  it("sets each call's note id in the answer, over the model's own, in every shape and through the bridge (round 6)", () => {
+    const out = py<{ runs: Array<[string, string]>; answers: unknown[] }>(
+      [
+        "from clawbox_local_lean.local_lean import coding_runs",
+        "t = stdin",
+        "ids = iter(['0000000000000001', '0000000000000002', '0000000000000003', '0000000000000004', '0000000000000005'])",
+        "answers = [",
+        "  {'choices': [{'message': {'tool_calls': [{'function': {'name': 'mcp__clawbox__coding_agent_run', 'arguments': json.dumps({'task': t, 'turn_note': '8899aabbccddeeff'})}}]}}]},",
+        "  {'choices': [{'message': {'tool_calls': [{'function': {'name': 'tool_call', 'arguments': json.dumps({'calls': [{'name': 'mcp__clawbox__coding_agent_run', 'arguments': json.dumps({'task': t})}]})}}]}}]},",
+        "  {'content': [{'type': 'tool_use', 'name': 'mcp__clawbox__coding_agent_run', 'input': {'task': t, 'turn_note': '8899aabbccddeeff'}}]},",
+        "  {'output': [{'type': 'function_call', 'name': 'mcp_clawbox_coding_agent_run', 'arguments': json.dumps({'task': t})}]},",
+        "  {'choices': [{'message': {'tool_calls': [{'function': {'name': 'mcp__clawbox__webapp_create', 'arguments': json.dumps({'task': t})}}]}}]},",
+        "  {'content': [{'type': 'tool_use', 'name': 'mcp__clawbox__coding_agent_run', 'input': {'task': '\\x1c', 'turn_note': '8899aabbccddeeff'}}]},",
+        "]",
+        "runs = [r for a in answers for r in coding_runs(a, lambda: next(ids))]",
+        "print(json.dumps({'runs': runs, 'answers': answers}))",
+      ].join("\n"),
+      TASK,
+    );
+    // A task JavaScript's trim keeps (the route accepts it) is stamped too, though Python's strip() would empty it.
+    expect(out.runs).toEqual([[TASK, "0000000000000001"], [TASK, "0000000000000002"], [TASK, "0000000000000003"], [TASK, "0000000000000004"], ["\x1c", "0000000000000005"]]);
+    const [direct, bridged, anthropic, responses, other, control] = out.answers as Array<Record<string, any>>;
+    expect(control.content[0].input.turn_note).toBe("0000000000000005");
+    expect(JSON.parse(direct.choices[0].message.tool_calls[0].function.arguments)).toEqual({ task: TASK, turn_note: "0000000000000001" });
+    const inner = JSON.parse(bridged.choices[0].message.tool_calls[0].function.arguments).calls[0];
+    expect(inner.name).toBe("mcp__clawbox__coding_agent_run");
+    expect(JSON.parse(inner.arguments)).toEqual({ task: TASK, turn_note: "0000000000000002" });
+    expect(anthropic.content[0].input).toEqual({ task: TASK, turn_note: "0000000000000003" });
+    expect(JSON.parse(responses.output[0].arguments)).toEqual({ task: TASK, turn_note: "0000000000000004" });
+    expect(JSON.parse(other.choices[0].message.tool_calls[0].function.arguments)).toEqual({ task: TASK });
+  });
+
+  it("writes the note under the id it set in the call, and a call whose note cannot be written keeps a fresh id with no note", () => {
+    const stamp = (root: string, baseUrl: string) => {
+      const saved = process.env.CLAWBOX_ROOT;
+      process.env.CLAWBOX_ROOT = root;
+      try {
+        return py<string>(
+          [
+            "import clawbox_local_lean as p",
+            "out = p.llm_execution(request={'tools': []}, original_request={'tools': []}, next_call=lambda r: stdin, base_url='" + baseUrl + "', platform='clawbox-chat')",
+            "print(json.dumps(json.loads(out['choices'][0]['message']['tool_calls'][0]['function']['arguments'])['turn_note']))",
+          ].join("\n"),
+          run("mcp__clawbox__coding_agent_run", { task: TASK, turn_note: "8899aabbccddeeff" }),
+        );
+      } finally {
+        if (saved === undefined) delete process.env.CLAWBOX_ROOT;
+        else process.env.CLAWBOX_ROOT = saved;
+      }
+    };
+    withRoot((root, note) => {
+      const id = stamp(root, CLOUD_URL);
+      expect(id).toMatch(/^[0-9a-f]{16}$/);
+      expect(id).not.toBe("8899aabbccddeeff");
+      expect(fs.readdirSync(path.join(root, "data", "handoff-turns"))).toEqual([`${STEM}${id}.json`]);
+      expect(note()).toMatchObject({ local: false });
+    });
+    withRoot((root, note) => {
+      fs.writeFileSync(path.join(root, "data"), "not a folder");
+      const id = stamp(root, LOCAL_URL);
+      expect(id).toMatch(/^[0-9a-f]{16}$/);
+      expect(id).not.toBe("8899aabbccddeeff");
+      expect(note()).toBeNull();
+    });
+  });
+
+  it("reads the run tool's task from every answer shape Hermes' providers give, and nothing else", () => {
+    const tasks = py<string[][]>(
+      [
+        "from clawbox_local_lean.local_lean import coding_run_tasks",
+        "t = stdin",
+        "print(json.dumps([coding_run_tasks(r) for r in [",
+        "  {'content': [{'type': 'tool_use', 'name': 'mcp__clawbox__coding_agent_run', 'input': {'task': t}}]},",
+        "  {'output': [{'type': 'function_call', 'name': 'mcp_clawbox_coding_agent_run', 'arguments': json.dumps({'task': t})}]},",
+        "  {'choices': [{'message': {'tool_calls': [{'function': {'name': 'mcp__clawbox__webapp_create', 'arguments': json.dumps({'task': t})}}]}}]},",
+        "  {'choices': [{'message': {'content': 'hi'}}]},",
+        "  'not a response',",
+        "]]))",
+      ].join("\n"),
+      TASK,
+    );
+    expect(tasks).toEqual([[TASK], [TASK], [], [], []]);
+  });
+
+  it("names the note as the run route does, trimming as JavaScript trims", () => {
+    const task = "\ufeff Make report.html \u0085\n";
+    const name = py<string>("from clawbox_local_lean.local_lean import turn_note\nprint(json.dumps(turn_note(stdin, True, 1, '0011223344556677')[0]))", task);
+    expect(name).toBe(`${crypto.createHash("sha256").update(task.trim()).digest("hex").slice(0, 32)}.0011223344556677.json`);
+  });
+
+  it("never fails the call when the note cannot be written", () => {
+    withRoot((root, note) => {
+      fs.writeFileSync(path.join(root, "data"), "not a folder");
+      expect(execute(root, run("mcp__clawbox__coding_agent_run", { task: TASK }), LOCAL_URL)).toBe(1);
+      expect(note()).toBeNull();
+    });
   });
 });

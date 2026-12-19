@@ -7,6 +7,9 @@ vi.mock("node:child_process", () => ({ execFile: exec }));
 vi.mock("@/lib/email-approval", () => ({
   approvalBotToken: async () => null, chatApprovalEnabled: async () => false,
 }));
+// The start a held coding hand-off makes once the owner answers (src/lib/local-handoff.ts, tested there).
+const startHeldHandoff = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/local-handoff", () => ({ startHeldHandoff }));
 
 describe("power confirmation boundary", () => {
   let session: SessionFixture;
@@ -19,6 +22,7 @@ describe("power confirmation boundary", () => {
     session = installSessionFixture();
     fs.writeFileSync(path.join(session.root, "data/.mcp-token"), token);
     exec.mockReset();
+    startHeldHandoff.mockReset().mockResolvedValue(undefined);
     exec.mockImplementation((...args: unknown[]) => {
       (args.at(-1) as (error: null, out: string, err: string) => void)(null, "", "");
     });
@@ -159,5 +163,20 @@ describe("power confirmation boundary", () => {
         write.mockRestore();
       }
     });
+  });
+  it("a held coding hand-off is answered by the owner alone, with where it runs (TASK-3660)", async () => {
+    const approval = await import("@/lib/power-approval");
+    const held = { task: "Make report.html", folder: "/home/clawbox/Projects/payroll-2026" };
+    const prompt = await approval.requestPowerApproval("coding_handoff", "payroll-2026 → clawbox-ai: Make report.html", held);
+    // The assistant's bearer cannot answer it, whatever it sends; nor can a request with no answer of where.
+    expect((await decide(req({ id: prompt.id, action: "coding_handoff", approve: true, choice: "cloud" }))).status).toBe(403);
+    expect((await decide(req({ id: prompt.id, action: "coding_handoff", approve: true }, session.cookie))).status).toBe(400);
+    expect(startHeldHandoff).not.toHaveBeenCalled();
+    // The agent's power route cannot raise or answer one either.
+    expect((await request(req({ action: "coding_handoff", confirm: true }))).status).toBe(400);
+    expect((await decide(req({ id: prompt.id, action: "coding_handoff", approve: true, choice: "local" }, session.cookie))).status).toBe(200);
+    expect(startHeldHandoff).toHaveBeenCalledOnce();
+    expect(startHeldHandoff).toHaveBeenCalledWith(held, "local");
+    expect(pending()).toBeNull();
   });
 });

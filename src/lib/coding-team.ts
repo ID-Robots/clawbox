@@ -3193,6 +3193,8 @@ async function reviewIn(
           extraBrief: brief,
           effort: board.effort,
           ...givenFiles(board),
+          // A local worker's checker stays local, as a local run's acceptance checker does: never the reviewer role's cloud provider.
+          ...(checker && opts.workerRunId && getRun(opts.workerRunId)?.provider === "local" ? { provider: "local" } : {}),
         });
     } catch (err) {
       return { reason: err instanceof Error ? err.message : String(err), wait: err instanceof CodingAgentError && err.wait };
