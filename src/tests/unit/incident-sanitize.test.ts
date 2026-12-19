@@ -221,6 +221,18 @@ describe("the quoted-value pass after redactCredentialShapes — a quoted value 
     }
   });
 
+  it("redacts a shell assign default and a template default whole, with nothing left after them", () => {
+    const canary = "MikeCanary7731xyz";
+    for (const [line, expected] of [
+      [`step 3 conf: admin_pass=\${ADMIN_PASS:=${canary}}`, "step 3 conf: admin_pass=[redacted]"],
+      [`step 4 helm: api_key="{{ .pw | default "${canary}" }}"`, 'step 4 helm: api_key="[redacted]"'],
+      [`conf: secret_value="\${X:=${canary}}" ok`, 'conf: secret_value="[redacted]" ok'],
+      [`run --db-pass \${X:=${canary}} --verbose`, "run --db-pass [redacted] --verbose"],
+    ]) {
+      expect(sanitizeText(line)).toBe(expected);
+    }
+  });
+
   it("keeps the scheme word of a quoted Bearer value", () => {
     const once = quoted('Authorization: "Bearer AbCdEf0123456789xyz"');
     expect(once).toBe('Authorization: "Bearer [redacted]"');

@@ -93,6 +93,9 @@ const TOKEN_PATTERNS: RegExp[] = [
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
   // A JWT: three dot-separated base64url runs. Shows up whole in HTTP errors.
   /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g,
+  // A shell default or assignment, `${ADMIN_PASS:=…}` / `${P:-…}`: its literal
+  // is the secret whatever name it sits under, so the whole expression goes.
+  /\$\{\w+:?[-=?+][^{}\r\n]{6,}\}/g,
 ];
 
 /**
@@ -233,6 +236,9 @@ function escapeLiteral(value: string): string {
  * 3 the quote, 4 the value, 5 the closing quote (empty at the end of a line or
  * before a bare quote).
  *
+ * A value that opens with a `{{ … }}` template is read through its `}}` first,
+ * so a quote inside it (`"{{ .pw | default "x" }}"`) does not end the value.
+ *
  * Each character of a value is taken by exactly one branch, and a value always
  * ends where one of the closing branches matches, so a match never backtracks
  * into it. Exported for the publishing rules and the MCP gate, which pass
@@ -240,7 +246,7 @@ function escapeLiteral(value: string): string {
  */
 export function quotedCredentialValueRule(names: string): RegExp {
   return new RegExp(
-    String.raw`((?:\\?["'])?(?:${names})(?:\\?["'])?[^\S\r\n]*[:=][^\S\r\n]*)(\\?)(["'])((?:(?!\2\3|\3)(?:\\[^\r\n]|\\(?=[\r\n]|$)|[^\\\r\n]))*)(\2\3|(?=\3|[\r\n]|$))`,
+    String.raw`((?:\\?["'])?(?:${names})(?:\\?["'])?[^\S\r\n]*[:=][^\S\r\n]*)(\\?)(["'])((?:\$?\{\{(?:(?!\}\})[^\r\n])*\}\})?(?:(?!\2\3|\3)(?:\\[^\r\n]|\\(?=[\r\n]|$)|[^\\\r\n]))*)(\2\3|(?=\3|[\r\n]|$))`,
     "gi",
   );
 }
