@@ -30,7 +30,7 @@ import {
   type ProjectFinishStepsPatch,
 } from "@/lib/coding-finish-steps";
 import { detectFinishSteps } from "@/lib/coding-finish-steps-detect";
-import { finishStepLauncher, finishStepScopeToken, noteScopeRefused, SCOPE_REFUSED, scopeEnv, stopUnit } from "@/lib/coding-run-unit";
+import { finishStepLauncher, finishStepScopeToken, SCOPE_REFUSED, scopeEnv, stopUnit } from "@/lib/coding-run-unit";
 import { readSuiteOutput } from "@/lib/coding-team-suite";
 import { configuredCodingGitIdentity, resolveCodingGitIdentity, type CodingGitIdentity } from "@/lib/coding-git-identity";
 import { processStore } from "@/lib/process-store";
@@ -57,6 +57,10 @@ const COMMIT_RE = /^[0-9a-f]{7,64}$/;
 const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 /** At most this many runs' finish steps at a time, box-wide: the rest wait their turn. */
 export const MAX_FINISH_ROUNDS = 2;
+/** vitest's and jest's own words for a selection that held no test (`--passWithNoTests` still exits 0). */
+const NO_TESTS_RAN = /No test files found|No tests found/;
+/** eslint naming a plugin, parser, config or module it could not load. */
+const LINTER_PREREQUISITE_MISSING = /Cannot find (?:module|package)|ERR_MODULE_NOT_FOUND|couldn't find (?:the )?(?:plugin|config|parser)|Failed to load (?:plugin|parser|config)/i;
 
 /** Is the owner's switch on? Anything but an explicit `false` is on. */
 export async function readFinishStepsSwitch(): Promise<boolean> {
@@ -171,7 +175,7 @@ export function readStepOutcome(step: Pick<FinishStepPlan, "id" | "name" | "comm
   // A unittest run the team suite gate would not judge — no test ran, or the
   // tests are written for pytest, which this box does not have — is the box
   // lacking a tool, not the run failing: the gate's own reading, reused.
-  if (step.command.includes("python3 -m unittest")) {
+  if (step.command.includes("python3 -m unittest") || step.command.includes("unittest.main(")) {
     const suite = readSuiteOutput("python3 -m unittest", ran, []);
     if (suite.kind === "unjudged") return { ...base, result: "not_judged", reason: suite.reason };
   }
@@ -226,6 +230,9 @@ export async function runFinishSteps(directory: string, plan: readonly FinishSte
   let box: DeliverableSandbox | null | undefined;
   let change: RunChange | undefined;
   let commands = 0;
+  // Off for the rest of the round once a command's failure read like systemd turning its scope away.
+  let scopes = true;
+  const stoppedFirst = "the owner stopped the run first";
   const say = (outcome: FinishStepOutcome) => {
     outcomes.push(outcome);
     try { opts.onStep?.(outcome); } catch { /* a progress line never stops the steps */ }
@@ -237,11 +244,11 @@ export async function runFinishSteps(directory: string, plan: readonly FinishSte
       continue;
     }
     if (opts.stopped?.()) {
-      say({ ...base, result: "not_judged", reason: "the owner stopped the run first" });
+      say({ ...base, result: "not_judged", reason: stoppedFirst });
       continue;
     }
     const started = Date.now();
-    change ??= await runChange(directory, opts.base ?? null, opts.since);
+    change ??= await runChange(directory, opts.base ?? null, opts.since, opts.startedAt ?? null);
     if (step.id === GIT_IDENTITY_STEP_ID && step.source === "builtin") {
       say({ ...(await checkCommitIdentity(directory, change.from, opts.startedAt ?? null, opts.authors ?? [])), id: step.id, name: step.name, command: step.command, durationMs: Date.now() - started });
       continue;
@@ -252,7 +259,7 @@ export async function runFinishSteps(directory: string, plan: readonly FinishSte
     let files = 0;
     if (detected && step.scope) {
       if (!change.files) {
-        say({ ...base, result: "not_judged", reason: "git could not list the files the run changed" });
+        say({ ...base, result: "not_judged", reason: change.unknownStart ? "the commit the run started from is not known" : "git could not list the files the run changed" });
         continue;
       }
       const scoped = scopeFinishStep(step.scope, change.files);
@@ -285,19 +292,29 @@ export async function runFinishSteps(directory: string, plan: readonly FinishSte
       say({ ...shown, result: "not_judged", reason: `${step.tool} is not installed on this box` });
       continue;
     }
-    const launch = await finishStepLauncher(opts.runId ? finishStepScopeToken(opts.runId, commands++) : null).catch(() => ({ prefix: [], unit: null }));
-    let ran = await runOnce(directory, command, box, step.phase, launch);
-    // systemd turned the scope away: remembered (readiness says so for a
-    // while), and the command runs at low priority without one.
-    if (launch.unit && ran.code !== 0 && !ran.timedOut && ran.output.length < 2_000 && SCOPE_REFUSED.test(ran.output)) {
-      noteScopeRefused(ran.output);
-      ran = await runOnce(directory, command, box, step.phase, await finishStepLauncher(null).catch(() => ({ prefix: [], unit: null })));
+    const launch = await finishStepLauncher(opts.runId && scopes ? finishStepScopeToken(opts.runId, commands++) : null).catch(() => ({ prefix: [], unit: null }));
+    // A Stop that came while the sandbox and the launcher were made ready: nothing starts.
+    if (opts.stopped?.()) {
+      say({ ...shown, result: "not_judged", reason: stoppedFirst });
+      continue;
     }
+    const ran = await runOnce(directory, command, box, step.phase, launch);
+    // It reads like systemd turning the scope away — but the command may have
+    // started and printed those words itself, so it is NEVER run again (a
+    // second run could hide the first one's failure) and the box-wide refusal
+    // is not noted. Its result stands; the rest of this round runs without scopes.
+    if (launch.unit && ran.code !== 0 && !ran.timedOut && SCOPE_REFUSED.test(ran.output)) scopes = false;
     let outcome: FinishStepOutcome = { ...readStepOutcome({ ...step, command }, ran, Date.now() - started), command: shown.command };
-    if (detected && step.scope && outcome.result === "pass") outcome = { ...outcome, reason: scopedPassReason(step.scope, files) };
-    // eslint's and ruff's 2: their configuration, a plugin they need — the linter could not run, the code was not judged.
-    if (detected && (step.scope === "eslint" || step.scope === "ruff") && outcome.result === "fail" && ran.code === 2) {
-      outcome = { ...outcome, result: "not_judged", reason: "the linter could not run here (exit 2: its configuration, or a plugin it needs)" };
+    // `--passWithNoTests` exits 0 on a selection with no test in it: nothing ran, so nothing passed.
+    if (detected && (step.scope === "vitest" || step.scope === "jest") && outcome.result === "pass" && NO_TESTS_RAN.test(ran.output)) {
+      outcome = { ...outcome, result: "skipped", reason: "no test is related to the files the run changed" };
+    } else if (detected && step.scope && outcome.result === "pass") {
+      outcome = { ...outcome, reason: scopedPassReason(step.scope, files) };
+    }
+    // eslint's 2 is a crash: not judged only where it names a plugin or module
+    // it could not load — a configuration the run broke stays its failure.
+    if (detected && step.scope === "eslint" && outcome.result === "fail" && ran.code === 2 && LINTER_PREREQUISITE_MISSING.test(ran.output)) {
+      outcome = { ...outcome, result: "not_judged", reason: "the linter could not run here (exit 2: a plugin or module it needs is missing)" };
     }
     say(outcome);
   }
@@ -325,10 +342,16 @@ async function executable(p: string): Promise<boolean> {
   return fs.access(p, fs.constants.X_OK).then(() => true, () => false);
 }
 
-/** A git look in `directory`, with no prompt, no system config and no colour. */
-function gitLook(directory: string, args: string[]) {
-  return runChild("git", ["-C", directory, ...args], {
+/**
+ * A git look in `directory`, with no prompt, no system config, no colour and
+ * no fsmonitor helper: the run can write its folder's .git/config, and a
+ * helper named there would run as the web server (as store-publish.ts's ls-files).
+ * `raw`: stdout as git wrote it, for NUL-delimited paths.
+ */
+function gitLook(directory: string, args: string[], raw = false) {
+  return runChild("git", ["-C", directory, "-c", "core.fsmonitor=false", ...args], {
     timeoutMs: GIT_LOOK_TIMEOUT_MS,
+    rawStdout: raw,
     env: {
       PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
       HOME: process.env.HOME ?? "/tmp",
@@ -340,55 +363,82 @@ function gitLook(directory: string, args: string[]) {
   });
 }
 
-/** The run's own change: the commit it is counted from (null where none is known) and its files, relative to the folder (null where git could not say). */
+/**
+ * The run's own change: the commit it is counted from (null where none is
+ * known) and its files, relative to the folder (null where git could not say,
+ * or — `unknownStart` — where the starting point is not known).
+ */
 interface RunChange {
   from: string | null;
   files: string[] | null;
+  unknownStart?: true;
 }
 
 /**
  * What the run changed: the files that differ from the merge-base with the
  * branch it built on (`mergeBaseWith`, else the commit it started from) —
  * committed, not yet committed, or new and not ignored. Deleted files are
- * not in it: there is nothing left to lint.
+ * not in it: there is nothing left to lint. With no starting point known, it
+ * is counted from git's empty tree only where the repository was unborn when
+ * the run started (`bornSince`); otherwise there is no list — never an empty one.
  */
-export async function runChange(directory: string, base: string | null, since: string | null): Promise<RunChange> {
+export async function runChange(directory: string, base: string | null, since: string | null, startedAt: number | null = null): Promise<RunChange> {
   const from = (await mergeBaseWith(directory, base)) ?? (since && COMMIT_RE.test(since) ? since : null);
+  let against = from;
+  if (!against) {
+    if (!(await bornSince(directory, startedAt))) return { from, files: null, unknownStart: true };
+    const empty = await gitLook(directory, ["hash-object", "-t", "tree", "/dev/null"]);
+    if (empty.code !== 0 || !COMMIT_RE.test(empty.stdout.trim())) return { from, files: null };
+    against = empty.stdout.trim();
+  }
   const [diff, untracked] = await Promise.all([
-    gitLook(directory, ["diff", "--name-only", "--relative", "--no-renames", "--diff-filter=d", "-z", from ?? "HEAD"]),
-    gitLook(directory, ["ls-files", "--others", "--exclude-standard", "-z"]),
+    gitLook(directory, ["diff", "--name-only", "--relative", "--no-renames", "--diff-filter=d", "-z", against], true),
+    gitLook(directory, ["ls-files", "--others", "--exclude-standard", "-z"], true),
   ]);
   if (diff.code !== 0 || untracked.code !== 0) return { from, files: null };
   return { from, files: [...new Set(`${diff.stdout}\0${untracked.stdout}`.split("\0").filter(Boolean))] };
 }
 
 /**
- * Where HEAD meets the branch the run built on — the newer of `<base>` and
- * `origin/<base>`, so what a rebase onto upstream brought in is not counted as
- * the run's — or null where there is none to use: no base, no such branch, or
- * one that already holds HEAD (a run that committed on its base itself, whose
- * own commits the merge-base would hide).
+ * Was the repository unborn when the run started? Still unborn, or every
+ * commit HEAD holds authored since the run started — the only history a run
+ * that started in an empty repository can have. False whenever git cannot say.
+ */
+async function bornSince(directory: string, startedAt: number | null): Promise<boolean> {
+  if (startedAt === null) return false;
+  const head = await gitLook(directory, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+  // `--verify --quiet` exits 1, saying nothing, for a HEAD with no commit yet.
+  if (head.code === 1 && !head.stdout && !head.stderr) return true;
+  if (head.code !== 0) return false;
+  const log = await gitLook(directory, ["log", "--format=%at", "HEAD"]);
+  if (log.code !== 0) return false;
+  const times = log.stdout.split("\n").filter(Boolean).map(Number);
+  return times.length > 0 && times.every((at) => Number.isFinite(at) && at * 1000 >= startedAt - OWN_COMMIT_SLACK_MS);
+}
+
+/**
+ * Where HEAD meets the branch the run built on — the merge-base with `<base>`
+ * or `origin/<base>` that the run's history reaches furthest along (the one
+ * that descends from the other), so neither what a rebase onto upstream
+ * brought in nor what the local base held when the run started counts as the
+ * run's — or null where there is none to use: no base, no such branch, or one
+ * that already holds HEAD (a run that committed on its base itself, whose own
+ * commits the merge-base would hide).
  */
 async function mergeBaseWith(directory: string, base: string | null): Promise<string | null> {
   if (!base || !BRANCH_RE.test(base) || base.includes("..")) return null;
-  const tips: string[] = [];
+  const head = (await gitLook(directory, ["rev-parse", "HEAD"])).stdout.trim();
+  const met: string[] = [];
   for (const ref of [base, `origin/${base}`]) {
-    const r = await gitLook(directory, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
-    if (r.code === 0 && COMMIT_RE.test(r.stdout.trim())) tips.push(r.stdout.trim());
+    const r = await gitLook(directory, ["merge-base", "HEAD", `${ref}^{commit}`]);
+    const found = r.stdout.trim();
+    if (r.code !== 0 || !COMMIT_RE.test(found)) continue;
+    if (found === head) return null;
+    if (!met.includes(found)) met.push(found);
   }
-  if (!tips.length) return null;
-  let newer = tips[0];
-  if (tips.length === 2 && tips[0] !== tips[1]) {
-    if ((await gitLook(directory, ["merge-base", "--is-ancestor", tips[0], tips[1]])).code === 0) newer = tips[1];
-    else if ((await gitLook(directory, ["merge-base", "--is-ancestor", tips[1], tips[0]])).code !== 0) {
-      // The two went apart: the one committed to last.
-      const at = async (sha: string) => Number((await gitLook(directory, ["log", "-1", "--format=%ct", sha])).stdout.trim()) || 0;
-      if ((await at(tips[1])) > (await at(tips[0]))) newer = tips[1];
-    }
-  }
-  const [met, head] = await Promise.all([gitLook(directory, ["merge-base", "HEAD", newer]), gitLook(directory, ["rev-parse", "HEAD"])]);
-  const found = met.stdout.trim();
-  return met.code === 0 && COMMIT_RE.test(found) && found !== head.stdout.trim() ? found : null;
+  if (met.length < 2) return met[0] ?? null;
+  // Two different meeting points: the later one; apart (a criss-cross), the local base's.
+  return (await gitLook(directory, ["merge-base", "--is-ancestor", met[0], met[1]])).code === 0 ? met[1] : met[0];
 }
 
 /** One identity from git's config at one level, or null. */
@@ -478,7 +528,7 @@ function releaser(): () => void {
  * MAX_FINISH_ROUNDS are running on this box, else in order once one ends —
  * `onWait` is told first, with how many are running. The answer is the turn's
  * release, to call once the round is over; null when `cancelled` said yes
- * while it waited (asked every second).
+ * while it waited (asked every second, and again when its turn comes).
  */
 export async function takeFinishRound(opts: { onWait?: (running: number) => void; cancelled?: () => boolean } = {}): Promise<(() => void) | null> {
   if (rounds.running < MAX_FINISH_ROUNDS) {
@@ -499,6 +549,11 @@ export async function takeFinishRound(opts: { onWait?: (running: number) => void
       if (over) return false;
       over = true;
       clearInterval(poll);
+      // Cancelled since the last poll: the turn goes on to the next run waiting.
+      if (opts.cancelled?.()) {
+        resolve(null);
+        return false;
+      }
       resolve(releaser());
       return true;
     });

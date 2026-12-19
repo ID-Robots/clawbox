@@ -76,6 +76,8 @@ export interface RunChildOptions {
    *  is `gh auth login --with-token`, which reads the credential from stdin so
    *  it never appears in argv. */
   input?: string;
+  /** Hand stdout back as the child wrote it, untrimmed: NUL-delimited paths keep their spaces. */
+  rawStdout?: boolean;
 }
 
 const WORKTREE_SEGMENT = `${path.sep}.clawbox${path.sep}worktrees${path.sep}`;
@@ -229,7 +231,7 @@ function collectChild(start: (stdio: Stdio) => ChildProcess, opts: RunChildOptio
     });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
-      resolve({ code, stdout: stdout.trim(), stderr: stderr.trim(), signal, timedOut, startFailed: false, startError: null });
+      resolve({ code, stdout: opts.rawStdout ? stdout : stdout.trim(), stderr: stderr.trim(), signal, timedOut, startFailed: false, startError: null });
     });
   });
 }

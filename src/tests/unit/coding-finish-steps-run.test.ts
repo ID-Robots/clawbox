@@ -46,6 +46,7 @@ import {
   setProjectFinishSteps,
   takeFinishRound,
 } from "@/lib/coding-finish-steps-run";
+import { finishStepScopeToken, isRunScopeUnit, RUN_UNIT_PREFIX, runScopeUnit } from "@/lib/coding-run-unit";
 
 let dir: string;
 let home: string;
@@ -142,6 +143,25 @@ describe("running the steps", () => {
     expect(outcomes).toEqual([expect.objectContaining({ result: "not_judged", reason: "the owner stopped the run first" })]);
   });
 
+  it("starts no command when the Stop came while the sandbox and the launcher were made ready", async () => {
+    let asked = 0;
+    const outcomes = await runFinishSteps(dir, [step({ id: "tests", command: "touch ran" })], { sandbox: async () => passThrough(), since: null, stopped: () => asked++ > 0 });
+    expect(outcomes).toEqual([expect.objectContaining({ result: "not_judged", reason: "the owner stopped the run first" })]);
+    expect(fs.existsSync(path.join(dir, "ran"))).toBe(false);
+  });
+
+  it("never runs a command twice when its failure reads like systemd refusing its scope: the first result stands", async () => {
+    const [out] = await runFinishSteps(dir, [step({ id: "tests", command: "echo x >> count; echo 'Failed to connect to bus' >&2; exit 1" })], { sandbox: async () => passThrough(), since: null, runId: "run-scope0001" });
+    expect(fs.readFileSync(path.join(dir, "count"), "utf8")).toBe("x\n");
+    expect(out).toMatchObject({ result: "fail", reason: "it exited 1" });
+  });
+
+  it("names its finish-step scopes the way the run-scope gate accepts, under the run's -finish prefix", () => {
+    const unit = runScopeUnit(finishStepScopeToken("run-abc12345", 3));
+    expect(isRunScopeUnit(unit)).toBe(true);
+    expect(unit!.startsWith(`${RUN_UNIT_PREFIX}run-abc12345-finish`)).toBe(true);
+  });
+
   it("reads a hung step and a missing rustup component as not judged", () => {
     const base = { id: "t", name: "Tests", command: "cargo clippy", phase: "lint" as const };
     expect(readStepOutcome(base, { code: null, output: "", timedOut: true, error: null }, 1)).toMatchObject({ result: "not_judged", reason: "it did not finish within 5 minutes" });
@@ -231,6 +251,79 @@ describe("a detected step judges the run's own change (TASK-3760)", () => {
     expect((await runChange(dir, "main", start)).files).toEqual(["mine.ts"]);
     // From the starting commit alone, upstream's file would have counted as the run's.
     expect((await runChange(dir, null, start)).files?.sort()).toEqual(["mine.ts", "upstream.ts"]);
+  });
+
+  it("counts from the local base the run started on when it and origin's went apart, not from the one committed to last", async () => {
+    repo({ "a.ts": "export {};\n" });
+    const fork = git(["rev-parse", "HEAD"]);
+    // The local base had its own commit before the run started from it…
+    commitFile("local.ts", "export {};\n");
+    git(["checkout", "-q", "-b", "clawbox/run-z"]);
+    commitFile("mine.ts", "export {};\n");
+    // …and origin's went another way from the fork, committed to later.
+    git(["checkout", "-q", "--detach", fork]);
+    commitFile("upstream.ts", "export {};\n", { GIT_COMMITTER_DATE: `${Math.floor(Date.now() / 1000) + 3600} +0000` });
+    git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(["checkout", "-q", "clawbox/run-z"]);
+    expect((await runChange(dir, "main", null)).files).toEqual(["mine.ts"]);
+  });
+
+  it("with no starting point known, lists nothing — never an empty list — unless the repository was unborn when the run started", async () => {
+    repo({ "old.js": "const x = 1;\n" });
+    git(["commit", "-q", "--amend", "--no-edit", "--date", `${Math.floor(Date.now() / 1000) - 86_400} +0000`]);
+    const startedAt = Date.now();
+    commitFile("new.js", "const y = 2;\n");
+    expect(await runChange(dir, null, null, startedAt)).toEqual({ from: null, files: null, unknownStart: true });
+    // A repository the run made its first commit in: every commit is the run's, counted from the empty tree.
+    const fresh = fs.mkdtempSync(path.join(os.tmpdir(), "finish-steps-unborn-"));
+    try {
+      const g = (...args: string[]) => execFileSync("git", ["-C", fresh, ...args], { encoding: "utf8" });
+      g("init", "-q", "-b", "main");
+      g("config", "user.name", "Ada");
+      g("config", "user.email", "ada@example.com");
+      fs.writeFileSync(path.join(fresh, "first.js"), "const z = 3;\n");
+      g("add", "-A");
+      g("commit", "-q", "-m", "first");
+      expect((await runChange(fresh, null, null, Date.now() - 5_000)).files).toEqual(["first.js"]);
+    } finally {
+      fs.rmSync(fresh, { recursive: true, force: true });
+    }
+  });
+
+  it("judges a scoped lint not run, never skipped, when the commit the run started from is unknown", async () => {
+    repo({ ".gitignore": "node_modules\n", "package.json": JSON.stringify({ scripts: { lint: "eslint ." } }), "node_modules/.bin/eslint": FAKE_ESLINT });
+    git(["commit", "-q", "--amend", "--no-edit", "--date", `${Math.floor(Date.now() / 1000) - 86_400} +0000`]);
+    const startedAt = Date.now();
+    commitFile("new.js", "const y = 'BAD';\n");
+    const plan = (await projectFinishStepsPlan(dir, null)).filter((s) => s.id === "node-lint");
+    expect(await runFinishSteps(dir, plan, { sandbox: async () => passThrough(), since: null, startedAt }))
+      .toEqual([expect.objectContaining({ result: "not_judged", reason: "the commit the run started from is not known" })]);
+  });
+
+  it("keeps a changed path's leading space, and runs no fsmonitor helper the folder's config names", async () => {
+    repo({ "a.js": "1;\n" });
+    const since = git(["rev-parse", "HEAD"]);
+    commitFile(" lead.js", "2;\n");
+    const helper = path.join(home, "fsmonitor.sh");
+    fs.writeFileSync(helper, `#!/bin/sh\ntouch "${path.join(home, "helper-ran")}"\nexit 1\n`, { mode: 0o755 });
+    git(["config", "core.fsmonitor", helper]);
+    expect((await runChange(dir, null, since)).files).toEqual([" lead.js"]);
+    expect(fs.existsSync(path.join(home, "helper-ran"))).toBe(false);
+  });
+
+  it("reads a vitest run that found no related test as skipped, and eslint's crash as a failure unless it names a missing plugin", async () => {
+    const fake = (out: string, code: number) => `#!/usr/bin/env bash\necho "${out}"\nexit ${code}\n`;
+    repo({ ".gitignore": "node_modules\n", "package.json": JSON.stringify({ scripts: { lint: "eslint .", test: "vitest run" } }), "node_modules/.bin/vitest": fake("No test files found, exiting with code 0", 0), "node_modules/.bin/eslint": fake("Oops! Something went wrong! SyntaxError: eslint.config.js: Unexpected token", 2) });
+    git(["checkout", "-q", "-b", "clawbox/run-v"]);
+    commitFile("a.ts", "export {};\n");
+    const plan = (await projectFinishStepsPlan(dir, null)).filter((s) => s.id === "node-test" || s.id === "node-lint");
+    const run = () => runFinishSteps(dir, plan, { sandbox: async () => passThrough(), since: null, base: "main" });
+    expect((await run()).map((o) => [o.id, o.result, o.reason])).toEqual([
+      ["node-lint", "fail", "it exited 2"],
+      ["node-test", "skipped", "no test is related to the files the run changed"],
+    ]);
+    fs.writeFileSync(path.join(dir, "node_modules/.bin/eslint"), fake("Oops! Something went wrong! Cannot find package 'eslint-plugin-foo'", 2), { mode: 0o755 });
+    expect((await run())[0]).toMatchObject({ result: "not_judged", reason: expect.stringContaining("a plugin or module it needs is missing") });
   });
 
   it("runs a typecheck or a build only where the project marks it cheap, and judges no step it cannot limit", async () => {
@@ -339,6 +432,19 @@ describe("two rounds at a time, box-wide", () => {
     held[0]!();
     expect(typeof (await next)).toBe("function");
     expect(_finishRoundsForTests().running).toBe(2);
+  });
+
+  it("gives no turn to a run stopped since its last poll: the turn goes straight on to the next", async () => {
+    const held = [await takeFinishRound(), await takeFinishRound()];
+    let stop = false;
+    const stopped = takeFinishRound({ cancelled: () => stop });
+    const next = takeFinishRound();
+    stop = true;
+    // Freed before the once-a-second poll could see the Stop.
+    held[0]!();
+    expect(await stopped).toBeNull();
+    expect(typeof (await next)).toBe("function");
+    expect(_finishRoundsForTests()).toEqual({ running: 2, waiting: 0 });
   });
 });
 
