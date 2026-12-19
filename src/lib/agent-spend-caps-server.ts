@@ -19,7 +19,10 @@
  *     agent, cap, period and cap amount, written only AFTER the notice was
  *     handed to the owner-notice ring: one that could not be published is
  *     offered again by the next sweep; a crash between the two can repeat it
- *     once. A raised cap warns again at its own 80%.
+ *     once. A raised cap warns again at its own 80%. The ring is read by the
+ *     desktops of the box's other users too and by the MCP bearer, so the
+ *     notice names no agent and no amount: it sends the owner to the card,
+ *     which shows them.
  *     The desktop notice itself is BEST-EFFORT: the ring keeps it for a minute
  *     and nothing acknowledges that a desktop showed it, so an owner with no
  *     desktop open in that minute never sees it, and the sweep does not reissue
@@ -212,8 +215,10 @@ export function createSpendCaps(deps: SpendCapDeps = DEFAULT_DEPS) {
       // is offered again by the next sweep. Delivery to a desktop stays
       // best-effort (see the header).
       for (const c of fresh) {
-        const text = noticeText(agentId, c, t);
-        console.log(`[agent-spend] notice: ${text}`);
+        // The ring gets a prompt to open the card; which agent and how much
+        // stay with the owner's card and this journal line.
+        const text = noticeText(c, t);
+        console.log(`[agent-spend] 80% notice for ${runtime} agent ${agentId}: ${c.field} ${c.used} of ${c.cap}`);
         try {
           await deps.notify(text);
           kept[noticeKey(runtime, agentId, c, report)] = deps.now();

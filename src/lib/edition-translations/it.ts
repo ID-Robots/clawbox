@@ -2480,8 +2480,8 @@ export const it: Record<string, string> = {
   "agentSpend.runtimeMismatch": "Questi limiti sono stati salvati per {saved}, non per {shown} mostrato qui: il runtime attivo dell'agente è cambiato. Ricarica le Impostazioni e controlla i limiti.",
   "agentSpend.savedAfterSwitch": "I limiti inseriti per l'agente «{agent}» in {edited} sono stati salvati per {saved}. Il runtime attivo dell'agente è cambiato durante il salvataggio; questa scheda ora mostra {shown}.",
   "agentSpend.invalidCap": "Ogni limite deve essere un numero maggiore di 0, oppure vuoto.",
-  "agentSpend.noticeDay": "L'agente «{agent}» ha usato il {percent}% del suo limite di spesa giornaliero: {used} su {cap}.",
-  "agentSpend.noticeMonth": "L'agente «{agent}» ha usato il {percent}% del suo limite di spesa mensile: {used} su {cap}.",
+  "agentSpend.noticeDay": "Un agente ha usato l'80% o più del suo limite di spesa giornaliero. Impostazioni → Fornitori di IA → Spesa per agente mostra quale e quanto.",
+  "agentSpend.noticeMonth": "Un agente ha usato l'80% o più del suo limite di spesa mensile. Impostazioni → Fornitori di IA → Spesa per agente mostra quale e quanto.",
   "agentSpend.refusedDay": "Questo agente ha raggiunto il suo limite di spesa giornaliero ({used} su {cap}), quindi il modello non è stato interpellato. Il proprietario del dispositivo può alzare il limite in Impostazioni → Fornitori di IA → Spesa per agente.",
   "agentSpend.refusedMonth": "Questo agente ha raggiunto il suo limite di spesa mensile ({used} su {cap}), quindi il modello non è stato interpellato. Il proprietario del dispositivo può alzare il limite in Impostazioni → Fornitori di IA → Spesa per agente.",
 };

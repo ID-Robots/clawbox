@@ -2477,8 +2477,8 @@ export const zh: Record<string, string> = {
   "agentSpend.runtimeMismatch": "这些上限已保存到 {saved}，而不是此处显示的 {shown}：当前的智能体运行时已切换。请重新加载设置并检查上限。",
   "agentSpend.savedAfterSwitch": "你在 {edited} 下为智能体“{agent}”输入的上限已保存到 {saved}。保存期间当前的智能体运行时已切换；此卡片现在显示的是 {shown}。",
   "agentSpend.invalidCap": "每个上限必须是大于 0 的数字，或留空。",
-  "agentSpend.noticeDay": "代理“{agent}”已用掉其每日花费上限的 {percent}%：{used} / {cap}。",
-  "agentSpend.noticeMonth": "代理“{agent}”已用掉其每月花费上限的 {percent}%：{used} / {cap}。",
+  "agentSpend.noticeDay": "有代理已用掉其每日花费上限的 80% 或更多。可在 设置 → AI 提供商 → 各代理的花费 中查看是哪个代理以及花了多少。",
+  "agentSpend.noticeMonth": "有代理已用掉其每月花费上限的 80% 或更多。可在 设置 → AI 提供商 → 各代理的花费 中查看是哪个代理以及花了多少。",
   "agentSpend.refusedDay": "此代理已达到其每日花费上限（{used} / {cap}），因此未调用模型。设备所有者可以在 设置 → AI 提供商 → 各代理的花费 中提高上限。",
   "agentSpend.refusedMonth": "此代理已达到其每月花费上限（{used} / {cap}），因此未调用模型。设备所有者可以在 设置 → AI 提供商 → 各代理的花费 中提高上限。",
 };

@@ -201,14 +201,14 @@ export function formatCapAmount(unit: "usd" | "credits", amount: number, t: Tran
   return unit === "usd" ? formatUsd(amount) : t("agentSpend.credits", { count: Math.round(amount * 100) / 100 });
 }
 
-/** The owner's desktop notice for a cap at 80% or more. */
-export function noticeText(agentId: string, check: CapCheck, t: Translate): string {
-  return t(check.period === "day" ? "agentSpend.noticeDay" : "agentSpend.noticeMonth", {
-    agent: agentId,
-    percent: Math.min(check.percent, 100),
-    used: formatCapAmount(check.unit, check.used, t),
-    cap: formatCapAmount(check.unit, check.cap, t),
-  });
+/**
+ * The owner's desktop notice for a cap at 80% or more. It names no agent and
+ * no amount: the notice ring is read by the desktops of the box's other users
+ * too and by the MCP bearer, while spend and caps are the owner's (the card
+ * shows them).
+ */
+export function noticeText(check: CapCheck, t: Translate): string {
+  return t(check.period === "day" ? "agentSpend.noticeDay" : "agentSpend.noticeMonth");
 }
 
 /** What the agent's chat shows when a call is refused. */

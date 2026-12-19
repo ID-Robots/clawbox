@@ -74,8 +74,31 @@ describe("80% notice", () => {
     await h.caps.sweepSpendCaps();
     await h.settle();
     expect(h.notify).toHaveBeenCalledTimes(1);
-    expect(h.notify).toHaveBeenCalledWith("Agent “main” has used 85% of its daily spending cap: $0.85 of $1.00.");
+    expect(h.notify).toHaveBeenCalledWith(
+      "An agent has used 80% or more of its daily spending cap. Settings → AI Providers → Spend per agent shows which one and how much.",
+    );
     expect(Object.keys(h.notices())).toEqual(["openclaw:main:dailyUsd:2026-12-18:1"]);
+  });
+
+  it("hands the shared notice ring no agent and no amount, and keeps them in the journal line", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const h = harness({ main: { dailyUsd: 1, monthlyUsd: 1 } }, 0.85);
+      await h.caps.sweepSpendCaps();
+      const sent = h.notify.mock.calls.map((c) => String((c as unknown[])[0]));
+      expect(sent).toEqual([
+        "An agent has used 80% or more of its daily spending cap. Settings → AI Providers → Spend per agent shows which one and how much.",
+        "An agent has used 80% or more of its monthly spending cap. Settings → AI Providers → Spend per agent shows which one and how much.",
+      ]);
+      for (const text of sent) {
+        expect(text).not.toContain("main");
+        expect(text).not.toMatch(/\$|0\.85|1\.00/);
+      }
+      expect(log).toHaveBeenCalledWith("[agent-spend] 80% notice for openclaw agent main: dailyUsd 0.85 of 1");
+      expect(log).toHaveBeenCalledWith("[agent-spend] 80% notice for openclaw agent main: monthlyUsd 0.85 of 1");
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("tells the owner again on the next day, and drops the old record", async () => {

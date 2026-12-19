@@ -2469,8 +2469,8 @@ export const nl: Record<string, string> = {
   "agentSpend.runtimeMismatch": "Deze limieten zijn opgeslagen voor {saved}, niet voor het hier getoonde {shown}: de actieve agent-runtime is gewisseld. Laad Instellingen opnieuw en controleer de limieten.",
   "agentSpend.savedAfterSwitch": "De limieten die u voor agent ‘{agent}’ onder {edited} hebt ingevoerd, zijn opgeslagen voor {saved}. De actieve agent-runtime is tijdens het opslaan gewisseld; deze kaart toont nu {shown}.",
   "agentSpend.invalidCap": "Elke limiet moet een getal boven 0 zijn, of leeg.",
-  "agentSpend.noticeDay": "Agent ‘{agent}’ heeft {percent}% van zijn dagelijkse uitgavenlimiet gebruikt: {used} van {cap}.",
-  "agentSpend.noticeMonth": "Agent ‘{agent}’ heeft {percent}% van zijn maandelijkse uitgavenlimiet gebruikt: {used} van {cap}.",
+  "agentSpend.noticeDay": "Een agent heeft 80% of meer van zijn dagelijkse uitgavenlimiet gebruikt. Welke en hoeveel staat onder Instellingen → AI-providers → Uitgaven per agent.",
+  "agentSpend.noticeMonth": "Een agent heeft 80% of meer van zijn maandelijkse uitgavenlimiet gebruikt. Welke en hoeveel staat onder Instellingen → AI-providers → Uitgaven per agent.",
   "agentSpend.refusedDay": "Deze agent heeft zijn dagelijkse uitgavenlimiet bereikt ({used} van {cap}), dus het model is niet gevraagd. De eigenaar van het apparaat kan de limiet verhogen via Instellingen → AI-providers → Uitgaven per agent.",
   "agentSpend.refusedMonth": "Deze agent heeft zijn maandelijkse uitgavenlimiet bereikt ({used} van {cap}), dus het model is niet gevraagd. De eigenaar van het apparaat kan de limiet verhogen via Instellingen → AI-providers → Uitgaven per agent.",
 };

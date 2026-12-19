@@ -2469,8 +2469,8 @@ export const ja: Record<string, string> = {
   "agentSpend.runtimeMismatch": "この上限はここに表示されている {shown} ではなく {saved} に保存されました。有効なエージェントのランタイムが切り替わっています。設定を再読み込みして上限を確認してください。",
   "agentSpend.savedAfterSwitch": "{edited} でエージェント「{agent}」に入力した上限は {saved} に保存されました。保存中に有効なエージェントのランタイムが切り替わったため、このカードには現在 {shown} が表示されています。",
   "agentSpend.invalidCap": "上限は 0 より大きい数値にするか、空欄にしてください。",
-  "agentSpend.noticeDay": "エージェント「{agent}」が 1 日の利用上限の {percent}% を使いました: {cap} 中 {used}。",
-  "agentSpend.noticeMonth": "エージェント「{agent}」が 1 か月の利用上限の {percent}% を使いました: {cap} 中 {used}。",
+  "agentSpend.noticeDay": "あるエージェントが 1 日の利用上限の 80% 以上を使いました。どのエージェントがいくら使ったかは 設定 → AI プロバイダー → エージェント別の利用額 で確認できます。",
+  "agentSpend.noticeMonth": "あるエージェントが 1 か月の利用上限の 80% 以上を使いました。どのエージェントがいくら使ったかは 設定 → AI プロバイダー → エージェント別の利用額 で確認できます。",
   "agentSpend.refusedDay": "このエージェントは 1 日の利用上限に達したため（{cap} 中 {used}）、モデルは呼び出されませんでした。本体の所有者は 設定 → AI プロバイダー → エージェント別の利用額 で上限を引き上げられます。",
   "agentSpend.refusedMonth": "このエージェントは 1 か月の利用上限に達したため（{cap} 中 {used}）、モデルは呼び出されませんでした。本体の所有者は 設定 → AI プロバイダー → エージェント別の利用額 で上限を引き上げられます。",
 };

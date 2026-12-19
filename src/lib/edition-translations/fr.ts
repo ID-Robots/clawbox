@@ -2469,8 +2469,8 @@ export const fr: Record<string, string> = {
   "agentSpend.runtimeMismatch": "Ces plafonds ont été enregistrés pour {saved}, et non pour {shown} affiché ici : l'environnement actif de l'agent a changé. Rechargez les Réglages et vérifiez les plafonds.",
   "agentSpend.savedAfterSwitch": "Les plafonds saisis pour l'agent « {agent} » sous {edited} ont été enregistrés pour {saved}. L'environnement actif de l'agent a changé pendant l'enregistrement ; cette carte affiche maintenant {shown}.",
   "agentSpend.invalidCap": "Chaque plafond doit être un nombre supérieur à 0, ou rester vide.",
-  "agentSpend.noticeDay": "L'agent « {agent} » a utilisé {percent} % de son plafond de dépenses quotidien : {used} sur {cap}.",
-  "agentSpend.noticeMonth": "L'agent « {agent} » a utilisé {percent} % de son plafond de dépenses mensuel : {used} sur {cap}.",
+  "agentSpend.noticeDay": "Un agent a utilisé 80 % ou plus de son plafond de dépenses quotidien. Paramètres → Fournisseurs d'IA → Dépenses par agent indique lequel et combien.",
+  "agentSpend.noticeMonth": "Un agent a utilisé 80 % ou plus de son plafond de dépenses mensuel. Paramètres → Fournisseurs d'IA → Dépenses par agent indique lequel et combien.",
   "agentSpend.refusedDay": "Cet agent a atteint son plafond de dépenses quotidien ({used} sur {cap}) : le modèle n'a donc pas été sollicité. Le propriétaire de l'appareil peut relever le plafond dans Paramètres → Fournisseurs d'IA → Dépenses par agent.",
   "agentSpend.refusedMonth": "Cet agent a atteint son plafond de dépenses mensuel ({used} sur {cap}) : le modèle n'a donc pas été sollicité. Le propriétaire de l'appareil peut relever le plafond dans Paramètres → Fournisseurs d'IA → Dépenses par agent.",
 };
