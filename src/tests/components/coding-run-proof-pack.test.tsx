@@ -153,8 +153,48 @@ describe("a settled run's proof pack card", () => {
     expect(card).toHaveAttribute("data-state", "none");
     expect(card).toHaveTextContent(t("codingAgent.proof.none"));
     expect(screen.getByTestId("coding-run-proof-pack-none-reason")).toHaveTextContent("settled before proof packs existed");
-    // Final: nothing to read again.
+    // Shown at once: the next read waits a refresh.
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps reading a run with no pack yet until the box writes one, then stops", async () => {
+    vi.useFakeTimers();
+    const none: ProofPackMissing = { complete: false, reason: "the box wrote no proof pack for this run" };
+    const answers = [none, FULL];
+    const fetchMock = vi.fn(async () => json({ run: { id: RUN, status: "completed", proofPack: answers.shift() ?? FULL } }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<CodingRunProofPack runId={RUN} pack={none} />);
+    expect(screen.getByTestId("coding-run-proof-pack")).toHaveAttribute("data-state", "none");
+    await act(async () => { await vi.advanceTimersByTimeAsync(PROOF_REFRESH_MS); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("coding-run-proof-pack")).toHaveAttribute("data-state", "none");
+    await act(async () => { await vi.advanceTimersByTimeAsync(PROOF_REFRESH_MS); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("coding-run-proof-pack")).toHaveAttribute("data-state", "complete");
+    await act(async () => { await vi.advanceTimersByTimeAsync(PROOF_REFRESH_MS * 4); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("tries again after a read that failed, answered an error or carried no pack", async () => {
+    vi.useFakeTimers();
+    const pending: ProofPack = { ...SPARSE, complete: false, reason: "the run's chain is still going" };
+    const answers: (() => Promise<Response>)[] = [
+      async () => { throw new TypeError("network down"); },
+      async () => json({ error: "busy" }, 503),
+      async () => new Response("not json", { status: 200 }),
+      async () => json({ run: { id: RUN, status: "completed" } }),
+      async () => json({ run: { id: RUN, status: "completed", proofPack: FULL } }),
+    ];
+    const fetchMock = vi.fn(() => (answers.shift() ?? (async () => json({ run: { proofPack: FULL } })))());
+    vi.stubGlobal("fetch", fetchMock);
+    render(<CodingRunProofPack runId={RUN} pack={pending} />);
+    for (let n = 1; n <= 5; n += 1) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(PROOF_REFRESH_MS); });
+      expect(fetchMock).toHaveBeenCalledTimes(n);
+    }
+    expect(screen.getByTestId("coding-run-proof-pack")).toHaveAttribute("data-state", "complete");
+    await act(async () => { await vi.advanceTimersByTimeAsync(PROOF_REFRESH_MS * 4); });
+    expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
   it("reads the run's pack when the page holds none (the slim poll carries none)", async () => {

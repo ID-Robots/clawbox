@@ -254,8 +254,10 @@ export default function CodingRunProofPack({ runId, pack }: { runId: string; pac
     if (pack) setView(pack);
   }, [pack]);
 
-  // Read the run when the page holds no pack, and again while it is not complete.
-  const needsRead = !view || (isPack(view) && !view.complete);
+  // Read the run when the page holds no complete pack — none yet, the route's
+  // "no pack" answer, or one not complete — until it does, at most
+  // MAX_PROOF_REFRESHES times (a run that never gets one ends the reads).
+  const needsRead = !view || !isPack(view) || !view.complete;
   const holdsOne = view !== null;
   useEffect(() => {
     if (!needsRead) return;
@@ -264,20 +266,22 @@ export default function CodingRunProofPack({ runId, pack }: { runId: string; pac
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async () => {
       reads += 1;
+      // A read that failed, or answered no complete pack, is tried again.
+      let pending = true;
       try {
         const res = await fetch(`/setup-api/coding-agent/runs?id=${encodeURIComponent(runId)}`, { cache: "no-store" });
-        if (stopped || !res.ok) return;
-        const data = await res.json().catch(() => null) as { run?: { proofPack?: unknown } } | null;
+        if (stopped) return;
+        const data = res.ok ? await res.json().catch(() => null) as { run?: { proofPack?: unknown } } | null : null;
         if (stopped) return;
         const next = data?.run?.proofPack;
-        if (!next || typeof next !== "object") return;
-        setView(next as ProofPackView);
-        if (isPack(next as ProofPackView) && !(next as ProofPack).complete && reads < MAX_PROOF_REFRESHES) {
-          timer = setTimeout(() => void read(), PROOF_REFRESH_MS);
+        if (next && typeof next === "object") {
+          setView(next as ProofPackView);
+          pending = !isPack(next as ProofPackView) || !(next as ProofPack).complete;
         }
       } catch {
         // The page keeps what it holds.
       }
+      if (!stopped && pending && reads < MAX_PROOF_REFRESHES) timer = setTimeout(() => void read(), PROOF_REFRESH_MS);
     };
     timer = setTimeout(() => void read(), holdsOne ? PROOF_REFRESH_MS : 0);
     return () => {
