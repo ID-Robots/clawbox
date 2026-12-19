@@ -128,14 +128,19 @@ export function deleteProjectProofPack(project: string): Promise<void> {
 /** A run's pack off disk, or null when it has none (or none that reads). Never throws. */
 export function readProofPack(runId: string): ProofPack | null {
   if (!ARTIFACT_RUN_ID_RE.test(runId)) return null;
+  let fd: number | null = null;
   try {
     const file = path.join(artifactsDir(runId), PROOF_PACK_FILE);
-    const stat = fs.lstatSync(file);
+    // One descriptor, opened without following a link: the file checked is the file read.
+    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const stat = fs.fstatSync(fd);
     if (!stat.isFile() || stat.size > MAX_PACK_BYTES) return null;
-    const pack = parseProofPack(JSON.parse(fs.readFileSync(file, "utf-8")));
+    const pack = parseProofPack(JSON.parse(fs.readFileSync(fd, "utf-8")));
     return pack && pack.runId === runId ? pack : null;
   } catch {
     return null;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
   }
 }
 

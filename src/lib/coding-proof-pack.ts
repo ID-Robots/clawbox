@@ -445,7 +445,7 @@ function statusWords(section: ProofSection): string {
 
 /** A cell of a markdown table: one line, no pipe that would split it. */
 function cell(text: string | null | undefined, max = 200): string {
-  return oneLine(text ?? "", max).replace(/\|/g, "\\|") || "—";
+  return oneLine(text ?? "", max).replace(/\\/g, "\\\\").replace(/\|/g, "\\|") || "—";
 }
 
 /** The pack for the owner to read: every section, what it holds and why one is not there. */
@@ -526,7 +526,7 @@ export function publicProofText(text: string | null | undefined, opts: { hostNam
   let previous = "";
   while (previous !== out) {
     previous = out;
-    out = out.replace(/<!--|-->/g, "");
+    out = out.replace(/<!--|--!?>/g, "");
   }
   return oneLine(out, opts.max ?? 200);
 }

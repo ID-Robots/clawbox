@@ -162,6 +162,14 @@ describe("renderProofPackMarkdown", () => {
     // The output cannot close its own fence.
     expect(md).toContain("````text\nhas ``` inside\n````");
   });
+
+  it("keeps a backslash in a cell from un-escaping the pipe after it", () => {
+    const md = renderProofPackMarkdown(buildProofPack(facts({
+      finishSteps: { verdict: "passed", checkedAt: 1, steps: [{ id: "s1", name: "a\\|b", command: "c", result: "pass", reason: null, durationMs: 1, output: "" }] },
+    })));
+    // `a\|b` escaped: the backslash doubled, then the pipe escaped, so the row keeps its five cells.
+    expect(md).toContain("| a\\\\\\|b |");
+  });
 });
 
 describe("publicProofSection", () => {
@@ -225,6 +233,12 @@ describe("publicProofSection", () => {
     const section = publicProofSection(buildProofPack(facts({ diff: { status: "missing", reason: `odd ${PROOF_END} text <!<!---->-- here` } })), "summary")!;
     expect(section.indexOf(PROOF_END)).toBe(section.length - PROOF_END.length);
     expect(section.match(/<!--/g)).toHaveLength(2);
+  });
+
+  it("strips the --!> form that also closes a comment", () => {
+    const section = publicProofSection(buildProofPack(facts({ diff: { status: "missing", reason: "odd --!> text <!--!> here" } })), "summary")!;
+    expect(section).not.toContain("--!>");
+    expect(section.match(/-->/g)).toHaveLength(2);
   });
 });
 

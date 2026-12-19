@@ -222,16 +222,20 @@ export function proofPages(changedFiles: readonly string[], hints: ProofPageHint
 /** The hints `proofPages` needs, read from the project after its preview started. */
 function pageHints(directory: string, mode: string | null): ProofPageHints {
   let next = false;
+  let fd: number | null = null;
   try {
-    const file = path.join(directory, "package.json");
-    if (fs.statSync(file).size <= 1024 * 1024) {
-      const pkg = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+    // One descriptor: the size checked is the size of the file read.
+    fd = fs.openSync(path.join(directory, "package.json"), fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    if (fs.fstatSync(fd).size <= 1024 * 1024) {
+      const pkg = JSON.parse(fs.readFileSync(fd, "utf8")) as Record<string, unknown>;
       const has = (field: unknown): boolean =>
         Boolean(field && typeof field === "object" && Object.prototype.hasOwnProperty.call(field, "next"));
       next = has(pkg.dependencies) || has(pkg.devDependencies);
     }
   } catch {
     // No package.json, or not one this can read: not a Next.js app as far as we know.
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
   }
   let staticRoot: string | null = null;
   if (mode === "static") {
