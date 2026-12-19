@@ -1,0 +1,237 @@
+/**
+ * The proof pack as the runner writes it, against a fake harness: every
+ * finished run — a single run and a team's worker — leaves proof-pack.json
+ * and proof-pack.md in its evidence folder, written by the box, with every
+ * section present, missing or not applicable and a reason for each one that
+ * is not present. A run a restart cut short gets its pack from its record.
+ *
+ * The harness is a bash script standing in for `claude-ds`, the pattern
+ * coding-agent-finish-steps.test.ts uses; the finish-step plan is the one
+ * thing substituted.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "child_process";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { saveEnv } from "@/tests/helpers/env";
+import type { FinishStepPlan } from "@/lib/coding-finish-steps";
+import type { ProofPack } from "@/lib/coding-proof-pack";
+
+vi.setConfig({ testTimeout: 40_000, hookTimeout: 40_000 });
+
+const announceCodingAgent = vi.hoisted(() => vi.fn(async (run: { status: string }) => { void run; }));
+vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent }));
+vi.mock("@/lib/mem-available", () => ({ memAvailableMb: vi.fn(async () => 8000) }));
+vi.mock("@/lib/project-icon", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/project-icon")>()),
+  ensureProjectIcon: vi.fn(async () => ({ icon: "skipped", favicon: false })),
+}));
+// The run committed through its own shell: there is work for the finish steps to check.
+vi.mock("@/lib/coding-git", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-git")>()),
+  commitRunWork: vi.fn(async () => ({ committed: false, reason: "no_changes" })),
+  newestCommitSince: vi.fn(async () => "abc1234def5678"),
+}));
+const openPullRequest = vi.hoisted(() => vi.fn(async () => ({ ok: false, detail: "no remote" })));
+vi.mock("@/lib/coding-pr", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-pr")>()),
+  openPullRequest,
+}));
+vi.mock("@/lib/coding-run-unit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-run-unit")>()),
+  stopFinishStepScopes: vi.fn(async () => true),
+}));
+const plan = vi.hoisted(() => ({ steps: [] as FinishStepPlan[] }));
+vi.mock("@/lib/coding-finish-steps-run", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-finish-steps-run")>()),
+  projectFinishStepsPlan: vi.fn(async () => plan.steps),
+  readFinishStepsSwitch: vi.fn(async () => true),
+}));
+
+type Lib = typeof import("@/lib/coding-agent");
+
+let lib: Lib;
+let base: string;
+let root: string;
+let binDir: string;
+let restore: () => void;
+
+const INIT = '{"type":"system","subtype":"init","session_id":"sess-proof-1","model":"deepseek-v4-flash","permissionMode":"acceptEdits"}';
+const RESULT = JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Done.", num_turns: 1 });
+const STEP: FinishStepPlan = { id: "custom-ok", name: "Ok", command: "echo fine", phase: "build", source: "custom", tool: null, enabled: true, detectedCommand: null };
+/** The project's proof command: says something, and leaves one file to attach. */
+const PROOF_COMMAND = 'echo proved here; echo data > "$CLAWBOX_PROOF_DIR/result.txt"';
+
+/** A harness that reports success; `extra` is shell run in the run's folder first. */
+function installHarness(extra = "true"): void {
+  fs.writeFileSync(path.join(binDir, "claude"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(binDir, "claude-ds"), [
+    "#!/usr/bin/env bash",
+    "head -n 1 > /dev/null",
+    extra,
+    `printf '%s\\n' '${INIT}' '${RESULT}'`,
+    "exit 0",
+  ].join("\n"), { mode: 0o755 });
+}
+
+function writeConfig(cfg: Record<string, unknown>): void {
+  fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ clawai_token: "claw_test_token", coding_agent_enabled: true, ...cfg }), "utf-8");
+}
+
+function evidenceDir(runId: string): string {
+  return path.join(root, "data", "coding-agent-artifacts", runId);
+}
+
+function readPack(runId: string): ProofPack | null {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(evidenceDir(runId), "proof-pack.json"), "utf-8")) as ProofPack;
+  } catch {
+    return null;
+  }
+}
+
+/** The run's complete pack, once the box has written it. */
+async function completePack(runId: string): Promise<ProofPack> {
+  await vi.waitFor(() => expect(readPack(runId)?.complete).toBe(true), { timeout: 30_000, interval: 50 });
+  return readPack(runId)!;
+}
+
+/** Every section is present, missing or not applicable — and says why when it is not present. */
+function expectEverySectionAccountedFor(pack: ProofPack): void {
+  for (const key of ["finishSteps", "acceptance", "diff", "screens", "custom"] as const) {
+    const section = pack[key];
+    expect(["present", "missing", "not_applicable"]).toContain(section.status);
+    if (section.status !== "present") expect(section.reason, `${key} says why it is ${section.status}`).toMatch(/\S/);
+  }
+}
+
+beforeEach(async () => {
+  restore = saveEnv("HOME", "CLAWBOX_ROOT", "USER", "LOGNAME", "SESSION_SECRET", "CLAWBOX_MCP_TOKEN");
+  base = fs.mkdtempSync(path.join(os.tmpdir(), "coding-proof-"));
+  const home = path.join(base, "home");
+  root = path.join(home, "clawbox");
+  binDir = path.join(home, ".local", "bin");
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.mkdirSync(path.join(root, "data"), { recursive: true });
+  process.env.HOME = home;
+  process.env.CLAWBOX_ROOT = root;
+  process.env.SESSION_SECRET = "the-web-servers-secret";
+  process.env.CLAWBOX_MCP_TOKEN = "the-mcp-bearer-token-value";
+  writeConfig({ coding_agent_project_proof_pack: { site: { command: PROOF_COMMAND } } });
+  plan.steps = [STEP];
+  openPullRequest.mockClear();
+  vi.resetModules();
+  lib = await import("@/lib/coding-agent");
+  const projectDir = path.join(root, "data", "code-projects", "site");
+  fs.mkdirSync(projectDir, { recursive: true });
+  fs.writeFileSync(path.join(projectDir, "project.json"), JSON.stringify({ projectId: "site", name: "site" }));
+});
+
+afterEach(async () => {
+  await lib._resetCodingAgentStateForTests();
+  restore();
+  announceCodingAgent.mockClear();
+  fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+});
+
+describe("a single run", () => {
+  it("leaves proof-pack.json and proof-pack.md in its evidence folder, complete once its chain is over", async () => {
+    installHarness("echo hi > \"$PWD/page.html\"");
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const pack = await completePack(started.id);
+
+    expect(pack).toMatchObject({ version: 1, runId: started.id, complete: true, reason: null, pr: null });
+    expectEverySectionAccountedFor(pack);
+    // The finish steps the box ran, off the run's record.
+    expect(pack.finishSteps).toMatchObject({ status: "present", verdict: "passed", steps: [expect.objectContaining({ id: "custom-ok", result: "pass", output: "fine" })] });
+    // A code project is no git repository: the diff says so.
+    expect(pack.diff).toMatchObject({ status: "missing", reason: expect.stringContaining("not known") });
+    // The project's proof command ran once, in the run's folder, and its file is attached.
+    expect(pack.custom).toMatchObject({ status: "present", command: PROOF_COMMAND, exitCode: 0, output: "proved here", files: ["proof-file-result.txt"] });
+    expect(fs.readFileSync(path.join(evidenceDir(started.id), "proof-file-result.txt"), "utf-8")).toBe("data\n");
+    const md = fs.readFileSync(path.join(evidenceDir(started.id), "proof-pack.md"), "utf-8");
+    expect(md).toContain(`# Proof pack — ${started.id}`);
+    expect(md).toContain("## Custom proof — present");
+    // Listed with the run's other evidence.
+    const { listArtifacts } = await import("@/lib/coding-agent-artifacts");
+    expect(listArtifacts(started.id).map((a) => a.name)).toEqual(expect.arrayContaining(["proof-pack.json", "proof-pack.md", "proof-file-result.txt"]));
+  });
+
+  it("in a git project, names the files and commits it made from where it started", async () => {
+    const projects = path.join(base, "home", "Projects");
+    const repo = path.join(projects, "alpha");
+    fs.mkdirSync(repo, { recursive: true });
+    fs.writeFileSync(path.join(repo, "README.md"), "# alpha\n");
+    const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
+    git("init", "--quiet", "-b", "main");
+    git("add", "-A");
+    git("commit", "--quiet", "-m", "first");
+    writeConfig({ coding_agent_default_directory: projects });
+    installHarness("printf 'a\\nb\\n' > \"$PWD/work.txt\"; git add -A && git -c user.name=t -c user.email=t@example.com commit -qm 'add work'");
+    const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+    const pack = await completePack(started.id);
+    expectEverySectionAccountedFor(pack);
+    expect(pack.diff).toMatchObject({ status: "present", files: [{ path: "work.txt", added: 2, removed: 0 }], totals: { files: 1, added: 2, removed: 0, commits: 1 }, commits: [expect.objectContaining({ subject: "add work" })] });
+    // Not a file anyone looks at on a screen: no screenshots to take.
+    expect(pack.screens).toMatchObject({ status: "not_applicable", reason: "no file the run changed shows on a screen" });
+    expect(pack.custom).toMatchObject({ status: "not_applicable", reason: "the project set no proof command" });
+  });
+});
+
+describe("a team's worker", () => {
+  it("leaves its complete pack at its settle, before its team is woken: no finish steps of its own", async () => {
+    installHarness("echo hi > \"$PWD/part.txt\"");
+    const started = await lib.startRun({ task: "do t1", projectId: "site", source: "owner", team: { id: "team-abc12345", role: "worker", taskId: "t1" } });
+    const settled = await lib.waitForRun(started.id, 30_000);
+    expect(settled?.status).toBe("completed");
+    // Written before the wake: there the moment a waiter hears the run finished.
+    const pack = readPack(started.id)!;
+    expect(pack).toMatchObject({ runId: started.id, complete: true });
+    expectEverySectionAccountedFor(pack);
+    expect(pack.finishSteps).toMatchObject({ status: "not_applicable", reason: expect.stringContaining("team") });
+    expect(pack.custom).toMatchObject({ status: "present", exitCode: 0, output: "proved here", files: ["proof-file-result.txt"] });
+    expect(fs.existsSync(path.join(evidenceDir(started.id), "proof-pack.md"))).toBe(true);
+  });
+});
+
+describe("a run a restart cut short in its finish steps", () => {
+  it("gets its pack from its record: the proof command is not run, and says why", async () => {
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    await completePack(started.id);
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    await lib._resetCodingAgentStateForTests();
+    const runs = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    fs.writeFileSync(runsFile, JSON.stringify(runs.map((r) => (r.id === started.id ? {
+      ...r,
+      status: "finishing",
+      finishSteps: { verdict: "passed", checkedAt: 1, steps: [{ ...STEP, result: "not_judged", reason: "not run yet", durationMs: 0, output: "" }] },
+    } : r))));
+    fs.rmSync(path.join(evidenceDir(started.id), "proof-pack.json"));
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    const pack = await completePack(started.id);
+    expectEverySectionAccountedFor(pack);
+    expect(pack.finishSteps.steps).toEqual([expect.objectContaining({ result: "not_judged", reason: "not run: the web server restarted while the finish steps ran" })]);
+    expect(pack.custom).toMatchObject({ status: "missing", reason: expect.stringContaining("web server restarted") });
+  });
+
+  it("completes a pack a restart left not complete", async () => {
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const done = await completePack(started.id);
+    await lib._resetCodingAgentStateForTests();
+    // What the box had written when it went: the settle's pack, the chain not over.
+    fs.writeFileSync(path.join(evidenceDir(started.id), "proof-pack.json"), JSON.stringify({ ...done, complete: false, reason: "the run's chain is still going" }));
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    const pack = await completePack(started.id);
+    expectEverySectionAccountedFor(pack);
+    expect(pack.custom).toMatchObject({ status: "missing", reason: expect.stringContaining("before the run's chain was over") });
+  });
+});

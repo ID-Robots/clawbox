@@ -456,6 +456,8 @@ import {
 import { acceptanceDraftPath, addCheckCheckout, addCheckCopy, askAcceptanceRound, readAcceptanceDraft, removeCheckCheckout } from "@/lib/coding-acceptance-check";
 import { failedSteps, FINISH_STEP_PENDING_REASON, finishStepsRecord, parseFinishStepsRecord, type FinishStepOutcome, type FinishStepPlan, type FinishStepsRecord } from "@/lib/coding-finish-steps";
 import { FINISH_STEPS_CONFIG_KEY, MAX_FINISH_ROUNDS, projectFinishStepsPlan, readFinishStepsSwitch, runFinishSteps, takeFinishRound } from "@/lib/coding-finish-steps-run";
+import { withProofSection, type ProofAbsent } from "@/lib/coding-proof-pack";
+import { collectProofPack, publicProofSections, readProofPack, writeProofPack, type CaptureScreens, type ProofPackHeavy } from "@/lib/coding-proof-pack-run";
 import { commitRunWork, headCommitShort, lastCommit, type LastCommit, newestCommitSince } from "@/lib/coding-git";
 import { healWorktreePaths } from "@/lib/coding-worktree-heal";
 import {
@@ -6461,6 +6463,8 @@ export async function reconcileAfterRestart(): Promise<number> {
       // handle to watch it by — but its worktree is left exactly as it is,
       // never merged or removed under a run that may still be working in it.
       if (scopeUnknown) store.keepTrees.add(run.id);
+      // Its proof pack is built from the record: nothing is run on a restart's word.
+      proofAfterRestart.add(run.id);
       settleLostRun(run, tools);
       repaired += 1;
       changed = true;
@@ -6475,6 +6479,8 @@ export async function reconcileAfterRestart(): Promise<number> {
   }
   reconcileAcceptanceChecks();
   for (const id of cutFinishing) trackSettleWork(resumeCutFinishing(id), id);
+  // The proof packs a restart left not complete, once the chains still going are known.
+  trackSettleWork(finishProofPacksAfterRestart(new Set(cutFinishing)));
   return repaired;
 }
 
@@ -6522,6 +6528,8 @@ async function resumeCutFinishing(id: string): Promise<void> {
     runsInFinishSteps.delete(id);
     return;
   }
+  // Its proof pack, complete from the record: nothing more is run for it.
+  await writeRunProofPack(run, { complete: true, ended: null, heavy: PROOF_RESTART_FINISHING, secrets: [] });
   const confirmed = await stopFinishStepScopes(run.id);
   // A Stop on disk, from before the restart or during this (stopRun).
   const why = run.progress.includes(RUNNER_STEP.stopRequested) ? STOPPED_UNMERGED : RESTART_UNMERGED;
@@ -8434,7 +8442,7 @@ export function buildRunArgs(given: RunArgsOptions): string[] {
  * outside the project folder). Such a run gets the box-scoped entries
  * alone; it is not a project, so no project's secrets are its own.
  */
-async function projectScopeFor(run: Pick<CodingRun, "projectId" | "directory">): Promise<string | null> {
+export async function projectScopeFor(run: Pick<CodingRun, "projectId" | "directory">): Promise<string | null> {
   if (typeof run.projectId === "string" && run.projectId) return run.projectId;
   if (typeof run.directory !== "string" || !run.directory) return null;
   const folders = await readProjectFolders();
@@ -11001,6 +11009,180 @@ function startProjectIcon(run: CodingRun): void {
   });
 }
 
+// ─── The proof pack (src/lib/coding-proof-pack.ts) ───────────────────────────
+
+/**
+ * What takes a proof pack's screenshots: none on this box yet, so a pack
+ * whose run changed a page says its screenshots are missing, and why.
+ */
+const PROOF_SCREENS: CaptureScreens | null = null;
+
+/**
+ * The owner's secret values as a run's settle carried them, kept until the
+ * pack its chain ends with is written: the proof command's output is scrubbed
+ * with them (the run's own redaction table is dropped at its settle).
+ */
+const proofScrub = new Map<string, readonly RunSecret[]>();
+/** Runs the boot sweep settled as lost: their packs are built from the record, without the proof command and screenshots. */
+const proofAfterRestart = new Set<string>();
+
+const PROOF_PENDING_REASON = "the run's chain (its review pass, acceptance checks and pull request) is still going; the box completes the pack once it is over";
+const PROOF_NOT_YET: ProofAbsent = { status: "missing", reason: "not taken yet: the box takes it once the run's chain is over" };
+const PROOF_RESTART: ProofAbsent = { status: "missing", reason: "not taken: the web server restarted while the run was working" };
+const PROOF_RESTART_FINISHING: ProofAbsent = { status: "missing", reason: "not taken: the web server restarted while the run's finish steps ran" };
+const PROOF_RESTART_CHAIN: ProofAbsent = { status: "missing", reason: "not taken: the web server restarted before the run's chain was over" };
+
+/** Does this run's chain end with a pack of its own (settleChainProofPack) — a single run, or a team's planner? */
+function proofChainOrigin(run: CodingRun): boolean {
+  return !(run.team && run.team.role !== "planner") && run.reviewOf === null && run.reviewLoopOf === null && run.acceptanceOf === null;
+}
+
+/** Why a run has no finish-step record; null when it has one. */
+async function proofFinishStepsAbsent(run: CodingRun, ended: "stop" | "pause" | null): Promise<ProofAbsent | null> {
+  if (run.finishSteps) return null;
+  const na = (reason: string): ProofAbsent => ({ status: "not_applicable", reason });
+  if (run.team) return na("a team's runs have no finish steps of their own: the team checks its merged work");
+  if (run.reviewOf !== null) return na(`a review pass is judged with the run it reviewed (${run.reviewOf})`);
+  if (run.reviewLoopOf !== null) return na("a review round on a pull request has no finish steps of its own");
+  if (run.acceptanceOf !== null) return na("an acceptance checker changes nothing");
+  if (run.readOnly) return na("a read-only run changes nothing");
+  if (run.multiFolder) return na("finish steps do not run for a multi-folder run");
+  if (ended === "stop") return na("the owner stopped the run");
+  if (run.status !== "completed") return na(`finish steps run only for a run that completed; this one ended ${run.status}`);
+  if (run.filesTouched.length === 0 && run.commit === null) return na("the run changed nothing to check");
+  if (!(await readFinishStepsSwitch().catch(() => true))) return na("the owner switched finish steps off");
+  return na("the box found no finish steps for this project");
+}
+
+/** Why the proof command and the screenshots are not taken for this run; null when they are. */
+function proofHeavyAbsent(run: CodingRun, ended: "stop" | "pause" | null): ProofAbsent | null {
+  if (proofAfterRestart.has(run.id)) return PROOF_RESTART;
+  if (run.acceptanceOf !== null) return { status: "not_applicable", reason: "an acceptance checker changes nothing" };
+  if (run.readOnly) return { status: "not_applicable", reason: "a read-only run changes nothing" };
+  if (ended === "stop") return { status: "not_applicable", reason: "the owner stopped the run" };
+  if (run.status !== "completed") return { status: "not_applicable", reason: `taken only for a run that completed; this one ended ${run.status}` };
+  return null;
+}
+
+/**
+ * Gather one run's pack and write it to its evidence folder. `heavy`: why the
+ * proof command and the screenshots are not taken this time, or null to take
+ * them where the run allows. Never throws: a pack that could not be written
+ * is logged, and the run settles as it would have without it.
+ */
+async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reason?: string | null; ended: "stop" | "pause" | null; heavy: ProofAbsent | null; secrets: readonly RunSecret[] }): Promise<void> {
+  try {
+    const heavy: ProofPackHeavy | ProofAbsent = opts.heavy ?? proofHeavyAbsent(run, opts.ended) ?? {
+      sandbox: () => finishStepsSandbox(run),
+      scrub: (text: string) => redactSecrets(redactForRun(run.id, text), opts.secrets),
+      previewScript: previewScriptPath(),
+      captureScreens: PROOF_SCREENS,
+    };
+    const checker = run.acceptanceOf !== null;
+    const pack = await collectProofPack(run, {
+      complete: opts.complete,
+      reason: opts.reason ?? null,
+      project: await projectScopeFor(run).catch(() => null),
+      finishSteps: await proofFinishStepsAbsent(run, opts.ended),
+      acceptance: checker ? { status: "not_applicable", reason: `an acceptance checker's answer is on the run it checked (${run.acceptanceOf})` } : null,
+      diff: checker || run.readOnly ? { status: "not_applicable", reason: checker ? "an acceptance checker changes nothing" : "a read-only run changes nothing" } : null,
+      heavy,
+    });
+    writeProofPack(pack);
+  } catch (err) {
+    console.error(`[coding-agent] ${run.id}: the proof pack could not be written:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * The pack a run's settle writes (finishRun), before anyone is told it
+ * finished. A team's run, a review pass, a review round and a checker are
+ * complete here — nothing of theirs comes back for it. A chain's origin gets
+ * what is known now; the proof command and the screenshots wait for the end
+ * of its chain (settleChainProofPack), which completes it.
+ */
+async function settleProofPack(run: CodingRun, ended: "stop" | "pause" | null, secrets: readonly RunSecret[]): Promise<void> {
+  if (proofChainOrigin(run)) {
+    proofScrub.set(run.id, secrets);
+    await writeRunProofPack(run, { complete: false, reason: PROOF_PENDING_REASON, ended, heavy: proofHeavyAbsent(run, ended) ?? PROOF_NOT_YET, secrets });
+    return;
+  }
+  if (run.reviewOf !== null) {
+    // Its origin's pack is scrubbed with these too: the pass worked in the same folder.
+    proofScrub.set(run.id, secrets);
+    await writeRunProofPack(run, { complete: true, ended, heavy: { status: "not_applicable", reason: `taken once, for the run this pass reviewed (${run.reviewOf}): see its proof pack` }, secrets });
+    return;
+  }
+  if (run.reviewLoopOf !== null) {
+    await writeRunProofPack(run, { complete: true, ended, heavy: { status: "not_applicable", reason: `taken for the run whose pull request this round works on (${run.reviewLoopOf}): see its proof pack` }, secrets });
+    return;
+  }
+  // A team's worker, reviewer or lead, or an acceptance checker: complete now.
+  await writeRunProofPack(run, { complete: true, ended, heavy: null, secrets });
+  proofAfterRestart.delete(run.id);
+}
+
+/**
+ * The chain is over: its origin's COMPLETE pack, then the public part of it on
+ * the pull request, when there is one (refreshPrProof). Before the copies are
+ * settled: the proof command and the screenshots run in the run's folder. Not
+ * while a review pass, a checker or another attempt still works on it — that
+ * one's settle comes back here — and not for a pause.
+ */
+async function settleChainProofPack(from: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
+  if (ended === "pause" || from.reviewLoopOf !== null || from.acceptanceOf !== null || (from.team && from.team.role !== "planner")) return;
+  try {
+    const origin = loadRuns().find((r) => r.id === (from.reviewOf ?? from.id));
+    if (!origin || !isSettled(origin.status) || origin.acceptance?.state === "checking") return;
+    if (live.has(origin.id) || liveRunsIn(origin.directory).length > 0) return;
+    const secrets = [...(proofScrub.get(origin.id) ?? []), ...(from.id !== origin.id ? proofScrub.get(from.id) ?? [] : [])];
+    await writeRunProofPack(origin, { complete: true, ended, heavy: null, secrets });
+    proofScrub.delete(origin.id);
+    proofScrub.delete(from.id);
+    proofAfterRestart.delete(origin.id);
+    await refreshPrProof(origin);
+  } catch (err) {
+    console.error(`[coding-agent] ${from.id}: the chain's proof pack could not be completed:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * Bring an open pull request's proof block up to date with the complete pack.
+ * Only that block is touched; best effort — a body that could not be
+ * rewritten is logged, and the pull request is still a pull request.
+ */
+async function refreshPrProof(origin: CodingRun): Promise<void> {
+  const run = loadRuns().find((r) => r.id === origin.id) ?? origin;
+  const number = run.pr?.number;
+  if (typeof number !== "number") return;
+  const section = await publicProofFor(run);
+  try {
+    const updated = await updatePullRequestBody({
+      directory: fs.existsSync(run.directory) ? run.directory : run.worktree?.project ?? run.directory,
+      number,
+      rewrite: (body) => withProofSection(body, section),
+    });
+    if (!updated.ok) console.error(`[coding-agent] ${run.id} PR #${number} proof pack not updated: ${updated.detail}`);
+  } catch (err) {
+    console.error(`[coding-agent] ${run.id} PR #${number} proof pack not updated:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * The packs a restart left unfinished: a settled run whose chain is over (no
+ * review pass, checker or settle of its own still going) and whose pack still
+ * reads not complete is completed from its record, without the proof command
+ * and screenshots. `skip`: the runs the sweep handles itself. Never throws.
+ */
+async function finishProofPacksAfterRestart(skip: ReadonlySet<string>): Promise<void> {
+  for (const run of loadRuns()) {
+    if (skip.has(run.id) || !isSettled(run.status) || live.has(run.id) || runChainOpen(run.id)) continue;
+    const pack = readProofPack(run.id);
+    if (!pack || pack.complete) continue;
+    await writeRunProofPack(run, { complete: true, ended: null, heavy: PROOF_RESTART_CHAIN, secrets: [] });
+  }
+}
+
 /** After the commit and the wake: the project's assets, the review pass, the pull request. */
 async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
   // An acceptance checker ships nothing of its own: its settle is its answer,
@@ -11037,6 +11219,9 @@ async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Pr
   // that finds the tree idle and decides what becomes of it. The owner's
   // Stop goes with it: a run stopped during its finish steps reads
   // `completed`, and its branch still stays unmerged (TASK-3760).
+  // The chain's complete proof pack first: its proof command and screenshots
+  // run in this very tree.
+  await settleChainProofPack(from, ended);
   await settleRunCopies(from, ended === "stop" ? STOPPED_UNMERGED : null);
 }
 
@@ -11295,7 +11480,7 @@ async function maybeOpenPullRequest(finished: CodingRun, ended: "stop" | "pause"
         branch: prBranch,
         base: prBase,
         title: pullRequestTitle(origin.task, { hostNames: boxHostNames() }),
-        body: prBody(origin, finished, taskMode),
+        body: prBody(origin, finished, taskMode, await publicProofFor(origin)),
         // A draft until its checks pass: the watcher readies it then, and that
         // is when CodeRabbit gives the one review it gives a pull request.
         draft: true,
@@ -11415,7 +11600,7 @@ async function openFolderPullRequests(origin: CodingRun, finished: CodingRun, en
     } else {
       // The body names THIS repository's commit, not the first one the run made anywhere.
       const commit = fs.existsSync(f.path) ? (await headCommitShort(f.path)) ?? f.commit : f.commit;
-      const body = prBody({ ...origin, commit }, finished, taskMode);
+      const body = prBody({ ...origin, commit }, finished, taskMode, await publicProofFor(origin));
       const created = await openPullRequest({ directory: where(f), branch: f.branch, base: f.base, title, body, draft: false });
       if (!created.ok) {
         pushProgress(origin, RUNNER_STEP.folderNoPullRequest(f.name, created.detail));
@@ -11585,7 +11770,7 @@ function firstLineOf(task: string): string {
  * owner's paths, addresses, names or tokens (TASK-1366). `origin.task` itself
  * is not touched — it is what the run was given and what its page shows.
  */
-function prBody(origin: CodingRun, last: CodingRun, taskMode: PrBodyTaskMode): string {
+function prBody(origin: CodingRun, last: CodingRun, taskMode: PrBodyTaskMode, proof: string | null = null): string {
   const hostNames = boxHostNames();
   const body = composePullRequestBody({
     task: origin.task,
@@ -11601,7 +11786,15 @@ function prBody(origin: CodingRun, last: CodingRun, taskMode: PrBodyTaskMode): s
   // descriptions are the run's own words about its pages, and a page served on
   // the LAN is described by its address — so they are redacted too.
   const evidence = visualEvidenceSection(last, origin);
-  return withEvidenceSection(body, evidence === null ? null : redactForGitHub(evidence));
+  // The public part of the run's proof pack as it stands (publicProofFor):
+  // refreshed once the chain is over (refreshPrProof).
+  return withProofSection(withEvidenceSection(body, evidence === null ? null : redactForGitHub(evidence)), proof);
+}
+
+/** The public part of a run's proof pack as its project publishes it, ready for GitHub; null for none. */
+async function publicProofFor(run: CodingRun): Promise<string | null> {
+  const [section] = await publicProofSections([run.id], await projectScopeFor(run).catch(() => null));
+  return section ?? null;
 }
 
 /**
@@ -13667,6 +13860,7 @@ function startDraftRound(origin: CodingRun, finished: CodingRun, review: "skippe
 async function continueAcceptanceChain(finished: CodingRun, review: "skipped" | "refused", judged: DeliverableVerdict | null = null): Promise<void> {
   await maybeOpenPullRequest(finished, null, review);
   await enforceDeliverable(finished, null, review, judged);
+  await settleChainProofPack(finished, null);
   await settleRunCopies(finished);
 }
 
@@ -13906,6 +14100,7 @@ async function giveUpOnChecks(origin: CodingRun, finished: CodingRun, failed: Re
   if (!origin.team && !origin.reviewLoopOf && !origin.fixRounds?.stop && failed.some((f) => f.id === DELIVERABLE_CHECK_ID)) {
     openDecision(deliverableDecision({ runId: origin.id, projectId: origin.projectId, attempts: origin.attempts.length }));
   }
+  await settleChainProofPack(finished, null);
   await settleRunCopies(finished);
 }
 
@@ -15581,6 +15776,11 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
         const pruned = await pruneArtifacts(run.id);
         if (pruned.length > 0) pushProgress(run, RUNNER_STEP.evidencePruned(prunedPaths(pruned)));
       }
+      // The proof pack, before anyone is told the run finished: a team's run
+      // is complete here (its copy goes the moment its team is woken); a
+      // chain's origin gets what is known now, and its complete pack once the
+      // chain is over (settleChainProofPack). Not for a pause: it is not over.
+      if (settled !== "paused") await settleProofPack(run, state.endRequested, Object.entries(carriedSecrets ?? {}).map(([name, value]) => ({ name, value })));
       pushProgress(run, settled === "paused" ? RUNNER_STEP.paused : RUNNER_STEP.finished(settled));
       persist(true);
     } finally {
@@ -19328,6 +19528,8 @@ function endEveryLiveRun(): ChildProcess[] {
   transitions.clear();
   runSecretEnv.clear();
   acceptanceScrub.clear();
+  proofScrub.clear();
+  proofAfterRestart.clear();
   fixRoundUnstarted.clear();
   draftRoundUnstarted.clear();
   runMcpPlan.clear();
