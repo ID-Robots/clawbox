@@ -250,6 +250,16 @@ export async function POST(request: Request) {
       ...(body.fixCi === true ? { fixCi: true } : {}),
     });
     if (chatOrigin && run.id !== runId) recordRunChatOrigin(run.id, chatOrigin);
+    // The step this run is delegated, as that chat's progress card shows it
+    // once the delegating turn has written it: the run's finish ticks it
+    // (coding-run-progress-card.ts, TASK-3662). Only for the chat it is sure of.
+    if (chatOrigin?.sole) {
+      const ids = [run.id, ...(run.resumedFrom ? [run.resumedFrom] : [])];
+      const originSessionKey = chatOriginKey(chatOrigin.key);
+      void import("@/lib/coding-run-progress-card")
+        .then(({ noteDelegatedStep }) => noteDelegatedStep({ ids, originSessionKey, startedAt: Date.now() }))
+        .catch(() => { /* only the run-id link is left at the finish */ });
+    }
     // Every open desktop hears that a run began — the ROUTE says so, not the
     // MCP tool, so a run started from another device, the owner's own click
     // or the review pass shows up as a chat card within one poll. The

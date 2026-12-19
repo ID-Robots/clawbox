@@ -188,7 +188,27 @@ async function notifyTelegramUnlessOff(what: string, message: string): Promise<v
 export async function announceCodingAgent(run: CodingRun): Promise<void> {
   const message = buildAnnouncement(run);
   await notifyDesktop(run, message);
-  await Promise.all([notifyTelegramUnlessOff(run.id, message), notifyOriginChat(run)]);
+  await Promise.all([notifyTelegramUnlessOff(run.id, message), notifyOriginChat(run), tickRunStep(run)]);
+}
+
+/**
+ * The run's step on the progress card of the chat that delegated it, ticked
+ * by the box the moment the run is known to be done (TASK-3662, TASK-3512) —
+ * not after the settle wait and the assistant's turn the chat leg needs. Only
+ * a run a chat asked for; never throws.
+ */
+async function tickRunStep(run: CodingRun): Promise<void> {
+  if (!run.originSessionKey) return;
+  // What `unfinishedWarnings` tells the assistant not to report as done is not ticked either.
+  const done = run.status === "completed"
+    && !(run.deliverable && run.deliverableCheck && !run.deliverableCheck.ok)
+    && !(run.progress ?? []).some((line) => line.startsWith(ENDED_WITH_LIVE_WORK));
+  try {
+    const { tickDelegatedStepOnCard } = await import("@/lib/coding-run-progress-card");
+    await tickDelegatedStepOnCard({ ids: [run.id, ...(run.resumedFrom ? [run.resumedFrom] : [])], originSessionKey: run.originSessionKey, startedAt: run.startedAt, completed: done });
+  } catch (err) {
+    console.warn(`[coding-agent] could not tick ${run.id}'s step on the progress card:`, err instanceof Error ? err.message : err);
+  }
 }
 
 /**
@@ -197,11 +217,13 @@ export async function announceCodingAgent(run: CodingRun): Promise<void> {
  * queued start that could not spawn (coding-agent.ts). They sent no card and no
  * Telegram before this leg existed and send none now — each is the owner's own
  * gesture or shows on the run's page — but the chat that asked for the run was
- * told "started" or "queued", and would otherwise say so until asked. Never
- * throws; `void` it like {@link announceCodingAgent}.
+ * told "started" or "queued", and would otherwise say so until asked. None of
+ * them completed the run: its step note is marked ended, so it no longer holds
+ * that step for the chat — not for a pause, which is no ending.
+ * Never throws; `void` it like {@link announceCodingAgent}.
  */
 export async function announceCodingRunToChat(run: CodingRun): Promise<void> {
-  await notifyOriginChat(run);
+  await Promise.all([notifyOriginChat(run), run.status === "paused" ? undefined : tickRunStep(run)]);
 }
 
 // ── The chat that started the run ────────────────────────────────────────────

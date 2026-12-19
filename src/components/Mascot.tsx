@@ -324,7 +324,7 @@ function animationMs(a: Animation): number {
   return typeof a.currentTime === 'number' ? a.currentTime : 0
 }
 
-function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset }: { onTap?: (x?: number) => void; frozen?: boolean; thinking?: boolean; onPositionChange?: (x: number) => void; rightInset?: number } = {}) {
+function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, leftInset }: { onTap?: (x?: number) => void; frozen?: boolean; thinking?: boolean; onPositionChange?: (x: number) => void; rightInset?: number; leftInset?: number } = {}) {
   const { locale, localeResolved } = useT()
   const tr = useTr()
   // The verb at the thinking dots, picked once per thinking episode so it
@@ -1996,26 +1996,30 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset }
   // panel has a higher z-index, so anything under it is hidden. If the crab
   // would sit behind the panel, glide it into view. When the panel closes
   // (inset back to 0) we leave the crab where it is — no snapping.
+  // A chat docked to the LEFT (leftInset) is the same rule mirrored: the crab
+  // stays to the panel's right.
   useEffect(() => {
     const inset = rightInset ?? 0
-    if (inset <= 0) return
-    // The docked chat sits at the main monitor's right edge.
+    const insetLeft = leftInset ?? 0
+    if (inset <= 0 && insetLeft <= 0) return
+    // The docked chat sits at the main monitor's right (or left) edge.
     const vw = stage().w
     // Half the body — a pet's is narrower than the crab's.
     const HALF = (pet ? PET_BODY_PX : CRAB_BODY_PX) / 2
     const GAP = 24       // breathing room between mascot and panel edge
-    const maxCenterPx = vw - inset - GAP - HALF
     // Clamped into the lane rather than to a bare 5vw floor, so a wide chat
-    // panel cannot push the mascot past the left end of the bar it stands on.
+    // panel cannot push the mascot past the end of the bar it stands on.
     const lane = walkRangeRef.current
-    const maxXvw = Math.max(lane.min, Math.min(lane.max, (maxCenterPx / vw) * 100))
+    const inLane = (centerPx: number) => Math.max(lane.min, Math.min(lane.max, (centerPx / vw) * 100))
 
     const startCrab = xRef.current
-    const targetCrab = Math.min(startCrab, maxXvw)
-    if (targetCrab >= startCrab) return
+    const targetCrab = inset > 0
+      ? Math.min(startCrab, inLane(vw - inset - GAP - HALF))
+      : Math.max(startCrab, inLane(insetLeft + GAP + HALF))
+    if (targetCrab === startCrab) return
 
-    // Face left as it retreats from the panel so the walk reads naturally.
-    setFacingDirect('left')
+    // Face away from the panel as it retreats so the walk reads naturally.
+    setFacingDirect(inset > 0 ? 'left' : 'right')
     let raf = 0
     const t0 = performance.now()
     const dur = 520
@@ -2028,7 +2032,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset }
     }
     raf = requestAnimationFrame(step)
     return () => { if (raf) cancelAnimationFrame(raf) }
-  }, [rightInset, pet, updateCrabPos, setFacingDirect])
+  }, [rightInset, leftInset, pet, updateCrabPos, setFacingDirect])
 
   // Listen for show/hide mascot events from desktop context menu
   useEffect(() => {

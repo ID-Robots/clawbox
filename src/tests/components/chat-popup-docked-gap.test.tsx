@@ -136,6 +136,54 @@ describe("under the kiosk bar", () => {
   });
 });
 
+describe("docked to the left (TASK-3648)", () => {
+  it("docks against the left edge with the same gap, and tells the desktop the side and the width", async () => {
+    const onPanelModeChange = vi.fn();
+    const onDockSideChange = vi.fn();
+    const props = { isOpen: true, onClose: () => {}, onPanelModeChange, onDockSideChange };
+    const { rerender } = render(<ChatPopup {...props} />);
+    fireEvent.click(await screen.findByTitle("Dock to left"));
+    expect(onDockSideChange).toHaveBeenCalledWith("left");
+    expect(onPanelModeChange).toHaveBeenCalledWith(DEFAULT_PANEL_WIDTH);
+
+    // The desktop owns the side and hands it back.
+    rerender(<ChatPopup {...props} dockSide="left" />);
+    const el = screen.getByTestId("chat-popup");
+    expect(el.style.left).toBe(`${DESKTOP_GAP}px`);
+    expect(el.style.right).toBe("");
+    expect(el.style.top).toBe(`${DESKTOP_GAP}px`);
+    expect(el.style.width).toBe(`${DEFAULT_PANEL_WIDTH}px`);
+    // Docked, one button undocks it, from either side.
+    expect(screen.queryByTitle("Dock to left")).toBeNull();
+    fireEvent.click(screen.getByTitle("Undock panel"));
+    expect(onPanelModeChange).toHaveBeenLastCalledWith(0);
+    expect(screen.getByTestId("chat-popup").style.left).not.toBe(`${DESKTOP_GAP}px`);
+  });
+
+  it("Dock to right still docks on the right", async () => {
+    const onDockSideChange = vi.fn();
+    render(<ChatPopup isOpen onClose={() => {}} onDockSideChange={onDockSideChange} />);
+    fireEvent.click(await screen.findByTitle("Dock to right"));
+    expect(onDockSideChange).toHaveBeenCalledWith("right");
+    expect(screen.getByTestId("chat-popup").style.right).toBe(`${DESKTOP_GAP}px`);
+  });
+
+  it("is resized from its right edge, the one facing the desktop: dragging it right widens the panel", () => {
+    const onPanelModeChange = vi.fn();
+    render(<ChatPopup isOpen onClose={() => {}} initialPanelWidth={DEFAULT_PANEL_WIDTH} dockSide="left" onPanelModeChange={onPanelModeChange} />);
+    const popup = screen.getByTestId("chat-popup");
+    vi.spyOn(popup, "getBoundingClientRect").mockReturnValue({ width: DEFAULT_PANEL_WIDTH } as DOMRect);
+    const handle = screen.getByTestId("chat-panel-resize");
+    expect(handle.className).toContain("right-0");
+    expect(handle.className).not.toContain("left-0");
+
+    fireEvent.mouseDown(handle, { clientX: 432 });
+    fireEvent.mouseMove(window, { clientX: 482 });
+    fireEvent.mouseUp(window, { clientX: 482 });
+    expect(onPanelModeChange).toHaveBeenLastCalledWith(DEFAULT_PANEL_WIDTH + 50);
+  });
+});
+
 /**
  * The tablet (TASK-3705): the chat is always the side panel docked beside the
  * desktop, at the layout's width. That dock is the layout's, not the owner's —

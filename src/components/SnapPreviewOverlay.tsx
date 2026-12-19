@@ -8,9 +8,9 @@ import { getSnapRect, type SnapZone } from "@/lib/window-snap";
  * the window on; the main monitor without it, the viewport with one screen.
  */
 export default function SnapPreviewOverlay(
-  { zone, rightInset = 0, at }: { zone: SnapZone; rightInset?: number; at?: { x: number; y: number } },
+  { zone, rightInset = 0, leftInset = 0, at }: { zone: SnapZone; rightInset?: number; leftInset?: number; at?: { x: number; y: number } },
 ) {
-  const rect = getSnapRect(zone, rightInset, at);
+  const rect = getSnapRect(zone, rightInset, at, leftInset);
   if (!rect) return null;
   return (
     <div
