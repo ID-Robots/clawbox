@@ -305,8 +305,8 @@ async function holdsFiles(folder: string): Promise<boolean> {
  * The files and folders that exist which a task names by path, absolute or `~/…` (the account's home):
  * quoted whole, spaces and all, and unquoted with the rest of its line up to each later space or comma, kept
  * exactly as written (`~/Private Documents/pay  roll.csv`) and with its runs of spaces made one, each length
- * that exists. A longer one is looked for only while its folder (up to its last `/`) exists, so the work grows
- * with the task's length, not its square.
+ * that exists. A longer one is looked for only while its folder (up to its last `/`) exists, and the line's
+ * spaces are read only that far, so the lookups grow with the task's length, not its square.
  */
 async function pathsNamedInTask(task: string): Promise<string[]> {
   const home = os.homedir();
@@ -319,10 +319,16 @@ async function pathsNamedInTask(task: string): Promise<string[]> {
   };
   const raws = [...task.matchAll(/(["'`])((?:~\/|\/)[^"'`\n]+?)\1/g)].map((m) => m[2]);
   for (const m of task.matchAll(/(?:~\/|\/)[^\s"'`<>()[\]{},;]+/g)) {
-    const line = task.slice(m.index ?? 0).split("\n")[0];
-    const ends = new Set([m[0].length, ...[...line.matchAll(/\s+|["'`<>()[\]{},;]/g)].map((w) => w.index ?? 0), line.length]);
-    for (const end of ends) {
-      if (end < m[0].length) continue;
+    const line = task.slice(m.index ?? 0).split("\n", 1)[0];
+    const ends = function* () {
+      yield m[0].length;
+      for (const w of line.matchAll(/\s+|["'`<>()[\]{},;]/g)) yield w.index ?? 0;
+      yield line.length;
+    };
+    let last = m[0].length - 1;
+    for (const end of ends()) {
+      if (end <= last) continue;
+      last = end;
       const forms = [...new Set([line.slice(0, end), line.slice(0, end).replace(/ {2,}/g, " ")])];
       const alive = [];
       for (const form of forms) if (await inFolder(form)) alive.push(form);
