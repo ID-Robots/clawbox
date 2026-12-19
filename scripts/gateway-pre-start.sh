@@ -8804,6 +8804,52 @@ update_owns_box() {
   grep -Eq '"update_in_progress"[[:space:]]*:[[:space:]]*true' "$store" && return 0
   grep -Eq '"update_needs_continuation"[[:space:]]*:[[:space:]]*"[^"]+"' "$store"
 }
+# --- rebuild the memory index while nothing owns it -------------------------
+# A write that changes the embedding identity leaves the existing index foreign
+# and search fail-closed, and the rebuild needs exclusive offline state: it can
+# only run here, in ExecStartPre, before the gateway starts. The detached
+# post-start helper can never own it — it tried three times on 2026-12-05,
+# failed three times, and left the marker set for a hand-run sudo rebuild.
+# A few minutes of slower boot, once, beats a box whose memory search answers
+# nothing until someone notices. TimeoutStartSec is raised by drop-in 30-memory-reindex.conf.
+MEMORY_STATE="$CLAWBOX_ROOT/data/local-embeddings.state"
+MEMORY_REINDEX_LOG="$CLAWBOX_ROOT/data/memory-reindex.log"
+if [ -f "$MEMORY_STATE" ] && ! update_owns_box && grep -Eq '^reindex_pending=1$' "$MEMORY_STATE"; then
+  # systemd's TimeoutStartSec is the whole ExecStartPre's budget, not this
+  # step's, and both installers raise it to 30 min for a pending rebuild. The
+  # steps before this one have already spent part of it — the start-guard can
+  # take about 8 min — so the rebuild gets what is left, less 5 min held back
+  # for the remaining pre-start housekeeping and the kill window. A fixed 25 min
+  # would run past the deadline after a late start, and systemd SIGKILLs the
+  # pre-start then before `timeout` can return 124 to the warn-and-continue
+  # path. `-k` bounds the kill window itself: the CLI drains admitted rebuild
+  # work on SIGTERM and could otherwise outlive the whole budget.
+  _mr_unit_s="${CLAWBOX_MEMORY_REINDEX_UNIT_S:-1800}"
+  [[ "$_mr_unit_s" =~ ^[0-9]+$ ]] || _mr_unit_s=1800
+  _mr_margin_s=300
+  "${CLAWBOX_ELAPSED:-:}"
+  _mr_elapsed_s="${CLAWBOX_PRESTART_ELAPSED_S:-0}"
+  [[ "$_mr_elapsed_s" =~ ^[0-9]+$ ]] || _mr_elapsed_s=0
+  _mr_timeout_s=$(( _mr_unit_s - _mr_margin_s - _mr_elapsed_s ))
+  if [ "$_mr_timeout_s" -lt 60 ]; then
+    echo "  WARN: memory index rebuild owed, but only ${_mr_timeout_s}s of the start budget is left; memory search stays fail-closed until the next attempt (log: $MEMORY_REINDEX_LOG)"
+  else
+    echo "  memory index rebuild owed: rebuilding before the gateway takes state (timeout ${_mr_timeout_s}s, log: $MEMORY_REINDEX_LOG)"
+    if timeout -k 5 "$_mr_timeout_s" "$OPENCLAW_BIN" memory index --force >>"$MEMORY_REINDEX_LOG" 2>&1; then
+      # Known, deferred race: the marker carries no embedding identity and
+      # this clears it without the helper's lock, so an ensure-local-embeddings
+      # run that recorded pending under its lock and is waiting for this gateway
+      # can write the new config after this rebuild and skip repair (see the
+      # 2026-12-13 comment on this PR). Operator recovery: put reindex_pending=1
+      # back in data/local-embeddings.state and restart the gateway; this block
+      # rebuilds for the identity now configured.
+      sed -i 's/^reindex_pending=.*/reindex_pending=0/' "$MEMORY_STATE" 2>/dev/null || true
+      echo "  memory index rebuilt"
+    else
+      echo "  WARN: memory index rebuild failed; memory search stays fail-closed until the next attempt (log: $MEMORY_REINDEX_LOG)"
+    fi
+  fi
+fi
 LOCAL_EMBEDDINGS="$SCRIPT_DIR/ensure-local-embeddings.sh"
 LOCAL_EMBEDDINGS_LOG="$CLAWBOX_ROOT/data/local-embeddings.log"
 if update_owns_box; then
