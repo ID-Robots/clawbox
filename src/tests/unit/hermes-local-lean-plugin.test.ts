@@ -157,8 +157,14 @@ d("Hermes clawbox_local_lean middleware — which calls are lean", () => {
         "print(json.dumps({'sections': ctx.sections, 'old': old.kinds}, ensure_ascii=False))",
       ].join("\n"),
     );
-    const agents = CLAWBOX_AGENTS_SECTIONS.find((s) => s.heading === "## Apps on this ClawBox");
-    expect(out.sections).toEqual([["clawbox-apps", agents?.payload.trim()]]);
+    // The apps rule, then the app styles (TASK-3482): the two sections AGENTS.md gets on OpenClaw.
+    const agents = ["## Apps on this ClawBox", "## App styles on this ClawBox"]
+      .map((heading) => CLAWBOX_AGENTS_SECTIONS.find((s) => s.heading === heading)?.payload.trim());
+    expect(agents.every(Boolean)).toBe(true);
+    expect(out.sections).toEqual([["clawbox-apps", agents.join("\n\n")]]);
+    // Every app in one of the ClawBox app styles, the owner's named one first (TASK-3482).
+    expect(out.sections[0][1]).toContain("Every app uses one of the 20 ClawBox app styles");
+    expect(out.sections[0][1]).toContain("the style the owner names wins");
     // A Hermes without prompt sections still gets the lean middleware.
     expect(out.old).toEqual(["llm_request", "llm_execution"]);
   });

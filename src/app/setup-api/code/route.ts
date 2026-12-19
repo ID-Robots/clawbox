@@ -50,11 +50,11 @@ export async function POST(request: NextRequest) {
       // ── Project CRUD ──
 
       case "init": {
-        const { projectId, name, color, description, template } = body;
+        const { projectId, name, color, description, template, style } = body;
         if (!projectId || !validateProjectId(projectId)) return err("Invalid project ID");
         if (!name) return err("Project name required");
         // Also checked in initProject, before anything is written.
-        const meta = await initProject(projectId, name, { color, description, template });
+        const meta = await initProject(projectId, name, { color, description, template, style });
         // `path` is ABSOLUTE on purpose: whoever edits these files next (the
         // agent's own file tools, a terminal) has a different working directory
         // than this route, so a relative path resolves somewhere else entirely.

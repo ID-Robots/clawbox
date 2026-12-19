@@ -14,8 +14,28 @@ import { INSTALLED_APP_ID_RE, zBool, zConfirm, zEnumOf, zInstalledAppId, zInt, z
 import { builtInApps, desktopChromeAvailable, openedAppNotice, UNKNOWN_HARNESS_NOTE, type McpContext } from "../lib/context";
 import { HARNESS_ONLY_APP_IDS, isInstalledAppVisible } from "../../src/lib/desktop-app-editions";
 import type { InstalledHermesSkill } from "../../src/lib/hermes-skills";
+import { appStyleById, appStyleLabel, DEFAULT_APP_STYLE_ID, resolveAppStyleId, unknownAppStyleMessage } from "../../src/lib/app-styles";
 
 const UI_PICKUP_DELAY_MS = 2_500;
+
+/** The `style` argument of the app-making tools (src/lib/app-styles.ts). */
+const zAppStyle = (omitted: string) =>
+  zOptText(40, `App style id, e.g. "03-swiss-grid" (list in clawbox_context): owner's pick or best fit. ${omitted}`);
+
+/** The canonical id for what the agent passed, or a refusal that lists every id. */
+function appStyleArg(style: string): string {
+  const id = resolveAppStyleId(style);
+  if (!id) throw new ToolError("BAD_ARGUMENT", unknownAppStyleMessage(style), "Pass one of those ids as style, or leave style out for the default.");
+  return id;
+}
+
+/** The sentence an answer ends with: which style the app is in, and that there are others. */
+function appStyleSentence(id: string, defaulted: boolean): string {
+  const label = appStyleLabel(appStyleById(id)!);
+  return defaulted
+    ? ` No style was given, so the box used its default, ${label}. Tell the owner the app is in the ${label} style and that there are 20 ClawBox app styles to choose from.`
+    : ` It is in the ${label} style: tell the owner which style it is and that there are 20 ClawBox app styles to choose from.`;
+}
 
 /** The ids the box mints (src/lib/coding-agent.ts, coding-team-board.ts) — what `ui_open_app coding` may hand a window. */
 const CODING_RUN_ID_RE = /^run-[a-z0-9]{8}$/;
@@ -606,13 +626,14 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
 
   reg.tool(
     "webapp_create",
-    "Create a one-file web app on the ClawBox desktop from complete standalone HTML: use it for any page, landing page, form or small tool the user asks for, and send the link it returns. Never start your own web server or tunnel for this. Read clawbox_context first for the storage and styling rules.",
+    "Create a one-file web app on the ClawBox desktop from complete standalone HTML: use it for any page, landing page, form or small tool the user asks for, and send the link it returns. Never start your own web server or tunnel for this. Read clawbox_context first for the storage rules and the app styles; every app uses one (`style`).",
     {
       app_id: zSlug("Unique id, lowercase with hyphens, e.g. \"todo-list\""),
       name: zText(60, "Name shown under the desktop icon"),
       html: zText(400_000, "The complete HTML document"),
       color: zOptText(7, "Icon colour as a hex code, e.g. \"#f97316\""),
       open_after_create: zBool(true, "Open it on the desktop straight away."),
+      style: zAppStyle(`Omitted = ${DEFAULT_APP_STYLE_ID}.`),
     },
     { editions: ["openclaw", "hermes"], readOnly: false },
     async ({
@@ -621,11 +642,13 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
       html,
       color,
       open_after_create,
-    }: { app_id: string; name: string; html: string; color?: string; open_after_create: boolean }) => {
+      style,
+    }: { app_id: string; name: string; html: string; color?: string; open_after_create: boolean; style?: string }) => {
+      const styleId = style ? appStyleArg(style) : DEFAULT_APP_STYLE_ID;
       const iconColor = color && /^#[0-9a-fA-F]{6}$/.test(color) ? color : "#f97316";
       const saved = await apiPost<{ url?: string }>(
         "/setup-api/webapps",
-        { appId: app_id, html, name, color: iconColor },
+        { appId: app_id, html, name, color: iconColor, style: styleId },
         { timeoutMs: 30_000 },
       );
       const url = saved.url || `/setup-api/webapps?app=${app_id}`;
@@ -634,7 +657,7 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
         await new Promise((r) => setTimeout(r, UI_PICKUP_DELAY_MS));
         await pushUiAction({ type: "open_app", appId: `installed-${app_id}` });
       }
-      return text(`Created "${name}" on the desktop${open_after_create ? " and opened it" : ""}. Update it later with webapp_update using the id "${app_id}".`);
+      return text(`Created "${name}" on the desktop${open_after_create ? " and opened it" : ""}. Update it later with webapp_update using the id "${app_id}".${appStyleSentence(styleId, !style)}`);
     },
   );
 
@@ -649,11 +672,13 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
       // agent MINTS is a choice; refusing what the device made is a defect.)
       app_id: zInstalledAppId("The id you passed to webapp_create"),
       html: zText(400_000, "The complete replacement HTML"),
+      style: zAppStyle("Omitted = keeps its style."),
     },
     { editions: ["openclaw", "hermes"], readOnly: false },
-    async ({ app_id, html }: { app_id: string; html: string }) => {
-      await apiPost("/setup-api/webapps", { appId: app_id, html }, { timeoutMs: 30_000, rules: WEBAPP_RULES });
-      return text(`Updated the web app "${app_id}". The user may need to reopen its window to see the change.`);
+    async ({ app_id, html, style }: { app_id: string; html: string; style?: string }) => {
+      const styleId = style ? appStyleArg(style) : undefined;
+      await apiPost("/setup-api/webapps", { appId: app_id, html, ...(styleId ? { style: styleId } : {}) }, { timeoutMs: 30_000, rules: WEBAPP_RULES });
+      return text(`Updated the web app "${app_id}". The user may need to reopen its window to see the change.${styleId ? appStyleSentence(styleId, false) : ""}`);
     },
   );
 
@@ -688,17 +713,20 @@ export function registerDesktopTools(reg: Registrar, ctx: McpContext): void {
       name: zText(60, "Name shown under the desktop icon"),
       template: zEnumOf(["app", "blank"], "app = HTML, CSS and JS files. blank = one HTML file.").default("app"),
       color: zOptText(7, "Icon colour as a hex code"),
+      style: zAppStyle(`Omitted = ${DEFAULT_APP_STYLE_ID}.`),
     },
     { editions: ["openclaw", "hermes"], readOnly: false, maxChars: 3_000 },
-    async ({ project_id, name, template, color }: { project_id: string; name: string; template: string; color?: string }) => {
+    async ({ project_id, name, template, color, style }: { project_id: string; name: string; template: string; color?: string; style?: string }) => {
+      const styleId = style ? appStyleArg(style) : DEFAULT_APP_STYLE_ID;
       const iconColor = color && /^#[0-9a-fA-F]{6}$/.test(color) ? color : "#f97316";
-      const created = await codeApi<{ path?: string }>("init", { projectId: project_id, name, template, color: iconColor });
+      const created = await codeApi<{ path?: string }>("init", { projectId: project_id, name, template, color: iconColor, style: styleId });
       const files = await codeApi<{ files?: { name: string; type: string }[]; path?: string }>("file-list", { projectId: project_id });
       const dir = projectDirOf(project_id, created.path ?? files.path);
       const list = (files.files ?? []).map((f) => `  ${dir}/${f.name}${f.type === "directory" ? "/" : ""}`).join("\n");
       return text(
         `Created the project "${name}".\nIts files live in ${dir}/ — these are full paths, use them exactly as written:\n${list}\n`
-        + `Read and edit them with your own file tools at those absolute paths, then call code_project_build with the id "${project_id}".`,
+        + `Read and edit them with your own file tools at those absolute paths, then call code_project_build with the id "${project_id}".\n`
+        + `The CSS starts with the ${appStyleLabel(appStyleById(styleId)!)} style's fonts and variables: keep that block and write the app's CSS with its variables (rules: ${CLAWBOX_ROOT}/public/fonts/app-styles/${styleId}/style.md).${appStyleSentence(styleId, !style)}`,
       );
     },
   );

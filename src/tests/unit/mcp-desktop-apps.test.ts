@@ -393,3 +393,65 @@ describe("the edition gate has one copy", () => {
     ]);
   });
 });
+
+describe("the app-making tools put every app in a ClawBox app style (TASK-3482)", () => {
+  const harness = () => {
+    const h = captureRegistrar("openclaw");
+    registerDesktopTools(h.reg, ctx("openclaw"));
+    return h;
+  };
+  const postedStyle = (route: string) => {
+    const call = apiPost.mock.calls.find(([path]) => path === route);
+    return (call?.[1] as { style?: string } | undefined)?.style;
+  };
+
+  beforeEach(() => apiPost.mockClear());
+
+  it("uses the default style when none is named, and says so", async () => {
+    const out = await harness().call("webapp_create", { app_id: "habits", name: "Habits", html: "<html></html>", open_after_create: false });
+    expect(out.isError).toBe(false);
+    expect(postedStyle("/setup-api/webapps")).toBe("01-clawbox-signature");
+    if (!out.isError) {
+      expect(out.text).toContain("No style was given");
+      expect(out.text).toContain("01 ClawBox Signature (01-clawbox-signature)");
+      expect(out.text).toContain("20 ClawBox app styles");
+    }
+  });
+
+  it("takes the style the owner named, by id, number or name", async () => {
+    for (const style of ["03-swiss-grid", "03", "Swiss Grid", "swiss-grid"]) {
+      apiPost.mockClear();
+      const out = await harness().call("webapp_create", { app_id: "pomodoro", name: "Pomodoro", html: "<html></html>", open_after_create: false, style });
+      expect(postedStyle("/setup-api/webapps"), style).toBe("03-swiss-grid");
+      expect(out.isError ? "" : out.text).toContain("It is in the 03 Swiss Grid (03-swiss-grid) style");
+    }
+  });
+
+  it("refuses a style that is not one, naming every one that is, before anything is sent", async () => {
+    for (const tool of ["webapp_create", "webapp_update", "code_project_init"]) {
+      apiPost.mockClear();
+      const out = await harness().call(tool, { app_id: "x", project_id: "x", name: "X", html: "<html></html>", template: "app", open_after_create: false, style: "vaporwave" });
+      expect(out.isError, tool).toBe(true);
+      if (out.isError) {
+        expect(out.error.code).toBe("BAD_ARGUMENT");
+        expect(out.error.message).toContain('"vaporwave" is not a ClawBox app style');
+        expect(out.error.message).toContain("01-clawbox-signature");
+        expect(out.error.message).toContain("20-sunset-dark");
+      }
+      expect(apiPost).not.toHaveBeenCalled();
+    }
+  });
+
+  it("keeps an app's style on an update that names none, and scaffolds a project in one", async () => {
+    const h = harness();
+    await h.call("webapp_update", { app_id: "habits", html: "<html></html>" });
+    const update = apiPost.mock.calls.find(([path]) => path === "/setup-api/webapps");
+    expect(update?.[1]).toEqual({ appId: "habits", html: "<html></html>" });
+
+    apiPost.mockClear();
+    apiPost.mockResolvedValue({ path: "/home/clawbox/clawbox/data/code-projects/notes", files: [] });
+    const out = await h.call("code_project_init", { project_id: "notes", name: "Notes", template: "app", style: "18" });
+    expect(postedStyle("/setup-api/code")).toBe("18-paper-ink");
+    expect(out.isError ? "" : out.text).toContain("18 Paper & Ink (18-paper-ink)");
+  });
+});

@@ -116,6 +116,9 @@ export const CLAWBOX_AGENTS_SECTIONS: readonly ClawboxAgentsSection[] = [
       + "message.",
   ], "Appended the owner-questions rule to AGENTS.md"),
   section(appsRule.heading, appsRule.paragraphs, "Appended the apps rule to AGENTS.md"),
+  // A heading of its own (TASK-3482): a box that ran 4.5.0 has the apps section
+  // already, and a sentence added to it would never be appended there.
+  section(appsRule.styles.heading, appsRule.styles.paragraphs, "Appended the app-styles rule to AGENTS.md"),
   section("## 3D models on this ClawBox", [
     "A 3D model, a part to print, or an STL, STEP or GLB file is made with the `sculta` MCP tools (find them with "
       + "`tool_search` if they are not among your tools): read the `make-3d-models` skill first and follow it. The "
