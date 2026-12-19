@@ -47,6 +47,20 @@ describe("injectAppStyle", () => {
     expect(appStyleOf("<html></html>")).toBeNull();
   });
 
+  it("takes only the real style element: one in a script, a comment, a <template> or an attribute is the app's own text", () => {
+    const look = '<style data-clawbox-style="05-nordic-calm">p{color:red}</style>';
+    const app = `<script>const css = '${look}';</script><!-- ${look} --><template>${look}</template><div title='${look}'>x</div>`;
+    const page = `<!doctype html><html><head><title>t</title></head><body>${app}</body></html>`;
+    expect(appStyleOf(page)).toBeNull();
+    const styled = injectAppStyle(page, "03-swiss-grid");
+    expect(styled).toContain(app);
+    expect(styled.match(/<style data-clawbox-style=/g)).toHaveLength(5);
+    expect(appStyleOf(styled)).toBe("03-swiss-grid");
+    // The element itself is still known with other attributes, and the marker only as its own attribute.
+    expect(appStyleOf('<style media="all" data-clawbox-style="05-nordic-calm">x</style>')).toBe("05-nordic-calm");
+    expect(appStyleOf(`<style title='a data-clawbox-style="05-nordic-calm"'>x</style>`)).toBeNull();
+  });
+
   it("knows a style by id, number, name or slug, and nothing else", () => {
     for (const given of ["18-paper-ink", "18", "Paper & Ink", "paper-ink", " PAPER-INK "]) expect(resolveAppStyleId(given), given).toBe("18-paper-ink");
     for (const given of ["3", "03"]) expect(resolveAppStyleId(given), given).toBe("03-swiss-grid");

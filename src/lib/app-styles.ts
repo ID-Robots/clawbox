@@ -74,14 +74,48 @@ export function appStyleCss(id: string): string {
   return `${fs.readFileSync(path.join(dir, appStyleById(id)!.id, "tokens.css"), "utf8").trim()}\n${fs.readFileSync(path.join(dir, "base.css"), "utf8").trim()}\n`;
 }
 
-const STYLE_BLOCK_RE = /<style\b[^>]*\bdata-clawbox-style="([a-z0-9-]+)"[^>]*>[\s\S]*?<\/style>\s*/gi;
+/**
+ * A page's markup piece by piece, the way HTML reads it: a comment, a <!…> or
+ * <?…>, an element whose content is text (script, style, textarea, title, xmp,
+ * iframe, noembed, noframes, noscript) together with that text, or any other
+ * tag with its attributes; text between them is passed over. A piece left
+ * open runs to the end of the page, as in a browser.
+ * Groups: 1 a text element's start tag, 2 its name, 3 its end tag.
+ */
+const MARKUP_RE = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<[!?][^>]*(?:>|$)|(<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^'">])*(?:>|$))[\s\S]*?(?:(<\/\2(?=[\s/>])[^>]*(?:>|$))|$)|<\/?[a-z][^\s/>]*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^'">])*(?:>|$)/gi;
+/** The style id in a <style> start tag's own data-clawbox-style attribute (never in another attribute's value). */
+const MARKER_RE = /^<style(?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*?\s+data-clawbox-style\s*=\s*"([a-z0-9-]+)"/i;
+const SPACE_RE = /\s*/y;
+
+/**
+ * The style blocks injectAppStyle put in a page, with the space after each:
+ * closed <style> elements with the marker attribute, where HTML takes them as
+ * elements. Text that looks like one in a comment, a script or other element
+ * text, an attribute value or a <template> is the app's own, never a block.
+ */
+function styleBlocks(html: string): { at: number; end: number; id: string }[] {
+  const blocks: { at: number; end: number; id: string }[] = [];
+  let template = 0; // <template> depth: what it holds is inert
+  for (const m of html.matchAll(MARKUP_RE)) {
+    const [piece, start, name, close] = m;
+    if (start === undefined) {
+      if (/^<template(?=[\s/>])/i.test(piece)) template++;
+      else if (template && /^<\/template(?=[\s/>])/i.test(piece)) template--;
+      continue;
+    }
+    const id = !template && close && name.toLowerCase() === "style" ? MARKER_RE.exec(start)?.[1] : undefined;
+    if (!id) continue;
+    SPACE_RE.lastIndex = m.index + piece.length;
+    SPACE_RE.exec(html);
+    blocks.push({ at: m.index, end: SPACE_RE.lastIndex, id });
+  }
+  return blocks;
+}
 
 /** The style id a page already carries from injectAppStyle, or null. */
 export function appStyleOf(html: string): string | null {
-  STYLE_BLOCK_RE.lastIndex = 0;
-  const m = STYLE_BLOCK_RE.exec(html);
-  STYLE_BLOCK_RE.lastIndex = 0;
-  return m && appStyleById(m[1]) ? m[1] : null;
+  const id = styleBlocks(html)[0]?.id;
+  return id && appStyleById(id) ? id : null;
 }
 
 /**
@@ -103,11 +137,10 @@ const PROLOGUE_RE = /^(?:\s|<!--(?:-?>|[\s\S]*?-->)|<!(?!--)[^>]*>|<\?[^>]*>)*(?
 export function injectAppStyle(html: string, id: string): string {
   const css = appStyleCss(id); // throws for an id that is not a style
   const block = `<style data-clawbox-style="${appStyleById(id)!.id}">\n${css}</style>\n`;
-  // Until nothing changes: a block nested in another must not survive.
+  // Until none is left: taking one out must not leave another behind.
   let page = html;
-  for (let prev = ""; prev !== page;) {
-    prev = page;
-    page = page.replace(STYLE_BLOCK_RE, "");
+  for (let blocks = styleBlocks(page); blocks.length; blocks = styleBlocks(page)) {
+    for (const b of blocks.reverse()) page = page.slice(0, b.at) + page.slice(b.end);
   }
   const [prologue, root, gap, head] = PROLOGUE_RE.exec(page)!;
   if (head) return page.slice(0, prologue.length) + "\n" + block + page.slice(prologue.length);
