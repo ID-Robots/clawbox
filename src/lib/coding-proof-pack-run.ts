@@ -20,6 +20,7 @@
  * have without it.
  */
 
+import { randomBytes } from "crypto";
 import fs from "fs";
 import fsp from "fs/promises";
 import path from "@/lib/runtime-path";
@@ -94,12 +95,18 @@ export async function readProjectProofPack(project: string | null): Promise<Proj
 /** One write at a time: a read-modify-write across an await is not a write. */
 let writing: Promise<unknown> = Promise.resolve();
 
-/** Apply a CHECKED patch (readProjectProofPackPatch) to one project's settings and store the answer. */
-export function setProjectProofPack(project: string, patch: ProjectProofPackPatch): Promise<ProjectProofPack> {
+/**
+ * Apply a CHECKED patch (readProjectProofPackPatch) to one project's settings
+ * and store the answer. `recheck` sees the settings as stored, inside this
+ * write, and throws to refuse it: an owner's change queued before is honoured.
+ */
+export function setProjectProofPack(project: string, patch: ProjectProofPackPatch, recheck?: (stored: ProjectProofPack) => void): Promise<ProjectProofPack> {
   const mine = writing.then(async () => {
     if (!isProjectScope(project)) throw new TypeError("That is not a project name.");
     const map = storedMap(await configGet(PROJECT_PROOF_PACK_KEY));
-    const next = applyProjectProofPackPatch(parseProjectProofPack(map[project]), patch);
+    const stored = parseProjectProofPack(map[project]);
+    recheck?.(stored);
+    const next = applyProjectProofPackPatch(stored, patch);
     // Only what differs from the defaults is a row: a project put back as it was has none.
     const row = projectProofPackRow(next);
     if (row) map[project] = row;
@@ -157,16 +164,20 @@ export function proofPackView(run: { id: string; status: CodingRunStatus }): Pro
   return readProofPack(run.id) ?? { complete: false, reason: NO_PROOF_PACK_REASON };
 }
 
-/** Distinct tmp names: two writers of one run never share one. */
-let tmpSeq = 0;
-
+/**
+ * A tmp name nobody can guess (a run writes in this folder too), created with
+ * 'wx' — O_EXCL, so never through a link or over a file somebody left there.
+ */
 function writeAtomic(dir: string, name: string, body: string): void {
-  const tmp = path.join(dir, `.${name}.${process.pid}-${++tmpSeq}.tmp`);
+  const tmp = path.join(dir, `.${name}.${process.pid}-${randomBytes(8).toString("hex")}.tmp`);
+  let created = false;
   try {
-    fs.writeFileSync(tmp, body, { mode: 0o644 });
+    fs.writeFileSync(tmp, body, { flag: "wx", mode: 0o644 });
+    created = true;
     fs.renameSync(tmp, path.join(dir, name));
   } catch (err) {
-    try { fs.unlinkSync(tmp); } catch { /* never written */ }
+    // Only our own file goes: a 'wx' that failed created nothing.
+    if (created) try { fs.unlinkSync(tmp); } catch { /* already gone */ }
     throw err;
   }
 }
@@ -194,7 +205,8 @@ export function writeProofPack(pack: ProofPack): boolean {
 
 /**
  * A git look in `directory`, with no prompt, no system config, no colour, no
- * fsmonitor helper and no signature check: the run can write its folder's
+ * fsmonitor helper and no signature check (and the diff with no external diff
+ * or textconv driver): the run can write its folder's
  * .git/config, and a helper named there would run as the web server.
  */
 function gitLook(directory: string, args: string[], raw = false) {
@@ -235,7 +247,7 @@ export async function proofDiff(source: ProofDiffSource): Promise<Exclude<ProofP
   const range = `${source.base}..${where.tip}`;
   try {
     const [numstat, log, counted] = await Promise.all([
-      gitLook(where.dir, ["diff", "--no-color", "--no-ext-diff", "--no-renames", "--numstat", "--relative", "-z", range], true),
+      gitLook(where.dir, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "--relative", "-z", range], true),
       gitLook(where.dir, ["log", "--no-color", "--format=%h%x09%s", `-n${MAX_PROOF_COMMITS}`, range]),
       gitLook(where.dir, ["rev-list", "--count", range]),
     ]);

@@ -17,13 +17,15 @@ import os from "os";
 import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
 
-const h = vi.hoisted(() => ({ spawn: vi.fn(), launch: vi.fn() }));
+const h = vi.hoisted(() => ({ spawn: vi.fn(), launch: vi.fn(), sandboxArgs: vi.fn((): string[] => []) }));
 
 vi.mock("child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("child_process")>();
   return { ...actual, default: { ...actual, spawn: h.spawn }, spawn: h.spawn };
 });
 vi.mock("playwright", () => ({ chromium: { launch: h.launch } }));
+// A host where Chromium's sandbox starts, unless a test says otherwise.
+vi.mock("@/lib/chromium-sandbox", () => ({ chromiumSandboxArgs: h.sandboxArgs }));
 
 type Lib = typeof import("@/lib/coding-proof-screens");
 type Artifacts = typeof import("@/lib/coding-agent-artifacts");
@@ -151,6 +153,7 @@ beforeEach(async () => {
   process.env.CLAWBOX_ROOT = path.join(base, "clawbox");
   signals = [];
   children = [];
+  h.sandboxArgs.mockReset().mockReturnValue([]);
   vi.spyOn(process, "kill").mockImplementation(((pid: number, signal?: string | number) => {
     signals.push(`pid:${pid}:${String(signal)}`);
     const child = children[children.length - 1];
@@ -273,7 +276,8 @@ describe("captureProofScreens", () => {
     expect(options).toMatchObject({ cwd: project, env: SANDBOX.env, detached: true });
     expect(options.stdio[0]).toBe("ignore");
     // The browser: the box's own, headless, launched here.
-    expect(h.launch).toHaveBeenCalledWith(expect.objectContaining({ headless: true, executablePath: chrome, args: expect.any(Array) }));
+    expect(h.launch).toHaveBeenCalledWith(expect.objectContaining({ headless: true, executablePath: chrome, chromiumSandbox: true }));
+    expect(h.launch.mock.calls[0][0].args ?? []).not.toContain("--no-sandbox");
     expect(visits).toEqual([
       { url: "http://127.0.0.1:43210/", width: 1280, height: 800, isMobile: false },
       { url: "http://127.0.0.1:43210/", width: 390, height: 844, isMobile: true },
@@ -338,6 +342,36 @@ describe("captureProofScreens", () => {
     }
     expect(h.spawn).not.toHaveBeenCalled();
     expect(h.launch).not.toHaveBeenCalled();
+  });
+
+  it("a host that cannot run the browser's sandbox gives no shots, and neither serves nor opens the run's pages", async () => {
+    h.sandboxArgs.mockReturnValue(["--no-sandbox", "--disable-setuid-sandbox"]);
+    preview([`PREVIEW_PID ${PREVIEW_PID}`, "PREVIEW_MODE command", URL_LINE]);
+    fakeBrowser();
+
+    const result = await lib.captureProofScreens(input());
+
+    expect(result.shots).toEqual([]);
+    expect(result.reason).toMatch(/cannot run the browser's sandbox/);
+    expectPublicSafe(result.reason);
+    expect(h.spawn).not.toHaveBeenCalled();
+    expect(h.launch).not.toHaveBeenCalled();
+  });
+
+  it("reads package.json only as a regular file in the folder: a link is not followed, to a device or to another project's file", async () => {
+    const elsewhere = path.join(base, "elsewhere.json");
+    fs.writeFileSync(elsewhere, JSON.stringify({ dependencies: { next: "15.0.0" } }));
+    for (const target of ["/dev/zero", elsewhere]) {
+      fs.rmSync(path.join(project, "package.json"), { force: true });
+      fs.symlinkSync(target, path.join(project, "package.json"));
+      preview([`PREVIEW_PID ${PREVIEW_PID}`, "PREVIEW_MODE command", URL_LINE]);
+      fakeBrowser();
+
+      const result = await lib.captureProofScreens(input({ changedFiles: ["app/about/page.tsx"] }));
+
+      // Not followed, so not a Next.js app: the home page only.
+      expect(result.shots.map((s) => s.page), target).toEqual(["/", "/"]);
+    }
   });
 
   it("no sandbox gives no shots and says the code cannot be run safely", async () => {

@@ -772,6 +772,34 @@ describe("a project's proof pack", () => {
     expect((await res.json()).settings.projectProofPack).toMatchObject({ publish: "none", screens: false, command: null, timeoutSec: 300 });
   });
 
+  it("refuses the MCP bearer publishing more than the project does now: none stays none until the owner raises it", async () => {
+    expect((await POST(post({ projectProofPack: { project: "site", publish: "none" } }, owner()))).status).toBe(200);
+    const res = await POST(post({ projectProofPack: { project: "site", publish: "summary" } }, agent()));
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.kind).toBe("owner_setting");
+    expect(json.error).toMatch(/^Only the owner can publish more of the proof pack .*Settings page\.$/);
+    expect(await proofOf(owner())).toMatchObject({ publish: "none" });
+    // Keeping it, or lowering it, is still the assistant's.
+    expect((await POST(post({ projectProofPack: { project: "site", publish: "none", screens: false } }, agent()))).status).toBe(200);
+    expect((await POST(post({ projectProofPack: { project: "site", publish: "summary" } }, owner()))).status).toBe(200);
+    expect(await proofOf(agent())).toMatchObject({ publish: "summary", screens: false });
+  });
+
+  it("re-checks the assistant's mode inside the write: an owner who turned publishing off meanwhile keeps none", async () => {
+    const seam = await import("@/lib/coding-settings-patch");
+    const store = await import("@/lib/coding-proof-pack-run");
+    // Checked while the project still published the summary: not a raise then.
+    const checked = await seam.checkCodingSettingsPatch({ projectProofPack: { project: "site", publish: "summary" } }, []);
+    expect(checked.ok).toBe(true);
+    if (!checked.ok) return;
+    const ownerOff = store.setProjectProofPack("site", { publish: "none" });
+    const assistant = seam.applyCodingSettingsPatch(checked.patch, "assistant").then(() => null, (err: unknown) => err);
+    await ownerOff;
+    expect(await assistant).toMatchObject({ kind: "invalid", message: expect.stringMatching(/^Only the owner can publish more of the proof pack/) });
+    expect(await proofOf(owner())).toMatchObject({ publish: "none" });
+  });
+
   it("refuses a command that kills by name, an unknown field, a time limit out of range, no project and two projects at once, before anything is written", async () => {
     for (const body of [
       { projectProofPack: { project: "site", command: "killall node" } },

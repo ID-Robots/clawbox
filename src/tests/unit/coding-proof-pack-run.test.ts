@@ -23,6 +23,11 @@ vi.mock("@/lib/config-store", async (importOriginal) => ({
   get: vi.fn(async (key: string) => config.get(key)),
   set: vi.fn(async (key: string, value: unknown) => { config.set(key, JSON.parse(JSON.stringify(value))); }),
 }));
+// The real child runner, watched: which argv each git look got.
+vi.mock("@/lib/child-run", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/child-run")>();
+  return { ...actual, runChild: vi.fn(actual.runChild) };
+});
 // Each test's evidence folders in a temporary root of its own.
 const evidence = vi.hoisted(() => ({ root: "" }));
 vi.mock("@/lib/coding-agent-artifacts", async (importOriginal) => ({
@@ -30,6 +35,7 @@ vi.mock("@/lib/coding-agent-artifacts", async (importOriginal) => ({
   artifactsDir: (runId: string) => `${evidence.root}/${runId}`,
 }));
 
+import { runChild } from "@/lib/child-run";
 import type { DeliverableSandbox } from "@/lib/coding-deliverable-check";
 import { PROOF_PACK_FILE, PROOF_PACK_MD_FILE, PROOF_OUTPUT_CHARS, type ProofPack } from "@/lib/coding-proof-pack";
 import {
@@ -136,6 +142,21 @@ describe("proofDiff", () => {
     git(repo, "branch", "work");
     const diff = await proofDiff({ base: start, directory: path.join(base, "gone"), worktree: { project: repo, branch: "work" } });
     expect("status" in diff ? diff : diff.files.length).toBe(3);
+  });
+
+  it("never runs a textconv driver the run's own git config names", async () => {
+    const marker = path.join(base, "textconv-ran");
+    const helper = path.join(base, "textconv.sh");
+    fs.writeFileSync(helper, `#!/bin/sh\ntouch '${marker}'\ncat "$1"\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(repo, ".gitattributes"), "*.md diff=evil\n");
+    git(repo, "config", "diff.evil.textconv", helper);
+    vi.mocked(runChild).mockClear();
+    const diff = await proofDiff({ base: start, directory: repo });
+    expect("status" in diff).toBe(false);
+    expect(fs.existsSync(marker)).toBe(false);
+    // Whatever this git does for numstat: the diff look asks for no textconv and no external diff.
+    const look = vi.mocked(runChild).mock.calls.map((c) => c[1] as string[]).find((args) => args.includes("--numstat"));
+    expect(look).toEqual(expect.arrayContaining(["--no-textconv", "--no-ext-diff"]));
   });
 
   it("is missing, with the reason, where there is nothing to compare", async () => {
@@ -270,6 +291,23 @@ describe("collectProofPack, the writer and the reader", () => {
     expect(fs.readFileSync(path.join(dir, PROOF_PACK_MD_FILE), "utf-8")).toContain(`# Proof pack — ${RUN}`);
     // No temporary file is left beside them.
     expect(fs.readdirSync(dir).sort()).toEqual([PROOF_PACK_FILE, PROOF_PACK_MD_FILE]);
+  });
+
+  it("never writes through a link the run planted at a temporary name", async () => {
+    const dir = path.join(evidence.root, RUN);
+    fs.mkdirSync(dir, { recursive: true });
+    const victim = path.join(base, "config.json");
+    fs.writeFileSync(victim, "{\"the owner's\": true}");
+    // Every name the old writer could have picked in this process.
+    for (const name of [PROOF_PACK_FILE, PROOF_PACK_MD_FILE]) {
+      for (let n = 1; n <= 200; n += 1) fs.symlinkSync(victim, path.join(dir, `.${name}.${process.pid}-${n}.tmp`));
+    }
+    const pack = await collectProofPack(run, { complete: true, project: "site", heavy: heavy() });
+    expect(writeProofPack(pack)).toBe(true);
+    expect(fs.readFileSync(victim, "utf-8")).toBe("{\"the owner's\": true}");
+    expect(fs.lstatSync(path.join(dir, PROOF_PACK_FILE)).isFile()).toBe(true);
+    expect(fs.lstatSync(path.join(dir, PROOF_PACK_MD_FILE)).isFile()).toBe(true);
+    expect(readProofPack(RUN)).toEqual(pack);
   });
 
   it("answers the route: null while live, the pack once settled, and a reason where there is none", async () => {

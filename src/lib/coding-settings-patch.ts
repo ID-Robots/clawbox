@@ -98,6 +98,8 @@ import {
   MAX_PROOF_TIMEOUT_SEC,
   MIN_PROOF_TIMEOUT_SEC,
   PROOF_PUBLISH_MODES,
+  PROOF_PUBLISH_RAISE_REFUSAL,
+  raisesProofPublish,
   readProjectProofPackPatch,
   type ProjectProofPack,
   type ProjectProofPackPatch,
@@ -335,6 +337,8 @@ export const FIX_ROUNDS_OFF_OWNER_REFUSAL =
   "Turning the fix-round cap off (0) is not the assistant's to do: a pull request is then merged once its checks pass, with no review read. The assistant may set 1 or more.";
 
 /** Raising the acceptance size is the owner's: the assistant's runs are what it checks. */
+/** The assistant publishing more of a project's proof pack than it does now. */
+const PROOF_PUBLISH_RAISE_OWNER_REFUSAL = `${PROOF_PUBLISH_RAISE_REFUSAL} ${SETTINGS_PAGE_SENTENCE}`;
 const ACCEPTANCE_SIZE_OWNER_REFUSAL = `Raising the number of changed files a run's own acceptance checks wait for is the owner's alone. ${SETTINGS_PAGE_SENTENCE}`;
 
 /** The sentence a bad switch value gets — the setters' own wording, per switch. */
@@ -547,6 +551,11 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
       if (err instanceof CodingAgentError) return refuse(err.message);
       throw err;
     }
+    // Publishing more than the project does now is the owner's: the assistant
+    // may lower it (to none) but never raise it back. Checked again as written.
+    if (opts.owner !== true && raisesProofPublish(await readProjectProofPack(project), read.patch)) {
+      return refuse(PROOF_PUBLISH_RAISE_OWNER_REFUSAL, OWNER_SETTING_KIND);
+    }
     patch.projectProofPack = { project, patch: read.patch };
   }
 
@@ -722,7 +731,14 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     // Shaped by `checkCodingSettingsPatch`, which is the only way in here.
     const checked = patch.projectProofPack as { project: string; patch: ProjectProofPackPatch };
     project = checked.project;
-    await setProjectProofPack(project, checked.patch);
+    // The assistant's rule again, against the mode as stored when it is
+    // written: an owner who turned publishing down meanwhile keeps theirs.
+    if (actor === "owner") await setProjectProofPack(project, checked.patch);
+    else {
+      await setProjectProofPack(project, checked.patch, (stored) => {
+        if (raisesProofPublish(stored, checked.patch)) throw new CodingAgentError("invalid", PROOF_PUBLISH_RAISE_OWNER_REFUSAL);
+      });
+    }
     // Neither the project nor the command: both are the owner's own.
     console.error("[coding-agent] a project's proof pack settings were changed %s", logSafe(by));
     changed.push("projectProofPack");

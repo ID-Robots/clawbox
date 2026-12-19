@@ -680,8 +680,9 @@ export type ProjectProofPackPatchCheck =
  *   - a COMMAND is the owner's alone — the box runs it outside Claude Code's
  *     permission layer; so is the time box it runs in;
  *   - publishing `detailed` is the owner's alone — it puts more of the pack
- *     on a public page; `summary` (the default) and `none` are anyone's who
- *     may change the settings: neither publishes more than the default;
+ *     on a public page; so is any mode above the one the project stores
+ *     (`none` back to `summary`), checked against the stored mode by the
+ *     settings door (raisesProofPublish), not here;
  *   - switching screenshots and clearing the command are anyone's: they only
  *     ever make the box do less.
  */
@@ -713,6 +714,17 @@ export function readProjectProofPackPatch(raw: unknown, owner: boolean): Project
   }
   if (Object.keys(patch).length === 0) return { ok: false, error: "Nothing to change: give publish, screens, command or timeoutSec." };
   return { ok: true, patch };
+}
+
+/** How much of a pack each mode puts on a public page. */
+const PUBLISH_RANK: Readonly<Record<ProofPublishMode, number>> = { none: 0, summary: 1, detailed: 2 };
+
+/** The owner-only refusal for an assistant that would publish more than the project does now. */
+export const PROOF_PUBLISH_RAISE_REFUSAL = "Only the owner can publish more of the proof pack than the project does now; the assistant may switch screenshots, publish less or clear the command.";
+
+/** Would this patch publish more than `stored` does? The assistant may only keep or lower it. */
+export function raisesProofPublish(stored: ProjectProofPack, patch: ProjectProofPackPatch): boolean {
+  return patch.publish !== undefined && PUBLISH_RANK[patch.publish] > PUBLISH_RANK[stored.publish];
 }
 
 /** The stored settings with a checked patch applied. Pure: the caller writes the answer. */

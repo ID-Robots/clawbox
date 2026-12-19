@@ -108,6 +108,8 @@ const PREVIEW_TTL_MARGIN_S = 60;
 const MAX_DEADLINE_MS = 30 * 60_000;
 /** A viewport-sized PNG is a few hundred kilobytes; this is a safety net. */
 const MAX_SHOT_BYTES = 8 * 1024 * 1024;
+/** The largest package.json the page hints read. */
+const MAX_PACKAGE_JSON_BYTES = 1024 * 1024;
 /** Longest stdout line kept while waiting for its newline. */
 const MAX_LINE_CHARS = 4096;
 const MAX_REASON_CHARS = 600;
@@ -224,10 +226,21 @@ function pageHints(directory: string, mode: string | null): ProofPageHints {
   let next = false;
   let fd: number | null = null;
   try {
-    // One descriptor: the size checked is the size of the file read.
-    fd = fs.openSync(/* turbopackIgnore: true */ path.join(directory, "package.json"), fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
-    if (fs.fstatSync(/* turbopackIgnore: true */ fd).size <= 1024 * 1024) {
-      const pkg = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ fd, "utf8")) as Record<string, unknown>;
+    // One descriptor, opened without following a link: the file checked is the
+    // file read. A regular file only — a device (/dev/zero) reports size 0 and
+    // never ends — and never more than the bound, however it grew meanwhile.
+    fd = fs.openSync(/* turbopackIgnore: true */ path.join(directory, "package.json"), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const stat = fs.fstatSync(/* turbopackIgnore: true */ fd);
+    if (stat.isFile() && stat.size <= MAX_PACKAGE_JSON_BYTES) {
+      const buf = Buffer.alloc(MAX_PACKAGE_JSON_BYTES + 1);
+      let got = 0;
+      while (got < buf.length) {
+        const n = fs.readSync(/* turbopackIgnore: true */ fd, buf, got, buf.length - got, null);
+        if (n === 0) break;
+        got += n;
+      }
+      if (got > MAX_PACKAGE_JSON_BYTES) throw new Error("package.json grew past its bound");
+      const pkg = JSON.parse(buf.toString("utf8", 0, got)) as Record<string, unknown>;
       const has = (field: unknown): boolean =>
         Boolean(field && typeof field === "object" && Object.prototype.hasOwnProperty.call(field, "next"));
       next = has(pkg.dependencies) || has(pkg.devDependencies);
@@ -550,6 +563,13 @@ async function capture(input: ProofScreensInput): Promise<ProofScreensResult> {
   if (!executablePath || !executableExists(executablePath)) {
     return none("No screenshots: no browser is installed on this box");
   }
+  // The pages are the run's own code: they are opened only in a renderer
+  // with Chromium's sandbox on. Where this host cannot start it
+  // (chromium-sandbox.ts), no automatic screenshots rather than a renderer
+  // running with the web server's privileges.
+  if (chromiumSandboxArgs().length > 0) {
+    return none("No screenshots: this host cannot run the browser's sandbox, so the box does not open the run's pages here");
+  }
   let playwright: typeof import("playwright");
   try {
     playwright = await import("playwright");
@@ -582,7 +602,8 @@ async function capture(input: ProofScreensInput): Promise<ProofScreensResult> {
 
     launching = playwright.chromium.launch({
       headless: true,
-      args: chromiumSandboxArgs(),
+      // Playwright's default is off: asked for here, and checked above.
+      chromiumSandbox: true,
       executablePath,
       timeout: clock.bound(LAUNCH_TIMEOUT_MS),
     });
