@@ -67,11 +67,15 @@ function viewportSize() {
   };
 }
 
-/** The app window under a point, ignoring this overlay — what a click (rather than a drag) selects. */
+/**
+ * The window under a point, ignoring this overlay — what a click (rather than
+ * a drag) selects: an app window, or a chat window (`data-chat-window`, the
+ * chat and every chat tab open in a window of its own, TASK-3648).
+ */
 function windowRectAt(x: number, y: number): Rect | null {
   for (const el of document.elementsFromPoint(x, y)) {
     if (el.closest(`[${IGNORE_ATTRIBUTE}]`)) continue;
-    const win = el.closest("[data-window-id]");
+    const win = el.closest("[data-window-id], [data-chat-window]");
     if (!win) return null;
     const box = win.getBoundingClientRect();
     const rect = clampRect({ x: box.left, y: box.top, width: box.width, height: box.height }, viewportSize());

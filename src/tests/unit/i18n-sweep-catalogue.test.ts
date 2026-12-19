@@ -102,7 +102,7 @@ const SHELL_KEYS = [
 
 /** Chat header, composer and pills, plus the mascot menu (sweep: chat #5, #9). */
 const CHAT_KEYS = [
-  "chat.attachFile", "chat.dockToRight", "chat.undockPanel", "chat.openFullUi",
+  "chat.attachFile", "chat.dockToRight", "chat.dockToLeft", "chat.undockPanel", "chat.openFullUi",
   "chat.pillChatProvider", "chat.pillHermesModel", "chat.pillProviderModel",
   "chat.pillReasoningEffort", "chat.pillThinking",
   "chat.effort.off", "chat.effort.minimal", "chat.effort.low", "chat.effort.medium",
