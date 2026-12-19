@@ -363,6 +363,21 @@ describe("collectProofPack, the writer and the reader", () => {
     expect(readProofPack(RUN)).toEqual(pack);
   });
 
+  it("leaves no temporary file behind when a write fails after its file was created (disk full)", async () => {
+    const pack = await collectProofPack(run, { complete: true, project: "site", heavy: heavy() });
+    const real = fs.writeFileSync;
+    const full = vi.spyOn(fs, "writeFileSync").mockImplementation(((file: unknown, ...rest: unknown[]) => {
+      if (typeof file === "number") throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+      return (real as (...a: unknown[]) => void)(file, ...rest);
+    }) as typeof fs.writeFileSync);
+    try {
+      expect(writeProofPack(pack)).toBe(false);
+    } finally {
+      full.mockRestore();
+    }
+    expect(fs.readdirSync(path.join(evidence.root, RUN)).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+  });
+
   it("answers the route: null while live, the pack once settled, and a reason where there is none", async () => {
     expect(proofPackView({ id: RUN, status: "running" })).toBeNull();
     expect(proofPackView({ id: RUN, status: "finishing" })).toBeNull();

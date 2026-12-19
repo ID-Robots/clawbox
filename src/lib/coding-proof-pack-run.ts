@@ -172,8 +172,14 @@ function writeAtomic(dir: string, name: string, body: string): void {
   const tmp = path.join(dir, `.${name}.${process.pid}-${randomBytes(8).toString("hex")}.tmp`);
   let created = false;
   try {
-    fs.writeFileSync(tmp, body, { flag: "wx", mode: 0o644 });
+    // Opened first: a write that fails after the open (disk full) still leaves a file of ours to remove.
+    const fd = fs.openSync(tmp, "wx", 0o644);
     created = true;
+    try {
+      fs.writeFileSync(fd, body);
+    } finally {
+      fs.closeSync(fd);
+    }
     fs.renameSync(tmp, path.join(dir, name));
   } catch (err) {
     // Only our own file goes: a 'wx' that failed created nothing.
