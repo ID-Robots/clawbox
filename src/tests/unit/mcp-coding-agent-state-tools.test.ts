@@ -359,6 +359,17 @@ describe("coding_agent_resume", () => {
     expect(done.error.next).not.toMatch(/resume_run_id/);
   });
 
+  it("tells the assistant to wait on a run in its finish steps: no resume, no fresh run", async () => {
+    apiGet.mockResolvedValue({ run: { ...RUN, status: "finishing" } });
+    const out = await harness().call("coding_agent_resume", { run_id: RUN.id });
+    if (!out.isError) throw new Error("expected a refusal");
+    expect(out.error.code).toBe("CONFLICT");
+    expect(out.error.next).toMatch(/Wait/);
+    expect(out.error.next).toMatch(/do not start another run/);
+    expect(out.error.next).not.toMatch(/Start a fresh run|resume_run_id/);
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
   it("carries the device's own reason when the resume is refused", async () => {
     apiGet.mockResolvedValue({ run: { ...RUN, status: "paused" } });
     apiPost.mockRejectedValue(new ApiError(404, JSON.stringify({ error: "The folder this run worked in is gone, so it cannot be resumed.", kind: "not_found" })));

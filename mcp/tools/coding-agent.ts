@@ -1944,6 +1944,8 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
           `Run ${run_id} is ${run.status}, and only a paused run or one that gave up can be resumed in place.`,
           run.status === "draft"
             ? "Do not retry. A draft is started by the owner in the Coding Agent app."
+            : run.status === "finishing"
+              ? "Do not retry, and do not start another run for the same task: the run is done and the box is running its finish steps. Wait, and call coding_agent_status in a minute or two; it reads completed within minutes."
             : run.status === "failed" && run.resumable && run.sessionId
               ? "Do not retry this tool. To carry that work on, call coding_agent_run with resume_run_id set to this id and a narrower task."
               : "Do not retry. Start a fresh run with coding_agent_run if more work is needed.",
