@@ -333,6 +333,10 @@ export default function AgentSpendCard() {
     if (next.runtime === shown) {
       capsRuntime.current = next.runtime;
       setCaps(next);
+    } else {
+      // A read the bump outdated may have been the one bringing the shown
+      // runtime's caps: read again now, not at the next poll.
+      loadCaps();
     }
     if (editorOnScreen) {
       // A save answered for another runtime is said by the editor itself.
@@ -347,7 +351,7 @@ export default function AgentSpendCard() {
     const movedTo = shown !== editedOn ? shown : held;
     if (movedTo) setSavedAfterSwitch({ agentId, edited: editedOn, saved: next.runtime, shown: movedTo });
     return false;
-  }, []);
+  }, [loadCaps]);
 
   useEffect(() => {
     let cancelled = false;

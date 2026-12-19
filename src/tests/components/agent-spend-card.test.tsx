@@ -399,10 +399,12 @@ describe("AgentSpendCard", () => {
       let stale: ((r: Response) => void) | null = null;
       let holdCaps = false;
       let failCaps = false;
+      let capsReads = 0;
       const hermesCaps = () => ({ runtime: "hermes", caps: { main: { ...CAPS.caps.main, dailyUsd: hermesDaily } }, checks: {} });
       fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
         if (init?.method === "PUT") return new Promise<Response>((resolve) => { finish = resolve; });
         if (url === "/setup-api/ai-models/spend-caps") {
+          capsReads += 1;
           if (holdCaps) {
             holdCaps = false;
             return new Promise<Response>((resolve) => { stale = resolve; });
@@ -428,10 +430,13 @@ describe("AgentSpendCard", () => {
       await waitFor(() => expect(stale).not.toBeNull());
       // The save lands in Hermes, which the card does not show.
       hermesDaily = 2;
+      const readsBefore = capsReads;
       finish(new Response(JSON.stringify({ ok: true, ...hermesCaps(), checks: {} })));
       expect(await screen.findByRole("status")).toHaveTextContent(
         "The caps you entered for agent “main” under Hermes were saved to Hermes. The active agent runtime changed during the save; this card now shows OpenClaw.",
       );
+      // The read it outdated is replaced at once, not at the next poll.
+      await waitFor(() => expect(capsReads).toBe(readsBefore + 1));
       stale!(new Response(JSON.stringify({ runtime: "hermes", caps: { main: { ...CAPS.caps.main, dailyUsd: 5 } }, checks: {} })));
       await new Promise((r) => setTimeout(r, 20));
       // The spend moves to Hermes while the caps cannot be read: never the caps from before the save.
