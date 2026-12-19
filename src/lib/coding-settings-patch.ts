@@ -320,6 +320,11 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 const refuse = (error: string, kind: typeof OWNER_SETTING_KIND | "invalid" = "invalid"): CodingSettingsCheck => ({ ok: false, error, kind });
 
+/** A write's own re-check refusing the assistant the owner's setting: answered as the check's `owner_setting` is. */
+export class OwnerSettingError extends Error {
+  readonly kind = OWNER_SETTING_KIND;
+}
+
 /**
  * What the assistant is told when it names review bots. `invalid`, not
  * `owner_setting`: that kind sends the owner to the Settings page, which has
@@ -736,7 +741,7 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     if (actor === "owner") await setProjectProofPack(project, checked.patch);
     else {
       await setProjectProofPack(project, checked.patch, (stored) => {
-        if (raisesProofPublish(stored, checked.patch)) throw new CodingAgentError("invalid", PROOF_PUBLISH_RAISE_OWNER_REFUSAL);
+        if (raisesProofPublish(stored, checked.patch)) throw new OwnerSettingError(PROOF_PUBLISH_RAISE_OWNER_REFUSAL);
       });
     }
     // Neither the project nor the command: both are the owner's own.

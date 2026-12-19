@@ -796,7 +796,20 @@ describe("a project's proof pack", () => {
     const ownerOff = store.setProjectProofPack("site", { publish: "none" });
     const assistant = seam.applyCodingSettingsPatch(checked.patch, "assistant").then(() => null, (err: unknown) => err);
     await ownerOff;
-    expect(await assistant).toMatchObject({ kind: "invalid", message: expect.stringMatching(/^Only the owner can publish more of the proof pack/) });
+    expect(await assistant).toMatchObject({ kind: "owner_setting", message: expect.stringMatching(/^Only the owner can publish more of the proof pack/) });
+    expect(await proofOf(owner())).toMatchObject({ publish: "none" });
+    // Through the route: the owner's write lands between the check and the
+    // write (during the switch applied first), and the answer is the check's own.
+    await store.setProjectProofPack("site", { publish: "summary" });
+    finish.setFinishStepsSwitch.mockImplementationOnce(async (on: boolean) => {
+      await store.setProjectProofPack("site", { publish: "none" });
+      return on;
+    });
+    const res = await POST(post({ finishSteps: true, projectProofPack: { project: "site", publish: "summary" } }, agent()));
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.kind).toBe("owner_setting");
+    expect(json.error).toMatch(/^Only the owner can publish more of the proof pack .*Settings page\.$/);
     expect(await proofOf(owner())).toMatchObject({ publish: "none" });
   });
 

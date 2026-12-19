@@ -3,6 +3,7 @@ import { CodingAgentError, getConnectedProviders, httpStatusForCodingError } fro
 import {
   applyCodingSettingsPatch,
   checkCodingSettingsPatch,
+  OwnerSettingError,
   readCodingSettings,
 } from "@/lib/coding-settings-patch";
 import { verifyMcpBearer } from "@/lib/mcp-token";
@@ -92,6 +93,9 @@ export async function POST(request: Request) {
     }
     return NextResponse.json(await applyCodingSettingsPatch(checked.patch, actor));
   } catch (err) {
+    if (err instanceof OwnerSettingError) {
+      return NextResponse.json({ error: err.message, kind: err.kind }, { status: 400 });
+    }
     if (err instanceof CodingAgentError) {
       return NextResponse.json({ error: err.message, kind: err.kind }, { status: httpStatusForCodingError(err.kind) });
     }
