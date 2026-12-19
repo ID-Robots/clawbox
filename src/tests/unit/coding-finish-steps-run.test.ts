@@ -253,6 +253,28 @@ describe("a detected step judges the run's own change (TASK-3760)", () => {
     expect((await runChange(dir, null, start)).files?.sort()).toEqual(["mine.ts", "upstream.ts"]);
   });
 
+  it("counts a run that committed on its local base from origin's meeting point when it pulled upstream after it started", async () => {
+    repo({ "a.ts": "export {};\n" });
+    const start = git(["rev-parse", "HEAD"]);
+    // Upstream moved on after the run started; the run pulled it onto its base, then committed there.
+    git(["checkout", "-q", "--detach"]);
+    commitFile("upstream.ts", "export {};\n");
+    git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(["checkout", "-q", "main"]);
+    git(["merge", "-q", "--ff-only", "refs/remotes/origin/main"]);
+    commitFile("mine.ts", "export {};\n");
+    expect((await runChange(dir, "main", start)).files).toEqual(["mine.ts"]);
+  });
+
+  it("keeps a run on its local base from counting the base's own unpushed commits from before it started", async () => {
+    repo({ "a.ts": "export {};\n" });
+    git(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    commitFile("local.ts", "export {};\n");
+    const start = git(["rev-parse", "HEAD"]);
+    commitFile("mine.ts", "export {};\n");
+    expect((await runChange(dir, "main", start)).files).toEqual(["mine.ts"]);
+  });
+
   it("counts from the local base the run started on when it and origin's went apart, not from the one committed to last", async () => {
     repo({ "a.ts": "export {};\n" });
     const fork = git(["rev-parse", "HEAD"]);

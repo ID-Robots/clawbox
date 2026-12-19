@@ -384,7 +384,8 @@ interface RunChange {
  * the run started (`bornSince`); otherwise there is no list — never an empty one.
  */
 export async function runChange(directory: string, base: string | null, since: string | null, startedAt: number | null = null): Promise<RunChange> {
-  const from = (await mergeBaseWith(directory, base)) ?? (since && COMMIT_RE.test(since) ? since : null);
+  const start = since && COMMIT_RE.test(since) ? since : null;
+  const from = (await mergeBaseWith(directory, base, start)) ?? start;
   let against = from;
   if (!against) {
     if (!(await bornSince(directory, startedAt))) return { from, files: null, unknownStart: true };
@@ -424,18 +425,29 @@ async function bornSince(directory: string, startedAt: number | null): Promise<b
  * brought in nor what the local base held when the run started counts as the
  * run's — or null where there is none to use: no base, no such branch, or one
  * that already holds HEAD (a run that committed on its base itself, whose own
- * commits the merge-base would hide).
+ * commits the merge-base would hide). A run that committed on its local base
+ * counts from origin's meeting point only where that lies after `start`, the
+ * commit it started from (what it pulled from upstream meanwhile); else null.
  */
-async function mergeBaseWith(directory: string, base: string | null): Promise<string | null> {
+async function mergeBaseWith(directory: string, base: string | null, start: string | null): Promise<string | null> {
   if (!base || !BRANCH_RE.test(base) || base.includes("..")) return null;
   const head = (await gitLook(directory, ["rev-parse", "HEAD"])).stdout.trim();
   const met: string[] = [];
+  let onBase = false;
   for (const ref of [base, `origin/${base}`]) {
     const r = await gitLook(directory, ["merge-base", "HEAD", `${ref}^{commit}`]);
     const found = r.stdout.trim();
     if (r.code !== 0 || !COMMIT_RE.test(found)) continue;
-    if (found === head) return null;
+    if (found === head) {
+      if (ref !== base) return null;
+      onBase = true;
+      continue;
+    }
     if (!met.includes(found)) met.push(found);
+  }
+  if (onBase) {
+    const after = met[0] && start && met[0] !== start && (await gitLook(directory, ["merge-base", "--is-ancestor", start, met[0]])).code === 0;
+    return after ? met[0] : null;
   }
   if (met.length < 2) return met[0] ?? null;
   // Two different meeting points: the later one; apart (a criss-cross), the local base's.
