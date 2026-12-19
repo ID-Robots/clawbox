@@ -497,6 +497,20 @@ describe("the checker's provider (TASK-3660)", () => {
     expect(run.acceptance?.state).toBe("passed");
   });
 
+  it("of a team's worker on the box's own engine is `local` too, never the reviewer role's cloud provider (round 6)", async () => {
+    writeConfig({ ...localAi, coding_agent_role_models: { reviewer: { provider: "clawbox-ai" } } });
+    // The team's checker of that worker asks for `local` (reviewIn in coding-team.ts); its reviewer role is on ClawBox AI.
+    const checker = await lib.startRun({ task: "check t1", projectId: "site", source: "owner", provider: "local", team: { id: "team-aaaa0001", role: "reviewer", taskId: "t1" } });
+    expect(checker).toMatchObject({ provider: "local", modelRole: "reviewer" });
+    await vi.waitFor(() => expect(lib.getRun(checker.id)?.status).not.toBe("running"), { timeout: 20_000, interval: 50 });
+    expect(await lib.waitForRunSettled(checker.id, 20_000)).toBe(true);
+    // A team reviewer that asks for no provider still takes its role's.
+    const reviewer = await lib.startRun({ task: "review t1", projectId: "site", source: "owner", team: { id: "team-aaaa0001", role: "reviewer", taskId: "t1" } });
+    expect(reviewer).toMatchObject({ provider: "clawbox-ai", modelRole: "reviewer" });
+    await vi.waitFor(() => expect(lib.getRun(reviewer.id)?.status).not.toBe("running"), { timeout: 20_000, interval: 50 });
+    expect(await lib.waitForRunSettled(reviewer.id, 20_000)).toBe(true);
+  });
+
   it("of a cloud run is still the reviewer role's", async () => {
     writeConfig({ ...localAi, coding_agent_role_models: { reviewer: { provider: "local" } } });
     checkerAnswers(1, { c1: "pass", c2: "pass" });

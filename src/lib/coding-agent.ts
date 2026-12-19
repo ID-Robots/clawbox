@@ -16599,8 +16599,9 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       // (DEFAULT_MAX_TURNS) is sized for the worker that writes.
       settings.maxTurns = roleMaxTurns(modelRole, settings.maxTurns);
       // The acceptance checker of a run on the box's own engine keeps the
-      // `local` it was started on (maybeStartAcceptanceCheck).
-      if (!inherited && !(typeof input.acceptanceOf === "string" && input.provider === "local")) {
+      // `local` it was started on (maybeStartAcceptanceCheck), a team's
+      // checker of a worker there too (reviewIn in coding-team.ts).
+      if (!inherited && !((typeof input.acceptanceOf === "string" || input.team) && input.provider === "local")) {
         settings.provider = role.provider;
         settings.model = role.model;
       }
