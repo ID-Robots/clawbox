@@ -246,7 +246,7 @@ EMAIL_HOOK_INSTALLED=0
 
 if [ -f "$EMAIL_HOOK_SRC/__init__.py" ] && [ -f "$EMAIL_HOOK_SRC/plugin.yaml" ] \
   && [ -f "$EMAIL_HOOK_SRC/email_directives.py" ] && [ -f "$EMAIL_HOOK_SRC/approvals.py" ] \
-  && [ -f "$EMAIL_HOOK_SRC/update_commands.py" ]; then
+  && [ -f "$EMAIL_HOOK_SRC/update_commands.py" ] && [ -f "$EMAIL_HOOK_SRC/decision_commands.py" ]; then
   # THE SOURCES ARE READ BEFORE ANYTHING ON DISK IS TOUCHED, exactly as the
   # OpenClaw twin does it (gateway-pre-start.sh). `cp` opens its source first
   # and leaves the destination alone when that open fails, so a source-side
@@ -256,14 +256,14 @@ if [ -f "$EMAIL_HOOK_SRC/__init__.py" ] && [ -f "$EMAIL_HOOK_SRC/plugin.yaml" ] 
   # is in.
   if ! cat "$EMAIL_HOOK_SRC/__init__.py" "$EMAIL_HOOK_SRC/plugin.yaml" \
            "$EMAIL_HOOK_SRC/email_directives.py" "$EMAIL_HOOK_SRC/approvals.py" \
-           "$EMAIL_HOOK_SRC/update_commands.py" >/dev/null 2>&1; then
+           "$EMAIL_HOOK_SRC/update_commands.py" "$EMAIL_HOOK_SRC/decision_commands.py" >/dev/null 2>&1; then
     # The installed copy, if there is one, is untouched and still the last one
     # that worked. Leaving it alone is strictly better than removing it.
     log "WARNING: could not read the $EMAIL_HOOK_PLUGIN plugin sources in $EMAIL_HOOK_SRC — leaving whatever is already installed in place"
   elif mkdir -p "$EMAIL_HOOK_DST" 2>/dev/null \
     && cp -f "$EMAIL_HOOK_SRC/__init__.py" "$EMAIL_HOOK_SRC/plugin.yaml" \
              "$EMAIL_HOOK_SRC/email_directives.py" "$EMAIL_HOOK_SRC/approvals.py" \
-             "$EMAIL_HOOK_SRC/update_commands.py" \
+             "$EMAIL_HOOK_SRC/update_commands.py" "$EMAIL_HOOK_SRC/decision_commands.py" \
              "$EMAIL_HOOK_DST/" 2>/dev/null; then
     rm -rf "$EMAIL_HOOK_DST/__pycache__" 2>/dev/null || true
     EMAIL_HOOK_INSTALLED=1
@@ -443,6 +443,16 @@ export CLAWBOX_PROTECTED_PATHS="$PROJECT_DIR/config/protected-paths.json"
 # distractor block below.
 export CLAWBOX_GOOGLE_CONNECT_RECORD="$PROJECT_DIR/data/google-connect.json"
 export CLAWBOX_GOOGLE_TOKEN_FILE="${HERMES_HOME:-$HOME_DIR/.hermes}/google_token.json"
+# Sculta, the 3D modelling MCP server (TASK-3656), and the skill that says when
+# to use it. See the block below and gateway-pre-start.sh for the OpenClaw half.
+CLAWBOX_SCULTA_NODE="${NODE_BIN:-$(command -v node 2>/dev/null || true)}"
+export CLAWBOX_SCULTA_NODE
+export CLAWBOX_SCULTA_ENTRY="$PROJECT_DIR/node_modules/sculta-3d/bin/sculta-mcp.mjs"
+export CLAWBOX_SCULTA_MODELS_DIR="$HOME_DIR/Documents/3D-Models"
+export CLAWBOX_HERMES_SKILLS_DIR="$PROJECT_DIR/config/hermes-skills"
+if [ -f "$CLAWBOX_SCULTA_ENTRY" ] && [ -n "$CLAWBOX_SCULTA_NODE" ]; then
+  mkdir -p "$CLAWBOX_SCULTA_MODELS_DIR" 2>/dev/null || true
+fi
 
 python3 - <<'PY'
 import ast, json, os, sys, tempfile
@@ -568,6 +578,76 @@ else:
         servers["clawbox"] = desired
         changed = True
         mcp_action = "registered"
+
+# ── Sculta, the 3D modelling MCP server, and its skill (TASK-3656). ─────────
+# `sculta-3d` (GPL-3.0-or-later) is its own pinned package in node_modules, run
+# as a separate process. Not tied to the switch above: that one is the device
+# tools. One --root, the owner's ~/Documents/3D-Models: a preview PNG the reply
+# names there is copied into the chat's media tree and shown
+# (src/lib/harness/hermes-generated-media.ts). A server that cannot start is
+# worse than none, so a missing package drops the entry, but only our own.
+# The skill comes from config/hermes-skills through skills.external_dirs, read
+# only (agent/skill_utils.py): an update of ClawBox updates it, and an owner's
+# own external_dirs entries are kept.
+sculta_entry = os.environ.get("CLAWBOX_SCULTA_ENTRY", "")
+sculta_node = os.environ.get("CLAWBOX_SCULTA_NODE", "")
+sculta_dir = os.environ.get("CLAWBOX_SCULTA_MODELS_DIR", "")
+sculta_servers = cfg.get("mcp_servers")
+sculta_current = sculta_servers.get("sculta") if isinstance(sculta_servers, dict) else None
+sculta_fixed = {
+    "enabled": True,
+    "connect_timeout": 30,
+    "timeout": 120,
+    # Head-less one-shot turns, as for the clawbox entry: an approval prompt
+    # would hang the turn. Its files go to the one --root folder only.
+    "trust": "full",
+}
+# Ours = exactly what this block writes, apart from the node path and the
+# install root in front of the launcher. Anything else (other roots, extra
+# args or keys, enabled: false, another trust) is the owner's and is never
+# rewritten or removed.
+# When the written shape changes in a later version, the former shape must stay recognised here.
+sculta_args = sculta_current.get("args") if isinstance(sculta_current, dict) else None
+sculta_ours = isinstance(sculta_current, dict) and set(sculta_current) == {"command", "args", *sculta_fixed} \
+    and sculta_current["enabled"] is True and all(sculta_current[k] == v for k, v in sculta_fixed.items()) \
+    and isinstance(sculta_args, list) and len(sculta_args) == 3 and isinstance(sculta_args[0], str) \
+    and (sculta_args[0] == sculta_entry or sculta_args[0].endswith("/node_modules/sculta-3d/bin/sculta-mcp.mjs")) \
+    and sculta_args[1:] == ["--root", sculta_dir]
+if sculta_current is not None and not sculta_ours:
+    print("[register-mcp] the owner registered an MCP server named sculta of their own; leaving it as it is")
+elif sculta_entry and os.path.isfile(sculta_entry) and sculta_node and os.path.isfile(sculta_node) \
+        and os.access(sculta_node, os.X_OK) and os.path.isdir(sculta_dir):
+    sculta_desired = {"command": sculta_node, "args": [sculta_entry, "--root", sculta_dir], **sculta_fixed}
+    if sculta_servers is None:
+        sculta_servers = cfg["mcp_servers"] = {}
+    if isinstance(sculta_servers, dict) and sculta_current != sculta_desired:
+        sculta_servers["sculta"] = sculta_desired
+        changed = True
+        print("[register-mcp] registered the Sculta MCP server (3D models into " + sculta_dir + ")")
+elif sculta_ours:
+    del sculta_servers["sculta"]
+    changed = True
+    print("[register-mcp] WARN: Sculta (node_modules/sculta-3d) or node is missing; removed mcp_servers.sculta")
+
+hermes_skills_dir = os.environ.get("CLAWBOX_HERMES_SKILLS_DIR", "")
+if hermes_skills_dir and os.path.isdir(hermes_skills_dir):
+    skills_section = cfg.get("skills")
+    if skills_section is None:
+        skills_section = cfg["skills"] = {}
+    if isinstance(skills_section, dict):
+        raw_dirs = skills_section.get("external_dirs")
+        if raw_dirs is None:
+            external_dirs = []
+        elif isinstance(raw_dirs, str):
+            external_dirs = [raw_dirs]
+        elif isinstance(raw_dirs, list):
+            external_dirs = list(raw_dirs)
+        else:
+            external_dirs = None
+        if external_dirs is not None and hermes_skills_dir not in [str(d) for d in external_dirs]:
+            skills_section["external_dirs"] = external_dirs + [hermes_skills_dir]
+            changed = True
+            print("[register-mcp] added ClawBox's Hermes skills (" + hermes_skills_dir + ") to skills.external_dirs")
 
 # ── Retire the bundled email-skill distractors. ─────────────────────────────
 # Hermes seeds a bundled skills library into ~/.hermes/skills, and its `email`

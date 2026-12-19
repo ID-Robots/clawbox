@@ -149,12 +149,13 @@ export function desktopTop(): number {
 /**
  * The part of a screen windows may fill. The MAIN screen (the only one there
  * is without a monitor layout) starts under the kiosk bar, stops above the
- * shelf and, beside a docked chat, short of the strip the chat takes
- * (`rInset`); another monitor of a multi-monitor desktop is all window space,
+ * shelf and, beside a docked chat, short of the strip the chat takes — on
+ * the right (`rInset`) or, docked to the left, on the left (`lInset`); another
+ * monitor of a multi-monitor desktop is all window space,
  * except a trial box's banner: it spans the page's whole width, so a monitor
  * whose top sits under it starts below it too.
  */
-export function workArea(screen: DeskScreen, rInset = 0): DeskRect {
+export function workArea(screen: DeskScreen, rInset = 0, lInset = 0): DeskRect {
   if (!screen.main) {
     const bannerBottom = trialBannerInset() > 0 ? desktopTop() : 0;
     const cut = Math.max(0, bannerBottom - screen.y);
@@ -165,26 +166,26 @@ export function workArea(screen: DeskScreen, rInset = 0): DeskRect {
   const banner = trialBannerInset();
   const top = kioskBarInset() + (banner > 0 ? Math.max(0, Math.min(banner, desktopTop() - screen.y)) : 0);
   return {
-    x: screen.x,
+    x: screen.x + lInset,
     y: screen.y + top,
-    width: screen.width - rInset,
+    width: screen.width - rInset - lInset,
     height: screen.height - shelfHeight() - top,
   };
 }
 
 /** Where a maximized window on the screen under `at` stands (the main screen's work area without `at`). */
-export function maximizedRect(rInset = 0, at?: { x: number; y: number }): DeskRect {
-  const a = workArea(at ? screenAt(at.x, at.y) : mainScreen(), rInset);
+export function maximizedRect(rInset = 0, at?: { x: number; y: number }, lInset = 0): DeskRect {
+  const a = workArea(at ? screenAt(at.x, at.y) : mainScreen(), rInset, lInset);
   // Its left and top on the lattice (`devicePx`); its far edges the work
   // area's own, never rounded short of them.
   const x = devicePx(a.x), y = devicePx(a.y);
   return { x, y, width: a.x + a.width - x, height: a.y + a.height - y };
 }
 
-export function getSnapZone(clientX: number, clientY: number, rInset = 0): SnapZone {
+export function getSnapZone(clientX: number, clientY: number, rInset = 0, lInset = 0): SnapZone {
   // The screen under the cursor; with one screen, the viewport.
   const screen = screenAt(clientX, clientY);
-  const area = workArea(screen, rInset);
+  const area = workArea(screen, rInset, lInset);
   // An edge shared with the next monitor is not an edge the cursor can rest
   // against — it crosses it on the way over — so it snaps nothing. Only where
   // the zone IS the monitor's edge, and only beside the cursor: next to a
@@ -225,8 +226,8 @@ export interface SnapTarget {
  * monitor are the same, so a drag along an edge re-renders the plate only
  * when it would move.
  */
-export function snapTargetAt(clientX: number, clientY: number, rInset = 0, prev: SnapTarget | null = null): SnapTarget | null {
-  const zone = getSnapZone(clientX, clientY, rInset);
+export function snapTargetAt(clientX: number, clientY: number, rInset = 0, prev: SnapTarget | null = null, lInset = 0): SnapTarget | null {
+  const zone = getSnapZone(clientX, clientY, rInset, lInset);
   if (!zone) return null;
   if (prev && prev.zone === zone && screenAt(prev.at.x, prev.at.y).id === screenAt(clientX, clientY).id) return prev;
   return { zone, at: { x: clientX, y: clientY } };
@@ -303,12 +304,13 @@ export function fitWindowSize(
   size: { width: number; height: number },
   rInset = 0,
   at?: { x: number; y: number },
+  lInset = 0,
 ): { width: number; height: number } {
   if (typeof window === "undefined") return { width: size.width, height: size.height };
   // The screen the window is on (`at`), else the main one — the viewport with
   // one screen, which is what this always measured.
-  const area = workArea(at ? screenAt(at.x, at.y) : mainScreen(), rInset);
-  const availW = rInset > 0 ? area.width - DESKTOP_GAP * 2 : area.width;
+  const area = workArea(at ? screenAt(at.x, at.y) : mainScreen(), rInset, lInset);
+  const availW = rInset > 0 || lInset > 0 ? area.width - DESKTOP_GAP * 2 : area.width;
   const availH = area.height;
   return {
     // The minimums at or above 300 x 200 (`atLeast`): a resize that leaves
@@ -388,11 +390,11 @@ export interface SnapRect { x: number; y: number; width: number; height: number 
  * was dropped at, or its own centre) — the main screen without one, which is
  * the viewport with one screen.
  */
-export function getSnapRect(zone: SnapZone, rInset = 0, at?: { x: number; y: number }): SnapRect | null {
+export function getSnapRect(zone: SnapZone, rInset = 0, at?: { x: number; y: number }, lInset = 0): SnapRect | null {
   if (!zone) return null;
   // The strip between the kiosk bar (0 without one) and the shelf, on the
   // main screen; another monitor of the row is all window space.
-  const a = workArea(at ? screenAt(at.x, at.y) : mainScreen(), rInset);
+  const a = workArea(at ? screenAt(at.x, at.y) : mainScreen(), rInset, lInset);
   // The near and middle EDGES on the lattice (`devicePx`), so the halves and
   // quarters still meet without a gap or an overlap; the far edges are the
   // work area's own — a lattice coarser than a device pixel would otherwise

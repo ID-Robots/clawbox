@@ -56,8 +56,8 @@ import fs from "fs";
 import os from "os";
 import path from "./runtime-path";
 import { CONFIG_ROOT, DATA_DIR, get as configGet, set as configSet } from "./config-store";
-import { getDefaultDirectory, listRuns, markRunWorktreesRemoved, onRunSettled, projectDirectoryOf, type CodingRun } from "./coding-agent";
-import { isHeld } from "./coding-agent-status";
+import { finishStepsRunning, getDefaultDirectory, listRuns, markRunWorktreesRemoved, onRunSettled, projectDirectoryOf, type CodingRun } from "./coding-agent";
+import { isHeld, type CodingRunStatus } from "./coding-agent-status";
 import { listBoards } from "./coding-team-board";
 import { isSettledTeamStatus } from "./coding-team-status";
 import { gitIn, isGeneratedArtifact, withDirLock } from "./coding-team-worktree";
@@ -337,6 +337,11 @@ function knownProjectDirs(): Set<string> {
   return known;
 }
 
+/** A run that holds its folders: a held one, or one whose finish steps are running in them (TASK-3760). */
+function inUse(status: CodingRunStatus): boolean {
+  return isHeld(status) || status === "finishing";
+}
+
 function safeRuns(): CodingRun[] {
   try {
     return listRuns(Number.MAX_SAFE_INTEGER);
@@ -388,7 +393,8 @@ async function passContext(projectFolder: string, settings: JanitorSettings, now
   const runBases = new Map<string, string>();
   for (const run of safeRuns()) {
     if (run.worktree?.path && run.worktree.base) runBases.set(path.resolve(run.worktree.path), run.worktree.base);
-    const held = isHeld(run.status);
+    // Held by its finish steps' hold too: a record a restart cut off in them reads `completed` before their scopes are known stopped.
+    const held = inUse(run.status) || finishStepsRunning(run.id);
     if (!held && !run.leftover) continue;
     const label = `${run.leftover && !held ? "a process left by run" : `${run.status} run`} ${run.id}`;
     if (typeof run.directory === "string" && run.directory) live.push({ path: path.resolve(run.directory), why: "live_run", label });
@@ -1000,7 +1006,7 @@ function stillFree(p: string): JanitorKeepReason | null {
   const real = realOr(p);
   if (runStartingIn(real)) return "busy";
   for (const run of safeRuns()) {
-    if (!isHeld(run.status) && !run.leftover) continue;
+    if (!inUse(run.status) && !run.leftover) continue;
     for (const d of [run.directory, run.worktree && !run.worktree.removed ? run.worktree.path : null]) {
       if (typeof d !== "string" || !d) continue;
       const lp = realOr(d);
@@ -1244,19 +1250,34 @@ function rearm(): void {
 }
 
 /**
+ * Whether the janitor may arm in this process: on the device's own account
+ * (`CLAWBOX_ACCOUNT_HOME`), or as the installed service, whose unit sets
+ * CLAWBOX_HOME_DIR to the HOME it runs under (the x64 installer runs it as
+ * the box's own user, whatever that user is called). Anywhere else —
+ * `bun run dev` on a developer's machine, where neither holds — the project
+ * folder is that person's ~/Projects, and their idle worktrees and second
+ * clones are theirs.
+ */
+export function mayArm(home = process.env.HOME, serviceHome = process.env.CLAWBOX_HOME_DIR, underSystemd = !!process.env.INVOCATION_ID): boolean {
+  if (!home) return false;
+  if (home === CLAWBOX_ACCOUNT_HOME) return true;
+  // The installed service only: systemd sets INVOCATION_ID for every unit it
+  // starts, and a dev shell that copied CLAWBOX_HOME_DIR from the unit has none.
+  return underSystemd && !!serviceHome && home === serviceHome;
+}
+
+/**
  * Arm the daily pass and the after-run pass. Idempotent; called once from the
  * boot hook (src/instrumentation.ts). A timer rebuilt at every boot cannot be
  * duplicated or orphaned by an update; the last pass's date is on disk, so a
  * restart neither skips a day nor runs twice in one.
  *
- * ONLY on the device's own account (`CLAWBOX_ACCOUNT_HOME`). Anywhere else —
- * `bun run dev` on a developer's machine — the project folder is that
- * person's ~/Projects, and their idle worktrees and second clones are theirs.
- * The boot hook gates the call the same way; this is the second lock on the
- * same door. Answers whether it armed. `home` is for tests.
+ * ONLY where `mayArm` says so. The boot hook gates the call the same way;
+ * this is the second lock on the same door. Answers whether it armed. `home`
+ * is for tests.
  */
 export function start(options: { home?: string } = {}): boolean {
-  if ((options.home ?? process.env.HOME) !== CLAWBOX_ACCOUNT_HOME) return false;
+  if (!mayArm(options.home ?? process.env.HOME)) return false;
   if (sched.started) return true;
   sched.started = true;
   arm(Math.max(BOOT_DELAY_MS, lastPassAt() + DAY_MS - Date.now()));

@@ -23,6 +23,14 @@ import {
   readProgressCardDismissals,
   writeProgressCardCollapsed,
   writeProgressCardDismissal,
+  DEFAULT_PROGRESS_CARD_STALE_MINUTES,
+  PROGRESS_CARD_AUTO_REFRESHED_KEY,
+  claimProgressCardAutoRefresh,
+  formatProgressCardSince,
+  isProgressCardStale,
+  parseProgressCardStaleMinutes,
+  progressCardWaitingFor,
+  progressStepWaitingFor,
 } from "@/lib/chat-progress-card";
 
 /**
@@ -174,8 +182,8 @@ describe("the header's facts", () => {
   });
 
   it("counts done over total", () => {
-    expect(progressCardCounts(parseProgressCard(CARD)!)).toEqual({ done: 1, total: 3 });
-    expect(progressCardCounts({ steps: [] })).toEqual({ done: 0, total: 0 });
+    expect(progressCardCounts(parseProgressCard(CARD)!)).toEqual({ done: 1, total: 3, blocked: 0 });
+    expect(progressCardCounts({ steps: [] })).toEqual({ done: 0, total: 0, blocked: 0 });
   });
 
   it("says how long ago the card was written, in one unit", () => {
@@ -285,5 +293,143 @@ describe("a dismissed card stays put away until the agent writes again (TASK-214
     expect(readProgressCardDismissals(storage)).toEqual({});
     storage.setItem(PROGRESS_CARD_DISMISSED_KEY, JSON.stringify({ a: { revision: "4" }, b: null, c: { revision: 2, updatedAt: "x" } }));
     expect(readProgressCardDismissals(storage)).toEqual({ c: { revision: 2, updatedAt: null, at: 0 } });
+  });
+});
+
+describe("a card nobody is moving (TASK-3662)", () => {
+  function memoryStorage() {
+    const store = new Map<string, string>();
+    return { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => { store.set(key, value); } };
+  }
+  const MIN = 60_000;
+  const at = 1_800_000_000_000;
+  const steps = [
+    { step: "Plan the work", status: "completed" as const },
+    { step: "Build the app", status: "in_progress" as const },
+    { step: "Review", status: "pending" as const },
+  ];
+
+  it("is stale once its step in progress is older than the setting, 20 minutes by default", () => {
+    expect(DEFAULT_PROGRESS_CARD_STALE_MINUTES).toBe(20);
+    expect(isProgressCardStale({ steps, updatedAt: at }, at + 19 * MIN)).toBe(false);
+    expect(isProgressCardStale({ steps, updatedAt: at }, at + 20 * MIN)).toBe(true);
+    expect(isProgressCardStale({ steps, updatedAt: at }, at + 11 * 60 * MIN)).toBe(true);
+    expect(isProgressCardStale({ steps, updatedAt: at }, at + 20 * MIN, 30)).toBe(false);
+    expect(isProgressCardStale({ steps, updatedAt: at }, at + 5 * MIN, 5)).toBe(true);
+  });
+
+  it("is never stale without a step in progress, without a time, or when the step waits for the owner", () => {
+    const old = at + 24 * 60 * MIN;
+    expect(isProgressCardStale({ steps: steps.map((s) => ({ ...s, status: "completed" as const })), updatedAt: at }, old)).toBe(false);
+    expect(isProgressCardStale({ steps: [{ step: "Review", status: "pending" }], updatedAt: at }, old)).toBe(false);
+    expect(isProgressCardStale({ steps, updatedAt: null }, old)).toBe(false);
+    expect(isProgressCardStale({ steps: [{ step: "Waiting for you: merge PR #12", status: "in_progress" }], updatedAt: at }, old)).toBe(false);
+  });
+
+  it("reads the setting as whole minutes from 1 to a week, else the default", () => {
+    expect(parseProgressCardStaleMinutes(45)).toBe(45);
+    expect(parseProgressCardStaleMinutes("90")).toBe(90);
+    for (const bad of [undefined, null, "", "abc", 0, -5, 2.5, 7 * 24 * 60 + 1, {}]) {
+      expect(parseProgressCardStaleMinutes(bad)).toBe(20);
+    }
+  });
+
+  it("says the time alone for a write earlier today and the date too for an older one", () => {
+    const morning = new Date(2026, 11, 17, 9, 5).getTime();
+    expect(formatProgressCardSince(morning, new Date(2026, 11, 17, 20, 0).getTime(), "en-GB")).toBe("09:05");
+    expect(formatProgressCardSince(morning, new Date(2026, 11, 18, 8, 0).getTime(), "en-GB")).toMatch(/17 Dec 2026/);
+  });
+
+  it("asks for one automatic refresh per write of the card, across reloads, never in a loop", () => {
+    const storage = memoryStorage();
+    const card = { sessionKey: "agent:main:main", revision: 7, updatedAt: at };
+    expect(claimProgressCardAutoRefresh(card, storage)).toBe(true);
+    expect(claimProgressCardAutoRefresh(card, storage)).toBe(false);
+    // A bare key is the same session.
+    expect(claimProgressCardAutoRefresh({ ...card, sessionKey: "main" }, storage)).toBe(false);
+    expect(JSON.parse(storage.getItem(PROGRESS_CARD_AUTO_REFRESHED_KEY)!)).toEqual({ "agent:main:main": "7@1800000000000" });
+    // A newer write is a new card: it may be asked about once, when it goes stale too.
+    expect(claimProgressCardAutoRefresh({ ...card, revision: 8, updatedAt: at + MIN }, storage)).toBe(true);
+    expect(claimProgressCardAutoRefresh({ ...card, revision: 8, updatedAt: at + MIN }, storage)).toBe(false);
+    // Another session is its own.
+    expect(claimProgressCardAutoRefresh({ ...card, sessionKey: "agent:main:tab-1" }, storage)).toBe(true);
+  });
+
+  it("still asks only once per page when storage cannot keep it", () => {
+    const broken = { getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("denied"); } };
+    const card = { sessionKey: "agent:main:other", revision: 3, updatedAt: at };
+    expect(claimProgressCardAutoRefresh(card, broken)).toBe(true);
+    expect(claimProgressCardAutoRefresh(card, broken)).toBe(false);
+  });
+});
+
+describe("waiting for the owner (TASK-3662)", () => {
+  it("reads an unfinished step that starts 'Waiting for you:' as blocked", () => {
+    expect(progressStepWaitingFor({ step: "Waiting for you: merge PR #12", status: "in_progress" })).toBe("merge PR #12");
+    expect(progressStepWaitingFor({ step: "waiting on you — approve the deploy", status: "pending" })).toBe("approve the deploy");
+    expect(progressStepWaitingFor({ step: "Waiting for you: merge PR #12", status: "completed" })).toBeNull();
+    expect(progressStepWaitingFor({ step: "Waiting for CI", status: "in_progress" })).toBeNull();
+    expect(progressStepWaitingFor({ step: "Waiting for you:", status: "pending" })).toBeNull();
+  });
+
+  it("counts waiting steps as blocked, apart from done and in progress", () => {
+    const card = parseProgressCard({
+      sessionKey: "agent:main:main",
+      revision: 2,
+      steps: [
+        { step: "Build", status: "completed" },
+        { step: "Waiting for you: review 3 PRs", status: "in_progress" },
+        { step: "Deploy", status: "pending" },
+      ],
+    })!;
+    expect(progressCardCounts(card)).toEqual({ done: 1, total: 3, blocked: 1 });
+    expect(progressCardWaitingFor(card)).toBe("review 3 PRs");
+  });
+
+  it("finds it in the note too, through a list mark, a quote or bold", () => {
+    const of = (markdown: string) => progressCardWaitingFor({ steps: [], markdown });
+    expect(of("All built.\n\n**Waiting for you:** merge PR #12 and #13")).toBe("merge PR #12 and #13");
+    expect(of("- Waiting for you: pick a name")).toBe("pick a name");
+    expect(of("> waiting for you - the API key")).toBe("the API key");
+    expect(of("Tests are running.")).toBeNull();
+    expect(of("- [ ] Waiting for you: approve the deploy")).toBe("approve the deploy");
+    expect(of("1. Waiting for you: rename the repo")).toBe("rename the repo");
+    // A step wins over the note.
+    expect(progressCardWaitingFor({ steps: [{ step: "Waiting for you: sign in", status: "pending" }], markdown: "Waiting for you: other" })).toBe("sign in");
+  });
+});
+
+describe("a note that waits for the owner (TASK-3662)", () => {
+  const at = 1_800_000_000_000;
+  const card = {
+    sessionKey: "agent:main:main",
+    revision: 3,
+    updatedAt: at,
+    markdown: "**Waiting for you:** merge PR #12",
+    steps: [
+      { step: "Build", status: "completed" as const },
+      { step: "Ship", status: "in_progress" as const },
+    ],
+  };
+
+  it("blocks the step in progress: counted as blocked, never stale", () => {
+    expect(progressCardCounts(card)).toEqual({ done: 1, total: 2, blocked: 1 });
+    expect(isProgressCardStale(card, at + 11 * 3_600_000)).toBe(false);
+    // Without the note the same card is stale.
+    expect(isProgressCardStale({ ...card, markdown: "" }, at + 11 * 3_600_000)).toBe(true);
+    expect(progressCardCounts({ ...card, markdown: "" })).toEqual({ done: 1, total: 2, blocked: 0 });
+  });
+
+  it("does not block an unrelated step in progress when a step itself waits", () => {
+    const steps = [
+      { step: "Ship", status: "in_progress" as const },
+      { step: "Waiting for you: approve the release notes", status: "pending" as const },
+    ];
+    // Only the waiting step is blocked, with or without a note saying so too.
+    expect(progressCardCounts({ ...card, steps })).toEqual({ done: 0, total: 2, blocked: 1 });
+    expect(progressCardCounts({ ...card, steps, markdown: "" })).toEqual({ done: 0, total: 2, blocked: 1 });
+    // "Ship" is still being worked on, so an old card with it in progress is stale.
+    expect(isProgressCardStale({ ...card, steps }, at + 11 * 3_600_000)).toBe(true);
+    expect(isProgressCardStale({ ...card, steps, markdown: "" }, at + 11 * 3_600_000)).toBe(true);
   });
 });

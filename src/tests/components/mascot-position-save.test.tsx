@@ -193,6 +193,21 @@ describe("the mascot's stored position", () => {
     expect(posWrites()).toEqual([resting]);
   });
 
+  it("glides out from under a chat docked on the LEFT, to the panel's right (TASK-3648)", async () => {
+    kvState.store.set(POS_KEY, JSON.stringify({ x: 15 }));
+    const { container, rerender } = await mount({ frozen: true });
+    advance(3000);
+    const before = drawnX(container);
+    expect(before).toBeLessThan(30);
+
+    rerender(<Mascot frozen leftInset={600} />);
+    walkFrames(600, 16);
+    const resting = drawnX(container);
+    expect(resting).toBeGreaterThan(before);
+    advance(2000);
+    expect(posWrites()).toEqual([resting]);
+  });
+
   it("is stored at once — and sent — when the page goes away mid-walk", async () => {
     const { container } = await mount();
     advance(2000);
