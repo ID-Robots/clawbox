@@ -252,6 +252,8 @@ export function runCardLabels(t: T): CodingAgentCardLabels {
     draft: t("codingAgent.chatDraft"),
     // Waiting for a slot: the box runs as many at once as the owner allows.
     queued: t("codingAgent.chatQueued"),
+    // Its work done, the box running the project's finish steps on it.
+    finishing: t("codingAgent.chatFinishing"),
     // A run that worked and did not leave the deliverable behind: its own
     // word, because "did not finish" would read as a fault and the one
     // thing that helps here is opening it and resuming.

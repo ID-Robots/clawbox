@@ -42,6 +42,9 @@ export const RUN_TONE: Record<CodingRunStatus, {
   // broken box `failed`'s red says. Sharing red would have sent the owner
   // looking for a fault that is not there.
   gave_up: { color: "#fcd34d", glyph: "⌛", chip: "text-amber-300 border-amber-300/40" },
+  // Teal, between running's amber and completed's green: the work is done and
+  // the box is checking it (its finish steps); it reads completed shortly.
+  finishing: { color: "#5eead4", glyph: "⚙", chip: "text-teal-300 border-teal-300/40" },
 };
 
 /**

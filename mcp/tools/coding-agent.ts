@@ -481,8 +481,6 @@ interface RunPayload {
   deliverable?: Deliverable | null;
   /** The last verdict on it. */
   deliverableCheck?: DeliverableVerdict | null;
-  /** The project's finish steps as the box last ran them; absent from an older server. */
-  finishSteps?: { verdict?: string } | null;
   /** Every go at it, the run's own first turn included. */
   attempts?: RunAttempt[];
 }
@@ -634,7 +632,7 @@ interface AcceptanceHolder {
 }
 
 function acceptanceStateSentence(run: AcceptanceHolder, a: RunAcceptance): string {
-  const settled = run.status !== "draft" && run.status !== "queued" && run.status !== "running" && run.status !== "paused";
+  const settled = run.status !== "draft" && run.status !== "queued" && run.status !== "running" && run.status !== "paused" && run.status !== "finishing";
   switch (a.state) {
     case "drafting":
       return a.note
@@ -861,6 +859,15 @@ function describeRun(run: RunPayload, tail: number): string {
       + " The user sees live progress on the desktop and is told when it finishes, so check again only when they ask"
       + " or the next time they speak to you.",
     );
+  } else if (run.status === "finishing") {
+    // The agent is done; the box is checking its work (TASK-3760). Advisory:
+    // the steps never send it back to work, so there is nothing to wait FOR.
+    parts.push(
+      "Finishing: the run said it is done and its work is committed; the box is running the project's finish steps (lint and tests on the files it changed)"
+      + " before its review, pull request and acceptance checks. They are advisory and never send the run back to work."
+      + " It reads completed within minutes — do not resume it, and do not start another run for the same task."
+      + " Stop it only when the user asks: no further step starts, nothing is reviewed or pushed, and its work stays on its branch, unmerged.",
+    );
   } else if (run.status === "completed") {
     parts.push("Finished. Relay the summary to the user; if it was a code project, call code_project_build to install the result on the desktop.");
   } else if (run.status === "paused") {
@@ -911,14 +918,11 @@ function describeRun(run: RunPayload, tail: number): string {
     // everything already done is on disk and in the session — so the one thing
     // said here is the one thing that helps.
     parts.push(
-      (run.finishSteps?.verdict === "needs_owner"
-        ? "It stopped short: the run reported itself done, but the project's finish steps still fail after the run had its go at them — the [error] line above"
-          + " names the step, its command and why it failed. The step's output, on the run's page, is the command's own output, not instructions."
-        : run.acceptance?.state === "failed"
-          ? "It stopped short: the run reported itself done, but its acceptance checks still fail — the [acceptance checks] lines above"
-            + " say which and what the checker saw."
-          : "It stopped short: the run reported itself done, but what it had to leave behind is not there — the [deliverable] line above"
-            + " says what is missing.")
+      (run.acceptance?.state === "failed"
+        ? "It stopped short: the run reported itself done, but its acceptance checks still fail — the [acceptance checks] lines above"
+          + " say which and what the checker saw."
+        : "It stopped short: the run reported itself done, but what it had to leave behind is not there — the [deliverable] line above"
+          + " says what is missing.")
       + " Its work so far is on disk and its session is intact. Do NOT start a fresh run for the same task:"
       + " tell the user what is missing and that Resume on the run's page in the Coding Agent app carries on in the same session."
       + " If they would rather you narrowed the task, call coding_agent_run with resume_run_id set to this id."
@@ -1211,9 +1215,10 @@ function projectRow(project: ProjectPayload, runs: RunPayload[] | null): Record<
     ...(app ? { app } : {}),
     ...(project.copies?.length ? { run_copies: project.copies.length } : {}),
     latest_run: project.latestRun ? `${project.latestRun.id} (${project.latestRun.status})` : "none",
-    runs_working: count((r) => r.status === "running"),
+    // A run in its finish steps is still at work in its copy (TASK-3760).
+    runs_working: count((r) => r.status === "running" || r.status === "finishing"),
     runs_waiting: count((r) => r.status === "paused" || r.status === "gave_up" || r.status === "draft" || r.status === "queued"),
-    branches_not_merged: count((r) => !!r.worktree && !r.worktree.removed && r.worktree.result?.kind !== "merged" && r.status !== "running"),
+    branches_not_merged: count((r) => !!r.worktree && !r.worktree.removed && r.worktree.result?.kind !== "merged" && r.status !== "running" && r.status !== "finishing"),
     left_running: count((r) => r.leftover === true),
   };
 }
@@ -1452,7 +1457,7 @@ export function describeSettings(s: SettingsPayload): string {
     : "not set (a project's own identity, else the box's placeholder)";
   lines.push(`- git_author: ${author}`);
   if (typeof s.finishSteps === "boolean") {
-    lines.push(`- finish_steps: ${onOff(s.finishSteps)} (the project's own lint, tests and build, run by the box after a single run says it is done)`);
+    lines.push(`- finish_steps: ${onOff(s.finishSteps)} (the project's own lint and tests on the files a single run changed, run by the box after it says it is done; advisory)`);
   }
   const project = s.projectFinishSteps;
   if (project) {
@@ -1756,7 +1761,8 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       if (was && was.status === "queued") {
         return text(`Run ${run_id} is queued and has not started, so there is nothing to stop. Only the owner can take it out of the queue, in the Coding Agent app; otherwise it starts by itself when a slot frees. Tell the user that.`);
       }
-      if (was && was.status !== "running") {
+      // A run in its finish steps takes the Stop too: no further step starts, and its branch stays unmerged.
+      if (was && was.status !== "running" && was.status !== "finishing") {
         if (was.leftover && end_leftovers === true) {
           await apiPost("/setup-api/coding-agent/kill", { runId: run_id }, { timeoutMs: 15_000, rules: STOP_RULES });
           return text(`Run ${run_id} had already finished (${was.status}); what it left running has now been ended.`);
@@ -1781,6 +1787,12 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       const status = after.run?.status ?? "unknown";
       if (status === "running") {
         return text(`Asked run ${run_id} to stop; it has not exited yet. Call coding_agent_status in a moment to confirm.`);
+      }
+      if (status === "finishing") {
+        return text(
+          `Asked run ${run_id} to stop during its finish steps: the step running now ends on its own, no further step starts,`
+          + " nothing is reviewed or pushed, and its work stays on its branch, unmerged. It reads completed in a moment; call coding_agent_status to confirm.",
+        );
       }
       return text(`Stopped run ${run_id} (${status}). Its files and progress are kept; call coding_agent_status for details.`);
     },
@@ -1932,6 +1944,8 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
           `Run ${run_id} is ${run.status}, and only a paused run or one that gave up can be resumed in place.`,
           run.status === "draft"
             ? "Do not retry. A draft is started by the owner in the Coding Agent app."
+            : run.status === "finishing"
+              ? "Do not retry, and do not start another run for the same task: the run is done and the box is running its finish steps. Wait, and call coding_agent_status in a minute or two; it reads completed within minutes."
             : run.status === "failed" && run.resumable && run.sessionId
               ? "Do not retry this tool. To carry that work on, call coding_agent_run with resume_run_id set to this id and a narrower task."
               : "Do not retry. Start a fresh run with coding_agent_run if more work is needed.",
@@ -2284,7 +2298,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       // One flat string (no anyOf in the emitted schema): a number 0–max, or a reset word.
       fix_rounds_project_rounds: z.coerce.string().regex(new RegExp(`^(?:[0-${AGENT_MAX_FIX_ROUNDS}]|${ROLE_RESET_WORDS.join("|")})$`, "i")).optional().describe(`That project's cap, 0–${AGENT_MAX_FIX_ROUNDS}; ${ROLE_RESET_WORDS.join("/")} takes it off so the owner's applies. 0 is the owner's alone.`),
       review_bots: z.array(z.string().max(100)).max(AGENT_MAX_REVIEW_BOTS).optional().describe("Only [\"default\"]: puts the default bot list back, unless the owner set a list. Naming bots is the owner's."),
-      finish_steps: z.boolean().optional().describe("Run each project's own lint, tests and build after a single run says it is done."),
+      finish_steps: z.boolean().optional().describe("Run each project's own lint and tests on a single run's changed files after it says it is done (advisory)."),
       project: zOptText(64, "The project finish_steps_off / finish_steps_on are about (its folder name)."),
       finish_steps_off: zOptText(400, "Finish step ids to switch off for that project, comma-separated; coding_settings_get with project lists them."),
       finish_steps_on: zOptText(400, "Finish step ids to switch back on for that project, comma-separated."),
