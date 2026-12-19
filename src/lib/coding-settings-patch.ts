@@ -94,6 +94,15 @@ import {
   type ProjectFinishStepsPatch,
 } from "./coding-finish-steps";
 import { projectFinishStepsPlan, readProjectFinishSteps, setFinishStepsSwitch, setProjectFinishSteps } from "./coding-finish-steps-run";
+import {
+  MAX_PROOF_TIMEOUT_SEC,
+  MIN_PROOF_TIMEOUT_SEC,
+  PROOF_PUBLISH_MODES,
+  readProjectProofPackPatch,
+  type ProjectProofPack,
+  type ProjectProofPackPatch,
+} from "./coding-proof-pack";
+import { readProjectProofPack, setProjectProofPack } from "./coding-proof-pack-run";
 import { isProjectScope } from "./project-mcp-servers";
 import { CODING_GIT_EMAIL_REFUSAL, CODING_GIT_NAME_REFUSAL, normalizeCodingGitEmail, normalizeCodingGitName } from "./coding-git-identity";
 import { MAX_FIX_ROUNDS, MIN_FIX_ROUNDS } from "./coding-fix-rounds";
@@ -181,6 +190,17 @@ export interface CodingSettingsView {
   finishSteps: boolean;
   /** One project's finish steps — present when the read named a project. */
   projectFinishSteps?: ProjectFinishStepsView;
+  /** One project's proof pack settings — present when the read named a project. */
+  projectProofPack?: ProjectProofPackView;
+}
+
+/** A project's proof pack settings as the settings door shows them, with the choices and bounds beside them. */
+export interface ProjectProofPackView extends ProjectProofPack {
+  project: string;
+  publishModes: readonly string[];
+  minTimeoutSec: number;
+  maxTimeoutSec: number;
+  maxCommandChars: number;
 }
 
 /** A project's finish steps as the settings door shows them: detected, edited, custom, built-in. */
@@ -191,11 +211,28 @@ export interface ProjectFinishStepsView {
   maxCommandChars: number;
 }
 
-/** The settable set as it stands, off one status read — with one project's finish steps when `project` is named. */
+/** The settable set as it stands, off one status read — with one project's finish steps and proof pack when `project` is named. */
 export async function readCodingSettings(project?: string | null): Promise<CodingSettingsView> {
   const view = settingsViewFrom(await getCodingAgentStatus());
-  if (project) view.projectFinishSteps = await readProjectFinishStepsView(project);
+  if (project) {
+    // The finish steps' read refuses a name that is no project first.
+    view.projectFinishSteps = await readProjectFinishStepsView(project);
+    view.projectProofPack = await readProjectProofPackView(project);
+  }
   return view;
+}
+
+/** One project's proof pack settings: the defaults (the safe summary, screenshots on, no command) for a project nobody touched. */
+export async function readProjectProofPackView(project: string): Promise<ProjectProofPackView> {
+  if (!isProjectScope(project)) throw new CodingAgentError("invalid", "That is not a project name.");
+  return {
+    project,
+    ...(await readProjectProofPack(project)),
+    publishModes: PROOF_PUBLISH_MODES,
+    minTimeoutSec: MIN_PROOF_TIMEOUT_SEC,
+    maxTimeoutSec: MAX_PROOF_TIMEOUT_SEC,
+    maxCommandChars: MAX_FINISH_STEP_COMMAND_CHARS,
+  };
 }
 
 /**
@@ -487,6 +524,32 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     patch.projectFinishSteps = { project, patch: read.patch };
   }
 
+  if ("projectProofPack" in patch) {
+    // One project's proof pack: `{ project, publish?, screens?, command?, timeoutSec? }`.
+    // A command, its time limit and publishing the detailed part are the
+    // owner's alone (readProjectProofPackPatch says why), refused to anyone
+    // else as the owner's setting they are.
+    const raw = patch.projectProofPack;
+    const project = isPlainObject(raw) ? raw.project : undefined;
+    if (typeof project !== "string" || !isProjectScope(project)) {
+      return refuse("projectProofPack needs the project it is about: { project: \"<name>\", publish?, screens?, command?, timeoutSec? }.");
+    }
+    const finishFor = (patch.projectFinishSteps as { project?: unknown } | undefined)?.project;
+    if (finishFor !== undefined && finishFor !== project) {
+      return refuse("projectFinishSteps and projectProofPack name different projects. Change one project at a time.");
+    }
+    const read = readProjectProofPackPatch(raw, opts.owner === true);
+    if (!read.ok) return read.ownerOnly ? refuse(`${read.error} ${SETTINGS_PAGE_SENTENCE}`, OWNER_SETTING_KIND) : refuse(read.error);
+    // A project this box does not have is refused here, before anything is written.
+    try {
+      await projectScopeDirectory(project);
+    } catch (err) {
+      if (err instanceof CodingAgentError) return refuse(err.message);
+      throw err;
+    }
+    patch.projectProofPack = { project, patch: read.patch };
+  }
+
   const fields = AGENT_SETTABLE_FIELDS.filter((f) => f in patch);
   return { ok: true, patch, fields };
 }
@@ -654,6 +717,15 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     // Never the commands: they are the owner's own, and may name anything.
     console.error(`[coding-agent] a project's finish steps were changed ${by}`);
     changed.push("projectFinishSteps");
+  }
+  if ("projectProofPack" in patch) {
+    // Shaped by `checkCodingSettingsPatch`, which is the only way in here.
+    const checked = patch.projectProofPack as { project: string; patch: ProjectProofPackPatch };
+    project = checked.project;
+    await setProjectProofPack(project, checked.patch);
+    // Neither the project nor the command: both are the owner's own.
+    console.error("[coding-agent] a project's proof pack settings were changed %s", logSafe(by));
+    changed.push("projectProofPack");
   }
 
   return { changed, transcripts, settings: await readCodingSettings(project) };

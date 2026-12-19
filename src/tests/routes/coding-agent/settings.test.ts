@@ -730,3 +730,59 @@ describe("finish steps", () => {
     expect(finish.setProjectFinishSteps).not.toHaveBeenCalled();
   });
 });
+
+// The real store (config.json in the fixture's data folder): what a POST
+// writes is what the next GET, and the next run, reads.
+describe("a project's proof pack", () => {
+  const proofOf = async (auth: Auth) => (await (await GET(get(auth, "?project=site"))).json()).projectProofPack;
+
+  it("reads beside the project's finish steps with its defaults: the safe summary published, screenshots on, no command", async () => {
+    expect(await proofOf(agent())).toEqual({
+      project: "site", publish: "summary", screens: true, command: null, timeoutSec: 300,
+      publishModes: ["summary", "detailed", "none"], minTimeoutSec: 10, maxTimeoutSec: 900, maxCommandChars: 300,
+    });
+    expect((await (await GET(get(agent()))).json())).not.toHaveProperty("projectProofPack");
+    expect((await GET(get(agent(), "?project=..%2Fetc"))).status).toBe(400);
+  });
+
+  it("refuses the MCP bearer a proof command, its time limit and the detailed part as the owner's setting, nothing written", async () => {
+    for (const change of [{ command: "./prove.sh" }, { timeoutSec: 60 }, { publish: "detailed" }]) {
+      const res = await POST(post({ projectProofPack: { project: "site", ...change } }, agent()));
+      expect(res.status, JSON.stringify(change)).toBe(400);
+      const json = await res.json();
+      expect(json.kind).toBe("owner_setting");
+      expect(json.error).toMatch(/^Only the owner can .*Settings page\.$/);
+    }
+    expect(await proofOf(owner())).toMatchObject({ publish: "summary", screens: true, command: null, timeoutSec: 300 });
+  });
+
+  it("lets the owner set a proof command, its time limit and the detailed part, and answers the project's pack", async () => {
+    const res = await POST(post({ projectProofPack: { project: "site", command: "./prove.sh --quick", timeoutSec: 120, publish: "detailed" } }, owner()));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.changed).toEqual(["projectProofPack"]);
+    expect(json.settings.projectProofPack).toMatchObject({ project: "site", publish: "detailed", screens: true, command: "./prove.sh --quick", timeoutSec: 120 });
+    expect(await proofOf(agent())).toMatchObject({ publish: "detailed", command: "./prove.sh --quick", timeoutSec: 120 });
+  });
+
+  it("lets the assistant switch screenshots off, publish less and clear the command", async () => {
+    expect((await POST(post({ projectProofPack: { project: "site", command: "./prove.sh", publish: "detailed" } }, owner()))).status).toBe(200);
+    const res = await POST(post({ projectProofPack: { project: "site", screens: false, publish: "none", command: null } }, agent()));
+    expect(res.status).toBe(200);
+    expect((await res.json()).settings.projectProofPack).toMatchObject({ publish: "none", screens: false, command: null, timeoutSec: 300 });
+  });
+
+  it("refuses a command that kills by name, an unknown field, a time limit out of range, no project and two projects at once, before anything is written", async () => {
+    for (const body of [
+      { projectProofPack: { project: "site", command: "killall node" } },
+      { projectProofPack: { project: "site", colour: "red" } },
+      { projectProofPack: { project: "site", timeoutSec: 5 } },
+      { projectProofPack: { screens: false } },
+      { projectProofPack: { project: "shop", screens: false }, projectFinishSteps: { project: "site", steps: { "node-build": { off: true } } } },
+    ]) {
+      expect((await POST(post(body, owner()))).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(finish.setProjectFinishSteps).not.toHaveBeenCalled();
+    expect(await proofOf(owner())).toMatchObject({ publish: "summary", screens: true, command: null, timeoutSec: 300 });
+  });
+});

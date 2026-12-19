@@ -124,6 +124,7 @@ import {
   AGENT_MAX_FIX_ROUNDS,
   AGENT_MAX_REVIEW_BOTS,
   AGENT_MAX_TEAMS_AT_ONCE,
+  AGENT_PROOF_PUBLISH_MODES,
   AGENT_TEAMS_PER_PROJECT_MODES,
   OWNER_SETTING_KIND,
   ROLE_RESET_WORDS,
@@ -1394,6 +1395,17 @@ interface SettingsPayload {
     project: string;
     steps: { id: string; name: string; command: string; source: string; enabled: boolean; detectedCommand: string | null }[];
   };
+  /** One project's proof pack settings, when the read named a project. Absent from an older server. */
+  projectProofPack?: {
+    project: string;
+    publish: string;
+    screens: boolean;
+    command: string | null;
+    timeoutSec: number;
+    publishModes?: string[];
+    minTimeoutSec?: number;
+    maxTimeoutSec?: number;
+  };
 }
 
 /** POST's answer: what moved, what happened to Claude Code's transcript period, the set re-read. */
@@ -1505,6 +1517,15 @@ export function settingsBodyFrom(args: Record<string, unknown>): Record<string, 
     for (const id of off) steps[id] = { off: true };
     body.projectFinishSteps = { project: args.project, steps };
   }
+  // One project's proof pack: what its pull requests publish, its screenshots,
+  // and clearing its proof command (setting one is the owner's, in the app).
+  if (given("project")) {
+    const proof: Record<string, unknown> = {};
+    if (given("proof_publish")) proof.publish = args.proof_publish;
+    if (given("proof_screens")) proof.screens = args.proof_screens;
+    if (args.proof_command_clear === true) proof.command = null;
+    if (Object.keys(proof).length) body.projectProofPack = { project: args.project, ...proof };
+  }
   return body;
 }
 
@@ -1567,6 +1588,16 @@ export function describeSettings(s: SettingsPayload): string {
       const notes = [step.enabled ? "" : "off", step.source === "detected" ? "" : step.source, step.detectedCommand ? `detected: ${step.detectedCommand}` : ""].filter(Boolean);
       lines.push(`  - ${step.id}: ${step.name} — ${step.command}${notes.length ? ` (${notes.join("; ")})` : ""}`);
     }
+  }
+  const proof = s.projectProofPack;
+  if (proof) {
+    const modes = (proof.publishModes ?? AGENT_PROOF_PUBLISH_MODES).join(", ");
+    const command = proof.command
+      ? `${proof.command} (time limit ${proof.timeoutSec} s${typeof proof.minTimeoutSec === "number" ? `, ${proof.minTimeoutSec}–${proof.maxTimeoutSec}` : ""})`
+      : "none";
+    lines.push(
+      `Proof pack of ${proof.project} (the box's proof on every finished run, on its page and in coding_agent_status): proof_publish: ${proof.publish} (${modes}; what its pull requests carry, public-safe only; detailed is the owner's) · proof_screens: ${onOff(proof.screens)} · proof command: ${command} (setting one is the owner's, in the app)`,
+    );
   }
   const models = Object.entries(s.providerModels ?? {}).map(([p, ids]) => `${p}: ${ids.join(", ")}`).join("; ");
   lines.push(
@@ -2525,9 +2556,9 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
   // prompt-injected agent can grant itself what the owner did not.
   reg.tool(
     "coding_settings_get",
-    "Read the owner's coding-team settings — effort, each role's provider, model and effort, the review pass, acceptance checks, PRs and merging, runs at once, teams at once and per project, the fix-round cap and review bots, history, media, the commit identity, finish steps — with the valid choices beside each. Call it before coding_settings_set, or when the user asks how their coding agent is set up.",
+    "Read the owner's coding-team settings — effort, each role's provider/model/effort, review pass, acceptance checks, PRs and merging, runs at once, team limits, fix rounds, review bots, history, media, commit identity, finish steps, proof pack — with the valid choices beside each. Call it before coding_settings_set, or when the user asks how their coding agent is set up.",
     {
-      project: zOptText(64, "A project's folder name, to add its finish steps: detected, edited and custom."),
+      project: zOptText(64, "A project's folder name, to add its finish steps (detected, edited, custom) and its proof pack settings."),
     },
     { editions: ["openclaw", "hermes"], readOnly: true, maxChars: LIST_MAX_CHARS },
     async (args: Record<string, unknown>) => {
@@ -2540,7 +2571,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
 
   reg.tool(
     "coding_settings_set",
-    "Change coding-team settings: effort, a role's provider/model/effort (planner_*, worker_*, reviewer_*), review pass, acceptance, auto PR/merge, PR body, fix rounds, review bots, team lead, runs at once, team limits, history, media, commit identity, finish steps. Only given fields change. The owner's preferences: confirm before changing effort, a model or runs at once unless the user asked for that.",
+    "Change coding-team settings: effort, a role's provider/model/effort (planner_*, worker_*, reviewer_*), review pass, acceptance, PRs, merging, fix rounds, review bots, team lead, runs at once, team limits, history, media, git author, finish steps, proof pack. Only given fields change. The owner's preferences: confirm before changing effort, a model or runs at once unless the user asked for that.",
     {
       effort: zEnumOf(AGENT_EFFORT_LEVELS, "How hard every run thinks. Costs more at each step up.").optional(),
       ...roleHalfParams("planner", "the planner (and the team's lead)", providers),
@@ -2566,9 +2597,12 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       fix_rounds_project_rounds: z.coerce.string().regex(new RegExp(`^(?:[0-${AGENT_MAX_FIX_ROUNDS}]|${ROLE_RESET_WORDS.join("|")})$`, "i")).optional().describe(`That project's cap, 0–${AGENT_MAX_FIX_ROUNDS}; ${ROLE_RESET_WORDS.join("/")} takes it off so the owner's applies. 0 is the owner's alone.`),
       review_bots: z.array(z.string().max(100)).max(AGENT_MAX_REVIEW_BOTS).optional().describe("Only [\"default\"]: puts the default bot list back, unless the owner set a list. Naming bots is the owner's."),
       finish_steps: z.boolean().optional().describe("Run each project's own lint and tests on a single run's changed files after it says it is done (advisory)."),
-      project: zOptText(64, "The project finish_steps_off / finish_steps_on are about (its folder name)."),
+      project: zOptText(64, "The project finish_steps_off / finish_steps_on and the proof_* fields are about (its folder name)."),
       finish_steps_off: zOptText(400, "Finish step ids to switch off for that project, comma-separated; coding_settings_get with project lists them."),
       finish_steps_on: zOptText(400, "Finish step ids to switch back on for that project, comma-separated."),
+      proof_publish: zEnumOf(AGENT_PROOF_PUBLISH_MODES, "What that project's pull requests carry of each run's proof pack. Default summary; detailed is the owner's alone.").optional(),
+      proof_screens: z.boolean().optional().describe("Box screenshots of that project's changed pages in each run's proof pack (default on)."),
+      proof_command_clear: z.boolean().optional().describe("true removes that project's proof command. Setting one is the owner's alone, in the app."),
     },
     { editions: ["openclaw", "hermes"], readOnly: false },
     async (args: Record<string, unknown>) => {
