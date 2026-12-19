@@ -251,6 +251,13 @@ describe("withProofSection", () => {
     expect(withProofSection(twice, null)).toBe("Body.\n\nAfter.");
     expect(withProofSection("Body.", null)).toBe("Body.");
   });
+
+  it("matches the end marker after the begin marker: an end quoted earlier in the body stays", () => {
+    const quoted = `The marker is \`${PROOF_END}\`.`;
+    const body = `${quoted}\n\n${PROOF_BEGIN}\nold\n${PROOF_END}`;
+    expect(withProofSection(body, section)).toBe(`${quoted}\n\n${section}`);
+    expect(withProofSection(body, null)).toBe(quoted);
+  });
 });
 
 describe("a project's settings", () => {

@@ -825,7 +825,7 @@ export function describeProofPack(pack: ProofPackView | null | undefined): strin
     const reason = s.reason ? redact(boundText(s.reason, 300)) : status === "present" ? null : "no reason was given";
     lines.push(`- ${label}: ${status}${detail ? ` (${detail})` : ""}${reason ? ` — ${reason}` : ""}`);
   }
-  if (pack.pr?.number) lines.push(`- pull request: #${pack.pr.number} carries the pack's public part`);
+  if (pack.pr?.number) lines.push(`- pull request: #${pack.pr.number} (the box puts the pack's public part there as the project publishes it, best effort: whether it landed is not known here)`);
   return lines.join("\n");
 }
 

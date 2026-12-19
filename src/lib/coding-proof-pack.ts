@@ -610,8 +610,9 @@ export function publicProofSection(pack: ProofPack, mode: ProofPublishMode, opts
 /** A body with its proof block replaced by `section` — added at the end when it has none, taken out for null. */
 export function withProofSection(body: string, section: string | null): string {
   const start = body.indexOf(PROOF_BEGIN);
-  const end = body.indexOf(PROOF_END);
-  if (start !== -1 && end > start) {
+  // The end AFTER the begin: an end marker quoted earlier in the body is text.
+  const end = start === -1 ? -1 : body.indexOf(PROOF_END, start + PROOF_BEGIN.length);
+  if (start !== -1 && end !== -1) {
     const before = body.slice(0, start).replace(/\s+$/, "");
     const after = body.slice(end + PROOF_END.length).replace(/^\s+/, "");
     return [before, section, after].filter(Boolean).join("\n\n");

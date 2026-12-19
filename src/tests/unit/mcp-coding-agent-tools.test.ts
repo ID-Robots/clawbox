@@ -528,7 +528,8 @@ describe("coding_agent_status", () => {
       "- screens: missing — this box does not take screenshots for proof packs",
       "- custom proof: present (exit 2, 1 file attached) — it exited 2",
     ]);
-    expect(block).toContain("- pull request: #12 carries the pack's public part");
+    expect(block).toContain("- pull request: #12 (the box puts the pack's public part there as the project publishes it, best effort: whether it landed is not known here)");
+    expect(block).not.toContain("carries the pack");
   });
 
   it("says a settled run has no pack, and why; a live run has no block at all", async () => {

@@ -11151,24 +11151,33 @@ async function settleChainProofPack(from: CodingRun, ended: "stop" | "pause" | n
 }
 
 /**
- * Bring an open pull request's proof block up to date with the complete pack.
- * Only that block is touched; best effort — a body that could not be
- * rewritten is logged, and the pull request is still a pull request.
+ * Bring an open pull request's proof block up to date with the complete pack:
+ * the run's own, and each repository's of a multi-folder run. Only that block
+ * is touched; best effort — a body that could not be rewritten is logged, and
+ * the pull request is still a pull request. Never throws.
  */
 async function refreshPrProof(origin: CodingRun): Promise<void> {
-  const run = loadRuns().find((r) => r.id === origin.id) ?? origin;
-  const number = run.pr?.number;
-  if (typeof number !== "number") return;
-  const section = await publicProofFor(run);
   try {
-    const updated = await updatePullRequestBody({
-      directory: fs.existsSync(run.directory) ? run.directory : run.worktree?.project ?? run.directory,
-      number,
-      rewrite: (body) => withProofSection(body, section),
-    });
-    if (!updated.ok) console.error(`[coding-agent] ${run.id} PR #${number} proof pack not updated: ${updated.detail}`);
+    const run = loadRuns().find((r) => r.id === origin.id) ?? origin;
+    const targets: { directory: string; number: number }[] = [];
+    if (typeof run.pr?.number === "number") {
+      targets.push({ directory: fs.existsSync(run.directory) ? run.directory : run.worktree?.project ?? run.directory, number: run.pr.number });
+    }
+    for (const f of run.multiFolder?.folders ?? []) {
+      if (typeof f.pr?.number === "number") targets.push({ directory: fs.existsSync(f.path) ? f.path : f.project, number: f.pr.number });
+    }
+    if (targets.length === 0) return;
+    const section = await publicProofFor(run);
+    for (const { directory, number } of targets) {
+      try {
+        const updated = await updatePullRequestBody({ directory, number, rewrite: (body) => withProofSection(body, section) });
+        if (!updated.ok) console.error(`[coding-agent] ${run.id} PR #${number} proof pack not updated: ${updated.detail}`);
+      } catch (err) {
+        console.error(`[coding-agent] ${run.id} PR #${number} proof pack not updated:`, err instanceof Error ? err.message : err);
+      }
+    }
   } catch (err) {
-    console.error(`[coding-agent] ${run.id} PR #${number} proof pack not updated:`, err instanceof Error ? err.message : err);
+    console.error(`[coding-agent] ${origin.id}: the pull request's proof pack was not updated:`, err instanceof Error ? err.message : err);
   }
 }
 
@@ -11184,6 +11193,8 @@ async function finishProofPacksAfterRestart(skip: ReadonlySet<string>): Promise<
     const pack = readProofPack(run.id);
     if (!pack || pack.complete) continue;
     await writeRunProofPack(run, { complete: true, ended: null, heavy: PROOF_RESTART_CHAIN, secrets: [] });
+    // Its pull request still carries the part marked not complete.
+    await refreshPrProof(run);
   }
 }
 

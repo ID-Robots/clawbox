@@ -34,9 +34,16 @@ vi.mock("@/lib/coding-git", async (importOriginal) => ({
   newestCommitSince: vi.fn(async () => "abc1234def5678"),
 }));
 const openPullRequest = vi.hoisted(() => vi.fn(async () => ({ ok: false, detail: "no remote" })));
+// A pull request body as GitHub holds it: what the box rewrites, per number.
+const prBodies = vi.hoisted(() => new Map<number, string>());
+const updatePullRequestBody = vi.hoisted(() => vi.fn(async (input: { directory: string; number: number; rewrite: (body: string) => string }) => {
+  prBodies.set(input.number, input.rewrite(prBodies.get(input.number) ?? "Body."));
+  return { ok: true as const };
+}));
 vi.mock("@/lib/coding-pr", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-pr")>()),
   openPullRequest,
+  updatePullRequestBody,
 }));
 vi.mock("@/lib/coding-run-unit", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-run-unit")>()),
@@ -130,6 +137,8 @@ beforeEach(async () => {
   writeConfig({ coding_agent_project_proof_pack: { site: { command: PROOF_COMMAND } } });
   plan.steps = [STEP];
   openPullRequest.mockClear();
+  updatePullRequestBody.mockClear();
+  prBodies.clear();
   captureProofScreens.mockClear();
   vi.resetModules();
   lib = await import("@/lib/coding-agent");
@@ -302,5 +311,33 @@ describe("a run a restart cut short in its finish steps", () => {
     const pack = await completePack(started.id);
     expectEverySectionAccountedFor(pack);
     expect(pack.custom).toMatchObject({ status: "missing", reason: expect.stringContaining("before the run's chain was over") });
+  });
+
+  it("puts the pack it completes on the run's pull request, and on each repository's of a multi-folder run", async () => {
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const done = await completePack(started.id);
+    await lib._resetCodingAgentStateForTests();
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    const runs = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    const gone = path.join(base, "gone");
+    const folder = (name: string, number: number) => ({ name, path: path.join(gone, name), branch: `clawbox/${name}`, base: "main", project: path.join(base, name), removed: true, pr: { number, url: `https://github.com/o/${name}/pull/${number}` } });
+    fs.writeFileSync(runsFile, JSON.stringify(runs.map((r) => (r.id === started.id ? {
+      ...r,
+      pr: { phase: "merged", number: 7, url: "https://github.com/o/site/pull/7", branch: "clawbox/site", base: "main", startedAt: 1, endedAt: 2 },
+      multiFolder: { project: path.join(base, "home"), folders: [folder("api", 11), folder("web", 12)] },
+    } : r))));
+    fs.writeFileSync(path.join(evidenceDir(started.id), "proof-pack.json"), JSON.stringify({ ...done, complete: false, reason: "the run's chain is still going" }));
+    for (const n of [7, 11, 12]) prBodies.set(n, `Body.\n\n<!-- clawbox:proof-pack -->\nstill being completed\n<!-- /clawbox:proof-pack -->`);
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    await completePack(started.id);
+    await vi.waitFor(() => expect(updatePullRequestBody.mock.calls.map((c) => c[0].number).sort()).toEqual([11, 12, 7]), { timeout: 10_000, interval: 50 });
+    for (const n of [7, 11, 12]) {
+      expect(prBodies.get(n), `PR #${n}`).toContain(`Proof pack** of coding run \`${started.id}\`, written by the box`);
+      expect(prBodies.get(n)).not.toContain("still being completed");
+    }
   });
 });
