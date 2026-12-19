@@ -57,16 +57,16 @@ function isFileHit(v: unknown): v is FileHit {
 async function searchFiles(query: string, signal: AbortSignal): Promise<Pick<SearchResults, "files" | "filesCut">> {
   try {
     const res = await fetch(`/setup-api/files?dir=&search=${encodeURIComponent(query)}`, { signal });
-    if (!res.ok) return { files: null };
+    if (!res.ok) return { files: null, filesCut: false };
     const data = (await res.json()) as { files?: unknown; stoppedBy?: unknown } | null;
-    if (!Array.isArray(data?.files)) return { files: null };
+    if (!Array.isArray(data?.files)) return { files: null, filesCut: false };
     const files = data.files
       .filter(isFileHit)
       .slice(0, SEARCH_GROUP_ROWS)
       .map(({ name, type, path }) => ({ name, type, path }));
     return { files, filesCut: data.stoppedBy === "scanned" };
   } catch {
-    return { files: null };
+    return { files: null, filesCut: false };
   }
 }
 
