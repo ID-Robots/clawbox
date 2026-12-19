@@ -28,10 +28,15 @@ vi.mock("@/lib/project-icon", async (importOriginal) => ({
   ensureProjectIcon: vi.fn(async () => ({ icon: "skipped", favicon: false })),
 }));
 // The run committed through its own shell: there is work for the finish steps to check.
+// Its settle looks that commit up after the run reads settled: a test that needs the settle held there says so.
+const commitLookup = vi.hoisted(() => ({ held: Promise.resolve() as Promise<unknown> }));
 vi.mock("@/lib/coding-git", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-git")>()),
   commitRunWork: vi.fn(async () => ({ committed: false, reason: "no_changes" })),
-  newestCommitSince: vi.fn(async () => "abc1234def5678"),
+  newestCommitSince: vi.fn(async () => {
+    await commitLookup.held;
+    return "abc1234def5678";
+  }),
 }));
 const openPullRequest = vi.hoisted(() => vi.fn(async () => ({ ok: false, detail: "no remote" })));
 // A pull request body as GitHub holds it: what the box rewrites, per number.
@@ -148,6 +153,7 @@ beforeEach(async () => {
   prBodies.clear();
   publicRead.reads = 0;
   captureProofScreens.mockClear();
+  commitLookup.held = Promise.resolve();
   vi.resetModules();
   lib = await import("@/lib/coding-agent");
   const projectDir = path.join(root, "data", "code-projects", "site");
@@ -286,6 +292,48 @@ describe("a team's worker", () => {
     expect(pack.finishSteps).toMatchObject({ status: "not_applicable", reason: expect.stringContaining("team") });
     expect(pack.custom).toMatchObject({ status: "present", exitCode: 0, output: "proved here", files: ["proof-file-result.txt"] });
     expect(fs.existsSync(path.join(evidenceDir(started.id), "proof-pack.md"))).toBe(true);
+  });
+});
+
+describe("the owner's Clear", () => {
+  it("keeps a run whose pack is being written, and takes it — evidence and the box's copy — once written (CodeRabbit 4990274469)", async () => {
+    const projectDir = path.join(root, "data", "code-projects", "site");
+    // The proof command waits for the test: the chain's pack is being written meanwhile.
+    writeConfig({ coding_agent_project_proof_pack: { site: { command: "touch .proof-started; while [ ! -e .proof-go ]; do sleep 0.05; done; echo proved here" } } });
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    try {
+      await vi.waitFor(() => expect(fs.existsSync(path.join(projectDir, ".proof-started"))).toBe(true), { timeout: 30_000, interval: 50 });
+      expect(lib.getRun(started.id)?.status).toBe("completed");
+      expect(lib.clearFinishedRuns()).toBe(0);
+      expect(lib.getRun(started.id)).not.toBeNull();
+      expect(fs.existsSync(evidenceDir(started.id))).toBe(true);
+    } finally {
+      fs.writeFileSync(path.join(projectDir, ".proof-go"), "");
+    }
+    expect((await completePack(started.id)).custom).toMatchObject({ status: "present", output: "proved here" });
+    // Written: the next Clear takes it, and nothing makes its folder again.
+    await vi.waitFor(() => expect(lib.clearFinishedRuns()).toBe(1), { timeout: 10_000, interval: 50 });
+    expect(fs.existsSync(evidenceDir(started.id))).toBe(false);
+    expect(fs.existsSync(boxPackFile(started.id))).toBe(false);
+  });
+
+  it("keeps a run that reads settled while its settle has still to write its pack (CodeRabbit 4990274469)", async () => {
+    let release = (): void => undefined;
+    commitLookup.held = new Promise<void>((resolve) => { release = resolve; });
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    try {
+      await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("completed"), { timeout: 30_000, interval: 50 });
+      expect(lib.clearFinishedRuns()).toBe(0);
+      expect(lib.getRun(started.id)).not.toBeNull();
+    } finally {
+      release();
+    }
+    await completePack(started.id);
+    await vi.waitFor(() => expect(lib.clearFinishedRuns()).toBe(1), { timeout: 10_000, interval: 50 });
+    expect(fs.existsSync(evidenceDir(started.id))).toBe(false);
+    expect(fs.existsSync(boxPackFile(started.id))).toBe(false);
   });
 });
 

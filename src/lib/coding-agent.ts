@@ -11034,6 +11034,8 @@ const PROOF_SCREENS: CaptureScreens = (request) => captureProofScreens(request);
 const proofScrub = new Map<string, readonly RunSecret[]>();
 /** Runs the boot sweep settled as lost: their packs are built from the record, without the proof command and screenshots. */
 const proofAfterRestart = new Set<string>();
+/** Runs whose pack is being gathered and written, and how many writes: Clear keeps them meanwhile (heldOn). */
+const proofPackWriting = new Map<string, number>();
 
 const PROOF_PENDING_REASON = "the run's chain (its review pass, acceptance checks and pull request) is still going; the box completes the pack once it is over";
 const PROOF_NOT_YET: ProofAbsent = { status: "missing", reason: "not taken yet: the box takes it once the run's chain is over" };
@@ -11080,6 +11082,8 @@ function proofHeavyAbsent(run: CodingRun, ended: "stop" | "pause" | null): Proof
  * is logged, and the run settles as it would have without it.
  */
 async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reason?: string | null; ended: "stop" | "pause" | null; heavy: ProofAbsent | null; secrets: readonly RunSecret[] }): Promise<void> {
+  // Held until written: a Clear meanwhile would delete the evidence folder the write then makes again.
+  proofPackWriting.set(run.id, (proofPackWriting.get(run.id) ?? 0) + 1);
   try {
     const heavy: ProofPackHeavy | ProofAbsent = opts.heavy ?? proofHeavyAbsent(run, opts.ended) ?? {
       sandbox: () => finishStepsSandbox(run),
@@ -11100,6 +11104,10 @@ async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reas
     writeProofPack(pack);
   } catch (err) {
     console.error(`[coding-agent] ${run.id}: the proof pack could not be written:`, err instanceof Error ? err.message : err);
+  } finally {
+    const left = (proofPackWriting.get(run.id) ?? 1) - 1;
+    if (left > 0) proofPackWriting.set(run.id, left);
+    else proofPackWriting.delete(run.id);
   }
 }
 
@@ -18068,6 +18076,10 @@ function folderPresent(directory: string): boolean {
 function heldOn(r: CodingRun): boolean {
   // A run whose finish steps are running is not history either: its record reads `finishing` meanwhile.
   if (runsInFinishSteps.has(r.id)) return true;
+  // …nor one whose proof pack is still to be written at its settle (finishRun
+  // reads it settled before it wakes the waiters) or is being written: the
+  // write would make its evidence folder again.
+  if (store.unannounced.has(r.id) || proofPackWriting.has(r.id)) return true;
   // …nor one whose acceptance checker is still to answer: its verdict, and the
   // removal of the checker's checkout, are written onto this record — nor one
   // whose checker's verdict is being applied (acceptanceDeciding): its chain
@@ -19564,6 +19576,7 @@ function endEveryLiveRun(): ChildProcess[] {
   acceptanceScrub.clear();
   proofScrub.clear();
   proofAfterRestart.clear();
+  proofPackWriting.clear();
   fixRoundUnstarted.clear();
   draftRoundUnstarted.clear();
   runMcpPlan.clear();
