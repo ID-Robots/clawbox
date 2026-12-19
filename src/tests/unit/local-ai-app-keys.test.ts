@@ -178,4 +178,38 @@ describe("usage, list and revoke", () => {
     }
     expect(fs.readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
   });
+
+  it("writes and syncs again when a revoke is retried after a failed directory sync, keeping the first revocation time", async () => {
+    const key = await keys.issueAppKey("notes");
+    const dir = path.dirname(storePath());
+    let syncs = 0;
+    const realOpen = fs.promises.open;
+    const open = vi.spyOn(fs.promises, "open").mockImplementation((async (file: fs.PathLike, flags?: string | number, mode?: fs.Mode) => {
+      if (String(file) !== dir) return realOpen(file, flags, mode);
+      const handle = await realOpen(file, flags, mode);
+      return Object.assign(Object.create(handle), {
+        sync: async () => {
+          syncs += 1;
+          if (syncs === 1) throw Object.assign(new Error("EIO: i/o error, fsync"), { code: "EIO" });
+          return handle.sync();
+        },
+        close: () => handle.close(),
+      });
+    }) as typeof fs.promises.open);
+    try {
+      await expect(keys.revokeAppKey("notes")).rejects.toThrow(/EIO/);
+      // The rename went through: the revocation is visible, but not yet durable.
+      const firstAt = JSON.parse(fs.readFileSync(storePath(), "utf-8")).keys[0].revokedAt as string;
+      expect(firstAt).toEqual(expect.any(String));
+      const again = await keys.revokeAppKey("notes");
+      expect(syncs).toBe(2);
+      expect(again).toMatchObject({ app: "notes", revokedAt: firstAt });
+      // And a third call on a durable revocation succeeds as well.
+      expect(await keys.revokeAppKey("notes")).toMatchObject({ app: "notes", revokedAt: firstAt });
+      expect(syncs).toBe(3);
+    } finally {
+      open.mockRestore();
+    }
+    expect(await keys.verifyAppKey(key)).toEqual({ ok: false, reason: "revoked" });
+  });
 });

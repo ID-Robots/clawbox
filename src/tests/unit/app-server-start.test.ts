@@ -838,4 +838,42 @@ http.createServer((_q, r) => r.end("ok")).listen(Number(process.env.PORT), "127.
     expect([first, second]).not.toContain(seen.key);
     expect(await keys.verifyAppKey(seen.key)).toMatchObject({ ok: true, record: { app: "hello-app", revokedAt: null } });
   });
+
+  it("retires the key a failed start at boot was handed, and still logs the failure", async () => {
+    fs.writeFileSync(path.join(project, "fail-env.js"), `require("fs").writeFileSync("handed.json", JSON.stringify({ key: process.env.CLAWBOX_AI_KEY ?? null })); process.exit(3);`);
+    const dir = path.join(root, "data", "webapps", "hello-app");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ name: "hello-app", port: await freePort(), directory: project, start: "node fail-env.js" }));
+    const keys = await import("@/lib/local-ai-app-keys");
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const started = await start.restartServerAppsAtBoot({
+        webappsDir: path.join(root, "data", "webapps"),
+        start: (input) => start.startServerApp({ ...input, noScope: true }),
+      });
+      expect(started).toEqual([]);
+      expect(errors).toHaveBeenCalledWith(expect.stringMatching(/^\[app-boot\] hello-app did not come back: /));
+    } finally {
+      errors.mockRestore();
+    }
+    const handed = JSON.parse(fs.readFileSync(path.join(project, "handed.json"), "utf-8")).key as string;
+    expect(handed).toMatch(/^clawbox-app-[0-9a-f]{64}$/);
+    expect(await keys.verifyAppKey(handed)).toEqual({ ok: false, reason: "unknown" });
+    // Retired, not revoked: the next start gets a key that works.
+    expect(await keys.verifyAppKey(await keys.issueAppKey("hello-app"))).toMatchObject({ ok: true, record: { revokedAt: null } });
+  });
+
+  it("retires nothing when the start failed before its command was handed a key: the running server keeps its key", async () => {
+    // The app's server is up on its port, with its key.
+    const running = await startAndRead();
+    // A register on another port whose start fails at its dependency install.
+    const tools = path.join(base, "tools");
+    fs.mkdirSync(tools, { recursive: true });
+    fs.writeFileSync(path.join(tools, "bun"), "#!/bin/sh\necho 'error: install failed' >&2\nexit 1\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(project, "package.json"), JSON.stringify({ name: "hello-app", dependencies: { leftpad: "1.0.0" } }));
+    const keys = await import("@/lib/local-ai-app-keys");
+    const outcome = await start.registerOrStartServerApp({ id: "hello-app", directory: project, manifest: manifestFor(await freePort(), "node server-env.js"), searchPath: `${tools}:${searchPath}`, noScope: true });
+    expect(outcome).toMatchObject({ ok: false, reason: "not_listening" });
+    expect(await keys.verifyAppKey(running.key)).toMatchObject({ ok: true, record: { app: "hello-app" } });
+  });
 });

@@ -295,10 +295,10 @@ export async function revokeAppKey(app: string): Promise<AppKeyView | null> {
     const records = await readStore();
     const record = records.find((r) => r.app === app);
     if (!record) return null;
-    if (!record.revokedAt) {
-      record.revokedAt = new Date().toISOString();
-      await writeStore(records);
-    }
+    if (!record.revokedAt) record.revokedAt = new Date().toISOString();
+    // Written even when already revoked: a revocation whose directory sync
+    // failed is on disk but not yet durable, and a retry must not report it done.
+    await writeStore(records);
     return view(record);
   });
 }
