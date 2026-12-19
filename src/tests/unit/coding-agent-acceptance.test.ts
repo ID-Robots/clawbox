@@ -1267,6 +1267,37 @@ describe("the fix-round cap (TASK-3448) over the checker's fix round", () => {
   });
 });
 
+describe("One more round on a checker's cap stop whose launch never starts (TASK-3449)", () => {
+  it.each(["throws", "never starts"] as const)("keeps the unverified copy unmerged, the run as it waited and the entry open to answer again (launch %s)", async (fault) => {
+    initGitRepo(projectDir);
+    writeConfig({ coding_agent_review_rounds: 1 });
+    newestCommitSince.mockResolvedValue("abc1234");
+    builderDoes(1, "echo work > work.txt && git add -A && git -c user.email=t@example.com -c user.name=T commit -qm work\n");
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "pass", c2: "fail" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const run = await settledForGood(started.id);
+    expect(run.status).toBe("gave_up");
+    expect(run.acceptance?.state).toBe("failed");
+    expect(run.fixRounds?.stop).toMatchObject({ source: "checker" });
+    const { listDecisions, answerDecision } = await import("@/lib/coding-decisions");
+    const entry = listDecisions().find((e) => e.reason === "fixRoundsOut");
+    expect(entry).toBeTruthy();
+
+    if (fault === "throws") spawnFault.once = true;
+    else childStartFault.once = true;
+    const { entry: answered } = await answerDecision(entry!.id, { choiceId: "anotherRound" }, { by: "owner", via: "app" });
+    expect(answered).toMatchObject({ status: "open", outcome: { ok: false } });
+    expect(await lib.waitForRunSettled(started.id, 20_000)).toBe(true);
+    const kept = lib.getRun(started.id)!;
+    expect(kept).toMatchObject({ status: "gave_up", resumable: true, fixRounds: { stop: expect.objectContaining({ source: "checker" }) } });
+    // Nothing unverified went home: the copy is still there, the project folder without its work.
+    expect(kept.worktree?.removed).toBe(false);
+    expect(fs.existsSync(kept.worktree!.path)).toBe(true);
+    expect(fs.existsSync(path.join(projectDir, "work.txt"))).toBe(false);
+  });
+});
+
 describe("runChainOpen — the runs route's chainOpen", () => {
   it("is true while the checker is at work on a completed run, and false once the chain is over", async () => {
     // The checker is held until the window has been looked at.

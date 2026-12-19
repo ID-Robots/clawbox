@@ -1245,6 +1245,8 @@ export async function answerTeamDecision(entry: DecisionEntry, revision: number 
         grantFixRound(board, task, stop.rounds);
         cap = task.fixRoundCap ?? stop.rounds + 1;
         board.fixCap = null;
+        // Its pull request's next merge is bound to the head its checks read, as the other answers' are.
+        if (board.pr) board.pr = { ...board.pr, rearmedByAnswer: true };
         bus.send(SYSTEM, { type: "note", task_id: taskId, text: `The owner gave task ${taskId} one more fix round (${cap} in all).` });
         // Offered again the way it was refused: a rejected task by the owner's
         // reopen, a final review's findings by their re-offer. A failing check
@@ -4725,8 +4727,31 @@ async function teamPullRequest(team: LiveTeam, asked: boolean): Promise<{ kind: 
       checks: { total: 0, passed: 0, failed: 0, pending: 0 }, merge: goalWantsMerge(board.goal), ciRounds: 0, failure: null, detail: null, openedAt: now, updatedAt: now,
     }, `Opened pull request #${opened.number} from ${board.branch} into ${board.base}${goalWantsMerge(board.goal) ? "; the goal asks for the merge, made once every check passes" : ""}.`);
   } else if (board.pr.watchOnly) {
-    // The owner's Check again: the pull request as it is on GitHub, nothing pushed.
-    pr = record({ ...board.pr, phase: "checks", detail: null }, `Watching pull request #${board.pr.number} again, as it is on GitHub.`);
+    // The owner's Check again: the pull request as it is on GitHub. Its head
+    // (the owner's own commits on it too) comes into the team branch first, so
+    // a repair round builds on what the checks read and its push is a
+    // fast-forward; work the team did since (the suite gate's re-offer) is
+    // pushed, so what is watched and merged holds it.
+    const watched = board.pr;
+    const left = (detail: string) => {
+      record({ ...watched, phase: "left_open", detail }, `Pull request #${watched.number} is left open: ${firstLine(detail, 300)}`);
+      return { kind: "done" as const };
+    };
+    const fetched = await gitIn(board.directory, ["fetch", "--quiet", "origin", `refs/heads/${board.pr.branch}`]);
+    if (team.stopRequested) return null;
+    if (fetched.code !== 0) return left(`its branch could not be read from GitHub: ${firstLine(fetched.stderr || fetched.stdout, 300)}`);
+    const synced = await mergeWorkerBranch(board.directory, "FETCH_HEAD", `Coding team ${board.id}: pull request #${board.pr.number} as it is on GitHub`);
+    if (team.stopRequested) return null;
+    if (!synced.ok) return left(`its branch on GitHub could not be brought into the team's: ${firstLine(synced.detail, 300)}`);
+    const ahead = await gitIn(board.directory, ["rev-list", "--count", "FETCH_HEAD..HEAD"]);
+    if (ahead.code === 0 && ahead.stdout.trim() === "0") {
+      pr = record({ ...board.pr, phase: "checks", detail: null }, `Watching pull request #${board.pr.number} again, as it is on GitHub.`);
+    } else {
+      const pushed = await pushBranch(board.directory, board.branch);
+      if (team.stopRequested) return null;
+      if (!pushed.ok) return left(`the team's work since could not be pushed to it: ${firstLine(pushed.detail, 300)}`);
+      pr = record({ ...board.pr, phase: "checks", detail: null }, `Pushed the team's work since to pull request #${board.pr.number}; its checks run again.`);
+    }
   } else {
     const pushed = await pushBranch(board.directory, board.branch);
     if (team.stopRequested) return null;

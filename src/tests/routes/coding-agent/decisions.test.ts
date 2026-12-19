@@ -278,6 +278,24 @@ describe("answering", () => {
     expect(engine.resumeRun).not.toHaveBeenCalled();
   });
 
+  it("reads the owner's stop again as the reply lands: a run held tell-only while at work that has paused since stays queued, not resumed", async () => {
+    const run = { id: RUN, source: "agent", directory: "/projects/site", task: "Build it", resumable: true, sessionId: "s" };
+    // At work for the hold's first look; paused by the time the reply is delivered.
+    engine.getRun.mockReturnValueOnce({ ...run, status: "running" }).mockReturnValue({ ...run, status: "paused" });
+    engine.queueRunMessage.mockReturnValue({ delivered: false });
+    teams.ownerStopRefusal.mockReturnValue({ message: "The owner stopped coding team team-ab12cd34 on this work, and a team the owner stopped stays stopped." });
+    const asked = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: null, text: "Which port?" }))!;
+    const res = await post({ id: asked.id, choice: "reply", text: "8080", userAsked: true }, "bearer");
+    expect(await res.json()).toMatchObject({ decision: { status: "closed", outcome: { ok: true, detail: expect.stringContaining("not resumed: The owner stopped coding team") } } });
+    expect(engine.queueRunMessage).toHaveBeenCalledTimes(1);
+    expect(engine.resumeRun).not.toHaveBeenCalled();
+    // The same reply in the owner's own hand is not held.
+    engine.getRun.mockReturnValue({ ...run, status: "paused" });
+    const again = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: null, text: "Which host?" }))!;
+    await post({ id: again.id, choice: "reply", text: "localhost" });
+    expect(engine.resumeRun).toHaveBeenCalledWith(RUN);
+  });
+
   it("holds the assistant's Check again of a loop to the owner's stop on that work, as One more round is", async () => {
     engine.getRun.mockReturnValue({ id: RUN, source: "agent", status: "completed", directory: "/projects/site", task: "Build it" });
     teams.ownerStopRefusal.mockReturnValue({ message: "The owner stopped coding team team-ab12cd34 on this work, and a team the owner stopped stays stopped." });

@@ -31,6 +31,7 @@ vi.mock("@/lib/coding-review", async (importOriginal) => ({
 const github = vi.hoisted(() => ({
   openPullRequest: vi.fn(),
   readPullRequest: vi.fn(),
+  readPullRequestAtHead: vi.fn(),
   mergePullRequest: vi.fn(),
   markPullRequestReady: vi.fn(),
   readAutoMergeFacts: vi.fn(async (): Promise<unknown> => ({ error: "not read in this test" })),
@@ -98,6 +99,8 @@ const OWNER = { by: "owner" as const, via: "app" as const, name: "owner" };
 const HEAD_SHA = "0123456789abcdef0123456789abcdef01234567";
 /** The REST read before an answer's merge: the head commit the merge is bound to. */
 const FACTS = { state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "CLEAN", enabled: false, headSha: HEAD_SHA };
+/** The checks read again with the commit they are on, in one response, before a bound merge. */
+const AT_HEAD = { state: "OPEN", mergeable: "MERGEABLE", checks: { total: 1, passed: 1, failed: 0, pending: 0 }, noChecks: false, isDraft: false, labels: [], headSha: HEAD_SHA };
 const snap = (over: Partial<ReviewSnapshot> = {}): ReviewSnapshot => ({
   state: "OPEN",
   mergeable: "MERGEABLE",
@@ -150,6 +153,7 @@ beforeEach(() => {
   github.markPullRequestReady.mockResolvedValue({ ok: true });
   github.openPullRequest.mockResolvedValue({ ok: false, detail: "no remote" });
   github.readAutoMergeFacts.mockResolvedValue({ error: "not read in this test" });
+  github.readPullRequestAtHead.mockResolvedValue(AT_HEAD);
   commitRunWork.mockResolvedValue({ committed: false, reason: "no_changes" });
   newestCommitSince.mockResolvedValue(null);
 });
@@ -379,6 +383,23 @@ describe("a review loop that ends waiting on the owner", () => {
     expect(review.readReviewSnapshot).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("GitHub's auto-merge is armed for a watched loop, never for one an answer re-armed (re-armed: %s)", async (rearmed) => {
+    await boot({ coding_agent_auto_merge: true });
+    // Ten minutes into the round, checks still running, GitHub holding the merge for them.
+    const rec = record({ roundStartedAt: Date.now() - 10 * 60_000 }) as Record<string, unknown>;
+    if (rearmed) rec.review = { ...(rec.review as Record<string, unknown>), rearmedByAnswer: true };
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([rec]));
+    review.readReviewSnapshot.mockResolvedValue(snap({ headSha: HEAD_SHA, checks: [{ name: "tests", state: "pending", url: null }] }));
+    github.readAutoMergeFacts.mockResolvedValue({ ...FACTS, mergeState: "BLOCKED" });
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(github.readAutoMergeFacts).toHaveBeenCalled(); });
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.lastPolledAt).toBeTruthy(); });
+    await new Promise((r) => setTimeout(r, 50));
+    if (rearmed) expect(github.enableAutoMerge).not.toHaveBeenCalled();
+    else expect(github.enableAutoMerge).toHaveBeenCalledWith(home, PR_NUMBER);
+    expect(lib.getRun(RUN_ID)?.review?.state).toBe("polling");
+  });
+
   it("a team's run or a review round stopped at the cap: no run-level entry (TASK-3449)", async () => {
     await boot();
     const rec = record() as Record<string, unknown>;
@@ -524,6 +545,36 @@ describe("answering a review loop's entry", () => {
     expect(github.mergePullRequest).toHaveBeenCalledWith(home, PR_NUMBER, HEAD_SHA);
   });
 
+  it("a bound merge reads the checks again WITH their commit: checks the snapshot did not read on that commit, or another head, merge nothing", async () => {
+    await boot();
+    writeEnded({ state: "needs_owner", base: "beta" });
+    github.readAutoMergeFacts.mockResolvedValue(FACTS);
+    // Both reads name the head, but the checks `gh pr view` saw green were another commit's:
+    // on the head itself one is still running, or failed.
+    review.readReviewSnapshot.mockResolvedValue(snap({ headSha: HEAD_SHA }));
+    github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, checks: { total: 1, passed: 0, failed: 0, pending: 1 } });
+    await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: false, detail: expect.stringContaining("failing or still running") });
+    github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, checks: { total: 1, passed: 0, failed: 1, pending: 0 } });
+    await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: false });
+    // The checks' own response names another commit.
+    github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, headSha: "fedcba9876543210fedcba9876543210fedcba98" });
+    await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: false, detail: expect.stringContaining("moved") });
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+    expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner");
+  });
+
+  it("a loop an answer re-armed merges nothing when its head's own checks are not the green ones it read", async () => {
+    await boot({ coding_agent_auto_merge: true });
+    writeEnded({ state: "needs_owner" });
+    const entry = store.openDecision(state.reviewDecision({ runId: RUN_ID, projectId: null, prNumber: PR_NUMBER, base: "beta", round: 0, maxRounds: 3, reason: "reviewStalled" }))!;
+    review.readReviewSnapshot.mockResolvedValue(snap({ headSha: HEAD_SHA }));
+    github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, checks: { total: 1, passed: 0, failed: 0, pending: 1 } });
+    await store.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER);
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
+    expect(github.readPullRequestAtHead).toHaveBeenCalledWith(home, PR_NUMBER);
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
   it("checkAgain watches again with a fresh wait", async () => {
     await boot();
     writeEnded({ state: "needs_owner" });
@@ -554,6 +605,7 @@ describe("a run that gives up, and what then", () => {
     fs.writeFileSync(path.join(binDir, "claude-ds"), [
       "#!/usr/bin/env bash",
       'STDIN="$(head -n 1)"',
+      `printf '%s\\n' "$*" >> "${path.join(base, "argv.log")}"`,
       `echo x >> "${counter}"`,
       `COUNT=$(wc -l < "${counter}")`,
       `if [ "$COUNT" -ge ${n} ]; then printf 'content\\n' > "${path.join(projectDir, "app.js")}"; fi`,
@@ -561,6 +613,9 @@ describe("a run that gives up, and what then", () => {
       "exit 0",
     ].join("\n"), { mode: 0o755 });
   }
+
+  /** The harness's arguments, one line per launch. */
+  const argvLog = (): string[] => fs.readFileSync(path.join(base, "argv.log"), "utf-8").split("\n").filter(Boolean);
 
   async function settledForGood(id: string, calls: number) {
     await vi.waitFor(() => {
@@ -618,6 +673,10 @@ describe("a run that gives up, and what then", () => {
     const after = await settledForGood(run.id, 2);
     expect(after.status).toBe("completed");
     expect(open()).toEqual([]);
+    // The second launch resumed the first one's session: not a fresh one on the same record.
+    expect(argvLog()).toHaveLength(2);
+    expect(argvLog()[0]).not.toContain("--resume");
+    expect(argvLog()[1]).toContain("--resume sess-wiring-1");
   });
 
   it("the owner's own Resume answers it too: the entry is superseded", async () => {
@@ -680,6 +739,9 @@ describe("a run that gives up, and what then", () => {
     const after = await settledForGood(run.id, 2);
     expect(after.status).toBe("completed");
     expect(open()).toEqual([]);
+    // One more round went on in the run's own session.
+    expect(argvLog()).toHaveLength(2);
+    expect(argvLog()[1]).toContain("--resume sess-wiring-1");
   });
 
   it("One more round whose launch never started leaves the run as it waited — given up, resumable — and the entry open to answer again", async () => {

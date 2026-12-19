@@ -57,7 +57,13 @@ const plumbing = vi.hoisted(() => ({
   changedFiles: vi.fn(),
   harvestWorktree: vi.fn(),
   committableFiles: vi.fn(),
+  gitIn: vi.fn(),
 }));
+/** How many commits the local team branch has that GitHub's does not, as `rev-list FETCH_HEAD..HEAD` answers. */
+const remote = vi.hoisted(() => ({ ahead: 0 }));
+// The project's suite (the gate before a team's pull request): none, unless a case sets one.
+const suite = vi.hoisted(() => ({ runProjectSuite: vi.fn() }));
+vi.mock("@/lib/coding-team-suite", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-team-suite")>()), ...suite }));
 vi.mock("@/lib/coding-team-worktree", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-team-worktree")>()), ...plumbing }));
 vi.mock("@/lib/coding-worktree-heal", () => ({ healWorktreePaths: vi.fn(async () => ({ ok: true, files: [], commit: null })) }));
 const github = vi.hoisted(() => ({
@@ -152,6 +158,16 @@ beforeEach(async () => {
   });
   plumbing.harvestWorktree.mockResolvedValue({ ok: true, files: [] });
   plumbing.committableFiles.mockImplementation(async (_wt: string, files: string[]) => files);
+  // A Check again's fetch of the pull request's branch, and what the team branch has beyond it; any other git as it is.
+  remote.ahead = 0;
+  const actualPlumbing = await vi.importActual<typeof import("@/lib/coding-team-worktree")>("@/lib/coding-team-worktree");
+  const done = (stdout: string) => ({ code: 0, stdout, stderr: "", signal: null, timedOut: false });
+  plumbing.gitIn.mockImplementation(async (dir: string, args: string[]) => {
+    if (args[0] === "fetch") return done("");
+    if (args.includes("FETCH_HEAD..HEAD")) return done(`${remote.ahead}\n`);
+    return actualPlumbing.gitIn(dir, args);
+  });
+  suite.runProjectSuite.mockResolvedValue({ kind: "none" });
   runner.isCodingAgentEnabled.mockResolvedValue(true);
   runner.getTeamDynamic.mockResolvedValue(false);
   runner.getAutoPr.mockResolvedValue(false);
@@ -444,6 +460,65 @@ describe("a team the fix-round cap stopped (TASK-3449)", () => {
     // The stop is over with it: no answer can bring that board back now.
     expect(team.getTeam(view.id)?.fixCap ?? null).toBeNull();
     await expect(team.reopenTeam(view.id, "too late", undefined, true)).rejects.toThrow(/stays stopped/);
+  });
+});
+
+describe("the team's pull request, after an answer (TASK-3449)", () => {
+  it("One more round after a failing check stopped a task at its fix cap merges only the head its checks were read on", async () => {
+    runner.getFixRoundsFor.mockResolvedValue(1);
+    outcomes = [{ summary: PLAN }];
+    // Red, t2's one fix round, red again: t2 is past its cap and the team stops for the owner. Green after the answer.
+    github.readPullRequest.mockResolvedValueOnce(RED).mockResolvedValueOnce(RED).mockResolvedValue(GREEN);
+    const id = await start("Build it, open a pull request and merge it when CI is green");
+    const stopped = await finished(id, 1);
+    expect(stopped.status).toBe("stopped");
+    const [entry] = openEntries();
+    expect(entry).toMatchObject({ reason: "teamFixRoundsOut" });
+    expect(github.readPullRequestAtHead).not.toHaveBeenCalled();
+    await inbox.answerDecision(entry.id, { choiceId: "anotherRound" }, OWNER);
+    await until(() => team.getTeam(id)?.pr?.phase === "merged", "the merge");
+    expect(github.readPullRequestAtHead).toHaveBeenCalled();
+    expect(github.mergePullRequest).toHaveBeenCalledWith(DIR, 41, HEAD_SHA);
+  });
+
+  it("Check again brings GitHub's head into the team branch before it watches: a red result's repair builds on it, and its push is a fast-forward", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue({ ...GREEN, mergeable: "CONFLICTING" });
+    const id = await start("Build it and open a PR");
+    await finished(id, 1);
+    const [entry] = openEntries();
+    plumbing.mergeWorkerBranch.mockClear();
+    github.readPullRequest.mockResolvedValueOnce(RED).mockResolvedValue(GREEN);
+    await inbox.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER);
+    await until(() => team.getTeam(id)?.pr?.phase === "green", "the repaired pull request green");
+    expect(plumbing.gitIn).toHaveBeenCalledWith(DIR, ["fetch", "--quiet", "origin", `refs/heads/clawbox/${id}`]);
+    // GitHub's head came in first, the repair's branch after it.
+    expect(plumbing.mergeWorkerBranch.mock.calls[0].slice(0, 2)).toEqual([DIR, "FETCH_HEAD"]);
+    expect(plumbing.mergeWorkerBranch.mock.calls.length).toBeGreaterThan(1);
+    expect(workersOf("t2")).toHaveLength(2);
+    expect(github.pushBranch).toHaveBeenCalledTimes(1);
+  });
+
+  it("Check again publishes what the suite gate re-offered before it watches: the head watched and merged holds the fix", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue({ ...GREEN, mergeable: "CONFLICTING" });
+    const id = await start("Build it, open a pull request and merge it when CI is green");
+    await finished(id, 1);
+    const [entry] = openEntries();
+    // The continuation's suite fails on app.js once: t2 goes back, and its fix lands on the local team branch only.
+    suite.runProjectSuite
+      .mockResolvedValueOnce({ kind: "fail", command: "npm test", summary: "1 failed", failing: ["submits"], files: ["app.js"], excerpt: "FAIL app.js" })
+      .mockResolvedValue({ kind: "pass", command: "npm test", summary: "1 passed" });
+    remote.ahead = 1;
+    github.readPullRequest.mockResolvedValue(GREEN);
+    await inbox.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER);
+    await until(() => team.getTeam(id)?.pr?.phase === "merged", "the merge");
+    expect(workersOf("t2")).toHaveLength(2);
+    expect(github.pushBranch).toHaveBeenCalledTimes(1);
+    // Pushed before the watch read the pull request that was merged.
+    expect(github.pushBranch.mock.invocationCallOrder[0]).toBeLessThan(github.readPullRequestAtHead.mock.invocationCallOrder[0]);
+    expect(github.mergePullRequest).toHaveBeenCalledWith(DIR, 41, HEAD_SHA);
+    expect(team.getTeam(id)!.log.map((e) => e.message)).toContain("Pushed the team's work since to pull request #41; its checks run again.");
   });
 });
 
@@ -787,6 +862,34 @@ describe("a team picked back up after a restart", () => {
     // Its worker was taken back, never started again.
     expect(workersOf("t1")).toEqual([]);
     expect(openEntries().map((e) => e.id)).toEqual([elsewhere.id]);
+  });
+});
+
+describe("a team picked back up after a restart, over alerts the owner's answer forgave", () => {
+  it("starts its pending task's worker: the forgiven alerts stay out of its ceiling (TASK-3449)", async () => {
+    const { createBoard, postTask, saveBoard } = await import("@/lib/coding-team-board");
+    // As the last web server left it, after the owner's answer: back at work with
+    // three counted alerts, all three forgiven, and t1 still to start.
+    const board = createBoard({ goal: "Build the site", projectId: null, directory: DIR, source: "owner" }, { kind: "owner" });
+    postTask(board, { kind: "planner" }, { task_description: "Scaffold index.html", files_hint: ["index.html"] });
+    board.status = "working";
+    board.branch = `clawbox/${board.id}`;
+    board.base = "master";
+    board.alerts = 3;
+    board.forgivenAlerts = 3;
+    board.plannerRunId = "run-00000001";
+    board.runs.push({ id: "run-00000001", role: "planner", taskId: null });
+    saveBoard(board);
+    teams.push(board.id);
+    seq = 1;
+    runs.set("run-00000001", { id: "run-00000001", status: "completed", summary: "[]", directory: DIR, team: { id: board.id, role: "planner" }, outcomeAt: 0 });
+
+    expect(team.claimOrphanedTeams()).toEqual([board.id]);
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    const done = await finished(board.id);
+    expect(workersOf("t1")).toHaveLength(1);
+    expect(done.status).toBe("done");
+    expect(done.tasks[0]).toMatchObject({ task_id: "t1", status: "complete" });
   });
 });
 

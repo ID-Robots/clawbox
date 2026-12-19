@@ -18,6 +18,7 @@
  * the run engine's settle paths and never throw: an inbox that cannot be
  * written costs the inbox entry, never the run's ending.
  */
+import { AsyncLocalStorage } from "async_hooks";
 import crypto from "crypto";
 import fs from "fs";
 import path, { untraced } from "@/lib/runtime-path";
@@ -124,6 +125,9 @@ function mutate<T>(fn: (list: DecisionEntry[]) => { changed: boolean; value: T }
 }
 
 const clone = (e: DecisionEntry): DecisionEntry => JSON.parse(JSON.stringify(e)) as DecisionEntry;
+
+/** The entry whose answer's effect is running in this async context (`answerDecision`). */
+const effectOf = new AsyncLocalStorage<string>();
 
 const ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 function newDecisionId(taken: ReadonlySet<string>): string {
@@ -276,7 +280,7 @@ export async function answerDecision(
   let outcome: { ok: boolean; detail: string | null };
   try {
     const { runDecisionEffect } = await import("@/lib/coding-decision-effects");
-    outcome = await runDecisionEffect(claimed.entry, { revision });
+    outcome = await effectOf.run(claimed.entry.id, () => runDecisionEffect(claimed.entry, { revision }));
   } catch (err) {
     outcome = { ok: false, detail: err instanceof Error ? err.message : String(err) };
   }
@@ -285,9 +289,17 @@ export async function answerDecision(
   const final = (() => {
     try {
       return mutate((list) => {
-        const entry = list.find((e) => e.id === id);
-        // Gone (pruned, or the file was cleared): the claim is the record.
-        if (!entry) return { changed: false, value: { ...claimed.entry, outcome: { ...outcome, at: Date.now() } } };
+        let entry = list.find((e) => e.id === id);
+        if (!entry) {
+          // Gone (pruned while its effect ran, or the file was cleared): the
+          // claim is the record — and a failed effect puts it back to be
+          // re-opened below, unless an entry for the same wait is there now.
+          if (outcome.ok || list.some((e) => e.key === claimed.entry.key)) {
+            return { changed: false, value: { ...claimed.entry, outcome: { ...outcome, at: Date.now() } } };
+          }
+          entry = clone(claimed.entry);
+          list.push(entry);
+        }
         entry.outcome = { ok: outcome.ok, detail: outcome.detail ? outcome.detail.slice(0, 1_000) : null, at: Date.now() };
         // Any later entry for the same wait, open or already answered, carries it now.
         // (Entries are kept in the order they were opened: later is further on.)
@@ -323,18 +335,30 @@ export function supersedeDecisions(match: { runId?: string; teamId?: string; key
     const closed = mutate((list) => {
       const now = Date.now();
       const hit: DecisionEntry[] = [];
+      const running = effectOf.getStore();
+      let marked = false;
       for (const e of list) {
-        if (e.status !== "open") continue;
+        // A claim whose effect is still running elsewhere: still closed (not a
+        // second answer's to take), but its wait is over too, so a failure is
+        // not re-opened (answerDecision re-opens only an `answered` claim).
+        // Its own effect ending the wait it answers (a resume) is not this.
+        const inFlight = e.status === "closed" && e.closedReason === "answered" && !e.outcome && e.id !== running;
+        if (e.status !== "open" && !inFlight) continue;
         if (match.runId && e.runId !== match.runId) continue;
         if (match.teamId && e.teamId !== match.teamId) continue;
         if (match.key && e.key !== match.key) continue;
         if (match.reasons && !match.reasons.includes(e.reason)) continue;
+        if (inFlight) {
+          e.closedReason = "superseded";
+          marked = true;
+          continue;
+        }
         e.status = "closed";
         e.closedAt = now;
         e.closedReason = "superseded";
         hit.push(clone(e));
       }
-      return { changed: hit.length > 0, value: hit };
+      return { changed: hit.length > 0 || marked, value: hit };
     });
     for (const e of closed) void announceDecisionClosed(e);
     return closed;

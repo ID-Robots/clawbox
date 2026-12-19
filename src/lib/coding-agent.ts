@@ -324,6 +324,7 @@ import {
   POLL_INTERVAL_MS,
   readAutoMergeFacts,
   readPullRequest,
+  readPullRequestAtHead,
   runBranchName,
   startRunBranch,
   type PrChecks,
@@ -11710,6 +11711,19 @@ async function bringMergeHome(runId: string): Promise<void> {
  * merged. That is a merge, and it is recorded as one.
  */
 async function mergeOrFindMerged(dir: string, number: number, headSha?: string | null): Promise<{ ok: true } | { ok: false; detail: string }> {
+  // A merge bound to a head (an answer's, a loop an answer re-armed): the checks
+  // are read again WITH the commit they are on, in one response (the team's
+  // rule), and only that commit, nothing failing or running on it, is merged.
+  // A snapshot's checks (`gh pr view`) and its head (GraphQL) are two reads a
+  // push can fall between.
+  if (headSha) {
+    const at = await readPullRequestAtHead(dir, number);
+    if ("error" in at) return { ok: false, detail: `The pull request could not be read from GitHub: ${at.error}` };
+    if (at.headSha !== headSha) return { ok: false, detail: `Pull request #${number} moved while it was being checked, so it was not merged. Answer again.` };
+    if (at.checks.failed > 0 || at.checks.pending > 0) {
+      return { ok: false, detail: `Pull request #${number} was not merged: a check on the commit it would merge is failing or still running.` };
+    }
+  }
   const merged = await mergePullRequest(dir, number, ...(headSha ? [headSha] : []));
   if (merged.ok) return merged;
   const facts = await readAutoMergeFacts(dir, number);
@@ -12291,7 +12305,10 @@ function watchReviewLoop(runId: string): void {
       autoMergeState = await reconcileAutoMerge(runId, {
         refusal: !autoMerge
           ? "merging by itself is switched off"
-          : run.pr?.reviewOk === false ? "the automatic review pass did not finish cleanly" : null,
+          : run.pr?.reviewOk === false ? "the automatic review pass did not finish cleanly"
+          // GitHub's auto-merge takes no head: a loop an answer re-armed merges
+          // only through its own merge, bound to the head its checks read.
+          : review.rearmedByAnswer === true ? "its merge is bound to the commit its checks were read on" : null,
         outstanding: autoMergeOutstanding(snapshot, waitedMs),
         // A head pushed moments ago has checks still arriving — its CodeRabbit
         // status among them — so nothing is turned on before the grace is out.
@@ -12641,6 +12658,14 @@ function noteFixCapDecision(origin: CodingRun): void {
  * it settles, and the next finding stops it again. A resume that does not go
  * through gives the round back, so the stop and its entry stay as they were.
  */
+/**
+ * Runs whose One more round (answerFixCapDecision) is starting: a launch that
+ * fails settles the record `failed` for a moment, and the normal settle would
+ * merge that unverified copy home before the answer puts the run back as it
+ * waited. Held until the launch is known to have started, or put back.
+ */
+const capAnswerLaunching = new Set<string>();
+
 export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean; detail: string | null }> {
   const run = loadRuns().find((r) => r.id === runId);
   if (!run) return { ok: false, detail: `There is no coding run ${runId} any more.` };
@@ -12661,6 +12686,7 @@ export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean
     }
     return { ok: false, detail: `Run ${runId} could not be resumed: ${why}` };
   };
+  capAnswerLaunching.add(runId);
   try {
     // A resume that found the run no longer waiting (stopped meanwhile) answers without throwing.
     const resumed = await resumeRun(runId);
@@ -12672,15 +12698,19 @@ export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean
       throw new Error(loadRuns().find((r) => r.id === runId)?.error ?? "its harness did not start");
     }
   } catch (err) {
-    // The launch never started: spawnOrSettle settled the record `failed`.
-    // It is put back as it waited, resumable, so the owner can answer again.
-    // An owner's Stop meanwhile (stopped) and a launch that went (running) stay.
+    // The launch never started: spawnOrSettle settled the record `failed`
+    // (its settle held off its copy: `capAnswerLaunching`). It is put back as
+    // it waited, resumable, so the owner can answer again. An owner's Stop
+    // meanwhile (stopped) and a launch that went (running) stay.
+    await waitForRunSettled(runId);
     const current = loadRuns().find((r) => r.id === runId);
     if (current?.status === "failed") {
       Object.assign(current, waited);
       persist(true);
     }
     return giveBack(err instanceof Error ? err.message : String(err));
+  } finally {
+    capAnswerLaunching.delete(runId);
   }
   // What is still open goes as a message: a resume carries no checker's output.
   try { queueRunMessage(runId, `The owner gave this change one more fix round. Still open: ${stop.openPoint}`); } catch { /* the resume already carries the run on */ }
@@ -16442,6 +16472,9 @@ async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.wo
       persist(true);
       return;
     }
+    // Its One more round is starting: a launch that failed is put back as it
+    // waited, and the copy with it — nothing merged home before that is decided.
+    if (owner && capAnswerLaunching.has(owner.id)) return;
     // Settled lost at boot while nobody could say whether its scope was still
     // up (reconcileAfterRestart): the tree is not this settle's to touch.
     if (store.keepTrees.delete(run.id)) {

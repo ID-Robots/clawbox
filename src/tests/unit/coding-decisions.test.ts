@@ -289,6 +289,54 @@ describe("answering an entry", () => {
     expect(store.listDecisions()).toEqual([]);
   });
 
+  it("puts a failed answer's claim back open when closed-history pruning took it while its effect ran", async () => {
+    const entry = store.openDecision(state.deliverableDecision({ runId: RUN, projectId: null, attempts: 2 }))!;
+    const file = path.join(root, "data", "coding-decisions.json");
+    engine.resumeRun.mockImplementationOnce(async () => {
+      // A burst of later closures while the effect runs: the claim falls out of the closed history.
+      const list = JSON.parse(fs.readFileSync(file, "utf-8")) as unknown[];
+      const later = Array.from({ length: store.MAX_CLOSED_DECISIONS + 1 }, (_, i) => ({
+        ...entry, id: `dec-${String(i).padStart(8, "0")}`, key: `old:${i}`, status: "closed", closedAt: Date.now() + 1_000 + i, closedReason: "superseded",
+      }));
+      fs.writeFileSync(file, JSON.stringify([...list, ...later]));
+      store.openDecision(state.runQuestionDecision({ runId: "run-zz99zz99", projectId: null, text: "Which port?" }));
+      expect(store.getDecision(entry.id)).toBeNull();
+      throw new Error("The folder this run worked in is gone.");
+    });
+    const { entry: done } = await store.answerDecision(entry.id, { choiceId: "tryAgain" }, OWNER);
+    expect(done).toMatchObject({ id: entry.id, status: "open", closedReason: null, outcome: { ok: false } });
+    expect(store.getDecision(entry.id)).toMatchObject({ status: "open", answer: { choiceId: "tryAgain" } });
+    // …and it can be answered again.
+    engine.resumeRun.mockResolvedValueOnce({ id: RUN });
+    expect((await store.answerDecision(entry.id, { choiceId: "tryAgain" }, OWNER)).entry).toMatchObject({ status: "closed", outcome: { ok: true } });
+  });
+
+  it("does not re-open a failed answer whose wait ended elsewhere while its effect ran; its own effect ending that wait does not count", async () => {
+    const entry = store.openDecision(state.deliverableDecision({ runId: RUN, projectId: null, attempts: 2 }))!;
+    let fail: (err: Error) => void = () => {};
+    let running = false;
+    engine.resumeRun.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; running = true; }));
+    const answering = store.answerDecision(entry.id, { choiceId: "tryAgain" }, OWNER);
+    await vi.waitFor(() => { expect(running).toBe(true); });
+    // Another path ends the wait (the run deleted, the owner's own Resume): nothing open is left to close…
+    expect(store.supersedeDecisions({ runId: RUN })).toEqual([]);
+    // …and the claim still is not a second answer's.
+    expect((await store.answerDecision(entry.id, { choiceId: "tryAgain" }, OWNER)).already).toBe(true);
+    fail(new Error("It is running already."));
+    const { entry: done } = await answering;
+    expect(done).toMatchObject({ status: "closed", closedReason: "superseded", answer: { choiceId: "tryAgain" }, outcome: { ok: false } });
+    expect(store.listDecisions()).toEqual([]);
+
+    // The effect's own resume ends the wait it answers, then its launch fails: open again.
+    const next = store.openDecision(state.deliverableDecision({ runId: RUN, projectId: null, attempts: 3 }))!;
+    engine.resumeRun.mockImplementationOnce(async () => {
+      store.supersedeDecisions({ key: state.deliverableDecisionKey(RUN) });
+      throw new Error("its harness did not start");
+    });
+    const { entry: retry } = await store.answerDecision(next.id, { choiceId: "tryAgain" }, OWNER);
+    expect(retry).toMatchObject({ status: "open", outcome: { ok: false } });
+  });
+
   it("refuses an unknown entry, a choice the entry does not offer, and a reply with nothing typed", async () => {
     const entry = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: null, text: "Which port?" }))!;
     await expect(store.answerDecision("dec-zzzzzzzz", { choiceId: "leave" }, OWNER)).rejects.toMatchObject({ code: "not_found" });

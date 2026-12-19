@@ -67,6 +67,11 @@ export async function tellRun(runId: string, message: string, byAssistant = fals
   // the owner's run on — a resume, a follow-up turn — is the owner's, as the
   // resume and run routes hold it (the bearer is a coding run's too).
   const tellOnly = byAssistant && run.source !== "agent";
+  // The owner's stop, on the run as read HERE: `ownerStopHold` let a reply to a
+  // run at work through as tell-only, and the run may have paused or ended since.
+  const stopHold = async (): Promise<string | null> => (byAssistant
+    ? (await import("@/lib/coding-team")).ownerStopRefusal({ directory: run.directory, text: run.task, runId: run.id })?.message ?? null
+    : null);
   if (holdsResumableSession(run.status)) {
     // The answer to this entry alone: the run's other open questions stay open.
     lib.queueRunMessage(runId, message, { answersDecision: true });
@@ -74,6 +79,8 @@ export async function tellRun(runId: string, message: string, byAssistant = fals
       return { ok: true, detail: run.status === "running" ? `Sent to run ${runId}.` : `Queued for run ${runId}; it reads it when it starts.` };
     }
     if (tellOnly) return { ok: true, detail: `Queued for run ${runId}; it reads it when the owner resumes it.` };
+    const held = await stopHold();
+    if (held) return { ok: true, detail: `Queued for run ${runId}, but it was not resumed: ${held}` };
     try {
       await lib.resumeRun(runId);
       return { ok: true, detail: `Sent to run ${runId}, and the run was resumed.` };
@@ -87,6 +94,8 @@ export async function tellRun(runId: string, message: string, byAssistant = fals
   // (startOrQueueRun with resumeRunId continues it), as a resumable one's does.
   if ((run.resumable || run.status === "completed") && run.sessionId && run.status !== "running") {
     if (tellOnly) return failed(`Run ${runId} has ended; only the owner can carry it on with a follow-up turn.`);
+    const held = await stopHold();
+    if (held) return failed(held);
     const { run: next, queued } = await lib.startOrQueueRun({
       task: message,
       resumeRunId: runId,
