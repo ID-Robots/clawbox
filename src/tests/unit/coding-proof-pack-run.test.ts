@@ -28,6 +28,11 @@ vi.mock("@/lib/child-run", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/child-run")>();
   return { ...actual, runChild: vi.fn(actual.runChild) };
 });
+// The writer's temporary-name suffix, watched: a test that needs to know the name says so.
+vi.mock("crypto", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("crypto")>();
+  return { ...actual, randomBytes: vi.fn(actual.randomBytes) };
+});
 // Each test's evidence folders, and the box's own copies of the packs, in a temporary root of its own.
 const evidence = vi.hoisted(() => ({ root: "", packs: "" }));
 vi.mock("@/lib/coding-agent-artifacts", async (importOriginal) => ({
@@ -36,6 +41,7 @@ vi.mock("@/lib/coding-agent-artifacts", async (importOriginal) => ({
   proofPacksDir: () => evidence.packs,
 }));
 
+import { randomBytes } from "crypto";
 import { runChild } from "@/lib/child-run";
 import type { DeliverableSandbox } from "@/lib/coding-deliverable-check";
 import { MAX_PROOF_COMMITS, PROOF_PACK_FILE, PROOF_PACK_MD_FILE, PROOF_OUTPUT_CHARS, type ProofPack } from "@/lib/coding-proof-pack";
@@ -391,21 +397,25 @@ describe("collectProofPack, the writer and the reader", () => {
     expect(summary).not.toContain("99 files");
   });
 
-  it("never writes through a link the run planted at a temporary name", async () => {
+  it("never writes through a link at its own temporary name: the exclusive create fails, the target and the link stay (CodeRabbit 4990274496)", async () => {
     const dir = path.join(evidence.root, RUN);
     fs.mkdirSync(dir, { recursive: true });
     const victim = path.join(base, "config.json");
     fs.writeFileSync(victim, "{\"the owner's\": true}");
-    // Every name the old writer could have picked in this process.
-    for (const name of [PROOF_PACK_FILE, PROOF_PACK_MD_FILE]) {
-      for (let n = 1; n <= 200; n += 1) fs.symlinkSync(victim, path.join(dir, `.${name}.${process.pid}-${n}.tmp`));
-    }
     const pack = await collectProofPack(run, { complete: true, project: "site", heavy: heavy() });
-    expect(writeProofPack(pack)).toBe(true);
+    // The writer's temporary names known in advance, and a link planted at each in the evidence folder.
+    const suffix = Buffer.alloc(8, 0xab);
+    vi.mocked(randomBytes).mockReturnValue(suffix as never);
+    const links = [PROOF_PACK_MD_FILE, PROOF_PACK_FILE].map((name) => path.join(dir, `.${name}.${process.pid}-${suffix.toString("hex")}.tmp`));
+    for (const link of links) fs.symlinkSync(victim, link);
+    try {
+      expect(writeProofPack(pack)).toBe(false);
+    } finally {
+      vi.mocked(randomBytes).mockReset();
+    }
     expect(fs.readFileSync(victim, "utf-8")).toBe("{\"the owner's\": true}");
-    expect(fs.lstatSync(path.join(dir, PROOF_PACK_FILE)).isFile()).toBe(true);
-    expect(fs.lstatSync(path.join(dir, PROOF_PACK_MD_FILE)).isFile()).toBe(true);
-    expect(readProofPack(RUN)).toEqual(pack);
+    for (const link of links) expect(fs.readlinkSync(link)).toBe(victim);
+    expect(fs.existsSync(path.join(dir, PROOF_PACK_MD_FILE))).toBe(false);
   });
 
   it("leaves no temporary file behind when a write fails after its file was created (disk full)", async () => {
