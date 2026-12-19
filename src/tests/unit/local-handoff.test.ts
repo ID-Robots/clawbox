@@ -478,6 +478,26 @@ describe("the owner's say before a local turn's files go to a cloud model (TASK-
     }
   });
 
+  it("starts what the card showed: its provider and its folder, though the default or the project folder changed while it waited (round 6)", async () => {
+    const folder = path.join(coding.base, "payroll-2026");
+    fs.writeFileSync(path.join(folder, "employees.csv"), "id,name\n");
+    // No provider named, the folder by its bare name: the card names the default and the folder as they are now.
+    expect(await holdForOwner({ task: TASK, directory: "payroll-2026" })).toMatchObject({ code: "owner_confirm" });
+    expect(approval.pendingPowerApproval()?.reason).toMatch(/^payroll-2026 → clawbox-ai: /);
+    // While the card is up the owner's default moves, and so does the project folder (a same-named folder there).
+    coding.owner = "anthropic";
+    const savedBase = coding.base;
+    coding.base = fs.mkdtempSync(path.join(os.tmpdir(), "local-handoff-moved-"));
+    try {
+      fs.mkdirSync(path.join(coding.base, "payroll-2026"));
+      await approval.resolvePowerApproval(approval.pendingPowerApproval()!.id, "coding_handoff", true, "cloud");
+      expect(coding.started[0]).toMatchObject({ task: TASK, provider: "clawbox-ai", directory: folder, projectId: null });
+    } finally {
+      fs.rmSync(coding.base, { recursive: true, force: true });
+      coding.base = savedBase;
+    }
+  });
+
   it("keeps a Fix CI continuation one when the owner sends it to the cloud, and says a failed start on the card", async () => {
     fs.writeFileSync(path.join(coding.base, "payroll-2026", "employees.csv"), "id,name\n");
     coding.runs.set("run-ci", { provider: "clawbox-ai", directory: path.join(coding.base, "payroll-2026") });

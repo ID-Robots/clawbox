@@ -424,8 +424,15 @@ export async function holdForOwner(held: HeldHandoff): Promise<{ error: string; 
   const { findChatOrigin } = await import("@/lib/coding-agent-notify");
   const asked = await findChatOrigin();
   const chatOrigin = asked?.sole === false ? null : asked;
+  // The card approves what it shows (round 6): the provider it names and the folder resolved now, not an
+  // omitted provider and a bare folder name that the start — or the queue — would resolve again at the answer,
+  // after the owner's default or project folder may have changed. A resume keeps its run's own.
+  const bound = resumed ? {} : {
+    provider,
+    ...(folder && !(typeof held.projectId === "string" && held.projectId.trim()) ? { directory: folder } : {}),
+  };
   try {
-    await requestPowerApproval("coding_handoff", `${path.basename(holding)} → ${where}: ${held.task}`, { ...held, folder: folder ?? undefined, chatOrigin });
+    await requestPowerApproval("coding_handoff", `${path.basename(holding)} → ${where}: ${held.task}`, { ...held, ...bound, folder: folder ?? undefined, chatOrigin });
   } catch (err) {
     // Not kept for the card on screen: `busy` tells the route to drop a folder it made for this request.
     if (err instanceof PowerApprovalConflict) return { error: OWNER_BUSY_TEXT, code: OWNER_CONFIRM_CODE, busy: true };
