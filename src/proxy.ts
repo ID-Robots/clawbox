@@ -325,6 +325,11 @@ const LOOPBACK_PROXY_PREFIXES = [
   // (TASK-2501 PR-E): the run holds no cookie, and the route checks the local
   // coding token itself (src/lib/local-anthropic-route.ts) — none, 401.
   "/setup-api/local-ai/anthropic",
+  // The box's local model for its apps (TASK-3509): a server app or a
+  // sandboxed web app holds no cookie, and the route checks the app's own key
+  // itself (src/lib/local-ai-app-route.ts) — none, unknown or revoked, 401.
+  // The owner's list and revoke live outside it, at /setup-api/local-ai/app-keys.
+  "/setup-api/local-ai/apps",
   // The staff MCP relay (TASK-2377): the gateway calls it for a member of
   // staff's agent with that member's relay token, which the route checks
   // itself (src/lib/staff-mcp-relay.ts) — no cookie, no token, 401.

@@ -26,6 +26,7 @@ const gateway = vi.hoisted(() => {
     GatewayWsUnavailableError,
     GatewayRpcError,
     gatewayWsCall: vi.fn(),
+    gatewayWsSessionCall: vi.fn(),
     gatewayWsChatSendMain: vi.fn(),
     gatewayWsActiveSessions: vi.fn(),
   };
@@ -51,6 +52,7 @@ import {
   recordRunChatOrigin,
 } from "@/lib/coding-agent-notify";
 import { kvGet, kvGetAll } from "@/lib/kv-store";
+import { noteDelegatedStep, tickDelegatedStepOnCard } from "@/lib/coding-run-progress-card";
 import { beginLiveTurn } from "@/lib/harness/hermes-live-turn";
 import { appendTranscript } from "@/lib/harness/transcript-store";
 import { projectGatewayHistory } from "@/lib/harness/openclaw-gateway-adapter";
@@ -378,6 +380,34 @@ describe("the notice, on OpenClaw", () => {
     expect(gateway.gatewayWsCall).toHaveBeenCalledTimes(1);
     error.mockRestore();
     warn.mockRestore();
+  });
+
+  // The progress card's step notes (coding-run-progress-card.ts) live in the same shared store.
+  it.each([
+    { what: "half a file", id: "run-unread01", bytes: '{"ui:pending-actions":"[]","webapp:notes":"the owner\'s' },
+    { what: "a JSON array", id: "run-unread02", bytes: `${JSON.stringify(["not", "a", "store"], null, 2)}\n` },
+  ])("leaves a store that cannot be read ($what) byte for byte: the step note, its ended mark and its cleanup write nothing", async ({ id, bytes }) => {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(KV, bytes);
+    const { ino } = fs.statSync(KV);
+    const untouched = () => {
+      expect(fs.readFileSync(KV, "utf8")).toBe(bytes);
+      expect(fs.statSync(KV).ino).toBe(ino);
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const startedAt = Date.now();
+    gateway.gatewayWsSessionCall.mockResolvedValue({ card: { revision: 3, updatedAt: startedAt, steps: [{ step: "Build the app", status: "in_progress" }] } });
+    noteDelegatedStep({ ids: [id], originSessionKey: "main", startedAt }, 0);
+    await vi.waitFor(() => expect(gateway.gatewayWsSessionCall).toHaveBeenCalledWith("progressCard.get", null, {}, expect.anything()));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    untouched();
+    expect(warn).toHaveBeenCalledTimes(1);
+    await expect(tickDelegatedStepOnCard({ ids: [id], originSessionKey: "main", completed: false })).resolves.toBe("skipped");
+    untouched();
+    await expect(tickDelegatedStepOnCard({ ids: [id], originSessionKey: "main", completed: true })).resolves.toBe("unchanged");
+    untouched();
+    warn.mockRestore();
+    fs.rmSync(KV, { force: true });
   });
 
   it("tells the chat only once the run's work is committed — the settle chain's wake", async () => {

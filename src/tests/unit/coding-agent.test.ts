@@ -555,7 +555,9 @@ describe("a run", () => {
     expect(run.completedAt).not.toBeNull();
     expect(run.exitCode).toBe(0);
 
-    expect(announce).toHaveBeenCalledTimes(1);
+    // With acceptance checks on (the default) the notice is the settle chain's
+    // to send, once it is past the step that may ask the run for its list.
+    await vi.waitFor(() => expect(announce).toHaveBeenCalledTimes(1), { timeout: 20_000 });
     expect(announce.mock.calls[0][0]).toMatchObject({ id: run.id, status: "completed" });
   });
 

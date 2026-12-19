@@ -133,6 +133,8 @@ describe("nonOwnerVerdict — what stays the owner's", () => {
     ["DELETE", "/setup-api/hermes/oauth/cancel"],
     ["POST", "/setup-api/local-ai"],
     ["POST", "/setup-api/local-ai/exclusive"],
+    // Revoking an app's key to the local AI (TASK-3509).
+    ["POST", "/setup-api/local-ai/app-keys"],
     ["POST", "/setup-api/local-models"],
     ["POST", "/setup-api/ollama/pull"],
     ["DELETE", "/setup-api/llamacpp/models"],
@@ -165,9 +167,12 @@ describe("nonOwnerVerdict — what stays the owner's", () => {
       "/setup-api/local-ai/llamacpp/v1/chat/completions",
       "/setup-api/local-ai/ollama/api/chat",
       "/setup-api/local-ai/embed/v1/embeddings",
+      // A web app on their desktop asking for its key to the local AI (TASK-3509).
+      "/setup-api/local-ai/app-keys/issue",
     ]) {
       expect(verdict(url, "POST")).toBe("allow");
     }
+    expect(verdict("/setup-api/local-ai/app-keys", "GET")).toBe("allow");
   });
 
   it("the gateway token: refuses the Control UI page that carries it", () => {

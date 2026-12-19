@@ -784,3 +784,31 @@ describe("over a row of monitors", () => {
     expect(getSnapZone(2 * MON_W - 5, MON_H - SHELF - 1)).toBe("bottom-right");
   });
 });
+
+describe("beside a chat docked to the LEFT (TASK-3648)", () => {
+  beforeEach(() => {
+    setViewport(2 * MON_W, MON_H);
+  });
+
+  it("starts the main monitor's work area at the chat's edge, and leaves every other monitor whole", () => {
+    setDeskScreens(ROW_MAIN_RIGHT);
+    expect(workArea(ROW_MAIN_RIGHT[1], 0, 300)).toEqual({ x: MON_W + 300, y: 0, width: MON_W - 300, height: MON_H - SHELF });
+    expect(workArea(ROW_MAIN_RIGHT[0], 0, 300)).toEqual({ x: 0, y: 0, width: MON_W, height: MON_H });
+  });
+
+  it("lays a maximized and a left-snapped window from the chat's edge, never under it", () => {
+    setDeskScreens(ROW_MAIN_LEFT);
+    expect(maximizedRect(0, undefined, 300)).toEqual({ x: 300, y: 0, width: MON_W - 300, height: MON_H - SHELF });
+    expect(getSnapRect("left", 0, undefined, 300)).toEqual({ x: 300, y: 0, width: (MON_W - 300) / 2, height: MON_H - SHELF });
+    expect(getSnapRect("right", 0, undefined, 300)).toEqual({ x: 300 + (MON_W - 300) / 2, y: 0, width: (MON_W - 300) / 2, height: MON_H - SHELF });
+    // The chat's side is a zone of its own, inside the monitor and shared with nothing.
+    expect(getSnapZone(305, MON_H / 2, 0, 300)).toBe("left");
+    expect(snapTargetAt(305, MON_H / 2, 0, null, 300)?.zone).toBe("left");
+  });
+
+  it("fits a window opened beside it to the strip that is left, one gap from each edge", () => {
+    setDeskScreens(null);
+    setViewport(1440, 900);
+    expect(fitWindowSize({ width: 5000, height: 600 }, 0, undefined, 412).width).toBe(1440 - 412 - 2 * DESKTOP_GAP);
+  });
+});

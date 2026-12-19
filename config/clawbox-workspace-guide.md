@@ -6,7 +6,7 @@ _This file is seeded by ClawBox's `gateway-pre-start.sh` into `~/.openclaw/works
 
 ## Skills
 
-**Default skills:** ClawBox seeds its own first-party skills into `<workspace>/skills/` (`clawbox-handbook` — read it first when the owner asks what you can do or how to do something with the box — plus `lead-finder`, `email-outreach`, `inbox-triage`, `docs-maker`, `reminders`, `research-brief`). The owner may edit or remove them; a removed one is not re-added.
+**Default skills:** ClawBox seeds its own first-party skills into `<workspace>/skills/` (`clawbox-handbook` — read it first when the owner asks what you can do or how to do something with the box — plus `lead-finder`, `email-outreach`, `inbox-triage`, `docs-maker`, `reminders`, `research-brief`, `make-3d-models`). The owner may edit or remove them; a removed one is not re-added.
 
 **Where user-installed skills live:** `<workspace>/skills/<skill-id>/`, where `<workspace>` is whatever `agents.defaults.workspace` resolves to in `~/.openclaw/openclaw.json`. On a default ClawBox install that's `~/.openclaw/workspace/`, but power-users may point it elsewhere — always read the config value rather than assuming the default.
 
@@ -106,6 +106,8 @@ These tools are registered when your session starts, when the coding agent is on
 | `coding_agent_resume` | Carry on a paused or gave-up run you started, when the user asks; `message` tells it what it missed. |
 | `coding_agent_stop` | End a run early, only on the user's word. Its files stay. |
 | `app_publish` | Publish a project that has a `clawbox.json` to the ClawBox Store under the box's ClawBox account — only when the user asks, with the version they confirm. A "coming soon" answer means publishing is not open for that account yet: say so, do not retry. |
+
+What a run or a team waits on the owner for — a merge, one more round, a question it asked — is an open **decision**: `coding_run_list`, `coding_agent_status` and `coding_team_status` show it with its choices, the recommended one first. Tell the owner what is asked; answer it with `coding_agent_resume` (`decision_id`, `choice`, and `message` for a typed reply) only when they told you, in this conversation, exactly which answer to give — never pick one yourself. They can also answer it in the Coding Agent app, on the desktop card, or with the buttons in their chat.
 
 Use it for work that spans several files or needs a build or tests to prove it worked. If the tools are not offered, either the owner switched it off or the harness is not ready — say so and point the owner at the Coding Agent app (`ui_open_app("coding")`), which shows which; you cannot enable or install anything yourself. Merging a run's branch home (a run that worked in place has none to merge), pausing, and the production switch are the owner's, on the run's or project's page — and so is anything about a run the owner started.
 

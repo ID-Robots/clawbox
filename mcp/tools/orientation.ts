@@ -21,12 +21,14 @@ const FIELD_GUIDE_PATH = join(DEFAULT_CWD, "Clawbox.md");
  * widest box (a dual install with every family registered, the coding family
  * too) came to about 27,600 then, and 32,000 held it until TASK-2177 added the
  * docs tools' section and house rule to the guide and their two notes, with
- * the widest OpenClaw box measured at about 32,600; TASK-3482's list of the 20
- * ClawBox app styles took it to about 40,000. The cap truncates the TAIL
+ * the widest OpenClaw box measured at about 32,600. 36,000 held it until
+ * TASK-3509 added the local AI lines for apps to the webapp guide (a dual
+ * OpenClaw install at about 36,450); TASK-3482's list of the 20 ClawBox app
+ * styles took that install to about 41,800. The cap truncates the TAIL
  * — the browser guide goes first — so
  * src/tests/unit/clawbox-field-guide-edition.test.ts holds every box under it.
  */
-export const FIELD_GUIDE_MAX_CHARS = 42_000;
+export const FIELD_GUIDE_MAX_CHARS = 44_000;
 
 // The OpenClaw answer to CURRENT_CHAT_MODEL_NOTE, and it is the opposite one.
 // The chat header's pick is POSTed to /setup-api/chat/model, which writes
@@ -101,6 +103,15 @@ its data: the desktop answers those calls from the app's own namespace. New
 code should still use window.clawboxKv; when you move such an app to it, its
 saved keys are in window.clawboxKv.list() under their full stored names.
 
+The box's own model (on this device, never a cloud model) answers a webapp
+OpenAI-style. Ask the desktop for this app's key; it answers on your port only:
+  const ch = new MessageChannel();
+  ch.port1.onmessage = (e) => { const r = e.data.clawboxAiResult;
+    if (r.ok) use(r.baseUrl, r.key); };  // else r.error
+  parent.postMessage({ clawboxAi: { id: "ai" } }, "*", [ch.port2]);
+then POST baseUrl + "/chat/completions" with "Authorization: Bearer " + key
+and { messages } (no "model"). Streamed, the last chunk has only "usage" (no choices).
+
 No CDN links — the device may be offline.
 
 ## ClawBox app styles
@@ -161,6 +172,10 @@ or a port is dead the next morning. Three things make it work:
    the project folder (the box proxies only a server of the project's own,
    and nothing else needs to reach the port), and say in the reply which
    port it serves on and that it opens at /apps/<folder>/.
+
+The start command also gets CLAWBOX_AI_BASE_URL and CLAWBOX_AI_KEY: the
+model on this device, OpenAI-compatible, with this app's own key. Call it
+from server code only; both are absent once the owner revokes the key.
 
 Never write location.hostname or a port into an HTML redirect: the desktop
 frames /apps/<folder>/ itself. To stop or restart a server YOU started,

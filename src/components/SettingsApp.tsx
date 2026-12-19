@@ -7237,6 +7237,9 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
               <span className="material-symbols-rounded ml-auto" style={{ fontSize: 16 }}>open_in_new</span>
             </a>
 
+            {/* The owner's alone: the route refuses everyone else 403. */}
+            {sessionUser?.isOwner === true && <DiagnosticsDownload />}
+
             <a
               href={DISCORD_INVITE_URL}
               target="_blank"
@@ -7779,6 +7782,62 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
 
       {realOnly.dialog}
       {resetOverlay}
+    </div>
+  );
+}
+
+/**
+ * Settings → About → Download diagnostics (TASK-3508): one zip of the box's
+ * system info and recent logs for a support ticket, scrubbed on the box
+ * (src/lib/diagnostics-bundle.ts). Fetched rather than linked, so the wait
+ * for it shows here and a refusal says so instead of being saved as the zip.
+ */
+function DiagnosticsDownload() {
+  const { t } = useT();
+  const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
+  const download = useCallback(async () => {
+    setState("busy");
+    try {
+      const res = await fetch("/setup-api/system/diagnostics", { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "clawbox-diagnostics.zip";
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setState("idle");
+    } catch {
+      setState("failed");
+    }
+  }, []);
+  const busy = state === "busy";
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => void download()}
+        disabled={busy}
+        aria-busy={busy}
+        data-testid="settings-download-diagnostics"
+        className="w-full flex items-center gap-3 bg-white/5 rounded-xl px-4 py-3 text-sm text-left text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors cursor-pointer border-none disabled:cursor-wait"
+      >
+        <span className={`material-symbols-rounded shrink-0${busy ? " motion-safe:animate-spin" : ""}`} style={{ fontSize: 20 }} aria-hidden="true">
+          {busy ? "progress_activity" : "bug_report"}
+        </span>
+        <span className="min-w-0">
+          <span className="block">{busy ? t("settings.downloadDiagnosticsBusy") : t("settings.downloadDiagnostics")}</span>
+          <span className="block text-xs text-[var(--text-muted)] mt-0.5">{t("settings.downloadDiagnosticsHint")}</span>
+        </span>
+        <span className="material-symbols-rounded ml-auto shrink-0" style={{ fontSize: 16 }} aria-hidden="true">download</span>
+      </button>
+      {state === "failed" && (
+        <p role="alert" className="mt-1.5 px-1 text-xs text-red-400">{t("settings.downloadDiagnosticsFailed")}</p>
+      )}
     </div>
   );
 }

@@ -68,6 +68,8 @@ import { findSystemdTool, probeSystemdRun, scopeEnv } from "@/lib/coding-run-uni
 import { isInside } from "@/lib/file-guard";
 import { appMemoryLimits } from "@/lib/box-memory-policy";
 import { clearAppStartFailure, recordAppStartFailure } from "@/lib/app-start-failure";
+import { APP_AI_BASE_PATH, issueAppKey, retireAppKey } from "@/lib/local-ai-app-keys";
+import { getLocalAiProxyRootUrl } from "@/lib/local-ai-proxy-url";
 
 /** Every unit this module is ever allowed to name. */
 export const APP_UNIT_PREFIX = "clawbox-app-";
@@ -605,7 +607,8 @@ async function readOutputTail(file: string): Promise<string> {
   }
 }
 
-export type StartOutcome = { ok: true } | { ok: false; detail: string };
+/** `keyHanded: false`: the attempt ended before its command was handed the app's local AI key. */
+export type StartOutcome = { ok: true } | { ok: false; detail: string; keyHanded?: false };
 
 export interface StartServerAppInput {
   id: string;
@@ -653,6 +656,23 @@ export function startServerApp(input: StartServerAppInput): Promise<StartOutcome
   return attempt;
 }
 
+/**
+ * The box's local AI for the app's server (TASK-3509): the address and the
+ * app's own key (src/lib/local-ai-app-keys.ts), the same key at every start.
+ * Nothing when the owner revoked it or the key cannot be had — the app starts
+ * either way.
+ */
+async function appLocalAiEnv(id: string): Promise<Record<string, string>> {
+  try {
+    const key = await issueAppKey(id);
+    if (!key) return {};
+    return { CLAWBOX_AI_BASE_URL: `${getLocalAiProxyRootUrl()}${APP_AI_BASE_PATH}`, CLAWBOX_AI_KEY: key };
+  } catch (err) {
+    console.warn(`[app-server-start] ${id}: no local AI key: ${err instanceof Error ? err.message : String(err)}`);
+    return {};
+  }
+}
+
 async function startOnce(input: StartServerAppInput): Promise<StartOutcome> {
   const { id, directory, manifest, searchPath } = input;
   const port = manifest.port;
@@ -660,13 +680,13 @@ async function startOnce(input: StartServerAppInput): Promise<StartOutcome> {
   if (!APP_ID_RE.test(id) || !isProxyablePort(port) || !command) {
     // Nothing the box could start: an earlier start's failure is not this one's.
     await clearAppStartFailure(id);
-    return { ok: false, detail: "The manifest names no start command." };
+    return { ok: false, detail: "The manifest names no start command.", keyHanded: false };
   }
   const stat = await fs.promises.stat(directory).catch(() => null);
-  if (!stat?.isDirectory()) return { ok: false, detail: "The project folder is gone." };
+  if (!stat?.isDirectory()) return { ok: false, detail: "The project folder is gone.", keyHanded: false };
   // From here on a start that does not come up is written down, so the app's
   // window can say why instead of the proxy's 404 (src/lib/app-start-failure.ts).
-  const failed = async (detail: string, how: { stage?: "dependencies" | "start"; exitCode?: number | null; output?: string } = {}): Promise<StartOutcome> => {
+  const failed = async (detail: string, how: { stage?: "dependencies" | "start"; exitCode?: number | null; output?: string } = {}): Promise<{ ok: false; detail: string }> => {
     await recordAppStartFailure({ id, name: manifest.name || id, command, port, directory, stage: how.stage ?? "start", exitCode: how.exitCode ?? null, detail, output: how.output });
     return { ok: false, detail };
   };
@@ -674,7 +694,7 @@ async function startOnce(input: StartServerAppInput): Promise<StartOutcome> {
   // Before anything is spawned: a start without its dependencies only ever
   // exits 127, and this is what lets a retry recover from that.
   const deps = await installAppDependencies({ directory, searchPath });
-  if (!deps.ok) return failed(deps.detail, { stage: "dependencies" });
+  if (!deps.ok) return { ...(await failed(deps.detail, { stage: "dependencies" })), keyHanded: false };
 
   // TODO(next release): a start command that BUILDS first (an app whose `serve`
   // script builds when no build is there) builds inside APP_START_WAIT_MS and, in
@@ -685,7 +705,7 @@ async function startOnce(input: StartServerAppInput): Promise<StartOutcome> {
 
   const logFile = appServerLogPath(id);
   await fs.promises.mkdir(path.dirname(logFile), { recursive: true });
-  const env = appCommandEnv(searchPath, directory, { PORT: String(port) });
+  const env = appCommandEnv(searchPath, directory, { PORT: String(port), ...(await appLocalAiEnv(id)) });
 
   const probe = input.noScope ? null : await probeSystemdRun();
   const scoped = probe?.available && probe.path ? buildAppScopeArgv(probe.path, id, Date.now().toString(36), command) : null;
@@ -1055,9 +1075,18 @@ export async function registerOrStartServerApp(input: StartServerAppInput): Prom
   } else if (first.reason !== "not_listening") {
     return first;
   }
+  // The start hands the command the app's local AI key (appLocalAiEnv). A
+  // launch that does not come up, or is not registered after all, keeps no
+  // working key: it is retired, and the app's next start gets a new one. One
+  // that ended before its command got the key retires nothing.
   const started = await startServerApp(input);
-  if (!started.ok) return { ok: false, reason: "not_listening", detail: started.detail };
-  return registerServerApp({ id, directory, manifest });
+  const outcome: RegisterOutcome = started.ok
+    ? await registerServerApp({ id, directory, manifest })
+    : { ok: false, reason: "not_listening", detail: started.detail };
+  if (!outcome.ok && (started.ok || started.keyHanded !== false)) {
+    await retireAppKey(id).catch((err) => console.warn(`[app-server-start] ${id}: the failed start's local AI key was not retired: ${err instanceof Error ? err.message : String(err)}`));
+  }
+  return outcome;
 }
 
 /**
@@ -1137,8 +1166,15 @@ export async function restartServerAppsAtBoot(options: BootRestartOptions = {}):
       stripBasePath: meta.stripBasePath === true,
       ...(meta.manifestLaunch === "window" ? { launch: "window" } : {}),
     }, searchPath: process.env.PATH ?? "" });
-    if (outcome.ok) started.push(id);
-    else console.error(`[app-boot] ${id} did not come back: ${outcome.detail}`);
+    if (outcome.ok) {
+      started.push(id);
+      continue;
+    }
+    // As in registerOrStartServerApp: the key a failed start was handed is retired.
+    if (outcome.keyHanded !== false) {
+      await retireAppKey(id).catch((err) => console.warn(`[app-boot] ${id}: the failed start's local AI key was not retired: ${err instanceof Error ? err.message : String(err)}`));
+    }
+    console.error(`[app-boot] ${id} did not come back: ${outcome.detail}`);
   }
   return started;
 }

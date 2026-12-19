@@ -228,7 +228,7 @@ describe("the Team page", () => {
   it("shows a task's acceptance checks and the checker's results where its reviewer's notes are, and nothing for a task without a list", () => {
     const at = NOW;
     const acceptance = {
-      minFiles: 3, given: false, state: "failed" as const, rounds: 1, fixRounds: 0, checkerRunId: "run-00000009", checkedAt: at, note: null, chain: null, checkout: null,
+      minFiles: 3, given: false, state: "failed" as const, rounds: 1, fixRounds: 0, drafts: 0, outside: [], checkerRunId: "run-00000009", checkedAt: at, note: null, chain: null, checkout: null,
       checks: [
         { id: "c1", text: "index.html loads with no console errors", evidence: "screenshot" as const, origin: "agent" as const },
         { id: "c2", text: "npm test passes", evidence: "test" as const, origin: "agent" as const },

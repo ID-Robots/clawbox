@@ -146,12 +146,15 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "shelf.shelfSettings": "Shelf Settings",
 
     // === ChromeLauncher ===
-    "launcher.searchPlaceholder": "Search apps or store...",
+    "launcher.searchPlaceholder": "Search apps and files...",
     "launcher.noAppsFound": "No apps found",
     "launcher.open": "Open",
     "launcher.unpinFromShelf": "Unpin from shelf",
     "launcher.pinToShelf": "Pin to shelf",
     "launcher.addToDesktop": "Add to desktop",
+    "launcher.groupApps": "Apps",
+    "launcher.groupFiles": "Files",
+    "launcher.groupDocuments": "Documents",
 
     // === Desktop icon context menu + uninstall confirmation (page.tsx) ===
     // Open / New Window / Open in new tab / pin / Uninstall reuse the shelf.*
@@ -461,6 +464,10 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "chat.progressCard.refreshPending": "Refreshing task progress…",
     "chat.progressCard.refreshFailed": "Could not refresh. The previous update is kept.",
     "chat.progressCard.refreshTimeout": "No new update yet. The request may still be running.",
+    "chat.progressCard.stale": "Not updated since {time}",
+    "chat.progressCard.waiting": "Waiting for you: {what}",
+    "chat.progressCard.status.waiting": "Waiting for you",
+    "chat.progressCard.countBlocked": "{done} of {total} steps done, {blocked} waiting for you",
     "chat.tapToHearReply": "Your browser did not start it — press play.",
     "settings.voice.autoPlayAll": "Auto-play every spoken reply",
     "settings.voice.autoPlayAllHint": "In the mascot chat, the reply to a question you typed starts playing by itself too, just like the reply to one you spoke. Off, it waits on its player for you to press play.",
@@ -1086,6 +1093,10 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "settings.platform": "Platform",
     "settings.documentation": "Documentation",
     "settings.support": "Support",
+    "settings.downloadDiagnostics": "Download diagnostics",
+    "settings.downloadDiagnosticsHint": "System info and recent logs in one zip for a support ticket, with tokens, keys and passwords removed.",
+    "settings.downloadDiagnosticsBusy": "Preparing diagnostics…",
+    "settings.downloadDiagnosticsFailed": "The diagnostics could not be prepared. Try again.",
     "settings.discordCommunity": "Discord Community",
     "settings.betaChannel": "Beta Channel",
     "settings.betaDesc": "Get early access to new features",
@@ -1200,7 +1211,9 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "mascot.menuHide": "Hide mascot",
     "chat.attachFile": "Attach file",
     "chat.dockToRight": "Dock to right",
+    "chat.dockToLeft": "Dock to left",
     "chat.undockPanel": "Undock panel",
+    "chat.openInWindow": "Open in new window",
     "chat.openFullUi": "Open full UI",
     "chat.pillChatProvider": "Chat provider",
     "chat.pillHermesModel": "Hermes model",

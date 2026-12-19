@@ -9179,6 +9179,97 @@ then
 fi
 unset CLAWBOX_MCP_TOKEN_VAL
 
+"${CLAWBOX_STEP:-:}" "Sculta MCP server"
+
+# ── Sculta, the 3D modelling MCP server (TASK-3656) ─────────────────────────
+# `sculta-3d` (GPL-3.0-or-later, github.com/wrong-nebula/sculta) is a package of
+# its own in node_modules, pinned in package.json, and runs as a separate
+# process: nothing of it is copied into or linked with this tree. Its server
+# reads and writes only under its --root folders: the owner's
+# ~/Documents/3D-Models (first, so a bare file name lands there) and
+# <state>/media/3d-previews, the chat's media tree, where a preview PNG must be
+# for the chat to show it (src/app/setup-api/chat/media/route.ts). The
+# make-3d-models default skill tells the agent which goes where. Both folders
+# must exist before the server starts: it refuses a root it cannot resolve.
+# Not tied to the ClawBox MCP switch above: that switch is the device tools.
+CLAWBOX_SCULTA_ENTRY="${CLAWBOX_SCULTA_ENTRY:-$CLAWBOX_ROOT/node_modules/sculta-3d/bin/sculta-mcp.mjs}"
+CLAWBOX_SCULTA_NODE="${CLAWBOX_SCULTA_NODE:-$(clawbox_node_bin 2>/dev/null || true)}"
+CLAWBOX_SCULTA_MODELS_DIR="$CLAWBOX_HOME_DIR/Documents/3D-Models"
+CLAWBOX_SCULTA_PREVIEW_DIR="$OPENCLAW_STATE_DIR/media/3d-previews"
+export CLAWBOX_SCULTA_ENTRY CLAWBOX_SCULTA_NODE CLAWBOX_SCULTA_MODELS_DIR CLAWBOX_SCULTA_PREVIEW_DIR
+if [ -f "$CLAWBOX_SCULTA_ENTRY" ] && [ -n "$CLAWBOX_SCULTA_NODE" ]; then
+  mkdir -p "$CLAWBOX_SCULTA_MODELS_DIR" "$CLAWBOX_SCULTA_PREVIEW_DIR" 2>/dev/null || true
+fi
+if ! python3 - "$OPENCLAW_CONFIG" <<'PY'
+import json, os, sys, tempfile
+
+cfg_path = sys.argv[1]
+entry = os.environ["CLAWBOX_SCULTA_ENTRY"]
+node = os.environ.get("CLAWBOX_SCULTA_NODE", "")
+roots = [os.environ["CLAWBOX_SCULTA_MODELS_DIR"], os.environ["CLAWBOX_SCULTA_PREVIEW_DIR"]]
+try:
+    with open(cfg_path) as f:
+        cfg = json.load(f)
+except (OSError, json.JSONDecodeError):
+    sys.exit(0)
+if not isinstance(cfg, dict):
+    sys.exit(0)
+mcp_cfg = cfg.get("mcp")
+servers = mcp_cfg.get("servers") if isinstance(mcp_cfg, dict) else None
+current = servers.get("sculta") if isinstance(servers, dict) else None
+# Ours = exactly what this block writes, apart from the node path and the
+# install root in front of the launcher. Anything else (other roots, extra
+# args or keys) is the owner's and is never rewritten or removed.
+# When the written shape changes in a later version, the former shape must stay recognised here.
+args = current.get("args") if isinstance(current, dict) else None
+ours = isinstance(current, dict) and set(current) == {"command", "args"} \
+    and isinstance(args, list) and len(args) == 5 and isinstance(args[0], str) \
+    and (args[0] == entry or args[0].endswith("/node_modules/sculta-3d/bin/sculta-mcp.mjs")) \
+    and args[1:] == ["--root", roots[0], "--root", roots[1]]
+if current is not None and not ours:
+    print("  The owner registered an MCP server named sculta of their own; leaving it as it is")
+    sys.exit(0)
+if os.path.isfile(entry) and node and os.path.isfile(node) and os.access(node, os.X_OK) \
+        and all(os.path.isdir(r) for r in roots):
+    desired = {"command": node, "args": [entry, "--root", roots[0], "--root", roots[1]]}
+    if current == desired:
+        print("  Sculta MCP server registration already current, skipping write")
+        sys.exit(0)
+    if mcp_cfg is None:
+        mcp_cfg = cfg["mcp"] = {}
+    if not isinstance(mcp_cfg, dict):
+        sys.exit(0)
+    if servers is None:
+        servers = mcp_cfg["servers"] = {}
+    if not isinstance(servers, dict):
+        sys.exit(0)
+    servers["sculta"] = desired
+    message = "  Registered the Sculta MCP server (3D models into " + roots[0] + ")"
+else:
+    # The package, node or a folder is missing: a server that cannot start is
+    # worse than none.
+    print("  WARN: Sculta (node_modules/sculta-3d), node or its folders are missing; the 3D modelling tools are unavailable this boot")
+    if not ours:
+        sys.exit(0)
+    del servers["sculta"]
+    message = "  Removed the Sculta MCP server registration"
+tmp_fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(cfg_path), prefix=".openclaw.", suffix=".tmp")
+try:
+    with os.fdopen(tmp_fd, "w") as f:
+        json.dump(cfg, f, indent=2)
+    os.replace(tmp_path, cfg_path)
+except Exception:
+    try:
+        os.unlink(tmp_path)
+    except Exception:
+        pass
+    raise
+print(message)
+PY
+then
+  echo "  WARN: could not write the Sculta MCP server registration; the 3D modelling tools are unavailable this boot" >&2
+fi
+
 "${CLAWBOX_STEP:-:}" "ClawBox hook plugins"
 
 # ── Installing a ClawBox hook plugin into ~/.openclaw/extensions ────────────
@@ -9706,15 +9797,16 @@ fi
 CLAWBOX_HOOK_PLUGIN_ID="clawbox-email-directives"
 CLAWBOX_HOOK_PLUGIN_SRC="$CLAWBOX_ROOT/scripts/openclaw-plugins/$CLAWBOX_HOOK_PLUGIN_ID"
 CLAWBOX_HOOK_PLUGIN_DST="$OPENCLAW_HOME_DIR/extensions/$CLAWBOX_HOOK_PLUGIN_ID"
-CLAWBOX_HOOK_PLUGIN_FILES="openclaw.plugin.json package.json index.mjs email-directives.mjs email-approvals.mjs update-commands.mjs"
+CLAWBOX_HOOK_PLUGIN_FILES="openclaw.plugin.json package.json index.mjs email-directives.mjs email-approvals.mjs update-commands.mjs decision-commands.mjs"
 install_clawbox_hook_plugin "$CLAWBOX_HOOK_PLUGIN_ID" "$CLAWBOX_HOOK_PLUGIN_DST" \
-  "EMAIL: directives will reach channels, and approving a queued email or using /update and the update notice's button from Telegram will not work" \
+  "EMAIL: directives will reach channels, and approving a queued email, using /update and the update notice's button, or answering a Coding Agent decision from Telegram will not work" \
   "$CLAWBOX_HOOK_PLUGIN_SRC/openclaw.plugin.json" \
   "$CLAWBOX_HOOK_PLUGIN_SRC/package.json" \
   "$CLAWBOX_HOOK_PLUGIN_SRC/index.mjs" \
   "$CLAWBOX_HOOK_PLUGIN_SRC/email-directives.mjs" \
   "$CLAWBOX_HOOK_PLUGIN_SRC/email-approvals.mjs" \
-  "$CLAWBOX_HOOK_PLUGIN_SRC/update-commands.mjs"
+  "$CLAWBOX_HOOK_PLUGIN_SRC/update-commands.mjs" \
+  "$CLAWBOX_HOOK_PLUGIN_SRC/decision-commands.mjs"
 
 if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ]; then
 
@@ -11446,6 +11538,18 @@ sys.stdout.write("\n\n" + r["heading"] + "\n\n" + "\n\n".join(r["paragraphs"]) +
     else
       echo "  WARNING: could not read $CLAWBOX_AGENTS_APPS_RULE_SRC; the app-styles rule is not in AGENTS.md" >&2
     fi
+
+    # 3D MODELS GO THROUGH THE SKILL (TASK-3656). In a new session the agent
+    # found the sculta tools through tool search, never opened the
+    # make-3d-models skill, saved half the files and told the owner the preview
+    # was "above": the picture a tool returns reaches the model, not the chat.
+    # Sculta publishes no MCP instructions, and OpenClaw would print them only
+    # while a tool is directly visible (see the apps rule above). Its own marker.
+    CLAWBOX_AGENTS_3D_RULE="## 3D models on this ClawBox"
+    printf -v CLAWBOX_AGENTS_3D_RULE_TEXT '\n\n%s\n\nA 3D model, a part to print, or an STL, STEP or GLB file is made with the `sculta` MCP tools (find them with `tool_search` if they are not among your tools): read the `make-3d-models` skill first and follow it. The files go to `~/Documents/3D-Models`. A picture a sculta tool returns is seen by you only. The owner sees the preview when you also export the PNG to `~/.openclaw/media/3d-previews/` and end your reply with `MEDIA:` and its full path on a line of its own.\n' "$CLAWBOX_AGENTS_3D_RULE"
+    clawbox_agents_append "$CLAWBOX_AGENTS_3D_RULE" "$CLAWBOX_AGENTS_3D_RULE_TEXT" \
+      "Appended the 3D-models rule to AGENTS.md" \
+      "could not append the 3D-models rule to AGENTS.md"
   fi
 
   # --- clawbox language re-apply ---

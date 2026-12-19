@@ -87,7 +87,7 @@ test.describe("on a phone held upright", () => {
     }
     // No launcher: no button on the bar, no drawer with its search.
     await expect(page.getByTestId("shelf-launcher-button")).toHaveCount(0);
-    await expect(page.getByPlaceholder("Search apps or store...")).toHaveCount(0);
+    await expect(page.getByPlaceholder("Search apps and files...")).toHaveCount(0);
 
     // Two pages; the dots stand above the bar, the first one current.
     await expect(dots(page)).toHaveCount(2);
@@ -286,7 +286,7 @@ test.describe("on its side and on the desktop", () => {
     await expect(page.getByTestId("phone-page-dots")).toHaveCount(0);
     await expect(page.getByTestId("chat-popup")).toHaveCount(0);
     await page.getByTestId("shelf-launcher-button").click();
-    await expect(page.getByPlaceholder("Search apps or store...")).toBeVisible();
+    await expect(page.getByPlaceholder("Search apps and files...")).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("8-desktop-launcher.png") });
   });
 });

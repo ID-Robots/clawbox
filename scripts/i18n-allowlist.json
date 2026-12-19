@@ -69,6 +69,8 @@
     { "key": "files.items", "locales": ["nl"], "reason": "\"item(s)\" is the Dutch form too." },
     { "key": "files.name", "locales": ["de"], "reason": "\"Name\" is the German word." },
     { "key": "installed.active", "locales": ["fr"], "reason": "\"Active\" is the French feminine form." },
+    { "key": "launcher.groupApps", "locales": ["de", "nl"], "reason": "\"Apps\" is the word German and Dutch use." },
+    { "key": "launcher.groupDocuments", "locales": ["fr"], "reason": "\"Documents\" is the French plural." },
     { "key": "launcher.page", "locales": ["fr"], "reason": "\"Page\" is the French word." },
     { "key": "login.20min", "locales": ["fr"], "reason": "French writes \"20 minutes\" identically." },
     { "key": "login.password", "locales": ["it"], "reason": "Italian uses \"Password\"." },

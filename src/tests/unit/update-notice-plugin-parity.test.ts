@@ -241,7 +241,8 @@ py3("Hermes — pre_gateway_dispatch and the button's callback handler", () => {
       ].join("\n"),
       {},
     );
-    expect(out).toEqual({ hooks: ["transform_llm_output", "pre_gateway_dispatch"], factories: 1, pattern: "^clawbox-update$" });
+    // The second factory is the Coding Agent's decision buttons (coding-decision-plugin-parity.test.ts).
+    expect(out).toEqual({ hooks: ["transform_llm_output", "pre_gateway_dispatch"], factories: 2, pattern: "^clawbox-update$" });
   });
 
   it("still loads on a Hermes that cannot take a Telegram handler", () => {

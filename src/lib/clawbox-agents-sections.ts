@@ -119,6 +119,13 @@ export const CLAWBOX_AGENTS_SECTIONS: readonly ClawboxAgentsSection[] = [
   // A heading of its own (TASK-3482): a box that ran 4.5.0 has the apps section
   // already, and a sentence added to it would never be appended there.
   section(appsRule.styles.heading, appsRule.styles.paragraphs, "Appended the app-styles rule to AGENTS.md"),
+  section("## 3D models on this ClawBox", [
+    "A 3D model, a part to print, or an STL, STEP or GLB file is made with the `sculta` MCP tools (find them with "
+      + "`tool_search` if they are not among your tools): read the `make-3d-models` skill first and follow it. The "
+      + "files go to `~/Documents/3D-Models`. A picture a sculta tool returns is seen by you only. The owner sees the "
+      + "preview when you also export the PNG to `~/.openclaw/media/3d-previews/` and end your reply with `MEDIA:` "
+      + "and its full path on a line of its own.",
+  ], "Appended the 3D-models rule to AGENTS.md"),
 ];
 
 /** pre-start trims these, and only these, off the end of a line before it compares. */

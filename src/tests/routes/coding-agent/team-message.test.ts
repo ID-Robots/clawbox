@@ -173,7 +173,7 @@ describe("a message that goes", () => {
     const res = await post({ teamId: id, fromRunId: a, role: "worker", to: "sibling", toRunId: b, text: "I need your total() first" });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ sent: true, to: "sibling", toRunId: b, delivered: true, left: 11, limits: { maxChars: 1500, perRun: 12, perWindow: 4, windowMinutes: 5 } });
-    expect(runner.queueRunMessage).toHaveBeenCalledWith(b, `[from worker ${a}] I need your total() first`);
+    expect(runner.queueRunMessage).toHaveBeenCalledWith(b, `[from worker ${a}] I need your total() first`, { fromTeammate: true });
   });
 
   it("posts to the assistant's chat with the team's prefix", async () => {

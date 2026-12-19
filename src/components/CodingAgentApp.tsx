@@ -44,6 +44,7 @@ import { artifactUrl } from "@/lib/use-coding-agent-activity";
 import AnimatedNumber from "./AnimatedNumber";
 import CodingRunSummary from "./CodingRunSummary";
 import {
+  OPEN_CODING_DECISION_EVENT,
   OPEN_CODING_RUN_EVENT,
   OPEN_CODING_TEAM_EVENT,
   dispatchOpenApp,
@@ -51,10 +52,12 @@ import {
   notifyCodingAgentChanged,
   notifyCodingRunStarted,
   onCodingAgentChanged,
+  onCodingDecisionChanged,
   onCodingRunStarted,
   onCodingTeamChanged,
   onStandaloneAppPage,
   standaloneAppHref,
+  takePendingCodingDecision,
   takePendingCodingRun,
   takePendingCodingTeam,
 } from "@/lib/ui-events";
@@ -69,6 +72,8 @@ import CodingProjectFinishStepsCard from "./CodingProjectFinishStepsCard";
 import CodingRunFinishSteps from "./CodingRunFinishSteps";
 import CodingProjectFoldersCard from "./CodingProjectFoldersCard";
 import CodingAgentLiveAgents, { RunAgentsDiagram } from "./CodingAgentLiveAgents";
+import CodingDecisionInbox, { DECISIONS_ROUTE, readDecisionList } from "./CodingDecisionInbox";
+import type { DecisionEntry } from "@/lib/coding-decision-state";
 import { turnsKnown } from "./CodingAgentDiagram";
 import { livePreviewCommand } from "@/lib/coding-run-preview";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -325,7 +330,7 @@ export const NOW_LIVE_TICK_MS = 1_000;
 /** …and while nothing is: only the "N minutes ago" labels read it then, and a minute is their grain. */
 export const NOW_IDLE_TICK_MS = 60_000;
 /** The five reads `load()` makes. */
-type Reader = "status" | "runs" | "github" | "projects" | "teams";
+type Reader = "status" | "runs" | "github" | "projects" | "teams" | "decisions";
 /** How long a two-tap confirmation stays armed before the offer is taken back. */
 const CONFIRM_MS = 5_000;
 
@@ -692,7 +697,13 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   useEffect(() => () => { if (confirmClearTimer.current) clearTimeout(confirmClearTimer.current); }, []);
   // Which face the window shows — see `view` below. The settings page sits
   // over whichever project was open, so Back returns there.
-  const [page, setPage] = useState<"home" | "settings">("home");
+  const [page, setPage] = useState<"home" | "settings" | "decisions">("home");
+  /** The decision inbox (src/lib/coding-decisions.ts): open entries first, as the route lists them. */
+  const [decisions, setDecisions] = useState<DecisionEntry[]>([]);
+  /** How the last read of the inbox went: "none waiting" is said only after one that worked. */
+  const [decisionsRead, setDecisionsRead] = useState<"pending" | "ok" | "failed">("pending");
+  /** The entry the desktop's card handed off, marked on the inbox face. */
+  const [focusDecisionId, setFocusDecisionId] = useState<string | null>(null);
   /**
    * Older runs this window holds — the pages a project's "Show older" asked
    * for, or one looked up by id for a run past the recent thirty. Kept beside
@@ -728,7 +739,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   }, [t]);
 
   /** Reads still on their way, by reader — what a tick of the live poll checks before starting another. */
-  const readsOut = useRef<Record<Reader, number>>({ status: 0, runs: 0, github: 0, projects: 0, teams: 0 });
+  const readsOut = useRef<Record<Reader, number>>({ status: 0, runs: 0, github: 0, projects: 0, teams: 0, decisions: 0 });
   // What the window holds, for a tick to compare its slim answer against: a
   // run or a team that settled since the last read has final text the slim
   // record does not carry, and the tick asks for a whole read at once.
@@ -751,6 +762,25 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
    * action's own re-read, the read after a run settles) reads all four, as
    * it always did.
    */
+  /** The decision inbox, open and closed — its own reader, for load() and for the ring's word that an entry moved. */
+  // Reads applied in the order they were ISSUED: an older read landing after a
+  // newer one's list never puts its older list back.
+  const decisionReads = useRef({ issued: 0, applied: 0 });
+  const readDecisions = useCallback(() => {
+    const seq = ++decisionReads.current.issued;
+    const stale = () => seq < decisionReads.current.applied;
+    return fetch(`${DECISIONS_ROUTE}?status=all`, { cache: "no-store" }).then(async (r) => {
+      if (!r.ok) { if (!stale()) setDecisionsRead("failed"); return; }
+      const data = await r.json().catch(() => null) as { decisions?: unknown } | null;
+      if (!Array.isArray(data?.decisions)) { if (!stale()) setDecisionsRead("failed"); return; }
+      if (stale()) return;
+      decisionReads.current.applied = seq;
+      const next = readDecisionList(data.decisions);
+      setDecisions((prev) => (samePlainData(prev, next) ? prev : next));
+      setDecisionsRead("ok");
+    }, () => { if (!stale()) setDecisionsRead("failed"); });
+  }, []);
+
   const load = useCallback(async ({ tick = false }: { tick?: boolean } = {}) => {
     const out = readsOut.current;
     const read = (name: Reader, go: () => Promise<void>): Promise<void> => {
@@ -831,10 +861,14 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
       if (tick && teamsSettledSinceHeld(teamsRef.current, next).length > 0) settleReadDue.current = true;
       setTeams((prev) => (tick ? mergeSlimTeams(prev, next) : next));
     }));
+    // What waits on the owner: the header's count and the inbox face. On the
+    // runs' beat while one works (a review loop ends in an entry); an idle
+    // window hears of a new one off the ring (onCodingDecisionChanged below).
+    const decisionsRead = read("decisions", readDecisions);
     try {
       // The status read is the one whose failure is the page's failure; the
       // others fail quietly, as they always did.
-      const [statusOutcome] = await Promise.allSettled([status, runs, github, projects, teamsRead]);
+      const [statusOutcome] = await Promise.allSettled([status, runs, github, projects, teamsRead, decisionsRead]);
       if (statusOutcome.status === "rejected") throw statusOutcome.reason;
     } catch {
       setError(tRef.current("codingAgent.loadFailed"));
@@ -850,7 +884,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
       settleReadDue.current = false;
       setSettleReadAsked((n) => n + 1);
     }
-  }, []);
+  }, [readDecisions]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { if (settleReadAsked > 0) void load(); }, [settleReadAsked, load]);
@@ -892,14 +926,16 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     const off = onCodingAgentChanged(() => { void load(); });
     const offRun = onCodingRunStarted(() => { void load({ tick: true }); });
     const offTeam = onCodingTeamChanged(() => { void load({ tick: true }); });
+    const offDecision = onCodingDecisionChanged(() => { void readDecisions().catch(() => {}); });
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       off();
       offRun();
       offTeam();
+      offDecision();
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [load]);
+  }, [load, readDecisions]);
 
   /** Just the GitHub half of `load()`, for the moment a backup is refused:
    *  a 503 usually means the probe would answer differently now, and
@@ -929,7 +965,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   const anyStarting = starts.some((x) => x.failedAt === null)
     || runs.some((r) => runRecordStartStep(r) !== null)
     || teams.some((x) => { const step = teamStartStep(x); return step === "planner_starting" || step === "worker_starting"; });
-  const anyRunning = anyStarting || runs.some((r) => isLive(r.status) || isPrPending(r.pr)) || teams.some((x) => isTeamActive(x.status));
+  // A run in its finish steps too: its record turns `completed` within minutes.
+  const anyRunning = anyStarting || runs.some((r) => isLive(r.status) || r.status === "finishing" || isPrPending(r.pr)) || teams.some((x) => isTeamActive(x.status));
   // Only a LIVE run moves a progress bar or occupies the harness; a PR waiting
   // on Actions does neither, so the clock and the harness gate read this one —
   // a CI wait can last many minutes, and a re-render a second for nothing is
@@ -1217,9 +1254,36 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     setPendingProjectId(null);
     if (!project) return;
     setOpenRunId(null);
+    // A team left open would be drawn over the project asked for.
+    setOpenTeamId(null);
     setPage("home");
     setOpenProjectDir(project.directory);
   }, [pendingProjectId, loading, projects]);
+
+  /**
+   * The DECISION hand-off — the desktop's decision card's Open — on the run's
+   * two paths: the `window` slot for a cold open, the event for a window
+   * already up. It lands on the inbox face with the entry marked.
+   */
+  useEffect(() => {
+    const pending = takePendingCodingDecision();
+    // A team or a project still waiting to open (its list not read yet) would
+    // take the window off the inbox once it opens: the decision is the latest ask.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a handoff parked before this window existed
+    if (pending) { setPendingTeamId(null); setPendingProjectId(null); setFocusDecisionId(pending); setPage("decisions"); }
+    const handler = (e: Event) => {
+      const id = (e as CustomEvent<{ decisionId?: unknown }>).detail?.decisionId;
+      if (typeof id === "string" && id) {
+        takePendingCodingDecision();
+        setPendingTeamId(null);
+        setPendingProjectId(null);
+        setFocusDecisionId(id);
+        setPage("decisions");
+      }
+    };
+    window.addEventListener(OPEN_CODING_DECISION_EVENT, handler);
+    return () => window.removeEventListener(OPEN_CODING_DECISION_EVENT, handler);
+  }, []);
 
   /** Push a run's folder to GitHub, private, creating the repo if needed. */
   /** The project page's Create PR: the branch the project is on, against the remote's default. */
@@ -1468,6 +1532,9 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
    */
   const view = page === "settings"
     ? { face: "settings" as const }
+    // The decision inbox sits over whichever page was open, as Settings does.
+    : page === "decisions"
+    ? { face: "decisions" as const }
     // Before anything else on this window: a box whose owner has not been
     // through setup has no folder for a run to work in and no consent for one
     // to start, so the home page would be a list of things that cannot happen.
@@ -1494,9 +1561,10 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   const runBackProjectDir = openRun ? (projects.find((pr) => runBelongsTo(openRun, pr))?.directory ?? null) : null;
   const runBackToTeam = openRun !== null && openTeamId !== null && openRun.team?.id === openTeamId;
   const teamBackProjectDir = openTeamRecord ? (projects.find((pr) => teamBelongsTo(openTeamRecord, pr))?.directory ?? null) : openProjectDir;
-  const hasUp = view.face === "settings" || view.face === "run" || view.face === "team" || view.face === "project";
+  const hasUp = view.face === "settings" || view.face === "decisions" || view.face === "run" || view.face === "team" || view.face === "project";
   const goUp = () => {
     if (view.face === "settings") { disarmClear(); setPage("home"); }
+    else if (view.face === "decisions") setPage("home");
     else if (view.face === "run") {
       setOpenRunId(null);
       if (!runBackToTeam) { setOpenTeamId(null); setOpenProjectDir(runBackProjectDir); }
@@ -1505,6 +1573,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     else if (view.face === "project") setOpenProjectDir(null);
   };
   useMobileBack(phoneLayout && page === "settings", () => { disarmClear(); setPage("home"); });
+  useMobileBack(phoneLayout && page === "decisions", () => setPage("home"));
   useMobileBack(phoneLayout && page === "home" && (openRun !== null || openTeamId !== null || openProject !== null), () => { setOpenRunId(null); setOpenTeamId(null); setOpenProjectDir(null); });
   useMobileBack(phoneLayout && page === "home" && openRun === null && openTeamId !== null && teamBackProjectDir !== null, () => { setOpenTeamId(null); setOpenProjectDir(teamBackProjectDir); });
   useMobileBack(phoneLayout && page === "home" && openRun !== null && runBackProjectDir !== null, () => { setOpenRunId(null); setOpenTeamId(null); setOpenProjectDir(runBackProjectDir); });
@@ -2311,14 +2380,17 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     : view.face === "team"
       ? (view.team ? projectOfTeam(view.team) : null)
       : view.face === "project" ? view.project : null;
+  const openDecisionCount = decisions.filter((d) => d.status === "open").length;
   const headerTitle = view.face === "settings"
     ? t("codingAgent.openSettings")
+    : view.face === "decisions"
+    ? t("codingAgent.decisions.title")
     : view.face === "run"
       ? (followUpTitle(view.run) ?? firstLine(view.run.task, 160))
       : view.face === "team"
         ? (view.team ? firstLine(view.team.goal, 160) : t("codingAgent.team.pageTitle"))
         : t("codingAgent.title");
-  const backTestId = view.face === "settings" ? "coding-agent-settings-back" : view.face === "run" ? "coding-agent-run-back" : view.face === "team" ? "coding-agent-team-back" : "coding-agent-project-back";
+  const backTestId = view.face === "settings" ? "coding-agent-settings-back" : view.face === "decisions" ? "coding-agent-decisions-back" : view.face === "run" ? "coding-agent-run-back" : view.face === "team" ? "coding-agent-team-back" : "coding-agent-project-back";
   const backLabel = (view.face === "run" || view.face === "team") && headerProject ? t("codingAgent.backTo", { name: headerProject.name }) : t("codingAgent.back");
   // Home and the wizard carry the state chip; a project's or a run's page
   // names the project instead, and the Settings page holds the switch itself.
@@ -2395,6 +2467,29 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
               tab" reaches the switch without a desktop listening. The way
               BACK is the header's arrow, so this button never has to flip
               between two meanings. */}
+          {/* The decision inbox, beside the gear: what waits on the owner,
+              counted. Absent on its own face and on Settings, whose way out
+              is the arrow. */}
+          {view.face !== "settings" && view.face !== "decisions" && (
+            <button
+              type="button"
+              onClick={() => { setFocusDecisionId(null); setPage("decisions"); }}
+              aria-label={t("codingAgent.decisions.openInbox", { count: openDecisionCount })}
+              title={t("codingAgent.decisions.openInbox", { count: openDecisionCount })}
+              data-testid="coding-agent-open-decisions"
+              className={`${HEADER_ICON_BUTTON} relative`}
+            >
+              <span className="material-symbols-rounded" style={{ fontSize: 22 }} aria-hidden="true">inbox</span>
+              {openDecisionCount > 0 && (
+                <span
+                  data-testid="coding-agent-decisions-count"
+                  className="absolute top-1.5 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--coral-bright)] text-[10px] font-semibold leading-[18px] text-white text-center"
+                >
+                  {openDecisionCount}
+                </span>
+              )}
+            </button>
+          )}
           {view.face !== "settings" && (
             <button
               type="button"
@@ -2487,6 +2582,19 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
             </div>
           </div>
         </>)}
+
+        {view.face === "decisions" && (
+          <CodingDecisionInbox
+            decisions={decisions}
+            readState={decisionsRead}
+            onRetry={() => { void readDecisions(); }}
+            focusId={focusDecisionId}
+            onAnswered={(entry) => setDecisions((prev) => prev.map((d) => (d.id === entry.id ? entry : d)))}
+            onOpenRun={showRun}
+            onOpenTeam={openTeamById}
+            onOpenProject={(id) => setPendingProjectId(id)}
+          />
+        )}
 
         {view.face === "wizard" && status && (
           <CodingAgentSetupWizard
@@ -2847,7 +2955,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
           const working = isLive(run.status) || run.status === "queued";
           // A run that did not finish on its own: the reason goes under the
           // status, loud. A finished run's refusals fold into Details.
-          const stoppedBadly = !working && run.status !== "completed" && run.status !== "draft";
+          const stoppedBadly = !working && run.status !== "completed" && run.status !== "finishing" && run.status !== "draft";
           const nowStep = activity.length > 0 ? describeStep(t, activity[activity.length - 1]) : null;
           const command = isLive(run.status) && run.transcriptPath
             ? livePreviewCommand({ transcriptPath: run.transcriptPath, sessionId: run.sessionId ?? null, directory: run.worktree?.removed ? null : run.directory, live: true })
