@@ -72,7 +72,8 @@ export const GATEWAY_START_WAIT_MS = 120_000;
 const RECENT_START_MS = 300_000;
 /**
  * The shipped `TimeoutStartSec` of the gateway unit (config/clawbox-gateway.service):
- * what a pre-start is bounded by when the unit's own budget cannot be read.
+ * below it a pre-start is not asked about, and the updater's wait is bounded
+ * by it when the unit's own budget cannot be read.
  * The unit's real one is read instead, {@link gatewayStartBudgetMs}: a pending
  * memory-index rebuild runs in the pre-start for up to 25 min, under drop-in
  * 30-memory-reindex.conf on a Jetson and the x64 unit's own value (30 min),
@@ -238,14 +239,15 @@ let budgetRead: { ticks: number; ms: number } | null = null;
  * shipped 600 s nothing is asked, so a write costs no spawn: no unit ClawBox
  * installs allows less, and systemd empties the cgroup at its own deadline.
  * Past it, the unit is asked once per pre-start (a held write asks every
- * second); a read that fails is asked again next time and bounds this one by
- * the 600 s, which is the guard as it was.
+ * second); a read that fails is asked again next time and keeps this one a
+ * pre-start: its processes are still there, so systemd's deadline, whatever
+ * it is (30 min under a pending memory-index rebuild), has not come.
  */
 async function preStartStillAllowed(unit: { ageMs: number; ticks: number }): Promise<boolean> {
   if (unit.ageMs < PRE_START_FALLBACK_MS) return true;
   if (budgetRead?.ticks !== unit.ticks) {
     const ms = await readGatewayStartBudgetMs();
-    if (ms === null) return false;
+    if (ms === null) return true;
     budgetRead = { ticks: unit.ticks, ms };
   }
   return unit.ageMs < budgetRead.ms;

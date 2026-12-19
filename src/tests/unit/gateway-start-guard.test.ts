@@ -254,13 +254,27 @@ describe("gatewayStartPhase", () => {
     host.ageS = 720;
     host.unitTimeout = "10min";
     expect(await gatewayStartPhase()).toBe("idle");
-    // And a unit systemd cannot be asked about is bounded by the shipped 600 s.
-    vi.resetModules();
-    ({ gatewayStartPhase } = await import("@/lib/gateway-start-guard"));
+  });
+
+  it("keeps a running pre-start whose unit's budget cannot be read a pre-start, and asks again", async () => {
+    // Under the 30 min a pending memory-index rebuild gets, a failed lookup that
+    // read 12 minutes in as "over" let a settings write through mid-rebuild.
+    // systemd empties the cgroup at its own deadline, so processes still there
+    // are a pre-start it still lets run.
+    host.cmdline = "/bin/bash\0/opt/clawbox/scripts/gateway-pre-start.sh\0";
     host.unitTimeout = new Error("Failed to connect to bus");
-    expect(await gatewayStartPhase()).toBe("idle");
-    host.ageS = 590;
+    const { gatewayStartPhase } = await import("@/lib/gateway-start-guard");
+    host.ageS = 720;
     expect(await gatewayStartPhase()).toBe("pre-start");
+    expect(await gatewayStartPhase()).toBe("pre-start");
+    expect(host.shown).toHaveLength(2);
+    // Once systemd answers, its budget bounds it again.
+    host.unitTimeout = "10min";
+    expect(await gatewayStartPhase()).toBe("idle");
+    // And a unit with nothing left running is not starting, whatever systemd says.
+    host.unitTimeout = new Error("Failed to connect to bus");
+    host.procs = "";
+    expect(await gatewayStartPhase()).toBe("idle");
   });
 
   it("reads systemd's rendering of a time span", async () => {
