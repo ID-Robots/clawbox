@@ -8,7 +8,8 @@
 # It:
 #   1. installs ClawBox from <branch> as a cloud VM (install.sh with
 #      /etc/clawbox/cloud-vm.env), the edition locked to OpenClaw;
-#   2. completes first setup with a random password nobody keeps;
+#   2. completes first setup with a random password nobody keeps, Google
+#      Chrome selected as the box's browser;
 #   3. leaves ClawBox AI unset;
 #   4. installs the trial units (the clone first-boot step, the pool agent,
 #      the drop-in that points ClawBox AI at the trial's portal);
@@ -33,6 +34,8 @@ CLAWBOX_HOME=/home/clawbox
 PROJECT_DIR="$CLAWBOX_HOME/clawbox"
 TRIAL_LIBEXEC=/usr/local/libexec/clawbox/trial
 ROOT_EXEC_MIRROR=/var/lib/clawbox/root-exec-mirror
+# Sorts ahead of the distribution's 90-systemd.preset: the first match wins.
+CLONE_PRESET=/etc/systemd/system-preset/40-clawbox-trial-image.preset
 
 say() { echo "[build-image] $*"; }
 die() { echo "[build-image] Error: $*" >&2; exit 1; }
@@ -68,6 +71,91 @@ fresh_first_chat_workspace() {
     "$ws/AGENTS.md" "$ws/MEMORY.md" "$ws/memory" "$ws/.clawbox-retired" \
     || die "could not empty the workspace for the first chat ($ws)"
   say "The workspace is fresh: the first chat on a clone asks the owner's questions"
+}
+
+# A trial's Coding Agent runs Claude Code through claude-ds, and the quick
+# tunnel is the VM's only way in: an image made without one of them starts
+# every clone broken (an image without Claude Code had a Coding Agent that could
+# not start). Checked before step 5, so nothing is wiped and nothing powers off.
+verify_tools() {
+  local -a missing=()
+  runuser -l "$CLAWBOX_USER" -c 'command -v claude' >/dev/null 2>&1 \
+    || missing+=("claude (not found by $CLAWBOX_USER's login shell)")
+  [ -x "$CLAWBOX_HOME/.local/bin/claude-ds" ] || missing+=("$CLAWBOX_HOME/.local/bin/claude-ds")
+  [ -x /usr/local/bin/cloudflared ] || missing+=("/usr/local/bin/cloudflared")
+  [ "${#missing[@]}" -eq 0 ] \
+    || die "missing: ${missing[*]}. Not cleaned and not powered off: do not snapshot this VM; fix the install (sudo bash $PROJECT_DIR/install.sh --step coding_harness, or --step cloudflared_install) and run this script again"
+  say "Claude Code, claude-ds and cloudflared are installed"
+}
+
+# A boot systemd takes for the first one enables every unit no preset disables
+# (Ubuntu ships no "disable *"). The image's empty /etc/machine-id does not make
+# one (machine-id(5): only a missing or "uninitialized" one does), but a clone
+# whose machine id is lost on the way, or an image cleaned to "uninitialized",
+# would bring back every unit the image leaves off. One "disable" line for each
+# unit file that is disabled here keeps them all off then; a first boot only
+# enables (preset-all in enable-only mode), so nothing that is on goes off.
+write_clone_preset() {
+  install -d -m 0755 "$(dirname "$CLONE_PRESET")"
+  systemctl list-unit-files --state=disabled --no-legend \
+    | awk '$2 == "disabled" { print "disable " $1 }' > "$CLONE_PRESET.tmp" \
+    || die "could not list the disabled unit files. Not cleaned and not powered off: do not snapshot this VM"
+  chmod 0644 "$CLONE_PRESET.tmp"
+  mv -f "$CLONE_PRESET.tmp" "$CLONE_PRESET"
+  say "$(wc -l < "$CLONE_PRESET") unit file(s) off in the image stay off on a clone ($CLONE_PRESET)"
+}
+
+# Google Chrome as the trial's browser (TASK-3481), the pick a new box's web
+# server makes itself (src/lib/browser-default.ts) — made here, not left to the
+# image's own short web-server run, which may or may not have got to it before
+# the stop: the launch env file names Chrome, and BROWSER_DEFAULT is the record
+# data/config.json keeps under browser_default_choice, so no clone decides
+# again. No Chrome (install.sh's step only warned) is loud, never fatal: the
+# record says why, and every clone stays on ClawBox's Chromium with that reason
+# in Settings → Agent browser. Run with the web server stopped.
+GOOGLE_CHROME=/opt/google/chrome/chrome
+BROWSER_ENV="$CLAWBOX_HOME/.cache/clawbox/browser.env"
+BROWSER_DEFAULT=""
+select_google_chrome() {
+  local version reason executable=""
+  version=$(as_clawbox "$GOOGLE_CHROME" --version 2>/dev/null || true)
+  case "$version" in
+    *"for Testing"*) reason="the trial image has no Google Chrome, only Chrome for Testing" ;;
+    "Google Chrome "[0-9]*)
+      if as_clawbox python3 - "$BROWSER_ENV" "$GOOGLE_CHROME" <<'PY'
+import os, re, sys, tempfile
+path, chrome = sys.argv[1], sys.argv[2]
+try:
+    with open(path) as f:
+        lines = f.read().splitlines()
+except FileNotFoundError:
+    lines = []
+key = re.compile(r"^\s*(?:export\s+)?CLAWBOX_BROWSER_EXECUTABLE=")
+lines = [line for line in lines if not key.match(line)]
+lines.append("CLAWBOX_BROWSER_EXECUTABLE='%s'" % chrome)
+os.makedirs(os.path.dirname(path), exist_ok=True)
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".browser.env.")
+with os.fdopen(fd, "w") as f:
+    f.write("\n".join(lines) + "\n")
+os.chmod(tmp, 0o600)
+os.replace(tmp, path)
+PY
+      then
+        BROWSER_DEFAULT="{\"outcome\": \"selected\", \"executable\": \"$GOOGLE_CHROME\"}"
+        say "Google Chrome is the browser: $version"
+        return 0
+      fi
+      reason="the trial image could not select Google Chrome"
+      # Chrome is here: Settings keeps this reason once it is installed.
+      executable="$GOOGLE_CHROME"
+      ;;
+    *) reason="Google Chrome was not installed when this trial image was built" ;;
+  esac
+  BROWSER_DEFAULT="{\"outcome\": \"failed\", \"reason\": \"$reason.\"${executable:+, \"executable\": \"$executable\"}}"
+  say "WARN: ************************************************************"
+  say "WARN: $reason: every clone stays on ClawBox's Chromium."
+  say "WARN: Rebuild the image once install.sh's google_chrome_install step works."
+  say "WARN: ************************************************************"
 }
 
 while [ $# -gt 0 ]; do
@@ -117,8 +205,9 @@ printf '%s:%s\n' "$CLAWBOX_USER" "$PASSWORD" | chpasswd
 unset PASSWORD
 # The web server keeps data/config.json in memory: stopped while it is edited.
 systemctl stop clawbox-setup.service
+select_google_chrome
 say "3/5 ClawBox AI stays unset"
-as_clawbox python3 - "$PROJECT_DIR/data/config.json" "$PROJECT_DIR/src/lib/whats-new.ts" <<'PY'
+as_clawbox python3 - "$PROJECT_DIR/data/config.json" "$PROJECT_DIR/src/lib/whats-new.ts" "$BROWSER_DEFAULT" <<'PY'
 import datetime, json, os, re, sys, tempfile
 path = sys.argv[1]
 try:
@@ -134,6 +223,8 @@ m = re.search(r'WHATS_NEW_RELEASE = "([^"]+)"', open(sys.argv[2]).read())
 if not m:
     sys.exit("WHATS_NEW_RELEASE not found in " + sys.argv[2])
 cfg.update(update_weekly_check=False, whats_new_dismissed=m.group(1))
+# The browser decided above (select_google_chrome): no clone's web server decides again.
+cfg["browser_default_choice"] = dict(json.loads(sys.argv[3]), at=now)
 for key in ("setup_progress_step", "clawai_token", "clawai_tier", "clawai_plan_tier", "subscription_link_token"):
     cfg.pop(key, None)
 os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -169,8 +260,10 @@ systemctl daemon-reload
 systemctl enable clawbox-trial-firstboot.service clawbox-trial-pool.path
 
 verify_checkout
+verify_tools
 
 say "5/5 Cleaning the VM for its snapshot"
+write_clone_preset
 # Timers first, so nothing starts a unit again while the secrets go.
 systemctl stop 'clawbox-*.timer' >/dev/null 2>&1 || true
 systemctl stop 'clawbox-*.service' >/dev/null 2>&1 || true
@@ -195,6 +288,10 @@ rm -f /root/.bash_history
 as_clawbox rm -f -- "$CLAWBOX_HOME/.bash_history" || true
 sync
 say "Done: ClawBox $COMMIT ($BRANCH), OpenClaw, first setup complete, ClawBox AI unset."
+case "$BROWSER_DEFAULT" in
+  *'"selected"'*) say "Google Chrome is the trial's browser." ;;
+  *) say "WARN: NO Google Chrome in this image: every clone runs on ClawBox's Chromium (see the warning above)." ;;
+esac
 if [ "$POWEROFF" -eq 1 ]; then
   say "Powering off. Snapshot this VM now; do not start it again before the snapshot."
   systemctl poweroff

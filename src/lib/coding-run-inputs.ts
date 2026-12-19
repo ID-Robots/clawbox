@@ -250,14 +250,25 @@ export function safeInputName(source: string): string {
 }
 
 /** `notes.png` → `notes-2.png` while the name is taken. */
-function uniqueName(dir: string, wanted: string): string {
+function uniqueName(taken: (name: string) => boolean, wanted: string): string {
   const ext = path.extname(wanted);
   const stem = wanted.slice(0, wanted.length - ext.length) || "input";
   let name = wanted;
-  for (let n = 2; n < 100 && fs.existsSync(path.join(dir, name)); n++) {
+  for (let n = 2; n < 100 && taken(name); n++) {
     name = `${stem}-${n}${ext}`;
   }
   return name;
+}
+
+/**
+ * The names `paths` get in a run's fresh inputs folder, in order — the
+ * staging's own assignment (`safeInputName`, then `uniqueName`), worked out
+ * without the disk, for a brief written before any run has staged them.
+ */
+export function inputNames(paths: readonly string[]): string[] {
+  const names: string[] = [];
+  for (const p of paths) names.push(uniqueName((name) => names.includes(name), safeInputName(p)));
+  return names;
 }
 
 /** The real path of a root, or null when the box does not have that tree. */
@@ -293,8 +304,11 @@ export async function stageRunInputs(runId: string, paths: readonly string[]): P
 
   const roots = (await Promise.all(inputSourceRoots().map(realRoot))).filter((r): r is string => r !== null);
   let made = false;
+  // Each requested path's name among ALL of them, refused or not (`inputNames`):
+  // a name is the same source in every run, and what a team's brief calls it.
+  const names = inputNames(paths.map((p) => (typeof p === "string" ? p.trim() : "")));
 
-  for (const candidate of paths) {
+  for (const [at, candidate] of paths.entries()) {
     const named = typeof candidate === "string" ? candidate.trim() : "";
     if (!named || !path.isAbsolute(named)) {
       refused.push({ path: String(candidate), code: "not_absolute" });
@@ -333,7 +347,9 @@ export async function stageRunInputs(runId: string, paths: readonly string[]): P
         ensureInputsDirs(runId);
         made = true;
       }
-      const name = uniqueName(dir, safeInputName(real));
+      // A different file already at that name keeps it: this one steps past it, never over it.
+      const wanted = path.join(dir, names[at]);
+      const name = real === wanted || !fs.existsSync(wanted) ? names[at] : uniqueName((taken) => names.includes(taken) || fs.existsSync(path.join(dir, taken)), names[at]);
       const target = path.join(dir, name);
       // Already where it was asked to go — a caller naming a file in this run's
       // own folder. Counted as staged, never copied onto itself.

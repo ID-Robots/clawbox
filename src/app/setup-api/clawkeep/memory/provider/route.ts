@@ -24,7 +24,8 @@ import {
   type LocalEmbeddingModelId,
 } from "@/lib/embed-runtime-ids";
 import type { LocalEmbeddingSelection } from "@/lib/embed-server";
-import type { LocalEmbeddingModelOption } from "@/lib/local-embedding-gating";
+import { CLOUD_VM_LOCAL_EMBEDDING_DETAIL, type LocalEmbeddingModelOption } from "@/lib/local-embedding-gating";
+import { isCloudVm } from "@/lib/cloud-vm";
 
 export const dynamic = "force-dynamic";
 
@@ -133,8 +134,10 @@ async function readEmbedderChoice(): Promise<EmbedderChoiceStatus> {
  * 409 `local_model_unavailable` where this box cannot run it (a Jetson, a PC
  * without an NVIDIA GPU or without 6 GB of free GPU memory — the reason is in
  * `reason` and `error`), and with 409 `local_not_installed` while its GGUF is
- * not on disk: the owner downloads it first (embed/install with `model`). A
- * change of model is a change of embedder: from the assistant it takes the
+ * not on disk: the owner downloads it first (embed/install with `model`). On a
+ * cloud VM every `source: "local"` is refused 409 `local_model_unavailable`
+ * with `reason: "cloud_vm"` (TASK-3413): no model on the box is offered there.
+ * A change of model is a change of embedder: from the assistant it takes the
  * same estimate-then-`confirm: true` as a change of place, and every caller
  * posts the full pass after it.
  *
@@ -167,6 +170,21 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Invalid body. Expected { source: "cloud" | "local" }.', kind: "invalid" }, { status: 400 });
   }
   const { source } = change;
+
+  // A cloud VM (TASK-3413): no model on the box is offered there, so the index
+  // cannot be moved onto one — for the owner and the assistant alike, and with
+  // the reason rather than `local_not_installed`, which points at a download.
+  if (source === "local" && (await isCloudVm())) {
+    return NextResponse.json(
+      {
+        error: CLOUD_VM_LOCAL_EMBEDDING_DETAIL,
+        kind: "local_model_unavailable",
+        reason: "cloud_vm",
+        ...(change.localModel ? { model: change.localModel } : {}),
+      },
+      { status: 409 },
+    );
+  }
 
   try {
     // Which model on this box, checked for EVERY writer: the owner's page

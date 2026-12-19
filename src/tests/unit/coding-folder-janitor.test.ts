@@ -21,7 +21,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 type RunStub = { id: string; status: string; directory: string; worktree?: { path: string; branch: string; base: string; project: string; removed: boolean } | null; leftover?: boolean; team?: unknown };
 type BoardStub = { id: string; status: string; directory: string; tasks: { worktree: string | null }[] };
 
-const stores = vi.hoisted(() => ({ runs: [] as RunStub[], boards: [] as BoardStub[], folder: "", marked: [] as string[], reads: 0, laterRuns: null as null | { after: number; runs: RunStub[] } }));
+const stores = vi.hoisted(() => ({ runs: [] as RunStub[], boards: [] as BoardStub[], folder: "", marked: [] as string[], reads: 0, laterRuns: null as null | { after: number; runs: RunStub[] }, finishHeld: new Set<string>() }));
 vi.mock("@/lib/coding-agent", () => ({
   listRuns: () => {
     stores.reads += 1;
@@ -29,6 +29,7 @@ vi.mock("@/lib/coding-agent", () => ({
     return runs.map((r) => ({ leftover: false, worktree: null, ...r }));
   },
   getDefaultDirectory: async () => stores.folder,
+  finishStepsRunning: (id: string) => stores.finishHeld.has(id),
   projectDirectoryOf: (r: RunStub) => r.worktree?.project ?? r.directory,
   onRunSettled: () => () => {},
   markRunWorktreesRemoved: (paths: string[]) => {
@@ -347,13 +348,27 @@ describe("what is kept, and why", () => {
     expect(entryFor(await janitor.planJanitorPass(), wt)).toMatchObject({ action: "remove" });
   });
 
-  it.each(["running", "paused", "queued", "draft"])("keeps a worktree a %s run is working in", async (status) => {
+  it.each(["running", "paused", "queued", "draft", "finishing"])("keeps a worktree a %s run is working in", async (status) => {
     const alpha = makeRepo("alpha");
     const wt = path.join(alpha, ".clawbox", "worktrees", "run-live1234");
     git(alpha, "worktree", "add", "-q", "-b", "clawbox/run-live1234", wt);
     age(wt, 30);
     stores.runs = [{ id: "run-live1234", status, directory: wt, worktree: { path: wt, branch: "clawbox/run-live1234", base: "master", project: alpha, removed: false } }];
     expect(await keptFor(wt)).toMatchObject({ action: "keep", reason: "live_run" });
+  });
+
+  it("keeps the copy of a run a restart cut off in its finish steps while that hold lasts, though its record reads completed", async () => {
+    const alpha = makeRepo("alpha");
+    const wt = path.join(alpha, ".clawbox", "worktrees", "run-cut12345");
+    git(alpha, "worktree", "add", "-q", "-b", "clawbox/run-cut12345", wt);
+    age(wt, 30);
+    stores.runs = [{ id: "run-cut12345", status: "completed", directory: wt, worktree: { path: wt, branch: "clawbox/run-cut12345", base: "master", project: alpha, removed: false } }];
+    stores.finishHeld.add("run-cut12345");
+    try {
+      expect(await keptFor(wt)).toMatchObject({ action: "keep", reason: "live_run" });
+    } finally {
+      stores.finishHeld.clear();
+    }
   });
 
   it("keeps a worktree a settled run left a process running in", async () => {
@@ -475,6 +490,17 @@ describe("what is kept, and why", () => {
     expect(fs.existsSync(wt)).toBe(true);
   });
 
+  it("keeps a tree whose run's finish steps started after the plan was made", async () => {
+    const alpha = makeRepo("alpha");
+    const wt = path.join(projects, "alpha-finishing");
+    git(alpha, "worktree", "add", "-q", "-b", "finishing", wt);
+    age(wt, 30);
+    stores.laterRuns = { after: 2, runs: [{ id: "run-fin12345", status: "finishing", directory: wt }] };
+    const result = await janitor.runJanitorPass({ trigger: "manual" });
+    expect(result.removed).toBe(0);
+    expect(fs.existsSync(wt)).toBe(true);
+  });
+
   it("does not make a folder look used by looking at it", async () => {
     const alpha = makeRepo("alpha");
     const wt = path.join(projects, "alpha-dirty");
@@ -536,7 +562,16 @@ describe("the pass itself", () => {
   });
 });
 
-describe("only on the device's own account", () => {
+describe("only on the device's own account or its installed service", () => {
+  let restoreHomeDir: () => void;
+  beforeEach(() => {
+    restoreHomeDir = saveEnv("CLAWBOX_HOME_DIR", "INVOCATION_ID");
+    // A run of this suite may itself inherit the service's env.
+    delete process.env.CLAWBOX_HOME_DIR;
+    delete process.env.INVOCATION_ID;
+  });
+  afterEach(() => restoreHomeDir());
+
   it("arms nothing off the device account — a developer's dev server, their ~/Projects", () => {
     expect(janitor.start({ home: path.join(tmp, "some-developer") })).toBe(false);
     expect(janitor.nextPassAt()).toBeNull();
@@ -549,6 +584,32 @@ describe("only on the device's own account", () => {
     expect(janitor.start({ home: "/home/clawbox" })).toBe(true);
     expect(janitor.nextPassAt()).not.toBeNull();
     janitor.stop();
+    expect(janitor.nextPassAt()).toBeNull();
+  });
+
+  it("arms the daily pass as the installed service on the box's own user (CLAWBOX_HOME_DIR is HOME, started by systemd)", () => {
+    const serviceHome = path.join(tmp, "box-user");
+    process.env.CLAWBOX_HOME_DIR = serviceHome;
+    // A dev shell that copied the unit's CLAWBOX_HOME_DIR is no service: systemd's INVOCATION_ID is what says so.
+    expect(janitor.mayArm(serviceHome)).toBe(false);
+    expect(janitor.start({ home: serviceHome })).toBe(false);
+    process.env.INVOCATION_ID = "0123456789abcdef0123456789abcdef";
+    expect(janitor.mayArm(serviceHome)).toBe(true);
+    expect(janitor.start({ home: serviceHome })).toBe(true);
+    expect(janitor.nextPassAt()).not.toBeNull();
+    janitor.stop();
+    expect(janitor.nextPassAt()).toBeNull();
+  });
+
+  it("refuses when CLAWBOX_HOME_DIR names another home, is empty, or is unset", () => {
+    const home = path.join(tmp, "some-developer");
+    process.env.CLAWBOX_HOME_DIR = path.join(tmp, "box-user");
+    expect(janitor.start({ home })).toBe(false);
+    process.env.CLAWBOX_HOME_DIR = "";
+    expect(janitor.start({ home })).toBe(false);
+    expect(janitor.mayArm("", "")).toBe(false);
+    delete process.env.CLAWBOX_HOME_DIR;
+    expect(janitor.start({ home })).toBe(false);
     expect(janitor.nextPassAt()).toBeNull();
   });
 });

@@ -6,7 +6,7 @@ _This file is seeded by ClawBox's `gateway-pre-start.sh` into `~/.openclaw/works
 
 ## Skills
 
-**Default skills:** ClawBox seeds its own first-party skills into `<workspace>/skills/` (`clawbox-handbook` — read it first when the owner asks what you can do or how to do something with the box — plus `lead-finder`, `email-outreach`, `inbox-triage`, `docs-maker`, `reminders`, `research-brief`). The owner may edit or remove them; a removed one is not re-added.
+**Default skills:** ClawBox seeds its own first-party skills into `<workspace>/skills/` (`clawbox-handbook` — read it first when the owner asks what you can do or how to do something with the box — plus `lead-finder`, `email-outreach`, `inbox-triage`, `docs-maker`, `reminders`, `research-brief`, `make-3d-models`). The owner may edit or remove them; a removed one is not re-added.
 
 **Where user-installed skills live:** `<workspace>/skills/<skill-id>/`, where `<workspace>` is whatever `agents.defaults.workspace` resolves to in `~/.openclaw/openclaw.json`. On a default ClawBox install that's `~/.openclaw/workspace/`, but power-users may point it elsewhere — always read the config value rather than assuming the default.
 

@@ -18,7 +18,7 @@
  * to one and not the other used to compile, and the mismatch was found at
  * the restart that dropped the record.
  */
-export const RUN_STATUSES = ["running", "completed", "failed", "stopped", "paused", "draft", "gave_up", "queued"] as const;
+export const RUN_STATUSES = ["running", "completed", "failed", "stopped", "paused", "draft", "gave_up", "queued", "finishing"] as const;
 
 export type CodingRunStatus = (typeof RUN_STATUSES)[number];
 
@@ -231,9 +231,19 @@ export function isQueued(status: CodingRunStatus): boolean {
   return status === "queued";
 }
 
+/**
+ * The agent said it was done and the box is running the project's finish
+ * steps on its work (src/lib/coding-finish-steps.ts). Not live (no harness),
+ * not held, and not settled either: the record reads `completed` once they
+ * end, whatever they found.
+ */
+export function isFinishing(status: CodingRunStatus): boolean {
+  return status === "finishing";
+}
+
 /** Over, one way or another — what the history list and the review pass look at. */
 export function isSettled(status: CodingRunStatus): boolean {
-  return !isHeld(status);
+  return !isHeld(status) && !isFinishing(status);
 }
 
 /**

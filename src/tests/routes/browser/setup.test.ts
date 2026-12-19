@@ -74,6 +74,7 @@ vi.mock("child_process", () => ({
 
 import { hasOwnerSession, hasPersonSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { findGoogleChrome } from "@/lib/browser-choices";
 
 /** A launch file already written: `lines`, and one key of the owner's that every write keeps. */
 async function launchFile(...lines: string[]) {
@@ -206,6 +207,36 @@ describe("/setup-api/browser/setup — which browser (Settings → Browser)", ()
     expect(body.vault).toEqual({ extensionDir: "/srv/vault/extension", extensionId: "jocjbochakfephdondgfaiekhffhailb", inProfile: false });
   });
 
+  it("says why a new box is not on Google Chrome, or that its own install is running (TASK-3481)", async () => {
+    const defaultInstall = async () => (await (await get()).json()).chrome.defaultInstall;
+    expect(await defaultInstall()).toBeNull();
+    store.set("browser_default_choice", { outcome: "failed", reason: "apt-get install google-chrome-stable failed; Google Chrome not installed", at: "t" });
+    expect(await defaultInstall()).toEqual({ outcome: "failed", reason: "apt-get install google-chrome-stable failed; Google Chrome not installed" });
+    store.set("browser_default_choice", { outcome: "installing", at: "t" });
+    expect(await defaultInstall()).toEqual({ outcome: "installing", reason: null });
+    // Nothing to say where Chrome was selected, the owner's browser kept, or Google builds none.
+    for (const outcome of ["selected", "kept", "no-build"]) {
+      store.set("browser_default_choice", { outcome, at: "t" });
+      expect(await defaultInstall(), outcome).toBeNull();
+    }
+  });
+
+  it("drops an install's failure once Google Chrome is installed, and keeps one about a Chrome that is here (TASK-3481)", async () => {
+    const defaultInstall = async () => {
+      vi.mocked(findGoogleChrome).mockResolvedValueOnce("/usr/bin/google-chrome-stable");
+      return (await (await get()).json()).chrome.defaultInstall;
+    };
+    // Settings' Install button put Chrome there after the box's own install failed.
+    store.set("browser_default_choice", { outcome: "failed", reason: "could not read which architectures Google's repository builds Chrome for; Google Chrome not installed", at: "t" });
+    expect(await defaultInstall()).toBeNull();
+    store.set("browser_default_choice", { outcome: "pending", reason: "apt-get update failed", at: "t" });
+    expect(await defaultInstall()).toBeNull();
+    // Chrome was here and was not selected: still why the box is on ClawBox's Chromium.
+    const reason = "ClawBox's browser profile was last opened by Chromium 160, newer than this Google Chrome (159).";
+    store.set("browser_default_choice", { outcome: "failed", reason, executable: "/opt/google/chrome/chrome", at: "t" });
+    expect(await defaultInstall()).toEqual({ outcome: "failed", reason });
+  });
+
   it("writes a listed browser for the next start and says a restart is ClawBox's to offer only for its own", async () => {
     let res = await post({ executable: "/opt/google/chrome/chrome" });
     expect(res.status).toBe(200);
@@ -223,6 +254,53 @@ describe("/setup-api/browser/setup — which browser (Settings → Browser)", ()
     expect(res.status).toBe(200);
     expect(written()).not.toMatch(/^CLAWBOX_BROWSER_EXECUTABLE=/m);
     expect(written()).toMatch(/^MY_OWN_SETTING=1$/m);
+  });
+
+  it("records the owner's pick, ClawBox's Chromium included, so a new box's default job never replaces it (TASK-3481)", async () => {
+    for (const executable of [null, "/opt/google/chrome/chrome"]) {
+      store.set("browser_default_choice", { outcome: "installing", at: "t" });
+      expect((await post({ executable })).status).toBe(200);
+      expect(store.get("browser_default_choice"), String(executable)).toMatchObject({ outcome: "kept" });
+    }
+    store.delete("browser_default_choice");
+    await post({ executable: null });
+    expect(store.get("browser_default_choice")).toMatchObject({ outcome: "kept" });
+    // A decision already made stays what Settings shows; a session pick records nothing.
+    const failed = { outcome: "failed", reason: "apt-get update failed", at: "t" };
+    store.set("browser_default_choice", failed);
+    await post({ executable: null });
+    expect(store.get("browser_default_choice")).toEqual(failed);
+    store.set("browser_default_choice", { outcome: "pending", at: "t" });
+    await post({ autoOpen: false });
+    expect(store.get("browser_default_choice")).toEqual({ outcome: "pending", at: "t" });
+  });
+
+  it("saves the owner's pick under the default job's lock, never between its check and write (TASK-3481)", async () => {
+    const { withBrowserChoiceLock } = await import("@/lib/browser-default");
+    store.set("browser_default_choice", { outcome: "installing", at: "t" });
+    let release!: () => void;
+    // The job holds the lock: between its check of the record and its write.
+    const job = withBrowserChoiceLock(() => new Promise<void>((r) => { release = r; }));
+    const saving = post({ executable: null });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(store.get("browser_default_choice")).toEqual({ outcome: "installing", at: "t" });
+    expect(writeFile).not.toHaveBeenCalled();
+    release();
+    await job;
+    expect((await saving).status).toBe(200);
+    expect(store.get("browser_default_choice")).toMatchObject({ outcome: "kept" });
+    expect(written()).not.toMatch(/^CLAWBOX_BROWSER_EXECUTABLE=/m);
+  });
+
+  it("fails the save, browser unchanged, when the owner's pick cannot be recorded (TASK-3481)", async () => {
+    const { set } = await import("@/lib/config-store");
+    store.set("browser_default_choice", { outcome: "installing", at: "t" });
+    vi.mocked(set).mockRejectedValueOnce(new Error("disk full"));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const res = await post({ executable: null });
+    expect(res.status).toBe(500);
+    expect(store.get("browser_default_choice")).toEqual({ outcome: "installing", at: "t" });
+    expect(writeFile).not.toHaveBeenCalled();
   });
 
   it("refuses a browser the box did not list, and the snap it listed as unusable", async () => {

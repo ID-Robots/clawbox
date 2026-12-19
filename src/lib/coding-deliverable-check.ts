@@ -243,17 +243,23 @@ export interface SandboxedOutcome {
  * command above, and a coding team's run of the project's test suite on its
  * merged result (`coding-team-suite.ts`), which needs more of the output than
  * a last line — the failing tests' names are in it.
+ *
+ * `prefix`, when given, is the argv the sandbox is launched through — a
+ * finish step's low priority and scope of its own (coding-run-unit.ts
+ * `finishStepLauncher`), each of which exec's what follows it, so the group
+ * this ends is still the command's.
  */
 export async function runSandboxed(
   directory: string,
   command: string,
   sandbox: DeliverableSandbox,
-  opts: { timeoutMs: number; keepChars: number },
+  opts: { timeoutMs: number; keepChars: number; prefix?: readonly string[] },
 ): Promise<SandboxedOutcome> {
+  const argv = [...(opts.prefix ?? []), sandbox.bin, ...sandbox.args, "/bin/bash", "-lc", command];
   return await new Promise<SandboxedOutcome>((resolve) => {
     let output = "";
     let settled = false;
-    const child = spawn(sandbox.bin, [...sandbox.args, "/bin/bash", "-lc", command], {
+    const child = spawn(argv[0], argv.slice(1), {
       cwd: directory,
       // The cast is only because this repo's ProcessEnv augmentation insists on
       // NODE_ENV, which a deliverable command has no use for — the same cast

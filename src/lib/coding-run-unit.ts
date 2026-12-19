@@ -181,7 +181,7 @@ function toolSearchPath(): string {
  * root-owned throughout; the absolute fallback is what a stripped environment
  * gets. Resolved rather than hardcoded so a test can put a shim in front.
  */
-export async function findSystemdTool(binary: "systemd-run" | "systemctl"): Promise<string | null> {
+export async function findSystemdTool(binary: "systemd-run" | "systemctl" | "nice" | "ionice"): Promise<string | null> {
   for (const dir of toolSearchPath().split(":")) {
     if (!dir) continue;
     const candidate = path.join(dir, binary);
@@ -363,6 +363,104 @@ export async function findRunScopeUnit(runId: string): Promise<string | null | u
   }
 }
 
+/**
+ * Is that scope stopped for good, every process in it gone — `inactive` (a
+ * unit `--collect` has removed reads `inactive`), or `failed` with nothing left
+ * in its cgroup? A scope can fail with processes still in it (a stop that ran
+ * out of time on one that would not die), so `failed` alone is not gone.
+ * Stricter than `unitActive(…) === false`, which also reads a scope still
+ * `deactivating`, its processes on their way out, as not active. TRI-STATE
+ * like `unitActive`.
+ */
+export async function unitGone(unit: string): Promise<boolean | null> {
+  if (!isRunScopeUnit(unit)) return null;
+  const binary = await findSystemdTool("systemctl");
+  if (!binary) return null;
+  const stopped = (out: string): Promise<boolean | null> | boolean => {
+    const state = out.trim().split("\n")[0]?.trim() ?? "";
+    return state === "inactive" ? true : state === "failed" ? scopeEmpty(binary, unit) : false;
+  };
+  try {
+    const { stdout } = await execFileAsync(binary, ["--user", "is-active", unit], {
+      timeout: SYSTEMD_TIMEOUT_MS,
+      env: scopeEnv({ PATH: toolSearchPath() }) as NodeJS.ProcessEnv,
+    });
+    return await stopped(stdout);
+  } catch (err) {
+    const out = (err as { stdout?: string } | null)?.stdout;
+    if (typeof out === "string" && out.trim()) return await stopped(out);
+    return null;
+  }
+}
+
+/** Where a cgroup hierarchy may be mounted: v2 (or a hybrid host's unified one), and v1's own systemd one. */
+const CGROUP_MOUNTS = ["/sys/fs/cgroup", "/sys/fs/cgroup/unified", "/sys/fs/cgroup/systemd"];
+
+/**
+ * Does that (failed) scope hold no process? Its cgroup as systemd names it,
+ * read in each hierarchy mounted here in turn: true only when it is empty or
+ * gone in every one of them; the first that lists a process makes it false,
+ * the first that cannot be read null. Null too when systemd does not answer
+ * or no hierarchy is found.
+ */
+async function scopeEmpty(binary: string, unit: string): Promise<boolean | null> {
+  let group: string;
+  try {
+    const { stdout } = await execFileAsync(binary, ["--user", "show", "-p", "ControlGroup", "--value", unit], {
+      timeout: SYSTEMD_TIMEOUT_MS,
+      env: scopeEnv({ PATH: toolSearchPath() }) as NodeJS.ProcessEnv,
+    });
+    group = stdout.trim();
+  } catch {
+    return null;
+  }
+  // No cgroup on systemd's books: nothing can be in it.
+  if (!group) return true;
+  if (!group.startsWith("/") || group.split("/").includes("..")) return null;
+  let looked = false;
+  for (const mount of CGROUP_MOUNTS) {
+    if (!fs.existsSync(path.join(mount, "cgroup.procs"))) continue;
+    looked = true;
+    try {
+      if ((await fs.promises.readFile(path.join(mount, group, "cgroup.procs"), "utf-8")).trim() !== "") return false;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") return null;
+    }
+  }
+  return looked ? true : null;
+}
+
+/**
+ * Is every scope systemd still has under that run's name stopped for good
+ * (`unitGone`)? For a record that no longer names its unit — the settle that
+ * forgot it came before a restart — so they are found by name, as
+ * `findRunScopeUnit` finds a live one, in every state. True when there is
+ * none. TRI-STATE like `unitGone`: null when systemd could not be asked, about
+ * the list or about any scope on it.
+ */
+export async function runScopesGone(runId: string): Promise<boolean | null> {
+  if (typeof runId !== "string" || !RUN_ID.test(runId)) return null;
+  const binary = await findSystemdTool("systemctl");
+  if (!binary) return null;
+  const prefix = `${RUN_UNIT_PREFIX}${runId}-`;
+  let listed: string;
+  try {
+    const { stdout } = await execFileAsync(binary, ["--user", "list-units", "--all", "--plain", "--no-legend", "--no-pager", `${prefix}*.scope`], {
+      timeout: SYSTEMD_TIMEOUT_MS,
+      env: scopeEnv({ PATH: toolSearchPath() }) as NodeJS.ProcessEnv,
+    });
+    listed = stdout;
+  } catch {
+    return null;
+  }
+  // `UNIT LOAD ACTIVE SUB DESCRIPTION`, one per line; a failed unit may lead with a mark.
+  const units = listed.split("\n")
+    .map((line) => line.replace(/^\s*[●*]?\s*/, "").split(/\s+/)[0])
+    .filter((unit) => isRunScopeUnit(unit) && unit.startsWith(prefix));
+  const gone = await Promise.all(units.map((unit) => unitGone(unit)));
+  return gone.includes(false) ? false : gone.includes(null) ? null : true;
+}
+
 function readActive(stdout: string): boolean {
   const state = stdout.trim().split("\n")[0]?.trim() ?? "";
   return state === "active" || state === "activating" || state === "reloading";
@@ -387,6 +485,62 @@ export async function stopUnit(unit: string): Promise<boolean> {
     });
     return true;
   } catch {
+    return false;
+  }
+}
+
+// ─── A finish step's command (TASK-3760) ─────────────────────────────────────
+
+/** The CPU priority a finish step runs at: the lowest, below the runs themselves. */
+export const FINISH_STEP_NICE = 19;
+
+/** The scope token of a run's finish-step command: its run id, `-finish`, and a per-command suffix. */
+export function finishStepScopeToken(runId: string, n: number): string {
+  return `${runId}-finish${Date.now().toString(36)}${n}`;
+}
+
+/**
+ * How a FINISH STEP's command is launched: at nice 19 with idle I/O
+ * (`nice -n 19 ionice -c 3 -t`, the `-t` running it anyway where the I/O
+ * class cannot be set) and — given a scope token, on a box that can make one —
+ * in a transient scope of its own under the user manager, outside the web
+ * server's cgroup, with a run's memory and CPU weights. `prefix` goes in front
+ * of the sandbox's own argv; `unit` is the scope to stop once the command is
+ * over, so nothing it started outlives it; null without one.
+ */
+export async function finishStepLauncher(token: string | null): Promise<{ prefix: string[]; unit: string | null }> {
+  const [nice, ionice] = await Promise.all([findSystemdTool("nice"), findSystemdTool("ionice")]);
+  const low = [...(nice ? [nice, "-n", String(FINISH_STEP_NICE)] : []), ...(ionice ? [ionice, "-c", "3", "-t"] : [])];
+  const unit = token && low.length ? runScopeUnit(token) : null;
+  const probe = unit ? await probeSystemdRun() : null;
+  if (!unit || !probe?.available || !probe.path) return { prefix: low, unit: null };
+  const { bin, argv } = buildScopeArgv(probe.path, unit, low[0], low.slice(1));
+  return { prefix: [bin, ...argv], unit };
+}
+
+/**
+ * Stop every finish-step scope still up under a run's name: a web server that
+ * went while the steps ran left them working in scopes it no longer watches
+ * (reconcileAfterRestart). Answers whether systemd listed them and took
+ * every stop — false when it could not be asked, so the caller keeps what
+ * they may still be working in. Never throws.
+ */
+export async function stopFinishStepScopes(runId: string): Promise<boolean> {
+  if (typeof runId !== "string" || !RUN_ID.test(runId)) return false;
+  const binary = await findSystemdTool("systemctl");
+  if (!binary) return false;
+  const prefix = `${RUN_UNIT_PREFIX}${runId}-finish`;
+  try {
+    const { stdout } = await execFileAsync(binary, ["--user", "list-units", "--all", "--plain", "--no-legend", "--no-pager", `${prefix}*.scope`], {
+      timeout: SYSTEMD_TIMEOUT_MS,
+      env: scopeEnv({ PATH: toolSearchPath() }) as NodeJS.ProcessEnv,
+    });
+    const units = stdout.split("\n")
+      .map((line) => line.replace(/^\s*[●*]?\s*/, "").split(/\s+/)[0])
+      .filter((unit) => isRunScopeUnit(unit) && unit.startsWith(prefix));
+    return (await Promise.all(units.map((unit) => stopUnit(unit)))).every(Boolean);
+  } catch {
+    // systemd could not be asked: nothing more this can do.
     return false;
   }
 }

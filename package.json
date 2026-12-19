@@ -1,6 +1,6 @@
 {
   "name": "clawbox-setup",
-  "version": "4.5.0",
+  "version": "4.5.1",
   "private": true,
   "description": "ClawBox setup wizard and dashboard",
   "scripts": {
@@ -55,6 +55,7 @@
     "qrcode.react": "^4.2.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "sculta-3d": "0.4.7",
     "tldts": "^7.4.18",
     "ws": "^8.22.0",
     "zod": "^4.6.6"

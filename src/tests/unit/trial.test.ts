@@ -269,7 +269,7 @@ describe("consumeTrialLoginToken", () => {
     await expect(consumeTrialLoginToken(TOKEN, NOW + 1)).resolves.toBe(false);
     expect(store.has("trial_login_used_at")).toBe(false);
     unreadable.clear();
-    await expect(consumeTrialLoginToken(TOKEN, NOW + 2)).resolves.toBe(true);
+    await expect(consumeTrialLoginToken(TOKEN, NOW + 2)).resolves.toBe("first");
     await expect(consumeTrialLoginToken(TOKEN, NOW + 3)).resolves.toBe(false);
   });
 });

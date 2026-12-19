@@ -1,14 +1,16 @@
 /**
  * Finish steps as the runner drives them, against a fake harness: once a
- * single run's agent says it is done, the box runs the project's steps; a
- * failing one goes back to the SAME record and session once; a second failure
- * settles the run as needing the owner; nothing detected — or the owner's
+ * single run's agent says it is done, the box runs the project's steps. They
+ * are ADVISORY (TASK-3760): the record reads `finishing` while they run and
+ * `completed` after, whatever they found — a failing step never sends the run
+ * back to work, never gives it up, and never keeps its acceptance checker,
+ * pull request or merge home from coming. Nothing detected — or the owner's
  * switch off — leaves the run exactly as it always settled.
  *
  * The harness is a bash script standing in for `claude-ds`, the pattern
  * `coding-agent-durable-completion.test.ts` uses. The steps are a project's
  * custom step (the plan is the one thing substituted); running them, the
- * sandbox, the hand-back and the notice are the real runner's.
+ * sandbox and the notice are the real runner's.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "child_process";
@@ -33,25 +35,16 @@ vi.mock("@/lib/coding-git", async (importOriginal) => ({
   commitRunWork: vi.fn(async () => ({ committed: false, reason: "no_changes" })),
   newestCommitSince,
 }));
-// The hand-back's spawn made to fail, once: the next spawn's notes block throws.
-const spawnFault = vi.hoisted(() => ({ once: false }));
-vi.mock("@/lib/coding-run-notes", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/coding-run-notes")>();
-  return {
-    ...actual,
-    runNotesBlock: (...args: Parameters<typeof actual.runNotesBlock>) => {
-      if (spawnFault.once) {
-        spawnFault.once = false;
-        throw new Error("the spawn could not be prepared");
-      }
-      return actual.runNotesBlock(...args);
-    },
-  };
-});
 const openPullRequest = vi.hoisted(() => vi.fn(async () => ({ ok: false, detail: "no remote" })));
 vi.mock("@/lib/coding-pr", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-pr")>()),
   openPullRequest,
+}));
+// Whether systemd confirmed a restart's cut-off finish-step scopes stopped: steered (resumeCutFinishing).
+const stopFinishStepScopes = vi.hoisted(() => vi.fn<(id: string) => Promise<boolean>>(async () => true));
+vi.mock("@/lib/coding-run-unit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-run-unit")>()),
+  stopFinishStepScopes,
 }));
 const plan = vi.hoisted(() => ({ steps: [] as FinishStepPlan[], on: true }));
 const projectFinishStepsPlan = vi.hoisted(() => vi.fn(async () => plan.steps));
@@ -76,6 +69,11 @@ let restore: () => void;
 
 const INIT = '{"type":"system","subtype":"init","session_id":"sess-finish-1","model":"deepseek-v4-flash","permissionMode":"acceptEdits"}';
 const RESULT = JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Done.", num_turns: 1 });
+/** What an acceptance checker answers: every check passed. */
+const CHECKER = [
+  '{"type":"system","subtype":"init","session_id":"sess-checker-1","model":"deepseek-v4-flash","permissionMode":"acceptEdits"}',
+  JSON.stringify({ type: "result", subtype: "success", is_error: false, result: `I ran the checks.\n${JSON.stringify({ checks: [{ id: "c1", result: "pass", evidence: "ran it, as expected" }] })}`, num_turns: 1 }),
+].join("\n");
 const STDIN_DELIMITER = "<<<clawbox-stdin-end>>>";
 
 /** What the box said to the harness, one entry per invocation (its first line). */
@@ -85,14 +83,16 @@ function stdinLog(): string[] {
   return fs.readFileSync(file, "utf-8").split(STDIN_DELIMITER).map((e) => e.trim()).filter(Boolean);
 }
 
-/** A harness that reports success every time and writes fixed.txt in its folder from invocation `fixOn` on (never, by default); `extra` is shell run after that. */
+/** A harness that reports success every time and writes fixed.txt in its folder from invocation `fixOn` on (never, by default); `extra` is shell run after that. An acceptance checker passes every check. */
 function installHarness(fixOn = Infinity, extra = "true"): void {
   const counter = path.join(base, "invocations");
+  fs.writeFileSync(path.join(base, "checker.jsonl"), `${CHECKER}\n`);
   fs.writeFileSync(path.join(binDir, "claude"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
   fs.writeFileSync(path.join(binDir, "claude-ds"), [
     "#!/usr/bin/env bash",
     'STDIN="$(head -n 1)"',
     `printf '%s\\n%s\\n' "$STDIN" '${STDIN_DELIMITER}' >> "${path.join(base, "stdin.log")}"`,
+    `if [[ "$STDIN" == *"Acceptance check of run-"* ]]; then cat "${path.join(base, "checker.jsonl")}"; exit 0; fi`,
     `echo x >> "${counter}"`,
     `COUNT=$(wc -l < "${counter}")`,
     Number.isFinite(fixOn) ? `if [ "$COUNT" -ge ${fixOn} ]; then printf 'ok\\n' > "$PWD/fixed.txt"; fi` : "true",
@@ -110,7 +110,7 @@ function writeConfig(cfg: Record<string, unknown>): void {
 async function settledForGood(id: string): Promise<NonNullable<ReturnType<Lib["getRun"]>>> {
   await vi.waitFor(() => {
     const run = lib.getRun(id);
-    expect(run?.status === "running").toBe(false);
+    expect(run?.status === "running" || run?.status === "finishing").toBe(false);
     expect(announceCodingAgent.mock.calls.length).toBeGreaterThan(0);
   }, { timeout: 30_000, interval: 50 });
   return lib.getRun(id)!;
@@ -136,9 +136,10 @@ beforeEach(async () => {
   newestCommitSince.mockResolvedValue("abc1234def5678");
   plan.steps = [FIXED];
   plan.on = true;
-  spawnFault.once = false;
   openPullRequest.mockClear();
   projectFinishStepsPlan.mockClear();
+  stopFinishStepScopes.mockReset();
+  stopFinishStepScopes.mockResolvedValue(true);
   vi.resetModules();
   lib = await import("@/lib/coding-agent");
   projectDir = path.join(root, "data", "code-projects", "site");
@@ -153,74 +154,44 @@ afterEach(async () => {
   fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
-describe("a failing finish step", () => {
-  it("goes back to the SAME run once, and the run completes when the steps pass", async () => {
-    installHarness(2);
-    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+describe("a failing finish step is advisory (TASK-3760)", () => {
+  it("leaves the run completed, not gave_up: nothing respawns it, no fix round is spent, its acceptance checker still starts", async () => {
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner", acceptance: [{ text: "npm test passes", evidence: "test" }] });
     const run = await settledForGood(started.id);
 
     expect(run.status).toBe("completed");
-    expect(run.sessionId).toBe("sess-finish-1");
-    // One record, two harness turns: the task, then the failing step handed back.
-    expect(lib.listRuns().filter((r) => r.id !== started.id)).toEqual([]);
+    expect(run.error).toBeNull();
+    // The step's result is on the record, failed, with its reason and output.
+    expect(run.finishSteps).toMatchObject({ verdict: "failed" });
+    expect(run.finishSteps?.steps).toEqual([expect.objectContaining({ id: "custom-fixed", result: "fail", reason: "it exited 1", output: "fixed.txt is missing" })]);
+    // No respawn: the builder's one turn, and its checker's — never a hand-back.
     const stdin = stdinLog();
-    expect(stdin).toHaveLength(2);
-    expect(stdin[0]).toContain("build it");
-    expect(stdin[1]).toContain("You said you were done, so the box ran the project's finish steps");
-    expect(run.finishSteps).toMatchObject({ round: 2, handedBack: true, verdict: "passed" });
-    expect(run.finishSteps?.steps).toEqual([expect.objectContaining({ id: "custom-fixed", result: "pass" })]);
+    expect(stdin.filter((s) => !s.includes("Acceptance check of run-"))).toEqual([expect.stringContaining("build it")]);
+    expect(stdin.join("\n")).not.toContain("finish steps");
+    expect(run.fixRounds ?? null).toBeNull();
+    // The acceptance checker started after the steps, and judged the work.
+    const checkers = lib.listRuns().filter((r) => r.acceptanceOf === started.id);
+    expect(checkers).toHaveLength(1);
+    expect(run.acceptance).toMatchObject({ state: "passed", rounds: 1 });
     const progress = run.progress.join("\n");
     expect(progress).toContain("Finish step failed: Fixed file — it exited 1");
-    expect(progress).toContain("Handed back to the run to fix: Fixed file");
-    expect(progress).toContain("Finish step passed: Fixed file");
-    expect(progress).toContain("The finish steps passed");
-    // Told once, at the end — never "finished" over a run about to go back to work.
+    expect(progress).toContain("Finish steps failed (advisory): Fixed file");
+    expect(run.progress.findIndex((p) => p.startsWith("Finish steps failed (advisory)"))).toBeLessThan(run.progress.findIndex((p) => p.startsWith("Acceptance checks handed to the checker")));
+    expect(progress).not.toMatch(/Handed back|owner is needed|Fix round/);
+    // Told once, at the end, as completed.
     expect(announceCodingAgent).toHaveBeenCalledTimes(1);
     expect(announceCodingAgent.mock.calls[0][0]).toMatchObject({ status: "completed" });
   });
 
-  it("still failing after that one hand-back settles the run as needing the owner, naming the step and its output", async () => {
-    installHarness();
+  it("a passing round says so", async () => {
+    installHarness(1);
     const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
     const run = await settledForGood(started.id);
-
-    expect(run.status).toBe("gave_up");
-    expect(run.resumable).toBe(true);
-    expect(run.error).toContain('Finish step "Fixed file"');
-    expect(run.error).toContain("still fails after the run had one go at it");
-    // The step, its command and why — the command's own output stays on the step (the card's Output fold).
-    expect(run.error).toBe(`Finish step "Fixed file" (\`${FIXED.command}\`) still fails after the run had one go at it: it exited 1.`);
-    // Exactly one hand-back: two harness turns, never a third.
-    expect(stdinLog()).toHaveLength(2);
-    expect(run.finishSteps).toMatchObject({ round: 2, handedBack: true, verdict: "needs_owner" });
-    expect(run.finishSteps?.steps[0]).toMatchObject({ result: "fail", output: "fixed.txt is missing" });
-    expect(run.progress.join("\n")).toContain("Finish steps still fail, so the owner is needed: Fixed file");
-    expect(announceCodingAgent).toHaveBeenCalledTimes(1);
-    expect(announceCodingAgent.mock.calls[0][0]).toMatchObject({ status: "gave_up" });
-  });
-
-  it("counts as a fix round of the change, and past the cap stops it for the owner instead of going back (TASK-3448)", async () => {
-    writeConfig({ coding_agent_review_rounds: 1 });
-    // The first turn waits until the test has spent the change's one round with a checker.
-    const go = path.join(base, "go");
-    installHarness(Infinity, `if [ "$COUNT" -eq 1 ]; then while [ ! -f "${go}" ]; do sleep 0.05; done; fi`);
-    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
-    try {
-      expect(await lib.recordFixRound(started.id, { source: "checker", openPoint: "Lint failed." })).toEqual({ action: "fix", round: 1, max: 1 });
-    } finally {
-      fs.writeFileSync(go, "");
-    }
-    const run = await settledForGood(started.id);
-
-    expect(run.status).toBe("gave_up");
-    expect(run.resumable).toBe(true);
-    // Not handed back: one harness turn, never a second.
+    expect(run.status).toBe("completed");
+    expect(run.finishSteps).toMatchObject({ verdict: "passed", steps: [expect.objectContaining({ result: "pass" })] });
+    expect(run.progress.join("\n")).toContain("The finish steps passed");
     expect(stdinLog()).toHaveLength(1);
-    expect(run.fixRounds).toMatchObject({ used: 1, max: 1, stop: { source: "finish_step", rounds: 1, max: 1 } });
-    expect(run.error).toBe("1 fix round did not clear it: finish steps failed: Fixed file. Your call: one more round, accept it as it is, or stop.");
-    expect(run.finishSteps).toMatchObject({ handedBack: false, verdict: "needs_owner" });
-    expect(run.progress.join("\n")).toContain("Stopped at the fix-round cap (1 of 1): waiting for the owner");
-    expect(announceCodingAgent).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -234,6 +205,7 @@ describe("no finish steps", () => {
     expect(run.finishSteps).toBeNull();
     expect(stdinLog()).toHaveLength(1);
     expect(run.progress.join("\n")).not.toContain("finish step");
+    expect(run.progress.join("\n")).not.toContain("Finish step");
     expect(announceCodingAgent).toHaveBeenCalledTimes(1);
   });
 
@@ -264,88 +236,66 @@ describe("a run in a copy of its own (a git project)", () => {
     writeConfig({ coding_agent_default_directory: projects });
   });
 
-  it("is not merged while its finish steps still fail, and is merged once a Resume makes them pass", async () => {
-    // Every turn commits what it wrote on the run's branch; the third (the owner's Resume) writes fixed.txt.
-    installHarness(3, "echo x >> \"$PWD/work.txt\"; git add -A && git commit -qm work");
-    const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
-    const gaveUp = await settledForGood(started.id);
-    expect(gaveUp.status).toBe("gave_up");
-    await vi.waitFor(() => expect(lib.getRun(started.id)?.progress.join("\n")).toContain("The run's copy of the project was kept: its finish steps still fail, and Resume carries on in it"), { timeout: 20_000 });
-    const kept = lib.getRun(started.id)!;
-    expect(kept.worktree?.removed).toBe(false);
-    expect(kept.worktree?.result ?? null).toBeNull();
-    // Nothing of the failing work is in the project's base.
-    expect(fs.existsSync(path.join(gitProject, "work.txt"))).toBe(false);
-    expect(git(gitProject, "log", "--format=%s", "main")).toBe("first");
-
-    announceCodingAgent.mockClear();
-    await lib.resumeRun(started.id);
-    const done = await settledForGood(started.id);
-    expect(done.status).toBe("completed");
-    expect(done.finishSteps).toMatchObject({ verdict: "passed" });
-    await vi.waitFor(() => expect(lib.getRun(started.id)?.worktree?.result?.kind).toBe("merged"), { timeout: 20_000 });
-    expect(git(gitProject, "show", "main:fixed.txt")).toBe("ok");
-  });
-
-  it("is not merged when the hand-back could not start: the failed run keeps its copy", async () => {
-    plan.steps = [{ ...FIXED, command: `sleep 2; ${FIXED.command}` }];
-    installHarness(Infinity, "echo x >> \"$PWD/work.txt\"; git add -A && git commit -qm work");
-    const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
-    await vi.waitFor(() => expect(lib.finishStepsRunning(started.id)).toBe(true), { timeout: 20_000, interval: 20 });
-    spawnFault.once = true;
-    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("failed"), { timeout: 20_000 });
-    await vi.waitFor(() => expect(lib.getRun(started.id)?.progress.join("\n")).toContain("The run's copy of the project was kept: its finish steps failed, and continuing the run carries on in it"), { timeout: 20_000 });
-    const kept = lib.getRun(started.id)!;
-    expect(kept.finishSteps).toMatchObject({ verdict: "handed_back" });
-    expect(kept.worktree?.removed).toBe(false);
-    expect(kept.worktree?.result ?? null).toBeNull();
-    expect(fs.existsSync(path.join(gitProject, "work.txt"))).toBe(false);
-    expect(git(gitProject, "log", "--format=%s", "main")).toBe("first");
-  });
-
-  it("continuing that failed run without a change runs the steps again before anything is merged", async () => {
-    plan.steps = [{ ...FIXED, command: `sleep 2; ${FIXED.command}` }];
-    // Only the first turn writes and commits; a later one changes nothing.
-    installHarness(Infinity, "[ -f \"$PWD/work.txt\" ] || { echo x >> \"$PWD/work.txt\"; git add -A && git commit -qm work; }");
-    const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
-    await vi.waitFor(() => expect(lib.finishStepsRunning(started.id)).toBe(true), { timeout: 20_000, interval: 20 });
-    spawnFault.once = true;
-    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("failed"), { timeout: 20_000 });
-    await vi.waitFor(() => expect(lib.getRun(started.id)?.progress.join("\n")).toContain("The run's copy of the project was kept"), { timeout: 20_000 });
-
-    // The continuation is a new record in the same copy, and it makes no commit of its own.
-    newestCommitSince.mockResolvedValue(null);
-    plan.steps = [FIXED];
-    announceCodingAgent.mockClear();
-    const next = await lib.startRun({ task: "carry on", resumeRunId: started.id, source: "owner" });
-    expect(next.id).not.toBe(started.id);
-    const run = await settledForGood(next.id);
-    expect(run.status).toBe("gave_up");
-    expect(run.commit).toBeNull();
-    expect(run.finishSteps).toMatchObject({ verdict: "needs_owner" });
-    await vi.waitFor(() => expect(lib.getRun(next.id)?.progress.join("\n")).toContain("its finish steps still fail"), { timeout: 20_000 });
-    expect(fs.existsSync(path.join(gitProject, "work.txt"))).toBe(false);
-    expect(git(gitProject, "log", "--format=%s", "main")).toBe("first");
-  });
-
-  it("with pull requests on, a run whose steps still fail opens none and is told about once", async () => {
-    writeConfig({ coding_agent_default_directory: path.dirname(gitProject), coding_agent_auto_pr: true });
+  it("is merged home although a step failed: the steps never hold the work back", async () => {
     installHarness(Infinity, "echo x >> \"$PWD/work.txt\"; git add -A && git commit -qm work");
     const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
     const run = await settledForGood(started.id);
-    expect(run.status).toBe("gave_up");
-    // The rest of the settle has run: the pull request step and the copy's.
-    await vi.waitFor(() => expect(lib.getRun(started.id)?.progress.join("\n")).toContain("its finish steps still fail"), { timeout: 20_000 });
-    expect(openPullRequest).not.toHaveBeenCalled();
-    expect(lib.getRun(started.id)?.pr?.number ?? null).toBeNull();
-    expect(announceCodingAgent).toHaveBeenCalledTimes(1);
+    expect(run.status).toBe("completed");
+    expect(run.finishSteps).toMatchObject({ verdict: "failed" });
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.worktree?.result?.kind).toBe("merged"), { timeout: 20_000 });
+    expect(git(gitProject, "show", "main:work.txt")).toBe("x");
+    expect(stdinLog()).toHaveLength(1);
+  });
+
+  it("keeps its copy while the steps run, and the owner's Stop then leaves its branch unmerged", async () => {
+    plan.steps = [{ ...FIXED, command: `sleep 2; ${FIXED.command}` }, { ...FIXED, id: "custom-after", name: "After" }];
+    installHarness(Infinity, "echo x >> \"$PWD/work.txt\"; git add -A && git commit -qm work");
+    const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+    await vi.waitFor(() => expect(lib.finishStepsRunning(started.id)).toBe(true), { timeout: 20_000, interval: 20 });
+    await expect(lib.removeRunWorktreeFor(started.id)).rejects.toMatchObject({ kind: "busy" });
+    lib.stopRun(started.id);
+    const run = await settledForGood(started.id);
+    expect(run.status).toBe("completed");
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.worktree?.result).toMatchObject({ kind: "unmerged", reason: "stopped" }), { timeout: 20_000 });
+    // Its work is on its branch, not in the project.
+    expect(() => git(gitProject, "show", "main:work.txt")).toThrow();
+    expect(git(gitProject, "show", `${run.worktree!.branch}:work.txt`)).toBe("x");
+  });
+});
+
+describe("a copy two runs share (a continuation)", () => {
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } }).trim();
+
+  it("is in use while the continuation's finish steps run: the first run's Remove copy is busy", async () => {
+    const projects = path.join(base, "home", "Projects");
+    const gitProject = path.join(projects, "alpha");
+    fs.mkdirSync(gitProject, { recursive: true });
+    fs.writeFileSync(path.join(gitProject, "README.md"), "# alpha\n");
+    git(gitProject, "init", "--quiet", "-b", "main");
+    git(gitProject, "add", "-A");
+    git(gitProject, "commit", "--quiet", "-m", "first");
+    writeConfig({ coding_agent_default_directory: projects });
+    // Work left uncommitted: the first run's copy is kept when it settles.
+    installHarness(Infinity, "echo x >> \"$PWD/draft.txt\"");
+    plan.steps = [];
+    const first = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+    await settledForGood(first.id);
+    await vi.waitFor(() => expect(lib.getRun(first.id)?.progress.join("\n")).toContain("not committed"), { timeout: 20_000 });
+    expect(lib.getRun(first.id)?.worktree?.removed).toBe(false);
+    plan.steps = [{ ...FIXED, command: `sleep 2; ${FIXED.command}` }];
+    const next = await lib.startRun({ task: "carry on", resumeRunId: first.id, source: "owner" });
+    expect(next.directory).toBe(lib.getRun(first.id)?.directory);
+    await vi.waitFor(() => expect(lib.finishStepsRunning(next.id)).toBe(true), { timeout: 20_000, interval: 20 });
+    await expect(lib.removeRunWorktreeFor(first.id)).rejects.toMatchObject({ kind: "busy" });
+    expect(fs.existsSync(next.directory)).toBe(true);
+    await settledForGood(next.id);
   });
 });
 
 describe("a step that prints one of the run's secrets", () => {
   const TOKEN = "finish-step-secret-0123456789";
 
-  it("leaves no trace of the value in the record, the progress lines, the error or the run's next stdin", async () => {
+  it("leaves no trace of the value in the record, the progress lines or the runs file", async () => {
     writeConfig({ coding_agent_inject_secrets: true });
     const secrets = await import("@/lib/project-secrets");
     secrets._resetSecretKeyCacheForTests();
@@ -356,16 +306,12 @@ describe("a step that prints one of the run's secrets", () => {
     const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
     const run = await settledForGood(started.id);
 
-    expect(run.status).toBe("gave_up");
+    expect(run.status).toBe("completed");
     expect(fs.readFileSync(path.join(projectDir, "token.txt"), "utf-8")).toContain(TOKEN);
     expect(run.finishSteps?.steps[0].output).toBe("<secret:DEPLOY_TOKEN>");
     expect(JSON.stringify(run)).not.toContain(TOKEN);
     expect(run.progress.join("\n")).not.toContain(TOKEN);
-    expect(run.error ?? "").not.toContain(TOKEN);
-    const stdin = stdinLog();
-    expect(stdin).toHaveLength(2);
-    expect(stdin[1]).toContain("<secret:DEPLOY_TOKEN>");
-    expect(stdin.join("\n")).not.toContain(TOKEN);
+    expect(stdinLog().join("\n")).not.toContain(TOKEN);
     // The runs file on disk, too.
     await vi.waitFor(() => expect(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8")).toContain("<secret:DEPLOY_TOKEN>"));
     expect(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8")).not.toContain(TOKEN);
@@ -383,13 +329,9 @@ describe("a step that prints one of the run's secrets", () => {
     const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
     const run = await settledForGood(started.id);
 
-    expect(run.status).toBe("gave_up");
+    expect(run.status).toBe("completed");
     expect(fs.readFileSync(path.join(projectDir, "token.txt"), "utf-8")).toContain(TOKEN);
     expect(run.finishSteps?.steps[0].output).toBe("<secret:DEPLOY_TOKEN>");
-    const stdin = stdinLog();
-    expect(stdin).toHaveLength(2);
-    expect(stdin[1]).toContain("<secret:DEPLOY_TOKEN>");
-    expect(stdin.join("\n")).not.toContain(TOKEN);
     expect(JSON.stringify(run)).not.toContain(TOKEN);
     expect(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8")).not.toContain(TOKEN);
   });
@@ -406,6 +348,20 @@ describe("while a run's finish steps are running", () => {
     }, { timeout: 20_000, interval: 20 });
   }
 
+  it("reads finishing — each step not run yet until its result lands — and completed once they end", async () => {
+    plan.steps = [SLOW];
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    await stepsRunning(started.id);
+    expect(lib.getRun(started.id)).toMatchObject({ status: "finishing", finishSteps: { steps: [{ id: "custom-fixed", result: "not_judged", reason: "not run yet" }] } });
+    // On disk too: what a restart would find.
+    const onDisk = JSON.parse(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8")) as Array<{ id: string; status: string }>;
+    expect(onDisk.find((r) => r.id === started.id)?.status).toBe("finishing");
+    const run = await settledForGood(started.id);
+    expect(run.status).toBe("completed");
+    expect(run.finishSteps?.steps[0]).toMatchObject({ result: "fail" });
+  });
+
   it("keeps the record through the owner's Clear", async () => {
     plan.steps = [SLOW];
     installHarness(2);
@@ -418,29 +374,38 @@ describe("while a run's finish steps are running", () => {
     expect(lib.getRun(started.id)).not.toBeNull();
   });
 
-  it("respawns nothing when the run's folder went while they ran: it settles once, needing the owner", async () => {
-    plan.steps = [{ ...FIXED, command: `sleep 1; rm -rf ${JSON.stringify(projectDir)}; exit 1` }];
-    installHarness();
-    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
-    const run = await settledForGood(started.id);
-    expect(run.status).toBe("gave_up");
-    expect(run.finishSteps).toMatchObject({ verdict: "needs_owner", handedBack: false });
-    expect(stdinLog()).toHaveLength(1);
-    expect(lib.finishStepsRunning(started.id)).toBe(false);
-    expect(announceCodingAgent).toHaveBeenCalledTimes(1);
-  });
-
-  it("holds the run's slot in the team gate too (one run at a time)", async () => {
+  it("holds no run slot: with one run allowed, the next run and the team gate get theirs while the steps run", async () => {
     writeConfig({ coding_agent_max_parallel_runs: 1 });
     plan.steps = [SLOW];
-    installHarness(2);
+    installHarness();
     const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
     await stepsRunning(started.id);
     const team = { id: "team-finish", role: "worker" as const, taskId: null };
-    expect(await lib.teamSpawnSlot(team)).toMatchObject({ ok: false, wait: true, reason: expect.stringContaining("1 coding runs at once") });
-    await settledForGood(started.id);
-    await vi.waitFor(() => expect(lib.finishStepsRunning(started.id)).toBe(false));
     expect(await lib.teamSpawnSlot(team)).toEqual({ ok: true });
+    const other = path.join(root, "data", "code-projects", "other");
+    fs.mkdirSync(other, { recursive: true });
+    fs.writeFileSync(path.join(other, "project.json"), JSON.stringify({ projectId: "other", name: "other" }));
+    const next = await lib.startOrQueueRun({ task: "the next one", projectId: "other", source: "owner" });
+    expect(next.queued).toBe(false);
+    await settledForGood(started.id);
+    await vi.waitFor(() => expect(lib.getRun(next.run.id)?.status).toBe("completed"), { timeout: 25_000 });
+  });
+
+  it("hands its slot to a run queued before its steps began, while the steps still run", async () => {
+    writeConfig({ coding_agent_max_parallel_runs: 1 });
+    plan.steps = [{ ...FIXED, command: `sleep 10; ${FIXED.command}` }];
+    installHarness(Infinity, "sleep 1");
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const other = path.join(root, "data", "code-projects", "other");
+    fs.mkdirSync(other, { recursive: true });
+    fs.writeFileSync(path.join(other, "project.json"), JSON.stringify({ projectId: "other", name: "other" }));
+    const next = await lib.startOrQueueRun({ task: "the next one", projectId: "other", source: "owner" });
+    expect(next.queued).toBe(true);
+    await stepsRunning(started.id);
+    await vi.waitFor(() => expect(lib.getRun(next.run.id)?.status).not.toBe("queued"), { timeout: 5_000, interval: 20 });
+    expect(lib.getRun(started.id)?.status).toBe("finishing");
+    await settledForGood(started.id);
+    await vi.waitFor(() => expect(lib.getRun(next.run.id)?.status).toBe("completed"), { timeout: 25_000 });
   });
 
   it("refuses a second run in the same folder, as busy", async () => {
@@ -462,108 +427,199 @@ describe("while a run's finish steps are running", () => {
     await settledForGood(started.id);
   });
 
-  it("remembers the owner's Stop: no hand-back, the results are kept, and the run is told about once", async () => {
-    plan.steps = [SLOW];
-    installHarness(2);
+  it("remembers the owner's Stop: the steps' results are kept, the run completes, and it is told about once", async () => {
+    plan.steps = [{ ...SLOW, command: `touch step-started; ${SLOW.command}` }, { ...FIXED, id: "custom-after", name: "After" }];
+    installHarness();
     const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
     await stepsRunning(started.id);
+    // Its command has started: a Stop before that starts none (runFinishSteps).
+    await vi.waitFor(() => expect(fs.existsSync(path.join(projectDir, "step-started"))).toBe(true), { timeout: 20_000, interval: 20 });
     lib.stopRun(started.id);
     const run = await settledForGood(started.id);
     expect(stdinLog()).toHaveLength(1);
-    expect(run.status).toBe("gave_up");
-    expect(run.finishSteps).toMatchObject({ verdict: "needs_owner", handedBack: false });
-    expect(run.finishSteps?.steps[0]).toMatchObject({ result: "fail" });
-    expect(run.progress.join("\n")).not.toContain("Handed back to the run");
+    expect(run.status).toBe("completed");
+    // The step that was running ran out; the one after it never started.
+    expect(run.finishSteps?.steps.map((s) => [s.id, s.result, s.reason])).toEqual([
+      ["custom-fixed", "fail", "it exited 1"],
+      ["custom-after", "not_judged", "the owner stopped the run first"],
+    ]);
     expect(announceCodingAgent).toHaveBeenCalledTimes(1);
   });
 });
 
-describe("the hand-back's other ways out", () => {
-  const SLOW: FinishStepPlan = { ...FIXED, command: `sleep 2; ${FIXED.command}` };
-  async function stepsRunning(id: string): Promise<void> {
-    await vi.waitFor(() => expect(lib.finishStepsRunning(id)).toBe(true), { timeout: 20_000, interval: 20 });
-  }
-
-  it("refused for want of a session: needs the owner with the hand-back unspent, and a later Resume still earns it", async () => {
-    // The first turn opens no session; the owner's Resume does, and the turn after the hand-back fixes it.
-    installHarness(3, `if [ "$COUNT" -eq 1 ]; then printf '%s\\n' '${RESULT}'; exit 0; fi`);
-    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
-    const first = await settledForGood(started.id);
-    expect(first.status).toBe("gave_up");
-    expect(first.sessionId).toBeNull();
-    expect(first.finishSteps).toMatchObject({ verdict: "needs_owner", handedBack: false });
-    expect(first.error).toContain("could not be handed back to the run");
-    expect(stdinLog()).toHaveLength(1);
-
-    announceCodingAgent.mockClear();
-    await lib.resumeRun(started.id);
-    const run = await settledForGood(started.id);
-    expect(run.status).toBe("completed");
-    const stdin = stdinLog();
-    expect(stdin).toHaveLength(3);
-    expect(stdin[2]).toContain("You said you were done, so the box ran the project's finish steps");
-    expect(run.finishSteps).toMatchObject({ verdict: "passed", handedBack: true });
-  });
-
-  it("refused under the local-only lock for a cloud run: needs the owner with the hand-back unspent", async () => {
-    plan.steps = [SLOW];
+describe("a record a restart left finishing", () => {
+  it("reconciles to completed, its steps not run yet not judged", async () => {
     installHarness();
     const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
-    await stepsRunning(started.id);
-    writeConfig({ ai_cloud_lock: true });
-    const run = await settledForGood(started.id);
-    writeConfig({});
-    expect(run.status).toBe("gave_up");
-    expect(run.finishSteps).toMatchObject({ verdict: "needs_owner", handedBack: false });
-    expect(stdinLog()).toHaveLength(1);
+    await settledForGood(started.id);
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    await lib._resetCodingAgentStateForTests();
+    const runs = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    // What the server left when it went mid-round: the first step done, the second still to run.
+    fs.writeFileSync(runsFile, JSON.stringify(runs.map((r) => (r.id === started.id ? {
+      ...r,
+      status: "finishing",
+      finishSteps: { verdict: "failed", checkedAt: 1, steps: [
+        { id: "custom-fixed", name: "Fixed file", command: FIXED.command, result: "fail", reason: "it exited 1", durationMs: 5, output: "" },
+        { id: "custom-after", name: "After", command: "true", result: "not_judged", reason: "not run yet", durationMs: 0, output: "" },
+      ] },
+    } : r))));
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    const run = lib.getRun(started.id)!;
+    expect(run.status).toBe("completed");
+    expect(run.finishSteps?.steps.map((s) => [s.result, s.reason])).toEqual([
+      ["fail", "it exited 1"],
+      ["not_judged", "not run: the web server restarted while the finish steps ran"],
+    ]);
+  });
+
+  it("parks it: acceptance checks its checker never started are marked unchecked, and it is told about once", async () => {
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner", acceptance: [{ text: "npm test passes", evidence: "test" }] });
+    await settledForGood(started.id);
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    await lib._resetCodingAgentStateForTests();
+    const runs = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    // Cut off in its finish steps: its checker never started, so its list still reads ready.
+    fs.writeFileSync(runsFile, JSON.stringify(runs
+      .filter((r) => r.acceptanceOf !== started.id)
+      .map((r) => (r.id === started.id ? {
+        ...r,
+        status: "finishing",
+        acceptance: { ...(r.acceptance as Record<string, unknown>), state: "ready", rounds: 0, checkerRunId: null, checkedAt: null, results: [] },
+        finishSteps: { verdict: "passed", checkedAt: 1, steps: [{ id: "custom-fixed", name: "Fixed file", command: FIXED.command, result: "not_judged", reason: "not run yet", durationMs: 0, output: "" }] },
+      } : r))));
+    await lib._resetCodingAgentStateForTests();
+    announceCodingAgent.mockClear();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    await vi.waitFor(() => {
+      const run = lib.getRun(started.id)!;
+      expect(run.status).toBe("completed");
+      expect(run.acceptance).toMatchObject({ state: "unchecked", note: expect.stringContaining("restarted while its finish steps ran") });
+      expect(announceCodingAgent).toHaveBeenCalledTimes(1);
+    }, { timeout: 20_000, interval: 50 });
+    // No checker was made for it after the restart: unchecked is the answer.
+    expect(lib.listRuns().filter((r) => r.acceptanceOf === started.id)).toHaveLength(0);
+  });
+
+  it("keeps the owner's Stop from before the restart: nothing is opened, its checks read stopped first", async () => {
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner", acceptance: [{ text: "npm test passes", evidence: "test" }] });
+    await settledForGood(started.id);
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    await lib._resetCodingAgentStateForTests();
+    const runs = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    fs.writeFileSync(runsFile, JSON.stringify(runs
+      .filter((r) => r.acceptanceOf !== started.id)
+      .map((r) => (r.id === started.id ? {
+        ...r,
+        status: "finishing",
+        progress: [...(r.progress as string[]), "Stop requested"],
+        acceptance: { ...(r.acceptance as Record<string, unknown>), state: "ready", rounds: 0, checkerRunId: null, checkedAt: null, results: [] },
+        finishSteps: { verdict: "passed", checkedAt: 1, steps: [{ id: "custom-fixed", name: "Fixed file", command: FIXED.command, result: "not_judged", reason: "not run yet", durationMs: 0, output: "" }] },
+      } : r))));
+    await lib._resetCodingAgentStateForTests();
+    openPullRequest.mockClear();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance).toMatchObject({ state: "unchecked", note: expect.stringContaining("stopped first") }), { timeout: 20_000, interval: 50 });
+    expect(lib.getRun(started.id)?.status).toBe("completed");
+    expect(openPullRequest).not.toHaveBeenCalled();
+  });
+});
+
+describe("a run in a copy of its own that a restart cut off in its finish steps", () => {
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } }).trim();
+  let gitProject: string;
+
+  beforeEach(() => {
+    const projects = path.join(base, "home", "Projects");
+    gitProject = path.join(projects, "alpha");
+    fs.mkdirSync(gitProject, { recursive: true });
+    fs.writeFileSync(path.join(gitProject, "README.md"), "# alpha\n");
+    git(gitProject, "init", "--quiet", "-b", "main");
+    git(gitProject, "add", "-A");
+    git(gitProject, "commit", "--quiet", "-m", "first");
+    // Pull requests on: an auto-opened one is `opening` while the steps run.
+    writeConfig({ coding_agent_default_directory: projects, coding_agent_auto_pr: true });
+  });
+
+  /** What the server left when it went mid-round: the run's work committed on its branch, its copy there, a step not run yet, its pull request still opening. */
+  async function cutInFinishing(): Promise<string> {
+    installHarness();
+    const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+    await settledForGood(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.worktree?.removed).toBe(true), { timeout: 20_000 });
+    const wt = lib.getRun(started.id)!.worktree!;
+    git(gitProject, "worktree", "add", "-q", "-B", wt.branch, wt.path, wt.base);
+    fs.writeFileSync(path.join(wt.path, "work.txt"), "x\n");
+    git(wt.path, "add", "-A");
+    git(wt.path, "commit", "-qm", "work");
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    await lib._resetCodingAgentStateForTests();
+    const runs = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    fs.writeFileSync(runsFile, JSON.stringify(runs.map((r) => (r.id === started.id ? {
+      ...r,
+      status: "finishing",
+      worktree: { ...(r.worktree as Record<string, unknown>), removed: false, branchRemoved: false, result: null },
+      pr: { ...(r.pr as Record<string, unknown>), phase: "opening", detail: null, endedAt: null },
+      finishSteps: { verdict: "passed", checkedAt: 1, steps: [{ id: "custom-fixed", name: "Fixed file", command: FIXED.command, result: "not_judged", reason: "not run yet", durationMs: 0, output: "" }] },
+    } : r))));
+    await lib._resetCodingAgentStateForTests();
+    announceCodingAgent.mockClear();
+    openPullRequest.mockClear();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    return started.id;
+  }
+
+  it("leaves the branch unmerged and opens no pull request: parked like a Stop, with its own reason, told about once", async () => {
+    const id = await cutInFinishing();
+    await lib.reconcileAfterRestart();
+    // Settled unopened at boot, before the startup pull-request watch could look.
+    expect(lib.getRun(id)?.pr).toMatchObject({ phase: "failed", detail: expect.stringContaining("web server restarted while the finish steps ran, so no pull request was opened") });
+    await vi.waitFor(() => expect(lib.getRun(id)?.worktree).toMatchObject({ removed: true, result: { kind: "unmerged", reason: "stopped", detail: expect.stringContaining("web server restarted while its finish steps ran") } }), { timeout: 20_000, interval: 50 });
+    const run = lib.getRun(id)!;
+    expect(run.status).toBe("completed");
+    expect(run.finishSteps?.steps[0]).toMatchObject({ result: "not_judged", reason: "not run: the web server restarted while the finish steps ran" });
+    expect(openPullRequest).not.toHaveBeenCalled();
+    expect(() => git(gitProject, "show", "main:work.txt")).toThrow();
+    expect(git(gitProject, "show", `${run.worktree!.branch}:work.txt`)).toBe("x");
     expect(announceCodingAgent).toHaveBeenCalledTimes(1);
   });
 
-  it("a hand-back whose spawn fails settles once, is told about once and lets the queued run start — which waited while the steps held the slot", async () => {
-    writeConfig({ coding_agent_max_parallel_runs: 1 });
-    plan.steps = [SLOW];
-    installHarness();
-    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
-    await stepsRunning(started.id);
-    // The steps hold the run's slot: the next start is queued, not run beside them.
-    const queued = await lib.startOrQueueRun({ task: "the next one", projectId: "site", source: "owner" });
-    expect(queued.queued).toBe(true);
-    plan.steps = [];
-    spawnFault.once = true;
-    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("failed"), { timeout: 20_000 });
-    const run = lib.getRun(started.id)!;
-    expect(run.error).toContain("the spawn could not be prepared");
-    expect(run.progress.join("\n")).toContain("Finished: failed");
-    // The queue's next run starts once the slot is free, and settles on its own.
-    await vi.waitFor(() => expect(lib.getRun(queued.run.id)?.status).toBe("completed"), { timeout: 25_000 });
-    const told = announceCodingAgent.mock.calls.map((c) => (c[0] as { id?: string }).id);
-    expect(told.filter((id) => id === started.id)).toHaveLength(1);
-    expect(stdinLog()).toHaveLength(2);
+  it("holds its copy until the cut-off scopes are known stopped: Remove copy is busy, and a Stop meanwhile is remembered", async () => {
+    let confirm: (ok: boolean) => void = () => {};
+    stopFinishStepScopes.mockImplementation(() => new Promise<boolean>((resolve) => { confirm = resolve; }));
+    const id = await cutInFinishing();
+    await lib.reconcileAfterRestart();
+    await vi.waitFor(() => expect(stopFinishStepScopes).toHaveBeenCalledWith(id));
+    expect(lib.getRun(id)?.status).toBe("completed");
+    await expect(lib.removeRunWorktreeFor(id)).rejects.toMatchObject({ kind: "busy" });
+    lib.stopRun(id);
+    expect(lib.getRun(id)?.progress).toContain("Stop requested");
+    expect(fs.existsSync(lib.getRun(id)!.worktree!.path)).toBe(true);
+    confirm(true);
+    await vi.waitFor(() => expect(lib.getRun(id)?.worktree).toMatchObject({ removed: true, result: { kind: "unmerged", detail: expect.stringContaining("stopped before it finished") } }), { timeout: 20_000, interval: 50 });
+    expect(openPullRequest).not.toHaveBeenCalled();
+    expect(() => git(gitProject, "show", "main:work.txt")).toThrow();
   });
 
-  it("gives the fix round back when the hand-back's launch fails: no fix ran, so none of the cap is spent (TASK-3448)", async () => {
-    plan.steps = [SLOW];
-    installHarness();
-    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
-    await stepsRunning(started.id);
-    spawnFault.once = true;
-    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("failed"), { timeout: 20_000 });
-    const run = lib.getRun(started.id)!;
-    expect(run.fixRounds ?? null).toBeNull();
-    expect(run.progress.join("\n")).not.toContain("Fix round");
-  });
-
-  it("an owner's Resume of a run that needs them carries the failing steps' output to it", async () => {
-    installHarness(3);
-    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
-    expect((await settledForGood(started.id)).status).toBe("gave_up");
-    announceCodingAgent.mockClear();
-    await lib.resumeRun(started.id);
-    const run = await settledForGood(started.id);
-    expect(run.status).toBe("completed");
-    const stdin = stdinLog();
-    expect(stdin).toHaveLength(3);
-    expect(stdin[2]).toContain("The owner resumed this run. When it last finished, the box ran the project's finish steps and these still failed:");
-    expect(stdin[2]).toContain("fixed.txt is missing");
+  it("keeps and holds its copy when systemd cannot confirm the scopes stopped", async () => {
+    stopFinishStepScopes.mockResolvedValue(false);
+    const id = await cutInFinishing();
+    await lib.reconcileAfterRestart();
+    await vi.waitFor(() => expect(lib.getRun(id)?.worktree?.result).toMatchObject({ kind: "unmerged", detail: expect.stringContaining("web server restarted") }), { timeout: 20_000, interval: 50 });
+    await expect(lib.removeRunWorktreeFor(id)).rejects.toMatchObject({ kind: "busy" });
+    expect(lib.getRun(id)?.worktree?.removed).toBe(false);
+    expect(fs.existsSync(lib.getRun(id)!.worktree!.path)).toBe(true);
+    expect(() => git(gitProject, "show", "main:work.txt")).toThrow();
+    expect(announceCodingAgent).toHaveBeenCalledTimes(1);
   });
 });

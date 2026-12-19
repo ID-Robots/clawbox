@@ -618,6 +618,27 @@ describe("the fix-round cap and the review bots (TASK-3448)", () => {
     expect(saved.get(lib.CODING_AGENT_REVIEW_BOTS_CONFIG_KEY)).toEqual(["sourcery-ai"]);
   });
 
+  it("re-checks an assistant's acceptance size in the same queue: an owner's lower size is not undone by an older, higher one (TASK-3451)", async () => {
+    const lib = await import("@/lib/coding-agent");
+    const seam = await import("@/lib/coding-settings-patch");
+    const saved = new Map<string, unknown>([[lib.CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY, 5]]);
+    configGet.mockImplementation(async (k: string) => saved.get(k));
+    // A slow store: without the queue the assistant's write lands after the owner's and wins.
+    configSet.mockImplementation(async (k: string, v: unknown) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      saved.set(k, v);
+    });
+    // The assistant's lower size, checked while 5 was stored.
+    const checked = await seam.checkCodingSettingsPatch({ acceptanceMinFiles: 4 }, []);
+    expect(checked.ok).toBe(true);
+    if (!checked.ok) return;
+    const ownerLower = lib.setAcceptanceMinFiles(2);
+    const assistant = seam.applyCodingSettingsPatch(checked.patch, "assistant").then(() => null, (err: unknown) => err);
+    await ownerLower;
+    expect(await assistant).toMatchObject({ kind: "invalid", message: expect.stringContaining("is the owner's alone") });
+    expect(saved.get(lib.CODING_AGENT_ACCEPTANCE_MIN_FILES_CONFIG_KEY)).toBe(2);
+  });
+
   it("puts all of it on the status, and on the reset list", async () => {
     const lib = await import("@/lib/coding-agent");
     store({ [lib.CODING_AGENT_REVIEW_BOTS_CONFIG_KEY]: [], [lib.CODING_AGENT_REVIEW_ROUNDS_BY_PROJECT_CONFIG_KEY]: { shop: 5 } });

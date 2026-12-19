@@ -13,6 +13,7 @@ import {
 import { notifyMemoryShardChanged } from "@/lib/ui-events";
 import type { LocalEmbeddingModelId } from "@/lib/embed-runtime-ids";
 import { unavailableReasonKey } from "@/lib/local-embedding-client";
+import { localEmbeddingOffered } from "@/lib/local-embedding-gating";
 import { formatBytes } from "@/lib/format-bytes";
 import StatusMessage from "./StatusMessage";
 import { CARD, SEGMENT_OFF, SEGMENT_ON, SEGMENTED_TRACK } from "./coding-agent-ui";
@@ -38,6 +39,10 @@ import { CARD, SEGMENT_OFF, SEGMENT_ON, SEGMENTED_TRACK } from "./coding-agent-u
  * so an owner can go straight to the 4B instead of downloading the 0.6B, being
  * indexed with it, and switching again. Choosing there only remembers the
  * pick; pressing "On this box" downloads it when it is not here and switches.
+ *
+ * On a cloud VM there is no "On this box" (TASK-3413): it has no engine to run
+ * a model of its own, the routes refuse every model there (`cloud_vm`), and
+ * the card says so in one line instead of offering a download.
  */
 
 type Phase = "idle" | "downloading" | "switching" | "switched";
@@ -78,6 +83,8 @@ export default function MemoryShardEmbedderCard() {
   // An older server, or a read that failed: there is no choice to draw.
   if (!status) return null;
   const busy = phase === "downloading" || phase === "switching";
+  // False on a cloud VM: no model on the box is offered at all.
+  const localOffered = localEmbeddingOffered(status.localModels);
   // On the cloud the picker is a choice made ahead of the switch, so it is
   // drawn only where there IS a choice: a Jetson runs one model, and its
   // owner has nothing to pick. A pick that is no longer on offer (the GPU
@@ -85,11 +92,12 @@ export default function MemoryShardEmbedderCard() {
   const runnable = status.localModels.filter((m) => m.available || m.active);
   const pickAhead = status.source === "cloud" && runnable.length > 1;
   const picked = pick !== null && runnable.some((m) => m.id === pick) ? pick : status.localModel;
-  const showPicker = status.localModels.length > 1 && (status.source === "local" || pickAhead);
+  const showPicker = localOffered && status.localModels.length > 1 && (status.source === "local" || pickAhead);
 
   const choose = async (next: EmbeddingSource, model?: LocalEmbeddingModelId) => {
     const modelChange = next === "local" && model !== undefined && model !== status.localModel;
     if (busy || (next === status.source && !modelChange)) return;
+    if (next === "local" && !localOffered) return;
     setError(null);
     setDetail(null);
     try {
@@ -191,7 +199,7 @@ export default function MemoryShardEmbedderCard() {
       <p className="text-[11px] text-[var(--text-muted)] mt-1 leading-relaxed">{t("clawkeep.memory.embedder.hint")}</p>
 
       <div className={`${SEGMENTED_TRACK} mt-3`} role="radiogroup" aria-label={t("clawkeep.memory.embedder.title")}>
-        {(["cloud", "local"] as const).map((option) => {
+        {(localOffered ? (["cloud", "local"] as const) : (["cloud"] as const)).map((option) => {
           // Moving ONTO the cloud needs it to be on offer here; a box already
           // on it can always be taken back to the model on this box. The rule
           // itself is shared with the wizard's step 3, which had its own copy.
@@ -215,9 +223,16 @@ export default function MemoryShardEmbedderCard() {
 
       {!pickAhead && picker}
 
-      <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="memory-shard-embedder-hint">
-        {t(status.source === "cloud" ? "clawkeep.memory.embedder.cloudHint" : "clawkeep.memory.embedder.localHint")}
-      </p>
+      {(localOffered || status.source === "cloud") && (
+        <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="memory-shard-embedder-hint">
+          {t(status.source === "cloud" ? "clawkeep.memory.embedder.cloudHint" : "clawkeep.memory.embedder.localHint")}
+        </p>
+      )}
+      {!localOffered && (
+        <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="memory-shard-embedder-local-not-offered">
+          {t("localModels.embed.unavailable.cloudVm")}
+        </p>
+      )}
       {pickAhead && picker}
       {/* This branch is unreachable against any server on this branch — the
           route hard-codes `cloudSupported: true` since 2026-09-18 — and is kept
