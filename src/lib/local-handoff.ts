@@ -304,19 +304,35 @@ async function holdsFiles(folder: string): Promise<boolean> {
 /**
  * The files and folders that exist which a task names by path, absolute or `~/…` (the account's home):
  * quoted whole, spaces and all, and unquoted with the rest of its line up to each later space or comma, kept
- * exactly as written (`~/Private Documents/pay  roll.csv`), each length that exists.
+ * exactly as written (`~/Private Documents/pay  roll.csv`) and with its runs of spaces made one, each length
+ * that exists. A longer one is looked for only while its folder (up to its last `/`) exists, so the work grows
+ * with the task's length, not its square.
  */
 async function pathsNamedInTask(task: string): Promise<string[]> {
   const home = os.homedir();
+  const resolve = (raw: string) => path.resolve(/* turbopackIgnore: true */ raw.startsWith("~/") ? path.join(home, raw.slice(2)) : raw);
+  const folders = new Map<string, Promise<boolean>>();
+  const inFolder = (raw: string) => {
+    const folder = resolve(raw.slice(0, raw.lastIndexOf("/") + 1));
+    if (!folders.has(folder)) folders.set(folder, fs.promises.stat(/* turbopackIgnore: true */ folder).then((s) => s.isDirectory(), () => false));
+    return folders.get(folder)!;
+  };
   const raws = [...task.matchAll(/(["'`])((?:~\/|\/)[^"'`\n]+?)\1/g)].map((m) => m[2]);
   for (const m of task.matchAll(/(?:~\/|\/)[^\s"'`<>()[\]{},;]+/g)) {
     const line = task.slice(m.index ?? 0).split("\n")[0];
     const ends = new Set([m[0].length, ...[...line.matchAll(/\s+|["'`<>()[\]{},;]/g)].map((w) => w.index ?? 0), line.length]);
-    for (const end of ends) if (end >= m[0].length) raws.push(line.slice(0, end));
+    for (const end of ends) {
+      if (end < m[0].length) continue;
+      const forms = [...new Set([line.slice(0, end), line.slice(0, end).replace(/ {2,}/g, " ")])];
+      const alive = [];
+      for (const form of forms) if (await inFolder(form)) alive.push(form);
+      if (!alive.length) break;
+      raws.push(...alive);
+    }
   }
   const found = new Set<string>();
-  for (const raw of raws) {
-    const candidate = path.resolve(/* turbopackIgnore: true */ raw.startsWith("~/") ? path.join(home, raw.slice(2)) : raw).replace(/[.:!?]+$/, "");
+  for (const raw of new Set(raws)) {
+    const candidate = resolve(raw).replace(/[.:!?]+$/, "");
     const stat = await fs.promises.stat(/* turbopackIgnore: true */ candidate).catch(() => null);
     if (stat?.isFile() || stat?.isDirectory()) found.add(candidate);
   }

@@ -532,6 +532,37 @@ describe("the owner's say before a local turn's files go to a cloud model (TASK-
     }
   });
 
+  it("asks for a file with one space in its name that the task types with two", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "handoff-home-"));
+    const savedHome = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      fs.writeFileSync(path.join(home, "pay roll.csv"), "id,name\n");
+      const fresh = path.join(coding.base, "summary");
+      fs.mkdirSync(fresh);
+      expect(await holdForOwner({ task: "Analyze ~/pay  roll.csv and chart it", directory: fresh, provider: "clawbox-ai" })).toMatchObject({ code: "owner_confirm" });
+    } finally {
+      if (savedHome === undefined) delete process.env.HOME;
+      else process.env.HOME = savedHome;
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("looks a long one-line task's paths up in a bounded number of steps", async () => {
+    const fresh = path.join(coding.base, "summary");
+    fs.mkdirSync(fresh);
+    const stat = vi.spyOn(fs.promises, "stat");
+    try {
+      for (const task of ["a/b ".repeat(1000), "/x ".repeat(1333)]) {
+        stat.mockClear();
+        expect(await holdForOwner({ task, directory: fresh, provider: "clawbox-ai" })).toBeNull();
+        expect(stat.mock.calls.length).toBeLessThan(3000);
+      }
+    } finally {
+      stat.mockRestore();
+    }
+  });
+
   it("starts the approved run for the chat that asked, as the route does", async () => {
     fs.writeFileSync(path.join(coding.base, "payroll-2026", "employees.csv"), "id,name\n");
     const origin = { harness: "openclaw", key: null, at: 1, sole: true };
