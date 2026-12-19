@@ -826,6 +826,14 @@ function launchTeam(board: TeamBoard, resumed = false): void {
  * every notice: one that does not arrive changes nothing on the board.
  */
 function announceTeamSettled(board: TeamBoard): void {
+  // The team's step on the progress card of the chat that delegated it, ticked
+  // by the box once the team is done and its work landed (TASK-3662).
+  if (board.originSessionKey) {
+    const completed = board.status === "done" && !board.unlanded;
+    void import("@/lib/coding-run-progress-card")
+      .then(({ tickDelegatedStepOnCard }) => tickDelegatedStepOnCard({ ids: [board.id], originSessionKey: board.originSessionKey, startedAt: board.createdAt, completed }))
+      .catch(() => { /* logged inside; a card left as it was is the assistant's to move */ });
+  }
   if (!board.singleRun || board.unlanded) {
     void announceCodingTeam(board).catch((err: unknown) => {
       console.error("[coding-team] notice failed:", err instanceof Error ? err.message : err);
