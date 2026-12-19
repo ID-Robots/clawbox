@@ -327,8 +327,9 @@ export const TURN_NOTE_PARAM = "turn_note";
  */
 export function withTurnNote(toolName, params, call) {
   if (!codingRunTask(toolName, params)) return null;
-  if (typeof params.task === "string") return { ...params, [TURN_NOTE_PARAM]: call };
-  return { ...params, args: { ...params.args, [TURN_NOTE_PARAM]: call } };
+  // Both places a dispatcher may read the tool's fields from: no id the model wrote survives in either.
+  const nested = params.args && typeof params.args === "object" && !Array.isArray(params.args);
+  return { ...params, [TURN_NOTE_PARAM]: call, ...(nested ? { args: { ...params.args, [TURN_NOTE_PARAM]: call } } : {}) };
 }
 
 /**

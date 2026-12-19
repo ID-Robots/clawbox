@@ -338,7 +338,10 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     // Through Tool Search's dispatcher, beside the task under `args`.
     const nested = await handlers.before_tool_call({ toolName: "tool_call", params: { id: "clawbox__coding_agent_run", args: { task: TASK, turn_note: "8899aabbccddeeff" } } }, { runId: "r3" });
     const second = names().find((n) => n !== first)!;
-    expect(nested).toEqual({ params: { id: "clawbox__coding_agent_run", args: { task: TASK, turn_note: second.split(".")[1] } } });
+    expect(nested).toEqual({ params: { id: "clawbox__coding_agent_run", turn_note: second.split(".")[1], args: { task: TASK, turn_note: second.split(".")[1] } } });
+    // A model id beside the task's other place is replaced too.
+    expect(withTurnNote("dispatch_action", { id: "clawbox__coding_agent_run", task: TASK, args: { turn_note: "8899aabbccddeeff" } }, "0011223344556677"))
+      .toEqual({ id: "clawbox__coding_agent_run", task: TASK, turn_note: "0011223344556677", args: { turn_note: "0011223344556677" } });
     expect(withTurnNote("clawbox__webapp_create", { task: TASK }, "0011223344556677")).toBeNull();
   });
 

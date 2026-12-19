@@ -558,21 +558,24 @@ d("Hermes clawbox_local_lean middleware — which model asked for a coding run (
       [
         "from clawbox_local_lean.local_lean import coding_runs",
         "t = stdin",
-        "ids = iter(['0000000000000001', '0000000000000002', '0000000000000003', '0000000000000004'])",
+        "ids = iter(['0000000000000001', '0000000000000002', '0000000000000003', '0000000000000004', '0000000000000005'])",
         "answers = [",
         "  {'choices': [{'message': {'tool_calls': [{'function': {'name': 'mcp__clawbox__coding_agent_run', 'arguments': json.dumps({'task': t, 'turn_note': '8899aabbccddeeff'})}}]}}]},",
         "  {'choices': [{'message': {'tool_calls': [{'function': {'name': 'tool_call', 'arguments': json.dumps({'calls': [{'name': 'mcp__clawbox__coding_agent_run', 'arguments': json.dumps({'task': t})}]})}}]}}]},",
         "  {'content': [{'type': 'tool_use', 'name': 'mcp__clawbox__coding_agent_run', 'input': {'task': t, 'turn_note': '8899aabbccddeeff'}}]},",
         "  {'output': [{'type': 'function_call', 'name': 'mcp_clawbox_coding_agent_run', 'arguments': json.dumps({'task': t})}]},",
         "  {'choices': [{'message': {'tool_calls': [{'function': {'name': 'mcp__clawbox__webapp_create', 'arguments': json.dumps({'task': t})}}]}}]},",
+        "  {'content': [{'type': 'tool_use', 'name': 'mcp__clawbox__coding_agent_run', 'input': {'task': '\\x1c', 'turn_note': '8899aabbccddeeff'}}]},",
         "]",
         "runs = [r for a in answers for r in coding_runs(a, lambda: next(ids))]",
         "print(json.dumps({'runs': runs, 'answers': answers}))",
       ].join("\n"),
       TASK,
     );
-    expect(out.runs).toEqual([[TASK, "0000000000000001"], [TASK, "0000000000000002"], [TASK, "0000000000000003"], [TASK, "0000000000000004"]]);
-    const [direct, bridged, anthropic, responses, other] = out.answers as Array<Record<string, any>>;
+    // A task JavaScript's trim keeps (the route accepts it) is stamped too, though Python's strip() would empty it.
+    expect(out.runs).toEqual([[TASK, "0000000000000001"], [TASK, "0000000000000002"], [TASK, "0000000000000003"], [TASK, "0000000000000004"], ["\x1c", "0000000000000005"]]);
+    const [direct, bridged, anthropic, responses, other, control] = out.answers as Array<Record<string, any>>;
+    expect(control.content[0].input.turn_note).toBe("0000000000000005");
     expect(JSON.parse(direct.choices[0].message.tool_calls[0].function.arguments)).toEqual({ task: TASK, turn_note: "0000000000000001" });
     const inner = JSON.parse(bridged.choices[0].message.tool_calls[0].function.arguments).calls[0];
     expect(inner.name).toBe("mcp__clawbox__coding_agent_run");

@@ -488,7 +488,8 @@ def _args_dict(arguments: Any) -> Optional[dict]:
 def _task_of(arguments: Any) -> Optional[str]:
     arguments = _args_dict(arguments)
     task = arguments.get("task") if arguments is not None else None
-    return task if isinstance(task, str) and task.strip() else None
+    # Empty as the run route reads it (JavaScript's trim): a task it accepts is always one this stamps.
+    return task if isinstance(task, str) and task.strip(_JS_TRIM) else None
 
 
 def _as_given(arguments: Any, value: dict) -> Any:
