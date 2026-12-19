@@ -301,19 +301,18 @@ async function holdsFiles(folder: string): Promise<boolean> {
   }
 }
 
-/** How many words after a path's first one a name with spaces in it is looked for (`~/Private Documents/pay roll.csv`). */
-const PATH_WORDS = 6;
-
 /**
  * The files and folders that exist which a task names by path, absolute or `~/…` (the account's home):
- * quoted whole, spaces and all, and unquoted with the words that follow it, each length that exists.
+ * quoted whole, spaces and all, and unquoted with the rest of its line up to each later space or comma, kept
+ * exactly as written (`~/Private Documents/pay  roll.csv`), each length that exists.
  */
 async function pathsNamedInTask(task: string): Promise<string[]> {
   const home = os.homedir();
   const raws = [...task.matchAll(/(["'`])((?:~\/|\/)[^"'`\n]+?)\1/g)].map((m) => m[2]);
   for (const m of task.matchAll(/(?:~\/|\/)[^\s"'`<>()[\]{},;]+/g)) {
-    const words = [m[0], ...(task.slice((m.index ?? 0) + m[0].length).match(/^(?: +[^\s"'`<>()[\]{},;]+)+/)?.[0].trim().split(/ +/) ?? [])];
-    for (let n = 1; n <= Math.min(words.length, PATH_WORDS + 1); n += 1) raws.push(words.slice(0, n).join(" "));
+    const line = task.slice(m.index ?? 0).split("\n")[0];
+    const ends = new Set([m[0].length, ...[...line.matchAll(/\s+|["'`<>()[\]{},;]/g)].map((w) => w.index ?? 0), line.length]);
+    for (const end of ends) if (end >= m[0].length) raws.push(line.slice(0, end));
   }
   const found = new Set<string>();
   for (const raw of raws) {

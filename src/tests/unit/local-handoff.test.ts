@@ -507,6 +507,31 @@ describe("the owner's say before a local turn's files go to a cloud model (TASK-
     }
   });
 
+  it("asks for an unquoted path with consecutive spaces in it, or with many words", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "handoff-home-"));
+    const savedHome = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      fs.writeFileSync(path.join(home, "payroll  2026.csv"), "id,name\n");
+      fs.writeFileSync(path.join(home, "the payroll of the whole team in 2026.csv"), "id,name\n");
+      const fresh = path.join(coding.base, "summary");
+      fs.mkdirSync(fresh);
+      const tasks = [
+        "Analyze ~/payroll  2026.csv and chart it",
+        `Analyze ${home}/the payroll of the whole team in 2026.csv, then chart it`,
+      ];
+      for (const task of tasks) {
+        expect(await holdForOwner({ task, directory: fresh, provider: "clawbox-ai" }), task).toMatchObject({ code: "owner_confirm" });
+        await approval.resolvePowerApproval(approval.pendingPowerApproval()!.id, "coding_handoff", false);
+        delete (globalThis as typeof globalThis & { [key: symbol]: { deniedAt?: number } })[Symbol.for("clawbox.power-approval")].deniedAt;
+      }
+    } finally {
+      if (savedHome === undefined) delete process.env.HOME;
+      else process.env.HOME = savedHome;
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("starts the approved run for the chat that asked, as the route does", async () => {
     fs.writeFileSync(path.join(coding.base, "payroll-2026", "employees.csv"), "id,name\n");
     const origin = { harness: "openclaw", key: null, at: 1, sole: true };
