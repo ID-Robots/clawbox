@@ -326,9 +326,11 @@ export default function AgentSpendCard() {
     const shown = shownRuntime.current;
     const held = capsRuntime.current;
     const editorOnScreen = editorMounted && shown === editedOn && held === editedOn;
+    // Every save outdates the caps reads already sent, whichever runtime it
+    // went to: one of them can answer that runtime's caps from before it.
+    capsGen.current += 1;
     // What the box holds now for the runtime on screen, whichever editor sent it.
     if (next.runtime === shown) {
-      capsGen.current += 1;
       capsRuntime.current = next.runtime;
       setCaps(next);
     }

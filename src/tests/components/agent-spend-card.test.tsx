@@ -141,7 +141,7 @@ describe("AgentSpendCard", () => {
     const caps = await screen.findByTestId("agent-spend-caps-main");
     fireEvent.change(within(caps).getByTestId("agent-spend-cap-dailyUsd"), { target: { value: "2" } });
     fireEvent.change(within(caps).getByTestId("agent-spend-cap-dailyCredits"), { target: { value: "" } });
-    fireEvent.click(within(caps).getByTestId("agent-spend-caps-save-main"));
+    fireEvent.click(within(caps).getByRole("button", { name: "Save caps" }));
     await waitFor(() => expect(within(caps).getByRole("status")).toHaveTextContent("Caps saved."));
     const put = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === "PUT");
     expect(JSON.parse(String((put![1] as RequestInit).body))).toEqual({
@@ -158,7 +158,7 @@ describe("AgentSpendCard", () => {
     render(<AgentSpendCard />);
     const caps = await screen.findByTestId("agent-spend-caps-main");
     fireEvent.change(within(caps).getByTestId("agent-spend-cap-dailyUsd"), { target: { value: "2" } });
-    fireEvent.click(within(caps).getByTestId("agent-spend-caps-save-main"));
+    fireEvent.click(within(caps).getByRole("button", { name: "Save caps" }));
     await waitFor(() => expect(within(caps).getByTestId("agent-spend-cap-monthlyUsd")).toBeDisabled());
     finish(new Response(JSON.stringify({ ...CAPS, caps: { main: { ...CAPS.caps.main, dailyUsd: 2 } }, checks: {} })));
     await waitFor(() => expect(within(caps).getByRole("status")).toHaveTextContent("Caps saved."));
@@ -182,7 +182,7 @@ describe("AgentSpendCard", () => {
       vi.advanceTimersByTime(60_000);
       await waitFor(() => expect(gets).toBe(2));
       fireEvent.change(within(caps).getByTestId("agent-spend-cap-dailyUsd"), { target: { value: "2" } });
-      fireEvent.click(within(caps).getByTestId("agent-spend-caps-save-main"));
+      fireEvent.click(within(caps).getByRole("button", { name: "Save caps" }));
       await waitFor(() => expect(within(caps).getByRole("status")).toHaveTextContent("Caps saved."));
       // The poll answers late, with the caps from before the save.
       polled(new Response(JSON.stringify(CAPS)));
@@ -209,7 +209,7 @@ describe("AgentSpendCard", () => {
     render(<AgentSpendCard />);
     const caps = await screen.findByTestId("agent-spend-caps-main");
     fireEvent.change(within(caps).getByTestId("agent-spend-cap-dailyUsd"), { target: { value: "2" } });
-    fireEvent.click(within(caps).getByTestId("agent-spend-caps-save-main"));
+    fireEvent.click(within(caps).getByRole("button", { name: "Save caps" }));
     const status = await within(caps).findByRole("status");
     await waitFor(() => expect(status).toHaveTextContent(
       "These caps were saved to Hermes, not to OpenClaw shown here: the active agent runtime changed. Reload Settings and check the caps.",
@@ -217,7 +217,7 @@ describe("AgentSpendCard", () => {
     expect(status).toHaveClass("text-red-400");
     expect(status).not.toHaveTextContent("Caps saved.");
     // The editor that saved is on screen and says it: the card does not repeat it.
-    expect(screen.queryByTestId("agent-spend-saved-after-switch")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("status")).toEqual([status]);
   });
 
   it("does not show one runtime's caps under another runtime's spend", async () => {
@@ -248,7 +248,7 @@ describe("AgentSpendCard", () => {
       render(<AgentSpendCard />);
       const caps = await screen.findByTestId("agent-spend-caps-main");
       fireEvent.change(within(caps).getByTestId("agent-spend-cap-dailyUsd"), { target: { value: "2" } });
-      fireEvent.click(within(caps).getByTestId("agent-spend-caps-save-main"));
+      fireEvent.click(within(caps).getByRole("button", { name: "Save caps" }));
       // The runtime switches while the save runs: the card now shows Hermes and its caps.
       runtime = "hermes";
       vi.advanceTimersByTime(60_000);
@@ -285,23 +285,25 @@ describe("AgentSpendCard", () => {
       render(<AgentSpendCard />);
       const caps = await screen.findByTestId("agent-spend-caps-main");
       fireEvent.change(within(caps).getByTestId("agent-spend-cap-dailyUsd"), { target: { value: "2" } });
-      fireEvent.click(within(caps).getByTestId("agent-spend-caps-save-main"));
+      fireEvent.click(within(caps).getByRole("button", { name: "Save caps" }));
       runtime = "hermes";
       vi.advanceTimersByTime(60_000);
       await waitFor(() => expect(screen.getByTestId("agent-spend-runtime")).toHaveAttribute("data-runtime", "hermes"));
       await waitFor(() => expect(within(screen.getByTestId("agent-spend-caps-main")).getByTestId("agent-spend-cap-dailyUsd")).toHaveValue(5));
       // The editor that sent the save is gone; the PUT still saved the caps.
       finish(new Response(JSON.stringify({ ok: true, runtime: savedTo, caps: { main: { ...CAPS.caps.main, dailyUsd: 2 } }, checks: {} })));
-      const notice = await screen.findByTestId("agent-spend-saved-after-switch");
+      // The card's own status line: the new editor has said nothing.
+      const notice = await screen.findByRole("status");
       expect(notice).toHaveTextContent(
         `The caps you entered for agent “main” under OpenClaw were ${where}. The active agent runtime changed during the save; this card now shows Hermes.`,
       );
-      expect(within(screen.getByTestId("agent-spend-caps-main")).getByTestId("agent-spend-cap-dailyUsd")).toHaveValue(hermesDaily);
+      // The editor takes new caps in an effect after the render that shows the notice.
+      await waitFor(() => expect(within(screen.getByTestId("agent-spend-caps-main")).getByTestId("agent-spend-cap-dailyUsd")).toHaveValue(hermesDaily));
       // Back on OpenClaw, the card no longer says it shows Hermes.
       runtime = "openclaw";
       vi.advanceTimersByTime(60_000);
       await waitFor(() => expect(screen.getByTestId("agent-spend-runtime")).toHaveAttribute("data-runtime", "openclaw"));
-      expect(screen.queryByTestId("agent-spend-saved-after-switch")).not.toBeInTheDocument();
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -327,7 +329,7 @@ describe("AgentSpendCard", () => {
       render(<AgentSpendCard />);
       const caps = await screen.findByTestId("agent-spend-caps-main");
       fireEvent.change(within(caps).getByTestId("agent-spend-cap-dailyUsd"), { target: { value: "2" } });
-      fireEvent.click(within(caps).getByTestId("agent-spend-caps-save-main"));
+      fireEvent.click(within(caps).getByRole("button", { name: "Save caps" }));
       // Away to Hermes and back to OpenClaw while the save runs: a new OpenClaw editor.
       runtime = "hermes";
       vi.advanceTimersByTime(60_000);
@@ -341,11 +343,11 @@ describe("AgentSpendCard", () => {
       await waitFor(() => expect(dailyCap()).toHaveValue(openclawDaily));
       await new Promise((r) => setTimeout(r, 20));
       if (notice) {
-        expect(screen.getByTestId("agent-spend-saved-after-switch")).toHaveTextContent(
+        expect(screen.getByRole("status")).toHaveTextContent(
           "The caps you entered for agent “main” under OpenClaw were saved to Hermes. The active agent runtime changed during the save; this card now shows OpenClaw.",
         );
       } else {
-        expect(screen.queryByTestId("agent-spend-saved-after-switch")).not.toBeInTheDocument();
+        expect(screen.queryByRole("status")).not.toBeInTheDocument();
       }
     } finally {
       vi.useRealTimers();
@@ -368,7 +370,7 @@ describe("AgentSpendCard", () => {
       render(<AgentSpendCard />);
       const caps = await screen.findByTestId("agent-spend-caps-main");
       fireEvent.change(within(caps).getByTestId("agent-spend-cap-dailyUsd"), { target: { value: "2" } });
-      fireEvent.click(within(caps).getByTestId("agent-spend-caps-save-main"));
+      fireEvent.click(within(caps).getByRole("button", { name: "Save caps" }));
       // The caps poll answers Hermes first; the spend still says OpenClaw, so the editor is gone.
       capsRuntime = "hermes";
       vi.advanceTimersByTime(60_000);
@@ -380,9 +382,69 @@ describe("AgentSpendCard", () => {
       // Then the spend moves to Hermes too: the card says where the caps went.
       spendRuntime = "hermes";
       vi.advanceTimersByTime(60_000);
-      expect(await screen.findByTestId("agent-spend-saved-after-switch")).toHaveTextContent(
+      expect(await screen.findByRole("status")).toHaveTextContent(
         "The caps you entered for agent “main” under OpenClaw were saved to Hermes. The active agent runtime changed during the save; this card now shows Hermes.",
       );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not let a caps read started before a save to a runtime not on screen install that runtime's old caps", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      let runtime: "openclaw" | "hermes" = "hermes";
+      let hermesDaily = 5;
+      let finish!: (r: Response) => void;
+      let stale: ((r: Response) => void) | null = null;
+      let holdCaps = false;
+      let failCaps = false;
+      const hermesCaps = () => ({ runtime: "hermes", caps: { main: { ...CAPS.caps.main, dailyUsd: hermesDaily } }, checks: {} });
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (init?.method === "PUT") return new Promise<Response>((resolve) => { finish = resolve; });
+        if (url === "/setup-api/ai-models/spend-caps") {
+          if (holdCaps) {
+            holdCaps = false;
+            return new Promise<Response>((resolve) => { stale = resolve; });
+          }
+          if (failCaps) return new Response("{}", { status: 500 });
+          return new Response(JSON.stringify(runtime === "hermes" ? hermesCaps() : CAPS));
+        }
+        return new Response(JSON.stringify({ available: true, report: { ...report(), runtime } }));
+      });
+      render(<AgentSpendCard />);
+      const dailyCap = () => within(screen.getByTestId("agent-spend-caps-main")).getByTestId("agent-spend-cap-dailyUsd");
+      await waitFor(() => expect(dailyCap()).toHaveValue(5));
+      fireEvent.change(dailyCap(), { target: { value: "2" } });
+      fireEvent.click(within(screen.getByTestId("agent-spend-caps-main")).getByRole("button", { name: "Save caps" }));
+      // The card moves to OpenClaw while the Hermes save runs.
+      runtime = "openclaw";
+      vi.advanceTimersByTime(60_000);
+      await waitFor(() => expect(screen.getByTestId("agent-spend-runtime")).toHaveAttribute("data-runtime", "openclaw"));
+      await waitFor(() => expect(dailyCap()).toHaveValue(0.25));
+      // A caps read starts; it will answer Hermes' caps from before the save.
+      holdCaps = true;
+      vi.advanceTimersByTime(60_000);
+      await waitFor(() => expect(stale).not.toBeNull());
+      // The save lands in Hermes, which the card does not show.
+      hermesDaily = 2;
+      finish(new Response(JSON.stringify({ ok: true, ...hermesCaps(), checks: {} })));
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "The caps you entered for agent “main” under Hermes were saved to Hermes. The active agent runtime changed during the save; this card now shows OpenClaw.",
+      );
+      stale!(new Response(JSON.stringify({ runtime: "hermes", caps: { main: { ...CAPS.caps.main, dailyUsd: 5 } }, checks: {} })));
+      await new Promise((r) => setTimeout(r, 20));
+      // The spend moves to Hermes while the caps cannot be read: never the caps from before the save.
+      failCaps = true;
+      runtime = "hermes";
+      vi.advanceTimersByTime(60_000);
+      await waitFor(() => expect(screen.getByTestId("agent-spend-runtime")).toHaveAttribute("data-runtime", "hermes"));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.queryByTestId("agent-spend-caps-main")).not.toBeInTheDocument();
+      // The next read that answers shows what the save wrote.
+      failCaps = false;
+      vi.advanceTimersByTime(60_000);
+      await waitFor(() => expect(dailyCap()).toHaveValue(2));
     } finally {
       vi.useRealTimers();
     }
@@ -392,7 +454,7 @@ describe("AgentSpendCard", () => {
     render(<AgentSpendCard />);
     const caps = await screen.findByTestId("agent-spend-caps-main");
     fireEvent.change(within(caps).getByTestId("agent-spend-cap-monthlyUsd"), { target: { value: "-3" } });
-    fireEvent.click(within(caps).getByTestId("agent-spend-caps-save-main"));
+    fireEvent.click(within(caps).getByRole("button", { name: "Save caps" }));
     expect(await within(caps).findByRole("status")).toHaveTextContent("Each cap must be a number above 0, or empty.");
     expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === "PUT")).toBe(false);
   });
