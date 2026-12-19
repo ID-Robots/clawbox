@@ -457,7 +457,7 @@ import { acceptanceDraftPath, addCheckCheckout, addCheckCopy, askAcceptanceRound
 import { failedSteps, FINISH_STEP_PENDING_REASON, finishStepsRecord, parseFinishStepsRecord, type FinishStepOutcome, type FinishStepPlan, type FinishStepsRecord } from "@/lib/coding-finish-steps";
 import { FINISH_STEPS_CONFIG_KEY, MAX_FINISH_ROUNDS, projectFinishStepsPlan, readFinishStepsSwitch, runFinishSteps, takeFinishRound } from "@/lib/coding-finish-steps-run";
 import { withProofSection, type ProofAbsent } from "@/lib/coding-proof-pack";
-import { collectProofPack, publicProofSections, readProofPack, writeProofPack, type CaptureScreens, type ProofPackHeavy } from "@/lib/coding-proof-pack-run";
+import { collectProofPack, publicProofSections, readProjectProofPack, readProofPack, writeProofPack, type CaptureScreens, type ProofPackHeavy } from "@/lib/coding-proof-pack-run";
 import { captureProofScreens } from "@/lib/coding-proof-screens";
 import { commitRunWork, headCommitShort, lastCommit, type LastCommit, newestCommitSince } from "@/lib/coding-git";
 import { healWorktreePaths } from "@/lib/coding-worktree-heal";
@@ -11168,6 +11168,9 @@ async function refreshPrProof(origin: CodingRun): Promise<void> {
     }
     if (targets.length === 0) return;
     const section = await publicProofFor(run);
+    // No section is "take the block out" only under `none`: a pack or setting that
+    // could not be read this time leaves the block the pull request has.
+    if (section === null && (await readProjectProofPack(await projectScopeFor(run).catch(() => null))).publish !== "none") return;
     for (const { directory, number } of targets) {
       try {
         const updated = await updatePullRequestBody({ directory, number, rewrite: (body) => withProofSection(body, section) });

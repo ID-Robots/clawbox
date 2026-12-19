@@ -55,6 +55,8 @@ vi.mock("@/lib/coding-finish-steps-run", async (importOriginal) => ({
   projectFinishStepsPlan: vi.fn(async () => plan.steps),
   readFinishStepsSwitch: vi.fn(async () => true),
 }));
+// The public part as the pull request gets it: a test that needs its read to fail says so.
+const publicRead = vi.hoisted(() => ({ reads: 0 }));
 // The box's camera (src/lib/coding-proof-screens.ts): no browser here, only what it was asked.
 const captureProofScreens = vi.hoisted(() => vi.fn(async (input: { runId: string }) => {
   void input;
@@ -139,6 +141,7 @@ beforeEach(async () => {
   openPullRequest.mockClear();
   updatePullRequestBody.mockClear();
   prBodies.clear();
+  publicRead.reads = 0;
   captureProofScreens.mockClear();
   vi.resetModules();
   lib = await import("@/lib/coding-agent");
@@ -337,7 +340,8 @@ describe("a run a restart cut short in its finish steps", () => {
     expect(pack.custom).toMatchObject({ status: "missing", reason: expect.stringContaining("before the run's chain was over") });
   });
 
-  it("puts the pack it completes on the run's pull request, and on each repository's of a multi-folder run", async () => {
+  /** A run with a pull request and a multi-folder run's two, its pack left not complete by a restart; then the restart. */
+  async function restartWithPullRequests(cfg: Record<string, unknown> = {}, opts: { publicReadFails?: boolean } = {}): Promise<string> {
     installHarness();
     const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
     const done = await completePack(started.id);
@@ -353,15 +357,47 @@ describe("a run a restart cut short in its finish steps", () => {
     } : r))));
     fs.writeFileSync(path.join(evidenceDir(started.id), "proof-pack.json"), JSON.stringify({ ...done, complete: false, reason: "the run's chain is still going" }));
     for (const n of [7, 11, 12]) prBodies.set(n, `Body.\n\n<!-- clawbox:proof-pack -->\nstill being completed\n<!-- /clawbox:proof-pack -->`);
+    writeConfig(cfg);
     await lib._resetCodingAgentStateForTests();
     vi.resetModules();
-    lib = await import("@/lib/coding-agent");
+    if (opts.publicReadFails) {
+      vi.doMock("@/lib/coding-proof-pack-run", async (importOriginal) => ({
+        ...(await importOriginal<typeof import("@/lib/coding-proof-pack-run")>()),
+        publicProofSections: async () => {
+          publicRead.reads += 1;
+          return [];
+        },
+      }));
+    }
+    try {
+      lib = await import("@/lib/coding-agent");
+    } finally {
+      vi.doUnmock("@/lib/coding-proof-pack-run");
+    }
     await lib.reconcileAfterRestart();
     await completePack(started.id);
+    return started.id;
+  }
+
+  it("puts the pack it completes on the run's pull request, and on each repository's of a multi-folder run", async () => {
+    const id = await restartWithPullRequests();
     await vi.waitFor(() => expect(updatePullRequestBody.mock.calls.map((c) => c[0].number).sort()).toEqual([11, 12, 7]), { timeout: 10_000, interval: 50 });
     for (const n of [7, 11, 12]) {
-      expect(prBodies.get(n), `PR #${n}`).toContain(`Proof pack** of coding run \`${started.id}\`, written by the box`);
+      expect(prBodies.get(n), `PR #${n}`).toContain(`Proof pack** of coding run \`${id}\`, written by the box`);
       expect(prBodies.get(n)).not.toContain("still being completed");
     }
+  });
+
+  it("takes the block out only under none: a public part that could not be read leaves the one the pull requests have", async () => {
+    await restartWithPullRequests({}, { publicReadFails: true });
+    // The sweep's refresh read the public part (and got nothing); it must not touch the bodies.
+    await vi.waitFor(() => expect(publicRead.reads).toBeGreaterThan(0), { timeout: 10_000, interval: 50 });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    for (const n of [7, 11, 12]) expect(prBodies.get(n), `PR #${n}`).toContain("still being completed");
+    await lib._resetCodingAgentStateForTests();
+    updatePullRequestBody.mockClear();
+    await restartWithPullRequests({ coding_agent_project_proof_pack: { site: { publish: "none" } } });
+    await vi.waitFor(() => expect(updatePullRequestBody).toHaveBeenCalledTimes(3), { timeout: 10_000, interval: 50 });
+    for (const n of [7, 11, 12]) expect(prBodies.get(n), `PR #${n}`).toBe("Body.");
   });
 });
