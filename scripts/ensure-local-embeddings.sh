@@ -198,9 +198,13 @@ settings_landed() {
     && [ "$(read_cfg documentInputType)" = "document" ]
 }
 # A file that cannot be read answers "" for every key, so it is never local.
+# OpenClaw hands embedding to `fallback` when the primary fails, and at
+# pre-start this box's embedder may not be up yet: any fallback but "none"
+# (OpenClaw's default) could re-embed the notes elsewhere, so it is not local.
 if [ "$CHECK_ONLY" = "1" ]; then
   TOKEN="$(cat "$LOCAL_AI_TOKEN_FILE" 2>/dev/null || true)"
-  if [ "${#TOKEN}" -ge 16 ] && settings_landed; then exit 0; fi
+  FALLBACK="$(read_cfg fallback | tr '[:upper:]' '[:lower:]')"
+  if [ "${#TOKEN}" -ge 16 ] && settings_landed && { [ -z "$FALLBACK" ] || [ "$FALLBACK" = "none" ]; }; then exit 0; fi
   exit 1
 fi
 

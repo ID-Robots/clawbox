@@ -348,6 +348,25 @@ describe.skipIf(!hasBash)("gateway-pre-start.sh memory index rebuild", () => {
       expect(out.stdout).toContain("memory index rebuilt");
     });
 
+    // OpenClaw embeds through `fallback` when the primary fails, and the box's
+    // embedder may not be up at pre-start: only "none" (any case) or unset is local.
+    it(`rebuilds nothing while a cloud fallback is set beside the local settings, on ${core}`, () => {
+      const out = run({ pending: "1", failures: "1", v2, config: at(v2, { ...LOCAL, fallback: "openai" }) });
+      expect(out.calls).toBe("");
+      expect(out.timeout).toBe("");
+      expect(out.pending).toBe("1");
+      expect(out.failures).toBe("1");
+      expect(out.stdout).toContain("not on the local embedder yet");
+    });
+
+    for (const fallback of ["none", "NONE"]) {
+      it(`rebuilds with fallback "${fallback}" beside the local settings, on ${core}`, () => {
+        const out = run({ pending: "1", v2, config: at(v2, { ...LOCAL, fallback }) });
+        expect(out.calls).toBe("memory index --force");
+        expect(out.pending).toBe("0");
+      });
+    }
+
     it(`does not read local settings under the other core's key, on ${core}`, () => {
       const out = run({ pending: "1", v2, config: at(!v2, LOCAL) });
       expect(out.calls).toBe("");
