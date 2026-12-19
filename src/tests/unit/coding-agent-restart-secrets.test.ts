@@ -331,8 +331,8 @@ describe("a web server restart under a live builder", () => {
 });
 
 describe("a web server restart under a builder's draft round", () => {
-  /** Turn 1 changes three files, so its settle asks the builder for its list; turn 2 writes `checks` and waits. */
-  function draftRoundHeld(checks: unknown): void {
+  /** Turn 1 changes three files, so its settle asks the builder for its list; turn 2 writes `checks`, and waits when `held`. */
+  function draftRoundHeld(checks: unknown, held = true): void {
     const wrote = (file: string, i: number) => [
       { type: "assistant", message: { content: [{ type: "tool_use", id: `w-${i}`, name: "Write", input: { file_path: path.join(root, "data", "code-projects", "site", file) } }] } },
       { type: "user", message: { content: [{ type: "tool_result", tool_use_id: `w-${i}`, content: "ok" }] } },
@@ -340,15 +340,17 @@ describe("a web server restart under a builder's draft round", () => {
     fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), ...["a.js", "b.js", "c.js"].flatMap(wrote), result("Done.")]));
     const draft = path.join(base, "draft.json");
     fs.writeFileSync(draft, JSON.stringify({ checks }));
-    hold("builder", 2);
-    const held = fs.readFileSync(path.join(base, "builder-2.sh"), "utf-8");
-    fs.writeFileSync(path.join(base, "builder-2.sh"), `mkdir -p "$CLAWBOX_RUN_ARTIFACTS_DIR" && cp ${JSON.stringify(draft)} "$CLAWBOX_RUN_ARTIFACTS_DIR/acceptance.json"\n${held}`);
+    if (held) hold("builder", 2);
+    const wait = held ? fs.readFileSync(path.join(base, "builder-2.sh"), "utf-8") : "";
+    fs.writeFileSync(path.join(base, "builder-2.sh"), `mkdir -p "$CLAWBOX_RUN_ARTIFACTS_DIR" && cp ${JSON.stringify(draft)} "$CLAWBOX_RUN_ARTIFACTS_DIR/acceptance.json"\n${wait}`);
   }
+  /** A list the reader takes: three to five checks. */
+  const DRAFT = [...GIVEN, { text: "token.txt exists", evidence: "file" }];
   const inDraftRound = (r: DiskRun) => r.status === "running" && (r.acceptance as { draftTurn?: string } | null)?.draftTurn === "running" && turns("builder") === 2;
 
   it("keeps a turn whose output was not read failed, with its reason: its list is not checked, and no checker reads its work", async () => {
     await withSecrets(false);
-    draftRoundHeld(GIVEN);
+    draftRoundHeld(DRAFT);
     fs.writeFileSync(path.join(base, "checker-1.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]));
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
     await leftOnDisk(started.id, inDraftRound);
@@ -366,6 +368,38 @@ describe("a web server restart under a builder's draft round", () => {
     expect(turns("checker")).toBe(0);
     expect(done.acceptance?.state).toBe("unchecked");
     expect(await kept(started.id)).not.toContain(STORED);
+  });
+
+  it("fails its checker closed for a value the builder's first turn held and its draft round was not handed: that value is never read back", async () => {
+    const EXTRA = "extra-token-only-the-first-turn-held-00";
+    await withSecrets(false);
+    const secrets = await import("@/lib/project-secrets");
+    await secrets.setSecret({ name: "EXTRA_TOKEN", value: EXTRA, scope: "site", inject: true });
+    draftRoundHeld(DRAFT, false);
+    hold("builder", 1);
+    hold("checker", 1);
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${EXTRA}`), result(verdict(`token.txt holds ${EXTRA}`))]));
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("EXTRA_TOKEN") && turns("builder") === 1);
+    // Un-ticked by the owner before the builder is asked for its list.
+    await secrets.setSecretInject({ name: "EXTRA_TOKEN", scope: "site", inject: false });
+    fs.writeFileSync(path.join(base, "release-builder-1"), "");
+    let checkerId = "";
+    const left = await leftOnDisk(started.id, (r) => {
+      const a = r.acceptance as { state?: string; checkerRunId?: string | null } | null;
+      if (a?.state !== "checking" || !a.checkerRunId || turns("checker") !== 1 || (r.secretNames as string[]).includes("EXTRA_TOKEN")) return false;
+      checkerId = a.checkerRunId;
+      return onDisk().some((c) => c.id === checkerId && c.status === "running");
+    });
+    expect(turns("builder")).toBe(2);
+
+    await restart(left, checkerId);
+    expect(lib.getRun(checkerId)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    await printsThenEnds(checkerId, [init("sess-checker-1"), said(`token.txt holds ${EXTRA}`), result(verdict(`token.txt holds ${EXTRA}`))]);
+    await settled(started.id);
+
+    expect(await kept(checkerId)).not.toContain(EXTRA);
+    expect(await kept(started.id)).not.toContain(EXTRA);
   });
 });
 

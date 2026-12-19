@@ -2109,7 +2109,9 @@ export interface CodingRun {
    * What a web server taking the run over after a restart reads each value
    * back from (restoreSecretsAfterRestart): the name alone cannot tell that the
    * project's own entry, removed since, is what the run holds. Absent on a
-   * record from before it was kept.
+   * record from before it was kept. A name under no scope ("") is one an
+   * earlier turn held whose value still masks the run (prepareRunSecrets): it
+   * is never read back.
    */
   secretScopes?: Record<string, string>;
   /** The effort the run was started with. Recorded per-run because the owner
@@ -6862,12 +6864,14 @@ function settleLostRun(run: CodingRun, tools: SpawnTools, readable: boolean): vo
  */
 async function restoreSecretsAfterRestart(run: CodingRun): Promise<boolean> {
   const readBack = async (of: CodingRun): Promise<RunSecretsReadBack> => {
+    // An earlier turn's names on the record too (prepareRunSecrets): missing.
+    const names = [...new Set([...of.secretNames, ...Object.keys(of.secretScopes ?? {})])];
     try {
-      if (of.secretNames.length === 0) return { env: {}, scopes: {}, expiresAt: {}, missing: [] };
-      return await readRunSecretsBack({ project: await projectScopeFor(of), scopes: of.secretScopes, runId: of.id, names: of.secretNames, since: of.startedAt });
+      if (names.length === 0) return { env: {}, scopes: {}, expiresAt: {}, missing: [] };
+      return await readRunSecretsBack({ project: await projectScopeFor(of), scopes: of.secretScopes, runId: of.id, names, since: of.startedAt });
     } catch {
       // Not knowing its scope is not knowing which value it holds.
-      return { env: {}, scopes: {}, expiresAt: {}, missing: [...of.secretNames] };
+      return { env: {}, scopes: {}, expiresAt: {}, missing: names };
     }
   };
   const own = await readBack(run);
@@ -8679,7 +8683,16 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   await prepareRunGitIdentity(run);
   registerRunRedaction(run.id, run.acceptanceOf);
   run.secretNames = resolved.names;
-  run.secretScopes = resolved.scopes;
+  // A name an earlier turn held, whose value still masks this run and its
+  // checker (acceptanceScrub: a draft round's builder), stays on the record
+  // under no scope when this turn does not have it from the same one: a server
+  // that takes either over after a restart cannot read that value back, and
+  // fails closed (restoreSecretsAfterRestart).
+  const earlier = acceptanceScrub.has(run.id) ? run.secretScopes ?? {} : {};
+  const unsure = Object.keys(earlier).filter((n) => earlier[n] !== resolved.scopes[n]);
+  // Those first: the record's cap on load (normalizeRun) drops a name this
+  // turn has (read back then as on a record without scopes) before one of them.
+  run.secretScopes = Object.fromEntries([...unsure.map((n) => [n, ""]), ...Object.entries(resolved.scopes).filter(([n]) => !unsure.includes(n))]);
   if (resolved.names.length > 0) pushProgress(run, RUNNER_STEP.secretsInjected(resolved.names));
   // Said in the run's own feed rather than only in the log: an entry the owner
   // ticked and this box cannot open is a run working without a credential it
