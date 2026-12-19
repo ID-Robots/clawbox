@@ -244,8 +244,12 @@ export async function proofDiff(source: ProofDiffSource): Promise<Exclude<ProofP
     where = { dir: source.worktree.project, tip: source.worktree.branch };
   }
   if (!where) return { status: "missing", reason: "the run's folder and its branch are gone" };
-  const range = `${source.base}..${where.tip}`;
   try {
+    // The tip read ONCE: the three looks below describe the same commit even if the branch moves meanwhile.
+    const tipAt = await gitLook(where.dir, ["rev-parse", "--verify", "--quiet", `${where.tip}^{commit}`]);
+    const tip = tipAt.stdout.trim();
+    if (tipAt.code !== 0 || !COMMIT_RE.test(tip)) return { status: "missing", reason: tipAt.startFailed ? "git is not available on this box" : "git could not read the tip of the run's work" };
+    const range = `${source.base}..${tip}`;
     const [numstat, log, counted] = await Promise.all([
       gitLook(where.dir, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "--relative", "-z", range], true),
       gitLook(where.dir, ["log", "--no-color", "--format=%h%x09%s", `-n${MAX_PROOF_COMMITS}`, range]),
@@ -259,8 +263,14 @@ export async function proofDiff(source: ProofDiffSource): Promise<Exclude<ProofP
       files.push({ path: m[3], added: m[1] === "-" ? 0 : Number(m[1]), removed: m[2] === "-" ? 0 : Number(m[2]) });
     }
     const commits: ProofCommit[] = log.code !== 0 ? [] : log.stdout.split("\n").map((l) => l.split("\t")).filter((p) => p.length >= 2 && /^[0-9a-f]{4,64}$/.test(p[0])).map(([sha, ...rest]) => ({ sha, subject: rest.join("\t").slice(0, 300) }));
-    const commitCount = counted.code === 0 && /^\d+$/.test(counted.stdout.trim()) ? Number(counted.stdout.trim()) : commits.length;
-    return { files, commits, commitCount };
+    // A count git could not give is the listed commits only where the list is whole; else the pack says so.
+    const listed = log.code === 0;
+    const exact = counted.code === 0 && /^\d+$/.test(counted.stdout.trim());
+    const commitCount = exact ? Number(counted.stdout.trim()) : commits.length;
+    let reason: string | null = null;
+    if (!listed) reason = exact ? "git could not list the run's commits (they are counted)" : "git could not list or count the run's commits";
+    else if (!exact && commits.length >= MAX_PROOF_COMMITS) reason = `git could not count the run's commits: at least ${commits.length}`;
+    return { files, commits, commitCount, reason };
   } catch {
     return { status: "missing", reason: "git could not compare the run's work with where it started" };
   }
@@ -393,6 +403,8 @@ export interface ProofScreensRequest {
   /** A launcher to run its commands under (low priority). */
   prefix?: readonly string[];
   deadlineMs?: number;
+  /** Told of each shot as it is saved, so the pack keeps them if it stops waiting. */
+  onShot?: (shot: ProofShot) => void;
 }
 
 /** The screenshot taker: the shots it saved in the evidence folder, or none and why. */
@@ -487,13 +499,15 @@ export async function collectProofPack(run: ProofPackRun, opts: CollectProofPack
       const box = await heavy.sandbox().catch(() => null);
       if (!box) return { status: "missing", reason: "this box has no sandbox (setpriv) to serve the run's pages in" };
       const launch = await finishStepLauncher(null).catch(() => ({ prefix: [] as string[], unit: null }));
-      const late = { shots: [] as ProofShot[], reason: `the screenshots were not taken within ${Math.round(PROOF_SCREENS_DEADLINE_MS / 60_000)} minutes` };
+      // The shots saved so far: what the pack keeps when the camera's cleanup outlasts the wait below.
+      const saved: ProofShot[] = [];
+      const late = { shots: saved, reason: `the screenshots were not finished within ${Math.round(PROOF_SCREENS_DEADLINE_MS / 60_000)} minutes` };
       const taken = await within(
-        capture({ runId: run.id, directory: run.directory, changedFiles: changed, previewScript: heavy.previewScript, sandbox: box, prefix: launch.prefix, deadlineMs: PROOF_SCREENS_DEADLINE_MS }),
+        capture({ runId: run.id, directory: run.directory, changedFiles: changed, previewScript: heavy.previewScript, sandbox: box, prefix: launch.prefix, deadlineMs: PROOF_SCREENS_DEADLINE_MS, onShot: (shot) => saved.push(shot) }),
         PROOF_SCREENS_DEADLINE_MS + 15_000,
         late,
       );
-      return { shots: Array.isArray(taken?.shots) ? taken.shots : [], reason: taken?.reason ? heavy.scrub(taken.reason) : null };
+      return { shots: Array.isArray(taken?.shots) ? [...taken.shots] : [], reason: taken?.reason ? heavy.scrub(taken.reason) : null };
     })().catch((err: unknown) => ({ status: "missing" as const, reason: `the screenshots could not be taken: ${heavy.scrub(err instanceof Error ? err.message : String(err))}` }));
   }
 

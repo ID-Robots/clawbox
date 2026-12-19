@@ -71,6 +71,8 @@ export interface ProofScreensInput {
   deadlineMs?: number;
   /** The browser to launch; the box's own Playwright Chromium when absent. */
   executablePath?: string | null;
+  /** Told of each picture as it is saved: a caller that stops waiting (cleanup is slow) still has them. */
+  onShot?: (shot: ProofShot) => void;
 }
 
 /** The whole capture — preview start, browser start and every picture. */
@@ -697,7 +699,13 @@ async function capture(input: ProofScreensInput): Promise<ProofScreensResult> {
           name,
           `The box's own ${size.viewport} screenshot (${size.width}x${size.height}) of ${route}, taken from the run's served preview.`,
         );
-        shots.push({ name, page: route, viewport: size.viewport });
+        const shot: ProofShot = { name, page: route, viewport: size.viewport };
+        shots.push(shot);
+        try {
+          input.onShot?.(shot);
+        } catch {
+          // The caller's bookkeeping; the picture is saved either way.
+        }
       }
     }
     if (cut) problems.unshift(`the ${limit} limit was reached after ${shots.length} of ${planned} screenshots`);

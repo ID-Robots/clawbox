@@ -18170,8 +18170,14 @@ export function stopRun(id: string): CodingRun {
     persist(true);
     wakeWaiters(id);
     // The pause kept the worktree for its Resume; the stop is where its work
-    // is parked on the branch, unmerged, like any stopped run's.
-    trackSettleWork(settleRunCopies(run), run.id);
+    // is parked on the branch, unmerged, like any stopped run's. First its
+    // proof pack, which finishRun skipped for the pause: written as a Stop's
+    // (no proof command, no screenshots), and its chain's origin completed.
+    trackSettleWork((async () => {
+      await settleProofPack(run, "stop", []);
+      await settleChainProofPack(run, "stop");
+      await settleRunCopies(run);
+    })(), run.id);
     // A paused REVIEW PASS is what its origin's finish notice was held back
     // for (deliverableGateApplies), and the gate that releases it skipped the
     // pause. A running pass's Stop reaches it through finishRun; this one is

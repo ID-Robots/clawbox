@@ -37,13 +37,14 @@ vi.mock("@/lib/coding-agent-artifacts", async (importOriginal) => ({
 
 import { runChild } from "@/lib/child-run";
 import type { DeliverableSandbox } from "@/lib/coding-deliverable-check";
-import { PROOF_PACK_FILE, PROOF_PACK_MD_FILE, PROOF_OUTPUT_CHARS, type ProofPack } from "@/lib/coding-proof-pack";
+import { MAX_PROOF_COMMITS, PROOF_PACK_FILE, PROOF_PACK_MD_FILE, PROOF_OUTPUT_CHARS, type ProofPack } from "@/lib/coding-proof-pack";
 import {
   collectProofPack,
   deleteProjectProofPack,
   NO_PROOF_PACK_REASON,
   PROJECT_PROOF_PACK_KEY,
   proofDiff,
+  PROOF_SCREENS_DEADLINE_MS,
   proofPackView,
   publicProofSections,
   readProjectProofPack,
@@ -159,6 +160,37 @@ describe("proofDiff", () => {
     expect(look).toEqual(expect.arrayContaining(["--no-textconv", "--no-ext-diff"]));
   });
 
+  it("reads the tip once: the file list, the commits and the count all describe that one commit", async () => {
+    vi.mocked(runChild).mockClear();
+    const diff = await proofDiff({ base: start, directory: repo });
+    expect("status" in diff ? diff : diff.commitCount).toBe(2);
+    const looks = vi.mocked(runChild).mock.calls.map((c) => c[1] as string[]);
+    const tip = git(repo, "rev-parse", "HEAD");
+    expect(looks[0]).toEqual(expect.arrayContaining(["rev-parse", "--verify", "HEAD^{commit}"]));
+    for (const verb of ["diff", "log", "rev-list"]) {
+      expect(looks.find((args) => args.includes(verb))).toContain(`${start}..${tip}`);
+    }
+  });
+
+  it("does not give a capped commit list as the count when git could not count", async () => {
+    for (let n = 0; n < MAX_PROOF_COMMITS; n += 1) git(repo, "commit", "--quiet", "--allow-empty", "-m", `empty ${n}`);
+    const real = vi.mocked(runChild).getMockImplementation()!;
+    vi.mocked(runChild).mockImplementation((bin, args, opts) => (args.includes("rev-list")
+      ? Promise.resolve({ code: 128, stdout: "", stderr: "", signal: null, timedOut: false, startFailed: false, startError: null })
+      : real(bin, args, opts)));
+    try {
+      const diff = await proofDiff({ base: start, directory: repo });
+      if ("status" in diff) throw new Error(diff.reason);
+      expect(diff.commits).toHaveLength(MAX_PROOF_COMMITS);
+      expect(diff.reason).toBe(`git could not count the run's commits: at least ${MAX_PROOF_COMMITS}`);
+      // A whole list is its own count.
+      const few = await proofDiff({ base: git(repo, "rev-parse", "--short", "HEAD~2"), directory: repo });
+      expect(few).toMatchObject({ commitCount: 2, reason: null });
+    } finally {
+      vi.mocked(runChild).mockImplementation(real);
+    }
+  });
+
   it("is missing, with the reason, where there is nothing to compare", async () => {
     expect(await proofDiff({ base: null, directory: repo })).toEqual({ status: "missing", reason: expect.stringContaining("commit the run started from is not known") });
     expect(await proofDiff({ base: start, directory: repo, multiFolder: true })).toEqual({ status: "missing", reason: expect.stringContaining("multi-folder") });
@@ -260,6 +292,27 @@ describe("collectProofPack, the writer and the reader", () => {
     expect(capture).toHaveBeenCalledTimes(1);
     expect(capture.mock.calls[0][0]).toMatchObject({ runId: RUN, directory: repo, changedFiles: ["index.html"] });
     expect(pack.screens).toEqual({ status: "present", reason: null, shots: [{ name: "shot-1.png", page: "/index.html", viewport: "1280x800" }] });
+  });
+
+  it("keeps the shots already saved when the camera's cleanup outlasts the pack's wait", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let called!: () => void;
+      const reached = new Promise<void>((resolve) => { called = resolve; });
+      const shot = { name: "proof-screen-1-desktop.png", page: "/", viewport: "desktop" };
+      // The desktop picture saved, then a camera that never answers (its cleanup hangs).
+      const capture = vi.fn((req: { changedFiles: string[]; onShot?: (s: typeof shot) => void }) => {
+        req.onShot?.(shot);
+        called();
+        return new Promise<never>(() => undefined);
+      });
+      const packing = collectProofPack(run, { complete: true, project: "site", heavy: heavy(capture) });
+      await reached;
+      await vi.advanceTimersByTimeAsync(PROOF_SCREENS_DEADLINE_MS + 15_000);
+      expect((await packing).screens).toEqual({ status: "present", shots: [shot], reason: "the screenshots were not finished within 3 minutes" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("takes neither when this write does not, and says why", async () => {

@@ -82,6 +82,14 @@ describe("buildProofPack", () => {
     expect(pack.custom.files).toHaveLength(5);
   });
 
+  it("says what git could not give beside the totals, in the markdown and in the public part", () => {
+    const why = "git could not count the run's commits: at least 50";
+    const pack = buildProofPack(facts({ diff: { files: [{ path: "a.ts", added: 1, removed: 0 }], commits: [], commitCount: 50, reason: why } }));
+    expect(pack.diff).toMatchObject({ status: "present", reason: why, totals: { commits: 50 } });
+    expect(renderProofPackMarkdown(pack)).toContain(`## Diff — present — ${why}`);
+    expect(publicProofSection(pack, "summary")).toContain(`- Diff: 1 file changed, +1 −0, 50 commits — ${why}`);
+  });
+
   it("names the pull request only when it has a number and an address", () => {
     expect(buildProofPack(facts({ pr: { number: 7, url: "https://example.com/o/r/pull/7" } })).pr).toEqual({ number: 7, url: "https://example.com/o/r/pull/7" });
     expect(buildProofPack(facts({ pr: { number: null, url: null } })).pr).toBeNull();

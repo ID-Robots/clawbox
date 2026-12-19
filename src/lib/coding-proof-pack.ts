@@ -198,8 +198,8 @@ export interface ProofPackFacts {
   reason?: string | null;
   finishSteps: FinishStepsRecord | ProofAbsent;
   acceptance: { state: string; checks: ProofCheck[]; note?: string | null } | ProofAbsent;
-  /** Every changed file and the commits; capped here. `commitCount` counts past the commits listed. */
-  diff: { files: ProofDiffFile[]; commits: ProofCommit[]; commitCount?: number } | ProofAbsent;
+  /** Every changed file and the commits; capped here. `commitCount` counts past the commits listed; `reason` says what git could not give. */
+  diff: { files: ProofDiffFile[]; commits: ProofCommit[]; commitCount?: number; reason?: string | null } | ProofAbsent;
   /** The shots taken; none is a missing section with `reason`. */
   screens: { shots: ProofShot[]; reason?: string | null } | ProofAbsent;
   custom: { command: string; exitCode: number | null; timedOut: boolean; durationMs: number; output: string; files: string[]; reason?: string | null } | ProofAbsent;
@@ -247,7 +247,10 @@ export function buildProofPack(facts: ProofPackFacts): ProofPack {
     const all = facts.diff.files;
     diff = {
       status: "present",
-      reason: all.length > MAX_PROOF_DIFF_FILES ? `${all.length - MAX_PROOF_DIFF_FILES} more changed files are counted in the totals, not named` : null,
+      reason: [
+        oneLine(facts.diff.reason, 400) || null,
+        all.length > MAX_PROOF_DIFF_FILES ? `${all.length - MAX_PROOF_DIFF_FILES} more changed files are counted in the totals, not named` : null,
+      ].filter(Boolean).join("; ") || null,
       files: all.slice(0, MAX_PROOF_DIFF_FILES).map((f) => ({ path: f.path, added: count(f.added), removed: count(f.removed) })),
       totals: {
         files: all.length,
@@ -563,7 +566,8 @@ function publicSectionLine(key: ProofSectionKey, pack: ProofPack, text: (s: stri
     }
     case "diff": {
       const t = pack.diff.totals;
-      return `- ${title}: ${plural(t.files, "file")} changed, +${t.added} −${t.removed}, ${plural(t.commits, "commit")}`;
+      const why = text(pack.diff.reason);
+      return `- ${title}: ${plural(t.files, "file")} changed, +${t.added} −${t.removed}, ${plural(t.commits, "commit")}${why ? ` — ${why}` : ""}`;
     }
     case "screens":
       return `- ${title}: ${plural(pack.screens.shots.length, "screenshot")}`;

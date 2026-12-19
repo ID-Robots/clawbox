@@ -21,7 +21,7 @@ import type { ProofPack } from "@/lib/coding-proof-pack";
 vi.setConfig({ testTimeout: 40_000, hookTimeout: 40_000 });
 
 const announceCodingAgent = vi.hoisted(() => vi.fn(async (run: { status: string }) => { void run; }));
-vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent }));
+vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent, announceCodingRunToChat: vi.fn(async () => undefined) }));
 vi.mock("@/lib/mem-available", () => ({ memAvailableMb: vi.fn(async () => 8000) }));
 vi.mock("@/lib/project-icon", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/project-icon")>()),
@@ -270,6 +270,30 @@ describe("a team's worker", () => {
     expect(pack.finishSteps).toMatchObject({ status: "not_applicable", reason: expect.stringContaining("team") });
     expect(pack.custom).toMatchObject({ status: "present", exitCode: 0, output: "proved here", files: ["proof-file-result.txt"] });
     expect(fs.existsSync(path.join(evidenceDir(started.id), "proof-pack.md"))).toBe(true);
+  });
+});
+
+describe("a paused run the owner stops", () => {
+  it("gets its complete pack at the Stop, without the proof command or screenshots", async () => {
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    await completePack(started.id);
+    await lib._resetCodingAgentStateForTests();
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    const runs = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    // What a pause leaves: no pack (finishRun skips it for a pause).
+    fs.writeFileSync(runsFile, JSON.stringify(runs.map((r) => (r.id === started.id ? { ...r, status: "paused", pauseReason: "paused by the owner" } : r))));
+    fs.rmSync(path.join(evidenceDir(started.id), "proof-pack.json"));
+    fs.rmSync(path.join(evidenceDir(started.id), "proof-pack.md"));
+    for (const name of fs.readdirSync(evidenceDir(started.id))) if (name.startsWith("proof-file-")) fs.rmSync(path.join(evidenceDir(started.id), name));
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(lib.stopRun(started.id).status).toBe("stopped");
+    const pack = await completePack(started.id);
+    expectEverySectionAccountedFor(pack);
+    expect(pack.custom).toMatchObject({ status: "not_applicable", reason: "the owner stopped the run" });
+    expect(fs.readdirSync(evidenceDir(started.id)).filter((n) => n.startsWith("proof-file-"))).toEqual([]);
   });
 });
 

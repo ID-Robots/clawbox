@@ -426,9 +426,12 @@ describe("captureProofScreens", () => {
     const { browser } = fakeBrowser({ hangOnVisit: 2 });
     const dir = artifacts.ensureArtifactsDir(RUN_ID);
 
-    const result = await lib.captureProofScreens(input({ deadlineMs: 300 }));
+    const told: unknown[] = [];
+    const result = await lib.captureProofScreens(input({ deadlineMs: 300, onShot: (shot) => told.push(shot) }));
 
     expect(result.shots).toEqual([{ name: "proof-screen-1-desktop.png", page: "/", viewport: "desktop" }]);
+    // Told as it was saved: a caller that stopped waiting still has it.
+    expect(told).toEqual(result.shots);
     expect(result.reason).toMatch(/limit was reached after 1 of 2 screenshots/);
     expect(fs.existsSync(path.join(dir, "proof-screen-1-desktop.png"))).toBe(true);
     expect(fs.existsSync(path.join(dir, "proof-screen-1-phone.png"))).toBe(false);
