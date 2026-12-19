@@ -59,7 +59,8 @@ test("launcher 'Add to desktop' brings back an installed app hidden from the des
   await openLauncher(page);
   const launcher = page.getByTestId("app-launcher");
   await launcher.getByPlaceholder("Search apps").fill("Notes");
-  const entry = launcher.getByRole("button", { name: "Notes" });
+  // The Apps group: a file row for notes.txt answers to "Notes" as well.
+  const entry = launcher.getByRole("group", { name: "Apps" }).getByRole("button", { name: "Notes" });
   await expect(entry).toBeVisible();
   await entry.click({ button: "right", force: true });
   await page.getByRole("button", { name: /Add to desktop/i }).click();
