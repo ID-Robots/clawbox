@@ -259,8 +259,7 @@ describe("gatewayStartPhase", () => {
   it("keeps a running pre-start whose unit's budget cannot be read a pre-start, and asks again", async () => {
     // Under the 30 min a pending memory-index rebuild gets, a failed lookup that
     // read 12 minutes in as "over" let a settings write through mid-rebuild.
-    // systemd empties the cgroup at its own deadline, so processes still there
-    // are a pre-start it still lets run.
+    // It is held up to the longest budget ClawBox gives the unit, 30 min.
     host.cmdline = "/bin/bash\0/opt/clawbox/scripts/gateway-pre-start.sh\0";
     host.unitTimeout = new Error("Failed to connect to bus");
     const { gatewayStartPhase } = await import("@/lib/gateway-start-guard");
@@ -268,6 +267,10 @@ describe("gatewayStartPhase", () => {
     expect(await gatewayStartPhase()).toBe("pre-start");
     expect(await gatewayStartPhase()).toBe("pre-start");
     expect(host.shown).toHaveLength(2);
+    // Not past that: a pre-start whose processes outlive it is not waited on for ever.
+    host.ageS = 1_810;
+    expect(await gatewayStartPhase()).toBe("idle");
+    host.ageS = 720;
     // Once systemd answers, its budget bounds it again.
     host.unitTimeout = "10min";
     expect(await gatewayStartPhase()).toBe("idle");

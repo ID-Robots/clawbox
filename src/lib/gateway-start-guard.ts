@@ -80,6 +80,8 @@ const RECENT_START_MS = 300_000;
  * and a 600 s bound let a settings write through in the middle of it.
  */
 const PRE_START_FALLBACK_MS = 600_000;
+/** The longest start budget ClawBox gives the unit (30-memory-reindex.conf, the x64 unit): a running pre-start whose unit cannot be asked is held this long. */
+const PRE_START_LONGEST_MS = 1_800_000;
 /** `systemctl show` units, as gateway-pre-start.sh reads the same property. */
 const TIMESPAN_UNIT_MS: Record<string, number> = { w: 604_800_000, d: 86_400_000, h: 3_600_000, min: 60_000, s: 1_000, ms: 1, us: 0.001 };
 const exec = promisify(execFile);
@@ -239,15 +241,16 @@ let budgetRead: { ticks: number; ms: number } | null = null;
  * shipped 600 s nothing is asked, so a write costs no spawn: no unit ClawBox
  * installs allows less, and systemd empties the cgroup at its own deadline.
  * Past it, the unit is asked once per pre-start (a held write asks every
- * second); a read that fails is asked again next time and keeps this one a
- * pre-start: its processes are still there, so systemd's deadline, whatever
- * it is (30 min under a pending memory-index rebuild), has not come.
+ * second); a read that fails is asked again next time, and until then a
+ * pre-start whose processes are still there is held up to the longest budget
+ * ClawBox gives the unit (30 min under a pending memory-index rebuild), not
+ * read as finished at 600 s in the middle of that rebuild.
  */
 async function preStartStillAllowed(unit: { ageMs: number; ticks: number }): Promise<boolean> {
   if (unit.ageMs < PRE_START_FALLBACK_MS) return true;
   if (budgetRead?.ticks !== unit.ticks) {
     const ms = await readGatewayStartBudgetMs();
-    if (ms === null) return true;
+    if (ms === null) return unit.ageMs < PRE_START_LONGEST_MS;
     budgetRead = { ticks: unit.ticks, ms };
   }
   return unit.ageMs < budgetRead.ms;
