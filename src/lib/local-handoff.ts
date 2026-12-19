@@ -38,6 +38,7 @@ import { readHermesConfigValue } from "@/lib/hermes-config-yaml";
 import { HERMES_LOCAL_PROVIDER } from "@/lib/hermes-local-ai";
 import { checkReadiness, ensureProjectFolder, getCodingProvider, getRun, resolveWorkingDirectory } from "@/lib/coding-agent";
 import { cloudAiLockOn } from "@/lib/feature-engine";
+import { readInputPaths } from "@/lib/coding-run-inputs";
 import { resolveRunProvider, type CodingProvider } from "@/lib/coding-provider";
 
 /** The cloud providers a hand-off may run on, in the order tried after the default. */
@@ -341,6 +342,8 @@ export async function holdForOwner(held: HeldHandoff): Promise<{ error: string; 
   const inTask = [
     ...(base ? await foldersNamedInTask(held.task, base) : []),
     ...(await pathsNamedInTask(held.task)).filter((p) => p.startsWith(home + path.sep)),
+    // The files given to the run as `inputs`: staged into its inputs folder, the cloud model reads them too.
+    ...readInputPaths(held.inputs).filter((p) => path.isAbsolute(p)),
   ];
   let holding: string | null = folder && (await holdsFiles(folder)) ? folder : null;
   for (const p of inTask) {

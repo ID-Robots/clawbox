@@ -360,6 +360,37 @@ describe("the owner's say before a local turn's files go to a cloud model (TASK-
     }
   });
 
+  it("also asks for the files given to the run as inputs, in an empty folder too, and only for ones that exist", async () => {
+    const task = "Summarise the given file into SUMMARY.md.";
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "handoff-inputs-"));
+    try {
+      const given = path.join(elsewhere, "notes.txt");
+      const missing = path.join(elsewhere, "missing.txt");
+      fs.writeFileSync(given, "harmless notes\n");
+      const settled = await settleLocalHandoff({ task, projectId: undefined, directory: undefined, provider: undefined, model: undefined });
+      if (!settled?.ok) throw new Error("not settled");
+      const request = { task, projectId: settled.projectId, directory: settled.directory, provider: settled.provider, model: settled.model };
+      expect(settled.provider).toBe("clawbox-ai");
+      // No inputs, or only a path that is not there: nothing to send, no card, the run goes ahead.
+      expect(await holdForOwner(request)).toBeNull();
+      expect(await holdForOwner({ ...request, inputs: [missing] })).toBeNull();
+      expect(approval.pendingPowerApproval()).toBeNull();
+      // An input file that exists: the owner's card, and no run.
+      expect(await holdForOwner({ ...request, inputs: [missing, given] })).toEqual({ error: OWNER_CONFIRM_TEXT, code: "owner_confirm" });
+      expect(coding.started).toEqual([]);
+      const card = approval.pendingPowerApproval()!;
+      expect(card.reason).toMatch(/^notes\.txt → clawbox-ai/);
+      // Send to the cloud stages the inputs it was given, and so does Do it locally.
+      await approval.resolvePowerApproval(card.id, "coding_handoff", true, "cloud");
+      expect(coding.started[0]).toMatchObject({ task, provider: "clawbox-ai", inputs: [missing, given] });
+      expect(await holdForOwner({ ...request, inputs: [given] })).toMatchObject({ code: "owner_confirm" });
+      await approval.resolvePowerApproval(approval.pendingPowerApproval()!.id, "coding_handoff", true, "local");
+      expect(coding.started[1]).toMatchObject({ task, provider: "local", inputs: [given] });
+    } finally {
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
   it("keeps a Fix CI continuation one when the owner sends it to the cloud, and says a failed start on the card", async () => {
     fs.writeFileSync(path.join(coding.base, "payroll-2026", "employees.csv"), "id,name\n");
     coding.runs.set("run-ci", { provider: "clawbox-ai", directory: path.join(coding.base, "payroll-2026") });
