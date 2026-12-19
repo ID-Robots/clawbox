@@ -59,7 +59,8 @@ export const LOCAL_RESUME_TEXT =
  * its own (`<turnNoteName(task)>.<call>.json`) — the OpenClaw plugin from the attempt that runs
  * the tool (scripts/openclaw-plugins/clawbox-local-lean), the Hermes one from
  * the provider call whose answer holds it (scripts/hermes-plugins/clawbox_local_lean).
- * Written by the runtime, never by the model: no tool parameter carries it.
+ * Written by the runtime, never by the model; only its `<call>` id travels, in
+ * the run tool's `turn_note`, which the same plugin sets over the model's.
  */
 export function turnNotesDir(): string {
   return path.join(resolveConfigRoot(), "data", "handoff-turns");
@@ -73,39 +74,42 @@ export function turnNoteName(task: string): string {
   return crypto.createHash("sha256").update(task.trim(), "utf8").digest("hex").slice(0, 32);
 }
 
+/** A call's own note id, as both plugins make it: 8 random bytes in hex. */
+const TURN_NOTE_CALL = /^[0-9a-f]{16}$/;
+
 /**
- * The note the runtime left for this call, TAKEN: claimed by a rename, so no
- * two requests ever read the same note. It decides only when it is the one
- * fresh, readable note for the task. A stale or unreadable one, or several —
- * another session's call of the same task, a call whose own note was lost
- * beside another's — is "untrusted", and the owner's guard then runs (fails
- * closed). Several are left to go stale, never taken: a request beside this
- * one must find them too, and fail closed as well. Null: no note at all.
+ * This call's own note, TAKEN: claimed by a rename, so no two requests ever
+ * read the same note. Bound to the call (round 6): `call` is the note's id,
+ * which the runtime's plugin set in the run tool's `turn_note` over anything
+ * the model wrote there, as it wrote the note — so a note another call of the
+ * same task left (a cloud call refused before its note was taken, a call whose
+ * own note was lost) is never this one's. A call that carries no id is
+ * unbound: null, as with no note at all (the route then fails closed on a box
+ * with Local AI on llama.cpp). An id with no fresh, readable note under it —
+ * one the model made up, a note never written — is "untrusted", and the
+ * owner's guard then runs (fails closed).
  */
-export async function takeTurnNote(task: string, now = Date.now()): Promise<{ local: boolean } | "untrusted" | null> {
+export async function takeTurnNote(task: string, call: unknown, now = Date.now()): Promise<{ local: boolean } | "untrusted" | null> {
   const dir = turnNotesDir();
-  const stem = `${turnNoteName(task)}.`;
   let names: string[] = [];
   try {
     names = await fs.promises.readdir(/* turbopackIgnore: true */ dir);
   } catch {
-    return null;
+    names = [];
   }
-  const mine: string[] = [];
   for (const name of names) {
     const file = path.join(dir, name);
     // Notes go once they are stale.
     const stat = await fs.promises.stat(/* turbopackIgnore: true */ file).catch(() => null);
     if (stat && now - stat.mtimeMs > TURN_NOTE_TTL_MS) await fs.promises.unlink(/* turbopackIgnore: true */ file).catch(() => {});
-    else if (name.startsWith(stem) && name.endsWith(".json")) mine.push(file);
   }
-  if (mine.length === 0) return null;
-  if (mine.length > 1) return "untrusted";
-  const taken = path.join(dir, `.${path.basename(mine[0])}.${crypto.randomBytes(4).toString("hex")}.taken`);
+  if (typeof call !== "string" || !TURN_NOTE_CALL.test(call)) return null;
+  const mine = path.join(dir, `${turnNoteName(task)}.${call}.json`);
+  const taken = path.join(dir, `.${path.basename(mine)}.${crypto.randomBytes(4).toString("hex")}.taken`);
   try {
-    await fs.promises.rename(/* turbopackIgnore: true */ mine[0], taken);
+    await fs.promises.rename(/* turbopackIgnore: true */ mine, taken);
   } catch {
-    // Another request took it first: not this call's.
+    // No note under this id (or another request took it first): not this call's.
     return "untrusted";
   }
   try {

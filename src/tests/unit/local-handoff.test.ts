@@ -153,60 +153,72 @@ describe("which model answered the turn that called the tool (TASK-3660 P2)", ()
   };
   const left = () => fs.readdirSync(path.join(root, "data", "handoff-turns"));
 
+  const CALL = "0011223344556677";
+
   it("is a cloud turn when a cloud fallback answered on a box whose chat is the local model", async () => {
     openclaw.config = { agents: { defaults: { model: { primary: "llamacpp/gemma4-e2b-it-q4_0", fallbacks: ["deepseek/deepseek-v4-flash"] } } } };
     leave("deepseek");
-    expect(await takeTurnNote(TASK)).toEqual({ local: false });
+    expect(await takeTurnNote(TASK, CALL)).toEqual({ local: false });
     expect(await chatOnLocalModel()).toBe(true);
   });
 
   it("is a local turn when an agent's own llama.cpp model answered under a cloud default", async () => {
     openclaw.config = { agents: { defaults: { model: { primary: "deepseek/deepseek-v4-flash" } } } };
     leave("llamacpp");
-    expect(await takeTurnNote(TASK)).toEqual({ local: true });
+    expect(await takeTurnNote(TASK, CALL)).toEqual({ local: true });
   });
 
   it("takes this call's note once, by the name the plugin gives it", async () => {
     // The plugin's name for the note is the route's, for the task as the route gets it.
     expect(leave("deepseek").startsWith(`${turnNoteName(`  ${TASK}\n`)}.`)).toBe(true);
     expect(path.join(root, "data", "handoff-turns")).toBe(turnNotesDir());
-    expect(await takeTurnNote(`  ${TASK}\n`)).toEqual({ local: false });
+    expect(await takeTurnNote(`  ${TASK}\n`, CALL)).toEqual({ local: false });
     expect(left()).toEqual([]);
-    // Taken: a second call finds none, and so is not told it is a cloud turn.
-    expect(await takeTurnNote(TASK)).toBeNull();
+    // Taken: a second call with the same id finds none, and so is not told it is a cloud turn.
+    expect(await takeTurnNote(TASK, CALL)).toBe("untrusted");
   });
 
-  it("fails closed: a stale, foreign or unreadable note decides nothing", async () => {
+  it("takes only the note bound to the call: a sole fresh note another call left is never this call's (round 6)", async () => {
+    // A cloud call's note, left when the route refused that call before taking it.
+    leave("deepseek", Date.now(), "8899aabbccddeeff");
+    // A call that carries no id is unbound: as with no note at all, and the foreign note stays where it is.
+    expect(await takeTurnNote(TASK, undefined)).toBeNull();
+    expect(await takeTurnNote(TASK, "")).toBeNull();
+    expect(await takeTurnNote(TASK, "../../../etc/passwd")).toBeNull();
+    // A call whose own note was never written (or an id the model made up): untrusted, never the foreign note.
+    expect(await takeTurnNote(TASK, CALL)).toBe("untrusted");
+    expect(left()).toHaveLength(1);
+    // Only the call it was written for takes it.
+    expect(await takeTurnNote(TASK, "8899aabbccddeeff")).toEqual({ local: false });
+    // The same id for another task's text names no note of that task.
+    leave("deepseek");
+    expect(await takeTurnNote("Another task", CALL)).toBe("untrusted");
+    expect(left()).toHaveLength(1);
+  });
+
+  it("fails closed: a stale or unreadable note decides nothing", async () => {
     // Stale: from a call long gone.
     leave("deepseek", Date.now() - TURN_NOTE_TTL_MS - 1);
-    expect(await takeTurnNote(TASK)).toBe("untrusted");
+    expect(await takeTurnNote(TASK, CALL)).toBe("untrusted");
     expect(left()).toEqual([]);
-    // Foreign: another session's call of the same task left a cloud note beside this call's own.
-    leave("llamacpp", Date.now(), "0011223344556677");
-    leave("deepseek", Date.now(), "8899aabbccddeeff");
-    expect(await takeTurnNote(TASK)).toBe("untrusted");
-    // Left to go stale, so the other call fails closed too, whichever comes first.
-    expect(await takeTurnNote(TASK)).toBe("untrusted");
-    expect(left()).toHaveLength(2);
-    expect(await takeTurnNote(TASK, Date.now() + TURN_NOTE_TTL_MS + 1_000)).toBeNull();
+    // Stale on disk: swept before it is looked for.
+    leave("deepseek", Date.now() - TURN_NOTE_TTL_MS - 60_000);
+    expect(await takeTurnNote(TASK, CALL, Date.now() + TURN_NOTE_TTL_MS + 1_000)).toBe("untrusted");
     expect(left()).toEqual([]);
-    // Lost: this call's own note was never written, another call's stale one is all there is.
-    leave("deepseek", Date.now() - TURN_NOTE_TTL_MS - 60_000, "8899aabbccddeeff");
-    expect(await takeTurnNote(TASK)).toBe("untrusted");
     // Unreadable.
-    fs.writeFileSync(path.join(turnNotesDir(), `${turnNoteName(TASK)}.ffeeddccbbaa9988.json`), "{not json");
-    expect(await takeTurnNote(TASK)).toBe("untrusted");
+    fs.writeFileSync(path.join(turnNotesDir(), `${turnNoteName(TASK)}.${CALL}.json`), "{not json");
+    expect(await takeTurnNote(TASK, CALL)).toBe("untrusted");
     // Two requests at once over one note: only one of them takes it.
     leave("deepseek");
-    const both = await Promise.all([takeTurnNote(TASK), takeTurnNote(TASK)]);
+    const both = await Promise.all([takeTurnNote(TASK, CALL), takeTurnNote(TASK, CALL)]);
     expect(both.filter((n) => typeof n === "object" && n !== null)).toEqual([{ local: false }]);
     expect(left()).toEqual([]);
-    // Other tasks' notes stay until they are stale.
-    const other = path.join(turnNotesDir(), `${"0".repeat(32)}.0011223344556677.json`);
+    // Other notes stay until they are stale.
+    const other = path.join(turnNotesDir(), `${"0".repeat(32)}.${CALL}.json`);
     fs.writeFileSync(other, JSON.stringify({ local: false, at: Date.now() }));
-    await takeTurnNote(TASK);
+    await takeTurnNote(TASK, CALL);
     expect(fs.existsSync(other)).toBe(true);
-    await takeTurnNote(TASK, Date.now() + TURN_NOTE_TTL_MS + 1_000);
+    await takeTurnNote(TASK, CALL, Date.now() + TURN_NOTE_TTL_MS + 1_000);
     expect(fs.existsSync(other)).toBe(false);
   });
 

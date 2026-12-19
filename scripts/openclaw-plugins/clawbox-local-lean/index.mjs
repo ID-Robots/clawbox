@@ -31,7 +31,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { codingOffered, codingRunTask, isLeanTurn, promptBuild, turnNote, turnProvider } from "./local-lean.mjs";
+import { codingOffered, codingRunTask, isLeanTurn, promptBuild, turnNote, turnProvider, withTurnNote } from "./local-lean.mjs";
 
 /** The plugin id, which must match `openclaw.plugin.json` and the config key. */
 const PLUGIN_ID = "clawbox-local-lean";
@@ -94,15 +94,16 @@ function noteAttempt(key, provider) {
  * run tool (TASK-3660 P2): the model that answered THIS turn — its attempt's
  * provider, a cloud fallback's or an agent's own — not the box's chat model.
  * The run route reads it (src/lib/local-handoff.ts). Written beside the call,
- * never through the model: no tool parameter carries it.
+ * never through the model: only its id `call` travels, in the call's own
+ * `turn_note`, which the hook sets over the model's.
  */
-async function noteCodingRun(event, ctx, cfg) {
+async function noteCodingRun(event, ctx, cfg, call) {
   const task = codingRunTask(event?.toolName, event?.params);
   if (!task) return;
   const runId = typeof event?.runId === "string" && event.runId ? event.runId : ctx?.runId;
   const provider = attemptProviders.get(runId) ?? attemptProviders.get(ctx?.sessionKey) ?? turnProvider({ agentId: ctx?.agentId }, cfg);
   if (!provider) return;
-  const note = turnNote(task, provider, Date.now(), (text) => createHash("sha256").update(text, "utf8").digest("hex"), randomBytes(8).toString("hex"));
+  const note = turnNote(task, provider, Date.now(), (text) => createHash("sha256").update(text, "utf8").digest("hex"), call);
   const dir = join(process.env.CLAWBOX_ROOT || "/home/clawbox/clawbox", "data", "handoff-turns");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const tmp = join(dir, `.${note.name}.${process.pid}.tmp`);
@@ -127,16 +128,21 @@ const clawboxLocalLeanPlugin = {
         return undefined;
       }
     });
-    // The note of which model calls the Coding Agent's run tool (TASK-3660 P2). A core
-    // without the hook costs the note, never the lean prompt registered above.
+    // The note of which model calls the Coding Agent's run tool (TASK-3660 P2), bound to the call: the
+    // hook's `params` rewrite (docs/plugins/hooks/tool-policy.md) sets the note's id in the call's
+    // `turn_note` over anything the model wrote there. A core without the hook costs the note, never
+    // the lean prompt registered above.
     try {
       api.on("before_tool_call", async (event, ctx) => {
+        let params = null;
+        const call = randomBytes(8).toString("hex");
         try {
-          await noteCodingRun(event, ctx, currentConfig(api));
+          params = withTurnNote(event?.toolName, event?.params, call);
+          if (params) await noteCodingRun(event, ctx, currentConfig(api), call);
         } catch {
-          // Only a note lost: the route then reads the box's chat model. The call itself is never held up.
+          // Only a note lost: the id then names no note, and the route's guard runs. The call itself is never held up.
         }
-        return undefined;
+        return params ? { params } : undefined;
       });
     } catch {
       // The route then reads the box's chat model, as before.

@@ -48,7 +48,7 @@ import secrets
 import time
 from pathlib import Path
 
-from .local_lean import bridge_deferred_calls, coding_run_tasks, is_lean_request, is_local_model, lean_request, turn_note
+from .local_lean import bridge_deferred_calls, coding_runs, is_lean_request, is_local_model, lean_request, turn_note
 
 logger = logging.getLogger(__name__)
 
@@ -81,20 +81,22 @@ def note_coding_runs(response, base_url) -> int:
     (TASK-3660 P2): the model that answered THIS call — a cloud fallback's, a
     profile's own — not the box's chat model. The run route reads it
     (src/lib/local-handoff.ts). Written beside the call, never through the
-    model: no tool parameter carries it. Returns how many were written."""
-    tasks = coding_run_tasks(response)
-    if not tasks:
+    model: only its id travels, in the call's own ``turn_note``, set in the
+    answer over the model's before Hermes reads the calls from it (round 6).
+    Returns how many were written."""
+    runs = coding_runs(response, lambda: secrets.token_hex(8))
+    if not runs:
         return 0
     folder = Path(os.environ.get("CLAWBOX_ROOT") or "/home/clawbox/clawbox") / "data" / "handoff-turns"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     local = is_local_model(base_url)
-    for task in tasks:
-        name, body = turn_note(task, local, int(time.time() * 1000), secrets.token_hex(8))
+    for task, call in runs:
+        name, body = turn_note(task, local, int(time.time() * 1000), call)
         tmp = folder / f".{name}.{os.getpid()}.tmp"
         tmp.write_text(body, encoding="utf-8")
         os.chmod(tmp, 0o600)
         os.replace(tmp, folder / name)
-    return len(tasks)
+    return len(runs)
 
 
 def llm_execution(request=None, original_request=None, next_call=None, base_url=None, platform=None, **kwargs):

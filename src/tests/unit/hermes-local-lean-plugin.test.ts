@@ -553,6 +553,69 @@ d("Hermes clawbox_local_lean middleware — which model asked for a coding run (
     });
   });
 
+  it("sets each call's note id in the answer, over the model's own, in every shape and through the bridge (round 6)", () => {
+    const out = py<{ runs: Array<[string, string]>; answers: unknown[] }>(
+      [
+        "from clawbox_local_lean.local_lean import coding_runs",
+        "t = stdin",
+        "ids = iter(['0000000000000001', '0000000000000002', '0000000000000003', '0000000000000004'])",
+        "answers = [",
+        "  {'choices': [{'message': {'tool_calls': [{'function': {'name': 'mcp__clawbox__coding_agent_run', 'arguments': json.dumps({'task': t, 'turn_note': '8899aabbccddeeff'})}}]}}]},",
+        "  {'choices': [{'message': {'tool_calls': [{'function': {'name': 'tool_call', 'arguments': json.dumps({'calls': [{'name': 'mcp__clawbox__coding_agent_run', 'arguments': json.dumps({'task': t})}]})}}]}}]},",
+        "  {'content': [{'type': 'tool_use', 'name': 'mcp__clawbox__coding_agent_run', 'input': {'task': t, 'turn_note': '8899aabbccddeeff'}}]},",
+        "  {'output': [{'type': 'function_call', 'name': 'mcp_clawbox_coding_agent_run', 'arguments': json.dumps({'task': t})}]},",
+        "  {'choices': [{'message': {'tool_calls': [{'function': {'name': 'mcp__clawbox__webapp_create', 'arguments': json.dumps({'task': t})}}]}}]},",
+        "]",
+        "runs = [r for a in answers for r in coding_runs(a, lambda: next(ids))]",
+        "print(json.dumps({'runs': runs, 'answers': answers}))",
+      ].join("\n"),
+      TASK,
+    );
+    expect(out.runs).toEqual([[TASK, "0000000000000001"], [TASK, "0000000000000002"], [TASK, "0000000000000003"], [TASK, "0000000000000004"]]);
+    const [direct, bridged, anthropic, responses, other] = out.answers as Array<Record<string, any>>;
+    expect(JSON.parse(direct.choices[0].message.tool_calls[0].function.arguments)).toEqual({ task: TASK, turn_note: "0000000000000001" });
+    const inner = JSON.parse(bridged.choices[0].message.tool_calls[0].function.arguments).calls[0];
+    expect(inner.name).toBe("mcp__clawbox__coding_agent_run");
+    expect(JSON.parse(inner.arguments)).toEqual({ task: TASK, turn_note: "0000000000000002" });
+    expect(anthropic.content[0].input).toEqual({ task: TASK, turn_note: "0000000000000003" });
+    expect(JSON.parse(responses.output[0].arguments)).toEqual({ task: TASK, turn_note: "0000000000000004" });
+    expect(JSON.parse(other.choices[0].message.tool_calls[0].function.arguments)).toEqual({ task: TASK });
+  });
+
+  it("writes the note under the id it set in the call, and a call whose note cannot be written keeps a fresh id with no note", () => {
+    const stamp = (root: string, baseUrl: string) => {
+      const saved = process.env.CLAWBOX_ROOT;
+      process.env.CLAWBOX_ROOT = root;
+      try {
+        return py<string>(
+          [
+            "import clawbox_local_lean as p",
+            "out = p.llm_execution(request={'tools': []}, original_request={'tools': []}, next_call=lambda r: stdin, base_url='" + baseUrl + "', platform='clawbox-chat')",
+            "print(json.dumps(json.loads(out['choices'][0]['message']['tool_calls'][0]['function']['arguments'])['turn_note']))",
+          ].join("\n"),
+          run("mcp__clawbox__coding_agent_run", { task: TASK, turn_note: "8899aabbccddeeff" }),
+        );
+      } finally {
+        if (saved === undefined) delete process.env.CLAWBOX_ROOT;
+        else process.env.CLAWBOX_ROOT = saved;
+      }
+    };
+    withRoot((root, note) => {
+      const id = stamp(root, CLOUD_URL);
+      expect(id).toMatch(/^[0-9a-f]{16}$/);
+      expect(id).not.toBe("8899aabbccddeeff");
+      expect(fs.readdirSync(path.join(root, "data", "handoff-turns"))).toEqual([`${STEM}${id}.json`]);
+      expect(note()).toMatchObject({ local: false });
+    });
+    withRoot((root, note) => {
+      fs.writeFileSync(path.join(root, "data"), "not a folder");
+      const id = stamp(root, LOCAL_URL);
+      expect(id).toMatch(/^[0-9a-f]{16}$/);
+      expect(id).not.toBe("8899aabbccddeeff");
+      expect(note()).toBeNull();
+    });
+  });
+
   it("reads the run tool's task from every answer shape Hermes' providers give, and nothing else", () => {
     const tasks = py<string[][]>(
       [

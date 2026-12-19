@@ -170,8 +170,11 @@ describe("the memory the local chat model holds (TASK-3583)", () => {
 describe("a hand-off from the local chat model (TASK-3583)", () => {
   it("asks the turn's own model by its task, and the box's chat model only without its note (TASK-3660 P2)", async () => {
     await POST(req({ auth: "bearer", body: { task: "Build a cube" } }));
-    expect(handoff.takeTurnNote).toHaveBeenCalledWith("Build a cube");
+    expect(handoff.takeTurnNote).toHaveBeenCalledWith("Build a cube", undefined);
     expect(handoff.chatOnLocalModel).toHaveBeenCalledWith();
+    // By the note id the runtime set in the call.
+    await POST(req({ auth: "bearer", body: { task: "Build a cube", turnNote: "0011223344556677" } }));
+    expect(handoff.takeTurnNote).toHaveBeenLastCalledWith("Build a cube", "0011223344556677");
     handoff.chatOnLocalModel.mockClear();
     handoff.takeTurnNote.mockResolvedValueOnce({ local: true });
     handoff.settleLocalHandoff.mockResolvedValue(null);
@@ -210,22 +213,23 @@ describe("a hand-off from the local chat model (TASK-3583)", () => {
     it("raises the owner's card over a stale local:false note, even on a box whose chat is a cloud model", async () => {
       handoff.localModelOnBox.mockResolvedValue(false);
       await plant(false, Date.now() - 30 * 60_000, "a1b2c3d4e5f60718");
-      const res = await POST(req({ auth: "bearer", body: { task: TASK } }));
+      const res = await POST(req({ auth: "bearer", body: { task: TASK, turnNote: "a1b2c3d4e5f60718" } }));
       expect(res.status).toBe(409);
       expect(await res.json()).toMatchObject({ kind: "owner_confirm" });
       expect(handoff.holdForOwner).toHaveBeenCalledWith(expect.objectContaining({ task: TASK }));
       expect(startRun).not.toHaveBeenCalled();
     });
 
-    it("raises it over another session's fresh local:false note for the same task, for every call until they go stale", async () => {
-      // This call's own note says the local model made it; another session's call of the same task says cloud.
-      await plant(true, Date.now(), "0011223344556677");
+    it("raises it over a sole fresh local:false note another call of the same task left (round 6)", async () => {
+      // A cloud call's note, left when the route refused that call before taking it: the only note there is.
       await plant(false, Date.now(), "8899aabbccddeeff");
+      // A call that carries no note id of its own (a local call whose note was lost).
       expect((await POST(req({ auth: "bearer", body: { task: TASK } }))).status).toBe(409);
-      // The other session's call, which carries the cloud note: it is asked about too.
-      expect((await POST(req({ auth: "bearer", body: { task: TASK } }))).status).toBe(409);
+      // One whose id names no note — never the other call's — even on a box whose chat is a cloud model.
+      handoff.localModelOnBox.mockResolvedValue(false);
+      expect((await POST(req({ auth: "bearer", body: { task: TASK, turnNote: "0011223344556677" } }))).status).toBe(409);
       expect(handoff.holdForOwner).toHaveBeenCalledTimes(2);
-      expect(fs.readdirSync(path.join(root, "data", "handoff-turns"))).toHaveLength(2);
+      expect(fs.readdirSync(path.join(root, "data", "handoff-turns"))).toHaveLength(1);
       expect(startRun).not.toHaveBeenCalled();
     });
 
@@ -237,17 +241,17 @@ describe("a hand-off from the local chat model (TASK-3583)", () => {
       await plant(false, Date.now(), "0011223344556677");
       const { turnNotesDir, turnNoteName } = await vi.importActual<typeof import("@/lib/local-handoff")>("@/lib/local-handoff");
       fs.writeFileSync(path.join(turnNotesDir(), `${turnNoteName(TASK)}.ffeeddccbbaa9988.json`), "{not json");
-      expect((await POST(req({ auth: "bearer", body: { task: TASK } }))).status).toBe(409);
+      expect((await POST(req({ auth: "bearer", body: { task: TASK, turnNote: "ffeeddccbbaa9988" } }))).status).toBe(409);
       expect(handoff.holdForOwner).toHaveBeenCalledTimes(2);
     });
 
     it("honours this call's own fresh cloud note once: no card, the run starts, and the note is gone", async () => {
       await plant(false, Date.now(), "0011223344556677");
-      expect((await POST(req({ auth: "bearer", body: { task: TASK } }))).status).toBe(202);
+      expect((await POST(req({ auth: "bearer", body: { task: TASK, turnNote: "0011223344556677" } }))).status).toBe(202);
       expect(handoff.holdForOwner).not.toHaveBeenCalled();
       expect(startRun).toHaveBeenCalledTimes(1);
-      // Taken: the next call of the task has no note, and is asked about.
-      expect((await POST(req({ auth: "bearer", body: { task: TASK } }))).status).toBe(409);
+      // Taken: the next call with that id has no note, and is asked about.
+      expect((await POST(req({ auth: "bearer", body: { task: TASK, turnNote: "0011223344556677" } }))).status).toBe(409);
     });
   });
 

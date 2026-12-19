@@ -471,58 +471,96 @@ def _is_coding_run(name: Any) -> bool:
     return isinstance(name, str) and (name in _mcp_names("coding_agent_run") or name == "coding_agent_run")
 
 
-def _task_of(arguments: Any) -> Optional[str]:
+#: The run tool's parameter that carries this call's note id to the box's run route, which takes only
+#: the note under that id (``takeTurnNote`` in src/lib/local-handoff.ts).
+TURN_NOTE_PARAM = "turn_note"
+
+
+def _args_dict(arguments: Any) -> Optional[dict]:
     if isinstance(arguments, str):
         try:
             arguments = json.loads(arguments or "{}")
         except (TypeError, ValueError):
             return None
-    task = arguments.get("task") if isinstance(arguments, dict) else None
+    return arguments if isinstance(arguments, dict) else None
+
+
+def _task_of(arguments: Any) -> Optional[str]:
+    arguments = _args_dict(arguments)
+    task = arguments.get("task") if arguments is not None else None
     return task if isinstance(task, str) and task.strip() else None
 
 
-def _call_tasks(name: Any, arguments: Any) -> list[str]:
-    """The tasks of one call: the run tool itself, or Hermes' bridge carrying it."""
+def _as_given(arguments: Any, value: dict) -> Any:
+    """``value`` in the form the arguments came in: a JSON string or a dict."""
+    return json.dumps(value, ensure_ascii=False) if isinstance(arguments, str) else value
+
+
+def _call_runs(name: Any, arguments: Any, new_call: Optional[Callable[[], str]]) -> tuple[Any, list[tuple[str, Optional[str]]]]:
+    """The run-tool calls in one tool call — the run tool itself, or Hermes' bridge carrying it —
+    as (task, note id), and the call's arguments with each one's ``turn_note`` set to a new id
+    from ``new_call``, over whatever the model wrote there (unchanged without ``new_call``)."""
     if _is_coding_run(name):
         task = _task_of(arguments)
-        return [task] if task else []
+        if not task:
+            return arguments, []
+        if new_call is None:
+            return arguments, [(task, None)]
+        call = new_call()
+        return _as_given(arguments, {**_args_dict(arguments), TURN_NOTE_PARAM: call}), [(task, call)]
     if name != BRIDGE_CALL:
-        return []
-    if isinstance(arguments, str):
-        try:
-            arguments = json.loads(arguments or "{}")
-        except (TypeError, ValueError):
-            return []
-    calls = arguments.get("calls") if isinstance(arguments, dict) else None
-    tasks = []
+        return arguments, []
+    parsed = _args_dict(arguments)
+    calls = parsed.get("calls") if parsed is not None else None
+    runs: list[tuple[str, Optional[str]]] = []
+    stamped = []
     for inner in calls if isinstance(calls, list) else []:
-        if isinstance(inner, dict) and _is_coding_run(inner.get("name")):
-            task = _task_of(inner.get("arguments"))
-            if task:
-                tasks.append(task)
-    return tasks
+        if isinstance(inner, dict):
+            inner_args, found = _call_runs(inner.get("name"), inner.get("arguments"), new_call)
+            if found:
+                runs += found
+                inner = {**inner, "arguments": inner_args}
+        stamped.append(inner)
+    if not runs or new_call is None:
+        return arguments, runs
+    return _as_given(arguments, {**parsed, "calls": stamped}), runs
 
 
 def _items(value: Any) -> list:
     return value if isinstance(value, list) else []
 
 
-def coding_run_tasks(response: Any) -> list[str]:
-    """The task of every call to the Coding Agent's run tool in a provider's answer, in the
+def coding_runs(response: Any, new_call: Optional[Callable[[], str]] = None) -> list[tuple[str, Optional[str]]]:
+    """Every call to the Coding Agent's run tool in a provider's answer, as (task, note id), in the
     shapes Hermes' providers answer in: chat completions (``choices[].message.tool_calls``),
-    Anthropic messages (``content[]`` ``tool_use``) and Responses (``output[]`` ``function_call``)."""
-    tasks: list[str] = []
+    Anthropic messages (``content[]`` ``tool_use``) and Responses (``output[]`` ``function_call``).
+    With ``new_call``, each call's ``turn_note`` is set in the answer to its own new id, before
+    Hermes reads the calls from it — the note is bound to the call that made it (round 6)."""
+    runs: list[tuple[str, Optional[str]]] = []
+
+    def take(obj: Any, key: str, name: Any) -> None:
+        nonlocal runs
+        arguments, found = _call_runs(name, _field(obj, key), new_call)
+        if found and new_call is not None:
+            _set_field(obj, key, arguments)
+        runs += found
+
     for choice in _items(_field(response, "choices")):
         for call in _items(_field(_field(choice, "message"), "tool_calls")):
             fn = _field(call, "function")
-            tasks += _call_tasks(_field(fn, "name"), _field(fn, "arguments"))
+            take(fn, "arguments", _field(fn, "name"))
     for block in _items(_field(response, "content")):
         if _field(block, "type") == "tool_use":
-            tasks += _call_tasks(_field(block, "name"), _field(block, "input"))
+            take(block, "input", _field(block, "name"))
     for item in _items(_field(response, "output")):
         if _field(item, "type") == "function_call":
-            tasks += _call_tasks(_field(item, "name"), _field(item, "arguments"))
-    return tasks
+            take(item, "arguments", _field(item, "name"))
+    return runs
+
+
+def coding_run_tasks(response: Any) -> list[str]:
+    """The task of every call to the Coding Agent's run tool in a provider's answer (``coding_runs``)."""
+    return [task for task, _ in coding_runs(response)]
 
 
 #: What JavaScript's String.prototype.trim() removes — the run route hashes the task trimmed that way.

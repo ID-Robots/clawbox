@@ -315,6 +315,23 @@ export function codingRunTask(toolName, params) {
 }
 
 /**
+ * The run tool's parameter that carries this call's note id to the box's run route,
+ * which takes only the note under that id (`takeTurnNote`).
+ */
+export const TURN_NOTE_PARAM = "turn_note";
+
+/**
+ * A call to the Coding Agent's run tool with `call` as its note id, set beside
+ * its task (flat, or under the dispatcher's `args`) over whatever the model
+ * wrote there; null for any other call.
+ */
+export function withTurnNote(toolName, params, call) {
+  if (!codingRunTask(toolName, params)) return null;
+  if (typeof params.task === "string") return { ...params, [TURN_NOTE_PARAM]: call };
+  return { ...params, args: { ...params.args, [TURN_NOTE_PARAM]: call } };
+}
+
+/**
  * The note the box's run route reads to tell which model made the call
  * (`takeTurnNote` in src/lib/local-handoff.ts): the file name is the
  * route's `turnNoteName` — sha256 of the trimmed task, 32 hex digits — then

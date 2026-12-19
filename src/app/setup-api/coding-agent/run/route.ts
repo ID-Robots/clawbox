@@ -95,7 +95,7 @@ export async function POST(request: Request) {
   let body: {
     task?: unknown; projectId?: unknown; directory?: unknown; resumeRunId?: unknown;
     provider?: unknown; model?: unknown; effort?: unknown; deliverable?: unknown; acceptance?: unknown;
-    inputs?: unknown; experience?: unknown; fixCi?: unknown; userAskedAgain?: unknown; baseBranch?: unknown;
+    inputs?: unknown; experience?: unknown; fixCi?: unknown; userAskedAgain?: unknown; baseBranch?: unknown; turnNote?: unknown;
   };
   try {
     body = await request.json();
@@ -126,9 +126,10 @@ export async function POST(request: Request) {
   const source = (await hasPersonSession(request)) ? "owner" : "agent";
   // The folder a hand-off made for this run: removed again when the run is refused (TASK-3614).
   let handoffFolder: string | null = null;
-  // Which model made the call (TASK-3660 P2): its runtime's note for this call, taken once. One that
-  // cannot be trusted ("untrusted") decides nothing, and the owner's guard below runs whatever the chat model is.
-  const turnNote = source === "agent" ? await takeTurnNote(task) : null;
+  // Which model made the call (TASK-3660 P2): its runtime's note for this call, taken once, by the id the
+  // runtime set in the call (`turnNote`). One that cannot be trusted ("untrusted") decides nothing, and the
+  // owner's guard below runs whatever the chat model is.
+  const turnNote = source === "agent" ? await takeTurnNote(task, body.turnNote) : null;
   const noted = turnNote === "untrusted" ? null : turnNote;
   const localTurn = source === "agent" && (noted ? noted.local : await chatOnLocalModel());
 

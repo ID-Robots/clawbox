@@ -173,6 +173,14 @@ describe("coding_agent_run", () => {
     expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/run", { task: "Finish the invoice app", projectId: "site" }, expect.anything());
   });
 
+  it("sends the call's note id the runtime set as turnNote, and nothing when there is none (TASK-3660 round 6)", async () => {
+    apiPost.mockResolvedValue({ started: true, run: { ...RUN, status: "running" } });
+    await harness().call("coding_agent_run", { task: "Finish the invoice app", project_id: "site", turn_note: "0011223344556677" });
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/run", { task: "Finish the invoice app", projectId: "site", turnNote: "0011223344556677" }, expect.anything());
+    await harness().call("coding_agent_run", { task: "Finish the invoice app", project_id: "site" });
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/run", { task: "Finish the invoice app", projectId: "site" }, expect.anything());
+  });
+
   it("answers the box's owner_confirm hold with CONFLICT: nothing started, the owner decides on the card (TASK-3660)", async () => {
     apiPost.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: "Nothing has started: the owner is asked on the ClawBox desktop first.", kind: "owner_confirm", code: "owner_confirm" })));
     const out = await harness().call("coding_agent_run", { task: "Make report.html in payroll-2026" });

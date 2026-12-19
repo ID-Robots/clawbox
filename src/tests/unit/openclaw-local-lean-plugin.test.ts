@@ -24,6 +24,7 @@ import {
   promptBuild,
   toolSearchEnabled,
   turnProvider,
+  withTurnNote,
 } from "../../../scripts/openclaw-plugins/clawbox-local-lean/local-lean.mjs";
 
 const LOCAL_PRIMARY = { agents: { defaults: { model: { primary: "llamacpp/gemma4-e2b-it-q4_0" } } } };
@@ -305,8 +306,10 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     await handlers.before_prompt_build({ prompt: "hi" }, { runId: "r1", modelProviderId: "llamacpp" });
     // The local attempt failed; the fallback's attempt names the cloud provider.
     await handlers.before_prompt_build({ prompt: "hi" }, { runId: "r1", modelProviderId: "deepseek" });
-    expect(await handlers.before_tool_call({ toolName: "clawbox__coding_agent_run", params: { task: TASK }, runId: "r1" }, { runId: "r1" })).toBeUndefined();
+    const answer = await handlers.before_tool_call({ toolName: "clawbox__coding_agent_run", params: { task: TASK }, runId: "r1" }, { runId: "r1" });
     expect(note()).toMatchObject({ local: false });
+    // The call carries its own note's id, which the run route takes the note by.
+    expect(answer).toEqual({ params: { task: TASK, turn_note: names()[0].split(".")[1] } });
     // Another call of the same task writes a note of its own, never over this one.
     await handlers.before_tool_call({ toolName: "clawbox__coding_agent_run", params: { task: TASK }, runId: "r1" }, { runId: "r1" });
     expect(names()).toHaveLength(2);
@@ -324,13 +327,31 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     expect(note()).toMatchObject({ local: true });
   });
 
-  it("never holds up or changes a call, and notes nothing for other tools", async () => {
+  it("sets the note's id in the call over the model's own, where the call carries its task (round 6)", async () => {
+    const handlers = registered(LOCAL_PRIMARY);
+    await handlers.before_prompt_build({ prompt: "hi" }, { runId: "r3", modelProviderId: "llamacpp" });
+    // The model wrote an id of its own (another call's, seen earlier): replaced by this call's.
+    const direct = await handlers.before_tool_call({ toolName: "clawbox__coding_agent_run", params: { task: TASK, turn_note: "8899aabbccddeeff" } }, { runId: "r3" });
+    const [first] = names();
+    expect(direct).toEqual({ params: { task: TASK, turn_note: first.split(".")[1] } });
+    expect(first.split(".")[1]).not.toBe("8899aabbccddeeff");
+    // Through Tool Search's dispatcher, beside the task under `args`.
+    const nested = await handlers.before_tool_call({ toolName: "tool_call", params: { id: "clawbox__coding_agent_run", args: { task: TASK, turn_note: "8899aabbccddeeff" } } }, { runId: "r3" });
+    const second = names().find((n) => n !== first)!;
+    expect(nested).toEqual({ params: { id: "clawbox__coding_agent_run", args: { task: TASK, turn_note: second.split(".")[1] } } });
+    expect(withTurnNote("clawbox__webapp_create", { task: TASK }, "0011223344556677")).toBeNull();
+  });
+
+  it("never holds up a call, notes nothing for other tools, and an unwritten note leaves the call an id with no note", async () => {
     const handlers = registered(LOCAL_PRIMARY);
     process.env.CLAWBOX_ROOT = path.join(root, "file");
     fs.writeFileSync(path.join(root, "file"), "not a folder");
-    await expect(Promise.resolve(handlers.before_tool_call({ toolName: "clawbox__coding_agent_run", params: { task: TASK } }, {}))).resolves.toBeUndefined();
+    // The model's own id never survives: the call carries a fresh one, under which no note exists.
+    const answer = (await handlers.before_tool_call({ toolName: "clawbox__coding_agent_run", params: { task: TASK, turn_note: "8899aabbccddeeff" } }, {})) as { params: { turn_note: string } };
+    expect(answer).toEqual({ params: { task: TASK, turn_note: expect.stringMatching(/^[0-9a-f]{16}$/) } });
+    expect(answer.params.turn_note).not.toBe("8899aabbccddeeff");
     process.env.CLAWBOX_ROOT = root;
-    await handlers.before_tool_call({ toolName: "clawbox__webapp_create", params: { task: TASK } }, {});
+    expect(await handlers.before_tool_call({ toolName: "clawbox__webapp_create", params: { task: TASK } }, {})).toBeUndefined();
     expect(fs.existsSync(path.join(root, "data"))).toBe(false);
   });
 });
