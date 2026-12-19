@@ -61,12 +61,11 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
   const { t } = useT();
   // `id`: the code's, which the device row of the phone that used it names, so
   // only THAT phone takes it off the screen. `expiresAt` is on this browser's
-  // clock. `address`: the Remote Access address it was made for.
-  const [made, setCode] = useState<{ url: string; id: string; expiresAt: number; address: string | null } | null>(null);
-  // Remote Access off, or its address changed (a quick tunnel replaced by the
-  // box's named one): a code made for the earlier one would point nowhere, so
-  // it is not shown.
-  const code = remoteOn && made?.address === address ? made : null;
+  // clock. Remote Access going off or changing its address (a quick tunnel
+  // replaced by the box's named one) mounts a new section (the `key` below),
+  // so a code never outlives the address it was made for — not even when
+  // that address comes back.
+  const [code, setCode] = useState<{ url: string; id: string; expiresAt: number } | null>(null);
   const [expired, setExpired] = useState(false);
   const [making, setMaking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,7 +110,6 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
 
   const makeCode = async () => {
     const started = epoch.current;
-    const madeFor = address;
     setMaking(true);
     setError(null);
     try {
@@ -128,7 +126,7 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
       await loadDevices();
       if (epoch.current !== started) return;
       setExpired(false);
-      setCode({ url: data.url, id: data.id, expiresAt: data.expiresAt + skew, address: madeFor });
+      setCode({ url: data.url, id: data.id, expiresAt: data.expiresAt + skew });
     } catch {
       setError(t("remoteControl.pair.failed"));
     } finally {
@@ -672,6 +670,8 @@ export default function RemoteControlPanel() {
 
       {statusReadable && (
         <PairPhoneSection
+          // A new section, so a new code, for each Remote Access state and address.
+          key={isRunning ? `on ${url}` : "off"}
           remoteOn={isRunning}
           address={url}
           onStart={tunnelInstalled && !isStarting && !isRunning ? handleStart : null}
