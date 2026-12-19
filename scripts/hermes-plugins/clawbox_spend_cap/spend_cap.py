@@ -175,7 +175,8 @@ class Gate:
             return hit[1]
         answer: Tuple[bool, str] = (True, "")
         try:
-            body = {"agentId": agent_id, "provider": provider}
+            # The runtime whose caps said "ask": the box decides with Hermes' caps and spend.
+            body = {"runtime": "hermes", "agentId": agent_id, "provider": provider}
             if model:
                 body["model"] = model
             if base_url:

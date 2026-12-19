@@ -242,4 +242,41 @@ describe("the active runtime", () => {
     expect(readSpend).toHaveBeenLastCalledWith(expect.objectContaining({ runtime: "openclaw" }));
     expect(runtime).toHaveBeenCalledTimes(2);
   });
+
+  it("gate decides for the runtime whose plugin asks, while the switch still names the other one", async () => {
+    // OpenClaw caps `main`; Hermes has its own `main`, uncapped. The switch to
+    // OpenClaw is not written yet: the active runtime still reads Hermes.
+    const file: CapsFile = { version: 1, runtimes: { openclaw: { main: { ...NO_CAPS, dailyUsd: 1 } }, hermes: {} } };
+    const runtime = vi.fn(async () => "hermes" as const);
+    let notices: Record<string, number> = {};
+    const readSpend = vi.fn(async (opts: { runtime?: "openclaw" | "hermes" }) => ({ ...report(opts.runtime === "openclaw" ? 1.2 : 0), runtime: opts.runtime ?? "hermes" }));
+    const classifierOf = vi.fn(async () => classifier);
+    const caps = createSpendCaps({
+      runtime,
+      readCaps: async () => readCapsFile(JSON.parse(JSON.stringify(file))),
+      readCapsForWrite: async () => readCapsFile(JSON.parse(JSON.stringify(file))),
+      writeCaps: async () => {},
+      readSpend,
+      classifier: classifierOf,
+      readNotices: async () => ({ ...notices }),
+      writeNotices: async (sent) => { notices = { ...sent }; },
+      notify: async () => {},
+      translator: async () => t,
+      now: () => 1,
+    });
+    // The OpenClaw plugin asks: OpenClaw's cap and spend refuse it.
+    expect((await caps.checkSpendGate({ ...ownKeyCall, runtime: "openclaw" })).allowed).toBe(false);
+    expect(readSpend).toHaveBeenLastCalledWith(expect.objectContaining({ runtime: "openclaw" }));
+    expect(classifierOf).toHaveBeenLastCalledWith("openclaw");
+    expect(runtime).not.toHaveBeenCalled();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(Object.keys(notices)).toEqual(["openclaw:main:dailyUsd:2026-12-18:1"]);
+    // The Hermes plugin asks about its own `main`: uncapped, never OpenClaw's usage.
+    readSpend.mockClear();
+    expect(await caps.checkSpendGate({ ...ownKeyCall, runtime: "hermes" })).toEqual({ allowed: true, capped: false });
+    expect(readSpend).not.toHaveBeenCalled();
+    // A plugin that names no runtime is answered for the active one.
+    expect(await caps.checkSpendGate(ownKeyCall)).toEqual({ allowed: true, capped: false });
+    expect(runtime).toHaveBeenCalledTimes(1);
+  });
 });

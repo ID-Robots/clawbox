@@ -109,7 +109,8 @@ export function createGate({ runtime = "openclaw", readCaps = createCapsReader()
       if (hit && now() - hit.at < ttlMs) return hit.answer;
       let answer = { allowed: true };
       try {
-        const body = await ask({ agentId, provider, ...(model ? { model } : {}) });
+        // The runtime whose caps said "ask": the box decides with that runtime's caps and spend.
+        const body = await ask({ runtime, agentId, provider, ...(model ? { model } : {}) });
         if (body && body.allowed === false && typeof body.reason === "string" && body.reason.trim()) {
           answer = { allowed: false, reason: body.reason.trim() };
         }

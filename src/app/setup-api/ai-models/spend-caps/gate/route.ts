@@ -15,9 +15,11 @@ const NO_STORE = { "Cache-Control": "no-store" };
  * clawbox_spend_cap) with the box's MCP bearer, and only for an agent the caps
  * file names — an agent with no cap never gets here.
  *
- * Body `{ agentId, provider, model?, baseUrl? }` →
+ * Body `{ agentId, provider, runtime?, model?, baseUrl? }` →
  * `{ allowed: true }` or `{ allowed: false, reason }`, `reason` being the
  * sentence the agent's chat shows. Also owes the owner the 80% notice.
+ * `runtime` is the asking plugin's own ("openclaw" | "hermes"): the decision
+ * is that runtime's even while a harness switch is still being written.
  */
 export async function POST(request: Request): Promise<NextResponse> {
   if (!verifyMcpBearer(request.headers.get("authorization"))) {
@@ -34,9 +36,14 @@ export async function POST(request: Request): Promise<NextResponse> {
   const str = (v: unknown, max: number) => (typeof v === "string" && v.length <= max ? v.trim() : "");
   const agentId = body.agentId;
   if (!isAgentId(agentId)) return NextResponse.json({ error: "agentId is not an agent id." }, { status: 400 });
+  const runtime = body.runtime;
+  if (runtime !== undefined && runtime !== "openclaw" && runtime !== "hermes") {
+    return NextResponse.json({ error: "runtime is not an agent runtime." }, { status: 400 });
+  }
   try {
     const answer = await checkSpendGate({
       agentId,
+      runtime,
       provider: str(body.provider, 128),
       model: str(body.model, 256) || undefined,
       baseUrl: str(body.baseUrl, 2048) || undefined,

@@ -37,11 +37,11 @@ import { GET as getSpend } from "@/app/setup-api/ai-models/spend/route";
 const forbidden = () => NextResponse.json({ error: "Owner only." }, { status: 403 });
 const unauthorized = () => NextResponse.json({ error: "Sign in." }, { status: 401 });
 
-const gateCall = (authorization?: string) =>
+const gateCall = (authorization?: string, extra: Record<string, unknown> = {}) =>
   gate(new Request("http://box/setup-api/ai-models/spend-caps/gate", {
     method: "POST",
     headers: authorization ? { authorization } : {},
-    body: JSON.stringify({ agentId: "main", provider: "anthropic", model: "claude-haiku-5-5" }),
+    body: JSON.stringify({ agentId: "main", provider: "anthropic", model: "claude-haiku-5-5", ...extra }),
   }));
 
 beforeEach(() => {
@@ -71,6 +71,18 @@ describe("POST spend-caps/gate", () => {
   it("answers a refusal with its sentence only", async () => {
     checkSpendGate.mockResolvedValue({ allowed: false, reason: "Cap reached.", capped: true, kind: "own-key", checks: [{ field: "dailyUsd" }] });
     expect(await (await gateCall("Bearer box-token")).json()).toEqual({ allowed: false, reason: "Cap reached." });
+  });
+
+  it("decides for the runtime the asking plugin names, and for the active one when it names none", async () => {
+    expect((await gateCall("Bearer box-token", { runtime: "openclaw" })).status).toBe(200);
+    expect(checkSpendGate).toHaveBeenLastCalledWith(expect.objectContaining({ agentId: "main", runtime: "openclaw" }));
+    expect((await gateCall("Bearer box-token", { runtime: "hermes" })).status).toBe(200);
+    expect(checkSpendGate).toHaveBeenLastCalledWith(expect.objectContaining({ runtime: "hermes" }));
+    await gateCall("Bearer box-token");
+    expect(checkSpendGate).toHaveBeenLastCalledWith(expect.objectContaining({ runtime: undefined }));
+    const bad = await gateCall("Bearer box-token", { runtime: "other" });
+    expect(bad.status).toBe(400);
+    expect(checkSpendGate).toHaveBeenCalledTimes(3);
   });
 
   it("falls back to an owner session for no or a wrong bearer, and refuses without one", async () => {

@@ -39,7 +39,8 @@ describe("OpenClaw gate logic", () => {
     expect(await gate.check("main", "anthropic", "claude-haiku-5-5")).toEqual({ allowed: false, reason: REFUSED });
     expect(await gate.check("main", "anthropic", "claude-haiku-5-5")).toEqual({ allowed: false, reason: REFUSED });
     expect(ask).toHaveBeenCalledTimes(1);
-    expect(ask).toHaveBeenCalledWith({ agentId: "main", provider: "anthropic", model: "claude-haiku-5-5" });
+    // It names its runtime: the box decides with the caps that made it ask.
+    expect(ask).toHaveBeenCalledWith({ runtime: "openclaw", agentId: "main", provider: "anthropic", model: "claude-haiku-5-5" });
     // The owner raised the cap: the next answer after the TTL lets the call go.
     ask.mockResolvedValue({ allowed: true });
     now += 6_000;
@@ -130,7 +131,7 @@ describe("OpenClaw plugin hooks", () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe("http://127.0.0.1:80/setup-api/ai-models/spend-caps/gate");
     expect(init.headers.Authorization).toBe(`Bearer ${"a".repeat(32)}`);
-    expect(JSON.parse(init.body)).toEqual({ agentId: "main", provider: "anthropic", model: "m" });
+    expect(JSON.parse(init.body)).toEqual({ runtime: "openclaw", agentId: "main", provider: "anthropic", model: "m" });
   });
 
   it("lets a capped agent's call go when the box allows it or fails", async () => {
@@ -186,7 +187,7 @@ print(json.dumps({"blocked": blocked, "uncapped": uncapped, "failed": failed, "a
     expect(out.blocked).toEqual({ action: "block", message: REFUSED });
     expect(out.uncapped).toBeNull();
     expect(out.failed).toBeNull();
-    expect(out.asked).toEqual([{ agentId: "default", provider: "anthropic", model: "claude-haiku-5-5" }]);
+    expect(out.asked).toEqual([{ runtime: "hermes", agentId: "default", provider: "anthropic", model: "claude-haiku-5-5" }]);
   });
 
   it("reads the profile's provider with Hermes' own YAML loader (its runtime has no PyYAML)", () => {

@@ -2,9 +2,12 @@
  * Server side of the per-agent caps (TASK-3706); the rules are in
  * agent-spend-caps.ts.
  *
- *   - Caps, gate and notices are the ACTIVE runtime's (activeSpendRuntime: the
- *     harness switch's persisted choice on a dual box), never "Hermes because
- *     it is installed".
+ *   - Caps, sweep and the card are the ACTIVE runtime's (activeSpendRuntime:
+ *     the harness switch's persisted choice on a dual box), never "Hermes
+ *     because it is installed". The gate decides for the runtime whose plugin
+ *     asks, which names itself: on a dual box the harness that is starting
+ *     can take calls before the switch's choice is written, and the plugin
+ *     chose to ask from its own runtime's caps.
  *   - data/agent-spend-caps.json holds the caps, written atomically. The
  *     runtimes' spend-cap plugins read it themselves: an agent with no entry is
  *     never asked about, so no cap means no change at all.
@@ -158,6 +161,8 @@ const DEFAULT_DEPS: SpendCapDeps = {
 
 export interface GateRequest {
   agentId: string;
+  /** The runtime whose plugin asks: its caps, spend and notice decide. Unset: the active runtime. */
+  runtime?: SpendRuntime;
   /** The provider the call goes to (OpenClaw's provider id, Hermes' `model.provider`). */
   provider: string;
   model?: string;
@@ -228,7 +233,9 @@ export function createSpendCaps(deps: SpendCapDeps = DEFAULT_DEPS) {
    * local model, an unattributed one) always goes.
    */
   async function checkSpendGate(req: GateRequest): Promise<GateAnswer> {
-    const runtime = await deps.runtime();
+    // The calling runtime's, not the switch's: one answer per runtime, which
+    // its plugin may keep a few seconds.
+    const runtime = req.runtime ?? (await deps.runtime());
     const caps = capsOf(await deps.readCaps(), runtime, req.agentId);
     if (!caps) return { allowed: true, capped: false };
     const kind = classifySpend(req.provider, req.baseUrl, await deps.classifier(runtime));
