@@ -6360,8 +6360,9 @@ export async function reconcileAfterRestart(): Promise<number> {
   const cutFinishing: string[] = [];
   for (const run of list) {
     // Its finish steps were running when the web server went (TASK-3760):
-    // the run completed, the steps not run yet are not judged, and the rest
-    // of its chain goes on below (resumeCutFinishing).
+    // the run completed, the steps not run yet are not judged, and it is
+    // parked the way a Stop parks it — nothing is pushed or merged on a
+    // restart's word (parkCutFinishing, then resumeCutFinishing).
     if (run.status === "finishing" && !runsInFinishSteps.has(run.id)) {
       run.status = "completed";
       if (run.finishSteps) {
@@ -6370,6 +6371,7 @@ export async function reconcileAfterRestart(): Promise<number> {
           : s)), run.finishSteps.checkedAt);
       }
       pushProgress(run, RUNNER_STEP.finished(run.status));
+      parkCutFinishing(run);
       cutFinishing.push(run.id);
       changed = true;
     }
@@ -6461,35 +6463,63 @@ export async function reconcileAfterRestart(): Promise<number> {
   return repaired;
 }
 
+/** Why the work of a run a restart cut off in its finish steps is on its branch and not in the project. */
+const RESTART_UNMERGED = "the web server restarted while its finish steps ran, so its work stays on its branch, unmerged; the owner decides whether to merge it";
+
 /**
- * The chain of a run a restart cut off in its finish steps, carried on the
- * way reconcileAcceptanceChecks carries on one whose checker was never made:
- * what the cut-off steps left in their scopes is stopped first (unconfirmed,
- * its copy is kept — keepTrees), checks no checker ever looked at are
- * unchecked, and its pull request, deliverable gate and copy settle follow.
- * Its finish notice too, unless the gate sends it. Never throws.
+ * A run a restart cut off in its finish steps, parked the way a Stop parks it
+ * — at boot, before the startup pull-request watch looks: nothing the restart
+ * cut off is judged or published on its word. Held from here until its
+ * cut-off steps' scopes are known stopped (resumeCutFinishing): its copy is
+ * not removed (Remove copy, the janitor, the settle of a run sharing it) and a
+ * Stop is remembered. Checks no checker looked at are unchecked, a pull
+ * request still `opening` is settled unopened, and the notice is sent. The
+ * owner's Stop on disk from before the restart (stopRun) keeps its own words.
+ */
+function parkCutFinishing(run: CodingRun): void {
+  runsInFinishSteps.set(run.id, { stop: false });
+  const stopped = run.progress.includes(RUNNER_STEP.stopRequested);
+  // Read before the pull request settles, as finishRun held the notice on it.
+  const gated = deliverableGateApplies(run);
+  const a = run.acceptance;
+  if (a && run.acceptanceOf === null && a.checks.length > 0 && (a.state === "fixing" || a.state === "ready")) {
+    markAcceptanceUnchecked(run, a, stopped ? "the run was stopped first" : "the box restarted while its finish steps ran, before its checker started");
+  }
+  if (run.pr?.phase === "opening") {
+    const branch = run.pr.branch ?? runBranchName(run.id);
+    settlePr(run, "failed", stopped
+      ? `Stopped before a pull request was opened. The work stays on ${branch}.`
+      : `The web server restarted while the finish steps ran, so no pull request was opened. The work stays on ${branch}; the owner decides what becomes of it.`);
+  }
+  // The notice, once: the deliverable gate judges nothing over the park, as over a Stop.
+  if (gated) trackSettleWork(enforceDeliverable(run, "stop", "skipped"), run.id);
+  else announceGatedRun(run);
+}
+
+/**
+ * The rest of parkCutFinishing's park, once what the cut-off steps left in
+ * their scopes is stopped: the copy settled with its branch unmerged.
+ * Unconfirmed, the copy is kept and stays held for this server's life.
  */
 async function resumeCutFinishing(id: string): Promise<void> {
   const run = loadRuns().find((r) => r.id === id);
-  if (!run || run.status !== "completed") return;
-  if (!(await stopFinishStepScopes(run.id))) store.keepTrees.add(run.id);
-  // The owner's Stop during the steps, on disk (stopRun): a Stop while the run
-  // worked ends it `stopped`, so on a `completed` record the line is this one.
-  const stopped = run.progress.includes(RUNNER_STEP.stopRequested);
-  const a = run.acceptance;
-  if (a && run.acceptanceOf === null && a.checks.length > 0 && (a.state === "fixing" || (a.state === "ready" && (stopped || acceptanceGateApplies(run))))) {
-    markAcceptanceUnchecked(run, a, stopped ? "the run was stopped first" : "the box restarted while its finish steps ran, before its checker started");
-  }
-  persist(true);
-  if (!deliverableGateApplies(run)) announceGatedRun(run);
-  if (!stopped) {
-    await continueAcceptanceChain(run, "skipped");
+  if (!run || run.status !== "completed") {
+    runsInFinishSteps.delete(id);
     return;
   }
-  // Stopped: nothing is opened or judged, and the branch stays unmerged — reviewAndShip's tail for a Stop.
-  await maybeOpenPullRequest(run, "stop", "skipped");
-  await enforceDeliverable(run, "stop", "skipped");
-  await settleRunCopies(run, true);
+  const confirmed = await stopFinishStepScopes(run.id);
+  // A Stop on disk, from before the restart or during this (stopRun).
+  const why = run.progress.includes(RUNNER_STEP.stopRequested) ? STOPPED_UNMERGED : RESTART_UNMERGED;
+  if (!confirmed) {
+    if (run.worktree && !run.worktree.removed) {
+      run.worktree.result = { kind: "unmerged", reason: "stopped", detail: why, base: null, commit: null };
+      pushProgress(run, RUNNER_STEP.worktreeKept(`the box could not confirm its finish steps' commands stopped; ${why}`));
+    }
+    persist(true);
+    return;
+  }
+  runsInFinishSteps.delete(run.id);
+  await settleRunCopies(run, why);
 }
 
 /**
@@ -10967,12 +10997,12 @@ async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Pr
   // that finds the tree idle and decides what becomes of it. The owner's
   // Stop goes with it: a run stopped during its finish steps reads
   // `completed`, and its branch still stays unmerged (TASK-3760).
-  await settleRunCopies(run, ended === "stop");
+  await settleRunCopies(run, ended === "stop" ? STOPPED_UNMERGED : null);
 }
 
-/** The run's copies settled, whichever kind it has. `stopped`: the owner's Stop ended it, whatever its status reads. */
-function settleRunCopies(run: CodingRun, stopped = false): Promise<void> {
-  return run.multiFolder ? settleRunFolders(run, run.multiFolder) : settleRunWorktree(run, run.worktree, undefined, stopped);
+/** The run's copies settled, whichever kind it has. `unmerged`: why its branch stays unmerged whatever its status reads — the owner's Stop ended it, or a restart cut its finish steps. */
+function settleRunCopies(run: CodingRun, unmerged: string | null = null): Promise<void> {
+  return run.multiFolder ? settleRunFolders(run, run.multiFolder) : settleRunWorktree(run, run.worktree, undefined, unmerged);
 }
 
 /**
@@ -16132,7 +16162,7 @@ function liveRunsIn(directory: string): CodingRun[] {
  * Never throws: this is the settle path, and a run whose tree could not be
  * tidied is still a run that finished.
  */
-async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.worktree, folder?: { name: string; prOwned: boolean }, stopped = false): Promise<void> {
+async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.worktree, folder?: { name: string; prOwned: boolean }, unmerged: string | null = null): Promise<void> {
   if (!wt || wt.removed) return;
   // One repository of a multi-folder run says which, on every line it adds.
   const say = (line: string) => pushProgress(run, folder ? `${folder.name}: ${line}` : line);
@@ -16236,9 +16266,10 @@ async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.wo
       say(RUNNER_STEP.worktreeParked(wt.branch, reason));
       persist(true);
     };
-    if (run.status === "stopped" || stopped) {
-      wt.result = { kind: "unmerged", reason: "stopped", detail: STOPPED_UNMERGED, base: null, commit: null };
-      await park(STOPPED_UNMERGED);
+    if (run.status === "stopped" || unmerged) {
+      const why = unmerged ?? STOPPED_UNMERGED;
+      wt.result = { kind: "unmerged", reason: "stopped", detail: why, base: null, commit: null };
+      await park(why);
       return;
     }
     // The pull request may be the ORIGIN's: a review pass or a review-loop

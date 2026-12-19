@@ -21,7 +21,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 type RunStub = { id: string; status: string; directory: string; worktree?: { path: string; branch: string; base: string; project: string; removed: boolean } | null; leftover?: boolean; team?: unknown };
 type BoardStub = { id: string; status: string; directory: string; tasks: { worktree: string | null }[] };
 
-const stores = vi.hoisted(() => ({ runs: [] as RunStub[], boards: [] as BoardStub[], folder: "", marked: [] as string[], reads: 0, laterRuns: null as null | { after: number; runs: RunStub[] } }));
+const stores = vi.hoisted(() => ({ runs: [] as RunStub[], boards: [] as BoardStub[], folder: "", marked: [] as string[], reads: 0, laterRuns: null as null | { after: number; runs: RunStub[] }, finishHeld: new Set<string>() }));
 vi.mock("@/lib/coding-agent", () => ({
   listRuns: () => {
     stores.reads += 1;
@@ -29,6 +29,7 @@ vi.mock("@/lib/coding-agent", () => ({
     return runs.map((r) => ({ leftover: false, worktree: null, ...r }));
   },
   getDefaultDirectory: async () => stores.folder,
+  finishStepsRunning: (id: string) => stores.finishHeld.has(id),
   projectDirectoryOf: (r: RunStub) => r.worktree?.project ?? r.directory,
   onRunSettled: () => () => {},
   markRunWorktreesRemoved: (paths: string[]) => {
@@ -354,6 +355,20 @@ describe("what is kept, and why", () => {
     age(wt, 30);
     stores.runs = [{ id: "run-live1234", status, directory: wt, worktree: { path: wt, branch: "clawbox/run-live1234", base: "master", project: alpha, removed: false } }];
     expect(await keptFor(wt)).toMatchObject({ action: "keep", reason: "live_run" });
+  });
+
+  it("keeps the copy of a run a restart cut off in its finish steps while that hold lasts, though its record reads completed", async () => {
+    const alpha = makeRepo("alpha");
+    const wt = path.join(alpha, ".clawbox", "worktrees", "run-cut12345");
+    git(alpha, "worktree", "add", "-q", "-b", "clawbox/run-cut12345", wt);
+    age(wt, 30);
+    stores.runs = [{ id: "run-cut12345", status: "completed", directory: wt, worktree: { path: wt, branch: "clawbox/run-cut12345", base: "master", project: alpha, removed: false } }];
+    stores.finishHeld.add("run-cut12345");
+    try {
+      expect(await keptFor(wt)).toMatchObject({ action: "keep", reason: "live_run" });
+    } finally {
+      stores.finishHeld.clear();
+    }
   });
 
   it("keeps a worktree a settled run left a process running in", async () => {

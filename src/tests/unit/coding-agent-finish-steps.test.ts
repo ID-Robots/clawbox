@@ -40,6 +40,12 @@ vi.mock("@/lib/coding-pr", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-pr")>()),
   openPullRequest,
 }));
+// Whether systemd confirmed a restart's cut-off finish-step scopes stopped: steered (resumeCutFinishing).
+const stopFinishStepScopes = vi.hoisted(() => vi.fn<(id: string) => Promise<boolean>>(async () => true));
+vi.mock("@/lib/coding-run-unit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-run-unit")>()),
+  stopFinishStepScopes,
+}));
 const plan = vi.hoisted(() => ({ steps: [] as FinishStepPlan[], on: true }));
 const projectFinishStepsPlan = vi.hoisted(() => vi.fn(async () => plan.steps));
 // The plan and the owner's switch are steered; running the steps is the real
@@ -132,6 +138,8 @@ beforeEach(async () => {
   plan.on = true;
   openPullRequest.mockClear();
   projectFinishStepsPlan.mockClear();
+  stopFinishStepScopes.mockReset();
+  stopFinishStepScopes.mockResolvedValue(true);
   vi.resetModules();
   lib = await import("@/lib/coding-agent");
   projectDir = path.join(root, "data", "code-projects", "site");
@@ -422,7 +430,7 @@ describe("a record a restart left finishing", () => {
     ]);
   });
 
-  it("carries its chain on: acceptance checks its checker never started are marked unchecked, and it is told about", async () => {
+  it("parks it: acceptance checks its checker never started are marked unchecked, and it is told about once", async () => {
     installHarness();
     const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner", acceptance: [{ text: "npm test passes", evidence: "test" }] });
     await settledForGood(started.id);
@@ -477,5 +485,95 @@ describe("a record a restart left finishing", () => {
     await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance).toMatchObject({ state: "unchecked", note: expect.stringContaining("stopped first") }), { timeout: 20_000, interval: 50 });
     expect(lib.getRun(started.id)?.status).toBe("completed");
     expect(openPullRequest).not.toHaveBeenCalled();
+  });
+});
+
+describe("a run in a copy of its own that a restart cut off in its finish steps", () => {
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } }).trim();
+  let gitProject: string;
+
+  beforeEach(() => {
+    const projects = path.join(base, "home", "Projects");
+    gitProject = path.join(projects, "alpha");
+    fs.mkdirSync(gitProject, { recursive: true });
+    fs.writeFileSync(path.join(gitProject, "README.md"), "# alpha\n");
+    git(gitProject, "init", "--quiet", "-b", "main");
+    git(gitProject, "add", "-A");
+    git(gitProject, "commit", "--quiet", "-m", "first");
+    // Pull requests on: an auto-opened one is `opening` while the steps run.
+    writeConfig({ coding_agent_default_directory: projects, coding_agent_auto_pr: true });
+  });
+
+  /** What the server left when it went mid-round: the run's work committed on its branch, its copy there, a step not run yet, its pull request still opening. */
+  async function cutInFinishing(): Promise<string> {
+    installHarness();
+    const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+    await settledForGood(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.worktree?.removed).toBe(true), { timeout: 20_000 });
+    const wt = lib.getRun(started.id)!.worktree!;
+    git(gitProject, "worktree", "add", "-q", "-B", wt.branch, wt.path, wt.base);
+    fs.writeFileSync(path.join(wt.path, "work.txt"), "x\n");
+    git(wt.path, "add", "-A");
+    git(wt.path, "commit", "-qm", "work");
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    await lib._resetCodingAgentStateForTests();
+    const runs = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    fs.writeFileSync(runsFile, JSON.stringify(runs.map((r) => (r.id === started.id ? {
+      ...r,
+      status: "finishing",
+      worktree: { ...(r.worktree as Record<string, unknown>), removed: false, branchRemoved: false, result: null },
+      pr: { ...(r.pr as Record<string, unknown>), phase: "opening", detail: null, endedAt: null },
+      finishSteps: { verdict: "passed", checkedAt: 1, steps: [{ id: "custom-fixed", name: "Fixed file", command: FIXED.command, result: "not_judged", reason: "not run yet", durationMs: 0, output: "" }] },
+    } : r))));
+    await lib._resetCodingAgentStateForTests();
+    announceCodingAgent.mockClear();
+    openPullRequest.mockClear();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    return started.id;
+  }
+
+  it("leaves the branch unmerged and opens no pull request: parked like a Stop, with its own reason, told about once", async () => {
+    const id = await cutInFinishing();
+    await lib.reconcileAfterRestart();
+    // Settled unopened at boot, before the startup pull-request watch could look.
+    expect(lib.getRun(id)?.pr).toMatchObject({ phase: "failed", detail: expect.stringContaining("web server restarted while the finish steps ran, so no pull request was opened") });
+    await vi.waitFor(() => expect(lib.getRun(id)?.worktree).toMatchObject({ removed: true, result: { kind: "unmerged", reason: "stopped", detail: expect.stringContaining("web server restarted while its finish steps ran") } }), { timeout: 20_000, interval: 50 });
+    const run = lib.getRun(id)!;
+    expect(run.status).toBe("completed");
+    expect(run.finishSteps?.steps[0]).toMatchObject({ result: "not_judged", reason: "not run: the web server restarted while the finish steps ran" });
+    expect(openPullRequest).not.toHaveBeenCalled();
+    expect(() => git(gitProject, "show", "main:work.txt")).toThrow();
+    expect(git(gitProject, "show", `${run.worktree!.branch}:work.txt`)).toBe("x");
+    expect(announceCodingAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds its copy until the cut-off scopes are known stopped: Remove copy is busy, and a Stop meanwhile is remembered", async () => {
+    let confirm: (ok: boolean) => void = () => {};
+    stopFinishStepScopes.mockImplementation(() => new Promise<boolean>((resolve) => { confirm = resolve; }));
+    const id = await cutInFinishing();
+    await lib.reconcileAfterRestart();
+    await vi.waitFor(() => expect(stopFinishStepScopes).toHaveBeenCalledWith(id));
+    expect(lib.getRun(id)?.status).toBe("completed");
+    await expect(lib.removeRunWorktreeFor(id)).rejects.toMatchObject({ kind: "busy" });
+    lib.stopRun(id);
+    expect(lib.getRun(id)?.progress).toContain("Stop requested");
+    expect(fs.existsSync(lib.getRun(id)!.worktree!.path)).toBe(true);
+    confirm(true);
+    await vi.waitFor(() => expect(lib.getRun(id)?.worktree).toMatchObject({ removed: true, result: { kind: "unmerged", detail: expect.stringContaining("stopped before it finished") } }), { timeout: 20_000, interval: 50 });
+    expect(openPullRequest).not.toHaveBeenCalled();
+    expect(() => git(gitProject, "show", "main:work.txt")).toThrow();
+  });
+
+  it("keeps and holds its copy when systemd cannot confirm the scopes stopped", async () => {
+    stopFinishStepScopes.mockResolvedValue(false);
+    const id = await cutInFinishing();
+    await lib.reconcileAfterRestart();
+    await vi.waitFor(() => expect(lib.getRun(id)?.worktree?.result).toMatchObject({ kind: "unmerged", detail: expect.stringContaining("web server restarted") }), { timeout: 20_000, interval: 50 });
+    await expect(lib.removeRunWorktreeFor(id)).rejects.toMatchObject({ kind: "busy" });
+    expect(lib.getRun(id)?.worktree?.removed).toBe(false);
+    expect(fs.existsSync(lib.getRun(id)!.worktree!.path)).toBe(true);
+    expect(() => git(gitProject, "show", "main:work.txt")).toThrow();
+    expect(announceCodingAgent).toHaveBeenCalledTimes(1);
   });
 });

@@ -56,7 +56,7 @@ import fs from "fs";
 import os from "os";
 import path from "./runtime-path";
 import { CONFIG_ROOT, DATA_DIR, get as configGet, set as configSet } from "./config-store";
-import { getDefaultDirectory, listRuns, markRunWorktreesRemoved, onRunSettled, projectDirectoryOf, type CodingRun } from "./coding-agent";
+import { finishStepsRunning, getDefaultDirectory, listRuns, markRunWorktreesRemoved, onRunSettled, projectDirectoryOf, type CodingRun } from "./coding-agent";
 import { isHeld, type CodingRunStatus } from "./coding-agent-status";
 import { listBoards } from "./coding-team-board";
 import { isSettledTeamStatus } from "./coding-team-status";
@@ -393,7 +393,8 @@ async function passContext(projectFolder: string, settings: JanitorSettings, now
   const runBases = new Map<string, string>();
   for (const run of safeRuns()) {
     if (run.worktree?.path && run.worktree.base) runBases.set(path.resolve(run.worktree.path), run.worktree.base);
-    const held = inUse(run.status);
+    // Held by its finish steps' hold too: a record a restart cut off in them reads `completed` before their scopes are known stopped.
+    const held = inUse(run.status) || finishStepsRunning(run.id);
     if (!held && !run.leftover) continue;
     const label = `${run.leftover && !held ? "a process left by run" : `${run.status} run`} ${run.id}`;
     if (typeof run.directory === "string" && run.directory) live.push({ path: path.resolve(run.directory), why: "live_run", label });
