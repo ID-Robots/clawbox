@@ -1005,6 +1005,19 @@ describe("acceptance checks", () => {
     expect(out.text).toContain("Acceptance checker of run-k3x9q2ab");
   });
 
+  it("says NOT CHECKED, never a pass, for a run whose list was refused twice (TASK-3513), and names changes outside a passed list (TASK-3515)", async () => {
+    const note = "its acceptance checks were refused again: Each acceptance check is one line of at most 300 characters";
+    apiGet.mockResolvedValueOnce({ run: { ...RUN, acceptance: { ...LIST, given: false, checks: [], state: "unchecked", results: [], rounds: 0, fixRounds: 0, drafts: 2, checkerRunId: null, note } } });
+    let out = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });
+    if (out.isError) throw new Error("expected a status");
+    expect(out.text).toContain(`NOT CHECKED — the run's work was not verified, so never report it as passing its checks: ${note}`);
+    expect(out.text).not.toContain("no check failed");
+    apiGet.mockResolvedValueOnce({ run: { ...RUN, acceptance: { ...LIST, state: "passed", outside: [{ file: "src/retry.ts", change: "adds a retry loop" }] } } });
+    out = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });
+    if (out.isError) throw new Error("expected a status");
+    expect(out.text).toContain("- OUTSIDE the checks, verified by none: src/retry.ts — adds a retry loop");
+  });
+
   it("claims nothing about checks on a run without a list", async () => {
     apiGet.mockResolvedValue({ run: { ...RUN, acceptance: null } });
     const out = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });
