@@ -28,8 +28,10 @@ import { verifyMcpBearer } from "./mcp-token";
 import { hasOwnerPassword } from "./system-password";
 import { ownerUsername } from "./owner-username";
 import {
+  PAIRED_DEVICES_CONFIG_KEY,
   USERS_CONFIG_KEY,
   identityFromClaims,
+  pairedDeviceIds,
   parseUserRegistry,
   registryVersions,
   type SessionIdentity,
@@ -48,6 +50,8 @@ interface ConfigFacts {
   sessionGeneration: number;
   /** Non-owner users (TASK-1256): username → session version. */
   users: ReadonlyMap<string, string>;
+  /** Phones paired by QR code that are still listed (TASK-3703). */
+  devices: ReadonlySet<string>;
 }
 
 const NO_USERS: ReadonlyMap<string, string> = new Map();
@@ -66,6 +70,7 @@ function readConfigFacts(): ConfigFacts {
       password_configured?: unknown;
       session_generation?: unknown;
       [USERS_CONFIG_KEY]?: unknown;
+      [PAIRED_DEVICES_CONFIG_KEY]?: unknown;
     };
     const gen = typeof parsed.session_generation === "number" && Number.isFinite(parsed.session_generation)
       ? parsed.session_generation
@@ -75,10 +80,11 @@ function readConfigFacts(): ConfigFacts {
       passwordConfigured: parsed.password_configured === true,
       sessionGeneration: gen,
       users: registryVersions(parseUserRegistry(parsed[USERS_CONFIG_KEY], ownerUsername())),
+      devices: pairedDeviceIds(parsed[PAIRED_DEVICES_CONFIG_KEY]),
     };
   } catch (err) {
     const missing = (err as NodeJS.ErrnoException)?.code === "ENOENT";
-    return { setupComplete: !missing, passwordConfigured: !missing, sessionGeneration: 0, users: NO_USERS };
+    return { setupComplete: !missing, passwordConfigured: !missing, sessionGeneration: 0, users: NO_USERS, devices: new Set() };
   }
 }
 
@@ -199,7 +205,7 @@ export async function sessionIdentity(request: Request | undefined): Promise<Ses
   const facts = readConfigFacts();
   const claims = verifySignedCookie(cookie, secret, facts.sessionGeneration);
   if (!claims) return null;
-  return identityFromClaims(claims, ownerUsername(), facts.users);
+  return identityFromClaims(claims, ownerUsername(), facts.users, facts.devices);
 }
 
 /**

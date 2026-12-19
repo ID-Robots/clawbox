@@ -18,6 +18,10 @@
 //                         a cookie from before either is dead on arrival.
 //   anything else       → nobody: the request is treated as unauthenticated.
 //
+// A phone paired by QR code (TASK-3703, src/lib/phone-pairing.ts) also carries
+// `pd`, its device id: that cookie counts only while `paired_devices` still
+// lists the id, so Revoke in Settings ends that one phone's session.
+//
 // Pure and dependency-free (no `os`, no `fs`) so the edge of every caller can
 // hand it the facts it already read.
 
@@ -62,6 +66,24 @@ export function parseUserRegistry(raw: unknown, owner?: string): ClawboxUserReco
   return out;
 }
 
+/** Top-level data/config.json key holding the phones paired by QR code (TASK-3703). */
+export const PAIRED_DEVICES_CONFIG_KEY = "paired_devices";
+
+const DEVICE_ID_RE = /^[0-9a-f]{32}$/;
+
+/** The ids of the paired phones still listed, the only part a cookie check needs. */
+export function pairedDeviceIds(raw: unknown): ReadonlySet<string> {
+  const ids = new Set<string>();
+  if (!Array.isArray(raw)) return ids;
+  for (const item of raw) {
+    const id = typeof item === "object" && item !== null ? (item as Record<string, unknown>).id : undefined;
+    if (typeof id === "string" && DEVICE_ID_RE.test(id)) ids.add(id);
+  }
+  return ids;
+}
+
+const NO_DEVICES: ReadonlySet<string> = new Set();
+
 /** username → session version, the only part a cookie check needs. */
 export function registryVersions(records: readonly ClawboxUserRecord[]): ReadonlyMap<string, string> {
   return new Map(records.map((r) => [r.username, r.sv]));
@@ -70,13 +92,16 @@ export function registryVersions(records: readonly ClawboxUserRecord[]): Readonl
 /**
  * Turn a VERIFIED cookie payload (signature, expiry and generation already
  * checked by the caller) into the person it speaks for, or `null` when it
- * speaks for no one this box still knows.
+ * speaks for no one this box still knows. `devices`: the paired phones still
+ * listed — a cookie naming any other device is nobody's.
  */
 export function identityFromClaims(
   claims: Record<string, unknown>,
   owner: string,
   users: ReadonlyMap<string, string>,
+  devices: ReadonlySet<string> = NO_DEVICES,
 ): SessionIdentity | null {
+  if (claims.pd !== undefined && (typeof claims.pd !== "string" || !devices.has(claims.pd))) return null;
   const u = claims.u;
   if (u === undefined) return { username: owner, isOwner: true };
   if (typeof u !== "string") return null;

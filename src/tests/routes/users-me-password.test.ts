@@ -123,6 +123,24 @@ describe("other sessions end before the password changes", () => {
     expect(cookie.toLowerCase()).toContain("httponly");
   });
 
+  it("issues no replacement when this browser's cookie no longer verifies on the re-read (TASK-3703): never one that lost a paired phone's device", async () => {
+    const { readSessionClaims } = await import("@/lib/auth");
+    vi.mocked(readSessionClaims).mockReturnValueOnce(null);
+    const res = await post(BODY);
+    expect(res.status).toBe(200);
+    expect(h.order).toEqual(["verify", "rotate", "change"]);
+    expect(freshCookie(res)).toBe("");
+  });
+
+  it("checks this browser's cookie against the generation it signs the replacement with", async () => {
+    const { getSessionGeneration, readSessionClaims, createSessionCookie } = await import("@/lib/auth");
+    vi.mocked(getSessionGeneration).mockResolvedValueOnce(4);
+    const res = await post(BODY);
+    expect(res.status).toBe(200);
+    expect(vi.mocked(readSessionClaims)).toHaveBeenCalledWith("old.cookie", "test-secret", 4);
+    expect(vi.mocked(createSessionCookie)).toHaveBeenCalledWith(expect.any(Number), "test-secret", 4, expect.objectContaining({ u: "alice" }));
+  });
+
   it("changes NOTHING when the other sessions could not be ended, and says so", async () => {
     h.rotate.mockRejectedValue(new Error("disk full"));
     const res = await post(BODY);

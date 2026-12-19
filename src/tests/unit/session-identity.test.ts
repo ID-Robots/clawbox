@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { createRequire } from "module";
 import {
   identityFromClaims as tsIdentity,
+  pairedDeviceIds,
   parseUserRegistry,
   registryVersions,
 } from "@/lib/session-identity";
@@ -16,6 +17,7 @@ import { createSessionCookie, readSessionClaims, verifySessionCookie } from "@/l
 const require = createRequire(import.meta.url);
 const cjs = require("../../../scripts/session-cookie.js") as {
   identityFromClaims: typeof tsIdentity;
+  pairedDeviceIds: typeof pairedDeviceIds;
   parseUserRegistry: (raw: unknown, owner: string) => Map<string, string>;
   sessionIdentityFromCookieHeader: (
     header: string | undefined,
@@ -49,6 +51,28 @@ describe("identityFromClaims — the same answers in TypeScript and in the CJS m
   it.each(TABLE)("%s", (_label, claims, expected) => {
     expect(tsIdentity(claims, OWNER, USERS)).toEqual(expected);
     expect(cjs.identityFromClaims(claims, OWNER, cjs.parseUserRegistry(REGISTRY, OWNER))).toEqual(expected);
+  });
+});
+
+describe("a phone paired by QR code (TASK-3703) — the same answers in both", () => {
+  const PHONE = "0123456789abcdef0123456789abcdef";
+  const LISTED = [{ id: PHONE, username: "alice" }, { id: "not-an-id" }, null];
+  const DEVICE_TABLE: Array<[string, Record<string, unknown>, unknown, { username: string; isOwner: boolean } | null]> = [
+    ["a listed device", { u: "alice", sv: ALICE_SV, pd: PHONE }, LISTED, { username: "alice", isOwner: false }],
+    ["the owner's listed device", { u: OWNER, pd: PHONE }, LISTED, { username: OWNER, isOwner: true }],
+    ["a revoked device", { u: "alice", sv: ALICE_SV, pd: PHONE }, [], null],
+    ["the owner's revoked device", { u: OWNER, pd: PHONE }, undefined, null],
+    ["a non-string device id", { u: OWNER, pd: 7 }, LISTED, null],
+    ["no device claim is unaffected", { u: "alice", sv: ALICE_SV }, [], { username: "alice", isOwner: false }],
+  ];
+  it.each(DEVICE_TABLE)("%s", (_label, claims, listed, expected) => {
+    expect(tsIdentity(claims, OWNER, USERS, pairedDeviceIds(listed))).toEqual(expected);
+    expect(cjs.identityFromClaims(claims, OWNER, cjs.parseUserRegistry(REGISTRY, OWNER), cjs.pairedDeviceIds(listed))).toEqual(expected);
+  });
+
+  it("a verifier that is not told the devices refuses a device cookie", () => {
+    expect(tsIdentity({ u: OWNER, pd: PHONE }, OWNER, USERS)).toBeNull();
+    expect(cjs.identityFromClaims({ u: OWNER, pd: PHONE }, OWNER, cjs.parseUserRegistry(REGISTRY, OWNER))).toBeNull();
   });
 });
 

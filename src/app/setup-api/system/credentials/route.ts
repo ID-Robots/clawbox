@@ -9,7 +9,9 @@ import { CHPASSWD_INPUT_PATH, CHPASSWD_SERVICE_NAME, CHPASSWD_STEP, chpasswdReco
 import { getSystemUsername, verifyPassword, isSafePasswordChars, bumpSessionGeneration, createSessionCookie, getSessionSigningSecret } from "@/lib/auth";
 import { checkRateLimit, clientIp, resetRateLimit } from "@/lib/rate-limit";
 import { hasOwnerPassword } from "@/lib/system-password";
-import { requireSession } from "@/lib/route-auth";
+import { requireSession, sessionRequiredResponse } from "@/lib/route-auth";
+import { cookieClaims } from "@/lib/owner-session";
+import { clearPairingTokens } from "@/lib/phone-pairing";
 import { startRootStep } from "@/lib/root-step-runner";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { trialPasswordPending } from "@/lib/trial";
@@ -113,6 +115,11 @@ export async function POST(request: Request) {
     const flagSaysConfigured = !!(await get("password_configured"));
     const passwordAlreadyConfigured = flagSaysConfigured || (await hasOwnerPassword()) === true;
     let trialFirstSet = false;
+    // The caller's own claims, read once while they still verify and before
+    // anything changes: the re-issued cookie keeps a paired phone's device
+    // (TASK-3703). Null only for a request with no session cookie at all (the
+    // e2e-install harness under CLAWBOX_TEST_MODE).
+    let callerClaims: Record<string, unknown> | null = null;
 
     if (passwordAlreadyConfigured) {
       // Defence in depth behind middleware: changing the owner's password is
@@ -124,6 +131,13 @@ export async function POST(request: Request) {
       // wipe, whatever else of the desktop they share (src/lib/non-owner-scope.ts).
       const unauthorized = await requireSession(request, { ownerOnly: true });
       if (unauthorized) return unauthorized;
+      // A cookie sent that no longer verifies on this read (expired in
+      // between) is refused before any change: it must never come back as a
+      // replacement cookie without its device.
+      callerClaims = await cookieClaims(request).catch(() => null);
+      if (!callerClaims && /(?:^|;\s*)clawbox_session=/.test(request.headers.get("cookie") ?? "")) {
+        return sessionRequiredResponse();
+      }
 
       // A trial VM's owner (TASK-3117) was signed in by the one-time link and
       // never knew the random password the image was made with: their first
@@ -131,6 +145,19 @@ export async function POST(request: Request) {
       // box's own state, never by what the request carries; the
       // `password_configured_at` written below ends it.
       trialFirstSet = await trialPasswordPending();
+      // That privilege is the trial link's session's alone, never a phone
+      // paired from it (TASK-3703): Revoke could not take back a password the
+      // phone set. Without a verified cookie there is no such session either.
+      if (trialFirstSet && !callerClaims) return sessionRequiredResponse();
+      if (trialFirstSet && callerClaims?.pd !== undefined) {
+        return NextResponse.json(
+          {
+            error: "Your first password can only be set from the browser the trial link signed in, not from a paired phone.",
+            code: "paired_device",
+          },
+          { status: 403 },
+        );
+      }
     }
 
     if (passwordAlreadyConfigured && !trialFirstSet) {
@@ -177,7 +204,16 @@ export async function POST(request: Request) {
     // mid-flow. First-boot setup (no prior password) has no live session, so it
     // neither bumps nor re-issues.
     if (passwordAlreadyConfigured) {
+      // A paired phone's cookie keeps its device (TASK-3703), so Revoke still
+      // ends it — read above, while it was still valid, before the bump.
+      const pd = callerClaims?.pd;
       const gen = await bumpSessionGeneration();
+      // ...and every unspent phone-pairing code with them (TASK-3703): a code
+      // made before the change must not sign a phone in after it. Best-effort
+      // like the re-issue below; a code lives five minutes at most.
+      await clearPairingTokens().catch((err) => {
+        console.error("[credentials] could not clear pairing codes:", err instanceof Error ? err.message : err);
+      });
       // Re-issue is best-effort: the password change already succeeded, so a
       // failure to mint the replacement cookie must NOT turn into a 500 (that
       // would log the admin out — the exact outcome we're trying to avoid).
@@ -186,7 +222,8 @@ export async function POST(request: Request) {
         const secret = await getSessionSigningSecret();
         const duration = remainingSessionSeconds(request) ?? 86400;
         const res = NextResponse.json({ success: true, reauthenticated: true });
-        res.cookies.set("clawbox_session", createSessionCookie(duration, secret, gen), {
+        const identity = typeof pd === "string" ? { u: getSystemUsername(), pd } : undefined;
+        res.cookies.set("clawbox_session", createSessionCookie(duration, secret, gen, identity), {
           httpOnly: true,
           sameSite: "lax",
           path: "/",

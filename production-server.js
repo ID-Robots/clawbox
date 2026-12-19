@@ -16,8 +16,10 @@ const { attachProxyPeerGuard } = require("./scripts/proxy-peer.js");
 const { isAllowedUpgrade } = require("./scripts/host-allowlist.js");
 const {
   USERS_CONFIG_KEY,
+  PAIRED_DEVICES_CONFIG_KEY,
   ownerUsername,
   parseUserRegistry,
+  pairedDeviceIds,
   sessionFromCookieHeader,
 } = require("./scripts/session-cookie.js");
 const {
@@ -180,6 +182,7 @@ function readSessionConfig() {
     const value = {
       gen,
       users: parseUserRegistry(parsed[USERS_CONFIG_KEY], ownerUsername()),
+      devices: pairedDeviceIds(parsed[PAIRED_DEVICES_CONFIG_KEY]),
       openclawShared: openclawSharedFrom(parsed[OPENCLAW_SHARED_KEY]),
       orgMode: orgModeFrom(parsed[ORG_MODE_KEY]),
       // The owner's limits for every other user (TASK-2446): the relay counts
@@ -189,7 +192,7 @@ function readSessionConfig() {
     sessionConfigCache = { mtimeMs: stat.mtimeMs, value };
     return value;
   } catch {
-    const value = { gen: 0, users: new Map(), openclawShared: false, orgMode: false, userLimits: userLimitsFrom(undefined) };
+    const value = { gen: 0, users: new Map(), devices: new Set(), openclawShared: false, orgMode: false, userLimits: userLimitsFrom(undefined) };
     sessionConfigCache = { mtimeMs: -1, value };
     return value;
   }
@@ -202,11 +205,12 @@ function readSessionConfig() {
 // because upgrades bypass Next.js. Fails closed when the secret is absent.
 function upgradeSession(cookieHeader) {
   try {
-    const { gen, users } = readSessionConfig();
+    const { gen, users, devices } = readSessionConfig();
     return sessionFromCookieHeader(cookieHeader, {
       secret: process.env.SESSION_SECRET,
       sessionGen: gen,
       users,
+      devices,
       owner: ownerUsername(),
     });
   } catch {
@@ -216,13 +220,14 @@ function upgradeSession(cookieHeader) {
 
 /** Who an app socket's token (else its cookie) speaks for, with its expiry; null for nobody. */
 function appSocketPerson(key) {
-  const { gen, users } = readSessionConfig();
+  const { gen, users, devices } = readSessionConfig();
   return (key.token && verifyAppToken(key.token, {
     secret: process.env.SESSION_SECRET,
     appId: key.appId,
     sessionGen: gen,
     owner: ownerUsername(),
     users,
+    devices,
   })) || upgradeSession(key.cookie);
 }
 

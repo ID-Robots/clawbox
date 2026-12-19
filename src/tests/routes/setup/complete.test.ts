@@ -1,7 +1,8 @@
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSessionCookie } from "@/lib/auth";
 import { signSessionCookie } from "../../helpers/session";
 
 // The ritual's retirement works on the OpenClaw workspace under $HOME — on a
@@ -210,5 +211,49 @@ describe("POST /setup-api/setup/complete", () => {
     expect(res.status).toBe(401);
     const config = JSON.parse(await fs.readFile(CONFIG_PATH, "utf-8"));
     expect(config.setup_complete).toBeUndefined();
+  });
+
+  // TASK-3703: the cookie is read again after the work, for a paired phone's
+  // device. One that no longer verifies by then (revoked, expired, a password
+  // change in between) is not an unpaired owner's and must not come back as a
+  // fresh 24 h owner cookie. Test mode admits the request without verifying it,
+  // which stands in for "it verified when the route checked it".
+  describe("the auto-login cookie after the cookie re-read", () => {
+    beforeEach(() => { process.env.CLAWBOX_TEST_MODE = "1"; });
+    afterEach(() => { delete process.env.CLAWBOX_TEST_MODE; });
+
+    it("is not minted for a sent cookie that no longer verifies", async () => {
+      await fs.writeFile(CONFIG_PATH, JSON.stringify({ session_generation: 2 }), "utf-8");
+      const stale = new Request(ROUTE_URL, {
+        method: "POST",
+        headers: { cookie: `clawbox_session=${signSessionCookie({ secret: SECRET, gen: 1 })}` },
+      });
+
+      const res = await completePost(stale);
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get("set-cookie")).toBeNull();
+    });
+
+    it("is not minted for a cookie that verifies but is not the owner's", async () => {
+      // A user the registry no longer lists: signed with this box's secret at
+      // the current generation, but nobody.
+      const removed = new Request(ROUTE_URL, {
+        method: "POST",
+        headers: { cookie: `clawbox_session=${createSessionCookie(3600, SECRET, 0, { u: "alice", sv: "a1a1a1a1a1a1a1a1" })}` },
+      });
+
+      const res = await completePost(removed);
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get("set-cookie")).toBeNull();
+    });
+
+    it("is still minted for the e2e-install harness, which sends no cookie at all", async () => {
+      const res = await completePost(anonymousPost());
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get("set-cookie") ?? "").toContain("clawbox_session=");
+    });
   });
 });
