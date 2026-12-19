@@ -15,17 +15,31 @@
 //           one the clear missed is still refused. Creating one is limited
 //           per person, and a paired phone cannot create one
 //           (src/app/login-api/pair).
-//   device  { id, username, name, pairedAt, lastSeen, codeId } under
+//   device  { id, username, account, name, pairedAt, lastSeen, codeId } under
 //           `paired_devices`; `codeId` names the code it used, so the screen
 //           showing that code knows it was spent.
 //           The phone's session cookie carries `pd: id`, and every cookie
 //           check refuses it once the id is gone (src/lib/session-identity.ts).
+//           A row is kept only while a cookie could still use it: at most
+//           PAIRED_SESSION_SECONDS from pairing (a re-minted cookie never
+//           outlives the one it replaces: pairedCookieSeconds), and only while
+//           the account it was paired for (`account`: that account's creation
+//           time) still exists: a user re-created under the same name is not
+//           its owner. Rows past either are not listed, a member cannot revoke
+//           them, and they go with the next write; a password change drops
+//           the rows whose sessions it ended (forgetPairedDevices).
 
 import crypto from "crypto";
 import { getSessionGeneration, getSystemUsername } from "@/lib/auth";
 import { findUser } from "@/lib/clawbox-users";
 import { get, getKnown, setMany } from "@/lib/config-store";
-import { PAIRED_DEVICES_CONFIG_KEY, type SessionIdentity } from "@/lib/session-identity";
+import {
+  PAIRED_DEVICES_CONFIG_KEY,
+  parseUserRegistry,
+  USERS_CONFIG_KEY,
+  type ClawboxUserRecord,
+  type SessionIdentity,
+} from "@/lib/session-identity";
 
 export const PAIRING_TOKENS_CONFIG_KEY = "phone_pairing_tokens";
 export const PAIRING_TOKEN_TTL_MS = 5 * 60_000;
@@ -36,6 +50,8 @@ export const PAIRING_RATE_LIMIT = 10;
 export const PAIRING_RATE_WINDOW_MS = 10 * 60_000;
 /** A device's `lastSeen` is written at most this often. */
 const LAST_SEEN_EVERY_MS = 5 * 60_000;
+/** How long a row outlives its phone's first cookie, which is signed just after the row is written. */
+const DEVICE_ROW_GRACE_MS = 60_000;
 
 const TOKEN_RE = /^[0-9a-f]{64}$/;
 const DEVICE_ID_RE = /^[0-9a-f]{32}$/;
@@ -61,6 +77,11 @@ interface StoredToken {
 export interface PairedDevice {
   id: string;
   username: string;
+  /**
+   * The creation time of the member account it was paired for; absent for
+   * the owner. Tells that account from a later one under the same name.
+   */
+  account?: string;
   /** From the user agent ("Android · Chrome"); "" when it named nothing known. */
   name: string;
   pairedAt: string;
@@ -91,10 +112,32 @@ function readDevices(raw: unknown): PairedDevice[] {
     typeof d === "object" && d !== null
     && typeof d.id === "string" && DEVICE_ID_RE.test(d.id)
     && typeof d.username === "string"
+    && (d.account === undefined || typeof d.account === "string")
     && typeof d.name === "string"
     && typeof d.pairedAt === "string"
     && typeof d.lastSeen === "string");
 }
+
+/** The member accounts now, by a strict read: null when the store cannot say. */
+async function accountsNow(): Promise<ClawboxUserRecord[] | null> {
+  const { value, known } = await getKnown(USERS_CONFIG_KEY);
+  return known ? parseUserRegistry(value, getSystemUsername()) : null;
+}
+
+/**
+ * Can a cookie naming `device` still sign its phone in, as far as the row
+ * tells? Not once its PAIRED_SESSION_SECONDS are up, and not once the account
+ * it was paired for is gone — removed, or removed and re-created under the
+ * same name, which is another account. `accounts` null: the registry could not
+ * be read, so only the time decides.
+ */
+function deviceLive(device: PairedDevice, accounts: readonly ClawboxUserRecord[] | null, now: number): boolean {
+  const ends = Date.parse(device.pairedAt) + PAIRED_SESSION_SECONDS * 1000 + DEVICE_ROW_GRACE_MS;
+  if (!(ends > now)) return false;
+  if (device.username === getSystemUsername() || accounts === null) return true;
+  return accounts.some((a) => a.username === device.username && a.createdAt === device.account);
+}
+
 
 // Every read-modify-write of the two keys runs one at a time, so a token is
 // spent exactly once even when the same URL is opened twice at once.
@@ -123,11 +166,15 @@ async function generationNow(): Promise<number> {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
-/** The session version a token for `username` must carry, or undefined for nobody this box knows. */
-async function currentSv(username: string): Promise<string | null | undefined> {
-  if (username === getSystemUsername()) return null;
+/**
+ * The session version a token for `username` must carry (null for the owner)
+ * and their account's creation time (absent for the owner), or undefined for
+ * nobody this box knows.
+ */
+async function currentAccount(username: string): Promise<{ sv: string | null; account?: string } | undefined> {
+  if (username === getSystemUsername()) return { sv: null };
   const record = await findUser(username).catch(() => null);
-  return record ? record.sv : undefined;
+  return record ? { sv: record.sv, account: record.createdAt } : undefined;
 }
 
 /**
@@ -153,7 +200,7 @@ export async function createPairingToken(
   recent.push(now);
   created.set(who.username, recent);
   return locked(async () => {
-    const sv = await currentSv(who.username);
+    const sv = (await currentAccount(who.username))?.sv;
     if (sv === undefined) return { ok: false as const, code: "unknown_user" as const };
     if (sessionSv !== undefined && sessionSv !== sv) return { ok: false as const, code: "unknown_user" as const };
     const gen = await getSessionGeneration();
@@ -222,8 +269,8 @@ export async function redeemPairingToken(
     const left = tokens.filter((t) => t.expiresAt > now);
     const gen = spent.expiresAt > now ? await generationNow() : undefined;
     const live = gen !== undefined && spent.gen === gen;
-    const sv = live ? await currentSv(spent.username) : undefined;
-    if (sv === undefined || sv !== spent.sv) {
+    const maker = live ? await currentAccount(spent.username) : undefined;
+    if (maker === undefined || maker.sv !== spent.sv) {
       await setMany({ [PAIRING_TOKENS_CONFIG_KEY]: left });
       return null;
     }
@@ -233,32 +280,61 @@ export async function redeemPairingToken(
     const device: PairedDevice = {
       id: crypto.randomBytes(16).toString("hex"),
       username: spent.username,
+      ...(maker.account !== undefined ? { account: maker.account } : {}),
       name: deviceNameFromUserAgent(userAgent),
       pairedAt: at,
       lastSeen: at,
       ...(spent.id ? { codeId: spent.id } : {}),
     };
-    const devices = readDevices(listed.value);
+    // The rows no cookie can use any more go as this one is added, so the
+    // list holds the phones that can still sign in, not every one ever paired.
+    const accounts = await accountsNow();
+    const devices = readDevices(listed.value).filter((d) => deviceLive(d, accounts, now));
     await setMany({ [PAIRING_TOKENS_CONFIG_KEY]: left, [PAIRED_DEVICES_CONFIG_KEY]: [...devices, device] });
     // The generation checked here is the one the cookie is signed with.
     return { username: spent.username, sv: spent.sv, deviceId: device.id, gen: gen as number };
   });
 }
 
-/** The paired devices `viewer` may see: their own, and every one for the owner. */
-export async function listPairedDevices(viewer: SessionIdentity): Promise<PairedDevice[]> {
-  const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY));
+/**
+ * The paired devices `viewer` may see: their own, and every one for the owner
+ * — only those a cookie could still use, so never one paired by an earlier
+ * account under the viewer's name (an unreadable registry shows no member's).
+ */
+export async function listPairedDevices(viewer: SessionIdentity, now = Date.now()): Promise<PairedDevice[]> {
+  const accounts = (await accountsNow()) ?? [];
+  const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY)).filter((d) => deviceLive(d, accounts, now));
   return viewer.isOwner ? devices : devices.filter((d) => d.username === viewer.username);
 }
 
-/** End a paired device's session: its record goes, and with it every cookie naming it. */
-export async function revokePairedDevice(viewer: SessionIdentity, id: string): Promise<boolean> {
+/**
+ * End a paired device's session: its record goes, and with it every cookie
+ * naming it. A member revokes only a device listPairedDevices shows them; the
+ * rows no cookie can use any more go with the same write.
+ */
+export async function revokePairedDevice(viewer: SessionIdentity, id: string, now = Date.now()): Promise<boolean> {
   return locked(async () => {
     const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY));
+    const accounts = await accountsNow();
     const target = devices.find((d) => d.id === id);
-    if (!target || (!viewer.isOwner && target.username !== viewer.username)) return false;
-    await setMany({ [PAIRED_DEVICES_CONFIG_KEY]: devices.filter((d) => d.id !== id) });
+    if (!target) return false;
+    if (!viewer.isOwner && (target.username !== viewer.username || !deviceLive(target, accounts ?? [], now))) return false;
+    await setMany({ [PAIRED_DEVICES_CONFIG_KEY]: devices.filter((d) => d.id !== id && deviceLive(d, accounts, now)) });
     return true;
+  });
+}
+
+/**
+ * Drop the rows of phones whose sessions a password change just ended:
+ * every one of `username`'s, or every one at all for null (the owner's change
+ * ends everyone's) — but `keep`, the phone that made the change and got a new
+ * cookie. Leaves the list alone when there is nothing to drop.
+ */
+export async function forgetPairedDevices(username: string | null, keep?: string): Promise<void> {
+  await locked(async () => {
+    const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY));
+    const left = devices.filter((d) => d.id === keep || (username !== null && d.username !== username));
+    if (left.length < devices.length) await setMany({ [PAIRED_DEVICES_CONFIG_KEY]: left });
   });
 }
 

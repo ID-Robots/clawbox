@@ -11,7 +11,8 @@ import { checkRateLimit, clientIp, resetRateLimit } from "@/lib/rate-limit";
 import { hasOwnerPassword } from "@/lib/system-password";
 import { requireSession, sessionRequiredResponse } from "@/lib/route-auth";
 import { cookieClaims } from "@/lib/owner-session";
-import { clearPairingTokens } from "@/lib/phone-pairing";
+import { clearPairingTokens, forgetPairedDevices } from "@/lib/phone-pairing";
+import { pairedCookieSeconds } from "@/lib/session-identity";
 import { startRootStep } from "@/lib/root-step-runner";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { trialPasswordPending } from "@/lib/trial";
@@ -214,13 +215,19 @@ export async function POST(request: Request) {
       await clearPairingTokens().catch((err) => {
         console.error("[credentials] could not clear pairing codes:", err instanceof Error ? err.message : err);
       });
+      // The paired phones were signed out with them: their rows go too, all
+      // but this caller's own, so the list shows who can still sign in.
+      await forgetPairedDevices(null, typeof pd === "string" ? pd : undefined).catch((err) => {
+        console.error("[credentials] could not drop the signed-out paired phones:", err instanceof Error ? err.message : err);
+      });
       // Re-issue is best-effort: the password change already succeeded, so a
       // failure to mint the replacement cookie must NOT turn into a 500 (that
       // would log the admin out — the exact outcome we're trying to avoid).
       // Worst case they just see the login screen, like setup/complete.
       try {
         const secret = await getSessionSigningSecret();
-        const duration = remainingSessionSeconds(request) ?? 86400;
+        // A paired phone's replacement ends when the cookie it replaces would.
+        const duration = typeof pd === "string" ? pairedCookieSeconds(callerClaims?.exp) : remainingSessionSeconds(request) ?? 86400;
         const res = NextResponse.json({ success: true, reauthenticated: true });
         const identity = typeof pd === "string" ? { u: getSystemUsername(), pd } : undefined;
         res.cookies.set("clawbox_session", createSessionCookie(duration, secret, gen, identity), {

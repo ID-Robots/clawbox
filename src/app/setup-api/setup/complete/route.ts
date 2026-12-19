@@ -5,6 +5,7 @@ import { setMany } from "@/lib/config-store";
 import { getSessionSigningSecret, createSessionCookie, getSessionGeneration, getSystemUsername } from "@/lib/auth";
 import { cookieClaims } from "@/lib/owner-session";
 import { requireSession, sessionIdentity } from "@/lib/route-auth";
+import { pairedCookieSeconds } from "@/lib/session-identity";
 import { applyDeferredLanguagePersona, retireOnboardingRitual } from "@/lib/language-persona";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { runBrowserDefaultJob } from "@/lib/browser-default";
@@ -66,12 +67,14 @@ export async function POST(request: Request) {
       const owner = claims !== null && (await sessionIdentity(request))?.isOwner === true;
       if (owner || !sentCookie) {
         const pd = claims?.pd;
-        const cookie = createSessionCookie(86400, secret, gen, typeof pd === "string" ? { u: getSystemUsername(), pd } : undefined); // 24h session, current generation
+        // 24h session, current generation; a paired phone's ends when the cookie it replaces would.
+        const seconds = typeof pd === "string" ? pairedCookieSeconds(claims?.exp) : 86400;
+        const cookie = createSessionCookie(seconds, secret, gen, typeof pd === "string" ? { u: getSystemUsername(), pd } : undefined);
         res.cookies.set("clawbox_session", cookie, {
           httpOnly: true,
           sameSite: "lax",
           path: "/",
-          maxAge: 86400,
+          maxAge: seconds,
           secure: false,
         });
       }

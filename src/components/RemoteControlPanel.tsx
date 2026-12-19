@@ -33,6 +33,17 @@ interface PairedDevice {
   codeId?: string;
 }
 
+/** The paired phones this person may see, or null when the box did not say. Sets no state. */
+async function fetchPairedDevices(): Promise<PairedDevice[] | null> {
+  try {
+    const res = await fetch("/login-api/pair/devices", { cache: "no-store" });
+    const data = res.ok ? await res.json() as { devices?: PairedDevice[] } : null;
+    return Array.isArray(data?.devices) ? data.devices : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * "Pair a phone" (TASK-3703): a QR code of this box's Remote Access address
  * carrying a one-time sign-in code (src/app/login-api/pair), and the phones
@@ -50,27 +61,30 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
   const { t } = useT();
   // `id`: the code's, which the device row of the phone that used it names, so
   // only THAT phone takes it off the screen. `expiresAt` is on this browser's
-  // clock.
-  const [code, setCode] = useState<{ url: string; id: string; expiresAt: number } | null>(null);
+  // clock. `address`: the Remote Access address it was made for.
+  const [made, setCode] = useState<{ url: string; id: string; expiresAt: number; address: string | null } | null>(null);
+  // Remote Access off, or its address changed (a quick tunnel replaced by the
+  // box's named one): a code made for the earlier one would point nowhere, so
+  // it is not shown.
+  const code = remoteOn && made?.address === address ? made : null;
   const [expired, setExpired] = useState(false);
   const [making, setMaking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [devices, setDevices] = useState<PairedDevice[] | null>(null);
 
   const loadDevices = useCallback(async (): Promise<PairedDevice[] | null> => {
-    try {
-      const res = await fetch("/login-api/pair/devices", { cache: "no-store" });
-      const data = res.ok ? await res.json() as { devices?: PairedDevice[] } : null;
-      if (!Array.isArray(data?.devices)) return null;
-      setDevices(data.devices);
-      return data.devices;
-    } catch {
-      // the list stays as it was
-      return null;
-    }
+    const list = await fetchPairedDevices();
+    // null: the list stays as it was
+    if (list) setDevices(list);
+    return list;
   }, []);
 
-  useEffect(() => { void loadDevices(); }, [loadDevices]);
+  // The list once on mount; the update waits on the request's own promise.
+  useEffect(() => {
+    let live = true;
+    void fetchPairedDevices().then((list) => { if (live && list) setDevices(list); });
+    return () => { live = false; };
+  }, []);
 
   // While a code is on screen: it runs out on time, and a phone that used it
   // shows up in the list (which spends it, so the QR goes).
@@ -85,20 +99,19 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
     return () => { clearTimeout(timer); clearInterval(poll); };
   }, [code, loadDevices]);
 
-  // Remote Access off, or its address changed (a quick tunnel replaced by the
-  // box's named one): a code on screen would point nowhere — and so would one
-  // still being made, which `epoch` tells makeCode to drop.
+  // A code still being made when Remote Access goes off or its address
+  // changes would point nowhere too: `epoch` tells makeCode to drop it.
   // Bumped on the way out of each value (a change, or unmount), never by the
   // first run: a code asked for before that run is still a good one.
   const epoch = useRef(0);
   useEffect(() => {
     const counter = epoch;
-    setCode(null);
     return () => { counter.current += 1; };
   }, [remoteOn, address]);
 
   const makeCode = async () => {
     const started = epoch.current;
+    const madeFor = address;
     setMaking(true);
     setError(null);
     try {
@@ -115,7 +128,7 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
       await loadDevices();
       if (epoch.current !== started) return;
       setExpired(false);
-      setCode({ url: data.url, id: data.id, expiresAt: data.expiresAt + skew });
+      setCode({ url: data.url, id: data.id, expiresAt: data.expiresAt + skew, address: madeFor });
     } catch {
       setError(t("remoteControl.pair.failed"));
     } finally {

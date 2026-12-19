@@ -84,6 +84,16 @@ export function pairedDeviceIds(raw: unknown): ReadonlySet<string> {
 
 const NO_DEVICES: ReadonlySet<string> = new Set();
 
+/**
+ * How long a paired phone's re-minted cookie may live (TASK-3703): what the
+ * cookie it replaces has left, never more. So a phone stays signed in at most
+ * as long as the cookie its pairing gave it, the time its device row is kept.
+ */
+export function pairedCookieSeconds(exp: unknown, now = Date.now()): number {
+  const left = typeof exp === "number" && Number.isFinite(exp) ? exp - Math.floor(now / 1000) : 0;
+  return Math.max(1, left);
+}
+
 /** username → session version, the only part a cookie check needs. */
 export function registryVersions(records: readonly ClawboxUserRecord[]): ReadonlyMap<string, string> {
   return new Map(records.map((r) => [r.username, r.sv]));

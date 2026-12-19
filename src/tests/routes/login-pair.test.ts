@@ -18,8 +18,10 @@ vi.mock("@/lib/config-store", () => ({
     for (const [key, value] of Object.entries(entries)) store.set(key, structuredClone(value));
   }),
 }));
+/** The one member account, as findUser and the stored registry both hold it. */
+const ALICE_RECORD = vi.hoisted(() => ({ username: "alice", createdAt: "2026-11-01T09:00:00.000Z", sv: "a1a1a1a1a1a1a1a1" }));
 vi.mock("@/lib/clawbox-users", () => ({
-  findUser: vi.fn(async (username: string) => (username === "alice" ? { username, createdAt: "", sv: "a1a1a1a1a1a1a1a1" } : null)),
+  findUser: vi.fn(async (username: string) => (username === "alice" ? { ...ALICE_RECORD } : null)),
 }));
 vi.mock("@/lib/audit-log", () => ({ recordAudit: vi.fn(async () => undefined) }));
 vi.mock("@/lib/route-auth", () => ({ sessionIdentity: vi.fn(async () => session.who) }));
@@ -57,6 +59,7 @@ function sessionCookie(res: Response): string {
 
 beforeEach(() => {
   store.clear();
+  store.set("clawbox_users", [ALICE_RECORD]);
   resetPairingRateLimit();
   session.who = { username: "alice", isOwner: false };
   tunnel.running = true;
@@ -80,7 +83,7 @@ describe("POST /login-api/pair", () => {
     session.who = null;
     const res = await POST(new Request("http://clawbox.local/login-api/pair", { method: "POST" }));
     expect(res.status).toBe(401);
-    expect(store.size).toBe(0);
+    expect([...store.keys()]).toEqual(["clawbox_users"]);
   });
 
   it("makes no code while Remote Access is off", async () => {
@@ -89,7 +92,7 @@ describe("POST /login-api/pair", () => {
     const res = await ask();
     expect(res.status).toBe(409);
     expect(((await res.json()) as { code: string }).code).toBe("remote_off");
-    expect(store.size).toBe(0);
+    expect([...store.keys()]).toEqual(["clawbox_users"]);
   });
 
   it("makes no code for a session whose version changed after it was verified", async () => {

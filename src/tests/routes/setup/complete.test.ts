@@ -2,7 +2,7 @@ import fs from "fs/promises";
 import os from "os";
 import path from "path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createSessionCookie } from "@/lib/auth";
+import { createSessionCookie, readSessionClaims } from "@/lib/auth";
 import { signSessionCookie } from "../../helpers/session";
 
 // The ritual's retirement works on the OpenClaw workspace under $HOME — on a
@@ -171,6 +171,40 @@ describe("POST /setup-api/setup/complete", () => {
     const setCookie = res.headers.get("set-cookie") ?? "";
     expect(setCookie).toContain("clawbox_session=");
     expect(setCookie.toLowerCase()).toContain("httponly");
+  });
+
+  it("re-signs a paired phone with its device and the owner, no longer than its cookie had left, and Revoke still ends it (TASK-3703)", async () => {
+    const previousUser = process.env.CLAWBOX_USER;
+    process.env.CLAWBOX_USER = "clawbox";
+    try {
+      const PD = "c".repeat(32);
+      const at = new Date().toISOString();
+      await fs.writeFile(CONFIG_PATH, JSON.stringify({
+        paired_devices: [{ id: PD, username: "clawbox", name: "iPhone · Safari", pairedAt: at, lastSeen: at }],
+      }), "utf-8");
+      const phoneCookie = createSessionCookie(900, SECRET, 0, { u: "clawbox", pd: PD });
+
+      const res = await completePost(new Request(ROUTE_URL, { method: "POST", headers: { cookie: `clawbox_session=${phoneCookie}` } }));
+
+      expect(res.status).toBe(200);
+      const setCookie = res.headers.get("set-cookie") ?? "";
+      const value = /clawbox_session=([^;]+)/.exec(setCookie)?.[1] ?? "";
+      const claims = readSessionClaims(value, SECRET, 0);
+      expect(claims).toEqual(expect.objectContaining({ u: "clawbox", pd: PD }));
+      expect(claims!.exp as number).toBeLessThanOrEqual(readSessionClaims(phoneCookie, SECRET, 0)!.exp as number);
+      expect(setCookie).toMatch(/Max-Age=(89\d|900)\b/);
+
+      // The owner's while the phone is listed; nobody's once it is revoked.
+      const { sessionIdentity } = await import("@/lib/route-auth");
+      const { revokePairedDevice } = await import("@/lib/phone-pairing");
+      const asPhone = () => new Request("http://localhost/any", { headers: { cookie: `clawbox_session=${value}` } });
+      expect(await sessionIdentity(asPhone())).toEqual({ username: "clawbox", isOwner: true });
+      expect(await revokePairedDevice({ username: "clawbox", isOwner: true }, PD)).toBe(true);
+      expect(await sessionIdentity(asPhone())).toBeNull();
+    } finally {
+      if (previousUser === undefined) delete process.env.CLAWBOX_USER;
+      else process.env.CLAWBOX_USER = previousUser;
+    }
   });
 
   // The route mints a 24 h owner session. Middleware's bootstrap allow-list

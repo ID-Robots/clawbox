@@ -26,6 +26,7 @@ const h = vi.hoisted(() => ({
   locked: vi.fn<(key: string, opts?: unknown) => Promise<{ locked: boolean; retryAfterSeconds: number }>>(async () => ({ locked: false, retryAfterSeconds: 0 })),
   failure: vi.fn<(key: string, opts?: unknown) => Promise<{ locked: boolean; retryAfterSeconds: number }>>(async () => ({ locked: false, retryAfterSeconds: 0 })),
   success: vi.fn(async () => undefined),
+  forget: vi.fn<(username: string | null, keep?: string) => Promise<void>>(async () => undefined),
 }));
 
 vi.mock("@/lib/owner-session", () => ({ personSession: h.who }));
@@ -35,6 +36,8 @@ vi.mock("@/lib/clawbox-users", () => ({
   changeUserPassword: h.change,
   rotateUserSessionVersion: h.rotate,
 }));
+// The device rows themselves are src/tests/unit/phone-pairing.test.ts' (TASK-3703).
+vi.mock("@/lib/phone-pairing", () => ({ forgetPairedDevices: h.forget }));
 vi.mock("@/lib/login-rate-limit", () => ({
   checkLockout: h.locked,
   recordFailure: h.failure,
@@ -78,6 +81,8 @@ beforeEach(async () => {
   h.failure.mockReset();
   h.failure.mockResolvedValue({ locked: false, retryAfterSeconds: 0 });
   h.success.mockClear();
+  h.forget.mockReset();
+  h.forget.mockResolvedValue(undefined);
 });
 
 describe("who may change a password here", () => {
@@ -130,6 +135,35 @@ describe("other sessions end before the password changes", () => {
     expect(res.status).toBe(200);
     expect(h.order).toEqual(["verify", "rotate", "change"]);
     expect(freshCookie(res)).toBe("");
+  });
+
+  it("re-signs a paired phone with its device and identity, no longer than its cookie had left, and Revoke still ends it (TASK-3703)", async () => {
+    const PD = "d".repeat(32);
+    const { readSessionClaims, createSessionCookie } = await import("@/lib/auth");
+    vi.mocked(readSessionClaims).mockReturnValueOnce({ exp: Math.floor(Date.now() / 1000) + 600, gen: 0, u: "alice", sv: "a".repeat(32), pd: PD });
+    const res = await post(BODY);
+    expect(res.status).toBe(200);
+
+    const [seconds, , gen, identity] = vi.mocked(createSessionCookie).mock.calls.at(-1)!;
+    expect(identity).toEqual({ u: "alice", sv: "f".repeat(32), pd: PD });
+    expect(seconds).toBeGreaterThan(590);
+    expect(seconds).toBeLessThanOrEqual(600);
+    expect(freshCookie(res)).toMatch(/Max-Age=(59\d|600)\b/);
+    // Her other phones' rows go with their sessions; this one's stays.
+    expect(h.forget).toHaveBeenCalledWith("alice", PD);
+
+    // The replacement is alice's while the phone is listed, and nobody's once revoked.
+    const { identityFromClaims } = await import("@/lib/session-identity");
+    const claims = { exp: Math.floor(Date.now() / 1000) + seconds, gen, ...identity };
+    const users = new Map([["alice", "f".repeat(32)]]);
+    expect(identityFromClaims(claims, "clawbox", users, new Set([PD]))).toEqual({ username: "alice", isOwner: false });
+    expect(identityFromClaims(claims, "clawbox", users, new Set())).toBeNull();
+  });
+
+  it("drops every one of their paired phones' rows when the change comes from a browser that is no phone (TASK-3703)", async () => {
+    const res = await post(BODY);
+    expect(res.status).toBe(200);
+    expect(h.forget).toHaveBeenCalledWith("alice", undefined);
   });
 
   it("checks this browser's cookie against the generation it signs the replacement with", async () => {

@@ -4,21 +4,27 @@
  * person who made it, and is stored as a digest; Revoke ends the device's
  * session through the same cookie rule every verifier applies.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const store = vi.hoisted(() => new Map<string, unknown>());
 const registry = vi.hoisted(() => new Map<string, string>());
+/** When each member account was created: one re-created under the same name has another time. */
+const created = vi.hoisted(() => new Map<string, string>());
+/** A key as the module reads it: the user registry is `registry` and `created`. */
+const stored = vi.hoisted(() => (key: string): unknown => (key === "clawbox_users"
+  ? [...registry].map(([username, sv]) => ({ username, createdAt: created.get(username) ?? "", sv }))
+  : structuredClone(store.get(key))));
 
 vi.mock("@/lib/config-store", () => ({
-  get: vi.fn(async (key: string) => structuredClone(store.get(key))),
-  getKnown: vi.fn(async (key: string) => ({ value: structuredClone(store.get(key)), known: true })),
+  get: vi.fn(async (key: string) => stored(key)),
+  getKnown: vi.fn(async (key: string) => ({ value: stored(key), known: true })),
   setMany: vi.fn(async (entries: Record<string, unknown>) => {
     for (const [key, value] of Object.entries(entries)) store.set(key, structuredClone(value));
   }),
 }));
 vi.mock("@/lib/clawbox-users", () => ({
   findUser: vi.fn(async (username: string) =>
-    registry.has(username) ? { username, createdAt: "", sv: registry.get(username) } : null),
+    registry.has(username) ? { username, createdAt: created.get(username) ?? "", sv: registry.get(username) } : null),
 }));
 vi.mock("@/lib/auth", () => ({
   getSystemUsername: () => "owner",
@@ -33,7 +39,9 @@ import {
   clearPairingTokens,
   createPairingToken,
   deviceNameFromUserAgent,
+  forgetPairedDevices,
   listPairedDevices,
+  PAIRED_SESSION_SECONDS,
   PAIRING_RATE_LIMIT,
   PAIRING_TOKEN_TTL_MS,
   PAIRING_TOKENS_CONFIG_KEY,
@@ -42,7 +50,7 @@ import {
   revokePairedDevice,
   touchPairedDevice,
 } from "@/lib/phone-pairing";
-import { identityFromClaims, PAIRED_DEVICES_CONFIG_KEY, pairedDeviceIds } from "@/lib/session-identity";
+import { identityFromClaims, PAIRED_DEVICES_CONFIG_KEY, pairedCookieSeconds, pairedDeviceIds } from "@/lib/session-identity";
 
 const OWNER = { username: "owner", isOwner: true };
 const ALICE = { username: "alice", isOwner: false };
@@ -63,11 +71,20 @@ function cookieIdentity(claims: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+  // Listing and revoking judge a row's 24 h by the clock: the tests' clock is T0.
+  vi.useFakeTimers({ now: T0, toFake: ["Date"] });
   store.clear();
   registry.clear();
   registry.set("alice", ALICE_SV);
   registry.set("bob", "b0b0b0b0b0b0b0b0");
+  created.clear();
+  created.set("alice", "2026-11-01T09:00:00.000Z");
+  created.set("bob", "2026-11-02T09:00:00.000Z");
   resetPairingRateLimit();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("the pairing token", () => {
@@ -280,12 +297,12 @@ describe("an unreadable device list", () => {
       asked.push(key);
       return key === PAIRED_DEVICES_CONFIG_KEY
         ? { value: undefined, known: false }
-        : { value: structuredClone(store.get(key)), known: true };
+        : { value: stored(key), known: true };
     });
     try {
       await expect(redeemPairingToken(token, PHONE_UA, T0 + 2_000)).rejects.toThrow("paired devices unreadable");
     } finally {
-      vi.mocked(getKnown).mockImplementation(async (key: string) => ({ value: structuredClone(store.get(key)), known: true }));
+      vi.mocked(getKnown).mockImplementation(async (key: string) => ({ value: stored(key), known: true }));
     }
     expect(asked).toContain(PAIRED_DEVICES_CONFIG_KEY);
     expect(store.get(PAIRING_TOKENS_CONFIG_KEY)).toEqual(tokensBefore);
@@ -349,5 +366,94 @@ describe("paired devices", () => {
     expect(deviceNameFromUserAgent(PHONE_UA)).toBe("Android · Chrome");
     expect(deviceNameFromUserAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1")).toBe("iPhone · Safari");
     expect(deviceNameFromUserAgent(null)).toBe("");
+  });
+});
+
+describe("a device row is kept only while a cookie could still use it", () => {
+  const listedIds = () => [...pairedDeviceIds(store.get(PAIRED_DEVICES_CONFIG_KEY))];
+
+  it("names the account it was paired for: a user re-created under the same name neither sees nor revokes the earlier one's phones", async () => {
+    const earlier = (await redeemPairingToken(await make(ALICE), PHONE_UA, T0))!.deviceId;
+    expect(store.get(PAIRED_DEVICES_CONFIG_KEY)).toEqual([expect.objectContaining({ username: "alice", account: "2026-11-01T09:00:00.000Z" })]);
+    // The owner removes alice, then makes a new account under her name.
+    registry.set("alice", "c0c0c0c0c0c0c0c0");
+    created.set("alice", "2026-12-18T09:30:00.000Z");
+
+    expect(await listPairedDevices(ALICE)).toEqual([]);
+    expect(await revokePairedDevice(ALICE, earlier)).toBe(false);
+    expect(await listPairedDevices(OWNER)).toEqual([]);
+    // The new alice's own phone is hers, and the next write drops the earlier row.
+    const hers = (await redeemPairingToken(await make(ALICE), PHONE_UA, T0 + 1_000))!.deviceId;
+    expect(listedIds()).toEqual([hers]);
+    expect((await listPairedDevices(ALICE)).map((d) => d.id)).toEqual([hers]);
+  });
+
+  it("drops a removed user's phones from the list at once, and from the store with the next write", async () => {
+    const alices = (await redeemPairingToken(await make(ALICE), PHONE_UA, T0))!.deviceId;
+    const bobs = (await redeemPairingToken(await make(BOB), PHONE_UA, T0))!.deviceId;
+    registry.delete("alice");
+    expect((await listPairedDevices(OWNER)).map((d) => d.id)).toEqual([bobs]);
+    expect(listedIds()).toEqual([alices, bobs]);
+    expect(await revokePairedDevice(OWNER, bobs)).toBe(true);
+    expect(listedIds()).toEqual([]);
+  });
+
+  it("drops a phone whose 24 h session is over: unlisted then, gone with the next write", async () => {
+    const old = (await redeemPairingToken(await make(OWNER), PHONE_UA, T0))!.deviceId;
+    const end = T0 + PAIRED_SESSION_SECONDS * 1000;
+    expect((await listPairedDevices(OWNER, end - 60_000)).map((d) => d.id)).toEqual([old]);
+    expect(await listPairedDevices(OWNER, end + 2 * 60_000)).toEqual([]);
+    expect(await listPairedDevices(ALICE, end + 2 * 60_000)).toEqual([]);
+
+    const fresh = (await redeemPairingToken(await make(ALICE, end + 2 * 60_000), PHONE_UA, end + 2 * 60_000))!.deviceId;
+    expect(listedIds()).toEqual([fresh]);
+  });
+
+  it("keeps every member's row when the user registry cannot be read, and shows none of them", async () => {
+    const alices = (await redeemPairingToken(await make(ALICE), PHONE_UA, T0))!.deviceId;
+    const { getKnown } = await import("@/lib/config-store");
+    vi.mocked(getKnown).mockImplementation(async (key: string) =>
+      key === "clawbox_users" ? { value: undefined, known: false } : { value: stored(key), known: true });
+    try {
+      const owners = (await redeemPairingToken(await make(OWNER), PHONE_UA, T0 + 1_000))!.deviceId;
+      expect(listedIds()).toEqual([alices, owners]);
+      expect((await listPairedDevices(OWNER)).map((d) => d.id)).toEqual([owners]);
+      expect(await revokePairedDevice(ALICE, alices)).toBe(false);
+    } finally {
+      vi.mocked(getKnown).mockImplementation(async (key: string) => ({ value: stored(key), known: true }));
+    }
+    expect((await listPairedDevices(ALICE)).map((d) => d.id)).toEqual([alices]);
+  });
+
+  it("a password change drops the rows of the phones it signed out, all but the changing phone's own", async () => {
+    const ownerPhone = (await redeemPairingToken(await make(OWNER), PHONE_UA, T0))!.deviceId;
+    const ownerOther = (await redeemPairingToken(await make(OWNER, T0 + 1), PHONE_UA, T0 + 1))!.deviceId;
+    const alicePhone = (await redeemPairingToken(await make(ALICE), PHONE_UA, T0))!.deviceId;
+    const aliceOther = (await redeemPairingToken(await make(ALICE, T0 + 1), PHONE_UA, T0 + 1))!.deviceId;
+    const bobPhone = (await redeemPairingToken(await make(BOB), PHONE_UA, T0))!.deviceId;
+
+    // alice changes her own password from one of her phones.
+    await forgetPairedDevices("alice", alicePhone);
+    expect(listedIds()).toEqual([ownerPhone, ownerOther, alicePhone, bobPhone]);
+    expect(listedIds()).not.toContain(aliceOther);
+    // The owner resets bob's.
+    await forgetPairedDevices("bob");
+    expect(listedIds()).toEqual([ownerPhone, ownerOther, alicePhone]);
+    // The owner changes theirs from a paired phone: every other session ended.
+    await forgetPairedDevices(null, ownerPhone);
+    expect(listedIds()).toEqual([ownerPhone]);
+    // From a browser that is no phone: none is kept.
+    await forgetPairedDevices(null);
+    expect(store.get(PAIRED_DEVICES_CONFIG_KEY)).toEqual([]);
+  });
+});
+
+describe("a paired phone's re-minted cookie", () => {
+  it("lives what the cookie it replaces has left, never more", () => {
+    const nowSec = Math.floor(T0 / 1000);
+    expect(pairedCookieSeconds(nowSec + 600, T0)).toBe(600);
+    expect(pairedCookieSeconds(nowSec + PAIRED_SESSION_SECONDS, T0)).toBe(PAIRED_SESSION_SECONDS);
+    expect(pairedCookieSeconds(nowSec - 5, T0)).toBe(1);
+    expect(pairedCookieSeconds(undefined, T0)).toBe(1);
   });
 });
