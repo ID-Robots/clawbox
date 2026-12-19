@@ -91,16 +91,25 @@ function scriptsOf(pkg: unknown): Record<string, string> {
   return out;
 }
 
-/** A script's first command, past an `npx` / `bunx` in front of it. */
+/**
+ * The words a script may carry beside its tool and still be swapped for the
+ * scoped command: none changes which files are judged or how. Anything else —
+ * `--config`, `--preload`, `--max-warnings=0`, a path, a second command — the
+ * scoped command would drop, so that script is left unscoped (cheap or not judged).
+ */
+const PLAIN_SCRIPT_WORDS = new Set([".", "run", "--run", "--ci", "--passWithNoTests", "--silent"]);
+
+/** A script that is that tool alone (past an `npx` / `bunx` in front of it), with only PLAIN_SCRIPT_WORDS beside it. */
 function scriptRuns(script: string | undefined, tool: RegExp): boolean {
-  return !!script && new RegExp(`^\\s*(?:npx\\s+|bunx\\s+)?(?:${tool.source})(?:\\s|$)`).test(script);
+  const m = script ? new RegExp(`^(?:npx\\s+|bunx\\s+)?(?:${tool.source})(?:\\s+([\\s\\S]*))?$`).exec(script.trim()) : null;
+  return !!m && (m[1] ?? "").split(/\s+/).filter(Boolean).every((word) => PLAIN_SCRIPT_WORDS.has(word));
 }
 
 /** How a `test` script's runner is limited to the run's changed files, if it is one this knows. */
 function testScriptScope(script: string | undefined): FinishStepScope | undefined {
   if (scriptRuns(script, /vitest/)) return "vitest";
   if (scriptRuns(script, /jest/)) return "jest";
-  if (/^\s*bun\s+test(?:\s|$)/.test(script ?? "")) return "bun-test";
+  if (scriptRuns(script, /bun\s+test/)) return "bun-test";
   return undefined;
 }
 

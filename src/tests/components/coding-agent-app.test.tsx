@@ -2898,6 +2898,30 @@ describe("CodingAgentApp — the run page's honesty", () => {
       expect(within(card).getByTestId("coding-run-finish-step-node-lint").textContent).toContain("pre-existing, not in changed files");
     });
 
+    const lintStep = { id: "node-lint", name: "Lint", command: "npm run lint", durationMs: 0, output: "" };
+
+    it("never heads a round with no pass and no failure as passed: it reads not judged (TASK-3760)", async () => {
+      await openReviewedRun({
+        ...RUN,
+        finishSteps: { verdict: "passed", checkedAt: started + 5000, steps: [{ ...lintStep, result: "not_judged", reason: "npm is not installed on this box" }] },
+      });
+      const card = screen.getByTestId("coding-run-finish-steps");
+      expect(card).toHaveAttribute("data-state", "not_judged");
+      expect(within(card).getByTestId("coding-run-finish-steps-verdict").textContent).toBe(translations.en["codingAgent.finishStepResultNotJudged"]);
+    });
+
+    it("heads a round still running with no verdict at all (TASK-3760)", async () => {
+      const step = lintStep;
+      await openReviewedRun({
+        ...RUN,
+        status: "finishing",
+        finishSteps: { verdict: "passed", checkedAt: started + 5000, steps: [{ ...step, result: "pass", reason: null }, { ...step, id: "node-test", result: "not_judged", reason: "not run yet" }] },
+      });
+      const running = screen.getByTestId("coding-run-finish-steps");
+      expect(running).toHaveAttribute("data-state", "running");
+      expect(within(running).queryByTestId("coding-run-finish-steps-verdict")).toBeNull();
+    });
+
     it("shows a pull request the loop cleared as green and ready, not as a problem", async () => {
       const detail = "Everything is green and nothing is unresolved. Merge it when you are ready.";
       await openReviewedRun({

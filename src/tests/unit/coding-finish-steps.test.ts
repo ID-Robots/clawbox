@@ -5,7 +5,8 @@
  * what; how a step is limited to the run's own change; and the advisory
  * record a round leaves (TASK-3760).
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -26,6 +27,9 @@ import {
   type FinishStepOutcome,
 } from "@/lib/coding-finish-steps";
 import { detectFinishSteps, makeTargets } from "@/lib/coding-finish-steps-detect";
+
+// One test starts a real python3 under a loaded CI runner: both ceilings.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 let dir: string;
 
@@ -67,10 +71,24 @@ describe("detection, per stack", () => {
   });
 
   it("limits a lint script only when it is eslint or next lint, and a test script only for a runner it knows", async () => {
-    write({ "package.json": pkg({ lint: "next lint --dir src", test: "jest --ci" }) });
+    write({ "package.json": pkg({ lint: "next lint", test: "jest --ci" }) });
     expect((await detectFinishSteps(dir)).map((s) => s.scope ?? null)).toEqual(["eslint", "jest"]);
     write({ "package.json": pkg({ lint: "biome check .", test: "mocha" }) });
     expect((await detectFinishSteps(dir)).map((s) => s.scope ?? null)).toEqual([null, null]);
+  });
+
+  it("leaves a script unscoped when the scoped command would drop its options, paths or other commands", async () => {
+    for (const [lint, test] of [
+      ["eslint . --max-warnings=0", "vitest run --config config/vitest.unit.ts"],
+      ["next lint --dir src", "jest --config jest.ci.js"],
+      ["eslint src", "bun test --preload ./setup.ts"],
+      ["eslint . && prettier --check .", "vitest run src/unit"],
+    ]) {
+      write({ "package.json": pkg({ lint, test }) });
+      expect((await detectFinishSteps(dir)).map((s) => s.scope ?? null)).toEqual([null, null]);
+    }
+    write({ "package.json": pkg({ lint: "npx eslint .", test: "bun test" }) });
+    expect((await detectFinishSteps(dir)).map((s) => s.scope ?? null)).toEqual(["eslint", "bun-test"]);
   });
 
   it("reads a package.json past 64 KB whole, and none past 1 MB", async () => {
@@ -269,8 +287,20 @@ describe("limited to the run's own change (TASK-3760)", () => {
     expect(scopeFinishStep("bun-test", ["src/x.ts", "src/x.test.ts"])).toEqual({ command: "bun test './src/x.test.ts'", files: 1 });
     expect(scopeFinishStep("unittest", ["app.py", "tests/test_calc.py"])).toEqual({ command: "python3 -m unittest './tests/test_calc.py'", files: 1 });
     expect(scopeFinishStep("unittest-top", ["test_top.py", "tests/test_calc.py"])).toEqual({ command: "python3 -m unittest './test_top.py'", files: 1 });
-    expect(scopeFinishStep("unittest-tests", ["tests/unit/test_calc.py", "test_top.py"])).toEqual({ command: "PYTHONPATH=tests python3 -m unittest 'unit.test_calc'", files: 1 });
+    expect(scopeFinishStep("unittest-tests", ["tests/unit/test_calc.py", "test_top.py"])).toEqual({ command: `python3 -c 'import sys; sys.path.insert(0, "tests"); import unittest; unittest.main(module=None)' 'unit.test_calc'`, files: 1 });
     expect(scopeFinishStep("unittest", ["app.py"])).toEqual({ result: "skipped", reason: "the run changed no test files" });
+  });
+
+  it("loads a changed tests/ module from tests/, not a same-named one at the top, with the top still importable", () => {
+    write({
+      "test_calc.py": "import unittest\nclass T(unittest.TestCase):\n    def test_wrong(self): self.fail('the top-level module loaded')\n",
+      "calc.py": "X = 1\n",
+      "tests/helper.py": "Y = 1\n",
+      "tests/test_calc.py": "import unittest, calc, helper\nclass T(unittest.TestCase):\n    def test_right(self): self.assertEqual(calc.X + helper.Y, 2)\n",
+    });
+    const scoped = scopeFinishStep("unittest-tests", ["tests/test_calc.py"]);
+    if (!("command" in scoped)) throw new Error("not scoped");
+    expect(execFileSync("/bin/bash", ["-c", `${scoped.command} 2>&1`], { cwd: dir, encoding: "utf8" })).toMatch(/Ran 1 test[\s\S]*OK/);
   });
 
   it("is not judged past the files it will name one by one", () => {

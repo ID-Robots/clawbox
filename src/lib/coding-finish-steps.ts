@@ -508,8 +508,9 @@ export function scopeFinishStep(scope: FinishStepScope, changed: readonly string
     unittest: { takes: (f) => PY_TEST.test(f), kind: "test", head: "python3 -m unittest" },
     // Beside a `-s tests` step (tests/ is no package): only the top's own test files are this one's.
     "unittest-top": { takes: (f) => PY_TEST.test(f) && !f.includes("/"), kind: "test", head: "python3 -m unittest" },
-    // `discover -s tests` imports them from inside tests/: by module name, with tests/ on the path.
-    "unittest-tests": { takes: (f) => PY_TEST.test(f) && f.startsWith("tests/"), kind: "test", head: "PYTHONPATH=tests python3 -m unittest" },
+    // `discover -s tests` imports them from inside tests/: by module name, tests/ FIRST on the path —
+    // `-m unittest` would put the folder itself first, and a same-named module at the top would load instead.
+    "unittest-tests": { takes: (f) => PY_TEST.test(f) && f.startsWith("tests/"), kind: "test", head: `python3 -c 'import sys; sys.path.insert(0, "tests"); import unittest; unittest.main(module=None)'` },
   };
   const { takes, kind, head } = kinds[scope];
   const files = changed.filter(takes);

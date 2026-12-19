@@ -13,7 +13,7 @@
  */
 
 import { useTr } from "@/lib/i18n-floor";
-import { finishStepKind, type FinishStepOutcome, type FinishStepsRecord } from "@/lib/coding-finish-steps";
+import { FINISH_STEP_PENDING_REASON, finishStepKind, type FinishStepOutcome, type FinishStepsRecord } from "@/lib/coding-finish-steps";
 import { CARD_SURFACE, SECTION_LABEL } from "./coding-agent-ui";
 
 type Tr = ReturnType<typeof useTr>;
@@ -41,9 +41,16 @@ const RESULT_ICON: Readonly<Record<FinishStepOutcome["result"], { icon: string; 
 
 export default function CodingRunFinishSteps({ record }: { record: FinishStepsRecord }) {
   const tr = useTr();
-  const verdict = record.verdict === "passed"
+  // "Passed" only once every step has its result and one of them passed: a
+  // round still running says nothing yet, and one with no pass and no fail
+  // (a missing tool, nothing to check) was not judged.
+  const state = record.verdict === "failed" ? "failed"
+    : record.steps.some((s) => s.reason === FINISH_STEP_PENDING_REASON) ? "running"
+      : record.steps.some((s) => s.result === "pass") ? "passed" : "not_judged";
+  const verdict = state === "passed"
     ? tr("codingAgent.finishStepsVerdictPassed", "Passed")
-    : tr("codingAgent.finishStepsVerdictFailed", "A step failed — advisory: the run is not held to it");
+    : state === "failed" ? tr("codingAgent.finishStepsVerdictFailed", "A step failed — advisory: the run is not held to it")
+      : state === "not_judged" ? tr("codingAgent.finishStepResultNotJudged", "Not judged") : null;
   const result = (r: FinishStepOutcome["result"]) => r === "pass"
     ? tr("codingAgent.finishStepResultPass", "Passed")
     : r === "fail" ? tr("codingAgent.finishStepResultFail", "Failed")
@@ -51,14 +58,16 @@ export default function CodingRunFinishSteps({ record }: { record: FinishStepsRe
         : tr("codingAgent.finishStepResultSkipped", "Skipped");
 
   return (
-    <div className={`mt-3 ${CARD_SURFACE} px-4 py-3`} data-testid="coding-run-finish-steps" data-state={record.verdict}>
+    <div className={`mt-3 ${CARD_SURFACE} px-4 py-3`} data-testid="coding-run-finish-steps" data-state={state}>
       <p className={SECTION_LABEL}>{tr("codingAgent.finishStepsTitle", "Finish steps")}</p>
-      <p
-        className={`mt-1.5 text-xs break-words ${record.verdict === "passed" ? "text-[var(--text-secondary)]" : "text-amber-300/90"}`}
-        data-testid="coding-run-finish-steps-verdict"
-      >
-        {verdict}
-      </p>
+      {verdict && (
+        <p
+          className={`mt-1.5 text-xs break-words ${state === "failed" ? "text-amber-300/90" : "text-[var(--text-secondary)]"}`}
+          data-testid="coding-run-finish-steps-verdict"
+        >
+          {verdict}
+        </p>
+      )}
       <ul className="mt-2 space-y-2" data-testid="coding-run-finish-steps-list">
         {record.steps.map((step) => {
           const look = RESULT_ICON[step.result];
