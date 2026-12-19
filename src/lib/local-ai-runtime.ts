@@ -4,7 +4,7 @@ import { promisify } from "util";
 import { startLlamaCppServer, stopLlamaCppServer } from "@/instrumentation-node";
 import { terminateByArgv } from "@/lib/process-match";
 import { isOllamaExecutable } from "@/lib/local-models";
-import { getDefaultLlamaCppModel, getLlamaCppBaseUrl, getLlamaCppProxyBaseUrl } from "@/lib/llamacpp";
+import { getDefaultLlamaCppModel, getLlamaCppBaseUrl, getLlamaCppProxyBaseUrl, getLlamaCppRaisedWindow, getLlamaCppServerContextSize } from "@/lib/llamacpp";
 import { getLocalAiProxyRootUrl } from "@/lib/local-ai-proxy-url";
 import { getActiveHarnessSource } from "@/lib/harness";
 import { externalEngineSelected } from "@/lib/external-engine";
@@ -395,7 +395,8 @@ const RETIRE_SETTLE_MS = 5_000;
  * server bigger than needed that another request is still streaming from (a
  * counted use still waiting for this wake is not one; the next wake repairs
  * it). One too small waits for that stream to end instead, and fails the
- * wake if it has not ended by then (TASK-3660 P7). The
+ * wake if it has not ended by then (TASK-3660 P7); a chat call that needs no
+ * more than the server serves uses it meanwhile (llamaCppServesChat). The
  * stop is followed until the old server has stopped answering, so the start
  * does not find it still up and take it for the new one.
  */
@@ -406,27 +407,55 @@ async function retireMisfitLlamaCpp(alias: string): Promise<void> {
   const spec = getLlamaCppLaunchSpec(alias, harness);
   let served = await queryLlamaCppServedContext(spec.baseUrl);
   if (served === null || served === spec.contextWindow) return;
-  if (streaming()) {
+  const until = Date.now() + TOO_SMALL_WAIT_MS;
+  // From here a chat call joins this wake rather than use the server as it is (llamaCppServesChat): one
+  // that took the server just before streams now, and is waited for as any other stream is.
+  llamaCppRetiring = true;
+  while (streaming()) {
+    llamaCppRetiring = false;
     // A server too BIG for the window is left to the next wake. One too SMALL
     // cannot serve this request — a coding run that raised the window
     // (TASK-3660 P7) would run on the chat's 32k — so the wake waits for the
     // other stream to end (never cutting it), then restarts the server.
     if (served > spec.contextWindow) return;
-    const until = Date.now() + TOO_SMALL_WAIT_MS;
     while (streaming() && Date.now() < until) await sleep(250);
     // Still streaming: the wake fails rather than hand this request a window below its own.
     if (streaming()) throw new Error(`llama.cpp is still answering another request at a ${served}-token window, below the ${spec.contextWindow} this one needs. Try again in a moment.`);
     served = await queryLlamaCppServedContext(spec.baseUrl);
     if (served === null || served === spec.contextWindow) return;
+    llamaCppRetiring = true;
   }
   console.log(
     `[local-ai] llama.cpp serves a ${served}-token window and ${harness} runs it at ${spec.contextWindow}; restarting it`,
   );
-  await stopLlamaCppServer();
-  const deadline = Date.now() + RETIRE_SETTLE_MS;
-  while (Date.now() < deadline && (await queryLlamaCppServedContext(spec.baseUrl)) !== null) {
-    await sleep(250);
+  try {
+    await stopLlamaCppServer();
+    const deadline = Date.now() + RETIRE_SETTLE_MS;
+    while (Date.now() < deadline && (await queryLlamaCppServedContext(spec.baseUrl)) !== null) {
+      await sleep(250);
+    }
+  } finally {
+    // Stopped: a chat call finds no server to use as it is, and joins the start.
+    llamaCppRetiring = false;
   }
+}
+
+/** Set while a wake stops a running llama-server to restart it at another window (retireMisfitLlamaCpp). */
+let llamaCppRetiring = false;
+
+/**
+ * Does the running llama-server already serve a CHAT call's own window — the
+ * box's, never a coding run's raise (TASK-3660 round 6)? Then that call uses it
+ * as it is, rather than wait on (or fail with) a resize a local coding run needs.
+ * No while a wake is restarting it, or when it cannot be told.
+ */
+async function llamaCppServesChat(): Promise<boolean> {
+  if (llamaCppRetiring) return false;
+  const { active: harness, defaulted } = await getActiveHarnessSource();
+  if (defaulted) return false;
+  const spec = getLlamaCppLaunchSpec(await getConfiguredLlamaCppAlias(), harness);
+  const served = await queryLlamaCppServedContext(spec.baseUrl);
+  return served !== null && served >= getLlamaCppServerContextSize(harness, { raised: false }) && !llamaCppRetiring;
 }
 
 async function startLlamaCppAndWait(): Promise<void> {
@@ -698,7 +727,7 @@ export async function activateLocalAiProvider(provider: LocalAiProvider): Promis
   await ensureLocalAiReady("llamacpp");
 }
 
-export async function ensureLocalAiReady(provider: LocalAiProvider, { counted = false }: { counted?: boolean } = {}): Promise<void> {
+export async function ensureLocalAiReady(provider: LocalAiProvider, { counted = false, coding = false }: { counted?: boolean; coding?: boolean } = {}): Promise<void> {
   if (!counted) return readyLocalAi(provider);
   // The caller's use is already counted (the proxy, TASK-3660) and waits here,
   // streaming nothing yet: so from before the first await to every exit, or a
@@ -706,6 +735,10 @@ export async function ensureLocalAiReady(provider: LocalAiProvider, { counted = 
   const state = runtimeStates[provider];
   state.waking += 1;
   try {
+    // A chat call (not a local coding run's, `coding`) while a coding run holds the window raised: a server
+    // already serving the chat's own window is used as it is (round 6). Its stream then counts, so a resize
+    // still waits for it to end.
+    if (provider === "llamacpp" && !coding && getLlamaCppRaisedWindow() > 0 && await llamaCppServesChat()) return;
     await readyLocalAi(provider);
   } finally {
     state.waking -= 1;

@@ -208,10 +208,11 @@ export function getLlamaCppRaisedWindow(): number {
  * own engine holds it (raiseLlamaCppWindow, TASK-3660 P7); a server at another
  * size is restarted at this one by the next wake (retireMisfitLlamaCpp).
  */
-export function getLlamaCppServerContextSize(harness: Harness = "openclaw"): number {
+export function getLlamaCppServerContextSize(harness: Harness = "openclaw", { raised = true }: { raised?: boolean } = {}): number {
   const contextWindow = getLlamaCppContextWindow();
   const own = harness === "hermes" ? Math.max(contextWindow, HERMES_LLAMACPP_CONTEXT_WINDOW) : contextWindow;
-  return Math.max(own, getLlamaCppRaisedWindow());
+  // `raised: false`: the runtime's own window, what a chat call needs whatever a coding run holds (round 6).
+  return raised ? Math.max(own, getLlamaCppRaisedWindow()) : own;
 }
 
 /**

@@ -23,6 +23,7 @@
 
 import crypto from "crypto";
 import { getLocalAiToken } from "@/lib/local-ai-token";
+import { LOCAL_CODING_HEADER } from "@/lib/local-ai-proxy-url";
 import { resolveLocalEngine, type LocalEngine } from "@/lib/local-engine";
 import {
   anthropicError,
@@ -209,7 +210,11 @@ export async function handleLocalMessages(request: Request, options: { fetchImpl
   try {
     upstream = await (options.fetchImpl ?? fetch)(engine.chatUrl, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: engine.authorization, accept: streaming ? "text/event-stream" : "application/json" },
+      headers: {
+        "content-type": "application/json", authorization: engine.authorization, accept: streaming ? "text/event-stream" : "application/json",
+        // The box's own llama.cpp: this request waits for the window its run raised, where a chat call need not (TASK-3660 round 6).
+        ...(engine.kind === "llamacpp" ? { [LOCAL_CODING_HEADER]: "1" } : {}),
+      },
       body: JSON.stringify(translated.body),
       cache: "no-store",
       // Never followed: a redirect would resend the run's code to wherever it points.

@@ -22,10 +22,15 @@ vi.mock("@/instrumentation-node", () => ({
   stopLlamaCppServer: (...a: unknown[]) => stopLlamaCppServerMock(...(a as [])),
 }));
 
+// The window a local coding run holds the server at (raiseLlamaCppWindow); 0 when none does.
+const held = { raised: 0 };
+const ownWindow = (harness?: string) => (harness === "hermes" ? 65536 : 32768);
 vi.mock("@/lib/llamacpp", () => ({
   getDefaultLlamaCppModel: () => "gemma4-e2b-it-q4_0",
   getLlamaCppBaseUrl: () => "http://127.0.0.1:8080/v1",
   getLlamaCppProxyBaseUrl: () => "http://127.0.0.1/setup-api/local-ai/llamacpp/v1",
+  getLlamaCppRaisedWindow: () => held.raised,
+  getLlamaCppServerContextSize: (harness?: string, { raised = true }: { raised?: boolean } = {}) => (raised ? Math.max(ownWindow(harness), held.raised) : ownWindow(harness)),
 }));
 
 const getActiveHarnessMock = vi.fn();
@@ -42,7 +47,7 @@ vi.mock("@/lib/llamacpp-server", () => ({
   getLlamaCppLaunchSpec: (_alias: string, harness?: string) => ({
     baseUrl: "http://127.0.0.1:8080/v1",
     startupTimeoutMs: 1_200_000,
-    contextWindow: harness === "hermes" ? 65536 : 32768,
+    contextWindow: Math.max(ownWindow(harness), held.raised),
   }),
   getLlamaCppProvisioningStatus: async () => ({ modelAvailable: true }),
   queryLlamaCppModels: async () => ["gemma4-e2b-it-q4_0"],
@@ -61,6 +66,7 @@ describe("the llama.cpp wake on a Hermes box", () => {
     vi.clearAllMocks();
     calls.length = 0;
     harnessDefaulted = false;
+    held.raised = 0;
     vi.spyOn(console, "log").mockImplementation(() => {});
   });
 
@@ -183,6 +189,34 @@ describe("the llama.cpp wake on a Hermes box", () => {
     // Nothing cut, nothing started on the small server.
     expect(stopLlamaCppServerMock).not.toHaveBeenCalled();
     expect(calls).toEqual([]);
+  });
+
+  it("lets a chat call use the server at its own window while a local coding run's wake waits to resize it (TASK-3660 round 6)", async () => {
+    // An OpenClaw box serving a chat stream at its 32k; a local coding run holds the window at 64k.
+    getActiveHarnessMock.mockResolvedValue("openclaw");
+    held.raised = 65536;
+    servedContextMock.mockImplementation(async () => (calls.includes("stop") ? null : 32768));
+    vi.resetModules();
+    const runtime = await import("@/lib/local-ai-runtime");
+    const stream = runtime.beginLocalAiUse("llamacpp");
+    // The coding run's request: it waits for the stream to end, then the server is restarted at 64k.
+    const codingUse = runtime.beginLocalAiUse("llamacpp");
+    const codingWake = runtime.ensureLocalAiReady("llamacpp", { counted: true, coding: true });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    // A chat call meanwhile: its own 32k is served, so it goes ahead now — no wait on the resize.
+    const chatUse = runtime.beginLocalAiUse("llamacpp");
+    const chatAt = Date.now();
+    await runtime.ensureLocalAiReady("llamacpp", { counted: true });
+    expect(Date.now() - chatAt).toBeLessThan(1_000);
+    expect(stopLlamaCppServerMock).not.toHaveBeenCalled();
+    // Its stream counts: the resize waits for it too, and for the first, then goes ahead.
+    runtime.endLocalAiUse("llamacpp", stream);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(stopLlamaCppServerMock).not.toHaveBeenCalled();
+    runtime.endLocalAiUse("llamacpp", chatUse);
+    await codingWake;
+    expect(calls).toEqual(["stop", "start"]);
+    runtime.endLocalAiUse("llamacpp", codingUse);
   });
 
   it("still restarts it for a proxied wake, whose own use is counted before the wake (TASK-3660)", async () => {

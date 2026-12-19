@@ -69,4 +69,10 @@ describe("proxyLocalAiRequest with no external engine (the appliance default)", 
     expect(res.status).toBe(200);
     expect(ensureLocalAiReady).toHaveBeenCalledWith("llamacpp", { counted: true });
   });
+
+  it("tells a local coding run's request, which waits for its run's window, from a chat call (TASK-3660 round 6)", async () => {
+    const coding = new Request("http://127.0.0.1/setup-api/local-ai/llamacpp/v1/models", { method: "GET", headers: { Authorization: "Bearer local-token", "x-clawbox-local-coding": "1" } });
+    expect((await proxyLocalAiRequest(coding, "llamacpp", ["models"])).status).toBe(200);
+    expect(ensureLocalAiReady).toHaveBeenCalledWith("llamacpp", { counted: true, coding: true });
+  });
 });
