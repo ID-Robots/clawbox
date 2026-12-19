@@ -13079,6 +13079,10 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
       source: origin.source,
       acceptanceOf: origin.id,
       modelRole: "reviewer",
+      // A run on the box's own engine is checked there too, never on the
+      // reviewer role's cloud provider: an engine that cannot start it leaves
+      // the checks not checked (the catch below).
+      ...(origin.provider === "local" ? { provider: "local" } : {}),
       extraBrief: CHECKER_BRIEF,
     });
     a.checkerRunId = checker.id;
@@ -16594,7 +16598,9 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       // A reading role's step cap (ROLE_DEFAULTS.turnsCap): the safety net
       // (DEFAULT_MAX_TURNS) is sized for the worker that writes.
       settings.maxTurns = roleMaxTurns(modelRole, settings.maxTurns);
-      if (!inherited) {
+      // The acceptance checker of a run on the box's own engine keeps the
+      // `local` it was started on (maybeStartAcceptanceCheck).
+      if (!inherited && !(typeof input.acceptanceOf === "string" && input.provider === "local")) {
         settings.provider = role.provider;
         settings.model = role.model;
       }

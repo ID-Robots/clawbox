@@ -479,6 +479,37 @@ describe("with the switch on (absent = on)", () => {
   });
 });
 
+describe("the checker's provider (TASK-3660)", () => {
+  // The box's own Gemma on llama.cpp is its Local AI: `local` is ready.
+  const localAi = { local_ai_configured: true, local_ai_provider: "llamacpp", local_ai_model: "llamacpp/gemma4-e2b-it-q4_0" };
+
+  it("of a run on the box's own engine is `local`, never the reviewer role's cloud provider", async () => {
+    writeConfig({ ...localAi, coding_agent_role_models: { reviewer: { provider: "clawbox-ai" } } });
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "local", acceptance: GIVEN });
+    expect(started.provider).toBe("local");
+    const run = await settledForGood(started.id);
+
+    const checker = lib.getRun(run.acceptance!.checkerRunId!)!;
+    expect(checker.acceptanceOf).toBe(run.id);
+    expect(checker.modelRole).toBe("reviewer");
+    expect(checker.provider).toBe("local");
+    expect(run.acceptance?.state).toBe("passed");
+  });
+
+  it("of a cloud run is still the reviewer role's", async () => {
+    writeConfig({ ...localAi, coding_agent_role_models: { reviewer: { provider: "local" } } });
+    checkerAnswers(1, { c1: "pass", c2: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    expect(started.provider).toBe("clawbox-ai");
+    const run = await settledForGood(started.id);
+
+    const checker = lib.getRun(run.acceptance!.checkerRunId!)!;
+    expect(checker.provider).toBe("local");
+    expect(run.acceptance?.state).toBe("passed");
+  });
+});
+
 describe("where the checker stands when the run has no copy of its own", () => {
   it("in a throwaway copy of the run's folder: what its shell writes never reaches the builder's folder", async () => {
     fs.writeFileSync(path.join(base, "checker-1.sh"), `ls > ${JSON.stringify(path.join(base, "copy-listing.txt"))}; echo x > checker-was-here.txt; rm -f index.html\n`);
