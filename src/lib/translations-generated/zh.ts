@@ -2336,6 +2336,7 @@ const table: Record<string, string> = {
   "codingAgent.stepMcpServersMissing": "本次运行不可用：{names}",
   "codingAgent.stepMessageMidTurn": "已在运行中送达消息：{text}",
   "codingAgent.stepMessageToRun": "发给运行的消息：{text}",
+  "codingAgent.stepOutputUnread": "Web 服务器重启后未能取回此运行的全部密钥值，因此不再读取其余输出",
   "codingAgent.stepPullRequestAdopted": "已接管指向 {base} 的拉取请求 #{number}，由运行自己创建",
   "codingAgent.stepQueueCanceled": "在启动前被所有者取消",
   "codingAgent.stepQueued": "排队中 — 第 {n} 位等待空位",

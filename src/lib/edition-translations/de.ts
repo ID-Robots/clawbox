@@ -1192,6 +1192,7 @@ export const de: Record<string, string> = {
   "codingAgent.autoMergeHint": "Mergt einen Pull Request in jeden Basis-Branch, sobald alle Checks bestanden sind und kein Review aussteht — nie nach main, nie einen mit dem Label hold.",
   "codingAgent.autoMergeFailed": "Die Zusammenführungs-Einstellung konnte nicht geändert werden.",
   "codingAgent.stepReattached": "Der Webserver wurde neu gestartet; dieser Lauf lief weiter und wurde wieder aufgenommen",
+  "codingAgent.stepOutputUnread": "Der Webserver wurde ohne alle Geheimniswerte dieses Laufs neu gestartet, daher wird der Rest seiner Ausgabe nicht gelesen",
   "codingAgent.stepEvidencePruned": "Aus dem Nachweis-Ordner entfernt — Umgebungen und Links nach draußen gehören nicht hinein: {paths}",
   "codingAgent.stepReviewLoopTurn": "Prüfrunde für {id}",
   "codingAgent.stepReviewLoopRound": "Review-Runde {round} für {id}",

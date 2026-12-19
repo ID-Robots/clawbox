@@ -1,0 +1,334 @@
+/**
+ * The secrets a run was handed, across a web server restart (TASK-3663).
+ *
+ * A run's secret values and its masking table live in the web server's memory
+ * only. A run that outlives a restart in its own scope is taken over by the
+ * next server, which reads its log on from where the last one stopped — and
+ * read it with an EMPTY table: whatever the run, or the checker judging it,
+ * printed from then on reached its progress, its summary and report.md in
+ * plain text.
+ *
+ * The restart is played the way coding-agent-acceptance.test.ts plays it: the
+ * runs file and the secret store put back as the last server left them while
+ * the run worked, the module's memory forgotten, the boot sweep. The run's
+ * process is the one thing that cannot live through the module reset, so its
+ * scope is answered for here (`unitActive`) and what it prints after the
+ * restart is written into its log by the test — the bytes a live harness
+ * would have written there.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { saveEnv } from "@/tests/helpers/env";
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 40_000 });
+
+const announceCodingAgent = vi.hoisted(() => vi.fn(async (run: { id: string; status: string }) => { void run; }));
+vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent, announceCodingRunToChat: vi.fn(async () => {}) }));
+vi.mock("@/lib/mem-available", () => ({ memAvailableMb: vi.fn(async () => 8000) }));
+vi.mock("@/lib/project-icon", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/project-icon")>()),
+  ensureProjectIcon: vi.fn(async () => ({ icon: "skipped", favicon: false })),
+}));
+vi.mock("@/lib/coding-git", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-git")>()),
+  commitRunWork: vi.fn(async () => ({ committed: false, reason: "no_changes" })),
+  newestCommitSince: vi.fn(async () => null),
+}));
+vi.mock("@/lib/coding-pr", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-pr")>()),
+  openPullRequest: vi.fn(async () => ({ ok: false, detail: "no remote" })),
+}));
+
+/**
+ * systemd, as far as this file needs it: a run started here is a plain child
+ * (no host scope), and the scope of a run the last server left is up until
+ * the test ends it — which is how the run's end reaches the reattach watch.
+ */
+const scopes = vi.hoisted(() => ({ active: new Set<string>() }));
+vi.mock("@/lib/coding-run-unit", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-run-unit")>()),
+  probeSystemdRun: async () => ({ available: false, path: null, detail: "no scopes in this test" }),
+  unitActive: async (unit: string) => scopes.active.has(unit),
+  findRunScopeUnit: async () => null,
+  stopUnit: async (unit: string) => {
+    scopes.active.delete(unit);
+    return true;
+  },
+  unitGone: async (unit: string) => !scopes.active.has(unit),
+  runScopesGone: async () => true,
+}));
+
+type Lib = typeof import("@/lib/coding-agent");
+type Run = NonNullable<ReturnType<Lib["getRun"]>>;
+
+let lib: Lib;
+let base: string;
+let home: string;
+let root: string;
+let binDir: string;
+let restore: () => void;
+
+const END = "<<<clawbox-entry-end>>>";
+const STORED = "stored-deploy-token-0123456789abcdef";
+const ONE_RUN = "one-run-token-fedcba9876543210";
+
+const runsFile = () => path.join(root, "data", "coding-agent-runs.json");
+const secretsFile = () => path.join(root, "data", "secrets.json");
+const streamLog = (id: string) => path.join(root, "data", "coding-agent-streams", `${id}.jsonl`);
+const unitOf = (id: string) => `clawbox-run-${id}-r1.scope`;
+
+function stream(lines: unknown[]): string {
+  return `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`;
+}
+const init = (session: string) => ({ type: "system", subtype: "init", session_id: session, model: "deepseek-v4-flash", permissionMode: "acceptEdits" });
+const said = (text: string) => ({ type: "assistant", message: { id: `msg-${text.length}`, content: [{ type: "text", text }] } });
+const result = (text: string) => ({ type: "result", subtype: "success", is_error: false, result: text, num_turns: 1 });
+const verdict = (evidence: string) => `I ran the checks.\n${JSON.stringify({ checks: [{ id: "c1", result: "pass", evidence }, { id: "c2", result: "pass", evidence: "ran it, as expected" }] })}`;
+
+function turns(kind: "builder" | "checker"): number {
+  const file = path.join(base, `${kind}.count`);
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf-8").split("\n").filter(Boolean).length : 0;
+}
+
+/**
+ * The one harness, as coding-agent-acceptance.test.ts has it: a checker's turn
+ * is the one whose task opens with "Acceptance check of run-"; turn `n` runs
+ * `<kind>-<n>.sh` when there is one and answers `<kind>-<n>.jsonl`.
+ */
+function installHarness(): void {
+  fs.writeFileSync(path.join(binDir, "claude"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(binDir, "claude-ds"), [
+    "#!/usr/bin/env bash",
+    'STDIN="$(head -n 1)"',
+    `B=${JSON.stringify(base)}`,
+    `printf '%s\\n%s\\n' "$STDIN" '${END}' >> "$B/stdin.log"`,
+    'if [[ "$STDIN" == *"Acceptance check of run-"* ]]; then K=checker; else K=builder; fi',
+    'echo x >> "$B/$K.count"; N=$(wc -l < "$B/$K.count" | tr -d " ")',
+    'if [ -f "$B/$K-$N.sh" ]; then source "$B/$K-$N.sh"; fi',
+    'if [ -f "$B/$K-$N.jsonl" ]; then cat "$B/$K-$N.jsonl"; else cat "$B/$K.jsonl"; fi',
+    "exit 0",
+  ].join("\n"), { mode: 0o755 });
+  fs.writeFileSync(path.join(base, "builder.jsonl"), stream([init("sess-builder"), result("Done.")]));
+  fs.writeFileSync(path.join(base, "checker.jsonl"), stream([init("sess-checker"), result("I could not decide.")]));
+}
+
+/** Turn `n` of `kind` waits — bounded, 30 s — so its run is live when the "server" goes. */
+function hold(kind: "builder" | "checker", n: number): void {
+  const gate = path.join(base, `release-${kind}-${n}`);
+  fs.writeFileSync(path.join(base, `${kind}-${n}.sh`), `for i in $(seq 1 600); do [ -f ${JSON.stringify(gate)} ] && break; sleep 0.05; done\n`);
+}
+
+function writeConfig(cfg: Record<string, unknown>): void {
+  fs.mkdirSync(path.join(root, "data"), { recursive: true });
+  fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ clawai_token: "claw_test_token", coding_agent_enabled: true, coding_agent_review_rounds: 0, ...cfg }), "utf-8");
+}
+
+function makeProject(id: string): string {
+  const dir = path.join(root, "data", "code-projects", id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "project.json"), JSON.stringify({ projectId: id, name: id }));
+  fs.writeFileSync(path.join(dir, "index.html"), "<html></html>");
+  return dir;
+}
+
+const GIVEN = [
+  { text: "npm test passes", evidence: "test" },
+  { text: "GET /health answers 200", evidence: "command" },
+];
+
+type DiskRun = Record<string, unknown> & { id: string };
+const onDisk = (): DiskRun[] => (fs.existsSync(runsFile()) ? JSON.parse(fs.readFileSync(runsFile(), "utf-8")) as DiskRun[] : []);
+
+/** What the server leaves on disk while `id` works: its record live, with its secret names on it. */
+async function leftOnDisk(id: string, live: (r: DiskRun) => boolean): Promise<{ runs: DiskRun[]; secrets: string }> {
+  let runs: DiskRun[] = [];
+  await vi.waitFor(() => {
+    runs = onDisk();
+    const run = runs.find((r) => r.id === id);
+    expect(run && live(run)).toBe(true);
+  }, { timeout: 20_000, interval: 20 });
+  return { runs, secrets: fs.readFileSync(secretsFile(), "utf-8") };
+}
+
+/**
+ * The restart: this server's memory gone (its tables, its redaction table,
+ * the values kept for a checker), the runs file and the secret store exactly
+ * as `left` caught them with `live`'s run in a scope that is still up, then
+ * the boot sweep.
+ */
+async function restart(left: { runs: DiskRun[]; secrets: string }, live: string): Promise<void> {
+  await lib._resetCodingAgentStateForTests();
+  scopes.active.add(unitOf(live));
+  fs.writeFileSync(runsFile(), JSON.stringify(left.runs.map((r) => (r.id === live ? { ...r, status: "running", unit: unitOf(live), pgid: null, streamOffset: 0 } : r))));
+  fs.writeFileSync(secretsFile(), left.secrets);
+  fs.rmSync(streamLog(live), { force: true });
+  // Forgotten again: the drain above may have read the files back in.
+  await lib._resetCodingAgentStateForTests();
+  vi.resetModules();
+  lib = await import("@/lib/coding-agent");
+  expect(await lib.reconcileAfterRestart()).toBe(0);
+  expect(lib.getRun(live)?.status).toBe("running");
+}
+
+/** What the live run prints after the restart, then its end: its harness exits and its scope goes. */
+async function printsThenEnds(id: string, lines: unknown[]): Promise<void> {
+  fs.mkdirSync(path.dirname(streamLog(id)), { recursive: true });
+  const text = stream(lines);
+  fs.writeFileSync(streamLog(id), text);
+  // Taken in by this server — read, or passed over unread — before the end.
+  await vi.waitFor(() => expect(lib.getRun(id)?.streamOffset).toBe(Buffer.byteLength(text)), { timeout: 10_000, interval: 20 });
+  scopes.active.delete(unitOf(id));
+}
+
+async function settled(id: string): Promise<Run> {
+  await vi.waitFor(() => {
+    const run = lib.getRun(id);
+    expect(["running", "queued"].includes(run?.status ?? "running")).toBe(false);
+    expect(["checking", "fixing"].includes(run?.acceptance?.state ?? "")).toBe(false);
+    expect(lib.listRuns().some((r) => r.status === "running")).toBe(false);
+  }, { timeout: 40_000, interval: 50 });
+  const checker = lib.getRun(id)?.acceptance?.checkerRunId;
+  if (checker) expect(await lib.waitForRunSettled(checker, 20_000)).toBe(true);
+  expect(await lib.waitForRunSettled(id, 20_000)).toBe(true);
+  return lib.getRun(id)!;
+}
+
+/** Everything the box keeps of a run that a reader can reach: its record, and its report. */
+async function kept(id: string): Promise<string> {
+  const { artifactsDir } = await import("@/lib/coding-agent-artifacts");
+  const report = path.join(artifactsDir(id), "report.md");
+  return `${JSON.stringify(lib.getRun(id))}\n${fs.existsSync(report) ? fs.readFileSync(report, "utf-8") : ""}`;
+}
+
+async function withSecrets(oneRun: boolean): Promise<void> {
+  writeConfig({ coding_agent_inject_secrets: true });
+  const secrets = await import("@/lib/project-secrets");
+  secrets._resetSecretKeyCacheForTests();
+  await secrets.setSecret({ name: "DEPLOY_TOKEN", value: STORED, scope: "site", inject: true });
+  if (oneRun) {
+    // Borrowed for one run: the copy is claimed by the run that resolves it and
+    // stays in the store, under that run, while it lives.
+    await secrets.importSecret({ name: "ONE_RUN_TOKEN", value: ONE_RUN, scope: "site", source: "hermes", expiresAt: "run" });
+    await secrets.setSecretInject({ name: "ONE_RUN_TOKEN", scope: "site", inject: true });
+  }
+}
+
+beforeEach(async () => {
+  restore = saveEnv("HOME", "CLAWBOX_ROOT", "USER", "LOGNAME", "SESSION_SECRET", "CLAWBOX_MCP_TOKEN");
+  base = fs.mkdtempSync(path.join(os.tmpdir(), "coding-restart-secrets-"));
+  home = path.join(base, "home");
+  root = path.join(home, "clawbox");
+  binDir = path.join(home, ".local", "bin");
+  fs.mkdirSync(binDir, { recursive: true });
+  process.env.HOME = home;
+  process.env.CLAWBOX_ROOT = root;
+  process.env.SESSION_SECRET = "the-web-servers-secret";
+  process.env.CLAWBOX_MCP_TOKEN = "the-mcp-bearer-token-value";
+  scopes.active.clear();
+  writeConfig({});
+  vi.resetModules();
+  lib = await import("@/lib/coding-agent");
+  makeProject("site");
+  installHarness();
+});
+
+afterEach(async () => {
+  for (const gate of ["builder-1", "checker-1"]) {
+    try { fs.writeFileSync(path.join(base, `release-${gate}`), ""); } catch { /* the folder is already gone */ }
+  }
+  await lib._resetCodingAgentStateForTests();
+  scopes.active.clear();
+  restore();
+  announceCodingAgent.mockClear();
+  fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+});
+
+describe("a web server restart under a live builder", () => {
+  it("puts a stored secret back before a line is read: what the builder and then its checker print is masked in progress, summary and report.md", async () => {
+    await withSecrets(false);
+    hold("builder", 1);
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]));
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+
+    await restart(left, started.id);
+    await printsThenEnds(started.id, [
+      init("sess-builder"),
+      said(`I put ${STORED} in token.txt`),
+      result(`Done. The deploy token is ${STORED}.`),
+    ]);
+    const done = await settled(started.id);
+
+    // The builder: read after the restart, and masked.
+    expect(done.status).toBe("completed");
+    expect(done.summary).toContain("<secret:DEPLOY_TOKEN>");
+    expect(await kept(started.id)).not.toContain(STORED);
+    // Its checker, started by this server: its answer read, and masked.
+    expect(turns("checker")).toBe(1);
+    const checkerId = done.acceptance!.checkerRunId!;
+    expect(done.acceptance?.state).toBe("passed");
+    expect(done.acceptance?.results.find((r) => r.id === "c1")?.evidence).toContain("<secret:DEPLOY_TOKEN>");
+    expect(await kept(checkerId)).not.toContain(STORED);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
+  it("fails closed for a one-run secret: nothing the builder prints after the restart is read, the record says so, and no checker reads its work", async () => {
+    await withSecrets(true);
+    hold("builder", 1);
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), stream([init("sess-checker-1"), said(`I saw ${ONE_RUN} and ${STORED}`), result(verdict(`token.txt holds ${ONE_RUN} and ${STORED}`))]));
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("ONE_RUN_TOKEN") && turns("builder") === 1);
+    // The one-run copy is in the store, claimed by this run — and still never read back.
+    expect(left.secrets).toContain(started.id);
+
+    await restart(left, started.id);
+    const line = "The web server restarted without every secret value this run holds, so the rest of its output is not read";
+    expect(lib.getRun(started.id)?.progress).toContain(line);
+    await printsThenEnds(started.id, [
+      init("sess-builder"),
+      said(`I put ${ONE_RUN} and ${STORED} in token.txt`),
+      result(`Done. The tokens are ${ONE_RUN} and ${STORED}.`),
+    ]);
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("failed");
+    expect(done.summary).toBeNull();
+    expect(done.error).toMatch(/the rest of its output was not read/);
+    expect(done.progress).toContain(line);
+    for (const id of [started.id, done.acceptance?.checkerRunId].filter((x): x is string => typeof x === "string")) {
+      const text = await kept(id);
+      expect(text).not.toContain(ONE_RUN);
+      expect(text).not.toContain(STORED);
+    }
+    // Its ending is not known, so its checks are not looked at.
+    expect(turns("checker")).toBe(0);
+    expect(done.acceptance?.state).toBe("unchecked");
+  });
+});
+
+describe("a web server restart under a live checker", () => {
+  it("puts its builder's stored secret back: the checker's answer is read, masked", async () => {
+    await withSecrets(false);
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), result("Done.")]));
+    hold("checker", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    let checkerId = "";
+    const left = await leftOnDisk(started.id, (r) => {
+      const a = r.acceptance as { state?: string; checkerRunId?: string | null } | null;
+      if (a?.state !== "checking" || !a.checkerRunId || turns("checker") !== 1) return false;
+      checkerId = a.checkerRunId;
+      return onDisk().some((c) => c.id === checkerId && c.status === "running");
+    });
+
+    await restart(left, checkerId);
+    await printsThenEnds(checkerId, [init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]);
+    const done = await settled(started.id);
+
+    expect(done.acceptance?.state).toBe("passed");
+    expect(done.acceptance?.results.find((r) => r.id === "c1")?.evidence).toContain("<secret:DEPLOY_TOKEN>");
+    expect(await kept(checkerId)).not.toContain(STORED);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+});

@@ -238,6 +238,7 @@ import {
   getInjectSecrets,
   isReservedSecretName,
   MAX_SECRETS,
+  readRunSecretsBack,
   recordRunSecretsHanded,
   releaseRunSecretNames,
   releaseRunSecrets,
@@ -248,6 +249,7 @@ import {
   withoutExpiredSecrets,
   withoutPastDueSecrets,
   type ResolvedRunSecrets,
+  type RunSecretsReadBack,
 } from "@/lib/project-secrets";
 import { appendSecretAudit, SECRETS_AUDIT_FILE_NAME } from "@/lib/secrets-audit";
 import { forgetRunSecrets, redactForRun, redactSecrets, registerRunSecrets, type RunSecret } from "@/lib/secret-redact";
@@ -2102,6 +2104,14 @@ export interface CodingRun {
    * may already list the names (mcp/tools/coding-agent.ts).
    */
   secretNames: string[];
+  /**
+   * The scope each of those names came from — names and scopes, never a value.
+   * What a web server taking the run over after a restart reads each value
+   * back from (restoreSecretsAfterRestart): the name alone cannot tell that the
+   * project's own entry, removed since, is what the run holds. Absent on a
+   * record from before it was kept.
+   */
+  secretScopes?: Record<string, string>;
   /** The effort the run was started with. Recorded per-run because the owner
    *  can change the setting while a run is in flight. */
   effort: CodingEffort;
@@ -5491,6 +5501,14 @@ function normalizeRun(raw: CodingRun): CodingRun {
           .filter((v): v is string => typeof v === "string" && SECRET_NAME_RE.test(v))
           .slice(0, MAX_SECRETS)
       : [],
+    // Re-filtered the same way. A scope no entry has reads back as nothing.
+    secretScopes: (() => {
+      const v = (raw as { secretScopes?: unknown }).secretScopes;
+      if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+      return Object.fromEntries(Object.entries(v)
+        .filter((e): e is [string, string] => SECRET_NAME_RE.test(e[0]) && typeof e[1] === "string")
+        .slice(0, MAX_SECRETS));
+    })(),
     effort: isEffort(raw.effort) ? raw.effort : DEFAULT_EFFORT,
     // A record written before this field existed, or one left by a restart,
     // has no live sub-agents by definition.
@@ -5966,6 +5984,12 @@ interface LiveRun {
    * harness's silence as a crash of the harness.
    */
   lostToRestart: boolean;
+  /**
+   * A run taken over after a restart without every secret value it holds
+   * (restoreSecretsAfterRestart): the rest of its log is passed over unread
+   * (passOverStream), and finishRun says so rather than "no result".
+   */
+  outputUnread?: boolean;
   /** Rolling idle check — see RUN_IDLE_TIMEOUT_MS. */
   timeout: NodeJS.Timeout;
   killTimer: NodeJS.Timeout | null;
@@ -6334,6 +6358,9 @@ function loadRuns(): CodingRun[] {
 /** What a run lost to a restart is told, when nothing in its log says otherwise. */
 const LOST_TO_RESTART = "The box restarted while the run was live, so it did not finish. Start it again.";
 
+/** What a run taken over without every secret value it holds is told (restoreSecretsAfterRestart). */
+const OUTPUT_UNREAD_AFTER_RESTART = "The web server restarted without every secret value this run held (a one-run secret is never read back), so the rest of its output was not read and how it ended is not known. Look at its work before you start it again.";
+
 /**
  * What the previous web server left behind, from the boot hook
  * (src/instrumentation.ts) — before anyone asks. Returns how many runs were
@@ -6415,9 +6442,11 @@ export async function reconcileAfterRestart(): Promise<number> {
     const unitStillUp = answer === true;
     if (orphaned && (unitStillUp || (answer === null && run.unit !== null))) {
       // ALIVE. Its pgid and its unit are still the real handles on it, so
-      // neither is forgotten below.
-      reattach(run, tools);
+      // neither is forgotten below. Its secrets go back before a line is read.
+      const readable = await restoreSecretsAfterRestart(run);
+      reattach(run, tools, readable);
       pushProgress(run, RUNNER_STEP.reattached);
+      if (!readable) pushProgress(run, RUNNER_STEP.outputUnread);
       changed = true;
       continue;
     }
@@ -6461,7 +6490,9 @@ export async function reconcileAfterRestart(): Promise<number> {
       // handle to watch it by — but its worktree is left exactly as it is,
       // never merged or removed under a run that may still be working in it.
       if (scopeUnknown) store.keepTrees.add(run.id);
-      settleLostRun(run, tools);
+      const readable = await restoreSecretsAfterRestart(run);
+      if (!readable) pushProgress(run, RUNNER_STEP.outputUnread);
+      settleLostRun(run, tools, readable);
       repaired += 1;
       changed = true;
     }
@@ -6732,7 +6763,7 @@ function detachedState(run: CodingRun, tools: SpawnTools, lostToRestart: boolean
  * the fallback question: "we could not look" must never be read as "it is gone",
  * or a bus hiccup would settle a working run as lost.
  */
-function reattach(run: CodingRun, tools: SpawnTools): void {
+function reattach(run: CodingRun, tools: SpawnTools, readable: boolean): void {
   // The idle clock starts HERE, not at whatever the previous server last saw.
   // `detachedState` arms the watchdog against `lastActivityAt`, and a run that
   // outlived a restart longer than RUN_IDLE_TIMEOUT_MS would be judged idle on
@@ -6743,7 +6774,9 @@ function reattach(run: CodingRun, tools: SpawnTools): void {
   run.lastActivityAt = Date.now();
   const state = detachedState(run, tools, false);
   live.set(run.id, state);
-  if (!unscrubbableChecker(run)) followStream(run, state);
+  // Not without every value it holds (restoreSecretsAfterRestart).
+  if (readable) followStream(run, state);
+  else passOverStream(run, state);
   // What its hook handed over while no server was watching.
   collectInboxReceipts(run, state);
   installExitHook();
@@ -6791,33 +6824,102 @@ function reattach(run: CodingRun, tools: SpawnTools): void {
  * closing result event in the log is the box's only record of that. Only when
  * there is none is the restart reported as what ended it.
  */
-function settleLostRun(run: CodingRun, tools: SpawnTools): void {
+function settleLostRun(run: CodingRun, tools: SpawnTools, readable: boolean): void {
   const state = detachedState(run, tools, true);
   // Whatever it named is gone with the cgroup, so nothing here may be signalled.
   state.pgid = null;
   state.unit = null;
   live.set(run.id, state);
-  if (!unscrubbableChecker(run)) {
+  // Not without every value it holds (restoreSecretsAfterRestart).
+  if (readable) {
     state.stream = { path: streamLogPath(run.id), offset: run.streamOffset, buffer: "", decoder: new StringDecoder("utf8") };
     state.stderrPath = stderrLogPath(run.id);
+  } else {
+    state.outputUnread = true;
   }
   drainForSettle(run, state);
   finishRun(run, state, null);
 }
 
 /**
- * An acceptance checker this server took over from the last one, when the
- * values its output must be cleared of are gone with that server: its own
- * table and its builder's (acceptanceScrub) lived only in memory, and a
- * one-run or since-removed secret cannot be resolved again. Nothing it printed
- * is read then (reattach, settleLostRun): it ends with no answer, and its run's
- * chain goes on as for any checker lost to a restart. Fails closed: a builder
- * record no longer there counts as one that had secrets.
+ * Put back what a run this server takes over from the last one was handed,
+ * before a line of its log is read (TASK-3663). Its values, its redaction
+ * table and — for an acceptance checker — its builder's values kept for it
+ * (acceptanceScrub) lived only in the last server's memory; a log read
+ * without them put everything the run printed from the restart on, unmasked,
+ * into its progress, its summary and report.md.
+ *
+ * Read back from the store by the names and scopes on the record
+ * (readRunSecretsBack), into the tables a spawn arms (prepareRunSecrets), so its settle, its one
+ * automatic retry and its checker go on as without the restart. A checker's
+ * builder is read back the same way, into the values kept for its checker.
+ *
+ * False — nothing more of the run is read (reattach, settleLostRun), and it
+ * ends with no answer, its chain going on as for a run lost to a restart —
+ * when any value cannot be had back for certain: a one-run secret, which by
+ * the owner's rule is never read again; one changed or removed since; or the
+ * builder of a checker whose record is gone. Fails closed. Never throws.
  */
-function unscrubbableChecker(run: CodingRun): boolean {
-  if (typeof run.acceptanceOf !== "string") return false;
-  const origin = loadRuns().find((r) => r.id === run.acceptanceOf);
-  return !origin || origin.secretNames.length > 0 || run.secretNames.length > 0;
+async function restoreSecretsAfterRestart(run: CodingRun): Promise<boolean> {
+  const readBack = async (of: CodingRun): Promise<RunSecretsReadBack> => {
+    try {
+      if (of.secretNames.length === 0) return { env: {}, scopes: {}, expiresAt: {}, missing: [] };
+      return await readRunSecretsBack({ project: await projectScopeFor(of), scopes: of.secretScopes, runId: of.id, names: of.secretNames, since: of.startedAt });
+    } catch {
+      // Not knowing its scope is not knowing which value it holds.
+      return { env: {}, scopes: {}, expiresAt: {}, missing: [...of.secretNames] };
+    }
+  };
+  const own = await readBack(run);
+  const missing = [...own.missing];
+  const origin = typeof run.acceptanceOf === "string" ? loadRuns().find((r) => r.id === run.acceptanceOf) : undefined;
+  const builder = origin ? await readBack(origin) : null;
+  if (typeof run.acceptanceOf === "string") missing.push(...(builder ? builder.missing : [`(its builder ${run.acceptanceOf})`]));
+  if (missing.length > 0) {
+    // Nothing is armed for a run nothing more is read of.
+    console.error(`[coding-agent] ${run.id}: taken over after the restart without the values of ${missing.join(", ")}; the rest of its output is not read`);
+    return false;
+  }
+  if (Object.keys(own.env).length > 0) {
+    runSecretEnv.set(run.id, own.env);
+    runSecretScopes.set(run.id, own.scopes);
+    runSecretExpiry.set(run.id, own.expiresAt);
+  }
+  const kept = Object.entries(builder?.env ?? {}).map(([name, value]) => ({ name, value }));
+  if (origin && kept.length > 0) acceptanceScrub.set(origin.id, [...(acceptanceScrub.get(origin.id) ?? []), ...kept]);
+  registerRunRedaction(run.id, run.acceptanceOf);
+  return true;
+}
+
+/**
+ * The tail of a run whose output may not be read (restoreSecretsAfterRestart):
+ * its log is looked at for its SIZE alone. Growth is the run's sign of life,
+ * so the idle watchdog does not end a run that is working, and what it wrote
+ * is passed over — its offset on the record moved past it too, so a later
+ * server that takes the run over starts after it.
+ */
+function passOverStream(run: CodingRun, state: LiveRun): void {
+  state.outputUnread = true;
+  const log = streamLogPath(run.id);
+  const passOver = () => {
+    let size: number;
+    try {
+      size = fs.statSync(log).size;
+    } catch {
+      return;
+    }
+    if (size <= run.streamOffset) return;
+    run.streamOffset = size;
+    run.lastActivityAt = Date.now();
+    persist();
+  };
+  passOver();
+  state.streamTimer = setInterval(() => {
+    passOver();
+    // The hook's receipts, as followStream looks for them: the owner's own messages.
+    if (state.inboxPosted.size > 0) collectInboxReceipts(run, state);
+  }, STREAM_POLL_MS);
+  state.streamTimer.unref();
 }
 
 function persist(immediate = false, delayMs: number = FLUSH_INTERVAL_MS): void {
@@ -6880,6 +6982,7 @@ function cloneRun(run: CodingRun): CodingRun {
       ? { dir: run.inputs.dir, shared: run.inputs.shared, files: run.inputs.files.map((f) => ({ ...f })), refused: run.inputs.refused.map((r) => ({ ...r })) }
       : null,
     secretNames: [...run.secretNames],
+    ...(run.secretScopes ? { secretScopes: { ...run.secretScopes } } : {}),
     activeSubagents: run.activeSubagents.map((a) => ({ ...a })),
     subagents: run.subagents.map((a) => ({ ...a })),
     subagentsByType: { ...run.subagentsByType },
@@ -8576,6 +8679,7 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   await prepareRunGitIdentity(run);
   registerRunRedaction(run.id, run.acceptanceOf);
   run.secretNames = resolved.names;
+  run.secretScopes = resolved.scopes;
   if (resolved.names.length > 0) pushProgress(run, RUNNER_STEP.secretsInjected(resolved.names));
   // Said in the run's own feed rather than only in the log: an entry the owner
   // ticked and this box cannot open is a run working without a credential it
@@ -15044,6 +15148,12 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     } else if (state.timedOut) {
       run.status = "failed";
       run.error = `Stopped after ${Math.round(RUN_IDLE_TIMEOUT_MS / 60_000)} minutes with no sign of life. The run was not making progress.`;
+    } else if (state.outputUnread) {
+      // Its log was not read past the restart (passOverStream), so whether it
+      // finished is not known — said as that, not as a harness that never
+      // reported, nor as one the restart ended.
+      run.status = "failed";
+      run.error = OUTPUT_UNREAD_AFTER_RESTART;
     } else if (state.lostToRestart) {
       // Its scope was gone at boot and its log has no closing result, so the
       // restart is what ended it. Said as itself rather than as the harness
@@ -18285,6 +18395,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     const progressBefore = [...run.progress];
     const progressAtBefore = [...run.progressAt];
     const secretNamesBefore = run.secretNames;
+    const secretScopesBefore = run.secretScopes;
     // The account the record was opened on, kept for the same reason as the
     // feed: `prepareRunAccount` moves `run.anthropicAccount` onto the account it
     // picked for this attempt, and a refused resume never used it — the record
@@ -18329,6 +18440,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
       run.progressAt.length = 0;
       run.progressAt.push(...progressAtBefore);
       run.secretNames = secretNamesBefore;
+      run.secretScopes = secretScopesBefore;
       run.anthropicAccount = accountBefore;
       dropRunSecrets(run.id);
       runSecretScopes.delete(run.id);

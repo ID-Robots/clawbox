@@ -2336,6 +2336,7 @@ const table: Record<string, string> = {
   "codingAgent.stepMcpServersMissing": "この実行では使用できません: {names}",
   "codingAgent.stepMessageMidTurn": "作業中にメッセージを届けました: {text}",
   "codingAgent.stepMessageToRun": "実行へのメッセージ: {text}",
+  "codingAgent.stepOutputUnread": "Web サーバーがこの実行のすべてのシークレット値を持たずに再起動したため、以降の出力は読み取られません",
   "codingAgent.stepPullRequestAdopted": "{base} 向けのプルリクエスト #{number} を引き継ぎました（実行自身が作成）",
   "codingAgent.stepQueueCanceled": "開始前にオーナーがキャンセルしました",
   "codingAgent.stepQueued": "待機中 — 空きを待つ {n} 番目",

@@ -1194,6 +1194,7 @@ export const ja: Record<string, string> = {
   "codingAgent.autoMergeHint": "すべてのチェックが通り、未対応のレビューがなくなったら、プルリクエストをどのベースブランチにもマージします。main へは決してマージせず、hold ラベルのついたものもマージしません。",
   "codingAgent.autoMergeFailed": "マージの設定を変更できませんでした。",
   "codingAgent.stepReattached": "Web サーバーが再起動しましたが、この実行は続いており、再び追跡されました",
+  "codingAgent.stepOutputUnread": "Web サーバーがこの実行のすべてのシークレット値を持たずに再起動したため、以降の出力は読み取られません",
   "codingAgent.stepEvidencePruned": "証跡フォルダーから削除しました（実行環境やフォルダー外へのリンクは置けません）: {paths}",
   "codingAgent.stepReviewLoopTurn": "{id} のレビューラウンド",
   "codingAgent.stepReviewLoopRound": "{id} のレビューラウンド {round}",

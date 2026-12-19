@@ -53,6 +53,7 @@ export type ProgressLabelKey =
   | "reviewRound"
   | "resuming"
   | "reattached"
+  | "outputUnread"
   | "startingFresh"
   | "noRepository"
   | "notRepositoryRoot"
@@ -269,6 +270,9 @@ export const RUNNER_STEP = {
   resuming: "Resuming the previous session",
   // The web server restarted and this run outlived it in its own systemd scope.
   reattached: "The web server restarted; this run kept going and was picked back up",
+  // The same, without every secret value it holds (a one-run secret is never
+  // read back), so nothing more of its output is read (TASK-3663).
+  outputUnread: "The web server restarted without every secret value this run holds, so the rest of its output is not read",
   noRepository:
     "Not a git repository yet: the work is committed into a new one when the run settles, and there is no pull request to open.",
   /** The folder is inside a repository that is not its own (a project under a parent checkout): no branch in that repository, no pull request. */
@@ -542,6 +546,7 @@ const RUNNER_PATTERNS: RunnerPattern[] = [
   { re: /^Review round (\d+) of (\d+) handed to the coding agent$/, labelKey: "reviewRound", icon: "loop", params: (m) => ({ round: Number(m[1]), max: Number(m[2]) }) },
   { re: /^Resuming the previous session$/, labelKey: "resuming", icon: "history" },
   { re: /^The web server restarted; this run kept going and was picked back up$/, labelKey: "reattached", icon: "link" },
+  { re: /^The web server restarted without every secret value this run holds, so the rest of its output is not read$/, labelKey: "outputUnread", icon: "visibility_off" },
   { re: /^Starting fresh: (\S+) did not fail in a way a resume can fix$/, labelKey: "startingFresh", icon: "restart_alt", params: (m) => ({ id: m[1] }) },
   { re: /^Not a git repository yet: .*$/, labelKey: "noRepository", icon: "folder_off" },
   { re: /^Part of the repository at (.+), not a repository of its own: .*$/, labelKey: "notRepositoryRoot", icon: "folder_off", params: (m) => ({ root: m[1] }) },

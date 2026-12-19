@@ -1189,6 +1189,7 @@ export const sv: Record<string, string> = {
   "codingAgent.autoMergeHint": "Mergar en pull-request till vilken basgren som helst när alla kontroller gått igenom och ingen granskning väntar — aldrig till main, aldrig en med etiketten hold.",
   "codingAgent.autoMergeFailed": "Kunde inte ändra sammanslagningsinställningen.",
   "codingAgent.stepReattached": "Webbservern startades om; körningen fortsatte och togs upp igen",
+  "codingAgent.stepOutputUnread": "Webbservern startades om utan alla hemliga värden för den här körningen, så resten av dess utdata läses inte",
   "codingAgent.stepEvidencePruned": "Borttaget ur bevismappen, där miljöer och länkar ut ur den inte hör hemma: {paths}",
   "codingAgent.stepReviewLoopTurn": "Granskningsrunda för {id}",
   "codingAgent.stepReviewLoopRound": "Granskningsrunda {round} för {id}",

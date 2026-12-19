@@ -1188,6 +1188,7 @@ export const es: Record<string, string> = {
   "codingAgent.autoMergeHint": "Fusiona una solicitud de cambios en cualquier rama base cuando todas las comprobaciones han pasado y no queda ninguna revisión pendiente; nunca en main, nunca una con la etiqueta hold.",
   "codingAgent.autoMergeFailed": "No se pudo cambiar el ajuste de fusión.",
   "codingAgent.stepReattached": "El servidor web se reinició; esta ejecución siguió y se retomó",
+  "codingAgent.stepOutputUnread": "El servidor web se reinició sin todos los valores secretos de esta ejecución, así que el resto de su salida no se lee",
   "codingAgent.stepEvidencePruned": "Quitado de la carpeta de evidencias, donde no caben entornos ni enlaces hacia fuera de ella: {paths}",
   "codingAgent.stepReviewLoopTurn": "Ronda de revisión de {id}",
   "codingAgent.stepReviewLoopRound": "Ronda de revisión {round} de {id}",

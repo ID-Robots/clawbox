@@ -1179,6 +1179,7 @@ export const bg: Record<string, string> = {
   "codingAgent.autoMergeHint": "Слива pull request в която и да е базов клон, щом всички проверки са минали и няма чакащо ревю — никога в main, никога такъв с етикет hold.",
   "codingAgent.autoMergeFailed": "Настройката за сливане не можа да бъде променена.",
   "codingAgent.stepReattached": "Уеб сървърът се рестартира; това изпълнение продължи и беше поето отново",
+  "codingAgent.stepOutputUnread": "Уеб сървърът се рестартира без всички стойности на тайните на това изпълнение, затова останалата част от изхода му не се чете",
   "codingAgent.stepEvidencePruned": "Премахнато от папката с доказателства, в която не се държат среди и връзки навън: {paths}",
   "codingAgent.stepReviewLoopTurn": "Кръг на преглед за {id}",
   "codingAgent.stepReviewLoopRound": "Раунд {round} от прегледа на {id}",

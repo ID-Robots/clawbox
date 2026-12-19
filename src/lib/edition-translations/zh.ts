@@ -1203,6 +1203,7 @@ export const zh: Record<string, string> = {
   "codingAgent.autoMergeHint": "当所有检查通过且没有待处理的审查时，将拉取请求合并到任意基础分支——绝不合并到 main，也绝不合并带有 hold 标签的请求。",
   "codingAgent.autoMergeFailed": "无法修改合并设置。",
   "codingAgent.stepReattached": "Web 服务器已重启；此运行仍在继续，并已重新接管",
+  "codingAgent.stepOutputUnread": "Web 服务器重启后未能取回此运行的全部密钥值，因此不再读取其余输出",
   "codingAgent.stepEvidencePruned": "已从证据文件夹中移除（运行环境和指向文件夹外的链接不应放在这里）：{paths}",
   "codingAgent.stepReviewLoopTurn": "{id} 的评审轮次",
   "codingAgent.stepReviewLoopRound": "{id} 的第 {round} 轮评审",

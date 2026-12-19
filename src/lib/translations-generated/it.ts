@@ -2336,6 +2336,7 @@ const table: Record<string, string> = {
   "codingAgent.stepMcpServersMissing": "Non disponibili per questa esecuzione: {names}",
   "codingAgent.stepMessageMidTurn": "Messaggio consegnato durante il turno: {text}",
   "codingAgent.stepMessageToRun": "Messaggio all'esecuzione: {text}",
+  "codingAgent.stepOutputUnread": "Il server web è stato riavviato senza tutti i valori segreti di questa esecuzione, quindi il resto del suo output non viene letto",
   "codingAgent.stepPullRequestAdopted": "Pull request #{number} verso {base} presa in carico, aperta dal run stesso",
   "codingAgent.stepQueueCanceled": "Annullata dal proprietario prima dell'avvio",
   "codingAgent.stepQueued": "In coda — n. {n} per un posto libero",

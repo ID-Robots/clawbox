@@ -1193,6 +1193,7 @@ export const fr: Record<string, string> = {
   "codingAgent.autoMergeHint": "Fusionne une pull request dans n’importe quelle branche de base dès que toutes les vérifications sont passées et qu’aucune revue n’est en attente — jamais dans main, jamais une portant l’étiquette hold.",
   "codingAgent.autoMergeFailed": "Impossible de changer le réglage de fusion.",
   "codingAgent.stepReattached": "Le serveur web a redémarré ; cette exécution a continué et a été reprise",
+  "codingAgent.stepOutputUnread": "Le serveur web a redémarré sans toutes les valeurs secrètes de cette exécution ; le reste de sa sortie n'est donc pas lu",
   "codingAgent.stepEvidencePruned": "Retiré du dossier de preuves, où les environnements et les liens vers l'extérieur n'ont pas leur place : {paths}",
   "codingAgent.stepReviewLoopTurn": "Tour de revue de {id}",
   "codingAgent.stepReviewLoopRound": "Tour de revue {round} de {id}",

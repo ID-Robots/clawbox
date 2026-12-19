@@ -1193,6 +1193,7 @@ export const nl: Record<string, string> = {
   "codingAgent.autoMergeHint": "Voegt een pull-request samen in elke basisbranch zodra alle checks geslaagd zijn en er geen review openstaat — nooit in main, nooit een met het label hold.",
   "codingAgent.autoMergeFailed": "Kon de samenvoeginstelling niet wijzigen.",
   "codingAgent.stepReattached": "De webserver is herstart; deze run liep door en is weer opgepakt",
+  "codingAgent.stepOutputUnread": "De webserver is herstart zonder alle geheime waarden van deze run, dus de rest van de uitvoer wordt niet gelezen",
   "codingAgent.stepEvidencePruned": "Verwijderd uit de bewijsmap, waar omgevingen en links naar buiten niet thuishoren: {paths}",
   "codingAgent.stepReviewLoopTurn": "Reviewronde voor {id}",
   "codingAgent.stepReviewLoopRound": "Reviewronde {round} voor {id}",

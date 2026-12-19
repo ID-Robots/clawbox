@@ -790,6 +790,7 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.autoMergeHint": "Merges a pull request into any base branch once every check has passed and no review is outstanding — never into main, never one labelled hold.",
   "codingAgent.autoMergeFailed": "Could not change the merge setting.",
   "codingAgent.stepReattached": "The web server restarted; this run kept going and was picked back up",
+  "codingAgent.stepOutputUnread": "The web server restarted without every secret value this run holds, so the rest of its output is not read",
   "codingAgent.stepEvidencePruned": "Removed from the evidence folder, where environments and links out of it do not belong: {paths}",
   "codingAgent.stepReviewLoopTurn": "Review round for {id}",
   "codingAgent.stepReviewLoopRound": "Review round {round} for {id}",

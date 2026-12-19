@@ -1204,6 +1204,7 @@ export const it: Record<string, string> = {
   "codingAgent.autoMergeHint": "Unisce una pull request in qualsiasi branch di base quando tutti i controlli sono passati e nessuna revisione è in sospeso: mai in main, mai una con l’etichetta hold.",
   "codingAgent.autoMergeFailed": "Non è stato possibile cambiare l'impostazione di unione.",
   "codingAgent.stepReattached": "Il server web è stato riavviato; questa esecuzione è continuata ed è stata ripresa",
+  "codingAgent.stepOutputUnread": "Il server web è stato riavviato senza tutti i valori segreti di questa esecuzione, quindi il resto del suo output non viene letto",
   "codingAgent.stepEvidencePruned": "Rimosso dalla cartella di prove, dove ambienti e collegamenti verso l'esterno non devono stare: {paths}",
   "codingAgent.stepReviewLoopTurn": "Giro di revisione di {id}",
   "codingAgent.stepReviewLoopRound": "Giro di revisione {round} di {id}",

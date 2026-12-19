@@ -2336,6 +2336,7 @@ const table: Record<string, string> = {
   "codingAgent.stepMcpServersMissing": "Недостъпни за това изпълнение: {names}",
   "codingAgent.stepMessageMidTurn": "Съобщение, доставено по време на работа: {text}",
   "codingAgent.stepMessageToRun": "Съобщение към изпълнението: {text}",
+  "codingAgent.stepOutputUnread": "Уеб сървърът се рестартира без всички стойности на тайните на това изпълнение, затова останалата част от изхода му не се чете",
   "codingAgent.stepPullRequestAdopted": "Поета заявка #{number} към {base}, отворена от самото изпълнение",
   "codingAgent.stepQueueCanceled": "Отказано от собственика преди старта",
   "codingAgent.stepQueued": "На опашка — №{n} за свободно място",

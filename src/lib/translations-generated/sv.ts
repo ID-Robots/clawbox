@@ -2336,6 +2336,7 @@ const table: Record<string, string> = {
   "codingAgent.stepMcpServersMissing": "Inte tillgängliga för den här körningen: {names}",
   "codingAgent.stepMessageMidTurn": "Meddelande levererat mitt i arbetet: {text}",
   "codingAgent.stepMessageToRun": "Meddelande till körningen: {text}",
+  "codingAgent.stepOutputUnread": "Webbservern startades om utan alla hemliga värden för den här körningen, så resten av dess utdata läses inte",
   "codingAgent.stepPullRequestAdopted": "Tog över pull request #{number} mot {base}, öppnad av körningen själv",
   "codingAgent.stepQueueCanceled": "Avbruten av ägaren innan den startade",
   "codingAgent.stepQueued": "I kö — nr {n} för en ledig plats",
