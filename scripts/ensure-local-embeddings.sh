@@ -36,10 +36,16 @@ set -euo pipefail
 # merged config write, the reindex — so a box that HAS the GGUF is pointed at
 # it exactly as before; a box without it hears one line and is left as it is.
 NO_DOWNLOAD=0
+# --check-only: change nothing, take no lock; exit 0 only when openclaw.json
+# already carries this box's own local embedder settings (the read-back this
+# script makes before its own reindex). gateway-pre-start.sh asks it before it
+# rebuilds a pending index, so the two cannot disagree on what "local" is.
+CHECK_ONLY=0
 case "${1:-}" in
   "") ;;
   --no-download) NO_DOWNLOAD=1 ;;
-  *) echo "usage: $0 [--no-download]" >&2; exit 2 ;;
+  --check-only) CHECK_ONLY=1 ;;
+  *) echo "usage: $0 [--no-download | --check-only]" >&2; exit 2 ;;
 esac
 
 OPENCLAW_BIN="${OPENCLAW_BIN:-/home/clawbox/.npm-global/bin/openclaw}"
@@ -179,6 +185,24 @@ print(node if isinstance(node, str) else "")
 PY
 }
 read_cfg() { read_path "$MEMORY_SEARCH_KEY.$1"; }
+# What the CLI wrote is not taken on its exit code: the file is read back. A
+# CLI that answered 0 after writing another tree (see the pin at the top) or
+# a value it normalised into something else is the failure this script exists
+# to make visible, not one it may report as done.
+settings_landed() {
+  [ "$(read_cfg provider)" = "$EMBED_PROVIDER" ] \
+    && [ "$(read_cfg model)" = "$EMBED_MODEL" ] \
+    && [ "$(read_cfg remote.baseUrl)" = "$EMBED_PROXY_URL" ] \
+    && [ "$(read_cfg remote.apiKey)" = "$TOKEN" ] \
+    && [ "$(read_cfg queryInputType)" = "query" ] \
+    && [ "$(read_cfg documentInputType)" = "document" ]
+}
+# A file that cannot be read answers "" for every key, so it is never local.
+if [ "$CHECK_ONLY" = "1" ]; then
+  TOKEN="$(cat "$LOCAL_AI_TOKEN_FILE" 2>/dev/null || true)"
+  if [ "${#TOKEN}" -ge 16 ] && settings_landed; then exit 0; fi
+  exit 1
+fi
 
 # Is a base URL this box's own loopback? `openai-compatible` is one provider id
 # for two very different things: our embedder behind the local proxy, and a
@@ -449,18 +473,6 @@ write_cfg() {
   payload="$(embed_settings_json)" || return 1
   [ -n "$payload" ] || return 1
   "$OPENCLAW_RETRY" "$OPENCLAW_BIN" config set "$MEMORY_SEARCH_KEY" "$payload" --strict-json --merge >/dev/null 2>&1
-}
-# What the CLI wrote is not taken on its exit code: the file is read back. A
-# CLI that answered 0 after writing another tree (see the pin at the top) or
-# a value it normalised into something else is the failure this script exists
-# to make visible, not one it may report as done.
-settings_landed() {
-  [ "$(read_cfg provider)" = "$EMBED_PROVIDER" ] \
-    && [ "$(read_cfg model)" = "$EMBED_MODEL" ] \
-    && [ "$(read_cfg remote.baseUrl)" = "$EMBED_PROXY_URL" ] \
-    && [ "$(read_cfg remote.apiKey)" = "$TOKEN" ] \
-    && [ "$(read_cfg queryInputType)" = "query" ] \
-    && [ "$(read_cfg documentInputType)" = "document" ]
 }
 
 if [ "$NEEDS_WRITE" -eq 0 ]; then

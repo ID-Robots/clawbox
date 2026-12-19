@@ -8873,6 +8873,15 @@ if [ -f "$MEMORY_STATE" ] && ! update_owns_box && grep -Eq '^reindex_pending=1$'
     echo "  memory index rebuild owed, but the local embeddings lock ($MEMORY_STATE.lock) is busy or cannot be taken; it stays pending for a later start"
   elif ! grep -Eq '^reindex_pending=1$' "$MEMORY_STATE"; then
     echo "  memory index rebuild no longer owed: it was rebuilt before this start took the lock"
+  # Only through the box's own embedder. The helper sets the marker BEFORE it
+  # writes the local settings and keeps it when that write fails or does not
+  # land, so a marker alone does not say what the config embeds with: a forced
+  # rebuild would send every note to whatever it names (an unset provider that
+  # resolves to a cloud one, or one the owner chose since). The helper itself
+  # answers (--check-only, its own read-back, of the file this rebuild reads);
+  # no answer is a no. Then nothing is rebuilt or counted and the marker stays.
+  elif ! OPENCLAW_CONFIG="$OPENCLAW_CONFIG" "$SCRIPT_DIR/ensure-local-embeddings.sh" --check-only </dev/null >/dev/null 2>&1 9>&-; then
+    echo "  memory index rebuild owed, but the memory-search settings are not on the local embedder yet; the embeddings helper finishes it"
   # Two attempts that did not finish and a store that needs longer than the
   # budget would cost every later start (reboot, Restart=always) the same wait,
   # forever: from then on starts skip it. The count lives in the state file and

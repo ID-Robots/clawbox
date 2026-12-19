@@ -17,6 +17,7 @@ vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 // stays a test of the shipped script rather than of a copy that can drift.
 
 const SCRIPT = path.resolve(process.cwd(), "scripts/gateway-pre-start.sh");
+const SCRIPT_DIR = path.dirname(SCRIPT);
 const hasBash = spawnSync("bash", ["--version"], { stdio: "ignore" }).status === 0;
 
 /** Pull the memory-reindex block out of the .sh verbatim. */
@@ -29,6 +30,22 @@ function extractReindex(): string {
 }
 
 const BLOCK = hasBash ? extractReindex() : "";
+
+// The box's own embedder as ensure-local-embeddings.sh writes it: the local-AI
+// proxy on loopback, with the web server's token (a placeholder here).
+const TOKEN = "local-ai-test-token-0123456789abcdef";
+const LOCAL = {
+  provider: "openai-compatible",
+  model: "qwen3-embedding-0.6b",
+  remote: { baseUrl: "http://127.0.0.1/setup-api/local-ai/embed/v1", apiKey: TOKEN },
+  queryInputType: "query",
+  documentInputType: "document",
+};
+
+/** Memory-search settings where the installed core reads them. */
+function at(v2: boolean, search: object): object {
+  return v2 ? { memory: { search } } : { agents: { defaults: { memorySearch: search } } };
+}
 
 let root: string;
 
@@ -64,7 +81,19 @@ function run(opts: {
   unitTimeout?: string;
   /** Seconds the pre-start has already spent when the block runs. */
   elapsed?: number;
+  /** A `reindex_prestart_failures` to seed the fresh state file with. */
+  failures?: string;
+  /** Whether the installed core is OpenClaw 2 (memory.search). Default true. */
+  v2?: boolean;
+  /** openclaw.json, as an object or raw text. Default: local settings under the core's key. */
+  config?: object | string;
+  /** Where the block finds ensure-local-embeddings.sh. Default: the repo's scripts/. */
+  scriptDir?: string;
 }): Outcome {
+  const v2 = opts.v2 ?? true;
+  const config = opts.config ?? at(v2, LOCAL);
+  writeFileSync(path.join(root, "openclaw.json"), typeof config === "string" ? config : JSON.stringify(config));
+  writeFileSync(path.join(root, "data/.local-ai-token"), TOKEN);
   const bin = path.join(root, "openclaw-stub.sh");
   const end = opts.cutOff ? `kill -KILL "$PPID"; exit 1` : `exit ${opts.binExit ?? 0}`;
   writeFileSync(bin, `#!/bin/sh\necho "$@" >> "${root}/data/calls.log"\n${end}\n`);
@@ -74,7 +103,8 @@ function run(opts: {
   if (opts.pending !== "keep") {
     writeFileSync(
       path.join(root, "data/local-embeddings.state"),
-      `model=qwen3-embedding-0.6b\nreindex_pending=${opts.pending}\n`,
+      `model=qwen3-embedding-0.6b\nreindex_pending=${opts.pending}\n` +
+        (opts.failures ? `reindex_prestart_failures=${opts.failures}\n` : ""),
     );
   }
 
@@ -88,6 +118,12 @@ function run(opts: {
     `timeout() { echo "$*" > "${root}/data/timeout.log"; shift 3; "$@"; }`,
     `CLAWBOX_ROOT="${root}"`,
     `OPENCLAW_BIN="${bin}"`,
+    `SCRIPT_DIR="${opts.scriptDir ?? SCRIPT_DIR}"`,
+    `OPENCLAW_CONFIG="${root}/openclaw.json"`,
+    // What the helper's --check-only reads besides openclaw.json, pinned to this tree.
+    `unset CLAWBOX_LOCAL_AI_PROXY_BASE_URL EMBED_PROXY_URL EMBED_MODEL`,
+    `export CLAWBOX_OPENCLAW_V2=${v2 ? 1 : 0} CLAWBOX_PORT=80`,
+    `export LOCAL_AI_TOKEN_FILE="${root}/data/.local-ai-token" CLAWBOX_CONFIG_JSON="${root}/data/config.json"`,
     BLOCK,
   ].join("\n");
 
@@ -274,6 +310,63 @@ describe.skipIf(!hasBash)("gateway-pre-start.sh memory index rebuild", () => {
     } finally {
       holder.kill("SIGKILL");
     }
+  });
+
+  // The helper sets the marker BEFORE it writes the local settings and keeps it
+  // when that write fails or does not land. A forced rebuild against whatever
+  // the config names then would re-embed every memory note through it: a cloud
+  // embedder, or a server the owner chose. The rebuild is only ever local.
+  const NOT_LOCAL: [string, object | null][] = [
+    ["a cloud provider", { provider: "openai", model: "text-embedding-3-small" }],
+    ["no memory-search block at all", null],
+    [
+      "the owner's own openai-compatible server",
+      { ...LOCAL, remote: { baseUrl: "http://embedder.example:8080/v1", apiKey: TOKEN } },
+    ],
+  ];
+  for (const v2 of [true, false]) {
+    const core = v2 ? "OpenClaw 2 (memory.search)" : "an older core (agents.defaults.memorySearch)";
+
+    for (const [what, search] of NOT_LOCAL) {
+      it(`rebuilds nothing while the settings name ${what}, on ${core}`, () => {
+        const out = run({ pending: "1", failures: "1", v2, config: search ? at(v2, search) : {} });
+        expect(out.calls).toBe("");
+        expect(out.timeout).toBe("");
+        expect(out.pending).toBe("1");
+        expect(out.failures).toBe("1");
+        expect(out.stdout).toContain(
+          "memory index rebuild owed, but the memory-search settings are not on the local embedder yet; the embeddings helper finishes it",
+        );
+      });
+    }
+
+    it(`rebuilds through the box's own embedder, on ${core}`, () => {
+      const out = run({ pending: "1", failures: "1", v2, config: at(v2, LOCAL) });
+      expect(out.calls).toBe("memory index --force");
+      expect(out.pending).toBe("0");
+      expect(out.failures).toBe("missing");
+      expect(out.stdout).toContain("memory index rebuilt");
+    });
+
+    it(`does not read local settings under the other core's key, on ${core}`, () => {
+      const out = run({ pending: "1", v2, config: at(!v2, LOCAL) });
+      expect(out.calls).toBe("");
+      expect(out.pending).toBe("1");
+      expect(out.stdout).toContain("not on the local embedder yet");
+    });
+  }
+
+  it("rebuilds nothing when the settings cannot be read or the check cannot run", () => {
+    const unreadable = run({ pending: "1", config: "{ not json" });
+    expect(unreadable.calls).toBe("");
+    expect(unreadable.pending).toBe("1");
+    expect(unreadable.failures).toBe("missing");
+
+    const noHelper = run({ pending: "1", scriptDir: path.join(root, "nowhere") });
+    expect(noHelper.calls).toBe("");
+    expect(noHelper.pending).toBe("1");
+    expect(noHelper.failures).toBe("missing");
+    expect(noHelper.stdout).toContain("not on the local embedder yet");
   });
   // systemd's TimeoutStartSec is the budget for the WHOLE ExecStartPre, and this
   // rebuild is one step of it. At equal values systemd SIGKILLs the pre-start at
