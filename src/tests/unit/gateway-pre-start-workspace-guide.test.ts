@@ -1222,7 +1222,8 @@ describe("gateway-pre-start puts the rule where the harness loads it", () => {
       + "## Voice notes on this ClawBox\r\n\r\nMine too.\r\n"
       + "## Thinking level on this ClawBox\r\n\r\nMine as well.\r\n"
       + "## Questions for the owner on this ClawBox\r\n\r\nMine as well.\r\n"
-      + "## Apps on this ClawBox\r\n\r\nMine as well.\r\n";
+      + "## Apps on this ClawBox\r\n\r\nMine as well.\r\n"
+      + "## 3D models on this ClawBox\r\n\r\nMine as well.\r\n";
     writeFileSync(agents, existing);
 
     const { stdout } = run();
@@ -1368,7 +1369,8 @@ describe("gateway-pre-start tells the agent how speech-to-text is turned on", ()
       + `${VOICE_RULE}\n\nAnswer voice notes in Bulgarian.\n\n`
       + "## Thinking level on this ClawBox\n\nMine.\n\n"
       + "## Questions for the owner on this ClawBox\n\nMine.\n\n"
-      + "## Apps on this ClawBox\n\nMine.\n";
+      + "## Apps on this ClawBox\n\nMine.\n\n"
+      + "## 3D models on this ClawBox\n\nMine.\n";
     writeFileSync(agents, existing);
 
     const { stdout } = run();
@@ -1445,7 +1447,8 @@ describe("gateway-pre-start tells the agent where its thinking level is", () => 
       + "## Voice notes on this ClawBox\n\nMine too.\n\n"
       + `${THINKING_RULE}\n\nAlways think at High.\n\n`
       + "## Questions for the owner on this ClawBox\n\nMine.\n\n"
-      + "## Apps on this ClawBox\n\nMine.\n";
+      + "## Apps on this ClawBox\n\nMine.\n\n"
+      + "## 3D models on this ClawBox\n\nMine.\n";
     writeFileSync(agents, existing);
 
     const { stdout } = run();

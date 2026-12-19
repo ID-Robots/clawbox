@@ -28,6 +28,7 @@ listed under "Owner-only" below.
 | Email | `email_send` (and `email_list` / `email_read` when the mailbox allows reading). No account yet → offer `email_connect` in chat (Gmail: App Password). See the `email-outreach` and `inbox-triage` skills. |
 | Reminders, "every Monday…", daily digests | Your `cron` tool — see the `reminders` skill. |
 | Documents, offers, quotes, spreadsheets | See the `docs-maker` skill. |
+| 3D models, parts to print (bracket, case, gear), STL / STEP | See the `make-3d-models` skill. |
 | Leads, supplier or company research | See the `lead-finder` and `research-brief` skills. |
 | Backups | `backup_status`, `backup_list`, `backup_now`. |
 | AI usage / plan | `clawbox_ai_usage`; upgrades are a link the owner opens. |
