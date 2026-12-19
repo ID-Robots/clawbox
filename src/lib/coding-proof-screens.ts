@@ -226,8 +226,8 @@ function pageHints(directory: string, mode: string | null): ProofPageHints {
   try {
     // One descriptor: the size checked is the size of the file read.
     fd = fs.openSync(/* turbopackIgnore: true */ path.join(directory, "package.json"), fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
-    if (fs.fstatSync(fd).size <= 1024 * 1024) {
-      const pkg = JSON.parse(fs.readFileSync(fd, "utf8")) as Record<string, unknown>;
+    if (fs.fstatSync(/* turbopackIgnore: true */ fd).size <= 1024 * 1024) {
+      const pkg = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ fd, "utf8")) as Record<string, unknown>;
       const has = (field: unknown): boolean =>
         Boolean(field && typeof field === "object" && Object.prototype.hasOwnProperty.call(field, "next"));
       next = has(pkg.dependencies) || has(pkg.devDependencies);

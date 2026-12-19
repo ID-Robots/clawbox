@@ -133,9 +133,9 @@ export function readProofPack(runId: string): ProofPack | null {
     const file = path.join(artifactsDir(runId), PROOF_PACK_FILE);
     // One descriptor, opened without following a link: the file checked is the file read.
     fd = fs.openSync(/* turbopackIgnore: true */ file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-    const stat = fs.fstatSync(fd);
+    const stat = fs.fstatSync(/* turbopackIgnore: true */ fd);
     if (!stat.isFile() || stat.size > MAX_PACK_BYTES) return null;
-    const pack = parseProofPack(JSON.parse(fs.readFileSync(fd, "utf-8")));
+    const pack = parseProofPack(JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ fd, "utf-8")));
     return pack && pack.runId === runId ? pack : null;
   } catch {
     return null;
