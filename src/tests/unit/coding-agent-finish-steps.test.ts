@@ -263,6 +263,35 @@ describe("a run in a copy of its own (a git project)", () => {
   });
 });
 
+describe("a copy two runs share (a continuation)", () => {
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } }).trim();
+
+  it("is in use while the continuation's finish steps run: the first run's Remove copy is busy", async () => {
+    const projects = path.join(base, "home", "Projects");
+    const gitProject = path.join(projects, "alpha");
+    fs.mkdirSync(gitProject, { recursive: true });
+    fs.writeFileSync(path.join(gitProject, "README.md"), "# alpha\n");
+    git(gitProject, "init", "--quiet", "-b", "main");
+    git(gitProject, "add", "-A");
+    git(gitProject, "commit", "--quiet", "-m", "first");
+    writeConfig({ coding_agent_default_directory: projects });
+    // Work left uncommitted: the first run's copy is kept when it settles.
+    installHarness(Infinity, "echo x >> \"$PWD/draft.txt\"");
+    plan.steps = [];
+    const first = await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+    await settledForGood(first.id);
+    await vi.waitFor(() => expect(lib.getRun(first.id)?.progress.join("\n")).toContain("not committed"), { timeout: 20_000 });
+    expect(lib.getRun(first.id)?.worktree?.removed).toBe(false);
+    plan.steps = [{ ...FIXED, command: `sleep 2; ${FIXED.command}` }];
+    const next = await lib.startRun({ task: "carry on", resumeRunId: first.id, source: "owner" });
+    expect(next.directory).toBe(lib.getRun(first.id)?.directory);
+    await vi.waitFor(() => expect(lib.finishStepsRunning(next.id)).toBe(true), { timeout: 20_000, interval: 20 });
+    await expect(lib.removeRunWorktreeFor(first.id)).rejects.toMatchObject({ kind: "busy" });
+    expect(fs.existsSync(next.directory)).toBe(true);
+    await settledForGood(next.id);
+  });
+});
+
 describe("a step that prints one of the run's secrets", () => {
   const TOKEN = "finish-step-secret-0123456789";
 

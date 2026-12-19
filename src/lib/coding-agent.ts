@@ -16115,7 +16115,9 @@ async function teamStillWorkingOn(branch: string): Promise<boolean> {
 }
 
 function liveRunsIn(directory: string): CodingRun[] {
-  return loadRuns().filter((r) => isLive(r.status) && r.directory === directory);
+  // A run whose finish steps work in it counts too, one sharing the folder
+  // included (TASK-3760) — for the folder only: it holds no harness slot.
+  return loadRuns().filter((r) => (isLive(r.status) || r.status === "finishing" || runsInFinishSteps.has(r.id)) && r.directory === directory);
 }
 
 /**
