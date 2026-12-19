@@ -165,6 +165,12 @@ export interface RunAcceptance {
   chain: { runId: string; review: "skipped" | "refused" } | null;
   /** Internal, while a checker works: its throwaway checkout of the run's branch, removed at its settle. */
   checkout: { path: string; project: string } | null;
+  /**
+   * Internal: the draft round on the record, so a restart knows it (TASK-3514).
+   * `pending` from its ask until its resume starts; `running` while the
+   * builder's turn is that round's, until a resume of another kind. Absent: null.
+   */
+  draftTurn?: "pending" | "running" | null;
 }
 
 /** What the round hook is told when checks failed, and what it may answer. */
@@ -365,7 +371,8 @@ export function parseRunAcceptance(raw: unknown): RunAcceptance | null {
   const chain = parseChain(value.chain);
   const checkout = parseCheckout(value.checkout);
   if (chain === undefined || checkout === undefined) return null;
-  return { minFiles, given: value.given, checks, state, results, rounds, fixRounds, drafts, outside, checkerRunId, checkedAt, note, chain, checkout };
+  const draftTurn = value.draftTurn === "pending" || value.draftTurn === "running" ? value.draftTurn : null;
+  return { minFiles, given: value.given, checks, state, results, rounds, fixRounds, drafts, outside, checkerRunId, checkedAt, note, chain, checkout, ...(draftTurn ? { draftTurn } : {}) };
 }
 
 /** One change outside the list, as the record keeps it: one line each, bounded. */

@@ -726,6 +726,78 @@ describe("with the switch on (absent = on)", () => {
     expect(noticesOf(run.id)[0]).toMatchObject({ status: "completed" });
   });
 
+  it("keeps a run whose draft round fails once its harness started completed, not checked, its pull request opened, with its ONE notice (CodeRabbit 6423100947)", async () => {
+    initGitRepo(projectDir);
+    writeConfig({ coding_agent_auto_pr: true });
+    newestCommitSince.mockResolvedValue("abc1234");
+    openPullRequest.mockResolvedValue({ ok: true, number: 7, url: "https://github.com/o/r/pull/7" });
+    builderDoes(1, COMMIT_THREE);
+    // Turn 2, the draft round, starts and then ends on a terminal error, with no list written.
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), { type: "result", subtype: "error_during_execution", is_error: true, result: "The provider ended the turn.", num_turns: 1 }]));
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const run = await settledForGood(started.id);
+
+    expect(builderTurns()).toHaveLength(2);
+    expect(run.status).toBe("completed");
+    expect(run.error).toBeNull();
+    expect(run.acceptance).toMatchObject({ state: "unchecked", drafts: 1 });
+    expect(run.acceptance?.note).toMatch(/^it could not be asked for its acceptance checks: /);
+    expect(run.progress).not.toContain("Finished: failed");
+    expect(openPullRequest).toHaveBeenCalledTimes(1);
+    expect(run.pr).toMatchObject({ number: 7 });
+    expect(noticesOf(run.id)).toHaveLength(1);
+    expect(noticesOf(run.id)[0]).toMatchObject({ status: "completed" });
+  });
+
+  it("leaves a draft round the owner stops while it works stopped: the owner's Stop is never only the ask failing (CodeRabbit 6423100947)", async () => {
+    builderWrites(1, ["a.js", "b.js", "c.js"]);
+    const halfway = path.join(base, "draft-started");
+    builderDoes(2, `touch ${JSON.stringify(halfway)}; sleep 5\n`);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await vi.waitFor(() => {
+      expect(lib.getRun(started.id)?.status).toBe("running");
+      expect(fs.existsSync(halfway)).toBe(true);
+    }, { timeout: 30_000, interval: 10 });
+    lib.stopRun(started.id);
+    const run = await settledForGood(started.id);
+
+    expect(builderTurns()).toHaveLength(2);
+    expect(run.status).toBe("stopped");
+    expect(run.acceptance).toMatchObject({ state: "unchecked", note: "the run was stopped first" });
+    expect(noticesOf(run.id)).toHaveLength(1);
+    expect(noticesOf(run.id)[0]).toMatchObject({ status: "stopped" });
+  });
+
+  it("checks the list a draft round already wrote when its carry-on past an outgrown context window cannot be spawned: completed, checked, with its ONE notice (CodeRabbit 6423100947)", async () => {
+    builderWrites(1, ["a.js", "b.js", "c.js"]);
+    // Turn 2, the draft round, waits for the test, writes a valid list, then outgrows its window.
+    const gate = path.join(base, "draft-gate");
+    builderDrafts(2, { checks: DRAFT });
+    waitFirst(2, gate);
+    const outgrown = "API Error: 400 This model's maximum context length is 1048576 tokens. However, you requested 1049351 tokens (1017351 in the messages, 32000 in the completion). Please reduce the length of the messages or completion.";
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([
+      init("sess-builder"),
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "d2", name: "Bash", input: { command: "cp draft.json acceptance.json" } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "d2", content: "ok" }] } },
+      { type: "result", subtype: "success", is_error: true, result: outgrown, num_turns: 1 },
+    ]));
+    checkerAnswers(1, { c1: "pass", c2: "pass", c3: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await vi.waitFor(() => expect(builderTurns()).toHaveLength(2), { timeout: 30_000, interval: 10 });
+    // The next spawn is the carry-on's, from the draft round's own settle: it throws.
+    spawnFault.once = true;
+    fs.writeFileSync(gate, "");
+    const run = await settledForGood(started.id);
+
+    expect(builderTurns()).toHaveLength(2);
+    expect(run.status).toBe("completed");
+    expect(run.error).toBeNull();
+    expect(run.acceptance).toMatchObject({ state: "passed", drafts: 1, rounds: 1 });
+    expect(checkerTurns()).toHaveLength(1);
+    expect(noticesOf(run.id)).toHaveLength(1);
+    expect(noticesOf(run.id)[0]).toMatchObject({ status: "completed" });
+  });
+
   it("counts the files a run committed through its shell, and still sends ONE notice", async () => {
     // Its tools reported no file: the three it made and committed itself are
     // only counted once the settle has read its commits — after the finish
@@ -1057,6 +1129,41 @@ describe("a builder's secret in its checker's evidence", () => {
     expect(run.progress).toContain("token.txt holds <secret:DEPLOY_TOKEN>");
     expect(JSON.stringify(run)).not.toContain(TOKEN);
   });
+  it("is still scrubbed when its draft round is paused and resumed: the kept values outlive the pause (CodeRabbit 6423100947)", async () => {
+    writeConfig({ coding_agent_inject_secrets: true });
+    const secrets = await import("@/lib/project-secrets");
+    secrets._resetSecretKeyCacheForTests();
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: TOKEN, scope: "site", inject: true });
+    // The work had it; the owner takes it away before the draft round.
+    builderWrites(1, ["a.js", "b.js", "c.js"]);
+    builderDoes(1, `printf "%s\\n" "$DEPLOY_TOKEN" > token.txt; rm -f ${JSON.stringify(path.join(root, "data", "secrets.json"))}\n`);
+    // Turn 2, the draft round, is paused halfway; turn 3 carries it on and quotes the work's file.
+    const halfway = path.join(base, "draft-started");
+    builderDoes(2, `touch ${JSON.stringify(halfway)}; sleep 5\n`);
+    builderDrafts(3, { checks: DRAFT });
+    fs.writeFileSync(path.join(base, "builder-3.jsonl"), stream([
+      init("sess-builder"),
+      { type: "assistant", message: { content: [{ type: "text", text: `token.txt holds ${TOKEN}` }] } },
+      result(`Wrote the acceptance checks; token.txt holds ${TOKEN}.`),
+    ]));
+    checkerAnswers(1, { c1: "pass", c2: "pass", c3: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await vi.waitFor(() => {
+      expect(lib.getRun(started.id)?.status).toBe("running");
+      expect(fs.existsSync(halfway)).toBe(true);
+    }, { timeout: 30_000, interval: 10 });
+    lib.pauseRun(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    await lib.waitForRunSettled(started.id, 20_000);
+    await lib.resumeRun(started.id, { automatic: true });
+    const run = await settledForGood(started.id);
+
+    expect(builderTurns()).toHaveLength(3);
+    expect(run.acceptance).toMatchObject({ state: "passed", drafts: 1 });
+    expect(run.progress).toContain("token.txt holds <secret:DEPLOY_TOKEN>");
+    expect(JSON.stringify(run)).not.toContain(TOKEN);
+  });
+
 });
 
 describe("a Pause that lands after the checker's answer", () => {
@@ -1943,6 +2050,98 @@ describe("a check a restart cut in two", () => {
     await vi.waitFor(() => expect(lib.getRun(started.id)?.acceptance).toMatchObject({ state: "unchecked", note: "the box restarted before its checker started" }), { timeout: 20_000, interval: 20 });
     await vi.waitFor(() => expect(lib.runChainOpen(started.id)).toBe(false), { timeout: 20_000, interval: 20 });
   });
+  /**
+   * A run asked for its list at its settle (TASK-3514), its pull request still
+   * to be opened, taken back to the moment the server went during that draft
+   * round: `turn` "pending" — asked, its resume not started yet; "running" —
+   * the builder's draft turn under way. The draft turn's process is gone with
+   * the server, and its stream says only what `replay` adds to it (with its
+   * list in the evidence folder when it adds anything). Then the
+   * boot sweep and the pull-request watches, as the boot hook runs them.
+   */
+  const WORK = "Built a.js, b.js and c.js; open index.html to see them.";
+  async function restartMidDraft(turn: "pending" | "running", replay: unknown[] = []): Promise<string> {
+    initGitRepo(projectDir);
+    writeConfig({ coding_agent_auto_pr: true });
+    newestCommitSince.mockResolvedValue("abc1234");
+    openPullRequest.mockResolvedValue({ ok: true, number: 7, url: "https://github.com/o/r/pull/7" });
+    builderDoes(1, "printf 'x\\n' > a.js; printf 'x\\n' > b.js; printf 'x\\n' > c.js\ngit add a.js b.js c.js && git -c user.email=t@example.com -c user.name=T commit -qm work\n");
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), result(WORK)]));
+    builderDrafts(2, { checks: DRAFT });
+    checkerAnswers(1, { c1: "pass", c2: "pass", c3: "pass" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await settledForGood(started.id);
+    const { artifactsDir } = await import("@/lib/coding-agent-artifacts");
+    // The list the draft turn wrote before the server went: only when its stream closed.
+    fs.rmSync(path.join(artifactsDir(started.id), "acceptance.json"), { force: true });
+    if (replay.length > 0) fs.writeFileSync(path.join(artifactsDir(started.id), "acceptance.json"), JSON.stringify({ checks: DRAFT }));
+    const streamFile = path.join(root, "data", "coding-agent-streams", `${started.id}.jsonl`);
+    const offset = fs.existsSync(streamFile) ? fs.statSync(streamFile).size : 0;
+    if (replay.length > 0) fs.appendFileSync(streamFile, stream(replay));
+    openPullRequest.mockClear();
+    announceCodingAgent.mockClear();
+    await restartWith((runs) => runs
+      .filter((r) => r.acceptanceOf !== started.id)
+      .map((r) => (r.id !== started.id ? r : {
+        ...r,
+        ...(turn === "running" ? { status: "running", completedAt: null, exitCode: null, pgid: null, unit: null, streamOffset: offset } : {}),
+        summary: WORK,
+        review: null,
+        // Its copy went with the first life's ending: it works in the project itself here.
+        directory: projectDir,
+        worktree: null,
+        pr: { ...(r.pr as object), phase: "opening", number: null, url: null, detail: null, endedAt: null },
+        acceptance: { ...(r.acceptance as object), given: false, checks: [], state: "drafting", results: [], outside: [], rounds: 0, drafts: 1, checkerRunId: null, checkedAt: null, note: null, chain: { runId: started.id, review: "skipped" }, checkout: null, draftTurn: turn },
+      })));
+    lib.resumePullRequestWatches();
+    return started.id;
+  }
+
+  it("carries on a draft round's ask a restart cut off before its resume started: not checked, its pull request opened, its ONE notice (CodeRabbit 6423100947)", async () => {
+    const id = await restartMidDraft("pending");
+    const run = await settledForGood(id);
+
+    expect(run.status).toBe("completed");
+    expect(run.acceptance).toMatchObject({ state: "unchecked", note: "the box restarted before it was asked for its acceptance checks" });
+    expect(openPullRequest).toHaveBeenCalledTimes(1);
+    expect(run.pr).toMatchObject({ number: 7 });
+    expect(noticesOf(id)).toHaveLength(1);
+    expect(noticesOf(id)[0]).toMatchObject({ status: "completed" });
+  });
+
+  it("keeps a run whose draft round a restart cut off mid-turn, with no closing result, completed: not checked, its pull request opened, its ONE notice (CodeRabbit 6423100947)", async () => {
+    const id = await restartMidDraft("running");
+    const run = await settledForGood(id);
+
+    expect(run.status).toBe("completed");
+    expect(run.error).toBeNull();
+    expect(run.summary).toBe(WORK);
+    expect(run.acceptance).toMatchObject({ state: "unchecked" });
+    expect(run.acceptance?.note).toMatch(/^it could not be asked for its acceptance checks: /);
+    expect(openPullRequest).toHaveBeenCalledTimes(1);
+    expect(run.pr).toMatchObject({ number: 7 });
+    expect(noticesOf(id)).toHaveLength(1);
+    expect(noticesOf(id)[0]).toMatchObject({ status: "completed" });
+  });
+
+  it("settles a draft round a restart cut off mid-turn, whose closing result is in its stream, as the draft round: the work's summary, its list checked, its pull request opened (CodeRabbit 6423100947)", async () => {
+    checkerAnswers(2, { c1: "pass", c2: "pass", c3: "pass" });
+    const id = await restartMidDraft("running", [
+      init("sess-builder"),
+      { type: "assistant", message: { content: [{ type: "text", text: "Writing the list." }] } },
+      result("Wrote the acceptance checks."),
+    ]);
+    const run = await settledForGood(id);
+
+    expect(run.status).toBe("completed");
+    expect(run.summary).toBe(WORK);
+    expect(run.acceptance).toMatchObject({ state: "passed", drafts: 1, rounds: 1 });
+    expect(openPullRequest).toHaveBeenCalledTimes(1);
+    expect(run.pr).toMatchObject({ number: 7 });
+    expect(noticesOf(id)).toHaveLength(1);
+    expect(noticesOf(id)[0]).toMatchObject({ status: "completed" });
+  });
+
 });
 
 describe("waitForRunHome", () => {
