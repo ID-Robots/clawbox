@@ -313,7 +313,7 @@ export async function POST(request: NextRequest) {
     // GET's limit is in bytes, so only a page GET would read as a stub is one.
     const isStub = Buffer.byteLength(html, "utf-8") <= LEGACY_STUB_MAX_BYTES && legacyRedirectPort(html) !== null;
     if (style != null && isStub) {
-      return NextResponse.json({ error: "This page is a redirect to a server app's port, which takes no app style: send it without one." }, { status: 400 });
+      return NextResponse.json({ error: "This page only redirects to a server app's port, and such a page takes no app style. A server app goes on the desktop from its Coding Agent project, at its own /apps/<id>/ address, not as a redirect page." }, { status: 400 });
     }
 
     // Distinguish a create from an update by whether the payload carries a
