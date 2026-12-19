@@ -69,7 +69,9 @@ import CodingTeamPage, { isTeamActive, TEAM_STATUS_TONE, type TeamView } from ".
 import { mergeSlimRuns, mergeSlimTeams, runsSettledSinceHeld, teamsSettledSinceHeld } from "@/lib/coding-agent-slim";
 import CodingProjectMcpServersCard from "./CodingProjectMcpServersCard";
 import CodingProjectFinishStepsCard from "./CodingProjectFinishStepsCard";
+import CodingProjectProofPackCard from "./CodingProjectProofPackCard";
 import CodingRunFinishSteps from "./CodingRunFinishSteps";
+import CodingRunProofPack, { type ProofPackView } from "./CodingRunProofPack";
 import CodingProjectFoldersCard from "./CodingProjectFoldersCard";
 import CodingAgentLiveAgents, { RunAgentsDiagram } from "./CodingAgentLiveAgents";
 import CodingDecisionInbox, { DECISIONS_ROUTE, readDecisionList } from "./CodingDecisionInbox";
@@ -233,6 +235,10 @@ interface Run {
   attempts?: RunAttempt[];
   /** The project's finish steps as the box last ran them (src/lib/coding-finish-steps.ts). Absent on an older server and where none ran. */
   finishSteps?: FinishStepsRecord | null;
+  /** The box's proof pack (src/lib/coding-proof-pack.ts) on a full read of a
+   *  settled run: the pack, or why there is none. Absent from the slim poll
+   *  and on an older server; CodingRunProofPack reads it then. */
+  proofPack?: ProofPackView | null;
   /** What the owner (or the assistant) has told this run while it works, and
    *  whether the harness has had each of them yet. Absent on a server that
    *  predates the queue, which is why the card reads it defensively. */
@@ -3332,6 +3338,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                   CI with Fix CI. */}
               {!working && summaryCard}
               {!working && run.finishSteps && <CodingRunFinishSteps record={run.finishSteps} />}
+              {/* The box's proof pack: every section, and why one is missing. */}
+              {!working && isSettled(run.status) && <CodingRunProofPack key={`proof-${run.id}`} runId={run.id} pack={run.proofPack} />}
               {!working && deliverableCard(run)}
               {!working && acceptanceCard(run)}
               {!working && reviewCard(run)}
@@ -3927,6 +3935,10 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                   (src/lib/coding-finish-steps.ts): detected here, edited and
                   added to by the owner. Folded, and read only when unfolded. */}
               <CodingProjectFinishStepsCard key={`finish-${p.folder}`} project={p.folder} />
+              {/* What the box keeps of every finished run here and what a
+                  pull request carries of it (src/lib/coding-proof-pack.ts).
+                  Folded, and read only when unfolded. */}
+              <CodingProjectProofPackCard key={`proof-${p.folder}`} project={p.folder} />
               {/* The repositories this project's runs get a copy of each of
                   (TASK-2757, src/lib/project-folders.ts): its own folder, and
                   any other project folder added here. Folder projects only. */}
