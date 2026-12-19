@@ -294,6 +294,17 @@ export interface TeamTask {
    */
   reviewReoffers: number;
   /**
+   * How many times the OWNER offered the task once more after its two tries
+   * (`reofferRejected`, an answer in the decision inbox): each gives it one
+   * more try. Absent until the first.
+   */
+  ownerReoffers?: number;
+  /**
+   * This task's own fix-round cap, above the board's (`fixRoundCap`): the
+   * owner's answer gave it one more round (`grantFixRound`). Absent until then.
+   */
+  fixRoundCap?: number;
+  /**
    * The checks that define done for this task, and what its reviewer or
    * checker found — the record a run carries (src/lib/coding-acceptance.ts).
    * Null when the owner's acceptance switch was off when the task was posted,
@@ -319,8 +330,8 @@ export interface TaskHold {
 }
 
 /** A task's attempts that count toward its two tries — its holds are not its own failures. */
-export function countedAttempts(task: Pick<TeamTask, "attempts" | "holds"> & { ciReoffers?: number; budgetReoffers?: number; reviewReoffers?: number }): number {
-  return Math.max(0, task.attempts - (task.holds ?? 0) - (task.ciReoffers ?? 0) - (task.budgetReoffers ?? 0) - (task.reviewReoffers ?? 0));
+export function countedAttempts(task: Pick<TeamTask, "attempts" | "holds"> & { ciReoffers?: number; budgetReoffers?: number; reviewReoffers?: number; ownerReoffers?: number }): number {
+  return Math.max(0, task.attempts - (task.holds ?? 0) - (task.ciReoffers ?? 0) - (task.budgetReoffers ?? 0) - (task.reviewReoffers ?? 0) - (task.ownerReoffers ?? 0));
 }
 
 /**
@@ -349,6 +360,26 @@ export interface TeamPr {
   merge: boolean;
   /** Rounds of re-offered tasks its red CI has had. */
   ciRounds: number;
+  /**
+   * The rounds it may have, when the owner gave it more than
+   * MAX_TEAM_CI_ROUNDS (an answer in the decision inbox). Absent: that bound.
+   */
+  maxCiRounds?: number;
+  /**
+   * The owner's "Check again" (an answer in the decision inbox): the team's
+   * next look reads the pull request as it is on GitHub, its head merged into
+   * the team branch first — pushing only work the team did since, never a
+   * stale branch over it. Kept while that watch runs (a restart watches
+   * again), gone when it ends. Absent: the push, as always.
+   */
+  watchOnly?: boolean;
+  /**
+   * The watch was brought back by an answer in the decision inbox (Check
+   * again, One more round of fixes): the team's own merge is then bound to the
+   * head its checks were read on (coding-team.ts teamPullRequest), as the
+   * inbox's Merge now is. Absent on a watch nobody answered.
+   */
+  rearmedByAnswer?: boolean;
   /** Its last red CI, read. */
   failure: CiFailure | null;
   detail: string | null;
@@ -502,6 +533,13 @@ export interface TeamBoard {
    * the log, which is trimmed. Absent while there are none.
    */
   inputMissingAlerts?: number;
+  /**
+   * The counted alerts the team had settled with when the owner's answer in
+   * the decision inbox brought it back (coding-team.ts `reopenTeam`): behind
+   * that answer, so never toward its alert ceiling again — across a restart
+   * too. Alerts raised after it count. Absent until a reopen.
+   */
+  forgivenAlerts?: number;
   error: string | null;
   /** The shape the planner gave the team, or null — then it runs the way every team did before (all the slots, a reviewer per task). */
   shape: TeamShape | null;
@@ -759,6 +797,7 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     alerts: typeof b.alerts === "number" ? b.alerts : 0,
     // A board from before the counter: its marked alerts that are still on the log.
     ...(inputMissingCount(b.inputMissingAlerts, log) > 0 ? { inputMissingAlerts: inputMissingCount(b.inputMissingAlerts, log) } : {}),
+    ...(typeof b.forgivenAlerts === "number" && Number.isInteger(b.forgivenAlerts) && b.forgivenAlerts > 0 ? { forgivenAlerts: b.forgivenAlerts } : {}),
     error: typeof b.error === "string" ? b.error : null,
     // A board from before the planner could shape a team has none: it ran the default.
     shape: normalizeShape(b.shape),
@@ -922,6 +961,8 @@ function normalizeTask(raw: unknown): TeamTask | null {
     ciReoffers: typeof t.ciReoffers === "number" && Number.isInteger(t.ciReoffers) && t.ciReoffers >= 0 ? t.ciReoffers : 0,
     budgetReoffers: typeof t.budgetReoffers === "number" && Number.isInteger(t.budgetReoffers) && t.budgetReoffers >= 0 ? t.budgetReoffers : 0,
     reviewReoffers: typeof t.reviewReoffers === "number" && Number.isInteger(t.reviewReoffers) && t.reviewReoffers >= 0 ? t.reviewReoffers : 0,
+    ...(typeof t.ownerReoffers === "number" && Number.isInteger(t.ownerReoffers) && t.ownerReoffers > 0 ? { ownerReoffers: t.ownerReoffers } : {}),
+    ...(typeof t.fixRoundCap === "number" && Number.isInteger(t.fixRoundCap) && t.fixRoundCap > 0 ? { fixRoundCap: t.fixRoundCap } : {}),
     // Read as strictly as a run's: a board from before the field, or a record
     // that is not what the box wrote, is a task with no list.
     acceptance: parseRunAcceptance(t.acceptance),
@@ -951,6 +992,9 @@ function normalizeTeamPr(raw: unknown): TeamPr | null {
     checks: { total: n(c.total), passed: n(c.passed), failed: n(c.failed), pending: n(c.pending) },
     merge: p.merge === true,
     ciRounds: n(p.ciRounds),
+    ...(typeof p.maxCiRounds === "number" && Number.isInteger(p.maxCiRounds) && p.maxCiRounds >= 1 ? { maxCiRounds: p.maxCiRounds } : {}),
+    ...(p.watchOnly === true ? { watchOnly: true } : {}),
+    ...(p.rearmedByAnswer === true ? { rearmedByAnswer: true } : {}),
     failure: f && typeof f.prNumber === "number"
       ? { prNumber: f.prNumber, at: n(f.at), checks: strings(f.checks), tests: strings(f.tests), files: strings(f.files), excerpt: typeof f.excerpt === "string" ? f.excerpt.slice(0, 4_000) : "", unread: strings(f.unread) }
       : null,
@@ -1248,7 +1292,7 @@ export function reviewTask(board: TeamBoard, actor: Actor, taskId: string, verdi
 export function fixCapReached(board: TeamBoard, actor: Actor, task: TeamTask, source: FixRoundSource, notes: string, now: number): boolean {
   if (board.fixCap) return true;
   if (!pastFixCap(board, task)) return false;
-  const cap = board.fixRoundCap ?? 0;
+  const cap = taskFixRoundCap(board, task);
   const stop = fixCapStop({ source, rounds: task.rejections, max: cap, openPoint: notes, taskId: task.task_id, at: now });
   board.fixCap = stop;
   board.updatedAt = now;
@@ -1265,8 +1309,24 @@ export function fixCapReached(board: TeamBoard, actor: Actor, task: TeamTask, so
 
 /** Whether one more send-back of `task` would be past the cap — `fixCapReached`'s test, recording nothing. */
 export function pastFixCap(board: TeamBoard, task: TeamTask): boolean {
-  const cap = board.fixRoundCap ?? 0;
+  const cap = taskFixRoundCap(board, task);
   return !!board.fixCap || (cap > 0 && task.rejections >= cap);
+}
+
+/** The cap `task` is held to: its own once the owner gave it one more round, else the board's. 0 = off. */
+function taskFixRoundCap(board: TeamBoard, task: TeamTask): number {
+  const cap = board.fixRoundCap ?? 0;
+  return cap > 0 ? Math.max(cap, task.fixRoundCap ?? 0) : 0;
+}
+
+/**
+ * The owner's answer offers `task` again (TASK-3449): that answer IS one more
+ * fix round for it, so its cap becomes `used + 1` — never lower than it was.
+ * Every other task keeps its cap; a board with the cap off is left as it is.
+ */
+export function grantFixRound(board: TeamBoard, task: TeamTask, used: number): void {
+  const cap = taskFixRoundCap(board, task);
+  if (cap > 0) task.fixRoundCap = Math.max(cap, used + 1);
 }
 
 /**
@@ -1427,6 +1487,26 @@ export function reopenAfterStop(board: TeamBoard, actor: Actor, taskId: string, 
 }
 
 /**
+ * A task REJECTED after its two tries, offered once more because the OWNER
+ * said so (the decision inbox, coding-team.ts `reopenTeam`): back to pending
+ * with one more try (`ownerReoffers`), its last review kept so its next worker
+ * reads why it was rejected. The owner's alone — nothing else moves a task out
+ * of `rejected`.
+ */
+export function reofferRejected(board: TeamBoard, actor: Actor, taskId: string): TeamTask {
+  if (actor.kind !== "owner") throw new BoardAccessError(actor, "owner_reopen", `Only the owner offers a rejected task once more; ${describeActor(actor)} may not.`);
+  const task = requireTask(board, taskId);
+  if (task.status !== "rejected") throw new Error(`Task ${taskId} is ${task.status}; only a task rejected after its tries is offered once more.`);
+  const now = Date.now();
+  task.ownerReoffers = (task.ownerReoffers ?? 0) + 1;
+  task.status = "pending";
+  task.assigned_to = null;
+  task.updated_at = now;
+  append(board, { ts: now, actor, type: "task", task_id: taskId, message: `Task ${taskId} offered once more by the owner after its tries` });
+  return task;
+}
+
+/**
  * A task's acceptance record, replaced: the list its worker drafted, copied
  * on when that worker settled, or what its reviewer or checker found. The
  * system's alone — the orchestrator writes what a run answered, as it does a
@@ -1566,7 +1646,7 @@ export function postMessage(
   return from;
 }
 
-export function setTeamStatus(board: TeamBoard, actor: Actor, status: TeamStatus, note?: string): void {
+export function setTeamStatus(board: TeamBoard, actor: Actor, status: TeamStatus, note?: string, opts: { capAnswer?: boolean } = {}): void {
   if (status === "stopped" && actor.kind !== "owner" && actor.kind !== "system") {
     throw new BoardAccessError(actor, "stop", `Only the owner stops a team; ${describeActor(actor)} may not.`);
   }
@@ -1577,8 +1657,10 @@ export function setTeamStatus(board: TeamBoard, actor: Actor, status: TeamStatus
   // board: an orchestrator step that was awaiting something when the stop
   // landed — the team branch, a worker's start — must not write the team back
   // to `working`, which kept it holding the box with nobody working, or to
-  // `failed`, which the assistant reads as "start a fresh run".
-  if (board.status === "stopped" && status !== "stopped") return;
+  // `failed`, which the assistant reads as "start a fresh run". The one way
+  // back is the owner's answer to a stop the fix-round CAP made (`capAnswer`,
+  // coding-team.ts reopenTeam), never to the owner's own Stop.
+  if (board.status === "stopped" && status !== "stopped" && !(capAnswer(actor, opts))) return;
   const now = Date.now();
   board.status = status;
   if (status === "failed" && note) board.error = note;
@@ -1589,6 +1671,11 @@ export function setTeamStatus(board: TeamBoard, actor: Actor, status: TeamStatus
     delete board.slotWaits;
   }
   append(board, { ts: now, actor, type: "team_status", message: `Team → ${status}${note ? `: ${firstLine(note)}` : ""}` });
+}
+
+/** Whether a status change is the owner's answer to a fix-round cap stop. */
+function capAnswer(actor: Actor, opts: { capAnswer?: boolean }): boolean {
+  return actor.kind === "owner" && opts.capAnswer === true;
 }
 
 // ─── Queries ─────────────────────────────────────────────────────────────────

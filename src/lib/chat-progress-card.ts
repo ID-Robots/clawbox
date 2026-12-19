@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_MARKDOWN_CHARS } from "@/lib/progress-card-markdown";
 import { retryWhileAgentStarting } from "@/lib/chat-gateway-starting";
-import { boxAge, type BoxAgeUnit } from "@/lib/box-clock";
+import { boxAge, formatBoxTime, type BoxAgeUnit } from "@/lib/box-clock";
 import { uuid } from "@/lib/chat-history-cache";
 
 /**
@@ -203,8 +203,184 @@ export function progressCardCurrentStep(card: Pick<ProgressCard, "steps">): Prog
   return card.steps.find((s) => s.status === "in_progress") ?? card.steps.find((s) => s.status === "pending") ?? null;
 }
 
-export function progressCardCounts(card: Pick<ProgressCard, "steps">): { done: number; total: number } {
-  return { done: card.steps.filter((s) => s.status === "completed").length, total: card.steps.length };
+/**
+ * Done over total, and how many are blocked on the owner: the steps that say
+ * "Waiting for you:", or the step in progress when only the note says it.
+ */
+export function progressCardCounts(card: Pick<ProgressCard, "steps"> & { markdown?: string }): { done: number; total: number; blocked: number } {
+  const waitingSteps = card.steps.filter((s) => progressStepWaitingFor(s) !== null).length;
+  const noteWaits = waitingSteps === 0 && card.steps.some((s) => s.status === "in_progress") && progressCardWaitingFor(card) !== null;
+  return {
+    done: card.steps.filter((s) => s.status === "completed").length,
+    total: card.steps.length,
+    blocked: noteWaits ? 1 : waitingSteps,
+  };
+}
+
+// ── Waiting for the owner (TASK-3662 b) ──────────────────────────────────────
+//
+// The gateway's plan knows three statuses and no "blocked", so the agent says
+// a step waits for the owner in its words: a step, or a line of the note, that
+// begins "Waiting for you:" (Clawbox.md tells the OpenClaw agent so). Such a
+// step is blocked, not in progress: no spinner, counted apart, and what it
+// waits for is shown at the top of the card.
+
+const WAITING_RE = /^waiting (?:for|on) you\s*[:—–-]\s*(\S.*)$/i;
+
+/** What an unfinished step waits for the owner to do, or null when it is not waiting. */
+export function progressStepWaitingFor(step: ProgressCardStep): string | null {
+  if (step.status === "completed") return null;
+  return WAITING_RE.exec(step.step.trim())?.[1]?.trim() ?? null;
+}
+
+/**
+ * What the card waits for the owner to do — the first waiting step, else the
+ * first line of the note that says so (a Markdown list mark, quote or bold
+ * around the words is allowed) — or null.
+ */
+export function progressCardWaitingFor(card: Pick<ProgressCard, "steps"> & { markdown?: string }): string | null {
+  for (const step of card.steps) {
+    const what = progressStepWaitingFor(step);
+    if (what) return what;
+  }
+  for (const raw of (card.markdown ?? "").split("\n")) {
+    // List marks (bullets, numbers, a task box), quotes and bold around the words.
+    const line = raw.trim().replace(/^(?:(?:[>*+-]|\d{1,3}[.)])\s*)+(?:\[[ xX]?\]\s*)?/, "").replace(/^(?:\*\*|__)(.*?)(?:\*\*|__)/, "$1").trim();
+    const what = WAITING_RE.exec(line)?.[1]?.replace(/(?:\*\*|__)/g, "").trim();
+    if (what) return what;
+  }
+  return null;
+}
+
+// ── A card nobody is moving (TASK-3662 a) ────────────────────────────────────
+//
+// Only the agent's own turns write the card, so a plan whose work went on in
+// follow-up sessions, automations or coding runs can sit on "step 1, in
+// progress" for hours. A card whose step in progress was last written longer
+// ago than the owner's setting is STALE: drawn without a spinner, with the
+// time it was last written, and the chat asks the session for one refresh.
+
+/** The preference that sets how old a step in progress may get before the card counts as stale. */
+export const PROGRESS_CARD_STALE_PREF = "ui_chat_progress_stale_minutes";
+export const DEFAULT_PROGRESS_CARD_STALE_MINUTES = 20;
+const MAX_PROGRESS_CARD_STALE_MINUTES = 7 * 24 * 60;
+
+/** The setting's minutes: a whole number from 1 to a week, else the default. */
+export function parseProgressCardStaleMinutes(raw: unknown): number {
+  const n = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+  return Number.isInteger(n) && n >= 1 && n <= MAX_PROGRESS_CARD_STALE_MINUTES ? n : DEFAULT_PROGRESS_CARD_STALE_MINUTES;
+}
+
+/**
+ * Whether the card is stale: it has a step in progress that does not wait
+ * for the owner (the step itself says "Waiting for you:", or only the note
+ * does), and was last written `staleMinutes` or more ago on the box's clock.
+ * A card with no time is never called stale.
+ */
+export function isProgressCardStale(
+  card: Pick<ProgressCard, "steps" | "updatedAt"> & { markdown?: string },
+  now: number,
+  staleMinutes: number = DEFAULT_PROGRESS_CARD_STALE_MINUTES,
+): boolean {
+  if (card.updatedAt === null) return false;
+  // A step in progress that waits for the owner — in its own words, or through the note when no
+  // step says so (progressCardCounts' rule) — is blocked, not being worked on: nothing to chase.
+  const noteWaits = !card.steps.some((s) => progressStepWaitingFor(s) !== null) && progressCardWaitingFor(card) !== null;
+  if (!card.steps.some((s) => s.status === "in_progress" && progressStepWaitingFor(s) === null && !noteWaits)) return false;
+  return now - card.updatedAt >= staleMinutes * 60_000;
+}
+
+/** "16:51" for a time earlier today, the date and time for an older one. */
+export function formatProgressCardSince(updatedAt: number, now: number, locale?: string): string {
+  const at = new Date(updatedAt);
+  if (Number.isNaN(at.getTime())) return "—";
+  if (at.toDateString() !== new Date(now).toDateString()) return formatBoxTime(updatedAt, locale);
+  try {
+    return at.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  }
+}
+
+let staleMinutesRead: Promise<number> | null = null;
+
+let staleMinutesKnown: number | null = null;
+
+/**
+ * The owner's stale-minutes setting, read once per page: null until it has
+ * been read — no card is called stale (nor asked to refresh) on a guess —
+ * then the setting, or the default when it is unset or cannot be read.
+ */
+export function useProgressCardStaleMinutes(): number | null {
+  const [minutes, setMinutes] = useState<number | null>(staleMinutesKnown);
+  useEffect(() => {
+    let live = true;
+    staleMinutesRead ??= fetch(`/setup-api/preferences?keys=${PROGRESS_CARD_STALE_PREF}`)
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`preferences answered ${res.status}`))))
+      .then((data: unknown) => (staleMinutesKnown = parseProgressCardStaleMinutes(isRecord(data) ? data[PROGRESS_CARD_STALE_PREF] : undefined)))
+      .catch(() => {
+        // Not kept: the next card to mount asks again rather than living on a guess.
+        staleMinutesRead = null;
+        return DEFAULT_PROGRESS_CARD_STALE_MINUTES;
+      });
+    void staleMinutesRead.then((n) => {
+      if (live) setMinutes(n);
+    });
+    return () => { live = false; };
+  }, []);
+  return minutes;
+}
+
+/** Where the chat remembers the stale cards it has already asked to refresh, across reloads and both chat surfaces. */
+export const PROGRESS_CARD_AUTO_REFRESHED_KEY = "clawbox-chat-progress-auto-refreshed";
+
+/** What this page has claimed, for storage that cannot keep it. */
+const claimedThisPage = new Set<string>();
+
+/** Forget the page's own memory of the setting and the claims (tests). */
+export function _resetProgressCardStalenessForTests(): void {
+  claimedThisPage.clear();
+  staleMinutesRead = null;
+  staleMinutesKnown = null;
+}
+
+/** The one write of a session's card a stale refresh is asked for. */
+function autoRefreshMark(card: Pick<ProgressCard, "revision" | "updatedAt">): string {
+  return `${card.revision}@${card.updatedAt ?? 0}`;
+}
+
+/**
+ * Claim the one automatic refresh this stale card gets: true the first time
+ * for a given write of the card (its revision and time), false after — in
+ * this tab, after a reload and in the other chat surface — so a card nobody
+ * answers is asked about once, never in a loop. A newer write is a new card
+ * and may be asked about once more when it, too, goes stale. Unreadable
+ * storage still claims once per page.
+ */
+export function claimProgressCardAutoRefresh(
+  card: Pick<ProgressCard, "sessionKey" | "revision" | "updatedAt">,
+  storage: Pick<Storage, "getItem" | "setItem"> | null | undefined = safeLocalStorage(),
+): boolean {
+  const key = progressCardDismissKey(card);
+  const mark = autoRefreshMark(card);
+  let all: Record<string, string> = {};
+  try {
+    const raw: unknown = JSON.parse(storage?.getItem(PROGRESS_CARD_AUTO_REFRESHED_KEY) ?? "{}");
+    if (isRecord(raw)) for (const [k, v] of Object.entries(raw)) if (typeof v === "string") all[k] = v;
+  } catch {
+    all = {};
+  }
+  if (all[key] === mark || claimedThisPage.has(`${key}\n${mark}`)) return false;
+  claimedThisPage.add(`${key}\n${mark}`);
+  delete all[key];
+  all[key] = mark;
+  const kept = Object.fromEntries(Object.entries(all).slice(-MAX_PROGRESS_CARD_DISMISSALS));
+  try {
+    storage?.setItem(PROGRESS_CARD_AUTO_REFRESHED_KEY, JSON.stringify(kept));
+  } catch {
+    /* storage unavailable — the page's own memory still allows one */
+  }
+  return true;
 }
 
 export type ProgressCardAgeUnit = BoxAgeUnit;

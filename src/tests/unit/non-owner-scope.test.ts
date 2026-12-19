@@ -133,6 +133,8 @@ describe("nonOwnerVerdict — what stays the owner's", () => {
     ["DELETE", "/setup-api/hermes/oauth/cancel"],
     ["POST", "/setup-api/local-ai"],
     ["POST", "/setup-api/local-ai/exclusive"],
+    // Revoking an app's key to the local AI (TASK-3509).
+    ["POST", "/setup-api/local-ai/app-keys"],
     ["POST", "/setup-api/local-models"],
     ["POST", "/setup-api/ollama/pull"],
     ["DELETE", "/setup-api/llamacpp/models"],
@@ -165,9 +167,12 @@ describe("nonOwnerVerdict — what stays the owner's", () => {
       "/setup-api/local-ai/llamacpp/v1/chat/completions",
       "/setup-api/local-ai/ollama/api/chat",
       "/setup-api/local-ai/embed/v1/embeddings",
+      // A web app on their desktop asking for its key to the local AI (TASK-3509).
+      "/setup-api/local-ai/app-keys/issue",
     ]) {
       expect(verdict(url, "POST")).toBe("allow");
     }
+    expect(verdict("/setup-api/local-ai/app-keys", "GET")).toBe("allow");
   });
 
   it("the gateway token: refuses the Control UI page that carries it", () => {
@@ -239,7 +244,8 @@ describe("the desktop apps that stay the owner's", () => {
   it("are the harnesses' own consoles, System Update and ClawBox Vault — every other built-in app is every signed-in user's", () => {
     // System Update: updating the box is the owner's on every box (TASK-2435).
     // ClawBox Vault: the owner's passwords (TASK-2524).
-    expect(OWNER_ONLY_APP_IDS).toEqual(["openclaw", "hermes", "system_update", "vault"]);
+    // Live activity: every run on the box, with Stop (TASK-3702).
+    expect(OWNER_ONLY_APP_IDS).toEqual(["openclaw", "hermes", "system_update", "vault", "live-activity"]);
     const ids = apps.map((a) => a.id);
     for (const id of OWNER_ONLY_APP_IDS) expect(ids, id).toContain(id);
     // Their standalone pages are the owner's too.
@@ -356,7 +362,7 @@ describe("nonOwnerVerdict — the owner shares OpenClaw with every user", () => 
 
   it("hides Hermes (and System Update, and ClawBox Vault) from a non-owner's desktop while OpenClaw is shared", () => {
     expect(ownerOnlyAppIds(false)).toEqual(OWNER_ONLY_APP_IDS);
-    expect(ownerOnlyAppIds(true)).toEqual(["hermes", "system_update", "vault"]);
+    expect(ownerOnlyAppIds(true)).toEqual(["hermes", "system_update", "vault", "live-activity"]);
   });
 
   it("shares only on a literal true", () => {

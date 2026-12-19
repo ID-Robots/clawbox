@@ -780,3 +780,100 @@ describe("bringing the desktop's app servers back at boot", () => {
     expect(started).toEqual(["hello-app"]);
   });
 });
+
+describe("the box's local AI in the start command's environment (TASK-3509)", () => {
+  // Writes down what it was started with, then serves like SERVER_JS.
+  const ENV_SERVER_JS = `
+const http = require("http");
+const fs = require("fs");
+fs.writeFileSync("server.pid", String(process.pid));
+fs.writeFileSync("ai-env.json", JSON.stringify({ base: process.env.CLAWBOX_AI_BASE_URL ?? null, key: process.env.CLAWBOX_AI_KEY ?? null }));
+http.createServer((_q, r) => r.end("ok")).listen(Number(process.env.PORT), "127.0.0.1");
+`;
+
+  async function startAndRead(): Promise<{ base: string | null; key: string | null }> {
+    fs.writeFileSync(path.join(project, "server-env.js"), ENV_SERVER_JS);
+    const outcome = await start.startServerApp({ id: "hello-app", directory: project, manifest: manifestFor(await freePort(), "node server-env.js"), searchPath, noScope: true });
+    expect(outcome).toEqual({ ok: true });
+    return JSON.parse(fs.readFileSync(path.join(project, "ai-env.json"), "utf-8"));
+  }
+
+  it("carries the app's own key beside PORT, the same key the app gets at every start", async () => {
+    const seen = await startAndRead();
+    const keys = await import("@/lib/local-ai-app-keys");
+    expect(seen.base).toMatch(/^http:\/\/127\.0\.0\.1(:\d+)?\/setup-api\/local-ai\/apps\/v1$/);
+    expect(seen.key).toMatch(/^clawbox-app-[0-9a-f]{64}$/);
+    expect(await keys.issueAppKey("hello-app")).toBe(seen.key);
+    expect(await keys.verifyAppKey(seen.key)).toMatchObject({ ok: true, record: { app: "hello-app" } });
+  });
+
+  it("carries neither once the owner revoked the app's key, and the app still starts", async () => {
+    const keys = await import("@/lib/local-ai-app-keys");
+    await keys.issueAppKey("hello-app");
+    await keys.revokeAppKey("hello-app");
+    expect(await startAndRead()).toEqual({ base: null, key: null });
+  });
+
+  it("retires the key every failed start handed out, without turning the app off", async () => {
+    // Writes down the key it was handed, then exits before listening.
+    fs.writeFileSync(path.join(project, "fail-env.js"), `require("fs").writeFileSync("handed.json", JSON.stringify({ key: process.env.CLAWBOX_AI_KEY ?? null })); process.exit(3);`);
+    const failedStart = async () => {
+      const outcome = await start.registerOrStartServerApp({ id: "hello-app", directory: project, manifest: manifestFor(await freePort(), "node fail-env.js"), searchPath, noScope: true });
+      expect(outcome).toMatchObject({ ok: false, reason: "not_listening" });
+      return JSON.parse(fs.readFileSync(path.join(project, "handed.json"), "utf-8")).key as string;
+    };
+    const keys = await import("@/lib/local-ai-app-keys");
+
+    // The first start, and the retry after it: each one's key opens nothing.
+    const first = await failedStart();
+    expect(first).toMatch(/^clawbox-app-[0-9a-f]{64}$/);
+    const second = await failedStart();
+    expect(second).toMatch(/^clawbox-app-[0-9a-f]{64}$/);
+    expect(second).not.toBe(first);
+    expect(await keys.verifyAppKey(first)).toEqual({ ok: false, reason: "unknown" });
+    expect(await keys.verifyAppKey(second)).toEqual({ ok: false, reason: "unknown" });
+
+    // Not revoked: the start that comes up gets a key of its own, and it works.
+    const seen = await startAndRead();
+    expect([first, second]).not.toContain(seen.key);
+    expect(await keys.verifyAppKey(seen.key)).toMatchObject({ ok: true, record: { app: "hello-app", revokedAt: null } });
+  });
+
+  it("retires the key a failed start at boot was handed, and still logs the failure", async () => {
+    fs.writeFileSync(path.join(project, "fail-env.js"), `require("fs").writeFileSync("handed.json", JSON.stringify({ key: process.env.CLAWBOX_AI_KEY ?? null })); process.exit(3);`);
+    const dir = path.join(root, "data", "webapps", "hello-app");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ name: "hello-app", port: await freePort(), directory: project, start: "node fail-env.js" }));
+    const keys = await import("@/lib/local-ai-app-keys");
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const started = await start.restartServerAppsAtBoot({
+        webappsDir: path.join(root, "data", "webapps"),
+        start: (input) => start.startServerApp({ ...input, noScope: true }),
+      });
+      expect(started).toEqual([]);
+      expect(errors).toHaveBeenCalledWith(expect.stringMatching(/^\[app-boot\] hello-app did not come back: /));
+    } finally {
+      errors.mockRestore();
+    }
+    const handed = JSON.parse(fs.readFileSync(path.join(project, "handed.json"), "utf-8")).key as string;
+    expect(handed).toMatch(/^clawbox-app-[0-9a-f]{64}$/);
+    expect(await keys.verifyAppKey(handed)).toEqual({ ok: false, reason: "unknown" });
+    // Retired, not revoked: the next start gets a key that works.
+    expect(await keys.verifyAppKey(await keys.issueAppKey("hello-app"))).toMatchObject({ ok: true, record: { revokedAt: null } });
+  });
+
+  it("retires nothing when the start failed before its command was handed a key: the running server keeps its key", async () => {
+    // The app's server is up on its port, with its key.
+    const running = await startAndRead();
+    // A register on another port whose start fails at its dependency install.
+    const tools = path.join(base, "tools");
+    fs.mkdirSync(tools, { recursive: true });
+    fs.writeFileSync(path.join(tools, "bun"), "#!/bin/sh\necho 'error: install failed' >&2\nexit 1\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(project, "package.json"), JSON.stringify({ name: "hello-app", dependencies: { leftpad: "1.0.0" } }));
+    const keys = await import("@/lib/local-ai-app-keys");
+    const outcome = await start.registerOrStartServerApp({ id: "hello-app", directory: project, manifest: manifestFor(await freePort(), "node server-env.js"), searchPath: `${tools}:${searchPath}`, noScope: true });
+    expect(outcome).toMatchObject({ ok: false, reason: "not_listening" });
+    expect(await keys.verifyAppKey(running.key)).toMatchObject({ ok: true, record: { app: "hello-app" } });
+  });
+});

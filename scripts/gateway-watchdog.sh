@@ -670,7 +670,7 @@ if not isinstance(runs, list):
 # Every status a run record can carry (RUN_STATUSES, src/lib/coding-agent-status.ts).
 # A record without one of them, or without its start time, is not one this can
 # call inactive.
-RUN_STATUSES = ("running", "completed", "failed", "stopped", "paused", "draft", "gave_up", "queued")
+RUN_STATUSES = ("running", "completed", "failed", "stopped", "paused", "draft", "gave_up", "queued", "finishing")
 for r in runs:
     if not isinstance(r, dict) or r.get("status") not in RUN_STATUSES \
             or ms(r.get("startedAt"), "the Coding Agent run list") is None:

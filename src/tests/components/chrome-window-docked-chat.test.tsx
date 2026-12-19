@@ -218,3 +218,32 @@ describe("a window beside a docked chat", () => {
     expect(el.style.width).toBe("800px");
   });
 });
+
+describe("a window beside a chat docked to the LEFT (TASK-3648)", () => {
+  it("fills the desktop from the chat's edge when maximized", () => {
+    render(
+      <ChromeWindow title="Terminal" appId="terminal" isActive zIndex={100} onClose={() => {}} onFocus={() => {}} onMinimize={() => {}} leftInset={INSET}>
+        <div>body</div>
+      </ChromeWindow>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "window.maximize" }));
+    const el = screen.getByTestId("chrome-window-terminal");
+    expect(el.style.left).toBe(`${INSET}px`);
+    expect(el.style.width).toBe(`calc(100% - ${INSET}px)`);
+  });
+
+  it("is opened in the strip beside the chat, fitted to it, never under the panel", () => {
+    const inset = 858 + DESKTOP_GAP;
+    render(
+      <ChromeWindow title="Files" appId="files" defaultWidth={1090} defaultHeight={640} isActive zIndex={100} onClose={() => {}} onFocus={() => {}} onMinimize={() => {}} leftInset={inset}>
+        <div>body</div>
+      </ChromeWindow>,
+    );
+    const el = screen.getByTestId("chrome-window-files");
+    const width = parseFloat(el.style.width);
+    const left = parseFloat(el.style.left);
+    expect(width).toBe(W - inset - DESKTOP_GAP * 2);
+    expect(left).toBeGreaterThanOrEqual(inset + DESKTOP_GAP);
+    expect(left + width).toBeLessThanOrEqual(W - DESKTOP_GAP);
+  });
+});

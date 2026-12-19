@@ -7,9 +7,11 @@ import * as kv from "@/lib/client-kv";
 import { useModalDialog } from "@/hooks/useModalDialog";
 import { useClawkeepShieldStatus } from "@/hooks/useClawkeepShieldStatus";
 import { attachWebappKvBridge } from "@/lib/webapp-kv-bridge";
+import { attachWebappAiBridge } from "@/lib/webapp-ai-bridge";
 import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
-import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp } from "@/lib/ui-events";
+import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
+import { CodingDecisionNotice, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
 import { OPEN_SYSTEM_SETTINGS, toastDetailForNotice } from "@/lib/notify-action";
 import { noteBoxClock } from "@/lib/box-clock";
 import { useAutoHide } from "@/lib/use-auto-hide";
@@ -31,6 +33,7 @@ import { useClawboxLogin } from "@/lib/use-clawbox-login";
 import TimezoneAdopter from "@/components/TimezoneAdopter";
 import type { StoreApp } from "@/components/AppStore";
 import WebappFrame from "@/components/WebappFrame";
+import Screensaver, { SCREENSAVER_DEFAULT_MINUTES, screensaverMinutes } from "@/components/Screensaver";
 import ChatPopup, { CHAT_PANEL_GAP } from "@/components/ChatPopup";
 import { onPopoutPress } from "@/components/PopoutWindow";
 import { noticeLayerZIndex, PHONE_WINDOW_LAYER } from "@/lib/notice-layer";
@@ -64,6 +67,7 @@ import { OWNER_ONLY_NOTICE, ownerOnlyAppIds } from "@/lib/non-owner-scope";
 import { desktopNoticePolicy, isOrgMember, orgHiddenAppIds } from "@/lib/org-mode";
 import { customWallpaperId, customWallpaperIndex, wallpaperIdAfterDelete } from "@/lib/custom-wallpapers";
 import { isShowableCustomWallpaper, readWallpaperFile, useUndecodableImage } from "@/lib/wallpaper-image";
+import LiveWallpaper, { coveredByMaximized } from "@/components/LiveWallpaper";
 import {
   brandingHarness,
   brandWallpaperId,
@@ -75,7 +79,7 @@ import {
 import { TOAST_EVENT } from "@/components/ToastHost";
 import { claimTrialPasswordPrompt, trialDesktopFirstRender } from "@/lib/trial-client";
 import { UPDATE_LOCK_HEADER, UPDATING_PAGE } from "@/lib/update-constants";
-import { readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst } from "@/lib/mobile-chat-first";
+import { chooseDeviceLayout, keptDesktopDockWidth, readChatFirstEnvironment, rememberPhoneChatClosed, shouldOpenChatFirst, tabletChatPanelWidth, type DeviceLayout } from "@/lib/mobile-chat-first";
 import { CHAT_MOBILE_BACK, MobileBackSuspended, runMobileBack, useMobileBackDepth } from "@/lib/mobile-back";
 import PhoneGestureLayer from "@/components/PhoneGestureLayer";
 import PhoneRecents, { phoneWindowRef } from "@/components/PhoneRecents";
@@ -168,6 +172,7 @@ const MemoryShardApp = dynamic(() => import("@/components/MemoryShardApp"), { ss
 const PrimeRadiantApp = dynamic(() => import("@/components/PrimeRadiantApp"), { ssr: false, loading: WindowLoading });
 const ScreenshotApp = dynamic(() => import("@/components/ScreenshotApp"), { ssr: false, loading: WindowLoading });
 const ClawdleApp = dynamic(() => import("@/components/ClawdleApp"), { ssr: false, loading: WindowLoading });
+const LiveActivityApp = dynamic(() => import("@/components/LiveActivityApp"), { ssr: false, loading: WindowLoading });
 const SystemUpdateApp = dynamic(() => import("@/components/SystemUpdateApp"), { ssr: false, loading: WindowLoading });
 const VaultApp = dynamic(() => import("@/components/VaultApp"), { ssr: false, loading: WindowLoading });
 const TerminalTabs = dynamic(() => import("@/components/TerminalTabs"), { ssr: false, loading: WindowLoading });
@@ -649,6 +654,8 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
       return <VNCApp />;
     case "screenshot":
       return <ScreenshotApp />;
+    case "live_activity":
+      return <LiveActivityApp />;
     case "clawdle":
       // `meta` names the canvas (`canvasId`) and `mode: "mini"` the small
       // live view, whose expand control closes it for a full window.
@@ -720,6 +727,7 @@ interface DesktopWindowProps {
   title: string;
   isActive: boolean;
   rightInset: number;
+  leftInset: number;
   settingsUi?: UISettings;
   installedApps?: string[];
   actions: WindowActions;
@@ -734,7 +742,7 @@ interface DesktopWindowProps {
  * on every desktop render, and every ChromeWindow removed and re-added its
  * window listeners for each one.
  */
-const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, rightInset, settingsUi, installedApps, actions }: DesktopWindowProps) {
+const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, rightInset, leftInset, settingsUi, installedApps, actions }: DesktopWindowProps) {
   const id = win.id;
   const onClose = useCallback(() => actions.close(id), [actions, id]);
   const onFocus = useCallback(() => actions.focus(id), [actions, id]);
@@ -779,6 +787,7 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, r
       onGeometryChange={onGeometryChange}
       minimized={win.minimized}
       rightInset={rightInset}
+      leftInset={leftInset}
       maximizeSignal={win.maximizeNonce}
       windowId={id}
       initialMaximized={win.maximized}
@@ -788,6 +797,54 @@ const DesktopWindow = memo(function DesktopWindow({ win, app, title, isActive, r
     >
       {content}
     </ChromeWindow>
+  );
+});
+
+/** A chat tab opened in a window of its own (TASK-3648). */
+interface ChatTabWindowEntry {
+  session: string;
+  title: string;
+  at: { x: number; y: number } | null;
+  zIndex: number;
+}
+
+/**
+ * One chat tab in a window of its own: the chat itself, bound to that tab's
+ * session (ChatPopup's `windowSession`). Memoized with its callbacks bound to
+ * the session once, the way DesktopWindow is, so a desktop render does not
+ * re-render every conversation on screen.
+ */
+const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, terminal, onOpenSettingsSection, onRaise, onClose, rightInset, leftInset }: {
+  entry: ChatTabWindowEntry;
+  chatUser: string | null;
+  orgMember: boolean;
+  terminal: boolean;
+  onOpenSettingsSection: (section: "ai" | "localAi") => void;
+  onRaise: (session: string) => void;
+  onClose: (session: string) => void;
+  /** The docked chat's strip, which a window snapped to an edge stays clear of. */
+  rightInset: number;
+  leftInset: number;
+}) {
+  const { session } = entry;
+  const focus = useCallback(() => onRaise(session), [onRaise, session]);
+  const close = useCallback(() => onClose(session), [onClose, session]);
+  return (
+    <ChatPopup
+      isOpen
+      onClose={close}
+      onFocus={focus}
+      chatUser={chatUser}
+      orgMember={orgMember}
+      terminal={terminal}
+      onOpenSettingsSection={onOpenSettingsSection}
+      floatingZIndex={entry.zIndex}
+      windowSession={session}
+      windowTitle={entry.title}
+      windowAt={entry.at}
+      rightInset={rightInset}
+      leftInset={leftInset}
+    />
   );
 });
 
@@ -1178,6 +1235,10 @@ function ChromeDesktopInner() {
   // the appearance write below leaves the key out, so the default never
   // becomes the owner's saved value.
   const [wpOpacity, setWpOpacity] = useState<number | null>(null);
+  // The live wallpaper's app id (`wp_live`, src/components/LiveWallpaper.tsx);
+  // "" is off. Null while the box holds none — off, and never written, so an
+  // existing box stays off until the owner picks one.
+  const [liveWallpaper, setLiveWallpaper] = useState<string | null>(null);
   // ─── Unified SQLite load on mount ───
   const prefsLoaded = useRef(false);
   // The ids a shed removed from the saved list during this load, or null when
@@ -1229,6 +1290,7 @@ function ChromeDesktopInner() {
           const opacity = parseInt(String(data.wp_opacity), 10);
           if (Number.isFinite(opacity)) setWpOpacity(opacity);
         }
+        if (typeof data.wp_live === "string") setLiveWallpaper(data.wp_live);
         // Installed apps
         if (Array.isArray(data.installed_apps)) setInstalledApps(data.installed_apps as string[]);
         if (data.installed_meta && typeof data.installed_meta === "object") setInstalledMeta(data.installed_meta as Record<string, InstalledMeta>);
@@ -1285,6 +1347,9 @@ function ChromeDesktopInner() {
         // route brings a box's old `desktop_open_windows` back once.
         // Mascot
         if (data.ui_mascot_hidden) setMascotHidden(true);
+        // Screensaver: Off unless the box names an app.
+        if (typeof data.ui_screensaver_app === "string" && data.ui_screensaver_app) setScreensaverAppId(data.ui_screensaver_app);
+        setScreensaverIdleMinutes(screensaverMinutes(data.ui_screensaver_minutes));
         // Chat panel dock state — a docked side panel is a deliberate layout so
         // we still restore it. The FLOATING chat popup, however, must never
         // auto-open on load: it should appear only when the user taps the crab.
@@ -1296,6 +1361,7 @@ function ChromeDesktopInner() {
         // every way back — off the left edge. The viewport is read here rather
         // than from `isMobile`, whose resize effect may not have run yet when
         // this answer lands.
+        if (data.ui_chat_dock_side === "left") setChatDockSide("left");
         const phone = typeof window !== "undefined" && window.innerWidth < 768;
         dockWidthRef.current = Number(data.ui_chat_panel_width) || 0;
         if (!phone && data.ui_chat_panel_width && Number(data.ui_chat_panel_width) > 0) {
@@ -1579,6 +1645,8 @@ function ChromeDesktopInner() {
   // ─── Chat (mascot click toggles chat popup) ───
   const [chatOpen, setChatOpen] = useState(false);
   const [chatPanelWidth, setChatPanelWidth] = useState(0);
+  // The edge the chat docks to (TASK-3648), remembered as `ui_chat_dock_side`.
+  const [chatDockSide, setChatDockSide] = useState<"left" | "right">("right");
   const [mascotX, setMascotX] = useState(85);
   const handleChatPanelModeChange = useCallback((panelWidth: number) => setChatPanelWidth(panelWidth), []);
   // Stable, so the memo() on ChatPopup and on the Mascot holds: written inline
@@ -1618,6 +1686,47 @@ function ChromeDesktopInner() {
     nextZIndexRef.current = next + 1;
     setChatZIndex(next);
     setNextZIndex(next + 1);
+  }, []);
+
+  // ─── Chat tabs in windows of their own (TASK-3648) ───
+  //
+  // Each is the chat again, bound to one tab's session, and floats among the
+  // windows on the same focus counter as the chat. Closing one closes only the
+  // window: the tab stays on the chat's strip, which is also what a reload
+  // brings back. The list is mirrored in a ref, the way the chat's own layer
+  // is, so a press inside a window that is already on top does not spin the
+  // counter and re-render the desktop.
+  const [chatWindows, setChatWindows] = useState<ChatTabWindowEntry[]>([]);
+  const chatWindowsRef = useRef<ChatTabWindowEntry[]>([]);
+  const raiseChatWindow = useCallback((session: string) => {
+    const next = nextZIndexRef.current;
+    if (!chatWindowsRef.current.some((w) => w.session === session && w.zIndex !== next - 1)) return;
+    nextZIndexRef.current = next + 1;
+    setNextZIndex(next + 1);
+    chatWindowsRef.current = chatWindowsRef.current.map((w) => (w.session === session ? { ...w, zIndex: next } : w));
+    setChatWindows(chatWindowsRef.current);
+  }, []);
+  const openChatWindow = useCallback((session: string, title: string, at: { x: number; y: number } | null) => {
+    // A tab that already has its window gets that window to the front.
+    if (chatWindowsRef.current.some((w) => w.session === session)) {
+      raiseChatWindow(session);
+      return;
+    }
+    // Cascaded off a window the chat already opened at the same spot, so the
+    // new one does not land exactly over it.
+    let place = at;
+    while (place && chatWindowsRef.current.some((w) => w.at?.x === place?.x && w.at?.y === place?.y)) {
+      place = { x: place.x + 32, y: place.y + 32 };
+    }
+    const next = nextZIndexRef.current;
+    nextZIndexRef.current = next + 1;
+    setNextZIndex(next + 1);
+    chatWindowsRef.current = [...chatWindowsRef.current, { session, title, at: place, zIndex: next }];
+    setChatWindows(chatWindowsRef.current);
+  }, [raiseChatWindow]);
+  const closeChatWindow = useCallback((session: string) => {
+    chatWindowsRef.current = chatWindowsRef.current.filter((w) => w.session !== session);
+    setChatWindows(chatWindowsRef.current);
   }, []);
 
   // ─── Where the top-right notice column stands among them ───
@@ -1733,6 +1842,12 @@ function ChromeDesktopInner() {
     window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message } }));
   }, [t, setupChecked, setupRequired]);
 
+  // ─── Screensaver (TASK-3677) ───
+  // The installed app it shows — null is Off, which is also every box that
+  // never chose one — and after how many idle minutes.
+  const [screensaverAppId, setScreensaverAppId] = useState<string | null>(null);
+  const [screensaverIdleMinutes, setScreensaverIdleMinutes] = useState(SCREENSAVER_DEFAULT_MINUTES);
+
   // ─── Mascot visibility ───
   const [mascotHidden, setMascotHidden] = useState(false);
   useEffect(() => {
@@ -1751,10 +1866,15 @@ function ChromeDesktopInner() {
   // window vertically left the icons laid out for the old height.
   // `portrait` and `pageRows`: the phone held upright draws its home screen as
   // pages of `pageRows` rows (TASK-3386, src/lib/phone-home-pages.ts).
-  const [gridDims, setGridDims] = useState({ cols: 10, cellW: 100, mobile: false, rowsPerColumn: 6, portrait: false, pageRows: 6 });
+  // `tabletChat`: the tablet layout's docked chat width (TASK-3705,
+  // `chooseDeviceLayout`), 0 on the phone and the desktop.
+  const [gridDims, setGridDims] = useState({ cols: 10, cellW: 100, mobile: false, rowsPerColumn: 6, portrait: false, pageRows: 6, tabletChat: 0 });
   // The kiosk bar's room above the icons, and a trial box's banner's (0 without either).
   const kioskIconReserve = kioskBarInset + trialBannerInset;
   useEffect(() => {
+    // The pointer is half of the tablet's rule: a convertible that loses its
+    // keyboard becomes one without a resize.
+    const coarse = typeof window.matchMedia === "function" ? window.matchMedia("(pointer: coarse)") : null;
     const update = () => {
       // The icons live on the main monitor (the viewport with one screen).
       const area = mainScreen();
@@ -1765,18 +1885,33 @@ function ChromeDesktopInner() {
       const rowsPerColumn = Math.max(1, Math.floor((area.height - TASKBAR_RESERVE - kioskIconReserve) / CELL_H));
       const portrait = isPhonePortrait(w, area.height);
       const pageRows = phonePageRows(area.height, PHONE_HOME_TOP_PX + kioskIconReserve, CELL_H);
+      const tabletChat = chooseDeviceLayout({ width: w, coarsePointer: coarse?.matches === true }) === "tablet" ? tabletChatPanelWidth(w) : 0;
       setGridDims((prev) =>
-        prev.cols === cols && prev.cellW === cellW && prev.mobile === w < 768 && prev.rowsPerColumn === rowsPerColumn && prev.portrait === portrait && prev.pageRows === pageRows
+        prev.cols === cols && prev.cellW === cellW && prev.mobile === w < 768 && prev.rowsPerColumn === rowsPerColumn && prev.portrait === portrait && prev.pageRows === pageRows && prev.tabletChat === tabletChat
           ? prev
-          : { cols, cellW, mobile: w < 768, rowsPerColumn, portrait, pageRows },
+          : { cols, cellW, mobile: w < 768, rowsPerColumn, portrait, pageRows, tabletChat },
       );
     };
     update();
     window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
+    coarse?.addEventListener?.("change", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      coarse?.removeEventListener?.("change", update);
+    };
   }, [kioskIconReserve, deskScreens]);
   const GRID_COLS = gridDims.cols;
   const isMobile = gridDims.mobile;
+  // The tablet (TASK-3705): this desktop, with the chat docked beside it at
+  // `tabletChatWidth` while it is open, and finger-sized targets (globals.css).
+  const tabletChatWidth = gridDims.tabletChat;
+  const isTablet = tabletChatWidth > 0;
+  // Read by the dock-width write, which a layout change alone must not run.
+  const deviceLayout: DeviceLayout = isMobile ? "phone" : isTablet ? "tablet" : "desktop";
+  const deviceLayoutRef = useRef(deviceLayout);
+  useLayoutEffect(() => {
+    deviceLayoutRef.current = deviceLayout;
+  }, [deviceLayout]);
   // The phone held upright (TASK-3386): its home screen is every app, on pages.
   const phonePortrait = isMobile && gridDims.portrait;
   const phonePageRowCount = gridDims.pageRows;
@@ -1816,7 +1951,14 @@ function ChromeDesktopInner() {
   // width.
   // Over a row of monitors the strip is the width the chat is DRAWN at, held to
   // the main monitor (`dockedChatWidth`); the owner's width is what persists.
-  const chatPanelInset = !isMobile && chatPanelWidth > 0 ? dockedChatWidth(chatPanelWidth, deskScreens !== null) + CHAT_PANEL_GAP : 0;
+  // A TABLET's strip is its layout's: the chat's width while it is open,
+  // whatever the owner's own dock says (ChatPopup's `tabletPanelWidth`).
+  const chatPanelInset = isTablet
+    ? (chatOpen ? tabletChatWidth + CHAT_PANEL_GAP : 0)
+    : !isMobile && chatPanelWidth > 0 ? dockedChatWidth(chatPanelWidth, deskScreens !== null) + CHAT_PANEL_GAP : 0;
+  // Reserved on the side the chat is docked to (TASK-3648).
+  const chatRightInset = chatDockSide === "left" ? 0 : chatPanelInset;
+  const chatLeftInset = chatDockSide === "left" ? chatPanelInset : 0;
   const [iconPositions, setIconPositions] = useState<IconLayout>({});
   const [draggingIcon, setDraggingIcon] = useState<string | null>(null);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
@@ -1855,6 +1997,12 @@ function ChromeDesktopInner() {
       "appearance",
     );
   }, [wallpaperId, wpFit, wpBgColor, wpOpacity, savePreferences]);
+  // `wp_live` on its own, only when it changes: inside the appearance write a
+  // tab holding a stale choice would send it back with an unrelated change
+  // (opacity) and turn a wallpaper another tab switched Off on again.
+  useEffect(() => {
+    if (liveWallpaper !== null) savePreferences({ wp_live: liveWallpaper });
+  }, [liveWallpaper, savePreferences]);
   useEffect(() => {
     // The shed's version rides along with the list it changed, in ONE write:
     // a second effect on the same dependency would cost a second POST on every
@@ -1890,16 +2038,25 @@ function ChromeDesktopInner() {
   useEffect(() => { savePreferences({ pinned_apps: pinnedOverrides }); }, [pinnedOverrides, savePreferences]);
   useEffect(() => { savePreferences({ icon_grid: iconPositions }); }, [iconPositions, savePreferences]);
   useEffect(() => { savePreferences({ ui_mascot_hidden: mascotHidden ? 1 : 0 }); }, [mascotHidden, savePreferences]);
+  // "" is Off. A box that never chose keeps the defaults, so nothing is written for it.
+  // One key per write: a delay change must not carry this tab's app over another tab's Off.
+  useEffect(() => { savePreferences({ ui_screensaver_app: screensaverAppId ?? "" }); }, [screensaverAppId, savePreferences]);
+  useEffect(() => { savePreferences({ ui_screensaver_minutes: screensaverIdleMinutes }); }, [screensaverIdleMinutes, savePreferences]);
   // The dock width the desktop restores is the last one the chat had while it
   // was OPEN. ChatPopup leaves panel mode whenever it closes — the X, Escape, a
   // tap on the crab — and reports a width of 0 on the way out; persisting that
   // zero threw the docked layout away, so the panel came back on one reload and
   // was gone on the next. Closing a docked chat is not undocking it. A 0 while
   // the chat is OPEN is the dock button, and that one is saved.
+  // Not on a TABLET or a PHONE (TASK-3705, `keptDesktopDockWidth`): a chat
+  // opened there — after a desktop dock was closed, `chatPanelWidth` 0 —
+  // keeps the owner's desktop width as it was. The layout is read through a
+  // ref, so a layout change alone (a rotation, a resize) writes nothing.
   useEffect(() => {
-    if (chatOpen) dockWidthRef.current = chatPanelWidth || 0;
+    dockWidthRef.current = keptDesktopDockWidth(dockWidthRef.current, { chatOpen, layout: deviceLayoutRef.current, panelWidth: chatPanelWidth });
     savePreferences({ ui_chat_panel_width: dockWidthRef.current, ui_chat_open: chatOpen ? 1 : 0 });
   }, [chatPanelWidth, chatOpen, savePreferences]);
+  useEffect(() => { savePreferences({ ui_chat_dock_side: chatDockSide }); }, [chatDockSide, savePreferences]);
 
   // ─── Marquee selection ───
   // Lazy, so a render does not build a Set only to throw it away.
@@ -3270,6 +3427,22 @@ function ChromeDesktopInner() {
   );
   useAutoHide(codingNoticeKeys, dismissCodingNotice);
 
+  /**
+   * Entries of the decision inbox waiting on the owner (src/lib/coding-decisions.ts),
+   * one card per entry, newest first: its choices as buttons and Open. A card
+   * leaves when the entry closes — here, in the app, in a chat — and on its
+   * own after a while like every other card: the inbox keeps the entry.
+   */
+  const [decisionNotices, setDecisionNotices] = useState<DecisionNoticeView[]>([]);
+  const dismissDecisionNotice = useCallback((id: string) => {
+    setDecisionNotices(prev => prev.filter(n => n.decisionId !== id));
+  }, []);
+  const decisionNoticeKeys = useMemo(
+    () => (noticesHeld ? [] : decisionNotices.map(n => n.decisionId)),
+    [decisionNotices, noticesHeld],
+  );
+  useAutoHide(decisionNoticeKeys, dismissDecisionNotice);
+
 
   // The owner-notice ring: `ui:pending-actions` holds an array of
   // { id, ts, ...action }, newest last, written through pushPendingAction()
@@ -3353,6 +3526,21 @@ function ChromeDesktopInner() {
           ));
         }
         notifyCodingTeamChanged();
+      } else if (action.type === "coding_decision" && typeof action.decisionId === "string") {
+        // An entry of the decision inbox opened or closed
+        // (src/lib/coding-decision-notify.ts): opened is a card with its
+        // choices, deduped by entry; closed takes the card away. Either way
+        // an open Coding Agent window re-reads its inbox.
+        const decisionId = action.decisionId;
+        const notice = action.phase === "opened" ? readDecisionNotice(action) : null;
+        if (notice) {
+          setDecisionNotices(prev => (
+            prev.some(n => n.decisionId === notice.decisionId) ? prev : [notice, ...prev].slice(0, 3)
+          ));
+        } else if (action.phase === "closed") {
+          setDecisionNotices(prev => prev.filter(n => n.decisionId !== decisionId));
+        }
+        notifyCodingDecisionChanged();
       } else if (action.type === "register_webapp" && typeof action.appId === "string" && action.name && action.url) {
         const appId = action.appId;
         setInstalledApps(prev => prev.includes(appId) ? prev : [...prev, appId]);
@@ -3472,9 +3660,12 @@ function ChromeDesktopInner() {
               const id = typeof action.id === "string" ? action.id : "";
               const ts = typeof action.ts === "number" ? action.ts : 0;
               if (!id || ts < lastSeenTs || ts < freshFrom) continue;
-              present.add(id);
-              if (seen.has(id)) continue;
-              seen.add(id);
+              // A decision's notice is written again under the SAME id when the
+              // entry closes (or opens again): each write is news once.
+              const seenKey = action.type === "coding_decision" ? `${id}@${ts}` : id;
+              present.add(seenKey);
+              if (seen.has(seenKey)) continue;
+              seen.add(seenKey);
               if (ts > newest) newest = ts;
               handle(action);
             }
@@ -3497,6 +3688,8 @@ function ChromeDesktopInner() {
 
   // Answers the KV requests framed webapps post — see src/lib/webapp-kv-bridge.ts.
   useEffect(() => attachWebappKvBridge(), []);
+  // Hands a framed webapp its key to the box's local AI — src/lib/webapp-ai-bridge.ts.
+  useEffect(() => attachWebappAiBridge(), []);
 
   // Surfaces a corner card when ClawBox or OpenClaw has a newer release.
   // Dismissals persist per exact target-version pair via SQLite so the user
@@ -3920,6 +4113,26 @@ function ChromeDesktopInner() {
 
   const pinnedApps = allApps.filter((a) => isAppPinned(a.id));
 
+  // What a live wallpaper can be: an installed app with a `webappUrl`, as the
+  // launcher lists them (`allApps` holds them by its visibility rules). A
+  // saved id whose app is gone draws nothing and reads as Off.
+  const liveWallpaperApps = useMemo(
+    () => allApps.flatMap((a) => (a.type === "webapp" && a.url && a.id.startsWith("installed-")
+      ? [{ id: a.id.slice("installed-".length), name: a.name, url: a.url }]
+      : [])),
+    [allApps],
+  );
+  const liveWallpaperApp = (liveWallpaper && liveWallpaperApps.find((a) => a.id === liveWallpaper)) || null;
+  // What the screensaver can show: the installed apps that have a page.
+  const screensaverApps = useMemo(
+    () => installedApps
+      .filter((id) => !!installedMeta[id]?.webappUrl)
+      .map((id) => ({ id, name: installedMeta[id].name || id })),
+    [installedApps, installedMeta],
+  );
+  // The chosen app while it is still one of them; uninstalled is Off.
+  const screensaverApp = screensaverApps.find((a) => a.id === screensaverAppId) ?? null;
+
   // The desktop's appearance as Settings shows and changes it, as ONE value per
   // change of it. Handed to Settings windows only (see DesktopWindow): built
   // inline on every desktop render, it was a new object each time, and the
@@ -3939,6 +4152,16 @@ function ChromeDesktopInner() {
     onWpBgColorChange: setWpBgColor,
     onWpOpacityChange: setWpOpacity,
     onMascotToggle: setMascotHidden,
+    liveWallpaperId: liveWallpaperApp?.id ?? "",
+    liveWallpaperApps,
+    onLiveWallpaperChange: setLiveWallpaper,
+    screensaver: {
+      appId: screensaverApp?.id ?? null,
+      minutes: screensaverIdleMinutes,
+      apps: screensaverApps,
+      onAppChange: setScreensaverAppId,
+      onMinutesChange: setScreensaverIdleMinutes,
+    },
     onWallpaperUpload: () => wallpaperInputRef.current?.click(),
     onCustomWallpaperDelete: (idx: number) => {
       // Same as the upload above: outside the updater, and off the
@@ -3968,7 +4191,7 @@ function ChromeDesktopInner() {
       if (wallpaperId === null) return;
       setWallpaperId(wallpaperIdAfterDelete(wallpaperId, idx, before, persistableFallbackWallpaperId));
     },
-  }), [renderedWallpaperId, wpFit, wpBgColor, paintedWpOpacity, mascotHidden, wallpapers, customWallpapers, storeCustomWallpapers, wallpaperId, persistableFallbackWallpaperId]);
+  }), [renderedWallpaperId, wpFit, wpBgColor, paintedWpOpacity, mascotHidden, screensaverApp, screensaverIdleMinutes, screensaverApps, wallpapers, customWallpapers, storeCustomWallpapers, wallpaperId, persistableFallbackWallpaperId, liveWallpaperApp, liveWallpaperApps, setLiveWallpaper]);
 
   // The desktop's side of every window, one value for the page's life — every
   // member is a callback with one identity — so a window's memo (DesktopWindow,
@@ -4125,6 +4348,7 @@ function ChromeDesktopInner() {
     || offerNoticeUp
     || pairingRequests.length > 0
     || codingNotices.length > 0
+    || decisionNotices.length > 0
     || backgroundTasks.tasks.length > 0,
   );
   // A bubble arriving raises the column — and so does a background task
@@ -4137,6 +4361,7 @@ function ChromeDesktopInner() {
       updateAvailable && !updateNoticeHidden ? "update" : "",
       offerNoticeUp ? "offer" : "",
       ...codingNotices.map((notice) => `coding:${notice.id}`),
+      ...decisionNotices.map((notice) => `decision:${notice.decisionId}`),
       ...pairingRequests.map((req) => `pairing:${req.code || req.id}`),
       ...backgroundTasks.tasks.map((task) => `task:${task.id}:${task.state}`),
     ].filter(Boolean).join("\n")
@@ -4460,6 +4685,18 @@ function ChromeDesktopInner() {
             );
           })}
 
+          {/* An entry of the decision inbox: what is asked, its choices
+              (answered from here) and Open, which lands on the app's inbox. */}
+          {decisionNotices.map((notice) => (
+            <CodingDecisionNotice
+              key={notice.decisionId}
+              notice={notice}
+              onAnswered={(id) => { dismissDecisionNotice(id); notifyCodingDecisionChanged(); }}
+              onOpen={(id) => { handoffCodingDecision(id); openApp("coding"); dismissDecisionNotice(id); }}
+              onDismiss={dismissDecisionNotice}
+            />
+          ))}
+
           {pairingRequests.map((req) => {
             const label = req.name || req.id || "A Telegram user";
             const code = req.code || "";
@@ -4518,6 +4755,15 @@ function ChromeDesktopInner() {
       </div>
       {/* Desktop wallpaper background (see `wallpaperLayers`). */}
       {wallpaperLayers}
+      {/* The live wallpaper, over the picture and under everything else: gone
+          while maximized windows (on a phone: any window) cover the desktop. */}
+      <LiveWallpaper
+        url={liveWallpaperApp?.url ?? null}
+        covered={isMobile ? phoneWindow !== null : coveredByMaximized(openWindows.filter((w) => allApps.some((a) => a.id === w.appId)), deskScreens)}
+        opacity={paintedWpOpacity}
+        bgColor={wpBgColor}
+        title={t("settings.liveWallpaper")}
+      />
       {/* Hidden file input for wallpaper upload */}
       <input ref={wallpaperInputRef} type="file" accept="image/*" className="hidden" onChange={handleWallpaperUpload} />
       {/* Desktop icon grid — draggable + right-click surface */}
@@ -4763,7 +5009,7 @@ function ChromeDesktopInner() {
           mascotX for a frame right after opening, flashing the popup to the wrong
           corner before it settled. */}
       {!isMobile && ownerApis && (
-        <Mascot frozen={chatOpen} rightInset={chatPanelInset} onTap={handleMascotTap} />
+        <Mascot frozen={chatOpen} rightInset={chatRightInset} leftInset={chatLeftInset} onTap={handleMascotTap} />
       )}
       {/* Mounted once /users/me has said who is signed in: the chat is that
           person's own — their main conversation, their tabs, their cached
@@ -4780,13 +5026,33 @@ function ChromeDesktopInner() {
           onOpenSettingsSection={openSettingsSection}
           onPanelModeChange={handleChatPanelModeChange}
           initialPanelWidth={chatPanelWidth}
+          dockSide={chatDockSide}
+          onDockSideChange={setChatDockSide}
           floatingZIndex={chatZIndex}
           onFocus={raiseChat}
           mascotX={mascotHidden ? 85 : mascotX}
           trayMode={mascotHidden}
           mobile={isMobile}
+          tabletPanelWidth={isTablet ? tabletChatWidth : undefined}
+          onOpenInWindow={openChatWindow}
+          onTabGone={closeChatWindow}
         />
       )}
+      {/* Chat tabs in windows of their own — a desktop's: a phone shows one screen at a time. */}
+      {ownerApis && settledSessionUser !== undefined && !isMobile && chatWindows.map((entry) => (
+        <ChatTabWindow
+          key={entry.session}
+          entry={entry}
+          chatUser={chatUser}
+          orgMember={orgMember}
+          terminal={terminalAvailable}
+          onOpenSettingsSection={openSettingsSection}
+          onRaise={raiseChatWindow}
+          onClose={closeChatWindow}
+          rightInset={chatRightInset}
+          leftInset={chatLeftInset}
+        />
+      ))}
 
       {/* Windows — mobile: fullscreen, desktop: ChromeWindow */}
       {isMobile ? (
@@ -4860,7 +5126,8 @@ function ChromeDesktopInner() {
               app={app}
               title={resolveAppName(app)}
               isActive={win.id === activeWindowId}
-              rightInset={chatPanelInset}
+              rightInset={chatRightInset}
+              leftInset={chatLeftInset}
               settingsUi={app.type === "settings" ? settingsUi : undefined}
               installedApps={app.type === "store" ? installedApps : undefined}
               actions={windowActions}
@@ -5276,6 +5543,13 @@ function ChromeDesktopInner() {
           </div>
         );
       })()}
+
+      <Screensaver
+        appId={screensaverApp?.id ?? null}
+        url={screensaverApp ? installedMeta[screensaverApp.id]?.webappUrl ?? null : null}
+        name={screensaverApp?.name ?? ""}
+        minutes={screensaverIdleMinutes}
+      />
     </div>
   );
 }

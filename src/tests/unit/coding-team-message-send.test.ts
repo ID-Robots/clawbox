@@ -189,7 +189,7 @@ describe("the three ways a message goes", () => {
     runner.queueRunMessage.mockReturnValueOnce({ run: {}, delivered: false });
     const sent = await team.sendTeamMessage({ teamId: id, fromRunId: a, role: "worker", to: "sibling", toRunId: b, text: "I need your checkout total() first — what does it return?" });
     expect(runner.queueRunMessage).toHaveBeenCalledTimes(1);
-    expect(runner.queueRunMessage).toHaveBeenCalledWith(b, `[from worker ${a}] I need your checkout total() first — what does it return?`);
+    expect(runner.queueRunMessage).toHaveBeenCalledWith(b, `[from worker ${a}] I need your checkout total() first — what does it return?`, { fromTeammate: true });
     expect(sent).toMatchObject({ to: "sibling", toRunId: b, delivered: false });
     expect(messagesOf(id).at(-1)).toMatchObject({ actor: { kind: "worker", id: a }, task_id: "t1", payload: { from: a, to: "sibling", toRunId: b } });
     expect(runner.noteTeamMessageSent).toHaveBeenCalledWith(a, `Team message to ${b}: I need your checkout total() first — what does it return?`);

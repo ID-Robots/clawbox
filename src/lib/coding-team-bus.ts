@@ -37,6 +37,7 @@ import {
   reopenAfterStop,
   reopenForCi,
   reopenForFinalReview,
+  reofferRejected,
   retireTask,
   reviewTask,
   closeRejected,
@@ -71,6 +72,8 @@ export type TeamMessage =
   | { type: "final_reopen"; task_id: string; notes: string }
   /** The team stopped a worker held past its budget: the system re-offers the task once (reopenAfterStop). */
   | { type: "budget_reopen"; task_id: string; notes: string }
+  /** The owner offers a task rejected after its tries once more (reofferRejected), an answer in the decision inbox. */
+  | { type: "owner_reopen"; task_id: string }
   /** The system records where the team's pull request stands (recordTeamPr). */
   | { type: "pr"; pr: TeamPr; note: string }
   /** The system replaces a task's acceptance record — a drafted list copied on, a reviewer's or checker's results (setTaskAcceptance). */
@@ -145,6 +148,9 @@ export function validateMessage(m: unknown): string | null {
       if (typeof msg.task_id !== "string" || !TASK_ID.test(msg.task_id)) return "A re-offer after a stop needs a task_id.";
       if (typeof msg.notes !== "string" || !msg.notes.trim()) return "A re-offer after a stop needs the why as its notes.";
       return null;
+    case "owner_reopen":
+      if (typeof msg.task_id !== "string" || !TASK_ID.test(msg.task_id)) return "The owner's re-offer needs a task_id.";
+      return null;
     case "pr": {
       const pr = msg.pr as Record<string, unknown> | undefined;
       if (!pr || typeof pr !== "object" || typeof pr.number !== "number" || !Number.isInteger(pr.number) || pr.number <= 0) return "A pull request record needs its number.";
@@ -204,7 +210,12 @@ export function validateMessage(m: unknown): string | null {
 export class TeamBus {
   private readonly subscribers = new Set<Subscriber>();
 
-  constructor(private readonly board: TeamBoard) {}
+  /**
+   * `persist: false` — the messages change the board in memory only, and the
+   * caller writes it once (coding-team.ts `reopenTeam`: an answer's changes
+   * and the team's return to work are one write, or none).
+   */
+  constructor(private readonly board: TeamBoard, private readonly opts: { persist?: boolean } = {}) {}
 
   subscribe(fn: Subscriber): () => void {
     this.subscribers.add(fn);
@@ -249,6 +260,7 @@ export class TeamBus {
         case "ci_reopen": task = reopenForCi(this.board, actor, message.task_id, message.notes); break;
         case "final_reopen": task = reopenForFinalReview(this.board, actor, message.task_id, message.notes); break;
         case "budget_reopen": task = reopenAfterStop(this.board, actor, message.task_id, message.notes); break;
+        case "owner_reopen": task = reofferRejected(this.board, actor, message.task_id); break;
         case "pr": recordTeamPr(this.board, actor, message.pr, message.note); break;
         case "acceptance": task = setTaskAcceptance(this.board, actor, message.task_id, message.acceptance, message.note); break;
         case "final_review": recordFinalReview(this.board, actor, message.verdict, message.notes); break;
@@ -264,7 +276,7 @@ export class TeamBus {
       if (err instanceof Error) return this.refuse(actor, message, err.message);
       throw err;
     }
-    saveBoard(this.board);
+    if (this.opts.persist !== false) saveBoard(this.board);
     const delivered: Delivered = { ts: Date.now(), actor, message, task };
     for (const fn of this.subscribers) {
       try { fn(delivered, this.board); } catch { /* a subscriber's failure is its own */ }
@@ -298,7 +310,7 @@ export class TeamBus {
     } else {
       raiseAlert(this.board, { kind: "system" }, line, "task_id" in message ? message.task_id : undefined);
     }
-    saveBoard(this.board);
+    if (this.opts.persist !== false) saveBoard(this.board);
     throw new BoardAccessError(actor, message.type, reason);
   }
 }

@@ -36,7 +36,12 @@ import { getActiveHarness, type Harness } from "@/lib/harness";
 import { notifyHermesTelegramUser, readHermesApprovedUsers } from "@/lib/hermes-telegram";
 import { readTelegramAllowFrom } from "@/lib/openclaw-config";
 import { readActiveTelegramBot } from "@/lib/telegram-bot-identity";
-import { isTelegramBotToken, sendTelegramBotMessage } from "@/lib/telegram-owner-send";
+import {
+  isTelegramBotToken,
+  sendOwnerTelegramButtons,
+  sendTelegramBotMessage,
+  type TelegramCallbackButton,
+} from "@/lib/telegram-owner-send";
 
 /** Telegram's own limit is 4096; the templates never get near it. */
 const MAX_TELEGRAM_CHARS = 1_000;
@@ -139,6 +144,16 @@ export interface OwnerTelegramOptions {
    * default. See {@link pickTelegramRecipients}.
    */
   recipients?: readonly string[] | null;
+  /**
+   * One row of callback buttons under the message (a decision-inbox entry's
+   * choices). Sent through `sendOwnerTelegramButtons` — the Bot API with the
+   * harness's OWN token on both editions, because `hermes send` cannot carry
+   * buttons. A recipient the buttons do not reach is sent `fallbackText` (or
+   * the message) as plain text on the edition's usual path instead.
+   */
+  buttons?: readonly TelegramCallbackButton[];
+  /** The plain-text stand-in for a message with buttons; it says where to answer instead. */
+  fallbackText?: string;
 }
 
 /**
@@ -174,8 +189,10 @@ function recipientsFor(
  * Send `message` to the owner's approved Telegram users — or, with
  * `options.recipients`, to the owner's pick of them. `tag` names the caller in
  * the log (`[coding-agent] …`), so "no notice arrived" can be traced to the
- * feature that meant to send it. Resolves when every send has been tried;
- * rejects only on a fault outside the sends themselves.
+ * feature that meant to send it. With `options.buttons`, each recipient gets
+ * the message with them, or `options.fallbackText` in plain text where they
+ * could not be sent. Resolves when every send has been tried; rejects only on
+ * a fault outside the sends themselves.
  */
 export async function notifyOwnerTelegram(
   message: string,
@@ -184,9 +201,22 @@ export async function notifyOwnerTelegram(
 ): Promise<void> {
   const text = message.slice(0, MAX_TELEGRAM_CHARS);
   const picked = options.recipients;
+  const buttons = options.buttons?.length ? [...options.buttons] : null;
+  const plain = buttons && options.fallbackText ? options.fallbackText.slice(0, MAX_TELEGRAM_CHARS) : text;
   // WHICH EDITION FIRST, because the two have different credentials — and the
   // credential is the whole reason this branch exists.
   const harness = await getActiveHarness();
+  /**
+   * The message with its buttons, on the Bot API with this edition's own
+   * token; false when there are none to send or they did not arrive, and the
+   * caller's plain path then says it without them.
+   */
+  const sentWithButtons = async (id: string): Promise<boolean> => {
+    if (!buttons) return false;
+    if (await sendOwnerTelegramButtons(id, text, buttons, { harness })) return true;
+    console.info(`[${tag}] telegram notice with buttons to ${id} did not go through; sending it as plain text`);
+    return false;
+  };
 
   if (harness === "hermes") {
     // The bot is the HARNESS's. `hermes send` reads its own token from
@@ -212,7 +242,7 @@ export async function notifyOwnerTelegram(
       "no approved Telegram users on this device",
     );
     for (const id of ids) {
-      const ok = await notifyHermesTelegramUser(id, text);
+      const ok = (await sentWithButtons(id)) || (await notifyHermesTelegramUser(id, plain));
       if (ok) console.info(`[${tag}] telegram notice sent to ${id}`);
       else console.error(`[${tag}] telegram notice to ${id} was not delivered`);
     }
@@ -260,7 +290,7 @@ export async function notifyOwnerTelegram(
   for (const id of ids) {
     // The token guard, the request and its timeout are the shared sender's:
     // this leg and the email approval question post to the same bot.
-    const ok = await sendTelegramBotMessage(token, id, text);
+    const ok = (await sentWithButtons(id)) || (await sendTelegramBotMessage(token, id, plain));
     if (ok) console.info(`[${tag}] telegram notice sent to ${id}`);
     else console.error(`[${tag}] telegram notice to ${id} was not delivered`);
   }

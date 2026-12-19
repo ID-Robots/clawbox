@@ -27,7 +27,8 @@ export interface LocalAiLongChatOfferProps {
   pendingText?: string | null;
   /** A shorten is running: its button is spent. */
   shortening?: boolean;
-  onNewChat: () => void;
+  /** Absent where no new chat can be opened (a chat tab in a window of its own). */
+  onNewChat?: () => void;
   onShorten?: () => void;
   onDismiss: () => void;
 }
@@ -98,6 +99,7 @@ export default function LocalAiLongChatOffer({
         </button>
       </div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        {onNewChat && (
         <button
           type="button"
           onClick={onNewChat}
@@ -119,6 +121,7 @@ export default function LocalAiLongChatOffer({
             {t("localModels.longChat.recommended")}
           </span>
         </button>
+        )}
         {kind === "fit" && onShorten && (
           <button
             type="button"
