@@ -266,6 +266,20 @@ describe("withProofSection", () => {
     expect(withProofSection(body, section)).toBe(`${quoted}\n\n${section}`);
     expect(withProofSection(body, null)).toBe(quoted);
   });
+
+  it("matches only a begin marker on a line of its own, and never pairs one across another (CodeRabbit 4990274485)", () => {
+    const inline = `Our template mentions \`${PROOF_BEGIN}\` in a sentence.\n\nMore text the owner wrote.`;
+    const body = `${inline}\n\n${PROOF_BEGIN}\nold\n${PROOF_END}`;
+    expect(withProofSection(body, section)).toBe(`${inline}\n\n${section}`);
+    expect(withProofSection(body, null)).toBe(inline);
+    // A begin marker quoted on a line of its own before the block: the block opens at the one nearest its end.
+    const quotedLine = `Example:\n\n${PROOF_BEGIN}\n\nText between.`;
+    const twoOpeners = `${quotedLine}\n\n${PROOF_BEGIN}\nold\n${PROOF_END}\n\nAfter.`;
+    expect(withProofSection(twoOpeners, section)).toBe(`${quotedLine}\n\n${section}\n\nAfter.`);
+    expect(withProofSection(twoOpeners, null)).toBe(`${quotedLine}\n\nAfter.`);
+    // Line endings as a body may come back from GitHub.
+    expect(withProofSection(`Body.\r\n\r\n${PROOF_BEGIN}\r\nold\r\n${PROOF_END}`, null)).toBe("Body.");
+  });
 });
 
 describe("a project's settings", () => {

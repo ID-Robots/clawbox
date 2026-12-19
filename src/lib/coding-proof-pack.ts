@@ -611,11 +611,24 @@ export function publicProofSection(pack: ProofPack, mode: ProofPublishMode, opts
   return lines.join("\n");
 }
 
+/** The begin marker as publicProofSection writes it: a line of its own. One quoted in a sentence is text. */
+const PROOF_BEGIN_LINE = new RegExp(`^${PROOF_BEGIN}\\r?$`, "gm");
+
 /** A body with its proof block replaced by `section` — added at the end when it has none, taken out for null. */
 export function withProofSection(body: string, section: string | null): string {
-  const start = body.indexOf(PROOF_BEGIN);
-  // The end AFTER the begin: an end marker quoted earlier in the body is text.
-  const end = start === -1 ? -1 : body.indexOf(PROOF_END, start + PROOF_BEGIN.length);
+  let start = -1;
+  let end = -1;
+  const openers = [...body.matchAll(PROOF_BEGIN_LINE)].map((m) => m.index);
+  for (let i = 0; i < openers.length; i += 1) {
+    // The end AFTER the begin: an end marker quoted earlier in the body is text.
+    const close = body.indexOf(PROOF_END, openers[i] + PROOF_BEGIN.length);
+    if (close === -1) break;
+    // Never across another begin: the one nearest its end opens the block.
+    if (i + 1 < openers.length && openers[i + 1] < close) continue;
+    start = openers[i];
+    end = close;
+    break;
+  }
   if (start !== -1 && end !== -1) {
     const before = body.slice(0, start).replace(/\s+$/, "");
     const after = body.slice(end + PROOF_END.length).replace(/^\s+/, "");
