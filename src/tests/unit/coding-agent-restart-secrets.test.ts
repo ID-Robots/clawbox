@@ -306,6 +306,28 @@ describe("a web server restart under a live builder", () => {
     expect(turns("checker")).toBe(0);
     expect(done.acceptance?.state).toBe("unchecked");
   });
+
+  it("fails closed for a record with no scopes on it (from before they were kept) whose project entry was removed since: the box's entry of that name never stands in", async () => {
+    await withSecrets(false);
+    const secrets = await import("@/lib/project-secrets");
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: "box-wide-deploy-token-0011223344", scope: secrets.BOX_SCOPE, inject: true });
+    hold("builder", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const holds = (r: DiskRun) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1;
+    await leftOnDisk(started.id, holds);
+    await secrets.deleteSecret({ name: "DEPLOY_TOKEN", scope: "site" });
+    const left = await leftOnDisk(started.id, holds);
+    left.runs = left.runs.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => k !== "secretScopes")) as DiskRun);
+
+    await restart(left, started.id);
+    expect(lib.getRun(started.id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    await printsThenEnds(started.id, [init("sess-builder"), said(`I put ${STORED} in token.txt`), result(`Done. The deploy token is ${STORED}.`)]);
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/the rest of its output was not read/);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
 });
 
 describe("a web server restart under a live checker", () => {

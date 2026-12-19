@@ -789,6 +789,17 @@ describe("a run's values read back after a web server restart (TASK-3663)", () =
     expect(back.env).toEqual({ BOX_WIDE: "box-scope-value-long-enough" });
   });
 
+  it("for a record with no scopes on it (from before they were kept), reads a run in a project back from that project's own entries only: a box entry never stands in", async () => {
+    const resolved = await store.resolveSecretsForRun({ project: "shop", runId: "run-a" });
+    const since = Date.now();
+    await later();
+    expect((await store.readRunSecretsBack({ project: "shop", runId: "run-a", names: resolved.names, since })).env).toEqual({ STRIPE_KEY: "shop-level-stripe-key-value" });
+    await store.deleteSecret({ name: "STRIPE_KEY", scope: "shop" });
+    const back = await store.readRunSecretsBack({ project: "shop", runId: "run-a", names: resolved.names, since });
+    expect(back.missing.sort()).toEqual(["BOX_WIDE", "STRIPE_KEY"]);
+    expect(back.env).toEqual({});
+  });
+
   it("does not guess at a value saved again since the run started, nor at a name with no entry, nor when the store cannot be read", async () => {
     const resolved = await store.resolveSecretsForRun({ project: null, runId: "run-a" });
     const since = Date.now();

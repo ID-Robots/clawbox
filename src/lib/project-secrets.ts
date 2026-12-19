@@ -860,6 +860,8 @@ export interface RunSecretsReadBack {
  *  - an entry it can have come from saved, ticked or un-ticked after `since`
  *    (the run's start): the run may hold another value, or another entry;
  *  - a dated copy that ran out after `since`: whether it was handed is unknown;
+ *  - on a record that keeps no scopes, of a run in a project: any value but
+ *    that project's own entry — the box's may stand where one removed since was;
  *  - no entry it can have come from, or one this box cannot open.
  * A store that cannot be read answers every name missing. Never throws.
  */
@@ -905,6 +907,10 @@ export async function readRunSecretsBack(run: {
       if (expiry !== undefined && expiry <= now) continue;
       taken = entry;
     }
+    // No scope on the record (one from before they were kept) for a run in a
+    // project: the box's entry cannot tell that the project's own, removed
+    // since, is what the run holds. Fails closed.
+    if (from === undefined && project && taken?.scope !== project) certain = false;
     const value = certain && taken ? open(taken, k) : null;
     if (value === null || !taken) {
       out.missing.push(name);
