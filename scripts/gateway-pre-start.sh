@@ -2810,12 +2810,20 @@ if _codex_refs or agents_models:
 # gateway start so updated devices re-secure themselves without needing
 # a bot-token reconfigure or factory reset. No-op on already-safe configs.
 #
-# Discord gets the same treatment for the same reason, with one difference:
-# ClawBox now writes `channels.discord.allowFrom` itself, holding ONLY the
+# Discord gets the same treatment for the same reason, with two differences.
+#
+# First, ClawBox now writes `channels.discord.allowFrom` itself, holding ONLY the
 # numeric ids of the servers' owners (setDiscordToken/setDiscordAccess), so the
 # person who connected the bot can DM it without a pairing code. Those specific
-# ids survive; "*", names and every other shape are still stripped, and
-# dmPolicy is still removed so the pairing default stands for everyone else.
+# ids survive; "*", names and every other shape are still stripped.
+#
+# Second, `channels.discord.dmPolicy: "allowlist"` can be an INTENTIONAL, owned
+# value rather than inherited drift. When the owner picks the allowlist over the
+# pairing default (ClawBox never writes it), deleting it on every boot undid
+# that choice at each start, and an owner who re-applies it fought the boot over
+# the same key. So a discord `allowlist` is preserved here;
+# legacy "open", "pairing" and any other shape are still removed, which keeps
+# older devices self-securing.
 channels = cfg.get("channels")
 if isinstance(channels, dict):
     for _channel_name in ("telegram", "discord"):
@@ -2823,8 +2831,10 @@ if isinstance(channels, dict):
         if not isinstance(_channel, dict):
             continue
         if "dmPolicy" in _channel:
-            del _channel["dmPolicy"]
-            changed = True
+            _owned_allowlist = _channel_name == "discord" and _channel.get("dmPolicy") == "allowlist"
+            if not _owned_allowlist:
+                del _channel["dmPolicy"]
+                changed = True
         if "allowFrom" in _channel:
             _kept = []
             if _channel_name == "discord" and isinstance(_channel["allowFrom"], list):
@@ -2838,6 +2848,17 @@ if isinstance(channels, dict):
             elif _kept != _channel["allowFrom"]:
                 _channel["allowFrom"] = _kept
                 changed = True
+        # An allowlist policy with no senders is not a secure default, it is a
+        # broken one: OpenClaw treats it as a config problem and drops every
+        # inbound DM, so the box reads "channel active" while nothing arrives and
+        # no pairing prompt is ever offered. Sanitation above can empty the list
+        # on its own (only numeric ids survive), so the preserved discord
+        # allowlist has to be conditional on the list it depends on: drop the
+        # policy when it has nothing left to allow, and fall back to the pairing
+        # default, which at least reaches the owner.
+        if _channel.get("dmPolicy") == "allowlist" and not _channel.get("allowFrom"):
+            del _channel["dmPolicy"]
+            changed = True
         # Config-validity migration: a bot set up on an older OpenClaw can carry
         # a channels.<name>.groupPolicy value the current schema no longer
         # accepts (allowed: open, disabled, allowlist). One invalid value makes
@@ -8804,6 +8825,89 @@ update_owns_box() {
   grep -Eq '"update_in_progress"[[:space:]]*:[[:space:]]*true' "$store" && return 0
   grep -Eq '"update_needs_continuation"[[:space:]]*:[[:space:]]*"[^"]+"' "$store"
 }
+# --- rebuild the memory index while nothing owns it -------------------------
+# A write that changes the embedding identity leaves the existing index foreign
+# and search fail-closed, and the rebuild needs exclusive offline state: it can
+# only run here, in ExecStartPre, before the gateway starts. The detached
+# post-start helper can never own it — it tried three times on 2026-12-05,
+# failed three times, and left the marker set for a hand-run sudo rebuild.
+# A few minutes of slower boot, once, beats a box whose memory search answers
+# nothing until someone notices. TimeoutStartSec is raised by drop-in 30-memory-reindex.conf.
+MEMORY_STATE="$CLAWBOX_ROOT/data/local-embeddings.state"
+MEMORY_REINDEX_LOG="$CLAWBOX_ROOT/data/memory-reindex.log"
+if [ -f "$MEMORY_STATE" ] && ! update_owns_box && grep -Eq '^reindex_pending=1$' "$MEMORY_STATE"; then
+  # 25 min, not the unit's full 30: the rebuild is one step of a long ExecStartPre
+  # and systemd's TimeoutStartSec is the whole thing's budget, not this step's.
+  # At equal values systemd SIGKILLs the pre-start at the deadline before `timeout`
+  # can return 124 and let the run finish its warn-and-continue path, so a slow
+  # rebuild took the gateway down with it instead of leaving it up and
+  # fail-closed. The 5 minutes left over cover the rest of pre-start and the kill
+  # window.
+  # And never past what the unit really allows: a unit without the raise (an x64
+  # PC installed before it, whose updates do not rewrite the unit, or a Jetson
+  # whose drop-in step failed) still kills ExecStartPre at 600 s, and a rebuild
+  # bounded past that would die with it on every restart while the marker stays
+  # set. Under a minute left, the marker stays set for a start that has room.
+  _mr_unit_s=0
+  for _mr_t in $(systemctl show "${CLAWBOX_GATEWAY_UNIT:-clawbox-gateway.service}" -p TimeoutStartUSec --value 2>/dev/null); do
+    if [ "$_mr_t" = infinity ]; then _mr_unit_s=86400
+    elif [[ "$_mr_t" =~ ^([0-9]+)(h|min|s)$ ]]; then
+      case "${BASH_REMATCH[2]}" in h) _mr_mul=3600 ;; min) _mr_mul=60 ;; *) _mr_mul=1 ;; esac
+      _mr_unit_s=$(( _mr_unit_s + 10#${BASH_REMATCH[1]} * _mr_mul ))
+    fi
+  done
+  [ "$_mr_unit_s" -gt 0 ] || _mr_unit_s=600
+  "${CLAWBOX_ELAPSED:-:}"
+  _mr_budget=$(( _mr_unit_s - 300 - ${CLAWBOX_PRESTART_ELAPSED_S:-0} ))
+  [ "$_mr_budget" -le 1500 ] || _mr_budget=1500
+  # The marker is read, rebuilt and cleared only under the embeddings helper's
+  # own lock (ensure-local-embeddings.sh, fd 9 + flock -n). The helper sets it
+  # BEFORE it writes the new provider config and reads it again after: a clear
+  # from here in between rebuilds the old provider's index and tells the helper
+  # nothing is owed. Lock busy: the marker stays for a later start. The rebuild
+  # does not inherit fd 9, and the lock is let go before the helper is started
+  # below.
+  if [ "$_mr_budget" -lt 60 ]; then
+    echo "  memory index rebuild owed, but the gateway's ${_mr_unit_s}s start budget has no room for it; it stays pending for a later start"
+  elif ! { exec 9>>"$MEMORY_STATE.lock"; } 2>/dev/null || ! flock -n 9; then
+    echo "  memory index rebuild owed, but the local embeddings lock ($MEMORY_STATE.lock) is busy or cannot be taken; it stays pending for a later start"
+  elif ! grep -Eq '^reindex_pending=1$' "$MEMORY_STATE"; then
+    echo "  memory index rebuild no longer owed: it was rebuilt before this start took the lock"
+  # Only through the box's own embedder. The helper sets the marker BEFORE it
+  # writes the local settings and keeps it when that write fails or does not
+  # land, so a marker alone does not say what the config embeds with: a forced
+  # rebuild would send every note to whatever it names (an unset provider that
+  # resolves to a cloud one, or one the owner chose since). The helper itself
+  # answers (--check-only, its own read-back, of the file this rebuild reads);
+  # no answer is a no. Then nothing is rebuilt or counted and the marker stays.
+  elif ! OPENCLAW_CONFIG="$OPENCLAW_CONFIG" "$SCRIPT_DIR/ensure-local-embeddings.sh" --check-only </dev/null >/dev/null 2>&1 9>&-; then
+    echo "  memory index rebuild owed, but the memory-search settings are not on the local embedder yet; the embeddings helper finishes it"
+  # Two attempts that did not finish and a store that needs longer than the
+  # budget would cost every later start (reboot, Restart=always) the same wait,
+  # forever: from then on starts skip it. The count lives in the state file and
+  # is cleared by a successful rebuild. The helper's state_write rewrites that
+  # file whole, so every marker it sets drops the count: a new marker is owed
+  # two attempts of its own.
+  elif _mr_fails=$(sed -n 's/^reindex_prestart_failures=\([0-9]\{1,4\}\)$/\1/p' "$MEMORY_STATE" | head -1); [ "${_mr_fails:-0}" -ge 2 ]; then
+    echo "  memory index rebuild owed, but skipped: it did not finish in $_mr_fails earlier starts (failed, timed out or cut off). Memory search stays fail-closed until a rebuild succeeds. To rebuild by hand, stop the gateway and run as $(id -un 2>/dev/null || echo clawbox): env -u OPENCLAW_HOME OPENCLAW_CONFIG_PATH=$OPENCLAW_CONFIG OPENCLAW_STATE_DIR=$OPENCLAW_STATE_DIR $OPENCLAW_BIN memory index --force, then set reindex_pending=0 in $MEMORY_STATE; or delete its reindex_prestart_failures line and the next start tries again"
+  else
+    # Counted before it runs and cleared only by a success, so a start cut off
+    # mid-rebuild (a power cut or a stop during the long boot) counts as well.
+    # $a before the delete: the old count is often the last line, and d ends its cycle.
+    _mr_fails=$(( 10#${_mr_fails:-0} + 1 ))
+    sed -i -e "\$a reindex_prestart_failures=$_mr_fails" -e '/^reindex_prestart_failures=/d' "$MEMORY_STATE" 2>/dev/null \
+      || echo "  WARN: this rebuild attempt could not be counted in $MEMORY_STATE"
+    echo "  memory index rebuild owed: rebuilding before the gateway takes state (attempt $_mr_fails, up to ${_mr_budget}s, log: $MEMORY_REINDEX_LOG)"
+    if ! timeout -k 10 "$_mr_budget" "${OPENCLAW_RETRY:-/usr/bin/env}" "$OPENCLAW_BIN" memory index --force </dev/null >>"$MEMORY_REINDEX_LOG" 2>&1 9>&-; then
+      echo "  WARN: memory index rebuild failed (attempt $_mr_fails; after 2, later starts skip it); memory search stays fail-closed until a rebuild succeeds (log: $MEMORY_REINDEX_LOG)"
+    elif sed -i -e 's/^reindex_pending=.*/reindex_pending=0/' -e '/^reindex_prestart_failures=/d' "$MEMORY_STATE" 2>/dev/null; then
+      echo "  memory index rebuilt"
+    else
+      echo "  WARN: memory index rebuilt, but reindex_pending could not be cleared in $MEMORY_STATE; the next start rebuilds it again"
+    fi
+  fi
+  exec 9>&-
+fi
 LOCAL_EMBEDDINGS="$SCRIPT_DIR/ensure-local-embeddings.sh"
 LOCAL_EMBEDDINGS_LOG="$CLAWBOX_ROOT/data/local-embeddings.log"
 if update_owns_box; then

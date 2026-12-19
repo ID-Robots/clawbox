@@ -1949,6 +1949,61 @@ describe("updater", () => {
       }
     });
 
+    it.each([
+      ["30min", "completed"],
+      ["10min", "failed"],
+    ] as const)("waits for a pre-start as long as the unit's own start budget (%s) allows", async (budget, phase) => {
+      // A pending memory-index rebuild that began before this update claimed
+      // the box keeps the unit in `start-pre` for up to 25 min, under the 30
+      // min drop-in 30-memory-reindex.conf gives the start. A fixed 600 s wait
+      // failed the update 12 minutes into it; a 10-min unit still ends it there.
+      const realNow = performance.now.bind(performance);
+      let skewMs = 0;
+      const clock = vi.spyOn(performance, "now").mockImplementation(() => realNow() + skewMs);
+      try {
+        const preStart = { stdout: "start-pre\n", stderr: "" };
+        setupExecFileMock({
+          "show clawbox-gateway.service -p TimeoutStartUSec": { stdout: `${budget}\n`, stderr: "" },
+          "show clawbox-gateway.service -p SubState": preStart,
+          "clawbox-run-root-step.sh post_update": { stdout: "", stderr: "" },
+          ping: { stdout: "", stderr: "" },
+          systemctl: { stdout: "", stderr: "" },
+          openclaw: { stdout: "1.0.0", stderr: "" },
+        });
+        const answer = mockExecFile.getMockImplementation()!;
+        let preStartQueries = 0;
+        mockExecFile.mockImplementation(((cmd: string, args: string[], ...rest: unknown[]) => {
+          if (args.join(" ").includes("clawbox-gateway.service -p SubState")) {
+            preStartQueries += 1;
+            // Twelve minutes of the rebuild pass while the first answer is still `start-pre`.
+            if (preStartQueries === 1) skewMs += 12 * 60_000;
+            else preStart.stdout = "running\n";
+          }
+          return (answer as (...a: unknown[]) => unknown)(cmd, args, ...rest);
+        }) as unknown as typeof childProcess.execFile);
+
+        updater.resetUpdateState();
+        mockGet.mockResolvedValue(true);
+        expect(await updater.checkContinuation()).toBe(true);
+        await vi.waitFor(() => {
+          expect(["completed", "failed"]).toContain(updater.getUpdateState().phase);
+        });
+
+        const state = updater.getUpdateState();
+        expect(state.phase).toBe(phase);
+        const failed = state.steps.find((step) => step.status === "failed")?.error;
+        if (phase === "completed") {
+          expect(failed).toBeUndefined();
+          expect(preStartQueries).toBeGreaterThanOrEqual(2);
+        } else {
+          expect(failed).toMatch(/did not leave its pre-start/);
+          expect(preStartQueries).toBe(1);
+        }
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
     it("fails when an overrun post_update later settles with a systemd error result", async () => {
       const timeoutErr = Object.assign(new Error("Command failed"), { killed: true });
       setupExecFileMock({
