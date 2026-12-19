@@ -338,8 +338,14 @@ async function pathsNamedInTask(task: string): Promise<string[]> {
   }
   const found = new Set<string>();
   for (const raw of new Set(raws)) {
-    const candidate = resolve(raw).replace(/[.:!?]+$/, "");
-    const stat = await fs.promises.stat(/* turbopackIgnore: true */ candidate).catch(() => null);
+    // The path exactly as written first (`~/payroll!` is a file of that name); a sentence's closing
+    // punctuation (`~/Documents/payroll.xlsx.`) is left off only when no such path exists.
+    let candidate = resolve(raw);
+    let stat = await fs.promises.stat(/* turbopackIgnore: true */ candidate).catch(() => null);
+    if (!stat) {
+      candidate = candidate.replace(/[.:!?]+$/, "");
+      stat = await fs.promises.stat(/* turbopackIgnore: true */ candidate).catch(() => null);
+    }
     if (stat?.isFile() || stat?.isDirectory()) found.add(candidate);
   }
   return [...found];

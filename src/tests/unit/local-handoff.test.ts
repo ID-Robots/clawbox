@@ -548,6 +548,28 @@ describe("the owner's say before a local turn's files go to a cloud model (TASK-
     }
   });
 
+  it("asks for a file whose own name ends in punctuation, and still for one a sentence ends after", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "handoff-home-"));
+    const savedHome = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      fs.writeFileSync(path.join(home, "payroll!"), "id,name\n");
+      fs.mkdirSync(path.join(home, "Documents"));
+      fs.writeFileSync(path.join(home, "Documents", "payroll.xlsx"), "x");
+      const fresh = path.join(coding.base, "summary");
+      fs.mkdirSync(fresh);
+      for (const task of ["Chart ~/payroll! for me", "Summarise ~/Documents/payroll.xlsx."]) {
+        expect(await holdForOwner({ task, directory: fresh, provider: "clawbox-ai" }), task).toMatchObject({ code: "owner_confirm" });
+        await approval.resolvePowerApproval(approval.pendingPowerApproval()!.id, "coding_handoff", false);
+        delete (globalThis as typeof globalThis & { [key: symbol]: { deniedAt?: number } })[Symbol.for("clawbox.power-approval")].deniedAt;
+      }
+    } finally {
+      if (savedHome === undefined) delete process.env.HOME;
+      else process.env.HOME = savedHome;
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("looks a long one-line task's paths up in a bounded number of steps", async () => {
     const fresh = path.join(coding.base, "summary");
     fs.mkdirSync(fresh);
