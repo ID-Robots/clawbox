@@ -2272,7 +2272,14 @@ Restart=always
 RestartSec=5
 RestartPreventExitStatus=78
 SuccessExitStatus=0 143
-TimeoutStartSec=600
+# ExecStartPre runs scripts/gateway-pre-start.sh, which can owe a memory-index
+# rebuild (up to 25 min, bounded separately inside the script). At the old 600 s
+# the rebuild outlived the budget, systemd killed the start, Restart=always
+# retried into the same kill while the pending marker stayed set, and the gateway
+# never came up. install.sh's Jetson unit gets this from drop-in
+# 30-memory-reindex.conf; install-x64.sh never runs step_gateway_setup, so the
+# drop-in is never written here and the unit has to carry the value itself.
+TimeoutStartSec=1800
 # OpenClaw sizes its drain from this and its own template writes 330 (TASK-1604).
 TimeoutStopSec=330
 

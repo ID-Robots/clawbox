@@ -1,4 +1,6 @@
+import { execFile } from "child_process";
 import fsSync from "fs";
+import { promisify } from "util";
 import { envPort } from "@/lib/port-probe";
 import { logSafe } from "@/lib/log-safe";
 import { monotonicNow } from "@/lib/monotonic-clock";
@@ -22,7 +24,8 @@ import { monotonicNow } from "@/lib/monotonic-clock";
  * fail in plain words. The unit's ExecStartPre is waited out as well and, by
  * design, not counted against those two minutes, which are the gateway
  * process's own start: a cold pre-start can legitimately take minutes. So the worst case is the
- * pre-start's own bound (600 s) plus the two minutes, and a write a page is
+ * pre-start's own bound (the unit's TimeoutStartSec: 600 s as shipped, 30 min
+ * where a pending memory-index rebuild is allowed for) plus the two minutes, and a write a page is
  * waiting on can outlast the tunnel's ~100 s on a cold pre-start, then land
  * after the page has given up. The units keep `RestartPreventExitStatus=78`.
  *
@@ -51,6 +54,8 @@ import { monotonicNow } from "@/lib/monotonic-clock";
  * Anything this cannot read is "not starting", which is the write path as it
  * was. The reads are of small kernel pseudo-files and synchronous on purpose:
  * they cost microseconds, and they cannot leave a caller waiting on host I/O.
+ * The one exception is a pre-start older than 600 s, whose unit's
+ * `TimeoutStartUSec` is asked of systemd once (5 s at most).
  *
  * `/startupz` is the core's own readiness contract (docs/gateway/health.md,
  * OpenClaw 2026.10.3): 503 `starting` until startup sidecars and agent
@@ -66,11 +71,17 @@ export const GATEWAY_START_WAIT_MS = 120_000;
 /** A gateway silent for longer than this since its unit started is not "starting". */
 const RECENT_START_MS = 300_000;
 /**
- * The `TimeoutStartSec` of both gateway units (config/clawbox-gateway.service,
- * the x64 bridge's): a pre-start older than this is one systemd has ended, so
- * whatever is left in the cgroup is not a start a write could wait out.
+ * The shipped `TimeoutStartSec` of the gateway unit (config/clawbox-gateway.service):
+ * what a pre-start is bounded by when the unit's own budget cannot be read.
+ * The unit's real one is read instead, {@link gatewayStartBudgetMs}: a pending
+ * memory-index rebuild runs in the pre-start for up to 25 min, under drop-in
+ * 30-memory-reindex.conf on a Jetson and the x64 unit's own value (30 min),
+ * and a 600 s bound let a settings write through in the middle of it.
  */
-const PRE_START_MAX_MS = 600_000;
+const PRE_START_FALLBACK_MS = 600_000;
+/** `systemctl show` units, as gateway-pre-start.sh reads the same property. */
+const TIMESPAN_UNIT_MS: Record<string, number> = { w: 604_800_000, d: 86_400_000, h: 3_600_000, min: 60_000, s: 1_000, ms: 1, us: 0.001 };
+const exec = promisify(execFile);
 const POLL_MS = 1_000;
 const PROBE_TIMEOUT_MS = 2_000;
 /** Linux's USER_HZ, the unit of `/proc/<pid>/stat` start times on every architecture ClawBox runs on. */
@@ -135,7 +146,7 @@ function readSmall(file: string): string {
  * bridge the system unit's start script sits beside the owner's user unit,
  * which holds the gateway itself.
  */
-function readGatewayUnit(): { kind: "gateway" | "pre-start"; ageMs: number } | null {
+function readGatewayUnit(): { kind: "gateway" | "pre-start"; ageMs: number; ticks: number } | null {
   let gatewayTicks = Number.POSITIVE_INFINITY;
   let oldestTicks = Number.POSITIVE_INFINITY;
   for (const dir of gatewayCgroupDirs()) {
@@ -173,10 +184,71 @@ function readGatewayUnit(): { kind: "gateway" | "pre-start"; ageMs: number } | n
     const uptimeS = Number.parseFloat(readSmall("/proc/uptime").split(/\s+/)[0]);
     if (!Number.isFinite(uptimeS)) return null;
     const ticks = kind === "gateway" ? gatewayTicks : oldestTicks;
-    return { kind, ageMs: Math.max(0, (uptimeS - ticks / USER_HZ) * 1000) };
+    return { kind, ageMs: Math.max(0, (uptimeS - ticks / USER_HZ) * 1000), ticks };
   } catch {
     return null;
   }
+}
+
+/**
+ * `systemctl show`'s rendering of a time span (`30min`, `1min 30s`, `1.500s`,
+ * `infinity`) in ms, or null for anything else. `infinity` is a day, as
+ * gateway-pre-start.sh takes it.
+ */
+export function systemdTimespanMs(text: string): number | null {
+  const value = text.trim();
+  if (value === "infinity") return 86_400_000;
+  let ms = 0;
+  for (const token of value.split(/\s+/)) {
+    const part = /^(\d+(?:\.\d+)?)(w|d|h|min|s|ms|us)$/.exec(token);
+    if (!part) return null;
+    ms += Number(part[1]) * TIMESPAN_UNIT_MS[part[2]];
+  }
+  return ms > 0 ? ms : null;
+}
+
+/** The gateway unit's own `TimeoutStartUSec`, or null when systemd cannot be asked or its answer cannot be read. */
+async function readGatewayStartBudgetMs(): Promise<number | null> {
+  try {
+    const { stdout } = await exec(
+      "/usr/bin/systemctl",
+      ["show", "clawbox-gateway.service", "-p", "TimeoutStartUSec", "--value"],
+      { timeout: 5_000 },
+    );
+    return systemdTimespanMs(String(stdout ?? ""));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * How long systemd lets the gateway unit's start run, its ExecStartPre
+ * included: the unit's `TimeoutStartSec`, or the shipped 600 s when that
+ * cannot be read. The updater's wait for a running pre-start is bounded by it.
+ */
+export async function gatewayStartBudgetMs(): Promise<number> {
+  return (await readGatewayStartBudgetMs()) ?? PRE_START_FALLBACK_MS;
+}
+
+/** The budget as read for one pre-start, keyed by its oldest process's start ticks. */
+let budgetRead: { ticks: number; ms: number } | null = null;
+
+/**
+ * Whether a pre-start of this age is one systemd still lets run. Within the
+ * shipped 600 s nothing is asked, so a write costs no spawn: no unit ClawBox
+ * installs allows less, and systemd empties the cgroup at its own deadline.
+ * Past it, the unit is asked once per pre-start (a held write asks every
+ * second); a read that fails is asked again next time and bounds this one by
+ * the 600 s, which is the guard as it was.
+ */
+async function preStartStillAllowed(unit: { ageMs: number; ticks: number }): Promise<boolean> {
+  if (unit.ageMs < PRE_START_FALLBACK_MS) return true;
+  if (budgetRead?.ticks !== unit.ticks) {
+    const ms = await readGatewayStartBudgetMs();
+    if (ms === null) return false;
+    budgetRead = { ticks: unit.ticks, ms };
+  }
+  return unit.ageMs < budgetRead.ms;
 }
 
 /** The core's own answer on `/startupz`: started, starting, draining, or nothing. */
@@ -216,7 +288,7 @@ export async function gatewayStartPhase(): Promise<GatewayStartPhase> {
   if (probe === "started") return "started";
   if (probe === "starting") return "starting";
   if (probe === "draining") return "idle";
-  if (unit.kind === "pre-start") return unit.ageMs < PRE_START_MAX_MS ? "pre-start" : "idle";
+  if (unit.kind === "pre-start") return (await preStartStillAllowed(unit)) ? "pre-start" : "idle";
   return unit.ageMs < RECENT_START_MS ? "starting" : "idle";
 }
 

@@ -28,7 +28,7 @@ import { runHermesCli } from "./hermes-cli";
 import { hermesHome } from "./hermes-env";
 import { waitForPortOpen } from "./port-probe";
 import { monotonicNow } from "./monotonic-clock";
-import { waitForGatewayStartBeforeStop } from "./gateway-start-guard";
+import { gatewayStartBudgetMs, waitForGatewayStartBeforeStop } from "./gateway-start-guard";
 import { parseHermesVersion } from "./version-utils";
 import { isSafeBranch } from "./update-branch";
 import {
@@ -3113,7 +3113,11 @@ async function waitForGatewayPreStart(): Promise<void> {
   // runs at boot, when timesyncd steps the clock of a box with no RTC (half a
   // day after a night off), and on `Date.now()` that step ended it at once and
   // failed a healthy update.
-  const deadline = monotonicNow() + GATEWAY_PRE_START_TIMEOUT_MS;
+  // The unit's own TimeoutStartSec, not the shipped 600 s: a pending memory-index
+  // rebuild keeps a pre-start that began before this update claimed the box
+  // running for up to 25 min under the 30 min the unit allows it, and a 600 s
+  // wait failed the update in the middle of it.
+  const deadline = monotonicNow() + await gatewayStartBudgetMs();
   let announced = false;
   while (monotonicNow() < deadline) {
     let subState: string | null = null;
@@ -3137,7 +3141,7 @@ async function waitForGatewayPreStart(): Promise<void> {
     await delay(Math.min(GATEWAY_WAIT_INTERVAL_MS, Math.max(0, deadline - monotonicNow())));
   }
   // systemd's own TimeoutStartSec has killed any pre-start by now, so this is
-  // a unit whose state could not be confirmed for ten minutes. Leave it alone:
+  // a unit whose state could not be confirmed for its whole start budget. Leave it alone:
   // the step fails and the mask is lifted, the gateway is not stopped.
   throw new Error("clawbox-gateway did not leave its pre-start within the unit's ceiling — not stopping it");
 }

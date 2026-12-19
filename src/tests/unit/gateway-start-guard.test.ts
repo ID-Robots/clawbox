@@ -37,6 +37,10 @@ const host = vi.hoisted(() => ({
   file: "",
   /** The config file exists but cannot be read (EACCES). */
   unreadable: false,
+  /** What `systemctl show clawbox-gateway.service -p TimeoutStartUSec --value` answers. */
+  unitTimeout: "10min" as string | Error,
+  /** Every `systemctl show` asked. */
+  shown: [] as string[][],
 }));
 
 vi.mock("fs", async (importOriginal) => {
@@ -79,7 +83,11 @@ vi.mock("@/lib/openclaw-gateway-ws", async (importOriginal) => {
 });
 
 vi.mock("child_process", () => ({
-  execFile: vi.fn(),
+  execFile: (_bin: string, argv: string[], _opts: unknown, callback: (err: Error | null, out?: { stdout: string; stderr: string }) => void) => {
+    host.shown.push(argv);
+    if (host.unitTimeout instanceof Error) callback(host.unitTimeout);
+    else callback(null, { stdout: `${host.unitTimeout}\n`, stderr: "" });
+  },
   spawn: (_bin: string, argv: string[]) => {
     host.spawned.push(argv);
     const child = new EventEmitter() as EventEmitter & Record<string, unknown>;
@@ -121,6 +129,8 @@ beforeEach(() => {
   host.probes = 0;
   host.spawned = [];
   host.unreadable = false;
+  host.unitTimeout = "10min";
+  host.shown = [];
   vi.stubEnv("CLAWBOX_OPENCLAW_HOME", home);
   vi.stubEnv("CLAWBOX_EDITION_FILE", "/nonexistent/edition.env");
   vi.stubEnv("CLAWBOX_EDITION", "openclaw");
@@ -199,8 +209,9 @@ describe("gatewayStartPhase", () => {
   });
 
   it("does not read a pre-start older than the unit's own start timeout as one, nor a gateway that answers", async () => {
-    // systemd ends a pre-start at TimeoutStartSec (600 s on both units), so
-    // processes older than that are not a start this could wait out.
+    // systemd ends a pre-start at TimeoutStartSec (600 s as shipped, the unit
+    // this case answers), so processes older than that are not a start this
+    // could wait out.
     const { gatewayStartPhase } = await import("@/lib/gateway-start-guard");
     host.cmdline = "/bin/bash\0/opt/clawbox/scripts/gateway-pre-start.sh\0";
     host.ageS = 590;
@@ -215,9 +226,84 @@ describe("gatewayStartPhase", () => {
     host.startup = ["starting"];
     expect(await gatewayStartPhase()).toBe("starting");
   });
+
+  it("bounds a pre-start by the unit's own start budget, which a pending memory-index rebuild raises to 30 min", async () => {
+    // Drop-in 30-memory-reindex.conf (and the x64 unit) give the start 30 min,
+    // and a pending rebuild keeps the pre-start running for up to 25 of them:
+    // at a fixed 600 s a settings write went through 12 minutes in.
+    host.cmdline = "/bin/bash\0/opt/clawbox/scripts/gateway-pre-start.sh\0";
+    host.unitTimeout = "30min";
+    let { gatewayStartPhase } = await import("@/lib/gateway-start-guard");
+    // Inside the shipped 600 s systemd is not asked at all.
+    host.ageS = 590;
+    expect(await gatewayStartPhase()).toBe("pre-start");
+    expect(host.shown).toEqual([]);
+    host.ageS = 720;
+    expect(await gatewayStartPhase()).toBe("pre-start");
+    expect(host.shown).toEqual([["show", "clawbox-gateway.service", "-p", "TimeoutStartUSec", "--value"]]);
+    // Asked once for this pre-start, not on every poll of a held write.
+    expect(await gatewayStartPhase()).toBe("pre-start");
+    expect(host.shown).toHaveLength(1);
+    // Past its 30 min systemd has ended it.
+    host.ageS = 1_810;
+    expect(await gatewayStartPhase()).toBe("idle");
+
+    // A 10-min unit (no drop-in): a 12-min pre-start is over, as it was.
+    vi.resetModules();
+    ({ gatewayStartPhase } = await import("@/lib/gateway-start-guard"));
+    host.ageS = 720;
+    host.unitTimeout = "10min";
+    expect(await gatewayStartPhase()).toBe("idle");
+    // And a unit systemd cannot be asked about is bounded by the shipped 600 s.
+    vi.resetModules();
+    ({ gatewayStartPhase } = await import("@/lib/gateway-start-guard"));
+    host.unitTimeout = new Error("Failed to connect to bus");
+    expect(await gatewayStartPhase()).toBe("idle");
+    host.ageS = 590;
+    expect(await gatewayStartPhase()).toBe("pre-start");
+  });
+
+  it("reads systemd's rendering of a time span", async () => {
+    const { systemdTimespanMs } = await import("@/lib/gateway-start-guard");
+    expect(systemdTimespanMs("30min\n")).toBe(1_800_000);
+    expect(systemdTimespanMs("10min")).toBe(600_000);
+    expect(systemdTimespanMs("1h 30min")).toBe(5_400_000);
+    expect(systemdTimespanMs("1min 30s")).toBe(90_000);
+    expect(systemdTimespanMs("1.500s")).toBe(1_500);
+    expect(systemdTimespanMs("infinity")).toBe(86_400_000);
+    expect(systemdTimespanMs("")).toBeNull();
+    expect(systemdTimespanMs("0")).toBeNull();
+    expect(systemdTimespanMs("5 parsecs")).toBeNull();
+  });
 });
 
 describe("a config write while the gateway is starting", () => {
+  it("holds a write 12 minutes into a pre-start whose unit allows 30, until the gateway is ready", async () => {
+    // A pending memory-index rebuild in the pre-start, past the shipped 600 s
+    // but inside the 30 min drop-in 30-memory-reindex.conf gives the start.
+    vi.useFakeTimers();
+    host.cmdline = "/bin/bash\0/opt/clawbox/scripts/gateway-pre-start.sh\0";
+    host.ageS = 720;
+    host.unitTimeout = "30min";
+    const lib = await import("@/lib/openclaw-config");
+    const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const written = lib.runOpenclawConfigSet(["agents.defaults.userTimezone", "Europe/Sofia"]);
+    written.catch(() => {});
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(host.spawned.filter((argv) => argv[0] === "config")).toEqual([]);
+    // The rebuild done, ExecStart: the gateway is up and says so.
+    host.cmdline = "node\0/opt/openclaw/openclaw.mjs\0gateway\0--allow-unconfigured\0--bind\0lan\0";
+    host.ageS = 1;
+    host.probes = 0;
+    host.startup = ["started"];
+    await vi.advanceTimersByTimeAsync(3_000);
+    await expect(written).resolves.toBeUndefined();
+    expect(host.spawned.filter((argv) => argv[0] === "config")).toHaveLength(1);
+    expect(JSON.parse(fs.readFileSync(host.file, "utf-8")).agents.defaults.userTimezone).toBe("Europe/Sofia");
+    quiet.mockRestore();
+  });
+
+
   it("waits for the gateway before it writes, then writes", async () => {
     vi.useFakeTimers();
     host.startup = ["silent", "silent", "starting", "starting", "started"];
