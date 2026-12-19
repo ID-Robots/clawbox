@@ -17,6 +17,7 @@
  * pass is). This module is the part of that loop with no side effects, so the
  * decisions can be pinned by tests against real `gh` JSON.
  */
+import type { ReviewDecisionReason } from "@/lib/coding-decision-state";
 import { DEFAULT_FIX_ROUNDS, fixCapDetail, MAX_FIX_ROUNDS, MIN_FIX_ROUNDS } from "./coding-fix-rounds";
 
 /** How often a waiting review round re-reads GitHub, when nothing overrides it. */
@@ -166,6 +167,12 @@ export interface ReviewLoop {
    * `@coderabbitai review`, or null. One ask per head — see codeRabbitGate.
    */
   codeRabbitAskedFor?: string | null;
+  /**
+   * The loop was brought back by an answer in the decision inbox (Check again,
+   * One more round): its own merge is then bound to the head its checks were
+   * read on, as the inbox's Merge now is. Absent on a loop nobody answered.
+   */
+  rearmedByAnswer?: boolean;
 }
 
 /** True while the box is still watching this pull request. */
@@ -580,6 +587,9 @@ export type ReviewDecision =
     /** Set when the fix-round cap ended the loop: the rounds the change used,
      *  its cap, and the open point in one sentence (./coding-fix-rounds). */
     cap?: { rounds: number; max: number; openPoint: string };
+    /** What the owner is asked, for the endings that ask something other than
+     *  "look again" (the decision inbox, coding-decision-state.ts). */
+    reason?: ReviewDecisionReason;
   };
 
 /** The actionable half of a snapshot — what a round would ask the run to fix. */
@@ -644,6 +654,26 @@ export const PROTECTED_MERGE_BASES: readonly string[] = ["main"];
 
 export function isProtectedMergeBase(base: string | null | undefined): boolean {
   return typeof base === "string" && PROTECTED_MERGE_BASES.includes(base.trim().toLowerCase());
+}
+
+/**
+ * Why the owner's "Merge now" from the decision inbox (answerReviewDecision)
+ * must not merge the pull request as GitHub shows it NOW, or null. An entry can
+ * be answered hours after it opened, so it is held to what the team's merge
+ * (decideMerge) holds — a failing or pending check, a conflict or a merge
+ * GitHub has not cleared, a draft, a change request. The head commit the merge
+ * is bound to is read BEFORE this snapshot (answerReviewDecision). The
+ * automatic review PASS is the one thing "Merge it anyway" waives
+ * (`reviewUnvouched`), and this never asks it.
+ */
+export function mergeNowRefusal(s: ReviewSnapshot): string | null {
+  if (s.checks.some((c) => c.state === "fail")) return "A check on the pull request is failing, so it was not merged.";
+  if (s.checks.some((c) => c.state === "pending")) return "A check on the pull request is still running, so it was not merged. Answer again once it has finished.";
+  if (s.mergeable === "CONFLICTING") return "The pull request conflicts with its base branch, so it was not merged.";
+  if (s.isDraft) return "The pull request is a draft, so it was not merged.";
+  if (s.reviewDecision === "CHANGES_REQUESTED" || (s.changesRequestedBy?.length ?? 0) > 0) return "A reviewer has requested changes on the pull request, so it was not merged.";
+  if (s.mergeable !== "MERGEABLE") return "GitHub has not yet said the pull request can be merged, so it was not merged. Answer again in a minute.";
+  return null;
 }
 
 /**
@@ -847,7 +877,7 @@ export function decideReviewRound(input: {
   if (hasProblems(problems)) {
     const used = Math.max(round, typeof input.fixRoundsUsed === "number" && Number.isFinite(input.fixRoundsUsed) ? Math.floor(input.fixRoundsUsed) : 0);
     if (used >= maxRounds) {
-      if (used === 0) return { action: "done", state: "needs_owner", detail: describeProblems(problems) };
+      if (used === 0) return { action: "done", state: "needs_owner", detail: describeProblems(problems), reason: "reviewRoundsOut" };
       // At the cap: the open point in ONE sentence, then the owner's choices
       // (./coding-fix-rounds). Nothing more goes to the harness or a reviewer.
       // "review rounds" while the loop's own were all there were, "fix rounds"
@@ -858,6 +888,7 @@ export function decideReviewRound(input: {
         state: "needs_owner",
         detail: fixCapDetail(`${used} ${used === round ? "review" : "fix"} ${used === 1 ? "round" : "rounds"} did not clear it — still open: ${openProblems(problems)}.`),
         cap: { rounds: used, max: maxRounds, openPoint },
+        reason: "reviewRoundsOut",
       };
     }
     return { action: "feedback", problems };
@@ -893,6 +924,7 @@ export function decideReviewRound(input: {
       action: "done",
       state: "needs_owner",
       detail: "Nothing is outstanding on GitHub, but the automatic review pass did not finish cleanly, so this was not merged.",
+      reason: "reviewUnvouched",
     };
   }
   // Whether the box may finish the job is the owner's call.
@@ -904,6 +936,7 @@ export function decideReviewRound(input: {
       action: "done",
       state: "needs_owner",
       detail: `Everything is green, but this pull request targets ${base} and ClawBox never merges into that branch. Merge it yourself.`,
+      reason: "reviewHeld",
     };
   }
   if (carriesHoldLabel(snapshot.labels)) {
@@ -911,6 +944,7 @@ export function decideReviewRound(input: {
       action: "done",
       state: "needs_owner",
       detail: "Everything is green, but the pull request carries a hold label, so ClawBox leaves the merge to you.",
+      reason: "reviewHeld",
     };
   }
   // Every check, CodeRabbit's included, as it always was: a repository whose
@@ -1253,6 +1287,7 @@ export function parseReviewLoop(raw: unknown): ReviewLoop | null {
     fixDetail: typeof value.fixDetail === "string" ? value.fixDetail.slice(0, 600) : null,
     readyAt: typeof value.readyAt === "number" && Number.isFinite(value.readyAt) ? value.readyAt : null,
     codeRabbitAskedFor: str(value.codeRabbitAskedFor).slice(0, 64) || null,
+    ...(value.rearmedByAnswer === true ? { rearmedByAnswer: true } : {}),
   };
 }
 

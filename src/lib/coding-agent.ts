@@ -324,6 +324,7 @@ import {
   POLL_INTERVAL_MS,
   readAutoMergeFacts,
   readPullRequest,
+  readPullRequestAtHead,
   runBranchName,
   startRunBranch,
   type PrChecks,
@@ -396,6 +397,16 @@ import {
   type ReviewLoop,
   type ReviewSnapshot,
 } from "@/lib/coding-review";
+import { carriesHoldLabel, isProtectedMergeBase, mergeNowRefusal } from "@/lib/coding-review-state";
+import {
+  deliverableDecision,
+  deliverableDecisionKey,
+  fixRoundsOutDecision,
+  reviewDecision,
+  reviewDecisionKey,
+  type ReviewDecisionReason,
+} from "@/lib/coding-decision-state";
+import { openDecision, supersedeDecisions } from "@/lib/coding-decisions";
 import {
   completionNudge,
   describeDeliverable,
@@ -11728,8 +11739,26 @@ async function bringMergeHome(runId: string): Promise<void> {
  * green and this call, and `gh pr merge` then fails on a pull request that is
  * merged. That is a merge, and it is recorded as one.
  */
-async function mergeOrFindMerged(dir: string, number: number): Promise<{ ok: true } | { ok: false; detail: string }> {
-  const merged = await mergePullRequest(dir, number);
+async function mergeOrFindMerged(dir: string, number: number, headSha?: string | null): Promise<{ ok: true } | { ok: false; detail: string }> {
+  // A merge bound to a head (an answer's, a loop an answer re-armed): the checks
+  // are read again WITH the commit they are on, in one response (the team's
+  // rule), and only that commit, nothing failing or running on it, is merged.
+  // A snapshot's checks (`gh pr view`) and its head (GraphQL) are two reads a
+  // push can fall between.
+  if (headSha) {
+    const at = await readPullRequestAtHead(dir, number);
+    if ("error" in at) return { ok: false, detail: `The pull request could not be read from GitHub: ${at.error}` };
+    if (at.state === "MERGED") return { ok: true };
+    if (at.headSha !== headSha) return { ok: false, detail: `Pull request #${number} moved while it was being checked, so it was not merged. Answer again.` };
+    if (at.checks.failed > 0 || at.checks.pending > 0) {
+      return { ok: false, detail: `Pull request #${number} was not merged: a check on the commit it would merge is failing or still running.` };
+    }
+    // The review loop's no-check guard, on the commit itself: green checks read on another head are not its own.
+    if (at.noChecks || at.checks.total === 0) {
+      return { ok: false, detail: `Pull request #${number} was not merged: no checks ran on the commit it would merge.` };
+    }
+  }
+  const merged = await mergePullRequest(dir, number, ...(headSha ? [headSha] : []));
   if (merged.ok) return merged;
   const facts = await readAutoMergeFacts(dir, number);
   return !("error" in facts) && facts.state === "MERGED" ? { ok: true } : merged;
@@ -11791,7 +11820,7 @@ async function reconcileAutoMerge(
   const number = run?.pr?.number;
   if (!run?.pr || typeof number !== "number") return unknown;
 
-  const facts = await readAutoMergeFacts(run.directory, number);
+  const facts = await readAutoMergeFacts(projectDirectoryOf(run), number);
   if ("error" in facts) {
     console.error(`[coding-agent] ${runId} could not read auto-merge for PR #${number}: ${facts.error}`);
     return unknown;
@@ -11808,7 +11837,8 @@ async function reconcileAutoMerge(
   if (stance.action === "none") return { on: facts.enabled, offFailed: null };
 
   const turningOn = stance.action === "enable";
-  const done = turningOn ? await enableAutoMerge(run.directory, number) : await disableAutoMerge(run.directory, number);
+  // The project folder: the run's worktree may have been removed since (projectDirectoryOf).
+  const done = turningOn ? await enableAutoMerge(projectDirectoryOf(run), number) : await disableAutoMerge(projectDirectoryOf(run), number);
   // Re-read: the `gh` calls above are subprocesses, and the owner may have
   // cleared the run under them.
   const current = loadRuns().find((r) => r.id === runId);
@@ -12072,6 +12102,9 @@ function settleReview(
   run: CodingRun,
   state: "clean" | "merged" | "needs_owner" | "failed",
   detail: string | null,
+  /** What the owner is asked, where the loop decided it (decideReviewRound);
+   *  any other `needs_owner` asks them to look again. */
+  reason?: ReviewDecisionReason,
 ): void {
   if (!run.review) return;
   const said = detail ?? (state === "clean" ? REVIEW_CLEAN_DETAIL : null);
@@ -12090,6 +12123,136 @@ function settleReview(
     persist(true);
   }
   console.error(`[coding-agent] ${run.id} review loop ended: ${state}`);
+  noteReviewDecision(run, state, reason);
+}
+
+/**
+ * The decision inbox's side of a review loop's ending (coding-decisions.ts):
+ * an entry for an ending that waits on the owner, none for a merge — which
+ * supersedes whatever was still open for the pull request.
+ *
+ * A coding team's runs are their team's to ask about, and a review-loop fix
+ * turn is never the run whose pull request this is. Beside the card and the
+ * chat notice, never instead of them; never throws.
+ */
+function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_owner" | "failed", reason: ReviewDecisionReason | undefined): void {
+  const review = run.review;
+  if (!review || run.team || run.reviewLoopOf) return;
+  if (state === "merged" || state === "failed") {
+    supersedeDecisions({ key: reviewDecisionKey(run.id) });
+    return;
+  }
+  const protectedBase = isProtectedMergeBase(review.base);
+  // A green pull request the owner kept the merge for is not offered a merge
+  // into a branch the box never merges into.
+  const asked: ReviewDecisionReason = state === "clean"
+    ? (protectedBase ? "reviewHeld" : "reviewClean")
+    : reason ?? "reviewStalled";
+  // Stopped at the fix-round cap: the change's fix rounds, whatever spent them,
+  // not only the loop's own (TASK-3448).
+  const stop = asked === "reviewRoundsOut" ? run.fixRounds?.stop : null;
+  // …but only the loop's own round asks on the loop's entry, whose One more
+  // round re-arms the loop. A finish step's or a checker's stop is answered by
+  // resuming the run (`fixRoundsOut`), whatever loop it had.
+  if (stop && stop.source !== "review_loop") {
+    openDecision(fixRoundsOutDecision({ runId: run.id, projectId: run.projectId, rounds: stop.rounds, max: stop.max }));
+    return;
+  }
+  openDecision(reviewDecision({
+    runId: run.id,
+    projectId: run.projectId,
+    prNumber: review.prNumber,
+    base: review.base,
+    round: stop ? stop.rounds : review.round,
+    maxRounds: stop ? stop.max : review.maxRounds,
+    reason: asked,
+    protectedBase,
+  }));
+}
+
+/**
+ * An answer from the decision inbox to a run's ended review loop — the
+ * owner's own buttons, pressed for them (coding-decision-effects.ts):
+ *
+ *  - mergeNow: merge the pull request and settle the run as merged. Read
+ *    fresh from GitHub first (from the project folder, which outlives a
+ *    parked worktree — `projectDirectoryOf`): never into a protected base, never over a hold
+ *    label, whoever asks — the same lines the loop holds — nor over what the
+ *    team's merge refuses (`mergeNowRefusal`: a failing or pending check, a
+ *    conflict, a draft, a change request); the merge is bound to the head
+ *    commit read before those checks were.
+ *  - anotherRound: exactly ONE fix round more for the change — the cap's stop
+ *    cleared, its cap the rounds used + 1, on the loop and the count alike
+ *    (a finish step's rounds count too) — and it watches again.
+ *  - checkAgain: the loop watches again, with a fresh wait.
+ *
+ * A loop that watches again takes the pull request back into its pending
+ * phase, so its next ending settles it the way the first one did.
+ */
+export async function answerReviewDecision(runId: string, choice: string): Promise<{ ok: boolean; detail: string | null }> {
+  const run = loadRuns().find((r) => r.id === runId);
+  if (!run?.review) return { ok: false, detail: `Run ${runId} has no review loop.` };
+  if (isReviewPending(run.review)) return { ok: false, detail: `The review loop of run ${runId} is already going.` };
+  if (run.review.state === "merged") return { ok: false, detail: "The pull request is already merged." };
+  const prNumber = run.review.prNumber;
+
+  if (choice === "mergeNow") {
+    // The head commit FIRST, then what is checked: a push after this read is
+    // refused by GitHub at the merge (the REST merge carries this `sha`), never merged unchecked.
+    const head = await readAutoMergeFacts(projectDirectoryOf(run), prNumber);
+    if ("error" in head) return { ok: false, detail: `The pull request could not be read from GitHub: ${head.error}` };
+    const snapshot = await readReviewSnapshot(projectDirectoryOf(run), prNumber);
+    if ("error" in snapshot) return { ok: false, detail: `The pull request could not be read from GitHub: ${snapshot.error}` };
+    if (snapshot.state === "CLOSED") return { ok: false, detail: "The pull request is closed, so there is nothing to merge." };
+    if (snapshot.state !== "MERGED") {
+      const base = snapshot.base ?? run.review.base;
+      if (isProtectedMergeBase(base)) return { ok: false, detail: `ClawBox never merges into ${base}. Merge it yourself on GitHub.` };
+      if (carriesHoldLabel(snapshot.labels)) return { ok: false, detail: "The pull request carries a hold label, so ClawBox leaves the merge to you." };
+      const refused = mergeNowRefusal(snapshot);
+      if (refused) return { ok: false, detail: refused };
+      if (!head.headSha) return { ok: false, detail: "GitHub did not say which commit the pull request is at, so it was not merged." };
+      // The checks read must name the commit that is merged: a head that moved
+      // between the two reads (and back) would otherwise merge on another commit's checks.
+      if (snapshot.headSha !== head.headSha) return { ok: false, detail: `Pull request #${prNumber} moved while it was being checked, so it was not merged. Answer again.` };
+      const merged = await mergeOrFindMerged(projectDirectoryOf(run), prNumber, head.headSha);
+      if (!merged.ok) return { ok: false, detail: merged.detail };
+    }
+    // Re-read: the `gh` calls above are subprocesses, and the run may have
+    // been cleared under them.
+    const current = loadRuns().find((r) => r.id === runId);
+    if (current?.review) {
+      current.review = { ...current.review, state: "merged", detail: "The pull request is merged.", lastPolledAt: Date.now() };
+      if (current.pr && current.pr.phase !== "merged") settlePr(current, "merged", null);
+      else persist(true);
+    }
+    return { ok: true, detail: `Pull request #${prNumber} is merged.` };
+  }
+
+  if (choice === "anotherRound" || choice === "checkAgain") {
+    const used = Math.max(run.fixRounds?.used ?? 0, run.review.round);
+    const maxRounds = choice === "anotherRound" ? Math.max(run.review.maxRounds, used + 1) : run.review.maxRounds;
+    if (choice === "anotherRound" && run.fixRounds) run.fixRounds = { ...run.fixRounds, max: maxRounds, stop: null };
+    run.review = {
+      ...run.review,
+      maxRounds,
+      state: "polling",
+      roundStartedAt: Date.now(),
+      detail: null,
+      // Its own merge, when it comes, is bound to the head its checks were read on.
+      rearmedByAnswer: true,
+    };
+    if (run.pr) run.pr = { ...run.pr, phase: "review", detail: null, endedAt: null };
+    persist(true);
+    console.error(`[coding-agent] ${runId} review loop re-armed from the decision inbox (${choice})`);
+    watchReviewLoop(runId);
+    return {
+      ok: true,
+      detail: choice === "anotherRound"
+        ? `One more review round for pull request #${prNumber}; the loop is watching it again.`
+        : `The loop is watching pull request #${prNumber} again.`,
+    };
+  }
+  return { ok: false, detail: `"${choice}" does nothing for a review loop.` };
 }
 
 /**
@@ -12121,7 +12284,7 @@ function watchReviewLoop(runId: string): void {
     // The owner's review-bot list, read each tick like the merge switch: it
     // decides which account's review the loop waits for and asks.
     const reviewBots = await getReviewBots();
-    const snapshot = await readReviewSnapshot(run.directory, review.prNumber, reviewBots);
+    const snapshot = await readReviewSnapshot(projectDirectoryOf(run), review.prNumber, reviewBots);
     if ("error" in snapshot) {
       // A transient read says nothing, so the round goes on — under the same
       // ceiling a check that never completes gets. Without it a `gh` that kept
@@ -12176,11 +12339,16 @@ function watchReviewLoop(runId: string): void {
     // no — see reconcileAutoMerge. Never before the merge this tick is about
     // to make itself, and not over a pull request that is no longer open.
     let autoMergeState: AutoMergeReconciled | null = null;
-    if (verdict.action !== "merge" && snapshot.state === "OPEN") {
+    // …except for a loop an answer re-armed: an auto-merge the box armed before
+    // goes off first, so a bound merge that is refused leaves nothing unbound on.
+    if ((verdict.action !== "merge" || review.rearmedByAnswer === true) && snapshot.state === "OPEN") {
       autoMergeState = await reconcileAutoMerge(runId, {
         refusal: !autoMerge
           ? "merging by itself is switched off"
-          : run.pr?.reviewOk === false ? "the automatic review pass did not finish cleanly" : null,
+          : run.pr?.reviewOk === false ? "the automatic review pass did not finish cleanly"
+          // GitHub's auto-merge takes no head: a loop an answer re-armed merges
+          // only through its own merge, bound to the head its checks read.
+          : review.rearmedByAnswer === true ? "its merge is bound to the commit its checks were read on" : null,
         outstanding: autoMergeOutstanding(snapshot, waitedMs),
         // A head pushed moments ago has checks still arriving — its CodeRabbit
         // status among them — so nothing is turned on before the grace is out.
@@ -12202,7 +12370,7 @@ function watchReviewLoop(runId: string): void {
         };
       }
       const said = verdict.detail ?? (verdict.state === "clean" ? REVIEW_CLEAN_DETAIL : null);
-      settleReview(current, verdict.state, verdict.state === "merged" ? said : withAutoMergeNote(said, autoMergeState));
+      settleReview(current, verdict.state, verdict.state === "merged" ? said : withAutoMergeNote(said, autoMergeState), verdict.reason);
       stop();
       return;
     }
@@ -12213,8 +12381,8 @@ function watchReviewLoop(runId: string): void {
       // asked" rather than "asked an hour ago".
       const readying = verdict.action === "ready";
       const done = readying
-        ? await markPullRequestReady(run.directory, review.prNumber)
-        : await requestCodeRabbitReview(run.directory, review.prNumber, reviewBots, snapshot.reviewBotLogin ?? null);
+        ? await markPullRequestReady(projectDirectoryOf(run), review.prNumber)
+        : await requestCodeRabbitReview(projectDirectoryOf(run), review.prNumber, reviewBots, snapshot.reviewBotLogin ?? null);
       const current = loadRuns().find((r) => r.id === runId);
       if (!current?.review || current.review.state !== "polling") { stop(); return; }
       if (done.ok) {
@@ -12234,7 +12402,23 @@ function watchReviewLoop(runId: string): void {
       return;
     }
     if (verdict.action === "merge") {
-      const merged = await mergeOrFindMerged(run.directory, review.prNumber);
+      // A loop an answer brought back merges only the head this snapshot read
+      // (the merge carries its sha); one nobody answered merges as it always has.
+      const bound = review.rearmedByAnswer === true;
+      if (bound && !snapshot.headSha) {
+        settleReview(run, "needs_owner", "GitHub did not say which commit the pull request is at, so it was not merged.");
+        stop();
+        return;
+      }
+      // …and not over an auto-merge it could not read or turn off: that one merges whatever head is pushed next.
+      if (bound && autoMergeState && (autoMergeState.on === null || autoMergeState.offFailed !== null)) {
+        settleReview(run, "needs_owner", autoMergeState.offFailed !== null
+          ? withAutoMergeNote("It was not merged.", autoMergeState)
+          : "GitHub's auto-merge could not be read, so the pull request was not merged: an auto-merge left on would merge another commit by itself. Check it on GitHub.");
+        stop();
+        return;
+      }
+      const merged = await mergeOrFindMerged(projectDirectoryOf(run), review.prNumber, bound ? snapshot.headSha : undefined);
       settleReview(run, merged.ok ? "merged" : "needs_owner", merged.ok ? null : merged.detail);
       stop();
       return;
@@ -12304,7 +12488,7 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"st
 
   // Only the failing checks' logs, and only when there are failing checks:
   // each one is a zip download from GitHub.
-  const failedChecks = problems.failedChecks.length ? await readFailedCheckLogs(run.directory, snapshot.checks) : [];
+  const failedChecks = problems.failedChecks.length ? await readFailedCheckLogs(projectDirectoryOf(run), snapshot.checks) : [];
 
   // Re-read: the log fetch above can take minutes, and the owner may have
   // stopped the run or the loop may have been settled under us.
@@ -12485,10 +12669,110 @@ export async function recordFixRound(runId: string, input: { source: FixRoundSou
   pushProgress(origin, RUNNER_STEP.fixCapStopped(decision.rounds, decision.max));
   // A loop still watching the pull request ends here too: it would otherwise
   // hand the next finding back, or ask a review bot for another look.
-  if (isReviewPending(origin.review)) settleReview(origin, "needs_owner", detail);
-  else persist(true);
+  if (isReviewPending(origin.review)) settleReview(origin, "needs_owner", detail, "reviewRoundsOut");
+  else {
+    persist(true);
+    noteFixCapDecision(origin);
+  }
   console.error(`[coding-agent] ${origin.id} stopped at the fix-round cap (${decision.rounds} of ${decision.max}, ${input.source})`);
   return { action: "stop", rounds: decision.rounds, max: decision.max, detail };
+}
+
+/**
+ * The decision inbox's side of a cap stop no review loop was watching (TASK-3449):
+ * a run whose pull request loop already ended asks on its review entry, any
+ * other run on a `fixRoundsOut` entry under the same key — one entry per
+ * change. A team's run is its team's to ask about (W5). Never throws.
+ */
+function noteFixCapDecision(origin: CodingRun): void {
+  const stop = origin.fixRounds?.stop;
+  if (!stop || origin.team || origin.reviewLoopOf) return;
+  // By what stopped it: only the loop's own round asks on the loop's entry,
+  // whose One more round re-arms the loop. A finish step's or a checker's stop
+  // is answered by resuming the run (`fixRoundsOut`), whatever loop it had.
+  if (stop.source === "review_loop" && origin.review && origin.review.state !== "merged") {
+    noteReviewDecision(origin, "needs_owner", "reviewRoundsOut");
+    return;
+  }
+  openDecision(fixRoundsOutDecision({ runId: origin.id, projectId: origin.projectId, rounds: stop.rounds, max: stop.max }));
+}
+
+/**
+ * Runs whose One more round (answerFixCapDecision) is starting: a launch that
+ * fails settles the record `failed` for a moment, and the normal settle would
+ * merge that unverified copy home before the answer puts the run back as it
+ * waited. Held until the launch is known to have started, or put back.
+ */
+const capAnswerLaunching = new Set<string>();
+
+/**
+ * The answer "One more round" to a `fixRoundsOut` entry (coding-decision-effects.ts):
+ * exactly ONE fix round more for a run the cap stopped with no review loop.
+ * The stop is cleared and the cap becomes the rounds used + 1, that round
+ * spent on the resume itself — the run goes back to work in its own session
+ * with what is still open (`resumeRun`, and the open point as a message), its
+ * checker judges it again when it settles, and the next finding stops it again. A resume that does not go
+ * through gives the round back, so the stop and its entry stay as they were.
+ */
+export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean; detail: string | null }> {
+  const run = loadRuns().find((r) => r.id === runId);
+  if (!run) return { ok: false, detail: `There is no coding run ${runId} any more.` };
+  const before = run.fixRounds;
+  const stop = before?.stop;
+  if (!before || !stop) return { ok: false, detail: `Run ${runId} is no longer stopped at the fix-round cap.` };
+  if (run.status !== "gave_up" && run.status !== "paused") return { ok: false, detail: `Run ${runId} is ${run.status}, so it cannot be resumed for one more round.` };
+  const max = before.used + 1;
+  // How it waited, for a launch that never started (below).
+  const waited = { status: run.status, error: run.error, completedAt: run.completedAt, resumable: run.resumable, pauseReason: run.pauseReason, pr: run.pr };
+  const attempts = run.attempts.length;
+  run.fixRounds = countFixRound({ ...before, max, stop: null }, stop.source, max);
+  persist(true);
+  const giveBack = (why: string): { ok: false; detail: string } => {
+    const current = loadRuns().find((r) => r.id === runId);
+    if (current && current.fixRounds?.stop === null && current.fixRounds.used === max) {
+      current.fixRounds = before;
+      persist(true);
+    }
+    return { ok: false, detail: `Run ${runId} could not be resumed: ${why}` };
+  };
+  capAnswerLaunching.add(runId);
+  try {
+    // A resume that found the run no longer waiting (stopped meanwhile) answers without throwing.
+    const resumed = await resumeRun(runId);
+    if (resumed.status !== "running") return giveBack(`it is ${resumed.status}.`);
+    // The spawn returned, but the harness may still not start (its "error"
+    // comes after): then the run settles failed, and is put back as below.
+    if (!(await runLaunched(runId))) {
+      await waitForRunSettled(runId);
+      throw new Error(loadRuns().find((r) => r.id === runId)?.error ?? "its harness did not start");
+    }
+  } catch (err) {
+    // The launch never started: spawnOrSettle settled the record `failed`
+    // (its settle held off its copy: `capAnswerLaunching`). It is put back as
+    // it waited, resumable, so the owner can answer again. An owner's Stop
+    // meanwhile (stopped) and a launch that went (running) stay.
+    await waitForRunSettled(runId);
+    const current = loadRuns().find((r) => r.id === runId);
+    if (current?.status === "failed") {
+      // The attempt the resume opened never ran: taken off again.
+      current.attempts.splice(attempts);
+      Object.assign(current, waited);
+      persist(true);
+    }
+    return giveBack(err instanceof Error ? err.message : String(err));
+  } finally {
+    capAnswerLaunching.delete(runId);
+  }
+  // What is still open goes as a message: a resume carries no checker's output.
+  // Part of this answer (`answersDecision`): the run's own questions stay open, unanswered.
+  try { queueRunMessage(runId, `The owner gave this change one more fix round. Still open: ${stop.openPoint}`, { answersDecision: true }); } catch { /* the resume already carries the run on */ }
+  const resumed = loadRuns().find((r) => r.id === runId);
+  if (resumed) {
+    pushProgress(resumed, RUNNER_STEP.fixRound(max, max, stop.source));
+    persist(true);
+  }
+  console.error(`[coding-agent] ${runId} given one more fix round from the decision inbox (${max} in all)`);
+  return { ok: true, detail: `Run ${runId} has one more fix round (${max} in all) and was resumed.` };
 }
 
 /**
@@ -12985,6 +13269,12 @@ function giveUp(run: CodingRun, missing: string, attempts: number): void {
   persist(true);
   console.error(`[coding-agent] ${run.id} gave up after ${attempts} attempt(s) at its deliverable`);
   announceGatedRun(run);
+  // The decision inbox: "try again?" — Resume, pressed for the owner. A
+  // team's run is its team's to ask about; a review-loop turn is the loop's.
+  // Not over a fix-round cap's stop, which opened its own entry.
+  if (!run.team && !run.reviewLoopOf && !run.fixRounds?.stop) {
+    openDecision(deliverableDecision({ runId: run.id, projectId: run.projectId, attempts }));
+  }
 }
 
 // ─── Acceptance checks: the list that defines done, and its checker ──────────
@@ -13611,6 +13901,11 @@ async function giveUpOnChecks(origin: CodingRun, finished: CodingRun, failed: Re
   persist(true);
   console.error(`[coding-agent] ${origin.id} gave up: acceptance checks still failing (${failed.map((f) => f.id).join(", ")})`);
   announceGatedRun(origin);
+  // The decision inbox: a missed deliverable is still giveUp's "try again?",
+  // now that the checker judges it — unless the cap's stop opened its own entry.
+  if (!origin.team && !origin.reviewLoopOf && !origin.fixRounds?.stop && failed.some((f) => f.id === DELIVERABLE_CHECK_ID)) {
+    openDecision(deliverableDecision({ runId: origin.id, projectId: origin.projectId, attempts: origin.attempts.length }));
+  }
   await settleRunCopies(finished);
 }
 
@@ -15753,12 +16048,18 @@ function spawnRun(
   // follows whichever comes first. A later "error" (a signal that could not be
   // delivered) is about a child that had started, and changes nothing here.
   let started = false;
+  let launched: (yes: boolean) => void = () => {};
+  const launch = new Promise<boolean>((resolve) => { launched = resolve; });
+  runLaunches.set(run.id, launch);
+  void launch.then(() => { if (runLaunches.get(run.id) === launch) runLaunches.delete(run.id); });
   child.once("spawn", () => {
     started = true;
     auditRunHandOff(run.id, handOff, true);
+    launched(true);
   });
   child.once("error", () => {
     if (!started) auditRunHandOff(run.id, handOff, false);
+    launched(started);
   });
   // A run with no scope of its own gets the scope's nice level by hand, so the
   // desktop is preferred over it either way. Set on the harness before it has
@@ -16422,6 +16723,9 @@ async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.wo
       persist(true);
       return;
     }
+    // Its One more round is starting: a launch that failed is put back as it
+    // waited, and the copy with it — nothing merged home before that is decided.
+    if (owner && capAnswerLaunching.has(owner.id)) return;
     // Settled lost at boot while nobody could say whether its scope was still
     // up (reconcileAfterRestart): the tree is not this settle's to touch.
     if (store.keepTrees.delete(run.id)) {
@@ -17489,6 +17793,8 @@ function dropRun(run: CodingRun): void {
   removeRunInputs(run.id);
   removeStreamLogs(run.id);
   removeRunInbox(run.id);
+  // Nothing waits on a run that is gone.
+  supersedeDecisions({ runId: run.id });
 }
 
 /** An older run leaving for good — what dropRun takes, and its own file with it. */
@@ -17699,6 +18005,30 @@ export function stopRun(id: string): CodingRun {
 }
 
 /**
+ * Each run's latest launch: true once its harness process started ("spawn"),
+ * false when it never did ("error" first) — see spawnRun. Gone once known.
+ */
+const runLaunches = new Map<string, Promise<boolean>>();
+
+/** Whether the run's latest launch started; true when nothing is pending. */
+export function runLaunched(runId: string): Promise<boolean> {
+  return runLaunches.get(runId) ?? Promise.resolve(true);
+}
+
+/**
+ * How many messages the owner or the assistant has queued for each run (not
+ * a teammate's): each closes the run's open questions (queueRunMessage). The
+ * run-report route reads it around a report's delivery, so a question the
+ * owner answered while the chat was being reached is not opened in the inbox
+ * after that answer. Memory only, like the report allowance.
+ */
+const runMessageRevisions = new Map<string, number>();
+
+export function runMessageRevision(runId: string): number {
+  return runMessageRevisions.get(runId) ?? 0;
+}
+
+/**
  * Tell a run that is still going something.
  *
  * The message is QUEUED on the record first and delivered second, always in
@@ -17721,8 +18051,11 @@ export function stopRun(id: string): CodingRun {
  * page offers, and "tell it what it missed, then resume" is the whole reason
  * that button exists. Anything genuinely over is refused, because a queue
  * nothing will ever read is worse than a plain "no".
+ *
+ * `fromTeammate`: a coding team's sibling message (coding-team.ts) — words from
+ * another run, which answer nothing the run asked the owner.
  */
-export function queueRunMessage(id: string, text: unknown): { run: CodingRun; delivered: boolean; delivery: RunMessageDelivery; messageId: string } {
+export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?: boolean; answersDecision?: boolean } = {}): { run: CodingRun; delivered: boolean; delivery: RunMessageDelivery; messageId: string } {
   const run = loadRuns().find((r) => r.id === id);
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
   if (!holdsResumableSession(run.status)) {
@@ -17739,6 +18072,14 @@ export function queueRunMessage(id: string, text: unknown): { run: CodingRun; de
   // Written before anything is attempted: a delivery that fails must still
   // leave the message on the record, waiting.
   persist(true);
+  // Whatever the run asked the owner before this has had its answer, or been
+  // overtaken by it: its open inbox questions close (coding-decisions.ts).
+  // An inbox answer (`answersDecision`) is the answer to ONE entry, which its
+  // claim already closed: the run's other questions are still open.
+  if (!opts.fromTeammate && !opts.answersDecision) {
+    supersedeDecisions({ runId: id, reasons: ["runQuestion", "teamQuestion"] });
+    runMessageRevisions.set(id, (runMessageRevisions.get(id) ?? 0) + 1);
+  }
   const state = run.status === "running" ? live.get(id) : undefined;
   const delivery: RunMessageDelivery = state ? deliverRunMessages(run, state) : "next_start";
   return { run: cloneRun(run), delivered: delivery === "delivered", delivery, messageId };
@@ -18017,6 +18358,10 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     // A run that gave up with no pull request ever opened gets the step back, so
     // the owner's Resume can actually reach the deliverable it is resumed for.
     if (gaveUp) reopenPullRequestStep(run);
+    // A run the fix-round cap stopped, resumed by the owner's own hand: the
+    // stop is over, and so is its entry; the cap stays (TASK-3449).
+    const capStopped = gaveUp && !!run.fixRounds?.stop;
+    if (capStopped && run.fixRounds) run.fixRounds = { ...run.fixRounds, stop: null };
     if (!automatic) openAttempt(run);
     if (fix?.draft && run.acceptance) run.acceptance.draftTurn = "running";
     // The box's own resume after a limit carries the paused turn on as it was:
@@ -18035,6 +18380,9 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
       : automatic ? RUNNER_STEP.resumedAfterLimit : RUNNER_STEP.resumedByOwner);
     persist(true);
     console.error(`[coding-agent] ${run.id} resumed ${fix?.draft ? "to write its acceptance checks" : `from ${fix ? "failed acceptance checks" : gaveUp ? "giving up" : automatic ? "waiting for an Anthropic limit to reset" : "pause"}`}`);
+    // Resumed, however it came about: its "try again?" is answered.
+    if (gaveUp) supersedeDecisions({ key: deliverableDecisionKey(run.id) });
+    if (capStopped) supersedeDecisions({ key: reviewDecisionKey(run.id), reasons: ["fixRoundsOut", "reviewRoundsOut"] });
     startProjectIcon(run);
     // The session already holds the task; replaying it verbatim would read as
     // "start over". Say what actually happened instead — and for a run that gave

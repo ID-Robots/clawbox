@@ -1497,6 +1497,26 @@ describe("a given deliverable, with a list", () => {
     expect(run.attempts.map((a) => a.reason)).toEqual(["app.js was not created.", null]);
     expect(noticesOf(run.id)).toHaveLength(1);
   });
+
+  it("still missing after the round: gave_up with the decision inbox's \"try again?\", as giveUp asks it (TASK-3449)", async () => {
+    checkerAnswers(1, { c1: "pass" });
+    checkerAnswers(2, { c1: "pass" });
+    const started = await lib.startRun({
+      task: "build",
+      projectId: "site",
+      source: "owner",
+      deliverable: { kind: "paths", paths: ["app.js"] },
+      acceptance: [GIVEN[0]],
+    });
+    const run = await settledForGood(started.id);
+
+    expect(run.status).toBe("gave_up");
+    expect(run.acceptance?.results.map((r) => [r.id, r.result])).toEqual([["c1", "pass"], ["deliverable", "fail"]]);
+    const { listDecisions } = await import("@/lib/coding-decisions");
+    expect(listDecisions({ status: "open" }).filter((d) => d.runId === run.id)).toEqual([
+      expect.objectContaining({ key: `deliverable:${run.id}`, reason: "deliverableMissing", effect: "resumeRun", params: { attempts: 2 } }),
+    ]);
+  });
 });
 
 describe("the settings", () => {
@@ -1746,6 +1766,40 @@ describe("the fix-round cap (TASK-3448) over the checker's fix round", () => {
     const progress = run.progress.join("\n");
     expect(progress).toContain("Fix round 1 of 3 (checker)");
     expect(progress).not.toContain("Fix round 2 of 3 (checker)");
+  });
+});
+
+describe("One more round on a checker's cap stop whose launch never starts (TASK-3449)", () => {
+  it.each(["throws", "never starts"] as const)("keeps the unverified copy unmerged, the run as it waited and the entry open to answer again (launch %s)", async (fault) => {
+    initGitRepo(projectDir);
+    writeConfig({ coding_agent_review_rounds: 1 });
+    newestCommitSince.mockResolvedValue("abc1234");
+    builderDoes(1, "echo work > work.txt && git add -A && git -c user.email=t@example.com -c user.name=T commit -qm work\n");
+    checkerAnswers(1, { c1: "pass", c2: "fail" });
+    checkerAnswers(2, { c1: "pass", c2: "fail" });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const run = await settledForGood(started.id);
+    expect(run.status).toBe("gave_up");
+    expect(run.acceptance?.state).toBe("failed");
+    expect(run.fixRounds?.stop).toMatchObject({ source: "checker" });
+    const { listDecisions, answerDecision } = await import("@/lib/coding-decisions");
+    const entry = listDecisions().find((e) => e.reason === "fixRoundsOut");
+    expect(entry).toBeTruthy();
+
+    if (fault === "throws") spawnFault.once = true;
+    else childStartFault.once = true;
+    const { entry: answered } = await answerDecision(entry!.id, { choiceId: "anotherRound" }, { by: "owner", via: "app" });
+    expect(answered).toMatchObject({ status: "open", outcome: { ok: false } });
+    expect(await lib.waitForRunSettled(started.id, 20_000)).toBe(true);
+    const kept = lib.getRun(started.id)!;
+    expect(kept).toMatchObject({ status: "gave_up", resumable: true, fixRounds: { stop: expect.objectContaining({ source: "checker" }) } });
+    // As it waited: no attempt added by the launch that never ran, its pull-request step as it was.
+    expect(kept.attempts).toEqual(run.attempts);
+    expect(kept.pr ?? null).toEqual(run.pr ?? null);
+    // Nothing unverified went home: the copy is still there, the project folder without its work.
+    expect(kept.worktree?.removed).toBe(false);
+    expect(fs.existsSync(kept.worktree!.path)).toBe(true);
+    expect(fs.existsSync(path.join(projectDir, "work.txt"))).toBe(false);
   });
 });
 

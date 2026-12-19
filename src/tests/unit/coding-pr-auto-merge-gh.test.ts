@@ -45,11 +45,100 @@ describe("the box's own merge", () => {
     expect(runChild.mock.calls[1][1]).toEqual(["pr", "merge", "12", "--squash", "--delete-branch"]);
   });
 
+  describe("bound to the head commit that was checked (TASK-3449)", () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const put = (method: string) => ["api", "-X", "PUT", "repos/{owner}/{repo}/pulls/12/merge", "-f", `merge_method=${method}`, "-f", `sha=${sha}`];
+    const HEAD_READ = ["api", "repos/{owner}/{repo}/pulls/12", "--jq", "{ref: .head.ref, same: (.head.repo.full_name == .base.repo.full_name)}"];
+    const SAME_REPO = JSON.stringify({ ref: "clawbox/run-k3x9q2ab", same: true });
+    const TIP_READ = ["api", "repos/{owner}/{repo}/git/ref/heads/clawbox/run-k3x9q2ab", "--jq", ".object.sha"];
+
+    it("merges over REST with the sha — never `gh pr merge --match-head-commit`, which the box's gh 2.4.0 lacks — and deletes the head branch", async () => {
+      runChild.mockResolvedValueOnce(result(0, '{"merged":true}')).mockResolvedValueOnce(result(0, SAME_REPO)).mockResolvedValueOnce(result(0, `${sha}\n`)).mockResolvedValueOnce(result(0));
+      expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: true });
+      expect(runChild.mock.calls.map((c) => c[1])).toEqual([
+        put("merge"),
+        HEAD_READ,
+        TIP_READ,
+        ["api", "-X", "DELETE", "repos/{owner}/{repo}/git/refs/heads/clawbox/run-k3x9q2ab"],
+      ]);
+      expect(runChild.mock.calls.flatMap((c) => c[1])).not.toContain("--match-head-commit");
+    });
+
+    it("a repository that refuses merge commits (405) is squashed once, bound to the same sha", async () => {
+      runChild
+        .mockResolvedValueOnce(result(1, "", "gh: Merge commits are not allowed on this repository. (HTTP 405)"))
+        .mockResolvedValueOnce(result(0, '{"merged":true}'))
+        .mockResolvedValueOnce(result(0, SAME_REPO))
+        .mockResolvedValueOnce(result(0, sha))
+        .mockResolvedValueOnce(result(0));
+      expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: true });
+      expect(runChild.mock.calls[0][1]).toEqual(put("merge"));
+      expect(runChild.mock.calls[1][1]).toEqual(put("squash"));
+    });
+
+    it("a head that moved since the check (409) is not merged, and says so", async () => {
+      runChild.mockResolvedValueOnce(result(1, "", "gh: Head branch was modified. Review and try the merge again. (HTTP 409)"));
+      expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: false, detail: "Pull request #12 moved since it was checked, so it was not merged. Answer again." });
+      expect(runChild).toHaveBeenCalledTimes(1);
+    });
+
+    it("a branch that could not be deleted — or a fork's, never touched — is still a merge", async () => {
+      runChild.mockResolvedValueOnce(result(0, '{"merged":true}')).mockResolvedValueOnce(result(0, SAME_REPO)).mockResolvedValueOnce(result(0, sha)).mockResolvedValueOnce(result(1, "", "gh: Reference does not exist (HTTP 422)"));
+      expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: true });
+      runChild.mockReset();
+      runChild.mockResolvedValueOnce(result(0, '{"merged":true}')).mockResolvedValueOnce(result(0, JSON.stringify({ ref: "main", same: false })));
+      expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: true });
+      expect(runChild).toHaveBeenCalledTimes(2);
+    });
+
+    it("a branch pushed to after the merge is left in place: only a tip that is the merged commit is deleted", async () => {
+      runChild.mockResolvedValueOnce(result(0, '{"merged":true}')).mockResolvedValueOnce(result(0, SAME_REPO)).mockResolvedValueOnce(result(0, "fedcba9876543210fedcba9876543210fedcba98"));
+      expect(await lib.mergePullRequest("/tmp/p", 12, sha)).toEqual({ ok: true });
+      expect(runChild.mock.calls.map((c) => c[1])).toEqual([put("merge"), HEAD_READ, TIP_READ]);
+    });
+
+    it("anything that is not a commit id is refused, never merged unbound or handed to gh", async () => {
+      expect((await lib.mergePullRequest("/tmp/p", 12, "--admin")).ok).toBe(false);
+      expect(runChild).not.toHaveBeenCalled();
+    });
+  });
+
   it("does not retry another method over a refusal that is about something else", async () => {
     runChild.mockResolvedValueOnce(result(1, "", "GraphQL: Pull request is not mergeable (mergePullRequest)"));
     const answer = await lib.mergePullRequest("/tmp/p", 12);
     expect(answer.ok).toBe(false);
     expect(runChild).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the checks with the commit they were read on (TASK-3449)", () => {
+  const oid = "0123456789abcdef0123456789abcdef01234567";
+  const answer = (commit: unknown) => JSON.stringify({ data: { repository: { pullRequest: {
+    state: "OPEN", mergeable: "MERGEABLE", isDraft: false, baseRefName: "beta", labels: { nodes: [{ name: "area: ui" }] },
+    commits: { nodes: [{ commit }] },
+  } } } });
+
+  it("asks ONE GraphQL query for the last commit's oid beside its rollup — the box's gh 2.4.0 has no head field for `pr view --json`", async () => {
+    runChild.mockResolvedValueOnce(result(0, answer({ oid, statusCheckRollup: { contexts: { nodes: [
+      { __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" },
+      { __typename: "StatusContext", context: "ci/legacy", state: "PENDING" },
+    ] } } })));
+    expect(await lib.readPullRequestAtHead("/tmp/p", 7)).toEqual({
+      state: "OPEN", mergeable: "MERGEABLE", isDraft: false, base: "beta", labels: ["area: ui"],
+      checks: { total: 2, passed: 1, failed: 0, pending: 1 }, noChecks: false, headSha: oid,
+    });
+    const args = runChild.mock.calls[0][1];
+    expect(args.slice(0, 3)).toEqual(["api", "graphql", "-f"]);
+    expect(args[3]).toMatch(/commits\(last:1\)\{nodes\{commit\{oid,statusCheckRollup/);
+    expect(args.slice(4)).toEqual(["-F", "owner={owner}", "-F", "repo={repo}", "-F", "number=7"]);
+    expect(args.join(" ")).not.toContain("headRefOid");
+  });
+
+  it("no rollup is no checks at all, as `pr view` says it; an unreadable answer is an error", async () => {
+    runChild.mockResolvedValueOnce(result(0, answer({ oid, statusCheckRollup: null })));
+    expect(await lib.readPullRequestAtHead("/tmp/p", 7)).toMatchObject({ noChecks: true, checks: { total: 0 }, headSha: oid });
+    runChild.mockResolvedValueOnce(result(0, "not json"));
+    expect("error" in (await lib.readPullRequestAtHead("/tmp/p", 7))).toBe(true);
   });
 });
 
@@ -98,6 +187,15 @@ describe("what GitHub says about the merge", () => {
     expect(args[2]).toBe("--jq");
   });
 
+  it("carries the head commit when GitHub names one, and nothing that is not a commit id (TASK-3449)", async () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    runChild.mockResolvedValueOnce(result(0, JSON.stringify({ state: "open", merged: false, base: "beta", head: sha, mergeable_state: "clean", auto_merge: false })));
+    expect(await lib.readAutoMergeFacts("/tmp/p", 5)).toMatchObject({ base: "beta", headSha: sha });
+    expect(runChild.mock.calls[0][1][3]).toContain("head: .head.sha");
+    runChild.mockResolvedValueOnce(result(0, JSON.stringify({ state: "open", merged: false, head: "$(reboot)", auto_merge: false })));
+    expect(await lib.readAutoMergeFacts("/tmp/p", 5)).not.toHaveProperty("headSha");
+  });
+
   it("calls a merged pull request MERGED, and an unanswered state UNKNOWN", async () => {
     runChild.mockResolvedValueOnce(result(0, JSON.stringify({ state: "closed", merged: true, mergeable_state: null, auto_merge: false })));
     expect(await lib.readAutoMergeFacts("/tmp/p", 1)).toMatchObject({ state: "MERGED", mergeState: "UNKNOWN", enabled: false, base: null, labels: [] });
@@ -116,6 +214,6 @@ describe("what GitHub says about the merge", () => {
     })));
     const snapshot = await lib.readPullRequest("/tmp/p", 3);
     expect(snapshot).toMatchObject({ labels: ["hold"] });
-    expect(runChild.mock.calls[0][1]).toEqual(["pr", "view", "3", "--json", "state,mergeable,statusCheckRollup,isDraft,labels"]);
+    expect(runChild.mock.calls[0][1]).toEqual(["pr", "view", "3", "--json", "state,mergeable,statusCheckRollup,isDraft,labels,baseRefName"]);
   });
 });

@@ -100,6 +100,7 @@ import {
   readTokenBreakdown,
   resolveWorkingDirectory,
   runChainOpen,
+  runMessageRevision,
   RUN_IDLE_TIMEOUT_MS,
   SlotsFullError,
   startRun,
@@ -166,10 +167,14 @@ import { askAcceptanceRound } from "@/lib/coding-acceptance-check";
 import { redactForRun } from "@/lib/secret-redact";
 import { runProjectSuite, SUITE_GATE_TIMEOUT_MS, suiteFailure, suiteNote, suiteRejection } from "@/lib/coding-team-suite";
 import { ciFailureLine, ciFixNotes, goalRefusesPullRequest, goalWantsMerge, goalWantsPullRequest, MAX_TEAM_CI_ROUNDS, readCiFailure, type CiFailure } from "@/lib/coding-ci";
-import { decideMerge, markPullRequestReady, mergePullRequest, openPullRequest, readPullRequest } from "@/lib/coding-pr";
+import { decideMerge, markPullRequestReady, mergePullRequest, openPullRequest, readAutoMergeFacts, readPullRequest, readPullRequestAtHead } from "@/lib/coding-pr";
 import type { PrBodyTaskMode } from "@/lib/coding-pr-body";
 import { pushBranch, readFailedCheckLogs, readReviewSnapshot } from "@/lib/coding-review";
 import { isLive, isSettled } from "@/lib/coding-agent-status";
+import { listDecisions, openDecision, supersedeDecisions } from "@/lib/coding-decisions";
+import { teamFixRoundsOutDecision, teamPrDecision, teamQuestionDecision, teamTasksDecision, teamUnlandedDecision, type DecisionEntry, type OpenDecisionInput } from "@/lib/coding-decision-state";
+import { decisionMessageForRun, overtakenReply } from "@/lib/coding-decision-effects";
+import { isProtectedMergeBase } from "@/lib/coding-review-state";
 import {
   allComplete,
   blindPlanReason,
@@ -190,6 +195,7 @@ import {
   outsideFolderWriteDenial,
   ownHarnessStateDenial,
   pastFixCap,
+  grantFixRound,
   readOnlyDenial,
   readyTasks,
   refModel,
@@ -674,7 +680,11 @@ export function releaseOwnerStopHold(work: OwnerStopWork): void {
       // save cannot write the hold back.
       const board = live.get(found.id)?.board ?? found;
       board.holdReleasedAt = Date.now();
+      // Started again another way: the cap's stop is over, and so is its entry.
+      const capped = !!board.fixCap;
+      if (capped) board.fixCap = null;
       saveBoard(board);
+      if (capped) supersedeDecisions({ teamId: board.id, reasons: ["teamFixRoundsOut"] });
     }
   } catch (err) {
     console.error("[coding-team] could not lift an owner's-stop hold:", err instanceof Error ? err.message : err);
@@ -772,12 +782,14 @@ function stopAtFixCap(team: LiveTeam): void {
 /**
  * The board's orchestrator, in this process, from its planner to its verdict;
  * the next queued team once it settles. `resumed`: a board the last web server
- * left working, picked back up where it was (`continueTeam`).
+ * left working, picked back up where it was (`continueTeam`). `reopened`: a
+ * settled board the owner's answer brought back to work (`reopenTeam`).
  */
-function launchTeam(board: TeamBoard, resumed = false): void {
+function launchTeam(board: TeamBoard, resumed = false, reopened = false): void {
   const bus = new TeamBus(board);
-  // A missing input's alerts, counted on the board, stay out of MAX_ALERTS across a restart (TASK-3483).
-  const team: LiveTeam = { board, bus, stopRequested: false, currentRunIds: new Set(), pendingMessages: new Map(), uncountedAlerts: board.inputMissingAlerts ?? 0, leadTurnsAt: [0, 0], held: new Map(), budgetStopped: new Set(), workerSlots: 1, done: Promise.resolve() };
+  // A missing input's alerts, counted on the board, stay out of MAX_ALERTS across a restart (TASK-3483),
+  // and so do the alerts the owner's answer brought it back over (`forgivenAlerts`, set by reopenTeam).
+  const team: LiveTeam = { board, bus, stopRequested: false, currentRunIds: new Set(), pendingMessages: new Map(), uncountedAlerts: (board.inputMissingAlerts ?? 0) + (board.forgivenAlerts ?? 0), leadTurnsAt: [0, 0], held: new Map(), budgetStopped: new Set(), workerSlots: 1, done: Promise.resolve() };
   // A task past the fix-round cap stops the team for the owner — FIRST, so
   // nothing below sets anything in motion on a team that is stopping.
   bus.subscribe(() => stopAtFixCap(team));
@@ -785,7 +797,7 @@ function launchTeam(board: TeamBoard, resumed = false): void {
   // back whatever started on it, wherever the reopening came from.
   bus.subscribe((delivered) => holdDependents(team, delivered));
   live.set(board.id, team);
-  team.done = (resumed ? continueTeam(team) : runTeam(team, board.source))
+  team.done = (resumed ? continueTeam(team, reopened) : runTeam(team, board.source))
     .catch((err) => {
       if (!isSettledStatus(board.status)) {
         setTeamStatus(board, SYSTEM, "failed", err instanceof Error ? err.message : String(err));
@@ -826,6 +838,7 @@ function launchTeam(board: TeamBoard, resumed = false): void {
  * every notice: one that does not arrive changes nothing on the board.
  */
 function announceTeamSettled(board: TeamBoard): void {
+  noteTeamDecisions(board);
   // The team's step on the progress card of the chat that delegated it, ticked
   // by the box once the team is done and its work landed (TASK-3662).
   if (board.originSessionKey) {
@@ -845,6 +858,58 @@ function announceTeamSettled(board: TeamBoard): void {
   void postTeamFinishedToOwnerAgent(board).catch((err: unknown) => {
     console.error(`[coding-team] the chat was not told that ${board.id} finished:`, err instanceof Error ? err.message : err);
   });
+}
+
+/**
+ * The decision inbox's side of a team's ending (coding-decisions.ts): ONE
+ * entry for the point it waits on the owner at — its pull request green, left
+ * open or still red after its rounds; tasks rejected after their two tries;
+ * work that did not land; a task the fix-round cap stopped it on — answered in
+ * `answerTeamDecision`. None for a team the owner stopped, none for one that
+ * waits on nothing. Whatever its runs
+ * asked is overtaken: they have all ended. A single run's team opens nothing
+ * while that run already waits in the inbox (coding-agent.ts opened it): one
+ * wait, one entry. Beside the notice, never instead of it; never throws.
+ */
+function noteTeamDecisions(board: TeamBoard): void {
+  try {
+    supersedeDecisions({ teamId: board.id, reasons: ["teamQuestion"] });
+    if (board.status === "stopped" && !board.fixCap) return;
+    const wait = teamWait(board);
+    if (!wait || (board.singleRun && runWaitsAlready(board))) return;
+    openDecision(wait);
+  } catch (err) {
+    console.error(`[coding-team] no inbox entry for ${board.id}:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/** What a settled board waits on the owner for, as its inbox entry, or null. */
+function teamWait(board: TeamBoard): OpenDecisionInput | null {
+  const stop = board.fixCap;
+  if (board.status === "stopped" && stop) {
+    return teamFixRoundsOutDecision({ teamId: board.id, projectId: board.projectId, taskId: stop.taskId, rounds: stop.rounds, max: stop.max });
+  }
+  const pr = board.pr;
+  if (pr) {
+    const facts = { teamId: board.id, projectId: board.projectId, prNumber: pr.number, base: pr.base };
+    if (pr.phase === "green") return teamPrDecision({ ...facts, reason: "teamPrGreen", protectedBase: isProtectedMergeBase(pr.base) });
+    if (pr.phase === "left_open") return teamPrDecision({ ...facts, reason: "teamPrLeftOpen" });
+    if (pr.phase === "failed") return teamPrDecision({ ...facts, reason: "teamCiRoundsOut", round: pr.ciRounds, maxRounds: pr.maxCiRounds ?? MAX_TEAM_CI_ROUNDS });
+  }
+  if (board.unlanded) {
+    const runId = [...board.runs].reverse().find((r) => r.role === "worker")?.id ?? null;
+    return teamUnlandedDecision({ teamId: board.id, projectId: board.projectId, runId, branch: board.unlanded.branch });
+  }
+  // A single run's tasks had that run as every try (`runAsSingleRun`): there
+  // is no team machinery to offer them to again.
+  const rejected = board.singleRun ? [] : board.tasks.filter((t) => t.status === "rejected").map((t) => t.task_id);
+  return rejected.length ? teamTasksDecision({ teamId: board.id, projectId: board.projectId, taskIds: rejected }) : null;
+}
+
+/** Whether a run of this board already has an open inbox entry of its own. */
+function runWaitsAlready(board: TeamBoard): boolean {
+  const ids = new Set(board.runs.map((r) => r.id));
+  return listDecisions({ status: "open", limit: 1_000 }).some((e) => e.runId !== null && ids.has(e.runId) && e.teamId !== board.id);
 }
 
 /**
@@ -977,6 +1042,7 @@ export function stopTeam(id: string): TeamView {
     const sweep = sweeping.get(id);
     if (sweep) {
       sweep.stopRequested = true;
+      supersedeDecisions({ teamId: id });
       for (const ref of board.runs) {
         const run = getRun(ref.id);
         if (run && !isSettled(run.status)) {
@@ -994,7 +1060,16 @@ export function stopTeam(id: string): TeamView {
     saveBoard(board);
     return snapshot(board);
   }
+  // Stopped by the fix-round cap and still winding down: the owner's Stop makes
+  // it the owner's stop, which nothing reopens and no inbox entry asks about.
+  if (team.board.status === "stopped" && team.board.fixCap) {
+    team.board.fixCap = null;
+    setTeamStatus(team.board, OWNER, "stopped", "Stopped by the owner");
+    saveBoard(team.board);
+  }
   team.stopRequested = true;
+  // The owner's stop: nothing of the team waits on them any more.
+  supersedeDecisions({ teamId: id });
   for (const runId of team.currentRunIds) {
     try { stopRun(runId); } catch { /* already settled */ }
   }
@@ -1039,6 +1114,200 @@ export function listTeams(limit = 20): TeamView[] {
 /** The team a run belongs to, for the run page's chip. */
 export function teamOfRun(run: Pick<CodingRun, "team">): TeamView | null {
   return run.team ? getTeam(run.team.id) : null;
+}
+
+// ─── The decision inbox's answers ────────────────────────────────────────────
+
+/**
+ * Bring a SETTLED team back to work — the owner's answer in the decision inbox
+ * (`answerTeamDecision`): `prepare` puts on the board what the answer changes,
+ * then the board is driven on from where it is, as after a restart
+ * (`launchTeam(board, true)`), its status line saying why. Refused for a team
+ * at work (it is never launched twice), one the owner stopped — one the
+ * fix-round cap stopped only on the answer to that stop (`fixCapAnswer`) —, one that ran as
+ * a single run (that run is the one to resume), while the coding agent is
+ * switched off, and while another team holds its turn (`teamTurn`) — answer
+ * again once that one has finished.
+ */
+export async function reopenTeam(id: string, why: string, prepare?: (board: TeamBoard, bus: TeamBus) => void, fixCapAnswer = false): Promise<TeamView> {
+  if (!TEAM_ID_RE.test(id)) throw new CodingAgentError("not_found", "There is no coding team with that id.");
+  if (!(await isCodingAgentEnabled())) {
+    throw new CodingAgentError("disabled", "The coding agent is switched off. Turn it on in the Coding Agent app first.");
+  }
+  const homes = await multiFolderHomes().catch(() => new Map<string, string[]>());
+  const perProject = await getTeamsPerProject();
+  const limit = await teamsAtOnceNow();
+  // From the look to the launch in one synchronous step: two answers racing
+  // here cannot both find the team settled.
+  if (live.has(id) || sweeping.has(id)) throw new CodingAgentError("busy", `Team ${id} is already at work.`);
+  const board = loadBoard(id);
+  if (!board) throw new CodingAgentError("not_found", "There is no coding team with that id.");
+  if (board.status === "stopped" && !(fixCapAnswer && board.fixCap)) {
+    throw new CodingAgentError("invalid", board.fixCap
+      ? `Team ${id} stopped at the fix-round cap; only the answer to that stop brings it back.`
+      : `The owner stopped team ${id}, and a team the owner stopped stays stopped.`);
+  }
+  if (!isSettledStatus(board.status)) throw new CodingAgentError("busy", `Team ${id} is ${board.status}, not finished.`);
+  if (board.singleRun) throw new CodingAgentError("invalid", `Team ${id} ran as one ordinary run; work on from that run instead.`);
+  const turn = teamTurn(board, limit, perProject, homes);
+  // A team in the project folder itself cannot share it with another at work.
+  if ("wait" in turn || (turn.copy && !board.copyOf)) {
+    throw new CodingAgentError("busy", `${"wait" in turn ? turn.wait : "Another team works in its project folder"}; answer again once it has.`);
+  }
+  // What the answer changes, and the return to work below, in ONE write:
+  // the board is saved once, before the launch. A write that fails leaves
+  // the board on disk as it was — its stop, cap and all — to answer again.
+  prepare?.(board, new TeamBus(board, { persist: false }));
+  // The alerts it settled with are behind the owner's answer: only new ones
+  // count toward MAX_ALERTS, or it would stop again before its first worker.
+  // On the board, so a restart keeps it (launchTeam).
+  board.forgivenAlerts = board.alerts - (board.inputMissingAlerts ?? 0);
+  board.error = null;
+  board.finishedAt = null;
+  setTeamStatus(board, OWNER, "working", why, { capAnswer: fixCapAnswer });
+  saveBoard(board);
+  launchTeam(board, true, true);
+  return snapshot(board);
+}
+
+/**
+ * The answer to one of a team's inbox entries (coding-decision-effects.ts):
+ *  - teamQuestion, reply: the words go to the run that asked, as a message;
+ *  - teamPrGreen, mergeNow: the pull request merged (`mergeTeamPr`);
+ *  - teamPrLeftOpen, checkAgain: the team watches its pull request again;
+ *  - teamCiRoundsOut, anotherRound: one more round of fixes, then the watch;
+ *  - teamTaskRejected, tryAgain: those tasks offered once more and worked;
+ *  - teamFixRoundsOut, anotherRound: the task the cap stopped the team on
+ *    offered once more, the team back at work.
+ * An answer that offers a task again IS one more fix round for it
+ * (`grantFixRound`): the cap does not refuse what the owner just asked for.
+ * `leave` never reaches here. A refusal throws or answers `ok: false`, and
+ * the entry is open to be answered again.
+ */
+export async function answerTeamDecision(entry: DecisionEntry, revision: number | null = null): Promise<{ ok: boolean; detail: string | null }> {
+  const id = entry.teamId;
+  const choice = entry.answer?.choiceId;
+  if (!id || !choice) return { ok: false, detail: "The decision names no coding team." };
+  const pr = (board: TeamBoard, phase: TeamPr["phase"]): TeamPr => {
+    if (board.pr?.phase !== phase) throw new CodingAgentError("invalid", `Team ${id}'s pull request no longer waits on this answer.`);
+    return board.pr;
+  };
+  switch (`${entry.reason}:${choice}`) {
+    case "teamQuestion:reply": {
+      const run = entry.runId ? getRun(entry.runId) : null;
+      if (!run || isSettled(run.status)) return { ok: false, detail: `Run ${entry.runId ?? "?"} has finished; there is nobody left to tell.` };
+      const message = decisionMessageForRun(entry);
+      if (!message) return { ok: false, detail: "There is nothing to tell the run." };
+      // Overtaken by a message to the run after this answer was claimed (tellRun's rule).
+      if (revision !== null && runMessageRevision(run.id) !== revision) return overtakenReply(run.id);
+      // The answer to this entry alone: the run's other open questions stay open.
+      const sent = queueRunMessage(run.id, message, { answersDecision: true });
+      return { ok: true, detail: sent.delivered ? `Sent to run ${run.id}.` : `Queued for run ${run.id}; it reads it when its current turn ends.` };
+    }
+    case "teamPrGreen:mergeNow":
+      return mergeTeamPr(id);
+    case "teamPrLeftOpen:checkAgain":
+      // Watch only: nothing local to send, and the branch on GitHub may be newer.
+      await reopenTeam(id, "Watching its pull request again, on the owner's answer", (board) => { board.pr = { ...pr(board, "left_open"), watchOnly: true, rearmedByAnswer: true }; });
+      return { ok: true, detail: `Team ${id} is watching its pull request again.` };
+    case "teamCiRoundsOut:anotherRound":
+      await reopenTeam(id, "One more round of fixes for its pull request, on the owner's answer", (board, bus) => {
+        const open = pr(board, "failed");
+        // The tasks the failure points at get their round from the cap too.
+        for (const task of ciSuspects(board.tasks, open.failure?.files ?? [])) grantFixRound(board, task, task.rejections);
+        const cap = Math.max(open.maxCiRounds ?? MAX_TEAM_CI_ROUNDS, open.ciRounds + 1);
+        bus.send(SYSTEM, { type: "pr", pr: { ...open, maxCiRounds: cap, rearmedByAnswer: true }, note: `The owner gave pull request #${open.number} one more round of fixes (${cap} in all).` });
+      });
+      return { ok: true, detail: `Team ${id} has one more round for its pull request.` };
+    case "teamTaskRejected:tryAgain": {
+      const asked = String(entry.params.taskIds ?? "").split("/").filter(Boolean);
+      let offered: string[] = [];
+      await reopenTeam(id, "Offering its rejected tasks once more, on the owner's answer", (board, bus) => {
+        offered = board.tasks.filter((t) => t.status === "rejected" && (!asked.length || asked.includes(t.task_id))).map((t) => t.task_id);
+        if (!offered.length) throw new CodingAgentError("invalid", `Team ${id} has no rejected task left to offer again.`);
+        for (const taskId of offered) {
+          const task = board.tasks.find((t) => t.task_id === taskId);
+          if (task) grantFixRound(board, task, task.rejections);
+          bus.send(OWNER, { type: "owner_reopen", task_id: taskId });
+        }
+      });
+      return { ok: true, detail: `Team ${id} is back at work on ${offered.join(", ")}.` };
+    }
+    case "teamFixRoundsOut:anotherRound": {
+      let taskId = "";
+      let cap = 0;
+      await reopenTeam(id, "One more fix round, on the owner's answer", (board, bus) => {
+        const stop = board.fixCap;
+        const task = stop?.taskId ? board.tasks.find((t) => t.task_id === stop.taskId) : undefined;
+        if (!stop || !task) throw new CodingAgentError("invalid", `Team ${id} no longer waits at the fix-round cap.`);
+        taskId = task.task_id;
+        // The stop's own count: a reviewer's refused rejection is on the task's too.
+        grantFixRound(board, task, stop.rounds);
+        cap = task.fixRoundCap ?? stop.rounds + 1;
+        board.fixCap = null;
+        // Its pull request's next merge is bound to the head its checks read, as the other answers' are.
+        if (board.pr) board.pr = { ...board.pr, rearmedByAnswer: true };
+        bus.send(SYSTEM, { type: "note", task_id: taskId, text: `The owner gave task ${taskId} one more fix round (${cap} in all).` });
+        // Offered again the way it was refused: a rejected task by the owner's
+        // reopen, a final review's findings by their re-offer. A failing check
+        // needs nothing here — the team reads its pull request again.
+        if (task.status === "rejected") bus.send(OWNER, { type: "owner_reopen", task_id: taskId });
+        else if (task.status === "complete" && board.finalReview?.verdict === "rejected") {
+          bus.send(SYSTEM, { type: "final_reopen", task_id: taskId, notes: finalFixNotes(board.finalReview.notes) });
+        }
+      }, true);
+      return { ok: true, detail: `Team ${id} is back at work: task ${taskId} has one more fix round (${cap} in all).` };
+    }
+    default:
+      return { ok: false, detail: `"${choice}" does nothing for this decision.` };
+  }
+}
+
+/**
+ * Merge a settled team's GREEN pull request on the owner's answer — read
+ * fresh from GitHub first, and under the box's own merge rules whoever asks:
+ * never into a protected base, never over a hold label, a check that is not
+ * green, a conflict or a draft (`decideMerge`). Recorded the way the team's
+ * own merge is.
+ */
+async function mergeTeamPr(id: string): Promise<{ ok: boolean; detail: string | null }> {
+  if (live.has(id) || sweeping.has(id)) return { ok: false, detail: `Team ${id} is at work again; its pull request is its own to merge.` };
+  const board = loadBoard(id);
+  const pr = board?.pr;
+  if (!board || !pr) return { ok: false, detail: `Team ${id} has no pull request.` };
+  if (pr.phase === "merged") return { ok: true, detail: `Pull request #${pr.number} is already merged.` };
+  if (pr.phase !== "green") return { ok: false, detail: `Pull request #${pr.number} is no longer green on the team's board.` };
+  // Its base NOW (a retarget moves it) and its head commit, read BEFORE its
+  // checks: the merge is bound to that commit (the REST merge carries its
+  // `sha`), so a push after this read is refused by GitHub rather than merged unchecked.
+  const facts = await readAutoMergeFacts(board.directory, pr.number);
+  if ("error" in facts) return { ok: false, detail: `The pull request could not be read from GitHub: ${facts.error}` };
+  const protectedBase = (base: string | null | undefined) => (isProtectedMergeBase(base) ? base : null);
+  const early = facts.state !== "MERGED" ? protectedBase(facts.base ?? pr.base) : null;
+  if (early) return { ok: false, detail: `ClawBox never merges into ${early}. Merge it yourself on GitHub.` };
+  // The checks with the commit they were read on, in one response.
+  const read = await readPullRequestAtHead(board.directory, pr.number);
+  if ("error" in read) return { ok: false, detail: `The pull request could not be read from GitHub: ${read.error}` };
+  if (read.state !== "MERGED") {
+    // The base the checks read names — the latest one seen — refuses too.
+    const latest = protectedBase(read.base);
+    if (latest) return { ok: false, detail: `ClawBox never merges into ${latest}. Merge it yourself on GitHub.` };
+    const verdict = decideMerge({ snapshot: read, waitedMs: 0, reviewOk: true, sinceReadyMs: null });
+    if (verdict.action === "block") return { ok: false, detail: verdict.detail };
+    if (verdict.action === "ready") return { ok: false, detail: "The pull request is a draft again, so ClawBox leaves it to you." };
+    if (verdict.action === "wait") return { ok: false, detail: "GitHub has not finished with the pull request yet — a check or its merge check is still pending. Answer again in a minute." };
+    if (!facts.headSha) return { ok: false, detail: "GitHub did not say which commit the pull request is at, so it was not merged." };
+    // The checks must be the merged commit's: the head their own response names.
+    if (read.headSha !== facts.headSha) return { ok: false, detail: `Pull request #${pr.number} moved while it was being checked, so it was not merged. Answer again.` };
+    const merged = await mergePullRequest(board.directory, pr.number, facts.headSha);
+    if (!merged.ok) return { ok: false, detail: merged.detail };
+  }
+  // Read again: the `gh` calls above took their time.
+  const now = live.get(id)?.board ?? loadBoard(id);
+  if (now?.pr && now.pr.phase !== "merged") {
+    (live.get(id)?.bus ?? new TeamBus(now)).send(SYSTEM, { type: "pr", pr: { ...now.pr, phase: "merged" }, note: `Merged pull request #${pr.number} on the owner's answer: every check green.` });
+  }
+  return { ok: true, detail: `Pull request #${pr.number} is merged.` };
 }
 
 // ─── The closing sweep (boot) ────────────────────────────────────────────────
@@ -1172,13 +1441,17 @@ export async function resumeOrphanedTeams(): Promise<number> {
  * or past the plan (the worker loop, every task in flight taken back —
  * `adoptTask`). The board says which; nothing is started twice.
  */
-async function continueTeam(team: LiveTeam): Promise<void> {
+async function continueTeam(team: LiveTeam, reopened = false): Promise<void> {
   const { board, bus } = team;
+  // Back at work, whatever brought it back: nothing in the decision inbox
+  // waits on it any more.
+  supersedeDecisions({ teamId: board.id });
   const going = board.runs.map((r) => r.id).filter((id) => {
     const run = getRun(id);
     return run !== null && !isSettled(run.status);
   });
-  bus.send(SYSTEM, { type: "note", text: `${RESTARTED} It goes on from where it was${going.length ? `; ${going.join(", ")} kept working in their own scopes` : ""}.` });
+  // Reopened, its status line says why (`reopenTeam`).
+  if (!reopened) bus.send(SYSTEM, { type: "note", text: `${RESTARTED} It goes on from where it was${going.length ? `; ${going.join(", ")} kept working in their own scopes` : ""}.` });
   if (!board.tasks.length) return runTeam(team, board.source, { phase: "plan", plannerRunId: board.plannerRunId });
   if (board.singleRun) {
     let run: string | null = null;
@@ -1440,13 +1713,16 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
   let delivered = true;
   let sessionKey: string | undefined;
   let undelivered: { code: TeamMessageRefusal; reason: string } | null = null;
+  // The asking run's message count before the chat's await (runMessageRevision).
+  let revisionBefore = 0;
   team.pendingMessages.set(fromRunId, pending + 1);
   try {
     if (target === "sibling") {
       try {
         // Prefixed with the VERIFIED sender: the receiver's harness is told who
         // said it (runMessageTurn), and its page shows the same line.
-        delivered = queueRunMessage(toRunId!, `${teammatePrefix(sender, fromRunId)} ${text}`).delivered;
+        // A teammate's words leave the run's open questions to the owner open.
+        delivered = queueRunMessage(toRunId!, `${teammatePrefix(sender, fromRunId)} ${text}`, { fromTeammate: true }).delivered;
       } catch (err) {
         if (err instanceof RunMessageError && err.code === "settled") throw refused("SETTLED", `${toRunId} has finished; there is nothing left to tell it.`);
         if (err instanceof RunMessageError && err.code === "queue_full") throw refused("QUEUE_FULL", `${toRunId} has not read the messages it already has; do not send it more until it has.`);
@@ -1454,6 +1730,7 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
         throw err;
       }
     } else if (target === "owner_agent") {
+      revisionBefore = runMessageRevision(fromRunId);
       const posted = await postToOwnerAgent(teamId, sender, fromRunId, text);
       if (posted.ok) sessionKey = posted.sessionKey;
       else undelivered = posted;
@@ -1469,13 +1746,31 @@ export async function sendTeamMessage(input: TeamMessageInput): Promise<TeamMess
   // message, delivered or not. The team's alert count is not touched. Logged
   // even if the team settled while the assistant's chat was being reached:
   // the message went, and the audit trail says so.
+  // Onto the board as it is NOW: the team may have settled during the chat's
+  // await and an answer brought it back on a board of its own — the one this
+  // bus holds would be written over that.
+  const current = live.get(teamId);
+  const auditBus = current ? current.bus : (() => {
+    const fresh = loadBoard(teamId);
+    return fresh ? new TeamBus(fresh) : bus;
+  })();
   try {
-    bus.send(actor, { ...draft, ...(undelivered ? { undelivered: undelivered.code } : {}) });
+    auditBus.send(actor, { ...draft, ...(undelivered ? { undelivered: undelivered.code } : {}) });
   } catch (err) {
     if (err instanceof BoardAccessError) throw new TeamMessageError("FORBIDDEN", err.message);
     throw err;
   }
   if (undelivered) throw new TeamMessageError(undelivered.code, undelivered.reason);
+  // What a run asks the assistant waits on the owner too: one inbox entry,
+  // the answer to which goes back to this run (`answerTeamDecision`). Only
+  // what the chat took, so the run's caps bound the inbox as they bound it.
+  // Asked again after the chat's await: a team that settled, or a run that
+  // ended, meanwhile has nobody left to answer — its questions were closed.
+  // …or one the owner already answered: a message to the run meanwhile closed its questions.
+  const asker = getRun(fromRunId);
+  if (target === "owner_agent" && live.get(teamId) === team && !isSettledStatus(board.status) && asker && !isSettled(asker.status) && runMessageRevision(fromRunId) === revisionBefore) {
+    openDecision(teamQuestionDecision({ teamId, projectId: board.projectId, runId: fromRunId, taskId: ref.taskId, text }));
+  }
 
   // …and on the sender's own feed, so its page shows what it said.
   try {
@@ -3879,6 +4174,8 @@ async function settle(team: LiveTeam, runId: string): Promise<CodingRun | null> 
   let heldSince: number | null = null;
   const spent = (run: CodingRun | null): CodingRun | null => {
     noteTokens(team.board, run);
+    // A run that has ended hears no answer: what it asked the owner is overtaken.
+    if (run && isSettled(run.status)) supersedeDecisions({ runId: run.id, reasons: ["teamQuestion"] });
     return run;
   };
   const stopped = async (): Promise<CodingRun | null> => {
@@ -4412,8 +4709,11 @@ async function teamPullRequest(team: LiveTeam, asked: boolean): Promise<{ kind: 
   if (!board.branch || !board.base) return { kind: "done" };
   setTeamStatus(board, SYSTEM, "reviewing", board.pr ? `Pushing the fixes to pull request #${board.pr.number}` : asked ? "Opening the pull request the goal asks for" : "Publishing the team's branch as a pull request");
   saveBoard(board);
+  // A watch-only look (the owner's Check again) stays one until it ends: a
+  // restart mid-watch watches again rather than pushing. Every ending drops it.
   const record = (pr: TeamPr, note: string): TeamPr => {
-    bus.send(SYSTEM, { type: "pr", pr, note });
+    const { watchOnly, ...ended } = pr;
+    bus.send(SYSTEM, { type: "pr", pr: watchOnly && pr.phase === "checks" ? pr : ended, note });
     return board.pr ?? pr;
   };
   let pr: TeamPr;
@@ -4426,6 +4726,34 @@ async function teamPullRequest(team: LiveTeam, asked: boolean): Promise<{ kind: 
       number: opened.number, url: opened.url, branch: board.branch, base: board.base, phase: "checks",
       checks: { total: 0, passed: 0, failed: 0, pending: 0 }, merge: goalWantsMerge(board.goal), ciRounds: 0, failure: null, detail: null, openedAt: now, updatedAt: now,
     }, `Opened pull request #${opened.number} from ${board.branch} into ${board.base}${goalWantsMerge(board.goal) ? "; the goal asks for the merge, made once every check passes" : ""}.`);
+  } else if (board.pr.watchOnly) {
+    // The owner's Check again: the pull request as it is on GitHub. Its head
+    // (the owner's own commits on it too) comes into the team branch first, so
+    // a repair round builds on what the checks read and its push is a
+    // fast-forward; work the team did since (the suite gate's re-offer) is
+    // pushed, so what is watched and merged holds it.
+    const watched = board.pr;
+    const left = (detail: string) => {
+      record({ ...watched, phase: "left_open", detail }, `Pull request #${watched.number} is left open: ${firstLine(detail, 300)}`);
+      return { kind: "done" as const };
+    };
+    // Into its own remote-tracking ref, never FETCH_HEAD: a run's settle fetches the base in this folder too.
+    const tracking = `refs/remotes/origin/${board.pr.branch}`;
+    const fetched = await gitIn(board.directory, ["fetch", "--quiet", "origin", `+refs/heads/${board.pr.branch}:${tracking}`]);
+    if (team.stopRequested) return null;
+    if (fetched.code !== 0) return left(`its branch could not be read from GitHub: ${firstLine(fetched.stderr || fetched.stdout, 300)}`);
+    const synced = await mergeWorkerBranch(board.directory, tracking, `Coding team ${board.id}: pull request #${board.pr.number} as it is on GitHub`);
+    if (team.stopRequested) return null;
+    if (!synced.ok) return left(`its branch on GitHub could not be brought into the team's: ${firstLine(synced.detail, 300)}`);
+    const ahead = await gitIn(board.directory, ["rev-list", "--count", `${tracking}..HEAD`]);
+    if (ahead.code === 0 && ahead.stdout.trim() === "0") {
+      pr = record({ ...board.pr, phase: "checks", detail: null }, `Watching pull request #${board.pr.number} again, as it is on GitHub.`);
+    } else {
+      const pushed = await pushBranch(board.directory, board.branch);
+      if (team.stopRequested) return null;
+      if (!pushed.ok) return left(`the team's work since could not be pushed to it: ${firstLine(pushed.detail, 300)}`);
+      pr = record({ ...board.pr, phase: "checks", detail: null }, `Pushed the team's work since to pull request #${board.pr.number}; its checks run again.`);
+    }
   } else {
     const pushed = await pushBranch(board.directory, board.branch);
     if (team.stopRequested) return null;
@@ -4475,10 +4803,33 @@ async function teamPullRequest(team: LiveTeam, asked: boolean): Promise<{ kind: 
     }
     if (verdict.action === "merge") {
       if (!pr.merge) {
-        record({ ...pr, phase: "green" }, `Every check on pull request #${pr.number} passed. The goal did not ask for a merge, so it is left open for the owner.`);
+        // With the base it targets now: the owner's choices follow a retarget (teamWait).
+        record({ ...pr, phase: "green", base: snapshot.base ?? pr.base }, `Every check on pull request #${pr.number} passed. The goal did not ask for a merge, so it is left open for the owner.`);
         return { kind: "done" };
       }
-      const merged = await mergePullRequest(board.directory, pr.number);
+      // The base it targets NOW, as this very read says: a retarget onto a
+      // protected base since it opened is never merged.
+      const base = snapshot.base ?? pr.base;
+      if (isProtectedMergeBase(base)) {
+        record({ ...pr, phase: "left_open", detail: `ClawBox never merges into ${base}.` }, `Pull request #${pr.number} is green, but it now targets ${base}, which ClawBox never merges into; it is left open for the owner.`);
+        return { kind: "done" };
+      }
+      // A watch an answer brought back merges only the head its checks were
+      // read on: read again with their commit in one response, the merge
+      // bound to it. One nobody answered merges as it always has.
+      let headSha: string | undefined;
+      if (pr.rearmedByAnswer) {
+        const at = await readPullRequestAtHead(board.directory, pr.number);
+        if (team.stopRequested) return null;
+        const still = "error" in at ? null : decideMerge({ snapshot: at, waitedMs: 0, reviewOk: true, sinceReadyMs: null });
+        if ("error" in at || still?.action !== "merge" || !at.headSha || isProtectedMergeBase(at.base ?? pr.base)) {
+          const why = "error" in at ? at.error : !at.headSha ? "GitHub did not say which commit it is at" : "it changed while it was being merged";
+          record({ ...pr, phase: "left_open", detail: why }, `Pull request #${pr.number} is green, but was not merged: ${firstLine(why, 300)}. It is left open for the owner.`);
+          return { kind: "done" };
+        }
+        headSha = at.headSha;
+      }
+      const merged = await mergePullRequest(board.directory, pr.number, ...(headSha ? [headSha] : []));
       if (!merged.ok) {
         record({ ...pr, phase: "left_open", detail: merged.detail }, `Pull request #${pr.number} is green but could not be merged: ${firstLine(merged.detail, 300)}`);
         return { kind: "done" };
@@ -4490,9 +4841,11 @@ async function teamPullRequest(team: LiveTeam, asked: boolean): Promise<{ kind: 
     if (snapshot.checks.failed > 0) {
       const failure = await readTeamCiFailure(board.directory, pr.number);
       if (team.stopRequested) return null;
-      if (pr.ciRounds >= MAX_TEAM_CI_ROUNDS) {
-        record({ ...pr, phase: "failed", failure }, `${ciFailureLine(failure)} — still red after ${MAX_TEAM_CI_ROUNDS} rounds of fixes.`);
-        return { kind: "failed", detail: `The pull request's CI is still red after ${MAX_TEAM_CI_ROUNDS} rounds of fixes: ${ciFailureLine(failure)}.` };
+      // The rounds it may have: more when the owner gave it one (`reopenTeam`).
+      const cap = pr.maxCiRounds ?? MAX_TEAM_CI_ROUNDS;
+      if (pr.ciRounds >= cap) {
+        record({ ...pr, phase: "failed", failure }, `${ciFailureLine(failure)} — still red after ${cap} rounds of fixes.`);
+        return { kind: "failed", detail: `The pull request's CI is still red after ${cap} rounds of fixes: ${ciFailureLine(failure)}.` };
       }
       const suspects = ciSuspects(board.tasks, failure.files);
       // A suspect that has had its fix rounds (TASK-3448): no CI round is spent
@@ -4505,7 +4858,7 @@ async function teamPullRequest(team: LiveTeam, asked: boolean): Promise<{ kind: 
         return null;
       }
       const round = pr.ciRounds + 1;
-      record({ ...pr, phase: "failed_checks", failure, ciRounds: round }, `${ciFailureLine(failure)}. Offering ${suspects.map((t) => t.task_id).join(", ") || "nothing"} once more with the failure (round ${round} of ${MAX_TEAM_CI_ROUNDS}).`);
+      record({ ...pr, phase: "failed_checks", failure, ciRounds: round }, `${ciFailureLine(failure)}. Offering ${suspects.map((t) => t.task_id).join(", ") || "nothing"} once more with the failure (round ${round} of ${cap}).`);
       const notes = ciFixNotes(failure, { push: false, excerptChars: TEAM_CI_EXCERPT_CHARS });
       // Dependents first, as the suite gate does: each suspect gets the
       // failure itself, and only what the failure did not point at is held.
