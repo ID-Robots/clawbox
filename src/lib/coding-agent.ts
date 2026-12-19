@@ -73,7 +73,7 @@ import path, { untraced } from "@/lib/runtime-path";
 import { CAPABILITY_DROP_ARGS, CAPABILITY_DROP_COMMAND, SETPRIV_PATH } from "@/lib/capability-drop";
 import { randomBytes } from "crypto";
 import { CONFIG_ROOT, DATA_DIR, get as configGet, getAll as configGetAll, set as configSet, setMany as configSetMany } from "@/lib/config-store";
-import { DEFAULT_APP_STYLE_ID } from "@/lib/app-styles";
+import { APP_STYLES, DEFAULT_APP_STYLE_ID } from "@/lib/app-styles";
 import { ARTIFACT_RUN_ID_RE, artifactsDir, ensureArtifactsDir, pruneArtifacts, removeArtifacts, writeRunReport, type PrunedArtifact } from "@/lib/coding-agent-artifacts";
 import {
   type InputRefusalCode,
@@ -8188,6 +8188,14 @@ export function appStylesBrief(origin = `http://127.0.0.1:${process.env.PORT || 
   return `When this run builds a new app, site, page or dashboard, it uses one of the 20 ClawBox app styles (an existing one keeps its own look unless the task asks for a style): the one the task names, otherwise the one that fits the app (${DEFAULT_APP_STYLE_ID} when nothing else does). The box serves the kit at ${origin}/fonts/app-styles/ (fetch it with curl): styles.json lists the styles (id, name, feel, fits), <id>/tokens.css holds a style's @font-face rules and CSS variables, base.css the shared page defaults, and <id>/style.md the style's rules. Start the app's CSS with that tokens.css and base.css, keep their font URLs (/fonts/app-styles/…, served by the box, offline), write the rest with the style's variables and follow its style.md; no other fonts, no CDN, no WebGL, no endless animation. An app that will be hosted outside the box copies the font files it uses (and their OFL.txt) from the kit into the project and points the @font-face rules at those copies. Say in your result which style the app is in.`;
 }
 
+/**
+ * A task that names a kit style ("Make a Swiss Grid pomodoro timer", "in
+ * 16-playful-pop") is building something on screen even when it says neither
+ * "app" nor a visual word, so its run gets appStylesBrief too. Each name with
+ * space, "-" or "&" between its words: its slug and id match as well.
+ */
+const APP_STYLE_NAMED_RE = new RegExp(`\\b(?:${APP_STYLES.map((s) => s.name.split(/[^A-Za-z0-9]+/).filter(Boolean).join("[\\s&-]+")).join("|")})\\b`, "i");
+
 export function buildRunSystemPrompt(opts: RunArgsOptions): string {
   const visual = runHoldsVisualTools(opts.visual);
   // Not a checker's: what it says about fixing the copy is the builder's to act on.
@@ -15971,7 +15979,7 @@ function spawnRun(
         readOnlyTools: mcpPlan.readOnlyTools,
       }
     : null;
-  const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, runNotes, lessonChannel: !run.readOnly && !run.acceptanceOf && runNotesHaveRoom(projectNotes), appStyles: run.visual === true || /\bapps?\b/i.test(run.task), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp, acceptance: acceptanceBriefOf(run), noEdits: run.acceptanceOf !== null };
+  const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, runNotes, lessonChannel: !run.readOnly && !run.acceptanceOf && runNotesHaveRoom(projectNotes), appStyles: run.visual === true || /\bapps?\b/i.test(run.task) || APP_STYLE_NAMED_RE.test(run.task), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp, acceptance: acceptanceBriefOf(run), noEdits: run.acceptanceOf !== null };
   if (codex) writeCodexRules(run.id);
   const dropped = codex
     ? buildCodexSpawnArgv(tools.setprivPath, buildCodexRunArgs({ ...runArgs, model: run.requestedModel ?? defaultModelForProvider(run.provider) ?? DEFAULT_OPENAI_MODEL, readOnlyTools: mcpPlan?.readOnlyTools === true }))

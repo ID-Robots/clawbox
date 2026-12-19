@@ -536,6 +536,23 @@ describe("a run", () => {
     expect(argv).toContain("--mcp-config");
   });
 
+  // TASK-3482: a task that names a kit style builds an app though it says
+  // neither "app" nor a visual word; backend work still hears nothing of it.
+  it("gives the app styles brief to a task naming a kit style in an empty project, not to a backend task", async () => {
+    const brief = () => {
+      const argv = fs.readFileSync(argvFile(), "utf-8").split("\n").filter(Boolean);
+      return argv[argv.indexOf("--append-system-prompt") + 1];
+    };
+    fs.rmSync(path.join(makeProject("timer"), "index.html"));
+    const timer = await finished((await lib.startRun({ task: "Make a Swiss Grid pomodoro timer", projectId: "timer", source: "agent" })).id);
+    expect(timer.visual).toBe(false);
+    expect(brief()).toContain(lib.appStylesBrief());
+
+    fs.rmSync(path.join(makeProject("backup"), "index.html"));
+    await finished((await lib.startRun({ task: "Fix the backup script", projectId: "backup", source: "agent" })).id);
+    expect(brief()).not.toContain("ClawBox app styles");
+  });
+
   it("turns the stream-json into a faithful record and tells the owner", async () => {
     makeProject("site");
     const started = await lib.startRun({ task: "Add a dark mode toggle", projectId: "site", source: "owner" });
