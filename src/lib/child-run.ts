@@ -28,6 +28,7 @@
 
 import { spawn, type ChildProcess } from "child_process";
 import { existsSync } from "fs";
+import { StringDecoder } from "string_decoder";
 import path from "./runtime-path";
 
 export interface ChildResult {
@@ -203,10 +204,10 @@ function collectChild(start: (stdio: Stdio) => ChildProcess, opts: RunChildOptio
     // the slice happens only on the chunks that cross the cap, so a caller
     // with no cap and a caller with a generous one both pay nothing extra.
     const cap = opts.maxStdoutChars;
-    // Decoded by the stream, so a character split across two chunks arrives whole (a path in `rawStdout`).
-    child.stdout?.setEncoding("utf8");
+    // Decoded here, so a character split across two chunks arrives whole (a path in `rawStdout`).
+    const decoder = new StringDecoder("utf8");
     child.stdout?.on("data", (c) => {
-      stdout += String(c);
+      stdout += typeof c === "string" ? c : decoder.write(c);
       if (cap !== undefined && stdout.length > cap) stdout = stdout.slice(-cap);
     });
     child.stderr?.on("data", (c) => { stderr += String(c); });
@@ -233,6 +234,7 @@ function collectChild(start: (stdio: Stdio) => ChildProcess, opts: RunChildOptio
     });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
+      stdout += decoder.end();
       resolve({ code, stdout: opts.rawStdout ? stdout : stdout.trim(), stderr: stderr.trim(), signal, timedOut, startFailed: false, startError: null });
     });
   });
