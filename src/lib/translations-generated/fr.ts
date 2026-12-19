@@ -2092,7 +2092,7 @@ const table: Record<string, string> = {
   "codingAgent.projectProof.commandField": "Commande",
   "codingAgent.projectProof.commandHint": "S'exécute une fois dans le dossier de l'exécution une fois celle-ci terminée, dans le bac à sable des étapes finales et dans sa limite de temps. Les fichiers qu'elle écrit dans $CLAWBOX_PROOF_DIR sont joints au dossier. Elle ne fait jamais échouer l'exécution.",
   "codingAgent.projectProof.commandLabel": "Commande de preuve personnalisée",
-  "codingAgent.projectProof.hint": "Ce que la box garde de chaque exécution terminée ici, sur la page de l'exécution : les résultats des étapes finales et des critères d'acceptation, les modifications, des captures des pages modifiées et la sortie de ta propre commande de preuve.",
+  "codingAgent.projectProof.hint": "Ce que la box garde de chaque exécution terminée ici, sur la page de l'exécution : les résultats des étapes finales et des critères d'acceptation, les modifications, des captures des pages modifiées et la sortie de votre propre commande de preuve.",
   "codingAgent.projectProof.loadFailed": "Impossible de lire les réglages du dossier de preuves de ce projet.",
   "codingAgent.projectProof.noCommand": "Aucune",
   "codingAgent.projectProof.off": "Désactivé",

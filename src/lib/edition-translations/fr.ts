@@ -1358,7 +1358,7 @@ export const fr: Record<string, string> = {
   "codingAgent.proof.viewportDesktop": "Ordinateur",
   "codingAgent.proof.viewportPhone": "Téléphone",
   "codingAgent.projectProof.title": "Dossier de preuves",
-  "codingAgent.projectProof.hint": "Ce que la box garde de chaque exécution terminée ici, sur la page de l'exécution : les résultats des étapes finales et des critères d'acceptation, les modifications, des captures des pages modifiées et la sortie de ta propre commande de preuve.",
+  "codingAgent.projectProof.hint": "Ce que la box garde de chaque exécution terminée ici, sur la page de l'exécution : les résultats des étapes finales et des critères d'acceptation, les modifications, des captures des pages modifiées et la sortie de votre propre commande de preuve.",
   "codingAgent.projectProof.publishLabel": "Dans les pull requests",
   "codingAgent.projectProof.publishSummary": "Résumé sûr",
   "codingAgent.projectProof.publishDetailed": "Détaillé",

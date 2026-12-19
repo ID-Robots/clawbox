@@ -1357,7 +1357,7 @@ export const de: Record<string, string> = {
   "codingAgent.proof.viewportDesktop": "Computer",
   "codingAgent.proof.viewportPhone": "Telefon",
   "codingAgent.projectProof.title": "Nachweispaket",
-  "codingAgent.projectProof.hint": "Was die Box von jedem abgeschlossenen Lauf hier aufbewahrt, auf der Seite des Laufs: die Ergebnisse der Abschlussschritte und Abnahmeprüfungen, die Änderungen, Bildschirmfotos der geänderten Seiten und die Ausgabe deines eigenen Nachweisbefehls.",
+  "codingAgent.projectProof.hint": "Was die Box von jedem abgeschlossenen Lauf hier aufbewahrt, auf der Seite des Laufs: die Ergebnisse der Abschlussschritte und Abnahmeprüfungen, die Änderungen, Bildschirmfotos der geänderten Seiten und die Ausgabe Ihres eigenen Nachweisbefehls.",
   "codingAgent.projectProof.publishLabel": "In Pull-Requests",
   "codingAgent.projectProof.publishSummary": "Sichere Zusammenfassung",
   "codingAgent.projectProof.publishDetailed": "Ausführlich",

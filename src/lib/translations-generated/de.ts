@@ -2092,7 +2092,7 @@ const table: Record<string, string> = {
   "codingAgent.projectProof.commandField": "Befehl",
   "codingAgent.projectProof.commandHint": "Läuft einmal im Ordner des Laufs, nachdem der Lauf vorbei ist, in der Sandbox der Abschlussschritte und innerhalb seines Zeitlimits. Dateien, die er nach $CLAWBOX_PROOF_DIR schreibt, werden dem Paket angehängt. Er lässt den Lauf nie scheitern.",
   "codingAgent.projectProof.commandLabel": "Eigener Nachweisbefehl",
-  "codingAgent.projectProof.hint": "Was die Box von jedem abgeschlossenen Lauf hier aufbewahrt, auf der Seite des Laufs: die Ergebnisse der Abschlussschritte und Abnahmeprüfungen, die Änderungen, Bildschirmfotos der geänderten Seiten und die Ausgabe deines eigenen Nachweisbefehls.",
+  "codingAgent.projectProof.hint": "Was die Box von jedem abgeschlossenen Lauf hier aufbewahrt, auf der Seite des Laufs: die Ergebnisse der Abschlussschritte und Abnahmeprüfungen, die Änderungen, Bildschirmfotos der geänderten Seiten und die Ausgabe Ihres eigenen Nachweisbefehls.",
   "codingAgent.projectProof.loadFailed": "Die Nachweispaket-Einstellungen dieses Projekts konnten nicht gelesen werden.",
   "codingAgent.projectProof.noCommand": "Keiner",
   "codingAgent.projectProof.off": "Aus",
