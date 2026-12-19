@@ -8779,8 +8779,9 @@ if [ -f "$MEMORY_STATE" ] && ! update_owns_box && grep -Eq '^reindex_pending=1$'
   # can return 124 and let the run finish its warn-and-continue path, so a slow
   # rebuild took the gateway down with it instead of leaving it up and
   # fail-closed. The 5 minutes left over cover the rest of pre-start and the kill
-  # window.
-  if timeout 1500 "$OPENCLAW_BIN" memory index --force >>"$MEMORY_REINDEX_LOG" 2>&1; then
+  # window — `-k` bounds that window, because the CLI drains admitted rebuild
+  # work on SIGTERM and could otherwise outlive systemd's whole budget.
+  if timeout -k 5 1500 "$OPENCLAW_BIN" memory index --force >>"$MEMORY_REINDEX_LOG" 2>&1; then
     sed -i 's/^reindex_pending=.*/reindex_pending=0/' "$MEMORY_STATE" 2>/dev/null || true
     echo "  memory index rebuilt"
   else

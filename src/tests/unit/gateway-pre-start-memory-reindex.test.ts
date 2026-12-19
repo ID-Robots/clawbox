@@ -110,8 +110,15 @@ describe.skipIf(!hasBash)("gateway-pre-start.sh memory index rebuild", () => {
   // never runs and a slow rebuild takes the gateway down instead of leaving it
   // up and fail-closed. The rebuild must therefore finish inside the budget.
   it("bounds the rebuild inside the unit's start budget", () => {
-    const mine = Number(/timeout (\d+) "\$OPENCLAW_BIN" memory index --force/.exec(BLOCK)?.[1]);
+    const call = /timeout -k (\d+) (\d+) "\$OPENCLAW_BIN" memory index --force/.exec(BLOCK);
+    expect(call).not.toBeNull();
+    const grace = Number(call![1]);
+    const mine = Number(call![2]);
     expect(mine).toBeGreaterThan(0);
+    // SIGTERM alone is unbounded when the CLI drains, so the kill grace must sit
+    // well inside the 5-minute margin the timeout leaves systemd's start budget.
+    expect(grace).toBeGreaterThan(0);
+    expect(grace).toBeLessThan(60);
 
     // The Jetson unit gets its budget from install.sh's drop-in.
     const install = readFileSync(path.resolve(process.cwd(), "install.sh"), "utf-8");
