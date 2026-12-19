@@ -330,6 +330,45 @@ describe("a web server restart under a live builder", () => {
   });
 });
 
+describe("a web server restart under a builder's draft round", () => {
+  /** Turn 1 changes three files, so its settle asks the builder for its list; turn 2 writes `checks` and waits. */
+  function draftRoundHeld(checks: unknown): void {
+    const wrote = (file: string, i: number) => [
+      { type: "assistant", message: { content: [{ type: "tool_use", id: `w-${i}`, name: "Write", input: { file_path: path.join(root, "data", "code-projects", "site", file) } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: `w-${i}`, content: "ok" }] } },
+    ];
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), ...["a.js", "b.js", "c.js"].flatMap(wrote), result("Done.")]));
+    const draft = path.join(base, "draft.json");
+    fs.writeFileSync(draft, JSON.stringify({ checks }));
+    hold("builder", 2);
+    const held = fs.readFileSync(path.join(base, "builder-2.sh"), "utf-8");
+    fs.writeFileSync(path.join(base, "builder-2.sh"), `mkdir -p "$CLAWBOX_RUN_ARTIFACTS_DIR" && cp ${JSON.stringify(draft)} "$CLAWBOX_RUN_ARTIFACTS_DIR/acceptance.json"\n${held}`);
+  }
+  const inDraftRound = (r: DiskRun) => r.status === "running" && (r.acceptance as { draftTurn?: string } | null)?.draftTurn === "running" && turns("builder") === 2;
+
+  it("keeps a turn whose output was not read failed, with its reason: its list is not checked, and no checker reads its work", async () => {
+    await withSecrets(false);
+    draftRoundHeld(GIVEN);
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]));
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    await leftOnDisk(started.id, inDraftRound);
+    // Saved again while the turn holds the value it was handed: that one cannot be had back.
+    const secrets = await import("@/lib/project-secrets");
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: "a-new-deploy-token-0123456789", scope: "site", inject: true });
+    const left = await leftOnDisk(started.id, inDraftRound);
+
+    await restart(left, started.id);
+    await printsThenEnds(started.id, [init("sess-builder"), said(`I listed the checks; token.txt holds ${STORED}`), result("Listed.")]);
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/the rest of its output was not read/);
+    expect(turns("checker")).toBe(0);
+    expect(done.acceptance?.state).toBe("unchecked");
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+});
+
 describe("a web server restart under a live checker", () => {
   it("puts its builder's stored secret back: the checker's answer is read, masked", async () => {
     await withSecrets(false);

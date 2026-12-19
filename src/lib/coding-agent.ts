@@ -15627,8 +15627,10 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // terminal error, lost to a restart — failed only the ask, never the work
   // it was asked about: its chain settles the run completed and sends the
   // notice (draftRoundUnstarted). The owner's Stop is still a Stop, one
-  // pressed before a restart too (on the record, stopRun).
-  if (run.status === "failed" && state.endRequested === null && !run.progress.includes(RUNNER_STEP.stopRequested) && draftRoundSettle(run)) draftRoundUnstarted.add(run.id);
+  // pressed before a restart too (on the record, stopRun). Nor a turn whose
+  // output was not read past a restart (OUTPUT_UNREAD_AFTER_RESTART): how it
+  // ended is not known, and its values were not put back for a checker.
+  if (run.status === "failed" && state.endRequested === null && !state.outputUnread && !run.progress.includes(RUNNER_STEP.stopRequested) && draftRoundSettle(run)) draftRoundUnstarted.add(run.id);
   // A draft round's failed ask is said as the run's ending it is: completed.
   let settled = draftRoundUnstarted.has(run.id) ? "completed" : run.status;
   // The owner's secrets as this stretch held them, for the finish steps alone
