@@ -11145,7 +11145,12 @@ async function settleChainProofPack(from: CodingRun, ended: "stop" | "pause" | n
     if (!origin || !isSettled(origin.status) || origin.acceptance?.state === "checking") return;
     if (live.has(origin.id) || liveRunsIn(origin.directory).length > 0) return;
     const secrets = [...(proofScrub.get(origin.id) ?? []), ...(from.id !== origin.id ? proofScrub.get(from.id) ?? [] : [])];
-    await writeRunProofPack(origin, { complete: true, ended, heavy: null, secrets });
+    // A settle this process did not see (a restart) took its secret values with
+    // it: nothing whose output could not be scrubbed is run, the pack says why.
+    const scrubbable = proofScrub.has(origin.id) && (from.id === origin.id || proofScrub.has(from.id));
+    // …and a chain whose pack another end of it already completed (and dropped them) keeps that pack.
+    if (!scrubbable && readProofPack(origin.id)?.complete) return;
+    await writeRunProofPack(origin, { complete: true, ended, heavy: scrubbable ? null : proofHeavyAbsent(origin, ended) ?? PROOF_RESTART_CHAIN, secrets });
     proofScrub.delete(origin.id);
     proofScrub.delete(from.id);
     proofAfterRestart.delete(origin.id);

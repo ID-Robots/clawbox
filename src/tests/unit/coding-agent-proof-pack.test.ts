@@ -355,6 +355,44 @@ describe("a run a restart cut short in its finish steps", () => {
     expect(pack.custom).toMatchObject({ status: "missing", reason: expect.stringContaining("before the run's chain was over") });
   });
 
+  /** A run whose draft round was asked for when the server went, then the restart: its boot sweep carries the chain on from the record. */
+  async function restartWithDraftAsked(opts: { packKept: boolean }): Promise<{ id: string; done: ProofPack }> {
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const done = await completePack(started.id);
+    await lib._resetCodingAgentStateForTests();
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    const runs = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    fs.writeFileSync(runsFile, JSON.stringify(runs.map((r) => (r.id === started.id ? {
+      ...r,
+      acceptance: { minFiles: 1, given: false, checks: [], state: "drafting", results: [], rounds: 0, fixRounds: 0, drafts: 1, outside: [], checkerRunId: null, checkedAt: null, note: null, chain: { runId: started.id, review: "skipped" }, checkout: null, draftTurn: "pending" },
+    } : r))));
+    if (!opts.packKept) {
+      fs.rmSync(boxPackFile(started.id), { force: true });
+      fs.rmSync(path.join(evidenceDir(started.id), "proof-pack.json"));
+    }
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    return { id: started.id, done };
+  }
+
+  it("runs no proof command for a chain that goes on after a restart: the secrets its output was scrubbed with went with it (CodeRabbit 4990274474)", async () => {
+    const { id } = await restartWithDraftAsked({ packKept: false });
+    const pack = await completePack(id);
+    expectEverySectionAccountedFor(pack);
+    expect(pack.custom).toMatchObject({ status: "missing", reason: "not taken: the web server restarted before the run's chain was over" });
+  });
+
+  it("leaves a chain's complete pack as it stands when a later end of that chain finds its secrets gone (CodeRabbit 4990274474)", async () => {
+    const { id, done } = await restartWithDraftAsked({ packKept: true });
+    await vi.waitFor(() => expect(lib.getRun(id)?.acceptance?.state).toBe("unchecked"), { timeout: 10_000, interval: 50 });
+    await vi.waitFor(() => expect(lib.runChainOpen(id)).toBe(false), { timeout: 30_000, interval: 50 });
+    expect(JSON.parse(fs.readFileSync(boxPackFile(id), "utf-8"))).toEqual(done);
+    expect(done.custom).toMatchObject({ status: "present", output: "proved here" });
+  });
+
   /** A run with a pull request and a multi-folder run's two, its pack left not complete by a restart; then the restart. */
   async function restartWithPullRequests(cfg: Record<string, unknown> = {}, opts: { publicReadFails?: boolean } = {}): Promise<string> {
     installHarness();
