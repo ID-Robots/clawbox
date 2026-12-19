@@ -96,6 +96,7 @@ import {
   MAX_WAIT_MS,
   noteTeamMessageSent,
   OwnerStoppedTeamError,
+  projectScopeFor,
   queueRunMessage,
   readTokenBreakdown,
   resolveWorkingDirectory,
@@ -119,6 +120,7 @@ import {
   type TeamsPerProjectMode,
 } from "@/lib/coding-agent";
 import { announceCodingTeam } from "@/lib/coding-agent-notify";
+import { publicProofSections } from "@/lib/coding-proof-pack-run";
 import { effortRefusal, isOfferedEffort } from "@/lib/coding-effort";
 import { isCodingProvider, type CodingProvider } from "@/lib/coding-provider";
 import { MODEL_ROLES, type ModelRole } from "@/lib/coding-role-models";
@@ -4718,7 +4720,7 @@ async function teamPullRequest(team: LiveTeam, asked: boolean): Promise<{ kind: 
   };
   let pr: TeamPr;
   if (!board.pr) {
-    const opened = await openPullRequest({ directory: board.directory, branch: board.branch, base: board.base, title: teamPrTitle(board), body: teamPrBody(board, await getPrBodyIncludesTask()) });
+    const opened = await openPullRequest({ directory: board.directory, branch: board.branch, base: board.base, title: teamPrTitle(board), body: teamPrBody(board, await getPrBodyIncludesTask(), await teamProofSections(board)) });
     if (team.stopRequested) return null;
     if (!opened.ok) return { kind: "failed", detail: asked ? `The goal asks for a pull request, and it could not be opened: ${opened.detail}` : `The team's pull request could not be opened: ${opened.detail}` };
     const now = Date.now();
@@ -4906,7 +4908,7 @@ function teamPrTitle(board: TeamBoard): string {
  * for what a pull request carries of the task (`getPrBodyIncludesTask`, as a
  * single run's) leaves out the goal and the tasks' descriptions, its words.
  */
-function teamPrBody(board: TeamBoard, taskMode: PrBodyTaskMode): string {
+function teamPrBody(board: TeamBoard, taskMode: PrBodyTaskMode, proofs: readonly string[] = []): string {
   const withTask = taskMode !== "none";
   const tasks = board.tasks
     .filter((t) => t.status === "complete")
@@ -4916,7 +4918,22 @@ function teamPrBody(board: TeamBoard, taskMode: PrBodyTaskMode): string {
     "",
     "Tasks, each accepted:",
     ...tasks,
+    // The public part of each accepted task's run's proof pack, as the project publishes it.
+    ...proofs.flatMap((p) => ["", p]),
   ].join("\n");
+}
+
+/** The public part of the proof pack of each accepted task's run, ready for GitHub (publicProofSections). */
+async function teamProofSections(board: TeamBoard): Promise<string[]> {
+  try {
+    const runIds = board.tasks.filter((t) => t.status === "complete" && t.assigned_to).map((t) => t.assigned_to as string);
+    if (!runIds.length) return [];
+    const project = await projectScopeFor({ projectId: board.projectId ?? null, directory: board.copyOf ?? board.directory }).catch(() => null);
+    return await publicProofSections(runIds, project);
+  } catch {
+    // A pull request without its proof blocks is still the team's pull request.
+    return [];
+  }
 }
 
 /** Is `taskId` still the finished result its reviewer is reading — not held, not reopened, since? */

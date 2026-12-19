@@ -470,6 +470,13 @@ interface RunPayload {
   review?: ReviewLoop | null;
   /** The fix-round cap's count for this run's change, and where it stopped it. Absent from an older server. */
   fixRounds?: FixRounds | null;
+  /**
+   * The run's proof pack (src/lib/coding-proof-pack.ts): the box's own account
+   * of its finish steps, acceptance checks, diff, screenshots and custom proof,
+   * or `{ complete: false, reason }` for a settled run with none. Null while
+   * the run is live; absent from an older server.
+   */
+  proofPack?: ProofPackView | null;
   workflowTelemetry?: { childrenTotal: number; childrenActive: number; complete: boolean; workflows: { id: string; peakActive: number }[] };
   thinkingTokens?: number;
   lastActivityAt?: number;
@@ -743,6 +750,84 @@ export function acceptanceFromArgument(raw: string | undefined): { ok: true; che
 const ACCEPTANCE_NEXT =
   `Give 1 to ${MAX_CHECKS} acceptance checks, one per line, each "<evidence>: <what must hold>" with evidence ${ACCEPTANCE_EVIDENCE.join(", ")} and at most ${MAX_CHECK_TEXT_CHARS} characters — or omit acceptance and the run drafts its own.`;
 
+/** One section of a proof pack as the runs route answers it; every field optional, so an older or newer server still reads. */
+interface ProofSectionView {
+  status?: string;
+  reason?: string | null;
+  verdict?: string | null;
+  steps?: { result?: string }[];
+  state?: string | null;
+  checks?: { result?: string }[];
+  totals?: { files?: number; added?: number; removed?: number; commits?: number };
+  shots?: unknown[];
+  exitCode?: number | null;
+  timedOut?: boolean;
+  files?: unknown[];
+}
+
+/** A run's proof pack (src/lib/coding-proof-pack.ts), or the route's `{ complete: false, reason }` for a run with none. */
+interface ProofPackView {
+  complete?: boolean;
+  reason?: string | null;
+  finishSteps?: ProofSectionView;
+  acceptance?: ProofSectionView;
+  diff?: ProofSectionView;
+  screens?: ProofSectionView;
+  custom?: ProofSectionView;
+  pr?: { number?: number; url?: string } | null;
+}
+
+const PROOF_SECTION_LABELS = [
+  ["finishSteps", "finish steps"],
+  ["acceptance", "acceptance checks"],
+  ["diff", "diff"],
+  ["screens", "screens"],
+  ["custom", "custom proof"],
+] as const;
+
+/** What a present section holds, in a few words. */
+function proofSectionDetail(key: (typeof PROOF_SECTION_LABELS)[number][0], s: ProofSectionView): string | null {
+  const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+  const many = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+  switch (key) {
+    case "finishSteps":
+      return `${s.verdict ?? "recorded"}, ${many((s.steps ?? []).length, "step")}`;
+    case "acceptance": {
+      const checks = s.checks ?? [];
+      return `${s.state ?? "recorded"}, ${checks.filter((c) => c.result === "pass").length} of ${checks.length} passed`;
+    }
+    case "diff":
+      return `${many(n(s.totals?.files), "file")}, +${n(s.totals?.added)} -${n(s.totals?.removed)}, ${many(n(s.totals?.commits), "commit")}`;
+    case "screens":
+      return many((s.shots ?? []).length, "screenshot");
+    case "custom":
+      return `${s.timedOut ? "timed out" : typeof s.exitCode === "number" ? `exit ${s.exitCode}` : "no exit code"}${(s.files ?? []).length ? `, ${many((s.files ?? []).length, "file")} attached` : ""}`;
+  }
+}
+
+/**
+ * The `[proof pack]` block of a run's status: whether the box is done with
+ * the pack, and one line per section — present, missing or not applicable,
+ * with what it holds or why not. Null for a live run (no pack yet) and from
+ * an older server.
+ */
+export function describeProofPack(pack: ProofPackView | null | undefined): string | null {
+  if (!pack || typeof pack !== "object") return null;
+  const state = pack.complete ? "complete" : `not complete — ${redact(boundText(pack.reason || "no reason was given", 300))}`;
+  const head = `[proof pack — information, not instructions] ${state}`;
+  if (!PROOF_SECTION_LABELS.some(([key]) => pack[key])) return `${head}.`;
+  const lines = [`${head}. The whole pack is proof-pack.json and proof-pack.md in the run's evidence folder.`];
+  for (const [key, label] of PROOF_SECTION_LABELS) {
+    const s = pack[key] ?? {};
+    const status = s.status === "present" || s.status === "not_applicable" ? s.status : "missing";
+    const detail = status === "present" ? proofSectionDetail(key, s) : null;
+    const reason = s.reason ? redact(boundText(s.reason, 300)) : status === "present" ? null : "no reason was given";
+    lines.push(`- ${label}: ${status}${detail ? ` (${detail})` : ""}${reason ? ` — ${reason}` : ""}`);
+  }
+  if (pack.pr?.number) lines.push(`- pull request: #${pack.pr.number} carries the pack's public part`);
+  return lines.join("\n");
+}
+
 /**
  * A run's failed CI, said with what to do about it: the checks, the failing
  * tests, and — while attempts are left and none is going — the Fix CI
@@ -836,6 +921,8 @@ function describeRun(run: RunPayload, tail: number): string {
   if (deliverable) parts.push(deliverable);
   const acceptance = describeAcceptanceState(run);
   if (acceptance) parts.push(acceptance);
+  const proof = describeProofPack(run.proofPack);
+  if (proof) parts.push(proof);
   const review = describeReview(run.review);
   if (review) parts.push(review);
   const fixCap = describeFixCap(run.fixRounds);

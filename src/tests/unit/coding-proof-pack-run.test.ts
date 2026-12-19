@@ -1,0 +1,292 @@
+/**
+ * The proof pack, the side-effecting half (src/lib/coding-proof-pack-run.ts):
+ * the per-project store beside the finish steps', the diff read from git, the
+ * project's proof command — bounded in time, in output and in the files it
+ * may attach, and never fatal — the builder that ties them together, and the
+ * atomic writer.
+ *
+ * The sandbox is a stand-in that runs the command directly (`env`), the way
+ * coding-finish-steps-run's tests substitute it: what is under test is what
+ * the box makes of the command, not setpriv.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "child_process";
+import fs from "fs";
+import os from "os";
+import path from "path";
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+const config = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("@/lib/config-store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/config-store")>()),
+  get: vi.fn(async (key: string) => config.get(key)),
+  set: vi.fn(async (key: string, value: unknown) => { config.set(key, JSON.parse(JSON.stringify(value))); }),
+}));
+// Each test's evidence folders in a temporary root of its own.
+const evidence = vi.hoisted(() => ({ root: "" }));
+vi.mock("@/lib/coding-agent-artifacts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-agent-artifacts")>()),
+  artifactsDir: (runId: string) => `${evidence.root}/${runId}`,
+}));
+
+import type { DeliverableSandbox } from "@/lib/coding-deliverable-check";
+import { PROOF_PACK_FILE, PROOF_PACK_MD_FILE, PROOF_OUTPUT_CHARS, type ProofPack } from "@/lib/coding-proof-pack";
+import {
+  collectProofPack,
+  deleteProjectProofPack,
+  NO_PROOF_PACK_REASON,
+  PROJECT_PROOF_PACK_KEY,
+  proofDiff,
+  proofPackView,
+  publicProofSections,
+  readProjectProofPack,
+  readProofPack,
+  runProofCommand,
+  setProjectProofPack,
+  writeProofPack,
+  type ProofPackRun,
+} from "@/lib/coding-proof-pack-run";
+
+const RUN = "run-proof001";
+let base: string;
+
+/** Runs the command as it is: the sandbox is not what is under test. */
+const SANDBOX: DeliverableSandbox = { bin: "/usr/bin/env", args: [], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: os.tmpdir() } };
+const sandbox = async () => SANDBOX;
+const keep = (text: string) => text;
+
+const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], {
+  encoding: "utf8",
+  env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" },
+}).trim();
+
+beforeEach(() => {
+  config.clear();
+  base = fs.mkdtempSync(path.join(os.tmpdir(), "proof-pack-"));
+  evidence.root = path.join(base, "evidence");
+  fs.mkdirSync(evidence.root, { recursive: true });
+});
+
+afterEach(() => {
+  fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+});
+
+describe("the store", () => {
+  it("answers the defaults for a project nobody touched, and for no project", async () => {
+    expect(await readProjectProofPack("site")).toEqual({ publish: "summary", screens: true, command: null, timeoutSec: 300 });
+    expect(await readProjectProofPack(null)).toEqual({ publish: "summary", screens: true, command: null, timeoutSec: 300 });
+  });
+
+  it("keeps only what differs from the defaults, keyed by project, and drops the row put back", async () => {
+    await setProjectProofPack("site", { command: "make proof", publish: "detailed" });
+    await setProjectProofPack("other", { screens: false });
+    expect(config.get(PROJECT_PROOF_PACK_KEY)).toEqual({ site: { command: "make proof", publish: "detailed" }, other: { screens: false } });
+    expect(await readProjectProofPack("site")).toEqual({ publish: "detailed", screens: true, command: "make proof", timeoutSec: 300 });
+    await setProjectProofPack("site", { command: null, publish: "summary" });
+    expect(config.get(PROJECT_PROOF_PACK_KEY)).toEqual({ other: { screens: false } });
+    await deleteProjectProofPack("other");
+    expect(config.get(PROJECT_PROOF_PACK_KEY)).toEqual({});
+  });
+
+  it("never hands a refused command to a shell, however it got into the file", async () => {
+    config.set(PROJECT_PROOF_PACK_KEY, { site: { command: "pkill -f next-server", timeoutSec: 99999 }, "../x": { command: "make" } });
+    expect(await readProjectProofPack("site")).toEqual({ publish: "summary", screens: true, command: null, timeoutSec: 300 });
+    await expect(setProjectProofPack("../x", { screens: false })).rejects.toThrow();
+  });
+});
+
+describe("proofDiff", () => {
+  let repo: string;
+  let start: string;
+
+  beforeEach(() => {
+    repo = path.join(base, "repo");
+    fs.mkdirSync(repo);
+    fs.writeFileSync(path.join(repo, "README.md"), "one\ntwo\nthree\n");
+    git(repo, "init", "--quiet", "-b", "main");
+    git(repo, "add", "-A");
+    git(repo, "commit", "--quiet", "-m", "first");
+    start = git(repo, "rev-parse", "--short", "HEAD");
+    fs.writeFileSync(path.join(repo, "README.md"), "one\nTWO\nthree\nfour\n");
+    fs.mkdirSync(path.join(repo, "src"));
+    fs.writeFileSync(path.join(repo, "src", "page.tsx"), "export const a = 1;\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "--quiet", "-m", "change the readme and add a page");
+    fs.writeFileSync(path.join(repo, "logo.bin"), Buffer.from([0, 1, 2, 3, 0, 255]));
+    git(repo, "add", "-A");
+    git(repo, "commit", "--quiet", "-m", "add a picture");
+  });
+
+  it("names each changed file with its lines, and the commits newest first", async () => {
+    const diff = await proofDiff({ base: start, directory: repo });
+    expect("status" in diff).toBe(false);
+    if ("status" in diff) return;
+    expect(diff.files).toEqual(expect.arrayContaining([
+      { path: "README.md", added: 2, removed: 1 },
+      { path: "src/page.tsx", added: 1, removed: 0 },
+      { path: "logo.bin", added: 0, removed: 0 },
+    ]));
+    expect(diff.files).toHaveLength(3);
+    expect(diff.commits.map((c) => c.subject)).toEqual(["add a picture", "change the readme and add a page"]);
+    expect(diff.commitCount).toBe(2);
+  });
+
+  it("reads the branch in the project once the run's folder is gone", async () => {
+    git(repo, "branch", "work");
+    const diff = await proofDiff({ base: start, directory: path.join(base, "gone"), worktree: { project: repo, branch: "work" } });
+    expect("status" in diff ? diff : diff.files.length).toBe(3);
+  });
+
+  it("is missing, with the reason, where there is nothing to compare", async () => {
+    expect(await proofDiff({ base: null, directory: repo })).toEqual({ status: "missing", reason: expect.stringContaining("commit the run started from is not known") });
+    expect(await proofDiff({ base: start, directory: repo, multiFolder: true })).toEqual({ status: "missing", reason: expect.stringContaining("multi-folder") });
+    expect(await proofDiff({ base: start, directory: path.join(base, "gone") })).toEqual({ status: "missing", reason: "the run's folder and its branch are gone" });
+    const plain = path.join(base, "plain");
+    fs.mkdirSync(plain);
+    expect(await proofDiff({ base: start, directory: plain })).toMatchObject({ status: "missing", reason: expect.stringContaining("git") });
+  });
+});
+
+describe("runProofCommand", () => {
+  let folder: string;
+  beforeEach(() => {
+    folder = path.join(base, "work");
+    fs.mkdirSync(folder);
+  });
+
+  it("is bounded in time: a command past its time box is ended, and says so", async () => {
+    const started = Date.now();
+    const out = await runProofCommand(folder, "echo started; sleep 30", { runId: RUN, sandbox, timeoutSec: 1, scrub: keep });
+    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(out).toMatchObject({ timedOut: true, reason: expect.stringContaining("did not finish within 1 s"), output: "started" });
+  });
+
+  it("is bounded in size: the output's tail, at most five regular files of at most 5 MB, no link", async () => {
+    const cmd = [
+      "head -c 20000 /dev/zero | tr '\\0' x; echo; echo LAST-LINE",
+      'for i in 1 2 3 4 5 6 7; do echo "file $i" > "$CLAWBOX_PROOF_DIR/r$i.txt"; done',
+      'head -c 6000000 /dev/zero > "$CLAWBOX_PROOF_DIR/big.bin"',
+      'ln -s /etc/passwd "$CLAWBOX_PROOF_DIR/a-link"',
+      'mkdir "$CLAWBOX_PROOF_DIR/sub"',
+      "exit 3",
+    ].join("; ");
+    const out = await runProofCommand(folder, cmd, { runId: RUN, sandbox, timeoutSec: 30, scrub: keep });
+    expect("status" in out).toBe(false);
+    if ("status" in out) return;
+    expect(out.exitCode).toBe(3);
+    expect(out.output.length).toBeLessThanOrEqual(PROOF_OUTPUT_CHARS);
+    expect(out.output.endsWith("LAST-LINE")).toBe(true);
+    // Sorted by name: a-link (a link), big.bin (too large), r1…r5 kept, r6, r7, sub left out.
+    expect(out.files).toEqual(["proof-file-r1.txt", "proof-file-r2.txt", "proof-file-r3.txt", "proof-file-r4.txt", "proof-file-r5.txt"]);
+    expect(out.reason).toContain("it exited 3");
+    expect(out.reason).toContain("5 of its files were not kept");
+    const dir = path.join(evidence.root, RUN);
+    expect(fs.readFileSync(path.join(dir, "proof-file-r1.txt"), "utf-8")).toBe("file 1\n");
+    // Nothing else of it is left: the dot-folder went, and no link reached the top.
+    expect(fs.readdirSync(dir).sort()).toEqual(out.files);
+  });
+
+  it("scrubs the run's secrets out of the output, and replaces the previous pack's files", async () => {
+    const dir = path.join(evidence.root, RUN);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "proof-file-old.txt"), "old");
+    const out = await runProofCommand(folder, "echo the value is s3cr3t-v4lue", { runId: RUN, sandbox, timeoutSec: 30, scrub: (t) => t.replaceAll("s3cr3t-v4lue", "[REDACTED]") });
+    expect(out).toMatchObject({ exitCode: 0, output: "the value is [REDACTED]", reason: null, files: [] });
+    expect(fs.existsSync(path.join(dir, "proof-file-old.txt"))).toBe(false);
+  });
+
+  it("is never fatal: no sandbox, or no folder, is a missing section with its reason", async () => {
+    expect(await runProofCommand(folder, "true", { runId: RUN, sandbox: async () => null, timeoutSec: 30, scrub: keep })).toEqual({ status: "missing", reason: expect.stringContaining("no sandbox") });
+    expect(await runProofCommand(path.join(base, "gone"), "true", { runId: RUN, sandbox, timeoutSec: 30, scrub: keep })).toEqual({ status: "missing", reason: "the run's folder is gone" });
+  });
+});
+
+describe("collectProofPack, the writer and the reader", () => {
+  let repo: string;
+  let run: ProofPackRun;
+
+  beforeEach(() => {
+    repo = path.join(base, "site");
+    fs.mkdirSync(repo);
+    fs.writeFileSync(path.join(repo, "index.html"), "<p>hi</p>\n");
+    git(repo, "init", "--quiet", "-b", "main");
+    git(repo, "add", "-A");
+    git(repo, "commit", "--quiet", "-m", "first");
+    const start = git(repo, "rev-parse", "--short", "HEAD");
+    fs.writeFileSync(path.join(repo, "index.html"), "<p>hello</p>\n");
+    git(repo, "commit", "--quiet", "-am", "say hello");
+    run = { id: RUN, directory: repo, headAtStart: start, worktree: null, pr: null, finishSteps: null, acceptance: null };
+  });
+
+  const heavy = (capture?: (req: { changedFiles: string[] }) => Promise<{ shots: { name: string; page: string; viewport: string }[]; reason: string | null }>) =>
+    ({ sandbox, scrub: keep, previewScript: "scripts/clawbox-preview.mjs", captureScreens: capture ?? null });
+
+  it("marks what the project did not set as not applicable, and a screenshot the box cannot take as missing", async () => {
+    const pack = await collectProofPack(run, { complete: true, project: "site", heavy: heavy() });
+    expect(pack.diff).toMatchObject({ status: "present", totals: { files: 1, added: 1, removed: 1, commits: 1 } });
+    expect(pack.finishSteps).toMatchObject({ status: "missing", reason: expect.any(String) });
+    expect(pack.acceptance).toMatchObject({ status: "not_applicable", reason: expect.any(String) });
+    expect(pack.custom).toMatchObject({ status: "not_applicable", reason: "the project set no proof command" });
+    expect(pack.screens).toMatchObject({ status: "missing", reason: "this box does not take screenshots for proof packs" });
+  });
+
+  it("runs the project's command once and asks the screenshot taker for the changed pages", async () => {
+    config.set(PROJECT_PROOF_PACK_KEY, { site: { command: "echo proved" } });
+    const capture = vi.fn(async (req: { changedFiles: string[] }) => ({ shots: [{ name: "shot-1.png", page: `/${req.changedFiles[0]}`, viewport: "1280x800" }], reason: null }));
+    const pack = await collectProofPack(run, { complete: true, project: "site", heavy: heavy(capture) });
+    expect(pack.custom).toMatchObject({ status: "present", command: "echo proved", exitCode: 0, output: "proved" });
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(capture.mock.calls[0][0]).toMatchObject({ runId: RUN, directory: repo, changedFiles: ["index.html"] });
+    expect(pack.screens).toEqual({ status: "present", reason: null, shots: [{ name: "shot-1.png", page: "/index.html", viewport: "1280x800" }] });
+  });
+
+  it("takes neither when this write does not, and says why", async () => {
+    config.set(PROJECT_PROOF_PACK_KEY, { site: { command: "echo proved" } });
+    const pack = await collectProofPack(run, { complete: false, reason: "chain going", project: "site", heavy: { status: "missing", reason: "not taken yet" } });
+    expect(pack).toMatchObject({ complete: false, reason: "chain going" });
+    expect(pack.custom).toMatchObject({ status: "missing", reason: "not taken yet" });
+    expect(pack.screens).toMatchObject({ status: "missing", reason: "not taken yet" });
+  });
+
+  it("respects the project's switch, and a change with no page in it", async () => {
+    config.set(PROJECT_PROOF_PACK_KEY, { site: { screens: false } });
+    expect((await collectProofPack(run, { complete: true, project: "site", heavy: heavy() })).screens).toMatchObject({ status: "not_applicable", reason: expect.stringContaining("switched off") });
+    config.clear();
+    fs.writeFileSync(path.join(repo, "lib.py"), "x = 1\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "--quiet", "-m", "python");
+    const libOnly = { ...run, headAtStart: git(repo, "rev-parse", "--short", "HEAD~1") };
+    expect((await collectProofPack(libOnly, { complete: true, project: "site", heavy: heavy() })).screens).toMatchObject({ status: "not_applicable", reason: "no file the run changed shows on a screen" });
+  });
+
+  it("writes both files over whatever the run left there, and reads the pack back", async () => {
+    const dir = path.join(evidence.root, RUN);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, PROOF_PACK_FILE), "{\"the agent\": \"wrote this\"}");
+    const pack = await collectProofPack(run, { complete: true, project: "site", heavy: heavy() });
+    expect(writeProofPack(pack)).toBe(true);
+    expect(readProofPack(RUN)).toEqual(pack);
+    expect(fs.readFileSync(path.join(dir, PROOF_PACK_MD_FILE), "utf-8")).toContain(`# Proof pack — ${RUN}`);
+    // No temporary file is left beside them.
+    expect(fs.readdirSync(dir).sort()).toEqual([PROOF_PACK_FILE, PROOF_PACK_MD_FILE]);
+  });
+
+  it("answers the route: null while live, the pack once settled, and a reason where there is none", async () => {
+    expect(proofPackView({ id: RUN, status: "running" })).toBeNull();
+    expect(proofPackView({ id: RUN, status: "finishing" })).toBeNull();
+    expect(proofPackView({ id: RUN, status: "completed" })).toEqual({ complete: false, reason: NO_PROOF_PACK_REASON });
+    writeProofPack(await collectProofPack(run, { complete: true, project: "site", heavy: heavy() }));
+    expect((proofPackView({ id: RUN, status: "completed" }) as ProofPack).runId).toBe(RUN);
+  });
+
+  it("gives a pull request the public part as the project publishes it", async () => {
+    writeProofPack(await collectProofPack(run, { complete: true, project: "site", heavy: heavy() }));
+    const [summary] = await publicProofSections([RUN, "run-nopack00"], "site");
+    expect(summary).toContain(`\`${RUN}\``);
+    expect(summary).toContain("- Diff: 1 file changed, +1 −1, 1 commit");
+    expect(summary).not.toContain("index.html");
+    config.set(PROJECT_PROOF_PACK_KEY, { site: { publish: "none" } });
+    expect(await publicProofSections([RUN], "site")).toEqual([]);
+  });
+});
