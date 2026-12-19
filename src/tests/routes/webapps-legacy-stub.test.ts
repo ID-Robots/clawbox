@@ -280,4 +280,19 @@ describe("a legacy stub sent with an app style", () => {
     expect((await get("old-game")).status).toBe(502);
     expect(fs.readFileSync(path.join(root, "data", "webapps", "old-game", "index.html"), "utf8")).toBe(stub);
   });
+
+  it("is only a page GET would read as a stub: one over the limit in bytes takes its style", async () => {
+    fs.symlinkSync(path.join(process.cwd(), "public"), path.join(root, "public"));
+    const free = await listen();
+    await free.close();
+    appProxy._resetListenerCacheForTests();
+    // Under the limit in characters, over it in UTF-8 bytes: GET serves it as a page.
+    const page = legacyStub(free.port).replace("</body>", `<p>${"я".repeat(2000)}</p></body>`);
+    expect(page.length).toBeLessThanOrEqual(4096);
+    expect(Buffer.byteLength(page, "utf-8")).toBeGreaterThan(4096);
+    const { POST } = await import("@/app/setup-api/webapps/route");
+    const res = await POST(new NextRequest(new URL("http://localhost/setup-api/webapps"), { method: "POST", body: JSON.stringify({ appId: "big-page", name: "Big Page", html: page, style: "03-swiss-grid" }) }));
+    expect(res.status).toBe(200);
+    expect(fs.readFileSync(path.join(root, "data", "webapps", "big-page", "index.html"), "utf8")).toContain('data-clawbox-style="03-swiss-grid"');
+  });
 });

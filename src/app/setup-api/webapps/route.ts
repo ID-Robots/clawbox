@@ -310,7 +310,9 @@ export async function POST(request: NextRequest) {
     }
     // A legacy host:port stub takes no style: the CSS could push it past
     // LEGACY_STUB_MAX_BYTES, and GET would then serve it as an ordinary page.
-    if (style != null && legacyRedirectPort(html) !== null) {
+    // GET's limit is in bytes, so only a page GET would read as a stub is one.
+    const isStub = Buffer.byteLength(html, "utf-8") <= LEGACY_STUB_MAX_BYTES && legacyRedirectPort(html) !== null;
+    if (style != null && isStub) {
       return NextResponse.json({ error: "This page is a redirect to a server app's port, which takes no app style: send it without one." }, { status: 400 });
     }
 
@@ -356,7 +358,7 @@ export async function POST(request: NextRequest) {
       }
       const keep = typeof style === "string" ? style : appStyleOf(current);
       // Nor does a stub inherit one (see the guard above).
-      if (keep && legacyRedirectPort(html) === null) html = injectAppStyle(html, keep);
+      if (keep && !isStub) html = injectAppStyle(html, keep);
       await writeWebappIndex(appId, html);
     }
 
