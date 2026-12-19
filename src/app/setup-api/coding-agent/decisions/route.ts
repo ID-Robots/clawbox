@@ -114,10 +114,17 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "There is no such decision in the inbox.", code: "not_found" }, { status: 404 });
   }
   // "Merge it anyway" waives the automatic review pass: an exception only the
-  // owner makes, whoever started the work.
-  if (!person && entry.status === "open" && entry.reason === "reviewUnvouched" && body.choice === "mergeNow") {
+  // owner makes, whoever started the work. So is a clean loop's "Merge now":
+  // it is asked only because the owner's merge switch is off, which kept that
+  // merge for the owner.
+  if (!person && entry.status === "open" && (entry.reason === "reviewUnvouched" || entry.reason === "reviewClean") && body.choice === "mergeNow") {
     return NextResponse.json(
-      { error: "Merging a pull request whose automatic review did not finish cleanly is the owner's call alone: in the Coding Agent app's inbox, on the desktop card or with their Telegram button.", code: "owner_only" },
+      {
+        error: entry.reason === "reviewClean"
+          ? "With merging by itself switched off, merging this pull request is the owner's call alone: in the Coding Agent app's inbox, on the desktop card or with their Telegram button."
+          : "Merging a pull request whose automatic review did not finish cleanly is the owner's call alone: in the Coding Agent app's inbox, on the desktop card or with their Telegram button.",
+        code: "owner_only",
+      },
       { status: 403 },
     );
   }

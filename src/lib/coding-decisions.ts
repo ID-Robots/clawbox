@@ -89,14 +89,21 @@ function readAll(strict = false): DecisionEntry[] {
   }
 }
 
-/** Keep every open entry and the newest closed ones. */
+/**
+ * Keep every open entry, every claim whose effect has no outcome yet (answered,
+ * or marked superseded while it runs), and the newest closed ones. A claim
+ * pruned mid-effect would be put back by a failed effect as it was claimed —
+ * `answered` — and re-opened, its wait over or not (answerDecision).
+ */
 function prune(list: DecisionEntry[]): DecisionEntry[] {
+  // A day bounds it: a claim a restart left without an outcome still ages out.
+  const inFlight = (e: DecisionEntry) => e.status === "closed" && !!e.answer && !e.outcome && Date.now() - e.answer.at < 24 * 60 * 60_000;
   const closed = list
-    .filter((e) => e.status === "closed")
+    .filter((e) => e.status === "closed" && !inFlight(e))
     .sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))
     .slice(0, MAX_CLOSED_DECISIONS);
   const keep = new Set(closed.map((e) => e.id));
-  return list.filter((e) => e.status === "open" || keep.has(e.id));
+  return list.filter((e) => e.status === "open" || inFlight(e) || keep.has(e.id));
 }
 
 function writeAll(list: DecisionEntry[]): void {

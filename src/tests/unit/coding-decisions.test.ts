@@ -289,21 +289,23 @@ describe("answering an entry", () => {
     expect(store.listDecisions()).toEqual([]);
   });
 
-  it("puts a failed answer's claim back open when closed-history pruning took it while its effect ran", async () => {
+  it("keeps a failed answer's claim through a burst of closures while its effect ran, and puts it back open", async () => {
     const entry = store.openDecision(state.deliverableDecision({ runId: RUN, projectId: null, attempts: 2 }))!;
     const file = path.join(root, "data", "coding-decisions.json");
+    let kept: { entry: unknown; closed: number } | null = null;
     engine.resumeRun.mockImplementationOnce(async () => {
-      // A burst of later closures while the effect runs: the claim falls out of the closed history.
+      // A burst of later closures while the effect runs: the claim, in flight, is kept beyond the closed history.
       const list = JSON.parse(fs.readFileSync(file, "utf-8")) as unknown[];
       const later = Array.from({ length: store.MAX_CLOSED_DECISIONS + 1 }, (_, i) => ({
         ...entry, id: `dec-${String(i).padStart(8, "0")}`, key: `old:${i}`, status: "closed", closedAt: Date.now() + 1_000 + i, closedReason: "superseded",
       }));
       fs.writeFileSync(file, JSON.stringify([...list, ...later]));
       store.openDecision(state.runQuestionDecision({ runId: "run-zz99zz99", projectId: null, text: "Which port?" }));
-      expect(store.getDecision(entry.id)).toBeNull();
+      kept = { entry: store.getDecision(entry.id), closed: store.listDecisions({ status: "closed", limit: 1_000 }).length };
       throw new Error("The folder this run worked in is gone.");
     });
     const { entry: done } = await store.answerDecision(entry.id, { choiceId: "tryAgain" }, OWNER);
+    expect(kept).toMatchObject({ entry: { status: "closed", closedReason: "answered", outcome: null }, closed: store.MAX_CLOSED_DECISIONS + 1 });
     expect(done).toMatchObject({ id: entry.id, status: "open", closedReason: null, outcome: { ok: false } });
     expect(store.getDecision(entry.id)).toMatchObject({ status: "open", answer: { choiceId: "tryAgain" } });
     // …and it can be answered again.
@@ -345,6 +347,44 @@ describe("answering an entry", () => {
     store.supersedeDecisions({ runId: RUN });
     finish({ id: RUN });
     expect((await carried).entry).toMatchObject({ status: "closed", closedReason: "answered", outcome: { ok: true } });
+  });
+
+  it("keeps a claim through pruning until its effect ends: a superseded claim that fails behind 200+ newer closed entries is not re-opened", async () => {
+    const entry = store.openDecision(state.deliverableDecision({ runId: RUN, projectId: null, attempts: 2 }))!;
+    let fail: (err: Error) => void = () => {};
+    let running = false;
+    engine.resumeRun.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; running = true; }));
+    const answering = store.answerDecision(entry.id, { choiceId: "tryAgain" }, OWNER);
+    await vi.waitFor(() => { expect(running).toBe(true); });
+    // Its wait ends elsewhere while the effect runs…
+    store.supersedeDecisions({ runId: RUN });
+    await new Promise((r) => setTimeout(r, 5));
+    // …and more than the kept number of entries close after it.
+    for (let i = 0; i < store.MAX_CLOSED_DECISIONS + 5; i++) {
+      const other = `run-${i.toString(36).padStart(8, "0")}`;
+      store.openDecision(state.deliverableDecision({ runId: other, projectId: null, attempts: 1 }));
+      store.supersedeDecisions({ runId: other });
+    }
+    fail(new Error("its harness did not start"));
+    const { entry: done } = await answering;
+    expect(done).toMatchObject({ status: "closed", closedReason: "superseded", outcome: { ok: false } });
+    expect(store.listDecisions()).toEqual([]);
+    // Finalized, it is pruned like any closed entry from the next write on.
+    store.openDecision(state.deliverableDecision({ runId: "run-zzzzzzzz", projectId: null, attempts: 1 }));
+    expect(store.getDecision(entry.id)).toBeNull();
+  });
+
+  it("a claim a restart left with no outcome for over a day is pruned like any closed entry", async () => {
+    const entry = store.openDecision(state.deliverableDecision({ runId: RUN, projectId: null, attempts: 2 }))!;
+    const file = path.join(root, "data", "coding-decisions.json");
+    const at = Date.now() - 25 * 60 * 60_000;
+    const orphan = { ...entry, status: "closed", closedAt: at, closedReason: "answered", outcome: null, answer: { choiceId: "tryAgain", text: null, by: "owner", via: "app", name: "owner", at } };
+    const later = Array.from({ length: store.MAX_CLOSED_DECISIONS }, (_, i) => ({
+      ...entry, id: `dec-${String(i).padStart(8, "0")}`, key: `old:${i}`, status: "closed", closedAt: Date.now() + i, closedReason: "superseded",
+    }));
+    fs.writeFileSync(file, JSON.stringify([orphan, ...later]));
+    store.openDecision(state.runQuestionDecision({ runId: "run-zz99zz99", projectId: null, text: "Which port?" }));
+    expect(store.getDecision(entry.id)).toBeNull();
   });
 
   it("refuses an unknown entry, a choice the entry does not offer, and a reply with nothing typed", async () => {

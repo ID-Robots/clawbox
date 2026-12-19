@@ -245,10 +245,19 @@ describe("answering", () => {
     expect((await refused.json()).code).toBe("owner_only");
     expect(store.getDecision(unvouched.id)?.status).toBe("open");
     expect(engine.answerReviewDecision).not.toHaveBeenCalled();
-    // A clean pull request's Merge now on the agent's own work keeps today's rule.
+  });
+
+  it("never lets the bearer Merge now a clean pull request — it is asked only because the owner's merge switch kept the merge for them, even on work the agent started", async () => {
+    engine.answerReviewDecision.mockResolvedValue({ ok: true, detail: "Pull request #13 is merged." });
     const clean = store.openDecision(state.reviewDecision({ runId: "run-zz99yy88", projectId: null, prNumber: 13, base: "beta", round: 1, maxRounds: 3, reason: "reviewClean" }))!;
     engine.getRun.mockReturnValue({ id: "run-zz99yy88", source: "agent", status: "completed" });
-    expect((await post({ id: clean.id, choice: "mergeNow", userAsked: true }, "bearer")).status).toBe(200);
+    const refused = await post({ id: clean.id, choice: "mergeNow", userAsked: true }, "bearer");
+    expect(refused.status).toBe(403);
+    expect((await refused.json()).code).toBe("owner_only");
+    expect(store.getDecision(clean.id)?.status).toBe("open");
+    expect(engine.answerReviewDecision).not.toHaveBeenCalled();
+    // The owner's own Merge now merges.
+    expect((await post({ id: clean.id, choice: "mergeNow" })).status).toBe(200);
     expect(engine.answerReviewDecision).toHaveBeenCalledWith("run-zz99yy88", "mergeNow");
   });
 

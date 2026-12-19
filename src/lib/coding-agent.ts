@@ -11724,6 +11724,10 @@ async function mergeOrFindMerged(dir: string, number: number, headSha?: string |
     if (at.checks.failed > 0 || at.checks.pending > 0) {
       return { ok: false, detail: `Pull request #${number} was not merged: a check on the commit it would merge is failing or still running.` };
     }
+    // The review loop's no-check guard, on the commit itself: green checks read on another head are not its own.
+    if (at.noChecks || at.checks.total === 0) {
+      return { ok: false, detail: `Pull request #${number} was not merged: no checks ran on the commit it would merge.` };
+    }
   }
   const merged = await mergePullRequest(dir, number, ...(headSha ? [headSha] : []));
   if (merged.ok) return merged;
@@ -11787,7 +11791,7 @@ async function reconcileAutoMerge(
   const number = run?.pr?.number;
   if (!run?.pr || typeof number !== "number") return unknown;
 
-  const facts = await readAutoMergeFacts(run.directory, number);
+  const facts = await readAutoMergeFacts(projectDirectoryOf(run), number);
   if ("error" in facts) {
     console.error(`[coding-agent] ${runId} could not read auto-merge for PR #${number}: ${facts.error}`);
     return unknown;
@@ -11804,7 +11808,8 @@ async function reconcileAutoMerge(
   if (stance.action === "none") return { on: facts.enabled, offFailed: null };
 
   const turningOn = stance.action === "enable";
-  const done = turningOn ? await enableAutoMerge(run.directory, number) : await disableAutoMerge(run.directory, number);
+  // The project folder: the run's worktree may have been removed since (projectDirectoryOf).
+  const done = turningOn ? await enableAutoMerge(projectDirectoryOf(run), number) : await disableAutoMerge(projectDirectoryOf(run), number);
   // Re-read: the `gh` calls above are subprocesses, and the owner may have
   // cleared the run under them.
   const current = loadRuns().find((r) => r.id === runId);
@@ -12373,6 +12378,14 @@ function watchReviewLoop(runId: string): void {
         stop();
         return;
       }
+      // …and not over an auto-merge it could not read or turn off: that one merges whatever head is pushed next.
+      if (bound && autoMergeState && (autoMergeState.on === null || autoMergeState.offFailed !== null)) {
+        settleReview(run, "needs_owner", autoMergeState.offFailed !== null
+          ? withAutoMergeNote("It was not merged.", autoMergeState)
+          : "GitHub's auto-merge could not be read, so the pull request was not merged: an auto-merge left on would merge another commit by itself. Check it on GitHub.");
+        stop();
+        return;
+      }
       const merged = await mergeOrFindMerged(projectDirectoryOf(run), review.prNumber, bound ? snapshot.headSha : undefined);
       settleReview(run, merged.ok ? "merged" : "needs_owner", merged.ok ? null : merged.detail);
       stop();
@@ -12719,7 +12732,8 @@ export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean
     capAnswerLaunching.delete(runId);
   }
   // What is still open goes as a message: a resume carries no checker's output.
-  try { queueRunMessage(runId, `The owner gave this change one more fix round. Still open: ${stop.openPoint}`); } catch { /* the resume already carries the run on */ }
+  // Part of this answer (`answersDecision`): the run's own questions stay open, unanswered.
+  try { queueRunMessage(runId, `The owner gave this change one more fix round. Still open: ${stop.openPoint}`, { answersDecision: true }); } catch { /* the resume already carries the run on */ }
   const resumed = loadRuns().find((r) => r.id === runId);
   if (resumed) {
     pushProgress(resumed, RUNNER_STEP.fixRound(max, max, stop.source));

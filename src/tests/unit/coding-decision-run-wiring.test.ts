@@ -540,6 +540,7 @@ describe("answering a review loop's entry", () => {
     writeEnded({ state: "needs_owner" });
     const entry = store.openDecision(state.reviewDecision({ runId: RUN_ID, projectId: null, prNumber: PR_NUMBER, base: "beta", round: 0, maxRounds: 3, reason: "reviewStalled" }))!;
     review.readReviewSnapshot.mockResolvedValue(snap({ headSha: HEAD_SHA }));
+    github.readAutoMergeFacts.mockResolvedValue(FACTS);
     await store.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER);
     await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("merged"); });
     expect(github.mergePullRequest).toHaveBeenCalledWith(home, PR_NUMBER, HEAD_SHA);
@@ -574,6 +575,7 @@ describe("answering a review loop's entry", () => {
     const entry = store.openDecision(state.reviewDecision({ runId: RUN_ID, projectId: null, prNumber: PR_NUMBER, base: "beta", round: 0, maxRounds: 3, reason: "reviewStalled" }))!;
     review.readReviewSnapshot.mockResolvedValue(snap({ headSha: HEAD_SHA }));
     github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, checks: { total: 1, passed: 0, failed: 0, pending: 1 } });
+    github.readAutoMergeFacts.mockResolvedValue(FACTS);
     await store.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER);
     await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
     expect(github.readPullRequestAtHead).toHaveBeenCalledWith(home, PR_NUMBER);
@@ -595,6 +597,64 @@ describe("answering a review loop's entry", () => {
     await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
     expect(github.disableAutoMerge).toHaveBeenCalledWith(home, PR_NUMBER);
     expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  /** An ended loop whose pull request the box armed auto-merge on an hour ago, answered Check again. */
+  async function rearmedOverArmedAutoMerge(over: (run: Record<string, unknown>) => void = () => {}): Promise<void> {
+    await boot({ coding_agent_auto_merge: true });
+    writeEnded({ state: "needs_owner" });
+    const runs = JSON.parse(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8")) as Array<Record<string, unknown>>;
+    runs[0].pr = { ...(runs[0].pr as Record<string, unknown>), autoMergeAt: Date.now() - 60 * 60_000 };
+    over(runs[0]);
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify(runs));
+    await boot({ coding_agent_auto_merge: true });
+    const entry = store.openDecision(state.reviewDecision({ runId: RUN_ID, projectId: null, prNumber: PR_NUMBER, base: "beta", round: 0, maxRounds: 3, reason: "reviewStalled" }))!;
+    review.readReviewSnapshot.mockResolvedValue(snap({ headSha: HEAD_SHA }));
+    await store.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER);
+  }
+
+  it("a re-armed loop reads and turns off auto-merge from the project folder when the run's worktree was removed, then merges bound", async () => {
+    const parked = path.join(home, ".clawbox", "worktrees", "parked-gone");
+    // GitHub is only reachable from a folder that is there.
+    github.readAutoMergeFacts.mockImplementation(async (...args: unknown[]) => args[0] === home ? { ...FACTS, enabled: true } : { error: "no such folder" });
+    github.disableAutoMerge.mockImplementationOnce(async (...args: unknown[]) => args[0] === home ? { ok: true } : { ok: false, detail: "no such folder" });
+    await rearmedOverArmedAutoMerge((run) => {
+      run.directory = parked;
+      run.worktree = { project: home, path: parked, branch: runBranchName(RUN_ID), base: "beta", removed: true };
+    });
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("merged"); });
+    expect(github.readAutoMergeFacts).toHaveBeenCalledWith(home, PR_NUMBER);
+    expect(github.disableAutoMerge).toHaveBeenCalledWith(home, PR_NUMBER);
+    expect(github.disableAutoMerge.mock.invocationCallOrder[0]).toBeLessThan(github.mergePullRequest.mock.invocationCallOrder[0]);
+    expect(github.mergePullRequest).toHaveBeenCalledWith(home, PR_NUMBER, HEAD_SHA);
+  });
+
+  it.each([
+    ["could not be read", () => { github.readAutoMergeFacts.mockResolvedValue({ error: "GitHub is unreachable" }); }, "could not be read"],
+    ["would not go off", () => {
+      github.readAutoMergeFacts.mockResolvedValue({ ...FACTS, enabled: true });
+      github.disableAutoMerge.mockResolvedValueOnce({ ok: false, detail: "GitHub refused." });
+    }, "could not turn GitHub's auto-merge off"],
+  ])("a re-armed loop whose auto-merge %s merges nothing on that tick: it waits on the owner, saying why", async (_what, arrange, words) => {
+    arrange();
+    await rearmedOverArmedAutoMerge();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
+    expect(lib.getRun(RUN_ID)?.review?.detail).toContain(words);
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  it("a merge bound to a head refuses one with no checks of its own: green checks read on head A, then head B with no check rollup, merge nothing", async () => {
+    await boot();
+    writeEnded({ state: "needs_owner", base: "beta" });
+    github.readAutoMergeFacts.mockResolvedValue(FACTS);
+    review.readReviewSnapshot.mockResolvedValue(snap({ headSha: HEAD_SHA }));
+    github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, checks: { total: 0, passed: 0, failed: 0, pending: 0 }, noChecks: true });
+    await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: false, detail: expect.stringContaining("no checks ran on the commit") });
+    // A rollup with nothing in it is no check either.
+    github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, checks: { total: 0, passed: 0, failed: 0, pending: 0 } });
+    await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: false, detail: expect.stringContaining("no checks ran on the commit") });
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+    expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner");
   });
 
   it("checkAgain watches again with a fresh wait", async () => {
@@ -764,6 +824,17 @@ describe("a run that gives up, and what then", () => {
     // One more round went on in the run's own session.
     expect(argvLog()).toHaveLength(2);
     expect(argvLog()[1]).toContain("--resume sess-wiring-1");
+  });
+
+  it("One more round at the fix-round cap leaves the run's own questions open: its message is part of the answer, not an answer to them (TASK-3449)", async () => {
+    const run = await gaveUp(2);
+    const entry = await capStopped(run.id);
+    const q = store.openDecision(state.runQuestionDecision({ runId: run.id, projectId: "site", text: "Which port?" }))!;
+    const { entry: done } = await store.answerDecision(entry.id, { choiceId: "anotherRound" }, OWNER);
+    expect(done.outcome?.ok).toBe(true);
+    expect(lib.getRun(run.id)?.messages.map((m) => m.text)).toEqual(["The owner gave this change one more fix round. Still open: Finish steps failed: build."]);
+    expect(store.getDecision(q.id)).toMatchObject({ status: "open" });
+    await settledForGood(run.id, 2);
   });
 
   it("One more round whose launch never started leaves the run as it waited — given up, resumable — and the entry open to answer again", async () => {
