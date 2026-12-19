@@ -354,7 +354,7 @@ const table: Record<string, string> = {
   "chat.approval.handoffCloud": "发送到云端",
   "chat.approval.handoffLocal": "在本地完成",
   "chat.approval.handoffNo": "否",
-  "chat.approval.handoffSummary": "使用本设备自带模型的对话请求在已有文件的文件夹上进行云端编程运行。在您回答之前不会开始任何操作。",
+  "chat.approval.handoffSummary": "使用本设备自带模型的对话请求进行云端编程运行，该运行可能会发送运行文件夹、任务中提到的文件夹或路径，或所提供输入文件中的现有文件。在您回答之前不会开始任何操作。",
   "chat.approval.summary": "助手请求执行此操作。在你回答之前不会发生任何事。",
   "chat.approval.title": "等待你的批准",
   "chat.approval.unreadable": "网关未记录任何决定。",

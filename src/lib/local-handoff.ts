@@ -39,6 +39,7 @@ import { HERMES_LOCAL_PROVIDER } from "@/lib/hermes-local-ai";
 import { checkReadiness, ensureProjectFolder, getCodingProvider, getRun, resolveWorkingDirectory } from "@/lib/coding-agent";
 import { cloudAiLockOn } from "@/lib/feature-engine";
 import { readInputPaths } from "@/lib/coding-run-inputs";
+import type { RunChatOrigin } from "@/lib/coding-agent-notify";
 import { resolveRunProvider, type CodingProvider } from "@/lib/coding-provider";
 
 /** The cloud providers a hand-off may run on, in the order tried after the default. */
@@ -54,7 +55,7 @@ export const LOCAL_RESUME_TEXT =
 /**
  * Where the chat runtimes' lean plugins leave, for each `coding_agent_run` call
  * a model makes, which model made it (TASK-3660 P2): one small file per call,
- * named by turnNoteName(task) — the OpenClaw plugin from the attempt that runs
+ * its own (`<turnNoteName(task)>.<call>.json`) — the OpenClaw plugin from the attempt that runs
  * the tool (scripts/openclaw-plugins/clawbox-local-lean), the Hermes one from
  * the provider call whose answer holds it (scripts/hermes-plugins/clawbox_local_lean).
  * Written by the runtime, never by the model: no tool parameter carries it.
@@ -63,55 +64,60 @@ export function turnNotesDir(): string {
   return path.join(resolveConfigRoot(), "data", "handoff-turns");
 }
 
-/** A note older than this is not about the call in hand. */
-export const TURN_NOTE_TTL_MS = 10 * 60_000;
+/** A note older than this is not about the call in hand: the runtime writes it just before the call. */
+export const TURN_NOTE_TTL_MS = 2 * 60_000;
 
-/** The note's file name for a task: the plugins hash the same trimmed text. */
+/** The stem of a task's notes: the plugins hash the same trimmed text. */
 export function turnNoteName(task: string): string {
-  return `${crypto.createHash("sha256").update(task.trim(), "utf8").digest("hex").slice(0, 32)}.json`;
+  return crypto.createHash("sha256").update(task.trim(), "utf8").digest("hex").slice(0, 32);
 }
 
 /**
- * The note the runtime left for this task's call; null when there is none fresh. Read, never taken:
- * two calls of the same task in one turn share one note, and the second must not find it gone and
- * fall back to the box's chat model. Each new call writes it afresh; stale ones are swept below.
+ * The note the runtime left for this call, TAKEN: claimed by a rename, so no
+ * two requests ever read the same note. It decides only when it is the one
+ * fresh, readable note for the task. None, a stale or unreadable one, or
+ * several — another session's call of the same task, a call whose own note was
+ * lost beside another's — is null, and the owner's guard then runs (fails
+ * closed). Several are left to go stale, never taken: a request beside this
+ * one must find them too, and fail closed as well.
  */
-async function readTurnNote(task: string, now: number): Promise<{ local: boolean } | null> {
+export async function takeTurnNote(task: string, now = Date.now()): Promise<{ local: boolean } | null> {
   const dir = turnNotesDir();
-  const file = path.join(dir, turnNoteName(task));
-  let note: { local: boolean } | null = null;
+  const stem = `${turnNoteName(task)}.`;
+  let names: string[] = [];
   try {
-    const parsed = JSON.parse(await fs.promises.readFile(/* turbopackIgnore: true */ file, "utf8")) as { local?: unknown; at?: unknown };
-    if (typeof parsed.local === "boolean" && typeof parsed.at === "number" && now - parsed.at <= TURN_NOTE_TTL_MS) note = { local: parsed.local };
+    names = await fs.promises.readdir(/* turbopackIgnore: true */ dir);
   } catch {
-    // None: the runtime left no note for this call.
+    return null;
   }
-  // Notes go once they are stale.
+  const mine: string[] = [];
+  for (const name of names) {
+    const file = path.join(dir, name);
+    // Notes go once they are stale.
+    const stat = await fs.promises.stat(/* turbopackIgnore: true */ file).catch(() => null);
+    if (stat && now - stat.mtimeMs > TURN_NOTE_TTL_MS) await fs.promises.unlink(/* turbopackIgnore: true */ file).catch(() => {});
+    else if (name.startsWith(stem) && name.endsWith(".json")) mine.push(file);
+  }
+  if (mine.length !== 1) return null;
+  const taken = path.join(dir, `.${path.basename(mine[0])}.${crypto.randomBytes(4).toString("hex")}.taken`);
   try {
-    for (const name of await fs.promises.readdir(/* turbopackIgnore: true */ dir)) {
-      const stale = path.join(dir, name);
-      const stat = await fs.promises.stat(/* turbopackIgnore: true */ stale).catch(() => null);
-      if (stat && now - stat.mtimeMs > TURN_NOTE_TTL_MS) await fs.promises.unlink(/* turbopackIgnore: true */ stale).catch(() => {});
-    }
+    await fs.promises.rename(/* turbopackIgnore: true */ mine[0], taken);
   } catch {
-    // No folder yet.
+    // Another request took it first: not this call's.
+    return null;
   }
-  return note;
+  try {
+    const parsed = JSON.parse(await fs.promises.readFile(/* turbopackIgnore: true */ taken, "utf8")) as { local?: unknown; at?: unknown };
+    return typeof parsed.local === "boolean" && typeof parsed.at === "number" && Math.abs(now - parsed.at) <= TURN_NOTE_TTL_MS ? { local: parsed.local } : null;
+  } catch {
+    return null;
+  } finally {
+    await fs.promises.unlink(/* turbopackIgnore: true */ taken).catch(() => {});
+  }
 }
 
-/**
- * Is the turn that asked for this run on the on-device llama.cpp model — the one whose turns are lean?
- *
- * Decided by the model that ANSWERED the turn that called the tool (TASK-3660 P2), from the note its
- * runtime left for the call: a cloud fallback turn on a box whose chat is Gemma is a cloud turn, and a
- * per-agent llama.cpp model under a cloud default is a local turn. Without a note (no task given, or a
- * runtime whose plugin left none) the box's chat model decides, as before.
- */
-export async function chatOnLocalModel(task?: string, now = Date.now()): Promise<boolean> {
-  if (typeof task === "string" && task.trim()) {
-    const note = await readTurnNote(task, now);
-    if (note) return note.local;
-  }
+/** Is the box's chat on the on-device llama.cpp model — the one whose turns are lean? */
+export async function chatOnLocalModel(): Promise<boolean> {
   try {
     if ((await getActiveHarness()) === "hermes") {
       return (await readHermesConfigValue("model.provider")) === HERMES_LOCAL_PROVIDER;
@@ -263,6 +269,10 @@ export interface HeldHandoff {
   experience?: unknown;
   baseBranch?: unknown;
   fixCi?: unknown;
+  /** The user asked again for work the owner stopped: the owner's-stop check at the answer lets it through, as the route does. */
+  userAskedAgain?: unknown;
+  /** The chat that asked (findChatOrigin, when the card is raised): told of the run the answer starts. */
+  chatOrigin?: RunChatOrigin | null;
   /** The run's own folder: where "Do it locally" runs a resume's task. */
   folder?: string;
 }
@@ -276,16 +286,27 @@ async function holdsFiles(folder: string): Promise<boolean> {
   }
 }
 
-/** The files and folders that exist which a task names by path, absolute or `~/…` (the account's home). */
+/** How many words after a path's first one a name with spaces in it is looked for (`~/Private Documents/pay roll.csv`). */
+const PATH_WORDS = 6;
+
+/**
+ * The files and folders that exist which a task names by path, absolute or `~/…` (the account's home):
+ * quoted whole, spaces and all, and unquoted with the words that follow it, each length that exists.
+ */
 async function pathsNamedInTask(task: string): Promise<string[]> {
   const home = os.homedir();
-  const found: string[] = [];
-  for (const raw of task.match(/(?:~\/|\/)[^\s"'`<>()[\]{},;]+/g) ?? []) {
+  const raws = [...task.matchAll(/(["'`])((?:~\/|\/)[^"'`\n]+?)\1/g)].map((m) => m[2]);
+  for (const m of task.matchAll(/(?:~\/|\/)[^\s"'`<>()[\]{},;]+/g)) {
+    const words = [m[0], ...(task.slice((m.index ?? 0) + m[0].length).match(/^(?: +[^\s"'`<>()[\]{},;]+)+/)?.[0].trim().split(/ +/) ?? [])];
+    for (let n = 1; n <= Math.min(words.length, PATH_WORDS + 1); n += 1) raws.push(words.slice(0, n).join(" "));
+  }
+  const found = new Set<string>();
+  for (const raw of raws) {
     const candidate = path.resolve(/* turbopackIgnore: true */ raw.startsWith("~/") ? path.join(home, raw.slice(2)) : raw).replace(/[.:!?]+$/, "");
     const stat = await fs.promises.stat(/* turbopackIgnore: true */ candidate).catch(() => null);
-    if (stat?.isFile() || stat?.isDirectory()) found.push(candidate);
+    if (stat?.isFile() || stat?.isDirectory()) found.add(candidate);
   }
-  return found;
+  return [...found];
 }
 
 /**
@@ -321,7 +342,7 @@ export async function foldersNamedInTask(task: string, base: string): Promise<st
  * argument of the run tool skips it. An empty or new folder runs as before.
  * Null: the request runs as it came.
  */
-export async function holdForOwner(held: HeldHandoff): Promise<{ error: string; code: string } | null> {
+export async function holdForOwner(held: HeldHandoff): Promise<{ error: string; code: string; busy?: true } | null> {
   // Under the local-only AI lock nothing reaches a cloud model at all.
   if (await cloudAiLockOn()) return null;
   const resumeId = typeof held.resumeRunId === "string" ? held.resumeRunId.trim() : "";
@@ -353,10 +374,15 @@ export async function holdForOwner(held: HeldHandoff): Promise<{ error: string; 
   if (!holding) return null;
   const { requestPowerApproval, PowerApprovalConflict } = await import("@/lib/power-approval");
   const where = typeof provider === "string" ? provider : "cloud";
+  // The chat that asks, as the route finds it for a run it starts: the run the owner's answer starts tells it.
+  const { findChatOrigin } = await import("@/lib/coding-agent-notify");
+  const asked = await findChatOrigin();
+  const chatOrigin = asked?.sole === false ? null : asked;
   try {
-    await requestPowerApproval("coding_handoff", `${path.basename(holding)} → ${where}: ${held.task}`, { ...held, folder: folder ?? undefined });
+    await requestPowerApproval("coding_handoff", `${path.basename(holding)} → ${where}: ${held.task}`, { ...held, folder: folder ?? undefined, chatOrigin });
   } catch (err) {
-    if (err instanceof PowerApprovalConflict) return { error: OWNER_BUSY_TEXT, code: OWNER_CONFIRM_CODE };
+    // Not kept for the card on screen: `busy` tells the route to drop a folder it made for this request.
+    if (err instanceof PowerApprovalConflict) return { error: OWNER_BUSY_TEXT, code: OWNER_CONFIRM_CODE, busy: true };
     throw err;
   }
   return { error: OWNER_CONFIRM_TEXT, code: OWNER_CONFIRM_CODE };
@@ -371,13 +397,28 @@ export async function holdForOwner(held: HeldHandoff): Promise<{ error: string; 
 export async function startHeldHandoff(request: unknown, choice: "cloud" | "local"): Promise<void> {
   const held = request as HeldHandoff;
   if (!held || typeof held.task !== "string") throw new Error("No held coding request");
-  const { startOrQueueRun, CodingAgentError } = await import("@/lib/coding-agent");
+  const { startOrQueueRun, newRunId, CodingAgentError } = await import("@/lib/coding-agent");
   const { PowerApprovalConflict } = await import("@/lib/power-approval");
+  const { ownerStopRefusal, ownerStopWorkForRun, releaseOwnerStopHold } = await import("@/lib/coding-team");
+  const { forgetRunChatOrigin, recordRunChatOrigin } = await import("@/lib/coding-agent-notify");
+  const { chatOriginKey } = await import("@/lib/chat-tabs");
   const local = choice === "local";
   const resumed = typeof held.resumeRunId === "string" && held.resumeRunId.trim() !== "";
   const text = (v: unknown) => (typeof v === "string" ? v : null);
+  // Work the owner stopped while the card waited is refused on the card, as the route refuses it,
+  // unless the user asked again; then the start lifts the hold, as the route's does.
+  const askedAgain = held.userAskedAgain === true;
+  const holdWork = await ownerStopWorkForRun({ task: held.task, projectId: text(held.projectId), directory: text(held.directory), resumeRunId: text(held.resumeRunId) });
+  const stopped = holdWork && !askedAgain ? ownerStopRefusal(holdWork) : null;
+  if (stopped) throw new PowerApprovalConflict(stopped.message);
+  // The chat that asked hears of the run, as one started by the route does: kept under the id before the start.
+  const origin = held.chatOrigin ?? null;
+  const runId = newRunId();
+  if (origin) recordRunChatOrigin(runId, origin);
   try {
     const { run, queued } = await startOrQueueRun({
+      runId,
+      originSessionKey: origin?.sole ? chatOriginKey(origin.key) : null,
       task: held.task,
       projectId: local && resumed ? null : text(held.projectId),
       directory: local && resumed ? held.folder ?? null : text(held.directory),
@@ -394,6 +435,8 @@ export async function startHeldHandoff(request: unknown, choice: "cloud" | "loca
       // A Fix CI continuation stays one on the cloud; a new run on the engine has no run of its own to fix.
       ...(held.fixCi === true && !local ? { fixCi: true } : {}),
     });
+    if (origin && run.id !== runId) recordRunChatOrigin(run.id, origin);
+    if (holdWork && askedAgain) releaseOwnerStopHold(holdWork);
     const { pushPendingAction } = await import("@/lib/pending-actions");
     void pushPendingAction({ type: "coding_run", phase: queued ? "queued" : "started", runId: run.id, projectId: run.projectId }, `coding-run:${run.id}`).catch(() => {});
     if (!local) {
@@ -401,6 +444,7 @@ export async function startHeldHandoff(request: unknown, choice: "cloud" | "loca
       void standByLocalChatModelSoon().catch(() => {});
     }
   } catch (err) {
+    if (origin) forgetRunChatOrigin(runId);
     // Said on the card in the start's own words: the question is answered and gone, so there is nothing to retry there.
     if (err instanceof CodingAgentError) throw new PowerApprovalConflict(err.message);
     throw new PowerApprovalConflict(`The coding run could not be started: ${err instanceof Error ? err.message : String(err)}`);

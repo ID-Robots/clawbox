@@ -354,7 +354,7 @@ const table: Record<string, string> = {
   "chat.approval.handoffCloud": "Envoyer dans le cloud",
   "chat.approval.handoffLocal": "Le faire en local",
   "chat.approval.handoffNo": "Non",
-  "chat.approval.handoffSummary": "Une conversation avec le modèle propre à cette box a demandé une exécution de code dans le cloud sur un dossier qui contient déjà des fichiers. Rien ne démarre avant votre réponse.",
+  "chat.approval.handoffSummary": "Une conversation avec le modèle propre à cette box a demandé une exécution de code dans le cloud qui peut envoyer des fichiers existants du dossier de l'exécution, de dossiers ou chemins cités dans la tâche, ou des fichiers d'entrée fournis. Rien ne démarre avant votre réponse.",
   "chat.approval.summary": "L'assistant demande à faire ceci. Rien ne se passe tant que vous n'avez pas répondu.",
   "chat.approval.title": "En attente de votre accord",
   "chat.approval.unreadable": "La passerelle n'a enregistré aucune décision.",

@@ -530,11 +530,12 @@ def coding_run_tasks(response: Any) -> list[str]:
 _JS_TRIM = "\t\n\x0b\x0c\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 
 
-def turn_note(task: str, local: bool, now_ms: int) -> tuple[str, str]:
+def turn_note(task: str, local: bool, now_ms: int, call: str) -> tuple[str, str]:
     """The note the box's run route reads to tell which model made the call
-    (``chatOnLocalModel`` in src/lib/local-handoff.ts): named by sha256 of the
-    trimmed task (32 hex digits), saying whether this call was on the on-device model."""
+    (``takeTurnNote`` in src/lib/local-handoff.ts): named by sha256 of the
+    trimmed task (32 hex digits), then ``call``, this call's own id, so no other
+    call's note is written over it; saying whether this call was on the on-device model."""
     import hashlib
 
-    name = hashlib.sha256(task.strip(_JS_TRIM).encode("utf-8")).hexdigest()[:32] + ".json"
+    name = hashlib.sha256(task.strip(_JS_TRIM).encode("utf-8")).hexdigest()[:32] + f".{call}.json"
     return name, json.dumps({"local": bool(local), "at": int(now_ms)})

@@ -164,6 +164,27 @@ describe("the llama.cpp wake on a Hermes box", () => {
     expect(calls).toEqual(["stop", "start"]);
   });
 
+  it("fails the wake rather than hand a request a server below its window when the other stream outlasts the wait (TASK-3660 P7)", async () => {
+    getActiveHarnessMock.mockResolvedValue("hermes");
+    servedContextMock.mockResolvedValue(32768);
+    vi.resetModules();
+    const runtime = await import("@/lib/local-ai-runtime");
+    const epoch = runtime.beginLocalAiUse("llamacpp");
+    vi.useFakeTimers();
+    try {
+      const wake = runtime.ensureLocalAiReady("llamacpp");
+      const failed = expect(wake).rejects.toThrow(/below the 65536 this one needs/);
+      await vi.advanceTimersByTimeAsync(181_000);
+      await failed;
+    } finally {
+      vi.useRealTimers();
+      runtime.endLocalAiUse("llamacpp", epoch);
+    }
+    // Nothing cut, nothing started on the small server.
+    expect(stopLlamaCppServerMock).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
+  });
+
   it("still restarts it for a proxied wake, whose own use is counted before the wake (TASK-3660)", async () => {
     getActiveHarnessMock.mockResolvedValue("hermes");
     servedContextMock.mockResolvedValueOnce(32768).mockResolvedValue(null);

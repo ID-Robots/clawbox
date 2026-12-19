@@ -11,7 +11,7 @@ import { pushPendingAction } from "@/lib/pending-actions";
 import { findChatOrigin, forgetRunChatOrigin, recordRunChatOrigin } from "@/lib/coding-agent-notify";
 import { chatOriginKey } from "@/lib/chat-tabs";
 import { standByLocalChatModelSoon } from "@/lib/local-ai-runtime";
-import { chatOnLocalModel, holdForOwner, settleLocalHandoff } from "@/lib/local-handoff";
+import { chatOnLocalModel, holdForOwner, settleLocalHandoff, takeTurnNote } from "@/lib/local-handoff";
 import { CODING_PROVIDERS, isCodingProvider } from "@/lib/coding-provider";
 
 export const dynamic = "force-dynamic";
@@ -126,14 +126,15 @@ export async function POST(request: Request) {
   const source = (await hasPersonSession(request)) ? "owner" : "agent";
   // The folder a hand-off made for this run: removed again when the run is refused (TASK-3614).
   let handoffFolder: string | null = null;
-  // The call came from a turn on the on-device model (TASK-3660 P2): its run may need the owner's say.
-  let localTurn = false;
+  // Which model made the call (TASK-3660 P2): its runtime's note for this call, taken once. Null when
+  // there is none this call can trust; then the owner's guard below runs whatever the chat model is.
+  const turnNote = source === "agent" ? await takeTurnNote(task) : null;
 
   // A hand-off from the on-device chat model (TASK-3583): a fresh folder when
   // it named no folder this box has, and a cloud provider, never its own
   // engine (src/lib/local-handoff.ts). A cloud model's call is untouched. Which
   // model made the call is the turn's own, from its runtime's note (TASK-3660 P2).
-  if (source === "agent" && await chatOnLocalModel(task)) {
+  if (source === "agent" && (turnNote ? turnNote.local : await chatOnLocalModel())) {
     // Named as startRun reads it: undefined, null and "" name nothing.
     const named = (value: unknown) => value !== undefined && value !== null && value !== "";
     // A provider this box does not have is refused, never swapped for an account the caller did not name.
@@ -159,7 +160,6 @@ export async function POST(request: Request) {
     if (handoff && !handoff.ok) return NextResponse.json({ error: handoff.error, kind: "invalid", code: handoff.code }, { status: 400 });
     if (handoff) body = { ...body, projectId: handoff.projectId ?? undefined, directory: handoff.directory ?? undefined, provider: handoff.provider, model: handoff.model };
     if (handoff?.madeFolder) handoffFolder = handoff.madeFolder;
-    localTurn = true;
   }
 
   // The assistant's run on the work of a team of its own that the owner
@@ -186,20 +186,26 @@ export async function POST(request: Request) {
   // GUARD (TASK-3660): this turn's files would go to a cloud model from a folder (or a path the task
   // names) that already holds some. Nothing starts; the owner answers on the desktop card, and only that
   // answer starts it. After the owner's-stop hold: work the owner stopped is refused, never a card.
-  if (localTurn) {
+  // Fails closed: only this call's own note saying a cloud model made it skips it (takeTurnNote).
+  if (source === "agent" && turnNote?.local !== false) {
     let held: Awaited<ReturnType<typeof holdForOwner>>;
     try {
       held = await holdForOwner({
         task, projectId: body.projectId, directory: body.directory, resumeRunId: body.resumeRunId, provider: body.provider, model: body.model,
         effort: body.effort, deliverable: body.deliverable, acceptance: body.acceptance, inputs: body.inputs, experience: body.experience,
-        baseBranch: body.baseBranch, fixCi: body.fixCi,
+        baseBranch: body.baseBranch, fixCi: body.fixCi, userAskedAgain: body.userAskedAgain,
       });
     } catch (err) {
       // Not asked is not allowed: the run does not start.
       console.error("[coding-agent/run] could not ask the owner:", err instanceof Error ? err.message : err);
+      await dropHandoffFolder(handoffFolder);
       return NextResponse.json({ error: "Could not ask the owner about this coding run" }, { status: 500 });
     }
-    if (held) return NextResponse.json({ error: held.error, kind: "owner_confirm", code: held.code }, { status: 409 });
+    if (held) {
+      // Kept for the card that holds this request; refused (another card is up), it holds nothing.
+      if (held.busy) await dropHandoffFolder(handoffFolder);
+      return NextResponse.json({ error: held.error, kind: "owner_confirm", code: held.code }, { status: 409 });
+    }
   }
 
   // The id the run will carry, named now: the runs list shows this start

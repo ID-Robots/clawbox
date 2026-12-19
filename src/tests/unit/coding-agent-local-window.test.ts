@@ -131,4 +131,19 @@ describe("a coding run on the box's own engine (TASK-3660 P7)", () => {
     expect((await engine.resolveLocalEngine())?.contextTokens).toBe(32768);
     expect(await route.localCodingEngine()).toMatchObject({ ok: false });
   });
+
+  it("hands a draft started on the engine none of the cloud's pictures, clips or project icon either", async () => {
+    installWrapper();
+    const dir = path.join(root, "data", "code-projects", "payroll");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "project.json"), JSON.stringify({ projectId: "payroll", name: "payroll" }));
+    const { ensureProjectIcon } = await import("@/lib/project-icon");
+    const draft = await lib.createDraftRun({ task: "Make report.html", projectId: "payroll", provider: "local", source: "owner" });
+    const started = await lib.startDraftRun(draft.id);
+    expect(started.provider).toBe("local");
+    expect(started.media).toEqual({ images: false, audio: false });
+    expect(ensureProjectIcon).not.toHaveBeenCalled();
+    fs.writeFileSync(path.join(base, "go"), "");
+    await lib.waitForRun(started.id, 20_000);
+  });
 });

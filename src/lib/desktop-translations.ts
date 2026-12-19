@@ -409,7 +409,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "chat.approval.unreadable": "The gateway recorded no decision.",
     "chat.approval.failed": "The box could not record that answer.",
     "chat.approval.handoff": "Send a coding task to the cloud?",
-    "chat.approval.handoffSummary": "A chat on this box's own model asked for a cloud coding run on a folder that already holds files. Nothing starts until you answer.",
+    "chat.approval.handoffSummary": "A chat on this box's own model asked for a cloud coding run that can send existing files from the run folder, from folders or paths named in the task, or from the supplied inputs. Nothing starts until you answer.",
     "chat.approval.handoffNo": "No",
     "chat.approval.handoffLocal": "Do it locally",
     "chat.approval.handoffCloud": "Send to the cloud",

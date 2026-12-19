@@ -316,13 +316,14 @@ export function codingRunTask(toolName, params) {
 
 /**
  * The note the box's run route reads to tell which model made the call
- * (`chatOnLocalModel` in src/lib/local-handoff.ts): the file name is the
- * route's `turnNoteName` — sha256 of the trimmed task, 32 hex digits — and the
+ * (`takeTurnNote` in src/lib/local-handoff.ts): the file name is the
+ * route's `turnNoteName` — sha256 of the trimmed task, 32 hex digits — then
+ * `call`, this call's own id, so no other call's note is written over it; the
  * body says whether the model that ran the tool is the on-device one.
  */
-export function turnNote(task, provider, now = Date.now(), sha256Hex) {
+export function turnNote(task, provider, now = Date.now(), sha256Hex, call) {
   return {
-    name: `${sha256Hex(task.trim()).slice(0, 32)}.json`,
+    name: `${sha256Hex(task.trim()).slice(0, 32)}.${call}.json`,
     body: JSON.stringify({ local: provider === LOCAL_PROVIDER, provider, at: now }),
   };
 }

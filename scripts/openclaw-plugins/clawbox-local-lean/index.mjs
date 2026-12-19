@@ -27,7 +27,7 @@
 // writes it when it installs this plugin. The handler reads the current message
 // only to tell which language it is in.
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -102,7 +102,7 @@ async function noteCodingRun(event, ctx, cfg) {
   const runId = typeof event?.runId === "string" && event.runId ? event.runId : ctx?.runId;
   const provider = attemptProviders.get(runId) ?? attemptProviders.get(ctx?.sessionKey) ?? turnProvider({ agentId: ctx?.agentId }, cfg);
   if (!provider) return;
-  const note = turnNote(task, provider, Date.now(), (text) => createHash("sha256").update(text, "utf8").digest("hex"));
+  const note = turnNote(task, provider, Date.now(), (text) => createHash("sha256").update(text, "utf8").digest("hex"), randomBytes(8).toString("hex"));
   const dir = join(process.env.CLAWBOX_ROOT || "/home/clawbox/clawbox", "data", "handoff-turns");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const tmp = join(dir, `.${note.name}.${process.pid}.tmp`);

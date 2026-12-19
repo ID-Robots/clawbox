@@ -502,7 +502,7 @@ d("Hermes clawbox_local_lean middleware — handing a deferred call to the bridg
 d("Hermes clawbox_local_lean middleware — which model asked for a coding run (TASK-3660 P2)", () => {
   const TASK = "Make report.html from employees.csv";
   // The name the run route reads (turnNoteName, held to the OpenClaw plugin's in local-handoff.test.ts).
-  const NAME = `${crypto.createHash("sha256").update(TASK).digest("hex").slice(0, 32)}.json`;
+  const STEM = `${crypto.createHash("sha256").update(TASK).digest("hex").slice(0, 32)}.`;
   const run = (name: string, args: unknown) => ({ choices: [{ message: { tool_calls: [{ function: { name, arguments: JSON.stringify(args) } }] } }] });
   const execute = (root: string, response: unknown, baseUrl: string) => {
     const saved = process.env.CLAWBOX_ROOT;
@@ -523,9 +523,17 @@ d("Hermes clawbox_local_lean middleware — which model asked for a coding run (
   };
   const withRoot = (fn: (root: string, note: () => { local: boolean } | null) => void) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "hermes-turns-"));
-    const file = path.join(root, "data", "handoff-turns", NAME);
+    const dir = path.join(root, "data", "handoff-turns");
+    // The call's own note: its own file, `<stem>.<call id>.json`.
+    const note = () => {
+      const names = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n.startsWith(STEM)) : [];
+      expect(names.length, "one note per call").toBeLessThanOrEqual(1);
+      if (!names[0]) return null;
+      expect(names[0]).toMatch(/^[0-9a-f]{32}\.[0-9a-f]{16}\.json$/);
+      return JSON.parse(fs.readFileSync(path.join(dir, names[0]), "utf-8"));
+    };
     try {
-      fn(root, () => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf-8")) : null));
+      fn(root, note);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
@@ -565,8 +573,8 @@ d("Hermes clawbox_local_lean middleware — which model asked for a coding run (
 
   it("names the note as the run route does, trimming as JavaScript trims", () => {
     const task = "\ufeff Make report.html \u0085\n";
-    const name = py<string>("from clawbox_local_lean.local_lean import turn_note\nprint(json.dumps(turn_note(stdin, True, 1)[0]))", task);
-    expect(name).toBe(`${crypto.createHash("sha256").update(task.trim()).digest("hex").slice(0, 32)}.json`);
+    const name = py<string>("from clawbox_local_lean.local_lean import turn_note\nprint(json.dumps(turn_note(stdin, True, 1, '0011223344556677')[0]))", task);
+    expect(name).toBe(`${crypto.createHash("sha256").update(task.trim()).digest("hex").slice(0, 32)}.0011223344556677.json`);
   });
 
   it("never fails the call when the note cannot be written", () => {

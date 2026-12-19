@@ -16628,13 +16628,8 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       settings.generateAudio = false;
       settings.reviewPass = false;
     }
-    // Nor does a run on the box's own engine (TASK-3660 P7): pictures, clips and
-    // the project's icon are drawn by ClawBox AI's cloud, and such a run's words
-    // stay on the box, as under the local-only AI lock.
-    if (runsOnLocalEngine(settings.provider)) {
-      settings.generateImages = false;
-      settings.generateAudio = false;
-    }
+    // Nor does a run on the box's own engine (noCloudMediaOnLocalEngine).
+    noCloudMediaOnLocalEngine(settings.provider, settings);
     const run = newRunRecord({
       ...(queuedRunId ? { id: queuedRunId } : announcedId ? { id: announcedId } : {}),
       task,
@@ -17896,6 +17891,17 @@ export function startDraftRun(id: string): Promise<CodingRun> {
   return singleFlight(id, () => startDraftRunOnce(id));
 }
 
+/**
+ * A run on the box's own engine draws and speaks nothing (TASK-3660 P7): pictures, clips and the
+ * project's icon are drawn by ClawBox AI's cloud, and such a run's words stay on the box, as under
+ * the local-only AI lock. Every start applies it: startRun and a draft's start.
+ */
+function noCloudMediaOnLocalEngine(provider: CodingProvider, settings: { generateImages: boolean; generateAudio: boolean }): void {
+  if (!runsOnLocalEngine(provider)) return;
+  settings.generateImages = false;
+  settings.generateAudio = false;
+}
+
 async function startDraftRunOnce(id: string): Promise<CodingRun> {
   const run = loadRuns().find((r) => r.id === id);
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
@@ -17945,6 +17951,7 @@ async function startDraftRunOnce(id: string): Promise<CodingRun> {
     // The owner's effort, as the draft's provider runs it — before it is
     // recorded and before spawnOrSettle builds the arguments from it.
     settings.effort = effortOnProvider(run.provider, settings.effort);
+    noCloudMediaOnLocalEngine(run.provider, settings);
     run.effort = settings.effort;
     run.maxTurns = settings.maxTurns;
     run.media = { images: settings.generateImages, audio: settings.generateAudio };

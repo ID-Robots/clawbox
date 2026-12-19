@@ -44,6 +44,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import secrets
 import time
 from pathlib import Path
 
@@ -88,7 +89,7 @@ def note_coding_runs(response, base_url) -> int:
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     local = is_local_model(base_url)
     for task in tasks:
-        name, body = turn_note(task, local, int(time.time() * 1000))
+        name, body = turn_note(task, local, int(time.time() * 1000), secrets.token_hex(8))
         tmp = folder / f".{name}.{os.getpid()}.tmp"
         tmp.write_text(body, encoding="utf-8")
         os.chmod(tmp, 0o600)

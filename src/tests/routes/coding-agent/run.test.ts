@@ -51,7 +51,7 @@ vi.mock("@/lib/local-ai-runtime", async () => ({
 }));
 
 // A hand-off from the local chat model (local-handoff.ts, tested there): not unless a case says so.
-const handoff = vi.hoisted(() => ({ chatOnLocalModel: vi.fn(), settleLocalHandoff: vi.fn(), holdForOwner: vi.fn() }));
+const handoff = vi.hoisted(() => ({ chatOnLocalModel: vi.fn(), settleLocalHandoff: vi.fn(), holdForOwner: vi.fn(), takeTurnNote: vi.fn() }));
 vi.mock("@/lib/local-handoff", () => handoff);
 
 const MCP_TOKEN = "mcp-bearer-token-for-the-agent-0123456789";
@@ -91,6 +91,7 @@ beforeEach(async () => {
   localAi.standByLocalChatModelSoon.mockResolvedValue(true);
   handoff.chatOnLocalModel.mockResolvedValue(false);
   handoff.holdForOwner.mockResolvedValue(null);
+  handoff.takeTurnNote.mockResolvedValue(null);
   startOrQueueRun.mockImplementation(async (input: unknown) => ({ run: await startRun(input), queued: false }));
   const lib = await import("@/lib/coding-agent");
   CodingAgentError = lib.CodingAgentError;
@@ -166,9 +167,81 @@ describe("the memory the local chat model holds (TASK-3583)", () => {
 });
 
 describe("a hand-off from the local chat model (TASK-3583)", () => {
-  it("asks the turn's own model by its task (TASK-3660 P2)", async () => {
+  it("asks the turn's own model by its task, and the box's chat model only without its note (TASK-3660 P2)", async () => {
     await POST(req({ auth: "bearer", body: { task: "Build a cube" } }));
-    expect(handoff.chatOnLocalModel).toHaveBeenCalledWith("Build a cube");
+    expect(handoff.takeTurnNote).toHaveBeenCalledWith("Build a cube");
+    expect(handoff.chatOnLocalModel).toHaveBeenCalledWith();
+    handoff.chatOnLocalModel.mockClear();
+    handoff.takeTurnNote.mockResolvedValueOnce({ local: true });
+    handoff.settleLocalHandoff.mockResolvedValue(null);
+    await POST(req({ auth: "bearer", body: { task: "Build a cube" } }));
+    expect(handoff.chatOnLocalModel).not.toHaveBeenCalled();
+    expect(handoff.settleLocalHandoff).toHaveBeenCalledTimes(1);
+  });
+
+  describe("the turn note fails closed (TASK-3660 P2)", () => {
+    const TASK = "Make report.html in payroll-2026";
+    const CARD = { error: "Nothing has started: the owner is asked on the ClawBox desktop first.", code: "owner_confirm" };
+    let root: string;
+    let restoreRoot: () => void;
+    // The note a runtime leaves for one call, named and written as the plugins do.
+    const plant = async (local: boolean, at: number, call: string) => {
+      const { turnNotesDir, turnNoteName } = await vi.importActual<typeof import("@/lib/local-handoff")>("@/lib/local-handoff");
+      fs.mkdirSync(turnNotesDir(), { recursive: true });
+      fs.writeFileSync(path.join(turnNotesDir(), `${turnNoteName(TASK)}.${call}.json`), JSON.stringify({ local, at }));
+    };
+    beforeEach(async () => {
+      restoreRoot = saveEnv("CLAWBOX_ROOT");
+      root = fs.mkdtempSync(path.join(os.tmpdir(), "run-turn-notes-"));
+      process.env.CLAWBOX_ROOT = root;
+      // The real reader, over real files: only the guard's answer is scripted.
+      const { takeTurnNote } = await vi.importActual<typeof import("@/lib/local-handoff")>("@/lib/local-handoff");
+      handoff.takeTurnNote.mockImplementation(takeTurnNote);
+      handoff.holdForOwner.mockResolvedValue(CARD);
+    });
+    afterEach(() => {
+      restoreRoot();
+      fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    it("raises the owner's card over a stale local:false note, even on a box whose chat is a cloud model", async () => {
+      await plant(false, Date.now() - 30 * 60_000, "a1b2c3d4e5f60718");
+      const res = await POST(req({ auth: "bearer", body: { task: TASK } }));
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ kind: "owner_confirm" });
+      expect(handoff.holdForOwner).toHaveBeenCalledWith(expect.objectContaining({ task: TASK }));
+      expect(startRun).not.toHaveBeenCalled();
+    });
+
+    it("raises it over another session's fresh local:false note for the same task, for every call until they go stale", async () => {
+      // This call's own note says the local model made it; another session's call of the same task says cloud.
+      await plant(true, Date.now(), "0011223344556677");
+      await plant(false, Date.now(), "8899aabbccddeeff");
+      expect((await POST(req({ auth: "bearer", body: { task: TASK } }))).status).toBe(409);
+      // The other session's call, which carries the cloud note: it is asked about too.
+      expect((await POST(req({ auth: "bearer", body: { task: TASK } }))).status).toBe(409);
+      expect(handoff.holdForOwner).toHaveBeenCalledTimes(2);
+      expect(fs.readdirSync(path.join(root, "data", "handoff-turns"))).toHaveLength(2);
+      expect(startRun).not.toHaveBeenCalled();
+    });
+
+    it("raises it with no note at all, or one that cannot be read", async () => {
+      expect((await POST(req({ auth: "bearer", body: { task: TASK } }))).status).toBe(409);
+      await plant(false, Date.now(), "0011223344556677");
+      const { turnNotesDir, turnNoteName } = await vi.importActual<typeof import("@/lib/local-handoff")>("@/lib/local-handoff");
+      fs.writeFileSync(path.join(turnNotesDir(), `${turnNoteName(TASK)}.ffeeddccbbaa9988.json`), "{not json");
+      expect((await POST(req({ auth: "bearer", body: { task: TASK } }))).status).toBe(409);
+      expect(handoff.holdForOwner).toHaveBeenCalledTimes(2);
+    });
+
+    it("honours this call's own fresh cloud note once: no card, the run starts, and the note is gone", async () => {
+      await plant(false, Date.now(), "0011223344556677");
+      expect((await POST(req({ auth: "bearer", body: { task: TASK } }))).status).toBe(202);
+      expect(handoff.holdForOwner).not.toHaveBeenCalled();
+      expect(startRun).toHaveBeenCalledTimes(1);
+      // Taken: the next call of the task has no note, and is asked about.
+      expect((await POST(req({ auth: "bearer", body: { task: TASK } }))).status).toBe(409);
+    });
   });
 
   it("starts no run when the owner must be asked first, and says so (TASK-3660 GUARD)", async () => {
@@ -251,6 +324,23 @@ describe("a hand-off from the local chat model (TASK-3583)", () => {
       startRun.mockRejectedValueOnce(new CodingAgentError("disabled", "The coding agent is switched off."));
       expect((await ask()).status).toBe(409);
       expect(fs.existsSync(made)).toBe(false);
+    });
+
+    it("is removed when another card refuses the request, and kept for the card that holds it (TASK-3660)", async () => {
+      handoff.holdForOwner.mockResolvedValueOnce({ error: "Nothing has started: the owner is already being asked.", code: "owner_confirm", busy: true });
+      expect((await ask()).status).toBe(409);
+      expect(fs.existsSync(made)).toBe(false);
+      fs.mkdirSync(made);
+      handoff.holdForOwner.mockResolvedValueOnce({ error: "Nothing has started: the owner is asked first.", code: "owner_confirm" });
+      expect((await ask()).status).toBe(409);
+      expect(fs.existsSync(made)).toBe(true);
+      // Not asked at all: refused, and the folder goes too.
+      handoff.holdForOwner.mockRejectedValueOnce(new Error("no desktop"));
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      expect((await ask()).status).toBe(500);
+      logged.mockRestore();
+      expect(fs.existsSync(made)).toBe(false);
+      expect(startRun).not.toHaveBeenCalled();
     });
 
     it("is removed when the owner's stop holds the run", async () => {

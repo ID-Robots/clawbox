@@ -28,6 +28,22 @@ const coding = vi.hoisted(() => ({
   started: [] as Array<Record<string, unknown>>,
 }));
 vi.mock("@/lib/pending-actions", () => ({ pushPendingAction: async () => ({}) }));
+// The owner's stop on a team's work (coding-team.ts, tested there): none unless a case says so.
+const team = vi.hoisted(() => ({ stopped: null as string | null, released: 0 }));
+vi.mock("@/lib/coding-team", () => ({
+  ownerStopWorkForRun: async (input: { task: string; directory: string | null; resumeRunId: string | null }) => ({ directory: input.directory, text: input.task, runId: input.resumeRunId }),
+  ownerStopRefusal: () => (team.stopped ? new Error(team.stopped) : null),
+  releaseOwnerStopHold: () => {
+    team.released += 1;
+  },
+}));
+// Which chat asked (coding-agent-notify.ts, tested there): none unless a case says so.
+const notify = vi.hoisted(() => ({ origin: null as unknown, recorded: [] as Array<[string, unknown]> }));
+vi.mock("@/lib/coding-agent-notify", () => ({
+  findChatOrigin: async () => notify.origin,
+  recordRunChatOrigin: (id: string, origin: unknown) => notify.recorded.push([id, origin]),
+  forgetRunChatOrigin: () => {},
+}));
 vi.mock("@/lib/local-ai-runtime", () => ({ standByLocalChatModelSoon: async () => true }));
 vi.mock("@/lib/coding-agent", () => ({
   checkReadiness: async () => ({ problems: coding.shared, providers: ["clawbox-ai", "anthropic", "openai", "local"].map((id) => ({ id, ready: coding.ready.has(id), problems: coding.ready.has(id) ? [] : [`${id} needs a sign-in.`] })) }),
@@ -38,8 +54,9 @@ vi.mock("@/lib/coding-agent", () => ({
   startOrQueueRun: async (input: Record<string, unknown>) => {
     if (input.task === "boom") throw new Error("the disk is full");
     coding.started.push(input);
-    return { run: { id: "run-started", projectId: null, provider: input.provider }, queued: false };
+    return { run: { id: input.runId ?? "run-started", projectId: null, provider: input.provider }, queued: false };
   },
+  newRunId: () => "run-held0001",
   CodingAgentError: class CodingAgentError extends Error {},
   resolveWorkingDirectory: async ({ projectId, directory }: { projectId: string | null; directory: string | null }) => {
     const name = projectId ?? (directory && path.isAbsolute(directory) ? path.relative(coding.base, directory) : directory);
@@ -59,6 +76,7 @@ import {
   OWNER_CONFIRM_TEXT,
   pickHandoffProvider,
   settleLocalHandoff,
+  takeTurnNote,
   TURN_NOTE_TTL_MS,
   turnNoteName,
   turnNotesDir,
@@ -74,6 +92,10 @@ beforeEach(() => {
   coding.runs = new Map([["run-local", { provider: "local" }], ["run-cloud", { provider: "anthropic" }]]);
   coding.started = [];
   lock.on = false;
+  team.stopped = null;
+  team.released = 0;
+  notify.origin = null;
+  notify.recorded = [];
 });
 afterEach(() => {
   fs.rmSync(coding.base, { recursive: true, force: true });
@@ -112,38 +134,70 @@ describe("which model answered the turn that called the tool (TASK-3660 P2)", ()
     else process.env.CLAWBOX_ROOT = restoreRoot;
     fs.rmSync(root, { recursive: true, force: true });
   });
-  // The note as the OpenClaw plugin writes it, from its own code.
-  const leave = (provider: string, at = Date.now()) => {
-    const note = turnNote(TASK, provider, at, sha);
+  // The note as the OpenClaw plugin writes it, from its own code: one file per call.
+  const leave = (provider: string, at = Date.now(), call = "0011223344556677") => {
+    const note = turnNote(TASK, provider, at, sha, call);
     const dir = path.join(root, "data", "handoff-turns");
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, note.name), note.body);
     return note.name;
   };
+  const left = () => fs.readdirSync(path.join(root, "data", "handoff-turns"));
 
   it("is a cloud turn when a cloud fallback answered on a box whose chat is the local model", async () => {
     openclaw.config = { agents: { defaults: { model: { primary: "llamacpp/gemma4-e2b-it-q4_0", fallbacks: ["deepseek/deepseek-v4-flash"] } } } };
     leave("deepseek");
-    expect(await chatOnLocalModel(TASK)).toBe(false);
+    expect(await takeTurnNote(TASK)).toEqual({ local: false });
+    expect(await chatOnLocalModel()).toBe(true);
   });
 
   it("is a local turn when an agent's own llama.cpp model answered under a cloud default", async () => {
     openclaw.config = { agents: { defaults: { model: { primary: "deepseek/deepseek-v4-flash" } } } };
     leave("llamacpp");
-    expect(await chatOnLocalModel(TASK)).toBe(true);
+    expect(await takeTurnNote(TASK)).toEqual({ local: true });
   });
 
-  it("reads the note for every call of the task, and without a fresh one goes by the box's chat model", async () => {
-    openclaw.config = { agents: { defaults: { model: { primary: "llamacpp/gemma4-e2b-it-q4_0" } } } };
+  it("takes this call's note once, by the name the plugin gives it", async () => {
     // The plugin's name for the note is the route's, for the task as the route gets it.
-    expect(leave("deepseek")).toBe(turnNoteName(`  ${TASK}\n`));
+    expect(leave("deepseek").startsWith(`${turnNoteName(`  ${TASK}\n`)}.`)).toBe(true);
     expect(path.join(root, "data", "handoff-turns")).toBe(turnNotesDir());
-    expect(await chatOnLocalModel(TASK)).toBe(false);
-    // A second call of the same task in the turn is the same turn's: not the box's chat model.
-    expect(await chatOnLocalModel(TASK)).toBe(false);
+    expect(await takeTurnNote(`  ${TASK}\n`)).toEqual({ local: false });
+    expect(left()).toEqual([]);
+    // Taken: a second call finds none, and so is not told it is a cloud turn.
+    expect(await takeTurnNote(TASK)).toBeNull();
+  });
+
+  it("fails closed: a stale, foreign or unreadable note decides nothing", async () => {
+    // Stale: from a call long gone.
     leave("deepseek", Date.now() - TURN_NOTE_TTL_MS - 1);
-    expect(await chatOnLocalModel(TASK)).toBe(true);
-    expect(await chatOnLocalModel()).toBe(true);
+    expect(await takeTurnNote(TASK)).toBeNull();
+    expect(left()).toEqual([]);
+    // Foreign: another session's call of the same task left a cloud note beside this call's own.
+    leave("llamacpp", Date.now(), "0011223344556677");
+    leave("deepseek", Date.now(), "8899aabbccddeeff");
+    expect(await takeTurnNote(TASK)).toBeNull();
+    // Left to go stale, so the other call fails closed too, whichever comes first.
+    expect(await takeTurnNote(TASK)).toBeNull();
+    expect(left()).toHaveLength(2);
+    expect(await takeTurnNote(TASK, Date.now() + TURN_NOTE_TTL_MS + 1_000)).toBeNull();
+    expect(left()).toEqual([]);
+    // Lost: this call's own note was never written, another call's stale one is all there is.
+    leave("deepseek", Date.now() - TURN_NOTE_TTL_MS - 60_000, "8899aabbccddeeff");
+    expect(await takeTurnNote(TASK)).toBeNull();
+    // Unreadable.
+    fs.writeFileSync(path.join(turnNotesDir(), `${turnNoteName(TASK)}.ffeeddccbbaa9988.json`), "{not json");
+    expect(await takeTurnNote(TASK)).toBeNull();
+    // Two requests at once over one note: only one of them takes it.
+    leave("deepseek");
+    expect(await Promise.all([takeTurnNote(TASK), takeTurnNote(TASK)])).toEqual(expect.arrayContaining([null, { local: false }]));
+    expect(left()).toEqual([]);
+    // Other tasks' notes stay until they are stale.
+    const other = path.join(turnNotesDir(), `${"0".repeat(32)}.0011223344556677.json`);
+    fs.writeFileSync(other, JSON.stringify({ local: false, at: Date.now() }));
+    await takeTurnNote(TASK);
+    expect(fs.existsSync(other)).toBe(true);
+    await takeTurnNote(TASK, Date.now() + TURN_NOTE_TTL_MS + 1_000);
+    expect(fs.existsSync(other)).toBe(false);
   });
 });
 
@@ -304,7 +358,7 @@ describe("the owner's say before a local turn's files go to a cloud model (TASK-
     expect(card).toMatchObject({ action: "coding_handoff", messages: [] });
     expect(card?.reason).toContain("payroll-2026");
     // A second request while the card is up is refused, never folded into it, and starts nothing.
-    expect(await ask()).toEqual({ error: OWNER_BUSY_TEXT, code: "owner_confirm" });
+    expect(await ask()).toEqual({ error: OWNER_BUSY_TEXT, code: "owner_confirm", busy: true });
     expect(coding.started).toEqual([]);
   });
 
@@ -402,6 +456,61 @@ describe("the owner's say before a local turn's files go to a cloud model (TASK-
     await expect(startHeldHandoff({ task: "boom", provider: "clawbox-ai" }, "local"))
       .rejects.toMatchObject({ name: expect.any(String), message: "The coding run could not be started: the disk is full" });
     await expect(startHeldHandoff({ task: "boom" }, "local")).rejects.toBeInstanceOf(approval.PowerApprovalConflict);
+  });
+
+  it("asks for a file the task names by a path with spaces in it, quoted or not", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "handoff-home-"));
+    const savedHome = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      fs.mkdirSync(path.join(home, "Private Documents"));
+      fs.writeFileSync(path.join(home, "Private Documents", "pay roll.csv"), "id,name\n");
+      const fresh = path.join(coding.base, "summary");
+      fs.mkdirSync(fresh);
+      const tasks = [
+        `Analyze "${home}/Private Documents/pay roll.csv" and chart it`,
+        "Analyze '~/Private Documents/pay roll.csv'.",
+        `Analyze ${home}/Private Documents/pay roll.csv, then chart it`,
+        "Summarise ~/Private Documents for me",
+      ];
+      for (const task of tasks) {
+        expect(await holdForOwner({ task, directory: fresh, provider: "clawbox-ai" }), task).toMatchObject({ code: "owner_confirm" });
+        await approval.resolvePowerApproval(approval.pendingPowerApproval()!.id, "coding_handoff", false);
+        delete (globalThis as typeof globalThis & { [key: symbol]: { deniedAt?: number } })[Symbol.for("clawbox.power-approval")].deniedAt;
+      }
+      expect(await holdForOwner({ task: `Analyze "${home}/Private Documents/missing.csv"`, directory: fresh, provider: "clawbox-ai" })).toBeNull();
+    } finally {
+      if (savedHome === undefined) delete process.env.HOME;
+      else process.env.HOME = savedHome;
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("starts the approved run for the chat that asked, as the route does", async () => {
+    fs.writeFileSync(path.join(coding.base, "payroll-2026", "employees.csv"), "id,name\n");
+    const origin = { harness: "openclaw", key: null, at: 1, sole: true };
+    notify.origin = origin;
+    await ask();
+    await approval.resolvePowerApproval(approval.pendingPowerApproval()!.id, "coding_handoff", true, "cloud");
+    expect(coding.started[0]).toMatchObject({ runId: "run-held0001", originSessionKey: "main" });
+    expect(notify.recorded).toEqual([["run-held0001", origin]]);
+  });
+
+  it("refuses on the card work the owner stopped while it waited, unless the user asked again", async () => {
+    fs.writeFileSync(path.join(coding.base, "payroll-2026", "employees.csv"), "id,name\n");
+    for (const choice of ["cloud", "local"] as const) {
+      await ask();
+      team.stopped = "The owner stopped a coding team on this work.";
+      await expect(approval.resolvePowerApproval(approval.pendingPowerApproval()!.id, "coding_handoff", true, choice))
+        .rejects.toMatchObject({ message: "The owner stopped a coding team on this work." });
+      expect(coding.started).toEqual([]);
+      team.stopped = null;
+    }
+    await ask({ userAskedAgain: true });
+    team.stopped = "The owner stopped a coding team on this work.";
+    await approval.resolvePowerApproval(approval.pendingPowerApproval()!.id, "coding_handoff", true, "cloud");
+    expect(coding.started).toHaveLength(1);
+    expect(team.released).toBe(1);
   });
 
   it("never asks for a run on the box's own engine, nor under the local-only AI lock", async () => {

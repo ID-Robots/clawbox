@@ -394,7 +394,8 @@ const RETIRE_SETTLE_MS = 5_000;
  * mid-rewrite, an unreadable store — not proof of which runtime runs), and a
  * server bigger than needed that another request is still streaming from (a
  * counted use still waiting for this wake is not one; the next wake repairs
- * it). One too small waits for that stream to end instead. The
+ * it). One too small waits for that stream to end instead, and fails the
+ * wake if it has not ended by then (TASK-3660 P7). The
  * stop is followed until the old server has stopped answering, so the start
  * does not find it still up and take it for the new one.
  */
@@ -413,7 +414,8 @@ async function retireMisfitLlamaCpp(alias: string): Promise<void> {
     if (served > spec.contextWindow) return;
     const until = Date.now() + TOO_SMALL_WAIT_MS;
     while (streaming() && Date.now() < until) await sleep(250);
-    if (streaming()) return;
+    // Still streaming: the wake fails rather than hand this request a window below its own.
+    if (streaming()) throw new Error(`llama.cpp is still answering another request at a ${served}-token window, below the ${spec.contextWindow} this one needs. Try again in a moment.`);
     served = await queryLlamaCppServedContext(spec.baseUrl);
     if (served === null || served === spec.contextWindow) return;
   }

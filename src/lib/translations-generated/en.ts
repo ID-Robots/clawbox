@@ -354,7 +354,7 @@ const table: Record<string, string> = {
   "chat.approval.handoffCloud": "Send to the cloud",
   "chat.approval.handoffLocal": "Do it locally",
   "chat.approval.handoffNo": "No",
-  "chat.approval.handoffSummary": "A chat on this box's own model asked for a cloud coding run on a folder that already holds files. Nothing starts until you answer.",
+  "chat.approval.handoffSummary": "A chat on this box's own model asked for a cloud coding run that can send existing files from the run folder, from folders or paths named in the task, or from the supplied inputs. Nothing starts until you answer.",
   "chat.approval.summary": "The assistant is asking to do this. Nothing happens until you answer.",
   "chat.approval.title": "Waiting for your approval",
   "chat.approval.unreadable": "The gateway recorded no decision.",

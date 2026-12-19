@@ -282,9 +282,15 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     else process.env.CLAWBOX_ROOT = restoreRoot;
     fs.rmSync(root, { recursive: true, force: true });
   });
-  // The name the run route reads (turnNoteName, held to this in local-handoff.test.ts).
-  const name = `${crypto.createHash("sha256").update(TASK).digest("hex").slice(0, 32)}.json`;
-  const note = () => JSON.parse(fs.readFileSync(path.join(root, "data", "handoff-turns", name), "utf-8")) as { local: boolean };
+  // The name the run route reads (turnNoteName, held to this in local-handoff.test.ts), then the call's own id.
+  const stem = `${crypto.createHash("sha256").update(TASK).digest("hex").slice(0, 32)}.`;
+  const names = () => fs.readdirSync(path.join(root, "data", "handoff-turns")).filter((n) => n.startsWith(stem));
+  const note = () => {
+    const [name, ...more] = names();
+    expect(more, "one note per call").toEqual([]);
+    expect(name).toMatch(/^[0-9a-f]{32}\.[0-9a-f]{16}\.json$/);
+    return JSON.parse(fs.readFileSync(path.join(root, "data", "handoff-turns", name), "utf-8")) as { local: boolean };
+  };
 
   it("reads the run tool's task called directly or through Tool Search, and nothing else", () => {
     expect(codingRunTask("clawbox__coding_agent_run", { task: TASK })).toBe(TASK);
@@ -301,6 +307,9 @@ describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
     await handlers.before_prompt_build({ prompt: "hi" }, { runId: "r1", modelProviderId: "deepseek" });
     expect(await handlers.before_tool_call({ toolName: "clawbox__coding_agent_run", params: { task: TASK }, runId: "r1" }, { runId: "r1" })).toBeUndefined();
     expect(note()).toMatchObject({ local: false });
+    // Another call of the same task writes a note of its own, never over this one.
+    await handlers.before_tool_call({ toolName: "clawbox__coding_agent_run", params: { task: TASK }, runId: "r1" }, { runId: "r1" });
+    expect(names()).toHaveLength(2);
   });
 
   it("notes an agent's own llama.cpp model under a cloud default as a local call", async () => {
