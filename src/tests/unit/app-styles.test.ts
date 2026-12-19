@@ -49,12 +49,14 @@ describe("injectAppStyle", () => {
 
   it("takes only the real style element: one in a script, a comment, a <template> or an attribute is the app's own text", () => {
     const look = '<style data-clawbox-style="05-nordic-calm">p{color:red}</style>';
-    const app = `<script>const css = '${look}';</script><!-- ${look} --><template>${look}</template><div title='${look}'>x</div>`;
+    // "</ <style …>" is a comment to HTML, and "<style" + no-break space + "data-…" one tag name.
+    const app = `<script>const css = '${look}';</script><!-- ${look} --><template>${look}</template><div title='${look}'>x</div>`
+      + `</ ${look}${look.replace("<style ", "<style\u00a0")}`;
     const page = `<!doctype html><html><head><title>t</title></head><body>${app}</body></html>`;
     expect(appStyleOf(page)).toBeNull();
     const styled = injectAppStyle(page, "03-swiss-grid");
     expect(styled).toContain(app);
-    expect(styled.match(/<style data-clawbox-style=/g)).toHaveLength(5);
+    expect(styled.match(/data-clawbox-style=/g)).toHaveLength(7);
     expect(appStyleOf(styled)).toBe("03-swiss-grid");
     // The element itself is still known with other attributes, and the marker only as its own attribute.
     expect(appStyleOf('<style media="all" data-clawbox-style="05-nordic-calm">x</style>')).toBe("05-nordic-calm");

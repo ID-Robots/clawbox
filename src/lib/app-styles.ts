@@ -75,17 +75,18 @@ export function appStyleCss(id: string): string {
 }
 
 /**
- * A page's markup piece by piece, the way HTML reads it: a comment, a <!…> or
- * <?…>, an element whose content is text (script, style, textarea, title, xmp,
- * iframe, noembed, noframes, noscript) together with that text, or any other
- * tag with its attributes; text between them is passed over. A piece left
- * open runs to the end of the page, as in a browser.
+ * A page's markup piece by piece, the way HTML reads it: a comment, a <!…>,
+ * <?…> or </ that is not a tag (a comment to HTML), an element whose content
+ * is text (script, style, textarea, title, xmp, iframe, noembed, noframes,
+ * noscript) together with that text, or any other tag with its attributes;
+ * text between them is passed over. A piece left open runs to the end of the
+ * page, as in a browser. Space is HTML's ([\t\n\f\r ]), not JavaScript's \s.
  * Groups: 1 a text element's start tag, 2 its name, 3 its end tag.
  */
-const MARKUP_RE = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<[!?][^>]*(?:>|$)|(<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^'">])*(?:>|$))[\s\S]*?(?:(<\/\2(?=[\s/>])[^>]*(?:>|$))|$)|<\/?[a-z][^\s/>]*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^'">])*(?:>|$)/gi;
+const MARKUP_RE = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(?:[!?]|\/(?![a-z]))[^>]*(?:>|$)|(<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\t\n\f\r />])(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^'">])*(?:>|$))[\s\S]*?(?:(<\/\2(?=[\t\n\f\r />])[^>]*(?:>|$))|$)|<\/?[a-z][^\t\n\f\r />]*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^'">])*(?:>|$)/gi;
 /** The style id in a <style> start tag's own data-clawbox-style attribute (never in another attribute's value). */
-const MARKER_RE = /^<style(?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*?\s+data-clawbox-style\s*=\s*"([a-z0-9-]+)"/i;
-const SPACE_RE = /\s*/y;
+const MARKER_RE = /^<style(?:[\t\n\f\r ]+[^\t\n\f\r "'>/=]+(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'>]+))?)*?[\t\n\f\r ]+data-clawbox-style[\t\n\f\r ]*=[\t\n\f\r ]*"([a-z0-9-]+)"/i;
+const SPACE_RE = /[\t\n\f\r ]*/y;
 
 /**
  * The style blocks injectAppStyle put in a page, with the space after each:
@@ -140,7 +141,13 @@ export function injectAppStyle(html: string, id: string): string {
   // Until none is left: taking one out must not leave another behind.
   let page = html;
   for (let blocks = styleBlocks(page); blocks.length; blocks = styleBlocks(page)) {
-    for (const b of blocks.reverse()) page = page.slice(0, b.at) + page.slice(b.end);
+    let kept = "";
+    let from = 0;
+    for (const b of blocks) {
+      kept += page.slice(from, b.at);
+      from = b.end;
+    }
+    page = kept + page.slice(from);
   }
   const [prologue, root, gap, head] = PROLOGUE_RE.exec(page)!;
   if (head) return page.slice(0, prologue.length) + "\n" + block + page.slice(prologue.length);
