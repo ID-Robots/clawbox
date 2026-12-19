@@ -29,6 +29,9 @@ vi.mock("@/lib/llamacpp-server", () => ({
   resolveConfiguredLlamaCppAlias: async () => "gemma4-e2b-it-q4_0",
 }));
 
+vi.mock("@/lib/external-engine", () => ({ externalEngineSelected: async () => false }));
+vi.mock("@/lib/harness", () => ({ getActiveHarnessSource: async () => ({ active: "openclaw", defaulted: true }) }));
+
 const STANDBY_MS = 10 * 60_000;
 
 async function runtime() {
@@ -114,6 +117,88 @@ describe("the local chat model makes room for a cloud model", () => {
     rt.endLocalAiUse("llamacpp");
     await vi.advanceTimersByTimeAsync(STANDBY_MS - 1);
     expect(stopLlamaCppServerMock).not.toHaveBeenCalled();
+  });
+
+  it("gives the model its ordinary standby back when the chat returns to it (TASK-3614)", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const rt = await runtime();
+    rt.beginLocalAiUse("llamacpp");
+    rt.endLocalAiUse("llamacpp");
+    await rt.standByLocalChatModelSoon();
+    expect(rt.endMakeRoomWindow()).toBe(true);
+    // The soon stop already armed gives way to the standby...
+    await vi.advanceTimersByTimeAsync(rt.MAKE_ROOM_STANDBY_MS * 2);
+    expect(stopLlamaCppServerMock).not.toHaveBeenCalled();
+    // ...and so does the next idle gap, inside what was the window.
+    rt.beginLocalAiUse("llamacpp");
+    rt.endLocalAiUse("llamacpp");
+    await vi.advanceTimersByTimeAsync(rt.MAKE_ROOM_STANDBY_MS * 2);
+    expect(stopLlamaCppServerMock).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(STANDBY_MS);
+    expect(stopLlamaCppServerMock).toHaveBeenCalledTimes(1);
+    // No window open: nothing to end, nothing logged.
+    expect(rt.endMakeRoomWindow()).toBe(false);
+    expect(log).toHaveBeenCalledTimes(1);
+    log.mockRestore();
+  });
+
+  it("never stops a model that is still waking: the stop follows the start (TASK-3660)", async () => {
+    const rt = await runtime();
+    expect(await rt.standByLocalChatModelSoon()).toBe(true);
+    // A local turn wakes it; llama.cpp is not serving yet.
+    servedModels.mockResolvedValue([]);
+    let woke = false;
+    void rt.ensureLocalAiReady("llamacpp").then(() => { woke = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    // Another use ends meanwhile, which arms the soon stop.
+    rt.beginLocalAiUse("llamacpp");
+    rt.endLocalAiUse("llamacpp");
+    await vi.advanceTimersByTimeAsync(rt.MAKE_ROOM_STANDBY_MS);
+    expect(stopLlamaCppServerMock, "the soon stop cut a start in flight").not.toHaveBeenCalled();
+    servedModels.mockResolvedValue(["gemma4-e2b-it-q4_0"]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(woke).toBe(true);
+    // The start re-arms it: the model still lets go soon after.
+    await vi.advanceTimersByTimeAsync(rt.MAKE_ROOM_STANDBY_MS);
+    expect(stopLlamaCppServerMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts a use again after a stop zeroed the count under its wake, and its end leaves another use's count alone (TASK-3660)", async () => {
+    const rt = await runtime();
+    const count = () => rt.getLocalAiRuntimeSnapshot("llamacpp").activeRequests;
+    // A stream in flight, and a request whose wake is still waiting for llama.cpp...
+    const streaming = rt.beginLocalAiUse("llamacpp");
+    servedModels.mockResolvedValue([]);
+    const waking = rt.beginLocalAiUse("llamacpp");
+    const wake = rt.ensureLocalAiReady("llamacpp", { counted: true });
+    await vi.advanceTimersByTimeAsync(0);
+    // ...when a stop zeroes the count (an embedder model switch, Local AI off).
+    await rt.stopLocalAiProvider("llamacpp");
+    expect(stopLlamaCppServerMock).toHaveBeenCalledTimes(1);
+    // A request that came after the stop is counted; the cut stream's end does not take its count.
+    const later = rt.beginLocalAiUse("llamacpp");
+    rt.endLocalAiUse("llamacpp", streaming);
+    expect(count()).toBe(1);
+    // The wake succeeds: its use is counted again before it is served.
+    servedModels.mockResolvedValue(["gemma4-e2b-it-q4_0"]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await wake;
+    const served = rt.renewLocalAiUse("llamacpp", waking);
+    expect(count()).toBe(2);
+    // It ends: the other request is still counted, and no standby stops the model under it.
+    rt.endLocalAiUse("llamacpp", served);
+    expect(count()).toBe(1);
+    await vi.advanceTimersByTimeAsync(STANDBY_MS * 2);
+    expect(stopLlamaCppServerMock).toHaveBeenCalledTimes(1);
+    rt.endLocalAiUse("llamacpp", later);
+    await vi.advanceTimersByTimeAsync(STANDBY_MS);
+    expect(stopLlamaCppServerMock).toHaveBeenCalledTimes(2);
+    // A stale end with nothing counted still arms the idle stop, as the use's end did before.
+    const cut = rt.beginLocalAiUse("llamacpp");
+    await rt.stopLocalAiProvider("llamacpp");
+    rt.endLocalAiUse("llamacpp", cut);
+    await vi.advanceTimersByTimeAsync(STANDBY_MS);
+    expect(stopLlamaCppServerMock).toHaveBeenCalledTimes(4);
   });
 
   it("keeps an owner's standby switched off", async () => {

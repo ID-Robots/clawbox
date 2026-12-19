@@ -15,7 +15,9 @@
  * checklist, `CodingProjectMcpServersCard`, kept as inputs because the route
  * behind it refuses the agent — a sentence in the chat must not grant a run a
  * tool the owner never ticked; `coding-agent-app.test.tsx` pins that the fold
- * is closed on open). The Settings case below is the positive control: the
+ * is closed on open), and a live run's acceptance list AFTER the owner taps
+ * Edit checks (`CodingRunAcceptance`: the checks that define done are the
+ * owner's to set before the checker looks, and the card itself is text). The Settings case below is the positive control: the
  * same query finds fields THERE, so a green run on the other faces means
  * "none drawn", not "nothing looked".
  *
@@ -60,7 +62,18 @@ const SITE = {
 };
 const SHOP = { ...SITE, folder: "shop", directory: "/srv/projects/shop", kind: "folder", name: "My Shop", onDesktop: false, app: null };
 
+/** The checks that define done (src/lib/coding-acceptance.ts), as a run's record carries them. */
+const CHECKS = [
+  { id: "c1", text: "npm test passes", evidence: "test", origin: "agent" },
+  { id: "c2", text: "The header shows the toggle", evidence: "screenshot", origin: "agent" },
+];
+const ACCEPTANCE = { minFiles: 3, given: false, checks: CHECKS, state: "ready", results: [], rounds: 0, fixRounds: 0, checkerRunId: null, checkedAt: null, note: null, chain: null, checkout: null };
+
 const DONE = {
+  acceptance: {
+    ...ACCEPTANCE, state: "failed", rounds: 1, checkerRunId: "run-check0001", checkedAt: NOW - 70_000,
+    results: [{ id: "c1", result: "pass", evidence: "12 passed", checkedAt: NOW - 70_000 }, { id: "c2", result: "fail", evidence: "No toggle; saved shot-1.png", checkedAt: NOW - 70_000 }],
+  },
   id: "run-done0001", task: "Add a dark mode toggle\n\nKeep the palette; the toggle lives in the header.", directory: DIR, projectId: "site",
   source: "agent", status: "completed", startedAt: NOW - 900_000, completedAt: NOW - 60_000,
   summary: "Added the toggle in index.html. Verify by opening the page.", error: null,
@@ -81,6 +94,7 @@ const LIVE = {
   progress: ["Reading index.html", "Writing drawer.js"], progressAt: [NOW - 50_000, NOW - 5_000],
   transcriptPath: "/srv/harness/projects/x/s.jsonl",
   plan: [{ text: "Read the layout", done: true }, { text: "Add the drawer", done: false }],
+  acceptance: ACCEPTANCE,
 };
 const TEAM = {
   id: "team-live000001", goal: "Ship the toggle and the settings drawer", projectId: "site", directory: DIR, source: "agent", status: "working",
@@ -89,7 +103,7 @@ const TEAM = {
   agents: { planner: 1, workers: 1, reviewers: 0, total: 2 },
   tasks: [
     { task_id: "t1", task_description: "Settings drawer", assigned_to: null, status: "complete", result: "done", depends_on: [], review: { verdict: "accepted", notes: "", at: NOW - 100_000 }, attempts: 1 },
-    { task_id: "t2", task_description: "Toggle", assigned_to: LIVE.id, status: "in_progress", result: null, depends_on: ["t1"], review: null, attempts: 1 },
+    { task_id: "t2", task_description: "Toggle", assigned_to: LIVE.id, status: "in_progress", result: null, depends_on: ["t1"], review: null, attempts: 1, acceptance: ACCEPTANCE },
   ],
   log: [{ ts: NOW - 200_000, actor: { kind: "owner" }, type: "team_created", message: "Team created", payload: null }],
   alerts: 0, error: null, shape: null, repoMap: null, singleRun: false, dynamic: false, lastLeadAt: 0, finalReview: null, pr: null,
@@ -221,6 +235,19 @@ describe("the Coding Agent app draws no inputs (the 2026-10-30 rule)", () => {
     }
     // Steering is a draft in the chat composer, not a box on this page.
     expect(within(page).getByTestId("coding-agent-run-message")).toBeInTheDocument();
+    // The acceptance card is text and a button until the owner asks to edit.
+    expect(within(page).getByTestId("coding-agent-acceptance-edit")).toBeInTheDocument();
+  });
+
+  it("the named exception: a live run's acceptance list takes fields only after the owner taps Edit checks", async () => {
+    stubBox();
+    render(<CodingAgentApp />);
+    const page = await openRun(LIVE.id);
+    expect(fields()).toEqual([]);
+    fireEvent.click(within(page).getByTestId("coding-agent-acceptance-edit"));
+    expect(fields().length).toBeGreaterThan(0);
+    fireEvent.click(within(page).getByTestId("coding-agent-acceptance-edit-cancel"));
+    expect(fields()).toEqual([]);
   });
 
   it("a settled run's page: result, what changed, the worktree line, the commit and the PR", async () => {

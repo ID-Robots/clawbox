@@ -1,15 +1,15 @@
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/route-auth";
 import { hasPersonSession } from "@/lib/owner-session";
-import { CodingAgentError, MAX_TASK_CHARS, ProviderChoiceError, createDraftRun, deleteDraftRun, httpStatusForCodingError } from "@/lib/coding-agent";
+import { AcceptanceChoiceError, CodingAgentError, MAX_TASK_CHARS, ProviderChoiceError, createDraftRun, deleteDraftRun, httpStatusForCodingError } from "@/lib/coding-agent";
 import { runLifecycleRoute } from "@/lib/coding-agent-route";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 export const dynamic = "force-dynamic";
 
 /**
- * POST { task, projectId? | directory?, provider?, model?, deliverable? } →
- * create a run to start LATER. The record is validated the way a start is, but
+ * POST { task, projectId? | directory?, provider?, model?, deliverable?,
+ * acceptance? } → create a run to start LATER. The record is validated the way a start is, but
  * nothing spawns — it sits in the list as "draft" until /start runs it or
  * DELETE discards it.
  *
@@ -26,7 +26,7 @@ export async function POST(request: Request) {
 
   let body: {
     task?: unknown; projectId?: unknown; directory?: unknown;
-    provider?: unknown; model?: unknown; deliverable?: unknown;
+    provider?: unknown; model?: unknown; deliverable?: unknown; acceptance?: unknown;
   };
   try {
     body = await request.json();
@@ -56,6 +56,9 @@ export async function POST(request: Request) {
       // hands it to — a deliverable this box will not accept is refused at the
       // keystroke rather than at the start hours later.
       deliverable: body.deliverable,
+      // The same for the checks that define done (src/lib/coding-acceptance.ts):
+      // read through the run route's reader, refused with its code.
+      ...(body.acceptance !== undefined && body.acceptance !== null ? { acceptance: body.acceptance } : {}),
     });
     return NextResponse.json({ run }, { status: 201 });
   } catch (err) {
@@ -64,7 +67,7 @@ export async function POST(request: Request) {
       // caller can tell "that pair is not on this box" from "that folder is not
       // allowed" — both are `kind: "invalid"`, and the MCP tool advises on the
       // wrong argument without it. Anything else answers exactly as before.
-      const code = err instanceof ProviderChoiceError ? { code: err.code } : {};
+      const code = err instanceof ProviderChoiceError || err instanceof AcceptanceChoiceError ? { code: err.code } : {};
       return NextResponse.json({ error: err.message, kind: err.kind, ...code }, { status: httpStatusForCodingError(err.kind) });
     }
     return NextResponse.json(

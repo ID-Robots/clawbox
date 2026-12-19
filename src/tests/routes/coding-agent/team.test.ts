@@ -309,3 +309,13 @@ describe("POST effort", () => {
     }
   });
 });
+
+/** `inputs` on POST (TASK-3483): the run route's files, handed to the orchestrator as sent, and left out when none were named. */
+describe("POST inputs", () => {
+  it("hands the named files to startTeam and leaves them out when none were named", async () => {
+    await POST(req("team", { goal: "Build it", directory: "site", inputs: ["/home/clawbox/Documents/brief.md"] }));
+    expect(team.startTeam).toHaveBeenCalledWith({ goal: "Build it", projectId: null, directory: "site", source: "agent", inputs: ["/home/clawbox/Documents/brief.md"] });
+    await POST(req("team", { goal: "Build it", directory: "site" }));
+    expect(team.startTeam.mock.calls[1][0]).not.toHaveProperty("inputs");
+  });
+});

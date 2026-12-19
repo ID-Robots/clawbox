@@ -68,6 +68,10 @@ const SETTINGS = {
   connectedProviders: ["clawbox-ai", "anthropic"],
   providerModels: { "clawbox-ai": ["deepseek-v4-flash"], anthropic: ["claude-opus-5-5", "claude-sonnet-5"] },
   reviewPass: false,
+  acceptanceChecks: true,
+  acceptanceMinFiles: 3,
+  minAcceptanceMinFiles: 1,
+  maxAcceptanceMinFiles: 100,
   autoPr: true,
   autoMerge: false,
   prBodyIncludesTask: "summary",
@@ -120,6 +124,7 @@ describe("registration", () => {
   it("offers one optional parameter per settable field, every one optional, and tells the assistant to confirm cost-bearing changes", () => {
     const set = harness().get("coding_settings_set");
     expect(Object.keys(set.shape).sort()).toEqual([
+      "acceptance_checks", "acceptance_min_files",
       "auto_merge", "auto_pr", "effort", "finish_steps", "finish_steps_off", "finish_steps_on",
       "fix_rounds", "fix_rounds_project", "fix_rounds_project_rounds",
       "generate_media", "git_author_email", "git_author_name", "history_retention",
@@ -146,6 +151,7 @@ describe("registration", () => {
     const body = settingsBodyFrom({
       effort: "low", planner_provider: "anthropic", worker_model: "economy", reviewer_effort: "low",
       review_pass: true, auto_pr: true, auto_merge: true, pr_body_includes_task: "none", team_dynamic: true,
+      acceptance_checks: false, acceptance_min_files: 5,
       teams_at_once: 2, teams_per_project: "multi",
       max_parallel_runs: 1, history_retention: "everything", generate_media: false, git_author_name: "Box", git_author_email: "box@example.com",
       fix_rounds: 3, fix_rounds_project: "shop", fix_rounds_project_rounds: 1, review_bots: ["sourcery-ai"],
@@ -176,6 +182,17 @@ describe("coding_settings_get", () => {
     expect(text).toContain("clawbox-ai: deepseek-v4-flash; anthropic: claude-opus-5-5, claude-sonnet-5");
     expect(text).toContain("never runs above xhigh");
     expect(text).toContain("owner's, in the Coding Agent app's Settings");
+  });
+
+  it("reads the acceptance checks switch and size with the size's range, and says the checker runs on the reviewer role's model and effort", async () => {
+    const text = (await harness().call("coding_settings_get", {}) as { text: string }).text;
+    expect(text).toContain("acceptance_checks: on · acceptance_min_files: 3 (1–100)");
+    expect(text).toContain("on the reviewer role's model and effort");
+    // An older server answers without the fields: no line rather than an invented value.
+    const { acceptanceChecks: _on, acceptanceMinFiles: _n, ...older } = SETTINGS;
+    apiGet.mockResolvedValue(older);
+    const old = (await harness().call("coding_settings_get", {}) as { text: string }).text;
+    expect(old).not.toContain("acceptance_checks");
   });
 
   it("shows the fix-round cap, the projects with one of their own and the review bots (TASK-3448)", async () => {
@@ -230,6 +247,18 @@ describe("coding_settings_set — finish steps", () => {
 });
 
 describe("coding_settings_set", () => {
+  it("sets the acceptance checks switch and size as the route's fields, and the schema bounds the size to 1-100", async () => {
+    const set = harness().get("coding_settings_set");
+    expect(z.object(set.shape).safeParse({ acceptance_min_files: 0 }).success).toBe(false);
+    expect(z.object(set.shape).safeParse({ acceptance_min_files: 101 }).success).toBe(false);
+    expect(z.object(set.shape).safeParse({ acceptance_min_files: 2.5 }).success).toBe(false);
+    expect(z.object(set.shape).safeParse({ acceptance_checks: "off" }).success).toBe(false);
+    const out = await harness().call("coding_settings_set", { acceptance_checks: false, acceptance_min_files: 8 });
+    expect(out.isError).toBe(false);
+    expect(apiPost.mock.calls[0][1]).toEqual({ acceptanceChecks: false, acceptanceMinFiles: 8 });
+    expect((out as { text: string }).text).toMatch(/^Changed: acceptanceChecks, acceptanceMinFiles\./);
+  });
+
   it("posts only the fields given, with default/auto mapped to the panel's auto, and answers what changed plus the final values", async () => {
     const out = await harness().call("coding_settings_set", {
       effort: "max",

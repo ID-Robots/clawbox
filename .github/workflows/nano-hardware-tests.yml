@@ -20,6 +20,10 @@ name: Nano hardware tests
 # branch: GitHub reads `schedule:` from there alone (docs/nano-hardware-tests.md,
 # "The night run"). The rules below still apply to the PRs that do run.
 #
+# Beside the board job, `On-device tests (cloud VM)` runs the same suite on a
+# fresh Hetzner Cloud VM, only on a dispatch and on the beta → main promotion
+# PR (TASK-3414; see that job and docs/nano-hardware-tests.md).
+#
 # A pull request that takes a board (into main, or into beta with `nano-full`
 # or `nano-long`):
 #   - its branch is in this repository, DRAFTS INCLUDED (the coding agent opens
@@ -1018,14 +1022,819 @@ jobs:
           fi
           echo "- Released \`$SERIAL\`." >> "$GITHUB_STEP_SUMMARY"
 
+  # The same suite on a FRESH CLOUD VM (TASK-3414), beside the board job and
+  # never in its place: a Hetzner Cloud server made for this run (Ubuntu 22.04,
+  # cax21), installed in cloud-VM mode at the commit under test as
+  # scripts/trial/build-image.sh's steps 1-3 make the trial image, tested by
+  # scripts/nano-tests/run.sh through scripts/nano-tests/vm-ci.sh (the
+  # `nano-ci` verbs over plain SSH), and deleted again however the job ended.
+  #
+  # On GitHub's runners, never the lab host: the cloud token must not reach it.
+  # Only on a dispatch (the night run is one) and on the beta → main promotion
+  # PR, no other PR, labelled or not; and, as for the board, only when `plan`
+  # says the commit needs one. Every test, the long tier off.
+  #
+  # The token is the repository secret HCLOUD_CI_TOKEN, read only by the first
+  # step (is it set?) and the steps that call the cloud API; the box's model is the repository secret
+  # NANO_CI_CLAWAI_TOKEN (a ClawBox AI token), read only by the step that
+  # connects it. Without either the first step says so in a notice, every
+  # later step is skipped and the job ends green: a missing secret never fails
+  # the PR.
+  #
+  # Cost guard: one VM job at a time in the whole repository (the concurrency
+  # group, never cancelled once it runs); a time limit on the job and on every
+  # step; the labels ci=clawbox-nano-tests and run=<run id> on the server and
+  # its SSH key; a sweep that deletes every server so labelled that is older
+  # than 3 h before a new one is made; and an always() step that deletes this
+  # run's server, found by its run label (so one a timed-out create left goes
+  # too), and fails the job loudly when it cannot see it gone.
+  #
+  # Public, like the board job: the VM's address is masked the moment the API
+  # returns it and reaches later steps only as NANO_IP; what the helper and the
+  # VM print passes through scripts/public-hygiene.mjs (<board-ip>). The SSH
+  # key is made in the job; its private half never leaves the runner.
+  #
+  # A fresh VM is set up here as the lab provisions a board: first setup
+  # completed, then ClawBox AI connected and the Coding Agent switched on
+  # (docs/nano-hardware-tests.md, "On a fresh cloud VM").
+  nano-vm-tests:
+    name: On-device tests (cloud VM)
+    needs: [plan, pin]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      needs.plan.outputs.hardware == 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.base.ref == 'main' &&
+        github.event.pull_request.head.ref == 'beta'))
+    # GitHub's own runner, pinned: run.sh's deadlines rest on GNU coreutils'
+    # `timeout`, which this image has.
+    runs-on: ubuntu-24.04
+    # One cloud VM at a time, whatever the run: a pending job waits, and a
+    # running one is never cancelled by the next (its delete must run).
+    concurrency:
+      group: nano-cloud-vm
+      cancel-in-progress: false
+    # The sum of the step caps: token 1 + resolve 2 + checkout 3 + prepare 1 +
+    # sweep 3 + create 5 + SSH 5 + install 45 + commit check 2 + back up 10 +
+    # ClawBox AI 8 + suite 50 = 135, then the always() steps delete 8 +
+    # redact 2 + upload 3 + summary 2 = 15: 150 of the 150.
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      NANO_RESULTS_DIR: results
+      NANO_TESTS_LONG: "0"
+    outputs:
+      # Empty only when the job never started a step (cancelled while it
+      # waited in the concurrency group).
+      started: ${{ steps.token.outcome }}
+      ready: ${{ steps.token.outputs.ready }}
+      missing: ${{ steps.token.outputs.missing }}
+      create: ${{ steps.create.outcome }}
+      suite: ${{ steps.suite.outcome }}
+      delete: ${{ steps.delete.outcome }}
+      report: ${{ steps.summary.outputs.report }}
+    steps:
+      # The one place besides the cloud API steps that reads the token, to
+      # tell "no secret" from a run. Of the ClawBox AI token it is handed only
+      # whether it is set, never the value: without it the suite is known to
+      # go red, so no VM is made. It also writes the API helper the later
+      # steps source (the token is read from their own env at call time).
+      - name: Check for the cloud token
+        id: token
+        timeout-minutes: 1
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_CI_TOKEN }}
+          CLAWAI_TOKEN_SET: ${{ secrets.NANO_CI_CLAWAI_TOKEN != '' }}
+        run: |
+          missing=()
+          [ -n "$HCLOUD_TOKEN" ] || missing+=(HCLOUD_CI_TOKEN)
+          [ "$CLAWAI_TOKEN_SET" = true ] || missing+=(NANO_CI_CLAWAI_TOKEN)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            if [ "${#missing[@]}" -eq 1 ]; then
+              which="secret ${missing[0]} is"
+              shown="secret \`${missing[0]}\` is"
+            else
+              which="secrets ${missing[0]} and ${missing[1]} are"
+              shown="secrets \`${missing[0]}\` and \`${missing[1]}\` are"
+            fi
+            echo "::notice title=Cloud VM tests skipped::the repository $which not set, so no cloud VM was made and the on-device suite did not run on one. This is not a result of this commit."
+            echo "**Skipped:** the repository $shown not set, so no cloud VM was made." >> "$GITHUB_STEP_SUMMARY"
+            echo "missing=${missing[*]}" >> "$GITHUB_OUTPUT"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          cat > "$RUNNER_TEMP/hcloud.sh" <<'EOF'
+          # hc METHOD PATH [JSON] — one Hetzner Cloud API call, the reply on
+          # stdout; fails on an HTTP error (the reply still printed). The token
+          # reaches curl on stdin, never on its command line.
+          hc() {
+            local extra=()
+            [ -z "${3:-}" ] || extra+=(-H "Content-Type: application/json" --data-binary "$3")
+            # A create is never repeated: a retry could make a second server.
+            [ "$1" = POST ] || extra+=(--retry 3 --retry-delay 5)
+            printf 'header = "Authorization: Bearer %s"\n' "$HCLOUD_TOKEN" |
+              curl -sS --fail-with-body --max-time 60 -K - -X "$1" "${extra[@]}" "https://api.hetzner.cloud/v1$2"
+          }
+          # hc_error REPLY — the API's own error code and message, redacted;
+          # nothing more of the reply is ever printed.
+          hc_error() {
+            local said
+            said=$(jq -r '.error | "\(.code): \(.message)"' <<<"$1" 2>/dev/null) || said="no readable answer"
+            if [ -x "$RUNNER_TEMP/nano-redact" ]; then
+              printf 'Cloud API: %s\n' "$said" | "$RUNNER_TEMP/nano-redact"
+            else
+              printf 'Cloud API: %s\n' "${said%%:*}"
+            fi
+          }
+          EOF
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "HCLOUD_CI_TOKEN and NANO_CI_CLAWAI_TOKEN are set: this run makes a cloud VM"
+
+      # install.sh hard-syncs its checkout to origin/<branch>, never to a SHA:
+      # the VM installs `pin`'s branch, made at exactly the commit under test,
+      # so a push to the branch mid-install cannot move it. Without one it
+      # installs the branch under test, which must still be at that commit.
+      - name: Resolve the commit under test
+        id: ref
+        if: steps.token.outputs.ready == 'true'
+        timeout-minutes: 2
+        env:
+          EVENT: ${{ github.event_name }}
+          PIN_BRANCH: ${{ needs.pin.outputs.branch }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          INPUT_REF: ${{ inputs.ref }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          # install.sh's CLAWBOX_BRANCH check, and no leading '-'.
+          branch_ok() { [[ $1 =~ ^[A-Za-z0-9._/-]+$ && $1 != -* ]]; }
+          refuse() {
+            echo "::error title=Refused ref::$1"
+            echo "note=**Not tested:** $1" >> "$GITHUB_OUTPUT"
+            exit 1
+          }
+          head_of() { timeout 60 git ls-remote "$REPO_URL" "refs/heads/$1" | awk -v r="refs/heads/$1" '$2 == r { print $1; exit }'; }
+          if [ "$EVENT" = pull_request ]; then
+            branch=$PR_HEAD_REF
+            sha=$PR_HEAD_SHA
+            [[ $sha =~ ^[0-9a-f]{40}$ ]] || refuse "the PR's head commit is not a commit SHA"
+          else
+            branch=${INPUT_REF#refs/heads/}
+            sha=""
+          fi
+          install_branch=""
+          if [ -n "$PIN_BRANCH" ] && branch_ok "$PIN_BRANCH"; then
+            at=$(head_of "$PIN_BRANCH") || at=""
+            if [[ $at =~ ^[0-9a-f]{40}$ ]] && { [ -z "$sha" ] || [ "$at" = "$sha" ]; }; then
+              install_branch=$PIN_BRANCH
+              sha=$at
+              how="the pin branch, at the commit under test"
+            fi
+          fi
+          # The branch under test, when it is one (the update tests' NANO_BRANCH).
+          nano_branch=""
+          if branch_ok "$branch"; then
+            at=$(head_of "$branch") || at=""
+            if [[ $at =~ ^[0-9a-f]{40}$ ]]; then nano_branch=$branch; fi
+          fi
+          if [ -z "$install_branch" ]; then
+            [ -n "$nano_branch" ] || refuse "no pin branch, and the ref under test is no branch of this repository: install.sh installs a branch, never a tag or a SHA"
+            [ -z "$sha" ] || [ "$at" = "$sha" ] || refuse "no pin branch, and $branch moved on from ${sha:0:12} to ${at:0:12}: the newer push has its own run"
+            install_branch=$branch
+            sha=$at
+            how="no pin branch: the branch under test"
+          fi
+          {
+            echo "install_branch=$install_branch"
+            echo "sha=$sha"
+            echo "branch=$nano_branch"
+            echo "note=**Installed from** \`$install_branch\` ($how); the commit under test is \`${sha:0:12}\`."
+          } >> "$GITHUB_OUTPUT"
+          echo "Testing $sha on a cloud VM, installed from $install_branch ($how)"
+
+      - name: Check out the commit under test
+        if: steps.token.outputs.ready == 'true'
+        timeout-minutes: 3
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.ref.outputs.sha }}
+          persist-credentials: false
+
+      # The redactor and the helper, copied out of the workspace so that
+      # nothing the suite does to the checkout takes them from the steps after
+      # it; the throwaway SSH key, whose private half never leaves this runner
+      # and is never printed. `vm-ci` hands the helper the key and a
+      # known_hosts file of the run's own: the VM's first host key is kept, a
+      # changed one refused.
+      - name: Prepare the helper, the redactor and the SSH key
+        id: prepare
+        if: steps.token.outputs.ready == 'true'
+        timeout-minutes: 1
+        env:
+          EXPECTED_SHA: ${{ steps.ref.outputs.sha }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          if [ "$sha" != "$EXPECTED_SHA" ]; then
+            echo "::error::checked out $sha, but the commit under test is $EXPECTED_SHA"
+            exit 1
+          fi
+          missing=""
+          for tool in jq timeout base64 node ssh ssh-keygen curl; do
+            command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error title=Runner not ready::missing:$missing"
+            exit 1
+          fi
+          for file in scripts/public-hygiene.mjs scripts/nano-tests/vm-ci.sh; do
+            if [ ! -f "$file" ]; then
+              echo "::error title=Not on this commit::${sha:0:12} has no $file; rebase it on beta"
+              exit 1
+            fi
+          done
+          cp scripts/public-hygiene.mjs "$RUNNER_TEMP/public-hygiene.mjs"
+          cp scripts/nano-tests/vm-ci.sh "$RUNNER_TEMP/vm-ci.sh"
+          cat > "$RUNNER_TEMP/nano-redact" <<'EOF'
+          #!/usr/bin/env bash
+          exec node "$RUNNER_TEMP/public-hygiene.mjs" redact --mask-env "NANO_IP=<board-ip>"
+          EOF
+          cat > "$RUNNER_TEMP/vm-ci" <<'EOF'
+          #!/usr/bin/env bash
+          export VM_CI_KEY="$RUNNER_TEMP/vm-key" VM_CI_KNOWN_HOSTS="$RUNNER_TEMP/vm-known-hosts"
+          exec bash "$RUNNER_TEMP/vm-ci.sh" "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/nano-redact" "$RUNNER_TEMP/vm-ci"
+          "$RUNNER_TEMP/nano-redact" < /dev/null
+          rm -f "$RUNNER_TEMP/vm-key" "$RUNNER_TEMP/vm-key.pub"
+          ssh-keygen -q -t ed25519 -N "" -C clawbox-nano-tests -f "$RUNNER_TEMP/vm-key"
+          : > "$RUNNER_TEMP/vm-known-hosts"
+          echo "Helper, redactor and a throwaway SSH key ready"
+
+      # Before a new server is made: any server (and SSH key) labelled
+      # ci=clawbox-nano-tests that is older than 3 h is a leftover — no job of
+      # this workflow runs that long, and only one runs at a time.
+      - name: Delete leftover cloud VMs older than 3 h
+        id: sweep
+        if: steps.token.outputs.ready == 'true'
+        timeout-minutes: 3
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_CI_TOKEN }}
+          MAX_AGE_S: "10800"
+        run: |
+          # shellcheck source=/dev/null
+          source "$RUNNER_TEMP/hcloud.sh"
+          now=$(date +%s)
+          for kind in servers ssh_keys; do
+            if ! list=$(hc GET "/$kind?label_selector=ci%3Dclawbox-nano-tests&per_page=50"); then
+              hc_error "$list"
+              echo "::error title=Cloud API::could not list the $kind labelled ci=clawbox-nano-tests"
+              exit 1
+            fi
+            while read -r id created; do
+              [ -n "$id" ] || continue
+              born=$(date -d "$created" +%s) || continue
+              age=$((now - born))
+              [ "$age" -ge "$MAX_AGE_S" ] || continue
+              if reply=$(hc DELETE "/$kind/$id"); then
+                echo "Deleted a leftover from an earlier run: ${kind%s} $id, made $((age / 3600)) h $((age % 3600 / 60)) min ago"
+              else
+                hc_error "$reply"
+                echo "::error title=Leftover cloud VM not deleted::${kind%s} $id (labelled ci=clawbox-nano-tests) is $((age / 3600)) h old and could not be deleted; delete it by hand (docs/nano-hardware-tests.md)"
+                exit 1
+              fi
+            done < <(jq -r --arg k "$kind" '.[$k][]? | "\(.id) \(.created)"' <<<"$list")
+          done
+          echo "No leftover older than 3 h"
+
+      # The SSH key first (Hetzner hands it to the server), then the server,
+      # both labelled with this run. The reply holds the address: it is masked
+      # before anything else is printed, and the file is removed.
+      - name: Create the cloud VM
+        id: create
+        if: steps.token.outputs.ready == 'true'
+        timeout-minutes: 5
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_CI_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          SERVER_TYPE: cax21
+          IMAGE: ubuntu-22.04
+        run: |
+          # shellcheck source=/dev/null
+          source "$RUNNER_TEMP/hcloud.sh"
+          name="clawbox-nano-ci-$RUN_ID-$RUN_ATTEMPT"
+          labels=$(jq -cn --arg run "$RUN_ID" --arg attempt "$RUN_ATTEMPT" '{ci: "clawbox-nano-tests", run: $run, attempt: $attempt}')
+          body=$(jq -cn --arg name "$name" --rawfile key "$RUNNER_TEMP/vm-key.pub" --argjson labels "$labels" \
+            '{name: $name, public_key: ($key | rtrimstr("\n")), labels: $labels}')
+          if ! reply=$(hc POST /ssh_keys "$body"); then
+            hc_error "$reply"
+            echo "::error title=Cloud API::could not register the run's SSH key"
+            exit 1
+          fi
+          key_id=$(jq -r '.ssh_key.id' <<<"$reply")
+          body=$(jq -cn --arg name "$name" --arg type "$SERVER_TYPE" --arg image "$IMAGE" --argjson key "$key_id" --argjson labels "$labels" \
+            '{name: $name, server_type: $type, image: $image, ssh_keys: [$key], labels: $labels, start_after_create: true,
+              public_net: {enable_ipv4: true, enable_ipv6: false}}')
+          reply="$RUNNER_TEMP/server.json"
+          if ! hc POST /servers "$body" > "$reply"; then
+            hc_error "$(cat "$reply")"
+            rm -f "$reply"
+            echo "::error title=Cloud API::could not create the $SERVER_TYPE server (if one was made, the delete step below finds it by its run label)"
+            exit 1
+          fi
+          ip=$(jq -r '.server.public_net.ipv4.ip // empty' "$reply")
+          id=$(jq -r '.server.id // empty' "$reply")
+          if [ -n "$ip" ]; then
+            echo "::add-mask::$ip"
+          fi
+          rm -f "$reply"
+          if ! [[ $ip =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ && $id =~ ^[0-9]+$ ]]; then
+            echo "::error title=Cloud API::the server's id or IPv4 address is missing from the reply"
+            exit 1
+          fi
+          {
+            echo "id=$id"
+            echo "ip=$ip"
+            echo "name=$name"
+          } >> "$GITHUB_OUTPUT"
+          echo "Made server $id ($SERVER_TYPE, $IMAGE, IPv4 only), labelled ci=clawbox-nano-tests run=$RUN_ID"
+          status=""
+          for _ in $(seq 1 48); do
+            status=$(hc GET "/servers/$id" | jq -r '.server.status') || status=""
+            [ "$status" = running ] && break
+            sleep 5
+          done
+          if [ "$status" != running ]; then
+            echo "::error title=Cloud VM not running::server $id is '${status:-unknown}' 4 minutes after it was made"
+            exit 1
+          fi
+          echo "Server $id is running"
+
+      - name: Wait for SSH on the VM
+        if: steps.token.outputs.ready == 'true'
+        timeout-minutes: 5
+        env:
+          NANO_IP: ${{ steps.create.outputs.ip }}
+          VM_NAME: ${{ steps.create.outputs.name }}
+        run: |
+          for attempt in $(seq 1 40); do
+            if "$RUNNER_TEMP/vm-ci" sudo "$VM_NAME" true >/dev/null 2>&1; then
+              echo "SSH answers as root (try $attempt)"
+              exit 0
+            fi
+            sleep 5
+          done
+          "$RUNNER_TEMP/vm-ci" sudo "$VM_NAME" true 2>&1 | "$RUNNER_TEMP/nano-redact" || true
+          echo "::error title=No SSH::the VM did not answer SSH for 4 minutes"
+          exit 1
+
+      # scripts/trial/build-image.sh's steps 1-3 for a CI VM: cloud-VM mode
+      # (/etc/clawbox/cloud-vm.env), the clawbox user (with the job's key, for
+      # the suite's `ssh`), a full clone, install.sh with the edition locked to
+      # OpenClaw, then first setup with a random password nobody keeps and no
+      # ClawBox AI token left on the box: the step after the VM is back up
+      # connects the job's own. Not steps 4-5: no trial units, no snapshot
+      # clean-up. It runs detached on the VM (an SSH drop must not kill it);
+      # this step asks every 30 s. Its whole output is kept, redacted, in the
+      # results artifact (vm-install.log).
+      - name: Install ClawBox on the VM in cloud-VM mode
+        id: install
+        if: steps.token.outputs.ready == 'true'
+        timeout-minutes: 45
+        env:
+          NANO_IP: ${{ steps.create.outputs.ip }}
+          VM_NAME: ${{ steps.create.outputs.name }}
+          BRANCH: ${{ steps.ref.outputs.install_branch }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
+        run: |
+          if ! [[ $BRANCH =~ ^[A-Za-z0-9._/-]+$ && $BRANCH != -* ]]; then
+            echo "::error title=Refused ref::no branch install.sh accepts"
+            exit 1
+          fi
+          script="$RUNNER_TEMP/vm-install.sh"
+          {
+            printf 'BRANCH=%q\nREPO_URL=%q\n' "$BRANCH" "$REPO_URL"
+            cat <<'VM_INSTALL'
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          CLAWBOX_USER=clawbox
+          CLAWBOX_HOME=/home/clawbox
+          PROJECT_DIR=$CLAWBOX_HOME/clawbox
+          as_clawbox() { runuser -u "$CLAWBOX_USER" -- "$@"; }
+          cd /
+          # A fresh VM's first boot: cloud-init and apt's daily jobs may still hold the lock.
+          cloud-init status --wait >/dev/null 2>&1 || true
+          echo "=== 1/3 Installing ClawBox from $BRANCH as a cloud VM"
+          apt-get -o DPkg::Lock::Timeout=600 update -qq
+          apt-get -o DPkg::Lock::Timeout=600 install -y -qq git curl ca-certificates
+          install -d -m 0755 /etc/clawbox
+          printf 'CLAWBOX_CLOUD_VM=1\nNETWORK_INTERFACE=wlan0\n' > /etc/clawbox/cloud-vm.env.tmp
+          chmod 0644 /etc/clawbox/cloud-vm.env.tmp
+          mv -f /etc/clawbox/cloud-vm.env.tmp /etc/clawbox/cloud-vm.env
+          id -u "$CLAWBOX_USER" >/dev/null 2>&1 || useradd -m -s /bin/bash "$CLAWBOX_USER"
+          install -d -m 0700 -o "$CLAWBOX_USER" -g "$CLAWBOX_USER" "$CLAWBOX_HOME/.ssh"
+          install -m 0600 -o "$CLAWBOX_USER" -g "$CLAWBOX_USER" /root/.ssh/authorized_keys "$CLAWBOX_HOME/.ssh/authorized_keys"
+          [ -d "$PROJECT_DIR/.git" ] || as_clawbox git clone --branch "$BRANCH" "$REPO_URL" "$PROJECT_DIR"
+          (cd "$PROJECT_DIR" && CLAWBOX_BRANCH="$BRANCH" CLAWBOX_EDITION=openclaw bash install.sh)
+          grep -qx 'CLAWBOX_EDITION=openclaw' /etc/clawbox/edition.env
+          echo "=== 2/3 Completing first setup with a random password nobody keeps"
+          PASSWORD=$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32)
+          [ "${#PASSWORD}" -ge 24 ]
+          printf '%s:%s\n' "$CLAWBOX_USER" "$PASSWORD" | chpasswd
+          unset PASSWORD
+          systemctl stop clawbox-setup.service
+          echo "=== 3/3 First setup marked done, ClawBox AI not connected yet"
+          as_clawbox python3 - "$PROJECT_DIR/data/config.json" "$PROJECT_DIR/src/lib/whats-new.ts" <<'PY'
+          import datetime, json, os, re, sys, tempfile
+          path = sys.argv[1]
+          try:
+              with open(path) as f:
+                  cfg = json.load(f)
+          except FileNotFoundError:
+              cfg = {}
+          now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+          cfg.update(setup_complete=True, setup_completed_at=now, password_configured=True, password_configured_at=now)
+          m = re.search(r'WHATS_NEW_RELEASE = "([^"]+)"', open(sys.argv[2]).read())
+          if not m:
+              sys.exit("WHATS_NEW_RELEASE not found in " + sys.argv[2])
+          cfg.update(update_weekly_check=False, whats_new_dismissed=m.group(1))
+          for key in ("setup_progress_step", "clawai_token", "clawai_tier", "clawai_plan_tier", "subscription_link_token"):
+              cfg.pop(key, None)
+          os.makedirs(os.path.dirname(path), exist_ok=True)
+          fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".config.json.")
+          with os.fdopen(fd, "w") as f:
+              json.dump(cfg, f, indent=2)
+          os.chmod(tmp, 0o600)
+          os.replace(tmp, path)
+          PY
+          as_clawbox rm -f -- "$PROJECT_DIR/data/clawai-connect-state.json"
+          systemctl start clawbox-setup.service
+          echo "=== DONE $(as_clawbox git -C "$PROJECT_DIR" rev-parse HEAD)"
+          VM_INSTALL
+          } > "$script"
+          b64=$(base64 -w0 < "$script")
+          # shellcheck disable=SC2016  # expanded on the VM
+          launch='rm -f /root/ci-install.done && { setsid nohup bash -c '\''bash /root/ci-install.sh; echo $? > /root/ci-install.done'\'' > /root/ci-install.log 2>&1 < /dev/null & }'
+          if ! "$RUNNER_TEMP/vm-ci" sudo "$VM_NAME" "echo $b64 | base64 -d > /root/ci-install.sh && $launch" 2>&1 | "$RUNNER_TEMP/nano-redact"; then
+            echo "::error title=Install not started::could not start the install on the VM"
+            exit 1
+          fi
+          echo "Installing $BRANCH on the VM (detached); asking every 30 s"
+          rc=""
+          deadline=$((SECONDS + 43 * 60))
+          next=$((SECONDS + 300))
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            sleep 30
+            rc=$("$RUNNER_TEMP/vm-ci" sudo "$VM_NAME" 'cat /root/ci-install.done 2>/dev/null' 2>/dev/null | tr -d '[:space:]') || rc=""
+            [ -z "$rc" ] || break
+            if [ "$SECONDS" -ge "$next" ]; then
+              last=$("$RUNNER_TEMP/vm-ci" sudo "$VM_NAME" 'tail -n 1 /root/ci-install.log' 2>/dev/null | cut -c1-200 | "$RUNNER_TEMP/nano-redact") || last=""
+              echo "Still installing after $((SECONDS / 60)) min: $last"
+              next=$((SECONDS + 300))
+            fi
+          done
+          mkdir -p "$NANO_RESULTS_DIR"
+          "$RUNNER_TEMP/vm-ci" sudo "$VM_NAME" 'cat /root/ci-install.log' > "$NANO_RESULTS_DIR/vm-install.log" 2>/dev/null || true
+          if [ "$rc" = 0 ]; then
+            echo "Installed. The install's last lines (redacted; all of it is in the results artifact):"
+            tail -n 30 "$NANO_RESULTS_DIR/vm-install.log" | "$RUNNER_TEMP/nano-redact"
+            exit 0
+          fi
+          tail -n 150 "$NANO_RESULTS_DIR/vm-install.log" | "$RUNNER_TEMP/nano-redact"
+          if [ -z "$rc" ]; then
+            echo "::error title=Install did not finish::the install on the VM did not end within 43 minutes"
+          else
+            echo "::error title=Install failed::the install on the VM exited $rc (its last lines above)"
+          fi
+          exit 1
+
+      # The VM must run the commit under test: install.sh took the branch's
+      # head as it was. The commit is also handed to the VM the way the board
+      # job hands it to a board (/tmp/nano-ci-want-sha, for `rebuild`).
+      - name: Verify the VM runs the commit under test
+        id: verify
+        if: steps.token.outputs.ready == 'true'
+        timeout-minutes: 2
+        env:
+          NANO_IP: ${{ steps.create.outputs.ip }}
+          VM_NAME: ${{ steps.create.outputs.name }}
+          BRANCH: ${{ steps.ref.outputs.install_branch }}
+          SHA: ${{ steps.ref.outputs.sha }}
+        run: |
+          if ! [[ $SHA =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=No commit under test::'$SHA' is not a commit SHA"
+            exit 1
+          fi
+          err="$RUNNER_TEMP/ssh.err"
+          head=$("$RUNNER_TEMP/vm-ci" ssh "$VM_NAME" "echo $SHA > /tmp/nano-ci-want-sha; git -C /home/clawbox/clawbox rev-parse HEAD" 2>"$err" | tail -n 1 | tr -d '[:space:]') || head=""
+          if [ "$head" = "$SHA" ]; then
+            echo "The VM runs $SHA"
+            exit 0
+          fi
+          "$RUNNER_TEMP/nano-redact" < "$err"
+          echo "::error title=Wrong commit on the VM::its checkout is at '${head:-nothing}', expected $SHA (installed from $BRANCH)"
+          echo "note=**Wrong commit on the VM:** its checkout is at \`${head:-nothing}\`, expected \`$SHA\`." >> "$GITHUB_OUTPUT"
+          exit 1
+
+      - name: Wait for the VM to come up
+        id: healthy
+        if: steps.token.outputs.ready == 'true'
+        timeout-minutes: 10
+        env:
+          NANO_IP: ${{ steps.create.outputs.ip }}
+          VM_NAME: ${{ steps.create.outputs.name }}
+        run: |
+          for attempt in $(seq 1 60); do
+            if "$RUNNER_TEMP/vm-ci" health "$VM_NAME" 2>&1 | "$RUNNER_TEMP/nano-redact"; then
+              echo "healthy (check $attempt)"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error title=VM unhealthy::the VM is not healthy 10 minutes after the install"
+          exit 1
+
+      # What the lab's reflash service gives a board and a fresh VM lacks: a
+      # model. ClawBox AI is connected with the repository secret
+      # NANO_CI_CLAWAI_TOKEN (a ClawBox AI token on the Max plan), the Coding
+      # Agent is switched on, and both are checked, over the box's own API as
+      # its owner. Every call is made ON the VM, to its dashboard, by a script
+      # that mints the owner's session there from data/.session-secret as
+      # scripts/nano-tests/lib.sh's owner_api does: no password is kept, and no
+      # session leaves the VM. The token is in this step's env only. jq reads
+      # it from there into the request body, which reaches the VM on the SSH
+      # session's stdin and curl as a 0600 file the script removes: never on a
+      # command line, here or on the VM. The step prints each call, its HTTP
+      # status and the box's own words, through the redactor with the token
+      # masked as well as the address.
+      - name: Connect ClawBox AI and switch the Coding Agent on
+        id: model
+        if: steps.token.outputs.ready == 'true'
+        timeout-minutes: 8
+        env:
+          NANO_IP: ${{ steps.create.outputs.ip }}
+          VM_NAME: ${{ steps.create.outputs.name }}
+          CLAWAI_TOKEN: ${{ secrets.NANO_CI_CLAWAI_TOKEN }}
+        run: |
+          echo "::add-mask::$CLAWAI_TOKEN"
+          redact() { node "$RUNNER_TEMP/public-hygiene.mjs" redact --mask-env "NANO_IP=<board-ip>" --mask-env "CLAWAI_TOKEN=<clawai-token>"; }
+          # On the VM, as clawbox: box-call METHOD PATH MAX_TIME, the request
+          # body (if any) on stdin. Prints the HTTP status ("000": no answer),
+          # then the reply.
+          cat > "$RUNNER_TEMP/box-call.sh" <<'BOX_CALL'
+          set -uo pipefail
+          export PATH="$HOME/.npm-global/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin:${PATH:-}"
+          umask 077
+          dir=$(mktemp -d) || exit 1
+          trap 'rm -rf "$dir"' EXIT
+          cat > "$dir/body"
+          cookie=$(node -e '
+            const fs = require("fs"), crypto = require("crypto");
+            const secret = fs.readFileSync(process.argv[1], "utf8").trim();
+            let gen = 0;
+            try { const c = JSON.parse(fs.readFileSync(process.argv[2], "utf8")); if (Number.isFinite(c.session_generation)) gen = c.session_generation; } catch {}
+            const payload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 600, gen })).toString("base64url");
+            process.stdout.write(payload + "." + crypto.createHmac("sha256", secret).update(payload).digest("hex"));
+          ' "$HOME/clawbox/data/.session-secret" "$HOME/clawbox/data/config.json" 2>/dev/null)
+          if [ -z "$cookie" ]; then
+            printf '000\n{"error":"no owner session could be minted on the VM"}\n'
+            exit 0
+          fi
+          printf 'header = "Cookie: clawbox_session=%s"\nheader = "Origin: http://localhost"\n' "$cookie" > "$dir/curlrc"
+          extra=()
+          [ ! -s "$dir/body" ] || extra=(-H "Content-Type: application/json" --data-binary "@$dir/body")
+          code=$(curl -sS -o "$dir/out" -w '%{http_code}' -X "$1" --max-time "$3" -K "$dir/curlrc" "${extra[@]}" "http://localhost$2" 2>"$dir/err")
+          printf '%s\n' "${code:-000}"
+          if [ -s "$dir/out" ]; then cat "$dir/out"; else head -c 300 "$dir/err"; fi
+          BOX_CALL
+          call=$(base64 -w0 < "$RUNNER_TEMP/box-call.sh")
+          # The step's own end, 40 s inside its 8-minute cap: no call is given
+          # longer than is left, so a box or an SSH hop that hangs ends in this
+          # step's error, never in GitHub's timeout.
+          end=440
+          # box METHOD PATH MAX_TIME < BODY — one call; sets CODE and ANSWER.
+          box() {
+            local out max=$3
+            [ "$max" -le $((end - SECONDS)) ] || max=$((end - SECONDS))
+            [ "$max" -ge 1 ] || max=1
+            out=$(timeout $((max + 20)) "$RUNNER_TEMP/vm-ci" ssh "$VM_NAME" "bash -c \"\$(echo $call | base64 -d)\" box-call $1 $2 $max" 2>"$RUNNER_TEMP/box-call.err") || true
+            CODE=$(head -n 1 <<<"$out")
+            ANSWER=$(tail -n +2 <<<"$out")
+            case $CODE in [0-9][0-9][0-9]) ;; *) CODE=000 ;; esac
+          }
+          # The box's own words for the last answer, on one line (else what ssh
+          # said); whole: it is redacted before anything shortens it.
+          said() {
+            local s
+            s=$(jq -r '(.error // .message // empty) | tostring' <<<"$ANSWER" 2>/dev/null | head -n 1) || s=""
+            [ -n "$s" ] || s=${ANSWER//[$'\r\n']/ }
+            [ -n "$s" ] || s=$(head -n 1 "$RUNNER_TEMP/box-call.err" 2>/dev/null) || s=""
+            printf '%s' "${s:-nothing}"
+          }
+          # fail TITLE CALL [WHAT] — the job's error, redacted, then exit 1.
+          # WHAT stands for the box's words when it answered 200, not as asked.
+          fail() {
+            local what=${3:-}
+            [ "$CODE" = 200 ] && [ -n "$what" ] || what=$(said)
+            printf '::error title=%s::%s answered HTTP %s: %s\n' "$1" "$2" "$CODE" "$what" | redact | cut -c1-500
+            exit 1
+          }
+          # Right after an install the box can refuse once: up to 10 tries,
+          # 20 s apart, none started after 4 minutes.
+          tries=0
+          while :; do
+            tries=$((tries + 1))
+            box POST /setup-api/ai-models/configure 90 < <(jq -cn '{provider: "clawai", apiKey: env.CLAWAI_TOKEN, clawaiTier: "pro"}')
+            if [ "$CODE" = 200 ] && jq -e '.success == true' >/dev/null 2>&1 <<<"$ANSWER"; then
+              break
+            fi
+            if [ "$tries" -ge 10 ] || [ "$SECONDS" -ge 240 ]; then
+              fail "ClawBox AI not connected" "POST /setup-api/ai-models/configure (try $tries)"
+            fi
+            echo "POST /setup-api/ai-models/configure answered HTTP $CODE (try $tries): $(said); again in 20 s" | redact | cut -c1-500
+            sleep 20
+          done
+          echo "The box took the ClawBox AI token (try $tries)"
+          box GET /setup-api/ai-models/status 30 < /dev/null
+          if [ "$CODE" != 200 ] || ! jq -e '.connected == true and .provider == "clawai" and .clawaiTokenRejected != true' >/dev/null 2>&1 <<<"$ANSWER"; then
+            fail "ClawBox AI not connected" "GET /setup-api/ai-models/status" \
+              "$(jq -r '"provider \(.provider), connected \(.connected), token rejected \(.clawaiTokenRejected)"' <<<"$ANSWER" 2>/dev/null)"
+          fi
+          echo "ClawBox AI is the connected provider (plan: $(jq -r '.clawaiPlan // "not known"' <<<"$ANSWER"))"
+          box POST /setup-api/coding-agent/enable 60 <<<'{"enabled":true,"effort":"ultracode","generateMedia":true,"realBrowser":true,"reviewPass":false,"autoPr":false}'
+          [ "$CODE" = 200 ] || fail "Coding Agent not switched on" "POST /setup-api/coding-agent/enable"
+          for try in 1 2 3; do
+            box GET /setup-api/coding-agent/status 30 < /dev/null
+            if [ "$CODE" = 200 ] && jq -e '.enabled == true and .ready == true and .setupComplete == true' >/dev/null 2>&1 <<<"$ANSWER"; then
+              echo "The Coding Agent is on, ready and set up"
+              exit 0
+            fi
+            if [ "$try" = 3 ] || [ $((SECONDS + 10)) -ge "$end" ]; then break; fi
+            sleep 10
+          done
+          fail "Coding Agent not ready" "GET /setup-api/coding-agent/status" \
+            "$(jq -r '"enabled \(.enabled), ready \(.ready), setupComplete \(.setupComplete), ClawBox AI connected \(.readiness.clawaiConnected), plan gate satisfied \(.planGate.satisfied)"' <<<"$ANSWER" 2>/dev/null)"
+
+      # The board job's suite, its env and its runner, with the helper as
+      # `nano-ci`: every test, the long tier off. NANO_IP is handed to the
+      # tests but never printed: run.sh redacts it to <board-ip>.
+      - name: Run the on-device suite on the VM
+        id: suite
+        if: steps.token.outputs.ready == 'true'
+        timeout-minutes: 50
+        env:
+          VM_NAME: ${{ steps.create.outputs.name }}
+          NANO_IP: ${{ steps.create.outputs.ip }}
+          NANO_LAB: cloud-vm
+          NANO_SHA: ${{ steps.ref.outputs.sha }}
+          NANO_RUN_ID: gh${{ github.run_id }}-${{ github.run_attempt }}
+          NANO_BRANCH: ${{ steps.ref.outputs.branch }}
+          NANO_PIN_BRANCH: ${{ needs.pin.outputs.branch }}
+          NANO_TESTS_SELECT: all
+          NANO_TESTS_SELECT_REASON: "every test: the cloud VM runs the full suite"
+        run: NANO_CI="$RUNNER_TEMP/vm-ci" bash scripts/nano-tests/run.sh "$VM_NAME"
+
+      # From here on every step is `always()`, a cancel and the job's own
+      # timeout included. The delete comes first: it is what the run costs.
+      # It finds the server by this run's label, not by the create step's
+      # output, so a server a cancelled or timed-out create left goes too; a
+      # server still being made refuses the delete, so it is asked again until
+      # the list is empty. It fails the job when it cannot see the list empty.
+      - name: Delete the cloud VM
+        id: delete
+        if: always() && steps.token.outputs.ready == 'true'
+        timeout-minutes: 8
+        env:
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_CI_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          # shellcheck source=/dev/null
+          source "$RUNNER_TEMP/hcloud.sh"
+          selector="ci%3Dclawbox-nano-tests%2Crun%3D$RUN_ID"
+          left="unknown"
+          # 30 rounds of deleting, and the 31st list only reads: it is what
+          # says whether the last round's delete removed the server.
+          for i in $(seq 1 31); do
+            if ! list=$(hc GET "/servers?label_selector=$selector&per_page=50"); then
+              hc_error "$list"
+              left="unknown"
+              [ "$i" -lt 31 ] || break
+              sleep 10
+              continue
+            fi
+            left=$(jq -r '[.servers[]?.id | tostring] | join(" ")' <<<"$list")
+            [ -n "$left" ] || break
+            [ "$i" -lt 31 ] || break
+            for id in $left; do
+              hc DELETE "/servers/$id" >/dev/null 2>&1 || true
+            done
+            sleep 10
+          done
+          if [ -n "$left" ]; then
+            echo "::error title=Cloud VM NOT deleted::server(s) labelled ci=clawbox-nano-tests run=$RUN_ID still there after 5 minutes of deleting, or the API could not say (${left}). They cost money until deleted: delete them by hand (docs/nano-hardware-tests.md, \"A leftover server\")."
+            echo "- **Cloud VM NOT deleted** (labelled \`ci=clawbox-nano-tests\`, \`run=$RUN_ID\`): delete it by hand." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "No server labelled run=$RUN_ID is left"
+          echo "- No cloud VM of this run is left (none labelled \`run=$RUN_ID\`)." >> "$GITHUB_STEP_SUMMARY"
+          if keys=$(hc GET "/ssh_keys?label_selector=$selector&per_page=50"); then
+            for id in $(jq -r '.ssh_keys[]?.id' <<<"$keys"); do
+              hc DELETE "/ssh_keys/$id" >/dev/null || echo "::warning title=SSH key left::could not delete the run's SSH key $id; the next run's sweep deletes it after 3 h"
+            done
+          else
+            echo "::warning title=SSH key left::could not list the run's SSH keys; the next run's sweep deletes them after 3 h"
+          fi
+
+      # The artifact is public: every file in results/ (the install's log
+      # included) goes through the redactor, and nothing unredacted is
+      # uploaded.
+      - name: Redact the suite's results
+        id: redact
+        if: always() && steps.token.outputs.ready == 'true'
+        timeout-minutes: 2
+        env:
+          NANO_IP: ${{ steps.create.outputs.ip }}
+        run: |
+          [ -d "$NANO_RESULTS_DIR" ] || exit 0
+          if [ ! -f "$RUNNER_TEMP/public-hygiene.mjs" ]; then
+            echo "::error title=No redactor::the results are not uploaded"
+            exit 1
+          fi
+          node "$RUNNER_TEMP/public-hygiene.mjs" redact-files --mask-env "NANO_IP=<board-ip>" "$NANO_RESULTS_DIR"
+
+      - name: Upload the suite's results
+        if: always() && steps.redact.outcome == 'success'
+        timeout-minutes: 3
+        uses: actions/upload-artifact@v4
+        with:
+          name: nano-vm-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.NANO_RESULTS_DIR }}
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # The job summary under its own heading, and the same text as an output
+      # for the PR comment.
+      - name: Job summary
+        id: summary
+        if: always() && steps.token.outputs.ready == 'true'
+        timeout-minutes: 2
+        env:
+          NANO_SERIAL: ${{ steps.create.outputs.name }}
+          NANO_IP: ${{ steps.create.outputs.ip }}
+          NANO_LAB: cloud VM (cax21, Ubuntu 22.04)
+          NANO_SHA: ${{ steps.ref.outputs.sha || github.event.pull_request.head.sha || inputs.ref }}
+          NANO_OUTCOME: "${{ job.status == 'cancelled' && 'The job was cancelled. ' || '' }}Steps: commit ${{ steps.ref.outcome || 'not run' }} · sweep ${{ steps.sweep.outcome || 'not run' }} · create ${{ steps.create.outcome || 'not run' }} · install ${{ steps.install.outcome || 'not run' }} · commit check ${{ steps.verify.outcome || 'not run' }} · back up ${{ steps.healthy.outcome || 'not run' }} · ClawBox AI ${{ steps.model.outcome || 'not run' }} · suite ${{ steps.suite.outcome || 'not run' }} · delete ${{ steps.delete.outcome || 'not run' }}"
+          REF_NOTE: ${{ steps.ref.outputs.note }}
+          VERIFY_NOTE: ${{ steps.verify.outputs.note }}
+          SUITE_OUTCOME: ${{ steps.suite.outcome }}
+        run: |
+          raw="$RUNNER_TEMP/nano-vm-report.raw.md"
+          report="$RUNNER_TEMP/nano-vm-report.md"
+          results=/dev/null
+          case "$SUITE_OUTCOME" in
+            success | failure | cancelled) results="$NANO_RESULTS_DIR/summary.json" ;;
+          esac
+          if [ -f scripts/nano-tests/summary.sh ]; then
+            bash scripts/nano-tests/summary.sh "$results" | sed '1s/^## Nano hardware tests$/## Nano tests on a cloud VM/' > "$raw"
+          else
+            printf '## Nano tests on a cloud VM\n\n**The on-device suite did not run.** %s\n' "$NANO_OUTCOME" > "$raw"
+          fi
+          for note in "$REF_NOTE" "$VERIFY_NOTE"; do
+            if [ -n "$note" ]; then
+              printf '\n%s\n' "$note" >> "$raw"
+            fi
+          done
+          redactor="$RUNNER_TEMP/public-hygiene.mjs"
+          if [ ! -f "$redactor" ]; then
+            cp "$raw" "$report"
+          elif ! node "$redactor" redact --mask-env "NANO_IP=<board-ip>" < "$raw" > "$report"; then
+            printf '## Nano tests on a cloud VM\n\n**The job summary was withheld: the redactor failed.** %s\n' "$NANO_OUTCOME" > "$report"
+          fi
+          cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          eof="NANO_VM_REPORT_$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          {
+            echo "report<<$eof"
+            head -c 50000 "$report"
+            echo
+            echo "$eof"
+          } >> "$GITHUB_OUTPUT"
+
   # The results comment: a "Nano hardware tests" section of the one CI Summary
   # comment the other workflows here edit in place (marker
   # <!-- clawbox-ci-summary -->) — one comment per PR, rewritten on every run,
   # never a new one per push.
-  # Deletes `pin`'s branch once the board job is over, however it ended.
+  # Deletes `pin`'s branch once the board job is over, however it ended — and
+  # the cloud VM job, which installs from that branch.
   unpin:
     name: Delete the pin branch
-    needs: [pin, nano-hardware-tests]
+    needs: [pin, nano-hardware-tests, nano-vm-tests]
     if: always() && needs.pin.outputs.branch != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1202,6 +2011,132 @@ jobs:
 
             // A function replacement: the report may hold `$&` or `$1`, which a
             // replacement STRING would expand.
+            const updateSection = (body, start, end, replacement) => {
+              const pattern = new RegExp(`${start}[\\s\\S]*?${end}`);
+              return pattern.test(body) ? body.replace(pattern, () => replacement) : `${body}\n\n${replacement}`;
+            };
+
+            if (existing) {
+              const body = updateSection(existing.body ?? '', sectionStart, sectionEnd, section);
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: context.issue.number, body: `${marker}\n# CI Summary\n\n${section}`,
+              });
+            }
+
+  # The cloud VM job's section of the same CI Summary comment, under markers
+  # and a heading of its own, so neither job's section overwrites the other's.
+  # Only on the promotion PR, the one PR the VM job runs on. `always()` for the
+  # reason `comment` gives (a red or cancelled run must report, not leave an
+  # older "passed"); unlike `comment`, a job cancelled while it still waited
+  # in its one-VM-at-a-time group reports too, as "cancelled before it
+  # started": the run that took its place may be another PR's or a dispatch's,
+  # which never writes here. In `comment`'s concurrency group, so the two
+  # never edit the comment at the same time, and after `comment`: a group
+  # keeps ONE pending job, so of the two queued at once the second would
+  # cancel the first and leave its section on an older result.
+  vm-comment:
+    name: PR comment (cloud VM)
+    needs: [plan, nano-vm-tests, comment]
+    if: >-
+      always() &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main' &&
+      github.event.pull_request.head.ref == 'beta' &&
+      needs.plan.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: nano-lab-comment-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check out the redactor
+        timeout-minutes: 3
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/public-hygiene.mjs
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/github-script@v7
+        timeout-minutes: 2
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          HARDWARE: ${{ needs.plan.outputs.hardware }}
+          REASON: ${{ needs.plan.outputs.reason }}
+          VM_RESULT: ${{ needs.nano-vm-tests.result }}
+          STARTED: ${{ needs.nano-vm-tests.outputs.started }}
+          READY: ${{ needs.nano-vm-tests.outputs.ready }}
+          MISSING: ${{ needs.nano-vm-tests.outputs.missing }}
+          CREATE: ${{ needs.nano-vm-tests.outputs.create }}
+          SUITE: ${{ needs.nano-vm-tests.outputs.suite }}
+          DELETE: ${{ needs.nano-vm-tests.outputs.delete }}
+          REPORT: ${{ needs.nano-vm-tests.outputs.report }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        with:
+          script: |
+            const marker = '<!-- clawbox-ci-summary -->';
+            const sectionStart = '<!-- clawbox-ci-nano-vm:start -->';
+            const sectionEnd = '<!-- clawbox-ci-nano-vm:end -->';
+            const env = process.env;
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const commit = `\`${(env.HEAD_SHA || '').slice(0, 12)}\``;
+            const vm = env.VM_RESULT;
+            const lines = [];
+            let icon;
+            if (env.PLAN_RESULT !== 'success') {
+              icon = '⚠️';
+              lines.push(`- Result: **did not run** at ${commit} — deciding whether this PR needs a board ended \`${env.PLAN_RESULT}\`. See the run.`);
+            } else if (env.HARDWARE !== 'true') {
+              icon = '⏭️';
+              lines.push(`- Result: **skipped** at ${commit} — ${env.REASON || 'no board needed'}. No cloud VM was made.`);
+            } else if (vm === 'success' && env.READY !== 'true') {
+              // No secret is not a verdict on this commit: neutral, never ❌.
+              // The secrets the job's first step found missing (empty reads
+              // as the cloud token, as before there were two).
+              const missing = (env.MISSING || 'HCLOUD_CI_TOKEN').split(' ');
+              const named = missing.map((s) => `\`${s}\``).join(' and ');
+              icon = '⏭️';
+              lines.push(`- Result: **skipped — ${missing.includes('HCLOUD_CI_TOKEN') ? 'no cloud token' : 'no ClawBox AI token'}** at ${commit}. The repository ${missing.length > 1 ? `secrets ${named} are` : `secret ${named} is`} not set, so no cloud VM was made.`);
+            } else if (vm === 'cancelled' && !env.STARTED) {
+              icon = '⏹️';
+              lines.push(`- Result: **cancelled before it started** at ${commit} — another run took its place in the one-VM-at-a-time queue. No cloud VM was made.`);
+            } else {
+              icon = vm === 'success' ? '✅' : vm === 'failure' ? '❌' : vm === 'cancelled' ? '⏹️' : '⚠️';
+              const verdict = vm === 'success' ? 'passed' : vm === 'failure' ? 'failed' : (vm || 'unknown');
+              lines.push(`- Result: **${verdict}** at ${commit}`);
+              const suite = env.SUITE === 'success' ? 'passed' : env.SUITE === 'failure' ? 'failed' : 'did not run to the end';
+              const fate = env.DELETE === 'success' ? 'deleted'
+                : '**delete NOT confirmed**: delete the servers labelled `ci=clawbox-nano-tests` by hand (docs/nano-hardware-tests.md)';
+              lines.push(env.CREATE === 'success'
+                ? `- Cloud VM (cax21, Ubuntu 22.04): suite ${suite}; ${fate}.`
+                : `- No cloud VM came up (create: ${env.CREATE || 'not run'}); ${fate}.`);
+            }
+            lines.push(`- [View run](${runUrl})`);
+            const report = (env.REPORT || '').replace(/^## Nano tests on a cloud VM\s*\n/, '').trim().slice(0, 20000);
+            if (report) {
+              lines.push('', '<details><summary>VM, commit and every test</summary>', '', report, '', '</details>');
+            }
+            // Through the redactor before it is written: a section it cannot
+            // redact is not posted (the job fails instead).
+            const { execFileSync } = require('child_process');
+            const redactor = require('path').join(process.env.GITHUB_WORKSPACE, 'scripts', 'public-hygiene.mjs');
+            const raw = `${sectionStart}\n## ${icon} Nano tests on a cloud VM\n${lines.join('\n')}\n${sectionEnd}`;
+            const section = execFileSync(process.execPath, [redactor, 'redact'], { input: raw, encoding: 'utf8' });
+
+            const { owner, repo } = context.repo;
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number: context.issue.number, per_page: 100,
+            });
+            const existing = comments.find(c => c.user?.type === 'Bot' && c.body?.includes(marker));
+
+            // A function replacement: the report may hold `$&` or `$1`.
             const updateSection = (body, start, end, replacement) => {
               const pattern = new RegExp(`${start}[\\s\\S]*?${end}`);
               return pattern.test(body) ? body.replace(pattern, () => replacement) : `${body}\n\n${replacement}`;

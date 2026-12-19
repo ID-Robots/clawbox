@@ -74,11 +74,12 @@ import { orgMemberVerdict } from "./org-mode";
 /**
  * Desktop apps that are the owner's alone: the harnesses' own consoles, which
  * list (and open) every conversation on the box, System Update (updating the
- * box is the owner's call) and ClawBox Vault (the owner's passwords). Every
- * other app is every signed-in user's — on a home box; an organisation box
- * narrows that (src/lib/org-mode.ts).
+ * box is the owner's call), ClawBox Vault (the owner's passwords) and Live
+ * activity (every run on the box, with Stop; its route is the owner's too).
+ * Every other app is every signed-in user's — on a home box; an organisation
+ * box narrows that (src/lib/org-mode.ts).
  */
-export const OWNER_ONLY_APP_IDS: readonly string[] = ["openclaw", "hermes", "system_update", "vault"];
+export const OWNER_ONLY_APP_IDS: readonly string[] = ["openclaw", "hermes", "system_update", "vault", "live-activity"];
 
 /**
  * Where the web server proxies ClawBox Vault's own app (src/lib/vault-proxy.ts,

@@ -390,6 +390,14 @@ interface ChatPopupProps {
   onFocus?: () => void
   mascotX?: number
   mobile?: boolean
+  /**
+   * The tablet layout (TASK-3705, `chooseDeviceLayout`): the chat is ALWAYS
+   * the side panel docked beside the desktop, at this width. It is the
+   * layout's, not the owner's dock — no Dock/Undock, no resize, and nothing
+   * reported through `onPanelModeChange`, so the desktop's own docked width is
+   * neither changed nor saved from a tablet. Unset (or 0) everywhere else.
+   */
+  tabletPanelWidth?: number
   trayMode?: boolean
   /**
    * A chat tab opened in a window of its own (TASK-3648): this popup IS that
@@ -1060,7 +1068,7 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
   return Array.from(transcript.querySelectorAll(CODING_CARD_SELECTOR), el => el.getAttribute('data-run-id') ?? '')
 }
 
-function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone }: ChatPopupProps) {
+function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone }: ChatPopupProps) {
   const { t, locale } = useT()
   // A tab opened in a window of its own (see `windowSession`). Fixed for the
   // popup's life: the desktop mounts one popup per window.
@@ -1094,7 +1102,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // panel covering the whole home screen. The width itself is kept (the desktop
   // hands it back as `initialPanelWidth`), so widening the window docks the
   // chat again instead of losing the owner's layout.
-  const panelMode = panelWidth !== null && !mobile
+  // A TABLET always draws it, at the layout's width (`tabletPanelWidth`).
+  const tablet = !mobile && (tabletPanelWidth ?? 0) > 0
+  const panelMode = tablet || (panelWidth !== null && !mobile)
   // A phone held upright gets its own input row: text, microphone and Send side
   // by side (TASK-1003); landscape shares one slot between the microphone and
   // Send. Either way up, the rest of the composer folds behind one control
@@ -1936,6 +1946,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // Give the desktop its strip back while the chat is closed, and take the
   // dock back when it opens again.
   useEffect(() => {
+    // Not on a tablet: its panel is the layout's, and the desktop reserves
+    // the strip from the chat being open (page.tsx), so the owner's own dock
+    // is left exactly as the desktop had it.
+    if (tablet) return
     if (!isOpen && panelMode) {
       dockedBeforeCloseRef.current = panelWidth
       setPanelWidth(null)
@@ -1952,7 +1966,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       setPanelWidth(restored)
       onPanelModeChange?.(restored)
     }
-  }, [isOpen, panelMode, panelWidth, mobile, onPanelModeChange])
+  }, [isOpen, panelMode, panelWidth, mobile, tablet, onPanelModeChange])
 
   // The width the panel was docked at before Undock, so Dock to right puts it
   // back rather than at the default: a brief undock used to cost a resized
@@ -2229,6 +2243,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // its running one. Restored when the tab is shown again, so text typed for
   // one conversation is never sent into another.
   const tabStashRef = useRef<Map<string, { input: string; queuedSends: QueuedSend[]; attachments: ChatAttachment[]; runId: string | null; voiceTurnKey: string | null; askedTurnKey: string | null; turn?: TurnLine | null }>>(new Map())
+  // Bumped when a closed tab's stash is dropped: the queued-thumbnail sweep
+  // runs again on it, since the queue on screen need not change at all.
+  const [droppedStashes, setDroppedStashes] = useState(0)
   // A run that died in a background tab leaves NOTHING in the transcript to
   // explain itself — the error line is client-side only. It is kept here when
   // the terminal event goes by and handed over when the tab is next shown.
@@ -2380,6 +2397,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         busyKeysRef.current.delete(key)
         onTabGone?.(key)
       }
+      setDroppedStashes(n => n + 1)
       setBusyKeys(new Set(busyKeysRef.current))
       setUnreadKeys(prev => gone.some(k => prev.has(k)) ? new Set([...prev].filter(k => !gone.includes(k))) : prev)
     }
@@ -2701,7 +2719,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     sessionKeyRef,
     openNewChat: () => newTabRef.current(),
     queueSend: (key, pending) => {
-      const item: QueuedSend = { id: uuid(), text: pending.text, attachments: pending.attachments, voice: pending.voice, asked: pending.asked }
+      // Without `previewUrl`: this turn's thumbnails were released when it
+      // first went out, so its chip shows the image icon instead.
+      const attachments = pending.attachments.map(a => ({ ...a, previewUrl: undefined }))
+      const item: QueuedSend = { id: uuid(), text: pending.text, attachments, voice: pending.voice, asked: pending.asked }
       if (sessionKeyRef.current === key) {
         setQueuedSends(prev => [...prev, item])
         return
@@ -4748,9 +4769,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // The neighbour on the left, else the one that slid into its place, else main.
       const next = remaining[idx - 1]?.key ?? remaining[idx]?.key ?? mainSessionKeyRef.current
       void switchSession(next).then(dispose)
+      // On its way out switchSession has just stashed this tab again, queued
+      // turns and all; nothing would ever take that copy back out.
+      tabStashRef.current.delete(key)
     } else {
       void dispose()
     }
+    setDroppedStashes(n => n + 1)
   }, [tabs, switchSession, adapter, markTabsDirty, noteConversationModel, onTabGone])
 
   // A new tab is named after the first thing the owner says in it, once —
@@ -7102,12 +7127,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     setInput('')
     setAttachments([])
     setAttachmentError(null)
-    // Safe here and not later: the thumbnail is only ever rendered by the
-    // composer strip, which this send has just emptied. The queued/pending
-    // copies of these objects are read for `name` and `path` alone.
-    revokePreviews(currentAttachments)
     // Same ref-based decision as enqueueRun, for the same reason: an Enter can
     // land while the drain is mid-handoff and the closure still says idle.
+    // A queued turn keeps its thumbnails: its chip shows them until it leaves
+    // the queue, and the queue releases them then (see queuedPreviewUrlsRef).
     if (sending || sendingRef.current || queuedSendsRef.current.length > 0) {
       // Cap to bound memory; dropping the oldest matches "newest is freshest".
       setQueuedSends(prev => {
@@ -7116,6 +7139,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       })
       return
     }
+    // Sent now: the composer strip that drew these thumbnails is empty, and
+    // the pending copies are read for `name` and `path` alone.
+    revokePreviews(currentAttachments)
     startRun(text, currentAttachments, { asked: true })
   }, [input, sending, attachments, startRun, scrollToBottom])
 
@@ -7131,6 +7157,25 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
 
   const cancelQueuedSend = useCallback((id: string) => {
     setQueuedSends(prev => prev.filter(q => q.id !== id))
+  }, [])
+
+  // The object URLs behind queued chips' thumbnails. One goes when no queued
+  // turn holds it any more — drained, cancelled with ×, pushed out by the cap —
+  // and none parked with another tab does either; the rest go on unmount.
+  const queuedPreviewUrlsRef = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    const live = new Set<string>()
+    const hold = (list: QueuedSend[]) => {
+      for (const q of list) for (const a of q.attachments) if (a.previewUrl) live.add(a.previewUrl)
+    }
+    hold(queuedSends)
+    // The tab on screen's own stash entry is a stale copy of `queuedSends`.
+    for (const [key, stash] of tabStashRef.current) if (key !== sessionKeyRef.current) hold(stash.queuedSends)
+    revokePreviews([...queuedPreviewUrlsRef.current].filter(url => !live.has(url)).map(previewUrl => ({ previewUrl })))
+    queuedPreviewUrlsRef.current = live
+  }, [queuedSends, droppedStashes])
+  useEffect(() => () => {
+    revokePreviews([...queuedPreviewUrlsRef.current].map(previewUrl => ({ previewUrl })))
   }, [])
 
   // Fix-My-Error: queue an investigation prompt for the agent. Mark the
@@ -8712,7 +8757,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         position: 'fixed',
         ...posStyle,
         ...(panelMode
-          ? { width: drawnPanelWidth ?? panelWidth, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 16 }
+          ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 16 }
           : mobile
             ? {
                 width: 'auto', height: 'auto', maxHeight: 'none', borderRadius: 0,
@@ -9128,7 +9173,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             </svg>
           </button>
         )}
-        {!mobile && !pinned && (
+        {!mobile && !pinned && !tablet && (
           <button
             onPointerDown={stopHeaderDrag}
             onClick={() => togglePanelMode('right')}
@@ -9589,7 +9634,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
 
         {queuedSends.map((q) => (
           <div key={q.id} style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <div style={{
+            <div data-testid="chat-queued-send" style={{
               maxWidth: '85%', padding: '7px 12px',
               borderRadius: 14,
               background: 'rgba(255,255,255,0.04)',
@@ -9598,7 +9643,20 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               display: 'flex', alignItems: 'center', gap: 8,
               border: '1px dashed rgba(255,255,255,0.25)',
             }}>
-              <span style={{ flex: 1 }}>{q.text}</span>
+              {/* The pictures this turn will send, from the same object URLs
+                  the composer strip drew them with; an image with no preview
+                  (no object URLs here) still shows that one is attached. */}
+              {q.attachments.filter(a => isPreviewableImage(a.type)).map((a, i) => a.previewUrl ? (
+                <img
+                  key={`${a.path}-${i}`}
+                  src={a.previewUrl}
+                  alt={t('chat.attachment.previewAlt', { name: a.name })}
+                  style={{ width: 28, height: 28, borderRadius: 6, objectFit: 'cover', display: 'block', flexShrink: 0, background: 'rgba(0,0,0,0.35)' }}
+                />
+              ) : (
+                <span key={`${a.path}-${i}`} className="material-symbols-rounded" role="img" aria-label={t('chat.attachment.previewAlt', { name: a.name })} style={{ fontSize: 18 }}>image</span>
+              ))}
+              {q.text && <span style={{ flex: 1 }}>{q.text}</span>}
               <button
                 onClick={() => cancelQueuedSend(q.id)}
                 title={t("cancel")}
@@ -10296,8 +10354,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       )}
 
       {/* Panel-mode resize, on the edge facing the desktop: the left one when
-          docked right, the right one when docked left. */}
-      {!mobile && panelMode && (
+          docked right, the right one when docked left. Not the tablet's, whose
+          width is the layout's. */}
+      {!mobile && panelMode && !tablet && (
         <div className={`absolute ${dockSide === 'left' ? 'right-0' : 'left-0'} top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-orange-500/30 transition-colors`} data-testid="chat-panel-resize" onMouseDown={handlePanelResizeStart} onTouchStart={handlePanelResizeStart} />
       )}
 

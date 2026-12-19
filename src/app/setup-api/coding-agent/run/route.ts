@@ -1,8 +1,10 @@
+import fs from "node:fs";
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/route-auth";
 import { CLOUD_AI_LOCKED_CODE, isCloudAiLockedError } from "@/lib/ai-cloud-lock";
 import { hasPersonSession } from "@/lib/owner-session";
-import { CodingAgentError, ExperienceChoiceError, MAX_TASK_CHARS, ProviderChoiceError, httpStatusForCodingError, newRunId, startOrQueueRun } from "@/lib/coding-agent";
+import { AcceptanceChoiceError, CodingAgentError, ExperienceChoiceError, MAX_TASK_CHARS, ProviderChoiceError, httpStatusForCodingError, listRuns, newRunId, startOrQueueRun } from "@/lib/coding-agent";
+import { isHeld } from "@/lib/coding-agent-status";
 import { effortRefusal, isOfferedEffort } from "@/lib/coding-effort";
 import { ownerStopRefusal, ownerStopWorkForRun, releaseOwnerStopHold } from "@/lib/coding-team";
 import { pushPendingAction } from "@/lib/pending-actions";
@@ -19,7 +21,16 @@ const HANDOFF_ERROR_CODES = ["EACCES", "EPERM", "ENOENT", "ENOTDIR", "ENOSPC", "
 
 /**
  * POST { task, projectId? | directory?, resumeRunId?, provider?, model?,
- * effort?, deliverable?, inputs?, experience?, fixCi? } → start a coding run.
+ * effort?, deliverable?, acceptance?, inputs?, experience?, fixCi? } → start a
+ * coding run.
+ *
+ * `acceptance` is the list of checks that define done for this run — 1 to 5
+ * `{ text, evidence: "test" | "command" | "screenshot" | "file" }`
+ * (src/lib/coding-acceptance.ts) — from the owner or the assistant. Without
+ * it the run's builder drafts one first. A malformed list is 400 `invalid`
+ * with its `code`; with the owner's acceptance switch off it is ignored, as
+ * everything about the feature is then. The box never executes a check's
+ * text: only the checker agent reads it.
  *
  * `effort` is the per-request override of the owner's effort setting
  * (Settings → Coding Agent): one of OFFERED_EFFORT_LEVELS (`low`, `medium`,
@@ -83,7 +94,7 @@ export async function POST(request: Request) {
 
   let body: {
     task?: unknown; projectId?: unknown; directory?: unknown; resumeRunId?: unknown;
-    provider?: unknown; model?: unknown; effort?: unknown; deliverable?: unknown;
+    provider?: unknown; model?: unknown; effort?: unknown; deliverable?: unknown; acceptance?: unknown;
     inputs?: unknown; experience?: unknown; fixCi?: unknown; userAskedAgain?: unknown; baseBranch?: unknown;
   };
   try {
@@ -113,6 +124,8 @@ export async function POST(request: Request) {
   // Who is asking decides how the run is labelled, nothing more: an owner
   // clicking in Settings holds a cookie, the agent holds the bearer.
   const source = (await hasPersonSession(request)) ? "owner" : "agent";
+  // The folder a hand-off made for this run: removed again when the run is refused (TASK-3614).
+  let handoffFolder: string | null = null;
 
   // A hand-off from the on-device chat model (TASK-3583): a fresh folder when
   // it named no folder this box has, and a cloud provider, never its own
@@ -138,8 +151,11 @@ export async function POST(request: Request) {
       console.error("[coding-agent/run] hand-off failed:", HANDOFF_ERROR_CODES.find((known) => known === code) ?? "error");
       return NextResponse.json({ error: err instanceof Error ? err.message : "Could not prepare the hand-off" }, { status: 500 });
     }
+    // A named account that is not ready answers as the start's own readiness refusal does (TASK-3614): restore it, do not switch accounts.
+    if (handoff && !handoff.ok && handoff.code === "not_ready") return NextResponse.json({ error: handoff.error, kind: "not_ready" }, { status: httpStatusForCodingError("not_ready") });
     if (handoff && !handoff.ok) return NextResponse.json({ error: handoff.error, kind: "invalid", code: handoff.code }, { status: 400 });
     if (handoff) body = { ...body, projectId: handoff.projectId ?? undefined, directory: handoff.directory ?? undefined, provider: handoff.provider, model: handoff.model };
+    if (handoff?.madeFolder) handoffFolder = handoff.madeFolder;
   }
 
   // The assistant's run on the work of a team of its own that the owner
@@ -157,7 +173,10 @@ export async function POST(request: Request) {
     : null;
   if (holdWork && !askedAgain) {
     const held = ownerStopRefusal(holdWork);
-    if (held) return NextResponse.json({ error: held.message, kind: held.kind, code: held.code }, { status: httpStatusForCodingError(held.kind) });
+    if (held) {
+      await dropHandoffFolder(handoffFolder);
+      return NextResponse.json({ error: held.message, kind: held.kind, code: held.code }, { status: httpStatusForCodingError(held.kind) });
+    }
   }
 
   // The id the run will carry, named now: the runs list shows this start
@@ -173,7 +192,11 @@ export async function POST(request: Request) {
   // chat hears when the run ends (coding-agent-notify.ts). Never for the
   // owner's own click: the app they clicked in is where they look. Kept under
   // the id before the start, which a run that fails at once can end inside.
-  const chatOrigin = source === "agent" ? await findChatOrigin() : null;
+  // Several owner chats busy (`sole: false`) and the request names none: which
+  // one asked is not known, so no chat is told rather than the one picked by
+  // recency — the run stays in the Coding Agent app (TASK-3660).
+  const asked = source === "agent" ? await findChatOrigin() : null;
+  const chatOrigin = asked?.sole === false ? null : asked;
   if (chatOrigin) recordRunChatOrigin(runId, chatOrigin);
 
   try {
@@ -203,6 +226,11 @@ export async function POST(request: Request) {
       // `command` deliverable is allowed; it is derived above from the owner's
       // cookie, never from the body.
       deliverable: body.deliverable,
+      // The checks that define done. Unvalidated for the reason `deliverable`
+      // is: `startRun` reads it through `readAcceptanceInput`, the reader the
+      // draft and acceptance routes use too, and refuses with a coded `invalid`.
+      // Who wrote it (owner or assistant) comes from `source`, never the body.
+      ...(body.acceptance !== undefined && body.acceptance !== null ? { acceptance: body.acceptance } : {}),
       // Absolute paths of files this run is to be GIVEN. Passed through
       // unvalidated for the reason `deliverable` is: `startRun` reads the list
       // through the one reader and judges each path on its own, answering a
@@ -243,6 +271,7 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ started: !queued, queued, run }, { status: 202 });
   } catch (err) {
+    await dropHandoffFolder(handoffFolder);
     // The start the desktops were told of will not happen: they re-read, and
     // the runs list's `starting` says why (startOrQueueRun listed it failed).
     notifyDesktop({ type: "coding_run", phase: "failed", runId }, `coding-run-failed:${runId}`);
@@ -256,7 +285,7 @@ export async function POST(request: Request) {
       // wrong argument without it. Anything else answers exactly as before.
       // So is the local-only AI lock's refusal (TASK-2501): a `not_ready` like
       // a missing sign-in, which only its code tells apart.
-      const code = err instanceof ProviderChoiceError || err instanceof ExperienceChoiceError
+      const code = err instanceof ProviderChoiceError || err instanceof ExperienceChoiceError || err instanceof AcceptanceChoiceError
         ? { code: err.code }
         : isCloudAiLockedError(err) ? { code: CLOUD_AI_LOCKED_CODE } : {};
       return NextResponse.json({ error: err.message, kind: err.kind, ...code }, { status: httpStatusForCodingError(err.kind) });
@@ -267,6 +296,17 @@ export async function POST(request: Request) {
       { status: 500 },
     );
   }
+}
+
+/**
+ * The folder a refused hand-off made, removed only while it is still empty: a refusal never costs a file.
+ * Kept when a run held on this box (queued, running, paused, a draft) names it: another request was admitted into it meanwhile.
+ */
+async function dropHandoffFolder(directory: string | null): Promise<void> {
+  if (!directory) return;
+  const real = await fs.promises.realpath(/* turbopackIgnore: true */ directory).catch(() => directory);
+  if (listRuns(Infinity).some((run) => isHeld(run.status) && (run.directory === directory || run.directory === real))) return;
+  await fs.promises.rmdir(/* turbopackIgnore: true */ directory).catch(() => {});
 }
 
 /** One notice on the desktop ring, fire-and-forget: a notice that fails is logged, never the start's failure. */

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -34,18 +34,29 @@ afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
 type Config = Record<string, unknown>;
 
-function run(cfg: unknown, core2026_11_5 = true): { cfg: Config; changed: boolean; log: string } {
+// ClawBox's record of the list it wrote (CLAWBOX_LOCAL_LEAN_TOOLS_RECORD).
+const record = () => path.join(dir, "data", "openclaw-local-lean-tools.json");
+const recorded = () => (existsSync(record()) ? JSON.parse(readFileSync(record(), "utf-8")) : undefined);
+const keep = (allow: unknown) => {
+  mkdirSync(path.dirname(record()), { recursive: true });
+  writeFileSync(record(), JSON.stringify({ allow }));
+};
+
+function run(cfg: unknown, core2026_11_5 = true, region = REGION): { cfg: Config; changed: boolean; log: string } {
   const file = path.join(dir, "config.json");
   writeFileSync(file, JSON.stringify(cfg));
   const program = [
-    "import json, sys",
+    "import json, os, sys",
     "cfg = json.load(open(sys.argv[1]))",
     `CLAWBOX_OPENCLAW_2026_11_5 = ${core2026_11_5 ? "True" : "False"}`,
     "changed = False",
-    REGION,
+    region,
+    // What the config write does once the config landed.
+    "if changed and globals().get('_lt_written'): _record_local_lean_tools()",
     "print(json.dumps({'cfg': cfg, 'changed': changed}))",
   ].join("\n");
-  const lines = execFileSync("python3", ["-c", program, file], { encoding: "utf-8" }).trim().split("\n");
+  const env = { ...process.env, CLAWBOX_LOCAL_LEAN_TOOLS_RECORD: record() };
+  const lines = execFileSync("python3", ["-c", program, file], { encoding: "utf-8", env }).trim().split("\n");
   return { ...JSON.parse(lines[lines.length - 1]), log: lines.slice(0, -1).join("\n") };
 }
 
@@ -117,6 +128,64 @@ describe.skipIf(!hasPython3)("gateway-pre-start.sh — the on-device model's too
         const { cfg, changed } = run(saved, core);
         expect(changed, `${JSON.stringify(llamacpp)} core2026_11_5=${core}`).toBe(false);
         expect(cfg).toEqual(saved);
+      }
+    }
+  });
+
+  it("still replaces the lists already in the field, which have no record, and records the list it wrote", () => {
+    const nine = { allow: [...BEFORE.allow, "clawbox__code_project_init", "clawbox__coding_agent_run", "clawbox__coding_agent_status"] };
+    for (const field of [BEFORE, nine]) {
+      rmSync(record(), { force: true });
+      const { cfg, changed } = run({ tools: { byProvider: { llamacpp: field } } });
+      expect(changed).toBe(true);
+      expect(cfg).toEqual({ tools: { byProvider: { llamacpp: SIX } } });
+      expect(recorded()).toEqual(SIX);
+    }
+    // The current list, already in place: nothing to write, recorded as ours.
+    rmSync(record(), { force: true });
+    expect(run({ tools: { byProvider: { llamacpp: SIX } } }).changed).toBe(false);
+    expect(recorded()).toEqual(SIX);
+  });
+
+  it("takes a list written after the record existed as its own only through the record", () => {
+    // The next list ClawBox ships. Today's is frozen as one already in the
+    // field, so a box on it, with no record, still moves on.
+    const later = [...LEAN_TOOLS, "clawbox__later_tool"];
+    const next = REGION.replace(/^_LOCAL_LEAN_TOOLS = .*$/m, `_LOCAL_LEAN_TOOLS = ${JSON.stringify(later)}`);
+    expect(next).not.toBe(REGION);
+    expect(run({ tools: { byProvider: { llamacpp: SIX } } }, true, next).cfg).toEqual({ tools: { byProvider: { llamacpp: { allow: later } } } });
+    expect(recorded()).toEqual({ allow: later });
+    // With the record it is ours, on either core.
+    const saved = { tools: { byProvider: { llamacpp: { allow: later } } } };
+    expect(run(saved)).toMatchObject({ cfg: { tools: { byProvider: { llamacpp: SIX } } }, changed: true });
+    expect(recorded()).toEqual(SIX);
+    keep(later);
+    expect(run(saved, false)).toMatchObject({ cfg: { tools: {} }, changed: true });
+    // Without it, or with an unreadable one, the same list is the owner's.
+    for (const lost of [() => rmSync(record()), () => writeFileSync(record(), "{not json")]) {
+      lost();
+      for (const core of [true, false]) {
+        expect(run(saved, core), `core2026_11_5=${core}`).toMatchObject({ cfg: saved, changed: false });
+      }
+    }
+    expect(readFileSync(record(), "utf-8")).toBe("{not json");
+  });
+
+  it("never touches an owner's entry next to a record, nor the record", () => {
+    keep(LEAN_TOOLS);
+    const owners = [
+      { allow: ["read"] },
+      { allow: [...LEAN_TOOLS].reverse() },
+      { allow: [...LEAN_TOOLS, "exec"] },
+      { allow: [...LEAN_TOOLS], deny: ["write"] },
+      { deny: ["exec"] },
+      null,
+    ];
+    for (const llamacpp of owners) {
+      for (const core of [true, false]) {
+        const saved = { tools: { byProvider: { llamacpp } } };
+        expect(run(saved, core), `${JSON.stringify(llamacpp)} core2026_11_5=${core}`).toMatchObject({ cfg: saved, changed: false });
+        expect(recorded()).toEqual(SIX);
       }
     }
   });

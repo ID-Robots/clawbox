@@ -474,5 +474,13 @@ async function postHermesModels(request: Request) {
     invalidateModelOptions();
   }
 
+  // Back on a model on the box from a cloud one: it keeps its ordinary standby again (TASK-3614).
+  // Loaded on this path only, after the write landed; best effort, never the save's failure.
+  if (LOCAL_AI_PROVIDER_IDS.includes(targetProvider) && !LOCAL_AI_PROVIDER_IDS.includes(previousProvider)) {
+    await import("@/lib/local-ai-runtime").then((runtime) => runtime.endMakeRoomWindow()).catch((err: unknown) => {
+      console.warn("[hermes models] could not end the make-room window:", err instanceof Error ? err.message : err);
+    });
+  }
+
   return NextResponse.json({ ok: true, model: targetModel, provider: targetProvider });
 }
