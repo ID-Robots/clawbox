@@ -15512,6 +15512,9 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     && run.filesTouched.length === 0
     && !state.sawWriteAttempt
     && !state.commandMayHaveSideEffects
+    // Nor once part of its log was passed over unread (passOverStream): the
+    // three above never saw what that part did, so it stays failed.
+    && !state.outputUnread
     // Nor under the local-only AI lock (TASK-2501) for a cloud run: its retry
     // is a new process on a cloud model. Asked last, so an ordinary exit reads
     // no file for it. A run on the box's own engine (PR-E) retries as before.

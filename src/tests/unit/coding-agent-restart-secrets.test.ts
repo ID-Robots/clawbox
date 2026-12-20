@@ -346,6 +346,42 @@ describe("a web server restart under a live builder", () => {
     expect(await kept(started.id)).not.toContain(STORED);
   });
 
+  it("is never retried automatically once its output was passed over: a later server that reads a transient failure after the gap leaves it failed", async () => {
+    await withSecrets(false);
+    hold("builder", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+
+    // The first restart cannot read the store: what the run prints — a write among it — is passed over unread.
+    await restart({ runs: left.runs, secrets: "not json" }, started.id);
+    const unread = stream([
+      init("sess-builder"),
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "w-1", name: "Write", input: { file_path: path.join(root, "data", "code-projects", "site", "token.txt") } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w-1", content: "ok" }] } },
+    ]);
+    fs.mkdirSync(path.dirname(streamLog(started.id)), { recursive: true });
+    fs.writeFileSync(streamLog(started.id), unread);
+    const passed = await leftOnDisk(started.id, (r) => r.status === "running" && r.streamOffset === Buffer.byteLength(unread));
+
+    // The next server reads the store, and finds after the gap the run's closing result: an upstream blink.
+    await lib._resetCodingAgentStateForTests();
+    scopes.active.clear();
+    fs.writeFileSync(runsFile(), JSON.stringify(passed.runs.map((r) => (r.id === started.id ? { ...r, status: "running", unit: unitOf(started.id), pgid: null } : r))));
+    fs.writeFileSync(secretsFile(), left.secrets);
+    fs.writeFileSync(streamLog(started.id), unread + stream([{ type: "result", subtype: "error_during_execution", is_error: true, result: "API Error: 503 Service Unavailable", num_turns: 1 }]));
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(await lib.reconcileAfterRestart()).toBe(1);
+    const done = await settled(started.id);
+
+    // What the unread part did is not known, so it is not repeated: failed with its own error, no second attempt.
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/503/);
+    expect(done.retries).toBe(0);
+    expect(turns("builder")).toBe(1);
+  });
+
   it("fails closed for a record with no scopes on it (from before they were kept) whose project entry was removed since: the box's entry of that name never stands in", async () => {
     await withSecrets(false);
     const secrets = await import("@/lib/project-secrets");
