@@ -229,6 +229,36 @@ describe("other sessions end before the password changes", () => {
     expect(freshCookie(res)).toMatch(new RegExp(`Max-Age=${seconds}\\b`));
   });
 
+  it("counts this browser's replacement after a slow paired-phone cleanup: at least a minute from signing, else the end it replaces (TASK-3792)", async () => {
+    const { readSessionClaims, createSessionCookie } = await import("@/lib/auth");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      // 30 s left, and the cleanup takes two minutes: still a minute from signing.
+      const soon = Math.floor(Date.now() / 1000) + 30;
+      vi.mocked(readSessionClaims).mockReturnValueOnce({ exp: soon, gen: 0, u: "alice", sv: "a".repeat(32) });
+      h.forget.mockImplementation(async () => { vi.setSystemTime(Date.now() + 120_000); });
+      const res = await post(BODY);
+      expect(res.status).toBe(200);
+      const [seconds, , , identity, expiresAt] = vi.mocked(createSessionCookie).mock.calls.at(-1)!;
+      expect(identity).toEqual({ u: "alice", sv: "f".repeat(32) });
+      expect(seconds).toBe(60);
+      expect(expiresAt).toBe(Math.floor(Date.now() / 1000) + 60);
+      expect(freshCookie(res)).toMatch(/Max-Age=60\b/);
+
+      // An hour left, the same slow cleanup: it keeps the end it replaces.
+      const later = Math.floor(Date.now() / 1000) + 3_600;
+      vi.mocked(readSessionClaims).mockReturnValueOnce({ exp: later, gen: 0, u: "alice", sv: "a".repeat(32) });
+      const kept = await post(BODY);
+      expect(kept.status).toBe(200);
+      const [keptSeconds, , , , keptAt] = vi.mocked(createSessionCookie).mock.calls.at(-1)!;
+      expect(keptAt).toBe(later);
+      expect(keptSeconds).toBe(3_480);
+      expect(freshCookie(kept)).toMatch(/Max-Age=3480\b/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("changes NOTHING when the other sessions could not be ended, and says so", async () => {
     h.rotate.mockRejectedValue(new Error("disk full"));
     const res = await post(BODY);
