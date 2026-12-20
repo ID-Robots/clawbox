@@ -152,6 +152,8 @@ describe("POST /v1/messages", () => {
     expect(url).toBe(ENGINE.chatUrl);
     const headers = init!.headers as Record<string, string>;
     expect(headers.authorization).toBe("Bearer engine-secret-key");
+    // An External engine is no daemon of the box's: no local-coding mark.
+    expect(headers["x-clawbox-local-coding"]).toBeUndefined();
     expect(init!.redirect).toBe("manual");
     const sent = JSON.parse(String(init!.body));
     expect(sent).toMatchObject({ model: "dsv41-flash", max_tokens: 100, stream: false });
@@ -164,6 +166,8 @@ describe("POST /v1/messages", () => {
     const fetchImpl = vi.fn<(url: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () => new Response(JSON.stringify({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }), { status: 200 }));
     await handleLocalMessages(post("/messages", { messages: [{ role: "user", content: "x" }] }), { fetchImpl });
     expect(JSON.parse(String(fetchImpl.mock.calls[0][1]!.body)).reasoning_effort).toBe("none");
+    // Marked as a coding run's request: it waits for the window its run raised, where a chat call need not (TASK-3660 round 6).
+    expect((fetchImpl.mock.calls[0][1]!.headers as Record<string, string>)["x-clawbox-local-coding"]).toBe("1");
   });
 
   it("streams the engine's answer back as Anthropic's events, tool call and all", async () => {

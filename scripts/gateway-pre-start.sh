@@ -11626,6 +11626,23 @@ sys.stdout.write("\n\n" + r["heading"] + "\n\n" + "\n\n".join(r["paragraphs"]) +
       echo "  WARNING: could not read $CLAWBOX_AGENTS_APPS_RULE_SRC; the apps rule is not in AGENTS.md" >&2
     fi
 
+    # APP STYLES (TASK-3482): the same file's "styles" section, under a heading
+    # of its own. A box that ran 4.5.0 already has the apps section above, and
+    # a section is appended only while its heading is missing: a sentence added
+    # to the apps section would never reach that box, so it is a section.
+    if CLAWBOX_AGENTS_STYLES_RULE_TEXT=$(python3 -c 'import json, sys
+r = json.load(open(sys.argv[1], encoding="utf-8"))["styles"]
+sys.stdout.write("\n\n" + r["heading"] + "\n\n" + "\n\n".join(r["paragraphs"]) + "\n.")' "$CLAWBOX_AGENTS_APPS_RULE_SRC" 2>/dev/null); then
+      CLAWBOX_AGENTS_STYLES_RULE_TEXT=${CLAWBOX_AGENTS_STYLES_RULE_TEXT%.}
+      CLAWBOX_AGENTS_STYLES_RULE=${CLAWBOX_AGENTS_STYLES_RULE_TEXT#$'\n\n'}
+      CLAWBOX_AGENTS_STYLES_RULE=${CLAWBOX_AGENTS_STYLES_RULE%%$'\n'*}
+      clawbox_agents_append "$CLAWBOX_AGENTS_STYLES_RULE" "$CLAWBOX_AGENTS_STYLES_RULE_TEXT" \
+        "Appended the app-styles rule to AGENTS.md" \
+        "could not append the app-styles rule to AGENTS.md"
+    else
+      echo "  WARNING: could not read $CLAWBOX_AGENTS_APPS_RULE_SRC; the app-styles rule is not in AGENTS.md" >&2
+    fi
+
     # 3D MODELS GO THROUGH THE SKILL (TASK-3656). In a new session the agent
     # found the sculta tools through tool search, never opened the
     # make-3d-models skill, saved half the files and told the owner the preview

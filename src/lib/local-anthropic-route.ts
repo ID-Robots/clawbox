@@ -23,6 +23,7 @@
 
 import crypto from "crypto";
 import { getLocalAiToken } from "@/lib/local-ai-token";
+import { LOCAL_CODING_HEADER } from "@/lib/local-ai-proxy-url";
 import { resolveLocalEngine, type LocalEngine } from "@/lib/local-engine";
 import {
   anthropicError,
@@ -83,11 +84,18 @@ export function windowTooSmallError(contextTokens: number): string {
   return `The box's engine has a window of ${contextTokens.toLocaleString("en-US")} tokens; a Claude Code run needs at least ${MIN_LOCAL_CODING_CONTEXT_TOKENS.toLocaleString("en-US")}. Raise the engine's context window in Settings → Local AI, or use an engine with a larger one.`;
 }
 
-/** The engine a local coding run would use right now, or why there is none. Never throws. */
-export async function localCodingEngine(): Promise<{ ok: true; engine: LocalEngine } | { ok: false; error: string }> {
+/**
+ * The engine a local coding run would use right now, or why there is none. Never throws.
+ *
+ * `forRun`: asked for a run about to start. The box's own llama.cpp is then not refused for a
+ * window under the floor: a run holds the server at MIN_LOCAL_CODING_CONTEXT_TOKENS for its
+ * length and puts the window back after (raiseLlamaCppWindow, TASK-3660 P7). The route's own
+ * check per request leaves it out, so a request with no run holding the window is still refused.
+ */
+export async function localCodingEngine({ forRun = false }: { forRun?: boolean } = {}): Promise<{ ok: true; engine: LocalEngine } | { ok: false; error: string }> {
   const engine = await resolveLocalEngine().catch(() => null);
   if (!engine) return { ok: false, error: NO_ENGINE_ERROR };
-  if (engine.contextTokens < MIN_LOCAL_CODING_CONTEXT_TOKENS) return { ok: false, error: windowTooSmallError(engine.contextTokens) };
+  if (engine.contextTokens < MIN_LOCAL_CODING_CONTEXT_TOKENS && !(forRun && engine.kind === "llamacpp")) return { ok: false, error: windowTooSmallError(engine.contextTokens) };
   return { ok: true, engine };
 }
 
@@ -202,7 +210,11 @@ export async function handleLocalMessages(request: Request, options: { fetchImpl
   try {
     upstream = await (options.fetchImpl ?? fetch)(engine.chatUrl, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: engine.authorization, accept: streaming ? "text/event-stream" : "application/json" },
+      headers: {
+        "content-type": "application/json", authorization: engine.authorization, accept: streaming ? "text/event-stream" : "application/json",
+        // The box's own llama.cpp: this request waits for the window its run raised, where a chat call need not (TASK-3660 round 6).
+        ...(engine.kind === "llamacpp" ? { [LOCAL_CODING_HEADER]: "1" } : {}),
+      },
       body: JSON.stringify(translated.body),
       cache: "no-store",
       // Never followed: a redirect would resend the run's code to wherever it points.

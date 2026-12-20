@@ -249,7 +249,7 @@ export function leanSystemPrompt(opts = {}) {
     `- Open a page in the desktop browser: ${call("clawbox__browser_open", '"url": "https://..."')}.`,
     // Only while the Coding Agent's tools are offered (`opts.coding`, read by index.mjs).
     ...(opts.coding ? [
-      `- A task too big for you (coding, a real app, research, or the user asks for an agent): ${call("clawbox__coding_agent_run", '"task": "..."')}; set "provider" only if the user names one: "anthropic" (Claude), "openai" (Codex), "clawbox-ai". A cloud model does it in the background: say so and stop.`,
+      `- A task too big for you (coding, a real app, research, or the user asks for an agent): ${call("clawbox__coding_agent_run", '"task": "..."')}. If it must stay on this box (private, local), add "provider": "local"; else set "provider" only if the user names one: "anthropic" (Claude), "openai" (Codex), "clawbox-ai". It runs in the background: say so and stop.`,
       `- A coding run finished: ${call("clawbox__coding_agent_status", '"run_id": "run-..."')}, then tell the user what it built and in which folder. The run did the work: never build or create it again yourself.`,
     ] : []),
     "",
@@ -293,4 +293,55 @@ export function codingOffered(status) {
   if (!status || status.enabled !== true || status.cloudAiLocked === true) return false;
   const any = status.readiness?.anyProviderReady;
   return typeof any === "boolean" ? any : status.ready === true;
+}
+
+// ---- which model asked for a coding run (TASK-3660 P2) ----------------------
+
+/** The Coding Agent's run tool, as the ClawBox MCP server names it. */
+const CODING_RUN_TOOL = /(?:^|__)coding_agent_run$/;
+
+/**
+ * The task of a call to the Coding Agent's run tool, or null for any other
+ * call: the tool called directly, or through Tool Search's dispatcher with the
+ * tool's own fields flat beside `id` or nested under `args`.
+ */
+export function codingRunTask(toolName, params) {
+  if (!params || typeof params !== "object") return null;
+  const direct = typeof toolName === "string" && CODING_RUN_TOOL.test(toolName);
+  const dispatched = typeof params.id === "string" && CODING_RUN_TOOL.test(params.id);
+  if (!direct && !dispatched) return null;
+  const task = typeof params.task === "string" ? params.task : params.args && typeof params.args === "object" ? params.args.task : undefined;
+  return typeof task === "string" && task.trim() ? task : null;
+}
+
+/**
+ * The run tool's parameter that carries this call's note id to the box's run route,
+ * which takes only the note under that id (`takeTurnNote`).
+ */
+export const TURN_NOTE_PARAM = "turn_note";
+
+/**
+ * A call to the Coding Agent's run tool with `call` as its note id, set beside
+ * its task (flat, or under the dispatcher's `args`) over whatever the model
+ * wrote there; null for any other call.
+ */
+export function withTurnNote(toolName, params, call) {
+  if (!codingRunTask(toolName, params)) return null;
+  // Both places a dispatcher may read the tool's fields from: no id the model wrote survives in either.
+  const nested = params.args && typeof params.args === "object" && !Array.isArray(params.args);
+  return { ...params, [TURN_NOTE_PARAM]: call, ...(nested ? { args: { ...params.args, [TURN_NOTE_PARAM]: call } } : {}) };
+}
+
+/**
+ * The note the box's run route reads to tell which model made the call
+ * (`takeTurnNote` in src/lib/local-handoff.ts): the file name is the
+ * route's `turnNoteName` — sha256 of the trimmed task, 32 hex digits — then
+ * `call`, this call's own id, so no other call's note is written over it; the
+ * body says whether the model that ran the tool is the on-device one.
+ */
+export function turnNote(task, provider, now = Date.now(), sha256Hex, call) {
+  return {
+    name: `${sha256Hex(task.trim()).slice(0, 32)}.${call}.json`,
+    body: JSON.stringify({ local: provider === LOCAL_PROVIDER, provider, at: now }),
+  };
 }

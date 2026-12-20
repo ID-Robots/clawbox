@@ -256,9 +256,9 @@ def _tool_lines(names: dict[str, str]) -> list[str]:
     if "coding_agent_run" in names:
         lines.append(
             "- A task too big for you (coding, a real app, research, or the user asks for an agent): call "
-            f'{names["coding_agent_run"]} with {{"task": "..."}}; set "provider" only if the '
-            'user names one: "anthropic" (Claude), "openai" (Codex), "clawbox-ai". A cloud model does it in the '
-            "background: say so and stop.")
+            f'{names["coding_agent_run"]} with {{"task": "..."}}. If it must stay on this box (private, local), '
+            'add "provider": "local"; else set "provider" only if the user names one: "anthropic" (Claude), '
+            '"openai" (Codex), "clawbox-ai". It runs in the background: say so and stop.')
     if "coding_agent_status" in names:
         lines.append(f'- A coding run finished: call {names["coding_agent_status"]} with {{"run_id": "run-..."}}, '
                      "then tell the user what it built and in which folder. The run did the work: never build or "
@@ -458,3 +458,123 @@ def bridge_deferred_calls(response: Any, request: Any, original_request: Any) ->
         _set_field(fn, "arguments", arguments)
         _set_field(fn, "name", BRIDGE_CALL)
     return len(targets)
+
+
+# ---- which model asked for a coding run (TASK-3660 P2) ----------------------
+
+def is_local_model(base_url: Any) -> bool:
+    """Is this provider call on the box's own llama.cpp model — whatever turn or platform it serves?"""
+    return isinstance(base_url, str) and LOCAL_PROXY_PATH in base_url
+
+
+def _is_coding_run(name: Any) -> bool:
+    return isinstance(name, str) and (name in _mcp_names("coding_agent_run") or name == "coding_agent_run")
+
+
+#: The run tool's parameter that carries this call's note id to the box's run route, which takes only
+#: the note under that id (``takeTurnNote`` in src/lib/local-handoff.ts).
+TURN_NOTE_PARAM = "turn_note"
+
+
+def _args_dict(arguments: Any) -> Optional[dict]:
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments or "{}")
+        except (TypeError, ValueError):
+            return None
+    return arguments if isinstance(arguments, dict) else None
+
+
+def _task_of(arguments: Any) -> Optional[str]:
+    arguments = _args_dict(arguments)
+    task = arguments.get("task") if arguments is not None else None
+    # Empty as the run route reads it (JavaScript's trim): a task it accepts is always one this stamps.
+    return task if isinstance(task, str) and task.strip(_JS_TRIM) else None
+
+
+def _as_given(arguments: Any, value: dict) -> Any:
+    """``value`` in the form the arguments came in: a JSON string or a dict."""
+    return json.dumps(value, ensure_ascii=False) if isinstance(arguments, str) else value
+
+
+def _call_runs(name: Any, arguments: Any, new_call: Optional[Callable[[], str]]) -> tuple[Any, list[tuple[str, Optional[str]]]]:
+    """The run-tool calls in one tool call — the run tool itself, or Hermes' bridge carrying it —
+    as (task, note id), and the call's arguments with each one's ``turn_note`` set to a new id
+    from ``new_call``, over whatever the model wrote there (unchanged without ``new_call``)."""
+    if _is_coding_run(name):
+        task = _task_of(arguments)
+        if not task:
+            return arguments, []
+        if new_call is None:
+            return arguments, [(task, None)]
+        call = new_call()
+        return _as_given(arguments, {**_args_dict(arguments), TURN_NOTE_PARAM: call}), [(task, call)]
+    if name != BRIDGE_CALL:
+        return arguments, []
+    parsed = _args_dict(arguments)
+    calls = parsed.get("calls") if parsed is not None else None
+    runs: list[tuple[str, Optional[str]]] = []
+    stamped = []
+    for inner in calls if isinstance(calls, list) else []:
+        if isinstance(inner, dict):
+            inner_args, found = _call_runs(inner.get("name"), inner.get("arguments"), new_call)
+            if found:
+                runs += found
+                inner = {**inner, "arguments": inner_args}
+        stamped.append(inner)
+    if not runs or new_call is None:
+        return arguments, runs
+    return _as_given(arguments, {**parsed, "calls": stamped}), runs
+
+
+def _items(value: Any) -> list:
+    return value if isinstance(value, list) else []
+
+
+def coding_runs(response: Any, new_call: Optional[Callable[[], str]] = None) -> list[tuple[str, Optional[str]]]:
+    """Every call to the Coding Agent's run tool in a provider's answer, as (task, note id), in the
+    shapes Hermes' providers answer in: chat completions (``choices[].message.tool_calls``),
+    Anthropic messages (``content[]`` ``tool_use``) and Responses (``output[]`` ``function_call``).
+    With ``new_call``, each call's ``turn_note`` is set in the answer to its own new id, before
+    Hermes reads the calls from it — the note is bound to the call that made it (round 6)."""
+    runs: list[tuple[str, Optional[str]]] = []
+
+    def take(obj: Any, key: str, name: Any) -> None:
+        nonlocal runs
+        arguments, found = _call_runs(name, _field(obj, key), new_call)
+        if found and new_call is not None:
+            _set_field(obj, key, arguments)
+        runs += found
+
+    for choice in _items(_field(response, "choices")):
+        for call in _items(_field(_field(choice, "message"), "tool_calls")):
+            fn = _field(call, "function")
+            take(fn, "arguments", _field(fn, "name"))
+    for block in _items(_field(response, "content")):
+        if _field(block, "type") == "tool_use":
+            take(block, "input", _field(block, "name"))
+    for item in _items(_field(response, "output")):
+        if _field(item, "type") == "function_call":
+            take(item, "arguments", _field(item, "name"))
+    return runs
+
+
+def coding_run_tasks(response: Any) -> list[str]:
+    """The task of every call to the Coding Agent's run tool in a provider's answer (``coding_runs``)."""
+    return [task for task, _ in coding_runs(response)]
+
+
+#: What JavaScript's String.prototype.trim() removes — the run route hashes the task trimmed that way.
+#: Python's own strip() differs (it also takes U+001C-U+001F and U+0085, and leaves U+FEFF).
+_JS_TRIM = "\t\n\x0b\x0c\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+
+
+def turn_note(task: str, local: bool, now_ms: int, call: str) -> tuple[str, str]:
+    """The note the box's run route reads to tell which model made the call
+    (``takeTurnNote`` in src/lib/local-handoff.ts): named by sha256 of the
+    trimmed task (32 hex digits), then ``call``, this call's own id, so no other
+    call's note is written over it; saying whether this call was on the on-device model."""
+    import hashlib
+
+    name = hashlib.sha256(task.strip(_JS_TRIM).encode("utf-8")).hexdigest()[:32] + f".{call}.json"
+    return name, json.dumps({"local": bool(local), "at": int(now_ms)})

@@ -42,6 +42,23 @@ describe("desktop power confirmation", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(said);
     expect(screen.queryByText("chat.approval.failed")).not.toBeInTheDocument();
   });
+  it.each([
+    ["chat.approval.handoffNo", { approve: false }],
+    ["chat.approval.handoffLocal", { approve: true, choice: "local" }],
+    ["chat.approval.handoffCloud", { approve: true, choice: "cloud" }],
+  ] as const)("a held coding hand-off offers No, Do it locally and Send to the cloud, and sends the one clicked: %s (TASK-3660)", async (button, answer) => {
+    const handoff = { ...prompt, action: "coding_handoff", reason: "payroll-2026 → clawbox-ai: Make report.html" };
+    fetchMock.mockImplementation(async (_url, init) => new Response(JSON.stringify(init?.method === "POST" ? { applied: true } : { pending: handoff }), { status: 200 }));
+    render(<PowerApprovalPrompt />);
+    await screen.findByText(handoff.reason);
+    expect(screen.getByText("chat.approval.handoff")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "chat.approval.handoffNo" })).toHaveFocus());
+    expect(screen.queryByRole("button", { name: "chat.approval.allowOnce" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1));
+    const call = fetchMock.mock.calls.find(([, init]) => init?.method === "POST")!;
+    expect(JSON.parse(call[1].body)).toEqual({ id: handoff.id, action: "coding_handoff", ...answer });
+  });
   it("still says the confirmation failed for a request that was already answered", async () => {
     fetchMock.mockImplementation(async (_url, init) => new Response(JSON.stringify(init?.method === "POST" ? { applied: false } : { pending: prompt }), { status: init?.method === "POST" ? 409 : 200 }));
     render(<PowerApprovalPrompt />);

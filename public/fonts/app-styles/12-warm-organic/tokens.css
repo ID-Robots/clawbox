@@ -1,0 +1,57 @@
+/* 12 Warm Organic — ClawBox app style, served by the box at /fonts/app-styles/12-warm-organic/tokens.css */
+@font-face{font-family:"Fraunces";src:url("/fonts/app-styles/fraunces/Fraunces-SOFT-WONK-opsz-wght.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:"Fraunces";src:url("/fonts/app-styles/fraunces/Fraunces-Italic-SOFT-WONK-opsz-wght.woff2") format("woff2");font-weight:100 900;font-style:italic;font-display:swap}
+@font-face{font-family:"Karla";src:url("/fonts/app-styles/karla/Karla-wght.woff2") format("woff2");font-weight:200 800;font-style:normal;font-display:swap}
+:root{
+  /* colour */
+  --bg: #f1e6d6;
+  --surface: #faf3e8;
+  --surface-2: #e9dac4;
+  --text: #3a2a1f;
+  --muted: #6c5646;
+  --accent: #b0502c;
+  --olive: #5f6435;
+  --ochre: #d9a441;
+  --blush: #ecc4ae;
+  --on-accent: #fff8ef;
+  --success: #5f6435;
+  --warning: #a86a12;
+  --danger: #a8321e;
+  /* type */
+  --font-serif: "Fraunces", Georgia, serif;
+  --font-ui: "Karla", system-ui, sans-serif;
+  --t-display: 500 66px/1 var(--font-serif);
+  --ls-display: -0.02em;
+  --t-h1: 400 48px/1.05 var(--font-serif);
+  --ls-h1: -0.02em;
+  --t-h2: 500 22px/1.2 var(--font-serif);
+  --ls-h2: -0.01em;
+  --t-body: 400 16px/1.5 var(--font-ui);
+  --ls-body: 0;
+  --t-small: 500 14px/1.45 var(--font-ui);
+  --ls-small: 0;
+  --t-label: 700 12px/1.2 var(--font-ui);
+  --ls-label: 0.1em;
+  /* space */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 40px;
+  --s-8: 56px;
+  /* radius */
+  --r-sm: 12px;
+  --r-md: 22px;
+  --r-lg: 40px 18px 40px 18px;
+  --r-pill: 999px;
+  /* elevation */
+  --shadow-1: 0 1px 0 rgba(255,255,255,.6) inset, 0 10px 30px -18px rgba(90,50,20,.35);
+  --shadow-2: 0 24px 50px -24px rgba(90,50,20,.45);
+  /* motion */
+  --dur-fast: 160ms;
+  --dur-base: 280ms;
+  --dur-slow: 600ms;
+  --ease: cubic-bezier(.3,.9,.3,1);
+}
