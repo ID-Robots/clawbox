@@ -498,6 +498,31 @@ describe("the owner's say before a local turn's files go to a cloud model (TASK-
     }
   });
 
+  it("starts a project id in the folder the card showed, and refuses once the project folder moved under it (round 7)", async () => {
+    const folder = path.join(coding.base, "payroll-2026");
+    fs.writeFileSync(path.join(folder, "employees.csv"), "id,name\n");
+    // A multi-folder project, named by its id: the start gets the id, and it is still this folder.
+    expect(await holdForOwner({ task: TASK, projectId: "payroll-2026", provider: "clawbox-ai" })).toMatchObject({ code: "owner_confirm" });
+    await approval.resolvePowerApproval(approval.pendingPowerApproval()!.id, "coding_handoff", true, "cloud");
+    expect(coding.started[0]).toMatchObject({ task: TASK, projectId: "payroll-2026", provider: "clawbox-ai" });
+    // The owner moves the project folder (a same-named folder there) while the card waits: either answer is refused.
+    const savedBase = coding.base;
+    try {
+      for (const choice of ["cloud", "local"] as const) {
+        coding.base = savedBase;
+        expect(await holdForOwner({ task: TASK, projectId: "payroll-2026", provider: "clawbox-ai" })).toMatchObject({ code: "owner_confirm" });
+        coding.base = fs.mkdtempSync(path.join(os.tmpdir(), "local-handoff-moved-"));
+        fs.mkdirSync(path.join(coding.base, "payroll-2026"));
+        await expect(approval.resolvePowerApproval(approval.pendingPowerApproval()!.id, "coding_handoff", true, choice))
+          .rejects.toMatchObject({ message: expect.stringMatching(/^The project folder changed while this question waited/) });
+        fs.rmSync(coding.base, { recursive: true, force: true });
+      }
+      expect(coding.started).toHaveLength(1);
+    } finally {
+      coding.base = savedBase;
+    }
+  });
+
   it("keeps a Fix CI continuation one when the owner sends it to the cloud, and says a failed start on the card", async () => {
     fs.writeFileSync(path.join(coding.base, "payroll-2026", "employees.csv"), "id,name\n");
     coding.runs.set("run-ci", { provider: "clawbox-ai", directory: path.join(coding.base, "payroll-2026") });

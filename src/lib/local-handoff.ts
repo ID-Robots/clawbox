@@ -464,6 +464,15 @@ export async function startHeldHandoff(request: unknown, choice: "cloud" | "loca
   const holdWork = await ownerStopWorkForRun({ task: held.task, projectId: text(held.projectId), directory: text(held.directory), resumeRunId: text(held.resumeRunId) });
   const stopped = holdWork && !askedAgain ? ownerStopRefusal(holdWork) : null;
   if (stopped) throw new PowerApprovalConflict(stopped.message);
+  // The folder the card showed (round 7): a project id is kept as an id, and a multi-folder one is resolved
+  // again from the project folder as it is now, which the owner may have moved while the card waited.
+  const projectId = text(held.projectId)?.trim();
+  if (!resumed && projectId) {
+    const now = await resolveWorkingDirectory({ projectId }).then((r) => r.directory, () => null);
+    if (now !== null && now !== (held.folder ?? null)) {
+      throw new PowerApprovalConflict("The project folder changed while this question waited, so the run was not started in a folder this card did not show. Ask for it again.");
+    }
+  }
   // The chat that asked hears of the run, as one started by the route does: kept under the id before the start.
   const origin = held.chatOrigin ?? null;
   const runId = newRunId();
