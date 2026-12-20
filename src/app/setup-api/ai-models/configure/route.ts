@@ -9,6 +9,7 @@ import { getAll, set as setConfigKey, setMany } from "@/lib/config-store";
 import { externalEngineSelected } from "@/lib/external-engine";
 import { withLocalAiTransitionLock } from "@/lib/local-ai-transition-lock";
 import { withProviderChangeLock } from "@/lib/provider-change-lock";
+import { holdGatewayForCredentialMigration } from "@/lib/openclaw-offline-ownership";
 import { HANDOFF_TOKENS_PATH, HANDOFF_TTL_MS } from "@/lib/oauth-handoff";
 import {
   restartGateway,
@@ -2442,7 +2443,17 @@ type GatewayState =
  * an x64 bridge, or another surface's restart bringing it back), so systemd
  * queues the restore behind that job and asking is enough.
  */
-type GatewayTracker = { state: GatewayState; gatewayBusy?: boolean };
+type GatewayTracker = {
+  state: GatewayState;
+  gatewayBusy?: boolean;
+  /**
+   * The release of the hold a subscription sign-in takes on the gateway for
+   * its credential migration (`holdGatewayForCredentialMigration`). Step 9
+   * hands it to the restart it issues; every other exit releases it in
+   * `configureNowUnlocked`, after the restore.
+   */
+  releaseHold?: () => void;
+};
 
 /**
  * How POST restores a gateway this request stopped: never a readiness wait.
@@ -2532,7 +2543,11 @@ export async function POST(request: Request) {
     provider: row,
     label: providerRowLabel(harness, row),
     ask: background,
-    save: async () => tasks.saveOutcomeOf(await configureNow(own())),
+    save: async () => {
+      const saved = own();
+      backgroundSaves.add(saved);
+      return tasks.saveOutcomeOf(await configureNow(saved));
+    },
   }));
 }
 
@@ -2545,6 +2560,15 @@ export async function POST(request: Request) {
  * to anyone else (the agent's bearer, a request with no cookie) the same way.
  */
 const personRequests = new WeakSet<Request>();
+
+/**
+ * The saves that run as a background task of the box (Settings' sign-in card):
+ * nobody holds a request open for them, so the credential migration may wait
+ * out a gateway that takes minutes to stop (`runOpenclawDoctorFix`'s
+ * `waitOutStop`). A save answered in the request keeps the short wait that
+ * fits inside the tunnel's ~100 s.
+ */
+const backgroundSaves = new WeakSet<Request>();
 
 /** The save itself, answered as one JSON body once it is done. */
 /**
@@ -2579,6 +2603,19 @@ async function isOnDeviceConfigure(request: Request): Promise<boolean> {
 
 async function configureNowUnlocked(request: Request): Promise<Response> {
   const gateway: GatewayTracker = { state: "untouched" };
+  try {
+    return await configureAndRestore(request, gateway);
+  } finally {
+    // The sign-in's hold on the gateway, on every exit that did not hand it to
+    // step 9's restart — and only now, after the restore below has asked for
+    // its own restart: released any earlier, the account pool's window would
+    // open on a gateway this request still has stopped.
+    gateway.releaseHold?.();
+    gateway.releaseHold = undefined;
+  }
+}
+
+async function configureAndRestore(request: Request, gateway: GatewayTracker): Promise<Response> {
   let response: Response;
   try {
     // The request a config write transaction can be opened in (TASK-1535):
@@ -3885,6 +3922,22 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
       }
       await pasteAuthApiKey(ocProvider, config.profileKey, apiKeyValue);
     } else {
+      // THE GATEWAY IS THIS SIGN-IN'S from here until the restart step 9
+      // issues has been answered (or the restore, on a failed save). The
+      // Anthropic account pool stops and starts the gateway on its own clock to
+      // paste renewed tokens; a window of its opening under the doctor below
+      // pasted nothing (the state was under doctor's maintenance) and then
+      // STARTED the gateway beside a doctor still running — the config writes
+      // after doctor met a gateway "still starting" and the sign-in was not
+      // saved (the owner's box, 2026-12-20). Taken before the legacy file is
+      // written, and a window already open is waited for first: this request's
+      // stop would otherwise meet that window's, and doctor would answer
+      // "still stopping".
+      gateway.releaseHold = await holdGatewayForCredentialMigration();
+      // A save nobody holds a request open for waits its stop out (see
+      // `backgroundSaves`). Spread, so a save answered in the request calls
+      // doctor with no argument, exactly as before.
+      const doctorArgs: [] | [{ waitOutStop: true }] = backgroundSaves.has(request) ? [{ waitOutStop: true }] : [];
       const authProfiles = await readAuthProfiles();
       // Built ONCE and handed to both the legacy file and the gate under the
       // doctor call: the gate compares `expires`, and a second `Date.now()`
@@ -4017,7 +4070,7 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
         // and treating it as a refusal turns every one of their ordinary saves
         // into this 502. That inertness is the whole reason these outcomes are
         // returned rather than thrown, and it is load-bearing for the suite.
-        outcome = await runOpenclawDoctorFix();
+        outcome = await runOpenclawDoctorFix(...doctorArgs);
         if (outcome === "gateway-still-stopping" || outcome === "gateway-not-stopped") gateway.gatewayBusy = true;
         if (outcome !== undefined && outcome !== "completed") {
           doctorBlockedBy = outcome;
@@ -4057,7 +4110,7 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
           console.warn("[configure] running doctor --fix once more after its first run failed");
           await pauseBeforeDoctorRetry();
           try {
-            const again = await runOpenclawDoctorFix();
+            const again = await runOpenclawDoctorFix(...doctorArgs);
             if (again === "gateway-still-stopping" || again === "gateway-not-stopped") gateway.gatewayBusy = true;
             if (again === undefined || again === "completed") {
               // `undefined` is the inert answer of the suites' factories, exactly as above.
@@ -5399,6 +5452,14 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
         const restart = await restartGatewayAnsweringEarly();
         gatewayRestarting = true;
         gatewayBack = restart.back;
+        // The sign-in's hold on the gateway goes with the restart: released
+        // once the gateway answers (or its wait ran out), so the account
+        // pool's next window does not stop a gateway that is still coming up
+        // with the new sign-in. Attached FIRST, so everything chained on
+        // `gatewayBack` below runs with the hold already gone.
+        const releaseHold = gateway.releaseHold;
+        gateway.releaseHold = undefined;
+        if (releaseHold) void Promise.resolve(restart.back).then(releaseHold, releaseHold);
       } catch (err) {
         // A restart that was REFUSED (a masked unit during an update, a missing
         // one): nothing is coming, and the owner does have to act. The provider,
