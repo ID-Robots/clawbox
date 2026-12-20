@@ -171,6 +171,13 @@ export async function POST(request: Request) {
       }
     }
 
+    // Every unspent phone-pairing code ends BEFORE the OS password changes
+    // (TASK-3703): a code made under the old password must not sign a phone in
+    // after it, even when the generation bump below fails or the request is
+    // cut off after the change. Codes that cannot be cleared change nothing; a
+    // code made from here on carries the generation that bump ends.
+    if (passwordAlreadyConfigured) await clearPairingTokens();
+
     // Write password to a secure temp file, then delegate to the root
     // systemd service (clawbox-root-update@chpasswd) since the main
     // service runs as clawbox with NoNewPrivileges=true.
@@ -209,12 +216,6 @@ export async function POST(request: Request) {
       // ends it — read above, while it was still valid, before the bump.
       const pd = callerClaims?.pd;
       const gen = await bumpSessionGeneration();
-      // ...and every unspent phone-pairing code with them (TASK-3703): a code
-      // made before the change must not sign a phone in after it. Best-effort
-      // like the re-issue below; a code lives five minutes at most.
-      await clearPairingTokens().catch((err) => {
-        console.error("[credentials] could not clear pairing codes:", err instanceof Error ? err.message : err);
-      });
       // The paired phones were signed out with them: their rows go too, all
       // but this caller's own, so the list shows who can still sign in.
       await forgetPairedDevices(null, typeof pd === "string" ? pd : undefined).catch((err) => {

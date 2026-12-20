@@ -21,6 +21,8 @@ vi.mock("fs/promises", () => ({
 }));
 vi.mock("@/lib/config-store", () => ({
   set: vi.fn(),
+  // The unspent phone-pairing codes are cleared through it (TASK-3703).
+  setMany: vi.fn(),
   get: vi.fn(async (key: string) => key === "password_configured"),
   DATA_DIR: "/test/data",
 }));
