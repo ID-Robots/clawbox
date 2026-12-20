@@ -286,3 +286,77 @@ describe("/setup-api/webapps", () => {
     });
   });
 });
+
+describe("POST /setup-api/webapps puts the page in its ClawBox app style (TASK-3482)", () => {
+  let POST: (req: NextRequest) => Promise<Response>;
+  const savedRoot = process.env.CLAWBOX_ROOT;
+  const post = (body: Record<string, unknown>) =>
+    POST(new NextRequest(new URL("http://localhost/setup-api/webapps"), { method: "POST", body: JSON.stringify(body) }));
+
+  beforeEach(async () => {
+    // The kit is read from the install; this checkout is one.
+    process.env.CLAWBOX_ROOT = process.cwd();
+    vi.resetModules();
+    vi.clearAllMocks();
+    POST = (await import("@/app/setup-api/webapps/route")).POST;
+    return () => {
+      if (savedRoot === undefined) delete process.env.CLAWBOX_ROOT;
+      else process.env.CLAWBOX_ROOT = savedRoot;
+    };
+  });
+
+  it("injects the named style's fonts, variables and defaults first in <head>", async () => {
+    const res = await post({ appId: "pomodoro", name: "Pomodoro", style: "03-swiss-grid", html: "<!doctype html><html><head><title>P</title><style>h1{color:red}</style></head><body><h1>P</h1></body></html>" });
+    expect(res.status).toBe(200);
+    const html = vi.mocked(deployWebapp).mock.calls[0][1] as string;
+    expect(html).toMatch(/<head>\n<style data-clawbox-style="03-swiss-grid">/);
+    expect(html).toContain('font-family:"Inter Tight";src:url("/fonts/app-styles/intertight/InterTight-wght.woff2")');
+    expect(html).toContain("--accent: #e1251b;");
+    expect(html).toContain(":where(html){background:var(--bg)");
+    // The page's own CSS comes after the kit's, so it wins.
+    expect(html.indexOf("data-clawbox-style")).toBeLessThan(html.indexOf("h1{color:red}"));
+  });
+
+  it("refuses a style that is not one, listing every one that is", async () => {
+    const res = await post({ appId: "pomodoro", name: "Pomodoro", style: "vaporwave", html: "<html></html>" });
+    expect(res.status).toBe(400);
+    const { error } = await res.json();
+    expect(error).toContain('"vaporwave" is not a ClawBox app style');
+    expect(error).toContain("03-swiss-grid");
+    expect(vi.mocked(deployWebapp)).not.toHaveBeenCalled();
+  });
+
+  it("keeps the page's style on an update that names none, once, and leaves a page that never had one alone", async () => {
+    const { writeWebappIndex } = await import("@/lib/code-projects");
+    mockStat.mockResolvedValue({} as never);
+    mockReadFile.mockResolvedValue('<html><head><style data-clawbox-style="05-nordic-calm">old</style></head></html>' as never);
+    // The agent sent the page back with the old block still in it.
+    expect((await post({ appId: "habits", html: '<html><head><style data-clawbox-style="05-nordic-calm">old</style></head><body>v2</body></html>' })).status).toBe(200);
+    const kept = vi.mocked(writeWebappIndex).mock.calls[0][1];
+    expect(kept.match(/data-clawbox-style=/g)).toHaveLength(1);
+    expect(kept).toContain('<style data-clawbox-style="05-nordic-calm">\n/* 05 Nordic Calm');
+    expect(kept).not.toContain(">old<");
+
+    mockReadFile.mockResolvedValue("<html><body>from before the kit</body></html>" as never);
+    await post({ appId: "legacy", html: "<html><body>v2</body></html>" });
+    expect(vi.mocked(writeWebappIndex).mock.calls[1][1]).toBe("<html><body>v2</body></html>");
+  });
+
+  it("refuses an update it cannot check for a style, rather than dropping the style", async () => {
+    const { writeWebappIndex } = await import("@/lib/code-projects");
+    mockStat.mockResolvedValue({} as never);
+    mockReadFile.mockRejectedValue(Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }));
+    expect((await post({ appId: "habits", html: "<html></html>" })).status).toBe(500);
+    expect(vi.mocked(writeWebappIndex)).not.toHaveBeenCalled();
+  });
+
+  it("writes a full replacement that names its style without reading the old page", async () => {
+    const { writeWebappIndex } = await import("@/lib/code-projects");
+    mockStat.mockResolvedValue({} as never);
+    mockReadFile.mockRejectedValue(Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }));
+    expect((await post({ appId: "habits", style: "03-swiss-grid", html: "<html><body>v2</body></html>" })).status).toBe(200);
+    const written = vi.mocked(writeWebappIndex).mock.calls[0][1];
+    expect(written).toContain('<style data-clawbox-style="03-swiss-grid">');
+    expect(written).toContain("<body>v2</body>");
+  });
+});

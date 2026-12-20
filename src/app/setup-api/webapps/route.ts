@@ -20,6 +20,7 @@ import { get as configGet } from "@/lib/config-store";
 import { legacyWebappDocument } from "@/lib/webapp-legacy-storage";
 import { isReservedAppId } from "@/lib/webapp-registry";
 import { WEBAPP_DOCUMENT_CSP } from "@/lib/webapp-sandbox";
+import { appStyleById, appStyleOf, injectAppStyle, unknownAppStyleMessage } from "@/lib/app-styles";
 import { injectFrameCaptureGuest } from "@/lib/screenshot/frame-capture-guest";
 
 /**
@@ -283,11 +284,26 @@ async function serveWebappFile(request: NextRequest): Promise<NextResponse> {
   }
 }
 
+/**
+ * Whether GET would read this page as a legacy host:port stub. POST asks it of
+ * the page it received AND of the page it is about to save: replacing a style
+ * block with a shorter one can bring a redirect-like page to the limit, and a
+ * 200 here followed by GET's 502 is the disagreement this keeps out.
+ */
+function readsAsStub(html: string): boolean {
+  return Buffer.byteLength(html, "utf-8") <= LEGACY_STUB_MAX_BYTES && legacyRedirectPort(html) !== null;
+}
+
+function styledStubRefusal(): NextResponse {
+  return NextResponse.json({ error: "This page only redirects to a server app's port, and such a page takes no app style. A server app goes on the desktop from its Coding Agent project, at its own /apps/<id>/ address, not as a redirect page." }, { status: 400 });
+}
+
 /** POST /setup-api/webapps — create/update a webapp */
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { appId, html, name, color, icon } = body;
+    const { appId, name, color, icon, style } = body;
+    let { html } = body;
 
     // `APP_ID_RE` admits `__proto__` — every character of it is in
     // `[A-Za-z0-9_-]` — and the id becomes an object KEY in the desktop
@@ -303,6 +319,14 @@ export async function POST(request: NextRequest) {
     if (Buffer.byteLength(html, "utf-8") > 1_048_576) {
       return NextResponse.json({ error: "HTML content too large (max 1MB)" }, { status: 413 });
     }
+    if (style != null && (typeof style !== "string" || !appStyleById(style))) {
+      return NextResponse.json({ error: unknownAppStyleMessage(String(style)) }, { status: 400 });
+    }
+    // A legacy host:port stub takes no style: the CSS could push it past
+    // LEGACY_STUB_MAX_BYTES, and GET would then serve it as an ordinary page.
+    // GET's limit is in bytes, so only a page GET would read as a stub is one.
+    const isStub = readsAsStub(html);
+    if (style != null && isStub) return styledStubRefusal();
 
     // Distinguish a create from an update by whether the payload carries a
     // `name` property — not its truthiness. A POST with `name: ""` is an
@@ -317,6 +341,10 @@ export async function POST(request: NextRequest) {
       if (typeof name !== "string" || name.trim() === "") {
         return NextResponse.json({ error: "Name is required" }, { status: 400 });
       }
+      // The app style (src/lib/app-styles.ts): its fonts, variables and page
+      // defaults go into the page.
+      if (typeof style === "string") html = injectAppStyle(html, style);
+      if (typeof style === "string" && readsAsStub(html)) return styledStubRefusal();
       await withDesktopRegistration(() => deployWebapp(appId, html, { name, color, icon }));
     } else {
       // Update: only rewrite the HTML. Re-stamping meta.json here would clobber
@@ -330,6 +358,23 @@ export async function POST(request: NextRequest) {
       if (!exists) {
         return NextResponse.json({ error: "Webapp not found" }, { status: 404 });
       }
+      // The named style, or without one the style the page already has: an
+      // update sends the whole page again, and the app must not lose its style
+      // to it. A page that never had one (an app from before the kit) is left
+      // as it is. The old page is read only for its style, so a full
+      // replacement that needs none of it (a named style, a stub) still
+      // replaces a page that cannot be read.
+      let current = "";
+      try {
+        if (typeof style !== "string" && !isStub) current = String(await fs.readFile(path.join(webappPath(appId), "index.html"), "utf-8"));
+      } catch (err) {
+        // No page to keep a style from; any other failure must not drop it.
+        if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
+      }
+      const keep = typeof style === "string" ? style : appStyleOf(current);
+      // Nor does a stub inherit one (see the guard above).
+      if (keep && !isStub) html = injectAppStyle(html, keep);
+      if (keep && !isStub && readsAsStub(html)) return styledStubRefusal();
       await writeWebappIndex(appId, html);
     }
 

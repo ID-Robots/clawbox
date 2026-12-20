@@ -1,0 +1,54 @@
+/* 16 Playful Pop — ClawBox app style, served by the box at /fonts/app-styles/16-playful-pop/tokens.css */
+@font-face{font-family:"Fredoka";src:url("/fonts/app-styles/fredoka/Fredoka-wdth-wght.woff2") format("woff2");font-weight:300 700;font-style:normal;font-stretch:75% 125%;font-display:swap}
+:root{
+  /* colour */
+  --bg: #fff5e9;
+  --surface: #ffffff;
+  --surface-2: #fbeedd;
+  --text: #2b1846;
+  --muted: #5f4d78;
+  --accent: #7637e8;
+  --on-accent: #ffffff;
+  --pink: #ff6fae;
+  --yellow: #ffd23f;
+  --mint: #38d996;
+  --sky: #46c2f0;
+  --success: #16a06a;
+  --warning: #e8590c;
+  --danger: #e03157;
+  /* type */
+  --font-ui: "Fredoka", system-ui, sans-serif;
+  --t-display: 700 76px/1 var(--font-ui);
+  --ls-display: -0.01em;
+  --t-h1: 700 44px/1.05 var(--font-ui);
+  --ls-h1: -0.01em;
+  --t-h2: 600 22px/1.2 var(--font-ui);
+  --ls-h2: 0;
+  --t-body: 500 17px/1.4 var(--font-ui);
+  --ls-body: 0;
+  --t-small: 400 14px/1.35 var(--font-ui);
+  --ls-small: 0.01em;
+  /* space */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-7: 32px;
+  --s-8: 44px;
+  /* radius */
+  --r-sm: 14px;
+  --r-md: 20px;
+  --r-lg: 30px;
+  --r-pill: 999px;
+  /* elevation */
+  --shadow-1: 0 5px 0 rgba(43,24,70,.12);
+  --shadow-press: 0 6px 0 #4b1fa3;
+  --shadow-card: 0 6px 0 rgba(43,24,70,.1), 0 18px 30px -18px rgba(43,24,70,.25);
+  /* motion */
+  --dur-fast: 120ms;
+  --dur-base: 260ms;
+  --dur-slow: 500ms;
+  --ease: cubic-bezier(.34,1.56,.64,1);
+}

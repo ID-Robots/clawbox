@@ -90,7 +90,13 @@ def apps_rule() -> str:
     for candidate in (here / "clawbox-apps-rule.json", here.parent.parent.parent / "config" / "clawbox-apps-rule.json"):
         try:
             rule = json.loads(candidate.read_text(encoding="utf-8"))
-            return rule["heading"] + "\n\n" + "\n\n".join(rule["paragraphs"])
+            text = rule["heading"] + "\n\n" + "\n\n".join(rule["paragraphs"])
+            # The app styles (TASK-3482): a section of its own in AGENTS.md, the
+            # same text here, after the apps rule.
+            styles = rule.get("styles")
+            if styles:
+                text += "\n\n" + styles["heading"] + "\n\n" + "\n\n".join(styles["paragraphs"])
+            return text
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return ""

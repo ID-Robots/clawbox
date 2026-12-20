@@ -1,0 +1,63 @@
+/* 13 Material Tonal — ClawBox app style, served by the box at /fonts/app-styles/13-material-tonal/tokens.css */
+@font-face{font-family:"Roboto";src:url("/fonts/app-styles/roboto/Roboto-wdth-wght.woff2") format("woff2");font-weight:100 900;font-style:normal;font-stretch:75% 100%;font-display:swap}
+:root{
+  /* colour */
+  --bg: #f4fbf8;
+  --surface: #eaf0ed;
+  --surface-2: #dee5e2;
+  --surface-low: #eef5f2;
+  --text: #161d1b;
+  --muted: #3f4946;
+  --accent: #006a61;
+  --on-accent: #ffffff;
+  --primary-container: #9ff2e5;
+  --on-primary-container: #00201d;
+  --secondary-container: #cde8e2;
+  --on-secondary-container: #06201c;
+  --tertiary-container: #cde5ff;
+  --outline: #6f7976;
+  --success: #006a61;
+  --warning: #8a5100;
+  --danger: #ba1a1a;
+  /* type */
+  --font-ui: "Roboto", system-ui, sans-serif;
+  --t-display: 400 57px/1.12 var(--font-ui);
+  --ls-display: -0.25px;
+  --t-h1: 400 32px/1.25 var(--font-ui);
+  --ls-h1: 0;
+  --t-h2: 400 22px/1.27 var(--font-ui);
+  --ls-h2: 0;
+  --t-title: 500 16px/1.5 var(--font-ui);
+  --ls-title: 0.15px;
+  --t-body: 400 16px/1.5 var(--font-ui);
+  --ls-body: 0.5px;
+  --t-small: 400 14px/1.43 var(--font-ui);
+  --ls-small: 0.25px;
+  --t-label: 500 14px/1.43 var(--font-ui);
+  --ls-label: 0.1px;
+  /* space */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 40px;
+  --s-8: 48px;
+  /* radius */
+  --r-xs: 4px;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 28px;
+  --r-pill: 999px;
+  /* elevation */
+  --shadow-1: 0 1px 2px rgba(0,0,0,.3), 0 1px 3px 1px rgba(0,0,0,.15);
+  --shadow-2: 0 1px 2px rgba(0,0,0,.3), 0 2px 6px 2px rgba(0,0,0,.15);
+  --shadow-3: 0 4px 8px 3px rgba(0,0,0,.15), 0 1px 3px rgba(0,0,0,.3);
+  /* motion */
+  --dur-fast: 100ms;
+  --dur-base: 250ms;
+  --dur-slow: 500ms;
+  --ease: cubic-bezier(.2,0,0,1);
+}
