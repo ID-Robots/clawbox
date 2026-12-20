@@ -6612,7 +6612,7 @@ function reconcileAcceptanceChecks(): void {
       // No cleanup of this process watched it: its checkout goes only once
       // systemd confirms it held nothing that is still there.
       checkerCleanup.set(checker.id, cleanupConfirmedAtRecovery(checker));
-      trackSettleWork(settleAcceptanceChecker(checker, null), checker.id);
+      trackSettleWork(settleAcceptanceChecker(checker, null, true), checker.id);
       continue;
     }
     const finished = (a.chain ? loadRuns().find((r) => r.id === a.chain?.runId) : undefined) ?? origin;
@@ -13926,8 +13926,10 @@ async function continueAcceptanceChain(finished: CodingRun, review: "skipped" | 
  *   hook says stop: `gave_up` (`giveUpOnChecks`).
  *
  * Never throws: it is the settle path of the run it checked.
+ * `afterRestart`: the boot sweep replays it (reconcileAcceptanceChecks), so a
+ * fix round it hands back is one whose secret values went with the last server.
  */
-async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
+async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "pause" | null, afterRestart = false): Promise<void> {
   // Whether what it held is confirmed gone (cleanupRunResources, or the boot
   // sweep's cleanupConfirmedAtRecovery), taken whatever happens below. None is
   // no confirmation: the checkout stays.
@@ -14030,7 +14032,7 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
     a.state = "failed";
     pushProgress(origin, RUNNER_STEP.acceptanceFailed(failed.length, results.length));
     persist(true);
-    await decideFailedChecks(origin, finished, failed);
+    await decideFailedChecks(origin, finished, failed, afterRestart);
   } catch (err) {
     console.error(`[coding-agent] ${origin.id}: acceptance verdict failed:`, err instanceof Error ? err.message : err);
     // Never left "checking": the run is told nothing was decided, and the

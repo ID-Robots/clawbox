@@ -594,8 +594,8 @@ describe("a run reattached after a restart", () => {
 
 describe("a fix round for failed acceptance checks", () => {
   const CHECKS = [{ text: "the page says hi", evidence: "file" as const }];
-  /** installHarness's builder, and a checker: its turn `n` fails the check when `n` is in `fails`, else passes it. */
-  function installCheckingHarness(fails: number[]): void {
+  /** installHarness's builder (`extra` is shell it runs in the run's folder first), and a checker: its turn `n` fails the check when `n` is in `fails`, else passes it. */
+  function installCheckingHarness(fails: number[], extra = "true"): void {
     installHarness();
     const b = JSON.stringify(base);
     fs.writeFileSync(path.join(binDir, "claude-ds"), [
@@ -607,6 +607,7 @@ describe("a fix round for failed acceptance checks", () => {
       '  if [ -f "$B/checker-$N.jsonl" ]; then cat "$B/checker-$N.jsonl"; else cat "$B/checker.jsonl"; fi',
       "  exit 0",
       "fi",
+      extra,
       `printf '%s\\n' '${INIT}' '${RESULT}'`,
       "exit 0",
     ].join("\n"), { mode: 0o755 });
@@ -648,5 +649,65 @@ describe("a fix round for failed acceptance checks", () => {
     expectEverySectionAccountedFor(pack);
     expect(pack.custom).toMatchObject({ status: "missing", reason: "not taken: the web server restarted while the run was working" });
     expect(fs.readdirSync(evidenceDir(started.id)).filter((n) => n.startsWith("proof-file-"))).toEqual([]);
+  });
+
+  /**
+   * What the last server left when it went down before its checker's verdict
+   * reached the builder: the checker completed with a FAILED answer, the
+   * builder still `checking`, no complete pack. Then the box boots again.
+   */
+  async function restartBeforeTheVerdictArrived(runId: string): Promise<void> {
+    await lib._resetCodingAgentStateForTests();
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    const runs = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    const checker = runs.find((r) => r.acceptanceOf === runId);
+    expect(checker).toMatchObject({ status: "completed" });
+    fs.writeFileSync(runsFile, JSON.stringify(runs.map((r) => {
+      if (r === checker) return { ...r, resultText: `I ran the checks.\n${JSON.stringify({ checks: [{ id: "c1", result: "fail", evidence: "c1: fail" }] })}` };
+      if (r.id !== runId) return r;
+      const a = r.acceptance as Record<string, unknown>;
+      return { ...r, acceptance: { ...a, state: "checking", checkerRunId: checker!.id, results: [], checkedAt: null, fixRounds: 0, chain: { runId, review: "skipped" }, checkout: null } };
+    })));
+    fs.rmSync(boxPackFile(runId));
+    for (const name of fs.readdirSync(evidenceDir(runId))) if (name.startsWith("proof-")) fs.rmSync(path.join(evidenceDir(runId), name));
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+  }
+
+  it("started by the boot sweep's replay of a checker whose verdict never reached the builder, runs no proof command (CodeRabbit 4990957151)", async () => {
+    installCheckingHarness([]);
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner", acceptance: CHECKS });
+    expect((await completePack(started.id)).custom).toMatchObject({ status: "present", output: "proved here" });
+    await restartBeforeTheVerdictArrived(started.id);
+    const pack = await completePack(started.id);
+    // The replayed verdict failed the check, the fix round ran, and its checker passed it.
+    expect(lib.getRun(started.id)?.acceptance).toMatchObject({ state: "passed", fixRounds: 1 });
+    expectEverySectionAccountedFor(pack);
+    expect(pack.custom).toMatchObject({ status: "missing", reason: "not taken: the web server restarted while the run was working" });
+    expect(fs.readdirSync(evidenceDir(started.id)).filter((n) => n.startsWith("proof-file-"))).toEqual([]);
+  });
+
+  it("started by the boot sweep's replay of a checker whose verdict never reached the builder, takes no screenshots at the end of its chain (CodeRabbit 4990957151)", async () => {
+    const projects = path.join(base, "home", "Projects");
+    const repo = path.join(projects, "alpha");
+    fs.mkdirSync(repo, { recursive: true });
+    fs.writeFileSync(path.join(repo, "README.md"), "# alpha\n");
+    const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
+    git("init", "--quiet", "-b", "main");
+    git("add", "-A");
+    git("commit", "--quiet", "-m", "first");
+    writeConfig({ coding_agent_default_directory: projects });
+    installCheckingHarness([], "echo \"<h1>hi $RANDOM</h1>\" > \"$PWD/index.html\"; git add -A && git -c user.name=t -c user.email=t@example.com commit -qm 'add page'");
+    const started = await lib.startRun({ task: "build it", directory: "alpha", source: "owner", acceptance: CHECKS });
+    expect((await completePack(started.id)).screens).toMatchObject({ status: "present" });
+    expect(captureProofScreens).toHaveBeenCalledTimes(1);
+    await restartBeforeTheVerdictArrived(started.id);
+    const pack = await completePack(started.id);
+    expect(lib.getRun(started.id)?.acceptance).toMatchObject({ state: "passed", fixRounds: 1 });
+    expectEverySectionAccountedFor(pack);
+    expect(captureProofScreens).toHaveBeenCalledTimes(1);
+    expect(pack.screens).toMatchObject({ status: "missing", reason: "not taken: the web server restarted while the run was working" });
   });
 });
