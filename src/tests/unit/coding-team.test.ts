@@ -5934,6 +5934,8 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
       const [c1] = ofTask("reviewer", "t1");
       expect(c1).toMatchObject({ extraBrief: CHECKER_BRIEF, directory: "/home/clawbox/Projects/site/.clawbox/worktrees/review-t1-1", projectId: null });
       expect(c1).not.toHaveProperty("readOnly");
+      // A cloud worker's checker takes the reviewer role's provider.
+      expect(c1).not.toHaveProperty("provider");
       expect(String(c1.task)).toMatch(/^Acceptance check of run-00000002\. Check each of these against the finished work/);
       expect(String(c1.task)).toContain(`a throwaway checkout of the run's branch clawbox/${board.id}`);
       expect(done.log.filter((e) => e.type === "review").map((e) => e.message)[0]).toBe("Task t1 rejected: Acceptance checks failed (c2):");
@@ -5943,6 +5945,26 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
       // t2 holds no list: the rule, as today, and no checker.
       expect(done.tasks[1].review?.notes).toBe("Accepted by rule; the team's final review checks the merged result.");
       expect(done.finalReview).toMatchObject({ verdict: "accepted" });
+    });
+
+    it("starts a local worker's checker on the box's own engine, never the reviewer role's provider (round 6)", async () => {
+      const start = runner.startRun.getMockImplementation()!;
+      // The owner put the team's workers on the box's own engine.
+      runner.startRun.mockImplementation(async (input: Record<string, unknown>) => {
+        const run = await start(input as never);
+        if (roleOf(input) === "worker") Object.assign(run as object, { provider: "local" });
+        return run;
+      });
+      outcomes = [{ summary: CHECKED_PLAN({ parallelism: 1, review: "final", rationale: "" }) }, { summary: "index", filesTouched: ["index.html"] }, { summary: "app", filesTouched: ["app.js"] }];
+      reviews = [answer(null, [["pass", "ok"], ["pass", "<title>Site</title>"], ["pass", "ok"]])];
+      const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(done.status).toBe("done");
+      const { CHECKER_BRIEF } = await import("@/lib/coding-acceptance");
+      const [c1] = ofTask("reviewer", "t1");
+      expect(c1).toMatchObject({ extraBrief: CHECKER_BRIEF, provider: "local" });
+      // The team's final review is no checker: its role's provider, as before.
+      expect(starts.filter((s) => roleOf(s) === "reviewer" && s.extraBrief !== CHECKER_BRIEF).every((s) => !("provider" in s))).toBe(true);
     });
 
     it("writes no failed record for an attempt the owner stopped while the round hook was being asked", async () => {

@@ -3758,6 +3758,8 @@ async function reviewIn(
           effort: board.effort,
           ...machine,
           ...givenFiles(board),
+          // A local worker's checker stays local, as a local run's acceptance checker does: never the reviewer role's cloud provider.
+          ...(checker && opts.workerRunId && getRun(opts.workerRunId)?.provider === "local" ? { provider: "local" } : {}),
         });
       if (!resumeOf) placedAt = placed;
       if (placed.machine) remoteRuns.push(run.id);

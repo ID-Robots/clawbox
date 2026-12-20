@@ -1,0 +1,57 @@
+/* 18 Paper & Ink — ClawBox app style, served by the box at /fonts/app-styles/18-paper-ink/tokens.css */
+@font-face{font-family:"Caveat";src:url("/fonts/app-styles/caveat/Caveat-wght.woff2") format("woff2");font-weight:400 700;font-style:normal;font-display:swap}
+@font-face{font-family:"Lora";src:url("/fonts/app-styles/lora/Lora-wght.woff2") format("woff2");font-weight:400 700;font-style:normal;font-display:swap}
+@font-face{font-family:"Lora";src:url("/fonts/app-styles/lora/Lora-Italic-wght.woff2") format("woff2");font-weight:400 700;font-style:italic;font-display:swap}
+:root{
+  /* colour */
+  --bg: #e9e4d8;
+  --surface: #fbf8f0;
+  --surface-2: #f1ece0;
+  --text: #1e2740;
+  --muted: #55607a;
+  --accent: #1f3f9a;
+  --on-accent: #ffffff;
+  --margin: #d9534f;
+  --success: #1f3f9a;
+  --warning: #b54708;
+  --danger: #c0362c;
+  --rule: #dbe3f0;
+  --hatch: rgba(31,63,154,.35);
+  /* type */
+  --font-hand: "Caveat", "Comic Sans MS", cursive;
+  --font-serif: "Lora", Georgia, serif;
+  --t-display: 600 84px/1 var(--font-hand);
+  --ls-display: 0;
+  --t-h1: 700 54px/1 var(--font-hand);
+  --ls-h1: 0;
+  --t-h2: 700 32px/1 var(--font-hand);
+  --ls-h2: 0;
+  --t-body: 400 16px/32px var(--font-serif);
+  --ls-body: 0;
+  --t-small: 400 14px/1.4 var(--font-serif);
+  --ls-small: 0;
+  --t-note: 600 24px/1 var(--font-hand);
+  --ls-note: 0;
+  /* space */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 16px;
+  --s-4: 24px;
+  --s-5: 32px;
+  --s-6: 40px;
+  --s-7: 48px;
+  --s-8: 64px;
+  /* radius */
+  --r-sm: 4px;
+  --r-md: 255px 15px 225px 15px / 15px 225px 15px 255px;
+  --r-lg: 6px;
+  --r-pill: 999px;
+  /* elevation */
+  --shadow-1: 0 1px 0 rgba(0,0,0,.04), 0 24px 40px -24px rgba(60,50,30,.45);
+  --shadow-2: 2px 3px 0 rgba(30,39,64,.85);
+  /* motion */
+  --dur-fast: 120ms;
+  --dur-base: 220ms;
+  --dur-slow: 500ms;
+  --ease: cubic-bezier(.3,.8,.3,1);
+}

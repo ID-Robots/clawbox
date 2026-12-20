@@ -1,0 +1,10 @@
+/* ClawBox app styles: the page defaults every style shares. Goes right after a style's tokens.css; :where() keeps it at zero specificity, so the app's own CSS always wins. */
+:where(html){background:var(--bg);color:var(--text);font:var(--t-body);letter-spacing:var(--ls-body);-webkit-font-smoothing:antialiased}
+:where(body){margin:0}
+:where(*,*::before,*::after){box-sizing:border-box}
+:where(h1){font:var(--t-h1);letter-spacing:var(--ls-h1)}
+:where(h2){font:var(--t-h2);letter-spacing:var(--ls-h2)}
+:where(small){font:var(--t-small);letter-spacing:var(--ls-small)}
+:where(button,input,select,textarea){font:inherit;color:inherit;letter-spacing:inherit}
+:where(a){color:var(--accent)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}

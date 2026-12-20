@@ -1,0 +1,57 @@
+/* 10 Soft Clay — ClawBox app style, served by the box at /fonts/app-styles/10-soft-clay/tokens.css */
+@font-face{font-family:"Nunito";src:url("/fonts/app-styles/nunito/Nunito-wght.woff2") format("woff2");font-weight:200 1000;font-style:normal;font-display:swap}
+:root{
+  /* colour */
+  --bg: #e9edf4;
+  --surface: #eef1f7;
+  --text: #262b40;
+  --muted: #565d78;
+  --accent: #5b4ee0;
+  --on-accent: #ffffff;
+  --success: #1d8a5b;
+  --warning: #c2560f;
+  --danger: #cc3348;
+  --peach: #ffd2bf;
+  --mint: #c4efd9;
+  --sky: #cfe3ff;
+  --lilac: #e2d9ff;
+  --butter: #fff0b8;
+  --shade: rgba(150,163,190,.55);
+  --light: rgba(255,255,255,.95);
+  /* type */
+  --font-ui: "Nunito", system-ui, sans-serif;
+  --t-display: 800 58px/1 var(--font-ui);
+  --ls-display: -0.02em;
+  --t-h1: 800 34px/1.15 var(--font-ui);
+  --ls-h1: -0.02em;
+  --t-h2: 800 19px/1.25 var(--font-ui);
+  --ls-h2: -0.01em;
+  --t-body: 600 16px/1.45 var(--font-ui);
+  --ls-body: 0;
+  --t-small: 600 14px/1.4 var(--font-ui);
+  --ls-small: 0;
+  /* space */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 22px;
+  --s-6: 28px;
+  --s-7: 36px;
+  --s-8: 48px;
+  /* radius */
+  --r-sm: 14px;
+  --r-md: 20px;
+  --r-lg: 32px;
+  --r-pill: 999px;
+  /* elevation */
+  --shadow-raised: 10px 10px 24px rgba(150,163,190,.55), -10px -10px 24px rgba(255,255,255,.95), inset 1px 1px 1px rgba(255,255,255,.8);
+  --shadow-small: 5px 5px 12px rgba(150,163,190,.5), -5px -5px 12px rgba(255,255,255,.95);
+  --shadow-pressed: inset 5px 5px 10px rgba(150,163,190,.5), inset -5px -5px 10px rgba(255,255,255,.95);
+  --shadow-accent: 8px 8px 18px rgba(91,78,224,.35), -6px -6px 14px rgba(255,255,255,.9), inset 2px 2px 4px rgba(255,255,255,.35), inset -3px -3px 6px rgba(40,25,140,.35);
+  /* motion */
+  --dur-fast: 140ms;
+  --dur-base: 240ms;
+  --dur-slow: 500ms;
+  --ease: cubic-bezier(.34,1.4,.64,1);
+}

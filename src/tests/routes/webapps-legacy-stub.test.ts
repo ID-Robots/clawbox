@@ -250,3 +250,75 @@ describe("a registered server app's page", () => {
     expect(asWritten(await res.text())).toBe(app);
   });
 });
+
+// TASK-3482: an app style's CSS could carry a stub past LEGACY_STUB_MAX_BYTES,
+// and GET would then serve the redirect as an ordinary page.
+describe("a legacy stub sent with an app style", () => {
+  it("is refused, so GET still knows the stub for one", async () => {
+    // The kit is read from the install (src/lib/app-styles.ts); this checkout is one.
+    fs.symlinkSync(path.join(process.cwd(), "public"), path.join(root, "public"));
+    const free = await listen();
+    await free.close();
+    appProxy._resetListenerCacheForTests();
+    const stub = legacyStub(free.port).replace("</body>", `<!-- ${"x".repeat(3000)} --></body>`);
+    installApp("cool-game", "Cool Game", stub);
+    const { POST } = await import("@/app/setup-api/webapps/route");
+    const post = (body: object) => POST(new NextRequest(new URL("http://localhost/setup-api/webapps"), { method: "POST", body: JSON.stringify(body) }));
+
+    const update = await post({ appId: "cool-game", html: stub, style: "03-swiss-grid" });
+    expect((await get("cool-game")).status).toBe(502);
+    expect(update.status).toBe(400);
+    expect(fs.readFileSync(path.join(root, "data", "webapps", "cool-game", "index.html"), "utf8")).toBe(stub);
+    expect((await post({ appId: "new-game", name: "New Game", html: stub, style: "03-swiss-grid" })).status).toBe(400);
+    expect(fs.existsSync(path.join(root, "data", "webapps", "new-game"))).toBe(false);
+
+    // Nor does a stub inherit the style of the styled page it replaces.
+    const styled = await post({ appId: "old-game", name: "Old Game", html: "<!doctype html><h1>Old Game</h1>", style: "03-swiss-grid" });
+    expect(styled.status).toBe(200);
+    expect(fs.readFileSync(path.join(root, "data", "webapps", "old-game", "index.html"), "utf8")).toContain('data-clawbox-style="03-swiss-grid"');
+    expect((await post({ appId: "old-game", html: stub })).status).toBe(200);
+    expect((await get("old-game")).status).toBe(502);
+    expect(fs.readFileSync(path.join(root, "data", "webapps", "old-game", "index.html"), "utf8")).toBe(stub);
+  });
+
+  it("is only a page GET would read as a stub: one over the limit in bytes takes its style", async () => {
+    fs.symlinkSync(path.join(process.cwd(), "public"), path.join(root, "public"));
+    const free = await listen();
+    await free.close();
+    appProxy._resetListenerCacheForTests();
+    // Under the limit in characters, over it in UTF-8 bytes: GET serves it as a page.
+    const page = legacyStub(free.port).replace("</body>", `<p>${"я".repeat(2000)}</p></body>`);
+    expect(page.length).toBeLessThanOrEqual(4096);
+    expect(Buffer.byteLength(page, "utf-8")).toBeGreaterThan(4096);
+    const { POST } = await import("@/app/setup-api/webapps/route");
+    const res = await POST(new NextRequest(new URL("http://localhost/setup-api/webapps"), { method: "POST", body: JSON.stringify({ appId: "big-page", name: "Big Page", html: page, style: "03-swiss-grid" }) }));
+    expect(res.status).toBe(200);
+    expect(fs.readFileSync(path.join(root, "data", "webapps", "big-page", "index.html"), "utf8")).toContain('data-clawbox-style="03-swiss-grid"');
+  });
+
+  it("is asked of the page as it will be saved: a shorter style block that brings a redirect page to the limit is refused", async () => {
+    fs.symlinkSync(path.join(process.cwd(), "public"), path.join(root, "public"));
+    const free = await listen();
+    await free.close();
+    appProxy._resetListenerCacheForTests();
+    const { POST } = await import("@/app/setup-api/webapps/route");
+    const { injectAppStyle } = await import("@/lib/app-styles");
+    const post = (body: object) => POST(new NextRequest(new URL("http://localhost/setup-api/webapps"), { method: "POST", body: JSON.stringify(body) }));
+    expect((await post({ appId: "cross-game", name: "Cross Game", html: "<!doctype html><html><head><title>Cross Game</title></head><body></body></html>", style: "12-warm-organic" })).status).toBe(200);
+    const file = path.join(root, "data", "webapps", "cross-game", "index.html");
+    const saved = fs.readFileSync(file, "utf8");
+    // The whole page sent back with its old block still in it, now a redirect one byte over the limit.
+    let resend = saved.replace("</body>", `<script>location.replace(location.protocol+'//'+location.hostname+':${free.port}/');</script></body>`);
+    resend = resend.replace("</body>", `<!-- ${"x".repeat(4097 - Buffer.byteLength(resend, "utf-8") - 9)} --></body>`);
+    expect(Buffer.byteLength(resend, "utf-8")).toBe(4097);
+    expect(Buffer.byteLength(injectAppStyle(resend, "03-swiss-grid"), "utf-8")).toBeLessThanOrEqual(4096);
+
+    // POST and GET agree: no 200 publish followed by GET's 502.
+    const update = await post({ appId: "cross-game", html: resend, style: "03-swiss-grid" });
+    expect(update.status).toBe(400);
+    expect((await get("cross-game")).status).toBe(200);
+    expect(fs.readFileSync(file, "utf8")).toBe(saved);
+    expect((await post({ appId: "cross-new", name: "Cross New", html: resend, style: "03-swiss-grid" })).status).toBe(400);
+    expect(fs.existsSync(path.join(root, "data", "webapps", "cross-new"))).toBe(false);
+  });
+});

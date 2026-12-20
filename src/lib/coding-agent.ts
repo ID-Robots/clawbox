@@ -73,6 +73,7 @@ import path, { untraced } from "@/lib/runtime-path";
 import { CAPABILITY_DROP_ARGS, CAPABILITY_DROP_COMMAND, SETPRIV_PATH } from "@/lib/capability-drop";
 import { randomBytes } from "crypto";
 import { CONFIG_ROOT, DATA_DIR, get as configGet, getAll as configGetAll, set as configSet, setMany as configSetMany } from "@/lib/config-store";
+import { APP_STYLES, DEFAULT_APP_STYLE_ID } from "@/lib/app-styles";
 import { ARTIFACT_RUN_ID_RE, artifactsDir, ensureArtifactsDir, pruneArtifacts, removeArtifacts, writeRunReport, type PrunedArtifact } from "@/lib/coding-agent-artifacts";
 import {
   type InputRefusalCode,
@@ -183,7 +184,8 @@ import {
 // The local-only AI lock (TASK-2501), read by its stored value and FAILING
 // CLOSED, and the box's own engine a `local` run answers from (PR-E).
 import { cloudAiLockOn } from "@/lib/feature-engine";
-import { localCodingEngine } from "@/lib/local-anthropic-route";
+import { localCodingEngine, MIN_LOCAL_CODING_CONTEXT_TOKENS } from "@/lib/local-anthropic-route";
+import { raiseLlamaCppWindow, restoreLlamaCppWindow } from "@/lib/llamacpp";
 import { getLocalAiProxyRootUrl } from "@/lib/local-ai-proxy-url";
 import { getAnthropicConnection, verifyAnthropicKey, type AnthropicSource } from "@/lib/coding-anthropic";
 import {
@@ -4975,8 +4977,9 @@ async function readinessWith(token: unknown, faultRaw: unknown, defaultProvider:
     // round trip at most once a minute.
     probeSystemdRun(),
     // The box's own engine, for `local` (TASK-2501 PR-E): a store read, and
-    // for an Ollama model one `show` — no inference.
-    localCodingEngine(),
+    // for an Ollama model one `show` — no inference. As a run would use it: its
+    // llama.cpp window is raised for the run (TASK-3660 P7).
+    localCodingEngine({ forRun: true }),
   ]);
   const claudeInstalled = claudePath !== null;
   const capabilityDropAvailable = setprivPath !== null;
@@ -5255,7 +5258,7 @@ async function assertProviderReady(provider: CodingProvider): Promise<void> {
     throw Object.assign(new CodingAgentError("not_ready", lockedProviderRefusal(provider)), { code: CLOUD_AI_LOCKED_CODE });
   }
   if (runsOnLocalEngine(provider)) {
-    const engine = await localCodingEngine();
+    const engine = await localCodingEngine({ forRun: true });
     if (!engine.ok) throw new CodingAgentError("not_ready", engine.error);
     return;
   }
@@ -6864,6 +6867,8 @@ function reattach(run: CodingRun, tools: SpawnTools): void {
   // tail (`followStream`) is what moves the clock from now on.
   run.lastActivityAt = Date.now();
   const state = detachedState(run, tools, false);
+  // Held again by this server, which did not see it start (TASK-3660 P7).
+  if (runsOnLocalEngine(run.provider)) raiseLlamaCppWindow(run.id, MIN_LOCAL_CODING_CONTEXT_TOKENS);
   live.set(run.id, state);
   if (!unscrubbableChecker(run)) followStream(run, state);
   // What its hook handed over while no server was watching.
@@ -8257,6 +8262,8 @@ export interface RunArgsOptions { resumeSessionId?: string | null; maxTurns?: nu
   visual?: boolean;
   /** The task talks about a pull request — the lean brief's auto-merge sentence. */
   pullRequestMentioned?: boolean;
+  /** The run builds something on screen — the ClawBox app styles brief (appStylesBrief). */
+  appStyles?: boolean;
   /**
    * The MCP servers the run's project opted into (src/lib/project-mcp-servers.ts).
    * Omitted — every run whose project ticked nothing — is today's argv, byte
@@ -8316,6 +8323,24 @@ export function worktreeCopyBrief(appId: string): string {
   return `This folder is a temporary copy of the project "${appId}" (a git worktree). CLAWBOX_APP_ID=${appId} is set for everything you run here, and node_modules holds the project's own packages as real files, so the project's checks run in THIS folder without installing again. Code that takes the app's /apps/${appId}/ path from a folder's name must read CLAWBOX_APP_ID first: where a check fails here only because of this folder's name, that line is the defect — fix it rather than copying the project into another folder, whatever an earlier run's note says.`;
 }
 
+/**
+ * What a run that builds an app is told about the ClawBox app styles
+ * (public/fonts/app-styles/, src/lib/app-styles.ts): every app the box makes
+ * comes out in one of them. Over HTTP, because a run may not read the
+ * checkout the kit sits in; the box serves the tree without a session.
+ */
+export function appStylesBrief(origin = `http://127.0.0.1:${process.env.PORT || "80"}`): string {
+  return `When this run builds a new app, site, page or dashboard, it uses one of the 20 ClawBox app styles (an existing one keeps its own look unless the task asks for a style): the one the task names, otherwise the one that fits the app (${DEFAULT_APP_STYLE_ID} when nothing else does). The box serves the kit at ${origin}/fonts/app-styles/ (fetch it with curl): styles.json lists the styles (id, name, feel, fits), <id>/tokens.css holds a style's @font-face rules and CSS variables, base.css the shared page defaults, and <id>/style.md the style's rules. Start the app's CSS with that tokens.css and base.css, keep their font URLs (/fonts/app-styles/…, served by the box, offline), write the rest with the style's variables and follow its style.md; no other fonts, no CDN, no WebGL, no endless animation. An app that will be hosted outside the box copies the font files it uses (and their OFL.txt) from the kit into the project and points the @font-face rules at those copies. Say in your result which style the app is in.`;
+}
+
+/**
+ * A task that names a kit style ("Make a Swiss Grid pomodoro timer", "in
+ * 16-playful-pop") is building something on screen even when it says neither
+ * "app" nor a visual word, so its run gets appStylesBrief too. Each name with
+ * space, "-" or "&" between its words: its slug and id match as well.
+ */
+const APP_STYLE_NAMED_RE = new RegExp(`\\b(?:${APP_STYLES.map((s) => s.name.split(/[^A-Za-z0-9]+/).filter(Boolean).join("[\\s&-]+")).join("|")})\\b`, "i");
+
 export function buildRunSystemPrompt(opts: RunArgsOptions): string {
   const visual = runHoldsVisualTools(opts.visual);
   // Not a checker's: what it says about fixing the copy is the builder's to act on.
@@ -8355,6 +8380,8 @@ export function buildRunSystemPrompt(opts: RunArgsOptions): string {
     // A run held to acceptance checks opens none itself: the device opens it
     // once the checks pass, so a run that gives up on them leaves none open.
     ...(opts.draftPullRequests && !opts.readOnly ? [opts.acceptance ? PR_AFTER_CHECKS_BRIEF : PR_DRAFT_BRIEF] : []),
+    // A run that builds an app: the ClawBox app styles it has to use.
+    ...(opts.appStyles && !opts.readOnly ? [appStylesBrief()] : []),
     // The run's share of the CPU (src/lib/coding-run-cpu.ts). Not for a
     // read-only run: it runs nothing but read-only git, so no build to cap.
     ...(typeof opts.cpuBudget === "number" && opts.cpuBudget >= 1 && !opts.readOnly ? [cpuBudgetBrief(opts.cpuBudget)] : []),
@@ -13731,6 +13758,10 @@ async function maybeStartAcceptanceCheck(finished: CodingRun, ended: "stop" | "p
       source: origin.source,
       acceptanceOf: origin.id,
       modelRole: "reviewer",
+      // A run on the box's own engine is checked there too, never on the
+      // reviewer role's cloud provider: an engine that cannot start it leaves
+      // the checks not checked (the catch below).
+      ...(origin.provider === "local" ? { provider: "local" } : {}),
       extraBrief: CHECKER_BRIEF,
     });
     a.checkerRunId = checker.id;
@@ -15165,6 +15196,8 @@ export async function armAnthropicAccounts(): Promise<void> {
 }
 
 function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): void {
+  // The engine's window is the box's own again (TASK-3660 P7); a respawn below raises it once more.
+  restoreLlamaCppWindow(run.id);
   // The process is gone and its hook with it: what the hook handed over is
   // recorded, the rest is queued again for the next start (settleRunInbox),
   // and the inbox goes — a respawn makes a fresh one.
@@ -16202,7 +16235,7 @@ function spawnRun(
         readOnlyTools: mcpPlan.readOnlyTools,
       }
     : null;
-  const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, runNotes, lessonChannel: !run.readOnly && !run.acceptanceOf && runNotesHaveRoom(projectNotes), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp, acceptance: acceptanceBriefOf(run), noEdits: run.acceptanceOf !== null };
+  const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, runNotes, lessonChannel: !run.readOnly && !run.acceptanceOf && runNotesHaveRoom(projectNotes), appStyles: run.visual === true || /\bapps?\b/i.test(run.task) || APP_STYLE_NAMED_RE.test(run.task), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp, acceptance: acceptanceBriefOf(run), noEdits: run.acceptanceOf !== null };
   if (codex) writeCodexRules(run.id);
   // On a machine: the run's own argv as it makes sense there, behind ssh.
   const remoteSsh = remote ? remoteSpawnCommand(run.id, remoteRunArgs(runArgs)) : null;
@@ -16402,6 +16435,10 @@ function spawnRun(
     stderr: "",
   };
   state.timeout.unref();
+  // A run on the box's own engine holds llama.cpp at the window Claude Code
+  // needs, for its length (TASK-3660 P7): the next request to the engine
+  // restarts the server at it. finishRun puts the box's own window back.
+  if (runsOnLocalEngine(run.provider)) raiseLlamaCppWindow(run.id, MIN_LOCAL_CODING_CONTEXT_TOKENS);
   live.set(run.id, state);
   // Recorded now rather than derived at settle: by then the child object is the
   // only thing that still knows the group, and a leftover server has to be
@@ -17378,7 +17415,10 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       // A reading role's step cap (ROLE_DEFAULTS.turnsCap): the safety net
       // (DEFAULT_MAX_TURNS) is sized for the worker that writes.
       settings.maxTurns = roleMaxTurns(modelRole, settings.maxTurns);
-      if (!inherited) {
+      // The acceptance checker of a run on the box's own engine keeps the
+      // `local` it was started on (maybeStartAcceptanceCheck), a team's
+      // checker of a worker there too (reviewIn in coding-team.ts).
+      if (!inherited && !((typeof input.acceptanceOf === "string" || input.team) && input.provider === "local")) {
         settings.provider = role.provider;
         settings.model = role.model;
       }
@@ -17412,6 +17452,8 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       settings.generateAudio = false;
       settings.reviewPass = false;
     }
+    // Nor does a run on the box's own engine (noCloudMediaOnLocalEngine).
+    noCloudMediaOnLocalEngine(settings.provider, settings);
     const run = newRunRecord({
       ...(queuedRunId ? { id: queuedRunId } : announcedId ? { id: announcedId } : {}),
       task,
@@ -18648,6 +18690,9 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     // on a running record and, worse, survive into the run's next settle.
     run.pauseReason = null;
     run.lastActivityAt = Date.now();
+    // A run on the box's own engine draws and speaks nothing, resumed too (round 7): a record kept
+    // from before that rule (noCloudMediaOnLocalEngine) may still say it does.
+    if (runsOnLocalEngine(run.provider)) run.media = { images: false, audio: false };
     // The owner's own go at the deliverable, on the record like every other.
     // The gate judges it when it settles, exactly as it judged the first turn.
     // A run that gave up with no pull request ever opened gets the step back, so
@@ -18760,6 +18805,17 @@ export function startDraftRun(id: string): Promise<CodingRun> {
   return singleFlight(id, () => startDraftRunOnce(id));
 }
 
+/**
+ * A run on the box's own engine draws and speaks nothing (TASK-3660 P7): pictures, clips and the
+ * project's icon are drawn by ClawBox AI's cloud, and such a run's words stay on the box, as under
+ * the local-only AI lock. Every start applies it: startRun and a draft's start.
+ */
+function noCloudMediaOnLocalEngine(provider: CodingProvider, settings: { generateImages: boolean; generateAudio: boolean }): void {
+  if (!runsOnLocalEngine(provider)) return;
+  settings.generateImages = false;
+  settings.generateAudio = false;
+}
+
 async function startDraftRunOnce(id: string): Promise<CodingRun> {
   const run = loadRuns().find((r) => r.id === id);
   if (!run) throw new CodingAgentError("not_found", "There is no coding run with that id.");
@@ -18809,6 +18865,7 @@ async function startDraftRunOnce(id: string): Promise<CodingRun> {
     // The owner's effort, as the draft's provider runs it — before it is
     // recorded and before spawnOrSettle builds the arguments from it.
     settings.effort = effortOnProvider(run.provider, settings.effort);
+    noCloudMediaOnLocalEngine(run.provider, settings);
     run.effort = settings.effort;
     run.maxTurns = settings.maxTurns;
     run.media = { images: settings.generateImages, audio: settings.generateAudio };
