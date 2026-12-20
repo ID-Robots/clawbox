@@ -193,6 +193,36 @@ describe("AgentSpendCard", () => {
     }
   });
 
+  it("does not let an earlier save's late answer undo a later save's caps", async () => {
+    const answers: Array<(r: Response) => void> = [];
+    const both = { main: { ...CAPS.caps.main, dailyUsd: 2 }, coder: { dailyUsd: 3, monthlyUsd: null, dailyCredits: null, monthlyCredits: null } };
+    let saved = false;
+    const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") return new Promise<Response>((resolve) => { answers.push(resolve); });
+      if (url === "/setup-api/ai-models/spend-caps" && saved) return new Response(JSON.stringify({ ...CAPS, caps: both, checks: {} }));
+      return base(url, init);
+    });
+    render(<AgentSpendCard />);
+    const main = await screen.findByTestId("agent-spend-caps-main");
+    const coder = screen.getByTestId("agent-spend-caps-coder");
+    fireEvent.change(within(main).getByTestId("agent-spend-cap-dailyUsd"), { target: { value: "2" } });
+    fireEvent.click(within(main).getByRole("button", { name: "Save caps" }));
+    fireEvent.change(within(coder).getByTestId("agent-spend-cap-dailyUsd"), { target: { value: "3" } });
+    fireEvent.click(within(coder).getByRole("button", { name: "Save caps" }));
+    await waitFor(() => expect(answers).toHaveLength(2));
+    saved = true;
+    // The later save answers first, with both caps; the earlier one answers last,
+    // with the map it read before the later save was written.
+    answers[1](new Response(JSON.stringify({ ...CAPS, caps: both, checks: {} })));
+    await waitFor(() => expect(within(coder).getByRole("status")).toHaveTextContent("Caps saved."));
+    answers[0](new Response(JSON.stringify({ ...CAPS, caps: { main: both.main }, checks: {} })));
+    await waitFor(() => expect(within(main).getByRole("status")).toHaveTextContent("Caps saved."));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(within(coder).getByTestId("agent-spend-cap-dailyUsd")).toHaveValue(3);
+    expect(within(main).getByTestId("agent-spend-cap-dailyUsd")).toHaveValue(2);
+  });
+
   it("names the runtime whose agents it shows", async () => {
     render(<AgentSpendCard />);
     const line = await screen.findByTestId("agent-spend-runtime");

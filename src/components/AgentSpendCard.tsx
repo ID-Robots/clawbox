@@ -32,7 +32,10 @@ type CapsResponse = { runtime: SpendRuntime; caps: Record<string, AgentCaps>; ch
  * A save's answer, handed to the card with the runtime its editor showed;
  * false when it is not shown as that runtime's caps (see AgentSpendCard).
  */
-type OnCapsSaved = (agentId: string, next: CapsResponse, editedOn: SpendRuntime, editorMounted: boolean) => boolean;
+type OnCapsSaved = (agentId: string, next: CapsResponse, editedOn: SpendRuntime, editorMounted: boolean, sent: number) => boolean;
+
+/** Numbers each save as it is sent, so the card can tell an answer older than one it already applied. */
+let savesSent = 0;
 
 const RUNTIME_LABEL: Record<SpendRuntime, string> = { openclaw: "OpenClaw", hermes: "Hermes" };
 
@@ -150,6 +153,7 @@ function CapsEditor({ agentId, runtime, caps, checks, onSaved, t }: {
       next[f] = n;
     }
     setStatus({ kind: "saving" });
+    const sent = ++savesSent;
     try {
       const res = await fetch("/setup-api/ai-models/spend-caps", {
         method: "PUT",
@@ -163,7 +167,7 @@ function CapsEditor({ agentId, runtime, caps, checks, onSaved, t }: {
       }
       // The card checks it against the runtime shown when the save started AND
       // the one it shows now: the runtime may have changed while it ran.
-      if (!onSaved(agentId, { runtime: body.runtime, caps: body.caps, checks: body.checks ?? {} }, runtime, mounted.current)) {
+      if (!onSaved(agentId, { runtime: body.runtime, caps: body.caps, checks: body.checks ?? {} }, runtime, mounted.current, sent)) {
         setStatus({ kind: "error", text: t("agentSpend.runtimeMismatch", { saved: RUNTIME_LABEL[body.runtime] ?? body.runtime, shown: RUNTIME_LABEL[runtime] }) });
         return;
       }
@@ -307,6 +311,8 @@ export default function AgentSpendCard() {
   const shownRuntime = useRef<SpendRuntime | null>(null);
   // The runtime of the caps the card holds: an editor shows only while it is the shown runtime too.
   const capsRuntime = useRef<SpendRuntime | null>(null);
+  // The latest-sent save whose answer the card applied: an earlier one's answer may predate it.
+  const appliedSave = useRef(0);
   // A save that ended after the card moved to another runtime: its editor is gone, so the card says where it went.
   const [savedAfterSwitch, setSavedAfterSwitch] = useState<{ agentId: string; edited: SpendRuntime; saved: SpendRuntime; shown: SpendRuntime } | null>(null);
 
@@ -322,7 +328,7 @@ export default function AgentSpendCard() {
       })
       .catch(() => {});
   }, []);
-  const onCapsSaved = useCallback<OnCapsSaved>((agentId, next, editedOn, editorMounted) => {
+  const onCapsSaved = useCallback<OnCapsSaved>((agentId, next, editedOn, editorMounted, sent) => {
     const shown = shownRuntime.current;
     const held = capsRuntime.current;
     const editorOnScreen = editorMounted && shown === editedOn && held === editedOn;
@@ -330,10 +336,13 @@ export default function AgentSpendCard() {
     // went to: one of them can answer that runtime's caps from before it.
     capsGen.current += 1;
     // What the box holds now for the runtime on screen, whichever editor sent it.
-    if (next.runtime === shown) {
+    if (next.runtime === shown && sent > appliedSave.current) {
+      appliedSave.current = sent;
       capsRuntime.current = next.runtime;
       setCaps(next);
     } else {
+      // Or a save sent later is already applied and this answer may be from
+      // before it: the box's caps now, not this older map.
       // A read the bump outdated may have been the one bringing the shown
       // runtime's caps: read again now, not at the next poll.
       loadCaps();
