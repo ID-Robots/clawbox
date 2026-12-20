@@ -237,6 +237,37 @@ describe("answering", () => {
     expect(engine.resumeRun).toHaveBeenCalledWith(RUN);
   });
 
+  it("still refuses a run's token when the run token file is rotated between the session check and the answer (TASK-3780)", async () => {
+    const { ensureMcpRunTokenFile } = await import("@/lib/mcp-token");
+    const file = ensureMcpRunTokenFile();
+    const oldToken = fs.readFileSync(file, "utf8").trim();
+    engine.getRun.mockReturnValue({ id: RUN, source: "agent", status: "gave_up" });
+    const entry = openDeliverable();
+    for (const body of [{ id: entry.id, choice: "tryAgain", userAsked: true }, { id: entry.id, choice: "leave", userAsked: true }]) {
+      fs.writeFileSync(`${file}.rotate`, oldToken, { mode: 0o600 });
+      fs.renameSync(`${file}.rotate`, file);
+      const req = new Request("http://localhost/setup-api/coding-agent/decisions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", host: "localhost", Authorization: `Bearer ${oldToken}` },
+        body: JSON.stringify(body),
+      });
+      // The session check has passed the old token by the time the body is
+      // read: rotate the file there, whole, as a new mint would.
+      const readBody = req.json.bind(req);
+      req.json = async () => {
+        fs.writeFileSync(`${file}.rotate`, "f".repeat(64), { mode: 0o600 });
+        fs.renameSync(`${file}.rotate`, file);
+        return readBody();
+      };
+      const res = await route.POST(req);
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe("owner_only");
+      expect(fs.readFileSync(file, "utf8")).not.toBe(oldToken);
+    }
+    expect(engine.resumeRun).not.toHaveBeenCalled();
+    expect(store.getDecision(entry.id)?.status).toBe("open");
+  });
+
   it("answers a signed-in user who is not the owner 403 owner_only, and runs nothing", async () => {
     const entry = openDeliverable();
     const res = await route.POST(new Request("http://localhost/setup-api/coding-agent/decisions", {

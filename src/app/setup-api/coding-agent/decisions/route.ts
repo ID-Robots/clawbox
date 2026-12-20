@@ -3,7 +3,7 @@ import { getRun } from "@/lib/coding-agent";
 import { DecisionError, answerDecision, getDecision, listDecisions } from "@/lib/coding-decisions";
 import type { DecisionEntry } from "@/lib/coding-decision-state";
 import { loadBoard } from "@/lib/coding-team-board";
-import { isMcpRunBearer } from "@/lib/mcp-token";
+import { verifyAssistantMcpBearer } from "@/lib/mcp-token";
 import { personSession } from "@/lib/owner-session";
 import { ownerOnlyResponse, requireSession } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -79,7 +79,7 @@ function agentStarted(entry: DecisionEntry): boolean {
  * the assistant — answers only with `userAsked: true`, its word that the owner
  * told it to, and is recorded as the assistant. A coding run holds a token of
  * its own (mcp-token.ts) and answers nothing here, with that word or without
- * it (403 `owner_only`). That word is not consent, so on work the OWNER
+ * it (403 `owner_only`): a bearer is let in only when it IS the assistant's. That word is not consent, so on work the OWNER
  * started the bearer may only `reply` or `leave`: a merge, a resume, a reopen or a fix round
  * there is the owner's own — the app, the desktop card or their Telegram tap
  * (403 `owner_only`). A cookie write must come from this box's own pages (403
@@ -105,9 +105,12 @@ export async function POST(request: Request) {
 
   const person = await personSession(request);
   if (person && !person.isOwner) return ownerOnlyResponse();
-  if (!person && isMcpRunBearer(request.headers.get("authorization"))) {
+  // Allow-listed: without the owner's session only the ASSISTANT's bearer goes
+  // on. A coding run's token is refused even if its file is rotated between
+  // the session check and this one.
+  if (!person && !verifyAssistantMcpBearer(request.headers.get("authorization"))) {
     return NextResponse.json(
-      { error: "A coding run cannot answer a decision: only the owner answers one, or the assistant when the owner told it to.", code: "owner_only" },
+      { error: "Only the owner answers a decision, or the assistant when the owner told it to: a coding run cannot answer one.", code: "owner_only" },
       { status: 403 },
     );
   }
