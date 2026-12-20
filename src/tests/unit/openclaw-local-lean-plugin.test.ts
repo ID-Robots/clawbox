@@ -9,18 +9,22 @@
  */
 import fs from "fs";
 import path from "path";
-import { describe, expect, it } from "vitest";
+import os from "os";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import crypto from "crypto";
 import plugin from "../../../scripts/openclaw-plugins/clawbox-local-lean/index.mjs";
 import {
   detectLanguage,
   isLeanTurn,
   LEAN_TOOLS,
   codingOffered,
+  codingRunTask,
   leanSystemPrompt,
   LOCAL_PROVIDER,
   promptBuild,
   toolSearchEnabled,
   turnProvider,
+  withTurnNote,
 } from "../../../scripts/openclaw-plugins/clawbox-local-lean/local-lean.mjs";
 
 const LOCAL_PRIMARY = { agents: { defaults: { model: { primary: "llamacpp/gemma4-e2b-it-q4_0" } } } };
@@ -114,9 +118,9 @@ describe("the prompt build answer", () => {
     expect(direct).toContain('call clawbox__coding_agent_status with {"run_id": ');
     expect(direct).not.toContain("code_project_init");
     // Any provider the owner has connected, named only when the user names one —
-    // never the box's own engine, which is this model.
+    // and the box's own engine when the user wants the work kept on the box (TASK-3660 P7).
     for (const provider of ['"anthropic"', '"openai"', '"clawbox-ai"']) expect(direct).toContain(provider);
-    expect(direct).not.toContain('"local"');
+    expect(direct).toContain('If it must stay on this box (private, local), add "provider": "local"');
     expect(leanSystemPrompt({ coding: true, language: "bg", workspaceDir: "/home/clawbox/.openclaw/workspace" }).length).toBeLessThan(2_000);
   });
 
@@ -215,7 +219,8 @@ describe("telling one message's language", () => {
 describe("the plugin as the gateway loads it", () => {
   it("registers one before_prompt_build hook that answers for local turns only", async () => {
     const handlers = registered();
-    expect(Object.keys(handlers)).toEqual(["before_prompt_build"]);
+    // And two that note which model calls the Coding Agent's run tool (TASK-3660 P2).
+    expect(Object.keys(handlers)).toEqual(["before_prompt_build", "before_tool_call"]);
     const local = await handlers.before_prompt_build({ prompt: "hi" }, { modelProviderId: "llamacpp" }) as { systemPrompt?: string };
     expect(local?.systemPrompt).toBeTruthy();
     await expect(Promise.resolve(handlers.before_prompt_build({ prompt: "hi" }, { modelProviderId: "deepseek" }))).resolves.toBeUndefined();
@@ -261,6 +266,96 @@ describe("the plugin as the gateway loads it", () => {
     for (const file of fs.readdirSync(path.resolve(process.cwd(), "scripts/openclaw-plugins/clawbox-local-lean"))) {
       expect(script).toContain(`"$CLAWBOX_LOCAL_LEAN_SRC/${file}"`);
     }
+  });
+});
+
+describe("which model calls the Coding Agent's run tool (TASK-3660 P2)", () => {
+  const TASK = "Make report.html from employees.csv";
+  let root = "";
+  let restoreRoot: string | undefined;
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "lean-turns-"));
+    restoreRoot = process.env.CLAWBOX_ROOT;
+    process.env.CLAWBOX_ROOT = root;
+  });
+  afterEach(() => {
+    if (restoreRoot === undefined) delete process.env.CLAWBOX_ROOT;
+    else process.env.CLAWBOX_ROOT = restoreRoot;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  // The name the run route reads (turnNoteName, held to this in local-handoff.test.ts), then the call's own id.
+  const stem = `${crypto.createHash("sha256").update(TASK).digest("hex").slice(0, 32)}.`;
+  const names = () => fs.readdirSync(path.join(root, "data", "handoff-turns")).filter((n) => n.startsWith(stem));
+  const note = () => {
+    const [name, ...more] = names();
+    expect(more, "one note per call").toEqual([]);
+    expect(name).toMatch(/^[0-9a-f]{32}\.[0-9a-f]{16}\.json$/);
+    return JSON.parse(fs.readFileSync(path.join(root, "data", "handoff-turns", name), "utf-8")) as { local: boolean };
+  };
+
+  it("reads the run tool's task called directly or through Tool Search, and nothing else", () => {
+    expect(codingRunTask("clawbox__coding_agent_run", { task: TASK })).toBe(TASK);
+    expect(codingRunTask("dispatch_action", { id: "clawbox__coding_agent_run", task: TASK })).toBe(TASK);
+    expect(codingRunTask("tool_call", { id: "clawbox__coding_agent_run", args: { task: TASK } })).toBe(TASK);
+    expect(codingRunTask("dispatch_action", { id: "clawbox__webapp_create", task: TASK })).toBeNull();
+    expect(codingRunTask("clawbox__coding_agent_status", { task: TASK })).toBeNull();
+  });
+
+  it("notes a cloud fallback attempt on a box whose chat is the local model as a cloud call", async () => {
+    const handlers = registered(LOCAL_PRIMARY);
+    await handlers.before_prompt_build({ prompt: "hi" }, { runId: "r1", modelProviderId: "llamacpp" });
+    // The local attempt failed; the fallback's attempt names the cloud provider.
+    await handlers.before_prompt_build({ prompt: "hi" }, { runId: "r1", modelProviderId: "deepseek" });
+    const answer = await handlers.before_tool_call({ toolName: "clawbox__coding_agent_run", params: { task: TASK }, runId: "r1" }, { runId: "r1" });
+    expect(note()).toMatchObject({ local: false });
+    // The call carries its own note's id, which the run route takes the note by.
+    expect(answer).toEqual({ params: { task: TASK, turn_note: names()[0].split(".")[1] } });
+    // Another call of the same task writes a note of its own, never over this one.
+    await handlers.before_tool_call({ toolName: "clawbox__coding_agent_run", params: { task: TASK }, runId: "r1" }, { runId: "r1" });
+    expect(names()).toHaveLength(2);
+  });
+
+  it("notes an agent's own llama.cpp model under a cloud default as a local call", async () => {
+    const config = { agents: { defaults: { model: { primary: "deepseek/deepseek-v4-flash" } }, entries: { helper: { model: "llamacpp/gemma4-e2b-it-q4_0" } } } };
+    const handlers = registered(config);
+    // From the attempt itself, and from the agent's own model when no attempt was seen.
+    await handlers.before_prompt_build({ prompt: "hi" }, { runId: "r2", agentId: "helper", modelProviderId: "llamacpp" });
+    await handlers.before_tool_call({ toolName: "dispatch_action", params: { id: "clawbox__coding_agent_run", task: TASK } }, { runId: "r2", agentId: "helper" });
+    expect(note()).toMatchObject({ local: true });
+    fs.rmSync(path.join(root, "data"), { recursive: true });
+    await handlers.before_tool_call({ toolName: "clawbox__coding_agent_run", params: { task: TASK } }, { runId: "unseen", agentId: "helper" });
+    expect(note()).toMatchObject({ local: true });
+  });
+
+  it("sets the note's id in the call over the model's own, where the call carries its task (round 6)", async () => {
+    const handlers = registered(LOCAL_PRIMARY);
+    await handlers.before_prompt_build({ prompt: "hi" }, { runId: "r3", modelProviderId: "llamacpp" });
+    // The model wrote an id of its own (another call's, seen earlier): replaced by this call's.
+    const direct = await handlers.before_tool_call({ toolName: "clawbox__coding_agent_run", params: { task: TASK, turn_note: "8899aabbccddeeff" } }, { runId: "r3" });
+    const [first] = names();
+    expect(direct).toEqual({ params: { task: TASK, turn_note: first.split(".")[1] } });
+    expect(first.split(".")[1]).not.toBe("8899aabbccddeeff");
+    // Through Tool Search's dispatcher, beside the task under `args`.
+    const nested = await handlers.before_tool_call({ toolName: "tool_call", params: { id: "clawbox__coding_agent_run", args: { task: TASK, turn_note: "8899aabbccddeeff" } } }, { runId: "r3" });
+    const second = names().find((n) => n !== first)!;
+    expect(nested).toEqual({ params: { id: "clawbox__coding_agent_run", turn_note: second.split(".")[1], args: { task: TASK, turn_note: second.split(".")[1] } } });
+    // A model id beside the task's other place is replaced too.
+    expect(withTurnNote("dispatch_action", { id: "clawbox__coding_agent_run", task: TASK, args: { turn_note: "8899aabbccddeeff" } }, "0011223344556677"))
+      .toEqual({ id: "clawbox__coding_agent_run", task: TASK, turn_note: "0011223344556677", args: { turn_note: "0011223344556677" } });
+    expect(withTurnNote("clawbox__webapp_create", { task: TASK }, "0011223344556677")).toBeNull();
+  });
+
+  it("never holds up a call, notes nothing for other tools, and an unwritten note leaves the call an id with no note", async () => {
+    const handlers = registered(LOCAL_PRIMARY);
+    process.env.CLAWBOX_ROOT = path.join(root, "file");
+    fs.writeFileSync(path.join(root, "file"), "not a folder");
+    // The model's own id never survives: the call carries a fresh one, under which no note exists.
+    const answer = (await handlers.before_tool_call({ toolName: "clawbox__coding_agent_run", params: { task: TASK, turn_note: "8899aabbccddeeff" } }, {})) as { params: { turn_note: string } };
+    expect(answer).toEqual({ params: { task: TASK, turn_note: expect.stringMatching(/^[0-9a-f]{16}$/) } });
+    expect(answer.params.turn_note).not.toBe("8899aabbccddeeff");
+    process.env.CLAWBOX_ROOT = root;
+    expect(await handlers.before_tool_call({ toolName: "clawbox__webapp_create", params: { task: TASK } }, {})).toBeUndefined();
+    expect(fs.existsSync(path.join(root, "data"))).toBe(false);
   });
 });
 

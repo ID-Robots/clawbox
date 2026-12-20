@@ -252,6 +252,16 @@ const DECISION_ID_DESCRIPTION = "An open decision, e.g. \"dec-k3x9q2ab\" — ONL
 
 const RUN_RULES: ErrorRule[] = [
   OWNER_STOPPED_RULE,
+  // A turn on the on-device model handing a folder that holds files to a cloud
+  // model (TASK-3660): nothing started, and only the owner's answer on the
+  // desktop card starts it — nothing the assistant sends can.
+  {
+    status: 409,
+    match: /"code":\s*"owner_confirm"/,
+    code: "CONFLICT",
+    message: "It has NOT started: the owner must first answer on the ClawBox desktop whether this folder's files may go to a cloud model.",
+    next: "Do not retry and do not start it another way. Tell the user it has not started and waits for the owner's answer on the card (Send to the cloud, No, or Do it locally), and stop.",
+  },
   {
     status: 409,
     match: /"kind":\s*"disabled"/,
@@ -1675,12 +1685,13 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       ),
       fix_ci: zBool(false, "With resume_run_id: fix that run's FAILED pull-request checks; the box appends what failed to the task."),
       user_asked_again: zBool(false, USER_ASKED_AGAIN_DESCRIPTION),
+      turn_note: zOptText(32, "Leave out: set by the box."),
     },
     { editions: ["openclaw", "hermes"], readOnly: false, openWorld: true, maxChars: 3_000 },
-    async ({ task, project_id, directory, resume_run_id, provider, model, effort, deliverable_files, input_files, base_branch, acceptance, fix_ci, user_asked_again }: {
+    async ({ task, project_id, directory, resume_run_id, provider, model, effort, deliverable_files, input_files, base_branch, acceptance, fix_ci, user_asked_again, turn_note }: {
       task: string; project_id?: string; directory?: string; resume_run_id?: string;
       provider?: string; model?: string; effort?: string; deliverable_files?: string;
-      input_files?: string; base_branch?: string; acceptance?: string; fix_ci?: boolean; user_asked_again?: boolean;
+      input_files?: string; base_branch?: string; acceptance?: string; fix_ci?: boolean; user_asked_again?: boolean; turn_note?: string;
     }) => {
       if (fix_ci === true && !resume_run_id) {
         throw new ToolError("BAD_ARGUMENT", "fix_ci continues the run whose pull request failed its checks.", "Pass that run's id as resume_run_id with fix_ci.");
@@ -1723,6 +1734,8 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       if (resume_run_id) body.resumeRunId = resume_run_id;
       if (fix_ci === true) body.fixCi = true;
       if (user_asked_again === true) body.userAskedAgain = true;
+      // This call's own note id (TASK-3660 P2): the chat runtime's lean plugin sets it over the model's; the route takes only that note.
+      if (turn_note) body.turnNote = turn_note;
       // Only what the caller actually named travels: sending the resolved
       // default would override the owner's stored choice with this process's
       // idea of it, and silently move a run to another account.

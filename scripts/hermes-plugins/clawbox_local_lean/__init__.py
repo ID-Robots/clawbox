@@ -43,9 +43,12 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import secrets
+import time
 from pathlib import Path
 
-from .local_lean import bridge_deferred_calls, is_lean_request, lean_request
+from .local_lean import bridge_deferred_calls, coding_runs, is_lean_request, is_local_model, lean_request, turn_note
 
 logger = logging.getLogger(__name__)
 
@@ -72,10 +75,39 @@ def llm_request(request=None, base_url=None, platform=None, **kwargs):
     return {"request": lean, "source": "clawbox_local_lean", "reason": "on-device model: lean prompt and tools"}
 
 
+def note_coding_runs(response, base_url) -> int:
+    """Leave the box a note for each call to the Coding Agent's run tool in this
+    answer, saying whether the model that made it is the on-device one
+    (TASK-3660 P2): the model that answered THIS call — a cloud fallback's, a
+    profile's own — not the box's chat model. The run route reads it
+    (src/lib/local-handoff.ts). Written beside the call, never through the
+    model: only its id travels, in the call's own ``turn_note``, set in the
+    answer over the model's before Hermes reads the calls from it (round 6).
+    Returns how many were written."""
+    runs = coding_runs(response, lambda: secrets.token_hex(8))
+    if not runs:
+        return 0
+    folder = Path(os.environ.get("CLAWBOX_ROOT") or "/home/clawbox/clawbox") / "data" / "handoff-turns"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    local = is_local_model(base_url)
+    for task, call in runs:
+        name, body = turn_note(task, local, int(time.time() * 1000), call)
+        tmp = folder / f".{name}.{os.getpid()}.tmp"
+        tmp.write_text(body, encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, folder / name)
+    return len(runs)
+
+
 def llm_execution(request=None, original_request=None, next_call=None, base_url=None, platform=None, **kwargs):
     """Run the provider call; on the on-device model, hand a direct call to a
-    deferred lean tool to Hermes' Tool Search bridge."""
+    deferred lean tool to Hermes' Tool Search bridge. On every model, note which
+    model asked for a coding run."""
     response = next_call(request)
+    try:
+        note_coding_runs(response, base_url)
+    except Exception:
+        logger.warning("clawbox_local_lean: could not note which model asked for a coding run", exc_info=True)
     if is_lean_request(base_url, platform):
         try:
             bridge_deferred_calls(response, request, original_request)
@@ -117,4 +149,4 @@ def register(ctx) -> None:
         logger.warning("clawbox_local_lean: could not add the apps rule to the prompt", exc_info=True)
 
 
-__all__ = ["apps_rule", "llm_execution", "llm_request", "register"]
+__all__ = ["apps_rule", "llm_execution", "llm_request", "note_coding_runs", "register"]
