@@ -335,6 +335,57 @@ describe("the owner's Clear", () => {
     expect(fs.existsSync(evidenceDir(started.id))).toBe(false);
     expect(fs.existsSync(boxPackFile(started.id))).toBe(false);
   });
+
+  it("keeps a run whose pack the boot hook's copy of this module is writing from a Clear in a route's copy (CodeRabbit 4990274469)", async () => {
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const done = await completePack(started.id);
+    await lib._resetCodingAgentStateForTests();
+    // What the box had written when it went: the settle's pack, the chain not over.
+    fs.writeFileSync(boxPackFile(started.id), JSON.stringify({ ...done, complete: false, reason: "the run's chain is still going" }));
+    fs.rmSync(path.join(evidenceDir(started.id), "proof-pack.json"));
+    await lib._resetCodingAgentStateForTests();
+    // The boot hook and the routes load separate copies of this module in one
+    // process (process-store.ts): the boot hook's copy, whose pack write waits for the test…
+    let gathering = false;
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    vi.resetModules();
+    vi.doMock("@/lib/coding-proof-pack-run", async (importOriginal) => {
+      const real = await importOriginal<typeof import("@/lib/coding-proof-pack-run")>();
+      return {
+        ...real,
+        collectProofPack: async (...args: Parameters<typeof real.collectProofPack>) => {
+          gathering = true;
+          await held;
+          return real.collectProofPack(...args);
+        },
+      };
+    });
+    let boot: Lib;
+    try {
+      boot = await import("@/lib/coding-agent");
+    } finally {
+      vi.doUnmock("@/lib/coding-proof-pack-run");
+    }
+    // …and a route's.
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(lib).not.toBe(boot);
+    try {
+      await boot.reconcileAfterRestart();
+      await vi.waitFor(() => expect(gathering).toBe(true), { timeout: 10_000, interval: 50 });
+      expect(lib.clearFinishedRuns()).toBe(0);
+      expect(lib.getRun(started.id)).not.toBeNull();
+    } finally {
+      release();
+    }
+    await completePack(started.id);
+    // Written: the route's next Clear takes it, and nothing makes its folder again.
+    await vi.waitFor(() => expect(lib.clearFinishedRuns()).toBe(1), { timeout: 10_000, interval: 50 });
+    expect(fs.existsSync(evidenceDir(started.id))).toBe(false);
+    expect(fs.existsSync(boxPackFile(started.id))).toBe(false);
+  });
 });
 
 describe("a paused run the owner stops", () => {

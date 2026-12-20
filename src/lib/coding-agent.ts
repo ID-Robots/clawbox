@@ -6240,6 +6240,8 @@ interface RunStore {
   checkerCleanup?: Map<string, Promise<boolean>>;
   /** Runs whose record says settled while their commit is still being made — see waitForRun. */
   unannounced: Set<string>;
+  /** Runs whose proof pack is being written, and how many writes — see heldOn. Optional: a store from an older module. */
+  proofPackWriting?: Map<string, number>;
   /** One lifecycle change at a time per run — see transitions. */
   transitions: Map<string, Promise<CodingRun>>;
   /** Starts past the gate and not yet visible to loadRuns() — see startingRuns. */
@@ -11034,8 +11036,13 @@ const PROOF_SCREENS: CaptureScreens = (request) => captureProofScreens(request);
 const proofScrub = new Map<string, readonly RunSecret[]>();
 /** Runs the boot sweep settled as lost: their packs are built from the record, without the proof command and screenshots. */
 const proofAfterRestart = new Set<string>();
-/** Runs whose pack is being gathered and written, and how many writes: Clear keeps them meanwhile (heldOn). */
-const proofPackWriting = new Map<string, number>();
+/**
+ * Runs whose pack is being gathered and written, and how many writes: Clear
+ * keeps them meanwhile (heldOn). Per PROCESS: the boot hook's copy of this
+ * module writes the packs a restart left (finishProofPacksAfterRestart) while
+ * a route's copy clears.
+ */
+const proofPackWriting: Map<string, number> = store.proofPackWriting ?? (store.proofPackWriting = new Map<string, number>());
 
 const PROOF_PENDING_REASON = "the run's chain (its review pass, acceptance checks and pull request) is still going; the box completes the pack once it is over";
 const PROOF_NOT_YET: ProofAbsent = { status: "missing", reason: "not taken yet: the box takes it once the run's chain is over" };
