@@ -33,20 +33,28 @@ export async function POST(request: Request): Promise<NextResponse> {
   } catch {
     return NextResponse.json({ error: "The body must be JSON." }, { status: 400 });
   }
-  const str = (v: unknown, max: number) => (typeof v === "string" && v.length <= max ? v.trim() : "");
+  // A string within its length, or absent (model, baseUrl): a malformed field
+  // is refused, never read as an unknown provider.
+  const str = (v: unknown, max: number) => (typeof v === "string" && v.length <= max ? v.trim() : null);
   const agentId = body.agentId;
   if (!isAgentId(agentId)) return NextResponse.json({ error: "agentId is not an agent id." }, { status: 400 });
   const runtime = body.runtime;
   if (runtime !== undefined && runtime !== "openclaw" && runtime !== "hermes") {
     return NextResponse.json({ error: "runtime is not an agent runtime." }, { status: 400 });
   }
+  const provider = str(body.provider, 128);
+  const model = body.model == null ? "" : str(body.model, 256);
+  const baseUrl = body.baseUrl == null ? "" : str(body.baseUrl, 2048);
+  if (provider === null || model === null || baseUrl === null) {
+    return NextResponse.json({ error: "provider, model and baseUrl must be strings of a sane length." }, { status: 400 });
+  }
   try {
     const answer = await checkSpendGate({
       agentId,
       runtime,
-      provider: str(body.provider, 128),
-      model: str(body.model, 256) || undefined,
-      baseUrl: str(body.baseUrl, 2048) || undefined,
+      provider,
+      model: model || undefined,
+      baseUrl: baseUrl || undefined,
     });
     return NextResponse.json(
       // Only what the hook needs: whether the call may go, and the sentence

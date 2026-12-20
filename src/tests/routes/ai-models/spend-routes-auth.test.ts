@@ -85,6 +85,16 @@ describe("POST spend-caps/gate", () => {
     expect(checkSpendGate).toHaveBeenCalledTimes(3);
   });
 
+  it("refuses a malformed provider, model or endpoint instead of answering for an unknown provider", async () => {
+    for (const extra of [{ provider: 42 }, { provider: undefined }, { model: ["m"] }, { baseUrl: {} }, { baseUrl: "x".repeat(2049) }]) {
+      expect((await gateCall("Bearer box-token", extra)).status).toBe(400);
+    }
+    expect(checkSpendGate).not.toHaveBeenCalled();
+    // model and baseUrl stay optional.
+    expect((await gateCall("Bearer box-token", { model: undefined, baseUrl: null })).status).toBe(200);
+    expect(checkSpendGate).toHaveBeenLastCalledWith({ agentId: "main", runtime: undefined, provider: "anthropic", model: undefined, baseUrl: undefined });
+  });
+
   it("falls back to an owner session for no or a wrong bearer, and refuses without one", async () => {
     session.denied = unauthorized();
     expect((await gateCall()).status).toBe(401);
