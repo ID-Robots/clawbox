@@ -133,8 +133,8 @@ describe("what the watchers read", () => {
   it("reads the draft flag for the checks-only watcher", async () => {
     runChild.mockResolvedValueOnce(result(0, JSON.stringify({ state: "OPEN", mergeable: "MERGEABLE", statusCheckRollup: null, isDraft: true })));
     expect(await pr.readPullRequest("/tmp/p", 12)).toMatchObject({ isDraft: true, noChecks: true });
-    // `labels` beside it, for the hold label (see isHoldLabel).
-    expect(runChild.mock.calls[0][1]).toContain("state,mergeable,statusCheckRollup,isDraft,labels");
+    // `labels` beside it, for the hold label (see isHoldLabel), and the base the answer to "Merge now" re-checks.
+    expect(runChild.mock.calls[0][1]).toContain("state,mergeable,statusCheckRollup,isDraft,labels,baseRefName");
   });
 
   it("reads the draft flag, the head and CodeRabbit's footprint for the review loop", async () => {

@@ -383,14 +383,14 @@ export async function openProjectPullRequest(directory: string): Promise<Project
 export async function readPullRequest(dir: string, number: number): Promise<PrSnapshot | { error: string }> {
   const viewed = await run(
     "gh",
-    ["pr", "view", String(number), "--json", "state,mergeable,statusCheckRollup,isDraft,labels"],
+    ["pr", "view", String(number), "--json", "state,mergeable,statusCheckRollup,isDraft,labels,baseRefName"],
     path.resolve(dir),
   );
   if (!ok(viewed)) {
     return { error: failureDetail(viewed, `Reading pull request #${number}`, "Try again.") };
   }
   try {
-    const parsed = JSON.parse(out(viewed)) as { state?: string; mergeable?: string; statusCheckRollup?: unknown; isDraft?: unknown; labels?: unknown };
+    const parsed = JSON.parse(out(viewed)) as { state?: string; mergeable?: string; statusCheckRollup?: unknown; isDraft?: unknown; labels?: unknown; baseRefName?: unknown };
     return {
       // `mergeable` is a STRING enum here (MERGEABLE / CONFLICTING / UNKNOWN),
       // not the boolean it is easy to assume.
@@ -400,6 +400,51 @@ export async function readPullRequest(dir: string, number: number): Promise<PrSn
       noChecks: parsed.statusCheckRollup == null,
       isDraft: parsed.isDraft === true,
       labels: labelNames(parsed.labels),
+      // In the box's 2.4.0 gh's field list, like `labels` (coding-review.ts).
+      ...(typeof parsed.baseRefName === "string" && parsed.baseRefName ? { base: parsed.baseRefName } : {}),
+    };
+  } catch {
+    return { error: "Could not read GitHub's answer about the pull request." };
+  }
+}
+
+/**
+ * The pull request's last commit with its checks, in ONE GraphQL response:
+ * the snapshot `readPullRequest` gives, plus `headSha` — the commit those
+ * checks were read on. The box's gh (2.4.0) has no head field for
+ * `gh pr view --json` and its `statusCheckRollup` carries no commit, so this
+ * asks GitHub the way gh does for that rollup (api/query_builder.go
+ * StatusCheckRollupGraphQL), with the commit's `oid` beside it, through
+ * `gh api graphql` (`{owner}`/`{repo}` filled in by gh from the folder).
+ */
+const PR_AT_HEAD_QUERY = "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){"
+  + "state,mergeable,isDraft,baseRefName,labels(first:100){nodes{name}},"
+  + "commits(last:1){nodes{commit{oid,statusCheckRollup{contexts(first:100){nodes{__typename,"
+  + "...on StatusContext{context,state,targetUrl},...on CheckRun{name,status,conclusion,startedAt,completedAt,detailsUrl}}}}}}}"
+  + "}}}";
+
+export async function readPullRequestAtHead(dir: string, number: number): Promise<(PrSnapshot & { headSha: string | null }) | { error: string }> {
+  const viewed = await run(
+    "gh",
+    ["api", "graphql", "-f", `query=${PR_AT_HEAD_QUERY}`, "-F", "owner={owner}", "-F", "repo={repo}", "-F", `number=${number}`],
+    path.resolve(dir),
+  );
+  if (!ok(viewed)) return { error: failureDetail(viewed, `Reading pull request #${number}`, "Try again.") };
+  try {
+    const pr = (JSON.parse(out(viewed)) as { data?: { repository?: { pullRequest?: Record<string, unknown> | null } } })?.data?.repository?.pullRequest;
+    if (!pr) return { error: `GitHub did not answer about pull request #${number}.` };
+    const commit = ((pr.commits as { nodes?: Array<{ commit?: { oid?: unknown; statusCheckRollup?: { contexts?: { nodes?: unknown } } | null } }> } | undefined)?.nodes ?? [])[0]?.commit;
+    // The shape `gh pr view --json statusCheckRollup` gives: the contexts, or null when there are none.
+    const rollup = commit?.statusCheckRollup?.contexts?.nodes ?? null;
+    return {
+      state: (typeof pr.state === "string" ? pr.state : "UNKNOWN").toUpperCase(),
+      mergeable: (typeof pr.mergeable === "string" ? pr.mergeable : "UNKNOWN").toUpperCase(),
+      checks: foldChecks(rollup),
+      noChecks: rollup == null,
+      isDraft: pr.isDraft === true,
+      labels: labelNames((pr.labels as { nodes?: unknown } | undefined)?.nodes),
+      ...(typeof pr.baseRefName === "string" && pr.baseRefName ? { base: pr.baseRefName } : {}),
+      headSha: typeof commit?.oid === "string" && /^[0-9a-f]{40}$/i.test(commit.oid) ? commit.oid : null,
     };
   } catch {
     return { error: "Could not read GitHub's answer about the pull request." };
@@ -428,9 +473,19 @@ function mergeMethodRefused(r: ChildResult): boolean {
   return /(merge commit|merge method)[^\n]*not allowed|not allowed[^\n]*merge commit/i.test(`${r.stderr}\n${r.stdout}`);
 }
 
-/** Merge (a merge commit — see mergeMethodRefused) and delete the branch. */
-export async function mergePullRequest(dir: string, number: number): Promise<{ ok: true } | { ok: false; detail: string }> {
+/**
+ * Merge (a merge commit — see mergeMethodRefused) and delete the branch.
+ * `headSha`: the head commit that was checked — the merge goes through the
+ * REST merge endpoint with that `sha` (mergeAtHead), so GitHub refuses it
+ * (409) if a push moved the head between the check and the merge, rather than
+ * merging an unchecked commit. Without it: `gh pr merge`, as always.
+ */
+export async function mergePullRequest(dir: string, number: number, headSha?: string | null): Promise<{ ok: true } | { ok: false; detail: string }> {
   const cwd = path.resolve(dir);
+  if (headSha != null && !/^[0-9a-f]{40}$/i.test(headSha)) {
+    return { ok: false, detail: `Pull request #${number} was not merged: the commit it was checked at is not one GitHub could match.` };
+  }
+  if (headSha) return mergeAtHead(cwd, number, headSha);
   let merged = await run("gh", ["pr", "merge", String(number), "--merge", "--delete-branch"], cwd);
   if (!ok(merged) && mergeMethodRefused(merged)) {
     merged = await run("gh", ["pr", "merge", String(number), "--squash", "--delete-branch"], cwd);
@@ -442,11 +497,72 @@ export async function mergePullRequest(dir: string, number: number): Promise<{ o
 }
 
 /**
+ * The HTTP status a failed `gh api` call names, or null: gh writes
+ * `gh: <message> (HTTP <status>)` to stderr (gh 2.4.0, pkg/cmd/api/api.go).
+ */
+function apiStatus(r: ChildResult): number | null {
+  const m = /\(HTTP (\d{3})\)|\bHTTP (\d{3})\b/.exec(`${r.stderr}\n${r.stdout}`);
+  return m ? Number(m[1] ?? m[2]) : null;
+}
+
+/**
+ * A merge bound to the head commit that was checked, over REST — the box's gh
+ * (2.4.0) has no `gh pr merge --match-head-commit`; `gh api` with `-X` and `-f`
+ * it has. GitHub answers 409 when the head is no longer `sha`, and 405 when
+ * it will not merge that way (a repository that refuses merge commits): then
+ * once more as a squash, bound to the same `sha`. Merged, the head branch goes
+ * as `--delete-branch` would take it (deleteHeadBranch).
+ */
+async function mergeAtHead(cwd: string, number: number, sha: string): Promise<{ ok: true } | { ok: false; detail: string }> {
+  const put = (method: "merge" | "squash") =>
+    run("gh", ["api", "-X", "PUT", `repos/{owner}/{repo}/pulls/${number}/merge`, "-f", `merge_method=${method}`, "-f", `sha=${sha}`], cwd);
+  let merged = await put("merge");
+  if (!ok(merged) && apiStatus(merged) === 405) merged = await put("squash");
+  if (!ok(merged)) {
+    if (apiStatus(merged) === 409) return { ok: false, detail: `Pull request #${number} moved since it was checked, so it was not merged. Answer again.` };
+    return { ok: false, detail: failureDetail(merged, `Merging pull request #${number}`, "Merge it yourself on GitHub.") };
+  }
+  await deleteHeadBranch(cwd, number, sha);
+  return { ok: true };
+}
+
+/**
+ * The merged pull request's head branch, deleted on GitHub — what
+ * `gh pr merge --delete-branch` does for the remote, and like it never for a
+ * branch of another repository (a fork's) — and only while its tip is still
+ * the commit that was merged: a push after the merge is not deleted with it.
+ * Best effort: the merge is done whatever this answers, and a branch left
+ * behind is only said in the log.
+ */
+async function deleteHeadBranch(cwd: string, number: number, merged: string): Promise<void> {
+  try {
+    const head = await run("gh", ["api", `repos/{owner}/{repo}/pulls/${number}`, "--jq", "{ref: .head.ref, same: (.head.repo.full_name == .base.repo.full_name)}"], cwd);
+    if (!ok(head)) throw new Error(failureDetail(head, `Reading pull request #${number}`));
+    const parsed = JSON.parse(out(head)) as { ref?: unknown; same?: unknown };
+    if (parsed.same !== true || typeof parsed.ref !== "string" || !parsed.ref) return;
+    const ref = parsed.ref.split("/").map(encodeURIComponent).join("/");
+    // The delete takes no expected tip, so the tip is read first (a push in
+    // between the two is the one gap left).
+    const tip = await run("gh", ["api", `repos/{owner}/{repo}/git/ref/heads/${ref}`, "--jq", ".object.sha"], cwd);
+    if (!ok(tip)) throw new Error(failureDetail(tip, `Reading branch ${parsed.ref}`));
+    if (out(tip).toLowerCase() !== merged.toLowerCase()) {
+      console.warn(`[coding-pr] pull request #${number} is merged; its branch moved since, so it is left in place`);
+      return;
+    }
+    const gone = await run("gh", ["api", "-X", "DELETE", `repos/{owner}/{repo}/git/refs/heads/${ref}`], cwd);
+    if (!ok(gone)) throw new Error(failureDetail(gone, `Deleting branch ${parsed.ref}`));
+  } catch (err) {
+    console.warn(`[coding-pr] pull request #${number} is merged, but its branch was not deleted:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/**
  * The jq that trims REST's pull request (tens of kilobytes: the body, every
- * user object) to the six facts decideAutoMerge reads.
+ * user object) to the facts decideAutoMerge reads, and the head commit a
+ * merge on the owner's answer is bound to.
  */
 const AUTO_MERGE_FACTS_JQ =
-  "{state, merged, draft, base: .base.ref, labels: [.labels[]?.name], mergeable_state, auto_merge: (.auto_merge != null)}";
+  "{state, merged, draft, base: .base.ref, head: .head.sha, labels: [.labels[]?.name], mergeable_state, auto_merge: (.auto_merge != null)}";
 
 /**
  * What GitHub says about this pull request's merge — see AutoMergeFacts.
@@ -462,7 +578,7 @@ export async function readAutoMergeFacts(dir: string, number: number): Promise<A
   if (!ok(viewed)) return { error: failureDetail(viewed, `Reading pull request #${number}`, "Try again.") };
   try {
     const parsed = JSON.parse(out(viewed)) as {
-      state?: unknown; merged?: unknown; draft?: unknown; base?: unknown; labels?: unknown; mergeable_state?: unknown; auto_merge?: unknown;
+      state?: unknown; merged?: unknown; draft?: unknown; base?: unknown; head?: unknown; labels?: unknown; mergeable_state?: unknown; auto_merge?: unknown;
     };
     const state = parsed.merged === true ? "MERGED" : typeof parsed.state === "string" ? parsed.state.toUpperCase() : "UNKNOWN";
     return {
@@ -472,6 +588,7 @@ export async function readAutoMergeFacts(dir: string, number: number): Promise<A
       labels: labelNames(parsed.labels),
       mergeState: typeof parsed.mergeable_state === "string" && parsed.mergeable_state ? parsed.mergeable_state.toUpperCase() : "UNKNOWN",
       enabled: parsed.auto_merge === true,
+      ...(typeof parsed.head === "string" && /^[0-9a-f]{40}$/i.test(parsed.head) ? { headSha: parsed.head } : {}),
     };
   } catch {
     return { error: "Could not read GitHub's answer about the pull request." };

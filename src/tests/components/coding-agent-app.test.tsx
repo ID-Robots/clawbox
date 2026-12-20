@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { translations } from "@/lib/translations";
 import CodingAgentApp, { installedAppId } from "@/components/CodingAgentApp";
-import { CHAT_MESSAGE_EVENT, CODING_AGENT_CHANGED_EVENT, CODING_RUN_STARTED_EVENT, NEW_APP_EVENT, OPEN_CHAT_EVENT, OPEN_CODING_RUN_EVENT, OPEN_CODING_TEAM_EVENT } from "@/lib/ui-events";
+import { CHAT_MESSAGE_EVENT, CODING_AGENT_CHANGED_EVENT, CODING_DECISION_CHANGED_EVENT, CODING_RUN_STARTED_EVENT, NEW_APP_EVENT, OPEN_CHAT_EVENT, OPEN_CODING_DECISION_EVENT, OPEN_CODING_RUN_EVENT, OPEN_CODING_TEAM_EVENT } from "@/lib/ui-events";
 
 // One stable `t`, as the real hook provides (it is memoised on the locale
 // table) — a fresh function per render would be a different contract.
@@ -117,6 +117,8 @@ function stubFetch(
     deletePreview?: Record<string, unknown>;
     /** The older runs "keep everything" kept, as `runs?history=1&project=` pages them. */
     older?: unknown[];
+    /** The decision inbox, as GET /setup-api/coding-agent/decisions?status=all lists it — read on every call, so a test may change it. */
+    decisions?: unknown[];
   } = {},
 ) {
   let runs = runsArg;
@@ -306,6 +308,16 @@ function stubFetch(
       runs = [started, ...runs];
       return json({ started: true, run: started }, 202);
     }
+    if (url.startsWith("/setup-api/coding-agent/decisions") && init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as { id: string; choice: string };
+      posts.push({ url: "/setup-api/coding-agent/decisions", body });
+      const list = (opts.decisions ?? []) as Record<string, unknown>[];
+      const at = list.findIndex((d) => d.id === body.id);
+      if (at < 0) return json({ error: "There is no such decision in the inbox.", code: "not_found" }, 404);
+      list[at] = { ...list[at], status: "closed", closedAt: Date.now(), closedReason: "answered", answer: { choiceId: body.choice, text: null, by: "owner", via: "app", name: null, at: Date.now() } };
+      return json({ decision: list[at], already: false });
+    }
+    if (url.startsWith("/setup-api/coding-agent/decisions")) return json({ decisions: opts.decisions ?? [] });
     return json({ error: "unexpected" }, 404);
   }));
 }
@@ -2874,6 +2886,54 @@ describe("CodingAgentApp — the run page's honesty", () => {
       expect(within(card).getByTestId("coding-agent-fix-cap-reason").textContent).toBe(translations.en["codingAgent.fixCap.source.finishStep"]);
     });
 
+    it("shows a run in its finish steps as finishing, each step's result — not judged too — and the advisory verdict (TASK-3760)", async () => {
+      await openReviewedRun({
+        ...RUN,
+        status: "finishing",
+        completedAt: started + 5000,
+        finishSteps: {
+          verdict: "failed",
+          checkedAt: started + 5000,
+          steps: [
+            { id: "node-lint", name: "Lint", command: "node_modules/.bin/eslint './a.ts'", result: "pass", reason: "checked the 1 changed file only; problems elsewhere are pre-existing, not in changed files", durationMs: 900, output: "" },
+            { id: "node-test", name: "Tests", command: "npm test", result: "fail", reason: "it exited 1", durationMs: 1200, output: "FAIL a.test.ts" },
+            { id: "node-build", name: "Build", command: "npm run build", result: "not_judged", reason: "not run yet", durationMs: 0, output: "" },
+          ],
+        },
+      });
+      expect(screen.getByTestId("coding-agent-run-status").textContent).toContain(translations.en["codingAgent.statusFinishing"]);
+      const card = screen.getByTestId("coding-run-finish-steps");
+      expect(card).toHaveAttribute("data-state", "failed");
+      expect(within(card).getByTestId("coding-run-finish-steps-verdict").textContent).toBe(translations.en["codingAgent.finishStepsVerdictFailed"]);
+      expect(within(card).getByTestId("coding-run-finish-step-node-build")).toHaveAttribute("data-result", "not_judged");
+      expect(within(card).getByTestId("coding-run-finish-step-node-build").textContent).toContain(translations.en["codingAgent.finishStepResultNotJudged"]);
+      expect(within(card).getByTestId("coding-run-finish-step-node-lint").textContent).toContain("pre-existing, not in changed files");
+    });
+
+    const lintStep = { id: "node-lint", name: "Lint", command: "npm run lint", durationMs: 0, output: "" };
+
+    it("never heads a round with no pass and no failure as passed: it reads not judged (TASK-3760)", async () => {
+      await openReviewedRun({
+        ...RUN,
+        finishSteps: { verdict: "passed", checkedAt: started + 5000, steps: [{ ...lintStep, result: "not_judged", reason: "npm is not installed on this box" }] },
+      });
+      const card = screen.getByTestId("coding-run-finish-steps");
+      expect(card).toHaveAttribute("data-state", "not_judged");
+      expect(within(card).getByTestId("coding-run-finish-steps-verdict").textContent).toBe(translations.en["codingAgent.finishStepResultNotJudged"]);
+    });
+
+    it("heads a round still running with no verdict at all (TASK-3760)", async () => {
+      const step = lintStep;
+      await openReviewedRun({
+        ...RUN,
+        status: "finishing",
+        finishSteps: { verdict: "passed", checkedAt: started + 5000, steps: [{ ...step, result: "pass", reason: null }, { ...step, id: "node-test", result: "not_judged", reason: "not run yet" }] },
+      });
+      const running = screen.getByTestId("coding-run-finish-steps");
+      expect(running).toHaveAttribute("data-state", "running");
+      expect(within(running).queryByTestId("coding-run-finish-steps-verdict")).toBeNull();
+    });
+
     it("shows a pull request the loop cleared as green and ready, not as a problem", async () => {
       const detail = "Everything is green and nothing is unresolved. Merge it when you are ready.";
       await openReviewedRun({
@@ -3290,6 +3350,41 @@ describe("CodingAgentApp — the run page's honesty", () => {
       const card = within(page).getByTestId("coding-agent-acceptance");
       expect(card).toHaveAttribute("data-state", "unchecked");
       expect(within(card).getByTestId("coding-agent-acceptance-why")).toHaveTextContent(t("codingAgent.acceptanceNotChecked", { reason: "the run was stopped first" }));
+    });
+
+    it("says NOT CHECKED, never passed, on a completed run whose list was refused twice (TASK-3513)", async () => {
+      const refused = {
+        ...RUN, id: "run-acc00005", filesTouched: ["a.js", "b.js", "c.js"],
+        acceptance: { ...LIST, checks: [], state: "unchecked", drafts: 2, note: "its acceptance checks were refused again: Each acceptance check is one line of at most 300 characters" },
+      };
+      stubFetch({ enabled: true, readiness: READY }, [refused], { projects: [SITE_PROJECT] });
+      const page = await openRun(refused.id);
+      const card = within(page).getByTestId("coding-agent-acceptance");
+      expect(card).toHaveAttribute("data-state", "unchecked");
+      expect(within(card).getByTestId("coding-agent-acceptance-state")).toHaveTextContent(t("codingAgent.acceptanceStateUnchecked"));
+      expect(within(card).getByTestId("coding-agent-acceptance-why")).toHaveTextContent("refused again");
+      expect(card).not.toHaveTextContent(t("codingAgent.acceptanceStatePassed"));
+      expect(within(card).queryByTestId("coding-agent-acceptance-verdict")).toBeNull();
+    });
+
+    it("flags a change outside the checks on a passed run instead of the one quiet line (TASK-3515)", async () => {
+      const at = Date.now();
+      const flagged = {
+        ...RUN, id: "run-acc00006",
+        acceptance: {
+          ...LIST, state: "passed", rounds: 1, checkerRunId: "run-checker6", checkedAt: at,
+          results: LIST.checks.map((c) => ({ id: c.id, result: "pass", evidence: "ok", checkedAt: at })),
+          outside: [{ file: "src/retry.ts", change: "adds a retry loop the review pass wrote" }],
+        },
+      };
+      stubFetch({ enabled: true, readiness: READY }, [flagged], { projects: [SITE_PROJECT] });
+      const page = await openRun(flagged.id);
+      const card = within(page).getByTestId("coding-agent-acceptance");
+      expect(card.tagName).toBe("DIV");
+      expect(within(card).queryByTestId("coding-agent-acceptance-verdict")).toBeNull();
+      const outside = within(card).getByTestId("coding-agent-acceptance-outside");
+      expect(outside).toHaveTextContent(t("codingAgent.acceptanceOutside"));
+      expect(within(outside).getByTestId("coding-agent-acceptance-outside-0")).toHaveTextContent("src/retry.ts — adds a retry loop the review pass wrote");
     });
 
     it("opens a fresh editor for each run: one run's unsaved edit never carries over to another run's list", async () => {
@@ -4132,6 +4227,24 @@ describe("the Team page in the app (redesign step 5)", () => {
     expect(screen.queryByTestId("coding-agent-team-page")).toBeNull();
   });
 
+  it("a decision's project chip, reached from an open team, opens the project — not the team again", async () => {
+    const entry = {
+      id: "dec-team0001", key: "team:team-live000001:pr", kind: "merge", reason: "teamPrLeftOpen", params: { prNumber: 41 },
+      runId: null, teamId: TEAM.id, taskId: null, projectId: "site", ask: "Pull request #41 of the team is left open.", unblocks: "", askedBy: "box",
+      choices: [{ id: "checkAgain", label: "Check again", recommended: true }, { id: "leave", label: "Leave it" }], freeText: false,
+      status: "open", createdAt: Date.now(), closedAt: null, closedReason: null, answer: null, outcome: null, effect: "team",
+    };
+    stubFetch({ enabled: true, readiness: READY }, [RUN], { projects: [SITE_PROJECT], decisions: [entry] });
+    stubTeams([TEAM]);
+    render(<CodingAgentApp meta={{ teamId: TEAM.id }} />);
+    await screen.findByTestId("coding-agent-team-page");
+    fireEvent.click(screen.getByTestId("coding-agent-open-decisions"));
+    const inbox = await screen.findByTestId("coding-decision-inbox");
+    fireEvent.click(within(inbox).getByTestId("coding-decision-open-project"));
+    expect(await screen.findByTestId("coding-agent-project-page")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-team-page")).toBeNull();
+  });
+
   it("opens the Team page for the window's meta.teamId on mount, and for the hand-off event on a window already up — a team the list lacks read by id", async () => {
     const older = { ...TEAM, id: "team-older00001", status: "done", goal: "An older goal" };
     stubFetch({ enabled: true, readiness: READY }, [RUN], { projects: [SITE_PROJECT] });
@@ -4169,5 +4282,125 @@ describe("the Team page in the app (redesign step 5)", () => {
     } finally {
       window.removeEventListener(NEW_APP_EVENT, handler);
     }
+  });
+});
+
+describe("the decision inbox face", () => {
+  const OPEN = {
+    id: "dec-open0001",
+    key: "review:run-k3x9q2ab",
+    kind: "merge",
+    reason: "reviewClean",
+    params: { prNumber: 12, round: 1, maxRounds: 3 },
+    runId: "run-k3x9q2ab",
+    teamId: null,
+    taskId: null,
+    projectId: "site",
+    ask: "The pull request #12 of run run-k3x9q2ab is green and nothing on it is unresolved. Merge it now?",
+    unblocks: "Merging lands the run's work on its base branch.",
+    askedBy: "box",
+    choices: [{ id: "mergeNow", label: "Merge now", recommended: true }, { id: "leave", label: "Leave it open" }],
+    freeText: false,
+    status: "open",
+    createdAt: Date.now() - 60_000,
+    closedAt: null,
+    closedReason: null,
+    answer: null,
+    outcome: null,
+    effect: "reviewLoop",
+  };
+  const CLOSED = {
+    ...OPEN,
+    id: "dec-closed01",
+    key: "deliverable:run-older001",
+    status: "closed",
+    closedAt: Date.now() - 3_600_000,
+    closedReason: "superseded",
+  };
+
+  afterEach(() => {
+    delete (window as Window & { __clawboxPendingCodingDecision?: unknown }).__clawboxPendingCodingDecision;
+  });
+
+  it("counts the open entries on a header button beside the gear, opens the inbox on it, and Back comes home", async () => {
+    stubFetch({ enabled: true, readiness: READY }, [], { decisions: [OPEN, CLOSED] });
+    render(<CodingAgentApp />);
+    await waitFor(() => expect(screen.getByTestId("coding-agent-decisions-count")).toHaveTextContent("1"));
+    const button = screen.getByTestId("coding-agent-open-decisions");
+    expect(button).toHaveAttribute("aria-label", "Decisions waiting on you: 1");
+    // Beside the gear, before it.
+    expect(button.nextElementSibling).toBe(screen.getByTestId("coding-agent-open-settings"));
+
+    fireEvent.click(button);
+    const inbox = await screen.findByTestId("coding-decision-inbox");
+    expect(within(screen.getByTestId("coding-agent-header")).getByRole("heading")).toHaveTextContent("Decisions");
+    expect(within(inbox).getAllByTestId("coding-decision-entry").map((e) => e.getAttribute("data-status"))).toEqual(["open", "closed"]);
+    expect(screen.queryByTestId("coding-agent-open-decisions")).toBeNull();
+
+    // Answered from the face: one POST, and the count follows.
+    fireEvent.click(within(inbox).getByTestId("coding-decision-choice-mergeNow"));
+    await waitFor(() => expect(posts.filter((p) => p.url === "/setup-api/coding-agent/decisions")).toEqual([
+      { url: "/setup-api/coding-agent/decisions", body: { id: "dec-open0001", choice: "mergeNow", text: null, via: "app" } },
+    ]));
+
+    fireEvent.click(screen.getByTestId("coding-agent-decisions-back"));
+    await waitFor(() => expect(screen.queryByTestId("coding-decision-inbox")).toBeNull());
+    expect(screen.getByTestId("coding-agent-open-decisions")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-decisions-count")).toBeNull();
+  });
+
+  it("re-reads the inbox when the desktop hears an entry opened — an idle window has no poll of its own", async () => {
+    const decisions: unknown[] = [];
+    stubFetch({ enabled: true, readiness: READY }, [], { decisions });
+    render(<CodingAgentApp />);
+    await screen.findByTestId("coding-agent-open-decisions");
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).startsWith("/setup-api/coding-agent/decisions"))).toBe(true));
+    expect(screen.queryByTestId("coding-agent-decisions-count")).toBeNull();
+
+    decisions.push(OPEN);
+    act(() => { window.dispatchEvent(new Event(CODING_DECISION_CHANGED_EVENT)); });
+    await waitFor(() => expect(screen.getByTestId("coding-agent-decisions-count")).toHaveTextContent("1"));
+  });
+
+  it("says a failed read of the inbox, with a Retry — never that nothing waits — and the Retry reads it again", async () => {
+    const answer: { decisions?: unknown } = { decisions: "not a list" };
+    stubFetch({ enabled: true, readiness: READY }, [], answer as { decisions?: unknown[] });
+    render(<CodingAgentApp />);
+    fireEvent.click(await screen.findByTestId("coding-agent-open-decisions"));
+    const inbox = await screen.findByTestId("coding-decision-inbox");
+    expect(await within(inbox).findByTestId("coding-decision-read-failed")).toHaveTextContent(translations.en["codingAgent.decisions.readFailed"]);
+    expect(within(inbox).queryByTestId("coding-decision-none")).toBeNull();
+    answer.decisions = [];
+    fireEvent.click(within(inbox).getByTestId("coding-decision-retry"));
+    expect(await within(inbox).findByTestId("coding-decision-none")).toBeInTheDocument();
+    expect(within(inbox).queryByTestId("coding-decision-read-failed")).toBeNull();
+  });
+
+  it("a decision handed off over a project still waiting to open stays on the inbox: the decision is the latest ask", async () => {
+    (window as Window & { __clawboxPendingCodingDecision?: unknown }).__clawboxPendingCodingDecision = "dec-open0001";
+    stubFetch({ enabled: true, readiness: READY }, [], { decisions: [OPEN], projects: [SITE_PROJECT] });
+    render(<CodingAgentApp meta={{ projectId: "site" }} />);
+    expect(await screen.findByTestId("coding-decision-inbox")).toBeInTheDocument();
+    // Once the projects are read, the parked project does not take the window off the inbox.
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).startsWith("/setup-api/coding-agent/projects"))).toBe(true));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.getByTestId("coding-decision-inbox")).toBeInTheDocument();
+    expect(screen.queryByTestId("coding-agent-project-page")).toBeNull();
+  });
+
+  it("lands on the inbox at the entry the desktop's card handed off, in an open window and on a cold open", async () => {
+    stubFetch({ enabled: true, readiness: READY }, [], { decisions: [OPEN] });
+    const { unmount } = render(<CodingAgentApp />);
+    await screen.findByTestId("coding-agent-open-decisions");
+    act(() => { window.dispatchEvent(new CustomEvent(OPEN_CODING_DECISION_EVENT, { detail: { decisionId: "dec-open0001" } })); });
+    const inbox = await screen.findByTestId("coding-decision-inbox");
+    await waitFor(() => expect(within(inbox).getByTestId("coding-decision-entry")).toHaveAttribute("data-focused", "true"));
+    unmount();
+
+    (window as Window & { __clawboxPendingCodingDecision?: unknown }).__clawboxPendingCodingDecision = "dec-open0001";
+    render(<CodingAgentApp />);
+    expect(await screen.findByTestId("coding-decision-inbox")).toBeInTheDocument();
+    // Taken once: the slot is empty for the next window.
+    expect((window as Window & { __clawboxPendingCodingDecision?: unknown }).__clawboxPendingCodingDecision).toBeUndefined();
   });
 });

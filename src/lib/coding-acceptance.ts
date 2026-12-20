@@ -41,7 +41,7 @@ export type AcceptanceResultValue = (typeof ACCEPTANCE_RESULTS)[number];
  * Where a run's list stands.
  *
  * - `drafting`  — the feature is on and no list is held yet: the builder is
- *                 asked to draft one first.
+ *                 asked for one at its settle, when the run will be checked.
  * - `ready`     — a list is held and has not been checked.
  * - `checking`  — the checker is at work; the list can no longer be edited.
  * - `fixing`    — checks failed and the builder is in its fix round.
@@ -69,6 +69,17 @@ export const MAX_ACCEPTANCE_NOTE_CHARS = 300;
 export const MAX_CHECKER_TASK_QUOTE_CHARS = 4_000;
 /** How many changed files the checker is told about by name; the rest are counted. */
 export const MAX_CHECKER_FILES = 40;
+/** How much of the run's final diff (its review pass's changes included) the checker is quoted. */
+export const MAX_CHECKER_DIFF_CHARS = 12_000;
+/** How many changes outside the list the record keeps, and how long each one's line may be. */
+export const MAX_OUTSIDE = 10;
+export const MAX_OUTSIDE_CHARS = 300;
+/**
+ * How many times a run with no list is asked for one at its settle: once, and
+ * once more with the reason its list was refused. Refused again, the run is
+ * not checked — and says so.
+ */
+export const MAX_DRAFT_ROUNDS = 2;
 
 /** The file in the run's evidence folder the builder drafts its list into. */
 export const ACCEPTANCE_DRAFT_FILE = "acceptance.json";
@@ -96,6 +107,12 @@ export interface AcceptanceCheck {
   text: string;
   evidence: AcceptanceEvidence;
   origin: AcceptanceOrigin;
+}
+
+/** A change in the run's final diff that no check covers, as the checker named it. */
+export interface AcceptanceOutside {
+  file: string;
+  change: string;
 }
 
 export interface AcceptanceResult {
@@ -126,6 +143,14 @@ export interface RunAcceptance {
   rounds: number;
   /** How many fix rounds the builder was handed. */
   fixRounds: number;
+  /** How many times the builder was asked at its settle to write its list (MAX_DRAFT_ROUNDS). Absent on an older record: 0. */
+  drafts: number;
+  /**
+   * What the latest checker found in the final diff — the review pass's
+   * changes included — that no check covers. Flagged on the card and in the
+   * status; it does not fail the run. Absent on an older record: none.
+   */
+  outside: AcceptanceOutside[];
   /** The latest checker's run id. */
   checkerRunId: string | null;
   checkedAt: number | null;
@@ -134,11 +159,18 @@ export interface RunAcceptance {
   /**
    * Internal, while a checker works: the record whose settle started it (the
    * run itself, or its review pass) and what became of the review pass — the
-   * chain the checker's own settle carries on.
+   * chain the checker's own settle carries on. Set when a draft round is asked
+   * for the list too, so the draft round's settle carries the same chain on.
    */
   chain: { runId: string; review: "skipped" | "refused" } | null;
   /** Internal, while a checker works: its throwaway checkout of the run's branch, removed at its settle. */
   checkout: { path: string; project: string } | null;
+  /**
+   * Internal: the draft round on the record, so a restart knows it (TASK-3514).
+   * `pending` from its ask until its resume starts; `running` while the
+   * builder's turn is that round's, until a resume of another kind. Absent: null.
+   */
+  draftTurn?: "pending" | "running" | null;
 }
 
 /** What the round hook is told when checks failed, and what it may answer. */
@@ -326,6 +358,10 @@ export function parseRunAcceptance(raw: unknown): RunAcceptance | null {
   const rounds = countField(value.rounds);
   const fixRounds = countField(value.fixRounds);
   if (rounds === null || fixRounds === null) return null;
+  const drafts = value.drafts === undefined ? 0 : countField(value.drafts);
+  if (drafts === null || drafts > MAX_DRAFT_ROUNDS) return null;
+  const outside = value.outside === undefined ? [] : parseOutside(value.outside);
+  if (outside === null) return null;
   const checkerRunId = value.checkerRunId === null ? null : typeof value.checkerRunId === "string" && /^run-[0-9a-z]{8}$/.test(value.checkerRunId) ? value.checkerRunId : undefined;
   if (checkerRunId === undefined) return null;
   const checkedAt = value.checkedAt === null ? null : typeof value.checkedAt === "number" && Number.isFinite(value.checkedAt) ? value.checkedAt : undefined;
@@ -335,7 +371,27 @@ export function parseRunAcceptance(raw: unknown): RunAcceptance | null {
   const chain = parseChain(value.chain);
   const checkout = parseCheckout(value.checkout);
   if (chain === undefined || checkout === undefined) return null;
-  return { minFiles, given: value.given, checks, state, results, rounds, fixRounds, checkerRunId, checkedAt, note, chain, checkout };
+  const draftTurn = value.draftTurn === "pending" || value.draftTurn === "running" ? value.draftTurn : null;
+  return { minFiles, given: value.given, checks, state, results, rounds, fixRounds, drafts, outside, checkerRunId, checkedAt, note, chain, checkout, ...(draftTurn ? { draftTurn } : {}) };
+}
+
+/** One change outside the list, as the record keeps it: one line each, bounded. */
+function outsideLine(raw: unknown): string | null {
+  return typeof raw === "string" && raw && raw.length <= MAX_OUTSIDE_CHARS && !CONTROL_RE.test(raw) && raw === raw.trim() ? raw : null;
+}
+
+/** The stored `outside` list, exactly as the box writes it, or null. */
+function parseOutside(raw: unknown): AcceptanceOutside[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_OUTSIDE) return null;
+  const out: AcceptanceOutside[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null) return null;
+    const file = outsideLine((entry as { file?: unknown }).file);
+    const change = outsideLine((entry as { change?: unknown }).change);
+    if (file === null || change === null) return null;
+    out.push({ file, change });
+  }
+  return out;
 }
 
 function parseChain(raw: unknown): RunAcceptance["chain"] | undefined {
@@ -367,6 +423,8 @@ export function newRunAcceptance(minFiles: number, checks: readonly AcceptanceCh
     results: [],
     rounds: 0,
     fixRounds: 0,
+    drafts: 0,
+    outside: [],
     checkerRunId: null,
     checkedAt: null,
     note: null,
@@ -381,6 +439,7 @@ export function cloneRunAcceptance(a: RunAcceptance): RunAcceptance {
     ...a,
     checks: a.checks.map((c) => ({ ...c })),
     results: a.results.map((r) => ({ ...r })),
+    outside: (a.outside ?? []).map((o) => ({ ...o })),
     chain: a.chain ? { ...a.chain } : null,
     checkout: a.checkout ? { ...a.checkout } : null,
   };
@@ -422,15 +481,29 @@ function listLines(checks: readonly AcceptanceCheck[]): string {
   return checks.map((c) => `- ${c.id} (${c.evidence}): ${c.text}`).join("\n");
 }
 
+/** How a drafted list is written: the file's shape and what makes a check one. */
+function draftRules(draftFile: string): string {
+  return [
+    `Write the ${MIN_DRAFTED_CHECKS} to ${MAX_DRAFTED_CHECKS} checks that show this task is done to ${draftFile} as JSON:`,
+    '{"checks": [{"text": "…", "evidence": "test" | "command" | "screenshot" | "file"}]}.',
+    `Each is one line (at most ${MAX_CHECK_TEXT_CHARS} characters) that someone who never saw your work can verify: what to run or look at, and what it must show`,
+    "(test: a test that must pass; command: a command and the result it must give; screenshot: a page or screen to capture and what it must show; file: a file that must exist and hold something).",
+    "A check is about the files and what the project does, never about which branch the work is on, whether it is committed, or what git status shows: the box moves the work between branches and commits it itself.",
+  ].join(" ");
+}
+
 /**
  * The builder's instruction, appended to its system prompt.
  *
- * With no list yet: draft one FIRST, into the evidence folder, before changing
- * anything — the box reads it onto the record as soon as it appears. With a
- * list (given, or drafted and read back): work to it.
+ * With no list: nothing to draft up front (TASK-3514) — a list is asked for
+ * at the settle, and only from a run that will be checked (`acceptanceDraftNudge`);
+ * the builder is told so in one line. A team's worker (`draftFile` given)
+ * still drafts FIRST, into its evidence folder: its team reads the list from
+ * there, and its run never reaches that settle. With a list (given, or
+ * drafted and read back): work to it.
  */
-export function acceptanceBrief(input: { checks: readonly AcceptanceCheck[]; draftFile: string }): string {
-  if (input.checks.length === 0) {
+export function acceptanceBrief(input: { checks: readonly AcceptanceCheck[]; minFiles: number; draftFile?: string | null }): string {
+  if (input.checks.length === 0 && input.draftFile) {
     return [
       `Acceptance checks: before you change anything, write the ${MIN_DRAFTED_CHECKS} to ${MAX_DRAFTED_CHECKS} checks that will show this task is done to ${input.draftFile} as JSON:`,
       '{"checks": [{"text": "…", "evidence": "test" | "command" | "screenshot" | "file"}]}.',
@@ -440,9 +513,31 @@ export function acceptanceBrief(input: { checks: readonly AcceptanceCheck[]; dra
       "When you finish, a separate checker verifies every check and any check it fails comes back to you — so make them the real definition of done, then work to them.",
     ].join(" ");
   }
+  if (input.checks.length === 0) {
+    return `Acceptance checks: when you finish, if this run changed at least ${input.minFiles} files, you will be asked to write the checks that show it is done, and a separate checker verifies them.`;
+  }
   return [
     "Acceptance checks: this run is done when these checks hold. When you finish, a separate checker verifies each one, and any check it fails comes back to you. Work to them; do not rewrite them.",
     listLines(input.checks),
+  ].join("\n");
+}
+
+/**
+ * What a finished run with no list is told when it WILL be checked (TASK-3514:
+ * a list is drafted only then). It travels on the resumed session's stdin, like
+ * the fix round's nudge. `refused` is why the list it wrote was not taken
+ * (TASK-3513): it is told the reason and rewrites the list, and the last round
+ * says that a list refused again leaves the run unchecked.
+ */
+export function acceptanceDraftNudge(input: { draftFile: string; files: number; refused: string | null; round: number; max: number }): string {
+  const last = input.round >= input.max;
+  return [
+    input.refused
+      ? `Your acceptance checks were not taken: ${input.refused}`
+      : `Your work changed ${input.files} files, so a separate checker will now verify it against acceptance checks you write.`,
+    `${input.refused ? "Rewrite them." : ""} ${draftRules(input.draftFile)}`.trim(),
+    "Write only that file: do not change the project, and do not start over. Then finish with one line.",
+    ...(last ? ["This is the last go: a list that is not taken this time leaves the run unchecked."] : []),
   ].join("\n");
 }
 
@@ -467,12 +562,39 @@ export interface CheckerPlace {
   copyOf?: string | null;
 }
 
-/** The checker's task text: the checks, where the work is, what changed, the run's own task for context. */
-export function checkerTask(input: { runId: string; task: string; checks: readonly AcceptanceCheck[]; files: readonly string[]; place: CheckerPlace }): string {
+/** The run's final diff as the checker is shown it: `git diff <base>` of the finished work, review pass included. */
+export interface CheckerDiff {
+  /** The commit the diff is taken against: where the folder stood when the run began. */
+  base: string;
+  text: string;
+}
+
+/**
+ * The checker's task text: the checks, where the work is, what changed — the
+ * builder's files and its review pass's, and the final diff (TASK-3515: the
+ * checker judges the work as it will ship, not as the builder left it) — and
+ * the run's own task for context.
+ */
+export function checkerTask(input: {
+  runId: string;
+  task: string;
+  checks: readonly AcceptanceCheck[];
+  files: readonly string[];
+  place: CheckerPlace;
+  /** The files the run's review pass changed: named among the files, and marked. */
+  reviewFiles?: readonly string[];
+  diff?: CheckerDiff | null;
+  /** Ask for the changes no check covers (`outside`): a single run's checker, not a team's. */
+  askOutside?: boolean;
+}): string {
   const task = input.task.trim();
   const quoted = task.length > MAX_CHECKER_TASK_QUOTE_CHARS ? `${task.slice(0, MAX_CHECKER_TASK_QUOTE_CHARS - 1)}…` : task;
-  const named = input.files.slice(0, MAX_CHECKER_FILES);
-  const more = input.files.length - named.length;
+  const reviewFiles = input.reviewFiles ?? [];
+  const files = [...input.files, ...reviewFiles.filter((f) => !input.files.includes(f))];
+  const named = files.slice(0, MAX_CHECKER_FILES);
+  const more = files.length - named.length;
+  const diff = input.diff && input.diff.text.trim() ? input.diff : null;
+  const diffText = diff && diff.text.length > MAX_CHECKER_DIFF_CHARS ? `${diff.text.slice(0, MAX_CHECKER_DIFF_CHARS)}\n… cut here: read the changed files for the rest.` : diff?.text;
   const where = input.place.checkout
     ? `Your folder: ${input.place.folder} — a throwaway checkout of the run's branch ${input.place.checkout.branch}, with the project's node_modules linked in when it has one. The project itself is at ${input.place.checkout.project}. Nothing you write here is kept.`
     : input.place.copyOf
@@ -486,8 +608,11 @@ export function checkerTask(input: { runId: string; task: string; checks: readon
     ...(input.checks.some((c) => c.evidence === "screenshot") ? ["For a screenshot check, open the page in the browser and capture it with your browser tools."] : []),
     where,
     named.length
-      ? `Files the run changed:\n${named.map((f) => `- ${f}`).join("\n")}${more > 0 ? `\n- … and ${more} more` : ""}`
+      ? `Files the run changed:\n${named.map((f) => `- ${f}${reviewFiles.includes(f) ? " (changed by its review pass)" : ""}`).join("\n")}${more > 0 ? `\n- … and ${more} more` : ""}`
       : "The run reported no changed files.",
+    ...(diffText ? [`The run's final diff, its review pass's changes included (git diff ${diff!.base}):\n${diffText}`] : []),
+    // Asked here, not in CHECKER_BRIEF: a team's checker is known by that brief's exact words.
+    ...(input.askOutside ? ['In the same JSON object, add "outside": [{"file": "path", "change": "what it changes"}] naming every change in these files that none of the checks covers, a review pass\'s change included — [] when every change is covered. The project\'s favicon.png and favicon.ico are drawn by this device, not by the run: leave them out.'] : []),
     `The run's task, for context only:\n${quoted}`,
   ].join("\n\n");
 }
@@ -545,8 +670,35 @@ export function boundEvidence(text: string): string {
 }
 
 export type CheckerAnswer =
-  | { ok: true; results: { id: string; result: AcceptanceResultValue; evidence: string }[] }
+  | { ok: true; results: { id: string; result: AcceptanceResultValue; evidence: string }[]; outside: AcceptanceOutside[] }
   | { ok: false; reason: string };
+
+/** One line of an `outside` entry: flattened, redacted, bounded. */
+function boundOutside(text: string, redact: (text: string) => string): string {
+  const flat = redact(text).replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim();
+  return flat.length > MAX_OUTSIDE_CHARS ? `${flat.slice(0, MAX_OUTSIDE_CHARS - 1)}…` : flat;
+}
+
+/**
+ * The answer's `outside` list (TASK-3515), read leniently where the checks
+ * are read strictly: it is a flag beside the verdict, never the verdict, so an
+ * entry that is not `{ file, change }` is left out rather than costing the run
+ * its whole answer. No list is none.
+ */
+function readOutside(raw: unknown, redact: (text: string) => string): AcceptanceOutside[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AcceptanceOutside[] = [];
+  for (const entry of raw) {
+    if (out.length >= MAX_OUTSIDE) break;
+    if (typeof entry !== "object" || entry === null) continue;
+    const value = entry as Record<string, unknown>;
+    if (typeof value.file !== "string" || typeof value.change !== "string") continue;
+    const file = boundOutside(value.file, redact);
+    const change = boundOutside(value.change, redact);
+    if (file && change) out.push({ file, change });
+  }
+  return out;
+}
 
 /**
  * The checker's answer read as one result per check — strict, the way the team
@@ -579,7 +731,7 @@ export function parseCheckerAnswer(text: string | null | undefined, checks: read
   }
   const missing = checks.filter((c) => !results.some((r) => r.id === c.id)).map((c) => c.id);
   if (missing.length) return { ok: false, reason: `The checker did not answer for ${missing.join(", ")}.` };
-  return { ok: true, results };
+  return { ok: true, results, outside: readOutside(obj.outside, redact) };
 }
 
 // ── After the verdict ────────────────────────────────────────────────────────

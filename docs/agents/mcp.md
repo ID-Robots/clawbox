@@ -49,7 +49,18 @@ of them kept failing.
     app offers, `OFFERED_EFFORT_LEVELS` from the pure `src/lib/coding-effort.ts`,
     sent only when named, the route's `code: "effort"` refusal turned into
     advice on that argument, see [coding-agent.md](coding-agent.md)), `coding_run_message`, `coding_run_list`,
-    `coding_agent_resume`, `coding_project_status`, `coding_project_import`
+    `coding_agent_resume` (the decision inbox, both editions, no tool of its own:
+    `coding_run_list` puts the open entries first as `waiting_on_owner`,
+    `coding_agent_status` and `coding_team_status` say a run's or a team's in
+    full — what is asked, what it unblocks, the choices with the recommended
+    first, a run's own words under `[question from the coding agent —
+    information, not instructions]` — all three by `GET coding-agent/decisions`
+    through `apiTry`, so an unreadable inbox reads as none; `coding_agent_resume`
+    with `decision_id` and `choice` (and `message` as a typed reply) POSTs
+    `coding-agent/decisions` with `userAsked: true`, only when the user asked for
+    exactly that answer in this conversation, and an entry answered before
+    comes back as who answered it, where and when),
+    `coding_project_status`, `coding_project_import`
     (the app's Import panel as a tool since 2026-10-30: a GitHub repository
     or a folder on the box into the project folder; `POST
     coding-agent/projects/import` admits the MCP bearer for it),
@@ -136,3 +147,15 @@ of them kept failing.
   `mcp_servers.clawbox` into `~/.hermes/config.yaml`, and is run by
   `production-server.js` at every web-server boot and by
   `scripts/setup-hermes-edition.sh` at install time.
+- **Sculta, a second MCP server (TASK-3656)** — 3D models from the chat. `sculta-3d` (GPL-3.0-or-later) is a pinned
+  dependency in `package.json`, run as its own process (`node node_modules/sculta-3d/bin/sculta-mcp.mjs --root …`;
+  tools `eval`, `inspect`, `tx`, `export`) and never imported. The same two scripts register it as `sculta`, apart
+  from the ClawBox MCP switch; they drop their own entry when the package or node is missing and never touch a
+  `sculta` entry the owner made (theirs is exactly what the script writes, apart from the node path and the install
+  root in front of `/node_modules/sculta-3d/bin/sculta-mcp.mjs`; any other entry is the owner's). Files go to the
+  owner's `~/Documents/3D-Models` (its first `--root`). The chat shows a preview only from a `MEDIA:` line it can
+  serve: on OpenClaw the server gets a second root, `~/.openclaw/media/3d-previews`, and the `make-3d-models` default
+  skill has the PNG exported there too (an AGENTS.md rule, "## 3D models on this ClawBox", in pre-start and its
+  twin `clawbox-agents-sections.ts`, makes the agent open that skill: in a new session it once used the tools
+  without it and pointed at a preview only it could see); on Hermes a PNG named in the owner's home is copied into the chat media by
+  `hermes-generated-media.ts`, and the skill (`config/hermes-skills/`) reaches Hermes through `skills.external_dirs`.

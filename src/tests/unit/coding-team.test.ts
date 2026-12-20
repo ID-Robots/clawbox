@@ -142,7 +142,11 @@ vi.mock("@/lib/coding-agent-notify", () => notify);
 // OpenClaw box unless a case says Hermes, and a gateway that takes the line.
 const harness = vi.hoisted(() => ({ getActiveHarness: vi.fn(async () => "openclaw" as const) }));
 vi.mock("@/lib/harness", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/harness")>()), ...harness }));
-const gateway = vi.hoisted(() => ({ gatewayWsChatSendMain: vi.fn(async () => ({ sessionKey: "main" })) }));
+// `gatewayWsSessionCall` is the delegating chat's progress card (TASK-3662): no card unless a case gives one.
+const gateway = vi.hoisted(() => ({
+  gatewayWsChatSendMain: vi.fn(async () => ({ sessionKey: "main" })),
+  gatewayWsSessionCall: vi.fn(async (_method: string, _sessionKey: string | null, _params: Record<string, unknown>): Promise<Record<string, unknown>> => ({ card: null })),
+}));
 vi.mock("@/lib/openclaw-gateway-ws", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/openclaw-gateway-ws")>()), ...gateway }));
 vi.mock("@/lib/coding-review", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-review")>();
@@ -2162,6 +2166,115 @@ describe("the settle notice", () => {
       clearInterval(letGo);
     }
     expect(await team.waitForTeam("team-nope0000", 1)).toBeNull();
+  });
+});
+
+/** An owner's chat tab, as the team route keeps it on the board. */
+const CHAT_TAB = "agent:main:clawbox-abc123def456";
+/** The plan on the delegating chat's progress card, the team's step in progress. */
+const CARD_PLAN = [
+  { step: "Plan the site", status: "completed" },
+  { step: "Build the site", status: "in_progress" },
+  { step: "Tell the owner", status: "pending" },
+];
+
+/** The chat's card on the gateway, written at `updatedAt` (just now): `get` answers it, every `put` is recorded. */
+function cardOnGateway(updatedAt = Date.now()): Array<{ sessionKey: string | null; plan: unknown }> {
+  const puts: Array<{ sessionKey: string | null; plan: unknown }> = [];
+  const card = { revision: 3, updatedAt, steps: CARD_PLAN };
+  gateway.gatewayWsSessionCall.mockImplementation(async (method: string, sessionKey: string | null, params: Record<string, unknown>) => {
+    if (method === "progressCard.get") return { card };
+    if (method === "progressCard.put") {
+      puts.push({ sessionKey, plan: params.plan });
+      return { card: { ...card, steps: params.plan } };
+    }
+    throw new Error(`unexpected ${method}`);
+  });
+  return puts;
+}
+
+/** Every run's wait held until the answer is called: the team works while its step is noted. */
+function holdRuns(): () => void {
+  const settle = runner.waitForRun.getMockImplementation()!;
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  runner.waitForRun.mockImplementation(async (id: string) => { await held; return settle(id); });
+  return release;
+}
+
+/** The step note kept under the team's id (coding-run-progress-card.ts), or null. */
+async function stepNote(teamId: string): Promise<Record<string, unknown> | null> {
+  const { DELEGATED_STEP_KEY_PREFIX } = await import("@/lib/coding-run-progress-card");
+  const { kvGet } = await import("@/lib/kv-store");
+  const raw = kvGet(`${DELEGATED_STEP_KEY_PREFIX}${teamId}`);
+  return raw === null ? null : (JSON.parse(raw) as Record<string, unknown>);
+}
+
+/** The team route's note of the step, taken at once rather than after its delay. */
+async function noteStep(teamId: string, origin: string): Promise<Record<string, unknown> | null> {
+  const { noteDelegatedStep } = await import("@/lib/coding-run-progress-card");
+  noteDelegatedStep({ ids: [teamId], originSessionKey: origin, startedAt: Date.now() }, 0);
+  await vi.waitFor(async () => expect(await stepNote(teamId)).not.toBeNull());
+  return stepNote(teamId);
+}
+
+describe("the delegating chat's progress card at the team's settle (TASK-3662)", () => {
+  it("ticks the noted step on that chat's card when the team is done and its work landed, and drops the note", async () => {
+    // Written again a minute after the delegation: no longer the card the delegating turn left, so only the note links the step.
+    const puts = cardOnGateway(Date.now() + 60_000);
+    const release = holdRuns();
+    outcomes = [{ summary: PLAN }];
+    const board = await team.startTeam({ goal: "Build the site", directory: "site", source: "agent", originSessionKey: CHAT_TAB });
+    expect(await noteStep(board.id, CHAT_TAB)).toEqual({ origin: CHAT_TAB, step: "Build the site" });
+    release();
+    const done = await finished(board.id);
+    expect(done).toMatchObject({ status: "done", originSessionKey: CHAT_TAB });
+    expect(done.unlanded ?? null).toBeNull();
+    await vi.waitFor(() => expect(puts).toHaveLength(1), { timeout: 10_000 });
+    // Under the tab's own key, the noted step done and nothing else.
+    expect(puts[0]).toEqual({ sessionKey: CHAT_TAB, plan: [CARD_PLAN[0], { step: "Build the site", status: "completed" }, CARD_PLAN[2]] });
+    await vi.waitFor(async () => expect(await stepNote(board.id)).toBeNull());
+  });
+
+  it("leaves the card alone for a team that failed, and marks its note ended", async () => {
+    const puts = cardOnGateway();
+    const release = holdRuns();
+    outcomes = [{ summary: PLAN }, { status: "failed", error: "Stopped at the cost ceiling" }];
+    const board = await team.startTeam({ goal: "Build the site", directory: "site", source: "agent", originSessionKey: "main" });
+    await noteStep(board.id, "main");
+    release();
+    expect((await finished(board.id)).status).toBe("failed");
+    await vi.waitFor(async () => expect(await stepNote(board.id)).toEqual({ origin: "main", step: "Build the site", ended: true }), { timeout: 10_000 });
+    expect(puts).toEqual([]);
+  });
+
+  it("leaves the card alone for a team the owner stopped, and marks its note ended", async () => {
+    const puts = cardOnGateway();
+    const release = holdRuns();
+    outcomes = [{ summary: PLAN }];
+    const board = await team.startTeam({ goal: "Build the site", directory: "site", source: "agent", originSessionKey: "main" });
+    await noteStep(board.id, "main");
+    expect(team.stopTeam(board.id).status).toBe("stopped");
+    release();
+    await vi.waitFor(async () => expect(await stepNote(board.id)).toEqual({ origin: "main", step: "Build the site", ended: true }), { timeout: 10_000 });
+    expect((await finished(board.id)).status).toBe("stopped");
+    expect(puts).toEqual([]);
+  });
+
+  it("touches no card for a team no chat delegated", async () => {
+    // The main chat's card, its step in progress since just before the team: a tick would take it.
+    const puts = cardOnGateway();
+    await import("@/lib/coding-run-progress-card");
+    outcomes = [{ summary: PLAN }];
+    const board = await team.startTeam({ goal: "Build the site", directory: "site", source: "agent" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done).not.toHaveProperty("originSessionKey");
+    // The settle's chat line goes after a tick would have started; a macrotask on, a tick would have read the card.
+    await vi.waitFor(() => expect(gateway.gatewayWsChatSendMain).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(gateway.gatewayWsSessionCall).not.toHaveBeenCalled();
+    expect(puts).toEqual([]);
   });
 });
 
@@ -5276,6 +5389,29 @@ describe("a plan run as a single run: each task's named files", () => {
     expect(line).not.toMatch(/uncommitted|favicon/);
   });
 
+  it("leaves the delegating chat's card alone when the work did not land, and marks the team's note ended (TASK-3662)", async () => {
+    inSite();
+    const { tree } = await workOnRunBranch("src/paginate.js");
+    const detail = "the project folder has uncommitted changes of its own";
+    const puts = cardOnGateway();
+    const release = holdRuns();
+    outcomes = [
+      { summary: JSON.stringify([{ task_description: "Add a pagination helper", files_hint: ["src/paginate.js"] }]) },
+      {
+        summary: "Added the pagination helper.",
+        filesTouched: [path.join(tree, "src", "paginate.js")],
+        worktree: { path: tree, branch: "clawbox/run-00000002", base: "main", project: site, removed: true, branchRemoved: false, result: { kind: "unmerged", reason: "dirty", detail, base: null, commit: null } },
+      },
+    ];
+    const board = await team.startTeam({ goal: "Add a pagination helper", directory: "site", source: "agent", originSessionKey: "main" });
+    await noteStep(board.id, "main");
+    release();
+    const done = await finished(board.id);
+    expect(done.unlanded).toEqual({ branch: "clawbox/run-00000002", reason: detail });
+    await vi.waitFor(async () => expect(await stepNote(board.id)).toEqual({ origin: "main", step: "Build the site", ended: true }), { timeout: 10_000 });
+    expect(puts).toEqual([]);
+  });
+
   it("judges a merged run's files in the project folder, and is done when they are there", async () => {
     inSite();
     const { tree, git } = await workOnRunBranch("src/paginate.js");
@@ -5903,7 +6039,7 @@ describe("acceptance checks on a team's tasks (TASK-3451)", () => {
     expect(single.team).toBeUndefined();
     expect(single.acceptance).toEqual(CHECKS);
     // The planner's checks keep their origin on the task; the results are the run's.
-    expect(done.tasks[0].acceptance).toEqual({ ...ran, checks: HELD });
+    expect(done.tasks[0].acceptance).toEqual({ ...ran, checks: HELD, drafts: 0, outside: [] });
   });
 
   /**

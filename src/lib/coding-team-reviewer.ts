@@ -280,7 +280,7 @@ export function reviewChecks(text: string | null | undefined, checks: readonly A
   const answer = parseCheckerAnswer(text, checks, redact);
   if (!answer.ok || !inPlace) return answer;
   return {
-    ok: true,
+    ...answer,
     results: answer.results.map((r) => {
       const check = checks.find((c) => c.id === r.id);
       if (!check || check.evidence === "file" || r.result === "unverified") return r;

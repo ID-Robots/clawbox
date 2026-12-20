@@ -253,6 +253,7 @@ describe("decideReviewRound", () => {
       state: "needs_owner",
       detail: "2 fix rounds did not clear it — still open: 1 failing check. Your call: one more round, accept it as it is, or stop.",
       cap: { rounds: 2, max: 2, openPoint: "Still open: 1 failing check." },
+      reason: "reviewRoundsOut",
     });
     // The loop's own rounds alone: one is left.
     expect(decideReviewRound({ ...base, round: 1, maxRounds: 2, fixRoundsUsed: 1, snapshot: failing }).action).toBe("feedback");
@@ -297,6 +298,23 @@ describe("decideReviewRound", () => {
     const verdict = decideReviewRound({ ...base, autoMerge: true, base: "main", snapshot: snap() });
     expect(verdict).toMatchObject({ action: "done", state: "needs_owner" });
     expect(verdict.action === "done" && verdict.detail).toContain("main");
+  });
+
+  it("says what the owner is asked where it decides it, for the decision inbox", () => {
+    // Out of rounds, not vouched for, held by the base or a label: each is a
+    // different question to the owner. Every other hand-back (a ceiling, a
+    // closed pull request, no checks) carries none — "look at it again".
+    expect(decideReviewRound({ ...base, round: 3, snapshot: snap({ checks: [check("build", "fail")] }) }))
+      .toMatchObject({ state: "needs_owner", reason: "reviewRoundsOut" });
+    expect(decideReviewRound({ ...base, reviewOk: false, snapshot: snap() }))
+      .toMatchObject({ state: "needs_owner", reason: "reviewUnvouched" });
+    expect(decideReviewRound({ ...base, autoMerge: true, base: "main", snapshot: snap() }))
+      .toMatchObject({ state: "needs_owner", reason: "reviewHeld" });
+    expect(decideReviewRound({ ...base, autoMerge: true, snapshot: snap({ labels: ["do-not-merge"] }) }))
+      .toMatchObject({ state: "needs_owner", reason: "reviewHeld" });
+    const closed = decideReviewRound({ ...base, snapshot: snap({ state: "CLOSED" }) });
+    expect(closed).toMatchObject({ state: "needs_owner" });
+    expect(closed.action === "done" && closed.reason).toBeUndefined();
   });
 
   it("merges into master, because every repository this device makes is on it", () => {

@@ -171,7 +171,7 @@ harness is ready).
 | `coding_agent_run` / `coding_agent_status` | Start a run in the background; follow one run in full |
 | `coding_run_message` | Steer a run that is still working — a correction or a missed constraint, queued for it without stopping it |
 | `coding_run_list` | Every run at a glance: status, who started it, its branch and whether that work is merged home, attempts at its deliverable and whether it delivered, why a paused one is paused, whether it is *detached* (it survives a restart of the web server), and anything it left running |
-| `coding_agent_resume` | Carry on a paused run, or one that gave up short of its deliverable, in the same session — only runs the agent started, and optionally with a message first |
+| `coding_agent_resume` | Carry on a paused run, or one that gave up short of its deliverable, in the same session — only runs the agent started, and optionally with a message first. Also answers an open decision (`decision_id`, `choice`), only with the answer you gave in the conversation |
 | `coding_agent_stop` | Stop a running run; close a paused one for good; end a server a finished run left running (only when you ask) |
 | `coding_project_status` | Your projects in one table: how to name each to a run, last commit, desktop or server app, latest run, and how many runs are working, waiting, unmerged or left running |
 | `coding_team_run` / `coding_team_status` / `coding_team_stop` | The same for a team of runs |
@@ -199,6 +199,13 @@ stay in the box's secret store, an SSH host is pinned to the host key you confir
 instances are tagged with the box's id, stopped after 20 idle minutes, terminated after 8 hours
 and counted against a monthly cloud budget (EUR 200 unless you change it; you are told at 80%, and
 at 100% no instance starts).
+
+What a run or a team is waiting on you for — a pull request to merge, one more round, a question
+it asked — is an open **decision**. `coding_run_list`, `coding_agent_status` and
+`coding_team_status` show it with its choices, the recommended one first, and the agent tells you
+what is asked. It answers one with `coding_agent_resume` only when you told it which answer to
+give; you can also answer in the Coding Agent app's inbox, on the desktop card, or with the
+buttons in your Telegram chat. Whichever answers first counts, and the work goes on by itself.
 
 <Note>
 **What stays yours.** The agent cannot switch the coding agent on,

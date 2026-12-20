@@ -32,6 +32,9 @@ vi.mock("@/lib/coding-machines", () => ({ listMachines }));
 // The owner's Remote machines switch: on unless a case turns it off.
 const getMachinesEnabled = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/coding-agent", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/coding-agent")>()), getMachinesEnabled }));
+// The step a team is delegated, noted for its finish to tick (coding-run-progress-card.ts, TASK-3662).
+const progressCard = vi.hoisted(() => ({ noteDelegatedStep: vi.fn() }));
+vi.mock("@/lib/coding-run-progress-card", () => progressCard);
 
 let GET: (req: Request) => Promise<Response>;
 let POST: (req: Request) => Promise<Response>;
@@ -189,6 +192,33 @@ describe("POST", () => {
     await POST(req("team", { goal: "Build it", directory: "site" }));
     expect(findChatOrigin).not.toHaveBeenCalled();
     expect(team.startTeam).toHaveBeenLastCalledWith({ goal: "Build it", projectId: null, directory: "site", source: "owner" });
+  });
+
+  it("notes the step a team is delegated under the team's id, for the chat it is sure of (TASK-3662)", async () => {
+    findChatOrigin.mockResolvedValueOnce({ harness: "openclaw", key: "agent:main:clawbox-tab1", at: 1, sole: true });
+    const before = Date.now();
+    await POST(req("team", { goal: "Build it", directory: "site" }));
+    await vi.waitFor(() => expect(progressCard.noteDelegatedStep).toHaveBeenCalledTimes(1));
+    const [work] = progressCard.noteDelegatedStep.mock.calls[0] as [{ ids: string[]; originSessionKey: string; startedAt: number }];
+    expect(work).toEqual({ ids: ["team-abcd1234"], originSessionKey: "agent:main:clawbox-tab1", startedAt: expect.any(Number) });
+    expect(work.startedAt).toBeGreaterThanOrEqual(before);
+  });
+
+  it("notes no step for a chat it only guessed, nor for the owner's own click (TASK-3662)", async () => {
+    team.startTeam.mockResolvedValueOnce({ ...BOARD, id: "team-guess001" });
+    findChatOrigin.mockResolvedValueOnce({ harness: "openclaw", key: "agent:main:clawbox-tab1", at: 1, sole: false });
+    await POST(req("team", { goal: "Build it", directory: "site" }));
+    team.startTeam.mockResolvedValueOnce({ ...BOARD, id: "team-guess002" });
+    findChatOrigin.mockResolvedValueOnce({ harness: "openclaw", key: "agent:main:clawbox-tab1", at: 1 });
+    await POST(req("team", { goal: "Build it", directory: "site" }));
+    team.startTeam.mockResolvedValueOnce(OWNERS);
+    hasPersonSession.mockResolvedValueOnce(true);
+    await POST(req("team", { goal: "Build it", directory: "site" }));
+    // Then a chat it is sure of: by the time its note arrives, a note of the three above would have too.
+    findChatOrigin.mockResolvedValueOnce({ harness: "openclaw", key: "agent:main:clawbox-tab1", at: 1, sole: true });
+    await POST(req("team", { goal: "Build it", directory: "site" }));
+    await vi.waitFor(() => expect(progressCard.noteDelegatedStep).toHaveBeenCalledWith(expect.objectContaining({ ids: ["team-abcd1234"] })));
+    expect(progressCard.noteDelegatedStep).toHaveBeenCalledTimes(1);
   });
 
   it("records the owner's cookie as the source", async () => {

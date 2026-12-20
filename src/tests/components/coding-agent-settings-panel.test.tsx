@@ -895,6 +895,18 @@ describe("acceptance checks", () => {
     expect(screen.getByTestId("coding-agent-acceptance-min-files")).toBeDisabled();
   });
 
+  it("says when a run's checks are set: a given list and a team worker's before the build, a solo run's when it finishes at the size set here (TASK-3514)", async () => {
+    stubFetch({ enabled: true, readiness: READY, acceptanceChecks: true, acceptanceMinFiles: 3 });
+    render(<CodingAgentSettingsPanel />);
+    await screen.findByRole("switch", { name: LABEL });
+    fireEvent.click(screen.getByTestId("coding-agent-acceptance-checks-help"));
+    const hint = translations.en["codingAgent.acceptanceChecksHint"];
+    expect(screen.getByText(hint)).toBeInTheDocument();
+    expect(hint).toContain("A list you or your assistant give, and a team worker's, is set before the run builds.");
+    expect(hint).toContain("A solo run with no list is asked for 3 to 5 checks when it finishes, and only if it changed at least the number of files set here.");
+    expect(hint).not.toContain("Before a run builds, it holds");
+  });
+
   it("saves the size the owner types, and shows the route's refusal beside the field", async () => {
     stubFetch({ enabled: true, readiness: READY, acceptanceChecks: true, acceptanceMinFiles: 3 });
     render(<CodingAgentSettingsPanel />);

@@ -30,6 +30,7 @@ from __future__ import annotations
 import logging
 
 from .approvals import pre_gateway_dispatch as approvals_pre_gateway_dispatch
+from .decision_commands import register_telegram_handlers as register_decision_telegram_handlers
 from .email_directives import strip_draft_directives, strip_email_directives
 from .update_commands import pre_gateway_dispatch as update_pre_gateway_dispatch
 from .update_commands import register_telegram_handlers
@@ -140,6 +141,10 @@ def register(ctx) -> None:
     # handler for, so the tap needs a scoped handler of its own; a Hermes that
     # cannot take one still answers /update.
     register_telegram_handlers(ctx)
+    # The Coding Agent's decision buttons, the same way and for the same
+    # reason (decision_commands.py); without a handler a tap is dropped, never
+    # passed to the model, and the decision is answered in the app.
+    register_decision_telegram_handlers(ctx)
 
 
 __all__ = ["pre_gateway_dispatch", "register", "transform_llm_output"]
