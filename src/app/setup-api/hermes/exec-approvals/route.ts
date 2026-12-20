@@ -22,8 +22,8 @@ import { NextResponse } from "next/server";
 import { verifyMcpBearer } from "@/lib/mcp-token";
 import { reportHermesExecApprovals } from "@/lib/hermes-approvals";
 
-/** 50 rows of a 4,000-character command and reason, with room to spare. */
-const MAX_BODY_BYTES = 512 * 1024;
+/** 50 rows of an 8,000-character command and a 4,000-character reason, every character JSON-escaped (6 bytes). */
+const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
 export async function POST(request: Request) {
   if (!verifyMcpBearer(request.headers.get("authorization"))) {

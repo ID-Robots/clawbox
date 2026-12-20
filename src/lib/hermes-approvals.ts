@@ -37,7 +37,14 @@ export const HERMES_ANSWER_TIMEOUT_MS = 10_000;
 
 const MAX_ROWS = 50;
 const MAX_TEXT = 4_000;
-const MAX_ACTION = 200;
+/**
+ * The longest command shown — and so approvable — here: the view's room for an
+ * action (`MAX_APPROVAL_ACTION_CHARS` in coding-decision-state.ts), and
+ * `MAX_COMMAND` in exec_approvals.py. A longer one is cut, and may only be
+ * rejected from here: Hermes' own rule for a card that cannot show the whole
+ * command (`card_deny_only`, approval/gateway_wait.py).
+ */
+const MAX_COMMAND = 8_000;
 const ORIGIN_RE = /^[a-f0-9]{16,64}$/;
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const PLATFORM_RE = /^[a-z0-9_.-]{1,40}$/;
@@ -55,6 +62,8 @@ interface ReportedRow {
   platform: string;
   profile: string;
   command: string;
+  /** False when the command is longer than this view shows: it may only be rejected here. */
+  complete: boolean;
   description: string;
   createdAt: number;
   expiresAt: number | null;
@@ -110,7 +119,8 @@ function parseRow(value: unknown): ReportedRow | null {
   const row = value as Record<string, unknown>;
   const id = typeof row.id === "string" ? row.id : "";
   const createdAt = time(row.createdAt);
-  const command = text(row.command);
+  const full = typeof row.command === "string" ? row.command : "";
+  const command = full.slice(0, MAX_COMMAND);
   if (!REQUEST_ID_RE.test(id) || createdAt === null || !command.trim()) return null;
   const platform = text(row.platform, 40).toLowerCase();
   return {
@@ -118,6 +128,7 @@ function parseRow(value: unknown): ReportedRow | null {
     platform: PLATFORM_RE.test(platform) ? platform : "",
     profile: text(row.profile, 64).trim(),
     command,
+    complete: row.complete !== false && full.length <= MAX_COMMAND,
     description: text(row.description).trim(),
     createdAt,
     expiresAt: time(row.expiresAt),
@@ -200,15 +211,23 @@ function agentLabel(row: ReportedRow): string {
   return `Hermes${platform}${profile}`;
 }
 
+/** Said in the row of a command cut to fit (see `MAX_COMMAND`). */
+const INCOMPLETE_NOTE = "This command is too long to show here in full: approve it in the chat that asked, or reject it here.";
+
+/**
+ * `action` is the command exactly as it will run, line breaks and all — the
+ * view shows it whole — with a visible cut when it is longer than that. `detail`
+ * is Hermes' reason for asking, then the command again.
+ */
 function toApprovalRow(row: ReportedRow): ApprovalRow {
-  const firstLine = row.command.split(/\r?\n/, 1)[0].trim();
-  const action = firstLine.length > MAX_ACTION ? `${firstLine.slice(0, MAX_ACTION - 1)}…` : firstLine;
+  const action = row.complete ? row.command : `${row.command.slice(0, MAX_COMMAND - 1)}…`;
+  const lines = [row.description ? `Reason: ${row.description}` : "", row.complete ? "" : INCOMPLETE_NOTE, action];
   return {
     source: "hermes-exec",
     id: row.id,
     agent: agentLabel(row),
     action,
-    detail: row.description ? `${row.command}\n\n${row.description}` : row.command,
+    detail: lines.filter(Boolean).join("\n\n"),
     createdAt: row.createdAt,
     expiresAt: row.expiresAt,
   };
@@ -223,7 +242,8 @@ export async function listHermesExecApprovals(): Promise<ApprovalRow[]> {
 /**
  * Answer one: approve is Hermes' `once`, reject its `deny`, carried out by the
  * plugin with Hermes' own resolve. `already: true` when it is no longer pending
- * in Hermes — answered elsewhere, out of time, or never known here.
+ * in Hermes — answered elsewhere, out of time, or never known here. A command
+ * too long to show here in full may only be rejected (409).
  */
 export async function answerHermesExecApproval(id: string, choice: ApprovalChoice): Promise<ApprovalAnswer> {
   const hermesChoice = Object.prototype.hasOwnProperty.call(HERMES_CHOICE, choice) ? HERMES_CHOICE[choice] : null;
@@ -233,6 +253,9 @@ export async function answerHermesExecApproval(id: string, choice: ApprovalChoic
   if ((await getActiveHarness()) !== "hermes") return { ok: true, already: true };
   const row = liveRows(Date.now()).find((r) => r.id === id);
   if (!row) return { ok: true, already: true };
+  if (hermesChoice === "once" && !row.complete) {
+    return { ok: false, status: 409, code: "hermes_command_incomplete", error: INCOMPLETE_NOTE };
+  }
 
   const s = state();
   const earlier = s.answers.get(id);
