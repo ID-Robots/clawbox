@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { translations } from "@/lib/translations";
 import CodingDecisionInbox from "@/components/CodingDecisionInbox";
-import type { DecisionEntry } from "@/lib/coding-decision-state";
+import type { ApprovalRow, DecisionEntry } from "@/lib/coding-decision-state";
 
 const t = (key: string, params?: Record<string, string | number>) => {
   let str = translations.en[key] ?? key;
@@ -298,5 +298,119 @@ describe("the decision inbox", () => {
     expect(screen.queryByTestId("coding-decision-none")).toBeNull();
     rerender(<CodingDecisionInbox decisions={[]} readState="ok" onRetry={onRetry} />);
     expect(screen.getByTestId("coding-decision-none")).toBeInTheDocument();
+  });
+});
+
+// ── The Approvals app's rows (TASK-3701) ─────────────────────────────────────
+
+function approval(over: Partial<ApprovalRow> = {}): ApprovalRow {
+  return {
+    source: "openclaw-exec",
+    id: "appr-0f1e2d3c",
+    agent: "main",
+    action: "rm -rf ./build &&\n  npm run build   --prod",
+    detail: "Working folder: the site project",
+    createdAt: NOW - 120_000,
+    expiresAt: null,
+    ...over,
+  };
+}
+
+const MAIL = approval({ source: "email-send", id: "mail-7a6b5c4d", action: "To a friend: the trip on Friday", detail: "Shall we leave at nine?", createdAt: NOW - 30_000 });
+
+describe("the inbox's approval rows", () => {
+  it("draws one row per approval, newest first, above the entries: source, agent, what it wants whole, detail folded, and when", () => {
+    render(<CodingDecisionInbox decisions={[entry()]} approvals={[approval(), MAIL]} approvalsFailed={[]} />);
+    const rows = screen.getAllByTestId("approval-row");
+    expect(rows.map((r) => r.getAttribute("data-source"))).toEqual(["email-send", "openclaw-exec"]);
+    const exec = rows[1];
+    expect(within(exec).getByTestId("approval-source")).toHaveTextContent("OpenClaw");
+    expect(within(rows[0]).getByTestId("approval-source")).toHaveTextContent(translations.en["codingAgent.approvals.source.email"]);
+    expect(within(exec).getByTestId("approval-agent")).toHaveTextContent("main");
+    // The command whole, line breaks and spacing kept, in monospace.
+    const action = within(exec).getByTestId("approval-action");
+    expect(action.tagName).toBe("PRE");
+    expect(action.className).toContain("font-mono");
+    expect(action.textContent).toBe("rm -rf ./build &&\n  npm run build   --prod");
+    // An e-mail's line is a sentence, not code.
+    expect(within(rows[0]).getByTestId("approval-action").className).not.toContain("font-mono");
+    // The detail is folded until opened.
+    const detail = within(exec).getByTestId("approval-detail");
+    expect(detail.tagName).toBe("DETAILS");
+    expect(detail.hasAttribute("open")).toBe(false);
+    expect(detail).toHaveTextContent("Working folder: the site project");
+    expect(within(exec).getByTestId("approval-when")).toHaveTextContent(/^Asked /);
+    // Coding entries are drawn as they always were, below.
+    expect(entries()).toHaveLength(1);
+    expect(screen.queryByTestId("coding-decision-none")).toBeNull();
+  });
+
+  it("approves with one POST of { source, id, choice }, holds both buttons while it is on its way, and the row goes", async () => {
+    let release: (r: Response) => void = () => {};
+    answers.push(() => new Promise<Response>((resolve) => { release = resolve; }));
+    const onApprovalAnswered = vi.fn();
+    render(<CodingDecisionInbox decisions={[]} approvals={[approval()]} approvalsFailed={[]} onApprovalAnswered={onApprovalAnswered} />);
+    fireEvent.click(screen.getByTestId("approval-approve"));
+    fireEvent.click(screen.getByTestId("approval-approve"));
+    await waitFor(() => expect(screen.getByTestId("approval-approve")).toBeDisabled());
+    expect(screen.getByTestId("approval-reject")).toBeDisabled();
+    expect(screen.getByTestId("approval-approve")).toHaveTextContent(translations.en["codingAgent.approvals.approving"]);
+    expect(posts).toEqual([{ source: "openclaw-exec", id: "appr-0f1e2d3c", choice: "approve" }]);
+    await act(async () => { release(json({ answered: true, already: false })); });
+    expect(screen.queryByTestId("approval-row")).toBeNull();
+    expect(screen.getByTestId("approval-done")).toHaveTextContent(translations.en["codingAgent.approvals.approved"]);
+    expect(onApprovalAnswered).toHaveBeenCalledWith(expect.objectContaining({ id: "appr-0f1e2d3c" }), { choice: "approve", already: false });
+    expect(posts).toHaveLength(1);
+  });
+
+  it("rejects with { choice: reject }", async () => {
+    answers.push(() => json({ answered: true, already: false }));
+    render(<CodingDecisionInbox decisions={[]} approvals={[MAIL]} approvalsFailed={[]} />);
+    fireEvent.click(screen.getByTestId("approval-reject"));
+    await waitFor(() => expect(screen.getByTestId("approval-done")).toHaveTextContent(translations.en["codingAgent.approvals.rejected"]));
+    expect(posts).toEqual([{ source: "email-send", id: "mail-7a6b5c4d", choice: "reject" }]);
+  });
+
+  it("takes a row answered elsewhere first away with a note saying so — and a later read still listing it does not bring it back", async () => {
+    answers.push(() => json({ answered: true, already: true }));
+    const { rerender } = render(<CodingDecisionInbox decisions={[]} approvals={[approval()]} approvalsFailed={[]} />);
+    fireEvent.click(screen.getByTestId("approval-approve"));
+    await waitFor(() => expect(screen.getByTestId("approval-already")).toHaveTextContent(translations.en["codingAgent.approvals.answeredElsewhere"]));
+    expect(screen.queryByTestId("approval-row")).toBeNull();
+    rerender(<CodingDecisionInbox decisions={[]} approvals={[approval()]} approvalsFailed={[]} />);
+    expect(screen.queryByTestId("approval-row")).toBeNull();
+  });
+
+  it("says when an answer did not go through, with the route's reason, and lets it be tried again", async () => {
+    answers.push(() => json({ error: "Only the box owner can do this.", code: "owner_only" }, 403));
+    answers.push(() => json({ answered: true, already: false }));
+    render(<CodingDecisionInbox decisions={[]} approvals={[approval()]} approvalsFailed={[]} />);
+    fireEvent.click(screen.getByTestId("approval-approve"));
+    const failed = await screen.findByTestId("approval-failed");
+    expect(failed).toHaveTextContent(translations.en["codingAgent.approvals.answerFailed"]);
+    expect(failed).toHaveTextContent("Only the box owner can do this.");
+    expect(screen.getByTestId("approval-row")).toBeInTheDocument();
+    expect(screen.getByTestId("approval-approve")).not.toBeDisabled();
+    fireEvent.click(screen.getByTestId("approval-approve"));
+    await waitFor(() => expect(screen.getByTestId("approval-done")).toBeInTheDocument());
+    expect(screen.queryByTestId("approval-failed")).toBeNull();
+  });
+
+  it("says a source could not be read — and then never says nothing is waiting", () => {
+    const { rerender } = render(<CodingDecisionInbox decisions={[]} approvals={[]} approvalsFailed={["openclaw-exec", "email-draft"]} />);
+    const line = screen.getByTestId("approvals-read-failed");
+    expect(line).toHaveTextContent(translations.en["codingAgent.approvals.sourceName.openclawExec"]);
+    expect(line).toHaveTextContent(translations.en["codingAgent.approvals.sourceName.emailDraft"]);
+    expect(screen.queryByTestId("coding-decision-none")).toBeNull();
+    rerender(<CodingDecisionInbox decisions={[]} approvals={[]} approvalsFailed={[]} />);
+    expect(screen.queryByTestId("approvals-read-failed")).toBeNull();
+    expect(screen.getByTestId("coding-decision-none")).toHaveTextContent(translations.en["codingAgent.approvals.noneOpen"]);
+  });
+
+  it("leaves the Coding Agent's own inbox as it was when it is given no approvals", () => {
+    render(<CodingDecisionInbox decisions={[]} />);
+    expect(screen.queryByTestId("approval-row")).toBeNull();
+    expect(screen.queryByTestId("approvals-read-failed")).toBeNull();
+    expect(screen.getByTestId("coding-decision-none")).toHaveTextContent(translations.en["codingAgent.decisions.noneOpen"]);
   });
 });
