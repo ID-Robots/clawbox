@@ -142,6 +142,25 @@ describe("who may call", () => {
     expect(proc.calls).toEqual([]);
   });
 
+  it("leaves adding a machine to the owner's own session: the agent's add and host-key read are 403 owner_only, nothing probed or saved (TASK-3655)", async () => {
+    const answers = [
+      await routes.probe.POST(request("POST", "/probe", agent(), { host: HOST, port: 22 })),
+      await routes.main.POST(request("POST", "", agent(), { kind: "ssh", name: "build-pc", host: HOST, port: 22, user: "dev", privateKey, hostKey: fingerprint })),
+      await routes.main.POST(request("POST", "", agent(), { kind: "ec2", name: "cloud", region: "eu-central-1", instanceTypes: ["t3.large"], ami: "ami-0123456789abcdef0", accessKeyId: "EXAMPLEKEYID", secretAccessKey: "example-secret" })),
+    ];
+    for (const res of answers) {
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ kind: "owner_only", error: "Only the box owner can add a machine, in Settings -> Coding Agent -> Machines." });
+    }
+    expect(proc.calls).toEqual([]);
+    expect(fs.existsSync(path.join(session.root, "data", "coding-machines.json"))).toBe(false);
+    // The owner adds it; the agent may still list, test and remove it.
+    expect((await routes.main.POST(request("POST", "", owner(), { kind: "ssh", name: "build-pc", host: HOST, port: 22, user: "dev", privateKey, hostKey: fingerprint }))).status).toBe(200);
+    expect(((await (await routes.main.GET(request("GET", "", agent()))).json()) as { machines: unknown[] }).machines).toHaveLength(1);
+    expect((await routes.test.POST(request("POST", "/test", agent(), { id: "build-pc" }))).status).toBe(200);
+    expect((await routes.main.DELETE(request("DELETE", "?id=build-pc", agent()))).status).toBe(200);
+  });
+
   it("refuses no credential, a wrong bearer and another site's page", async () => {
     expect((await routes.main.GET(request("GET", "", {}))).status).toBe(403);
     expect((await routes.main.GET(request("GET", "", { bearer: "not-the-token-of-this-box-000000" }))).status).toBe(403);
@@ -161,11 +180,11 @@ describe("probe, add, list, test, remove", () => {
       return { status: res.status, body: JSON.parse(text) as Record<string, unknown> };
     };
 
-    const probe = await read(await routes.probe.POST(request("POST", "/probe", agent(), { host: HOST, port: 22 })));
+    const probe = await read(await routes.probe.POST(request("POST", "/probe", owner(), { host: HOST, port: 22 })));
     expect(probe).toMatchObject({ status: 200, body: { host: HOST, port: 22, keyType: "ssh-ed25519", fingerprint } });
     expect(fs.existsSync(path.join(session.root, "data", "coding-machines.json"))).toBe(false);
 
-    const added = await read(await routes.main.POST(request("POST", "", agent(), {
+    const added = await read(await routes.main.POST(request("POST", "", owner(), {
       kind: "ssh", name: "build-pc", host: HOST, port: 22, user: "dev", privateKey, hostKey: probe.body.fingerprint,
     })));
     expect(added.status).toBe(200);
@@ -192,7 +211,7 @@ describe("probe, add, list, test, remove", () => {
 
 describe("Remote machines off (the owner's switch)", () => {
   it("answers every route 409 machines_off once the caller is admitted, reads and runs nothing, and keeps the saved machines", async () => {
-    await routes.main.POST(request("POST", "", agent(), { kind: "ssh", name: "build-pc", host: HOST, user: "dev", privateKey, hostKey: fingerprint }));
+    await routes.main.POST(request("POST", "", owner(), { kind: "ssh", name: "build-pc", host: HOST, user: "dev", privateKey, hostKey: fingerprint }));
     proc.calls = [];
     machinesSwitch(false);
     const answers = [
@@ -221,15 +240,15 @@ describe("Remote machines off (the owner's switch)", () => {
 
 describe("refusals", () => {
   it("are { error, kind } and save nothing", async () => {
-    const badKind = await routes.main.POST(request("POST", "", agent(), { kind: "vm", name: "x" }));
+    const badKind = await routes.main.POST(request("POST", "", owner(), { kind: "vm", name: "x" }));
     expect(badKind.status).toBe(400);
     expect(await badKind.json()).toMatchObject({ kind: "invalid", field: "kind", error: expect.any(String) });
 
-    const reserved = await routes.main.POST(request("POST", "", agent(), { kind: "ssh", name: "auto", host: HOST, user: "dev", privateKey, hostKey: fingerprint }));
+    const reserved = await routes.main.POST(request("POST", "", owner(), { kind: "ssh", name: "auto", host: HOST, user: "dev", privateKey, hostKey: fingerprint }));
     expect(reserved.status).toBe(400);
     expect(await reserved.json()).toMatchObject({ kind: "invalid", field: "name" });
 
-    const otherKey = await routes.main.POST(request("POST", "", agent(), {
+    const otherKey = await routes.main.POST(request("POST", "", owner(), {
       kind: "ssh", name: "build-pc", host: HOST, user: "dev", privateKey, hostKey: `SHA256:${"A".repeat(43)}`,
     }));
     expect(otherKey.status).toBe(409);
@@ -246,7 +265,7 @@ describe("refusals", () => {
 
   it("answers a test 404 when its machine is not there, and never tests one added right after that lookup", async () => {
     const store = path.join(session.root, "data", "coding-machines.json");
-    const added = await routes.main.POST(request("POST", "", agent(), { kind: "ssh", name: "build-pc", host: HOST, port: 22, user: "dev", privateKey, hostKey: fingerprint }));
+    const added = await routes.main.POST(request("POST", "", owner(), { kind: "ssh", name: "build-pc", host: HOST, port: 22, user: "dev", privateKey, hostKey: fingerprint }));
     expect(added.status).toBe(200);
     const withMachine = fs.readFileSync(store, "utf8");
     fs.writeFileSync(store, JSON.stringify({ version: 1, machines: [] }));
@@ -278,7 +297,7 @@ describe("refusals", () => {
         else controller.enqueue(chunk);
       },
     });
-    const base = request("POST", "/probe", agent());
+    const base = request("POST", "/probe", owner());
     const big = new Request(base.url, { method: "POST", headers: base.headers, body: endless, duplex: "half" } as RequestInit);
     expect(big.headers.get("content-length")).toBeNull();
     const res = await routes.probe.POST(big);
@@ -286,7 +305,7 @@ describe("refusals", () => {
     expect(await res.json()).toMatchObject({ kind: "too_large" });
     expect(pulled).toBeLessThan(10);
     // 20,000 two-byte characters: under 32 KiB as characters, over it as bytes.
-    const wide = await routes.probe.POST(request("POST", "/probe", agent(), { host: "é".repeat(20_000) }));
+    const wide = await routes.probe.POST(request("POST", "/probe", owner(), { host: "é".repeat(20_000) }));
     expect(wide.status).toBe(413);
   });
 });

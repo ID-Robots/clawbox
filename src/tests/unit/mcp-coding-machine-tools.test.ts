@@ -98,78 +98,22 @@ describe("registration", () => {
   });
 });
 
-describe("coding_machine_add, ssh", () => {
-  it("first answers the fingerprint and saves nothing", async () => {
-    apiPost.mockResolvedValueOnce({ host: "203.0.113.10", port: 22, keyType: "ssh-ed25519", hostKey: SSH_VIEW.hostKey, fingerprint: FINGERPRINT });
-    const out = await harness().call("coding_machine_add", { kind: "ssh", name: "build-pc", host: "203.0.113.10", user: "dev", private_key: PRIVATE_KEY });
-    expect(out.isError).toBe(false);
-    expect(apiPost).toHaveBeenCalledTimes(1);
-    expect(apiPost.mock.calls[0][0]).toBe("/setup-api/coding-agent/machines/probe");
-    // The probe gets the host and nothing else — never the key.
-    expect(apiPost.mock.calls[0][1]).toEqual({ host: "203.0.113.10", port: 22 });
-    const text = (out as { text: string }).text;
-    expect(text).toMatch(/^Nothing saved yet\./);
-    expect(text).toContain(FINGERPRINT);
-    expect(text).toContain(`host_key "${FINGERPRINT}"`);
-    expect(text).not.toContain(KEY_BODY);
-  });
-
-  it("saves on the second call, with the fingerprint as host_key, and answers no key", async () => {
-    apiPost.mockResolvedValueOnce({ machine: SSH_VIEW });
-    const out = await harness().call("coding_machine_add", {
-      kind: "ssh", name: "build-pc", host: "203.0.113.10", port: 22, user: "dev", private_key: PRIVATE_KEY, host_key: FINGERPRINT,
-    });
-    expect(out.isError).toBe(false);
-    expect(apiPost).toHaveBeenCalledWith(
-      "/setup-api/coding-agent/machines",
-      { kind: "ssh", name: "build-pc", host: "203.0.113.10", port: 22, user: "dev", privateKey: PRIVATE_KEY, hostKey: FINGERPRINT },
-      expect.anything(),
-    );
-    const text = (out as { text: string }).text;
-    expect(text).toContain("m-abcd1234");
-    expect(text).toContain(FINGERPRINT);
-    expect(text).not.toContain(KEY_BODY);
-  });
-
-  it("asks for the key before the second call goes anywhere", async () => {
-    const out = await harness().call("coding_machine_add", { kind: "ssh", name: "build-pc", host: "203.0.113.10", user: "dev", host_key: FINGERPRINT });
-    expect(out).toMatchObject({ isError: true, error: { code: "BAD_ARGUMENT" } });
+describe("coding_machine_add", () => {
+  it("adds nothing for the assistant: the owner adds machines in Settings, and no route is called (TASK-3655)", async () => {
+    for (const args of [
+      { kind: "ssh", name: "build-pc", host: "203.0.113.10", user: "dev", private_key: PRIVATE_KEY, host_key: FINGERPRINT },
+      { kind: "ec2", name: "cloud", region: "eu-central-1", instance_types: "t3.large", access_key_id: "EXAMPLEKEYID", secret_access_key: AWS_SECRET },
+      {},
+    ]) {
+      const out = await harness().call("coding_machine_add", args);
+      expect(out).toMatchObject({ isError: true, error: { code: "CONFLICT", message: expect.stringMatching(/owner's alone/) } });
+      const envelope = JSON.stringify((out as { error: unknown }).error);
+      expect(envelope).toMatch(/Do not retry\. .*Coding Agent's settings, under Machines/);
+      expect(envelope).not.toContain(KEY_BODY);
+      expect(envelope).not.toContain(AWS_SECRET);
+    }
     expect(apiPost).not.toHaveBeenCalled();
-  });
-
-  it("says a changed host key is not to be retried unchanged", async () => {
-    apiPost.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: "203.0.113.10:22 no longer presents the key that was shown. Nothing was saved.", kind: "host_key_mismatch" })));
-    const out = await harness().call("coding_machine_add", {
-      kind: "ssh", name: "build-pc", host: "203.0.113.10", user: "dev", private_key: PRIVATE_KEY, host_key: FINGERPRINT,
-    });
-    expect(out).toMatchObject({ isError: true, error: { code: "CONFLICT" } });
-    const envelope = JSON.stringify((out as { error: unknown }).error);
-    expect(envelope).toMatch(/without host_key/);
-    expect(envelope).not.toContain(KEY_BODY);
-  });
-});
-
-describe("coding_machine_add, ec2", () => {
-  it("maps the flat fields and answers no secret", async () => {
-    apiPost.mockResolvedValueOnce({ machine: { id: "m-ec2ec2ec", name: "cloud", kind: "ec2" } });
-    const out = await harness().call("coding_machine_add", {
-      kind: "ec2", name: "cloud", region: "eu-central-1", instance_types: "t3.large, m7i.xlarge", ami: "ami-0123456789abcdef0",
-      access_key_id: "EXAMPLEKEYID", secret_access_key: AWS_SECRET, idle_minutes: 30,
-    });
-    expect(out.isError).toBe(false);
-    expect(apiPost.mock.calls[0][1]).toEqual({
-      kind: "ec2", name: "cloud", region: "eu-central-1", instanceTypes: ["t3.large", "m7i.xlarge"], ami: "ami-0123456789abcdef0",
-      accessKeyId: "EXAMPLEKEYID", secretAccessKey: AWS_SECRET, idleMinutes: 30,
-    });
-    expect((out as { text: string }).text).not.toContain(AWS_SECRET);
-  });
-
-  it("needs an image or a launch template", async () => {
-    const out = await harness().call("coding_machine_add", {
-      kind: "ec2", name: "cloud", region: "eu-central-1", instance_types: "t3.large", access_key_id: "EXAMPLEKEYID", secret_access_key: AWS_SECRET,
-    });
-    expect(out).toMatchObject({ isError: true, error: { code: "BAD_ARGUMENT" } });
-    expect(apiPost).not.toHaveBeenCalled();
+    expect(Object.keys(harness().get("coding_machine_add").shape)).toEqual([]);
   });
 });
 
@@ -261,10 +205,9 @@ describe("coding_machine_list, _remove, _test", () => {
     const off = () => new ApiError(409, JSON.stringify({ error: "Remote machines are off on this ClawBox.", kind: "machines_off" }));
     // The list, and the list the removal reads its machine's id from.
     apiGet.mockRejectedValueOnce(off()).mockRejectedValueOnce(off());
-    apiPost.mockRejectedValueOnce(off()).mockRejectedValueOnce(off());
+    apiPost.mockRejectedValueOnce(off());
     const outs = [
       await harness().call("coding_machine_list", {}),
-      await harness().call("coding_machine_add", { kind: "ssh", name: "build-pc", host: "203.0.113.10", user: "dev", private_key: PRIVATE_KEY }),
       await harness().call("coding_machine_test", { machine: "build-pc" }),
       await harness().call("coding_machine_remove", { machine: "build-pc" }),
     ];

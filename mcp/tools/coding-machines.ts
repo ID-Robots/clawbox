@@ -1,13 +1,11 @@
 /**
- * The coding agent's Machines as tools (TASK-3655): list, add, remove and test
+ * The coding agent's Machines as tools (TASK-3655): list, remove and test
  * the SSH hosts and EC2 configurations a coding team's workers and reviewers
  * may run on, through /setup-api/coding-agent/machines
  * (src/lib/coding-machines.ts).
  *
- * Adding an SSH host takes TWO calls, on purpose: the first reads the host's
- * key and answers its fingerprint, saving nothing; the user compares it with
- * their machine's own; the second call repeats the fingerprint as `host_key`
- * and only then is anything saved — pinned to that key for good.
+ * Adding a machine is the owner's alone, in the Coding Agent's settings:
+ * `coding_machine_add` adds nothing and says so.
  *
  * No tool answer carries a private key or an AWS secret: the routes never send
  * one back, and nothing here repeats what the caller passed in.
@@ -15,13 +13,10 @@
 import { api, apiGet, apiPost } from "../lib/api";
 import { ToolError, type ErrorRule } from "../lib/errors";
 import { text, type Registrar } from "../lib/register";
-import { z } from "zod";
-import { zEnumOf, zOptText, zText } from "../lib/schema";
+import { zText } from "../lib/schema";
 import type { McpContext } from "../lib/context";
 import {
-  EC2_DEFAULTS,
   EC2_LIMITS,
-  MACHINE_KINDS,
   MACHINE_TEST_FAILURES,
   MAX_INSTANCE_TYPES,
   MAX_MACHINES,
@@ -41,7 +36,6 @@ const MACHINE_RULES: ErrorRule[] = [
   { status: 403, code: "CONFLICT", message: "This ClawBox did not let the assistant manage its machines.", next: `Do not retry. ${SETTINGS_NEXT}`, withRouteDetail: true },
   { status: 404, code: "NOT_FOUND", message: "There is no such machine.", next: "Call coding_machine_list for the machines' names." },
   { status: 409, match: new RegExp(`"kind":\\s*"${MACHINES_OFF_KIND}"`), code: "CONFLICT", message: "Remote machines are off on this ClawBox.", next: MACHINES_OFF_NEXT },
-  { status: 409, match: /"kind":\s*"host_key_mismatch"/, code: "CONFLICT", message: "The host's key changed since it was read.", next: "Do not retry with the same host_key. Call coding_machine_add without host_key to read the key again and show the user the new fingerprint.", withRouteDetail: true },
   { status: 409, code: "CONFLICT", message: "This ClawBox could not do that now.", next: "Tell the user what the ClawBox said; do not retry unchanged.", withRouteDetail: true },
   { status: 502, code: "CONFLICT", message: "The machine did not answer.", next: "Check the host and port with the user, then call again.", withRouteDetail: true },
 ];
@@ -157,15 +151,6 @@ const MACHINE_LIST_MAX_CHARS = (() => {
   return budget + 1 + 2 + MAX_MACHINES * (row + 1);
 })();
 
-function need(args: Record<string, unknown>, fields: string[], kind: string): void {
-  const missing = fields.filter((f) => args[f] === undefined || args[f] === "");
-  if (missing.length) {
-    throw new ToolError("BAD_ARGUMENT", `An ${kind} machine needs ${missing.join(", ")}.`, `Ask the user for ${missing.join(", ")} and call again.`);
-  }
-}
-
-const optionalInt = (min: number, max: number, description: string) => z.number().int().min(min).max(max).optional().describe(description);
-
 export function registerCodingMachineTools(reg: Registrar, ctx: Pick<McpContext, "codingAgent">): void {
   if (!ctx.codingAgent) return;
 
@@ -179,7 +164,7 @@ export function registerCodingMachineTools(reg: Registrar, ctx: Pick<McpContext,
       const machines = data.machines ?? [];
       const budget = cloudBudgetLine(data.budget);
       if (!machines.length) {
-        return text(`No machines yet: every coding run works on this ClawBox. coding_machine_add adds one. ${SETTINGS_NEXT}${budget ? `\n${budget}` : ""}`);
+        return text(`No machines yet: every coding run works on this ClawBox. The owner adds machines; ${SETTINGS_NEXT}${budget ? `\n${budget}` : ""}`);
       }
       // Compact: every machine fits under MACHINE_LIST_MAX_CHARS, whole.
       const rows = JSON.stringify(machines.slice(0, MAX_MACHINES).map(machineRow));
@@ -187,82 +172,17 @@ export function registerCodingMachineTools(reg: Registrar, ctx: Pick<McpContext,
     },
   );
 
+  // Adding a machine is the owner's alone, in Settings: the /machines POST and
+  // /probe routes refuse the MCP bearer. A machine is where a run's checkout
+  // and credentials go, and nothing here can tell that a person compared an
+  // SSH host's key. The tool stays so a request to add one gets that answer.
   reg.tool(
     "coding_machine_add",
-    "Add a machine for coding runs. ssh: call first WITHOUT host_key — it answers the host key fingerprint and saves nothing; once the user confirms it is their machine's, call again with the same fields plus private_key and host_key. ec2: region, instance types, ami or launch template, AWS keys.",
-    {
-      kind: zEnumOf(MACHINE_KINDS, "ssh: a host the user has. ec2: AWS instances started on demand."),
-      name: zText(32, "Its name: lowercase letters, digits, dashes; not local or auto."),
-      host: zOptText(253, "ssh: host name or IP address."),
-      port: optionalInt(1, 65_535, "ssh: the SSH port (22 when omitted)."),
-      user: zOptText(32, "ssh: the login user. ec2: the image's login user (ubuntu when omitted)."),
-      private_key: zOptText(8_000, "ssh, second call: the private key file's text, without a passphrase."),
-      host_key: zOptText(600, "ssh, second call: the fingerprint the first call answered, once the user confirmed it."),
-      region: zOptText(32, "ec2: AWS region, such as eu-central-1."),
-      instance_types: zOptText(200, `ec2: instance types, comma-separated (at most ${MAX_INSTANCE_TYPES}), such as t3.large.`),
-      ami: zOptText(32, "ec2: AMI id (ami-…); or give launch_template."),
-      launch_template: zOptText(128, "ec2: launch template id (lt-…) or name."),
-      subnet_id: zOptText(32, "ec2: subnet id (subnet-…)."),
-      security_group_id: zOptText(32, "ec2: security group id (sg-…)."),
-      volume_gb: optionalInt(EC2_LIMITS.volumeGb[0], EC2_LIMITS.volumeGb[1], `ec2: disk size in GB (${EC2_DEFAULTS.volumeGb} when omitted).`),
-      idle_minutes: optionalInt(EC2_LIMITS.idleMinutes[0], EC2_LIMITS.idleMinutes[1], `ec2: stop after this many idle minutes (${EC2_DEFAULTS.idleMinutes}).`),
-      ttl_hours: optionalInt(EC2_LIMITS.ttlHours[0], EC2_LIMITS.ttlHours[1], `ec2: terminate after this many hours (${EC2_DEFAULTS.ttlHours}).`),
-      access_key_id: zOptText(32, "ec2: AWS access key id."),
-      secret_access_key: zOptText(64, "ec2: AWS secret access key."),
-    },
-    { editions: ["openclaw", "hermes"], readOnly: false, openWorld: true },
-    async (args: Record<string, unknown>) => {
-      const name = String(args.name ?? "");
-      if (args.kind === "ssh") {
-        need(args, ["host", "user"], "ssh");
-        const port = typeof args.port === "number" ? args.port : 22;
-        if (!args.host_key) {
-          const probe = await apiPost<{ keyType: string; fingerprint: string }>(
-            `${MACHINES}/probe`,
-            { host: args.host, port },
-            { timeoutMs: 30_000, rules: MACHINE_RULES },
-          );
-          return text(
-            `Nothing saved yet. ${String(args.host)}:${port} presents a ${probe.keyType} host key with fingerprint ${probe.fingerprint}.`
-            + " Show the user this fingerprint and ask them to confirm it matches their machine's own"
-            + " (on that machine: ssh-keygen -lf on its host key .pub file)."
-            + ` Only once they confirm, call coding_machine_add again with the same fields, private_key, and host_key "${probe.fingerprint}".`,
-          );
-        }
-        need(args, ["private_key"], "ssh");
-        const res = await apiPost<{ machine: MachineView }>(
-          MACHINES,
-          { kind: "ssh", name, host: args.host, port, user: args.user, privateKey: args.private_key, hostKey: args.host_key },
-          { timeoutMs: 30_000, rules: MACHINE_RULES },
-        );
-        const m = res.machine;
-        return text(
-          `Saved "${m.name}" (${m.id}), pinned to host key ${m.kind === "ssh" ? m.fingerprint : ""}. Its key is in the ClawBox's secret store.`
-          + " Call coding_machine_test to check it before a team uses it.",
-        );
-      }
-      need(args, ["region", "instance_types", "access_key_id", "secret_access_key"], "ec2");
-      if (!args.ami && !args.launch_template) {
-        throw new ToolError("BAD_ARGUMENT", "An ec2 machine needs ami or launch_template.", "Ask the user for the AMI id or the launch template and call again.");
-      }
-      const body: Record<string, unknown> = {
-        kind: "ec2",
-        name,
-        region: args.region,
-        instanceTypes: String(args.instance_types).split(",").map((t) => t.trim()).filter(Boolean),
-        accessKeyId: args.access_key_id,
-        secretAccessKey: args.secret_access_key,
-      };
-      if (args.user) body.user = args.user;
-      if (args.ami) body.ami = args.ami;
-      if (args.launch_template) body.launchTemplate = args.launch_template;
-      if (args.subnet_id) body.subnetId = args.subnet_id;
-      if (args.security_group_id) body.securityGroupId = args.security_group_id;
-      if (args.volume_gb !== undefined) body.volumeGb = args.volume_gb;
-      if (args.idle_minutes !== undefined) body.idleMinutes = args.idle_minutes;
-      if (args.ttl_hours !== undefined) body.ttlHours = args.ttl_hours;
-      const res = await apiPost<{ machine: MachineView }>(MACHINES, body, { timeoutMs: 30_000, rules: MACHINE_RULES });
-      return text(`Saved "${res.machine.name}" (${res.machine.id}). Its AWS keys are in the ClawBox's secret store.`);
+    "Adding a machine for coding runs (an SSH host or an EC2 configuration) is the owner's alone, in the Coding Agent's settings under Machines. This tool adds nothing; it answers that for the user.",
+    {},
+    { editions: ["openclaw", "hermes"], readOnly: false },
+    async () => {
+      throw new ToolError("CONFLICT", "Adding a machine is the owner's alone: the assistant cannot add an SSH host or an EC2 machine.", `Do not retry. ${SETTINGS_NEXT}`);
     },
   );
 

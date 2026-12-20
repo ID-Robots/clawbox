@@ -20,6 +20,7 @@ export const AGENT_SETTABLE_FIELDS = [
   "rolePlacement",
   // The owner's Remote machines switch (src/lib/coding-machines-placement.ts):
   // off by default; off, a placement is refused and every run is on the box.
+  // The assistant may only switch it OFF (coding-settings-patch.ts).
   "machinesEnabled",
   "reviewPass",
   "acceptanceChecks",

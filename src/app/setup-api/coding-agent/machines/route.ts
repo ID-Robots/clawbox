@@ -1,6 +1,7 @@
 import { addEc2Machine, addSshMachine, machineViews, removeMachine } from "@/lib/coding-machines";
 import { cloudBudgetStatus } from "@/lib/coding-machines-budget";
 import { admitMachines, machineAnswer, machineBody, machineFailure, machineRefusal } from "@/lib/coding-machines-route";
+import { personSession } from "@/lib/owner-session";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,9 @@ export const dynamic = "force-dynamic";
  *        → { machine: MachineView }.
  * DELETE ?id=<id or name> → { removed: { id, name } }; 409 `busy` while a run holds it.
  *
- * WHO: the owner's browser session or the MCP bearer (`admitMachines`).
+ * WHO: the owner's browser session or the MCP bearer (`admitMachines`); a POST
+ * (adding a machine) is the owner's session alone, the agent gets 403
+ * `owner_only` — it may list and remove machines, never add one.
  * Errors are { error, kind }.
  */
 export async function GET(request: Request) {
@@ -37,6 +40,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const refused = await admitMachines(request);
   if (refused) return refused;
+  if (!(await personSession(request))?.isOwner) {
+    return machineRefusal("Only the box owner can add a machine, in Settings -> Coding Agent -> Machines.", "owner_only", 403);
+  }
   const body = await machineBody(request);
   if (body instanceof Response) return body;
   try {

@@ -1,5 +1,6 @@
 import { probeSshHost } from "@/lib/coding-machines";
-import { admitMachines, machineAnswer, machineBody, machineFailure } from "@/lib/coding-machines-route";
+import { admitMachines, machineAnswer, machineBody, machineFailure, machineRefusal } from "@/lib/coding-machines-route";
+import { personSession } from "@/lib/owner-session";
 
 export const dynamic = "force-dynamic";
 
@@ -9,11 +10,15 @@ export const dynamic = "force-dynamic";
  * its fingerprint with their machine's own BEFORE anything is saved. Saves
  * nothing; /machines POST takes the `hostKey` (or `fingerprint`) back.
  *
- * WHO: the owner's browser session or the MCP bearer (`admitMachines`).
+ * WHO: the owner's browser session alone — reading a host's key is the first
+ * step of adding it, which is the owner's; the MCP bearer gets 403 `owner_only`.
  */
 export async function POST(request: Request) {
   const refused = await admitMachines(request);
   if (refused) return refused;
+  if (!(await personSession(request))?.isOwner) {
+    return machineRefusal("Only the box owner can add a machine, in Settings -> Coding Agent -> Machines.", "owner_only", 403);
+  }
   const body = await machineBody(request);
   if (body instanceof Response) return body;
   try {

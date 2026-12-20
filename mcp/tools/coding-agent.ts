@@ -2504,7 +2504,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       auto_merge: z.boolean().optional().describe("May the box squash-merge a pull request its own review loop cleared? Never into main."),
       pr_body_includes_task: zEnumOf(PR_BODY_TASK_MODES, "How much of the task a pull request carries: a summary, all of it (redacted), or none.").optional(),
       team_dynamic: z.boolean().optional().describe("May a team's lead add or retire tasks while the team runs?"),
-      machines_enabled: z.boolean().optional().describe("Remote machines, off by default: may workers and reviewers run on other machines? Only when the user asks."),
+      machines_enabled: z.boolean().optional().describe("Remote machines, off by default: may workers and reviewers run on other machines? Only the owner can turn it on."),
       teams_at_once: z.number().int().min(1).max(AGENT_MAX_TEAMS_AT_ONCE).optional().describe("How many coding teams may work at once; the others queue. Applies to the next team that starts."),
       teams_per_project: zEnumOf(AGENT_TEAMS_PER_PROJECT_MODES, "single: one working team per project, another waits; multi: several, one in a copy while another works in the folder.").optional(),
       max_parallel_runs: z.number().int().min(1).max(MAX_PARALLEL_RUNS_CEILING).optional().describe("How many coding runs may go at once; coding_settings_get says this box's range."),

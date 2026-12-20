@@ -25,7 +25,7 @@ A name is 1–32 lowercase letters, digits and dashes, unique, never `local`, `a
 
 ## Adding a machine
 
-SSH is two steps, on purpose. `POST probe` (`coding_machine_add` without `host_key`, the card's Read key) runs `ssh-keyscan` and answers the key type and its `SHA256:` fingerprint, saving nothing. The owner compares it with the machine's own (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` there). Only the second call, carrying that fingerprint, saves: `addSshMachine` reads the key again and saves only a key the host still presents whose fingerprint is the one shown; a different one is 409 `host_key_mismatch`. The key is pinned for good: a test never rewrites it, and a changed key later fails every connection as `host_key_changed`.
+Adding a machine is the owner's alone: `POST machines` and `POST probe` admit the owner's browser session only, the MCP bearer gets 403 `owner_only`, and `coding_machine_add` adds nothing and says so. SSH is two steps, on purpose. `POST probe` (the card's Read key) runs `ssh-keyscan` and answers the key type and its `SHA256:` fingerprint, saving nothing. The owner compares it with the machine's own (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` there). Only the second call, carrying that fingerprint, saves: `addSshMachine` reads the key again and saves only a key the host still presents whose fingerprint is the one shown; a different one is 409 `host_key_mismatch`. The key is pinned for good: a test never rewrites it, and a changed key later fails every connection as `host_key_changed`.
 
 EC2 is one step: the fields and the AWS keys; nothing is started.
 
@@ -88,13 +88,13 @@ Only team workers and reviewers go remote; a single `coding_agent_run` always ru
 
 ## Off by default
 
-The whole feature sits behind one owner switch, **Remote machines** (`machinesEnabled`, config key `coding_agent_machines_enabled`), OFF unless it is exactly `true` — missing is off. It is read and saved like the other coding settings: on the status, `POST coding-agent/enable` (the panel; the owner's alone, a signed-in non-owner is 403), `POST coding-agent/settings` and `coding_settings_set`'s `machines_enabled`.
+The whole feature sits behind one owner switch, **Remote machines** (`machinesEnabled`, config key `coding_agent_machines_enabled`), OFF unless it is exactly `true` — missing is off. It is read and saved like the other coding settings: on the status, `POST coding-agent/enable` (the panel; the owner's alone, a signed-in non-owner is 403), `POST coding-agent/settings` and `coding_settings_set`'s `machines_enabled` — where only the owner's session may turn it ON; the assistant may only turn it off (on is 400 `owner_setting`).
 
 While it is off:
 
 - **Settings → Coding Agent**: the "Remote machines" card is the switch and one line on what it does — no list, no budget (its one Machines read is refused; a 403 for a non-owner draws no card) — and no role has a "Runs on" select; `POST coding-agent/enable` answers 409 `machines_off` for a `rolePlacement` unless the same body turns the switch on.
 - **Routes**: every Machines route (list, add, remove, probe, test, budget) answers 409 `{ kind: "machines_off" }` once the caller is admitted (a non-owner is still 403), before any machine, ledger or budget file is read. `POST coding-agent/team` answers 409 `{ kind: "machines_off", code: "machines_off" }` for any `machines` value, before the store is read; `POST coding-agent/settings` answers 409 `machines_off` for a `rolePlacement` unless the same body turns the switch on.
-- **MCP**: the `coding_machine_*` tools, `coding_team_run`'s `machines` and `coding_settings_set`'s `worker_machine` / `reviewer_machine` answer CONFLICT "Remote machines are off on this ClawBox." with the next step to turn on Remote machines in Settings → Coding Agent; `coding_settings_get` says `machines_enabled: off` and leaves the placement line out.
+- **MCP**: `coding_machine_list`, `_remove` and `_test`, `coding_team_run`'s `machines` and `coding_settings_set`'s `worker_machine` / `reviewer_machine` answer CONFLICT "Remote machines are off on this ClawBox." with the next step to turn on Remote machines in Settings → Coding Agent; `coding_settings_get` says `machines_enabled: off` and leaves the placement line out.
 - **Runs**: `placeTeamRun` returns the box before it reads the role setting, a machine, the ledger or the budget, whatever the setting, the team's override or a planner pin says; `placeRun` takes the switch as `enabled` and answers the box with no note when it is not `true`.
 - **Team page**: no budget line (its Machines read is refused).
 

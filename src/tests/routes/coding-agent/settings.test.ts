@@ -399,7 +399,7 @@ describe("each settable field round-trips through the enable route's own setter"
     ["autoMerge", { autoMerge: true }, () => setters.setAutoMerge, true],
     ["prBodyIncludesTask", { prBodyIncludesTask: "none" }, () => setters.setPrBodyIncludesTask, "none"],
     ["teamDynamic", { teamDynamic: true }, () => setters.setTeamDynamic, true],
-    ["machinesEnabled", { machinesEnabled: true }, () => setters.setMachineSettings, { enabled: true }],
+    ["machinesEnabled", { machinesEnabled: false }, () => setters.setMachineSettings, { enabled: false }],
     ["maxParallelRuns", { maxParallelRuns: 3 }, () => setters.setMaxParallelRuns, 3],
     ["teamsAtOnce", { teamsAtOnce: 2 }, () => setters.setTeamsAtOnce, 2],
     ["teamsPerProject", { teamsPerProject: "multi" }, () => setters.setTeamsPerProject, "multi"],
@@ -566,7 +566,7 @@ describe("each settable field round-trips through the enable route's own setter"
       expect(await res.json()).toEqual({ kind: "machines_off", error: expect.stringMatching(/Settings -> Coding Agent/) });
     }
     for (const s of everySetter()) expect(s).not.toHaveBeenCalled();
-    const res = await POST(post({ machinesEnabled: true, rolePlacement: { worker: "auto" } }, agent()));
+    const res = await POST(post({ machinesEnabled: true, rolePlacement: { worker: "auto" } }, owner()));
     expect(res.status).toBe(200);
     expect((await res.json()).changed).toEqual(["machinesEnabled", "rolePlacement"]);
     // Both in one write, the placement checked in it.
@@ -574,6 +574,26 @@ describe("each settable field round-trips through the enable route's own setter"
     // Off is a write of its own: the saved machines and the placement are left alone.
     setters.setMachineSettings.mockClear();
     expect((await (await POST(post({ machinesEnabled: false }, agent()))).json()).changed).toEqual(["machinesEnabled"]);
+    expect(setters.setMachineSettings).toHaveBeenLastCalledWith({ enabled: false });
+  });
+
+  it("leaves turning Remote machines ON to the owner's own session: the assistant is refused as owner_setting, nothing written (TASK-3655)", async () => {
+    stored.machinesOn = false;
+    for (const body of [{ machinesEnabled: true }, { machinesEnabled: true, rolePlacement: { worker: "auto" } }, { effort: "low", machinesEnabled: true }]) {
+      const res = await POST(post(body, agent()));
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect(await res.json()).toEqual({ kind: "owner_setting", error: "Turning Remote machines on is the owner's alone. The owner changes it on the Coding Agent app's Settings page." });
+    }
+    // Already on, the assistant still cannot name it on.
+    stored.machinesOn = true;
+    expect((await (await POST(post({ machinesEnabled: true }, agent()))).json()).kind).toBe("owner_setting");
+    for (const s of everySetter()) expect(s).not.toHaveBeenCalled();
+    // The owner's own session turns it on; the assistant may turn it off.
+    const on = await POST(post({ machinesEnabled: true }, owner()));
+    expect(on.status).toBe(200);
+    expect(setters.setMachineSettings).toHaveBeenLastCalledWith({ enabled: true });
+    const off = await POST(post({ machinesEnabled: false }, agent()));
+    expect(off.status).toBe(200);
     expect(setters.setMachineSettings).toHaveBeenLastCalledWith({ enabled: false });
   });
 

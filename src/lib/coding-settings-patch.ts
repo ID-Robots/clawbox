@@ -39,6 +39,8 @@
  * HALF-SETTABLE: `acceptanceChecks` and `acceptanceMinFiles` check the
  * assistant's own runs, so it may switch them on or lower the size, while
  * switching them off or raising the size is the owner's (`owner_setting`).
+ * Likewise `machinesEnabled`: the assistant may switch Remote machines OFF;
+ * switching them ON is the owner's (`owner_setting`), like adding a machine.
  *
  * PURE VALIDATION FIRST, then the writes: a patch is checked WHOLE and refused
  * before any setter runs, the way the enable route checks its body, so a body
@@ -396,6 +398,11 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     }
     if ("acceptanceMinFiles" in patch && (patch.acceptanceMinFiles as number) > (await getAcceptanceMinFiles())) {
       return refuse(ACCEPTANCE_SIZE_OWNER_REFUSAL, OWNER_SETTING_KIND);
+    }
+    // Remote machines on sends a run's checkout and credentials off the box:
+    // the owner's consent, like the machines themselves. Off stays anyone's.
+    if (patch.machinesEnabled === true) {
+      return refuse(`Turning Remote machines on is the owner's alone. ${SETTINGS_PAGE_SENTENCE}`, OWNER_SETTING_KIND);
     }
   }
   if ("teamsAtOnce" in patch) {
