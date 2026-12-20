@@ -37,7 +37,7 @@ import { monotonicNow } from "@/lib/monotonic-clock";
 import { holdGatewayRestarts, markGatewayRestartBegun } from "@/lib/gateway-restart-tracker";
 import fs from "fs";
 import path from "@/lib/runtime-path";
-import { processStore } from "@/lib/process-store";
+import { _resetOfflineOwnershipForTests, offlineOwnership } from "@/lib/openclaw-offline-ownership";
 
 /**
  * On disk while ClawBox holds the gateway stopped for offline work (a memory
@@ -45,27 +45,6 @@ import { processStore } from "@/lib/process-store";
  * next start puts the gateway back (`restoreOpenclawGatewayAfterCrash`).
  */
 const OFFLINE_HOLD_PATH = path.join(DATA_DIR, ".openclaw-offline-hold.json");
-
-/**
- * Who in THIS process has the gateway stopped, or is about to: a memory index
- * pass (`pass`, from the moment it asks for the stop until it has started the
- * gateway again) and the short windows of `withOpenclawGatewayStopped`
- * (`windows`, each from before its stop until after its start).
- *
- * The two end by STARTING the gateway, so they must never overlap: a window
- * that passed its check a moment before a pass took its hold would otherwise
- * finish under the pass and bring the gateway up over it. The hold record on
- * disk cannot rule that out — it is written by the pass, after the window has
- * looked. So ownership is claimed here, synchronously (no `await` between the
- * look and the claim): a window is refused while a pass owns the gateway, and
- * a pass waits for the windows already open to finish before it stops
- * anything. In the process store, not a module-level `let`: the boot hook and
- * the route handlers load two copies of this module (see process-store.ts).
- */
-function offlineOwnership(): { pass: boolean; windows: number; waiters: Array<() => void> } {
-  return processStore(`openclaw-auth-ops.offline:${OFFLINE_HOLD_PATH}`, () => ({ pass: false, windows: 0, waiters: [] as Array<() => void> }));
-}
-
 
 /** One CLI start-up on a Jetson is 10-12 s; the gateway's own write is quicker. */
 const AUTH_TIMEOUT_MS = 60_000;
@@ -178,10 +157,7 @@ let deps: AuthOpsDeps = defaultDeps;
 export function _setAuthOpsDepsForTests(next: Partial<AuthOpsDeps> | null): void {
   deps = next ? { ...defaultDeps, ...next } : defaultDeps;
   if (!next) {
-    const owner = offlineOwnership();
-    owner.pass = false;
-    owner.windows = 0;
-    owner.waiters.length = 0;
+    _resetOfflineOwnershipForTests();
   }
 }
 
@@ -396,7 +372,9 @@ export async function stopOpenclawGatewayForOffline(): Promise<void> {
   const owner = offlineOwnership();
   owner.pass = true;
   try {
-    while (owner.windows > 0) await new Promise<void>((resolve) => { owner.waiters.push(resolve); });
+    // A sign-in's credential migration is waited for like a window: it ends
+    // with its own restart of the gateway too.
+    while (owner.windows > 0 || owner.migrations > 0) await new Promise<void>((resolve) => { owner.waiters.push(resolve); });
     // No record, no stop: a gateway held stopped with nothing on disk to say so
     // would stay stopped if this server exited before starting it again.
     fs.writeFileSync(OFFLINE_HOLD_PATH, JSON.stringify({ pid: process.pid, at: Date.now() }) + "\n", { mode: 0o600 });
@@ -433,8 +411,10 @@ export async function stopOpenclawGatewayForOffline(): Promise<void> {
  */
 export async function openclawGatewayHeldOffline(): Promise<boolean> {
   // A pass of this very process, from before its stop: the record below is
-  // written only once the windows it waits for have closed.
-  if (offlineOwnership().pass) return true;
+  // written only once the windows it waits for have closed. A sign-in's
+  // credential migration (doctor, then its own restart) holds it the same way
+  // and writes no record at all.
+  if (offlineOwnership().pass || offlineOwnership().migrations > 0) return true;
   let hold: { pid?: unknown } | null = null;
   try {
     hold = JSON.parse(fs.readFileSync(OFFLINE_HOLD_PATH, "utf8")) as { pid?: unknown };
@@ -524,7 +504,8 @@ export async function restoreOpenclawGatewayAfterCrash(): Promise<boolean> {
  * whatever `work` did. A box with no gateway answering runs `work` as it is.
  *
  * Refused with `OpenclawGatewayHeldOfflineError`, and nothing stopped or
- * started, while a memory index pass holds the gateway stopped.
+ * started, while a memory index pass holds the gateway stopped or a sign-in's
+ * credential migration has it (`holdGatewayForCredentialMigration`).
  *
  * `waitOutStop`: a stop that is still running after a minute is waited for as
  * long as the unit may take, instead of given up on. Giving up starts the
@@ -544,9 +525,11 @@ export async function withOpenclawGatewayStopped<T>(work: () => Promise<T>, opti
   // start in the `finally` would bring the gateway up under the pass. Refused
   // here, before anything is stopped or started; the caller tries again later.
   // The look and the claim are one synchronous step, so a pass cannot take
-  // its hold in between (`offlineOwnership`).
+  // its hold in between (`offlineOwnership`). The same for a sign-in's
+  // credential migration: this window's start would bring the gateway up
+  // beside its doctor.
   const owner = offlineOwnership();
-  if (owner.pass) throw new OpenclawGatewayHeldOfflineError();
+  if (owner.pass || owner.migrations > 0) throw new OpenclawGatewayHeldOfflineError();
   owner.windows += 1;
   try {
     // Another web server's pass (its record on disk, beside a unit that is down).
