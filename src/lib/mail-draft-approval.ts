@@ -651,6 +651,8 @@ export async function mintCard(
 
 /** One draft a person has an undecided card for, as the Approvals view lists it. */
 export interface OpenDraftApproval {
+  /** The newest open card's id: short, unlike a mailbox's draft ids. */
+  cardId: string;
   draftId: string;
   /** The version shown: the backend's when it answered, else the card's. */
   hash: string;
@@ -689,7 +691,7 @@ export async function listOpenDraftApprovals(
   }
   const rows = await Promise.all(
     [...newest.values()].map(async (card): Promise<OpenDraftApproval | null> => {
-      const base = { draftId: card.d, createdAt: card.iat, expiresAt: card.exp };
+      const base = { cardId: card.c, draftId: card.d, createdAt: card.iat, expiresAt: card.exp };
       const fetched = await fetchDraft(config, identity.username, card.d);
       if (!fetched.ok) return fetched.reason === "not_found" ? null : { ...base, hash: card.h, view: null };
       // The draft moved on since that card, and its current version was already
@@ -702,6 +704,17 @@ export async function listOpenDraftApprovals(
     }),
   );
   return rows.filter((row): row is OpenDraftApproval => row !== null);
+}
+
+/**
+ * The draft a card of this person's was made for, or null when the ledger
+ * holds no such card of theirs (aged out, or never theirs). Throws when the
+ * ledger cannot be read.
+ */
+export function cardDraftId(identity: SessionIdentity, cardId: string): string | null {
+  if (!CARD_ID_RE.test(cardId)) return null;
+  const card = readLedger().find((entry) => entry.c === cardId);
+  return card && card.u === identity.username ? card.d : null;
 }
 
 // ── answering a card ───────────────────────────────────────────────────────

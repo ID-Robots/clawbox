@@ -179,8 +179,8 @@ describe("listOpenclawExecApprovals", () => {
         source: "openclaw-exec",
         id: "exec-1",
         agent: "main",
-        // One line for the row; the whole command, line breaks and all, below.
-        action: "rm -rf build && make install",
+        // Exactly what will run, line breaks and all — never collapsed.
+        action: "rm -rf build &&\n  make install",
         detail: "rm -rf build &&\n  make install\nFolder: /opt/project\nHost: gateway\nSession: agent:main:main",
         createdAt: NOW - 60_000,
         expiresAt: NOW + 30 * 60_000,
@@ -280,6 +280,20 @@ describe("answerOpenclawExecApproval", () => {
     expect(approvals[0].status).toBe("pending");
     // Rejecting it still works.
     expect(await lib.answerOpenclawExecApproval("exec-1", "reject")).toEqual({ ok: true, already: false });
+  });
+
+  it("carries an approval id that is not one printable token as the CLI's id64_ token, and answers it", async () => {
+    approvals = [execApproval("exec 1 raw")];
+    const [row] = await lib.listOpenclawExecApprovals();
+    expect(row.id).toBe(`id64_${Buffer.from("exec 1 raw", "utf16le").toString("base64url")}`);
+    expect(await lib.answerOpenclawExecApproval(row.id, "approve")).toEqual({ ok: true, already: false });
+    expect(seen.at(-1)?.params).toEqual({ id: "exec 1 raw", kind: "exec", decision: "allow-once" });
+    // A token that does not round-trip, or an unsafe raw id, is refused unasked.
+    seen = [];
+    for (const bad of ["id64_!!", "has space"]) {
+      expect(await lib.answerOpenclawExecApproval(bad, "approve")).toMatchObject({ ok: false, status: 400, code: "invalid_id" });
+    }
+    expect(seen).toEqual([]);
   });
 
   it("refuses when OpenClaw is not the active harness, or the answer is not approve/reject", async () => {

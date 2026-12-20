@@ -54,7 +54,6 @@ const LIST_METHODS: ReadonlyArray<readonly [ApprovalKind, string]> = [
  */
 const LIST_TIMEOUT_MS = 3_000;
 const ANSWER_TIMEOUT_MS = 10_000;
-const MAX_ACTION_CHARS = 200;
 const MAX_ID_CHARS = 512;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -69,23 +68,45 @@ function finite(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function oneLine(value: string): string {
-  const flat = value.replace(/\s+/g, " ").trim();
-  return flat.length > MAX_ACTION_CHARS ? `${flat.slice(0, MAX_ACTION_CHARS - 1)}…` : flat;
+/**
+ * The row id for an approval id, and back — the CLI's own display token.
+ *
+ * The core takes any well-formed Unicode as an approval id, and a row id is one
+ * token of printable characters. An id that is not plainly safe travels as
+ * `id64_<base64url of its UTF-16>`, as `openclaw approvals pending` prints it;
+ * `_` is outside the safe set, so a raw id that itself starts `id64_` is always
+ * encoded and a token can never be mistaken for one.
+ */
+const SAFE_ID_RE = /^[A-Za-z0-9._:][A-Za-z0-9._:-]{0,127}$/;
+const ID_TOKEN_PREFIX = "id64_";
+
+function rowIdOf(id: string): string {
+  return SAFE_ID_RE.test(id) ? id : `${ID_TOKEN_PREFIX}${Buffer.from(id, "utf16le").toString("base64url")}`;
+}
+
+function approvalIdOf(rowId: string): string | null {
+  if (!rowId.startsWith(ID_TOKEN_PREFIX)) return SAFE_ID_RE.test(rowId) ? rowId : null;
+  const token = rowId.slice(ID_TOKEN_PREFIX.length);
+  if (!/^[A-Za-z0-9_-]+$/.test(token)) return null;
+  const id = Buffer.from(token, "base64url").toString("utf16le");
+  // Only a token this module could have made: it re-encodes to itself.
+  return id && Buffer.from(id, "utf16le").toString("base64url") === token ? id : null;
 }
 
 /**
  * One pending entry as a row, or null for one with no usable id or time — the
  * entries the CLI's own reader skips.
  *
- * `action` is what the CLI's table summarises: the command for an exec
- * request, the title and description otherwise. `detail` is the whole of it —
- * the command with its line breaks — and the facts the request carries.
+ * `action` is what the CLI's table summarises — the command for an exec
+ * request, the title and description otherwise — kept exactly as it will run,
+ * line breaks and all: the view shows it whole. `detail` is the command again
+ * with the facts the request carries.
  */
 function rowOf(kind: ApprovalKind, raw: unknown): ApprovalRow | null {
   const entry = asRecord(raw);
   if (!entry) return null;
-  const id = text(entry.id);
+  // Not trimmed: it is handed back to the gateway exactly as it came.
+  const id = typeof entry.id === "string" ? entry.id : "";
   const createdAt = finite(entry.createdAtMs);
   if (!id || createdAt === null) return null;
   const request = asRecord(entry.request) ?? {};
@@ -116,9 +137,9 @@ function rowOf(kind: ApprovalKind, raw: unknown): ApprovalRow | null {
   const what = kind === "exec" ? command || headline : headline || (command ? `Command: ${command}` : "");
   return {
     source: "openclaw-exec",
-    id,
+    id: rowIdOf(id),
     agent: text(request.agentId) || text(plan?.agentId) || "assistant",
-    action: oneLine(what) || `OpenClaw ${kind} approval`,
+    action: what || `OpenClaw ${kind} approval`,
     detail: lines.length ? lines.join("\n") : null,
     createdAt,
     expiresAt: finite(entry.expiresAtMs),
@@ -189,12 +210,11 @@ function gatewayRefusal(err: unknown, afterResolve: boolean): ApprovalAnswer {
  * decision. Resolved, expired or unknown — answered somewhere else first —
  * is `{ ok: true, already: true }`.
  */
-export async function answerOpenclawExecApproval(id: string, choice: ApprovalChoice): Promise<ApprovalAnswer> {
+export async function answerOpenclawExecApproval(rowId: string, choice: ApprovalChoice): Promise<ApprovalAnswer> {
   const decision: ApprovalDecision | null = choice === "approve" ? "allow-once" : choice === "reject" ? "deny" : null;
   if (!decision) return refused(400, "invalid_choice", "The answer must be approve or reject.");
-  if (typeof id !== "string" || !id.trim() || id.length > MAX_ID_CHARS) {
-    return refused(400, "invalid_id", "That is not an OpenClaw approval id.");
-  }
+  const id = typeof rowId === "string" && rowId.length <= MAX_ID_CHARS ? approvalIdOf(rowId) : null;
+  if (!id) return refused(400, "invalid_id", "That is not an OpenClaw approval id.");
   if ((await getActiveHarness()) !== "openclaw") {
     return refused(409, "harness_inactive", "OpenClaw is not the active agent on this ClawBox, so it holds no approvals to answer.");
   }
@@ -222,7 +242,7 @@ export async function answerOpenclawExecApproval(id: string, choice: ApprovalCho
 
   let result: Record<string, unknown>;
   try {
-    result = await gatewayWsCall("approval.resolve", { id: card.id, kind: card.kind, decision }, { timeoutMs: ANSWER_TIMEOUT_MS });
+    result = await gatewayWsCall("approval.resolve", { id, kind: card.kind, decision }, { timeoutMs: ANSWER_TIMEOUT_MS });
   } catch (err) {
     if (isNotFound(err)) return ALREADY();
     return gatewayRefusal(err, true);

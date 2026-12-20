@@ -616,20 +616,19 @@ async function settle(token: string | null, prompt: ApprovalPrompt, verdict: str
 // the next list, and answering it here then says `already`.
 //
 // A ROW'S ID CARRIES THE VERSION IT SHOWED: `<draft id>.<fingerprint>` for the
-// SMTP queue, `<draft id>.<content hash>` for a mailbox draft. The view sends
-// back only an id, and an answer must be about the text the owner read — the
-// freeze `approve_batch` keeps — not about whatever the draft says by the time
-// the click lands.
+// SMTP queue, `<card id>.<content hash>` for a mailbox draft (the card's short
+// id, since a mailbox's own draft ids run to hundreds of characters). The view
+// sends back only an id, and an answer must be about the text the owner read —
+// the freeze `approve_batch` keeps — not about whatever the draft says by the
+// time the click lands.
 //
 // No auth here: the route that calls these admits the owner's session only.
 
 const SEND_REF_RE = /^(.+)\.([0-9a-f]{32})$/;
-const DRAFT_REF_RE = /^(.+)\.([0-9a-f]{64})$/;
-const MAX_ACTION_CHARS = 200;
+const DRAFT_REF_RE = /^([A-Za-z0-9_-]{22})\.([0-9a-f]{64})$/;
 
 function oneLine(text: string): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > MAX_ACTION_CHARS ? `${flat.slice(0, MAX_ACTION_CHARS - 1)}…` : flat;
+  return text.replace(/\s+/g, " ").trim();
 }
 
 function refused(status: number, code: string, error: string): ApprovalAnswer {
@@ -656,7 +655,7 @@ function draftRow(entry: OpenDraftApproval): ApprovalRow {
   const list = (label: string, values: readonly string[]) => (values.length ? [`${label}: ${values.join(", ")}`] : []);
   return {
     source: "email-draft",
-    id: `${entry.draftId}.${entry.hash}`,
+    id: `${entry.cardId}.${entry.hash}`,
     agent: "assistant",
     action: view ? oneLine(`Send e-mail draft to ${view.to.join(", ")} — ${view.subject}`) : "Send an e-mail draft",
     detail: view
@@ -762,7 +761,7 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
 async function answerDraftCard(id: string, choice: ApprovalChoice, identity: SessionIdentity): Promise<ApprovalAnswer> {
   const ref = typeof id === "string" ? DRAFT_REF_RE.exec(id) : null;
   if (!ref) return refused(400, "invalid_id", "That is not an e-mail approval id.");
-  const { decideCard, mintCard } = await import("@/lib/mail-draft-approval");
+  const { cardDraftId, decideCard, mintCard } = await import("@/lib/mail-draft-approval");
   const refusedBy = (answer: { status: number; body: Record<string, unknown> }) =>
     refused(
       answer.status,
@@ -770,9 +769,18 @@ async function answerDraftCard(id: string, choice: ApprovalChoice, identity: Ses
       typeof answer.body.error === "string" ? answer.body.error : "ClawBox could not answer this draft.",
     );
 
+  let draftId: string | null;
+  try {
+    draftId = cardDraftId(identity, ref[1]);
+  } catch {
+    return refused(503, "unavailable", "ClawBox could not check this approval right now. Nothing was sent.");
+  }
+  // A card the ledger no longer holds was answered and aged out long ago.
+  if (!draftId) return { ok: true, already: true };
+
   // The card for the version this row showed, and no other: a draft the
   // assistant revised since is refused as `changed` before any card is made.
-  const card = await mintCard(identity, ref[1], { expectHash: ref[2] });
+  const card = await mintCard(identity, draftId, { expectHash: ref[2] });
   // 404 is the mailbox saying the draft is not there: sent or deleted already.
   if (card.status === 404) return { ok: true, already: true };
   if (card.status !== 200) return refusedBy(card);

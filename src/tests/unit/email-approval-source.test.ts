@@ -236,8 +236,20 @@ describe("email-draft: mailbox drafts with an undecided card", () => {
       action: "Send e-mail draft to Ivan Ivanov <ivan@example.com> — Offer for Acme",
       detail: "To: Ivan Ivanov <ivan@example.com>\nSubject: Offer for Acme\n\nHello Ivan,\nthe offer is attached.",
     });
-    expect(rows[0].id).toMatch(new RegExp(`^${DRAFT_ID.replace(/[.+=]/g, "\\$&")}\\.[0-9a-f]{64}$`));
+    // The card's id and the version shown: one short token, however long the
+    // mailbox's own draft id is.
+    expect(rows[0].id).toMatch(/^[A-Za-z0-9_-]{22}\.[0-9a-f]{64}$/);
     expect(rows[0].expiresAt).toBeGreaterThan(rows[0].createdAt);
+  });
+
+  it("keeps the row id short for a mailbox whose draft ids run to hundreds of characters", async () => {
+    const longId = `AAMkAG${"Q".repeat(300)}=`;
+    backend.mailbox[OWNER.username][longId] = { id: longId, to: ["ops@example.com"], cc: [], subject: "Long id", body: "Body." };
+    await cards.mintCard(OWNER, longId);
+    const [row] = await source.listEmailApprovals(OWNER);
+    expect(row.id.length).toBeLessThanOrEqual(200);
+    expect(await source.answerEmailApproval("email-draft", row.id, "approve", OWNER)).toEqual({ ok: true, already: false });
+    expect(backend.sends.map((s) => s.draftId)).toEqual([longId]);
   });
 
   it("approve sends it through the card, once; reject keeps it; answered elsewhere is already:true", async () => {
