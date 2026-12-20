@@ -105,12 +105,13 @@ function requestIsHttps(req: Request): boolean {
  * paired phone's never more than it has), read from its verified cookie, and
  * the paired phone it belongs to, if any
  * (TASK-3703): the re-minted cookie keeps it, so Revoke still ends it — and
- * then its cookie's end, `exp`, which the replacement is counted to when it is
- * signed. Null when the cookie no longer verifies at `gen` (expired, or an
+ * the end the replacement is signed to, `exp`: a paired phone's cookie's own,
+ * counted to again when it is signed, else the end those seconds were counted
+ * to (TASK-3792). Null when the cookie no longer verifies at `gen` (expired, or an
  * owner password change ended it meanwhile): no replacement then, never one
  * that lost its device.
  */
-async function sessionLeft(req: Request, secret: string, gen: number): Promise<{ seconds: number; pd?: string; exp?: number } | null> {
+async function sessionLeft(req: Request, secret: string, gen: number): Promise<{ seconds: number; pd?: string; exp: number } | null> {
   const raw = /(?:^|;\s*)clawbox_session=([^;]*)/.exec(req.headers.get("cookie") ?? "")?.[1];
   let cookie = raw ?? "";
   try {
@@ -124,8 +125,10 @@ async function sessionLeft(req: Request, secret: string, gen: number): Promise<{
   if (typeof claims.pd === "string") {
     return { seconds: pairedCookieSeconds(exp), pd: claims.pd, exp: typeof exp === "number" ? exp : 0 };
   }
-  const left = typeof exp === "number" ? exp - Math.floor(Date.now() / 1000) : 0;
-  return { seconds: Math.max(60, left) };
+  // The end its seconds count to, from the same clock read (TASK-3792).
+  const now = Math.floor(Date.now() / 1000);
+  const seconds = Math.max(60, typeof exp === "number" ? exp - now : 0);
+  return { seconds, exp: now + seconds };
 }
 
 type FreshCookie = { value: string; maxAge: number; secure: boolean };
@@ -165,9 +168,10 @@ async function endOtherSessions(req: Request, username: string): Promise<{ ok: b
     // A paired phone's seconds are counted again now, after that cleanup: its
     // wait never lengthens the replacement, and a cookie that ran out
     // meanwhile gets none.
-    const maxAge = exp === undefined ? mine.seconds : exp - Math.floor(Date.now() / 1000);
+    const maxAge = pd === undefined ? mine.seconds : exp - Math.floor(Date.now() / 1000);
     if (maxAge < 1) return { ok: true, cookie: null };
-    const value = createSessionCookie(maxAge, secret, gen, { u: username, sv, pd });
+    // Signed to end at `exp`, where its Max-Age was counted to (TASK-3792).
+    const value = createSessionCookie(maxAge, secret, gen, { u: username, sv, pd }, exp);
     return { ok: true, cookie: { value, maxAge, secure: requestIsHttps(req) } };
   } catch (err) {
     // The other sessions ARE ended; this browser signs in again.

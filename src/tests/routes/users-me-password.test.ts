@@ -140,12 +140,15 @@ describe("other sessions end before the password changes", () => {
   it("re-signs a paired phone with its device and identity, no longer than its cookie had left, and Revoke still ends it (TASK-3703)", async () => {
     const PD = "d".repeat(32);
     const { readSessionClaims, createSessionCookie } = await import("@/lib/auth");
-    vi.mocked(readSessionClaims).mockReturnValueOnce({ exp: Math.floor(Date.now() / 1000) + 600, gen: 0, u: "alice", sv: "a".repeat(32), pd: PD });
+    const exp = Math.floor(Date.now() / 1000) + 600;
+    vi.mocked(readSessionClaims).mockReturnValueOnce({ exp, gen: 0, u: "alice", sv: "a".repeat(32), pd: PD });
     const res = await post(BODY);
     expect(res.status).toBe(200);
 
-    const [seconds, , gen, identity] = vi.mocked(createSessionCookie).mock.calls.at(-1)!;
+    const [seconds, , gen, identity, expiresAt] = vi.mocked(createSessionCookie).mock.calls.at(-1)!;
     expect(identity).toEqual({ u: "alice", sv: "f".repeat(32), pd: PD });
+    // Signed to end exactly when the cookie it replaces would (TASK-3792).
+    expect(expiresAt).toBe(exp);
     expect(seconds).toBeGreaterThan(590);
     expect(seconds).toBeLessThanOrEqual(600);
     expect(freshCookie(res)).toMatch(/Max-Age=(59\d|600)\b/);
@@ -204,7 +207,26 @@ describe("other sessions end before the password changes", () => {
     const res = await post(BODY);
     expect(res.status).toBe(200);
     expect(vi.mocked(readSessionClaims)).toHaveBeenCalledWith("old.cookie", "test-secret", 4);
-    expect(vi.mocked(createSessionCookie)).toHaveBeenCalledWith(expect.any(Number), "test-secret", 4, expect.objectContaining({ u: "alice" }));
+    expect(vi.mocked(createSessionCookie)).toHaveBeenCalledWith(expect.any(Number), "test-secret", 4, expect.objectContaining({ u: "alice" }), expect.any(Number));
+  });
+
+  it("re-signs this browser's session to the end it replaces, its Max-Age from the same instant, though a second passes between clock reads (TASK-3792)", async () => {
+    const { readSessionClaims, createSessionCookie } = await import("@/lib/auth");
+    const exp = Math.floor(Date.now() / 1000) + 3_600;
+    vi.mocked(readSessionClaims).mockReturnValueOnce({ exp, gen: 0, u: "alice", sv: "a".repeat(32) });
+    // Every clock read lands a second after the one before, at .999 of its second.
+    let t = Math.floor(Date.now() / 1000) * 1000 + 999;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (t += 1000));
+    let res: Response;
+    try {
+      res = await post(BODY);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(res.status).toBe(200);
+    const [seconds, , , , expiresAt] = vi.mocked(createSessionCookie).mock.calls.at(-1)!;
+    expect(expiresAt).toBe(exp);
+    expect(freshCookie(res)).toMatch(new RegExp(`Max-Age=${seconds}\\b`));
   });
 
   it("changes NOTHING when the other sessions could not be ended, and says so", async () => {

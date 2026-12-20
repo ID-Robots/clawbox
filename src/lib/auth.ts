@@ -96,14 +96,20 @@ export interface SessionCookieIdentity {
   pd?: string;
 }
 
-/** Create a signed session cookie value bound to the given generation. */
+/**
+ * Create a signed session cookie value bound to the given generation.
+ * `expiresAt` (epoch seconds), when given, is signed as `exp` verbatim: a
+ * caller that also sets the cookie's Max-Age counts both from ONE clock read
+ * (TASK-3792), so a second boundary between two reads cannot lengthen it.
+ */
 export function createSessionCookie(
   durationSeconds: number,
   secret: string,
   gen: number = 0,
   identity?: SessionCookieIdentity,
+  expiresAt?: number,
 ): string {
-  const exp = Math.floor(Date.now() / 1000) + durationSeconds;
+  const exp = expiresAt ?? Math.floor(Date.now() / 1000) + durationSeconds;
   const claims: Record<string, unknown> = { exp, gen };
   if (identity) {
     claims.u = identity.u;
