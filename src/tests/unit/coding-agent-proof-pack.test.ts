@@ -591,3 +591,62 @@ describe("a run reattached after a restart", () => {
     expect(fs.readdirSync(evidenceDir(started.id)).filter((n) => n.startsWith("proof-file-"))).toEqual([]);
   });
 });
+
+describe("a fix round for failed acceptance checks", () => {
+  const CHECKS = [{ text: "the page says hi", evidence: "file" as const }];
+  /** installHarness's builder, and a checker: its turn `n` fails the check when `n` is in `fails`, else passes it. */
+  function installCheckingHarness(fails: number[]): void {
+    installHarness();
+    const b = JSON.stringify(base);
+    fs.writeFileSync(path.join(binDir, "claude-ds"), [
+      "#!/usr/bin/env bash",
+      'STDIN="$(head -n 1)"',
+      `B=${b}`,
+      'if [[ "$STDIN" == *"Acceptance check of run-"* ]]; then',
+      '  echo x >> "$B/checker.count"; N=$(wc -l < "$B/checker.count" | tr -d " ")',
+      '  if [ -f "$B/checker-$N.jsonl" ]; then cat "$B/checker-$N.jsonl"; else cat "$B/checker.jsonl"; fi',
+      "  exit 0",
+      "fi",
+      `printf '%s\\n' '${INIT}' '${RESULT}'`,
+      "exit 0",
+    ].join("\n"), { mode: 0o755 });
+    const answer = (result: "pass" | "fail") => `${INIT}\n${JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 1, result: `I ran the checks.\n${JSON.stringify({ checks: [{ id: "c1", result, evidence: `c1: ${result}` }] })}` })}\n`;
+    fs.writeFileSync(path.join(base, "checker.jsonl"), answer("pass"));
+    for (const n of fails) fs.writeFileSync(path.join(base, `checker-${n}.jsonl`), answer("fail"));
+  }
+
+  it("started in the same process from the checker's settle, takes the proof command at the end of its chain", async () => {
+    installCheckingHarness([1]);
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner", acceptance: CHECKS });
+    const pack = await completePack(started.id);
+    expect(lib.getRun(started.id)?.acceptance).toMatchObject({ state: "passed", fixRounds: 1 });
+    expect(pack.custom).toMatchObject({ status: "present", output: "proved here", files: ["proof-file-result.txt"] });
+  });
+
+  it("started by the boot sweep's round decision, runs no proof command: the secret values its settle carried went with the restart (CodeRabbit 4990274474)", async () => {
+    installCheckingHarness([]);
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner", acceptance: CHECKS });
+    expect((await completePack(started.id)).custom).toMatchObject({ status: "present", output: "proved here" });
+    await lib._resetCodingAgentStateForTests();
+    // What the last server left: the builder completed, its checker's FAILED verdict on it, no round decided, no complete pack.
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    const runs = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    fs.writeFileSync(runsFile, JSON.stringify(runs.map((r) => {
+      if (r.id !== started.id) return r;
+      const a = r.acceptance as { results: Array<Record<string, unknown>> };
+      return { ...r, acceptance: { ...a, state: "failed", fixRounds: 0, checkedAt: (r.completedAt as number) + 1_000, results: a.results.map((x) => ({ ...x, result: "fail", evidence: "c1: fail" })) } };
+    })));
+    fs.rmSync(boxPackFile(started.id));
+    for (const name of fs.readdirSync(evidenceDir(started.id))) if (name.startsWith("proof-")) fs.rmSync(path.join(evidenceDir(started.id), name));
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    const pack = await completePack(started.id);
+    // The fix round ran, and its checker passed it.
+    expect(lib.getRun(started.id)?.acceptance).toMatchObject({ state: "passed", fixRounds: 1 });
+    expectEverySectionAccountedFor(pack);
+    expect(pack.custom).toMatchObject({ status: "missing", reason: "not taken: the web server restarted while the run was working" });
+    expect(fs.readdirSync(evidenceDir(started.id)).filter((n) => n.startsWith("proof-file-"))).toEqual([]);
+  });
+});

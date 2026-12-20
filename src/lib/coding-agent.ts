@@ -6578,7 +6578,7 @@ function reconcileAcceptanceChecks(): void {
       // Not as the run's own settle: the fix round's resume waits for that.
       trackSettleWork((async () => {
         try {
-          await decideFailedChecks(origin, origin, failed);
+          await decideFailedChecks(origin, origin, failed, true);
         } catch (err) {
           console.error(`[coding-agent] ${origin.id}: acceptance decision after the restart failed:`, err instanceof Error ? err.message : err);
         } finally {
@@ -14053,8 +14053,10 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
  * instead. A round the cap already counted for this verdict — a restart came
  * between the count and the hand-back — is handed back as counted, never
  * counted again (checkerRoundCounted). Held in `acceptanceDeciding` by the caller.
+ * `afterRestart`: the boot sweep applies it, so the secret values the run's
+ * settle carried went with the last server, as a reattached run's did.
  */
-async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed: ReturnType<typeof failedChecks>): Promise<void> {
+async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed: ReturnType<typeof failedChecks>, afterRestart = false): Promise<void> {
   const a = origin.acceptance!;
   const deliverable = origin.deliverable;
   const openPoint = acceptanceOpenPoint(failed);
@@ -14079,9 +14081,15 @@ async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed
       if (deliverable && deliverable.kind !== "pr" && origin.attempts.some((x) => x.endedAt === null)) {
         closeAttempt(origin, origin.deliverableCheck?.ok === false ? origin.deliverableCheck.missing : null);
       }
+      // Its fix round's settle then has only what the resume re-resolved: its
+      // pack is built without the proof command and screenshots.
+      if (afterRestart) proofAfterRestart.add(origin.id);
       await resumeRun(origin.id, { acceptanceFix: { nudge: acceptanceNudge(failed, round), round } });
       return;
     } catch (err) {
+      // Not handed back: it ends here, as it would have without the restart —
+      // unless a child of it is running all the same, whose settle stays lost.
+      if (afterRestart && !live.has(origin.id)) proofAfterRestart.delete(origin.id);
       // The round could not be handed back (no slot, the folder gone): the
       // run ends here, resumable, as when the rounds are spent — and the
       // cap's count goes back to what it was, its line off the timeline.
