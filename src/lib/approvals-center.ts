@@ -25,6 +25,9 @@ import {
   type ApprovalRow,
   type ApprovalSource,
 } from "@/lib/coding-decision-state";
+import { answerEmailApproval, listEmailApprovals } from "@/lib/email-approval";
+import { answerOpenclawExecApproval, listOpenclawExecApprovals } from "@/lib/gateway-approvals-server";
+import { answerHermesExecApproval, listHermesExecApprovals } from "@/lib/hermes-approvals";
 import type { SessionIdentity } from "@/lib/session-identity";
 
 export interface ApprovalAdapter {
@@ -37,10 +40,22 @@ export interface ApprovalAdapter {
 }
 
 /**
- * The adapters the route asks. Left empty here: each source module brings its
- * own, wired in beside the others, and none is imported by this file.
+ * The adapters the route asks, one per source module. The exec sources list
+ * [] while their harness is not the box's active one.
  */
-export const APPROVAL_ADAPTERS: ApprovalAdapter[] = [];
+export const APPROVAL_ADAPTERS: ApprovalAdapter[] = [
+  {
+    sources: ["openclaw-exec"],
+    list: () => listOpenclawExecApprovals(),
+    answer: (_source, id, choice) => answerOpenclawExecApproval(id, choice),
+  },
+  { sources: ["email-send", "email-draft"], list: listEmailApprovals, answer: answerEmailApproval },
+  {
+    sources: ["hermes-exec"],
+    list: () => listHermesExecApprovals(),
+    answer: (_source, id, choice) => answerHermesExecApproval(id, choice),
+  },
+];
 
 /** How long one source's list may take before it is reported unreadable. */
 export const APPROVAL_LIST_TIMEOUT_MS = 4_000;
