@@ -135,7 +135,7 @@ function expectEverySectionAccountedFor(pack: ProofPack): void {
 }
 
 beforeEach(async () => {
-  restore = saveEnv("HOME", "CLAWBOX_ROOT", "USER", "LOGNAME", "SESSION_SECRET", "CLAWBOX_MCP_TOKEN");
+  restore = saveEnv("HOME", "CLAWBOX_ROOT", "USER", "LOGNAME", "PATH", "SESSION_SECRET", "CLAWBOX_MCP_TOKEN");
   base = fs.mkdtempSync(path.join(os.tmpdir(), "coding-proof-"));
   const home = path.join(base, "home");
   root = path.join(home, "clawbox");
@@ -552,5 +552,42 @@ describe("a run a restart cut short in its finish steps", () => {
     await restartWithPullRequests({ coding_agent_project_proof_pack: { site: { publish: "none" } } });
     await vi.waitFor(() => expect(updatePullRequestBody).toHaveBeenCalledTimes(3), { timeout: 10_000, interval: 50 });
     for (const n of [7, 11, 12]) expect(prBodies.get(n), `PR #${n}`).toBe("Body.");
+  });
+});
+
+describe("a run reattached after a restart", () => {
+  it("runs no proof command when it settles: the empty secret list it settles with is the one the restart lost (CodeRabbit 4990274474)", async () => {
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    expect((await completePack(started.id)).custom).toMatchObject({ status: "present", output: "proved here" });
+    await lib._resetCodingAgentStateForTests();
+    // What the last server left: the run live in its scope, its log not read yet, no pack.
+    const unit = `clawbox-run-${started.id}-reattached.scope`;
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    const runs = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    fs.writeFileSync(runsFile, JSON.stringify(runs.map((r) => (r.id === started.id ? { ...r, status: "running", completedAt: null, unit, pgid: null, streamOffset: 0 } : r))));
+    const streams = path.join(root, "data", "coding-agent-streams");
+    fs.mkdirSync(streams, { recursive: true });
+    fs.writeFileSync(path.join(streams, `${started.id}.jsonl`), `${INIT}\n${RESULT}\n`);
+    fs.rmSync(boxPackFile(started.id));
+    for (const name of fs.readdirSync(evidenceDir(started.id))) if (name.startsWith("proof-")) fs.rmSync(path.join(evidenceDir(started.id), name));
+    // systemd as the new server finds it: the scope is up at boot, and gone once the harness has finished.
+    const shimDir = path.join(base, "shim");
+    const scopeState = path.join(base, "is-active");
+    fs.mkdirSync(shimDir, { recursive: true });
+    fs.writeFileSync(scopeState, "active");
+    fs.writeFileSync(path.join(shimDir, "systemctl"), `#!/usr/bin/env bash\nfor a in "$@"; do if [ "$a" = "is-active" ]; then cat ${JSON.stringify(scopeState)}; exit 0; fi; done\nexit 0\n`, { mode: 0o755 });
+    process.env.PATH = `${shimDir}:${process.env.PATH ?? ""}`;
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(await lib.reconcileAfterRestart()).toBe(0);
+    expect(lib.getRun(started.id)?.status).toBe("running");
+    fs.writeFileSync(scopeState, "inactive");
+    const pack = await completePack(started.id);
+    expect(lib.getRun(started.id)?.status).toBe("completed");
+    expectEverySectionAccountedFor(pack);
+    expect(pack.custom).toMatchObject({ status: "missing", reason: "not taken: the web server restarted while the run was working" });
+    expect(fs.readdirSync(evidenceDir(started.id)).filter((n) => n.startsWith("proof-file-"))).toEqual([]);
   });
 });

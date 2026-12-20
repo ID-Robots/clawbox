@@ -6421,6 +6421,10 @@ export async function reconcileAfterRestart(): Promise<number> {
     if (orphaned && (unitStillUp || (answer === null && run.unit !== null))) {
       // ALIVE. Its pgid and its unit are still the real handles on it, so
       // neither is forgotten below.
+      // Its secret values went with the last server, as a lost run's did: its
+      // settle's empty list is not "it had none", so its proof pack is built
+      // without the proof command and screenshots.
+      proofAfterRestart.add(run.id);
       reattach(run, tools);
       pushProgress(run, RUNNER_STEP.reattached);
       changed = true;
