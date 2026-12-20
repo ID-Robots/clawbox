@@ -35,7 +35,7 @@ import { DATA_DIR } from "@/lib/config-store";
 import { processStore } from "@/lib/process-store";
 import { deleteDeviceSecret, listDeviceSecretNames, readDeviceSecret, setDeviceSecret } from "@/lib/project-secrets";
 import { SecretStoreError } from "@/lib/project-secrets-shape";
-import { ec2Acquire, ec2Forget, ec2Release, ec2Test, ec2TestMessage } from "@/lib/coding-machines-ec2";
+import { ec2Acquire, ec2Forget, ec2ForgetKept, ec2Release, ec2Test, ec2TestMessage } from "@/lib/coding-machines-ec2";
 import {
   AWS_ACCESS_KEY_ID_RE,
   AWS_SECRET_ACCESS_KEY_RE,
@@ -181,9 +181,20 @@ async function storedSecretNames(): Promise<Set<string> | null> {
 
 // ── the store ──────────────────────────────────────────────────────────────
 
+/**
+ * One claim on a machine: who holds it, and — for an EC2 machine — the record
+ * it was acquired with, so its release reaches the driver whatever the file
+ * says then. A new object per acquire: a release clears only the claim it
+ * checked, never a later one by the same holder.
+ */
+interface Claim {
+  holder: string;
+  ec2: Ec2Machine | null;
+}
+
 interface MachinesState {
-  /** machine id → who holds it. */
-  holders: Map<string, string>;
+  /** machine id → its claim. */
+  holders: Map<string, Claim>;
   /** Machines being removed: never handed out meanwhile. */
   removing: Set<string>;
   chain: Promise<unknown>;
@@ -801,6 +812,8 @@ export async function removeMachine(idOrName: unknown): Promise<Machine> {
       }
       const machines = await readMachines(true);
       await writeMachines(machines.filter((m) => m.id !== machine.id));
+      // Removed: nothing of it is kept for a later harvest (never before the removal is written).
+      if (machine.kind === "ec2") ec2ForgetKept(machine.id);
       return machine;
     } finally {
       state.removing.delete(machine.id);
@@ -810,16 +823,23 @@ export async function removeMachine(idOrName: unknown): Promise<Machine> {
 
 // ── the machine test ───────────────────────────────────────────────────────
 
-/** Run in a LOGIN shell on the machine, like install.sh's probe: ~/.local/bin is on a login shell's PATH. */
+/**
+ * Run in a LOGIN shell on the machine, like install.sh's probe — with
+ * ~/.local/bin FIRST on its PATH, as the run's own bootstrap has it
+ * (coding-machines-remote.ts RUN_SCRIPT): the `claude` found is the one a run
+ * would start, the native installer's once it put one there.
+ */
+const CLAUDE_FIRST_PATH = "PATH=\"$HOME/.local/bin:$PATH\"; export PATH";
+
 const PROBE_SCRIPT = [
   "echo 'CBM:reach'",
+  CLAUDE_FIRST_PATH,
   "d=$(df -Pk \"$HOME\" 2>/dev/null | tail -n 1 | awk '{print $4}')",
   "echo \"CBM:disk ${d:-}\"",
   // Like Claude Code's below: only a version check that exits 0 counts.
   "if v=$(git --version 2>/dev/null </dev/null); then echo \"CBM:git $(printf '%s\\n' \"$v\" | head -n 1)\"; fi",
   "if v=$(node --version 2>/dev/null </dev/null); then echo \"CBM:node $(printf '%s\\n' \"$v\" | head -n 1)\"; fi",
   "c=$(command -v claude 2>/dev/null)",
-  "if [ -z \"$c\" ] && [ -x \"$HOME/.local/bin/claude\" ]; then c=\"$HOME/.local/bin/claude\"; fi",
   "if [ -n \"$c\" ]; then",
   // Only a version check that exits 0 counts: a claude that is there but does not start is missing.
   "  if command -v timeout >/dev/null 2>&1; then v=$(timeout 20 \"$c\" --version 2>/dev/null </dev/null); else v=$(\"$c\" --version 2>/dev/null </dev/null); fi && ok=1 || ok=",
@@ -833,10 +853,15 @@ const PROBE_SCRIPT = [
  * Claude Code the way install.sh's `ensure_claude_code` installs it: Anthropic's
  * native installer, as the login user, downloaded to a file and checked to be a
  * shell script (a region block answers HTML with HTTP 200) before it runs.
- * Exit 3: the installer could not be fetched.
+ * Skipped only for a `claude` whose version check passes, like the probe's: a
+ * broken one is installed over (the native installer writes ~/.local/bin,
+ * first on the PATH the probe and the run use). Exit 3: the installer could
+ * not be fetched.
  */
 const INSTALL_SCRIPT = [
-  "if command -v claude >/dev/null 2>&1 || [ -x \"$HOME/.local/bin/claude\" ]; then exit 0; fi",
+  CLAUDE_FIRST_PATH,
+  "t=; if command -v timeout >/dev/null 2>&1; then t=\"timeout 20\"; fi",
+  "if c=$(command -v claude 2>/dev/null) && $t \"$c\" --version >/dev/null 2>&1 </dev/null; then exit 0; fi",
   "f=$(mktemp) || exit 3",
   "trap 'rm -f \"$f\"' EXIT",
   "if curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --retry 3 --retry-connrefused https://claude.ai/install.sh -o \"$f\" 2>/dev/null"
@@ -1033,24 +1058,33 @@ export async function acquireMachine(id: string, holder: string): Promise<Acquir
   // From here to the claim nothing awaits: two callers cannot both pass.
   if (state.removing.has(machine.id)) return { ok: false, reason: "not_found" };
   const current = state.holders.get(machine.id);
-  if (current !== undefined && current !== holder) return { ok: false, reason: "busy" };
-  state.holders.set(machine.id, holder);
+  if (current !== undefined && current.holder !== holder) return { ok: false, reason: "busy" };
+  // The same holder asking again keeps its claim: a release of it under way still clears it.
+  const claim: Claim = current ?? { holder, ec2: machine.kind === "ec2" ? machine : null };
+  state.holders.set(machine.id, claim);
   if (machine.kind === "ssh") return { ok: true, target: sshTargetOf(machine) };
   const started = await ec2Acquire(machine, holder);
   if (!started.ok) {
-    if (current === undefined && state.holders.get(machine.id) === holder) state.holders.delete(machine.id);
+    // Its own new claim only: a holder asking again keeps the machine it held.
+    if (current === undefined && state.holders.get(machine.id) === claim) state.holders.delete(machine.id);
     return { ok: false, reason: started.reason };
   }
   return { ok: true, target: started.target };
 }
 
-/** Give a machine back. Answers false when `holder` was not holding it. */
+/**
+ * Give a machine back. Answers false when `holder` was not holding it. An EC2
+ * machine's release reaches its driver with the record it was acquired with —
+ * never a re-read of the machines file, whose failure would leave the instance
+ * held (never idle-stopped) while the box shows the machine free.
+ */
 export async function releaseMachine(id: string, holder: string): Promise<boolean> {
   const clean = machineIdFrom(id);
-  if (!clean || state.holders.get(clean) !== holder) return false;
-  const machine = (await readMachines().catch(() => [] as Machine[])).find((m) => m.id === clean);
-  if (machine?.kind === "ec2") await ec2Release(machine, holder).catch(() => undefined);
-  if (state.holders.get(clean) === holder) state.holders.delete(clean);
+  const claim = clean ? state.holders.get(clean) : undefined;
+  if (!clean || !claim || claim.holder !== holder) return false;
+  if (claim.ec2) await ec2Release(claim.ec2, holder).catch(() => undefined);
+  // The claim this release checked, and no other: one the same holder made since stays.
+  if (state.holders.get(clean) === claim) state.holders.delete(clean);
   return true;
 }
 

@@ -194,6 +194,13 @@ describe("coding_machine_list, _remove, _test", () => {
     expect(((await harness().call("coding_machine_list", {})) as { text: string }).text).toMatch(/^No machines yet[^\n]*\nCloud budget 2026-12: .* CAPPED/);
   });
 
+  it("never tells the owner to wait for a new month when the cap is EUR 0", async () => {
+    apiGet.mockResolvedValueOnce({ machines: [], budget: { month: "2026-12", capEur: 0, spentEur: 0, leftEur: 0, forecastEur: 0, level: "capped" } });
+    const text = ((await harness().call("coding_machine_list", {})) as { text: string }).text;
+    expect(text).toMatch(/CAPPED: the cap is EUR 0, so no EC2 instance starts until the owner sets a cap above zero\.$/);
+    expect(text).not.toMatch(/month ends/);
+  });
+
   it("says the spending is unknown when the ledger cannot be read, never its placeholder zeroes", async () => {
     apiGet.mockResolvedValueOnce({ machines: [], budget: { month: "2026-12", capEur: 200, spentEur: 0, leftEur: 0, forecastEur: 0, level: "capped", unreadable: true } });
     const text = ((await harness().call("coding_machine_list", {})) as { text: string }).text;
@@ -201,12 +208,16 @@ describe("coding_machine_list, _remove, _test", () => {
     expect(text).not.toMatch(/EUR 0\.00|raises the cap/);
   });
 
-  it("says a removal that timed out may still be running: check the list before trying again", async () => {
+  it("says a removal that timed out may still be running: check the list for that machine's id before trying again, with the id", async () => {
+    apiGet.mockResolvedValueOnce({ machines: [SSH_VIEW] });
     api.mockResolvedValueOnce({ removed: { id: "m-abcd1234", name: "build-pc" } });
     await harness().call("coding_machine_remove", { machine: "build-pc" });
     const { onTimeout } = api.mock.calls[0][1] as { onTimeout?: { message: string; next: string } };
     expect(onTimeout?.message).toMatch(/not known/);
     expect(onTimeout?.next).toMatch(/^Do not call it again yet\. Call coding_machine_list/);
+    // A retry names the id it meant: never a replacement that took the name since.
+    expect(onTimeout?.next).toContain('only if a machine with the id m-abcd1234 is still listed, call coding_machine_remove again with machine "m-abcd1234"');
+    expect(onTimeout?.next).toMatch(/under the name "build-pc" with another id is a different one: leave it/);
   });
 
   it("says when there are none", async () => {
@@ -214,18 +225,43 @@ describe("coding_machine_list, _remove, _test", () => {
     expect(((await harness().call("coding_machine_list", {})) as { text: string }).text).toMatch(/^No machines yet/);
   });
 
-  it("removes by name or id through DELETE", async () => {
-    api.mockResolvedValueOnce({ removed: { id: "m-abcd1234", name: "build-pc" } });
-    const out = await harness().call("coding_machine_remove", { machine: "build-pc" });
-    expect(api).toHaveBeenCalledWith("/setup-api/coding-agent/machines", expect.objectContaining({ method: "DELETE", query: { id: "build-pc" } }));
-    expect((out as { text: string }).text).toContain("Removed \"build-pc\"");
+  it("removes by name or id through DELETE — always by the id the name stood for when it was asked", async () => {
+    for (const machine of ["build-pc", "m-abcd1234"]) {
+      apiGet.mockResolvedValueOnce({ machines: [SSH_VIEW] });
+      api.mockResolvedValueOnce({ removed: { id: "m-abcd1234", name: "build-pc" } });
+      const out = await harness().call("coding_machine_remove", { machine });
+      expect(api).toHaveBeenLastCalledWith("/setup-api/coding-agent/machines", expect.objectContaining({ method: "DELETE", query: { id: "m-abcd1234" } }));
+      expect((out as { text: string }).text).toContain("Removed \"build-pc\"");
+    }
+  });
+
+  it("removes nothing for a name that is not on the list", async () => {
+    apiGet.mockResolvedValueOnce({ machines: [SSH_VIEW] });
+    const out = await harness().call("coding_machine_remove", { machine: "other-pc" });
+    expect(out).toMatchObject({ isError: true, error: { code: "NOT_FOUND" } });
+    expect(api).not.toHaveBeenCalled();
+  });
+
+  it("lists ten machines with every field at its longest whole, through the registrar's cap", async () => {
+    const test = { at: 8.64e15, ok: false, reachable: true, diskFreeMb: Number.MAX_SAFE_INTEGER, git: "g".repeat(80), node: "n".repeat(80), claude: "c".repeat(80), installedClaude: true, failure: "host_key_changed" };
+    const ec2 = (i: number) => ({
+      id: `m-abcd12${String(i).padStart(2, "0")}`, name: `n${"x".repeat(29)}${String(i).padStart(2, "0")}`, kind: "ec2", user: "u".repeat(32), createdAt: 1, hasKey: true, busy: true, healthy: false, lastTest: test,
+      region: `ap-${"s".repeat(26)}-1`, instanceTypes: Array.from({ length: 8 }, (_, k) => `${"t".repeat(15)}${k}.${"x".repeat(15)}`), ami: `ami-${"0".repeat(17)}`, launchTemplate: "l".repeat(128),
+      volumeGb: 2000, idleMinutes: 1440, ttlHours: 72,
+    });
+    const budget = { month: "2026-12", capEur: 100_000, spentEur: 99_999.99, leftEur: 0.01, forecastEur: 999_999.99, level: "capped" };
+    apiGet.mockResolvedValueOnce({ machines: Array.from({ length: 10 }, (_, i) => ec2(i)), budget });
+    const text = ((await harness().call("coding_machine_list", {})) as { text: string }).text;
+    const [, ...rest] = text.split("\n");
+    const rows = JSON.parse(rest.join("\n")) as { name: string }[];
+    expect(rows.map((r) => r.name)).toEqual(Array.from({ length: 10 }, (_, i) => ec2(i).name));
   });
 
   it("answers every tool's machines_off with the same CONFLICT and its next step, never to retry", async () => {
     const off = () => new ApiError(409, JSON.stringify({ error: "Remote machines are off on this ClawBox.", kind: "machines_off" }));
-    apiGet.mockRejectedValueOnce(off());
+    // The list, and the list the removal reads its machine's id from.
+    apiGet.mockRejectedValueOnce(off()).mockRejectedValueOnce(off());
     apiPost.mockRejectedValueOnce(off()).mockRejectedValueOnce(off());
-    api.mockRejectedValueOnce(off());
     const outs = [
       await harness().call("coding_machine_list", {}),
       await harness().call("coding_machine_add", { kind: "ssh", name: "build-pc", host: "203.0.113.10", user: "dev", private_key: PRIVATE_KEY }),

@@ -181,6 +181,7 @@ const NAME_CHECK = "case \"$1\" in ''|-*|*[!a-z0-9-]*) exit 2 ;; esac";
  * Ends the run's process there: the PID its bootstrap saved, and only when
  * (where /proc says) it is still working in this workspace — never a name, never
  * a PID the remote printed. Its group first, when it leads one (the SSH session's).
+ * Returns non-zero only when that process is still there after the KILL.
  */
 const STOP_RUN = [
   "stop_run() {",
@@ -197,8 +198,18 @@ const STOP_RUN = [
   "  fi",
   "  kill -TERM -- \"-$p\" 2>/dev/null || kill -TERM \"$p\" 2>/dev/null || return 0",
   "  i=0",
-  "  while kill -0 \"$p\" 2>/dev/null && [ \"$i\" -lt 10 ]; do sleep 1; i=$((i+1)); done",
+  "  while run_alive \"$p\" && [ \"$i\" -lt 10 ]; do sleep 1; i=$((i+1)); done",
   "  kill -KILL -- \"-$p\" 2>/dev/null || kill -KILL \"$p\" 2>/dev/null || true",
+  "  i=0",
+  "  while run_alive \"$p\" && [ \"$i\" -lt 5 ]; do sleep 1; i=$((i+1)); done",
+  "  ! run_alive \"$p\"",
+  "}",
+  // A zombie is gone: it holds no files and writes nothing.
+  "run_alive() {",
+  "  kill -0 \"$1\" 2>/dev/null || return 1",
+  "  [ -r \"/proc/$1/stat\" ] || return 0",
+  "  s=$(sed -n 's/.*) \\(.\\) .*/\\1/p' \"/proc/$1/stat\" 2>/dev/null)",
+  "  [ \"$s\" != Z ]",
   "}",
 ].join("\n");
 
@@ -224,6 +235,12 @@ export const CLONE_SCRIPT = [
  * first (stdin), then into the workspace, the PID saved beside it, and exec —
  * so the saved PID IS Claude Code's. A workspace or a `claude` that is not
  * there exits 255: the machine could not take the run.
+ *
+ * An earlier run's process still working in this workspace — a run paused and
+ * resumed, or continued on another account, whose SSH client ended while the
+ * harness there went on — is ended first (STOP_RUN, the same checks as the
+ * harvest's): two harnesses never write one checkout. One that will not end
+ * exits 255 too, and nothing is started.
  */
 export const RUN_SCRIPT = [
   ENV_PROLOGUE,
@@ -232,6 +249,8 @@ export const RUN_SCRIPT = [
   "cd \"$ws/repo\" 2>/dev/null || exit 255",
   "PATH=\"$HOME/.local/bin:$PATH\"; export PATH",
   "command -v \"$1\" >/dev/null 2>&1 || exit 255",
+  STOP_RUN,
+  "stop_run || exit 255",
   "echo \"$$\" > \"$ws/pid\"",
   "exec \"$@\"",
 ].join("\n");

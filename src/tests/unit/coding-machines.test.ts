@@ -77,6 +77,7 @@ const ec2 = vi.hoisted(() => ({
   ec2Release: vi.fn(),
   ec2Test: vi.fn(),
   ec2Forget: vi.fn(),
+  ec2ForgetKept: vi.fn(),
   ec2TestMessage: vi.fn(() => "ec2 test message"),
 }));
 vi.mock("@/lib/coding-machines-ec2", () => ec2);
@@ -207,12 +208,12 @@ describe("reading a host's key", () => {
 
   it("refuses a malformed IPv6 address before anything runs, and takes a valid one", async () => {
     const { isMachineHost } = await import("@/lib/coding-machines-shape");
-    for (const bad of ["2001:::1", "1:2:3:4:5:6:7:8:9", "2001:db8::1::2", "::ffff:300.1.1.1", "12345::1"]) {
+    for (const bad of ["2001:::1", "1:2:3:4:5:6:7:8:9", "2001:db8::1::2", "::ffff:300.1.1.1", "12345::1", "::ffff:192.00.2.1", "::ffff:198.051.100.1"]) {
       await expect(lib.probeSshHost({ host: bad, port: 22 })).rejects.toMatchObject({ kind: "invalid", field: "host" });
       expect(isMachineHost(bad)).toBe(false);
     }
     expect(proc.calls).toEqual([]);
-    for (const good of ["2001:db8::1", "2001:db8:1::abcd", "1:2:3:4:5:6:7:8", "::ffff:192.0.2.1"]) expect(isMachineHost(good)).toBe(true);
+    for (const good of ["2001:db8::1", "2001:db8:1::abcd", "1:2:3:4:5:6:7:8", "::ffff:192.0.2.1", "::ffff:198.51.100.255", "::ffff:0.0.0.0"]) expect(isMachineHost(good)).toBe(true);
   });
 
   it("takes an IPv4 tail only as an IPv6 address's last part, never before `::`", async () => {
@@ -366,6 +367,40 @@ describe("the machine test", () => {
     expect(out).not.toContain("CBM:git");
   });
 
+  it("installs over a claude that is there but does not start, and then finds the one a run would start", async () => {
+    remote.claude = null;
+    await addHost();
+    await lib.testMachine("build-pc");
+    // The probe and the installer as the host runs them, here, without a login profile.
+    const asHost = (needle: string) => {
+      const call = proc.calls.find((c) => c.bin === "ssh" && c.argv[c.argv.length - 1].includes(needle))!;
+      return call.argv[call.argv.length - 1].replace(/^bash -lc /, "bash --noprofile --norc -c ");
+    };
+    const probe = asHost("CBM:reach");
+    const install = asHost("claude.ai/install.sh");
+    const home = fs.mkdtempSync(path.join(root, "host-home-"));
+    const bin = fs.mkdtempSync(path.join(root, "bin-"));
+    // On the PATH and broken: it does not start.
+    fs.writeFileSync(path.join(bin, "claude"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    // The download, without the network: the native installer puts a working claude in ~/.local/bin.
+    const good = path.join(root, "good-claude");
+    fs.writeFileSync(good, "#!/bin/sh\necho '2.1.0 (Claude Code)'\n", { mode: 0o755 });
+    const installer = path.join(root, "installer.sh");
+    fs.writeFileSync(installer, '#!/bin/sh\nmkdir -p "$HOME/.local/bin" && cp "$GOOD" "$HOME/.local/bin/claude" && chmod +x "$HOME/.local/bin/claude"\n');
+    fs.writeFileSync(path.join(bin, "curl"), '#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ "$1" = -o ]; then out=$2; shift; fi; shift; done\ntouch "$HOME/downloaded"\ncp "$INSTALLER" "$out"\n', { mode: 0o755 });
+    const { spawnSync } = await vi.importActual<typeof import("child_process")>("child_process");
+    const env = { NODE_ENV: "test" as const, PATH: `${bin}:/usr/bin:/bin`, HOME: home, GOOD: good, INSTALLER: installer };
+    const run = (script: string) => spawnSync("bash", ["--noprofile", "--norc", "-c", script], { env, encoding: "utf8" });
+    expect(run(probe).stdout).not.toContain("CBM:claude");
+    expect(run(install).status).toBe(0);
+    expect(fs.existsSync(path.join(home, "downloaded"))).toBe(true);
+    expect(run(probe).stdout).toContain("CBM:claude 2.1.0 (Claude Code)");
+    // A claude that starts is left alone: nothing is downloaded.
+    fs.rmSync(path.join(home, "downloaded"));
+    expect(run(install).status).toBe(0);
+    expect(fs.existsSync(path.join(home, "downloaded"))).toBe(false);
+  });
+
   it.skipIf(process.getuid?.() === 0)("says a test result that could not be saved, never a passing test the list does not keep", async () => {
     await addHost();
     fs.chmodSync(path.join(root, "data"), 0o500);
@@ -489,6 +524,70 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     expect(await lib.releaseMachine(view.id, "run-a")).toBe(true);
     expect(ec2.ec2Release).toHaveBeenCalledWith(expect.objectContaining({ id: view.id }), "run-a");
     expect(lib.isMachineFree(view.id)).toBe(true);
+  });
+
+  it("releases an EC2 machine to its driver even when the machines file cannot be read then", async () => {
+    const view = await addCloud();
+    ec2.ec2Acquire.mockResolvedValueOnce({ ok: true, target: { ...TARGET, machineId: view.id } });
+    expect((await lib.acquireMachine(view.id, "run-a")).ok).toBe(true);
+    fs.writeFileSync(storePath(), "{ not json");
+    expect(await lib.releaseMachine(view.id, "run-a")).toBe(true);
+    // With the record it was acquired with: the driver lets the instance idle toward its stop.
+    expect(ec2.ec2Release).toHaveBeenCalledWith(expect.objectContaining({ id: view.id, kind: "ec2" }), "run-a");
+    expect(lib.isMachineFree(view.id)).toBe(true);
+  });
+
+  it("lets a release under way clear the claim of a holder whose second acquire failed: never a machine shown busy that nobody holds", async () => {
+    const view = await addCloud();
+    ec2.ec2Acquire.mockResolvedValueOnce({ ok: true, target: { ...TARGET, machineId: view.id } });
+    expect((await lib.acquireMachine(view.id, "run-a")).ok).toBe(true);
+    // run-a asks again (refused at the cap) while its release is on its way.
+    let refuse!: () => void;
+    const refused = new Promise<void>((resolve) => {
+      refuse = resolve;
+    });
+    ec2.ec2Acquire.mockImplementationOnce(async () => {
+      await refused;
+      return { ok: false, reason: "budget_capped" };
+    });
+    const again = lib.acquireMachine(view.id, "run-a");
+    const release = lib.releaseMachine(view.id, "run-a");
+    refuse();
+    expect(await again).toEqual({ ok: false, reason: "budget_capped" });
+    expect(await release).toBe(true);
+    expect(lib.isMachineFree(view.id)).toBe(true);
+  });
+
+  it("forgets an EC2 machine's kept work only once its removal is written", async () => {
+    const view = await addCloud();
+    ec2.ec2Forget.mockResolvedValue({ ok: true });
+    await lib.removeMachine(view.id);
+    expect(ec2.ec2ForgetKept).toHaveBeenCalledWith(view.id);
+    expect(ec2.ec2Forget.mock.invocationCallOrder[0]).toBeLessThan(ec2.ec2ForgetKept.mock.invocationCallOrder[0]);
+  });
+
+  it("clears only the claim a release checked: a stale release of the same holder leaves a newer claim alone", async () => {
+    const view = await addCloud();
+    ec2.ec2Acquire.mockResolvedValue({ ok: true, target: { ...TARGET, machineId: view.id } });
+    expect((await lib.acquireMachine(view.id, "run-a")).ok).toBe(true);
+    // Two releases of run-a at once: the second is held in the driver until run-a has the machine again.
+    let letGo!: () => void;
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    ec2.ec2Release.mockImplementationOnce(async () => ({ ok: true })).mockImplementationOnce(async () => {
+      await held;
+      return { ok: true };
+    });
+    const first = lib.releaseMachine(view.id, "run-a");
+    const second = lib.releaseMachine(view.id, "run-a");
+    expect(await first).toBe(true);
+    expect((await lib.acquireMachine(view.id, "run-a")).ok).toBe(true);
+    letGo();
+    expect(await second).toBe(true);
+    // run-a still holds it: nobody else may take it.
+    expect(lib.isMachineFree(view.id)).toBe(false);
+    expect(await lib.acquireMachine(view.id, "run-b")).toEqual({ ok: false, reason: "busy" });
   });
 
   it("takes a launch template name that starts with a hyphen, as AWS does", async () => {

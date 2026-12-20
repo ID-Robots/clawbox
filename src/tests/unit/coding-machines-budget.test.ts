@@ -125,6 +125,24 @@ describe("the ledger file and the config", () => {
     expect(await lib.readCloudLedger()).toHaveLength(1);
   });
 
+  it("reads an interval that stops after its instance was terminated as stopped at the termination: never hours it did not run, nor an unreadable ledger", async () => {
+    const at = T("2026-12-02T10:00:00Z");
+    fs.writeFileSync(ledgerPath(), JSON.stringify({ version: 1, entries: [entry({ startedAt: at, stoppedAt: at + 7_200_000, terminatedAt: at + 3_600_000 })] }));
+    expect(await lib.readCloudLedger()).toEqual([expect.objectContaining({ stoppedAt: at + 3_600_000, terminatedAt: at + 3_600_000 })]);
+    fs.writeFileSync(ledgerPath(), JSON.stringify({ version: 1, entries: [entry({ startedAt: at, stoppedAt: at + 3_600_000, terminatedAt: at + 7_200_000 }), entry({ startedAt: at, stoppedAt: at + 3_600_000, terminatedAt: at + 3_600_000 })] }));
+    expect((await lib.readCloudLedger()).map((e) => e.stoppedAt)).toEqual([at + 3_600_000, at + 3_600_000]);
+  });
+
+  it("never writes a termination before the instance's own stop, whatever time a slower writer brings", async () => {
+    const at = T("2026-12-02T10:00:00Z");
+    await lib.ledgerStarted({ instanceId: I0, machineId: M, type: "t3.large", volumeGb: 30, at });
+    // Stopped at 12:00 by one writer; another, whose look began at 11:00, terminates it.
+    await lib.ledgerStopped(I0, at + 7_200_000);
+    await lib.ledgerTerminated([I0], at + 3_600_000);
+    const [row] = await lib.readCloudLedger();
+    expect(row).toMatchObject({ stoppedAt: at + 7_200_000, terminatedAt: at + 7_200_000 });
+  });
+
   it("answers a change saved once the rename is done: nothing after it can fail the write", async () => {
     const chmod = vi.spyOn(fsp, "chmod").mockImplementation(async (target) => {
       if (String(target) === ledgerPath()) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
@@ -218,6 +236,18 @@ describe("the 80% notice", () => {
     await spend(17, "2027-01-02T00:00:00Z");
     expect(await lib.announceCloudBudgetIfDue(T("2027-01-05T00:00:00Z"))).toBe(true);
     expect(notify.announceCloudBudget).toHaveBeenCalledTimes(2);
+  });
+
+  it("says nothing at a cap of EUR 0 with nothing spent — the owner's off switch — and still warns once a cap is set again", async () => {
+    await lib.setCloudBudgetConfig({ capEur: 0, prices: { instanceHourEur: { "t3.large": 10 }, ebsGbMonthEur: 0 } });
+    expect(await lib.cloudBudgetStatus(T("2026-12-10T00:00:00Z"))).toMatchObject({ level: "capped", spentEur: 0 });
+    expect(await lib.announceCloudBudgetIfDue(T("2026-12-10T00:00:00Z"))).toBe(false);
+    expect(notify.announceCloudBudget).not.toHaveBeenCalled();
+    // The cap is back, and the month is spent past 80% of it: told.
+    await lib.setCloudBudgetConfig({ capEur: 200 });
+    await spend(17, "2026-12-11T00:00:00Z");
+    expect(await lib.announceCloudBudgetIfDue(T("2026-12-12T00:00:00Z"))).toBe(true);
+    expect(notify.announceCloudBudget).toHaveBeenCalledTimes(1);
   });
 
   it("gives the month back when the notice reached no channel, and tries it again only 30 minutes later, whoever asks", async () => {

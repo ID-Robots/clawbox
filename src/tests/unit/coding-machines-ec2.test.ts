@@ -68,7 +68,9 @@ const aws = vi.hoisted(() => {
     /** DescribeInstances of every instance always says there is another page. */
     endlessPages: false,
     imagesFail: "",
-    template: null as { VersionNumber: number; ImageId: string } | null,
+    /** The image's block device mappings, when it has any besides what DescribeImages always says. */
+    imageMappings: null as { DeviceName: string; Ebs?: Record<string, unknown>; VirtualName?: string }[] | null,
+    template: null as { VersionNumber: number; ImageId: string; BlockDeviceMappings?: { DeviceName: string; Ebs?: Record<string, unknown> }[] } | null,
     /** Runs before each call reaches the fake: the moment between two AWS calls (a throw is AWS failing it). */
     hook: null as ((op: string, input: SendInput) => void | Promise<void>) | null,
   };
@@ -138,9 +140,13 @@ const aws = vi.hoisted(() => {
       }
       case "DescribeImages":
         if (state.imagesFail) throw fail(state.imagesFail);
-        return { Images: [{ RootDeviceName: "/dev/sda1" }] };
+        return { Images: [{ RootDeviceName: "/dev/sda1", ...(state.imageMappings ? { BlockDeviceMappings: state.imageMappings } : {}) }] };
       case "DescribeLaunchTemplateVersions":
-        return { LaunchTemplateVersions: state.template ? [{ VersionNumber: state.template.VersionNumber, LaunchTemplateData: { ImageId: state.template.ImageId } }] : [] };
+        return {
+          LaunchTemplateVersions: state.template
+            ? [{ VersionNumber: state.template.VersionNumber, LaunchTemplateData: { ImageId: state.template.ImageId, ...(state.template.BlockDeviceMappings ? { BlockDeviceMappings: state.template.BlockDeviceMappings } : {}) } }]
+            : [],
+        };
       default:
         throw fail("UnknownOperation");
     }
@@ -181,6 +187,8 @@ vi.mock("@aws-sdk/client-ec2", () => {
 
 const host = vi.hoisted(() => ({
   machines: [] as unknown[],
+  /** Runs inside the next listMachines, after it read the list it answers (one shot). */
+  onList: null as (() => Promise<void>) | null,
   ssh: vi.fn(async (_target: unknown, _timeoutMs?: number): Promise<string | null> => null),
   secrets: new Map<string, string>(),
 }));
@@ -191,7 +199,13 @@ vi.mock("@/lib/coding-machines", () => {
     MACHINE_SECRET_SCOPE: "@coding-machines",
     sshKeySecretName: (id: string) => `MACHINE_${body(id)}_SSH_KEY`,
     awsKeySecretNames: (id: string) => ({ accessKeyId: `MACHINE_${body(id)}_AWS_ACCESS_KEY_ID`, secretAccessKey: `MACHINE_${body(id)}_AWS_SECRET_ACCESS_KEY` }),
-    listMachines: async () => host.machines,
+    listMachines: async () => {
+      const listed = host.machines;
+      const hook = host.onList;
+      host.onList = null;
+      await hook?.();
+      return listed;
+    },
     sshReachable: (target: unknown, timeoutMs?: number) => host.ssh(target, timeoutMs),
   };
 });
@@ -256,8 +270,9 @@ beforeEach(async () => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-ec2-")));
   fs.mkdirSync(path.join(root, "data"), { recursive: true });
   process.env.CLAWBOX_ROOT = root;
-  Object.assign(aws.state, { instances: [], calls: [], configs: [], lie: false, runFails: {}, describeFails: "", next: 0, hiddenFor: {}, endlessPages: false, imagesFail: "", template: null, hook: null });
+  Object.assign(aws.state, { instances: [], calls: [], configs: [], lie: false, runFails: {}, describeFails: "", next: 0, hiddenFor: {}, endlessPages: false, imagesFail: "", imageMappings: null, template: null, hook: null });
   host.machines = [MACHINE];
+  host.onList = null;
   host.ssh.mockReset();
   host.ssh.mockResolvedValue(null);
   host.secrets.clear();
@@ -389,6 +404,36 @@ describe("a launch", () => {
     await ec2.ec2Test(templated);
     expect(ops("RunInstances").length).toBeGreaterThan(0);
     for (const call of ops("RunInstances")) expect(call.input).toMatchObject({ DryRun: true, DisableApiStop: false, DisableApiTermination: false });
+  });
+
+  it.each([
+    ["a launch template whose image AWS resolves at launch", () => {
+      aws.state.template = { VersionNumber: 4, ImageId: "resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id" };
+    }, "names no AMI id"],
+    ["a launch template that adds an EBS volume", () => {
+      aws.state.template = { VersionNumber: 5, ImageId: "ami-0123456789abcdef1", BlockDeviceMappings: [{ DeviceName: "/dev/sdf", Ebs: { VolumeSize: 100 } }] };
+    }, "adds EBS volumes"],
+    ["an image that maps an EBS volume besides its root", () => {
+      aws.state.template = { VersionNumber: 6, ImageId: "ami-0123456789abcdef1" };
+      aws.state.imageMappings = [{ DeviceName: "/dev/sda1", Ebs: { VolumeSize: 8 } }, { DeviceName: "/dev/sdb", Ebs: { VolumeSize: 100 } }];
+    }, "adds EBS volumes"],
+  ])("launches nothing whose disks the cloud budget could not count: %s", async (_case, arrange, said) => {
+    arrange();
+    const templated: Ec2Machine = { ...MACHINE, ami: undefined, launchTemplate: "lt-0123456789abcdef0" };
+    host.machines = [templated];
+    expect(await ec2.ec2Acquire(templated, "run-a")).toEqual({ ok: false, reason: "aws_config" });
+    expect(ops("RunInstances")).toEqual([]);
+    // The test fails as a launch would, and says why — no dry run either.
+    const tested = await ec2.ec2Test(templated);
+    expect(tested.ok && tested.test.ok).toBe(false);
+    expect(tested.ok && tested.message).toContain(said);
+    expect(ops("RunInstances")).toEqual([]);
+  });
+
+  it("launches an image whose only EBS volume is its root disk (an instance-store mapping costs nothing)", async () => {
+    aws.state.imageMappings = [{ DeviceName: "/dev/sda1", Ebs: { VolumeSize: 8 } }, { DeviceName: "/dev/sdb", VirtualName: "ephemeral0" }];
+    expect((await ec2.ec2Acquire(MACHINE, "run-a")).ok).toBe(true);
+    expect(ops("RunInstances")[0].input).toMatchObject({ BlockDeviceMappings: [{ DeviceName: "/dev/sda1", Ebs: { VolumeSize: 30, DeleteOnTermination: true } }] });
   });
 
   it("gives up on an AWS call that never answers, and the machine's next work still runs", async () => {
@@ -533,6 +578,41 @@ describe("warm instances, idle stop and lifetime", () => {
     await ec2.sweepEc2Machines();
     expect(stateOf("i-0aaaaaaaaaaaaaaa1")).toBe("terminated");
     expect(stateOf("i-0aaaaaaaaaaaaaaa2")).toBe("terminated");
+  });
+
+  it("never takes the instance of a machine added while the sweep ran for an orphan", async () => {
+    const added = { ...MACHINE, id: "m-added001", name: "added" };
+    const tags = [
+      { Key: "clawbox-coding", Value: BOX },
+      { Key: "clawbox-machine", Value: added.id },
+      { Key: "clawbox-launched-at", Value: new Date().toISOString() },
+    ];
+    // Added — and its first instance launched — after the sweep read the machines, before it listed the instances.
+    aws.state.hook = async (op, input) => {
+      if (op !== "DescribeInstances" || input.InstanceIds || host.machines.length > 1) return;
+      host.machines = [MACHINE, added];
+      foreign({ InstanceId: "i-0aaaaaaaaaaaaaaa3", Tags: tags, LaunchTime: new Date() });
+    };
+    await ec2.sweepEc2Machines();
+    expect(stateOf("i-0aaaaaaaaaaaaaaa3")).toBe("running");
+    expect(ops("TerminateInstances")).toEqual([]);
+  });
+
+  it("never stops counting the instance of a machine added between its ledger row and the sweep's look at the machines", async () => {
+    const added = { ...MACHINE, id: "m-added002", name: "added" };
+    // Added, launched and counted while the sweep reads the machines (the list it answers is from before).
+    host.onList = async () => {
+      host.machines = [MACHINE, added];
+      await budget.ledgerStarted({ instanceId: "i-0aaaaaaaaaaaaaaa4", machineId: added.id, type: "t3.large", volumeGb: 30, at: Date.now() });
+    };
+    await ec2.sweepEc2Machines();
+    expect(budget.liveLedgerInstances(await budget.readCloudLedger()).get("i-0aaaaaaaaaaaaaaa4")).toBe(added.id);
+  });
+
+  it("refuses the removal while the ledger cannot be read: an instance only it counts could be left running", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    fs.writeFileSync(path.join(root, "data", "coding-machines-ledger.json"), "{ not json");
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "ledger_unwritable" });
   });
 
   it("terminates every instance of a machine being removed", async () => {
@@ -731,6 +811,83 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(stateOf(id)).toBe("terminated");
   });
 
+  it("never hands an instance that keeps one task's work to another task, even with life left", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+    await ec2.ec2Release(MACHINE, holder);
+    aws.state.calls = [];
+    expect((await ec2.ec2Acquire(MACHINE, "run-b")).ok).toBe(true);
+    expect(ops("RunInstances")).toHaveLength(1);
+    expect(aws.state.instances.find((i) => i.InstanceId !== id)).toBeDefined();
+    // The harvest still gets its own.
+    await ec2.ec2Release(MACHINE, "run-b");
+    aws.state.calls = [];
+    expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
+    expect(ops("RunInstances")).toEqual([]);
+  });
+
+  it("remembers an instance that keeps work across a restart: stopped, not terminated, at its lifetime's end; forgotten with its machine", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const instance = aws.state.instances[0];
+    expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+    await ec2.ec2Release(MACHINE, holder);
+    await restart();
+    instance.Tags = instance.Tags.map((t) => (t.Key === "clawbox-launched-at" ? { ...t, Value: new Date(Date.now() - 9 * HOUR).toISOString() } : t));
+    aws.state.calls = [];
+    await ec2.sweepEc2Machines();
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(instance.InstanceId)).toBe("stopped");
+    // The harvest after the restart: that same instance.
+    aws.state.calls = [];
+    expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
+    expect(ops("StartInstances").map((c) => (c.input.InstanceIds as string[])[0])).toEqual([instance.InstanceId]);
+    // Removed with its machine (coding-machines.ts calls this once the removal is written): nothing of it is kept for a later server.
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: true });
+    ec2.ec2ForgetKept(MACHINE.id);
+    expect(JSON.parse(fs.readFileSync(path.join(root, "data", ec2.KEPT_WORK_FILE_NAME), "utf8")).kept).toEqual([]);
+  });
+
+  it("never writes over a kept-work list it could not read, and terminates nothing at its lifetime's end meanwhile", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    await ec2.ec2Release(MACHINE, "run-a");
+    const instance = aws.state.instances[0];
+    const file = path.join(root, "data", ec2.KEPT_WORK_FILE_NAME);
+    fs.writeFileSync(file, "{ not json");
+    await restart();
+    instance.Tags = instance.Tags.map((t) => (t.Key === "clawbox-launched-at" ? { ...t, Value: new Date(Date.now() - 9 * HOUR).toISOString() } : t));
+    aws.state.calls = [];
+    await ec2.sweepEc2Machines();
+    // It may keep someone's work: stopped, not terminated.
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(instance.InstanceId)).toBe("stopped");
+    expect(fs.readFileSync(file, "utf8")).toBe("{ not json");
+  });
+
+  it("forgets kept work on an instance AWS no longer lists, so its holder is not refused for good", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+    await ec2.ec2Release(MACHINE, holder);
+    // Gone from AWS altogether (terminated long ago in the console).
+    aws.state.instances = [];
+    await ec2.sweepEc2Machines();
+    expect(JSON.parse(fs.readFileSync(path.join(root, "data", ec2.KEPT_WORK_FILE_NAME), "utf8")).kept).toEqual([]);
+    expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
+  });
+
+  it("reads the launch template whenever the machine has one: an AMI of its own does not hide the template's extra volume", async () => {
+    aws.state.template = { VersionNumber: 7, ImageId: "ami-0123456789abcdef1", BlockDeviceMappings: [{ DeviceName: "/dev/sdf", Ebs: { VolumeSize: 100 } }] };
+    const both: Ec2Machine = { ...MACHINE, launchTemplate: "lt-0123456789abcdef0" };
+    host.machines = [both];
+    expect(await ec2.ec2Acquire(both, "run-a")).toEqual({ ok: false, reason: "aws_config" });
+    expect(ops("RunInstances")).toEqual([]);
+    // Its own AMI is the one read for the root device.
+    expect(ops("DescribeImages")[0].input).toEqual({ ImageIds: [MACHINE.ami] });
+  });
+
   it("keeps no instance the owner terminated under its holder", async () => {
     await ec2.ec2Acquire(MACHINE, "run-a");
     aws.state.instances[0].State.Name = "terminated";
@@ -783,17 +940,54 @@ describe("the cloud budget's cap", () => {
   });
 
   it("never waits for the owner's notice: a sweep ends while it is still being sent, and the next one runs", async () => {
-    await budget.setCloudBudgetConfig({ capEur: 0 });
-    // Every notice hangs, like a Telegram send that never answers.
-    notify.announceCloudBudget.mockImplementation(() => new Promise(() => {}));
+    // Spent this month (an instance that ran for ten hours) and over the cap: the notice is due.
+    await budget.ledgerStarted({ instanceId: "i-0bbbbbbbbbbbbbbb1", machineId: MACHINE.id, type: "t3.large", volumeGb: 30, at: Date.now() - 10 * HOUR });
+    await budget.setCloudBudgetConfig({ capEur: 0.01 });
+    // Every notice hangs, like a Telegram send that never answers — until the test lets it go.
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let deliver!: (told: boolean) => void;
+    const delivery = new Promise<boolean>((resolve) => {
+      deliver = resolve;
+    });
+    notify.announceCloudBudget.mockClear();
+    notify.announceCloudBudget.mockImplementation(() => {
+      entered();
+      return delivery;
+    });
     try {
       await ec2.sweepEc2Machines();
+      // The sweep handed the notice over and did not wait for it.
+      await started;
+      expect(notify.announceCloudBudget).toHaveBeenCalledTimes(1);
       const described = ops("DescribeInstances").length;
       await ec2.sweepEc2Machines();
       expect(ops("DescribeInstances").length).toBeGreaterThan(described);
     } finally {
+      deliver(true);
       notify.announceCloudBudget.mockImplementation(async () => undefined);
     }
+  });
+
+  it("is asked again once a warm instance is up: a cap reached meanwhile hands it to no one, and leaves it to the sweep", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    await ec2.ec2Release(MACHINE, "run-a");
+    const id = aws.state.instances[0].InstanceId;
+    // Reached while the box waits for its ssh.
+    host.ssh.mockImplementation(async () => {
+      await budget.setCloudBudgetConfig({ capEur: 0 });
+      return null;
+    });
+    aws.state.calls = [];
+    expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "budget_capped" });
+    expect(ops("RunInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("running");
+    // The sweep stops it: no holder has it, and the budget is capped.
+    host.ssh.mockResolvedValue(null);
+    await ec2.sweepEc2Machines();
+    expect(stateOf(id)).toBe("stopped");
   });
 });
 

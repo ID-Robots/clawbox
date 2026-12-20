@@ -351,22 +351,63 @@ describe("the env block on the machine", () => {
     const ws = path.join(home, remote.REMOTE_WORK_DIR, "team-abcdefgh-t1-1");
     fs.mkdirSync(path.join(ws, "repo"), { recursive: true });
     fs.mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
-    // A stand-in for claude: what it was given, as a run would see it.
-    fs.writeFileSync(path.join(home, ".local", "bin", "claude"), "#!/bin/sh\nprintf 'key=%s args=%s cmdline=' \"$ANTHROPIC_API_KEY\" \"$*\"\ntr '\\0' ' ' < /proc/$$/cmdline 2>/dev/null\nprintf ' task='\ncat\n", { mode: 0o755 });
+    // A stand-in for claude: what it was given, as a run would see it — each
+    // argument in <>, read from "$@" itself (no /proc needed to see its argv).
+    fs.writeFileSync(path.join(home, ".local", "bin", "claude"), "#!/bin/sh\nprintf 'key=%s args=' \"$ANTHROPIC_API_KEY\"\nfor a in \"$@\"; do printf '<%s>' \"$a\"; done\nprintf ' task='\ncat\n", { mode: 0o755 });
     const secret = "sk-ant-api03-EXAMPLE-ONLY-0123456789";
     const block = remote.envBlock(remote.remoteRunEnv({ credential: { kind: "api_key", secret }, model: "claude-sonnet-5-5", effort: "high" }));
     const out = real.spawnSync("sh", ["-c", remote.RUN_SCRIPT, "clawbox-run", "team-abcdefgh-t1-1", "claude", "-p"], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home } as unknown as NodeJS.ProcessEnv, input: `${block}the task\n`, encoding: "utf8" });
     expect(out.status).toBe(0);
-    expect(out.stdout).toContain(`key=${secret} args=-p`);
-    expect(out.stdout).toMatch(/ task=the task\n$/);
-    // Not in its argv…
-    expect(out.stdout.split(" task=")[0].split("cmdline=")[1] ?? "").not.toContain(secret);
+    // Its argv is exactly the run's arguments — the key is not among them…
+    expect(out.stdout).toBe(`key=${secret} args=<-p> task=the task\n`);
     // …and in no file under the SSH user's home: only the PID beside the workspace.
     const files: string[] = [];
     const walk = (dir: string) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else files.push(p); } };
     walk(home);
     expect(files.filter((f) => fs.readFileSync(f, "utf8").includes(secret))).toEqual([]);
     expect(fs.readFileSync(path.join(ws, "pid"), "utf8").trim()).toMatch(/^\d+$/);
+  });
+
+  it.skipIf(!fs.existsSync("/proc/self"))("ends an earlier run's process still working in the workspace before it starts — and only that one", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    const real = await vi.importActual<typeof import("child_process")>("child_process");
+    const home = path.join(base, "resume-home");
+    const ws = path.join(home, remote.REMOTE_WORK_DIR, "team-abcdefgh-t1-1");
+    fs.mkdirSync(path.join(ws, "repo"), { recursive: true });
+    fs.mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
+    // The new harness says whether the earlier one was still there when it started.
+    fs.writeFileSync(path.join(home, ".local", "bin", "claude"), "#!/bin/sh\nif kill -0 \"$OLD\" 2>/dev/null && ! grep -q ') Z ' \"/proc/$OLD/stat\" 2>/dev/null; then echo old-alive; else echo old-gone; fi\n", { mode: 0o755 });
+    // A harness of the paused run: its ssh client ended, it went on working in the workspace.
+    const earlier = real.spawn("sleep", ["60"], { cwd: path.join(ws, "repo"), detached: true, stdio: "ignore" });
+    // Another process the PID file could name by mistake, working elsewhere: never touched.
+    const bystander = real.spawn("sleep", ["60"], { cwd: home, detached: true, stdio: "ignore" });
+    const exited = (child: typeof earlier) => new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    try {
+      fs.writeFileSync(path.join(ws, "pid"), `${earlier.pid}\n`);
+      const block = remote.envBlock(remote.remoteRunEnv({ credential: { kind: "api_key", secret: "sk-ant-api03-EXAMPLE-ONLY-0123456789" }, model: "claude-sonnet-5-5", effort: "high" }));
+      const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home, OLD: String(earlier.pid) } as unknown as NodeJS.ProcessEnv;
+      const out = real.spawnSync("sh", ["-c", remote.RUN_SCRIPT, "clawbox-run", "team-abcdefgh-t1-1", "claude", "-p"], { env, input: block, encoding: "utf8" });
+      expect(out.status).toBe(0);
+      expect(out.stdout.trim()).toBe("old-gone");
+      await exited(earlier);
+      const newPid = fs.readFileSync(path.join(ws, "pid"), "utf8").trim();
+      expect(newPid).toMatch(/^\d+$/);
+      expect(newPid).not.toBe(String(earlier.pid));
+
+      fs.writeFileSync(path.join(ws, "pid"), `${bystander.pid}\n`);
+      const again = real.spawnSync("sh", ["-c", remote.RUN_SCRIPT, "clawbox-run", "team-abcdefgh-t1-1", "claude", "-p"], { env: { ...env, OLD: String(bystander.pid) }, input: block, encoding: "utf8" });
+      expect(again.status).toBe(0);
+      expect(again.stdout.trim()).toBe("old-alive");
+      expect(() => process.kill(bystander.pid!, 0)).not.toThrow();
+    } finally {
+      for (const child of [earlier, bystander]) {
+        try {
+          process.kill(-child.pid!, "SIGKILL");
+        } catch {
+          // already gone
+        }
+      }
+    }
   });
 });
 
@@ -452,6 +493,9 @@ describe("the spawn of a team's run placed on a machine", () => {
 
   it("changes nothing for a run with no machine: the wrapper, its env, the task first on stdin, no ssh prepared", async () => {
     await readyBox();
+    // The box's hook script, where a real box has it: a run on the box gets its hooks.
+    fs.mkdirSync(path.join(process.env.CLAWBOX_ROOT!, "scripts"), { recursive: true });
+    fs.writeFileSync(path.join(process.env.CLAWBOX_ROOT!, "scripts", "coding-run-hook.mjs"), "");
     answer = () => ({ code: 0, never: true });
     const run = await lib.startRun({ task: "Scaffold index.html", projectId: "site", source: "owner", team });
     expect(run).not.toHaveProperty("machine");
@@ -459,6 +503,11 @@ describe("the spawn of a team's run placed on a machine", () => {
     expect(s.argv.some((a) => a.endsWith("claude-ds"))).toBe(true);
     expect(s.argv).not.toContain("ssh");
     expect(s.argv).toContain("--add-dir");
+    // Its hooks as before — the keep-alive Stop hook (the stop guard) among them.
+    expect(s.argv).toContain("--settings");
+    const settings = s.argv[s.argv.indexOf("--settings") + 1];
+    expect(JSON.parse(settings).hooks?.Stop).toBeDefined();
+    expect(settings).toContain("keepalive");
     expect(s.env.CLAUDE_DS_PROVIDER).toBe("clawbox-ai");
     expect(s.env.HOME).toBe(process.env.HOME);
     expect(s.stdin[0]).toContain("Scaffold index.html");

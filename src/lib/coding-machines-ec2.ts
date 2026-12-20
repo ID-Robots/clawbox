@@ -48,6 +48,9 @@
  * never started.
  */
 import crypto from "crypto";
+import fs from "fs";
+import path, { untraced } from "@/lib/runtime-path";
+import { DATA_DIR } from "@/lib/config-store";
 import { loadEc2Sdk, type Ec2ClientLike, type Ec2Command, type Ec2Instance as Instance, type Ec2Sdk } from "@/lib/coding-machines-ec2-sdk";
 import { processStore } from "@/lib/process-store";
 import { readDeviceSecret, setDeviceSecret } from "@/lib/project-secrets";
@@ -69,7 +72,7 @@ import {
   readCloudLedger,
   type CloudLedgerEntry,
 } from "@/lib/coding-machines-budget";
-import type { Ec2Machine, MachineTest, MachineTestFailure, SshTarget } from "@/lib/coding-machines-shape";
+import { MACHINE_ID_RE, type Ec2Machine, type MachineTest, type MachineTestFailure, type SshTarget } from "@/lib/coding-machines-shape";
 
 /** The tag that makes an instance this box's: its value is the box's stable id. */
 export const EC2_BOX_TAG = "clawbox-coding";
@@ -130,12 +133,15 @@ interface Ec2State {
   chains: Map<string, Promise<unknown>>;
   idleTimers: Map<string, ReturnType<typeof setTimeout>>;
   sweeping: Promise<void> | null;
-  /** image id → the image's root device (for the disk size). */
-  images: Map<string, { imageId?: string; rootDevice?: string }>;
+  /** image id → the image's root device (for the disk size), and whether it maps EBS volumes besides it. */
+  images: Map<string, { imageId?: string; rootDevice?: string; extraVolumes?: boolean }>;
   /** The last AWS start's turn, across every machine (startTurn). */
   starts: Promise<void>;
-  /** holder → the instance that keeps its work not brought back (ec2KeepWork). */
+  /** holder → the instance that keeps its work not brought back (ec2KeepWork); KEPT_PATH on disk, read once (keptWork). */
   kept: Map<string, { machineId: string; instanceId: string }>;
+  keptRead: boolean;
+  /** KEPT_PATH is there but could not be read: never written over, and every instance is treated as keeping work (stopped, never terminated, at its lifetime's end). */
+  keptUnreadable: boolean;
 }
 
 const st = processStore<Ec2State>("coding-machines-ec2", () => ({
@@ -146,7 +152,72 @@ const st = processStore<Ec2State>("coding-machines-ec2", () => ({
   images: new Map(),
   starts: Promise.resolve(),
   kept: new Map(),
+  keptRead: false,
+  keptUnreadable: false,
 }));
+
+/**
+ * The instances that keep work not brought back, as the box last knew them:
+ * written BEFORE the holder releases its instance (ec2KeepWork), so a restart
+ * of the web server never forgets one — the sweep would otherwise terminate it
+ * at its lifetime's end, and its disk with the only copy of that work. Small
+ * and rare, so read and written synchronously.
+ */
+export const KEPT_WORK_FILE_NAME = "coding-machines-kept.json";
+const KEPT_PATH = path.join(DATA_DIR, KEPT_WORK_FILE_NAME);
+const HOLDER_TEXT_RE = /^[\x20-\x7e]{1,200}$/;
+
+/** The kept map, read from disk the first time it is asked for in this process. */
+function keptWork(): Map<string, { machineId: string; instanceId: string }> {
+  if (st.keptRead) return st.kept;
+  st.keptRead = true;
+  try {
+    const raw = JSON.parse(fs.readFileSync(KEPT_PATH, "utf8")) as { kept?: unknown };
+    for (const row of Array.isArray(raw.kept) ? raw.kept : []) {
+      const r = row as { holder?: unknown; machineId?: unknown; instanceId?: unknown };
+      if (typeof r.holder !== "string" || !HOLDER_TEXT_RE.test(r.holder) || typeof r.machineId !== "string" || !MACHINE_ID_RE.test(r.machineId)) continue;
+      if (typeof r.instanceId !== "string" || !INSTANCE_ID_RE.test(r.instanceId)) continue;
+      st.kept.set(r.holder, { machineId: r.machineId, instanceId: r.instanceId });
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+      st.keptUnreadable = true;
+      console.warn("[coding-machines] the kept EC2 work list could not be read: no instance is terminated at its lifetime's end until it can be");
+    }
+  }
+  return st.kept;
+}
+
+/** The kept map written back (0600, through a temp file): logged, never thrown — the map in memory still holds. */
+function saveKeptWork(): void {
+  // What could not be read is never written over: its rows would be lost.
+  keptWork();
+  if (st.keptUnreadable) {
+    console.warn("[coding-machines] the kept EC2 work list is not written: it could not be read (kept in memory only)");
+    return;
+  }
+  const tmp = untraced(`${KEPT_PATH}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`);
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const rows = [...keptWork()].map(([holder, k]) => ({ holder, machineId: k.machineId, instanceId: k.instanceId }));
+    fs.writeFileSync(tmp, `${JSON.stringify({ version: 1, kept: rows }, null, 2)}\n`, { mode: 0o600 });
+    fs.renameSync(tmp, KEPT_PATH);
+  } catch {
+    fs.rmSync(tmp, { force: true });
+    console.warn("[coding-machines] the kept EC2 work list could not be written (kept in memory only)");
+  }
+}
+
+/** Forget the kept work that matches: saved when anything was forgotten. */
+function forgetKept(match: (k: { machineId: string; instanceId: string }, holder: string) => boolean): void {
+  let changed = false;
+  for (const [holder, k] of keptWork()) {
+    if (!match(k, holder)) continue;
+    st.kept.delete(holder);
+    changed = true;
+  }
+  if (changed) saveKeptWork();
+}
 
 /** One AWS conversation per machine at a time: a sweep never stops what an acquire is starting. */
 function onMachine<T>(machineId: string, work: () => Promise<T>): Promise<T> {
@@ -176,7 +247,9 @@ async function startTurn(): Promise<() => void> {
   return done;
 }
 
-const isKept = (instanceId: string): boolean => [...st.kept.values()].some((k) => k.instanceId === instanceId);
+const isKept = (instanceId: string): boolean => [...keptWork().values()].some((k) => k.instanceId === instanceId);
+/** At its lifetime's end: stopped rather than terminated — kept, or the kept list unreadable (it may be). */
+const mayKeep = (instanceId: string): boolean => isKept(instanceId) || st.keptUnreadable;
 
 // ── the AWS session ────────────────────────────────────────────────────────
 
@@ -490,20 +563,52 @@ export function cloudInitUserData(host: { privateKey: string; publicKey: string 
 
 // ── launch settings ────────────────────────────────────────────────────────
 
+/** A block device mapping as AWS describes one (an image's, or a launch template's). */
+interface BlockMapping {
+  DeviceName?: string;
+  Ebs?: unknown;
+  NoDevice?: string;
+}
+
+/** An EBS volume besides the root one: a disk the ledger would not count. */
+const extraEbs = (mappings: readonly BlockMapping[] | undefined, rootDevice: string): boolean =>
+  (mappings ?? []).some((m) => m.Ebs !== undefined && m.Ebs !== null && m.NoDevice === undefined && m.DeviceName !== rootDevice);
+
 /**
- * The image's root device, so the root disk gets the machine's size (none: the
- * image's own size). A launch template's default version is resolved on every
- * call and its NUMBER is launched (`templateVersion`): the root device read is
- * always the one of the image that starts. `failed`: AWS did not answer, so
- * the disk the instance would get is not known.
+ * Why the box would not launch what this machine names: what it launches is
+ * counted (coding-machines-budget.ts), so the instance gets ONE disk, the root
+ * one, at the machine's size. `image`: no literal AMI id to read the root
+ * device of (a template whose image AWS resolves at launch, say); `root`: AWS
+ * named no root device for it; `volumes`: the image or the template adds EBS
+ * volumes besides it, which the ledger would not count (nor end with it).
  */
-async function launchImage(s: Session, machine: Ec2Machine): Promise<{ imageId?: string; rootDevice?: string; templateVersion?: string; failed?: true }> {
+export type UnsupportedLaunch = "image" | "root" | "volumes";
+
+/** Each in a sentence, for the log and the machine test. */
+const UNSUPPORTED_NOTES: Record<UnsupportedLaunch, string> = {
+  image: "its launch template names no AMI id (ami-…) whose root disk the ClawBox can size and count, so no instance would be launched",
+  root: "AWS named no root device for its image, so the ClawBox cannot size and count its disk, and no instance would be launched",
+  volumes: "its image or launch template adds EBS volumes besides the root disk, which the cloud budget would not count, so no instance would be launched",
+};
+
+/**
+ * The image's root device, so the root disk gets the machine's size. A launch
+ * template's default version is resolved on every call and its NUMBER is
+ * launched (`templateVersion`): the root device read is always the one of the
+ * image that starts. `failed`: AWS did not answer, so the disk the instance
+ * would get is not known. `unsupported`: a launch whose disks the box could not
+ * count — never started (UnsupportedLaunch).
+ */
+async function launchImage(s: Session, machine: Ec2Machine): Promise<{ imageId?: string; rootDevice?: string; templateVersion?: string; failed?: true; unsupported?: UnsupportedLaunch }> {
   let imageId = machine.ami;
   let templateVersion: string | undefined;
+  let templateMappings: BlockMapping[] | undefined;
   try {
-    if (!imageId && machine.launchTemplate) {
+    // Read whenever there is one: with an AMI of the machine's own the
+    // template still brings its other settings — its volumes among them.
+    if (machine.launchTemplate) {
       const lt = machine.launchTemplate;
-      const res = await send<{ LaunchTemplateVersions?: { VersionNumber?: number; LaunchTemplateData?: { ImageId?: string } }[] }>(
+      const res = await send<{ LaunchTemplateVersions?: { VersionNumber?: number; LaunchTemplateData?: { ImageId?: string; BlockDeviceMappings?: BlockMapping[] } }[] }>(
         s,
         new s.sdk.DescribeLaunchTemplateVersionsCommand({
           ...(LAUNCH_TEMPLATE_ID_RE.test(lt) ? { LaunchTemplateId: lt } : { LaunchTemplateName: lt }),
@@ -511,18 +616,25 @@ async function launchImage(s: Session, machine: Ec2Machine): Promise<{ imageId?:
         }),
       );
       const version = res.LaunchTemplateVersions?.[0];
-      imageId = version?.LaunchTemplateData?.ImageId;
+      imageId ??= version?.LaunchTemplateData?.ImageId;
+      templateMappings = version?.LaunchTemplateData?.BlockDeviceMappings;
       if (typeof version?.VersionNumber === "number" && Number.isInteger(version.VersionNumber)) templateVersion = String(version.VersionNumber);
     }
     const pinned = templateVersion ? { templateVersion } : {};
-    if (!imageId || !/^ami-[0-9a-f]{8,17}$/.test(imageId)) return pinned;
-    const cached = st.images.get(imageId);
-    if (cached) return { ...cached, ...pinned };
-    const images = await send<{ Images?: { RootDeviceName?: string }[] }>(s, new s.sdk.DescribeImagesCommand({ ImageIds: [imageId] }));
-    const rootDevice = images.Images?.[0]?.RootDeviceName;
-    const found = { imageId, ...(rootDevice && /^\/dev\/[a-z0-9]{1,16}$/.test(rootDevice) ? { rootDevice } : {}) };
-    st.images.set(imageId, found);
-    return { ...found, ...pinned };
+    if (!imageId || !/^ami-[0-9a-f]{8,17}$/.test(imageId)) return { ...pinned, unsupported: "image" };
+    let image = st.images.get(imageId);
+    if (!image) {
+      const images = await send<{ Images?: { RootDeviceName?: string; BlockDeviceMappings?: BlockMapping[] }[] }>(s, new s.sdk.DescribeImagesCommand({ ImageIds: [imageId] }));
+      const described = images.Images?.[0];
+      const rootDevice = described?.RootDeviceName;
+      const root = rootDevice && /^\/dev\/[a-z0-9]{1,16}$/.test(rootDevice) ? rootDevice : undefined;
+      image = { imageId, ...(root ? { rootDevice: root, extraVolumes: extraEbs(described?.BlockDeviceMappings, root) } : {}) };
+      st.images.set(imageId, image);
+    }
+    const found = { imageId, ...(image.rootDevice ? { rootDevice: image.rootDevice } : {}), ...pinned };
+    if (!image.rootDevice) return { ...found, unsupported: "root" };
+    if (image.extraVolumes || extraEbs(templateMappings, image.rootDevice)) return { ...found, unsupported: "volumes" };
+    return found;
   } catch (err) {
     if (err instanceof Ec2Failure && err.reason === "aws_auth") throw err;
     return { ...(imageId ? { imageId } : {}), ...(templateVersion ? { templateVersion } : {}), failed: true };
@@ -656,31 +768,43 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
   const held = st.held.get(machine.id);
   const left: Instance[] = [];
   const seen = new Set<string>();
+  // The machines on the box as they are AFTER the list above: one added since
+  // `known` was read may already have an instance in it — never an orphan.
+  let registered: Set<string> | null | undefined;
+  const stillRegistered = async (owner: string): Promise<boolean> => {
+    if (registered === undefined) registered = await listMachines().then((ms) => new Set(ms.map((m) => m.id)), () => null);
+    // Not readable: not known to be gone.
+    return registered === null || registered.has(owner);
+  };
   for (const instance of instances) {
     const id = instance.InstanceId!;
     seen.add(id);
     const owner = tagOf(instance, EC2_MACHINE_TAG);
     if (owner !== machine.id) {
       if (!known || (owner !== undefined && known.has(owner))) continue;
+      if (owner !== undefined && (await stillRegistered(owner))) continue;
       // This box's tag, a machine the box no longer has: nothing else would ever end it.
-      if (!isGone(instance) && (await mutate(s, "terminate", id, null))) console.info(`[coding-machines] terminated ${id}: its machine was removed`);
-      await noted(ledgerTerminated([id], now));
+      // Its count closes on evidence only: AWS says it is gone, or took the terminate.
+      const ended = isGone(instance) || (await mutate(s, "terminate", id, null));
+      if (ended && !isGone(instance)) console.info(`[coding-machines] terminated ${id}: its machine was removed`);
+      if (ended) await noted(ledgerTerminated([id], Date.now()));
       continue;
     }
     if (isGone(instance)) {
-      // Gone (the owner's own terminate, say): no holder has it, so it never keeps work (ec2KeepWork).
+      // Gone (the owner's own terminate, say): no holder has it, and the work it kept is gone with it.
       if (held?.instanceId === id) st.held.delete(machine.id);
-      await noted(ledgerTerminated([id], now));
+      await noted(ledgerTerminated([id], Date.now()));
+      forgetKept((k) => k.instanceId === id);
       continue;
     }
     const expired = !Number.isFinite(launchedAtOf(instance)) || now >= expiresAt(instance, machine);
     const unpinned = entries !== null && !ledgerHostKey(entries, id);
     // Its disk keeps work that was not brought back (ec2KeepWork): past its lifetime it is STOPPED below, never terminated.
-    const keeping = expired && !unpinned && isKept(id);
+    const keeping = expired && !unpinned && mayKeep(id);
     if ((expired || unpinned) && !keeping) {
       if (await mutate(s, "terminate", id, machine.id)) {
         console.info(`[coding-machines] terminated ${id}: ${expired ? "its lifetime is over" : "its host key is not known"}`);
-        await noted(ledgerTerminated([id], now));
+        await noted(ledgerTerminated([id], Date.now()));
         if (held?.instanceId === id) st.held.delete(machine.id);
       }
       continue;
@@ -710,7 +834,7 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
         if (uncounted || capped || keeping || now - idleSince >= machine.idleMinutes * MINUTE_MS) {
           if (await mutate(s, "stop", id, machine.id)) {
             console.info(`[coding-machines] stopped ${id}: ${uncounted ? "it is not counted" : capped ? "the cloud budget is capped" : keeping ? "its lifetime is over, kept: work not brought back" : "idle"}`);
-            await noted(ledgerStopped(id, now));
+            await noted(ledgerStopped(id, Date.now()));
             instance.State = { ...instance.State, Name: "stopping" };
             uncounted = false;
           }
@@ -718,9 +842,13 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
       }
       if (uncounted) continue;
     } else if ((state === "stopped" || state === "stopping") && entries && openLedgerEntry(entries, id)) {
-      await noted(ledgerStopped(id, now));
+      await noted(ledgerStopped(id, Date.now()));
     }
     left.push(instance);
+  }
+  if (instances.complete) {
+    // Kept work on an instance AWS no longer lists at all is gone with it: forgotten, so its holder is not refused forever.
+    forgetKept((k) => k.machineId === machine.id && !seen.has(k.instanceId));
   }
   if (entries && instances.complete) {
     // Counted by the ledger, not answered by AWS under this box's tag: asked
@@ -731,7 +859,7 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
     const missing = [...liveLedgerInstances(entries)].filter(([id, owner]) => owner === machine.id && !seen.has(id)).map(([id]) => id);
     const gone: string[] = [];
     for (const id of missing) if (await endedByName(s, id, entries, now)) gone.push(id);
-    await noted(ledgerTerminated(gone, now));
+    await noted(ledgerTerminated(gone, Date.now()));
   }
   return left;
 }
@@ -757,6 +885,10 @@ async function sweepMachine(machine: Ec2Machine, known: ReadonlySet<string>, now
 export function sweepEc2Machines(now: number = Date.now()): Promise<void> {
   if (st.sweeping) return st.sweeping;
   const run = (async () => {
+    // The ledger BEFORE the machines: a row in it was written after its
+    // machine was added, so that machine is in the list read after it — a
+    // machine added (and launched) meanwhile is never taken for a removed one.
+    const entries = await readLedgerOrNull();
     let machines;
     try {
       machines = await listMachines();
@@ -764,12 +896,11 @@ export function sweepEc2Machines(now: number = Date.now()): Promise<void> {
       return;
     }
     const known = new Set(machines.map((m) => m.id));
-    const entries = await readLedgerOrNull();
     if (entries) {
       // A removed machine's keys left with it: its instances were terminated
       // by the removal, and the ledger stops counting them.
       const orphans = [...liveLedgerInstances(entries)].filter(([, owner]) => !known.has(owner)).map(([id]) => id);
-      await noted(ledgerTerminated(orphans, now));
+      await noted(ledgerTerminated(orphans, Date.now()));
     }
     const ec2 = machines.filter((m): m is Ec2Machine => m.kind === "ec2");
     if (!ec2.length) return;
@@ -847,7 +978,7 @@ async function bringUp(s: Session, machine: Ec2Machine, instanceId: string, host
   const failure: Ec2Reason | null = thrown ?? (target ? await waitForSsh(target) : "boot_timeout");
   if (failure === null && target) return { ok: true, target };
   // One that keeps work not brought back (ec2KeepWork) is stopped instead: its disk holds that work.
-  const keep = isKept(instanceId);
+  const keep = mayKeep(instanceId);
   if (await mutate(s, keep ? "stop" : "terminate", instanceId, machine.id).catch(() => false)) {
     await noted(keep ? ledgerStopped(instanceId, Date.now()) : ledgerTerminated([instanceId], Date.now()));
   }
@@ -863,9 +994,14 @@ async function launch(s: Session, machine: Ec2Machine, now: number): Promise<{ o
   if (!login) return refuse("secret_store");
   const host = newEd25519KeyPair("clawbox-host");
   const userData = cloudInitUserData(host, login);
-  const { rootDevice, templateVersion, failed } = await launchImage(s, machine);
-  // The ledger counts the disk the machine asks for: not launched when AWS could not say which device that is.
+  const { rootDevice, templateVersion, failed, unsupported } = await launchImage(s, machine);
+  // The ledger counts the disk the machine asks for: not launched when AWS could not say which device that is,
+  // nor when the launch would get a disk it does not count.
   if (failed) return refuse("aws_failed");
+  if (unsupported) {
+    console.warn(`[coding-machines] EC2 launch for ${machine.name} refused: ${UNSUPPORTED_NOTES[unsupported]}`);
+    return refuse("aws_config");
+  }
   const launchedAt = new Date(now).toISOString();
   let last: Ec2Failure | null = null;
   for (const type of priced) {
@@ -930,11 +1066,12 @@ async function acquireNow(machine: Ec2Machine, holder: string): Promise<{ ok: tr
     const instances = await reconcile(s, machine, now, null);
     const entries = (await readLedgerOrNull()) ?? [];
     // The instance that keeps this holder's work not brought back (ec2KeepWork): the only one it is handed, whatever its life left.
-    const kept = st.kept.get(holder);
+    const kept = keptWork().get(holder);
     const mine = kept?.machineId === machine.id ? kept.instanceId : null;
-    // coding-machines.ts lets one holder at a time ask: any instance of the machine is free for this one.
+    // coding-machines.ts lets one holder at a time ask: any instance of the machine is free for this one —
+    // but one that keeps another holder's work not brought back, which stays that holder's for its harvest.
     const usable = instances
-      .filter((i) => ledgerHostKey(entries, i.InstanceId!) !== null && REUSE_ORDER[stateOf(i)] !== undefined && (mine === null || i.InstanceId === mine))
+      .filter((i) => ledgerHostKey(entries, i.InstanceId!) !== null && REUSE_ORDER[stateOf(i)] !== undefined && (mine === null ? !isKept(i.InstanceId!) : i.InstanceId === mine))
       .sort((a, b) => REUSE_ORDER[stateOf(a)] - REUSE_ORDER[stateOf(b)]);
     let chosen: { target: SshTarget; instanceId: string } | null = null;
     for (const instance of usable) {
@@ -942,7 +1079,7 @@ async function acquireNow(machine: Ec2Machine, holder: string): Promise<{ ok: tr
       const hostKey = ledgerHostKey(entries, id)!;
       if (id !== mine && expiresAt(instance, machine) - now < minLifeMs(machine)) {
         // Too close to its end to take a task, and nothing else will use it (one that keeps work is left for that work).
-        if (!isKept(id) && (await mutate(s, "terminate", id, machine.id))) await noted(ledgerTerminated([id], now));
+        if (!mayKeep(id) && (await mutate(s, "terminate", id, machine.id))) await noted(ledgerTerminated([id], Date.now()));
         continue;
       }
       // A warm instance that does not come up is terminated by bringUp; the next one, or a launch, follows.
@@ -977,9 +1114,12 @@ async function acquireNow(machine: Ec2Machine, holder: string): Promise<{ ok: tr
         up = await bringUp(s, machine, id, hostKey);
       }
       if (!up.ok) continue;
+      // The cap may have been reached while it came up: no new holder then (it
+      // stays running, for the sweep's stop) — asked once more before it is handed out.
+      if ((await cloudBudgetStatus(Date.now())).level === "capped") return refuse("budget_capped");
       if (id !== mine && expiresAt(instance, machine) - Date.now() < minLifeMs(machine)) {
         // The wait for it used up its life: ended, never handed out short (one that keeps work is left to the sweep, which stops it).
-        if (!isKept(id) && (await mutate(s, "terminate", id, machine.id).catch(() => false))) await noted(ledgerTerminated([id], Date.now()));
+        if (!mayKeep(id) && (await mutate(s, "terminate", id, machine.id).catch(() => false))) await noted(ledgerTerminated([id], Date.now()));
         continue;
       }
       chosen = { target: up.target, instanceId: id };
@@ -1033,7 +1173,7 @@ export async function ec2Release(machine: Ec2Machine, holder: string): Promise<{
         try {
           if (await mutate(opened.session, "stop", held.instanceId, machine.id)) {
             console.info(`[coding-machines] stopped ${held.instanceId}: the cloud budget is capped`);
-            await noted(ledgerStopped(held.instanceId, now));
+            await noted(ledgerStopped(held.instanceId, Date.now()));
           }
         } catch (err) {
           console.warn(`[coding-machines] EC2 stop of ${held.instanceId} failed: ${classify(err).awsName}`);
@@ -1062,13 +1202,21 @@ export async function ec2Release(machine: Ec2Machine, holder: string): Promise<{
  * came back, and the instance is under the usual rules again. In memory.
  * Answers whether an EC2 instance now keeps the work.
  */
+/** A removed machine's kept work, forgotten — once its removal is done (coding-machines.ts removeMachine). */
+export function ec2ForgetKept(machineId: string): void {
+  forgetKept((k) => k.machineId === machineId);
+}
+
 export function ec2KeepWork(machineId: string, holder: string, keep: boolean): boolean {
   const held = st.held.get(machineId);
+  const kept = keptWork();
   if (!keep || !held || held.holder !== holder) {
-    st.kept.delete(holder);
+    if (kept.delete(holder)) saveKeptWork();
     return false;
   }
-  st.kept.set(holder, { machineId, instanceId: held.instanceId });
+  // On disk before the holder lets the instance go: a restart keeps it kept.
+  kept.set(holder, { machineId, instanceId: held.instanceId });
+  saveKeptWork();
   console.warn(`[coding-machines] ${held.instanceId} is kept: work not brought back`);
   return true;
 }
@@ -1078,7 +1226,7 @@ export function ec2KeepWork(machineId: string, holder: string, keep: boolean): b
  * leave with it, so this is the last chance; refused (and the removal with it)
  * when AWS could not be asked.
  */
-export async function ec2Forget(machine: Ec2Machine): Promise<{ ok: true } | Ec2Refusal> {
+export function ec2Forget(machine: Ec2Machine): Promise<{ ok: true } | Ec2Refusal> {
   return onMachine(machine.id, async () => {
     disarmIdleStop(machine.id);
     st.held.delete(machine.id);
@@ -1096,14 +1244,16 @@ export async function ec2Forget(machine: Ec2Machine): Promise<{ ok: true } | Ec2
         else unconfirmed++;
       }
       // Counted by the ledger and not in the list (a new instance AWS does not list yet): ended by name, or not confirmed.
-      const entries = (await readLedgerOrNull()) ?? [];
+      // A ledger that cannot be read could hide one: the removal is refused, keys kept.
+      const entries = await readLedgerOrNull();
+      if (!entries) return refuse("ledger_unwritable");
       const listed = new Set(instances.map((i) => i.InstanceId));
       for (const [id, owner] of liveLedgerInstances(entries)) {
         if (owner !== machine.id || listed.has(id)) continue;
         if ((await mutate(s, "terminate", id, machine.id)) || (await endedByName(s, id, entries, now))) ended.push(id);
         else unconfirmed++;
       }
-      await noted(ledgerTerminated(ended, now));
+      await noted(ledgerTerminated(ended, Date.now()));
       // An instance not confirmed ended (or a list cut short) keeps the keys:
       // without them nothing could end it. The removal is refused; try again.
       if (unconfirmed > 0 || !instances.complete) return refuse("aws_failed");
@@ -1169,12 +1319,12 @@ export async function ec2Test(machine: Ec2Machine): Promise<{ ok: true; test: Ma
     const prices = await cloudPrices();
     const unpriced = machine.instanceTypes.filter((t) => typeof prices.instanceHourEur[t] !== "number");
     const priced = machine.instanceTypes.filter((t) => !unpriced.includes(t));
-    const { rootDevice, templateVersion, failed: noImage } = await launchImage(s, machine);
+    const { rootDevice, templateVersion, failed: noImage, unsupported } = await launchImage(s, machine);
     const passed: string[] = [];
     const refused: string[] = [];
     let failure: Ec2Failure | null = null;
-    // An image AWS could not describe refuses every launch (launch()): the test fails too.
-    for (const type of noImage ? [] : priced) {
+    // An image AWS could not describe, or a launch whose disks the box could not count, refuses every launch (launch()): the test fails too.
+    for (const type of noImage || unsupported ? [] : priced) {
       try {
         await dryRun(s, new s.sdk.RunInstancesCommand(launchInput(machine, type, s.boxId, new Date().toISOString(), rootDevice, { dryRun: true, templateVersion })));
         passed.push(type);
@@ -1188,6 +1338,7 @@ export async function ec2Test(machine: Ec2Machine): Promise<{ ok: true; test: Ma
     const test = ec2TestResult(ok, true, ok ? null : failure ? ec2Failure(failure.reason) : "failed");
     const notes = [
       noImage ? "AWS did not describe its image, so no instance would be launched." : "",
+      unsupported ? `${UNSUPPORTED_NOTES[unsupported].charAt(0).toUpperCase()}${UNSUPPORTED_NOTES[unsupported].slice(1)}.` : "",
       unpriced.length ? `No price for ${unpriced.join(", ")} in the cloud budget's table, so ${unpriced.length === 1 ? "it is" : "they are"} never started.` : "",
       refused.length && ok ? `AWS's dry run refused ${refused.join(", ")}.` : "",
       !priced.length ? `Give a price for at least one of its instance types (Coding Agent Settings → Machines).` : "",

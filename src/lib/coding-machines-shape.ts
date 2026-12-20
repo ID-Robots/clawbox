@@ -140,7 +140,8 @@ const HOST_LABEL = "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?";
 const HOSTNAME_RE = new RegExp(`^(?=.{1,253}$)${HOST_LABEL}(?:\\.${HOST_LABEL})*$`);
 const IPV6_RE = /^[0-9A-Fa-f:.]{2,45}$/;
 const USER_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/;
-const REGION_RE = /^[a-z]{2}(?:-[a-z]+)+-\d{1,2}$/;
+/** An AWS region code — at most 32 characters, as every surface shows it whole. */
+const REGION_RE = /^(?=.{1,32}$)[a-z]{2}(?:-[a-z]+)+-\d{1,2}$/;
 const INSTANCE_TYPE_RE = /^[a-z][a-z0-9-]{0,15}\.[a-z0-9]{1,15}$/;
 const AMI_RE = /^ami-(?:[0-9a-f]{8}|[0-9a-f]{17})$/;
 const LAUNCH_TEMPLATE_RE = /^(?:lt-(?:[0-9a-f]{8}|[0-9a-f]{17})|[A-Za-z0-9().\/_-]{3,128})$/;
@@ -161,7 +162,8 @@ const KEY_TYPE_SET = new Set<string>(HOST_KEY_TYPES);
 const HOST_KEY_LINE_RE = /^(\S{1,300}) (\S{1,40}) ([A-Za-z0-9+/]{16,4096}={0,2})$/;
 export const FINGERPRINT_RE = /^SHA256:[A-Za-z0-9+/]{43}$/;
 const MAX_HOST_KEY_LINES = 4;
-const MAX_TEXT = 80;
+/** A tool's version line as a test keeps it, at most. */
+export const MAX_TEXT = 80;
 
 export type Checked<T> = { ok: true; value: T } | { ok: false; field: string; error: string };
 
@@ -209,7 +211,8 @@ function isIpv6(raw: string): boolean {
   for (const [i, part] of parts.entries()) {
     if (/^[0-9A-Fa-f]{1,4}$/.test(part)) groups += 1;
     // An IPv4 tail only as the address's very last part: never before a closing `::`.
-    else if (i === parts.length - 1 && halves[halves.length - 1] !== "" && /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(part)) groups += 2;
+    // Each octet without a leading zero (`192.00.2.1` is no address).
+    else if (i === parts.length - 1 && halves[halves.length - 1] !== "" && /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/.test(part)) groups += 2;
     else return false;
   }
   return halves.length === 2 ? groups <= 7 : groups === 8;

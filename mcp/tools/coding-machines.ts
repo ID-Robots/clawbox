@@ -14,7 +14,7 @@
  */
 import { api, apiGet, apiPost } from "../lib/api";
 import { ToolError, type ErrorRule } from "../lib/errors";
-import { json, LIST_MAX_CHARS, text, type Registrar } from "../lib/register";
+import { text, type Registrar } from "../lib/register";
 import { z } from "zod";
 import { zEnumOf, zOptText, zText } from "../lib/schema";
 import type { McpContext } from "../lib/context";
@@ -22,7 +22,10 @@ import {
   EC2_DEFAULTS,
   EC2_LIMITS,
   MACHINE_KINDS,
+  MACHINE_TEST_FAILURES,
   MAX_INSTANCE_TYPES,
+  MAX_MACHINES,
+  MAX_TEXT,
   type MachineTest,
   type MachineView,
 } from "../../src/lib/coding-machines-shape";
@@ -103,11 +106,56 @@ export function cloudBudgetLine(b: CloudBudgetLine | undefined): string | null {
   }
   if (!b || typeof b.month !== "string" || ![b.capEur, b.spentEur, b.leftEur, b.forecastEur].every(isAmount)) return null;
   const eur = (n: number) => `EUR ${n.toFixed(2)}`;
+  // A cap of EUR 0 is capped in every month: a new month changes nothing.
   const level = b.level === "capped"
-    ? " CAPPED: no EC2 instance starts until the owner raises the cap or the month ends."
+    ? b.capEur === 0
+      ? " CAPPED: the cap is EUR 0, so no EC2 instance starts until the owner sets a cap above zero."
+      : " CAPPED: no EC2 instance starts until the owner raises the cap or the month ends."
     : b.level === "warn" ? " Over 80% of the cap." : "";
   return `Cloud budget ${b.month}: ${eur(b.spentEur as number)} of ${eur(b.capEur as number)} spent, ${eur(b.leftEur as number)} left, forecast ${eur(b.forecastEur as number)} (EC2 only; SSH hosts cost nothing).${level}`;
 }
+
+/**
+ * coding_machine_list's cap: the longest answer MAX_MACHINES machines can
+ * make — every field at its longest, of the longer kind, as compact JSON, the
+ * budget line ahead of it — measured with the very functions that write it.
+ * The registrar cuts a result at its cap, and a cut list drops machines and
+ * ends its JSON mid-row; a real answer is a few hundred bytes.
+ */
+const MACHINE_LIST_MAX_CHARS = (() => {
+  const longest = (words: readonly string[]) => words.reduce((a, b) => (b.length > a.length ? b : a), "");
+  const test: MachineTest = {
+    at: 8.64e15,
+    ok: false,
+    reachable: true,
+    diskFreeMb: Number.MAX_SAFE_INTEGER,
+    git: "g".repeat(MAX_TEXT),
+    node: "n".repeat(MAX_TEXT),
+    claude: "c".repeat(MAX_TEXT),
+    installedClaude: true,
+    failure: longest(MACHINE_TEST_FAILURES) as MachineTest["failure"],
+  };
+  const base = { id: "m-00000000", name: "n".repeat(32), user: "u".repeat(32), createdAt: 0, lastTest: test, hasKey: true, busy: true, healthy: false };
+  const ssh: MachineView = { ...base, kind: "ssh", host: "h".repeat(253), port: 65_535, hostKey: "", fingerprint: `SHA256:${"f".repeat(43)}` };
+  const ec2: MachineView = {
+    ...base,
+    kind: "ec2",
+    region: "r".repeat(32),
+    instanceTypes: Array.from({ length: MAX_INSTANCE_TYPES }, () => "t".repeat(32)),
+    ami: `ami-${"0".repeat(17)}`,
+    launchTemplate: "l".repeat(128),
+    volumeGb: EC2_LIMITS.volumeGb[1],
+    idleMinutes: EC2_LIMITS.idleMinutes[1],
+    ttlHours: EC2_LIMITS.ttlHours[1],
+  };
+  const row = Math.max(...[ssh, ec2].map((m) => JSON.stringify(machineRow(m)).length));
+  const big = 1e12;
+  const budget = Math.max(
+    ...[0, 100_000].map((capEur) => (cloudBudgetLine({ month: "2026-12", capEur, spentEur: big, leftEur: big, forecastEur: big, level: "capped" }) ?? "").length),
+    (cloudBudgetLine({ month: "2026-12", unreadable: true }) ?? "").length,
+  );
+  return budget + 1 + 2 + MAX_MACHINES * (row + 1);
+})();
 
 function need(args: Record<string, unknown>, fields: string[], kind: string): void {
   const missing = fields.filter((f) => args[f] === undefined || args[f] === "");
@@ -125,7 +173,7 @@ export function registerCodingMachineTools(reg: Registrar, ctx: Pick<McpContext,
     "coding_machine_list",
     "List the machines a coding team may run workers and reviewers on (SSH hosts, EC2 configurations): name, kind, where, whether its key is stored, busy, and its last test.",
     {},
-    { editions: ["openclaw", "hermes"], readOnly: true, maxChars: LIST_MAX_CHARS },
+    { editions: ["openclaw", "hermes"], readOnly: true, maxChars: MACHINE_LIST_MAX_CHARS },
     async () => {
       const data = await apiGet<{ machines?: MachineView[]; budget?: CloudBudgetLine }>(MACHINES, { timeoutMs: 15_000, rules: MACHINE_RULES });
       const machines = data.machines ?? [];
@@ -133,8 +181,9 @@ export function registerCodingMachineTools(reg: Registrar, ctx: Pick<McpContext,
       if (!machines.length) {
         return text(`No machines yet: every coding run works on this ClawBox. coding_machine_add adds one. ${SETTINGS_NEXT}${budget ? `\n${budget}` : ""}`);
       }
-      if (!budget) return json(machines.map(machineRow));
-      return text(`${budget}\n${JSON.stringify(machines.map(machineRow), null, 2)}`);
+      // Compact: every machine fits under MACHINE_LIST_MAX_CHARS, whole.
+      const rows = JSON.stringify(machines.slice(0, MAX_MACHINES).map(machineRow));
+      return text(budget ? `${budget}\n${rows}` : rows);
     },
   );
 
@@ -223,14 +272,19 @@ export function registerCodingMachineTools(reg: Registrar, ctx: Pick<McpContext,
     { machine: zText(40, "The machine's name or id, as coding_machine_list shows it.") },
     { editions: ["openclaw", "hermes"], readOnly: false, destructive: true },
     async ({ machine }: { machine: string }) => {
+      // The machine the user means, by its id, BEFORE anything is removed: a
+      // retry names that id, never a name a replacement may have taken since.
+      const listed = await apiGet<{ machines?: MachineView[] }>(MACHINES, { timeoutMs: 15_000, rules: MACHINE_RULES });
+      const target = (listed.machines ?? []).find((m) => m.id === machine) ?? (listed.machines ?? []).find((m) => m.name === machine);
+      if (!target) throw new ToolError("NOT_FOUND", "There is no such machine.", "Call coding_machine_list for the machines' names.");
       const res = await api<{ removed: { id: string; name: string } }>(MACHINES, {
         method: "DELETE",
-        query: { id: machine },
+        query: { id: target.id },
         timeoutMs: 15_000,
         rules: MACHINE_RULES,
         onTimeout: {
-          message: "The removal may still be running on the ClawBox (ending an EC2 machine's instances can take a while); whether it was removed is not known yet.",
-          next: "Do not call it again yet. Call coding_machine_list: only if the machine is still listed, try the removal again.",
+          message: `The removal of "${target.name}" (${target.id}) may still be running on the ClawBox (ending an EC2 machine's instances can take a while); whether it was removed is not known yet.`,
+          next: `Do not call it again yet. Call coding_machine_list: only if a machine with the id ${target.id} is still listed, call coding_machine_remove again with machine "${target.id}". A machine listed under the name "${target.name}" with another id is a different one: leave it.`,
         },
       });
       return text(`Removed "${res.removed.name}" (${res.removed.id}) and its stored keys.`);

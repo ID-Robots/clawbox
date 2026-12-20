@@ -321,6 +321,10 @@ const noticeState = processStore<{ retry: { month: string; at: number } | null }
 export async function announceCloudBudgetIfDue(now: number = Date.now()): Promise<boolean> {
   const status = await cloudBudgetStatus(now);
   if (status.level === "ok" || status.unreadable) return false;
+  // A cap of EUR 0 with nothing spent is the owner's off switch for EC2, not a
+  // spent budget: no notice, and the month is not claimed — one raised later
+  // still warns at 80%.
+  if (status.capEur === 0 && status.spentEur === 0) return false;
   const retry = noticeState.retry;
   if (retry && retry.month === status.month && now < retry.at) return false;
   let previous: unknown;
@@ -407,7 +411,10 @@ function normalizeEntry(raw: unknown): CloudLedgerEntry | null {
     type: r.type,
     volumeGb: r.volumeGb,
     startedAt: r.startedAt,
-    stoppedAt,
+    // A stop written after the termination (a slower writer's clock, before
+    // ledgerTerminated clamped it): it ran until it was terminated, no longer —
+    // read as that, never as hours it did not run, nor as an unreadable ledger.
+    stoppedAt: stoppedAt !== null && terminatedAt !== null && stoppedAt > terminatedAt ? terminatedAt : stoppedAt,
     terminatedAt,
     ...(typeof r.hostKey === "string" && HOST_KEY_RE.test(r.hostKey) ? { hostKey: r.hostKey } : {}),
     ...(freedAt !== null ? { freedAt } : {}),
@@ -552,7 +559,8 @@ export function ledgerTerminated(instanceIds: readonly string[], at: number): Pr
     for (const e of entries) {
       if (!ids.has(e.instanceId) || e.terminatedAt !== null) continue;
       if (e.stoppedAt === null) e.stoppedAt = Math.max(at, e.startedAt);
-      e.terminatedAt = Math.max(at, e.startedAt);
+      // Never before its own stop (a slower writer's earlier `at`): the row stays one the reader takes.
+      e.terminatedAt = Math.max(at, e.startedAt, e.stoppedAt);
     }
   }, at);
 }
