@@ -32,7 +32,7 @@
 
 import { getSessionGeneration, getSessionSigningSecret, getSystemUsername, readSessionClaims } from "@/lib/auth";
 import { get } from "@/lib/config-store";
-import { identityFromClaims, parseUserRegistry, registryVersions, USERS_CONFIG_KEY, type SessionIdentity } from "@/lib/session-identity";
+import { identityFromClaims, PAIRED_DEVICES_CONFIG_KEY, pairedDeviceIds, parseUserRegistry, registryVersions, USERS_CONFIG_KEY, type SessionIdentity } from "@/lib/session-identity";
 
 const NO_USERS: ReadonlyMap<string, string> = new Map();
 
@@ -86,7 +86,9 @@ export async function hasOwnerSession(request: Request): Promise<boolean> {
   const claims = await cookieClaims(request);
   if (!claims) return false;
   try {
-    return identityFromClaims(claims, getSystemUsername(), NO_USERS)?.isOwner === true;
+    // A paired phone's cookie counts while its device is still listed (TASK-3703).
+    const devices = claims.pd === undefined ? undefined : pairedDeviceIds(await get(PAIRED_DEVICES_CONFIG_KEY));
+    return identityFromClaims(claims, getSystemUsername(), NO_USERS, devices)?.isOwner === true;
   } catch {
     return false;
   }
@@ -103,10 +105,11 @@ export async function personSession(request: Request): Promise<SessionIdentity |
   try {
     const owner = getSystemUsername();
     // The owner's cookie needs no registry; anyone else's is checked against it.
-    const owned = identityFromClaims(claims, owner, NO_USERS);
+    const devices = claims.pd === undefined ? undefined : pairedDeviceIds(await get(PAIRED_DEVICES_CONFIG_KEY));
+    const owned = identityFromClaims(claims, owner, NO_USERS, devices);
     if (owned) return owned;
     const users = registryVersions(parseUserRegistry(await get(USERS_CONFIG_KEY), owner));
-    return identityFromClaims(claims, owner, users);
+    return identityFromClaims(claims, owner, users, devices);
   } catch {
     return null;
   }

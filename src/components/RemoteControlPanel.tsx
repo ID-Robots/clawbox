@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import StatusMessage from "./StatusMessage";
 import { useT } from "@/lib/i18n";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -21,6 +22,215 @@ interface StatusResponse {
 }
 
 const POLL_INTERVAL_MS = 2_000;
+
+interface PairedDevice {
+  id: string;
+  username: string;
+  name: string;
+  pairedAt: string;
+  lastSeen: string;
+  /** The id of the code this phone used. */
+  codeId?: string;
+}
+
+/** The paired phones this person may see, or null when the box did not say. Sets no state. */
+async function fetchPairedDevices(): Promise<PairedDevice[] | null> {
+  try {
+    const res = await fetch("/login-api/pair/devices", { cache: "no-store" });
+    const data = res.ok ? await res.json() as { devices?: PairedDevice[] } : null;
+    return Array.isArray(data?.devices) ? data.devices : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * "Pair a phone" (TASK-3703): a QR code of this box's Remote Access address
+ * carrying a one-time sign-in code (src/app/login-api/pair), and the phones
+ * paired so far with Revoke. No QR while Remote Access is off.
+ */
+function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisabled }: {
+  remoteOn: boolean;
+  /** The Remote Access address now: a code made for an earlier one is dropped. */
+  address: string | null;
+  /** Turn Remote Access on — null while it cannot be (not installed, starting). */
+  onStart: (() => void) | null;
+  startLabel: string;
+  startDisabled: boolean;
+}) {
+  const { t } = useT();
+  // `id`: the code's, which the device row of the phone that used it names, so
+  // only THAT phone takes it off the screen. `expiresAt` is on this browser's
+  // clock. Remote Access going off or changing its address (a quick tunnel
+  // replaced by the box's named one) mounts a new section (the `key` below),
+  // so a code never outlives the address it was made for — not even when
+  // that address comes back.
+  const [code, setCode] = useState<{ url: string; id: string; expiresAt: number } | null>(null);
+  const [expired, setExpired] = useState(false);
+  const [making, setMaking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [devices, setDevices] = useState<PairedDevice[] | null>(null);
+
+  const loadDevices = useCallback(async (): Promise<PairedDevice[] | null> => {
+    const list = await fetchPairedDevices();
+    // null: the list stays as it was
+    if (list) setDevices(list);
+    return list;
+  }, []);
+
+  // The list once on mount; the update waits on the request's own promise.
+  useEffect(() => {
+    let live = true;
+    void fetchPairedDevices().then((list) => { if (live && list) setDevices(list); });
+    return () => { live = false; };
+  }, []);
+
+  // While a code is on screen: it runs out on time, and a phone that used it
+  // shows up in the list (which spends it, so the QR goes).
+  useEffect(() => {
+    if (!code) return;
+    const timer = setTimeout(() => setExpired(true), Math.max(0, code.expiresAt - Date.now()));
+    const poll = setInterval(async () => {
+      const now = await loadDevices();
+      // Only this code: a poll still in flight when a newer one was made must not take that one.
+      if (now?.some((d) => d.codeId === code.id)) setCode((c) => (c?.id === code.id ? null : c));
+    }, 4_000);
+    return () => { clearTimeout(timer); clearInterval(poll); };
+  }, [code, loadDevices]);
+
+  // A code still being made when Remote Access goes off or its address
+  // changes would point nowhere too: `epoch` tells makeCode to drop it.
+  // Bumped on the way out of each value (a change, or unmount), never by the
+  // first run: a code asked for before that run is still a good one.
+  const epoch = useRef(0);
+  useEffect(() => {
+    const counter = epoch;
+    return () => { counter.current += 1; };
+  }, [remoteOn, address]);
+
+  const makeCode = async () => {
+    const started = epoch.current;
+    setMaking(true);
+    setError(null);
+    try {
+      const res = await fetch("/login-api/pair", { method: "POST" });
+      const data = await res.json().catch(() => null) as { url?: unknown; id?: unknown; expiresAt?: unknown } | null;
+      if (!res.ok || typeof data?.url !== "string" || typeof data.id !== "string" || typeof data.expiresAt !== "number") {
+        setError(res.status === 429 ? t("remoteControl.pair.rateLimited") : t("remoteControl.pair.failed"));
+        return;
+      }
+      // The box's deadline, moved onto this browser's clock by the box's own
+      // time in the Date header: the two clocks need not agree.
+      const boxNow = Date.parse(res.headers.get("date") ?? "");
+      const skew = Number.isFinite(boxNow) ? Date.now() - boxNow : 0;
+      await loadDevices();
+      if (epoch.current !== started) return;
+      setExpired(false);
+      setCode({ url: data.url, id: data.id, expiresAt: data.expiresAt + skew });
+    } catch {
+      setError(t("remoteControl.pair.failed"));
+    } finally {
+      setMaking(false);
+    }
+  };
+
+  const revoke = async (id: string) => {
+    setError(null);
+    try {
+      const res = await fetch(`/login-api/pair/devices?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!res.ok) throw new Error();
+    } catch {
+      setError(t("remoteControl.pair.revokeFailed"));
+    }
+    await loadDevices();
+  };
+
+  const when = (iso: string) => {
+    const ms = Date.parse(iso);
+    return Number.isFinite(ms) ? new Date(ms).toLocaleString() : "—";
+  };
+
+  return (
+    <div data-testid="pair-phone" className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 space-y-4">
+      <div className="flex items-start gap-4">
+        <div className="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center shrink-0">
+          <span className="material-symbols-rounded text-[var(--text-muted)]" style={{ fontSize: 22 }} aria-hidden="true">qr_code_2</span>
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="text-sm font-medium text-[var(--text-primary)] mb-0.5">{t("remoteControl.pair.title")}</div>
+          <div className="text-xs text-[var(--text-muted)]">{remoteOn ? t("remoteControl.pair.desc") : t("remoteControl.pair.offDesc")}</div>
+        </div>
+      </div>
+
+      {error && <StatusMessage type="error" message={error} />}
+
+      {!remoteOn && onStart && (
+        <button
+          type="button"
+          onClick={onStart}
+          disabled={startDisabled}
+          className="w-full px-4 py-2.5 bg-[var(--coral-bright)] hover:bg-orange-500 disabled:bg-white/10 disabled:text-[var(--text-muted)] disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-colors border-none cursor-pointer text-sm"
+        >
+          {startLabel}
+        </button>
+      )}
+
+      {remoteOn && code && !expired && (
+        <div className="flex flex-col items-center gap-2">
+          <div className="rounded-xl bg-white p-3" data-testid="pair-phone-qr">
+            <QRCodeSVG value={code.url} size={200} level="M" bgColor="#ffffff" fgColor="#000000" />
+          </div>
+          <p className="text-xs text-[var(--text-muted)] m-0 text-center">{t("remoteControl.pair.codeHint")}</p>
+        </div>
+      )}
+      {remoteOn && code && expired && (
+        <p className="text-xs text-[var(--text-muted)] m-0">{t("remoteControl.pair.expired")}</p>
+      )}
+      {remoteOn && (!code || expired) && (
+        <button
+          type="button"
+          onClick={makeCode}
+          disabled={making}
+          className="w-full px-4 py-2.5 bg-[var(--coral-bright)]/15 hover:bg-[var(--coral-bright)]/25 border border-[var(--coral-bright)]/40 rounded-lg text-sm font-semibold text-[var(--coral-bright)] cursor-pointer disabled:opacity-50"
+        >
+          {code ? t("remoteControl.pair.newCode") : t("remoteControl.pair.show")}
+        </button>
+      )}
+
+      <div>
+        <div className="text-[10px] uppercase tracking-widest font-semibold text-[var(--text-muted)] mb-2">{t("remoteControl.pair.devicesTitle")}</div>
+        {devices && devices.length === 0 && (
+          <p className="text-xs text-[var(--text-muted)] m-0">{t("remoteControl.pair.noDevices")}</p>
+        )}
+        {devices && devices.length > 0 && (
+          <ul className="list-none m-0 p-0 space-y-2" data-testid="paired-devices">
+            {devices.map((d) => (
+              <li key={d.id} className="flex items-center gap-3 rounded-lg bg-black/20 border border-white/[0.06] px-3 py-2">
+                <span className="material-symbols-rounded text-[var(--text-muted)]" style={{ fontSize: 18 }} aria-hidden="true">smartphone</span>
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm text-[var(--text-primary)] truncate">
+                    {d.name || t("remoteControl.pair.unknownDevice")}
+                    <span className="text-[var(--text-muted)]"> · {d.username}</span>
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    {t("remoteControl.pair.pairedAt", { date: when(d.pairedAt) })} · {t("remoteControl.pair.lastSeen", { date: when(d.lastSeen) })}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => revoke(d.id)}
+                  className="shrink-0 px-3 py-1.5 bg-white/[0.04] hover:bg-red-500/15 hover:text-red-300 rounded-lg text-xs text-[var(--text-secondary)] border-none cursor-pointer"
+                >
+                  {t("remoteControl.pair.revoke")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export default function RemoteControlPanel() {
   const { t } = useT();
@@ -456,6 +666,18 @@ export default function RemoteControlPanel() {
             {t("remoteControl.retry")}
           </button>
         </div>
+      )}
+
+      {statusReadable && (
+        <PairPhoneSection
+          // A new section, so a new code, for each Remote Access state and address.
+          key={isRunning ? `on ${url}` : "off"}
+          remoteOn={isRunning}
+          address={url}
+          onStart={tunnelInstalled && !isStarting && !isRunning ? handleStart : null}
+          startLabel={action === "starting" ? t("remoteControl.starting") : t("remoteControl.start")}
+          startDisabled={busy}
+        />
       )}
     </div>
   );

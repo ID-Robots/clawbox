@@ -1,7 +1,8 @@
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSessionCookie, readSessionClaims } from "@/lib/auth";
 import { signSessionCookie } from "../../helpers/session";
 
 // The ritual's retirement works on the OpenClaw workspace under $HOME — on a
@@ -172,6 +173,40 @@ describe("POST /setup-api/setup/complete", () => {
     expect(setCookie.toLowerCase()).toContain("httponly");
   });
 
+  it("re-signs a paired phone with its device and the owner, no longer than its cookie had left, and Revoke still ends it (TASK-3703)", async () => {
+    const previousUser = process.env.CLAWBOX_USER;
+    process.env.CLAWBOX_USER = "clawbox";
+    try {
+      const PD = "c".repeat(32);
+      const at = new Date().toISOString();
+      await fs.writeFile(CONFIG_PATH, JSON.stringify({
+        paired_devices: [{ id: PD, username: "clawbox", name: "iPhone · Safari", pairedAt: at, lastSeen: at }],
+      }), "utf-8");
+      const phoneCookie = createSessionCookie(900, SECRET, 0, { u: "clawbox", pd: PD });
+
+      const res = await completePost(new Request(ROUTE_URL, { method: "POST", headers: { cookie: `clawbox_session=${phoneCookie}` } }));
+
+      expect(res.status).toBe(200);
+      const setCookie = res.headers.get("set-cookie") ?? "";
+      const value = /clawbox_session=([^;]+)/.exec(setCookie)?.[1] ?? "";
+      const claims = readSessionClaims(value, SECRET, 0);
+      expect(claims).toEqual(expect.objectContaining({ u: "clawbox", pd: PD }));
+      expect(claims!.exp as number).toBeLessThanOrEqual(readSessionClaims(phoneCookie, SECRET, 0)!.exp as number);
+      expect(setCookie).toMatch(/Max-Age=(89\d|900)\b/);
+
+      // The owner's while the phone is listed; nobody's once it is revoked.
+      const { sessionIdentity } = await import("@/lib/route-auth");
+      const { revokePairedDevice } = await import("@/lib/phone-pairing");
+      const asPhone = () => new Request("http://localhost/any", { headers: { cookie: `clawbox_session=${value}` } });
+      expect(await sessionIdentity(asPhone())).toEqual({ username: "clawbox", isOwner: true });
+      expect(await revokePairedDevice({ username: "clawbox", isOwner: true }, PD)).toBe(true);
+      expect(await sessionIdentity(asPhone())).toBeNull();
+    } finally {
+      if (previousUser === undefined) delete process.env.CLAWBOX_USER;
+      else process.env.CLAWBOX_USER = previousUser;
+    }
+  });
+
   // The route mints a 24 h owner session. Middleware's bootstrap allow-list
   // keeps it shut to an anonymous caller today; this is the handler refusing
   // for itself, so a loosened list or a path that dodges the matcher cannot
@@ -210,5 +245,49 @@ describe("POST /setup-api/setup/complete", () => {
     expect(res.status).toBe(401);
     const config = JSON.parse(await fs.readFile(CONFIG_PATH, "utf-8"));
     expect(config.setup_complete).toBeUndefined();
+  });
+
+  // TASK-3703: the cookie is read again after the work, for a paired phone's
+  // device. One that no longer verifies by then (revoked, expired, a password
+  // change in between) is not an unpaired owner's and must not come back as a
+  // fresh 24 h owner cookie. Test mode admits the request without verifying it,
+  // which stands in for "it verified when the route checked it".
+  describe("the auto-login cookie after the cookie re-read", () => {
+    beforeEach(() => { process.env.CLAWBOX_TEST_MODE = "1"; });
+    afterEach(() => { delete process.env.CLAWBOX_TEST_MODE; });
+
+    it("is not minted for a sent cookie that no longer verifies", async () => {
+      await fs.writeFile(CONFIG_PATH, JSON.stringify({ session_generation: 2 }), "utf-8");
+      const stale = new Request(ROUTE_URL, {
+        method: "POST",
+        headers: { cookie: `clawbox_session=${signSessionCookie({ secret: SECRET, gen: 1 })}` },
+      });
+
+      const res = await completePost(stale);
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get("set-cookie")).toBeNull();
+    });
+
+    it("is not minted for a cookie that verifies but is not the owner's", async () => {
+      // A user the registry no longer lists: signed with this box's secret at
+      // the current generation, but nobody.
+      const removed = new Request(ROUTE_URL, {
+        method: "POST",
+        headers: { cookie: `clawbox_session=${createSessionCookie(3600, SECRET, 0, { u: "alice", sv: "a1a1a1a1a1a1a1a1" })}` },
+      });
+
+      const res = await completePost(removed);
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get("set-cookie")).toBeNull();
+    });
+
+    it("is still minted for the e2e-install harness, which sends no cookie at all", async () => {
+      const res = await completePost(anonymousPost());
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get("set-cookie") ?? "").toContain("clawbox_session=");
+    });
   });
 });

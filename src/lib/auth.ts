@@ -92,6 +92,8 @@ export async function bumpSessionGeneration(): Promise<number> {
 export interface SessionCookieIdentity {
   u: string;
   sv?: string;
+  /** A phone paired by QR code (TASK-3703): the cookie lives while its device is listed. */
+  pd?: string;
 }
 
 /** Create a signed session cookie value bound to the given generation. */
@@ -106,6 +108,7 @@ export function createSessionCookie(
   if (identity) {
     claims.u = identity.u;
     if (identity.sv) claims.sv = identity.sv;
+    if (identity.pd) claims.pd = identity.pd;
   }
   const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
   const sig = crypto.createHmac("sha256", secret).update(payload).digest("hex");

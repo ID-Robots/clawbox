@@ -9,7 +9,9 @@ import { changeUserPassword, checkUserPassword, rotateUserSessionVersion } from 
 import { checkLockout, recordFailure, recordSuccess, SHARED_BUCKET_MAX_LOCK_MS } from "@/lib/login-rate-limit";
 import { personSession } from "@/lib/owner-session";
 import { beginPasswordChange, endPasswordChange } from "@/lib/password-change-lock";
+import { forgetPairedDevices } from "@/lib/phone-pairing";
 import { sessionRequiredResponse } from "@/lib/route-auth";
+import { pairedCookieSeconds } from "@/lib/session-identity";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { USER_PASSWORD_MAX, USER_PASSWORD_MIN } from "@/lib/username-rules";
 
@@ -98,8 +100,17 @@ function requestIsHttps(req: Request): boolean {
   }
 }
 
-/** The seconds this request's own session has left (at least a minute), read from its verified cookie. */
-async function secondsLeft(req: Request, secret: string): Promise<number> {
+/**
+ * The seconds this request's own session has left (at least a minute; a
+ * paired phone's never more than it has), read from its verified cookie, and
+ * the paired phone it belongs to, if any
+ * (TASK-3703): the re-minted cookie keeps it, so Revoke still ends it — and
+ * then its cookie's end, `exp`, which the replacement is counted to when it is
+ * signed. Null when the cookie no longer verifies at `gen` (expired, or an
+ * owner password change ended it meanwhile): no replacement then, never one
+ * that lost its device.
+ */
+async function sessionLeft(req: Request, secret: string, gen: number): Promise<{ seconds: number; pd?: string; exp?: number } | null> {
   const raw = /(?:^|;\s*)clawbox_session=([^;]*)/.exec(req.headers.get("cookie") ?? "")?.[1];
   let cookie = raw ?? "";
   try {
@@ -107,9 +118,14 @@ async function secondsLeft(req: Request, secret: string): Promise<number> {
   } catch {
     // as sent
   }
-  const exp = cookie ? readSessionClaims(cookie, secret)?.exp : undefined;
+  const claims = cookie ? readSessionClaims(cookie, secret, gen) : null;
+  if (!claims) return null;
+  const exp = claims.exp;
+  if (typeof claims.pd === "string") {
+    return { seconds: pairedCookieSeconds(exp), pd: claims.pd, exp: typeof exp === "number" ? exp : 0 };
+  }
   const left = typeof exp === "number" ? exp - Math.floor(Date.now() / 1000) : 0;
-  return Math.max(60, left);
+  return { seconds: Math.max(60, left) };
 }
 
 type FreshCookie = { value: string; maxAge: number; secure: boolean };
@@ -135,8 +151,23 @@ async function endOtherSessions(req: Request, username: string): Promise<{ ok: b
   if (!sv) return { ok: true, cookie: null };
   try {
     const secret = await getSessionSigningSecret();
-    const maxAge = await secondsLeft(req, secret);
-    const value = createSessionCookie(maxAge, secret, await getSessionGeneration(), { u: username, sv });
+    // One generation: the cookie is checked against it and the new one signed with it.
+    const gen = await getSessionGeneration();
+    const mine = await sessionLeft(req, secret, gen);
+    // Their paired phones were signed out with those sessions (TASK-3703):
+    // the rows go too, all but this one's own.
+    await forgetPairedDevices(username, mine?.pd).catch((err) => {
+      console.error("[users] could not drop the signed-out paired phones:", err instanceof Error ? err.message : err);
+    });
+    // The other sessions ARE ended; this browser signs in again.
+    if (!mine) return { ok: true, cookie: null };
+    const { pd, exp } = mine;
+    // A paired phone's seconds are counted again now, after that cleanup: its
+    // wait never lengthens the replacement, and a cookie that ran out
+    // meanwhile gets none.
+    const maxAge = exp === undefined ? mine.seconds : exp - Math.floor(Date.now() / 1000);
+    if (maxAge < 1) return { ok: true, cookie: null };
+    const value = createSessionCookie(maxAge, secret, gen, { u: username, sv, pd });
     return { ok: true, cookie: { value, maxAge, secure: requestIsHttps(req) } };
   } catch (err) {
     // The other sessions ARE ended; this browser signs in again.
