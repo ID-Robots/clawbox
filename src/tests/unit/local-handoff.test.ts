@@ -435,6 +435,18 @@ describe("the owner's say before a local turn's files go to a cloud model (TASK-
       expect(approval.pendingPowerApproval()?.reason).toMatch(/^payroll\.xlsx → clawbox-ai/);
       await approval.resolvePowerApproval(approval.pendingPowerApproval()!.id, "coding_handoff", false);
       delete (globalThis as typeof globalThis & { [key: symbol]: { handoffDeniedAt?: number } })[Symbol.for("clawbox.power-approval")].handoffDeniedAt;
+      // A file outside the home, as on a USB stick under /media: the cloud run reads it there too (round 8).
+      const stick = fs.mkdtempSync(path.join(os.tmpdir(), "handoff-media-"));
+      try {
+        fs.writeFileSync(path.join(stick, "salaries.csv"), "id,pay\n");
+        expect(await holdForOwner({ task: `Summarise ${path.join(stick, "salaries.csv")} for me`, directory: fresh, provider: "clawbox-ai" }))
+          .toMatchObject({ code: "owner_confirm" });
+        expect(approval.pendingPowerApproval()?.reason).toMatch(/^salaries\.csv → clawbox-ai/);
+        await approval.resolvePowerApproval(approval.pendingPowerApproval()!.id, "coding_handoff", false);
+        delete (globalThis as typeof globalThis & { [key: symbol]: { handoffDeniedAt?: number } })[Symbol.for("clawbox.power-approval")].handoffDeniedAt;
+      } finally {
+        fs.rmSync(stick, { recursive: true, force: true });
+      }
       // Two project folders named: the hand-off made a fresh one, and the guard still sees the one with files.
       fs.mkdirSync(path.join(coding.base, "site-2026"));
       fs.writeFileSync(path.join(coding.base, "payroll-2026", "employees.csv"), "id,name\n");

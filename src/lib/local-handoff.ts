@@ -402,13 +402,13 @@ export async function holdForOwner(held: HeldHandoff): Promise<{ error: string; 
       projectId: typeof held.projectId === "string" ? held.projectId : null,
       directory: typeof held.directory === "string" ? held.directory : null,
     }).then((r) => r.directory, () => null);
-  // Not only the run's folder: the files the task points the run at by path, anywhere in the
-  // account's home, and the project folders it names (several of them, so the hand-off made a fresh one).
-  const home = os.homedir();
+  // Not only the run's folder: the files the task points the run at by path, anywhere on the box
+  // (a cloud run reads a USB stick under /media as well as the home), and the project folders it
+  // names (several of them, so the hand-off made a fresh one).
   const base = await ensureProjectFolder().catch(() => null);
   const inTask = [
     ...(base ? await foldersNamedInTask(held.task, base) : []),
-    ...(await pathsNamedInTask(held.task)).filter((p) => p.startsWith(home + path.sep)),
+    ...(await pathsNamedInTask(held.task)),
     // The files given to the run as `inputs`: staged into its inputs folder, the cloud model reads them too.
     ...readInputPaths(held.inputs).filter((p) => path.isAbsolute(p)),
   ];
