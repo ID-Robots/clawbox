@@ -103,6 +103,19 @@ export async function gatewayWsCall(
 }
 
 /**
+ * {@link gatewayWsCall}, answering the payload exactly as the gateway sent it.
+ * For the methods whose answer is not an object: `exec.approval.list` and its
+ * siblings answer a bare array, which {@link gatewayWsCall} reads as `{}`.
+ */
+export async function gatewayWsCallPayload(
+  method: string,
+  params: Record<string, unknown>,
+  options: GatewayWsCallOptions = {},
+): Promise<unknown> {
+  return callAfterHelloPayload(method, () => params, options);
+}
+
+/**
  * The session the ClawBox web chat binds to: the hello snapshot's main session
  * key, falling back to `main` — read exactly the way ChatApp reads it on
  * connect, so a message posted here lands in the conversation the owner has
@@ -242,6 +255,18 @@ async function callAfterHello(
   paramsFor: (hello: Record<string, unknown>) => Record<string, unknown>,
   options: GatewayWsCallOptions,
 ): Promise<Record<string, unknown>> {
+  const payload = await callAfterHelloPayload(method, paramsFor, options);
+  return payload && typeof payload === "object" && !Array.isArray(payload)
+    ? (payload as Record<string, unknown>)
+    : {};
+}
+
+/** {@link callAfterHello}, with the response payload as the gateway sent it. */
+async function callAfterHelloPayload(
+  method: string,
+  paramsFor: (hello: Record<string, unknown>) => Record<string, unknown>,
+  options: GatewayWsCallOptions,
+): Promise<unknown> {
   // Loaded here, not at the top: `gateway-proxy` pulls the config store and
   // the session module in behind it, and `openclaw-config` (which calls this)
   // is imported by half the codebase — suites that mock the store would
@@ -251,7 +276,7 @@ async function callAfterHello(
   if (!token) throw new GatewayWsUnavailableError("no gateway token");
   const timeoutMs = options.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
 
-  return new Promise<Record<string, unknown>>((resolve, reject) => {
+  return new Promise<unknown>((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${GATEWAY_PORT}`);
     const connectId = `c-${crypto.randomBytes(6).toString("hex")}`;
     const requestId = `r-${crypto.randomBytes(6).toString("hex")}`;
@@ -343,10 +368,7 @@ async function callAfterHello(
           finish(() => reject(new GatewayRpcError(frame.error?.message ?? `${method} failed`, frame.error?.code ?? "ERROR")));
           return;
         }
-        const payload = frame.payload;
-        finish(() => resolve(payload && typeof payload === "object" && !Array.isArray(payload)
-          ? (payload as Record<string, unknown>)
-          : {}));
+        finish(() => resolve(frame.payload));
       }
     });
     // A gateway older than the challenge would never send one; the docs allow

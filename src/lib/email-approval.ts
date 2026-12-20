@@ -43,8 +43,17 @@
 // that draft and says so; it never offers a one-tap send for text the owner was
 // only shown part of.
 
+import type { ApprovalAnswer, ApprovalChoice, ApprovalRow } from "@/lib/coding-decision-state";
 import { getEmailCredentials, toSmtpConfig } from "@/lib/email-config";
-import { claimPendingIfUnchanged, draftFingerprint, type PendingEmail } from "@/lib/email-pending";
+import {
+  claimPendingIfUnchanged,
+  draftFingerprint,
+  listPending,
+  type PendingEmail,
+  type PendingEmailView,
+} from "@/lib/email-pending";
+import type { OpenDraftApproval } from "@/lib/mail-draft-approval";
+import type { SessionIdentity } from "@/lib/session-identity";
 // A tap is a THIRD approval surface, not a special one: it writes the same
 // receipt and resolves the same duplicates as the desktop panel and the chat
 // card, so all three agree about what is still waiting.
@@ -596,6 +605,185 @@ async function settle(token: string | null, prompt: ApprovalPrompt, verdict: str
     await clearApprovalKeyboard(token, message.chatId, message.messageId).catch(() => undefined);
     await replyInChat(token, message.chatId, verdict, message.messageId).catch(() => undefined);
   }
+}
+
+// ── The Approvals view ───────────────────────────────────────────────────────
+//
+// One inbox for every action an agent waits on. Each e-mail source keeps its
+// own store and its own decide path; these two functions only list it and
+// answer through that path. Rows are read live from the stores, so a draft
+// answered on Telegram, in the chat card or in Settings → Email is gone from
+// the next list, and answering it here then says `already`.
+//
+// A ROW'S ID CARRIES THE VERSION IT SHOWED: `<draft id>.<fingerprint>` for the
+// SMTP queue, `<draft id>.<content hash>` for a mailbox draft. The view sends
+// back only an id, and an answer must be about the text the owner read — the
+// freeze `approve_batch` keeps — not about whatever the draft says by the time
+// the click lands.
+//
+// No auth here: the route that calls these admits the owner's session only.
+
+const SEND_REF_RE = /^(.+)\.([0-9a-f]{32})$/;
+const DRAFT_REF_RE = /^(.+)\.([0-9a-f]{64})$/;
+const MAX_ACTION_CHARS = 200;
+
+function oneLine(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > MAX_ACTION_CHARS ? `${flat.slice(0, MAX_ACTION_CHARS - 1)}…` : flat;
+}
+
+function refused(status: number, code: string, error: string): ApprovalAnswer {
+  return { ok: false, status, code, error };
+}
+
+function sendRow(draft: PendingEmailView): ApprovalRow {
+  const to = draft.to.join(", ");
+  return {
+    source: "email-send",
+    id: `${draft.id}.${draft.fingerprint}`,
+    agent: "assistant",
+    action: oneLine(`Send e-mail to ${to} — ${draft.subject}`),
+    // The whole message, never a preview: the reading is what lets the owner
+    // catch an injected instruction (see "THE FULL TEXT" above).
+    detail: [`To: ${to}`, `Subject: ${draft.subject}`, "", draft.body].join("\n"),
+    createdAt: draft.createdAt,
+    expiresAt: null,
+  };
+}
+
+function draftRow(entry: OpenDraftApproval): ApprovalRow {
+  const view = entry.view;
+  const list = (label: string, values: readonly string[]) => (values.length ? [`${label}: ${values.join(", ")}`] : []);
+  return {
+    source: "email-draft",
+    id: `${entry.draftId}.${entry.hash}`,
+    agent: "assistant",
+    action: view ? oneLine(`Send e-mail draft to ${view.to.join(", ")} — ${view.subject}`) : "Send an e-mail draft",
+    detail: view
+      ? [
+          ...(view.from ? [`From: ${view.from}`] : []),
+          ...list("To", view.to),
+          ...list("Cc", view.cc),
+          ...list("Bcc", view.bcc),
+          ...list("Reply-To", view.replyTo),
+          `Subject: ${view.subject}`,
+          ...list("Attachments", view.attachments.map((file) => file.name)),
+          "",
+          view.body,
+          ...(view.bodyTruncated || view.headerTruncated
+            ? ["", "(Too long to show whole, so it cannot be sent from here. Send it from your mail app.)"]
+            : []),
+        ].join("\n")
+      : "ClawBox could not read this draft from the mail service just now.",
+    createdAt: entry.createdAt,
+    expiresAt: entry.expiresAt,
+  };
+}
+
+/**
+ * Every e-mail waiting on the owner: the SMTP queue (`email-send`) and the
+ * mailbox drafts this person has an undecided card for (`email-draft`, empty
+ * while that feature is off). Throws when the draft settings or ledger cannot
+ * be read.
+ */
+export async function listEmailApprovals(identity: SessionIdentity): Promise<ApprovalRow[]> {
+  const rows = listPending().map(sendRow);
+  // Loaded here: the draft-card module pulls the session secret in behind it,
+  // and every Telegram and chat path that imports this file would pay for it.
+  const { listOpenDraftApprovals } = await import("@/lib/mail-draft-approval");
+  for (const entry of await listOpenDraftApprovals(identity)) rows.push(draftRow(entry));
+  return rows;
+}
+
+/**
+ * Approve or reject one row, through its source's own decide path:
+ *
+ *   email-send   approve = `approveQueuedDraft`, the frozen step `approve_batch`
+ *                takes; reject = `reject_batch`'s step — the same frozen claim,
+ *                a `rejected` receipt, the chat button retired.
+ *   email-draft  `mintCard`, then `decideCard` — Send, or Keep as a draft.
+ *
+ * Decided elsewhere first → `{ ok: true, already: true }`, nothing done.
+ */
+export async function answerEmailApproval(
+  source: "email-send" | "email-draft",
+  id: string,
+  choice: ApprovalChoice,
+  identity: SessionIdentity,
+): Promise<ApprovalAnswer> {
+  if (choice !== "approve" && choice !== "reject") return refused(400, "invalid_choice", "The answer must be approve or reject.");
+  if (source === "email-send") return answerQueuedDraft(id, choice);
+  if (source === "email-draft") return answerDraftCard(id, choice, identity);
+  return refused(400, "invalid_source", "That is not an e-mail approval.");
+}
+
+async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<ApprovalAnswer> {
+  const ref = typeof id === "string" ? SEND_REF_RE.exec(id) : null;
+  if (!ref) return refused(400, "invalid_id", "That is not an e-mail approval id.");
+  const entry = { id: ref[1], fingerprint: ref[2] };
+
+  if (choice === "reject") {
+    const claim = claimPendingIfUnchanged(entry.id, entry.fingerprint);
+    if (!claim.ok) {
+      return claim.reason === "gone"
+        ? { ok: true, already: true }
+        : refused(409, "changed", "That draft changed after it was shown, so it was not deleted.");
+    }
+    // Not resolveSent's duplicate sweep: nothing was delivered, so nothing is
+    // covered, and a twin the owner did not name is still theirs.
+    recordOutcome(claim.draft, "rejected");
+    await retireChatPrompt(claim.draft.id);
+    return { ok: true, already: false };
+  }
+
+  const settings = await getEmailCredentials();
+  if (!settings) return refused(409, "unconfigured", "This device has no email account connected.");
+  // Loaded here: that module imports this one for the chat button it retires.
+  const { approveQueuedDraft } = await import("@/lib/email-pending-settle");
+  const settled = await approveQueuedDraft(entry, settings);
+  switch (settled.kind) {
+    case "sent":
+      return { ok: true, already: false };
+    case "gone":
+      return { ok: true, already: true };
+    case "changed":
+      return refused(409, "changed", "That draft changed after it was shown, so it was not sent.");
+    case "aborted":
+      return refused(503, "aborted", "Nothing was sent. Try again.");
+    case "send_failed":
+      // Never the recipient, never the subject, never a line of the body.
+      console.error(`[email/approvals] approved send failed: kind=${settled.smtpKind} host=${settings.smtpHost}`);
+      return settled.ending === "unconfirmed"
+        ? refused(502, "send_unconfirmed", "Handed to the mail server, and the answer never came back — check your Sent folder before sending it again.")
+        : refused(502, "send_failed", `Not sent: ${settled.error} The draft is no longer queued.`);
+  }
+}
+
+async function answerDraftCard(id: string, choice: ApprovalChoice, identity: SessionIdentity): Promise<ApprovalAnswer> {
+  const ref = typeof id === "string" ? DRAFT_REF_RE.exec(id) : null;
+  if (!ref) return refused(400, "invalid_id", "That is not an e-mail approval id.");
+  const { decideCard, mintCard } = await import("@/lib/mail-draft-approval");
+  const refusedBy = (answer: { status: number; body: Record<string, unknown> }) =>
+    refused(
+      answer.status,
+      typeof answer.body.kind === "string" ? answer.body.kind : "refused",
+      typeof answer.body.error === "string" ? answer.body.error : "ClawBox could not answer this draft.",
+    );
+
+  // The card for the version this row showed, and no other: a draft the
+  // assistant revised since is refused as `changed` before any card is made.
+  const card = await mintCard(identity, ref[1], { expectHash: ref[2] });
+  // 404 is the mailbox saying the draft is not there: sent or deleted already.
+  if (card.status === 404) return { ok: true, already: true };
+  if (card.status !== 200) return refusedBy(card);
+  // Sent, being sent, lost in sending, kept or sent back for changes: answered.
+  if (card.body.state !== "open" || typeof card.body.token !== "string") return { ok: true, already: true };
+
+  const decided = await decideCard(identity, card.body.token, choice === "approve" ? "send" : "keep");
+  if (decided.status === 200) return { ok: true, already: false };
+  // Gone from the mailbox, or answered from another card in the meantime.
+  if (decided.status === 404 || decided.body.kind === "reused") return { ok: true, already: true };
+  return refusedBy(decided);
 }
 
 // ── The poller ───────────────────────────────────────────────────────────────
