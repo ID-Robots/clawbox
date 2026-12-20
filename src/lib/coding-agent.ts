@@ -14432,6 +14432,15 @@ export async function waitForRunHome(runId: string, timeoutMs: number = RUN_SETT
       id = pass.id;
     }
     const a = loadRuns().find((r) => r.id === runId)?.acceptance;
+    // A draft round handed to the builder's own session (startDraftRound) and
+    // not started yet: the record still reads completed while the hand-off —
+    // the resume's slot, folder and secrets — holds the chain open. Waited for
+    // until it has started, or could not and carried the chain on; then looked
+    // at again. Taken as over, a team's single run was judged still landing.
+    if (a?.draftTurn === "pending" && acceptanceDeciding.has(runId) && left() > 0) {
+      while (acceptanceDeciding.has(runId) && left() > 0) await wait(Math.min(left(), 100));
+      continue;
+    }
     if (!a || (a.state !== "checking" && a.state !== "fixing") || left() <= 0) {
       // A verdict already in: the checker's own settle (the pull request, the
       // deliverable gate, the copies) may still be going — joined, bounded.

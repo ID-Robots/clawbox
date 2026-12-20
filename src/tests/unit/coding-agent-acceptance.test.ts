@@ -880,6 +880,53 @@ describe("with the switch on (absent = on)", () => {
   });
 });
 
+/**
+ * Nano test 81 (busy slot): a team on a box whose ONLY slot a run in another
+ * folder holds runs its overlapping plan as one ordinary run — on the worker's
+ * role, no team on its record (coding-team.ts runAsSingleRun) — once the slot
+ * is free, and judges it after `waitForRunHome`. A run with no list that
+ * changed the owner's size is asked for one in its own session at its settle
+ * (startDraftRound): until that round has started, the record reads completed
+ * with its chain open, and a wait that answered then had the team fail the
+ * run as still landing — "The run for the plan's tasks did not finish: completed."
+ */
+describe("a team's plan run as one run on a box whose only slot was busy", () => {
+  it("is waited for until its draft round has started, never answered in the hand-off", async () => {
+    writeConfig({ coding_agent_max_parallel_runs: 1 });
+    makeProject("other");
+    const gate = path.join(base, "release-other");
+    builderDoes(1, `for i in $(seq 1 600); do [ -f ${JSON.stringify(gate)} ] && break; sleep 0.05; done\n`);
+    builderWrites(2, ["a.js", "b.js", "c.js"]);
+    builderDrafts(3, { checks: DRAFT });
+    checkerAnswers(1, { c1: "pass", c2: "pass", c3: "pass" });
+    const single = { task: "Two steps on the same files", projectId: "site", source: "owner" as const, modelRole: "worker" as const };
+    try {
+      const other = await lib.startRun({ task: "hold the slot", projectId: "other", source: "owner" });
+      // The slot is busy: the team's start is refused for room, and waits.
+      await expect(lib.startRun(single)).rejects.toBeInstanceOf(lib.SlotsFullError);
+      fs.writeFileSync(gate, "");
+      await settledForGood(other.id);
+      const started = await lib.startRun(single);
+
+      // The team's own waits (runAsSingleRun): the run settled, its settle chain over, its work home.
+      let settled = await lib.waitForRun(started.id, 30_000);
+      while (settled?.status === "running") settled = await lib.waitForRun(started.id, 30_000);
+      expect(settled?.status).toBe("completed");
+      expect(await lib.waitForRunSettled(started.id, 30_000)).toBe(true);
+      await lib.waitForRunHome(started.id, 30_000);
+      expect(lib.getRun(started.id)?.acceptance?.draftTurn).not.toBe("pending");
+
+      const run = await settledForGood(started.id);
+      expect(run.status).toBe("completed");
+      expect(run.acceptance).toMatchObject({ state: "passed", drafts: 1, rounds: 1 });
+      expect(builderTurns()).toHaveLength(3);
+      expect(builderTurns()[2].argv).toContain("--resume sess-builder");
+    } finally {
+      fs.writeFileSync(gate, "");
+    }
+  });
+});
+
 describe("where the checker stands when the run has no copy of its own", () => {
   it("in a throwaway copy of the run's folder: what its shell writes never reaches the builder's folder", async () => {
     fs.writeFileSync(path.join(base, "checker-1.sh"), `ls > ${JSON.stringify(path.join(base, "copy-listing.txt"))}; echo x > checker-was-here.txt; rm -f index.html\n`);
