@@ -175,8 +175,11 @@ const existing = (agents: Array<{ agentId: string; dbPath: string }>) =>
   agents.filter(({ dbPath }) => {
     try {
       return fs.statSync(dbPath).isFile();
-    } catch {
-      return false;
+    } catch (err) {
+      // Not there yet: nothing spent. Any other failure goes to the scan, which
+      // notes the database it could not read and calls the windows incomplete.
+      const code = (err as NodeJS.ErrnoException).code;
+      return code !== "ENOENT" && code !== "ENOTDIR";
     }
   });
 
@@ -199,10 +202,12 @@ interface ReaderState {
    * must not take its stand-in away.
    */
   last: Partial<Record<SpendRuntime, SpendReport>>;
-  /** The reading in flight, and the runtime and day it was started for. */
-  pending: { key: string; report: Promise<SpendReport> } | null;
+  /** The readings running or queued, by the runtime, day and zone each was started for. */
+  pending: Map<string, Promise<SpendReport>>;
+  /** The reading queued last: a new one starts after it, so two scans never run at once. */
+  tail: Promise<unknown>;
   /** OpenClaw: this month's days before today, read once per day. */
-  before: { runtime: SpendRuntime; day: string; window: ScanWindow } | null;
+  before: { runtime: SpendRuntime; day: string; timeZone: string; window: ScanWindow } | null;
 }
 
 export interface ReadAgentSpendOptions {
@@ -223,7 +228,7 @@ export interface ReadAgentSpendOptions {
 }
 
 export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
-  const state: ReaderState = { last: {}, pending: null, before: null };
+  const state: ReaderState = { last: {}, pending: new Map(), tail: Promise.resolve(), before: null };
 
   async function measure(runtime: SpendRuntime, nowMs: number): Promise<SpendReport> {
     const periods = spendPeriods(nowMs, validTimeZone(deps.timeZone()));
@@ -237,11 +242,13 @@ export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
       agentIds = all.map((a) => a.agentId);
       classifier = { clawaiProviders: new Set(), clawaiUrls: clawaiUrls() };
       const agents = existing(all);
-      // Open-ended: usage Hermes records while the scan runs (after nowMs)
-      // is still this period's, not a conversation that ran past the window.
-      const open = Number.MAX_SAFE_INTEGER;
+      // Up to the period's end, not nowMs: usage Hermes records while the scan
+      // runs is still this period's, not a conversation that ran past the
+      // window; one started after midnight is the next period's.
+      const dayEnd = spendPeriods(periods.dayStartMs + 26 * 3_600_000, periods.timeZone).dayStartMs - 1;
+      const monthEnd = spendPeriods(periods.monthStartMs + 32 * 86_400_000, periods.timeZone).monthStartMs - 1;
       const windows = agents.length
-        ? await deps.runScan({ runtime, agents, windows: [{ ...today, endMs: open }, { key: "month", startMs: periods.monthStartMs, endMs: open }] })
+        ? await deps.runScan({ runtime, agents, windows: [{ ...today, endMs: dayEnd }, { key: "month", startMs: periods.monthStartMs, endMs: monthEnd }] })
         : {};
       todayWin = windows.today ?? { rows: [], notes: [], complete: true };
       monthWin = windows.month ?? { rows: [], notes: [], complete: true };
@@ -252,14 +259,14 @@ export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
       const stateDir = deps.openclawStateDir();
       const windows: ScanRequest["windows"] = [today];
       const needBefore = periods.monthStartMs < periods.dayStartMs
-        && !(state.before?.runtime === runtime && state.before.day === periods.day);
+        && !(state.before?.runtime === runtime && state.before.day === periods.day && state.before.timeZone === periods.timeZone);
       if (needBefore) windows.push({ key: "before", startMs: periods.monthStartMs, endMs: periods.dayStartMs - 1 });
       const answer = await deps.runScan({ runtime, stateDir, windows });
       todayWin = answer.today ?? { rows: [], notes: [], complete: true };
       const readBefore = answer.before ?? { rows: [], notes: [], complete: true };
       // Kept for the day only when it was read in full: a database that could
       // not be read this time is read again on the next refresh.
-      if (needBefore && readBefore.complete) state.before = { runtime, day: periods.day, window: readBefore };
+      if (needBefore && readBefore.complete) state.before = { runtime, day: periods.day, timeZone: periods.timeZone, window: readBefore };
       const before = periods.monthStartMs >= periods.dayStartMs
         ? { rows: [], notes: [], complete: true }
         : needBefore ? readBefore : state.before?.window ?? { rows: [], notes: [], complete: true };
@@ -283,22 +290,22 @@ export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
   }
 
   /**
-   * A reading for `key` (runtime and day): the one in flight when it was
-   * started for the same, else a new one — after the one in flight, so two
-   * scans never run at once — and never a reading of another day or runtime.
+   * A reading for the runtime, day and zone: the one running or queued for the
+   * same, else a new one — after the last one queued, so two scans never run
+   * at once — and never a reading of another day, zone or runtime.
    */
-  function refresh(runtime: SpendRuntime, day: string, nowMs: number): Promise<SpendReport> {
-    const key = `${runtime}\u0000${day}`;
-    if (state.pending?.key === key) return state.pending.report;
-    const before = state.pending?.report.catch(() => undefined) ?? Promise.resolve(undefined);
-    const report = before.then(() => measure(runtime, Math.max(nowMs, deps.now()))).then((r) => {
+  function refresh(runtime: SpendRuntime, day: string, timeZone: string, nowMs: number): Promise<SpendReport> {
+    const key = `${runtime}\u0000${day}\u0000${timeZone}`;
+    const queued = state.pending.get(key);
+    if (queued) return queued;
+    const report = state.tail.catch(() => undefined).then(() => measure(runtime, Math.max(nowMs, deps.now()))).then((r) => {
       state.last[runtime] = r;
       return r;
     });
-    const entry = { key, report };
-    state.pending = entry;
+    state.pending.set(key, report);
+    state.tail = report;
     void report.catch(() => undefined).finally(() => {
-      if (state.pending === entry) state.pending = null;
+      if (state.pending.get(key) === report) state.pending.delete(key);
     });
     return report;
   }
@@ -314,9 +321,9 @@ export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
     const periods = spendPeriods(nowMs, validTimeZone(deps.timeZone()));
     const day = periods.day;
     const prev = state.last[runtime] ?? null;
-    const last = prev && prev.runtime === runtime && prev.day === day ? prev : null;
+    const last = prev && prev.runtime === runtime && prev.day === day && prev.timeZone === periods.timeZone ? prev : null;
     if (last && nowMs - last.measuredAt <= maxAgeMs) return last;
-    const fresh = refresh(runtime, day, nowMs);
+    const fresh = refresh(runtime, day, periods.timeZone, nowMs);
     // A day's first reading (on OpenClaw it reads the month's earlier days
     // too) can outlast the gate's wait, and the plugins let a call go once
     // they stop waiting: meanwhile the previous day's reading of the same
@@ -328,7 +335,13 @@ export function createAgentSpendReader(deps: AgentSpendDeps = DEFAULT_DEPS) {
       timer = setTimeout(() => resolve(standIn), opts.waitMs);
     });
     try {
-      return await Promise.race([fresh.catch(() => standIn), stale]);
+      const answer = await Promise.race([fresh.catch(() => standIn), stale]);
+      if (answer !== standIn) return answer;
+      // The wait may have crossed midnight: the stand-in's day total is not the
+      // new day's. Its month stands in for the same month; another month waits.
+      const after = spendPeriods(deps.now(), validTimeZone(deps.timeZone()));
+      if (after.day === standIn.day) return answer;
+      return monthSoFar(standIn, runtime, after) ?? (await fresh);
     } finally {
       if (timer) clearTimeout(timer);
     }

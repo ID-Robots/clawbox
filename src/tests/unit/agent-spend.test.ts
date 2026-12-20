@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync } from "fs";
+import fs, { mkdirSync, mkdtempSync, rmSync } from "fs";
 import { createRequire } from "module";
 import os from "os";
 import path from "path";
@@ -400,15 +400,82 @@ describe("readAgentSpend", () => {
     expect(requests).toEqual([]);
   });
 
-  it("Hermes: today and this month are open-ended, so usage recorded during the scan is not 'ran past the window'", async () => {
+  it("Hermes: today and this month end at the period's end, so usage recorded during the scan counts and the next day's does not", async () => {
     const home = mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "clawbox-spend-hermes-"));
     try {
       new DatabaseSync(path.join(home, "state.db")).close();
       const { deps, requests } = fakeDeps("hermes", () => ({}));
       await createAgentSpendReader({ ...deps, hermesHome: () => home }).readAgentSpend();
-      expect(requests[0].windows.map((w) => [w.key, w.endMs])).toEqual([["today", Number.MAX_SAFE_INTEGER], ["month", Number.MAX_SAFE_INTEGER]]);
+      expect(requests[0].windows.map((w) => [w.key, w.endMs])).toEqual([["today", Date.UTC(2026, 11, 19) - 1], ["month", Date.UTC(2027, 0, 1) - 1]]);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
+  });
+
+  it("Hermes: a state database it may not read is scanned (and called unreadable there), not taken for no spend", async () => {
+    const stat = vi.spyOn(fs, "statSync").mockImplementation(((p: string) => {
+      if (String(p).includes(`${path.sep}locked${path.sep}`)) throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+      throw Object.assign(new Error("no such file"), { code: "ENOENT" });
+    }) as unknown as typeof fs.statSync);
+    const home = mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "clawbox-spend-hermes-"));
+    try {
+      mkdirSync(path.join(home, "profiles", "locked"), { recursive: true });
+      const { deps, requests } = fakeDeps("hermes", () => ({}));
+      await createAgentSpendReader({ ...deps, hermesHome: () => home }).readAgentSpend();
+      expect(requests[0].agents?.map((a) => a.agentId)).toEqual(["locked"]);
+    } finally {
+      stat.mockRestore();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("joins the reading running for the same runtime and day even when the other runtime's was queued after it", async () => {
+    let release: () => void = () => {};
+    const open = new Promise<void>((resolve) => { release = resolve; });
+    const { deps, requests } = fakeDeps("openclaw", () => ({ today: win([]), before: win([]) }));
+    const { readAgentSpend } = createAgentSpendReader({
+      ...deps,
+      runScan: (req) => {
+        requests.push(req);
+        return open.then(() => ({ today: win([]), before: win([]) }));
+      },
+    });
+    const first = readAgentSpend({ runtime: "openclaw" });
+    const hermes = readAgentSpend({ runtime: "hermes" });
+    const again = readAgentSpend({ runtime: "openclaw" });
+    await new Promise((r) => setTimeout(r, 0));
+    release();
+    expect(await again).toBe(await first);
+    expect((await hermes).runtime).toBe("hermes");
+    expect(requests.filter((r) => r.runtime === "openclaw")).toHaveLength(1);
+  });
+
+  it("reads again, days before today too, after the box's time zone changed", async () => {
+    let zone = "UTC";
+    const { deps, requests } = fakeDeps("openclaw", () => ({ today: win([]), before: win([]) }));
+    const { readAgentSpend } = createAgentSpendReader({ ...deps, timeZone: () => zone });
+    expect((await readAgentSpend()).timeZone).toBe("UTC");
+    zone = "Europe/Sofia"; // still 2026-12-18 there
+    const sofia = await readAgentSpend({ maxAgeMs: 60_000 });
+    expect(sofia).toMatchObject({ timeZone: "Europe/Sofia", day: "2026-12-18" });
+    expect(requests.map((r) => r.windows.map((w) => w.key).join("+"))).toEqual(["today+before", "today+before"]);
+  });
+
+  it("does not hold the new day to the stand-in's day total when the gate's wait crosses midnight", async () => {
+    const { deps, advance } = fakeDeps("openclaw", (req) => Object.fromEntries(req.windows.map((w) => [w.key, win([raw("main", "anthropic", "claude-haiku-5-5", 1_000_000, 0)])])));
+    let calls = 0;
+    const { readAgentSpend } = createAgentSpendReader({
+      ...deps,
+      runScan: (req) => (++calls === 1 ? deps.runScan(req) : new Promise(() => {})),
+    });
+    const first = await readAgentSpend();
+    expect(first.agents[0].today.totals.usd).toBeCloseTo(0.1, 6);
+    advance(12 * 3_600_000 - 5); // 23:59:59.995 on 2026-12-18
+    const waiting = readAgentSpend({ maxAgeMs: 1000, waitMs: 20 });
+    advance(10); // midnight passes during the wait
+    const answer = await waiting;
+    expect(answer).toMatchObject({ day: "2026-12-19", month: "2026-12" });
+    expect(answer.agents[0].today.totals).toMatchObject({ usd: 0, calls: 0 });
+    expect(answer.agents[0].month.totals.usd).toBeCloseTo(0.2, 6);
   });
 });
