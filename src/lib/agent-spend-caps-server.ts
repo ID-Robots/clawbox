@@ -188,6 +188,9 @@ export function createSpendCaps(deps: SpendCapDeps = DEFAULT_DEPS) {
   // 80% together) never interleave: the second sees what the first wrote.
   let capsChain: Promise<unknown> = Promise.resolve();
   let noticeChain: Promise<unknown> = Promise.resolve();
+  // Notices handed to the ring whose record is not on disk yet (the write
+  // failed): never published again, written with the next notice run.
+  let unwritten: Record<string, number> = {};
 
   /** Replace one agent's caps; answers the active runtime's caps after the save. */
   async function saveAgentCaps(agentId: string, caps: AgentCaps): Promise<{ runtime: SpendRuntime; caps: Record<string, AgentCaps> }> {
@@ -206,10 +209,16 @@ export function createSpendCaps(deps: SpendCapDeps = DEFAULT_DEPS) {
     const due = checks.filter((c) => c.warn);
     if (due.length === 0) return Promise.resolve();
     const run = noticeChain.then(async () => {
-      const sent = await deps.readNotices();
+      const sent = { ...(await deps.readNotices()), ...unwritten };
       const kept = Object.fromEntries(Object.entries(sent).filter(([key]) => noticeKeyCurrent(key, report)));
       const fresh = due.filter((c) => !Object.hasOwn(kept, noticeKey(runtime, agentId, c, report)));
-      if (fresh.length === 0) return;
+      if (fresh.length === 0) {
+        if (Object.keys(unwritten).length) {
+          await deps.writeNotices(kept);
+          unwritten = {};
+        }
+        return;
+      }
       const t = await deps.translator();
       // Recorded only once published: a notice that could not be handed over
       // is offered again by the next sweep. Delivery to a desktop stays
@@ -221,12 +230,15 @@ export function createSpendCaps(deps: SpendCapDeps = DEFAULT_DEPS) {
         console.log(`[agent-spend] 80% notice for ${runtime} agent ${agentId}: ${c.field} ${c.used} of ${c.cap}`);
         try {
           await deps.notify(text);
-          kept[noticeKey(runtime, agentId, c, report)] = deps.now();
+          const key = noticeKey(runtime, agentId, c, report);
+          kept[key] = deps.now();
+          unwritten[key] = kept[key];
         } catch (err) {
           console.error("[agent-spend] desktop notice failed:", err instanceof Error ? err.message : err);
         }
       }
       await deps.writeNotices(kept);
+      unwritten = {};
     });
     noticeChain = run.catch(() => undefined);
     return run;

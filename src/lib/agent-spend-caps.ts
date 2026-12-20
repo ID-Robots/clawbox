@@ -114,7 +114,7 @@ export function parseCapsSave(body: unknown): { ok: true; agentId: string; caps:
   const out = { ...NO_CAPS };
   for (const [key, value] of Object.entries(caps as Record<string, unknown>)) {
     if (!(CAP_FIELDS as readonly string[]).includes(key)) return { ok: false, error: `"${key.slice(0, 40)}" is not a cap.` };
-    if (value === null || value === undefined || value === "") continue;
+    if (value === null || value === undefined) continue;
     const n = capValue(value);
     if (n === null) return { ok: false, error: `${key} must be a number above 0 and at most ${MAX_CAP}.` };
     out[key as CapField] = n;
@@ -149,7 +149,8 @@ export function evaluateCaps(caps: AgentCaps, spend: AgentSpend | undefined): Ca
     const totals = spend ? (period === "day" ? spend.today.totals : spend.month.totals) : null;
     const used = totals ? (unit === "usd" ? totals.usd : totals.credits) : 0;
     const complete = totals ? (unit === "usd" ? totals.usdComplete : totals.creditsComplete) : true;
-    const ratio = used / cap;
+    // To 9 decimals: binary fractions must not put $0.60 of a $0.75 cap under 80%.
+    const ratio = Math.round((used / cap) * 1e9) / 1e9;
     checks.push({
       field,
       period,
@@ -157,7 +158,7 @@ export function evaluateCaps(caps: AgentCaps, spend: AgentSpend | undefined): Ca
       cap,
       used,
       complete,
-      percent: Math.floor(ratio * 100),
+      percent: Math.floor(Math.round(ratio * 1e11) / 1e9),
       warn: ratio >= NOTICE_AT,
       reached: ratio >= 1,
     });
@@ -187,11 +188,16 @@ export function noticeKey(runtime: SpendRuntime, agentId: string, check: CapChec
   return `${runtime}:${agentId}:${check.field}:${check.period === "day" ? periods.day : periods.month}:${check.cap}`;
 }
 
-/** Is a remembered notice key still about the current day or month? (Older ones are dropped.) */
+/**
+ * Is a remembered notice key about the given day or month, or a later one?
+ * (Older ones are dropped; a later one is kept, as a report read before a
+ * midnight must not drop the notice already sent for the new day.)
+ */
 export function noticeKeyCurrent(key: string, periods: Pick<SpendPeriods, "day" | "month">): boolean {
   const parts = key.split(":");
   const period = parts[parts.length - 2];
-  return period === periods.day || period === periods.month;
+  // `YYYY-MM-DD` and `YYYY-MM` compare in calendar order as strings.
+  return period === periods.day || period === periods.month || period > periods.day;
 }
 
 export type Translate = (key: string, params?: Record<string, string | number>) => string;

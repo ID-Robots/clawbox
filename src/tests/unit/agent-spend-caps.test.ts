@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { buildAgentSpend, classifySpend, type RawSpendRow, type SpendReport } from "@/lib/agent-spend";
-import { NO_CAPS, parseCapsSave, readCapsFile, type AgentCaps, type CapsFile } from "@/lib/agent-spend-caps";
+import { NO_CAPS, evaluateCaps, parseCapsSave, readCapsFile, type AgentCaps, type CapsFile } from "@/lib/agent-spend-caps";
 import { createSpendCaps, type SpendCapDeps } from "@/lib/agent-spend-caps-server";
 import { agentSpendEn } from "@/lib/edition-translations/en-agent-spend";
 
@@ -122,6 +122,57 @@ describe("80% notice", () => {
     expect(Object.keys(h.notices())).toEqual(["openclaw:main:dailyUsd:2026-12-18:1"]);
   });
 
+  it("never publishes a notice again when its record could not be written, and writes it later", async () => {
+    let notices: Record<string, number> = {};
+    const writeNotices = vi.fn(async (sent: Record<string, number>) => { notices = { ...sent }; });
+    writeNotices.mockRejectedValueOnce(new Error("disk full"));
+    const notify = vi.fn(async () => {});
+    const caps = createSpendCaps({
+      runtime: async () => "openclaw" as const,
+      readCaps: async () => ({ version: 1, runtimes: { openclaw: { main: { ...NO_CAPS, dailyUsd: 1 } } } }),
+      readCapsForWrite: async () => ({ version: 1, runtimes: {} }),
+      writeCaps: async () => {},
+      readSpend: async () => report(0.85),
+      classifier: async () => classifier,
+      readNotices: async () => ({ ...notices }),
+      writeNotices,
+      notify,
+      translator: async () => t,
+      now: () => 1,
+    });
+    await expect(caps.sweepSpendCaps()).rejects.toThrow("disk full");
+    expect(notify).toHaveBeenCalledTimes(1);
+    await caps.sweepSpendCaps();
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(Object.keys(notices)).toEqual(["openclaw:main:dailyUsd:2026-12-18:1"]);
+  });
+
+  it("does not drop the new day's record when a report from before midnight sends its notice after it", async () => {
+    const h = harness({ main: { dailyUsd: 1 } }, 0.85);
+    h.state.day = "2026-12-19";
+    await h.caps.sweepSpendCaps();
+    // A sweep still holding the 18th's report runs after the 19th's notice was recorded.
+    h.state.day = "2026-12-18";
+    await h.caps.sweepSpendCaps();
+    expect(Object.keys(h.notices())).toContain("openclaw:main:dailyUsd:2026-12-19:1");
+    h.state.day = "2026-12-19";
+    await h.caps.checkSpendGate(ownKeyCall);
+    await h.settle();
+    expect(h.notify).toHaveBeenCalledTimes(2);
+  });
+
+  it("warns at exactly 80% of a cap, which binary fractions put just under it", () => {
+    const spent = (usd: number) => {
+      const totals = { calls: 1, tokens: 1, usd, usdComplete: true, credits: 0, creditsComplete: true };
+      return { agentId: "main", today: { totals, rows: [] }, month: { totals, rows: [] } } as unknown as Parameters<typeof evaluateCaps>[1];
+    };
+    const cap = { ...NO_CAPS, dailyUsd: 0.75 };
+    expect(evaluateCaps(cap, spent(0.59))[0]).toMatchObject({ percent: 78, warn: false });
+    expect(evaluateCaps(cap, spent(0.6))[0]).toMatchObject({ percent: 80, warn: true, reached: false });
+    // The percent shown too: 0.57 × 100 is 56.99999999999999 in binary.
+    expect(evaluateCaps({ ...NO_CAPS, dailyUsd: 1 }, spent(0.57))[0]).toMatchObject({ percent: 57 });
+  });
+
   it("stays quiet below 80% and never warns about a cap it cannot measure", async () => {
     const h = harness({ main: { dailyUsd: 1, dailyCredits: 1 } }, 0.79);
     await h.caps.sweepSpendCaps();
@@ -197,6 +248,8 @@ describe("the caps file and the owner's save", () => {
     expect(parseCapsSave({ agentId: "main", caps: { dailyUsd: 0 } }).ok).toBe(false);
     expect(parseCapsSave({ agentId: "main", caps: { weeklyUsd: 1 } }).ok).toBe(false);
     expect(parseCapsSave({ agentId: "../etc", caps: {} }).ok).toBe(false);
+    // Only null or no field is "no cap": an empty string is refused, not read as clearing it.
+    expect(parseCapsSave({ agentId: "main", caps: { dailyUsd: "" } }).ok).toBe(false);
   });
 });
 
@@ -261,9 +314,12 @@ describe("the active runtime", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(Object.keys(notices)).toEqual(["openclaw:main:dailyUsd:2026-12-18:1"]);
     active = "openclaw";
+    // Cleared, so what follows is the sweep's own key, not the gate's.
+    notices = {};
     await caps.sweepSpendCaps();
     expect(readSpend).toHaveBeenLastCalledWith(expect.objectContaining({ runtime: "openclaw" }));
     expect(runtime).toHaveBeenCalledTimes(2);
+    expect(Object.keys(notices)).toEqual(["openclaw:main:dailyUsd:2026-12-18:1"]);
   });
 
   it("gate decides for the runtime whose plugin asks, while the switch still names the other one", async () => {
