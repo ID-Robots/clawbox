@@ -54,6 +54,7 @@ wipe_clawbox_secrets() {
     as_clawbox rm -f -- \
       "$data/.session-secret" \
       "$data/.mcp-token" \
+      "$data/.mcp-run-token" \
       "$data/.local-ai-token" \
       "$data/internal-token.env" \
       "$data/.gateway-user-relay-device.json" \
