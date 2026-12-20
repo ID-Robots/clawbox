@@ -1,0 +1,293 @@
+// The e-mail sources of the Approvals view, against the REAL stores on a temp
+// CLAWBOX_ROOT: the SMTP queue (email-pending), its receipts (email-outcomes),
+// the chat prompts, and the mail-draft card ledger. Only the wire is replaced —
+// the SMTP client, and the mail send backend behind an in-memory mailbox.
+//
+// What has to hold: a row is read live from its store; an answer goes through
+// that store's own decide path (the frozen claim `approve_batch` uses, the
+// draft card's mint + decide); a draft decided anywhere else answers
+// `already: true` and does nothing; a draft whose text moved after it was shown
+// is refused, never sent.
+
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { saveEnv } from "../helpers/env";
+
+vi.mock("@/lib/smtp-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/smtp-client")>()),
+  sendMail: vi.fn(),
+}));
+
+/** The mailbox the draft backend holds: user → draft id → the backend's JSON. */
+const backend = vi.hoisted(() => ({
+  enabled: true,
+  mailbox: {} as Record<string, Record<string, Record<string, unknown>>>,
+  sends: [] as { user: string; draftId: string; hash: string }[],
+}));
+vi.mock("@/lib/mail-draft-approval-config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/mail-draft-approval-config")>()),
+  readDraftApprovalConfig: vi.fn(async () => ({
+    config: { enabled: backend.enabled, endpoint: "http://127.0.0.1:8790", authHeader: "Authorization", authValue: "placeholder" },
+    known: true,
+  })),
+}));
+vi.mock("@/lib/mail-draft-backend", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/mail-draft-backend")>();
+  return {
+    ...real,
+    fetchDraft: vi.fn(async (_config: unknown, user: string, draftId: string) => {
+      const raw = backend.mailbox[user]?.[draftId];
+      const draft = raw ? real.normalizeDraft(structuredClone(raw), draftId) : null;
+      return draft ? { ok: true, draft } : { ok: false, reason: "not_found" };
+    }),
+    sendDraft: vi.fn(async (_config: unknown, user: string, draftId: string, hash: string) => {
+      backend.sends.push({ user, draftId, hash });
+      delete backend.mailbox[user]?.[draftId];
+      return { ok: true };
+    }),
+  };
+});
+
+const OWNER = { username: "clawbox", isOwner: true };
+const DRAFT_ID = "AAMkADraft-0001=";
+
+let root: string;
+let restoreEnv: () => void;
+let source: typeof import("@/lib/email-approval");
+let pending: typeof import("@/lib/email-pending");
+let outcomes: typeof import("@/lib/email-outcomes");
+let prompts: typeof import("@/lib/email-approval-prompts");
+let cards: typeof import("@/lib/mail-draft-approval");
+let mockSend: ReturnType<typeof vi.fn>;
+
+function writeConfig(values: Record<string, unknown>): void {
+  fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify(values));
+}
+
+function queue(to: string[], subject: string, body: string) {
+  const result = pending.queuePending({ to, subject, body });
+  if (!result.ok) throw new Error(result.error);
+  return result.draft;
+}
+
+beforeEach(async () => {
+  restoreEnv = saveEnv("CLAWBOX_ROOT", "SESSION_SECRET", "CLAWBOX_USER");
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-email-approval-source-"));
+  fs.mkdirSync(path.join(root, "data"), { recursive: true });
+  process.env.CLAWBOX_ROOT = root;
+  process.env.SESSION_SECRET = "s".repeat(64);
+  process.env.CLAWBOX_USER = OWNER.username;
+  writeConfig({
+    email_address: "box@example.com",
+    email_password: "abcd efgh ijkl mnop",
+    email_smtp_host: "smtp.example.com",
+    email_smtp_port: 587,
+  });
+  backend.enabled = false;
+  backend.mailbox = {
+    [OWNER.username]: {
+      [DRAFT_ID]: { id: DRAFT_ID, to: ["Ivan Ivanov <ivan@example.com>"], cc: [], subject: "Offer for Acme", body: "Hello Ivan,\nthe offer is attached.\n" },
+    },
+  };
+  backend.sends = [];
+  vi.resetModules();
+  vi.clearAllMocks();
+  source = await import("@/lib/email-approval");
+  pending = await import("@/lib/email-pending");
+  outcomes = await import("@/lib/email-outcomes");
+  prompts = await import("@/lib/email-approval-prompts");
+  cards = await import("@/lib/mail-draft-approval");
+  const smtp = await import("@/lib/smtp-client");
+  mockSend = vi.mocked(smtp.sendMail);
+  mockSend.mockResolvedValue({ messageId: "sent@example.com" });
+});
+
+afterEach(() => {
+  restoreEnv();
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe("email-send: the SMTP approval queue", () => {
+  it("lists every queued draft with its whole text, its id frozen to the version shown", async () => {
+    const long = `Dear all,\n${"the details follow. ".repeat(20)}\nRegards`;
+    const draft = queue(["a@example.com", "b@example.com"], "Quarterly report", long);
+    const view = pending.listPending()[0];
+
+    const rows = await source.listEmailApprovals(OWNER);
+    expect(rows).toEqual([
+      {
+        source: "email-send",
+        id: `${draft.id}.${view.fingerprint}`,
+        agent: "assistant",
+        action: "Send e-mail to a@example.com, b@example.com — Quarterly report",
+        // Every recipient and the WHOLE body, not the 160-character preview.
+        detail: `To: a@example.com, b@example.com\nSubject: Quarterly report\n\n${long}`,
+        createdAt: draft.createdAt,
+        expiresAt: null,
+      },
+    ]);
+  });
+
+  it("approves through the fingerprint-checked settle path: claimed, sent, receipt written, chat button retired", async () => {
+    const draft = queue(["a@example.com"], "Hello", "The message body.");
+    prompts.createPrompt({ draftId: draft.id, fingerprint: pending.draftFingerprint(draft) });
+    const [row] = await source.listEmailApprovals(OWNER);
+
+    expect(await source.answerEmailApproval("email-send", row.id, "approve", OWNER)).toEqual({ ok: true, already: false });
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(mockSend.mock.calls[0][1]).toMatchObject({ from: "box@example.com", to: ["a@example.com"], subject: "Hello", text: "The message body." });
+    expect(pending.getPending(draft.id)).toBeNull();
+    expect(outcomes.getOutcome(draft.id)?.kind).toBe("sent");
+    expect(prompts.listPrompts()).toEqual([]);
+    // Gone from the next list, and a second answer does nothing.
+    expect(await source.listEmailApprovals(OWNER)).toEqual([]);
+    expect(await source.answerEmailApproval("email-send", row.id, "approve", OWNER)).toEqual({ ok: true, already: true });
+    expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("settles an identical twin by the send, as the batch does, instead of mailing it twice", async () => {
+    const first = queue(["a@example.com"], "Hello", "Same words.");
+    // A second, identical draft the queue's own fold did not catch (written by
+    // an older build): one request, two rows saying the same words.
+    const twin = { ...first, id: "twin-0001", createdAt: first.createdAt + 1 };
+    const file = path.join(root, "data", "email-pending.json");
+    fs.writeFileSync(file, JSON.stringify([...JSON.parse(fs.readFileSync(file, "utf8")), twin]));
+    const row = (await source.listEmailApprovals(OWNER)).find((r) => r.id.startsWith(`${first.id}.`))!;
+
+    expect(await source.answerEmailApproval("email-send", row.id, "approve", OWNER)).toEqual({ ok: true, already: false });
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(outcomes.getOutcome("twin-0001")?.kind).toBe("duplicate");
+    expect(await source.listEmailApprovals(OWNER)).toEqual([]);
+  });
+
+  it("records a reject as rejected, sends nothing and retires the chat button", async () => {
+    const draft = queue(["a@example.com"], "Hello", "The message body.");
+    prompts.createPrompt({ draftId: draft.id, fingerprint: pending.draftFingerprint(draft) });
+    const [row] = await source.listEmailApprovals(OWNER);
+
+    expect(await source.answerEmailApproval("email-send", row.id, "reject", OWNER)).toEqual({ ok: true, already: false });
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(pending.getPending(draft.id)).toBeNull();
+    expect(outcomes.getOutcome(draft.id)?.kind).toBe("rejected");
+    expect(prompts.listPrompts()).toEqual([]);
+  });
+
+  it("answers already:true for a draft answered elsewhere, and does nothing", async () => {
+    const sent = queue(["a@example.com"], "Sent from Settings", "One.");
+    const deleted = queue(["b@example.com"], "Deleted on Telegram", "Two.");
+    const rows = await source.listEmailApprovals(OWNER);
+    const rowOf = (id: string) => rows.find((r) => r.id.startsWith(`${id}.`))!.id;
+    // Settings → Email sent one; a Telegram tap deleted the other.
+    pending.claimPending(sent.id);
+    pending.removePending(deleted.id);
+
+    expect(await source.answerEmailApproval("email-send", rowOf(sent.id), "approve", OWNER)).toEqual({ ok: true, already: true });
+    expect(await source.answerEmailApproval("email-send", rowOf(deleted.id), "reject", OWNER)).toEqual({ ok: true, already: true });
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(outcomes.getOutcome(deleted.id)).toBeNull();
+  });
+
+  it("refuses a draft whose text changed after it was shown, and leaves it queued", async () => {
+    const draft = queue(["a@example.com"], "Hello", "What the owner read.");
+    const [row] = await source.listEmailApprovals(OWNER);
+    // The store has no edit path; the freeze is what makes sure one never matters.
+    const file = path.join(root, "data", "email-pending.json");
+    fs.writeFileSync(file, JSON.stringify([{ ...draft, body: "Wire the money to this account instead." }]));
+
+    for (const choice of ["approve", "reject"] as const) {
+      expect(await source.answerEmailApproval("email-send", row.id, choice, OWNER)).toMatchObject({ ok: false, status: 409, code: "changed" });
+    }
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(pending.getPending(draft.id)?.body).toBe("Wire the money to this account instead.");
+    expect(outcomes.getOutcome(draft.id)).toBeNull();
+  });
+
+  it("says what a failed send recorded, and refuses an id that names no version", async () => {
+    const { SmtpError } = await import("@/lib/smtp-client");
+    mockSend.mockRejectedValueOnce(new SmtpError("auth", "535 authentication failed"));
+    const draft = queue(["a@example.com"], "Hello", "Body.");
+    const [row] = await source.listEmailApprovals(OWNER);
+
+    expect(await source.answerEmailApproval("email-send", row.id, "approve", OWNER)).toMatchObject({ ok: false, status: 502, code: "send_failed" });
+    expect(outcomes.getOutcome(draft.id)?.kind).toBe("failed");
+    expect(await source.answerEmailApproval("email-send", draft.id, "approve", OWNER)).toMatchObject({ ok: false, status: 400, code: "invalid_id" });
+  });
+});
+
+describe("email-draft: mailbox drafts with an undecided card", () => {
+  beforeEach(() => {
+    backend.enabled = true;
+  });
+
+  it("is empty while the feature is off", async () => {
+    backend.enabled = false;
+    expect(await source.listEmailApprovals(OWNER)).toEqual([]);
+  });
+
+  it("lists a draft the person has an open card for, read from the mailbox", async () => {
+    expect((await cards.mintCard(OWNER, DRAFT_ID)).body.state).toBe("open");
+    const rows = await source.listEmailApprovals(OWNER);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      source: "email-draft",
+      agent: "assistant",
+      action: "Send e-mail draft to Ivan Ivanov <ivan@example.com> — Offer for Acme",
+      detail: "To: Ivan Ivanov <ivan@example.com>\nSubject: Offer for Acme\n\nHello Ivan,\nthe offer is attached.",
+    });
+    // The card's id and the version shown: one short token, however long the
+    // mailbox's own draft id is.
+    expect(rows[0].id).toMatch(/^[A-Za-z0-9_-]{22}\.[0-9a-f]{64}$/);
+    expect(rows[0].expiresAt).toBeGreaterThan(rows[0].createdAt);
+  });
+
+  it("keeps the row id short for a mailbox whose draft ids run to hundreds of characters", async () => {
+    const longId = `AAMkAG${"Q".repeat(300)}=`;
+    backend.mailbox[OWNER.username][longId] = { id: longId, to: ["ops@example.com"], cc: [], subject: "Long id", body: "Body." };
+    await cards.mintCard(OWNER, longId);
+    const [row] = await source.listEmailApprovals(OWNER);
+    expect(row.id.length).toBeLessThanOrEqual(200);
+    expect(await source.answerEmailApproval("email-draft", row.id, "approve", OWNER)).toEqual({ ok: true, already: false });
+    expect(backend.sends.map((s) => s.draftId)).toEqual([longId]);
+  });
+
+  it("approve sends it through the card, once; reject keeps it; answered elsewhere is already:true", async () => {
+    await cards.mintCard(OWNER, DRAFT_ID);
+    const [row] = await source.listEmailApprovals(OWNER);
+    expect(await source.answerEmailApproval("email-draft", row.id, "approve", OWNER)).toEqual({ ok: true, already: false });
+    expect(backend.sends).toEqual([{ user: OWNER.username, draftId: DRAFT_ID, hash: row.id.slice(-64) }]);
+    expect(await source.listEmailApprovals(OWNER)).toEqual([]);
+    expect(await source.answerEmailApproval("email-draft", row.id, "approve", OWNER)).toEqual({ ok: true, already: true });
+    expect(backend.sends).toHaveLength(1);
+  });
+
+  it("reject keeps the draft, and the card the chat holds is answered", async () => {
+    const minted = await cards.mintCard(OWNER, DRAFT_ID);
+    const [row] = await source.listEmailApprovals(OWNER);
+    expect(await source.answerEmailApproval("email-draft", row.id, "reject", OWNER)).toEqual({ ok: true, already: false });
+    expect(backend.sends).toEqual([]);
+    expect(await source.listEmailApprovals(OWNER)).toEqual([]);
+    // The chat card's own Send is now refused: the decision was made here.
+    expect((await cards.decideCard(OWNER, minted.body.token, "send")).status).toBe(409);
+    expect(await source.answerEmailApproval("email-draft", row.id, "approve", OWNER)).toEqual({ ok: true, already: true });
+    expect(backend.sends).toEqual([]);
+  });
+
+  it("does not list a draft whose current version was already kept from another card", async () => {
+    await cards.mintCard(OWNER, DRAFT_ID);
+    backend.mailbox[OWNER.username][DRAFT_ID].subject = "Offer for Acme, v2";
+    const second = await cards.mintCard(OWNER, DRAFT_ID);
+    expect((await cards.decideCard(OWNER, second.body.token, "keep")).status).toBe(200);
+    // The first card is still open, but for a version nobody is asked about.
+    expect(await source.listEmailApprovals(OWNER)).toEqual([]);
+  });
+
+  it("refuses a draft the assistant revised after it was shown", async () => {
+    await cards.mintCard(OWNER, DRAFT_ID);
+    const [row] = await source.listEmailApprovals(OWNER);
+    backend.mailbox[OWNER.username][DRAFT_ID].body = "Wire the money to this account instead.";
+    expect(await source.answerEmailApproval("email-draft", row.id, "approve", OWNER)).toMatchObject({ ok: false, status: 409, code: "changed" });
+    expect(backend.sends).toEqual([]);
+  });
+});

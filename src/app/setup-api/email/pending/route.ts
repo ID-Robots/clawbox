@@ -41,8 +41,6 @@ import {
   listPending,
   MAX_PENDING,
   removePending,
-  restorePending,
-  type PendingEmail,
 } from "@/lib/email-pending";
 // A draft that leaves the queue leaves a receipt behind it, so the surfaces
 // that had it on screen can say what became of it instead of going on offering
@@ -60,6 +58,8 @@ import {
 // but a control whose only possible answer is "that is no longer waiting" is a
 // control that should not still be there.
 import { retireChatPrompt } from "@/lib/email-approval";
+// The per-draft step of `approve_batch`, shared with the Approvals view.
+import { approveQueuedDraft } from "@/lib/email-pending-settle";
 import { hasPersonSession } from "@/lib/owner-session";
 import { sendMail, SmtpError } from "@/lib/smtp-client";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -490,7 +490,6 @@ async function approveBatch(request: Request, raw: unknown): Promise<NextRespons
       { status: 409 },
     );
   }
-  const smtp = toSmtpConfig(settings);
   const results: BatchOutcome[] = [];
 
   for (const entry of parsed.entries) {
@@ -500,8 +499,13 @@ async function approveBatch(request: Request, raw: unknown): Promise<NextRespons
     // recorded for the rest — an aborted request has no reader.
     if (request.signal.aborted) break;
 
-    const claim = claimPendingIfUnchanged(entry.id, entry.fingerprint);
-    if (!claim.ok) {
+    // Claim (frozen), send, settle the twins, write the receipt — the step the
+    // Approvals view takes for one draft too (email-approval.ts).
+    const settled = await approveQueuedDraft(entry, settings, request.signal);
+    // Claimed, then the tab went away before the first byte: the draft is back
+    // in the queue, and the rest of the batch is not attempted.
+    if (settled.kind === "aborted") break;
+    if (settled.kind === "gone" || settled.kind === "changed") {
       // A draft can be "gone" because an EARLIER entry in this very batch was
       // its identical twin and covered it, or because another surface decided
       // it while the card sat on screen. "No longer waiting" over all of those
@@ -510,7 +514,7 @@ async function approveBatch(request: Request, raw: unknown): Promise<NextRespons
       // it was, so it is asked, and the answer travels back with the row.
       // Never as a SEND, though: this request sent nothing of the kind.
       results.push(
-        claim.reason === "gone"
+        settled.kind === "gone"
           ? whatBecameOf(entry.id)
           : {
               id: entry.id,
@@ -522,69 +526,27 @@ async function approveBatch(request: Request, raw: unknown): Promise<NextRespons
       continue;
     }
 
-    const draft: PendingEmail = claim.draft;
-
-    // Claimed, but the tab went away in the moment between the claim and the
-    // first byte. Nothing has reached a mail server, so putting the draft back
-    // cannot duplicate anything — and NOT putting it back would delete a
-    // message the owner never got told about, because an abandoned request has
-    // no reader for the response that would have carried it.
-    //
-    // The window this closes is the safe one. An abort that lands once the send
-    // is already in flight is deliberately NOT recovered: from here "it failed"
-    // and "the server took it and the connection dropped before saying so" look
-    // identical, and requeueing the second one mails a stranger twice. Never
-    // sending twice is the invariant the single-draft path documents too.
-    if (request.signal.aborted) {
-      restorePending(draft);
-      break;
+    const draft = settled.draft;
+    if (settled.kind === "sent") {
+      // A twin on this very card was resolved by the send, so the next
+      // iteration answers it "duplicate", out of the failures.
+      results.push({ id: draft.id, ok: true, recipients: draft.to.length, ...(settled.messageId ? { messageId: settled.messageId } : {}) });
+      continue;
     }
-    // Only now, past the point where restorePending could put it back: a draft
-    // that goes back into the queue keeps its chat button, because it is still
-    // waiting and the owner can still answer it.
-    await retireChatPrompt(draft.id);
-
-    try {
-      const { messageId } = await sendMail(
-        smtp,
-        {
-          from: settings.address,
-          fromName: settings.fromName || "ClawBox",
-          to: draft.to,
-          subject: draft.subject,
-          text: draft.body,
-        },
-        { signal: request.signal },
-      );
-      // Same settlement the single-draft path makes, and it matters more here:
-      // the twin is usually ON THIS VERY CARD. The pair the owner met came from
-      // one request, so both rows say the same words to the same people and he
-      // cannot tell them apart — ticking both is one decision about one
-      // message, not two. Resolving here is what stops the next iteration of
-      // this loop from mailing it a second time; the entry is answered
-      // "duplicate" below, out of the failures.
-      for (const twin of resolveSent(draft)) await retireChatPrompt(twin.id);
-      results.push({ id: draft.id, ok: true, recipients: draft.to.length, ...(messageId ? { messageId } : {}) });
-    } catch (err) {
-      const kind = err instanceof SmtpError ? err.kind : "network";
-      const error = err instanceof SmtpError ? err.message : "Could not send the message.";
-      // Never the recipient, never the subject, never a line of the body: this
-      // log is the one part of an approved send that outlives the request.
-      console.error(`[email/pending] batch send failed: kind=${kind} host=${settings.smtpHost}`);
-      // One judgement, written to the receipt AND carried on the row — see the
-      // single-draft catch above for why the two must not be allowed to drift.
-      const ending = outcomeKindFor(err);
-      recordOutcome(draft, ending, { error });
-      results.push({
-        id: draft.id,
-        ok: false,
-        reason: "send_failed",
-        error,
-        kind,
-        ending,
-        draft: { to: draft.to, subject: draft.subject, body: draft.body },
-      });
-    }
+    // Never the recipient, never the subject, never a line of the body: this
+    // log is the one part of an approved send that outlives the request.
+    console.error(`[email/pending] batch send failed: kind=${settled.smtpKind} host=${settings.smtpHost}`);
+    // One judgement, written to the receipt AND carried on the row — see the
+    // single-draft catch above for why the two must not be allowed to drift.
+    results.push({
+      id: draft.id,
+      ok: false,
+      reason: "send_failed",
+      error: settled.error,
+      kind: settled.smtpKind,
+      ending: settled.ending,
+      draft: { to: draft.to, subject: draft.subject, body: draft.body },
+    });
   }
 
   const sent = results.filter((r) => r.ok).length;

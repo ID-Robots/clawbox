@@ -1,0 +1,257 @@
+// ── OpenClaw operator approvals, for the Approvals view ─────────────────────
+//
+// SERVER ONLY. src/lib/gateway-approvals.ts is imported by the browser chat,
+// so the socket lives here and only its pure readers are borrowed.
+//
+// THE HARNESS OWNS ALL OF IT, as it does for the chat card: nothing here keeps
+// a queue, a copy or an expiry. Read off the pinned core (2026.12.6):
+//
+//   * `openclaw approvals pending` is three calls, made in parallel with
+//     `operator.admin` — the scope its docs say complete enumeration needs:
+//     `exec.approval.list`, `plugin.approval.list` and `openclaw.approval.list`.
+//     Each answers a bare array of `{id, request, createdAtMs, expiresAtMs}`.
+//   * `openclaw approvals resolve <id> <decision>` is `approval.get {id}`, then
+//     `approval.resolve {id, kind, decision}` with the kind the record states.
+//     The resolve is first-answer-wins and answers `{applied, approval}` — the
+//     recorded outcome to every contender — and it DENIES a request whose kind
+//     or decision does not match the record (`forceMalformedDeny`), which is why
+//     the record is read and the decision checked against it first.
+//
+// THE SOCKET IS `gatewayWsCall`'s: the shared token, client `cli`/`cli`, no
+// device identity. The core empties the granted scopes of a deviceless connect
+// EXCEPT for a loopback `cli`/`cli` client on the shared secret with no browser
+// Origin (`shouldPreserveLocalCliSharedAuthScopes`), which is this one — the
+// same exemption the CLI itself rides — and `operator.admin` satisfies every
+// method's scope.
+//
+// Rows are read live on every call, so an approval answered in the chat card,
+// in Telegram or in the terminal is gone from the next list.
+//
+// No auth here: the route that calls these admits the owner's session only.
+
+import type { ApprovalAnswer, ApprovalChoice, ApprovalRow } from "@/lib/coding-decision-state";
+import { readApproval, type ApprovalDecision, type ApprovalKind } from "@/lib/gateway-approvals";
+import { getActiveHarness } from "@/lib/harness";
+import {
+  GatewayRpcError,
+  GatewayWsCallTimeoutError,
+  GatewayWsUnavailableError,
+  gatewayWsCall,
+  gatewayWsCallPayload,
+} from "@/lib/openclaw-gateway-ws";
+
+/** What `openclaw approvals pending` asks, per kind. */
+const LIST_METHODS: ReadonlyArray<readonly [ApprovalKind, string]> = [
+  ["exec", "exec.approval.list"],
+  ["plugin", "plugin.approval.list"],
+  ["system-agent", "openclaw.approval.list"],
+];
+
+/**
+ * The desktop polls the list. The gateway answers these from memory in
+ * milliseconds; one that has not answered in this long is not going to answer
+ * inside a poll either.
+ */
+const LIST_TIMEOUT_MS = 3_000;
+const ANSWER_TIMEOUT_MS = 10_000;
+const MAX_ID_CHARS = 512;
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function finite(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * The row id for an approval id, and back — the CLI's own display token.
+ *
+ * The core takes any well-formed Unicode as an approval id, and a row id is one
+ * token of printable characters. An id that is not plainly safe travels as
+ * `id64_<base64url of its UTF-16>`, as `openclaw approvals pending` prints it;
+ * `_` is outside the safe set, so a raw id that itself starts `id64_` is always
+ * encoded and a token can never be mistaken for one.
+ */
+const SAFE_ID_RE = /^[A-Za-z0-9._:][A-Za-z0-9._:-]{0,127}$/;
+const ID_TOKEN_PREFIX = "id64_";
+
+function rowIdOf(id: string): string {
+  return SAFE_ID_RE.test(id) ? id : `${ID_TOKEN_PREFIX}${Buffer.from(id, "utf16le").toString("base64url")}`;
+}
+
+function approvalIdOf(rowId: string): string | null {
+  if (!rowId.startsWith(ID_TOKEN_PREFIX)) return SAFE_ID_RE.test(rowId) ? rowId : null;
+  const token = rowId.slice(ID_TOKEN_PREFIX.length);
+  if (!/^[A-Za-z0-9_-]+$/.test(token)) return null;
+  const id = Buffer.from(token, "base64url").toString("utf16le");
+  // Only a token this module could have made: it re-encodes to itself.
+  return id && Buffer.from(id, "utf16le").toString("base64url") === token ? id : null;
+}
+
+/**
+ * One pending entry as a row, or null for one with no usable id or time — the
+ * entries the CLI's own reader skips.
+ *
+ * `action` is what the CLI's table summarises — the command for an exec
+ * request, the title and description otherwise — kept exactly as it will run,
+ * line breaks and all: the view shows it whole. `detail` is the command again
+ * with the facts the request carries.
+ */
+function rowOf(kind: ApprovalKind, raw: unknown): ApprovalRow | null {
+  const entry = asRecord(raw);
+  if (!entry) return null;
+  // Not trimmed: it is handed back to the gateway exactly as it came.
+  const id = typeof entry.id === "string" ? entry.id : "";
+  const createdAt = finite(entry.createdAtMs);
+  if (!id || createdAt === null) return null;
+  const request = asRecord(entry.request) ?? {};
+  const plan = asRecord(request.systemRunPlan);
+  const command = text(request.command) || text(plan?.commandText);
+  const title = text(request.title);
+  const description = text(request.description);
+  const headline = title && description ? `${title}: ${description}` : title || description;
+
+  const lines: string[] = [];
+  if (kind === "exec") {
+    if (command) lines.push(command);
+    if (text(request.warningText)) lines.push(`Warning: ${text(request.warningText)}`);
+  } else {
+    if (headline) lines.push(headline);
+    if (command) lines.push(`Command: ${command}`);
+  }
+  const facts: Array<[string, unknown]> = [
+    ["Folder", request.cwd ?? plan?.cwd],
+    ["Host", request.host],
+    ["Node", request.nodeId],
+    ["Plugin", request.pluginId],
+    ["Tool", request.toolName],
+    ["Session", request.sessionKey ?? plan?.sessionKey],
+  ];
+  for (const [label, value] of facts) if (text(value)) lines.push(`${label}: ${text(value)}`);
+
+  const what = kind === "exec" ? command || headline : headline || (command ? `Command: ${command}` : "");
+  return {
+    source: "openclaw-exec",
+    id: rowIdOf(id),
+    agent: text(request.agentId) || text(plan?.agentId) || "assistant",
+    action: what || `OpenClaw ${kind} approval`,
+    detail: lines.length ? lines.join("\n") : null,
+    createdAt,
+    expiresAt: finite(entry.expiresAtMs),
+  };
+}
+
+async function readPending(): Promise<ApprovalRow[]> {
+  if ((await getActiveHarness()) !== "openclaw") return [];
+  const lists = await Promise.all(
+    LIST_METHODS.map(async ([kind, method]) => {
+      const payload = await gatewayWsCallPayload(method, {}, { timeoutMs: LIST_TIMEOUT_MS });
+      // A list the gateway did not answer with is a box this could not ask —
+      // never reported as a box with nothing waiting.
+      if (!Array.isArray(payload)) throw new Error(`${method} did not answer with a list`);
+      return payload.map((entry) => rowOf(kind, entry)).filter((row): row is ApprovalRow => row !== null);
+    }),
+  );
+  return lists.flat().sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** The read in flight, shared by every caller that asks while it runs. */
+let inFlight: Promise<ApprovalRow[]> | null = null;
+
+/**
+ * The box-wide pending set — exec, plugin and system-agent approvals, the set
+ * `openclaw approvals pending` shows — newest first. Empty when OpenClaw is not
+ * the active harness; throws when the gateway cannot be asked.
+ */
+export function listOpenclawExecApprovals(): Promise<ApprovalRow[]> {
+  if (!inFlight) {
+    inFlight = readPending().finally(() => {
+      inFlight = null;
+    });
+  }
+  return inFlight;
+}
+
+function refused(status: number, code: string, error: string): ApprovalAnswer {
+  return { ok: false, status, code, error };
+}
+
+const ALREADY = (): ApprovalAnswer => ({ ok: true, already: true });
+
+/** The core's words for an id it holds no visible record of. */
+function isNotFound(err: unknown): boolean {
+  return err instanceof GatewayRpcError && /approval not found/i.test(err.message);
+}
+
+function gatewayRefusal(err: unknown, afterResolve: boolean): ApprovalAnswer {
+  if (err instanceof GatewayWsUnavailableError) {
+    return refused(503, "gateway_unavailable", "The OpenClaw gateway is not answering right now. Nothing was decided.");
+  }
+  if (err instanceof GatewayWsCallTimeoutError && afterResolve) {
+    // The resolve was sent; whether it landed is the gateway's to say, and the
+    // next list will.
+    return refused(504, "unconfirmed", "The OpenClaw gateway did not confirm the answer in time. Check the list again.");
+  }
+  if (err instanceof GatewayRpcError) return refused(502, "gateway_refused", err.message);
+  return refused(502, "gateway_failed", err instanceof Error ? err.message : "The OpenClaw gateway could not be asked.");
+}
+
+/**
+ * Answer one approval: approve → `allow-once` (never `allow-always`: a lasting
+ * grant is the chat card's or the terminal's to give), reject → `deny`.
+ *
+ * Refused, with nothing sent to the resolver, when the request does not offer
+ * `allow-once` — the core would otherwise record a deny for a malformed
+ * decision. Resolved, expired or unknown — answered somewhere else first —
+ * is `{ ok: true, already: true }`.
+ */
+export async function answerOpenclawExecApproval(rowId: string, choice: ApprovalChoice): Promise<ApprovalAnswer> {
+  const decision: ApprovalDecision | null = choice === "approve" ? "allow-once" : choice === "reject" ? "deny" : null;
+  if (!decision) return refused(400, "invalid_choice", "The answer must be approve or reject.");
+  const id = typeof rowId === "string" && rowId.length <= MAX_ID_CHARS ? approvalIdOf(rowId) : null;
+  if (!id) return refused(400, "invalid_id", "That is not an OpenClaw approval id.");
+  if ((await getActiveHarness()) !== "openclaw") {
+    return refused(409, "harness_inactive", "OpenClaw is not the active agent on this ClawBox, so it holds no approvals to answer.");
+  }
+
+  let record: Record<string, unknown> | null;
+  try {
+    const got = await gatewayWsCall("approval.get", { id }, { timeoutMs: ANSWER_TIMEOUT_MS });
+    record = asRecord(got.approval);
+  } catch (err) {
+    if (isNotFound(err)) return ALREADY();
+    return gatewayRefusal(err, false);
+  }
+  // `cancelled` is a terminal state the chat's reader does not name; any state
+  // but pending is an answer already given.
+  if (record && typeof record.status === "string" && record.status !== "pending") return ALREADY();
+  const card = readApproval(record);
+  if (!card) {
+    return refused(409, "unreadable", "ClawBox cannot read this approval request. Answer it in the chat or in Terminal.");
+  }
+  if (card.expiresAtMs <= Date.now()) return ALREADY();
+  // `deny` is accepted for every request; anything else only when offered.
+  if (decision !== "deny" && !card.decisions.includes(decision)) {
+    return refused(409, "decision_not_offered", "This request cannot be approved once from here. Answer it in the chat or in Terminal.");
+  }
+
+  let result: Record<string, unknown>;
+  try {
+    result = await gatewayWsCall("approval.resolve", { id, kind: card.kind, decision }, { timeoutMs: ANSWER_TIMEOUT_MS });
+  } catch (err) {
+    if (isNotFound(err)) return ALREADY();
+    return gatewayRefusal(err, true);
+  }
+  // First answer wins, and every contender is told the recorded outcome.
+  if (result.applied === true) return { ok: true, already: false };
+  const recorded = asRecord(result.approval);
+  if (result.applied === false && recorded && typeof recorded.status === "string" && recorded.status !== "pending") {
+    return ALREADY();
+  }
+  return refused(502, "no_decision_recorded", "The OpenClaw gateway did not record a decision. Check the list again.");
+}

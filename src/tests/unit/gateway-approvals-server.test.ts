@@ -1,0 +1,305 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WebSocketServer, type WebSocket } from "ws";
+import type { AddressInfo } from "node:net";
+
+/**
+ * The OpenClaw source of the Approvals view, against a fake gateway that
+ * speaks the pinned core's surface: the three list calls `openclaw approvals
+ * pending` makes, `approval.get`, and the first-answer-wins `approval.resolve`
+ * that denies a decision the record does not offer.
+ */
+
+// The shared token the socket reads, from a temp OpenClaw home: the real
+// reader, rather than a mock vitest can bypass for concurrent lazy imports.
+const TOKEN = "shared-token-0123456789abcdef0123456789";
+let openclawHome: string;
+const harness = vi.hoisted(() => ({ active: "openclaw" as "openclaw" | "hermes" }));
+vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => harness.active }));
+
+type Decision = "allow-once" | "allow-always" | "deny";
+interface FakeApproval {
+  id: string;
+  kind: "exec" | "plugin" | "system-agent";
+  status: "pending" | "allowed" | "denied" | "expired";
+  decision?: Decision;
+  request: Record<string, unknown>;
+  presentation: Record<string, unknown>;
+  createdAtMs: number;
+  expiresAtMs: number;
+}
+
+const NOW = Date.now();
+let approvals: FakeApproval[] = [];
+let seen: { method: string; params: Record<string, unknown> }[] = [];
+let connects: Record<string, unknown>[] = [];
+let server: WebSocketServer | null = null;
+let lib: typeof import("@/lib/gateway-approvals-server");
+
+function snapshot(a: FakeApproval) {
+  return {
+    id: a.id,
+    status: a.status,
+    ...(a.decision ? { decision: a.decision } : {}),
+    presentation: a.presentation,
+    createdAtMs: a.createdAtMs,
+    expiresAtMs: a.expiresAtMs,
+  };
+}
+
+const NOT_FOUND = { ok: false, error: { code: "INVALID_REQUEST", message: "approval not found" } };
+
+function answer(method: string, params: Record<string, unknown>): { ok: boolean; payload?: unknown; error?: unknown } {
+  const listOf = (kind: FakeApproval["kind"]) =>
+    approvals
+      .filter((a) => a.kind === kind && a.status === "pending")
+      .map((a) => ({ id: a.id, request: a.request, createdAtMs: a.createdAtMs, expiresAtMs: a.expiresAtMs, approvalKind: kind }));
+  if (method === "exec.approval.list") return { ok: true, payload: listOf("exec") };
+  if (method === "plugin.approval.list") return { ok: true, payload: listOf("plugin") };
+  if (method === "openclaw.approval.list") return { ok: true, payload: listOf("system-agent") };
+  const found = approvals.find((a) => a.id === params.id);
+  if (method === "approval.get") return found ? { ok: true, payload: { approval: snapshot(found) } } : NOT_FOUND;
+  if (method === "approval.resolve") {
+    if (!found) return NOT_FOUND;
+    if (found.status !== "pending") return { ok: true, payload: { applied: false, approval: snapshot(found) } };
+    const decision = params.decision as Decision;
+    const offered = decision === "deny" || (found.presentation.allowedDecisions as Decision[]).includes(decision);
+    // The core's own rule: a kind or decision that does not match is a deny.
+    const malformed = params.kind !== found.presentation.kind || !offered;
+    found.status = malformed || decision === "deny" ? "denied" : "allowed";
+    found.decision = malformed ? "deny" : decision;
+    return { ok: true, payload: { applied: true, approval: snapshot(found) } };
+  }
+  return { ok: false, error: { code: "INVALID_REQUEST", message: `unknown method ${method}` } };
+}
+
+async function fakeGateway(): Promise<number> {
+  server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  await new Promise<void>((r) => server!.once("listening", () => r()));
+  server.on("connection", (ws: WebSocket) => {
+    ws.send(JSON.stringify({ type: "event", event: "connect.challenge", payload: { nonce: "n", ts: Date.now() } }));
+    ws.on("message", (raw) => {
+      const f = JSON.parse(raw.toString());
+      if (f.method === "connect") {
+        connects.push(f.params);
+        ws.send(JSON.stringify({ type: "res", id: f.id, ok: true, payload: { type: "hello-ok", protocol: 4 } }));
+        return;
+      }
+      seen.push({ method: f.method, params: f.params ?? {} });
+      const r = answer(f.method, f.params ?? {});
+      ws.send(JSON.stringify(r.ok ? { type: "res", id: f.id, ok: true, payload: r.payload } : { type: "res", id: f.id, ok: false, error: r.error }));
+    });
+  });
+  return (server.address() as AddressInfo).port;
+}
+
+async function load(port: number) {
+  vi.stubEnv("GATEWAY_PORT", String(port));
+  vi.stubEnv("CLAWBOX_OPENCLAW_HOME", openclawHome);
+  vi.resetModules();
+  lib = await import("@/lib/gateway-approvals-server");
+}
+
+function execApproval(id: string, over: Partial<FakeApproval> = {}): FakeApproval {
+  return {
+    id,
+    kind: "exec",
+    status: "pending",
+    request: {
+      command: "rm -rf build &&\n  make install",
+      cwd: "/opt/project",
+      host: "gateway",
+      agentId: "main",
+      sessionKey: "agent:main:main",
+    },
+    presentation: {
+      kind: "exec",
+      commandText: "rm -rf build &&\n  make install",
+      allowedDecisions: ["allow-once", "allow-always", "deny"],
+      host: "gateway",
+      agentId: "main",
+    },
+    createdAtMs: NOW - 60_000,
+    expiresAtMs: NOW + 30 * 60_000,
+    ...over,
+  };
+}
+
+function pluginApproval(id: string): FakeApproval {
+  return {
+    id,
+    kind: "plugin",
+    status: "pending",
+    request: { title: "Post to the team channel", description: "Send the weekly summary", pluginId: "slack", toolName: "post" },
+    presentation: {
+      kind: "plugin",
+      title: "Post to the team channel",
+      description: "Send the weekly summary",
+      allowedDecisions: ["allow-once", "deny"],
+    },
+    createdAtMs: NOW - 10_000,
+    expiresAtMs: NOW + 60_000,
+  };
+}
+
+beforeEach(async () => {
+  openclawHome = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-approvals-openclaw-"));
+  fs.writeFileSync(path.join(openclawHome, "openclaw.json"), JSON.stringify({ gateway: { auth: { token: TOKEN } } }));
+  harness.active = "openclaw";
+  approvals = [execApproval("exec-1"), pluginApproval("plugin-1")];
+  seen = [];
+  connects = [];
+  await load(await fakeGateway());
+});
+
+afterEach(async () => {
+  await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
+  server = null;
+  vi.unstubAllEnvs();
+  fs.rmSync(openclawHome, { recursive: true, force: true });
+});
+
+describe("listOpenclawExecApprovals", () => {
+  it("lists the box-wide pending set as rows, newest first", async () => {
+    const rows = await lib.listOpenclawExecApprovals();
+    expect(rows).toEqual([
+      {
+        source: "openclaw-exec",
+        id: "plugin-1",
+        // No agent on the request: the assistant's.
+        agent: "assistant",
+        action: "Post to the team channel: Send the weekly summary",
+        detail: "Post to the team channel: Send the weekly summary\nPlugin: slack\nTool: post",
+        createdAt: NOW - 10_000,
+        expiresAt: NOW + 60_000,
+      },
+      {
+        source: "openclaw-exec",
+        id: "exec-1",
+        agent: "main",
+        // Exactly what will run, line breaks and all — never collapsed.
+        action: "rm -rf build &&\n  make install",
+        detail: "rm -rf build &&\n  make install\nFolder: /opt/project\nHost: gateway\nSession: agent:main:main",
+        createdAt: NOW - 60_000,
+        expiresAt: NOW + 30 * 60_000,
+      },
+    ]);
+  });
+
+  it("asks what `openclaw approvals pending` asks, on the shared token with operator.admin and no device", async () => {
+    await lib.listOpenclawExecApprovals();
+    expect(seen.map((s) => s.method).sort()).toEqual(["exec.approval.list", "openclaw.approval.list", "plugin.approval.list"]);
+    for (const call of seen) expect(call.params).toEqual({});
+    for (const connect of connects) {
+      expect(connect.client).toMatchObject({ id: "cli", mode: "cli" });
+      expect(connect.scopes).toContain("operator.admin");
+      expect(connect.auth).toEqual({ token: TOKEN });
+      expect(connect).not.toHaveProperty("device");
+    }
+  });
+
+  it("is empty when OpenClaw is not the active harness, without asking any gateway", async () => {
+    harness.active = "hermes";
+    expect(await lib.listOpenclawExecApprovals()).toEqual([]);
+    expect(connects).toEqual([]);
+  });
+
+  it("throws when the gateway cannot be asked, rather than reporting nothing waiting", async () => {
+    await new Promise<void>((r) => server!.close(() => r()));
+    server = null;
+    await expect(lib.listOpenclawExecApprovals()).rejects.toThrow();
+  });
+});
+
+describe("answerOpenclawExecApproval", () => {
+  it("approves once — allow-once, never allow-always — with the kind the record states", async () => {
+    expect(await lib.answerOpenclawExecApproval("exec-1", "approve")).toEqual({ ok: true, already: false });
+    expect(seen.map((s) => s.method)).toEqual(["approval.get", "approval.resolve"]);
+    expect(seen[1].params).toEqual({ id: "exec-1", kind: "exec", decision: "allow-once" });
+    expect(approvals[0]).toMatchObject({ status: "allowed", decision: "allow-once" });
+    // Gone from the next list: the gateway's set is the only list there is.
+    expect((await lib.listOpenclawExecApprovals()).map((row) => row.id)).toEqual(["plugin-1"]);
+  });
+
+  it("rejects as deny", async () => {
+    expect(await lib.answerOpenclawExecApproval("plugin-1", "reject")).toEqual({ ok: true, already: false });
+    expect(seen[1].params).toEqual({ id: "plugin-1", kind: "plugin", decision: "deny" });
+    expect(approvals[1]).toMatchObject({ status: "denied", decision: "deny" });
+  });
+
+  it("answers already:true for an approval resolved elsewhere, and resolves nothing", async () => {
+    approvals[0].status = "allowed";
+    approvals[0].decision = "allow-always";
+    expect(await lib.answerOpenclawExecApproval("exec-1", "reject")).toEqual({ ok: true, already: true });
+    expect(seen.map((s) => s.method)).toEqual(["approval.get"]);
+    expect(approvals[0]).toMatchObject({ status: "allowed", decision: "allow-always" });
+  });
+
+  it("answers already:true when another surface wins between the read and the resolve", async () => {
+    const real = answer;
+    let raced = false;
+    // The terminal resolves it the moment this side has read it as pending.
+    server!.removeAllListeners("connection");
+    server!.on("connection", (ws: WebSocket) => {
+      ws.send(JSON.stringify({ type: "event", event: "connect.challenge", payload: { nonce: "n", ts: Date.now() } }));
+      ws.on("message", (raw) => {
+        const f = JSON.parse(raw.toString());
+        if (f.method === "connect") {
+          ws.send(JSON.stringify({ type: "res", id: f.id, ok: true, payload: { type: "hello-ok", protocol: 4 } }));
+          return;
+        }
+        seen.push({ method: f.method, params: f.params ?? {} });
+        if (f.method === "approval.resolve" && !raced) {
+          raced = true;
+          approvals[0].status = "denied";
+          approvals[0].decision = "deny";
+        }
+        const r = real(f.method, f.params ?? {});
+        ws.send(JSON.stringify({ type: "res", id: f.id, ok: r.ok, payload: r.payload, error: r.error }));
+      });
+    });
+    expect(await lib.answerOpenclawExecApproval("exec-1", "approve")).toEqual({ ok: true, already: true });
+    expect(approvals[0]).toMatchObject({ status: "denied", decision: "deny" });
+  });
+
+  it("answers already:true for an id the gateway no longer holds, and for one past its expiry", async () => {
+    expect(await lib.answerOpenclawExecApproval("exec-gone", "approve")).toEqual({ ok: true, already: true });
+    approvals[0].expiresAtMs = Date.now() - 1;
+    expect(await lib.answerOpenclawExecApproval("exec-1", "approve")).toEqual({ ok: true, already: true });
+    expect(seen.map((s) => s.method)).toEqual(["approval.get", "approval.get"]);
+    expect(approvals[0].status).toBe("pending");
+  });
+
+  it("refuses an approve the request does not offer, instead of letting the core record a deny", async () => {
+    approvals[0].presentation.allowedDecisions = ["deny"];
+    const refused = await lib.answerOpenclawExecApproval("exec-1", "approve");
+    expect(refused).toMatchObject({ ok: false, status: 409, code: "decision_not_offered" });
+    expect(seen.map((s) => s.method)).toEqual(["approval.get"]);
+    expect(approvals[0].status).toBe("pending");
+    // Rejecting it still works.
+    expect(await lib.answerOpenclawExecApproval("exec-1", "reject")).toEqual({ ok: true, already: false });
+  });
+
+  it("carries an approval id that is not one printable token as the CLI's id64_ token, and answers it", async () => {
+    approvals = [execApproval("exec 1 raw")];
+    const [row] = await lib.listOpenclawExecApprovals();
+    expect(row.id).toBe(`id64_${Buffer.from("exec 1 raw", "utf16le").toString("base64url")}`);
+    expect(await lib.answerOpenclawExecApproval(row.id, "approve")).toEqual({ ok: true, already: false });
+    expect(seen.at(-1)?.params).toEqual({ id: "exec 1 raw", kind: "exec", decision: "allow-once" });
+    // A token that does not round-trip, or an unsafe raw id, is refused unasked.
+    seen = [];
+    for (const bad of ["id64_!!", "has space"]) {
+      expect(await lib.answerOpenclawExecApproval(bad, "approve")).toMatchObject({ ok: false, status: 400, code: "invalid_id" });
+    }
+    expect(seen).toEqual([]);
+  });
+
+  it("refuses when OpenClaw is not the active harness, or the answer is not approve/reject", async () => {
+    expect(await lib.answerOpenclawExecApproval("exec-1", "maybe" as never)).toMatchObject({ ok: false, status: 400 });
+    harness.active = "hermes";
+    expect(await lib.answerOpenclawExecApproval("exec-1", "approve")).toMatchObject({ ok: false, status: 409, code: "harness_inactive" });
+    expect(connects).toEqual([]);
+  });
+});
