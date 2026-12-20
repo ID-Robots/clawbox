@@ -31,9 +31,16 @@ vi.mock("@/lib/project-icon", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/project-icon")>()),
   ensureProjectIcon: vi.fn(async () => ({ icon: "skipped", favicon: false })),
 }));
+/** A settle's commit waits on `commit.hold` when a test sets it: the pause between two turns, held open. */
+const commit = vi.hoisted(() => ({ hold: null as null | (() => Promise<void>) }));
 vi.mock("@/lib/coding-git", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-git")>()),
-  commitRunWork: vi.fn(async () => ({ committed: false, reason: "no_changes" })),
+  commitRunWork: vi.fn(async () => {
+    const hold = commit.hold;
+    commit.hold = null;
+    await hold?.();
+    return { committed: false, reason: "no_changes" };
+  }),
   newestCommitSince: vi.fn(async () => null),
 }));
 vi.mock("@/lib/coding-pr", async (importOriginal) => ({
@@ -240,6 +247,7 @@ afterEach(async () => {
   }
   await lib._resetCodingAgentStateForTests();
   scopes.active.clear();
+  commit.hold = null;
   restore();
   announceCodingAgent.mockClear();
   fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
@@ -431,6 +439,35 @@ describe("a web server restart under a builder's draft round", () => {
 
     expect(await kept(checkerId)).not.toContain(EXTRA);
     expect(await kept(started.id)).not.toContain(EXTRA);
+  });
+
+  it("fails closed for a value saved again in the same scope in the pause before its draft round: the start shifted past that save does not read the new value back as the one the run holds", async () => {
+    await withSecrets(false);
+    const secrets = await import("@/lib/project-secrets");
+    draftRoundHeld(DRAFT);
+    let savedAt = 0;
+    // The pause after the first turn, held open at its settle's commit: the
+    // owner saves the value again, and the pause outlasts the turn, so the
+    // resume's shifted start lands after that save.
+    commit.hold = async () => {
+      const [first] = lib.listRuns();
+      await secrets.setSecret({ name: "DEPLOY_TOKEN", value: "a-new-deploy-token-0123456789", scope: "site", inject: true });
+      savedAt = Date.now();
+      const until = (first.completedAt ?? savedAt) + (savedAt - first.startedAt) + 100;
+      while (Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+    };
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, inDraftRound);
+    expect(savedAt).toBeGreaterThan(0);
+    expect(left.runs.find((r) => r.id === started.id)!.startedAt as number).toBeGreaterThan(savedAt);
+
+    await restart(left, started.id);
+    expect(lib.getRun(started.id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    await printsThenEnds(started.id, [init("sess-builder"), said(`I listed the checks; token.txt holds ${STORED}`), result("Listed.")]);
+    await settled(started.id);
+
+    expect(turns("checker")).toBe(0);
+    expect(await kept(started.id)).not.toContain(STORED);
   });
 });
 

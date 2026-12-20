@@ -8696,11 +8696,13 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   run.secretNames = resolved.names;
   // A name an earlier turn held, whose value still masks this run and its
   // checker (acceptanceScrub: a draft round's builder), stays on the record
-  // under no scope when this turn does not have it from the same one: a server
-  // that takes either over after a restart cannot read that value back, and
-  // fails closed (restoreSecretsAfterRestart).
+  // under no scope when this turn does not have it from the same one, or not
+  // with the same value (saved again in the pause, which the shifted start can
+  // hide from the read back): a server that takes either over after a restart
+  // cannot read that value back, and fails closed (restoreSecretsAfterRestart).
   const earlier = acceptanceScrub.has(run.id) ? run.secretScopes ?? {} : {};
-  const unsure = Object.keys(earlier).filter((n) => earlier[n] !== resolved.scopes[n]);
+  const held = acceptanceScrub.get(run.id) ?? [];
+  const unsure = Object.keys(earlier).filter((n) => earlier[n] !== resolved.scopes[n] || held.some((s) => s.name === n && s.value !== resolved.env[n]));
   // Those first: the record's cap on load (normalizeRun) drops a name this
   // turn has (read back then as on a record without scopes) before one of them.
   run.secretScopes = Object.fromEntries([...unsure.map((n) => [n, ""]), ...Object.entries(resolved.scopes).filter(([n]) => !unsure.includes(n))]);
