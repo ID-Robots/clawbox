@@ -176,6 +176,26 @@ describe("the Machines card", () => {
     await waitFor(() => expect(onMachines).toHaveBeenLastCalledWith(["build-1", "cloud-1"]));
   });
 
+  it("offers Try again after a first read that failed, keeps the card locked until a read works, and unlocks it then", async () => {
+    listStatus = 500;
+    render(<CodingAgentMachinesCard />);
+    expect(await screen.findByTestId("coding-agent-machines-error")).toHaveTextContent(t("codingAgent.machines.loadFailed"));
+    // Never an empty list, and nothing to add to it, while the list is not known.
+    expect(screen.queryByTestId("coding-agent-machines-empty")).toBeNull();
+    expect(screen.getByTestId("coding-agent-machines-add-ssh")).toBeDisabled();
+    // Still failing: still locked, still offered.
+    fireEvent.click(screen.getByTestId("coding-agent-machines-retry"));
+    await waitFor(() => expect(calls.filter((c) => c.url === "/setup-api/coding-agent/machines" && c.method === "GET")).toHaveLength(2));
+    expect(await screen.findByTestId("coding-agent-machines-retry")).toBeInTheDocument();
+    expect(screen.getByTestId("coding-agent-machines-add-ssh")).toBeDisabled();
+    listStatus = 200;
+    fireEvent.click(screen.getByTestId("coding-agent-machines-retry"));
+    expect(await row("build-1")).toBeInTheDocument();
+    expect(screen.getByTestId("coding-agent-machines-add-ssh")).toBeEnabled();
+    expect(screen.queryByTestId("coding-agent-machines-retry")).toBeNull();
+    expect(screen.queryByTestId("coding-agent-machines-error")).toBeNull();
+  });
+
   it("says when there are none, and draws nothing at all where the route is not this session's (403) or not there (404)", async () => {
     machines = [];
     const view = render(<CodingAgentMachinesCard />);

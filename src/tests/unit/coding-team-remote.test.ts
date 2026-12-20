@@ -211,8 +211,22 @@ afterEach(() => {
 describe("a worker on a coding machine", () => {
   it("gets its worktree's branch sent there, and its commits brought back onto it before the unchanged merge", async () => {
     outcomes = [{ summary: PLAN }, { summary: "index done" }, { summary: "app done" }];
-    closes = [{ reached: true, commits: 2, detail: null }, { reached: true, commits: 1, detail: null }];
+    closes = [{ reached: true, commits: 1, detail: null }];
+    // The first bring-back is held until the test lets it finish: nothing is merged before it has.
+    let letClose!: () => void;
+    const closeGate = new Promise<void>((resolve) => {
+      letClose = resolve;
+    });
+    remote.closeCheckout.mockImplementationOnce(async () => {
+      await closeGate;
+      return { reached: true, commits: 2, detail: null };
+    });
     const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    for (let i = 0; i < 500 && remote.closeCheckout.mock.calls.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(remote.closeCheckout).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(plumbing.mergeWorkerBranch).not.toHaveBeenCalled();
+    letClose();
     const done = await finished(board.id);
     expect(done.status).toBe("done");
     // Sent first, with the worktree the team made.
@@ -290,7 +304,7 @@ describe("a machine lost under a worker", () => {
     // Three attempts, two of them lost machines: one counted try, accepted.
     const t1 = done.tasks[0];
     expect(t1.attempts).toBe(3);
-    expect(t1.machineLoss).toEqual({ machines: [BUILD.id, SPARE.id], branch: null });
+    expect(t1.machineLoss).toEqual({ machines: [BUILD.id, SPARE.id], branch: null, notedAt: expect.any(Number) });
     const { countedAttempts } = await import("@/lib/coding-team-board");
     expect(countedAttempts(t1)).toBe(1);
     expect(t1.review?.verdict).toBe("accepted");
@@ -440,6 +454,27 @@ describe("Remote machines off (the owner's switch)", () => {
   });
 });
 
+describe("Remote machines switched off while a checkout travels", () => {
+  it("starts the run on the box with no note, and gives the checkout there back", async () => {
+    outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];
+    remote.sendCheckout.mockImplementation(async () => {
+      // The owner's switch goes off while the branch is on its way.
+      runner.getMachinesEnabled.mockResolvedValue(false);
+      return { ok: true, name: "sent" };
+    });
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(remote.sendCheckout).toHaveBeenCalledTimes(1);
+    expect(remote.closeCheckout).toHaveBeenCalledWith(expect.objectContaining({ machine: BUILD, bringBack: false, checkout: expect.objectContaining({ path: `${PROJECT}/.clawbox/worktrees/t1-1` }) }));
+    expect(workers().every((s) => !("machine" in s))).toBe(true);
+    for (const ref of done.runs.filter((r) => r.role === "worker")) {
+      expect(ref).not.toHaveProperty("machine");
+      expect(ref).not.toHaveProperty("placementNote");
+    }
+  });
+});
+
 describe("a run that cannot be sent", () => {
   it("stays on the box as not_remote_capable when its credential cannot travel — nothing is acquired or sent", async () => {
     runner.remoteCapableRole.mockResolvedValue(false);
@@ -496,6 +531,37 @@ describe("a reviewer on a coding machine", () => {
     expect(done.tasks.map((t) => t.review?.verdict)).toEqual(["accepted", "accepted"]);
   });
 
+  it("keeps the review's workspace there until the reviewer has answered", async () => {
+    runner.getRolePlacement.mockResolvedValue({ worker: "local", reviewer: "auto" });
+    outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];
+    // The first review's answer is held until the test lets it settle.
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    let waiting = false;
+    const settle = runner.waitForRun.getMockImplementation()!;
+    runner.waitForRun.mockImplementation(async (id: string) => {
+      const run = runs.get(id);
+      const role = run?.team as { role?: string; taskId?: string } | null | undefined;
+      if (run?.status === "running" && role?.role === "reviewer" && role.taskId === "t1") {
+        waiting = true;
+        await answered;
+      }
+      return settle(id);
+    });
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    for (let i = 0; i < 500 && !waiting; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(waiting).toBe(true);
+    for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 10));
+    const reviewCloses = () => remote.closeCheckout.mock.calls.filter((c) => (c[0] as { checkout: { path: string } }).checkout.path.endsWith("/review-t1-1"));
+    expect(reviewCloses()).toEqual([]);
+    answer();
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(reviewCloses()).toHaveLength(1);
+  });
+
   it("does a review the restart interrupted again on the box when its machine was lost", async () => {
     runner.getRolePlacement.mockResolvedValue({ worker: "local", reviewer: "auto" });
     const { createBoard, postTask, saveBoard } = await import("@/lib/coding-team-board");
@@ -527,6 +593,41 @@ describe("a reviewer on a coding machine", () => {
     expect(remote.sendCheckout).not.toHaveBeenCalled();
     expect(done.runs.find((r) => r.role === "reviewer" && r.id !== "run-00000003")?.placementNote).toBe("machine_lost");
     expect(done.tasks[0].review?.verdict).toBe("accepted");
+  });
+
+  it("checks a task again on the box when the restart interrupted its checker and the checker's machine was lost", async () => {
+    runner.getRolePlacement.mockResolvedValue({ worker: "local", reviewer: "auto" });
+    const { createBoard, postTask, saveBoard } = await import("@/lib/coding-team-board");
+    const { newRunAcceptance } = await import("@/lib/coding-acceptance");
+    const dir = path.join(root, "site");
+    fs.mkdirSync(dir, { recursive: true });
+    const b = createBoard({ goal: "Build it", projectId: null, directory: dir, source: "owner" }, { kind: "owner" });
+    // No reviewer per task: a task with checks gets a CHECKER.
+    b.shape = { parallelism: 1, review: "none", rationale: "" };
+    const t1 = postTask(b, { kind: "planner" }, { task_description: "Scaffold index.html", files_hint: ["index.html"] });
+    b.status = "working";
+    b.branch = `clawbox/${b.id}`;
+    b.base = "main";
+    Object.assign(t1, {
+      status: "complete", result: "index done", attempts: 1, worktree: null, branch: null, assigned_to: "run-00000002", reviewRunId: "run-00000003",
+      acceptance: newRunAcceptance(3, [{ id: "c1", text: "index.html has a <title>", evidence: "file", origin: "agent" }]),
+    });
+    b.plannerRunId = "run-00000001";
+    b.runs.push({ id: "run-00000001", role: "planner", taskId: null }, { id: "run-00000002", role: "worker", taskId: "t1" }, { id: "run-00000003", role: "reviewer", taskId: "t1", machine: BUILD.name });
+    saveBoard(b);
+    seq = 3;
+    runs.set("run-00000001", { id: "run-00000001", status: "completed", summary: PLAN, directory: dir });
+    runs.set("run-00000002", { id: "run-00000002", status: "completed", summary: "index done", directory: dir, filesTouched: ["index.html"], permissionDenials: 0, deniedActions: [] });
+    runs.set("run-00000003", { id: "run-00000003", status: "failed", exitCode: 255, error: "Connection to 203.0.113.7 closed by remote host.", machine: BUILD, directory: dir });
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    await finished(b.id);
+    expect(remote.closeCheckout).toHaveBeenCalledWith(expect.objectContaining({ machine: BUILD, bringBack: false, runIds: ["run-00000003"] }));
+    // A fresh checker on the box — the lost one's silence is never taken for "nothing to check".
+    const checkers = starts.filter((s) => (s.team as { role?: string }).role === "reviewer");
+    expect(checkers).toHaveLength(1);
+    expect(checkers[0]).not.toHaveProperty("machine");
+    expect(remote.sendCheckout).not.toHaveBeenCalled();
   });
 
   it("never starts for a task held while its checkout was being sent, and gives the checkout back", async () => {

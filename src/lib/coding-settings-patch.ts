@@ -65,7 +65,6 @@ import {
   setEffort,
   setGenerateMedia,
   setHistoryRetention,
-  setMachinesEnabled,
   setMaxParallelRuns,
   setPrBodyIncludesTask,
   setProjectReviewRounds,
@@ -75,7 +74,7 @@ import {
   setAcceptanceMinFiles,
   setReviewRounds,
   setRoleModels,
-  setRolePlacement,
+  setMachineSettings,
   setTeamDynamic,
   setTeamsAtOnce,
   setTeamsPerProject,
@@ -560,16 +559,22 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     console.error(`[coding-agent] team role models set ${by}: ${JSON.stringify(saved)}`);
     changed.push("roleModels");
   }
-  if ("machinesEnabled" in patch) {
-    const saved = await setMachinesEnabled(patch.machinesEnabled);
-    console.error(`[coding-agent] remote machines switched ${saved ? "on" : "off"} ${by}`);
-    changed.push("machinesEnabled");
-  }
-  if ("rolePlacement" in patch) {
-    await setRolePlacement(patch.rolePlacement);
-    // Not the names: a machine's name is the owner's.
-    console.error(`[coding-agent] where the team's workers and reviewers run was changed ${by}`);
-    changed.push("rolePlacement");
+  // The switch and the placement in one write, the placement checked first:
+  // one refused changes neither (coding-agent.ts setMachineSettings).
+  if ("machinesEnabled" in patch || "rolePlacement" in patch) {
+    const saved = await setMachineSettings({
+      ...("machinesEnabled" in patch ? { enabled: patch.machinesEnabled } : {}),
+      ...("rolePlacement" in patch ? { placement: patch.rolePlacement } : {}),
+    });
+    if ("machinesEnabled" in patch) {
+      console.error(`[coding-agent] remote machines switched ${saved.enabled ? "on" : "off"} ${by}`);
+      changed.push("machinesEnabled");
+    }
+    if ("rolePlacement" in patch) {
+      // Not the names: a machine's name is the owner's.
+      console.error(`[coding-agent] where the team's workers and reviewers run was changed ${by}`);
+      changed.push("rolePlacement");
+    }
   }
   if ("reviewPass" in patch) {
     const saved = await setReviewPass(patch.reviewPass);

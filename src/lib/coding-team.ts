@@ -208,6 +208,7 @@ import {
   isSettledTeamStatus,
   listBoards,
   loadBoard,
+  machineLossNotes,
   TEAM_DIR,
   MAX_DIGEST_CHARS,
   MAX_FINAL_FIX_ROUNDS,
@@ -641,7 +642,15 @@ async function sendToMachine(board: TeamBoard, role: PlacedRole, placed: TeamPla
   const onBox = (note: PlacementNote): TeamPlacement => ({ machine: null, note, release: placed.release });
   if (!checkout || board.inputs?.length || !(await remoteCapableRole(role).catch(() => false))) return onBox("not_remote_capable");
   const sent = await sendCheckout({ machine: placed.machine, teamId: board.id, checkout }).catch((): { ok: false; note: PlacementNote } => ({ ok: false, note: "machine_lost" }));
-  return sent.ok ? placed : onBox(sent.note);
+  if (!sent.ok) return onBox(sent.note);
+  // The owner may have switched Remote machines off while the checkout
+  // travelled: off means nothing starts on a machine — the checkout there goes
+  // back, and the run starts on the box, the start it always was.
+  if (!(await getMachinesEnabled().catch(() => false))) {
+    await closeOnMachine(board, placed.machine, checkout, { bringBack: false });
+    return { machine: null, note: null, release: placed.release };
+  }
+  return placed;
 }
 
 /** The end of a run's checkout on its machine (coding-machines-remote.ts closeCheckout); never throws. */
@@ -3565,7 +3574,9 @@ async function adoptReview(team: LiveTeam, task: TeamTask, source: CodingRunSour
     if (checkerMode) {
       // A team checker's answer is its checks alone: what it found decides,
       // and an answer with none is "not checked" — never a second checker.
-      if (settled) {
+      // One whose machine was lost under it said nothing: it is checked again,
+      // on the box, below — as on the live path (`reviewIn`).
+      if (settled && !machineLost) {
         const ruled = await judgeChecks(team, task.task_id, { text: said, runId: settled.id }, null, { inPlace: !board.branch, workerRunId: workerRunOf(board, task.task_id), mode });
         if (team.stopRequested) return false;
         if (!underReview(board, task.task_id)) return true;
@@ -4938,7 +4949,8 @@ function holdDependents(team: LiveTeam, delivered: Delivered): void {
   for (const waiting of board.tasks) {
     if (waiting.status !== "pending" || !waiting.depends_on.includes(reopened.id) || !waiting.machineLoss?.branch) continue;
     waiting.machineLoss = { ...waiting.machineLoss, branch: null };
-    if (waiting.review) waiting.review = { ...waiting.review, notes: `The coding machine the previous worker ran on was lost mid-run, and ${reopened.id}, which that attempt was built on, has been reopened since. Start the task afresh.` };
+    // The loss's part of the notes is rewritten; a review before it that still applies is kept (machineLossNotes).
+    if (waiting.review) waiting.review = { ...waiting.review, notes: machineLossNotes(`The coding machine the previous worker ran on was lost mid-run, and ${reopened.id}, which that attempt was built on, has been reopened since. Start the task afresh.`, waiting.machineLoss.lastReview) };
     saveBoard(board);
   }
   for (const dependent of startedDependents(board, reopened.id)) {

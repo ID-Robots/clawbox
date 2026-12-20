@@ -3542,10 +3542,41 @@ export async function checkRolePlacementPatch(patch: unknown): Promise<string | 
 }
 
 export async function setRolePlacement(patch: unknown): Promise<RolePlacement> {
-  const next = applyRolePlacementPatch(await getRolePlacement(), patch, await placeableMachineNames());
-  if (!next.ok) throw new CodingAgentError("invalid", next.error);
-  await configSet(CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY, next.value);
-  return next.value;
+  return (await setMachineSettings({ placement: patch })).placement!;
+}
+
+/** The machine settings' writes, one after another (every route's module shares it, like the runs). */
+const machineSettingsTurn = processStore<{ chain: Promise<unknown> }>("coding-agent-machine-settings", () => ({ chain: Promise.resolve() }));
+
+/**
+ * The Remote machines switch and/or where a team's workers and reviewers run,
+ * in ONE config write after the placement was checked: a placement refused (a
+ * machine removed meanwhile, a list that could not be read) leaves the switch
+ * as it was. Each call reads, checks and writes in its turn, so two edits of
+ * different roles never write back the other's stale half.
+ */
+export function setMachineSettings(input: { enabled?: unknown; placement?: unknown }): Promise<{ enabled?: boolean; placement?: RolePlacement }> {
+  const work = async () => {
+    const entries: Record<string, unknown> = {};
+    const saved: { enabled?: boolean; placement?: RolePlacement } = {};
+    if ("enabled" in input) {
+      if (typeof input.enabled !== "boolean") throw new CodingAgentError("invalid", "The remote machines switch must be true or false.");
+      entries[CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY] = input.enabled;
+      saved.enabled = input.enabled;
+    }
+    if ("placement" in input) {
+      const next = applyRolePlacementPatch(await getRolePlacement(), input.placement, await placeableMachineNames());
+      if (!next.ok) throw new CodingAgentError("invalid", next.error);
+      entries[CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY] = next.value;
+      saved.placement = next.value;
+    }
+    if (Object.keys(entries).length > 0) await configSetMany(entries);
+    return saved;
+  };
+  const turn = machineSettingsTurn;
+  const next = turn.chain.then(work, work);
+  turn.chain = next.then(() => undefined, () => undefined);
+  return next;
 }
 
 /**
@@ -7866,7 +7897,9 @@ const FILE_TOOLS = ["Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep"] as 
 // coding-machines-ledger.json is the cloud budget's ledger
 // (src/lib/coding-machines-budget.ts): it also keeps the pinned host keys of
 // the EC2 instances the box started, so no run may write it before it exists.
-const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME, MACHINES_FILE_NAME, "coding-machines-ledger.json"];
+// coding-machines-kept.json names the instances that keep work not brought
+// back (coding-machines-ec2.ts): a run that emptied it would let the sweep end one.
+const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME, MACHINES_FILE_NAME, "coding-machines-ledger.json", "coding-machines-kept.json"];
 
 /**
  * Entries of the harness's state directories (`HARNESS_STATE_SUBTREES`) that
@@ -14860,10 +14893,13 @@ async function continueOnAnotherAccount(
   if (run.status !== "running" || live.has(run.id)) return;
 
   // A run on a coding machine whose process the BOX ended (a swap's move, the
-  // owner's test limit): its ssh is gone, its harness there may not be. Never a
-  // second one in that workspace — it ends as a machine lost, and its team ends
-  // what is left of it there, brings its work back and offers it again.
-  if (run.machine && (state.accountMove || state.simulatedLimit)) {
+  // owner's test limit), or whose ssh itself was lost (REMOTE_LOST_EXIT) after
+  // its harness said it was refused or limited: its ssh is gone, its harness
+  // there may not be. Never a second one in that workspace — it ends as a
+  // machine lost, and its team ends what is left of it there, brings its work
+  // back and offers it again. (RUN_SCRIPT also ends an earlier process in the
+  // workspace before it starts one.)
+  if (run.machine && (state.accountMove || state.simulatedLimit || exitCode === REMOTE_LOST_EXIT)) {
     // No machine name in it: a name can read as a transient failure (`isTransientFailure`), whose retry would start it there again.
     state.forcedAccountFailure = `The run was moved off its Anthropic account and is not started again where its first process may still be running: handled as if ${REMOTE_NOT_READY}.`;
     finishRun(run, state, exitCode);

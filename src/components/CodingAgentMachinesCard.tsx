@@ -533,6 +533,12 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
       )}
 
       {error && <p className="mt-2 text-[11px] text-red-300 break-words" role="alert" data-testid="coding-agent-machines-error">{error}</p>}
+      {/* The first read failed: the card stays locked (never an empty list), and is read again on the owner's click. */}
+      {error && !loaded && (
+        <button type="button" onClick={() => { setError(null); void load(true); }} data-testid="coding-agent-machines-retry" className={`mt-2 ${BTN_SECONDARY}`}>
+          {t("retry")}
+        </button>
+      )}
       {notice && <p className="mt-2 text-[11px] text-emerald-400 break-words" role="status" data-testid="coding-agent-machines-notice">{notice}</p>}
 
       {/* ADDING ONE: an SSH host in two steps, or an EC2 machine. */}

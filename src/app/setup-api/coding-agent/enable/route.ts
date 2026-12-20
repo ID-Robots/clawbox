@@ -33,9 +33,8 @@ import {
   setAcceptanceChecks,
   setAcceptanceMinFiles,
   setRoleModels,
-  setMachinesEnabled,
   getMachinesEnabled,
-  setRolePlacement,
+  setMachineSettings,
   setSetupComplete,
   setTeamDynamic,
   trialPlanGate,
@@ -505,14 +504,17 @@ export async function POST(request: Request) {
       const saved = await setRoleModels(fields.roleModels);
       console.error(`[coding-agent] team role models set by the owner: ${JSON.stringify(saved)}`);
     }
-    if (hasMachinesEnabled) {
-      const saved = await setMachinesEnabled(fields.machinesEnabled);
-      console.error(`[coding-agent] remote machines switched ${saved ? "on" : "off"} by the owner`);
-    }
-    if (hasRolePlacement) {
-      await setRolePlacement(fields.rolePlacement);
-      // Not the names: a machine's name is the owner's.
-      console.error("[coding-agent] where the team's workers and reviewers run was changed by the owner");
+    // The switch and the placement in one write, the placement checked first:
+    // one refused (a machine removed since the check above) changes neither.
+    if (hasMachinesEnabled || hasRolePlacement) {
+      const saved = await setMachineSettings({
+        ...(hasMachinesEnabled ? { enabled: fields.machinesEnabled } : {}),
+        ...(hasRolePlacement ? { placement: fields.rolePlacement } : {}),
+      });
+      if (hasMachinesEnabled) console.error(`[coding-agent] remote machines switched ${saved.enabled ? "on" : "off"} by the owner`);
+      // Not the names: a machine's name is the owner's. Who it was, though:
+      // a signed-in member may place the roles while Remote machines are on.
+      if (hasRolePlacement) console.error(`[coding-agent] where the team's workers and reviewers run was changed by ${who.isOwner ? "the owner" : "a signed-in member who is not the owner"}`);
     }
     // The list first, the default second: the default must be on the list.
     if (hasProviders) {

@@ -309,9 +309,12 @@ export interface TeamTask {
    * next worker avoids them, and after MAX_MACHINE_LOSSES runs on the box.
    * `branch` is the lost attempt's branch when commits came back on it — the
    * next attempt starts from it, so no commit is lost — null once taken.
+   * `lastReview` is the review an attempt before the lost one was rejected
+   * with: the loss's own notes never take its place (`machineLossNotes`), and
+   * `notedAt` is when the loss wrote its notes, to tell them from a newer review.
    * Absent on a task no machine ever dropped.
    */
-  machineLoss?: { machines: string[]; branch: string | null };
+  machineLoss?: MachineLoss;
   /**
    * How many times the OWNER offered the task once more after its two tries
    * (`reofferRejected`, an answer in the decision inbox): each gives it one
@@ -1535,13 +1538,37 @@ export function reopenAfterStop(board: TeamBoard, actor: Actor, taskId: string, 
 /** A worker's branch (`clawbox/team-<id>-<task>-<attempt>`), the only kind a lost attempt leaves. */
 const WORKER_BRANCH_RE = /^clawbox\/team-[a-z0-9]{8}-[a-z0-9][a-z0-9-]{0,80}$/;
 
+/** `TeamTask.machineLoss`. */
+export interface MachineLoss {
+  machines: string[];
+  branch: string | null;
+  lastReview?: string;
+  notedAt?: number;
+}
+
+const MAX_LAST_REVIEW_CHARS = 2_000;
+
 /** `TeamTask.machineLoss` as a board keeps it, or null. */
-export function machineLossFrom(raw: unknown): { machines: string[]; branch: string | null } | null {
+export function machineLossFrom(raw: unknown): MachineLoss | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const r = raw as { machines?: unknown; branch?: unknown };
+  const r = raw as { machines?: unknown; branch?: unknown; lastReview?: unknown; notedAt?: unknown };
   const machines = Array.isArray(r.machines) ? r.machines.filter((m): m is string => typeof m === "string" && MACHINE_ID_RE.test(m)).slice(0, 8) : [];
   if (machines.length === 0) return null;
-  return { machines, branch: typeof r.branch === "string" && WORKER_BRANCH_RE.test(r.branch) ? r.branch : null };
+  return {
+    machines,
+    branch: typeof r.branch === "string" && WORKER_BRANCH_RE.test(r.branch) ? r.branch : null,
+    ...(typeof r.lastReview === "string" && r.lastReview.trim() ? { lastReview: r.lastReview.slice(0, MAX_LAST_REVIEW_CHARS) } : {}),
+    ...(typeof r.notedAt === "number" && Number.isFinite(r.notedAt) ? { notedAt: r.notedAt } : {}),
+  };
+}
+
+/**
+ * A machine loss's notes for the next worker: why the attempt was lost, then —
+ * when an attempt before it was rejected — that review, still to be addressed:
+ * the next worker reads both (coding-team.ts `workerTask`), never only the loss.
+ */
+export function machineLossNotes(why: string, lastReview: string | undefined): string {
+  return lastReview ? `${why}\n\nThe review of an attempt before it rejected the work, and it still applies:\n${lastReview}` : why;
 }
 
 /**
@@ -1559,10 +1586,25 @@ export function reopenAfterMachineLoss(board: TeamBoard, actor: Actor, taskId: s
   if (task.status !== "in_progress") throw new Error(`Task ${taskId} is ${task.status}; only a task at work is re-offered after its machine was lost.`);
   if (!MACHINE_ID_RE.test(machineId)) throw new Error("A machine loss names the machine's id.");
   const now = Date.now();
-  task.review = { verdict: "rejected", notes: notes.slice(0, 2_000), at: now };
+  // The review the task stood under before this loss: a reviewer's (or a
+  // re-offer's) rejection is kept, never replaced by the loss's own notes —
+  // which an earlier loss wrote when its `notedAt` is that review's time (a
+  // newer review comes a whole attempt later, so never at that time).
+  const earlier = task.machineLoss;
+  // A board from before `notedAt` overwrote the review with the loss's notes: told by their opening words.
+  const ownNotes = (review: { notes: string; at: number }) =>
+    earlier !== undefined && (earlier.notedAt !== undefined ? earlier.notedAt === review.at : review.notes.startsWith("The coding machine the previous worker"));
+  // A fresh rejection (not the loss's own notes) is the one that applies now;
+  // anything else — the loss's notes, a hold that cleared the review — keeps the earlier one.
+  const lastReview = task.review?.verdict === "rejected" && !ownNotes(task.review)
+    ? task.review.notes.slice(0, MAX_LAST_REVIEW_CHARS)
+    : earlier?.lastReview;
+  task.review = { verdict: "rejected", notes: machineLossNotes(notes.slice(0, 2_000), lastReview), at: now };
   task.machineLoss = {
-    machines: [...(task.machineLoss?.machines ?? []), machineId],
+    machines: [...(earlier?.machines ?? []), machineId],
     branch: branch && WORKER_BRANCH_RE.test(branch) ? branch : null,
+    ...(lastReview ? { lastReview } : {}),
+    notedAt: now,
   };
   task.status = "pending";
   task.assigned_to = null;

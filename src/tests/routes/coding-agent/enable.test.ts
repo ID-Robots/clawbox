@@ -213,7 +213,9 @@ describe("who may flip the switch", () => {
       const res = await POST(request({ cookie: ownerCookie(), body }));
       expect(res.status).toBe(200);
       const [field, value] = Object.entries(body)[0];
-      expect(configSet).toHaveBeenCalledWith(STORED_AS[field], value);
+      // The Remote machines switch is written with the placement, in one write (setMachineSettings).
+      if (field === "machinesEnabled") expect(configSetMany).toHaveBeenCalledWith({ [STORED_AS[field]]: value });
+      else expect(configSet).toHaveBeenCalledWith(STORED_AS[field], value);
     });
   });
 
@@ -744,10 +746,23 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
     expect(await off.json()).toEqual({ kind: "machines_off", error: expect.stringMatching(/Settings -> Coding Agent/) });
     expect(setEffort).not.toHaveBeenCalled();
     expect(configSet).not.toHaveBeenCalled();
+    expect(configSetMany).not.toHaveBeenCalled();
     const on = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, rolePlacement: { worker: "build-pc" } } }));
     expect(on.status).toBe(200);
-    expect(configSet).toHaveBeenCalledWith("coding_agent_machines_enabled", true);
-    expect(configSet).toHaveBeenCalledWith("coding_agent_role_placement", { worker: "build-pc", reviewer: "local" });
+    // The switch and the placement in one write.
+    expect(configSetMany).toHaveBeenCalledWith({ coding_agent_machines_enabled: true, coding_agent_role_placement: { worker: "build-pc", reviewer: "local" } });
+  });
+
+  it("leaves the switch off when the placement is refused at the write (its machine removed after the check)", async () => {
+    vi.mocked(configGet).mockImplementation(async (key: string) => (key === "clawai_plan_tier" ? "flash" : undefined));
+    // The check sees the machine; by the write it is gone.
+    const { listMachines } = await import("@/lib/coding-machines");
+    vi.mocked(listMachines).mockResolvedValueOnce([{ id: "m-build001", name: "build-pc" }] as never).mockResolvedValueOnce([]);
+    const res = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, rolePlacement: { worker: "build-pc" } } }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).kind).toBe("invalid");
+    expect(configSet).not.toHaveBeenCalled();
+    expect(configSetMany).not.toHaveBeenCalled();
   });
 
   it("refuses a Remote machines switch that is not true or false, before any setting in the same body is written", async () => {
@@ -760,13 +775,49 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
     expect(configSet).not.toHaveBeenCalled();
     const off = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: false } }));
     expect(off.status).toBe(200);
-    expect(configSet).toHaveBeenCalledWith("coding_agent_machines_enabled", false);
+    expect(configSetMany).toHaveBeenCalledWith({ coding_agent_machines_enabled: false });
   });
 
   it("saves either half through the real validator, the other kept as stored", async () => {
     const res = await POST(request({ cookie: ownerCookie(), body: { rolePlacement: { worker: "build-pc" } } }));
     expect(res.status).toBe(200);
-    expect(configSet).toHaveBeenCalledWith("coding_agent_role_placement", { worker: "build-pc", reviewer: "local" });
+    expect(configSetMany).toHaveBeenCalledWith({ coding_agent_role_placement: { worker: "build-pc", reviewer: "local" } });
+  });
+
+  it("never lets two placement edits of different roles undo each other: each reads, checks and writes in its turn", async () => {
+    // A config store that keeps what is written, and a machine list that answers slowly.
+    const config: Record<string, unknown> = { coding_agent_machines_enabled: true };
+    vi.mocked(configGet).mockImplementation(async (key: string) => config[key]);
+    vi.mocked(configSetMany).mockImplementation(async (entries: Record<string, unknown>) => {
+      Object.assign(config, entries);
+    });
+    const { listMachines } = await import("@/lib/coding-machines");
+    vi.mocked(listMachines).mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return [{ id: "m-build001", name: "build-pc" }] as never;
+    });
+    const { setMachineSettings } = await import("@/lib/coding-agent");
+    await Promise.all([setMachineSettings({ placement: { worker: "auto" } }), setMachineSettings({ placement: { reviewer: "build-pc" } })]);
+    expect(config.coding_agent_role_placement).toEqual({ worker: "auto", reviewer: "build-pc" });
+  });
+
+  it("journals who placed the roles: the owner, or a signed-in member who is not", async () => {
+    const ALICE = { username: "alice", createdAt: "2026-09-27T10:00:00.000Z", sv: "a1b2c3d4e5f60718" };
+    vi.mocked(configGet).mockImplementation(async (key: string) =>
+      key === "clawbox_users" ? [ALICE] : key === "coding_agent_machines_enabled" ? true : key === "clawai_plan_tier" ? "flash" : undefined);
+    const memberCookie = `clawbox_session=${createSessionCookie(3600, SESSION_SECRET, 0, { u: ALICE.username, sv: ALICE.sv })}`;
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await POST(request({ cookie: ownerCookie(), body: { rolePlacement: { worker: "build-pc" } } }))).status).toBe(200);
+      expect(said.mock.calls.flat().join("\n")).toMatch(/run was changed by the owner/);
+      said.mockClear();
+      expect((await POST(request({ cookie: memberCookie, body: { rolePlacement: { worker: "auto" } } }))).status).toBe(200);
+      const line = said.mock.calls.flat().join("\n");
+      expect(line).toMatch(/run was changed by a signed-in member who is not the owner/);
+      expect(line).not.toMatch(/build-pc/);
+    } finally {
+      said.mockRestore();
+    }
   });
 
   it("refuses a machine the box has not got, or the planner, BEFORE any setting in the same body is written", async () => {

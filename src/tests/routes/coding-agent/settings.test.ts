@@ -22,7 +22,7 @@ import { installSessionFixture, type SessionFixture } from "@/tests/helpers/sess
 const setters = vi.hoisted(() => ({
   setEffort: vi.fn(),
   setRoleModels: vi.fn(),
-  setRolePlacement: vi.fn(),
+  setMachineSettings: vi.fn(),
   setReviewPass: vi.fn(),
   setAcceptanceChecks: vi.fn(),
   setAcceptanceMinFiles: vi.fn(),
@@ -30,7 +30,6 @@ const setters = vi.hoisted(() => ({
   setAutoMerge: vi.fn(),
   setPrBodyIncludesTask: vi.fn(),
   setTeamDynamic: vi.fn(),
-  setMachinesEnabled: vi.fn(),
   setTeamsAtOnce: vi.fn(),
   setTeamsPerProject: vi.fn(),
   setMaxParallelRuns: vi.fn(),
@@ -210,12 +209,17 @@ beforeEach(async () => {
     stored.roles = r.value;
     return r.value;
   });
-  setters.setRolePlacement.mockImplementation(async (patch: unknown) => {
-    const { applyRolePlacementPatch } = await import("@/lib/coding-machines-placement");
-    const r = applyRolePlacementPatch(stored.placement, patch, MACHINE_NAMES);
-    if (!r.ok) throw new Error(r.error);
-    stored.placement = r.value;
-    return r.value;
+  setters.setMachineSettings.mockImplementation(async (input: { enabled?: boolean; placement?: unknown }) => {
+    const saved: { enabled?: boolean; placement?: unknown } = {};
+    if ("placement" in input) {
+      const { applyRolePlacementPatch } = await import("@/lib/coding-machines-placement");
+      const r = applyRolePlacementPatch(stored.placement, input.placement, MACHINE_NAMES);
+      if (!r.ok) throw new Error(r.error);
+      stored.placement = r.value;
+      saved.placement = r.value;
+    }
+    if ("enabled" in input) saved.enabled = input.enabled;
+    return saved;
   });
   for (const s of [setters.setReviewPass, setters.setAcceptanceChecks, setters.setAutoPr, setters.setAutoMerge, setters.setTeamDynamic, setters.setGenerateMedia]) {
     s.mockImplementation(async (on: boolean) => on);
@@ -395,7 +399,7 @@ describe("each settable field round-trips through the enable route's own setter"
     ["autoMerge", { autoMerge: true }, () => setters.setAutoMerge, true],
     ["prBodyIncludesTask", { prBodyIncludesTask: "none" }, () => setters.setPrBodyIncludesTask, "none"],
     ["teamDynamic", { teamDynamic: true }, () => setters.setTeamDynamic, true],
-    ["machinesEnabled", { machinesEnabled: true }, () => setters.setMachinesEnabled, true],
+    ["machinesEnabled", { machinesEnabled: true }, () => setters.setMachineSettings, { enabled: true }],
     ["maxParallelRuns", { maxParallelRuns: 3 }, () => setters.setMaxParallelRuns, 3],
     ["teamsAtOnce", { teamsAtOnce: 2 }, () => setters.setTeamsAtOnce, 2],
     ["teamsPerProject", { teamsPerProject: "multi" }, () => setters.setTeamsPerProject, "multi"],
@@ -531,7 +535,7 @@ describe("each settable field round-trips through the enable route's own setter"
   it("sets where a team's workers and reviewers run, either half alone, and refuses a machine the box has not got (TASK-3655)", async () => {
     let res = await POST(post({ rolePlacement: { worker: "build-pc" } }, agent()));
     expect(res.status).toBe(200);
-    expect(setters.setRolePlacement).toHaveBeenCalledWith({ worker: "build-pc" });
+    expect(setters.setMachineSettings).toHaveBeenCalledWith({ placement: { worker: "build-pc" } });
     expect(stored.placement).toEqual({ worker: "build-pc", reviewer: "local" });
     expect((await res.json()).changed).toEqual(["rolePlacement"]);
     res = await POST(post({ rolePlacement: { reviewer: "auto" }, roleModels: { worker: { effort: "low" } } }, owner()));
@@ -539,7 +543,7 @@ describe("each settable field round-trips through the enable route's own setter"
     expect((await res.json()).changed).toEqual(["roleModels", "rolePlacement"]);
     expect(stored.placement).toEqual({ worker: "build-pc", reviewer: "auto" });
     // Refused whole, before anything is written.
-    setters.setRolePlacement.mockClear();
+    setters.setMachineSettings.mockClear();
     for (const [body, error] of [
       [{ rolePlacement: { worker: "gpu-box" } }, /"gpu-box" is not one of this box's machines \(build-pc\)/],
       [{ rolePlacement: { planner: "auto" } }, /planner always runs on the box/],
@@ -550,7 +554,7 @@ describe("each settable field round-trips through the enable route's own setter"
       expect(res.status, JSON.stringify(body)).toBe(400);
       expect((await res.json()).error).toMatch(error);
     }
-    expect(setters.setRolePlacement).not.toHaveBeenCalled();
+    expect(setters.setMachineSettings).not.toHaveBeenCalled();
     expect(setters.setEffort).not.toHaveBeenCalled();
   });
 
@@ -565,11 +569,12 @@ describe("each settable field round-trips through the enable route's own setter"
     const res = await POST(post({ machinesEnabled: true, rolePlacement: { worker: "auto" } }, agent()));
     expect(res.status).toBe(200);
     expect((await res.json()).changed).toEqual(["machinesEnabled", "rolePlacement"]);
+    // Both in one write, the placement checked in it.
+    expect(setters.setMachineSettings).toHaveBeenLastCalledWith({ enabled: true, placement: { worker: "auto" } });
     // Off is a write of its own: the saved machines and the placement are left alone.
-    setters.setRolePlacement.mockClear();
+    setters.setMachineSettings.mockClear();
     expect((await (await POST(post({ machinesEnabled: false }, agent()))).json()).changed).toEqual(["machinesEnabled"]);
-    expect(setters.setMachinesEnabled).toHaveBeenLastCalledWith(false);
-    expect(setters.setRolePlacement).not.toHaveBeenCalled();
+    expect(setters.setMachineSettings).toHaveBeenLastCalledWith({ enabled: false });
   });
 
   it("applies several fields in one body, in the enable route's order, and answers them all as changed", async () => {

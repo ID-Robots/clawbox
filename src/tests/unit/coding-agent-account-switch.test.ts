@@ -92,7 +92,7 @@ function calls(): { n: number; cred: string; args: string }[] {
  * (works until something ends it). It reads — and deletes — the credential
  * handoff exactly as the real wrapper does, and logs what it was handed.
  */
-function installWrapper(plan: readonly ("limit" | "limitlock" | "ok" | "hang" | "auth" | "disabled")[]): void {
+function installWrapper(plan: readonly ("limit" | "limitlock" | "ok" | "hang" | "auth" | "disabled" | "lostlimit")[]): void {
   fs.writeFileSync(path.join(base, "plan"), `${plan.join("\n")}\n`);
   fs.writeFileSync(path.join(binDir, "claude"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
   fs.writeFileSync(
@@ -728,7 +728,7 @@ describe("a run on a coding machine (TASK-3655)", () => {
    * env block the run sends first — logging the key it carried — and the first
    * turn, then does what line N of the plan says, as installWrapper's does.
    */
-  function installRemote(plan: readonly ("limit" | "ok" | "hang")[]): void {
+  function installRemote(plan: readonly ("limit" | "ok" | "hang" | "lostlimit")[]): void {
     installWrapper(plan);
     const ssh = path.join(binDir, "fake-ssh");
     fs.writeFileSync(ssh, [
@@ -742,6 +742,8 @@ describe("a run on a coding machine (TASK-3655)", () => {
       `mode=$(sed -n "\${n}p" ${sq(path.join(base, "plan"))})`,
       'case "$mode" in',
       `  limit) printf '%s\\n' ${sq(INIT)} ${sq(SYNTHETIC_LIMIT)} ${sq(LIMIT_RESULT)}; exit 1 ;;`,
+      // The harness said it was limited, and then the ssh itself was lost (exit 255).
+      `  lostlimit) printf '%s\\n' ${sq(INIT)} ${sq(SYNTHETIC_LIMIT)} ${sq(LIMIT_RESULT)}; exit 255 ;;`,
       `  hang) printf '%s\\n' ${sq(INIT)}; sleep 30; exit 0 ;;`,
       `  *) printf '%s\\n' ${sq(INIT)} ${sq(OK_RESULT)}; exit 0 ;;`,
       "esac",
@@ -791,6 +793,19 @@ describe("a run on a coding machine (TASK-3655)", () => {
     // Its team brings the work back — ending what is left of it there first — and offers the task again.
     const { remoteRunLost } = await import("@/lib/coding-machines-remote");
     expect(remoteRunLost(run)).toBe(true);
+    expect(calls()).toHaveLength(1);
+  });
+
+  it("is never continued on another account when its ssh was lost after the harness said it was limited: it ends as a machine lost", async () => {
+    installRemote(["lostlimit", "ok"]);
+    makeProject("site");
+    await twoAccounts();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic", team, machine: MACHINE });
+    const run = await settled(started.id);
+    expect(run.status).toBe("failed");
+    const { remoteRunLost } = await import("@/lib/coding-machines-remote");
+    expect(remoteRunLost(run)).toBe(true);
+    // No second harness in that workspace while the first may still run there.
     expect(calls()).toHaveLength(1);
   });
 });
