@@ -146,4 +146,33 @@ describe("a coding run on the box's own engine (TASK-3660 P7)", () => {
     fs.writeFileSync(path.join(base, "go"), "");
     await lib.waitForRun(started.id, 20_000);
   });
+
+  it("resumes a run on the engine kept from before that rule with no picture, clip or project icon either (round 7)", async () => {
+    installWrapper();
+    const dir = path.join(root, "data", "code-projects", "payroll");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "project.json"), JSON.stringify({ projectId: "payroll", name: "payroll" }));
+    const { ensureProjectIcon } = await import("@/lib/project-icon");
+    const started = await lib.startRun({ task: "Make report.html", projectId: "payroll", provider: "local", source: "owner" });
+    await vi.waitFor(() => { expect(lib.getRun(started.id)?.sessionId).toBe("sess-local-1"); }, { timeout: 20_000 });
+    lib.pauseRun(started.id);
+    expect((await lib.waitForRun(started.id, 20_000))?.status).toBe("paused");
+    expect(await lib.waitForRunSettled(started.id, 20_000)).toBe(true);
+    // The record as a box kept it before the rule: pictures and clips on, read back from disk.
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    const kept = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<{ id: string; media: unknown }>;
+    kept.find((r) => r.id === started.id)!.media = { images: true, audio: true };
+    fs.writeFileSync(runsFile, JSON.stringify(kept));
+    await lib._resetCodingAgentStateForTests();
+    expect(lib.getRun(started.id)?.media).toEqual({ images: true, audio: true });
+    vi.mocked(ensureProjectIcon).mockClear();
+
+    const resumed = await lib.resumeRun(started.id);
+    expect(resumed.media).toEqual({ images: false, audio: false });
+    fs.writeFileSync(path.join(base, "go"), "");
+    await lib.waitForRun(started.id, 20_000);
+    expect(ensureProjectIcon).not.toHaveBeenCalled();
+    const saved = (JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<{ id: string; media: unknown }>).find((r) => r.id === started.id);
+    expect(saved?.media).toEqual({ images: false, audio: false });
+  });
 });

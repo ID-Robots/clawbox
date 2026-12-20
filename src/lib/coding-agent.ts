@@ -17799,6 +17799,9 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     // on a running record and, worse, survive into the run's next settle.
     run.pauseReason = null;
     run.lastActivityAt = Date.now();
+    // A run on the box's own engine draws and speaks nothing, resumed too (round 7): a record kept
+    // from before that rule (noCloudMediaOnLocalEngine) may still say it does.
+    if (runsOnLocalEngine(run.provider)) run.media = { images: false, audio: false };
     // The owner's own go at the deliverable, on the record like every other.
     // The gate judges it when it settles, exactly as it judged the first turn.
     // A run that gave up with no pull request ever opened gets the step back, so
