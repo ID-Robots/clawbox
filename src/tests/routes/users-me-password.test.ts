@@ -160,6 +160,38 @@ describe("other sessions end before the password changes", () => {
     expect(identityFromClaims(claims, "clawbox", users, new Set())).toBeNull();
   });
 
+  it("counts a paired phone's replacement after the rows' cleanup: the wait never lengthens it, and none once its cookie ran out (TASK-3703)", async () => {
+    const PD = "d".repeat(32);
+    const { readSessionClaims, createSessionCookie } = await import("@/lib/auth");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const exp = Math.floor(Date.now() / 1000) + 600;
+      // As the real check: null once the cookie has run out.
+      vi.mocked(readSessionClaims).mockImplementation(() =>
+        exp > Math.floor(Date.now() / 1000) ? { exp, gen: 0, u: "alice", sv: "a".repeat(32), pd: PD } : null);
+
+      // The cleanup takes two seconds: the replacement still ends when the cookie would.
+      h.forget.mockImplementation(async () => { vi.setSystemTime(Date.now() + 2_000); });
+      const res = await post(BODY);
+      expect(res.status).toBe(200);
+      const [seconds, , , identity] = vi.mocked(createSessionCookie).mock.calls.at(-1)!;
+      expect(identity).toEqual({ u: "alice", sv: "f".repeat(32), pd: PD });
+      expect(Math.floor(Date.now() / 1000) + seconds).toBeLessThanOrEqual(exp);
+      expect(freshCookie(res)).toMatch(/Max-Age=598\b/);
+
+      // The cleanup outlasts the cookie: no replacement, the change still stands.
+      vi.mocked(createSessionCookie).mockClear();
+      h.forget.mockImplementation(async () => { vi.setSystemTime(exp * 1000 + 1_000); });
+      const late = await post(BODY);
+      expect(late.status).toBe(200);
+      expect(h.change).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(createSessionCookie)).not.toHaveBeenCalled();
+      expect(freshCookie(late)).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("drops every one of their paired phones' rows when the change comes from a browser that is no phone (TASK-3703)", async () => {
     const res = await post(BODY);
     expect(res.status).toBe(200);
