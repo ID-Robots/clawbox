@@ -179,4 +179,24 @@ describe("power confirmation boundary", () => {
     expect(startHeldHandoff).toHaveBeenCalledWith(held, "local");
     expect(pending()).toBeNull();
   });
+  it("a held coding card neither holds up nor cools down the assistant's power request (TASK-3660 round 7)", async () => {
+    const approval = await import("@/lib/power-approval");
+    const card = await approval.requestPowerApproval("coding_handoff", "payroll-2026 → clawbox-ai: Make report.html", { task: "Make report.html" });
+    // While the coding card waits, the assistant's restart still reaches the owner, and is the one shown.
+    const restart = await request(req({ action: "restart", reason: "test request" }));
+    expect(restart.status).toBe(202);
+    const asked = await restart.json();
+    expect(pending()).toMatchObject({ id: asked.id, action: "restart" });
+    expect((await decide(req({ id: asked.id, action: "restart", approve: true }, session.cookie))).status).toBe(200);
+    expect(exec).toHaveBeenCalledOnce();
+    // The coding card is back once the restart is answered, still the owner's to answer.
+    expect(pending()).toMatchObject({ id: card.id, action: "coding_handoff" });
+    expect((await decide(req({ id: card.id, action: "coding_handoff", approve: false }, session.cookie))).status).toBe(200);
+    expect(startHeldHandoff).not.toHaveBeenCalled();
+    // Its "No" cools down the next coding card only: a power request is asked at once.
+    expect((await request(req({ action: "restart", reason: "test request" }))).status).toBe(202);
+    await expect(approval.requestPowerApproval("coding_handoff", "payroll-2026 → clawbox-ai: Make report.html", { task: "Make report.html" }))
+      .rejects.toBeInstanceOf(approval.PowerApprovalConflict);
+    delete (globalThis as typeof globalThis & { [key: symbol]: { handoffDeniedAt?: number } })[Symbol.for("clawbox.power-approval")].handoffDeniedAt;
+  });
 });

@@ -371,7 +371,7 @@ describe("the owner's say before a local turn's files go to a cloud model (TASK-
     approval = await import("@/lib/power-approval");
     const old = approval.pendingPowerApproval();
     if (old) await approval.resolvePowerApproval(old.id, old.action, false);
-    delete (globalThis as typeof globalThis & { [key: symbol]: { deniedAt?: number } })[Symbol.for("clawbox.power-approval")].deniedAt;
+    delete (globalThis as typeof globalThis & { [key: symbol]: { handoffDeniedAt?: number } })[Symbol.for("clawbox.power-approval")].handoffDeniedAt;
     coding.ready = new Set(["clawbox-ai", "local"]);
     coding.existing.add("payroll-2026");
     fs.mkdirSync(path.join(coding.base, "payroll-2026"));
@@ -409,7 +409,7 @@ describe("the owner's say before a local turn's files go to a cloud model (TASK-
       const card = approval.pendingPowerApproval();
       if (!card) throw new Error("no card");
       expect(await approval.resolvePowerApproval(card.id, "coding_handoff", approve, choice)).toBe(true);
-      delete (globalThis as typeof globalThis & { [key: symbol]: { deniedAt?: number } })[Symbol.for("clawbox.power-approval")].deniedAt;
+      delete (globalThis as typeof globalThis & { [key: symbol]: { handoffDeniedAt?: number } })[Symbol.for("clawbox.power-approval")].handoffDeniedAt;
     };
     await answer(false);
     expect(coding.started).toEqual([]);
@@ -434,7 +434,7 @@ describe("the owner's say before a local turn's files go to a cloud model (TASK-
         .toMatchObject({ code: "owner_confirm" });
       expect(approval.pendingPowerApproval()?.reason).toMatch(/^payroll\.xlsx → clawbox-ai/);
       await approval.resolvePowerApproval(approval.pendingPowerApproval()!.id, "coding_handoff", false);
-      delete (globalThis as typeof globalThis & { [key: symbol]: { deniedAt?: number } })[Symbol.for("clawbox.power-approval")].deniedAt;
+      delete (globalThis as typeof globalThis & { [key: symbol]: { handoffDeniedAt?: number } })[Symbol.for("clawbox.power-approval")].handoffDeniedAt;
       // Two project folders named: the hand-off made a fresh one, and the guard still sees the one with files.
       fs.mkdirSync(path.join(coding.base, "site-2026"));
       fs.writeFileSync(path.join(coding.base, "payroll-2026", "employees.csv"), "id,name\n");
@@ -554,7 +554,7 @@ describe("the owner's say before a local turn's files go to a cloud model (TASK-
       for (const task of tasks) {
         expect(await holdForOwner({ task, directory: fresh, provider: "clawbox-ai" }), task).toMatchObject({ code: "owner_confirm" });
         await approval.resolvePowerApproval(approval.pendingPowerApproval()!.id, "coding_handoff", false);
-        delete (globalThis as typeof globalThis & { [key: symbol]: { deniedAt?: number } })[Symbol.for("clawbox.power-approval")].deniedAt;
+        delete (globalThis as typeof globalThis & { [key: symbol]: { handoffDeniedAt?: number } })[Symbol.for("clawbox.power-approval")].handoffDeniedAt;
       }
       expect(await holdForOwner({ task: `Analyze "${home}/Private Documents/missing.csv"`, directory: fresh, provider: "clawbox-ai" })).toBeNull();
     } finally {
@@ -580,7 +580,7 @@ describe("the owner's say before a local turn's files go to a cloud model (TASK-
       for (const task of tasks) {
         expect(await holdForOwner({ task, directory: fresh, provider: "clawbox-ai" }), task).toMatchObject({ code: "owner_confirm" });
         await approval.resolvePowerApproval(approval.pendingPowerApproval()!.id, "coding_handoff", false);
-        delete (globalThis as typeof globalThis & { [key: symbol]: { deniedAt?: number } })[Symbol.for("clawbox.power-approval")].deniedAt;
+        delete (globalThis as typeof globalThis & { [key: symbol]: { handoffDeniedAt?: number } })[Symbol.for("clawbox.power-approval")].handoffDeniedAt;
       }
     } finally {
       if (savedHome === undefined) delete process.env.HOME;
@@ -618,7 +618,7 @@ describe("the owner's say before a local turn's files go to a cloud model (TASK-
       for (const task of ["Chart ~/payroll! for me", "Summarise ~/Documents/payroll.xlsx."]) {
         expect(await holdForOwner({ task, directory: fresh, provider: "clawbox-ai" }), task).toMatchObject({ code: "owner_confirm" });
         await approval.resolvePowerApproval(approval.pendingPowerApproval()!.id, "coding_handoff", false);
-        delete (globalThis as typeof globalThis & { [key: symbol]: { deniedAt?: number } })[Symbol.for("clawbox.power-approval")].deniedAt;
+        delete (globalThis as typeof globalThis & { [key: symbol]: { handoffDeniedAt?: number } })[Symbol.for("clawbox.power-approval")].handoffDeniedAt;
       }
     } finally {
       if (savedHome === undefined) delete process.env.HOME;
