@@ -50,6 +50,7 @@ const PrimeRadiantApp = dynamic(() => import("@/components/PrimeRadiantApp"), { 
 const ScreenshotApp = dynamic(() => import("@/components/ScreenshotApp"), { ssr: false });
 const ClawdleApp = dynamic(() => import("@/components/ClawdleApp"), { ssr: false });
 const LiveActivityApp = dynamic(() => import("@/components/LiveActivityApp"), { ssr: false });
+const ApprovalsApp = dynamic(() => import("@/components/ApprovalsApp"), { ssr: false });
 
 
 // This window is the same app the desktop shows, so its title comes from the
@@ -592,6 +593,8 @@ export default function StandaloneAppPage() {
         return <ScreenshotApp />;
       case "live-activity":
         return <LiveActivityApp />;
+      case "approvals":
+        return <ApprovalsApp />;
       case "clawdle":
         return <ClawdleApp />;
       case "settings":

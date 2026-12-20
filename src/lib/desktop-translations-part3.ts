@@ -1428,6 +1428,7 @@ export const nl: Record<string, string> = {
   "codingAgent.planner.clawdleOfferAttach": "Schets bijvoegen",
   // Live activity: what is running on the box right now, with Stop (TASK-3702).
   "app.liveActivity": "Live-activiteit",
+  "app.approvals": "Goedkeuringen",
   "desktop.liveActivity.title": "Nu bezig",
   "desktop.liveActivity.subtitle": "Chatantwoorden, achtergrondtaken, codeerruns en automatiseringen op deze ClawBox.",
   "desktop.liveActivity.loading": "Lezen wat er bezig is…",
@@ -2889,6 +2890,7 @@ export const sv: Record<string, string> = {
   "codingAgent.planner.clawdleOfferAttach": "Bifoga skissen",
   // Live activity: what is running on the box right now, with Stop (TASK-3702).
   "app.liveActivity": "Aktivitet live",
+  "app.approvals": "Godkännanden",
   "desktop.liveActivity.title": "Körs nu",
   "desktop.liveActivity.subtitle": "Chattsvar, bakgrundsjobb, kodkörningar och automatiseringar på den här ClawBox.",
   "desktop.liveActivity.loading": "Läser vad som körs…",
@@ -4350,6 +4352,7 @@ export const zh: Record<string, string> = {
   "codingAgent.planner.clawdleOfferAttach": "附加草图",
   // Live activity: what is running on the box right now, with Stop (TASK-3702).
   "app.liveActivity": "实时活动",
+  "app.approvals": "审批",
   "desktop.liveActivity.title": "正在运行",
   "desktop.liveActivity.subtitle": "此 ClawBox 上的聊天回复、后台任务、编程运行和自动化。",
   "desktop.liveActivity.loading": "正在读取运行中的内容…",

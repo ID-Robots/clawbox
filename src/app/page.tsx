@@ -12,6 +12,9 @@ import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
 import { CodingDecisionNotice, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
+// Not split off: the desktop reads its count for the icon's badge from the
+// same module, which draws with the decision inbox the desktop already loads.
+import ApprovalsApp, { ApprovalsBadge, useApprovalsCount } from "@/components/ApprovalsApp";
 import { OPEN_SYSTEM_SETTINGS, toastDetailForNotice } from "@/lib/notify-action";
 import { noteBoxClock } from "@/lib/box-clock";
 import { useAutoHide } from "@/lib/use-auto-hide";
@@ -656,6 +659,8 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
       return <ScreenshotApp />;
     case "live_activity":
       return <LiveActivityApp />;
+    case "approvals":
+      return <ApprovalsApp />;
     case "clawdle":
       // `meta` names the canvas (`canvasId`) and `mode: "mini"` the small
       // live view, whose expand control closes it for a full window.
@@ -2327,6 +2332,9 @@ function ChromeDesktopInner() {
     ]),
     [phonePortrait, visibleDesktopApps, harnessHiddenAppIds],
   );
+  // What waits on the owner, counted on the Approvals icon (TASK-3701) — on
+  // the desktop and the phone's home screen alike, while the icon is there.
+  const approvalsCount = useApprovalsCount(isOwner && setupChecked && !setupRequired && phoneHomeBuiltinIds.includes("approvals"));
   const phoneHomeIds = useMemo(
     () => (!phonePortrait ? allIconIds : [...phoneHomeInstalledIds, ...phoneHomeBuiltinIds.map((id) => `desktop-${id}`)]),
     [phonePortrait, allIconIds, phoneHomeInstalledIds, phoneHomeBuiltinIds],
@@ -4878,9 +4886,10 @@ function ChromeDesktopInner() {
               >
                 <div
                   className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg ring-1 ring-black/20 transition-transform duration-200 group-hover:scale-105 group-active:scale-95"
-                  style={{ backgroundColor: app.color }}
+                  style={{ backgroundColor: app.color, position: "relative" }}
                 >
                   <AppIcon id={app.id} size="w-7 h-7" />
+                  {app.id === "approvals" && <ApprovalsBadge count={approvalsCount} />}
                 </div>
                 <span className="text-[13px] leading-tight text-white font-semibold text-center line-clamp-2 break-words hyphens-auto max-w-[80px] min-h-[calc(2*13px*1.25)]" style={{ textShadow: "0 1px 4px rgba(0,0,0,1), 0 0 10px rgba(0,0,0,0.8), 0 0 20px rgba(0,0,0,0.4)" }}>
                   {resolveAppName(app)}

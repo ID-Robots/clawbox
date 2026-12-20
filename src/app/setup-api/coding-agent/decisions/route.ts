@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { answerApproval, listApprovals } from "@/lib/approvals-center";
 import { getRun } from "@/lib/coding-agent";
 import { DecisionError, answerDecision, getDecision, listDecisions } from "@/lib/coding-decisions";
 import type { DecisionEntry } from "@/lib/coding-decision-state";
@@ -25,6 +26,11 @@ const STATUS_FOR: Record<DecisionError["code"], number> = {
  * the OPEN entries only, whatever it asks for, and never the owner's typed
  * words: those are not the bearer's to read. A signed-in user who is not the
  * owner reads the same.
+ *
+ * &approvals=1 (TASK-3701) adds { approvals, approvalsFailed }: what the
+ * other agents wait on (src/lib/approvals-center.ts), newest first, and the
+ * sources that could not be read. For the OWNER's cookie only — those rows
+ * carry commands and mail; the bearer and anyone else get no such key.
  */
 export async function GET(request: Request) {
   const unauthorized = await requireSession(request);
@@ -38,8 +44,13 @@ export async function GET(request: Request) {
   const limit = limitRaw !== null && /^\d{1,4}$/.test(limitRaw) ? Number(limitRaw) : undefined;
   // Closed entries — the owner's answers — are the owner's to read; a signed-in
   // user who is not the owner reads what is open, as the bearer does.
-  const owner = (await personSession(request))?.isOwner === true;
+  const person = await personSession(request);
+  const owner = person?.isOwner === true;
   const decisions = listDecisions({ status: owner ? raw : "open", limit });
+  if (person && person.isOwner && params.get("approvals") === "1") {
+    const { approvals, failed } = await listApprovals(person);
+    return NextResponse.json({ decisions, approvals, approvalsFailed: failed });
+  }
   return NextResponse.json({ decisions: owner ? decisions : decisions.map(withoutTypedText) });
 }
 
@@ -82,6 +93,17 @@ function agentStarted(entry: DecisionEntry): boolean {
  * there is the owner's own — the app, the desktop card or their Telegram tap
  * (403 `owner_only`). A cookie write must come from this box's own pages (403
  * `cross_origin`); the bearer sends no Origin and passes that fence.
+ *
+ * POST { source, id, choice } → { answered: true, already } (TASK-3701)
+ *
+ * A body with a `source` answers another agent's approval instead — an exec
+ * or an e-mail (src/lib/approvals-center.ts): `source` one of ApprovalSource,
+ * `id` the source's own, `choice` approve or reject. `already: true` when it
+ * was no longer pending there. ONLY the owner's signed-in session: the MCP
+ * bearer is 403 `owner_only` whatever it says (`userAsked` included — the
+ * assistant and every coding run hold that one bearer), and so is a signed-in
+ * user who is not the owner. A refusal of the source comes back with its own
+ * status and code.
  */
 export async function POST(request: Request) {
   const unauthorized = await requireSession(request);
@@ -98,6 +120,7 @@ export async function POST(request: Request) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return NextResponse.json({ error: "Invalid request body", code: "invalid" }, { status: 400 });
   }
+  if (body.source !== undefined) return answerOtherApproval(request, body);
   const id = typeof body.id === "string" ? body.id.trim() : "";
   if (!id) return NextResponse.json({ error: "A decision id is required.", code: "invalid" }, { status: 400 });
 
@@ -148,4 +171,20 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ error: err instanceof Error ? err.message : "Could not answer the decision" }, { status: 500 });
   }
+}
+
+/** POST { source, id, choice }: the owner's session alone, then the source's own decide path. */
+async function answerOtherApproval(request: Request, body: Record<string, unknown>): Promise<NextResponse> {
+  const person = await personSession(request);
+  if (!person) {
+    return NextResponse.json(
+      { error: "Only the owner approves or rejects an agent's action, signed in on this ClawBox. The assistant cannot, even when asked to.", code: "owner_only" },
+      { status: 403 },
+    );
+  }
+  if (!person.isOwner) return ownerOnlyResponse();
+  const id = typeof body.id === "string" ? body.id.trim() : body.id;
+  const result = await answerApproval(body.source, id, body.choice, person);
+  if (!result.ok) return NextResponse.json({ error: result.error, code: result.code }, { status: result.status });
+  return NextResponse.json({ answered: true, already: result.already });
 }
