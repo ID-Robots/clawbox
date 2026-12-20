@@ -55,6 +55,7 @@ wipe_clawbox_secrets() {
       "$data/.session-secret" \
       "$data/.mcp-token" \
       "$data/.mcp-run-token" \
+      "$data"/.mcp-run-token.* \
       "$data/.local-ai-token" \
       "$data/internal-token.env" \
       "$data/.gateway-user-relay-device.json" \
