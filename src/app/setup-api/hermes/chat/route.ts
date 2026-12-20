@@ -1250,10 +1250,16 @@ export async function GET(request: Request) {
  * same rule the gate applies — expiry, a password change, a removed user — and
  * the stream ends when it no longer holds; the turn itself runs on and records
  * its answer. The assistant's bearer has no session to run out and is not
- * watched.
+ * watched. A cookie that is already refused here — expired, or revoked since
+ * the gate's cached check, a paired phone's device removed — fails closed
+ * (TASK-3791): its stream ends at once and its JSON answer is the 401, never an
+ * unwatched listener like the bearer's.
  */
 async function listenerSession(request: Request): Promise<LiveTurnListenerOptions> {
-  if (!(await personSession(request))) return {};
+  if (!(await personSession(request))) {
+    if (!/(?:^|;\s*)clawbox_session=/.test(request.headers.get("cookie") ?? "")) return {};
+    return { refused: true, stillSignedIn: async () => false };
+  }
   return { stillSignedIn: async () => (await personSession(request)) !== null };
 }
 
@@ -1798,6 +1804,11 @@ export async function POST(request: Request) {
           sessionId: ran.sessionId,
         } satisfies TurnPayload;
         live.emit("done", answered);
+        // Held to the one-shot answer's rule below: a session refused or run
+        // out is signed out rather than handed the output (TASK-3791).
+        if (listening.stillSignedIn && !(await listening.stillSignedIn())) {
+          return NextResponse.json({ error: "Authentication required" }, { status: 401, headers: sessionExpiredHeaders() });
+        }
         return NextResponse.json(answered);
       }
     }
