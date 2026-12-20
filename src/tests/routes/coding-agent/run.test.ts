@@ -52,7 +52,11 @@ vi.mock("@/lib/local-ai-runtime", async () => ({
 
 // A hand-off from the local chat model (local-handoff.ts, tested there): not unless a case says so.
 const handoff = vi.hoisted(() => ({ chatOnLocalModel: vi.fn(), settleLocalHandoff: vi.fn(), holdForOwner: vi.fn(), takeTurnNote: vi.fn(), localModelOnBox: vi.fn() }));
-vi.mock("@/lib/local-handoff", () => handoff);
+// The rule a refused hand-off's folder goes by is the real one: it reads the run records mocked above.
+vi.mock("@/lib/local-handoff", async () => ({
+  dropHandoffFolder: (await vi.importActual<typeof import("@/lib/local-handoff")>("@/lib/local-handoff")).dropHandoffFolder,
+  ...handoff,
+}));
 
 const MCP_TOKEN = "mcp-bearer-token-for-the-agent-0123456789";
 
@@ -345,6 +349,8 @@ describe("a hand-off from the local chat model (TASK-3583)", () => {
       handoff.holdForOwner.mockResolvedValueOnce({ error: "Nothing has started: the owner is asked first.", code: "owner_confirm" });
       expect((await ask()).status).toBe(409);
       expect(fs.existsSync(made)).toBe(true);
+      // The card remembers it, to drop it on No or expiry (round 9).
+      expect(handoff.holdForOwner).toHaveBeenLastCalledWith(expect.objectContaining({ directory: made, madeFolder: made }));
       // Not asked at all: refused, and the folder goes too.
       handoff.holdForOwner.mockRejectedValueOnce(new Error("no desktop"));
       const logged = vi.spyOn(console, "error").mockImplementation(() => {});

@@ -57,6 +57,8 @@ vi.mock("@/lib/coding-agent", () => ({
   checkReadiness: async () => ({ problems: coding.shared, providers: ["clawbox-ai", "anthropic", "openai", "local"].map((id) => ({ id, ready: coding.ready.has(id), problems: coding.ready.has(id) ? [] : [`${id} needs a sign-in.`] })) }),
   getCodingProvider: async () => coding.owner,
   getRun: (id: string) => coding.runs.get(id) ?? null,
+  // The run records a dropped hand-off folder is checked against (dropHandoffFolder): none held.
+  listRuns: () => [],
   ensureProjectFolder: async () => coding.base,
   // The start a held hand-off makes once the owner has answered (TASK-3660).
   startOrQueueRun: async (input: Record<string, unknown>) => {
@@ -687,5 +689,75 @@ describe("the owner's say before a local turn's files go to a cloud model (TASK-
     lock.on = true;
     expect(await holdForOwner({ task: TASK, directory: path.join(coding.base, "payroll-2026"), provider: "clawbox-ai" })).toBeNull();
     expect(approval.pendingPowerApproval()).toBeNull();
+  });
+
+  describe("the folder the hand-off made for the card (round 9)", () => {
+    let data: string;
+    beforeEach(() => {
+      data = fs.mkdtempSync(path.join(os.tmpdir(), "handoff-data-"));
+      fs.writeFileSync(path.join(data, "sales.csv"), "month,total\n");
+    });
+    afterEach(() => {
+      fs.rmSync(data, { recursive: true, force: true });
+    });
+    // A task naming a file with data by path, outside the project folder: the hand-off makes a fresh folder,
+    // and the request is held for the card with it, as the route holds it.
+    const card = async () => {
+      const task = `Chart ${path.join(data, "sales.csv")} as bars`;
+      const settled = await settleLocalHandoff({ task, projectId: undefined, directory: undefined, provider: undefined, model: undefined });
+      if (!settled?.ok || !settled.madeFolder) throw new Error("no folder made");
+      expect(await holdForOwner({ task, projectId: settled.projectId, directory: settled.directory, provider: settled.provider, model: settled.model, madeFolder: settled.madeFolder }))
+        .toEqual({ error: OWNER_CONFIRM_TEXT, code: "owner_confirm" });
+      expect(fs.existsSync(settled.madeFolder)).toBe(true);
+      return { made: settled.madeFolder, id: approval.pendingPowerApproval()!.id };
+    };
+    const cool = () => delete (globalThis as typeof globalThis & { [key: symbol]: { handoffDeniedAt?: number } })[Symbol.for("clawbox.power-approval")].handoffDeniedAt;
+
+    it("is removed when the owner answers No, and nothing starts", async () => {
+      const { made, id } = await card();
+      expect(await approval.resolvePowerApproval(id, "coding_handoff", false)).toBe(true);
+      expect(fs.existsSync(made)).toBe(false);
+      expect(coding.started).toEqual([]);
+    });
+
+    it("is removed when the card runs out unanswered", async () => {
+      vi.useFakeTimers();
+      try {
+        const { made } = await card();
+        await vi.advanceTimersByTimeAsync(10 * 60_000 + 1_000);
+        await vi.waitFor(() => expect(fs.existsSync(made)).toBe(false));
+        expect(approval.pendingPowerApproval()).toBeNull();
+        expect(coding.started).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("is kept once a file landed in it meanwhile: only an empty one goes", async () => {
+      const kept = await card();
+      fs.writeFileSync(path.join(kept.made, "notes.md"), "mine");
+      await approval.resolvePowerApproval(kept.id, "coding_handoff", false);
+      expect(fs.readFileSync(path.join(kept.made, "notes.md"), "utf8")).toBe("mine");
+      cool();
+      const empty = await card();
+      await approval.resolvePowerApproval(empty.id, "coding_handoff", false);
+      expect(fs.existsSync(empty.made)).toBe(false);
+    });
+
+    it("is kept and run in on Send to the cloud and on Do it locally: only No drops it", async () => {
+      const cloud = await card();
+      await approval.resolvePowerApproval(cloud.id, "coding_handoff", true, "cloud");
+      const local = await card();
+      await approval.resolvePowerApproval(local.id, "coding_handoff", true, "local");
+      expect(coding.started).toEqual([
+        expect.objectContaining({ directory: cloud.made, provider: "clawbox-ai" }),
+        expect.objectContaining({ directory: local.made, provider: "local" }),
+      ]);
+      expect(fs.existsSync(cloud.made) && fs.existsSync(local.made)).toBe(true);
+      const denied = await card();
+      await approval.resolvePowerApproval(denied.id, "coding_handoff", false);
+      expect(fs.existsSync(denied.made)).toBe(false);
+      expect(coding.started).toHaveLength(2);
+    });
   });
 });

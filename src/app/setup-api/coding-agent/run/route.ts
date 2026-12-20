@@ -1,17 +1,15 @@
-import fs from "node:fs";
 import { NextResponse } from "next/server";
 import { requireSession } from "@/lib/route-auth";
 import { CLOUD_AI_LOCKED_CODE, isCloudAiLockedError } from "@/lib/ai-cloud-lock";
 import { hasPersonSession } from "@/lib/owner-session";
-import { AcceptanceChoiceError, CodingAgentError, ExperienceChoiceError, MAX_TASK_CHARS, ProviderChoiceError, httpStatusForCodingError, listRuns, newRunId, startOrQueueRun } from "@/lib/coding-agent";
-import { isHeld } from "@/lib/coding-agent-status";
+import { AcceptanceChoiceError, CodingAgentError, ExperienceChoiceError, MAX_TASK_CHARS, ProviderChoiceError, httpStatusForCodingError, newRunId, startOrQueueRun } from "@/lib/coding-agent";
 import { effortRefusal, isOfferedEffort } from "@/lib/coding-effort";
 import { ownerStopRefusal, ownerStopWorkForRun, releaseOwnerStopHold } from "@/lib/coding-team";
 import { pushPendingAction } from "@/lib/pending-actions";
 import { findChatOrigin, forgetRunChatOrigin, recordRunChatOrigin } from "@/lib/coding-agent-notify";
 import { chatOriginKey } from "@/lib/chat-tabs";
 import { standByLocalChatModelSoon } from "@/lib/local-ai-runtime";
-import { chatOnLocalModel, holdForOwner, localModelOnBox, settleLocalHandoff, takeTurnNote } from "@/lib/local-handoff";
+import { chatOnLocalModel, dropHandoffFolder, holdForOwner, localModelOnBox, settleLocalHandoff, takeTurnNote } from "@/lib/local-handoff";
 import { CODING_PROVIDERS, isCodingProvider } from "@/lib/coding-provider";
 
 export const dynamic = "force-dynamic";
@@ -198,6 +196,8 @@ export async function POST(request: Request) {
         task, projectId: body.projectId, directory: body.directory, resumeRunId: body.resumeRunId, provider: body.provider, model: body.model,
         effort: body.effort, deliverable: body.deliverable, acceptance: body.acceptance, inputs: body.inputs, experience: body.experience,
         baseBranch: body.baseBranch, fixCi: body.fixCi, userAskedAgain: body.userAskedAgain,
+        // The card drops it again on No or when it runs out (round 9).
+        madeFolder: handoffFolder ?? undefined,
       });
     } catch (err) {
       // Not asked is not allowed: the run does not start.
@@ -206,7 +206,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Could not ask the owner about this coding run" }, { status: 500 });
     }
     if (held) {
-      // Kept for the card that holds this request; refused (another card is up), it holds nothing.
+      // Kept for the card that holds this request, which removes it on No or expiry; refused (another card is up), it holds nothing.
       if (held.busy) await dropHandoffFolder(handoffFolder);
       return NextResponse.json({ error: held.error, kind: "owner_confirm", code: held.code }, { status: 409 });
     }
@@ -329,17 +329,6 @@ export async function POST(request: Request) {
       { status: 500 },
     );
   }
-}
-
-/**
- * The folder a refused hand-off made, removed only while it is still empty: a refusal never costs a file.
- * Kept when a run held on this box (queued, running, paused, a draft) names it: another request was admitted into it meanwhile.
- */
-async function dropHandoffFolder(directory: string | null): Promise<void> {
-  if (!directory) return;
-  const real = await fs.promises.realpath(/* turbopackIgnore: true */ directory).catch(() => directory);
-  if (listRuns(Infinity).some((run) => isHeld(run.status) && (run.directory === directory || run.directory === real))) return;
-  await fs.promises.rmdir(/* turbopackIgnore: true */ directory).catch(() => {});
 }
 
 /** One notice on the desktop ring, fire-and-forget: a notice that fails is logged, never the start's failure. */

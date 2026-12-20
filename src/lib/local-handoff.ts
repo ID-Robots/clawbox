@@ -37,7 +37,8 @@ import { getActiveHarness } from "@/lib/harness";
 import { readConfig } from "@/lib/openclaw-config";
 import { readHermesConfigValue } from "@/lib/hermes-config-yaml";
 import { HERMES_LOCAL_PROVIDER } from "@/lib/hermes-local-ai";
-import { checkReadiness, ensureProjectFolder, getCodingProvider, getRun, resolveWorkingDirectory } from "@/lib/coding-agent";
+import { checkReadiness, ensureProjectFolder, getCodingProvider, getRun, listRuns, resolveWorkingDirectory } from "@/lib/coding-agent";
+import { isHeld } from "@/lib/coding-agent-status";
 import { cloudAiLockOn } from "@/lib/feature-engine";
 import { readInputPaths } from "@/lib/coding-run-inputs";
 import type { RunChatOrigin } from "@/lib/coding-agent-notify";
@@ -265,6 +266,17 @@ export async function settleLocalHandoff(input: {
   return { ok: true, projectId: null, directory: made, provider, model, madeFolder: made };
 }
 
+/**
+ * The folder a refused hand-off made, removed only while it is still empty: a refusal never costs a file.
+ * Kept when a run held on this box (queued, running, paused, a draft) names it: another request was admitted into it meanwhile.
+ */
+export async function dropHandoffFolder(directory: string | null): Promise<void> {
+  if (!directory) return;
+  const real = await fs.promises.realpath(/* turbopackIgnore: true */ directory).catch(() => directory);
+  if (listRuns(Infinity).some((run) => isHeld(run.status) && (run.directory === directory || run.directory === real))) return;
+  await fs.promises.rmdir(/* turbopackIgnore: true */ directory).catch(() => {});
+}
+
 // ─── The owner's say before a local turn's files go to a cloud model (TASK-3660) ──
 
 export const OWNER_CONFIRM_CODE = "owner_confirm";
@@ -294,6 +306,8 @@ export interface HeldHandoff {
   chatOrigin?: RunChatOrigin | null;
   /** The run's own folder: where "Do it locally" runs a resume's task. */
   folder?: string;
+  /** The folder the hand-off made for this request: dropped (dropHandoffFolder) when the owner answers No or the card runs out. */
+  madeFolder?: string;
 }
 
 /** Does the folder hold anything at all? A folder that cannot be read is treated as holding files. */

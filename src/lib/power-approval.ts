@@ -161,6 +161,7 @@ export function pendingPowerApproval(): PowerApproval | null {
     clearExpiry(expired.action);
     retirePowerKeyboards(expired);
     announce(expired, "settled");
+    void dropHeldFolder(expired);
   }
   // A power request is the one the owner sees while a held coding card waits behind it (round 7).
   return state.pending ?? state.handoff ?? null;
@@ -258,6 +259,19 @@ export async function requestPowerApproval(action: PowerAction, reason: string, 
   return prompt;
 }
 
+/**
+ * A held hand-off answered No or run out: the folder its hand-off made goes by the run route's own rule
+ * (dropHandoffFolder: only while still empty, never while a held run names it). Never a decision's error.
+ */
+async function dropHeldFolder(prompt: PowerApproval): Promise<void> {
+  const made = prompt.action === "coding_handoff" ? (prompt.handoff as { madeFolder?: unknown } | undefined)?.madeFolder : undefined;
+  if (typeof made !== "string") return;
+  try {
+    const { dropHandoffFolder } = await import("@/lib/local-handoff");
+    await dropHandoffFolder(made);
+  } catch { /* The folder stays; nothing was started in it. */ }
+}
+
 /** Cleanup must never delay power dispatch or turn a decision into an error. */
 function retirePowerKeyboards(prompt: PowerApproval): void {
   void (async () => {
@@ -287,6 +301,7 @@ export async function resolvePowerApproval(id: string, action: PowerAction, appr
   // Every other desktop takes the question down — this one did, or the owner
   // answered in Telegram — whichever way it went.
   announce(prompt, "settled");
+  if (!approve) await dropHeldFolder(prompt);
   if (approve && prompt.action === "coding_handoff") {
     const { startHeldHandoff } = await import("@/lib/local-handoff");
     await startHeldHandoff(prompt.handoff, choice as HandoffChoice);
