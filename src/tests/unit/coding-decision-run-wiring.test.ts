@@ -100,7 +100,7 @@ const HEAD_SHA = "0123456789abcdef0123456789abcdef01234567";
 /** The REST read before an answer's merge: the head commit the merge is bound to. */
 const FACTS = { state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "CLEAN", enabled: false, headSha: HEAD_SHA };
 /** The checks read again with the commit they are on, in one response, before a bound merge. */
-const AT_HEAD = { state: "OPEN", mergeable: "MERGEABLE", checks: { total: 1, passed: 1, failed: 0, pending: 0 }, noChecks: false, isDraft: false, labels: [], headSha: HEAD_SHA };
+const AT_HEAD = { state: "OPEN", mergeable: "MERGEABLE", checks: { total: 1, passed: 1, failed: 0, pending: 0 }, noChecks: false, isDraft: false, labels: [], base: "beta", headSha: HEAD_SHA };
 const snap = (over: Partial<ReviewSnapshot> = {}): ReviewSnapshot => ({
   state: "OPEN",
   mergeable: "MERGEABLE",
@@ -576,7 +576,7 @@ describe("answering a review loop's entry", () => {
     review.readReviewSnapshot.mockResolvedValue(snap({ headSha: HEAD_SHA, base: "beta" }));
     const entry = store.openDecision(state.reviewDecision({ runId: RUN_ID, projectId: null, prNumber: PR_NUMBER, base: "beta", round: 0, maxRounds: 3, reason: "reviewClean" }))!;
     // The first snapshot was clean; the read the merge is bound to carries a hold label.
-    github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, base: "beta", labels: ["do-not-merge"] });
+    github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, labels: ["do-not-merge"] });
     const held = await store.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER);
     expect(held.entry).toMatchObject({ status: "open", outcome: { ok: false, detail: `Pull request #${PR_NUMBER} got a hold label while it was being checked, so ClawBox leaves the merge to you.` } });
     // Retargeted to another branch, or to a protected one.
@@ -584,10 +584,14 @@ describe("answering a review loop's entry", () => {
     await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toEqual({ ok: false, detail: `The base of pull request #${PR_NUMBER} changed from beta to release while it was being checked, so it was not merged. Answer again.` });
     github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, base: "main" });
     await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: false, detail: expect.stringContaining("changed from beta to main") });
+    // A read that does not name the base cannot say it is unchanged.
+    const { base: _base, ...noBase } = AT_HEAD;
+    github.readPullRequestAtHead.mockResolvedValue(noBase);
+    await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: false, detail: expect.stringContaining("which branch") });
     expect(github.mergePullRequest).not.toHaveBeenCalled();
     expect(lib.getRun(RUN_ID)?.review?.state).toBe("clean");
     // Unchanged, it merges.
-    github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, base: "beta" });
+    github.readPullRequestAtHead.mockResolvedValue(AT_HEAD);
     await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: true });
     expect(github.mergePullRequest).toHaveBeenCalledWith(home, PR_NUMBER, HEAD_SHA);
   });

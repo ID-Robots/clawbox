@@ -11789,9 +11789,9 @@ async function mergeOrFindMerged(dir: string, number: number, headSha?: string |
     // The hold label and the base, read again on the same response: either can
     // change after the first snapshot was judged (TASK-3780).
     if (carriesHoldLabel(at.labels)) return { ok: false, detail: `Pull request #${number} got a hold label while it was being checked, so ClawBox leaves the merge to you.` };
-    const now = at.base ?? base;
-    if (base && now !== base) return { ok: false, detail: `The base of pull request #${number} changed from ${base} to ${now} while it was being checked, so it was not merged. Answer again.` };
-    if (isProtectedMergeBase(now)) return { ok: false, detail: `ClawBox never merges into ${now}. Merge it yourself on GitHub.` };
+    if (!at.base) return { ok: false, detail: `GitHub did not say which branch pull request #${number} targets, so it was not merged.` };
+    if (base && at.base !== base) return { ok: false, detail: `The base of pull request #${number} changed from ${base} to ${at.base} while it was being checked, so it was not merged. Answer again.` };
+    if (isProtectedMergeBase(at.base)) return { ok: false, detail: `ClawBox never merges into ${at.base}. Merge it yourself on GitHub.` };
     if (at.checks.failed > 0 || at.checks.pending > 0) {
       return { ok: false, detail: `Pull request #${number} was not merged: a check on the commit it would merge is failing or still running.` };
     }
