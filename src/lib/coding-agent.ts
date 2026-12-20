@@ -73,6 +73,7 @@ import path, { untraced } from "@/lib/runtime-path";
 import { CAPABILITY_DROP_ARGS, CAPABILITY_DROP_COMMAND, SETPRIV_PATH } from "@/lib/capability-drop";
 import { randomBytes } from "crypto";
 import { CONFIG_ROOT, DATA_DIR, get as configGet, getAll as configGetAll, set as configSet, setMany as configSetMany } from "@/lib/config-store";
+import { ensureMcpRunTokenFile } from "@/lib/mcp-token";
 import { APP_STYLES, DEFAULT_APP_STYLE_ID } from "@/lib/app-styles";
 import { ARTIFACT_RUN_ID_RE, artifactsDir, ensureArtifactsDir, pruneArtifacts, removeArtifacts, writeRunReport, type PrunedArtifact } from "@/lib/coding-agent-artifacts";
 import {
@@ -7763,7 +7764,11 @@ const FILE_TOOLS = ["Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep"] as 
 // names, scopes and run ids, never a value — but which projects hold which keys
 // and which runs were handed them is the owner's to read, not a run's. Named
 // for the same reason: the first copy, tick or injection creates it.
-const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME];
+//
+// .mcp-run-token is a run's own bearer (mcp-token.ts): its MCP server reads it,
+// its shell may not — the token opens every /setup-api route, not just the
+// tools the run was given. Named because the first spawn mints it.
+const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".mcp-run-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME];
 
 /**
  * Entries of the harness's state directories (`HARNESS_STATE_SUBTREES`) that
@@ -8021,9 +8026,10 @@ export function runMediaEnv(media: RunMedia | undefined): string {
 
 /**
  * The MCP config a run gets: the clawbox server in its browser-only profile.
- * No token in here — argv is world-readable in /proc, so the server reads
- * data/.mcp-token itself through its normal file fallback. Exported for the
- * contract test.
+ * No token in here — argv is world-readable in /proc, so the server reads the
+ * run's OWN token from the file CLAWBOX_MCP_TOKEN_FILE names (mcp-token.ts) —
+ * never data/.mcp-token, the assistant's, which answers the decision inbox.
+ * Exported for the contract test.
  */
 export function buildRunMcpConfig(run: { id: string; directory: string; media?: RunMedia; team?: RunTeam | null; readOnly?: boolean; seesImages?: boolean }, opts: { visual?: boolean } = {}): string {
   return JSON.stringify({ mcpServers: { clawbox: runClawboxServer(run, { visual: opts.visual !== false, readOnlyTools: false }) } });
@@ -8056,6 +8062,9 @@ function runClawboxServer(run: { id: string; directory: string; media?: RunMedia
     env: {
       CLAWBOX_API_BASE: `http://127.0.0.1:${process.env.PORT || "80"}`,
       CLAWBOX_ROOT: CONFIG_ROOT,
+      // The run's own bearer, by PATH (TASK-3780): every tool it has, and no
+      // answer in the decision inbox (mcp-token.ts).
+      CLAWBOX_MCP_TOKEN_FILE: ensureMcpRunTokenFile(),
       // `run-read` only for a project that ticked "ClawBox read-only
       // tools": the browser family as below, plus every readOnly tool.
       CLAWBOX_MCP_PROFILE: opts.readOnlyTools ? RUN_READ_PROFILE : "browser",
@@ -11766,7 +11775,7 @@ async function bringMergeHome(runId: string): Promise<void> {
  * green and this call, and `gh pr merge` then fails on a pull request that is
  * merged. That is a merge, and it is recorded as one.
  */
-async function mergeOrFindMerged(dir: string, number: number, headSha?: string | null): Promise<{ ok: true } | { ok: false; detail: string }> {
+async function mergeOrFindMerged(dir: string, number: number, headSha?: string | null, base?: string | null): Promise<{ ok: true } | { ok: false; detail: string }> {
   // A merge bound to a head (an answer's, a loop an answer re-armed): the checks
   // are read again WITH the commit they are on, in one response (the team's
   // rule), and only that commit, nothing failing or running on it, is merged.
@@ -11777,6 +11786,12 @@ async function mergeOrFindMerged(dir: string, number: number, headSha?: string |
     if ("error" in at) return { ok: false, detail: `The pull request could not be read from GitHub: ${at.error}` };
     if (at.state === "MERGED") return { ok: true };
     if (at.headSha !== headSha) return { ok: false, detail: `Pull request #${number} moved while it was being checked, so it was not merged. Answer again.` };
+    // The hold label and the base, read again on the same response: either can
+    // change after the first snapshot was judged (TASK-3780).
+    if (carriesHoldLabel(at.labels)) return { ok: false, detail: `Pull request #${number} got a hold label while it was being checked, so ClawBox leaves the merge to you.` };
+    const now = at.base ?? base;
+    if (base && now !== base) return { ok: false, detail: `The base of pull request #${number} changed from ${base} to ${now} while it was being checked, so it was not merged. Answer again.` };
+    if (isProtectedMergeBase(now)) return { ok: false, detail: `ClawBox never merges into ${now}. Merge it yourself on GitHub.` };
     if (at.checks.failed > 0 || at.checks.pending > 0) {
       return { ok: false, detail: `Pull request #${number} was not merged: a check on the commit it would merge is failing or still running.` };
     }
@@ -12241,7 +12256,7 @@ export async function answerReviewDecision(runId: string, choice: string): Promi
       // The checks read must name the commit that is merged: a head that moved
       // between the two reads (and back) would otherwise merge on another commit's checks.
       if (snapshot.headSha !== head.headSha) return { ok: false, detail: `Pull request #${prNumber} moved while it was being checked, so it was not merged. Answer again.` };
-      const merged = await mergeOrFindMerged(projectDirectoryOf(run), prNumber, head.headSha);
+      const merged = await mergeOrFindMerged(projectDirectoryOf(run), prNumber, head.headSha, base);
       if (!merged.ok) return { ok: false, detail: merged.detail };
     }
     // Re-read: the `gh` calls above are subprocesses, and the run may have
@@ -12445,7 +12460,7 @@ function watchReviewLoop(runId: string): void {
         stop();
         return;
       }
-      const merged = await mergeOrFindMerged(projectDirectoryOf(run), review.prNumber, bound ? snapshot.headSha : undefined);
+      const merged = await mergeOrFindMerged(projectDirectoryOf(run), review.prNumber, bound ? snapshot.headSha : undefined, snapshot.base ?? review.base);
       settleReview(run, merged.ok ? "merged" : "needs_owner", merged.ok ? null : merged.detail);
       stop();
       return;

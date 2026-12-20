@@ -569,6 +569,42 @@ describe("answering a review loop's entry", () => {
     expect(lib.getRun(RUN_ID)?.review?.state).toBe("merged");
   });
 
+  it("a bound merge reads the hold label and the base again: one added, or a base changed, after the first snapshot merges nothing, and the entry says why (TASK-3780)", async () => {
+    await boot();
+    writeEnded({ state: "clean", base: "beta" });
+    github.readAutoMergeFacts.mockResolvedValue(FACTS);
+    review.readReviewSnapshot.mockResolvedValue(snap({ headSha: HEAD_SHA, base: "beta" }));
+    const entry = store.openDecision(state.reviewDecision({ runId: RUN_ID, projectId: null, prNumber: PR_NUMBER, base: "beta", round: 0, maxRounds: 3, reason: "reviewClean" }))!;
+    // The first snapshot was clean; the read the merge is bound to carries a hold label.
+    github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, base: "beta", labels: ["do-not-merge"] });
+    const held = await store.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER);
+    expect(held.entry).toMatchObject({ status: "open", outcome: { ok: false, detail: `Pull request #${PR_NUMBER} got a hold label while it was being checked, so ClawBox leaves the merge to you.` } });
+    // Retargeted to another branch, or to a protected one.
+    github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, base: "release" });
+    await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toEqual({ ok: false, detail: `The base of pull request #${PR_NUMBER} changed from beta to release while it was being checked, so it was not merged. Answer again.` });
+    github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, base: "main" });
+    await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: false, detail: expect.stringContaining("changed from beta to main") });
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+    expect(lib.getRun(RUN_ID)?.review?.state).toBe("clean");
+    // Unchanged, it merges.
+    github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, base: "beta" });
+    await expect(lib.answerReviewDecision(RUN_ID, "mergeNow")).resolves.toMatchObject({ ok: true });
+    expect(github.mergePullRequest).toHaveBeenCalledWith(home, PR_NUMBER, HEAD_SHA);
+  });
+
+  it("a loop Check again brought back reads the base again before its bound merge: retargeted since its snapshot, it merges nothing (TASK-3780)", async () => {
+    await boot({ coding_agent_auto_merge: true });
+    writeEnded({ state: "needs_owner" });
+    const entry = store.openDecision(state.reviewDecision({ runId: RUN_ID, projectId: null, prNumber: PR_NUMBER, base: "beta", round: 0, maxRounds: 3, reason: "reviewStalled" }))!;
+    review.readReviewSnapshot.mockResolvedValue(snap({ headSha: HEAD_SHA }));
+    github.readAutoMergeFacts.mockResolvedValue(FACTS);
+    github.readPullRequestAtHead.mockResolvedValue({ ...AT_HEAD, base: "release" });
+    await store.answerDecision(entry.id, { choiceId: "checkAgain" }, OWNER);
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.detail).toContain("changed from beta to release"); });
+    expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner");
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
   it("a loop an answer re-armed merges nothing when its head's own checks are not the green ones it read", async () => {
     await boot({ coding_agent_auto_merge: true });
     writeEnded({ state: "needs_owner" });
