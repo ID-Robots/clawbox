@@ -1,0 +1,282 @@
+import type { ApprovalAnswer, ApprovalChoice, ApprovalRow } from "@/lib/coding-decision-state";
+import { getActiveHarness } from "@/lib/harness";
+
+/**
+ * Hermes' pending tool approvals, for the Approvals view (TASK-3701).
+ *
+ * WHERE THEY ARE. A Hermes chat that needs a person's yes — a dangerous
+ * terminal command, an `execute_code` run, a plugin's escalation — parks its
+ * agent thread on ONE queue of the pinned Hermes (`approval/gateway_wait.py`
+ * `_await_gateway_decision`, `approval.gate._gateway_queues`) until `/approve`,
+ * `/deny` or a card button calls `resolve_gateway_approval`, or
+ * `approvals.timeout` passes. The queue lives inside the Hermes process that
+ * runs the turn (the messaging gateway, the dashboard), and Hermes lists and
+ * answers it per session only, so nothing outside that process can read it.
+ *
+ * HOW IT GETS HERE. ClawBox's plugin inside every Hermes process
+ * (scripts/hermes-plugins/clawbox_email_directives/exec_approvals.py) sends
+ * that process's queue to POST /setup-api/hermes/exec-approvals whenever
+ * Hermes raises or settles an approval, and every 2 s while one waits. The
+ * reply carries the owner's answers back, and the plugin carries them out with
+ * Hermes' own `resolve_gateway_approval(…, request_id=…)` — the call `/approve`
+ * and `/deny` make.
+ *
+ * WHAT IS HELD HERE. A mirror and nothing else: each process's last report,
+ * in memory (on `globalThis`, so every route bundle of this server reads the
+ * same one). Hermes stays the truth: a report replaces the one before it, so an
+ * approval answered in Telegram or the dashboard is gone with the next one; a
+ * row past its deadline is dropped; a process that stopped reporting is
+ * dropped after `HERMES_REPORT_STALE_MS`.
+ */
+
+/** The plugin reports every 2 s while anything waits; a report this old comes from a process that is gone. */
+export const HERMES_REPORT_STALE_MS = 30_000;
+
+/** How long an answer waits for the plugin to carry it out (it asks every 2 s). */
+export const HERMES_ANSWER_TIMEOUT_MS = 10_000;
+
+const MAX_ROWS = 50;
+const MAX_TEXT = 4_000;
+const MAX_ACTION = 200;
+const ORIGIN_RE = /^[a-f0-9]{16,64}$/;
+const REQUEST_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const PLATFORM_RE = /^[a-z0-9_.-]{1,40}$/;
+
+/**
+ * What Hermes is told. `once` covers the one call it was asked about and
+ * nothing after it — the same grant ClawBox's own chat gives
+ * (`APPROVAL_CHOICE` in hermes-dashboard-turn.ts). Never `session` or `always`:
+ * those widen what later calls may do, and the plugin refuses them too.
+ */
+const HERMES_CHOICE: Record<ApprovalChoice, "once" | "deny"> = { approve: "once", reject: "deny" };
+
+interface ReportedRow {
+  id: string;
+  platform: string;
+  profile: string;
+  command: string;
+  description: string;
+  createdAt: number;
+  expiresAt: number | null;
+}
+
+interface Report {
+  rows: ReportedRow[];
+  at: number;
+}
+
+interface PendingAnswer {
+  origin: string;
+  choice: "once" | "deny";
+  taken: boolean;
+  done: Promise<boolean>;
+  finish: (resolved: boolean) => void;
+}
+
+interface MirrorState {
+  reports: Map<string, Report>;
+  answers: Map<string, PendingAnswer>;
+}
+
+const STATE_KEY = Symbol.for("clawbox.hermes-exec-approvals");
+
+function state(): MirrorState {
+  const holder = globalThis as unknown as Record<symbol, MirrorState | undefined>;
+  let current = holder[STATE_KEY];
+  if (!current) {
+    current = { reports: new Map(), answers: new Map() };
+    holder[STATE_KEY] = current;
+  }
+  return current;
+}
+
+/** Tests only: forget every report and answer. */
+export function resetHermesApprovalMirrorForTests(): void {
+  const s = state();
+  s.reports.clear();
+  s.answers.clear();
+}
+
+function text(value: unknown, max = MAX_TEXT): string {
+  return typeof value === "string" ? value.slice(0, max) : "";
+}
+
+function time(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : null;
+}
+
+function parseRow(value: unknown): ReportedRow | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const id = typeof row.id === "string" ? row.id : "";
+  const createdAt = time(row.createdAt);
+  const command = text(row.command);
+  if (!REQUEST_ID_RE.test(id) || createdAt === null || !command.trim()) return null;
+  const platform = text(row.platform, 40).toLowerCase();
+  return {
+    id,
+    platform: PLATFORM_RE.test(platform) ? platform : "",
+    profile: text(row.profile, 64).trim(),
+    command,
+    description: text(row.description).trim(),
+    createdAt,
+    expiresAt: time(row.expiresAt),
+  };
+}
+
+/**
+ * The plugin's report for one Hermes process: replace its rows, settle the
+ * answers it carried out, and hand it the owner's answers still waiting for it.
+ * Null when the body is not a report. The route checks the bearer; this does no auth.
+ */
+export function reportHermesExecApprovals(
+  body: unknown,
+  now = Date.now(),
+): { answers: Array<{ id: string; choice: "once" | "deny" }> } | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const { origin, rows, results } = body as Record<string, unknown>;
+  if (typeof origin !== "string" || !ORIGIN_RE.test(origin) || !Array.isArray(rows)) return null;
+  const s = state();
+
+  // What the answers it took did — before the rows, which no longer hold them.
+  for (const result of Array.isArray(results) ? results.slice(0, MAX_ROWS) : []) {
+    if (!result || typeof result !== "object") continue;
+    const { id, resolved } = result as Record<string, unknown>;
+    const pending = typeof id === "string" ? s.answers.get(id) : undefined;
+    if (!pending || pending.origin !== origin) continue;
+    s.answers.delete(id as string);
+    pending.finish(resolved === true);
+  }
+
+  const parsed: ReportedRow[] = [];
+  const seen = new Set<string>();
+  for (const value of rows.slice(0, MAX_ROWS)) {
+    const row = parseRow(value);
+    if (!row || seen.has(row.id)) continue;
+    seen.add(row.id);
+    parsed.push(row);
+  }
+  if (parsed.length) s.reports.set(origin, { rows: parsed, at: now });
+  else s.reports.delete(origin);
+
+  // An answer whose approval left Hermes' queue before the plugin took it was
+  // answered elsewhere (Telegram, the dashboard) or ran out of time: nothing to do.
+  for (const [id, pending] of s.answers) {
+    if (pending.origin === origin && !pending.taken && !seen.has(id)) {
+      s.answers.delete(id);
+      pending.finish(false);
+    }
+  }
+
+  const answers: Array<{ id: string; choice: "once" | "deny" }> = [];
+  for (const [id, pending] of s.answers) {
+    if (pending.origin !== origin || pending.taken) continue;
+    pending.taken = true;
+    answers.push({ id, choice: pending.choice });
+  }
+  return { answers };
+}
+
+/** Every reported row still pending, with the process that holds it; drops what is stale or past its deadline. */
+function liveRows(now: number): Array<ReportedRow & { origin: string }> {
+  const s = state();
+  const out: Array<ReportedRow & { origin: string }> = [];
+  for (const [origin, report] of s.reports) {
+    if (now - report.at > HERMES_REPORT_STALE_MS) {
+      s.reports.delete(origin);
+      continue;
+    }
+    for (const row of report.rows) {
+      if (row.expiresAt !== null && row.expiresAt <= now) continue;
+      out.push({ ...row, origin });
+    }
+  }
+  return out.sort((a, b) => a.createdAt - b.createdAt);
+}
+
+function agentLabel(row: ReportedRow): string {
+  const platform = row.platform ? ` · ${row.platform.charAt(0).toUpperCase()}${row.platform.slice(1)}` : "";
+  const profile = row.profile && row.profile !== "default" ? ` (${row.profile})` : "";
+  return `Hermes${platform}${profile}`;
+}
+
+function toApprovalRow(row: ReportedRow): ApprovalRow {
+  const firstLine = row.command.split(/\r?\n/, 1)[0].trim();
+  const action = firstLine.length > MAX_ACTION ? `${firstLine.slice(0, MAX_ACTION - 1)}…` : firstLine;
+  return {
+    source: "hermes-exec",
+    id: row.id,
+    agent: agentLabel(row),
+    action,
+    detail: row.description ? `${row.command}\n\n${row.description}` : row.command,
+    createdAt: row.createdAt,
+    expiresAt: row.expiresAt,
+  };
+}
+
+/** Hermes' pending tool approvals, oldest first; [] when Hermes is not the box's harness. */
+export async function listHermesExecApprovals(): Promise<ApprovalRow[]> {
+  if ((await getActiveHarness()) !== "hermes") return [];
+  return liveRows(Date.now()).map(toApprovalRow);
+}
+
+/**
+ * Answer one: approve is Hermes' `once`, reject its `deny`, carried out by the
+ * plugin with Hermes' own resolve. `already: true` when it is no longer pending
+ * in Hermes — answered elsewhere, out of time, or never known here.
+ */
+export async function answerHermesExecApproval(id: string, choice: ApprovalChoice): Promise<ApprovalAnswer> {
+  const hermesChoice = Object.prototype.hasOwnProperty.call(HERMES_CHOICE, choice) ? HERMES_CHOICE[choice] : null;
+  if (!hermesChoice) {
+    return { ok: false, status: 400, code: "invalid_choice", error: "The choice must be approve or reject." };
+  }
+  if ((await getActiveHarness()) !== "hermes") return { ok: true, already: true };
+  const row = liveRows(Date.now()).find((r) => r.id === id);
+  if (!row) return { ok: true, already: true };
+
+  const s = state();
+  const earlier = s.answers.get(id);
+  if (earlier) {
+    // Someone answered it a moment ago: theirs is the answer, this one changes nothing.
+    await withTimeout(earlier.done, HERMES_ANSWER_TIMEOUT_MS);
+    return { ok: true, already: true };
+  }
+
+  let finish: (resolved: boolean) => void = () => {};
+  const done = new Promise<boolean>((resolve) => {
+    finish = resolve;
+  });
+  const pending: PendingAnswer = { origin: row.origin, choice: hermesChoice, taken: false, done, finish };
+  s.answers.set(id, pending);
+
+  const resolved = await withTimeout(done, HERMES_ANSWER_TIMEOUT_MS);
+  if (resolved === null) {
+    if (s.answers.get(id) === pending) s.answers.delete(id);
+    return {
+      ok: false,
+      status: 504,
+      code: "hermes_no_answer",
+      error: "Hermes did not take the answer in time. Try again, or answer it in the chat that asked.",
+    };
+  }
+  if (resolved) {
+    // Gone from Hermes' queue: off the list now, not at the plugin's next report.
+    const report = s.reports.get(row.origin);
+    if (report) report.rows = report.rows.filter((r) => r.id !== id);
+  }
+  return { ok: true, already: !resolved };
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
