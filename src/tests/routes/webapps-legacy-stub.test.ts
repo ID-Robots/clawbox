@@ -295,4 +295,30 @@ describe("a legacy stub sent with an app style", () => {
     expect(res.status).toBe(200);
     expect(fs.readFileSync(path.join(root, "data", "webapps", "big-page", "index.html"), "utf8")).toContain('data-clawbox-style="03-swiss-grid"');
   });
+
+  it("is asked of the page as it will be saved: a shorter style block that brings a redirect page to the limit is refused", async () => {
+    fs.symlinkSync(path.join(process.cwd(), "public"), path.join(root, "public"));
+    const free = await listen();
+    await free.close();
+    appProxy._resetListenerCacheForTests();
+    const { POST } = await import("@/app/setup-api/webapps/route");
+    const { injectAppStyle } = await import("@/lib/app-styles");
+    const post = (body: object) => POST(new NextRequest(new URL("http://localhost/setup-api/webapps"), { method: "POST", body: JSON.stringify(body) }));
+    expect((await post({ appId: "cross-game", name: "Cross Game", html: "<!doctype html><html><head><title>Cross Game</title></head><body></body></html>", style: "12-warm-organic" })).status).toBe(200);
+    const file = path.join(root, "data", "webapps", "cross-game", "index.html");
+    const saved = fs.readFileSync(file, "utf8");
+    // The whole page sent back with its old block still in it, now a redirect one byte over the limit.
+    let resend = saved.replace("</body>", `<script>location.replace(location.protocol+'//'+location.hostname+':${free.port}/');</script></body>`);
+    resend = resend.replace("</body>", `<!-- ${"x".repeat(4097 - Buffer.byteLength(resend, "utf-8") - 9)} --></body>`);
+    expect(Buffer.byteLength(resend, "utf-8")).toBe(4097);
+    expect(Buffer.byteLength(injectAppStyle(resend, "03-swiss-grid"), "utf-8")).toBeLessThanOrEqual(4096);
+
+    // POST and GET agree: no 200 publish followed by GET's 502.
+    const update = await post({ appId: "cross-game", html: resend, style: "03-swiss-grid" });
+    expect(update.status).toBe(400);
+    expect((await get("cross-game")).status).toBe(200);
+    expect(fs.readFileSync(file, "utf8")).toBe(saved);
+    expect((await post({ appId: "cross-new", name: "Cross New", html: resend, style: "03-swiss-grid" })).status).toBe(400);
+    expect(fs.existsSync(path.join(root, "data", "webapps", "cross-new"))).toBe(false);
+  });
 });

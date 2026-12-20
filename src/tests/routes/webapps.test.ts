@@ -349,4 +349,14 @@ describe("POST /setup-api/webapps puts the page in its ClawBox app style (TASK-3
     expect((await post({ appId: "habits", html: "<html></html>" })).status).toBe(500);
     expect(vi.mocked(writeWebappIndex)).not.toHaveBeenCalled();
   });
+
+  it("writes a full replacement that names its style without reading the old page", async () => {
+    const { writeWebappIndex } = await import("@/lib/code-projects");
+    mockStat.mockResolvedValue({} as never);
+    mockReadFile.mockRejectedValue(Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" }));
+    expect((await post({ appId: "habits", style: "03-swiss-grid", html: "<html><body>v2</body></html>" })).status).toBe(200);
+    const written = vi.mocked(writeWebappIndex).mock.calls[0][1];
+    expect(written).toContain('<style data-clawbox-style="03-swiss-grid">');
+    expect(written).toContain("<body>v2</body>");
+  });
 });
