@@ -1,0 +1,279 @@
+"""Hermes' own pending tool approvals, shown in ClawBox's Approvals view (TASK-3701).
+
+WHERE THEY WAIT. Every approval a person has to give in a Hermes chat — a
+dangerous terminal command, an ``execute_code`` run, a plugin's escalation, an
+MCP elicitation — goes through ONE wait in the pinned Hermes:
+``approval/gateway_wait.py`` ``_await_gateway_decision`` puts an entry in
+``approval.gate._gateway_queues[session_key]`` and parks the agent thread until
+``/approve`` or ``/deny`` (or a card button) calls
+``approval.gate.resolve_gateway_approval``, or until ``approvals.timeout``
+(default 300 s) passes. The queue lives in the PROCESS that runs the turn: the
+messaging gateway (Telegram and friends) has one, the dashboard has another.
+
+WHY A PLUGIN. Hermes lists and answers them per session only
+(``approval.pending`` / ``approval.respond`` need the session a socket is
+attached to); nothing lists them box-wide. So this runs where the queue is and
+does two things, nothing else:
+
+  * REPORT. On Hermes' own approval observers (``pre_approval_request`` /
+    ``post_approval_response``) it sends ClawBox a snapshot of this process's
+    queue. ClawBox keeps a mirror and nothing else; the queue stays the truth,
+    so an answer given in Telegram or the dashboard takes the row away with the
+    next snapshot.
+  * ANSWER. The owner's answer from the Approvals view comes back on the reply
+    and is carried out with ``resolve_gateway_approval(session_key, choice,
+    request_id=…)`` — the call ``/approve`` and ``/deny`` make
+    (``gateway/slash_commands.py``), keyed on the exact request so it can never
+    answer the next one in the queue.
+
+ONLY ``once`` AND ``deny``. An approval from the view covers the one call it
+was asked about. ``session`` and ``always`` widen what later calls may do and
+are never carried out from here, whatever the reply says.
+
+COST. Nothing runs until Hermes raises an approval: the worker thread starts on
+the first hook, sleeps on an Event while the queue is empty, and asks ClawBox
+every ``POLL_S`` only while something waits.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+from . import approvals
+
+logger = logging.getLogger(__name__)
+
+#: ``src/app/setup-api/hermes/exec-approvals/route.ts``: MCP bearer only.
+ROUTE = "/setup-api/hermes/exec-approvals"
+
+#: A new prompt is reported once it has waited this long. ClawBox's own chat
+#: answers the prompts of its turns at once (``hermes-dashboard-turn.ts``), so
+#: they are gone again before anything is sent.
+SETTLE_S = 1.0
+
+#: While anything waits: refresh the mirror and collect the owner's answers.
+POLL_S = 2.0
+
+#: Loopback, and ClawBox answers from memory.
+TIMEOUT_S = 10
+
+#: The only answers carried out (see the module docstring).
+CHOICES = frozenset({"once", "deny"})
+
+MAX_ROWS = 50
+MAX_TEXT = 4000
+
+#: ``_ApprovalEntry`` mints ``uuid4().hex``; anything else is not ours to answer.
+REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+#: This process's mirror: the gateway and the dashboard never replace each other's rows.
+ORIGIN = uuid.uuid4().hex
+
+_wake = threading.Event()
+_lock = threading.Lock()
+_worker: threading.Thread | None = None
+#: request_id -> when this process first saw it (the queue keeps no time).
+_first_seen: dict[str, float] = {}
+#: session_key -> the platform of the turn that raised it, read in that turn's thread.
+_platforms: dict[str, str] = {}
+_profile = ""
+
+
+def set_profile(name) -> None:
+    global _profile
+    _profile = name.strip()[:64] if isinstance(name, str) else ""
+
+
+def _gate():
+    from approval import gate  # Hermes' own module, imported where it is used
+
+    return gate
+
+
+def _pending() -> list[tuple[str, dict]]:
+    """``(session_key, data)`` of every unanswered approval in this process."""
+    gate = _gate()
+    if not gate.pending_gateway_approval_count():
+        return []
+    queues = getattr(gate, "_gateway_queues", None)
+    if not isinstance(queues, dict):
+        return []
+    with gate._lock:
+        keys = [key for key in queues if isinstance(key, str)]
+    return [(key, data) for key in keys for data in gate.list_gateway_approvals(key)]
+
+
+def _text(value) -> str:
+    return value[:MAX_TEXT] if isinstance(value, str) else ""
+
+
+def _session_platform() -> str:
+    try:
+        from approval.context import _get_session_platform
+
+        platform = _get_session_platform()
+    except Exception:  # noqa: BLE001 - the label is cosmetic
+        return ""
+    return platform.strip().lower()[:40] if isinstance(platform, str) else ""
+
+
+def snapshot(now: float) -> list[dict]:
+    """The rows ClawBox shows, oldest first; forgets what is no longer pending."""
+    rows = []
+    live_ids, live_keys = set(), set()
+    for key, data in _pending():
+        request_id = data.get("request_id")
+        if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
+            continue
+        live_ids.add(request_id)
+        live_keys.add(key)
+        with _lock:
+            first = _first_seen.setdefault(request_id, now)
+            platform = _platforms.get(key, "")
+        created = int(first * 1000)
+        # The deadline Hermes captured with the request (``timeout_s``), not today's config.
+        timeout = data.get("timeout_s")
+        expires = (
+            created + int(timeout * 1000)
+            if isinstance(timeout, (int, float)) and not isinstance(timeout, bool) and timeout > 0
+            else None
+        )
+        rows.append({
+            "id": request_id,
+            "platform": platform,
+            "profile": _profile,
+            "command": _text(data.get("command")),
+            "description": _text(data.get("description")),
+            "createdAt": created,
+            "expiresAt": expires,
+        })
+    with _lock:
+        for request_id in [r for r in _first_seen if r not in live_ids]:
+            del _first_seen[request_id]
+        for key in [k for k in _platforms if k not in live_keys]:
+            del _platforms[key]
+    rows.sort(key=lambda row: row["createdAt"])
+    return rows[:MAX_ROWS]
+
+
+def resolve(answers) -> list[dict]:
+    """Carry out the owner's answers with Hermes' own resolve; what each one did."""
+    if not isinstance(answers, list) or not answers:
+        return []
+    gate = _gate()
+    where = {data.get("request_id"): key for key, data in _pending()}
+    results = []
+    for answer in answers[:MAX_ROWS]:
+        if not isinstance(answer, dict):
+            continue
+        request_id, choice = answer.get("id"), answer.get("choice")
+        if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
+            continue
+        key = where.get(request_id)
+        resolved = False
+        if key and choice in CHOICES:
+            resolved = gate.resolve_gateway_approval(key, choice, request_id=request_id) > 0
+            logger.info("clawbox_email_directives: the owner answered approval %s with %s from the Approvals view (resolved=%s)", request_id, choice, resolved)
+        results.append({"id": request_id, "resolved": resolved})
+    return results
+
+
+def _post(token: str, body: dict):
+    matched = approvals.TOKEN_RE.fullmatch(token.strip())
+    if not matched:
+        return 0, None
+    request = urllib.request.Request(
+        f"{approvals.API_BASE}{ROUTE}",
+        data=json.dumps(body).encode("utf-8"),
+        headers={"content-type": "application/json", "authorization": f"Bearer {matched.group(0)}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:  # noqa: S310 - loopback, fixed scheme
+            if response.status != 200:
+                return response.status, None
+            answer = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        return err.code, None
+    answers = answer.get("answers") if isinstance(answer, dict) else None
+    return 200, answers if isinstance(answers, list) else []
+
+
+def report(rows: list[dict], results: list[dict]):
+    """Send the snapshot; the owner's answers waiting for this process, or None when ClawBox was not reached."""
+    token = approvals._api_token()
+    if not token:
+        return None
+    body = {"origin": ORIGIN, "rows": rows, "results": results}
+    try:
+        status, answers = _post(token, body)
+        if status in (401, 403):
+            approvals._cached_token = None
+            fresh = approvals._api_token()
+            if fresh and fresh != token:
+                status, answers = _post(fresh, body)
+        return answers
+    except Exception:  # noqa: BLE001 - ClawBox restarting is an ordinary state; try again next round
+        logger.debug("clawbox_email_directives: could not report approvals to ClawBox", exc_info=True)
+        return None
+
+
+def _run() -> None:
+    reported = False  # ClawBox holds rows from this process
+    results: list[dict] = []
+    while True:
+        try:
+            rows = snapshot(time.time())
+            if rows or reported or results:
+                answers = report(rows, results)
+                if answers is not None:
+                    reported = bool(rows)
+                    results = resolve(answers)
+                    if results:
+                        continue  # say at once what the answers did
+                else:
+                    reported = True  # unsent: the next round sends it again
+                    results = []
+        except Exception:  # noqa: BLE001 - the reporter must outlive one bad round
+            logger.warning("clawbox_email_directives: the approvals reporter failed a round", exc_info=True)
+            rows = []
+        woke = _wake.wait(POLL_S if rows or reported else None)
+        _wake.clear()
+        if woke:
+            time.sleep(SETTLE_S)
+
+
+def _ensure_worker() -> None:
+    global _worker
+    with _lock:
+        if _worker is not None and _worker.is_alive():
+            return
+        _worker = threading.Thread(target=_run, name="clawbox-approvals-reporter", daemon=True)
+        _worker.start()
+
+
+def on_approval(session_key=None, **kwargs) -> None:
+    """``pre_approval_request`` / ``post_approval_response``: wake the reporter. Never raises."""
+    try:
+        if isinstance(session_key, str) and session_key:
+            platform = _session_platform()
+            if platform:
+                with _lock:
+                    _platforms[session_key] = platform
+        now = time.time()
+        for _, data in _pending():
+            request_id = data.get("request_id")
+            if isinstance(request_id, str):
+                with _lock:
+                    _first_seen.setdefault(request_id, now)
+        _ensure_worker()
+        _wake.set()
+    except Exception:  # noqa: BLE001 - an observer must never touch the approval itself
+        logger.warning("clawbox_email_directives: could not note an approval for ClawBox", exc_info=True)

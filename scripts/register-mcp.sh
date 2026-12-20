@@ -246,7 +246,8 @@ EMAIL_HOOK_INSTALLED=0
 
 if [ -f "$EMAIL_HOOK_SRC/__init__.py" ] && [ -f "$EMAIL_HOOK_SRC/plugin.yaml" ] \
   && [ -f "$EMAIL_HOOK_SRC/email_directives.py" ] && [ -f "$EMAIL_HOOK_SRC/approvals.py" ] \
-  && [ -f "$EMAIL_HOOK_SRC/update_commands.py" ] && [ -f "$EMAIL_HOOK_SRC/decision_commands.py" ]; then
+  && [ -f "$EMAIL_HOOK_SRC/update_commands.py" ] && [ -f "$EMAIL_HOOK_SRC/decision_commands.py" ] \
+  && [ -f "$EMAIL_HOOK_SRC/exec_approvals.py" ]; then
   # THE SOURCES ARE READ BEFORE ANYTHING ON DISK IS TOUCHED, exactly as the
   # OpenClaw twin does it (gateway-pre-start.sh). `cp` opens its source first
   # and leaves the destination alone when that open fails, so a source-side
@@ -256,7 +257,8 @@ if [ -f "$EMAIL_HOOK_SRC/__init__.py" ] && [ -f "$EMAIL_HOOK_SRC/plugin.yaml" ] 
   # is in.
   if ! cat "$EMAIL_HOOK_SRC/__init__.py" "$EMAIL_HOOK_SRC/plugin.yaml" \
            "$EMAIL_HOOK_SRC/email_directives.py" "$EMAIL_HOOK_SRC/approvals.py" \
-           "$EMAIL_HOOK_SRC/update_commands.py" "$EMAIL_HOOK_SRC/decision_commands.py" >/dev/null 2>&1; then
+           "$EMAIL_HOOK_SRC/update_commands.py" "$EMAIL_HOOK_SRC/decision_commands.py" \
+           "$EMAIL_HOOK_SRC/exec_approvals.py" >/dev/null 2>&1; then
     # The installed copy, if there is one, is untouched and still the last one
     # that worked. Leaving it alone is strictly better than removing it.
     log "WARNING: could not read the $EMAIL_HOOK_PLUGIN plugin sources in $EMAIL_HOOK_SRC — leaving whatever is already installed in place"
@@ -264,7 +266,7 @@ if [ -f "$EMAIL_HOOK_SRC/__init__.py" ] && [ -f "$EMAIL_HOOK_SRC/plugin.yaml" ] 
     && cp -f "$EMAIL_HOOK_SRC/__init__.py" "$EMAIL_HOOK_SRC/plugin.yaml" \
              "$EMAIL_HOOK_SRC/email_directives.py" "$EMAIL_HOOK_SRC/approvals.py" \
              "$EMAIL_HOOK_SRC/update_commands.py" "$EMAIL_HOOK_SRC/decision_commands.py" \
-             "$EMAIL_HOOK_DST/" 2>/dev/null; then
+             "$EMAIL_HOOK_SRC/exec_approvals.py" "$EMAIL_HOOK_DST/" 2>/dev/null; then
     rm -rf "$EMAIL_HOOK_DST/__pycache__" 2>/dev/null || true
     EMAIL_HOOK_INSTALLED=1
   else
