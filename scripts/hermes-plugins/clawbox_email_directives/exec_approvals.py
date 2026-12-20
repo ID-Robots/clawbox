@@ -28,7 +28,10 @@ does two things, nothing else:
 
 ONLY ``once`` AND ``deny``. An approval from the view covers the one call it
 was asked about. ``session`` and ``always`` widen what later calls may do and
-are never carried out from here, whatever the reply says.
+are never carried out from here, whatever the reply says. A command longer
+than the view shows (``MAX_COMMAND``) is reported cut and may only be denied
+from here — Hermes' own rule for a card that cannot show the whole command
+(``card_deny_only`` in ``approval/gateway_wait.py``).
 
 COST. Nothing runs until Hermes raises an approval: the worker thread starts on
 the first hook, sleeps on an Event while the queue is empty, and asks ClawBox
@@ -69,6 +72,8 @@ CHOICES = frozenset({"once", "deny"})
 
 MAX_ROWS = 50
 MAX_TEXT = 4000
+#: The longest command the Approvals view shows whole (``MAX_COMMAND`` in src/lib/hermes-approvals.ts).
+MAX_COMMAND = 8000
 
 #: ``_ApprovalEntry`` mints ``uuid4().hex``; anything else is not ours to answer.
 REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -110,8 +115,14 @@ def _pending() -> list[tuple[str, dict]]:
     return [(key, data) for key in keys for data in gate.list_gateway_approvals(key)]
 
 
-def _text(value) -> str:
-    return value[:MAX_TEXT] if isinstance(value, str) else ""
+def _text(value, limit: int = MAX_TEXT) -> str:
+    return value[:limit] if isinstance(value, str) else ""
+
+
+def _complete(data: dict) -> bool:
+    """The whole command fits the view, so the owner sees what an approval runs."""
+    command = data.get("command")
+    return isinstance(command, str) and len(command) <= MAX_COMMAND
 
 
 def _session_platform() -> str:
@@ -149,7 +160,8 @@ def snapshot(now: float) -> list[dict]:
             "id": request_id,
             "platform": platform,
             "profile": _profile,
-            "command": _text(data.get("command")),
+            "command": _text(data.get("command"), MAX_COMMAND),
+            "complete": _complete(data),
             "description": _text(data.get("description")),
             "createdAt": created,
             "expiresAt": expires,
@@ -168,7 +180,7 @@ def resolve(answers) -> list[dict]:
     if not isinstance(answers, list) or not answers:
         return []
     gate = _gate()
-    where = {data.get("request_id"): key for key, data in _pending()}
+    where = {data.get("request_id"): (key, data) for key, data in _pending()}
     results = []
     for answer in answers[:MAX_ROWS]:
         if not isinstance(answer, dict):
@@ -176,9 +188,9 @@ def resolve(answers) -> list[dict]:
         request_id, choice = answer.get("id"), answer.get("choice")
         if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
             continue
-        key = where.get(request_id)
+        key, data = where.get(request_id, (None, None))
         resolved = False
-        if key and choice in CHOICES:
+        if key and choice in CHOICES and (choice == "deny" or _complete(data)):
             resolved = gate.resolve_gateway_approval(key, choice, request_id=request_id) > 0
             logger.info("clawbox_email_directives: the owner answered approval %s with %s from the Approvals view (resolved=%s)", request_id, choice, resolved)
         results.append({"id": request_id, "resolved": resolved})
