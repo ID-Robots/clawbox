@@ -131,7 +131,8 @@ describe("the Approvals icon's badge on the desktop", () => {
       return el as HTMLElement;
     });
     expect(badge).toHaveTextContent("3");
-    expect(badge.getAttribute("aria-label")).toBe("3 waiting on you");
+    // The words arrive with the language's lazily loaded chunk (translation-chunks.ts), which a busy run can draw after the count.
+    await waitFor(() => expect(badge.getAttribute("aria-label")).toBe("3 waiting on you"));
     // On the icon that opens the app, named as the app.
     expect(approvalsIcon()).toHaveTextContent("Approvals");
   });
