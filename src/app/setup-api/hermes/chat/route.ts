@@ -1599,7 +1599,15 @@ export async function POST(request: Request) {
   const carriesFile = (Array.isArray(body.imagePaths) && body.imagePaths.length > 0)
     || (Array.isArray(body.documentPaths) && body.documentPaths.length > 0);
   const fresh = carriesFile ? null : typedResetCommand(message);
+  // Read before the turn opens: nothing between the hand-off and the stream
+  // may be left to fail with a turn already running (see `listenerSession`).
+  const listening = await listenerSession(request);
   if (fresh) {
+    // Like any other command (see "A slash command" below), never for a
+    // session already refused: nothing stopped, cleared or recorded (TASK-3791).
+    if (listening.stillSignedIn && !(await listening.stillSignedIn())) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401, headers: sessionExpiredHeaders() });
+    }
     await stopLiveTurns(sessionKey);
     try {
       await clearTranscript(sessionKey);
@@ -1692,6 +1700,15 @@ export async function POST(request: Request) {
     extraImages.length ? `${safeMessage}\n\n${extraImages.join("\n")}` : safeMessage,
   ].filter(Boolean).join("\n\n");
 
+  // A slash command (see "A slash command" below) runs only for a session
+  // that still holds: one already refused — a revoked paired phone — must not
+  // change the box's config, so it is signed out before anything runs or is
+  // recorded (TASK-3791). The bearer has no session and is not asked.
+  const slashCommand = imagePaths.length === 0 && documentPaths.length === 0 && isSlashCommandMessage(message) && !typedResetCommand(message);
+  if (slashCommand && listening.stillSignedIn && !(await listening.stillSignedIn())) {
+    return NextResponse.json({ error: "Authentication required" }, { status: 401, headers: sessionExpiredHeaders() });
+  }
+
   // ── The transcript ──────────────────────────────────────────────────────
   //
   // The QUESTION is recorded before the child is spawned, so a turn whose
@@ -1725,9 +1742,6 @@ export async function POST(request: Request) {
   // ends itself when it settles: a live turn that never ended would leave every
   // later page load waiting on an answer that is not coming.
   const turnId = typeof body.turnId === "string" && TURN_ID_RE.test(body.turnId) ? body.turnId : undefined;
-  // Read before the turn opens: nothing between the hand-off and the stream
-  // may be left to fail with a turn already running (see `listenerSession`).
-  const listening = await listenerSession(request);
   const live = beginLiveTurn(sessionKey, { turnId });
   let handedOff = false;
   try {
@@ -1763,7 +1777,7 @@ export async function POST(request: Request) {
     // gets this far named a file — and is a turn for the transports like any
     // other that does, also when none of its files could be read from staging
     // and the lists above came out empty.
-    if (imagePaths.length === 0 && documentPaths.length === 0 && isSlashCommandMessage(message) && !typedResetCommand(message)) {
+    if (slashCommand) {
       const ran = await runHermesSlashCommand({
         command: message.trim(),
         ...(staff ? { profile: staff.profile } : {}),

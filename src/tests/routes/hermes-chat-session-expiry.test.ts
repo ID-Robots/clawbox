@@ -32,6 +32,7 @@ const root = vi.hoisted(() => {
 
 const openTurnMock = vi.hoisted(() => vi.fn());
 const appendMock = vi.hoisted(() => vi.fn());
+const clearMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/hermes-dashboard-turn", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/hermes-dashboard-turn")>()),
@@ -44,7 +45,7 @@ vi.mock("@/lib/hermes-slash-exec", async (importOriginal) => ({
 }));
 const spawnMock = vi.hoisted(() => vi.fn());
 vi.mock("child_process", () => ({ spawn: spawnMock }));
-vi.mock("@/lib/harness/transcript-store", () => ({ appendTranscript: appendMock }));
+vi.mock("@/lib/harness/transcript-store", () => ({ appendTranscript: appendMock, clearTranscript: clearMock }));
 vi.mock("@/lib/harness/hermes-turn-record", () => ({
   withHermesStateHome: (_home: unknown, fn: () => unknown) => fn(),
   readHermesTurn: async () => null,
@@ -167,7 +168,9 @@ afterAll(() => {
 beforeEach(() => {
   writeConfig(0);
   openTurnMock.mockReset();
+  slashMock.mockReset();
   appendMock.mockReset();
+  clearMock.mockReset();
   appendMock.mockResolvedValue(true);
   resetLiveTurns();
   attachedListeners.clear();
@@ -328,16 +331,64 @@ describe("the JSON answer of a turn the dashboard carried (TASK-2152)", () => {
     expect(res.headers.get("x-clawbox-session")).toBe("expired");
   });
 
-  it("is the marked 401, not a slash command's output, for a cookie already refused (TASK-3791)", async () => {
-    slashMock.mockResolvedValueOnce({ output: "Session status", sessionId: SESSION, sessionModel: "", sessionProvider: "" });
-    const res = await POST(new Request("http://localhost/setup-api/hermes/chat", {
+  function postSlash(command: string, cookie?: string): Request {
+    return new Request("http://localhost/setup-api/hermes/chat", {
       method: "POST",
-      headers: { "content-type": "application/json", cookie: `clawbox_session=${mint(nowS() + 600, 0, "ab".repeat(16))}` },
-      body: JSON.stringify({ message: "/status" }),
-    }));
-    expect(slashMock).toHaveBeenCalled();
+      headers: { "content-type": "application/json", ...(cookie ? { cookie: `clawbox_session=${cookie}` } : {}) },
+      body: JSON.stringify({ message: command }),
+    });
+  }
+
+  it("is the marked 401, not a slash command's output, for a cookie already refused (TASK-3791)", async () => {
+    slashMock.mockResolvedValue({ output: "Session status", sessionId: SESSION, sessionModel: "", sessionProvider: "" });
+    const res = await POST(postSlash("/status", mint(nowS() + 600, 0, "ab".repeat(16))));
+    expect(slashMock).not.toHaveBeenCalled();
     expect(res.status).toBe(401);
     expect(res.headers.get("x-clawbox-session")).toBe("expired");
+  });
+
+  it("runs nothing and records nothing for a refused cookie's config-changing command — a revoked paired phone's /model (TASK-3791)", async () => {
+    slashMock.mockResolvedValue({ output: "Model switched", sessionId: SESSION, sessionModel: "other", sessionProvider: "" });
+    const res = await POST(postSlash("/model other --global", mint(nowS() + 600, 0, "ab".repeat(16))));
+    expect(res.status).toBe(401);
+    expect(res.headers.get("x-clawbox-session")).toBe("expired");
+    expect(slashMock).not.toHaveBeenCalled();
+    expect(openTurnMock).not.toHaveBeenCalled();
+    expect(spawnMock).not.toHaveBeenCalled();
+    expect(appendMock).not.toHaveBeenCalled();
+    expect(hasLiveTurn("desktop")).toBe(false);
+  });
+
+  it("neither clears nor records anything for a refused cookie's /reset or /new (TASK-3791)", async () => {
+    const turn = gatedTurn();
+    const running = (await POST(post(mint(nowS() + 600)))).body!.getReader();
+    await running.read();
+    for (const command of ["/reset", "/new"]) {
+      const res = await POST(postSlash(command, mint(nowS() + 600, 0, "ab".repeat(16))));
+      expect(res.status).toBe(401);
+      expect(res.headers.get("x-clawbox-session")).toBe("expired");
+    }
+    // The running turn was not stopped, and the only line written is its own question.
+    expect(hasLiveTurn("desktop")).toBe(true);
+    expect(records().map((r) => r.role)).toEqual(["user"]);
+    expect(clearMock).not.toHaveBeenCalled();
+    expect(slashMock).not.toHaveBeenCalled();
+    turn.release();
+    await vi.waitFor(() => expect(records().some((r) => r.role === "assistant")).toBe(true));
+    expect(records().some((r) => r.variant === "stopped")).toBe(false);
+  });
+
+  it("runs a slash command and answers with it for a session that holds, and for the bearer with no session", async () => {
+    slashMock.mockResolvedValue({ output: "Session status", sessionId: SESSION, sessionModel: "", sessionProvider: "" });
+    for (const cookie of [mint(nowS() + 600), undefined]) {
+      slashMock.mockClear();
+      appendMock.mockClear();
+      const res = await POST(postSlash("/status", cookie));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ text: "Session status", harness: "hermes", sessionId: SESSION });
+      expect(slashMock).toHaveBeenCalledTimes(1);
+      expect(records().map((r) => r.role)).toEqual(["user", "assistant"]);
+    }
   });
 
   it("is the reply while the session holds", async () => {
