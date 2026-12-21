@@ -12,7 +12,10 @@ import { translations } from "@/lib/translations";
 import CodingAgentMachinesCard from "@/components/CodingAgentMachinesCard";
 
 const t = (key: string, params?: Record<string, string | number>) => {
-  let str = translations.en[key] ?? key;
+  // A key with no English string fails here, in the component and in the test alike — never the key read back as its own text.
+  const en = translations.en[key];
+  if (en === undefined) throw new Error(`No English string for ${key}`);
+  let str = en;
   if (params) for (const [k, v] of Object.entries(params)) str = str.replaceAll(`{${k}}`, String(v));
   return str;
 };
