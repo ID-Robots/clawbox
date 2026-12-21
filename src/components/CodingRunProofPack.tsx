@@ -240,6 +240,7 @@ function Shots({ pack, tr }: { pack: ProofPack; tr: Tr }) {
         return (
           <li key={shot.name} className="min-w-0">
             <a href={artifactUrl(pack.runId, shot.name)} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-md border border-white/[0.07] hover:border-[var(--coral-bright)]">
+              {/* eslint-disable-next-line @next/next/no-img-element -- a run's evidence file, served by the box's artifacts route */}
               <img src={artifactUrl(pack.runId, shot.name)} alt={caption} loading="lazy" className="w-full h-24 object-cover object-top" data-testid={`coding-run-proof-shot-${shot.name}`} />
             </a>
             <span className="mt-0.5 block truncate text-[10px] text-[var(--text-muted)]">{caption}</span>
@@ -252,10 +253,11 @@ function Shots({ pack, tr }: { pack: ProofPack; tr: Tr }) {
 
 export default function CodingRunProofPack({ runId, pack }: { runId: string; pack?: ProofPackView | null }) {
   const tr = useTr();
-  const [view, setView] = useState<ProofPackView | null>(pack ?? null);
-  useEffect(() => {
-    if (pack) setView(pack);
-  }, [pack]);
+  // What the card read itself, kept with the run it belongs to; the page's own
+  // pack is shown unless it is not complete and the card read one since.
+  const [read, setRead] = useState<{ runId: string; view: ProofPackView } | null>(null);
+  const fetched = read?.runId === runId ? read.view : null;
+  const view = fetched && !(pack && isPack(pack) && pack.complete) ? fetched : pack ?? null;
 
   // Read the run when the page holds no complete pack — none yet, the route's
   // "no pack" answer, or one not complete — until it does, at most
@@ -278,7 +280,7 @@ export default function CodingRunProofPack({ runId, pack }: { runId: string; pac
         if (stopped) return;
         const next = data?.run?.proofPack;
         if (next && typeof next === "object") {
-          setView(next as ProofPackView);
+          setRead({ runId, view: next as ProofPackView });
           pending = !isPack(next as ProofPackView) || !(next as ProofPack).complete;
         }
       } catch {

@@ -214,6 +214,19 @@ describe("a settled run's proof pack card", () => {
     expect(fetchMock.mock.calls[0]).toEqual([`/setup-api/coding-agent/runs?id=${RUN}`, { cache: "no-store" }]);
   });
 
+  it("keeps what it read with the run it read it for: another run's card reads that run's own (CodeRabbit 4992854870)", async () => {
+    const OTHER = "run-done0002";
+    const none: ProofPackMissing = { complete: false, reason: "the box wrote no proof pack for this run" };
+    const fetchMock = vi.fn(async (input: string) => json({ run: { proofPack: input.endsWith(RUN) ? FULL : none } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { rerender } = render(<CodingRunProofPack runId={RUN} />);
+    await waitFor(() => expect(screen.getByTestId("coding-run-proof-pack")).toHaveAttribute("data-state", "complete"));
+    rerender(<CodingRunProofPack runId={OTHER} />);
+    expect(screen.queryByTestId("coding-run-proof-pack")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("coding-run-proof-pack")).toHaveAttribute("data-state", "none"));
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([`/setup-api/coding-agent/runs?id=${RUN}`, `/setup-api/coding-agent/runs?id=${OTHER}`]);
+  });
+
   it("reads a pack that is not complete again until the box completes it, then stops", async () => {
     vi.useFakeTimers();
     const pending: ProofPack = { ...SPARSE, complete: false, reason: "the run's chain is still going", custom: { ...SPARSE.custom, status: "missing", reason: "not taken yet: the box takes it once the run's chain is over" } };
