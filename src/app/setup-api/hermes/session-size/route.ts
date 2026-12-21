@@ -38,11 +38,12 @@ const HERMES_DEFAULT_COMPRESSION_THRESHOLD = 0.5;
 /** Bytes of chat text per token, the estimate's one constant. */
 const BYTES_PER_TOKEN = 4;
 
-async function compressionLimit(window: number): Promise<number | null> {
+/** `configHome`: an agent role's profile, which runs on its own config.yaml (TASK-3711). */
+async function compressionLimit(window: number, configHome?: string): Promise<number | null> {
   const [enabled, threshold, thresholdTokens] = await Promise.all([
-    readHermesConfigValue("compression.enabled"),
-    readHermesConfigValue("compression.threshold"),
-    readHermesConfigValue("compression.threshold_tokens"),
+    readHermesConfigValue("compression.enabled", configHome),
+    readHermesConfigValue("compression.threshold", configHome),
+    readHermesConfigValue("compression.threshold_tokens", configHome),
   ]);
   if (enabled?.trim().toLowerCase() === "false") return null;
   const ratio = Number(threshold);
@@ -87,7 +88,7 @@ export async function GET(request: Request) {
   const window = getLlamaCppServerContextSize("hermes");
   const [bytes, limit] = await Promise.all([
     member && !home ? Promise.resolve(null) : withHermesStateHome(home, () => readHermesSessionBytes(sessionId)),
-    compressionLimit(window),
+    compressionLimit(window, roleHome),
   ]);
   return NextResponse.json(
     { tokens: bytes === null ? null : Math.ceil(bytes / BYTES_PER_TOKEN), window, limit },

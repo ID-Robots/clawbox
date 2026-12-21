@@ -102,6 +102,20 @@ describe("GET /setup-api/hermes/session-size", () => {
     expect(readHermesSessionBytes).toHaveBeenCalledTimes(1);
   });
 
+  it("reads an agent role's compression line from the role profile's own config.yaml, not the owner's", async () => {
+    const roleConfig: Record<string, string> = { "compression.enabled": "false" };
+    const ownerConfig: Record<string, string> = { "compression.enabled": "true", "compression.threshold": "0.5" };
+    vi.mocked(readHermesConfigValue).mockImplementation(async (key: string, home?: string) =>
+      (home === "/hermes/profiles/clawbox-role-research" ? roleConfig : home === undefined ? ownerConfig : {})[key] ?? null);
+    const askRole = () => GET(new Request(`http://localhost/setup-api/hermes/session-size?sessionId=${SESSION}&agent=clawbox-role-research`));
+    expect((await (await askRole()).json()).limit).toBeNull();
+    roleConfig["compression.enabled"] = "true";
+    roleConfig["compression.threshold_tokens"] = "12000";
+    expect((await (await askRole()).json()).limit).toBe(12000);
+    // The owner's own conversation still reads the box's config.yaml.
+    expect((await (await ask()).json()).limit).toBe(32768);
+  });
+
   it("refuses anything that is not a Hermes session id", async () => {
     const res = await ask("../state.db");
     expect(res.status).toBe(400);
