@@ -249,6 +249,20 @@ describe("email-send: the SMTP approval queue", () => {
     expect(pending.getPending(draft.id)).toBeNull();
     expect(await source.listEmailApprovals(OWNER)).toEqual([]);
   });
+
+  it("keeps the text of an unconfirmed send on its receipt, out of the queue, and only there", async () => {
+    const { SmtpError } = await import("@/lib/smtp-client");
+    mockSend.mockRejectedValueOnce(new SmtpError("network", "connection reset after DATA"));
+    const draft = queue(["a@example.com"], "Hello", "The words the owner approved.");
+    const [row] = await source.listEmailApprovals(OWNER);
+
+    expect(await source.answerEmailApproval("email-send", row.id, "approve", OWNER)).toMatchObject({ code: "send_unconfirmed" });
+    expect(outcomes.getOutcome(draft.id)).toMatchObject({ kind: "unconfirmed", subject: "Hello", body: "The words the owner approved." });
+    expect(pending.getPending(draft.id)).toBeNull();
+    // Only an unconfirmed receipt keeps one.
+    outcomes.recordOutcome(draft, "failed", { body: draft.body });
+    expect(outcomes.getOutcome(draft.id)).not.toHaveProperty("body");
+  });
 });
 
 describe("email-draft: mailbox drafts with an undecided card", () => {

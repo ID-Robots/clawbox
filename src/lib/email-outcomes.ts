@@ -19,10 +19,13 @@
 // would resurrect sent mail as approvable. Nothing outside this module knows
 // this file exists, so nothing older can misread it.
 //
-// NO BODY, EVER. The surfaces that show a decided draft already have its text
-// (the chat card froze it; Settings shows the subject). Copying 20,000
-// characters of agent-composed prose into a second file would be a second place
-// to be careful with it for no gain.
+// NO BODY, with one exception. The surfaces that show a decided draft already
+// have its text (the chat card froze it; Settings shows the subject). Copying
+// 20,000 characters of agent-composed prose into a second file would be a
+// second place to be careful with it for no gain. The exception: an
+// `unconfirmed` send from the Approvals view, whose answer hands no draft back
+// and whose draft is never requeued, keeps its body here so the text is not
+// lost — capped and expiring like every receipt, and out of the sendable queue.
 //
 // IT IS A RECEIPT, NOT AN ARCHIVE: capped and expiring, so a box that sends
 // mail every day does not accumulate a log nobody reads.
@@ -93,6 +96,8 @@ export interface EmailOutcome {
   sentAs?: string;
   /** For "failed" and "unconfirmed": customer-readable, never an SMTP transcript. */
   error?: string;
+  /** Only for an "unconfirmed" Approvals send: the text, which has no other copy. */
+  body?: string;
 }
 
 /** What a caller has to be able to name. The queue's own rows satisfy it. */
@@ -158,7 +163,7 @@ function writeAll(entries: EmailOutcome[]): void {
 export function recordOutcome(
   draft: DecidedDraft,
   kind: EmailOutcomeKind,
-  extra: { sentAs?: string; error?: string } = {},
+  extra: { sentAs?: string; error?: string; body?: string } = {},
 ): void {
   try {
     const now = Date.now();
@@ -170,6 +175,7 @@ export function recordOutcome(
       subject: draft.subject,
       ...(extra.sentAs ? { sentAs: extra.sentAs } : {}),
       ...(extra.error ? { error: extra.error } : {}),
+      ...(kind === "unconfirmed" && extra.body ? { body: extra.body } : {}),
     };
     // A repeat for the same id is the newer word on it; there is only ever one
     // ending per draft.

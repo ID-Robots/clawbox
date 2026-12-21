@@ -763,6 +763,9 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
       console.error(`[email/approvals] approved send failed: kind=${settled.smtpKind} host=${settings.smtpHost}`);
       if (settled.ending === "unconfirmed") {
         // Never put back: the server may have taken it, and a second send mails it twice.
+        // Its text goes on the receipt instead — out of the queue, so nothing can send
+        // it again — because this view hands back no draft, as the batch route does.
+        recordOutcome(settled.draft, "unconfirmed", { error: settled.error, body: settled.draft.body });
         return refused(502, "send_unconfirmed", "Handed to the mail server, and the answer never came back — check your Sent folder before sending it again.");
       }
       // The mail server said no, so nothing went out: back in the queue,
