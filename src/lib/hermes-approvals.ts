@@ -1,3 +1,6 @@
+import crypto from "crypto";
+import fs from "fs";
+import path from "@/lib/runtime-path";
 import type { ApprovalAnswer, ApprovalChoice, ApprovalRow } from "@/lib/coding-decision-state";
 import { getActiveHarness } from "@/lib/harness";
 
@@ -27,7 +30,68 @@ import { getActiveHarness } from "@/lib/harness";
  * approval answered in Telegram or the dashboard is gone with the next one; a
  * row past its deadline is dropped; a process that stopped reporting is
  * dropped after `HERMES_REPORT_STALE_MS`.
+ *
+ * WHO MAY REPORT. The plugin, and not every holder of the MCP bearer (the
+ * assistant's MCP server, coding runs): the route also wants the reporter
+ * secret, `data/.hermes-approvals-token` — minted here on first need, 0600,
+ * never put in an environment, and read off disk only by the plugin. The
+ * bearer still gets the request past src/proxy.ts; the secret is what lets it
+ * write the mirror.
  */
+
+/** The file the plugin reads the reporter secret from (exec_approvals.py `REPORTER_SECRET_FILE`). */
+export const HERMES_REPORTER_SECRET_FILE = ".hermes-approvals-token";
+/** The header the plugin sends it in. */
+export const HERMES_REPORTER_HEADER = "x-clawbox-hermes-reporter";
+const SECRET_RE = /^[a-f0-9]{64}$/;
+
+function reporterSecretPath(): string {
+  const root = process.env.CLAWBOX_ROOT || (process.env.NODE_ENV === "development" ? process.cwd() : "/home/clawbox/clawbox");
+  return path.join(root, "data", HERMES_REPORTER_SECRET_FILE);
+}
+
+function readReporterSecret(file: string): string | null {
+  try {
+    const raw = fs.readFileSync(file, "utf-8").trim();
+    return SECRET_RE.test(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The reporter secret, minted when there is none yet. Read from disk on every
+ * call — nothing to rotate, nothing cached. Null when it can be neither read
+ * nor written: then no report is admitted, since the plugin could not hold it.
+ */
+export function hermesReporterSecret(): string | null {
+  const file = reporterSecretPath();
+  const held = readReporterSecret(file);
+  if (held) return held;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, crypto.randomBytes(32).toString("hex"), { mode: 0o600 });
+    // `mode` applies only to a new file: a malformed one rewritten here keeps its own.
+    fs.chmodSync(file, 0o600);
+  } catch {
+    return null;
+  }
+  // What is on disk now, should two first reports have minted at once.
+  return readReporterSecret(file);
+}
+
+/**
+ * Whether a request carries the reporter secret. Constant-time. Mints the
+ * secret first, so the plugin's first report (sent before there was one to
+ * read) leaves it on disk for the retry that follows the refusal.
+ */
+export function verifyHermesReporter(presented: string | null): boolean {
+  const expected = hermesReporterSecret();
+  if (!expected || !presented) return false;
+  const a = Buffer.from(presented.trim());
+  const b = Buffer.from(expected);
+  return a.byteLength === b.byteLength && crypto.timingSafeEqual(a, b);
+}
 
 /** The plugin reports every 2 s while anything waits; a report this old comes from a process that is gone. */
 export const HERMES_REPORT_STALE_MS = 30_000;

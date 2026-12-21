@@ -135,6 +135,7 @@ let pending: typeof import("@/lib/email-pending");
 let outcomes: typeof import("@/lib/email-outcomes");
 let cards: typeof import("@/lib/mail-draft-approval");
 let hermesRoute: typeof import("@/app/setup-api/hermes/exec-approvals/route");
+let mirror: typeof import("@/lib/hermes-approvals");
 
 function execApproval(id: string, command: string, ageMs: number): FakeApproval {
   return { id, status: "pending", command, createdAtMs: NOW - ageMs, expiresAtMs: NOW + 30 * 60_000 };
@@ -155,7 +156,8 @@ async function pluginReport(rows: unknown[], results: unknown[] = []): Promise<A
   const res = await hermesRoute.POST(
     new Request("http://localhost/setup-api/hermes/exec-approvals", {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${MCP_TOKEN}` },
+      // The bearer and the reporter secret the plugin reads off disk (minted by ClawBox).
+      headers: { "content-type": "application/json", authorization: `Bearer ${MCP_TOKEN}`, "x-clawbox-hermes-reporter": mirror.hermesReporterSecret()! },
       body: JSON.stringify({ origin: HERMES_ORIGIN, rows, results }),
     }),
   );
@@ -208,7 +210,8 @@ beforeEach(async () => {
   outcomes = await import("@/lib/email-outcomes");
   cards = await import("@/lib/mail-draft-approval");
   hermesRoute = await import("@/app/setup-api/hermes/exec-approvals/route");
-  (await import("@/lib/hermes-approvals")).resetHermesApprovalMirrorForTests();
+  mirror = await import("@/lib/hermes-approvals");
+  mirror.resetHermesApprovalMirrorForTests();
 });
 
 afterEach(() => {

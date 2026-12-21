@@ -320,6 +320,40 @@ d("exec_approvals.py (the Hermes plugin)", () => {
     expect(out.left).toBe(0);
   });
 
+  it("sends the reporter secret ClawBox minted beside the bearer, and picks it up after the first refusal mints it", () => {
+    const out = plugin<{ answers: unknown; sent: Array<Record<string, string>> }>(
+      [
+        "import os, tempfile, urllib.error, urllib.request",
+        "from clawbox_email_directives import approvals as a",
+        "root = tempfile.mkdtemp()",
+        "os.makedirs(os.path.join(root, 'data'))",
+        "a.CLAWBOX_ROOT = root",
+        "a._api_token = lambda: 'm' * 32",
+        "sent = []",
+        "class Resp:",
+        "    status = 200",
+        "    def __init__(self, body): self.body = body",
+        "    def read(self): return self.body",
+        "    def __enter__(self): return self",
+        "    def __exit__(self, *exc): return False",
+        "def urlopen(request, timeout=None):",
+        "    sent.append({k.lower(): v for k, v in request.header_items()})",
+        "    if len(sent) == 1:",
+        "        # ClawBox refuses the report without the secret, minting it as it does.",
+        "        with open(os.path.join(root, 'data', '.hermes-approvals-token'), 'w') as h: h.write('ab' * 32)",
+        "        raise urllib.error.HTTPError(request.full_url, 403, 'Forbidden', {}, None)",
+        "    return Resp(json.dumps({'answers': [{'id': 'r1', 'choice': 'once'}]}).encode())",
+        "urllib.request.urlopen = urlopen",
+        "answers = x.report([], [])",
+        "print(json.dumps({'answers': answers, 'sent': sent}))",
+      ].join("\n"),
+    );
+    expect(out.answers).toEqual([{ id: "r1", choice: "once" }]);
+    expect(out.sent).toHaveLength(2);
+    expect(out.sent[0]).not.toHaveProperty("x-clawbox-hermes-reporter");
+    expect(out.sent[1]).toMatchObject({ authorization: `Bearer ${"m".repeat(32)}`, "x-clawbox-hermes-reporter": "ab".repeat(32) });
+  });
+
   it("reports nothing once the queue is empty, and forgets what it saw", () => {
     const out = plugin<{ before: number; after: unknown[]; seen: number }>(
       [

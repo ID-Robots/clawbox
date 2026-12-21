@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -53,8 +54,17 @@ from . import approvals
 
 logger = logging.getLogger(__name__)
 
-#: ``src/app/setup-api/hermes/exec-approvals/route.ts``: MCP bearer only.
+#: ``src/app/setup-api/hermes/exec-approvals/route.ts``: the MCP bearer AND the reporter secret.
 ROUTE = "/setup-api/hermes/exec-approvals"
+
+#: The reporter secret ClawBox mints (``hermesReporterSecret`` in src/lib/hermes-approvals.ts):
+#: the bearer alone is held by the assistant's MCP server and coding runs too, so
+#: the route also wants this, which only this plugin reads. Read off disk on
+#: every report, never cached or put in an environment; ClawBox mints it at the
+#: first report that lacks it, and the 403 retry in ``report`` picks it up.
+REPORTER_SECRET_FILE = ".hermes-approvals-token"
+REPORTER_HEADER = "x-clawbox-hermes-reporter"
+REPORTER_SECRET = re.compile(r"[a-f0-9]{64}")
 
 #: A new prompt is reported once it has waited this long. ClawBox's own chat
 #: answers the prompts of its turns at once (``hermes-dashboard-turn.ts``), so
@@ -197,14 +207,28 @@ def resolve(answers) -> list[dict]:
     return results
 
 
-def _post(token: str, body: dict):
+def _reporter_secret() -> str:
+    """The reporter secret, or "" when ClawBox has not minted it yet (or it is not secret-shaped)."""
+    try:
+        with open(os.path.join(approvals.CLAWBOX_ROOT, "data", REPORTER_SECRET_FILE), encoding="utf-8") as handle:
+            raw = handle.read().strip()
+    except OSError:
+        return ""
+    # Interpolated into a header, so only the shape ClawBox mints is ever sent.
+    return raw if REPORTER_SECRET.fullmatch(raw) else ""
+
+
+def _post(token: str, secret: str, body: dict):
     matched = approvals.TOKEN_RE.fullmatch(token.strip())
     if not matched:
         return 0, None
+    headers = {"content-type": "application/json", "authorization": f"Bearer {matched.group(0)}"}
+    if secret:
+        headers[REPORTER_HEADER] = secret
     request = urllib.request.Request(
         f"{approvals.API_BASE}{ROUTE}",
         data=json.dumps(body).encode("utf-8"),
-        headers={"content-type": "application/json", "authorization": f"Bearer {matched.group(0)}"},
+        headers=headers,
         method="POST",
     )
     try:
@@ -223,14 +247,16 @@ def report(rows: list[dict], results: list[dict]):
     token = approvals._api_token()
     if not token:
         return None
+    secret = _reporter_secret()
     body = {"origin": ORIGIN, "rows": rows, "results": results}
     try:
-        status, answers = _post(token, body)
+        status, answers = _post(token, secret, body)
         if status in (401, 403):
             approvals._cached_token = None
             fresh = approvals._api_token()
-            if fresh and fresh != token:
-                status, answers = _post(fresh, body)
+            fresh_secret = _reporter_secret()  # minted by the refusal, the first time
+            if fresh and (fresh != token or fresh_secret != secret):
+                status, answers = _post(fresh, fresh_secret, body)
         return answers
     except Exception:  # noqa: BLE001 - ClawBox restarting is an ordinary state; try again next round
         logger.debug("clawbox_email_directives: could not report approvals to ClawBox", exc_info=True)
