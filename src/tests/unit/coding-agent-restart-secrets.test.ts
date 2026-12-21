@@ -403,6 +403,39 @@ describe("a web server restart under a live builder", () => {
     expect(done.error).toMatch(/the rest of its output was not read/);
     expect(await kept(started.id)).not.toContain(STORED);
   });
+
+  it("fails closed for a folder run's record with no scopes on it once the owner's project folder moved: a box entry from before the run neither masks it nor reaches an automatic retry", async () => {
+    const BOX_VALUE = "box-wide-deploy-token-0011223344";
+    writeConfig({ coding_agent_inject_secrets: true });
+    const secrets = await import("@/lib/project-secrets");
+    secrets._resetSecretKeyCacheForTests();
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: BOX_VALUE, scope: secrets.BOX_SCOPE, inject: true });
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: STORED, scope: "shop", inject: true });
+    fs.mkdirSync(path.join(home, "Projects", "shop"), { recursive: true });
+    hold("builder", 1);
+    fs.writeFileSync(path.join(base, "builder-2.sh"), `printf '%s' "\${DEPLOY_TOKEN:-}" > ${JSON.stringify(path.join(base, "builder-2.env"))}\n`);
+    const started = await lib.startRun({ task: "build", directory: "shop", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    left.runs = left.runs.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => k !== "secretScopes")) as DiskRun);
+    // The owner's project folder moved since: the run's folder is in no project now.
+    fs.mkdirSync(path.join(home, "Elsewhere"), { recursive: true });
+    writeConfig({ coding_agent_inject_secrets: true, coding_agent_default_directory: path.join(home, "Elsewhere") });
+
+    await restart(left, started.id);
+    expect(lib.getRun(started.id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    await printsThenEnds(started.id, [
+      init("sess-builder"),
+      said(`I put ${STORED} in token.txt`),
+      { type: "result", subtype: "error_during_execution", is_error: true, result: "API Error: 503 Service Unavailable", num_turns: 1 },
+    ]);
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/the rest of its output was not read/);
+    expect(await kept(started.id)).not.toContain(STORED);
+    expect(turns("builder")).toBe(1);
+    expect(fs.existsSync(path.join(base, "builder-2.env"))).toBe(false);
+  });
 });
 
 describe("a web server restart under a builder's draft round", () => {

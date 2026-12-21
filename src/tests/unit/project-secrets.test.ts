@@ -789,11 +789,17 @@ describe("a run's values read back after a web server restart (TASK-3663)", () =
     expect(back.env).toEqual({ BOX_WIDE: "box-scope-value-long-enough" });
   });
 
-  it("for a record with no scopes on it (from before they were kept), reads a run in a project back from that project's own entries only: a box entry never stands in", async () => {
+  it("reads nothing back for a record with no scopes on it (from before they were kept): the project a run is in now may not be the one it started in, so a box entry from before the run never stands in", async () => {
     const resolved = await store.resolveSecretsForRun({ project: "shop", runId: "run-a" });
+    expect(resolved.env.STRIPE_KEY).toBe("shop-level-stripe-key-value");
     const since = Date.now();
     await later();
-    expect((await store.readRunSecretsBack({ project: "shop", runId: "run-a", names: resolved.names, since })).env).toEqual({ STRIPE_KEY: "shop-level-stripe-key-value" });
+    // The owner's project folder moved since: the run's folder is in no project now.
+    const moved = await store.readRunSecretsBack({ project: null, runId: "run-a", names: resolved.names, since });
+    expect(moved.missing.sort()).toEqual(["BOX_WIDE", "STRIPE_KEY"]);
+    expect(moved.env).toEqual({});
+    // Nor in the project it is still in, its own entry there or not.
+    expect((await store.readRunSecretsBack({ project: "shop", runId: "run-a", names: resolved.names, since })).missing.sort()).toEqual(["BOX_WIDE", "STRIPE_KEY"]);
     await store.deleteSecret({ name: "STRIPE_KEY", scope: "shop" });
     const back = await store.readRunSecretsBack({ project: "shop", runId: "run-a", names: resolved.names, since });
     expect(back.missing.sort()).toEqual(["BOX_WIDE", "STRIPE_KEY"]);
