@@ -482,6 +482,31 @@ describe("a web server restart under a live builder", () => {
     expect(turns("builder")).toBe(1);
   });
 
+  it("starts no review pass or checker once its output was passed over: a later server that reads its success after the gap keeps it completed, its checks not run and the mark on its record", async () => {
+    await withSecrets(false);
+    writeConfig({ coding_agent_inject_secrets: true, coding_agent_review_pass: true });
+    holdAfterInit();
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), stream([init("sess-checker-1"), result(verdict("ran it, as expected"))]));
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    const done = await readOnAfterGap(started.id, [
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "w-2", name: "Write", input: { file_path: path.join(root, "data", "code-projects", "site", "index.html") } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w-2", content: "ok" }] } },
+      result("Done."),
+    ]);
+
+    // What it was seen to end with stands...
+    expect(done.status).toBe("completed");
+    // ...but nothing carries it on: no review pass, no checker, no further turn in its session.
+    expect(turns("builder")).toBe(1);
+    expect(turns("checker")).toBe(0);
+    expect(lib.listRuns().map((r) => r.id)).toEqual([started.id]);
+    expect(done.acceptance?.state).toBe("unchecked");
+    expect(done.acceptance?.note).toMatch(/the rest of its output was not read/);
+    expect(onDisk().find((r) => r.id === started.id)?.outputUnread).toBe(true);
+    // The owner is still told.
+    expect(announceCodingAgent).toHaveBeenCalledWith(expect.objectContaining({ id: started.id, status: "completed" }));
+  });
+
   it("fails closed for a record with no scopes on it (from before they were kept) whose project entry was removed since: the box's entry of that name never stands in", async () => {
     await withSecrets(false);
     const secrets = await import("@/lib/project-secrets");

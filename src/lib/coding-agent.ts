@@ -6372,6 +6372,8 @@ const LOST_TO_RESTART = "The box restarted while the run was live, so it did not
 
 /** What a run taken over without every secret value it holds is told (restoreSecretsAfterRestart). */
 const OUTPUT_UNREAD_AFTER_RESTART = "The web server restarted without every secret value this run held (a one-run secret is never read back), so the rest of its output was not read and how it ended is not known. Look at its work before you start it again.";
+/** Why the acceptance checks of such a run are not run, nor a checker's answer taken (reviewAndShip, settleAcceptanceChecker). */
+const ACCEPTANCE_OUTPUT_UNREAD = "the web server restarted without every secret value the run held, so the rest of its output was not read";
 
 /**
  * What the previous web server left behind, from the boot hook
@@ -11148,12 +11150,27 @@ async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Pr
   // pass — a review refused or failed there still holds back the merge.
   const carried = ended === null && run.status === "completed" && draftRoundSettle(run) ? run.acceptance?.chain ?? null : null;
   const from = (carried && loadRuns().find((r) => r.id === carried.runId)) || run;
-  const review = carried ? carried.review : ended !== null ? "skipped" : await maybeStartReviewPass(run);
+  // Output passed over unread after a restart (passOverStream): what it was
+  // seen to end with stands, but nothing carries it on by itself — no review
+  // pass, draft round, checker or fix round (a round resumes this very record,
+  // clearing the mark). Its checks are said as not run; the rest goes on.
+  const unread = ended === null && run.outputUnread === true;
+  const review = carried ? carried.review : ended !== null || unread ? "skipped" : await maybeStartReviewPass(run);
+  if (unread) {
+    const origin = from.reviewOf === null ? from : loadRuns().find((r) => r.id === from.reviewOf);
+    const a = origin?.acceptance;
+    // No checker comes now: the builder's kept values go (acceptanceScrub).
+    if (origin && run.status !== "paused") acceptanceScrub.delete(origin.id);
+    if (origin && a && run.status !== "paused" && (a.state === "drafting" || a.state === "ready" || a.state === "fixing")) {
+      a.draftTurn = null;
+      markAcceptanceUnchecked(origin, a, ACCEPTANCE_OUTPUT_UNREAD);
+    }
+  }
   // The acceptance checker, once the review pass (if any) has settled — its
   // own settle comes back here — and before the pull request and the
   // deliverable gate: the checker's verdict decides whether either is due, and
   // its settle carries the chain on (settleAcceptanceChecker).
-  if (review !== "started" && (await maybeStartAcceptanceCheck(from, ended, review)) === "started") return;
+  if (!unread && review !== "started" && (await maybeStartAcceptanceCheck(from, ended, review)) === "started") return;
   // After the review pass is decided, not before: when one is starting, the
   // pull request waits for it, because the review's own commits belong in it.
   // Reached after the owner's Stop too — not to open anything then, but so the
@@ -13860,7 +13877,10 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
       ? { ok: false as const, reason: "the checker was stopped before it answered" }
       : checker.status !== "completed"
         ? { ok: false as const, reason: `the checker ended ${checker.status}` }
-        : parseCheckerAnswer(checker.resultText ?? checker.summary, a.checks, scrub);
+        // Nor one whose output was passed over unread (reviewAndShip): no fix round follows it.
+        : checker.outputUnread
+          ? { ok: false as const, reason: ACCEPTANCE_OUTPUT_UNREAD }
+          : parseCheckerAnswer(checker.resultText ?? checker.summary, a.checks, scrub);
     if (!answer.ok) {
       markAcceptanceUnchecked(origin, a, answer.reason);
       await continueAcceptanceChain(finished, review);
