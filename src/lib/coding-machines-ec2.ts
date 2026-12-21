@@ -99,6 +99,8 @@ export const EC2_REFUSALS = [
   "ssh_timeout",
   "host_key_changed",
   "ledger_unwritable",
+  // Held for another holder: coding-machines.ts says the same for its claims.
+  "busy",
 ] as const;
 export type Ec2Reason = (typeof EC2_REFUSALS)[number];
 

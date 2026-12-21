@@ -396,7 +396,7 @@ describe("the monthly cloud budget", () => {
     const timers = vi.spyOn(globalThis, "setInterval");
     const answer = vi.mocked(fetch).getMockImplementation()!;
     let budgetDown = true;
-    vi.mocked(fetch).mockImplementation(async (input: string | URL, init?: RequestInit) => {
+    vi.mocked(fetch).mockImplementation(async (input: string | URL | Request, init?: RequestInit) => {
       if (budgetDown && input.toString() === "/setup-api/coding-agent/machines/budget") return json({ error: "down" }, 500);
       return answer(input, init);
     });
