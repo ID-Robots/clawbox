@@ -11117,8 +11117,8 @@ async function proofFinishStepsAbsent(run: CodingRun, ended: "stop" | "pause" | 
   if (run.readOnly) return na("a read-only run changes nothing");
   if (run.multiFolder) return na("finish steps do not run for a multi-folder run");
   if (ended === "stop") return na("the owner stopped the run");
-  if (ended === "pause") return na(PROOF_PAUSED_AS_FINISHED);
   if (run.status !== "completed") return na(`finish steps run only for a run that completed; this one ended ${run.status}`);
+  if (ended === "pause") return na(PROOF_PAUSED_AS_FINISHED);
   if (run.filesTouched.length === 0 && run.commit === null) return na("the run changed nothing to check");
   if (!(await readFinishStepsSwitch().catch(() => true))) return na("the owner switched finish steps off");
   return na("the box found no finish steps for this project");
@@ -11130,8 +11130,8 @@ function proofHeavyAbsent(run: CodingRun, ended: "stop" | "pause" | null): Proof
   if (run.acceptanceOf !== null) return { status: "not_applicable", reason: "an acceptance checker changes nothing" };
   if (run.readOnly) return { status: "not_applicable", reason: "a read-only run changes nothing" };
   if (ended === "stop") return { status: "not_applicable", reason: "the owner stopped the run" };
-  if (ended === "pause") return { status: "not_applicable", reason: PROOF_PAUSED_AS_FINISHED };
   if (run.status !== "completed") return { status: "not_applicable", reason: `taken only for a run that completed; this one ended ${run.status}` };
+  if (ended === "pause") return { status: "not_applicable", reason: PROOF_PAUSED_AS_FINISHED };
   return null;
 }
 

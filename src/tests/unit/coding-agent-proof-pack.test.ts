@@ -452,6 +452,21 @@ describe("a run the owner pauses as it finishes", () => {
     expect(fs.readdirSync(evidenceDir(started.id)).filter((n) => n.startsWith("proof-file-"))).toEqual([]);
     expect(JSON.parse(fs.readFileSync(boxPackFile(started.id), "utf-8"))).toEqual(pack);
   });
+
+  it("keeps its own reason when the result was a failure: the Pause raced no finish", async () => {
+    const failed = JSON.stringify({ type: "result", subtype: "success", is_error: true, result: "It did not work.", num_turns: 1 });
+    installHarness();
+    fs.writeFileSync(path.join(binDir, "claude-ds"), ["#!/usr/bin/env bash", "head -n 1 > /dev/null", `printf '%s\\n' '${INIT}' '${failed}'`, "sleep 30", "exit 0"].join("\n"), { mode: 0o755 });
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.summary).toBe("It did not work."), { timeout: 15_000, interval: 50 });
+    lib.pauseRun(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("failed"), { timeout: 15_000, interval: 50 });
+    await vi.waitFor(() => expect(lib.runChainOpen(started.id)).toBe(false), { timeout: 30_000, interval: 50 });
+    const pack = readPack(started.id)!;
+    expect(pack).toMatchObject({ complete: true, reason: null });
+    expect(pack.custom).toMatchObject({ status: "not_applicable", reason: "taken only for a run that completed; this one ended failed" });
+    expect(pack.finishSteps).toMatchObject({ status: "not_applicable", reason: "finish steps run only for a run that completed; this one ended failed" });
+  });
 });
 
 describe("a run a restart cut short in its finish steps", () => {
