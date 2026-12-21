@@ -377,6 +377,8 @@ describe("the wipe on the machine", () => {
       expect(fs.readlinkSync(`/proc/${bg}/cwd`)).toBe("/");
       const out = real.spawnSync("sh", ["-c", remote.WIPE_SCRIPT, "clawbox-wipe", "team-abcdefgh-t1-1"], { env, encoding: "utf8" });
       expect(out.stdout).toContain("CBM:wiped");
+      // A process of this user whose environment cannot be read is passed over without a word.
+      expect(out.stderr).not.toMatch(/environ/);
       await vi.waitFor(() => expect(gone(bg)).toBe(true), { timeout: 5_000 });
       expect(fs.existsSync(ws)).toBe(false);
       expect(gone(inCheckout.pid!)).toBe(false);

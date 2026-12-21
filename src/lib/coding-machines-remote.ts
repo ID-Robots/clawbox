@@ -242,7 +242,8 @@ const STOP_RUN = [
   // 2 one of this user whose environment cannot be read, 1 any other.
   "run_ours() {",
   "  [ -O \"$1\" ] || return 1",
-  "  e=$(tr '\\0' '\\n' < \"$1/environ\" 2>/dev/null) || return 2",
+  // Grouped, so the shell's own word on a file it cannot open goes nowhere either.
+  "  e=$({ tr '\\0' '\\n' < \"$1/environ\"; } 2>/dev/null) || return 2",
   "  printf '%s\\n' \"$e\" | grep -qxF \"$m\"",
   "}",
   // Every process but this script that carries the run's marker.
