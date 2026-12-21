@@ -65,6 +65,21 @@ describe("OpenClawGatewayAdapter spoken-history side read", () => {
   });
 });
 
+describe("OpenClawGatewayAdapter: is the conversation at rest", () => {
+  const rows = [assistant("one", 1)];
+  it.each([
+    ["nothing running, nothing waiting", { sessionInfo: { hasActiveRun: false }, pendingInputs: [] }, true],
+    ["a run going", { sessionInfo: { hasActiveRun: true }, pendingInputs: [] }, undefined],
+    ["a turn waiting behind another", { sessionInfo: { hasActiveRun: false }, pendingInputs: [{ runId: "r1" }] }, undefined],
+    ["a gateway that does not say", {}, undefined],
+  ])("%s", async (_name, says, idle) => {
+    const { adapter } = adapterWith([{ messages: rows, deltaCursor: "d1", ...says }, { kind: "delta", messages: [], deltaCursor: "d2", ...says }]);
+    expect((await adapter.loadHistory()).idle).toBe(idle);
+    // The same fact off a delta.
+    expect((await adapter.loadHistory()).idle).toBe(idle);
+  });
+});
+
 describe("OpenClawGatewayAdapter chat.history deltas", () => {
   it("spends the cursor a page handed back, and merges the delta into those rows", async () => {
     const { adapter, calls } = adapterWith([

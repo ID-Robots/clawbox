@@ -132,6 +132,7 @@ import {
   sessionMessagePush,
   withAssistantReply,
   withEmptyRunNote,
+  withMissedTurnEnd,
   withPushedSpokenReply,
   type ReconcileTimer,
 } from '@/lib/chat-transcript-reconcile'
@@ -3306,8 +3307,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             // Load the existing transcript just as a normal first hello does.
             // …and a restore the restart cut off is still owed: run it again,
             // bounded, so it ends in the conversation or in the panel.
-            if (restoreOwedRef.current) void loadHistory({ restore: true })
-            else if (wasProviderChange && pendingModelSwitchResetRef.current?.automatic) loadHistory()
+            // After a drop too: whatever landed while the socket was down is
+            // on the box and nowhere else, the running turn's reply included.
+            if (restoreOwedRef.current || !wasProviderChange) void loadHistory({ restore: true })
+            else if (pendingModelSwitchResetRef.current?.automatic || messagesRef.current.length === 0) loadHistory()
             skillInstalledRef.current = false
             reloadReasonRef.current = 'skill' // reset for next reload
             skillEventRef.current = null
@@ -4303,6 +4306,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // re-entry guard, and onThinkingChange aren't tripped before any
     // generation actually starts.
     const keyAtCall = sessionKeyRef.current
+    // The turn this chat believes is running, for a restore to check against
+    // the box (below). Not one the box has yet to take: held for the hello,
+    // or its send still unanswered.
+    const runAtCall = restore && sendingRef.current && !startingWaitsRef.current.has(keyAtCall)
+      && !pendingSendsRef.current.some(q => q.idempotencyKey === runIdRef.current)
+      ? runIdRef.current : null
     // Gated on the same fact as the greet itself: the bubble is a preview of a
     // turn that is about to start, so on a box that will never greet it would be
     // a typing indicator for nothing — a phantom the owner sees on every open.
@@ -4327,7 +4336,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // past its deadline. It used to be this single read with its failure
       // sent to the console: a conversation the gateway was still rebuilding
       // simply came back empty, with nothing to press.
-      const { messages: chatMsgs, imageGenerationFailed, liveTurn } = restoreCtl
+      const { messages: chatMsgs, imageGenerationFailed, liveTurn, idle } = restoreCtl
         ? await restoreWithRetry(read, {
           signal: restoreCtl.signal,
           attemptTimeoutMs: HISTORY_ATTEMPT_TIMEOUT_MS,
@@ -4369,6 +4378,25 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // the failure restores it when the box stored one, and nothing else
       // would put it back when it did not.
       setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, { keepFailureNotes: true }))
+      // The turn ended while this chat was cut off, and the event that says so
+      // went by unheard. Left alone the chat works on it for ever, and
+      // everything sent after it waits in the queue.
+      if (idle && runAtCall && runIdRef.current === runAtCall) {
+        const kept = dropUnfinishedDirective(streamingRef.current)
+        const keptShown = Boolean(kept.trim()) && !isSentinel(streamingEmailRefsText(kept))
+        setMessages(prev => withMissedTurnEnd<ChatMessage>(prev,
+          keptShown ? { role: 'assistant', text: kept, timestamp: Date.now() } : null,
+          { role: 'system', text: EMPTY_RUN_TEXT, timestamp: Date.now(), failedRun: runAtCall, variant: 'notice' }))
+        applyStreaming('')
+        clearToolCalls()
+        clearClarifies()
+        endStreamedSpeechRef.current(runAtCall, null)
+        settleRun(keyAtCall)
+        runIdRef.current = null
+        sendingRef.current = false
+        setSending(false)
+        void settleEmailDraftsRef.current()
+      }
       // The box is still answering this conversation: the page was reloaded,
       // or opened here, while a turn ran (TASK-2117). Follow it — thinking,
       // the text so far, Stop — rather than draw its question as unanswered.
@@ -4433,7 +4461,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     } finally {
       if (restoreCtl && restoreAbortRef.current === restoreCtl) restoreAbortRef.current = null
     }
-  }, [adapter, caps, applyStreaming])
+  }, [adapter, caps, applyStreaming, clearToolCalls, clearClarifies, settleRun])
 
   useEffect(() => { messagesRef.current = messages }, [messages])
 

@@ -25,7 +25,9 @@ vi.mock("@/lib/chat-session-restore", async (importOriginal) => {
  * a WiFi hop, a gateway restart. Reproduced in Chrome against a fake gateway:
  *  - a message sent before the first retry fired was lost to "Error: Not
  *    connected", because the chat still called itself connected;
- *  - one that could never be delivered left the chat "working" for ever.
+ *  - one that could never be delivered left the chat "working" for ever;
+ *  - a reply that finished while the socket was down was never shown, and the
+ *    turn it answered never ended, so everything sent after it stayed queued.
  */
 
 const MAIN = "agent:main:main";
@@ -37,6 +39,8 @@ const assistant = (text: string, timestamp: number, runId?: string): Row =>
 let history: Row[] = [];
 /** What a NEW socket meets: a gateway that answers, one that is away, or one that turns the client down. */
 let gateway: "up" | "away" | "unauthorized" = "up";
+/** What `chat.history` says of the session beside its rows; undefined: a gateway that says nothing. */
+let atRest: boolean | undefined;
 const sent: Array<{ method: string; params: Record<string, unknown> }> = [];
 const sockets: FakeGatewayWs[] = [];
 const live = () => sockets[sockets.length - 1];
@@ -66,7 +70,7 @@ class FakeGatewayWs {
     sent.push({ method: frame.method, params });
     const answer = (payload: unknown) => setTimeout(() => this.emit({ type: "res", id: frame.id, ok: true, payload }), 0);
     if (frame.method === "connect") answer({ snapshot: { sessionDefaults: { mainSessionKey: MAIN } } });
-    else if (frame.method === "chat.history") answer({ messages: history });
+    else if (frame.method === "chat.history") answer({ messages: history, ...(atRest === undefined ? {} : { sessionInfo: { hasActiveRun: !atRest }, pendingInputs: [] }) });
     else if (frame.method === "chat.send") answer({ runId: params.idempotencyKey, status: "started" });
     else answer({});
   }
@@ -100,6 +104,7 @@ describe.each(SURFACES)("a dropped connection in $name", ({ mount, working }) =>
     sent.length = 0;
     history = [assistant(GREETING, 1_000)];
     gateway = "up";
+    atRest = undefined;
     clocks.steadyMs = 5_000;
     resetHarnessCache();
     window.localStorage.clear();
@@ -184,5 +189,73 @@ describe.each(SURFACES)("a dropped connection in $name", ({ mount, working }) =>
     act(() => { live().drop(); });
     await act(async () => { await new Promise((r) => setTimeout(r, 1_500)); });
     expect(sockets).toHaveLength(1);
+  });
+
+  /** Send a turn, let some of the reply stream, and lose the socket. */
+  async function cutOffMidTurn(streamed?: string) {
+    clocks.steadyMs = 0;
+    await connected();
+    await say("Long question");
+    const runId = String(sent.find((f) => f.method === "chat.send")!.params.idempotencyKey);
+    history = [...history, { role: "user", content: [{ type: "text", text: "Long question" }], timestamp: 2_000, idempotencyKey: `${runId}:user` }];
+    if (streamed) act(() => { live().emit({ type: "event", event: "chat", payload: { sessionKey: MAIN, runId, state: "delta", message: { role: "assistant", content: [{ type: "text", text: streamed }] } } }); });
+    act(() => { live().drop(); });
+    return runId;
+  }
+  const reconnected = () => waitFor(() => expect(sent.filter((f) => f.method === "chat.history").length).toBeGreaterThanOrEqual(2), { timeout: 3_000 });
+
+  it("shows the reply that finished while it was away, and goes on to the next message", async () => {
+    const runId = await cutOffMidTurn("The finished");
+    history = [...history, assistant("The finished answer.", 3_000, runId)];
+    atRest = true;
+    await screen.findByText("The finished answer.", {}, { timeout: 3_000 });
+    await waitFor(() => expect(working()).toBeNull());
+    expect(screen.getAllByText(/The finished/)).toHaveLength(1);
+    await say("Next question");
+    await waitFor(() => expect(sends()).toEqual(["Long question", "Next question"]));
+  });
+
+  it("keeps following a turn the box is still running", async () => {
+    const runId = await cutOffMidTurn("Still wri");
+    atRest = false;
+    await reconnected();
+    await act(async () => { await new Promise((r) => setTimeout(r, 100)); });
+    expect(working()).not.toBeNull();
+    act(() => { live().emit({ type: "event", event: "chat", payload: { sessionKey: MAIN, runId, state: "final", message: assistant("Still written.", 3_000) } }); });
+    await screen.findByText("Still written.");
+    expect(working()).toBeNull();
+  });
+
+  it("does not end a turn on a gateway that does not say whether one is running", async () => {
+    await cutOffMidTurn();
+    await reconnected();
+    await act(async () => { await new Promise((r) => setTimeout(r, 100)); });
+    expect(working()).not.toBeNull();
+  });
+
+  it("keeps what had streamed of a turn the restart killed, and says so when there was nothing", async () => {
+    await cutOffMidTurn("Half an ans");
+    atRest = true;
+    await screen.findByText("Half an ans", {}, { timeout: 3_000 });
+    await waitFor(() => expect(working()).toBeNull());
+    await say("And again");
+    await waitFor(() => expect(sends()).toHaveLength(2));
+    const runId = String(sent.filter((f) => f.method === "chat.send")[1].params.idempotencyKey);
+    history = [...history, { role: "user", content: [{ type: "text", text: "And again" }], timestamp: 4_000, idempotencyKey: `${runId}:user` }];
+    act(() => { live().drop(); });
+    await screen.findByText(/No reply came back for this message/, {}, { timeout: 3_000 });
+    await waitFor(() => expect(working()).toBeNull());
+  });
+
+  it("does not take a message held for the hello for a turn that ended", async () => {
+    clocks.steadyMs = 0;
+    atRest = true;
+    await connected();
+    act(() => { live().drop(); });
+    await say("Held");
+    await waitFor(() => expect(sends()).toEqual(["Held"]), { timeout: 3_000 });
+    await act(async () => { await new Promise((r) => setTimeout(r, 100)); });
+    expect(working()).not.toBeNull();
+    expect(screen.queryByText(/No reply came back/)).toBeNull();
   });
 });

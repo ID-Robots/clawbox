@@ -87,6 +87,7 @@ import {
   sessionMessagePush,
   withAssistantReply,
   withEmptyRunNote,
+  withMissedTurnEnd,
   withPushedSpokenReply,
   type HistoryReadOrder,
   type ReconcileTimer,
@@ -975,6 +976,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // This read's place in line (see `claimHistoryRead` below).
     const seq = beginHistoryRead(historyReadOrderRef.current)
     const overtaken = () => historyReadOrderRef.current.applied > seq
+    // The turn this page believes is running, for a restore to check against the
+    // box. Not one the box has yet to take (ChatPopup has the reasons).
+    const runAtCall = opts?.restore === true && !startingWaitRef.current
+      && !pendingSendsRef.current.some(q => q.idempotencyKey === runIdRef.current)
+      ? runIdRef.current : null
     // A RESTORE — the read on the hello, the replay, Try again — is bounded and
     // retried only while the gateway says "not yet" or does not answer; the
     // ack-only refetch stays the single best-effort read it always was
@@ -1000,7 +1006,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // conversation the gateway was still rebuilding came back empty, looking
       // exactly like a new one, with nothing to press.
       const read = () => transport.loadHistory({ failureWords: failureWordsRef.current })
-      const { messages: chatMsgs, liveTurn } = restoreCtl
+      const { messages: chatMsgs, liveTurn, idle } = restoreCtl
         ? await restoreWithRetry(read, {
           signal: restoreCtl.signal,
           attemptTimeoutMs: HISTORY_ATTEMPT_TIMEOUT_MS,
@@ -1036,6 +1042,20 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         opts.change.moved = mergeRestoredTranscript(shown, chatMsgs, keep) !== shown
       }
       setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, keep))
+      // It ended while this page was cut off, and its final went by unheard.
+      if (idle && runAtCall && runIdRef.current === runAtCall) {
+        // As a stopped turn keeps it: its `MEDIA:` lines are lifted here.
+        const kept = splitAssistantMedia(dropUnfinishedDirective(streamingRef.current))
+        const keptShown = Boolean(kept.text.trim()) && !isSentinel(streamingEmailRefsText(kept.text))
+        setMessages(prev => withMissedTurnEnd<ChatMessage>(prev,
+          keptShown ? { role: 'assistant', text: prettifyAssistantText(kept.text), timestamp: Date.now(), images: kept.images, unconfirmed: true } : null,
+          { role: 'system', text: EMPTY_RUN_TEXT, timestamp: Date.now(), failedRun: runAtCall, variant: 'notice' }))
+        applyStreaming('')
+        clearToolCalls()
+        setClarifies([])
+        runIdRef.current = null
+        setSending(false)
+      }
       // Hermes is still answering here: the page was reloaded or opened while a
       // turn ran, perhaps parked on a question (TASK-2117, as ChatPopup). Follow
       // it, so its text, Stop and its question card come back.
@@ -1052,10 +1072,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     } finally {
       if (restoreCtl && restoreAbortRef.current === restoreCtl) restoreAbortRef.current = null
     }
-    // No dependencies on purpose: the socket's hello handler closes over this
-    // callback for the life of the connection, so it has to keep one identity
-    // and read the adapter through the ref above.
-  }, [])
+    // Only stable dependencies, on purpose: the socket's hello handler closes
+    // over this callback for the life of the connection, so it has to keep one
+    // identity and read the adapter through the ref above.
+  }, [applyStreaming, clearToolCalls])
 
   // The session is over: end the socket and the timer that would open a new
   // one. Same reasons and same three triggers as ChatPopup's.

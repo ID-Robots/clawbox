@@ -443,6 +443,13 @@ export interface HistoryPage {
    * a reloaded page on their own (OpenClaw's gateway socket).
    */
   readonly liveTurn?: boolean;
+  /**
+   * True when the box says nothing is running and nothing is waiting to run in
+   * this conversation. A chat that was cut off mid-turn ends that turn on it:
+   * the event that would have done so went by while it was away. Absent when
+   * the box does not say.
+   */
+  readonly idle?: boolean;
 }
 
 export type HarnessStatus = "idle" | "connecting" | "connected" | "error";
