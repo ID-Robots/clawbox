@@ -261,6 +261,22 @@ export function getOutcome(id: string): EmailOutcome | null {
   return readAll(Date.now()).find((o) => o.id === id) ?? null;
 }
 
+/**
+ * Take back the `failed` receipt of a draft that went back in the queue: it
+ * is waiting again, and Settings lists every receipt as an ending. Never
+ * throws, like `recordOutcome`.
+ */
+export function forgetFailedOutcome(id: string): void {
+  try {
+    const now = Date.now();
+    const all = readAll(now);
+    const kept = all.filter((o) => !(o.id === id && o.kind === "failed"));
+    if (kept.length !== all.length) writeAll(kept);
+  } catch (err) {
+    console.error("[email/outcomes] could not take a receipt back:", err instanceof Error ? err.message : err);
+  }
+}
+
 /** Used when the account is disconnected, alongside clearPending(). */
 export function clearOutcomes(): void {
   try {

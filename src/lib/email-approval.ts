@@ -58,7 +58,7 @@ import type { SessionIdentity } from "@/lib/session-identity";
 // A tap is a THIRD approval surface, not a special one: it writes the same
 // receipt and resolves the same duplicates as the desktop panel and the chat
 // card, so all three agree about what is still waiting.
-import { getOutcome, outcomeKindFor, recordOutcome, resolveSent } from "@/lib/email-outcomes";
+import { forgetFailedOutcome, getOutcome, outcomeKindFor, recordOutcome, resolveSent } from "@/lib/email-outcomes";
 import {
   advanceOffset,
   claimPrompt,
@@ -771,6 +771,8 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
       // from Approvals or Settings. Its chat button was retired before the send
       // and is not posted again.
       restorePending(settled.draft);
+      // Waiting again, so no ending: Settings would show it as both queued and "Not sent".
+      forgetFailedOutcome(settled.draft.id);
       return refused(502, "send_failed", `Not sent: ${settled.error} The draft is back in the queue.`);
   }
 }

@@ -217,7 +217,10 @@ describe("email-send: the SMTP approval queue", () => {
     const failed = await source.answerEmailApproval("email-send", row.id, "approve", OWNER);
     expect(failed).toMatchObject({ ok: false, status: 502, code: "send_failed" });
     expect(failed.ok === false && failed.error).toContain("back in the queue");
-    expect(outcomes.getOutcome(draft.id)?.kind).toBe("failed");
+    // Queued again, so no receipt calls it failed: Settings lists every receipt as an ending.
+    expect(pending.getPending(draft.id)).toEqual(draft);
+    expect(outcomes.getOutcome(draft.id)).toBeNull();
+    expect(outcomes.listOutcomes()).toEqual([]);
     expect(await source.answerEmailApproval("email-send", draft.id, "approve", OWNER)).toMatchObject({ ok: false, status: 400, code: "invalid_id" });
   });
 
