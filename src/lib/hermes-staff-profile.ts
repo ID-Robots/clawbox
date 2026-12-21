@@ -66,6 +66,9 @@ type Json = Record<string, unknown>;
 /** The Hermes plugin that holds a staff profile's file tools to the member's folder. */
 export const STAFF_GUARD_HERMES_PLUGIN = "clawbox_staff_guard";
 
+/** The Hermes plugin that holds an agent to the spending caps the owner set (scripts/hermes-plugins/clawbox_spend_cap). */
+export const SPEND_CAP_HERMES_PLUGIN = "clawbox_spend_cap";
+
 function isRecord(value: unknown): value is Json {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -312,6 +315,10 @@ async function prepareStaffHermesProfile(username: string, root: string): Promis
     // the dashboard could serve: a link, so register-mcp.sh's reinstall of the
     // owner's copy is the member's too.
     await linkTo(path.join(paths.home, "plugins", STAFF_GUARD_HERMES_PLUGIN), path.join(root, "plugins", STAFF_GUARD_HERMES_PLUGIN));
+    // The spend-cap gate too (TASK-3706): a member's profile is an agent the
+    // owner can cap. Enabled with the owner's plugins; no link where the owner
+    // has none installed.
+    await linkTo(path.join(paths.home, "plugins", SPEND_CAP_HERMES_PLUGIN), path.join(root, "plugins", SPEND_CAP_HERMES_PLUGIN));
     const mcp = await staffHermesMcpServers(username, root, owner);
     const config = staffHermesConfig(owner, paths.folder, mcp.servers);
     const configPath = path.join(paths.home, "config.yaml");

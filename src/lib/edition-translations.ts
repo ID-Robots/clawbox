@@ -18,6 +18,7 @@ import { modelAvailabilityEn } from "./edition-translations/en-model-availabilit
 import { jobAlertsEn } from "./edition-translations/en-job-alerts";
 import { updateNoticeEn } from "./edition-translations/en-update-notice";
 import { clusterEn } from "./edition-translations/en-cluster";
+import { agentSpendEn } from "./edition-translations/en-agent-spend";
 import { bg } from "./edition-translations/bg";
 import { de } from "./edition-translations/de";
 import { es } from "./edition-translations/es";
@@ -79,6 +80,7 @@ export const editionEn: Record<string, string> = {
   ...jobAlertsEn,
   ...updateNoticeEn,
   ...clusterEn,
+  ...agentSpendEn,
 };
 
 const overrides: Record<Exclude<Locale, "en">, Record<string, string>> = {
