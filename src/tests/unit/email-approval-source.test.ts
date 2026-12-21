@@ -20,6 +20,9 @@ vi.mock("@/lib/smtp-client", async (importOriginal) => ({
   sendMail: vi.fn(),
 }));
 
+/** Runs once inside the next read of the e-mail account, while that read is awaited. */
+const accountRead = vi.hoisted(() => ({ during: null as null | (() => Promise<void>) }));
+
 /** The mailbox the draft backend holds: user → draft id → the backend's JSON. */
 const backend = vi.hoisted(() => ({
   enabled: true,
@@ -98,6 +101,20 @@ beforeEach(async () => {
   backend.down = false;
   vi.resetModules();
   vi.clearAllMocks();
+  // Registered after the reset, so every test reads the account through its own CLAWBOX_ROOT.
+  vi.doMock("@/lib/email-config", async (importOriginal) => {
+    const real = await importOriginal<typeof import("@/lib/email-config")>();
+    return {
+      ...real,
+      getEmailCredentials: async () => {
+        const current = await real.getEmailCredentials();
+        const during = accountRead.during;
+        accountRead.during = null;
+        if (during) await during();
+        return current;
+      },
+    };
+  });
   source = await import("@/lib/email-approval");
   pending = await import("@/lib/email-pending");
   outcomes = await import("@/lib/email-outcomes");
@@ -338,6 +355,35 @@ describe("email-send: the SMTP approval queue", () => {
       expect(answer.ok === false && answer.error).not.toContain("The draft is back in the queue");
       expect(pending.listPending()).toEqual([]);
       expect(outcomes.getOutcome(draft.id)).not.toHaveProperty("body");
+    }
+  });
+
+  it("puts nothing back when the same account is disconnected and connected again while the account is read after the send", async () => {
+    const { SmtpError } = await import("@/lib/smtp-client");
+    const config = await import("@/lib/email-config");
+    const account = (await config.getEmailCredentials())!;
+    for (const error of [new SmtpError("auth", "535 authentication failed"), new SmtpError("network", "connection reset after DATA")]) {
+      const draft = queue(["a@example.com"], `Hello ${error.kind}`, "Body.");
+      const row = (await source.listEmailApprovals(OWNER)).find((r) => r.id.startsWith(`${draft.id}.`))!;
+      mockSend.mockImplementationOnce(async () => {
+        // The next read of the account is the one that decides what is kept: the
+        // owner disconnects and connects the very same address while it runs.
+        accountRead.during = async () => {
+          await config.clearEmailSettings();
+          pending.clearPending();
+          outcomes.clearOutcomes();
+          await config.saveEmailSettings(account);
+        };
+        throw error;
+      });
+
+      const answer = await source.answerEmailApproval("email-send", row.id, "approve", OWNER);
+      expect(accountRead.during, error.kind).toBeNull();
+      expect(answer, error.kind).toMatchObject({ ok: false, status: 502, code: error.kind === "network" ? "send_unconfirmed" : "send_failed" });
+      expect(answer.ok === false && answer.error, error.kind).not.toContain("The draft is back in the queue");
+      expect(pending.listPending(), error.kind).toEqual([]);
+      // The stores were cleared under it: no receipt keeps the text either.
+      expect(outcomes.getOutcome(draft.id)?.body, error.kind).toBeUndefined();
     }
   });
 });

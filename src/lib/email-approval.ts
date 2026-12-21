@@ -809,7 +809,8 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
 async function stillConnectedAs(address: string, cleared: number): Promise<boolean> {
   if (emailStoresCleared() !== cleared) return false;
   const current = await getEmailCredentials().catch(() => null);
-  return current?.address === address;
+  // Again after the read: a disconnect and reconnect of the same address may land while it runs.
+  return emailStoresCleared() === cleared && current?.address === address;
 }
 
 async function answerDraftCard(id: string, choice: ApprovalChoice, identity: SessionIdentity): Promise<ApprovalAnswer> {
