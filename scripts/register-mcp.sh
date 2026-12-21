@@ -358,6 +358,32 @@ else
   log "WARNING: could not install the $STAFF_GUARD_PLUGIN plugin into $STAFF_GUARD_DST AND could not remove what is there — Hermes may import a partial copy"
 fi
 
+# ── 2d. Install the spend-cap gate (TASK-3706). ─────────────────────────────
+# scripts/hermes-plugins/clawbox_spend_cap: a `pre_llm_call` hook that, once an
+# agent (a profile) the owner capped in Settings → AI Providers → Spend per agent
+# reaches its cap, ends its next turn with the reason and no model call. An
+# agent with no cap is never touched. Where ClawBox keeps the caps and the
+# bearer is recorded beside it, because the dashboard process does not know
+# ClawBox's data directory. The same rules as the plugins above: sources read
+# first, half-written copies removed, never fatal.
+SPEND_CAP_PLUGIN="clawbox_spend_cap"
+SPEND_CAP_SRC="$PROJECT_DIR/scripts/hermes-plugins/$SPEND_CAP_PLUGIN"
+SPEND_CAP_DST="$HERMES_PLUGINS_DIR/$SPEND_CAP_PLUGIN"
+SPEND_CAP_SOURCES=("$SPEND_CAP_SRC/__init__.py" "$SPEND_CAP_SRC/plugin.yaml" "$SPEND_CAP_SRC/spend_cap.py")
+SPEND_CAP_INSTALLED=0
+
+if ! cat "${SPEND_CAP_SOURCES[@]}" >/dev/null 2>&1; then
+  log "WARNING: $SPEND_CAP_SRC is not a complete, readable plugin — leaving whatever is already installed in place; no agent's spending cap is enforced"
+elif mkdir -p "$SPEND_CAP_DST" 2>/dev/null && cp -f "${SPEND_CAP_SOURCES[@]}" "$SPEND_CAP_DST/" 2>/dev/null \
+  && python3 -c 'import json,sys; print(json.dumps({"caps": sys.argv[1], "token": sys.argv[2], "apiBase": sys.argv[3]}))' "$PROJECT_DIR/data/agent-spend-caps.json" "$PROJECT_DIR/data/.mcp-token" "$API_BASE" > "$SPEND_CAP_DST/clawbox-paths.json" 2>/dev/null; then
+  rm -rf "$SPEND_CAP_DST/__pycache__" 2>/dev/null || true
+  SPEND_CAP_INSTALLED=1
+elif rm -rf "$SPEND_CAP_DST" 2>/dev/null; then
+  log "WARNING: could not install the $SPEND_CAP_PLUGIN plugin into $SPEND_CAP_DST — anything partial there has been removed; no agent's spending cap is enforced until the next boot repairs it"
+else
+  log "WARNING: could not install the $SPEND_CAP_PLUGIN plugin into $SPEND_CAP_DST AND could not remove what is there — Hermes may import a partial copy"
+fi
+
 # ── 3. Reconcile mcp_servers.clawbox in ~/.hermes/config.yaml. ──────────────
 # Done in Python/PyYAML for the same reason gateway-pre-start.sh does its
 # openclaw.json pass in Python: read-modify-write with an atomic rename, and a
@@ -386,6 +412,9 @@ export CLAWBOX_LOCAL_LEAN_PLUGIN=""
 # And for the staff guard (2c).
 export CLAWBOX_STAFF_GUARD_PLUGIN=""
 [ "$STAFF_GUARD_INSTALLED" = "1" ] && export CLAWBOX_STAFF_GUARD_PLUGIN="$STAFF_GUARD_PLUGIN"
+# And for the spend-cap gate (2d).
+export CLAWBOX_SPEND_CAP_PLUGIN=""
+[ "$SPEND_CAP_INSTALLED" = "1" ] && export CLAWBOX_SPEND_CAP_PLUGIN="$SPEND_CAP_PLUGIN"
 # The ClawAI image backend, for the re-arm below. Its files are written by the
 # LINK path (src/lib/hermes-image-plugin.ts), not by this script — this is only
 # where they would be if the box has ever been linked.
@@ -1041,12 +1070,14 @@ hook_plugin = os.environ.get("CLAWBOX_EMAIL_HOOK_PLUGIN") or ""
 lean_plugin = os.environ.get("CLAWBOX_LOCAL_LEAN_PLUGIN") or ""
 # The staff guard (2c), merged the same way.
 staff_guard_plugin = os.environ.get("CLAWBOX_STAFF_GUARD_PLUGIN") or ""
+# The spend-cap gate (2d), merged the same way.
+spend_cap_plugin = os.environ.get("CLAWBOX_SPEND_CAP_PLUGIN") or ""
 # Set only where a STRING became a real list — the state a withdrawn image
 # claim is paired with. See the re-arm below.
 repaired_enabled = False
 names = None
 plugins_cfg = cfg.get("plugins")
-if plugins_cfg is None and (hook_plugin or lean_plugin or staff_guard_plugin):
+if plugins_cfg is None and (hook_plugin or lean_plugin or staff_guard_plugin or spend_cap_plugin):
     # Created only when there is a name to write into it; an absent key with
     # nothing to add is not a repair, it is a needless config rewrite.
     plugins_cfg = {}
@@ -1108,6 +1139,13 @@ elif isinstance(plugins_cfg, dict):
         repaired_enabled = repaired_enabled or isinstance(raw_enabled, str)
         print("[register-mcp] enabled the " + staff_guard_plugin
               + " plugin — a member of staff's profile is held to the staff tools and their own folder")
+    if names is not None and spend_cap_plugin and spend_cap_plugin not in names:
+        names = names + [spend_cap_plugin]
+        plugins_cfg["enabled"] = names
+        changed = True
+        repaired_enabled = repaired_enabled or isinstance(raw_enabled, str)
+        print("[register-mcp] enabled the " + spend_cap_plugin
+              + " plugin — an agent past a spending cap the owner set is stopped at its next turn")
 
 # ── Re-arm the ClawAI image backend the repair above made loadable. ─────────
 # `enableHermesImageGeneration` (src/lib/hermes-clawai.ts) unsets

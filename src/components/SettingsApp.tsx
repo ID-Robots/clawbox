@@ -9,6 +9,7 @@ import StatusMessage from "./StatusMessage";
 import SignalBars from "./SignalBars";
 import AIProviderIcon from "./AIProviderIcon";
 import AiProviderList from "./AiProviderList";
+import AgentSpendCard from "./AgentSpendCard";
 import { CloudProvidersSettings } from "./CloudProvidersPanel";
 import HarnessPicker from "./HarnessPicker";
 import MailDraftApprovalPanel from "./MailDraftApprovalPanel";
@@ -4757,6 +4758,11 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
               }}
             /></I18nProvider>
             </CloudProvidersSettings>
+
+            {/* What each agent spent (TASK-3707): the owner's alone, and
+                outside the cloud wrapper, which "Hide cloud AI providers"
+                empties: local models and caps are not cloud settings. */}
+            {sessionUser?.isOwner === true && <AgentSpendCard />}
 
             {/* The ClawBox AI allowances are no longer a card of their own down
                 here. They now hang off the ClawBox AI row in the list above,

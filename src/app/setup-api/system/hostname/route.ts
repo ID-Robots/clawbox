@@ -7,7 +7,7 @@ import { promisify } from "util";
 import { get, set } from "@/lib/config-store";
 import { gatewayIsAbsent, restartGateway, setControlUiAllowedOrigins } from "@/lib/openclaw-config";
 import { restartGatewayAnsweringEarly } from "@/lib/gateway-hot-apply";
-import { GATEWAY_STOP_SETTLE_MS, gatewayStartPhase, waitForGatewayStartBeforeStop } from "@/lib/gateway-start-guard";
+import { GATEWAY_STOP_SETTLE_MS, gatewayStartBudgetMs, gatewayStartPhase, waitForGatewayStartBeforeStop } from "@/lib/gateway-start-guard";
 import { gatewayRestartInFlight } from "@/lib/gateway-restart-tracker";
 import { getReachableIpv4 } from "@/lib/system-info";
 import { startRootStep } from "@/lib/root-step-runner";
@@ -119,8 +119,11 @@ export async function POST(request: Request) {
   const starting = !gatewayIsAbsent() && ["pre-start", "starting"].includes(await gatewayStartPhase());
   if (starting && changed) {
     void (async () => {
-      // `waitForGatewayStartBeforeStop` leaves the pre-start to its caller.
-      for (let i = 0; i < 600 && (await gatewayStartPhase()) === "pre-start"; i++) {
+      // `waitForGatewayStartBeforeStop` leaves the pre-start to its caller,
+      // waited for as long as the unit lets it run: a memory-index rebuild
+      // raises that well past 600 s, and a restart inside it throws it away.
+      const preStartPolls = (await gatewayStartBudgetMs()) / 1_000;
+      for (let i = 0; i < preStartPolls && (await gatewayStartPhase()) === "pre-start"; i++) {
         await new Promise((resolve) => setTimeout(resolve, 1_000));
       }
       await waitForGatewayStartBeforeStop({ settleMs: GATEWAY_STOP_SETTLE_MS + 10_000 });
