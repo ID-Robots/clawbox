@@ -48,7 +48,9 @@ import { getEmailCredentials, toSmtpConfig } from "@/lib/email-config";
 import {
   claimPendingIfUnchanged,
   draftFingerprint,
+  holdWhileSending,
   listPending,
+  rejectWhileSending,
   restorePending,
   type PendingEmail,
   type PendingEmailView,
@@ -733,9 +735,10 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
   if (choice === "reject") {
     const claim = claimPendingIfUnchanged(entry.id, entry.fingerprint);
     if (!claim.ok) {
-      return claim.reason === "gone"
-        ? { ok: true, already: true }
-        : refused(409, "changed", "That draft changed after it was shown, so it was not deleted.");
+      if (claim.reason === "changed") return refused(409, "changed", "That draft changed after it was shown, so it was not deleted.");
+      // Gone may be an approve still on the wire: kept, so a refusal does not put it back.
+      rejectWhileSending(entry.id);
+      return { ok: true, already: true };
     }
     // Not resolveSent's duplicate sweep: nothing was delivered, so nothing is
     // covered, and a twin the owner did not name is still theirs.
@@ -749,42 +752,56 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
   const cleared = emailStoresCleared();
   // Loaded here: that module imports this one for the chat button it retires.
   const { approveQueuedDraft } = await import("@/lib/email-pending-settle");
-  const settled = await approveQueuedDraft(entry, settings);
-  switch (settled.kind) {
-    case "sent":
-      return { ok: true, already: false };
-    case "gone":
-      return { ok: true, already: true };
-    case "changed":
-      return refused(409, "changed", "That draft changed after it was shown, so it was not sent.");
-    case "aborted":
-      return refused(503, "aborted", "Nothing was sent. Try again.");
-    case "send_failed":
-      // Never the recipient, never the subject, never a line of the body.
-      console.error(`[email/approvals] approved send failed: kind=${settled.smtpKind} host=${settings.smtpHost}`);
-      if (settled.ending === "unconfirmed") {
-        // Never put back: the server may have taken it, and a second send mails it twice.
-        // Its text goes on the receipt instead — out of the queue, so nothing can send
-        // it again — because this view hands back no draft, as the batch route does.
-        if (await stillConnectedAs(settings.address, cleared)) {
-          recordOutcome(settled.draft, "unconfirmed", { error: settled.error, body: settled.draft.body });
+  // Held from before the claim until the put-back below is decided: a Reject
+  // that finds the draft out of the queue meanwhile is kept, not lost.
+  const sending = holdWhileSending(entry.id);
+  try {
+    const settled = await approveQueuedDraft(entry, settings);
+    switch (settled.kind) {
+      case "sent":
+        return { ok: true, already: false };
+      case "gone":
+        return { ok: true, already: true };
+      case "changed":
+        return refused(409, "changed", "That draft changed after it was shown, so it was not sent.");
+      case "aborted":
+        return refused(503, "aborted", "Nothing was sent. Try again.");
+      case "send_failed":
+        // Never the recipient, never the subject, never a line of the body.
+        console.error(`[email/approvals] approved send failed: kind=${settled.smtpKind} host=${settings.smtpHost}`);
+        if (settled.ending === "unconfirmed") {
+          // Never put back: the server may have taken it, and a second send mails it twice.
+          // Its text goes on the receipt instead — out of the queue, so nothing can send
+          // it again — because this view hands back no draft, as the batch route does.
+          if (await stillConnectedAs(settings.address, cleared)) {
+            recordOutcome(settled.draft, "unconfirmed", { error: settled.error, body: settled.draft.body });
+          }
+          return refused(502, "send_unconfirmed", "Handed to the mail server, and the answer never came back — check your Sent folder before sending it again.");
         }
-        return refused(502, "send_unconfirmed", "Handed to the mail server, and the answer never came back — check your Sent folder before sending it again.");
-      }
-      // Disconnected, or another account connected, while it was on the wire: the
-      // queue now belongs to that state, and this draft does not go back into it.
-      if (!(await stillConnectedAs(settings.address, cleared))) {
-        return refused(502, "send_failed", `Not sent: ${settled.error} The e-mail account was disconnected or changed meanwhile, so the draft was not put back in the queue.`);
-      }
-      // The mail server said no, so nothing went out: back in the queue,
-      // unchanged, so its text is not lost with this answer (this view hands
-      // back no draft, as the batch route does) and the owner can send it again
-      // from Approvals or Settings. Its chat button was retired before the send
-      // and is not posted again.
-      restorePending(settled.draft);
-      // Waiting again, so no ending: Settings would show it as both queued and "Not sent".
-      forgetFailedOutcome(settled.draft.id);
-      return refused(502, "send_failed", `Not sent: ${settled.error} The draft is back in the queue.`);
+        // Disconnected, or another account connected, while it was on the wire: the
+        // queue now belongs to that state, and this draft does not go back into it.
+        if (!(await stillConnectedAs(settings.address, cleared))) {
+          return refused(502, "send_failed", `Not sent: ${settled.error} The e-mail account was disconnected or changed meanwhile, so the draft was not put back in the queue.`);
+        }
+        // Rejected while it was on the wire, and that Reject was answered: the
+        // owner's last word, so it stays out of the queue and its receipt says so.
+        // Checked with no await before the put-back, so no Reject can slip between.
+        if (sending.rejected) {
+          recordOutcome(settled.draft, "rejected");
+          return refused(502, "send_failed", `Not sent: ${settled.error} It was rejected meanwhile, so the draft was not put back in the queue.`);
+        }
+        // The mail server said no, so nothing went out: back in the queue,
+        // unchanged, so its text is not lost with this answer (this view hands
+        // back no draft, as the batch route does) and the owner can send it again
+        // from Approvals or Settings. Its chat button was retired before the send
+        // and is not posted again.
+        restorePending(settled.draft);
+        // Waiting again, so no ending: Settings would show it as both queued and "Not sent".
+        forgetFailedOutcome(settled.draft.id);
+        return refused(502, "send_failed", `Not sent: ${settled.error} The draft is back in the queue.`);
+    }
+  } finally {
+    sending.release();
   }
 }
 

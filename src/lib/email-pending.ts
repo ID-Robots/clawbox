@@ -520,7 +520,8 @@ export function claimPendingIfUnchanged(id: string, fingerprint: string): ClaimR
  * At that instant no duplicate is possible, because no message was sent. And
  * the Approvals view's send that the mail server itself REFUSED (ending
  * `failed`, `outcomeKindFor`): it said no, so nothing went out, and that view
- * hands no draft back to the person, so the queue is where its text survives.
+ * hands no draft back to the person, so the queue is where its text survives —
+ * unless a Reject came in while it was on the wire (`holdWhileSending`).
  *
  * It must never be used to put back a draft whose send may have landed. Once
  * bytes have gone to a mail server, "it failed" and "it was accepted and the
@@ -536,6 +537,41 @@ export function restorePending(draft: PendingEmail): void {
   // the owner's queue.
   if (drafts.some((d) => d.id === draft.id)) return;
   writeAll([...drafts, draft]);
+}
+
+/**
+ * Drafts a send has taken out of the queue and may still put back
+ * (`restorePending` after a refusal), and whether a Reject came in meanwhile.
+ *
+ * A Reject that lands while the draft is on the wire finds it gone, and is
+ * answered as decided elsewhere. Without this the refusal then put the same
+ * draft back, sendable, after the owner had been told it was dealt with. Held
+ * by count, so a second approve of the same id (which finds it gone) cannot end
+ * the first one's hold. In memory, like the claim itself: one server process,
+ * and a restart ends every send in flight.
+ */
+const sendHolds = new Map<string, { holds: number; rejected: boolean }>();
+
+/** Hold `id` from before its claim until the put-back is decided; `release` in a finally. */
+export function holdWhileSending(id: string): { readonly rejected: boolean; release(): void } {
+  const entry = sendHolds.get(id) ?? { holds: 0, rejected: false };
+  entry.holds += 1;
+  sendHolds.set(id, entry);
+  return {
+    get rejected() {
+      return entry.rejected;
+    },
+    release() {
+      entry.holds -= 1;
+      if (entry.holds === 0) sendHolds.delete(id);
+    },
+  };
+}
+
+/** A Reject that found `id` out of the queue: kept if a send holds it, so a refusal cannot put it back. */
+export function rejectWhileSending(id: string): void {
+  const entry = sendHolds.get(id);
+  if (entry) entry.rejected = true;
 }
 
 /** Reject. Returns false when there was nothing with that id. */

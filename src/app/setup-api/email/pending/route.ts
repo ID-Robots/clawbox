@@ -40,6 +40,7 @@ import {
   getPending,
   listPending,
   MAX_PENDING,
+  rejectWhileSending,
   removePending,
 } from "@/lib/email-pending";
 // A draft that leaves the queue leaves a receipt behind it, so the surfaces
@@ -119,7 +120,11 @@ export async function POST(request: Request) {
     // are synchronous with nothing between them, which is what keeps the
     // removal itself the single atomic step the queue documents.
     const doomed = getPending(id);
-    if (!removePending(id)) return staleAnswer(id);
+    if (!removePending(id)) {
+      // Gone may be an Approvals send still on the wire: kept, so a refusal does not put it back.
+      rejectWhileSending(id);
+      return staleAnswer(id);
+    }
     // Deliberately does NOT resolve duplicates. Nothing was delivered, so
     // nothing is covered — and deleting a message the owner did not point at
     // is not this route's to do.
@@ -231,6 +236,8 @@ async function rejectBatch(raw: unknown): Promise<NextResponse> {
   for (const entry of parsed.entries) {
     const claim = claimPendingIfUnchanged(entry.id, entry.fingerprint);
     if (!claim.ok) {
+      // Gone may be an Approvals send still on the wire: kept, so a refusal does not put it back.
+      if (claim.reason === "gone") rejectWhileSending(entry.id);
       results.push(
         claim.reason === "gone"
           ? whatBecameOf(entry.id)

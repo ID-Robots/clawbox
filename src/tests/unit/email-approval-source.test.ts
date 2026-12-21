@@ -238,6 +238,43 @@ describe("email-send: the SMTP approval queue", () => {
     expect(pending.getPending(draft.id)).toBeNull();
   });
 
+  it("keeps a Reject that came in while the send was on the wire: the refusal does not put the draft back, its receipt says rejected", async () => {
+    const { SmtpError } = await import("@/lib/smtp-client");
+    const { createSessionCookie } = await import("@/lib/auth");
+    const { POST } = await import("@/app/setup-api/email/pending/route");
+    const post = (body: unknown) =>
+      POST(new Request("http://localhost/setup-api/email/pending", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", cookie: `clawbox_session=${createSessionCookie(3600, process.env.SESSION_SECRET!)}` },
+        body: JSON.stringify(body),
+      }));
+    // Every Reject a person can press on a queued draft: this view, Settings → Email, the chat card.
+    const rejects = {
+      approvals: async (rowId: string) => expect(await source.answerEmailApproval("email-send", rowId, "reject", OWNER)).toEqual({ ok: true, already: true }),
+      settings: async (rowId: string) => void (await post({ action: "reject", id: rowId.split(".")[0] })),
+      card: async (rowId: string) => {
+        const [id, fingerprint] = rowId.split(".");
+        await post({ action: "reject_batch", drafts: [{ id, fingerprint }] });
+      },
+    };
+    for (const [surface, reject] of Object.entries(rejects)) {
+      const draft = queue(["a@example.com"], `Hello ${surface}`, "Body.");
+      const row = (await source.listEmailApprovals(OWNER)).find((r) => r.id.startsWith(`${draft.id}.`))!;
+      mockSend.mockImplementationOnce(async () => {
+        // The owner rejects the same draft while the mail server is still answering, and then it refuses.
+        await reject(row.id);
+        throw new SmtpError("auth", "535 authentication failed");
+      });
+
+      const answer = await source.answerEmailApproval("email-send", row.id, "approve", OWNER);
+      expect(answer, surface).toMatchObject({ ok: false, status: 502, code: "send_failed" });
+      expect(answer.ok === false && answer.error, surface).not.toContain("The draft is back in the queue");
+      expect(pending.listPending(), surface).toEqual([]);
+      expect(outcomes.getOutcome(draft.id)?.kind, surface).toBe("rejected");
+    }
+    expect(mockSend).toHaveBeenCalledTimes(3);
+  });
+
   it("never puts back a draft whose send may have reached the mail server", async () => {
     const { SmtpError } = await import("@/lib/smtp-client");
     mockSend.mockRejectedValueOnce(new SmtpError("network", "connection reset after DATA"));
