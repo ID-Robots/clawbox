@@ -1,6 +1,7 @@
 import { uuid } from "@/lib/chat-history-cache";
 import { chatFailureNote, type ChatFailureWords } from "@/lib/chat-error-text";
 import { userTabKeyFor } from "@/lib/chat-scope";
+import { isChatTabKey } from "@/lib/chat-tabs";
 import { isSentinel, isInterSessionEnvelope } from "@/lib/chat-sentinels";
 import { commandsFromOpenClawList, type SlashCommand } from "@/lib/chat-slash-commands";
 import { openclawSessionTokens, type ConversationSize } from "@/lib/chat-local-fit";
@@ -716,7 +717,9 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
       // supplement are independent, and the supplement is a local route.
       [{ rows, cursor }, spokenPayload] = await Promise.all([
         this.readHistoryRows(sessionKey, limit),
-        this.fetchImpl("/setup-api/chat/spoken-history", {
+        // The route answers for the MAIN conversation only, so a side tab has
+        // nothing to wait for there: the transcript paints on its own read.
+        isChatTabKey(sessionKey) ? Promise.resolve({ items: [] }) : this.fetchImpl("/setup-api/chat/spoken-history", {
           cache: "no-store",
           // `.catch` covers a REJECTED request; it does nothing for one that
           // never settles, and this sits inside a `Promise.all` the transcript

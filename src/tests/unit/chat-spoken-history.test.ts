@@ -4,7 +4,9 @@ import fs from "fs";
 import fsPromises, { type FileHandle } from "fs/promises";
 import os from "os";
 import path from "path";
+import { createRequire } from "module";
 import { loadSpokenHistory } from "@/lib/chat-spoken-history";
+import { readTranscriptRaw } from "@/lib/openclaw-session-store";
 
 const SESSION_KEY = "agent:main:main";
 
@@ -265,6 +267,35 @@ describe("loadSpokenHistory", () => {
       supplement("New cached", 392, secondSource),
     ]);
     expect(await loadSpokenHistory(SESSION_KEY, { openclawHome: root })).toHaveLength(2);
+  });
+
+  it("reads an unchanged SQLite transcript once, and again when it grows", async () => {
+    // Lazily, as in openclaw-session-store.test.ts: vite cannot bundle it.
+    const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+    const agentDir = path.join(root, "agents", "main", "agent");
+    fs.mkdirSync(agentDir, { recursive: true });
+    const db = new DatabaseSync(path.join(agentDir, "openclaw-agent.sqlite"));
+    db.exec("CREATE TABLE session_nodes (session_key TEXT PRIMARY KEY, current_session_id TEXT, updated_at INTEGER)");
+    db.exec("CREATE TABLE transcript_events (session_id TEXT, seq INTEGER, event_json TEXT, PRIMARY KEY (session_id, seq))");
+    db.prepare("INSERT INTO session_nodes VALUES (?, 's1', 1)").run(SESSION_KEY);
+    const add = (seq: number, message: Record<string, unknown>) =>
+      db.prepare("INSERT INTO transcript_events VALUES ('s1', ?, ?)").run(seq, line(String(seq), message));
+    add(1, assistant("Stored", 500));
+    add(2, supplement("Stored", 501, path.join(root, "media", "outbound", "stored.wav")));
+
+    const agentsDir = path.join(root, "agents");
+    const read = readTranscriptRaw(SESSION_KEY, "main", 1024 * 1024, agentsDir);
+    expect(read?.raw).toContain("Stored");
+    expect(readTranscriptRaw(SESSION_KEY, "main", 1024 * 1024, agentsDir, read?.identity)).toEqual({ raw: null, identity: read?.identity });
+
+    const first = await loadSpokenHistory(SESSION_KEY, { openclawHome: root });
+    expect(first).toHaveLength(1);
+    expect(await loadSpokenHistory(SESSION_KEY, { openclawHome: root })).toEqual(first);
+
+    add(3, assistant("Stored too", 502));
+    add(4, supplement("Stored too", 503, path.join(root, "media", "outbound", "stored-2.wav")));
+    expect(await loadSpokenHistory(SESSION_KEY, { openclawHome: root })).toHaveLength(2);
+    db.close();
   });
 
   it("supports a realistic sessions index larger than the old four-megabyte ceiling", async () => {

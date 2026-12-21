@@ -131,14 +131,17 @@ function openOrNull(dbPath: string): DatabaseSyncType | null {
  * The transcript of one session, rebuilt as the newline-joined text the old
  * .jsonl file held, or null when the store or session is unknown. `identity`
  * changes whenever the transcript does — it is the cache key material the
- * legacy path derived from the file's stat.
+ * legacy path derived from the file's stat. A caller that already holds the
+ * answer for `knownIdentity` gets `raw: null` back when nothing has changed,
+ * without the transcript being read again.
  */
 export function readTranscriptRaw(
   sessionKey: string,
   agentId: string,
   maxBytes: number,
   agentsDir: string = AGENTS_DIR_DEFAULT,
-): { raw: string; identity: string } | null {
+  knownIdentity?: string,
+): { raw: string | null; identity: string } | null {
   const dbPath = sessionStorePath(agentId, agentsDir);
   if (!dbPath) return null;
   const db = openOrNull(dbPath);
@@ -149,17 +152,20 @@ export function readTranscriptRaw(
       .get(sessionKey) as { sid?: string | null; updatedAt?: number | null } | undefined;
     const sid = typeof node?.sid === "string" && node.sid ? node.sid : null;
     if (!sid) return null;
+    const newest = db
+      .prepare("SELECT MAX(seq) AS seq FROM transcript_events WHERE session_id = ?")
+      .get(sid) as { seq?: number | null } | undefined;
+    const identity = `sqlite:${sid}:${newest?.seq ?? -1}:${node?.updatedAt ?? 0}`;
+    if (identity === knownIdentity) return { raw: null, identity };
     // Newest-first, stopping once the byte budget is met: a long-lived main
     // session holds megabytes of transcript, and the caller only ever reads
     // the tail — exactly what the legacy path did with a bounded file read.
     const rows = db
-      .prepare("SELECT event_json AS line, seq FROM transcript_events WHERE session_id = ? ORDER BY seq DESC")
-      .iterate(sid) as Iterable<{ line?: string | null; seq?: number | null }>;
+      .prepare("SELECT event_json AS line FROM transcript_events WHERE session_id = ? ORDER BY seq DESC")
+      .iterate(sid) as Iterable<{ line?: string | null }>;
     const lines: string[] = [];
     let bytes = 0;
-    let lastSeq = -1;
     for (const row of rows) {
-      if (typeof row.seq === "number" && row.seq > lastSeq) lastSeq = row.seq;
       if (typeof row.line !== "string" || !row.line) continue;
       lines.push(row.line);
       // A byte budget, counted in bytes: .length is UTF-16 units and a CJK
@@ -168,10 +174,7 @@ export function readTranscriptRaw(
       if (bytes > maxBytes) break;
     }
     lines.reverse();
-    return {
-      raw: lines.join("\n"),
-      identity: `sqlite:${sid}:${lastSeq}:${node?.updatedAt ?? 0}`,
-    };
+    return { raw: lines.join("\n"), identity };
   } catch (err) {
     console.warn(`[session-store] could not read transcript for ${sessionKey}:`, err);
     return null;
