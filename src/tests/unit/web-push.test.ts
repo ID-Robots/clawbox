@@ -94,13 +94,13 @@ function row(id: string, username: string, over: Record<string, unknown> = {}) {
   return { id, username, name: "Android · Chrome", pairedAt: at, lastSeen: at, ...over };
 }
 
-async function subscribeOwnerPhone(endpoint = ENDPOINT) {
-  // As a phone does: it subscribes with the public key GET handed it.
+async function subscribeOwnerPhone(endpoint = ENDPOINT, gen = 0) {
+  // As a phone does: it subscribes with the public key GET handed it, from a cookie of session generation `gen`.
   await vapidPublicKey();
   const p = phone(endpoint);
   const push = parsePushSubscription(p.json);
   expect(push).not.toBeNull();
-  expect(await setPairedDevicePush(OWNER_PHONE, push)).toBe(true);
+  expect(await setPairedDevicePush(OWNER_PHONE, push && { ...push, gen })).toBe(true);
   return p;
 }
 
@@ -246,6 +246,22 @@ describe("a send", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     await notifyOwnerPhones("decision", "dec-abcd1234");
     expect(sent).toHaveLength(0);
+  });
+});
+
+describe("a password change", () => {
+  it("ends the notifications of a phone switched on before it, even where its row stays; switched on again, it is sent to", async () => {
+    await subscribeOwnerPhone();
+    // The change bumped the generation, and dropping this phone's row failed.
+    store.set("session_generation", 1);
+    const sent = stubPushService();
+    await notifyOwnerPhones("decision", "dec-k3x9q2ab");
+    expect(sent).toEqual([]);
+    expect([...pairedDeviceIds(store.get(PAIRED_DEVICES_CONFIG_KEY))]).toContain(OWNER_PHONE);
+
+    await subscribeOwnerPhone(ENDPOINT, 1);
+    await notifyOwnerPhones("decision", "dec-k3x9q2ab");
+    expect(sent.map((s) => s.url)).toEqual([ENDPOINT]);
   });
 });
 

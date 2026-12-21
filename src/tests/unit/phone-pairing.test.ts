@@ -452,8 +452,8 @@ describe("a device row is kept only while a cookie could still use it", () => {
 });
 
 describe("notifications on a paired phone (TASK-3704)", () => {
-  /** A subscription as src/lib/web-push.ts accepts one; placeholders, never sent anywhere here. */
-  const PUSH = { endpoint: "https://fcm.googleapis.com/fcm/send/placeholder-1", p256dh: "B".repeat(87), auth: "A".repeat(22) };
+  /** A subscription as src/lib/web-push.ts accepts one, switched on under session generation 0; placeholders, never sent anywhere here. */
+  const PUSH = { endpoint: "https://fcm.googleapis.com/fcm/send/placeholder-1", p256dh: "B".repeat(87), auth: "A".repeat(22), gen: 0 };
   const OTHER_PUSH = { ...PUSH, endpoint: "https://fcm.googleapis.com/fcm/send/placeholder-2" };
   const pushOf = (id: string) => (store.get(PAIRED_DEVICES_CONFIG_KEY) as Array<{ id: string; push?: unknown }>).find((d) => d.id === id)?.push;
   const ownerPhone = async (now = T0) => (await redeemPairingToken(await make(OWNER, now), PHONE_UA, now))!.deviceId;
@@ -518,6 +518,47 @@ describe("notifications on a paired phone (TASK-3704)", () => {
     await dropPairedDevicePush(id, OTHER_PUSH.endpoint);
     expect(pushOf(id)).toBeUndefined();
     expect([...pairedDeviceIds(store.get(PAIRED_DEVICES_CONFIG_KEY))]).toEqual([id]);
+  });
+
+  it("a password change ends a phone's notifications even where its row stays: an older generation is sent nothing and reads off", async () => {
+    const id = await ownerPhone();
+    expect(await setPairedDevicePush(id, PUSH)).toBe(true);
+    expect(pushOf(id)).toEqual(PUSH);
+    // The change bumped the generation, and dropping this phone's row failed.
+    store.set("session_generation", 1);
+    expect(await ownerPushDevices()).toEqual([]);
+    expect((await listPairedDevices(OWNER)).map((d) => [d.id, d.push])).toEqual([[id, undefined]]);
+    expect(pushOf(id)).toEqual(PUSH);
+    // Switched on again from a cookie of the generation now: sent to again.
+    const now = { ...PUSH, gen: 1 };
+    expect(await setPairedDevicePush(id, now)).toBe(true);
+    expect(await ownerPushDevices()).toEqual([{ id, push: now }]);
+    expect((await listPairedDevices(OWNER))[0].push).toEqual(now);
+  });
+
+  it.each([
+    ["without a generation", (() => { const { gen: _gen, ...bare } = PUSH; return bare; })()],
+    ["stored as null (a corrupt row)", null],
+  ])("a subscription %s is never sent to and reads off", async (_name, push) => {
+    const id = await ownerPhone();
+    store.set(PAIRED_DEVICES_CONFIG_KEY, (store.get(PAIRED_DEVICES_CONFIG_KEY) as Array<{ id: string }>).map((d) => (d.id === id ? { ...d, push } : d)));
+    expect(await ownerPushDevices()).toEqual([]);
+    expect((await listPairedDevices(OWNER))[0].push).toBeUndefined();
+  });
+
+  it("a session generation the store cannot read sends to none and reads every phone off", async () => {
+    const id = await ownerPhone();
+    await setPairedDevicePush(id, PUSH);
+    const { getKnown } = await import("@/lib/config-store");
+    vi.mocked(getKnown).mockImplementation(async (key: string) =>
+      key === "session_generation" ? { value: undefined, known: false } : { value: stored(key), known: true });
+    try {
+      expect(await ownerPushDevices()).toEqual([]);
+      expect((await listPairedDevices(OWNER))[0].push).toBeUndefined();
+    } finally {
+      vi.mocked(getKnown).mockImplementation(async (key: string) => ({ value: stored(key), known: true }));
+    }
+    expect(await ownerPushDevices()).toEqual([{ id, push: PUSH }]);
   });
 });
 

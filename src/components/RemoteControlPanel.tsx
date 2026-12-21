@@ -128,24 +128,31 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
   const [pushBlock, setPushBlock] = useState<ReturnType<typeof pushBlocker>>(null);
   const [pushBusy, setPushBusy] = useState(false);
 
+  // Only the latest read's answer is shown: one sent earlier that answers
+  // later (the mount read, after the refresh below) is the older list.
+  const listRead = useRef(0);
   const loadDevices = useCallback(async (): Promise<PairedDevice[] | null> => {
+    const read = ++listRead.current;
     const list = await fetchPairedDevices();
     // null: the list stays as it was
-    if (list) setDevices(list);
+    if (list && read === listRead.current) setDevices(list);
     return list;
   }, []);
 
   // The list once on mount; the update waits on the request's own promise.
   useEffect(() => {
     let live = true;
-    void fetchPairedDevices().then((list) => { if (live && list) setDevices(list); });
+    const read = ++listRead.current;
+    void fetchPairedDevices().then((list) => { if (live && list && read === listRead.current) setDevices(list); });
     return () => { live = false; };
   }, []);
 
   // Whose notifications this browser may switch, once on mount. 401/403: not
   // the owner. Any other answer is the owner's — 409 in a browser that is no
   // paired phone, 404 for a row gone meanwhile, 503 for a box without keys —
-  // who still sees the other phones' on/off; only a key gets the switch.
+  // who still sees the other phones' on/off; only a key gets the switch. The
+  // list is read again after that answer: one read before a key reset (which
+  // drops every phone's subscription) would keep a dropped row's switch on.
   useEffect(() => {
     let live = true;
     void (async () => {
@@ -153,13 +160,14 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
       const data = res.ok ? await res.json() as { publicKey?: unknown } : null;
       if (!live || res.status === 401 || res.status === 403) return;
       setPushOwner(true);
+      void loadDevices();
       if (res.status === 503) setPushDown(true);
       if (typeof data?.publicKey !== "string") return;
       setPushKey(data.publicKey);
       setPushBlock(pushBlocker());
     })().catch(() => undefined);
     return () => { live = false; };
-  }, []);
+  }, [loadDevices]);
 
   const pushBlockText = (block: NonNullable<ReturnType<typeof pushBlocker>>) =>
     block === "insecure" ? t("remoteControl.pair.pushInsecure")
@@ -186,10 +194,12 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
       // One made with another key cannot be reused: start from none.
       await (await reg.pushManager.getSubscription())?.unsubscribe();
       const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64urlToBytes(pushKey) });
+      // With the key it was made with: one the box no longer has (a key reset
+      // since this page read it) is refused (409 stale_key) and goes below.
       const res = await fetch("/login-api/pair/push", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(sub.toJSON()),
+        body: JSON.stringify({ ...sub.toJSON(), publicKey: pushKey }),
       });
       if (!res.ok) {
         await sub.unsubscribe().catch(() => false);

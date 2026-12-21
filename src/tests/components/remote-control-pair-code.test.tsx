@@ -29,7 +29,9 @@ let releaseDevices: (() => void) | null = null;
 let holdDevices = false;
 /** The device list, and the answer of GET /login-api/pair/push (TASK-3704): 403 is a member's. */
 let deviceList: unknown[] = [];
-let pushAnswer: { status: number; body: unknown } = { status: 403, body: { error: "owner_only" } };
+let pushAnswer: { status: number; body: unknown; after?: () => void } = { status: 403, body: { error: "owner_only" } };
+/** The answer of POST /login-api/pair/push. */
+let postAnswer: { status: number; body: unknown } = { status: 200, body: { ok: true, enabled: true } };
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -44,6 +46,7 @@ beforeEach(() => {
   releaseDevices = null;
   deviceList = [];
   pushAnswer = { status: 403, body: { error: "owner_only" } };
+  postAnswer = { status: 200, body: { ok: true, enabled: true } };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.startsWith("/login-api/pair/devices")) {
@@ -53,7 +56,10 @@ beforeEach(() => {
       return json({ devices: deviceList });
     }
     if (url.startsWith("/login-api/pair/push")) {
-      return (init?.method ?? "GET") === "GET" ? json(pushAnswer.body, pushAnswer.status) : json({ ok: true });
+      const method = init?.method ?? "GET";
+      if (method === "GET") pushAnswer.after?.();
+      return method === "GET" ? json(pushAnswer.body, pushAnswer.status)
+        : method === "POST" ? json(postAnswer.body, postAnswer.status) : json({ ok: true });
     }
     if (url === "/login-api/pair" && init?.method === "POST") {
       return json({ url: `${address}/login-api/pair?t=${"a".repeat(64)}`, id: "0123456789abcdef", expiresAt: Date.now() + 300_000 });
@@ -150,9 +156,10 @@ describe("Pair a phone — notifications (TASK-3704)", () => {
   /** A browser that can have push: a secure context with the Notification, PushManager and service worker APIs, recorded. */
   function pushBrowser(secure = true) {
     const order: string[] = [];
+    const subscription = { toJSON: () => SUB_JSON, unsubscribe: vi.fn(async () => true) };
     const pushManager = {
       getSubscription: vi.fn(async () => null),
-      subscribe: vi.fn(async (_opts: PushSubscriptionOptionsInit) => { order.push("subscribe"); return { toJSON: () => SUB_JSON, unsubscribe: vi.fn(async () => true) }; }),
+      subscribe: vi.fn(async (_opts: PushSubscriptionOptionsInit) => { order.push("subscribe"); return subscription; }),
     };
     const register = vi.fn(async (_url: string, _opts: RegistrationOptions) => { order.push("register"); return { active: {}, pushManager }; });
     const requestPermission = vi.fn(async () => { order.push("permission"); return "granted"; });
@@ -160,7 +167,7 @@ describe("Pair a phone — notifications (TASK-3704)", () => {
     vi.stubGlobal("PushManager", function PushManager() {});
     vi.stubGlobal("Notification", Object.assign(function Notification() {}, { permission: "default", requestPermission }));
     Object.defineProperty(navigator, "serviceWorker", { value: { register, getRegistration: vi.fn(async () => undefined) }, configurable: true });
-    return { order, register, pushManager, requestPermission };
+    return { order, register, pushManager, requestPermission, subscription };
   }
 
   afterEach(() => {
@@ -196,7 +203,66 @@ describe("Pair a phone — notifications (TASK-3704)", () => {
     const opts = browser.pushManager.subscribe.mock.calls[0][0];
     expect(opts.userVisibleOnly).toBe(true);
     expect(opts.applicationServerKey).toBeInstanceOf(Uint8Array);
-    expect(JSON.parse(String(calls().find((c) => c.method === "POST" && c.url === "/login-api/pair/push")?.body))).toEqual(SUB_JSON);
+    // With the key it subscribed with, so the box can refuse one it no longer has.
+    expect(JSON.parse(String(calls().find((c) => c.method === "POST" && c.url === "/login-api/pair/push")?.body))).toEqual({ ...SUB_JSON, publicKey: "BPlaceholderKey" });
+  });
+
+  it("a key the box no longer has (409 stale_key): the new subscription goes again and the switch says it failed", async () => {
+    const browser = pushBrowser();
+    deviceList = [THIS_PHONE];
+    pushAnswer = { status: 200, body: { publicKey: "BPlaceholderKey", enabled: false } };
+    postAnswer = { status: 409, body: { error: "This phone subscribed with a key the box no longer has.", code: "stale_key" } };
+    render(<RemoteControlPanel />);
+    fireEvent.click(await screen.findByRole("switch", { name: "remoteControl.pair.pushLabel" }));
+    expect(await screen.findByText("remoteControl.pair.pushFailed")).toBeInTheDocument();
+    expect(JSON.parse(String(calls().find((c) => c.method === "POST" && c.url === "/login-api/pair/push")?.body))).toEqual({ ...SUB_JSON, publicKey: "BPlaceholderKey" });
+    expect(browser.subscription.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("switch", { name: "remoteControl.pair.pushLabel" })).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("reads the list again once the box answered the key, so a row a key reset dropped does not keep its switch on", async () => {
+    pushBrowser();
+    // The list is read before the reset, the key after it (the reset dropped every subscription).
+    deviceList = [{ ...THIS_PHONE, push: true }];
+    pushAnswer = { status: 200, body: { publicKey: "BPlaceholderKey", enabled: false }, after: () => { deviceList = [THIS_PHONE]; } };
+    render(<RemoteControlPanel />);
+    const toggle = await screen.findByRole("switch", { name: "remoteControl.pair.pushLabel" });
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+    expect(calls().filter((c) => c.url.startsWith("/login-api/pair/devices"))).toHaveLength(2);
+  });
+
+  it("keeps the newer list when the read sent first answers last", async () => {
+    pushBrowser();
+    deviceList = [THIS_PHONE];
+    pushAnswer = { status: 200, body: { publicKey: "BPlaceholderKey", enabled: false } };
+    // The mount read, from before a key reset, is slow: it answers after the refresh.
+    const answer = fetch;
+    let releaseFirst: (() => void) | null = null;
+    let first = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (first && String(input).startsWith("/login-api/pair/devices")) {
+        first = false;
+        const stale = json({ devices: [{ ...THIS_PHONE, push: true }] });
+        await new Promise<void>((resolve) => { releaseFirst = resolve; });
+        return stale;
+      }
+      return answer(input, init);
+    }));
+    render(<RemoteControlPanel />);
+    const toggle = await screen.findByRole("switch", { name: "remoteControl.pair.pushLabel" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    await act(async () => { releaseFirst?.(); await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.getByRole("switch", { name: "remoteControl.pair.pushLabel" })).toHaveAttribute("aria-checked", "false");
+  });
+
+  it.each([404, 409, 503])("reads the list again on the owner's %i too: another phone a key reset dropped reads off", async (status) => {
+    pushBrowser();
+    deviceList = [{ ...THIS_PHONE, current: false }, PHONE_ON];
+    pushAnswer = { status, body: { error: "x" }, after: () => { deviceList = [{ ...THIS_PHONE, current: false }, { ...PHONE_ON, push: false }]; } };
+    render(<RemoteControlPanel />);
+    await waitFor(() => expect(screen.getAllByText("remoteControl.pair.pushOff")).toHaveLength(2));
+    expect(screen.queryByText("remoteControl.pair.pushOn")).toBeNull();
+    expect(calls().filter((c) => c.url.startsWith("/login-api/pair/devices"))).toHaveLength(2);
   });
 
   it("says plainly when push cannot work here, and sends nothing: not a secure context", async () => {
@@ -235,5 +301,7 @@ describe("Pair a phone — notifications (TASK-3704)", () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.queryByText("remoteControl.pair.pushOff")).toBeNull();
+    // A member's 403 leaves the list as it was read: nothing to refresh for.
+    expect(calls().filter((c) => c.url.startsWith("/login-api/pair/devices"))).toHaveLength(1);
   });
 });

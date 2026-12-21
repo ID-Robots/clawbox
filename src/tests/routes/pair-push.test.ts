@@ -44,23 +44,24 @@ const ALICE_PHONE = "b".repeat(32);
 function subscription(endpoint = "https://fcm.googleapis.com/fcm/send/test-subscription-token") {
   const keys = crypto.createECDH("prime256v1");
   keys.generateKeys();
-  return { endpoint, keys: { p256dh: keys.getPublicKey().toString("base64url"), auth: crypto.randomBytes(16).toString("base64url") } };
+  // With the box's key it was made with, as the switch sends it.
+  return { endpoint, keys: { p256dh: keys.getPublicKey().toString("base64url"), auth: crypto.randomBytes(16).toString("base64url") }, publicKey: PUBLIC_KEY };
 }
 
 /** A request with a session cookie carrying `claims` (the owner's, on their paired phone, by default). */
 /** The owner's session in a browser that is no paired phone; add `pd` for one that is. */
 const OWNER: SessionCookieIdentity = { u: "owner" };
 
-function req(method: string, claims: SessionCookieIdentity = { ...OWNER, pd: OWNER_PHONE }, body?: unknown, query = ""): Request {
+function req(method: string, claims: SessionCookieIdentity = { ...OWNER, pd: OWNER_PHONE }, body?: unknown, query = "", gen = 0): Request {
   return new Request(`http://clawbox.local/login-api/pair/push${query}`, {
     method,
-    headers: { cookie: `clawbox_session=${createSessionCookie(3600, SECRET, 0, claims)}`, "content-type": "application/json" },
+    headers: { cookie: `clawbox_session=${createSessionCookie(3600, SECRET, gen, claims)}`, "content-type": "application/json" },
     ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }),
   });
 }
 
-function listAs(claims: SessionCookieIdentity): Promise<Response> {
-  return LIST(new Request("http://clawbox.local/login-api/pair/devices", { headers: { cookie: `clawbox_session=${createSessionCookie(3600, SECRET, 0, claims)}` } }));
+function listAs(claims: SessionCookieIdentity, gen = 0): Promise<Response> {
+  return LIST(new Request("http://clawbox.local/login-api/pair/devices", { headers: { cookie: `clawbox_session=${createSessionCookie(3600, SECRET, gen, claims)}` } }));
 }
 
 function row(id: string, username: string, over: Record<string, unknown> = {}) {
@@ -144,7 +145,7 @@ describe("the switch", () => {
     const sub = subscription();
     const on = await POST(req("POST", undefined, sub));
     expect(on.status).toBe(200);
-    expect(pushOf(OWNER_PHONE)).toEqual({ endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth });
+    expect(pushOf(OWNER_PHONE)).toEqual({ endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth, gen: 0 });
     expect(await (await GET(req("GET"))).json()).toEqual({ publicKey: PUBLIC_KEY, enabled: true });
 
     const off = await DELETE(req("DELETE"));
@@ -177,6 +178,44 @@ describe("the switch", () => {
       expect(res.status).toBe(400);
     }
     expect(pushOf(OWNER_PHONE)).toBeUndefined();
+  });
+
+  it("refuses a subscription made with a key the box no longer has (409 stale_key), and keeps nothing", async () => {
+    const kept = subscription("https://fcm.googleapis.com/fcm/send/kept");
+    expect((await POST(req("POST", undefined, kept))).status).toBe(200);
+    const before = pushOf(OWNER_PHONE);
+    const { publicKey: _key, ...unkeyed } = subscription();
+    for (const body of [{ ...subscription(), publicKey: `B${"R".repeat(86)}` }, { ...subscription(), publicKey: 42 }, unkeyed]) {
+      const res = await POST(req("POST", undefined, body));
+      expect(res.status).toBe(409);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(await res.json()).toMatchObject({ code: "stale_key" });
+    }
+    expect(pushOf(OWNER_PHONE)).toEqual(before);
+    expect(pushOf(OWNER_OTHER)).toBeUndefined();
+  });
+
+  it("keeps nothing when the box cannot say its key (503)", async () => {
+    const { vapidPublicKey } = await import("@/lib/web-push");
+    vi.mocked(vapidPublicKey).mockRejectedValueOnce(new Error("key file unwritable"));
+    const res = await POST(req("POST", undefined, subscription()));
+    expect(res.status).toBe(503);
+    expect(pushOf(OWNER_PHONE)).toBeUndefined();
+  });
+
+  it("keeps the session generation the cookie was verified at: after a password change the phone reads off, even where its row stays", async () => {
+    expect((await POST(req("POST", undefined, subscription()))).status).toBe(200);
+    expect(pushOf(OWNER_PHONE)).toMatchObject({ gen: 0 });
+    expect(await (await GET(req("GET"))).json()).toEqual({ publicKey: PUBLIC_KEY, enabled: true });
+    // The owner changed the password (generation 1); dropping this row failed.
+    store.set("session_generation", 1);
+    expect(await (await GET(req("GET", undefined, undefined, "", 1))).json()).toEqual({ publicKey: PUBLIC_KEY, enabled: false });
+    const { devices } = (await (await listAs({ ...OWNER, pd: OWNER_PHONE }, 1)).json()) as { devices: Array<{ id: string; push: boolean }> };
+    expect(devices.find((d) => d.id === OWNER_PHONE)?.push).toBe(false);
+    // Switched on again from the cookie of generation 1: on.
+    expect((await POST(req("POST", undefined, subscription(), "", 1))).status).toBe(200);
+    expect(pushOf(OWNER_PHONE)).toMatchObject({ gen: 1 });
+    expect(await (await GET(req("GET", undefined, undefined, "", 1))).json()).toEqual({ publicKey: PUBLIC_KEY, enabled: true });
   });
 });
 
