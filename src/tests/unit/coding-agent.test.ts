@@ -1291,14 +1291,23 @@ describe("what a run can verify with", () => {
     expect(server.env.CLAWBOX_MCP_PROFILE).toBe("browser");
     expect(server.env.CLAWBOX_RUN_DIR).toBe(run.directory);
     expect(server.env.CLAWBOX_RUN_ARTIFACTS_DIR).toBe(path.join(root, "data", "coding-agent-artifacts", run.id));
-    // argv is world-readable in /proc: neither bearer may ride in it, nor in
-    // the server's env block inside --mcp-config. What the server is given is
-    // the root whose data/.mcp-token it reads through its file fallback — and
-    // that file is there to be read.
-    for (const bearer of ["the-mcp-bearer-token-value", onDisk]) expect(argv.join(" ")).not.toContain(bearer);
+    // argv is world-readable in /proc: no bearer may ride in it, nor in the
+    // server's env block inside --mcp-config. What the server is given is the
+    // PATH of the run's own token (TASK-3780) — not the assistant's
+    // data/.mcp-token — and that file is there to be read, 0600, and denied to
+    // the run's own tools.
+    const runTokenFile = path.join(root, "data", ".mcp-run-token");
+    expect(server.env.CLAWBOX_MCP_TOKEN_FILE).toBe(runTokenFile);
+    const runToken = fs.readFileSync(runTokenFile, "utf-8").trim();
+    expect(runToken).toMatch(/^[0-9a-f]{64}$/);
+    expect(fs.statSync(runTokenFile).mode & 0o777).toBe(0o600);
+    for (const bearer of ["the-mcp-bearer-token-value", onDisk, runToken]) {
+      expect(argv.join(" ")).not.toContain(bearer);
+      expect(fs.readFileSync(envFile(), "utf-8")).not.toContain(bearer);
+    }
     expect(server.env.CLAWBOX_MCP_TOKEN).toBeUndefined();
     expect(server.env.CLAWBOX_ROOT).toBe(root);
-    expect(fs.readFileSync(path.join(server.env.CLAWBOX_ROOT, "data", ".mcp-token"), "utf-8")).toBe(onDisk);
+    expect(lib.denyRulesCover(argv.slice(argv.indexOf("--disallowedTools") + 1), runTokenFile)).toBe(true);
 
     // The browser family plus the media tools the owner's switches allow, and
     // nothing else MCP: both media switches default ON, so this run has both.

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { recordAudit } from "@/lib/audit-log";
+import { cookieClaims } from "@/lib/owner-session";
 import { listPairedDevices, revokePairedDevice } from "@/lib/phone-pairing";
 import { sessionIdentity } from "@/lib/route-auth";
 
@@ -17,7 +18,12 @@ const NO_STORE = { "cache-control": "no-store" } as const;
 export async function GET(request: Request): Promise<Response> {
   const who = await sessionIdentity(request);
   if (!who) return NextResponse.json({ error: "Authentication required" }, { status: 401, headers: NO_STORE });
-  return NextResponse.json({ devices: await listPairedDevices(who) }, { headers: NO_STORE });
+  // `push`: whether notifications are on (TASK-3704) — never the
+  // subscription itself, whose endpoint and keys are capabilities.
+  // `current`: the phone asking.
+  const pd = (await cookieClaims(request))?.pd;
+  const devices = (await listPairedDevices(who)).map(({ push, ...row }) => ({ ...row, push: push !== undefined, current: row.id === pd }));
+  return NextResponse.json({ devices }, { headers: NO_STORE });
 }
 
 export async function DELETE(request: Request): Promise<Response> {

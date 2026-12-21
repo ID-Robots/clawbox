@@ -21,7 +21,9 @@ import {
 } from "@/lib/builtin-wallpapers";
 import { apps } from "@/lib/desktop-apps";
 import { I18nProvider, useT } from "@/lib/i18n";
-import { handoffSettingsSection, STANDALONE_SETTINGS_SECTION_PARAM } from "@/lib/ui-events";
+import { handoffCodingDecision, handoffCodingRun, handoffCodingTeam, handoffSettingsSection, STANDALONE_SETTINGS_SECTION_PARAM } from "@/lib/ui-events";
+import { DECISION_ID_RE } from "@/lib/coding-decision-state";
+import { RUN_ID_RE, TEAM_ID_SHAPE } from "@/lib/coding-team-messages";
 import { attachWebappKvBridge } from "@/lib/webapp-kv-bridge";
 import { attachWebappAiBridge } from "@/lib/webapp-ai-bridge";
 import type { InstalledMeta } from "@/lib/store-categories";
@@ -461,6 +463,38 @@ export default function StandaloneAppPage() {
     if (id !== "settings") return;
     const section = new URLSearchParams(window.location.search).get(STANDALONE_SETTINGS_SECTION_PARAM);
     if (section) handoffSettingsSection(section);
+  }, [id]);
+
+  // `/app/coding?decision=…` (or `?run=…`, `?team=…`) opens the Coding Agent
+  // on that inbox entry, run or team: where a tap on a phone notification
+  // lands (public/push-sw.js, TASK-3704). Handed over the same two ways as the
+  // section above; an id not of its shape is ignored. A tap whose address this
+  // window already shows focuses it and posts that address here, so the named
+  // item replaces whatever the window moved on to.
+  useEffect(() => {
+    if (id !== "coding") return;
+    const open = (search: string) => {
+      const params = new URLSearchParams(search);
+      const decision = params.get("decision") ?? "";
+      const run = params.get("run") ?? "";
+      const team = params.get("team") ?? "";
+      if (DECISION_ID_RE.test(decision)) handoffCodingDecision(decision);
+      else if (RUN_ID_RE.test(run)) handoffCodingRun(run);
+      else if (TEAM_ID_SHAPE.test(team)) handoffCodingTeam(team);
+    };
+    open(window.location.search);
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: unknown; url?: unknown } | null;
+      if (data?.type !== "clawbox-push-open" || typeof data.url !== "string") return;
+      try {
+        open(new URL(data.url, window.location.origin).search);
+      } catch {
+        /* not an address: nothing to open */
+      }
+    };
+    const container = typeof navigator !== "undefined" ? navigator.serviceWorker : undefined;
+    container?.addEventListener("message", onMessage);
+    return () => container?.removeEventListener("message", onMessage);
   }, [id]);
 
   // Hermes is an external dashboard rather than a React app. The desktop

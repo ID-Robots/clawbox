@@ -22,14 +22,15 @@
 //
 //   1. THE BEARER IS REQUIRED EXPLICITLY. Every real caller is a harness
 //      process with no browser session, so a page the owner visits cannot
-//      reach this with his cookie.
+//      reach this with his cookie. The assistant's bearer: a coding run's own
+//      token (mcp-token.ts) is refused like no bearer at all.
 //   2. THE GATE IS THE SENDER. `senderId` is checked against the approved
 //      Telegram users of the harness named in the body — the bot the tap
 //      arrived on — in a private chat only. A tap is the owner's answer, so
 //      a stranger and a group are claimed and refused, never answered.
-//   3. THE TAP CARRIES THE ENTRY'S SECRET. The bearer is not enough: a coding
-//      run holds it too (its own MCP server reads it), and could name the
-//      owner's sender id itself. Only the button the box sent carries the
+//   3. THE TAP CARRIES THE ENTRY'S SECRET. The bearer is not enough: any
+//      process on the box running as this user can read its file, and could
+//      name the owner's sender id itself. Only the button the box sent carries the
 //      secret, compared with the stored hash in constant time
 //      (`decisionTapMatches`); a tap without it is claimed and refused — the
 //      email approval codes' rule (email/chat-reply/route.ts).
@@ -43,7 +44,7 @@
 // Every tap in the button's namespace is CLAIMED: none may reach the model.
 
 import { NextResponse } from "next/server";
-import { verifyMcpBearer } from "@/lib/mcp-token";
+import { verifyAssistantMcpBearer } from "@/lib/mcp-token";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { logSafe } from "@/lib/log-safe";
 import { decisionSubject, decisionTapMatches, looksLikeDecisionTap, parseDecisionTap } from "@/lib/coding-decision-notify";
@@ -230,7 +231,7 @@ function spend(harness: Harness, senderId: string): boolean {
 }
 
 export async function POST(request: Request) {
-  if (!verifyMcpBearer(request.headers.get("authorization"))) {
+  if (!verifyAssistantMcpBearer(request.headers.get("authorization"))) {
     return NextResponse.json({ handled: false }, { status: 403 });
   }
 

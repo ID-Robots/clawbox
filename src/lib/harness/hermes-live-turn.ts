@@ -395,6 +395,12 @@ export interface LiveTurnListenerOptions {
    * to run out (the assistant's bearer).
    */
   readonly stillSignedIn?: () => Promise<boolean>;
+  /**
+   * The session was already refused when the stream was asked for (TASK-3791):
+   * the stream ends at once and is never attached, as a watched one ends once
+   * its session no longer holds.
+   */
+  readonly refused?: boolean;
   /** Tests shorten it. */
   readonly recheckMs?: number;
 }
@@ -438,6 +444,10 @@ export function liveTurnResponse(
           /* the caller already went away */
         }
       };
+      if (options.refused) {
+        close();
+        return;
+      }
       const stillSignedIn = options.stillSignedIn;
       if (stillSignedIn) {
         sessionCheck = setInterval(() => {
