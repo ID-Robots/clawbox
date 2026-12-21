@@ -34,12 +34,20 @@ const notes = (version: string) =>
   fs.readFileSync(path.join(process.cwd(), `RELEASE-NOTES-${version}.md`), "utf-8");
 
 describe("parseReleaseHighlights on the releases this repo shipped", () => {
-  it("reads the one 4.5.1 highlight the update screen shows while a box installs 4.5.1, text only", () => {
+  it("reads the 4.5.0 highlights first, then 4.5.1's own, for a box coming from 4.4.x (TASK-3817)", () => {
     const highlights = parseReleaseHighlights(notes("4.5.1"));
-    expect(highlights.map((h) => h.title)).toEqual(["A clean checkout after every update"]);
+    // A box on old code announces the first three titles of the target's notes.
+    expect(highlights.map((h) => h.title)).toEqual([
+      "ClawBox on your phone",
+      "One Claude sign-in for the whole box",
+      "Make me an app",
+      "A clean checkout after every update",
+    ]);
     expect(parseReleaseHighlights(notes("4.5.1"), 100)).toEqual(highlights);
-    // A fix release: no picture or clip to show, so the panel lists it as text.
-    expect(highlights[0].media).toBeNull();
+    // The 4.5.0 ones word for word, clips included.
+    expect(highlights.slice(0, 3)).toEqual(parseReleaseHighlights(notes("4.5.0")));
+    // The fix release's own: no picture or clip to show, so the panel lists it as text.
+    expect(highlights[3].media).toBeNull();
     for (const h of highlights) {
       expect(h.body).not.toBe("");
       expect(`${h.title} ${h.body}`).not.toMatch(/\*\*|__|`|\[|\]\(|<|\s{2}|…/);
