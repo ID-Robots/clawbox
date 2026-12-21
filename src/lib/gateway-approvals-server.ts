@@ -29,7 +29,8 @@
 //
 // No auth here: the route that calls these admits the owner's session only.
 
-import { MAX_APPROVAL_ACTION_CHARS, shownWhole, type ApprovalAnswer, type ApprovalChoice, type ApprovalRow } from "@/lib/coding-decision-state";
+import crypto from "crypto";
+import { APPROVAL_ID_RE, MAX_APPROVAL_ACTION_CHARS, shownWhole, type ApprovalAnswer, type ApprovalChoice, type ApprovalRow } from "@/lib/coding-decision-state";
 import { readApproval, type ApprovalDecision, type ApprovalKind } from "@/lib/gateway-approvals";
 import { getActiveHarness } from "@/lib/harness";
 import {
@@ -81,17 +82,26 @@ function finite(value: unknown): number | null {
  * `id64_<base64url of its UTF-16>`, as `openclaw approvals pending` prints it.
  * The safe set includes `_`, so a raw id that itself starts `id64_` is encoded
  * on purpose, and a token can never be mistaken for one.
+ *
+ * A row id is at most 200 characters (`APPROVAL_ID_RE`), and the token of a
+ * long id is longer: that id travels as `idsha_<SHA-256 of its UTF-16>`, and an
+ * answer finds it again among the pending entries (`pendingIdOf`). A raw id
+ * starting `idsha_` is encoded like one starting `id64_`.
  */
 const SAFE_ID_RE = /^[A-Za-z0-9._:][A-Za-z0-9._:-]{0,127}$/;
 const ID_TOKEN_PREFIX = "id64_";
+const DIGEST_PREFIX = "idsha_";
+const DIGEST_ID_RE = /^idsha_[A-Za-z0-9_-]{43}$/;
 
 function rowIdOf(id: string): string {
-  return SAFE_ID_RE.test(id) && !id.startsWith(ID_TOKEN_PREFIX)
-    ? id
-    : `${ID_TOKEN_PREFIX}${Buffer.from(id, "utf16le").toString("base64url")}`;
+  if (SAFE_ID_RE.test(id) && !id.startsWith(ID_TOKEN_PREFIX) && !id.startsWith(DIGEST_PREFIX)) return id;
+  const raw = Buffer.from(id, "utf16le");
+  const token = `${ID_TOKEN_PREFIX}${raw.toString("base64url")}`;
+  return APPROVAL_ID_RE.test(token) ? token : `${DIGEST_PREFIX}${crypto.createHash("sha256").update(raw).digest("base64url")}`;
 }
 
 function approvalIdOf(rowId: string): string | null {
+  if (rowId.startsWith(DIGEST_PREFIX)) return null;
   if (!rowId.startsWith(ID_TOKEN_PREFIX)) return SAFE_ID_RE.test(rowId) ? rowId : null;
   const token = rowId.slice(ID_TOKEN_PREFIX.length);
   if (!/^[A-Za-z0-9_-]+$/.test(token)) return null;
@@ -182,6 +192,19 @@ async function readPending(): Promise<ApprovalRow[]> {
   return lists.flat().sort((a, b) => b.createdAt - a.createdAt);
 }
 
+/** The pending approval id a digest row id was made from, or null when none pending has it. Throws when the gateway cannot be asked. */
+async function pendingIdOf(rowId: string): Promise<string | null> {
+  const lists = await Promise.all(LIST_METHODS.map(([, method]) => gatewayWsCallPayload(method, {}, { timeoutMs: LIST_TIMEOUT_MS })));
+  for (const list of lists) {
+    if (!Array.isArray(list)) throw new Error("an approval list did not answer with a list");
+    for (const entry of list) {
+      const id = asRecord(entry)?.id;
+      if (typeof id === "string" && id && rowIdOf(id) === rowId) return id;
+    }
+  }
+  return null;
+}
+
 /** The read in flight, shared by every caller that asks while it runs. */
 let inFlight: Promise<ApprovalRow[]> | null = null;
 
@@ -235,11 +258,21 @@ function gatewayRefusal(err: unknown, afterResolve: boolean): ApprovalAnswer {
 export async function answerOpenclawExecApproval(rowId: string, choice: ApprovalChoice): Promise<ApprovalAnswer> {
   const decision: ApprovalDecision | null = choice === "approve" ? "allow-once" : choice === "reject" ? "deny" : null;
   if (!decision) return refused(400, "invalid_choice", "The answer must be approve or reject.");
-  const id = typeof rowId === "string" && rowId.length <= MAX_ID_CHARS ? approvalIdOf(rowId) : null;
-  if (!id) return refused(400, "invalid_id", "That is not an OpenClaw approval id.");
+  const digest = typeof rowId === "string" && DIGEST_ID_RE.test(rowId);
+  let id = typeof rowId === "string" && rowId.length <= MAX_ID_CHARS ? approvalIdOf(rowId) : null;
+  if (!id && !digest) return refused(400, "invalid_id", "That is not an OpenClaw approval id.");
   if ((await getActiveHarness()) !== "openclaw") {
     return refused(409, "harness_inactive", "OpenClaw is not the active agent on this ClawBox, so it holds no approvals to answer.");
   }
+  if (digest) {
+    try {
+      id = await pendingIdOf(rowId);
+    } catch (err) {
+      return gatewayRefusal(err, false);
+    }
+  }
+  // A digest no pending entry has: answered elsewhere, or gone.
+  if (!id) return ALREADY();
 
   let record: Record<string, unknown> | null;
   try {

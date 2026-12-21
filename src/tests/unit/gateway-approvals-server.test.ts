@@ -346,6 +346,30 @@ describe("answerOpenclawExecApproval", () => {
     expect(approvals[0]).toMatchObject({ status: "allowed", decision: "allow-once" });
   });
 
+  it("keeps a row whose id token would be longer than a 200-character row id, and answers it as itself", async () => {
+    const raw = `id64_${"a".repeat(70)}`;
+    // The CLI's token for it is 205 characters: the view's row id contract drops that row.
+    expect(`id64_${Buffer.from(raw, "utf16le").toString("base64url")}`).toHaveLength(205);
+    approvals = [execApproval(raw), execApproval("exec-1")];
+    const rows = await lib.listOpenclawExecApprovals();
+    expect(rows).toHaveLength(2);
+    const row = rows.find((r) => r.id !== "exec-1")!;
+    expect(row.id).toMatch(/^idsha_[A-Za-z0-9_-]{43}$/);
+    const { parseApprovalRow } = await import("@/lib/coding-decision-state");
+    expect(parseApprovalRow(row)).toMatchObject({ id: row.id, action: "rm -rf build &&\n  make install" });
+    expect(parseApprovalRow(row)).not.toHaveProperty("approvable");
+
+    expect(await lib.answerOpenclawExecApproval(row.id, "approve")).toEqual({ ok: true, already: false });
+    expect(seen.filter((s) => s.method === "approval.get").map((s) => s.params)).toEqual([{ id: raw }]);
+    expect(approvals[0]).toMatchObject({ status: "allowed", decision: "allow-once" });
+    // Once it is no longer pending, the same row id is an answer given elsewhere.
+    expect(await lib.answerOpenclawExecApproval(row.id, "reject")).toEqual({ ok: true, already: true });
+    // A raw id that itself starts with the digest prefix is carried as a token, never as a digest.
+    approvals = [execApproval("idsha_abc")];
+    const [prefixed] = await lib.listOpenclawExecApprovals();
+    expect(prefixed.id).toBe(`id64_${Buffer.from("idsha_abc", "utf16le").toString("base64url")}`);
+  });
+
   it("refuses when OpenClaw is not the active harness, or the answer is not approve/reject", async () => {
     expect(await lib.answerOpenclawExecApproval("exec-1", "maybe" as never)).toMatchObject({ ok: false, status: 400 });
     harness.active = "hermes";
