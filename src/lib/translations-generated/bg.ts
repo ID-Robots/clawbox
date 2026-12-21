@@ -1439,6 +1439,7 @@ const table: Record<string, string> = {
   "codingAgent.anthropicViaKey": "свързан с API ключ",
   "codingAgent.anthropicViaLogin": "влезли сте чрез Claude Code",
   "codingAgent.approvals.answerFailed": "Отговорът не стигна. Опитайте отново.",
+  "codingAgent.approvals.answerUnconfirmed": "Отговорът може да е стигнал, но не е потвърден. Проверете списъка отново, преди да отговорите втори път.",
   "codingAgent.approvals.answeredElsewhere": "Вече е отговорено другаде, затова нищо не беше направено два пъти.",
   "codingAgent.approvals.approve": "Одобряване",
   "codingAgent.approvals.approved": "Одобрено",

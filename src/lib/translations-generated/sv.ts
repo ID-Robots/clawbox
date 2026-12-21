@@ -1439,6 +1439,7 @@ const table: Record<string, string> = {
   "codingAgent.anthropicViaKey": "anslutet med en API-nyckel",
   "codingAgent.anthropicViaLogin": "inloggad med Claude Code",
   "codingAgent.approvals.answerFailed": "Svaret gick inte fram. Försök igen.",
+  "codingAgent.approvals.answerUnconfirmed": "Svaret kan ha gått fram, men det bekräftades inte. Kontrollera listan igen innan du svarar en gång till.",
   "codingAgent.approvals.answeredElsewhere": "Redan besvarat någon annanstans, så inget gjordes två gånger.",
   "codingAgent.approvals.approve": "Godkänn",
   "codingAgent.approvals.approved": "Godkänt",

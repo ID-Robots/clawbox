@@ -1439,6 +1439,7 @@ const table: Record<string, string> = {
   "codingAgent.anthropicViaKey": "已用 API 密钥连接",
   "codingAgent.anthropicViaLogin": "已通过 Claude Code 登录",
   "codingAgent.approvals.answerFailed": "答复未能送达，请重试。",
+  "codingAgent.approvals.answerUnconfirmed": "答复可能已送达，但未得到确认。再次答复前，请先重新查看列表。",
   "codingAgent.approvals.answeredElsewhere": "已在别处答复，因此没有重复执行。",
   "codingAgent.approvals.approve": "批准",
   "codingAgent.approvals.approved": "已批准",

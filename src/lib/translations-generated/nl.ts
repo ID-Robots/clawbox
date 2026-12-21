@@ -1439,6 +1439,7 @@ const table: Record<string, string> = {
   "codingAgent.anthropicViaKey": "verbonden met een API-sleutel",
   "codingAgent.anthropicViaLogin": "aangemeld met Claude Code",
   "codingAgent.approvals.answerFailed": "Het antwoord kwam niet door. Probeer het opnieuw.",
+  "codingAgent.approvals.answerUnconfirmed": "Het antwoord is misschien aangekomen, maar niet bevestigd. Bekijk de lijst opnieuw voordat je nog eens antwoordt.",
   "codingAgent.approvals.answeredElsewhere": "Al elders beantwoord, dus er is niets dubbel gedaan.",
   "codingAgent.approvals.approve": "Goedkeuren",
   "codingAgent.approvals.approved": "Goedgekeurd",

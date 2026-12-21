@@ -2319,6 +2319,7 @@ export const zh: Record<string, string> = {
   "codingAgent.approvals.rejected": "已拒绝",
   "codingAgent.approvals.answeredElsewhere": "已在别处答复，因此没有重复执行。",
   "codingAgent.approvals.answerFailed": "答复未能送达，请重试。",
+  "codingAgent.approvals.answerUnconfirmed": "答复可能已送达，但未得到确认。再次答复前，请先重新查看列表。",
   "codingAgent.approvals.sourcesFailed": "暂时无法读取，那里可能仍有等待的事项：{sources}",
   "codingAgent.approvals.sourceName.openclawExec": "OpenClaw 命令审批",
   "codingAgent.approvals.sourceName.hermesExec": "Hermes 命令审批",

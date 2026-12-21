@@ -1439,6 +1439,7 @@ const table: Record<string, string> = {
   "codingAgent.anthropicViaKey": "mit API-Schlüssel verbunden",
   "codingAgent.anthropicViaLogin": "über Claude Code angemeldet",
   "codingAgent.approvals.answerFailed": "Die Antwort kam nicht durch. Bitte versuchen Sie es erneut.",
+  "codingAgent.approvals.answerUnconfirmed": "Die Antwort ist möglicherweise angekommen, wurde aber nicht bestätigt. Prüfen Sie die Liste erneut, bevor Sie ein zweites Mal antworten.",
   "codingAgent.approvals.answeredElsewhere": "Bereits anderswo beantwortet, daher wurde nichts doppelt ausgeführt.",
   "codingAgent.approvals.approve": "Genehmigen",
   "codingAgent.approvals.approved": "Genehmigt",

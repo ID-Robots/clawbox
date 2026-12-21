@@ -2297,6 +2297,7 @@ export const bg: Record<string, string> = {
   "codingAgent.approvals.rejected": "Отхвърлено",
   "codingAgent.approvals.answeredElsewhere": "Вече е отговорено другаде, затова нищо не беше направено два пъти.",
   "codingAgent.approvals.answerFailed": "Отговорът не стигна. Опитайте отново.",
+  "codingAgent.approvals.answerUnconfirmed": "Отговорът може да е стигнал, но не е потвърден. Проверете списъка отново, преди да отговорите втори път.",
   "codingAgent.approvals.sourcesFailed": "Не можа да бъде прочетено в момента, затова там може още нещо да чака: {sources}",
   "codingAgent.approvals.sourceName.openclawExec": "одобрения на команди в OpenClaw",
   "codingAgent.approvals.sourceName.hermesExec": "одобрения на команди в Hermes",

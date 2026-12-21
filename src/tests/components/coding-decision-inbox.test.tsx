@@ -431,6 +431,21 @@ describe("the inbox's approval rows", () => {
     expect(screen.queryByTestId("approval-failed")).toBeNull();
   });
 
+  it("says an answer whose result never came back may have gone through, with its own headline, never that it failed", async () => {
+    answers.push(() => json({ error: "The OpenClaw gateway did not confirm the answer in time. Check the list again.", code: "unconfirmed" }, 504));
+    answers.push(() => json({ error: "Handed to the mail server, and the answer never came back — check your Sent folder before sending it again.", code: "send_unconfirmed" }, 502));
+    render(<CodingDecisionInbox decisions={[]} approvals={[approval(), MAIL]} approvalsFailed={[]} />);
+    const [mail, exec] = screen.getAllByTestId("approval-row");
+    fireEvent.click(within(exec).getByTestId("approval-approve"));
+    fireEvent.click(within(mail).getByTestId("approval-approve"));
+    for (const [row, reason] of [[exec, "did not confirm the answer in time"], [mail, "check your Sent folder"]] as const) {
+      const said = await within(row).findByTestId("approval-failed");
+      expect(said).toHaveTextContent(translations.en["codingAgent.approvals.answerUnconfirmed"]);
+      expect(said).not.toHaveTextContent(translations.en["codingAgent.approvals.answerFailed"]);
+      expect(said).toHaveTextContent(reason);
+    }
+  });
+
   it("says a source could not be read — and then never says nothing is waiting", () => {
     const { rerender } = render(<CodingDecisionInbox decisions={[]} approvals={[]} approvalsFailed={["openclaw-exec", "email-draft"]} />);
     const line = screen.getByTestId("approvals-read-failed");

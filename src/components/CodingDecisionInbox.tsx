@@ -135,7 +135,7 @@ export function readApprovalSources(raw: unknown): ApprovalSource[] {
 
 export type ApprovalAnswerResult =
   | { ok: true; already: boolean }
-  | { ok: false; error: string | null };
+  | { ok: false; error: string | null; code: string | null };
 
 /** One approval answer, to the decisions route — the owner's session alone may. Never throws. */
 export async function postApprovalAnswer(source: ApprovalSource, id: string, choice: ApprovalChoice): Promise<ApprovalAnswerResult> {
@@ -145,13 +145,22 @@ export async function postApprovalAnswer(source: ApprovalSource, id: string, cho
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ source, id, choice }),
     });
-    const data = await res.json().catch(() => null) as { answered?: unknown; already?: unknown; error?: unknown } | null;
-    if (!res.ok || data?.answered !== true) return { ok: false, error: typeof data?.error === "string" ? data.error.slice(0, 300) : null };
+    const data = await res.json().catch(() => null) as { answered?: unknown; already?: unknown; error?: unknown; code?: unknown } | null;
+    if (!res.ok || data?.answered !== true) {
+      return { ok: false, error: typeof data?.error === "string" ? data.error.slice(0, 300) : null, code: typeof data?.code === "string" ? data.code : null };
+    }
     return { ok: true, already: data.already === true };
   } catch {
-    return { ok: false, error: null };
+    return { ok: false, error: null, code: null };
   }
 }
+
+/**
+ * The refusals that do not say the answer failed: it was handed on and its
+ * result never came back (an exec's resolve not confirmed in time, an e-mail
+ * the mail server may have taken), so it may have been applied.
+ */
+const UNCONFIRMED_CODES = new Set(["unconfirmed", "send_unconfirmed"]);
 
 /** The chip a row's source is shown with: product names as they are, e-mail in the owner's language. */
 function approvalSourceLabel(t: Translate, source: ApprovalSource): string {
@@ -266,7 +275,7 @@ interface ApprovalDone {
 export default function CodingDecisionInbox({ decisions, readState = "ok", onRetry, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject, approvals, approvalsFailed, onApprovalAnswered }: CodingDecisionInboxProps) {
   const { t } = useT();
   const [approvalBusy, setApprovalBusy] = useState<Record<string, ApprovalChoice>>({});
-  const [approvalFailed, setApprovalFailed] = useState<Record<string, string | null>>({});
+  const [approvalFailed, setApprovalFailed] = useState<Record<string, { error: string | null; code: string | null }>>({});
   const [approvalDone, setApprovalDone] = useState<ApprovalDone[]>([]);
   const approvalInFlight = useRef(new Set<string>());
   const doneKeys = new Set(approvalDone.map((d) => d.key));
@@ -285,7 +294,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
     approvalInFlight.current.delete(key);
     setApprovalBusy((b) => { const next = { ...b }; delete next[key]; return next; });
     if (!result.ok) {
-      setApprovalFailed((f) => ({ ...f, [key]: result.error }));
+      setApprovalFailed((f) => ({ ...f, [key]: { error: result.error, code: result.code } }));
       return;
     }
     setApprovalDone((d) => [{ key, row, choice, already: result.already }, ...d.filter((x) => x.key !== key)]);
@@ -491,7 +500,8 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
     const busyChoice = approvalBusy[key];
     const exec = isCommandRow(row);
     const failed = key in approvalFailed;
-    const failedDetail = approvalFailed[key];
+    const failedDetail = approvalFailed[key]?.error;
+    const unconfirmed = UNCONFIRMED_CODES.has(approvalFailed[key]?.code ?? "");
     return (
       <div key={key} data-testid="approval-row" data-source={row.source} data-approval-id={row.id} className={`${CARD_SURFACE} p-4`}>
         <div className="flex items-start gap-3">
@@ -548,8 +558,8 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
           </button>
         </div>
         {failed && (
-          <div className="mt-2 text-xs text-red-300" role="alert" data-testid="approval-failed">
-            {t("codingAgent.approvals.answerFailed")}
+          <div className={`mt-2 text-xs ${unconfirmed ? "text-amber-300" : "text-red-300"}`} role="alert" data-testid="approval-failed" data-unconfirmed={unconfirmed ? "true" : undefined}>
+            {t(unconfirmed ? "codingAgent.approvals.answerUnconfirmed" : "codingAgent.approvals.answerFailed")}
             {failedDetail && <span className="block text-[var(--text-muted)]">{failedDetail}</span>}
           </div>
         )}

@@ -2311,6 +2311,7 @@ export const ja: Record<string, string> = {
   "codingAgent.approvals.rejected": "却下しました",
   "codingAgent.approvals.answeredElsewhere": "すでに別の場所で回答済みのため、二重には実行されませんでした。",
   "codingAgent.approvals.answerFailed": "回答を送れませんでした。もう一度お試しください。",
+  "codingAgent.approvals.answerUnconfirmed": "回答は届いた可能性がありますが、確認できませんでした。もう一度答える前に、一覧を確認してください。",
   "codingAgent.approvals.sourcesFailed": "現在読み取れないため、まだ待っているものがあるかもしれません: {sources}",
   "codingAgent.approvals.sourceName.openclawExec": "OpenClaw のコマンド承認",
   "codingAgent.approvals.sourceName.hermesExec": "Hermes のコマンド承認",

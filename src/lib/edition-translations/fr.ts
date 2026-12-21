@@ -2311,6 +2311,7 @@ export const fr: Record<string, string> = {
   "codingAgent.approvals.rejected": "Refusé",
   "codingAgent.approvals.answeredElsewhere": "Déjà répondu ailleurs : rien n'a été fait deux fois.",
   "codingAgent.approvals.answerFailed": "La réponse n'est pas passée. Veuillez réessayer.",
+  "codingAgent.approvals.answerUnconfirmed": "La réponse est peut-être passée, mais elle n'a pas été confirmée. Vérifiez à nouveau la liste avant de répondre une seconde fois.",
   "codingAgent.approvals.sourcesFailed": "Lecture impossible pour l'instant, quelque chose peut donc encore y attendre : {sources}",
   "codingAgent.approvals.sourceName.openclawExec": "approbations de commandes OpenClaw",
   "codingAgent.approvals.sourceName.hermesExec": "approbations de commandes Hermes",

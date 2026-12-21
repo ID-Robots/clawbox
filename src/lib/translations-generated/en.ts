@@ -1439,6 +1439,7 @@ const table: Record<string, string> = {
   "codingAgent.anthropicViaKey": "connected with an API key",
   "codingAgent.anthropicViaLogin": "signed in with Claude Code",
   "codingAgent.approvals.answerFailed": "The answer did not go through. Please try again.",
+  "codingAgent.approvals.answerUnconfirmed": "The answer may have gone through, but it was not confirmed. Check the list again before you answer a second time.",
   "codingAgent.approvals.answeredElsewhere": "Already answered elsewhere, so nothing was done twice.",
   "codingAgent.approvals.approve": "Approve",
   "codingAgent.approvals.approved": "Approved",

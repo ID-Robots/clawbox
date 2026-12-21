@@ -1439,6 +1439,7 @@ const table: Record<string, string> = {
   "codingAgent.anthropicViaKey": "API キーで接続済み",
   "codingAgent.anthropicViaLogin": "Claude Code でサインイン済み",
   "codingAgent.approvals.answerFailed": "回答を送れませんでした。もう一度お試しください。",
+  "codingAgent.approvals.answerUnconfirmed": "回答は届いた可能性がありますが、確認できませんでした。もう一度答える前に、一覧を確認してください。",
   "codingAgent.approvals.answeredElsewhere": "すでに別の場所で回答済みのため、二重には実行されませんでした。",
   "codingAgent.approvals.approve": "承認",
   "codingAgent.approvals.approved": "承認しました",

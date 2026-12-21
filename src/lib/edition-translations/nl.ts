@@ -2311,6 +2311,7 @@ export const nl: Record<string, string> = {
   "codingAgent.approvals.rejected": "Afgewezen",
   "codingAgent.approvals.answeredElsewhere": "Al elders beantwoord, dus er is niets dubbel gedaan.",
   "codingAgent.approvals.answerFailed": "Het antwoord kwam niet door. Probeer het opnieuw.",
+  "codingAgent.approvals.answerUnconfirmed": "Het antwoord is misschien aangekomen, maar niet bevestigd. Bekijk de lijst opnieuw voordat je nog eens antwoordt.",
   "codingAgent.approvals.sourcesFailed": "Kon nu niet worden gelezen, dus daar kan nog iets wachten: {sources}",
   "codingAgent.approvals.sourceName.openclawExec": "goedkeuringen van OpenClaw-opdrachten",
   "codingAgent.approvals.sourceName.hermesExec": "goedkeuringen van Hermes-opdrachten",
