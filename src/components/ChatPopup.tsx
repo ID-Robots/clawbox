@@ -12,7 +12,7 @@ import {
   uuid,
   type ChatMessage as BaseChatMessage,
 } from '@/lib/chat-history-cache'
-import { useChatToolCalls, ToolCallPills, isImageGenerationTool } from '@/lib/chat-tool-events'
+import { useChatToolCalls, ToolCallPills, isImageGenerationTool, toolCallRecord } from '@/lib/chat-tool-events'
 import { isCodingAgentTool, isCodingStartTool } from '@/lib/use-coding-agent-activity'
 import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
 import { cardsForChat, CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
@@ -1318,6 +1318,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     })
   }, [])
   const { toolCalls, applyToolEvent, clearToolCalls } = useChatToolCalls()
+  // What the socket's handlers read: the steps of the turn on screen.
+  const toolCallsRef = useRef(toolCalls)
+  useEffect(() => { toolCallsRef.current = toolCalls }, [toolCalls])
   useEffect(() => {
     if (sending && (streaming || toolCalls.length > 0)) setTurnHeardFrom(true)
   }, [sending, streaming, toolCalls])
@@ -1514,6 +1517,17 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // ever answers.
   const emailSendSeenRef = useRef(false)
   const [isBootstrappingHistory, setIsBootstrappingHistory] = useState(false)
+
+  // Where the answered cards stand. At the end of the transcript while anything
+  // waits, and there still when it is answered (the outcome is announced where
+  // the person is); above the reply once that reply has landed after them.
+  const asksOpen = clarifies.length > 0
+    || questions.some(card => card.status === 'pending')
+    || approvals.some(card => card.status === 'pending')
+  const [asksSettledAt, setAsksSettledAt] = useState<number | null>(null)
+  if (asksOpen ? asksSettledAt !== null : asksSettledAt === null && questions.length + approvals.length > 0) setAsksSettledAt(asksOpen ? null : messages.length)
+  const asksBeforeLast = asksSettledAt !== null && !sending && messages.length > asksSettledAt
+    && messages[messages.length - 1]?.role === 'assistant'
   const [errorMsg, setErrorMsg] = useState('')
   const [chatModelState, setChatModelState] = useState<ChatModelState | null>(null)
   const [switchingModel, setSwitchingModel] = useState(false)
@@ -2709,7 +2723,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       if (sessionKeyRef.current === key) setInput(prev => (prev.trim() ? prev : text))
     },
     noteSystem: (key, text) => {
-      if (sessionKeyRef.current === key) setMessages(prev => [...prev, { role: 'system', text, timestamp: Date.now() }])
+      if (sessionKeyRef.current === key) setMessages(prev => [...prev, { role: 'system', text, timestamp: Date.now(), variant: 'success' }])
     },
     shortenedText: tr('localModels.longChat.shortened', localModelsEn['localModels.longChat.shortened']),
     abortTurn: () => adapter.abortTurn(),
@@ -3704,6 +3718,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                 audio,
                 ...(files.length ? { files } : {}),
                 ...(finalRun ? { idempotencyKey: finalRun } : {}),
+                ...toolCallRecord(finalRun, toolCallsRef.current),
               }
               setMessages(prev => withAssistantReply(prev, reply, { ownClips: new Set(spokenUrlsRef.current) }))
               // The picture reached us over the socket after all — nothing
@@ -3726,7 +3741,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             // under the reply, or the owner reads "I'm deepseek" under a
             // header that says otherwise (a box, 2026-09-17).
             const fallbackNote = describeFallbackReply(runFailureRef.current.settle(payload))
-            if (fallbackNote) setMessages(prev => [...prev, { role: 'system', text: fallbackNote, timestamp: Date.now() }])
+            if (fallbackNote) setMessages(prev => [...prev, { role: 'system', text: fallbackNote, timestamp: Date.now(), variant: 'notice' }])
             clearToolCalls()
             runIdRef.current = null
             sendingRef.current = false; setSending(false)
@@ -8190,33 +8205,32 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       </button>
     )
   )
+  // While a turn runs: Stop, and Send beside it once there is something to put
+  // in line — a phone has no other way to queue a message it has typed.
+  const hasDraft = input.trim().length > 0 || attachments.length > 0
   const renderSendButton = () => (
-    sending ? (
-      <button
-        onClick={abort}
-        title={t("chat.stop")}
-        aria-label={t("chat.stop")}
-        data-testid="chat-stop"
-        className="chat-send"
-        data-stop="true"
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-          <rect x="6" y="6" width="12" height="12" rx="2" />
-        </svg>
-      </button>
-    ) : (
-      <button
-        onClick={sendMessage}
-        disabled={(!input.trim() && attachments.length === 0) || status === 'error'}
-        title={t("chat.send")}
-        aria-label={t("chat.send")}
-        data-testid="chat-send"
-        className="chat-send"
-        data-ready={((input.trim() || attachments.length > 0) && status !== 'error') || undefined}
-      >
-        <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 21 }}>arrow_upward</span>
-      </button>
-    )
+    <>
+      {sending && (
+        <button onClick={abort} title={t("chat.stop")} aria-label={t("chat.stop")} data-testid="chat-stop" className="chat-send" data-stop="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <rect x="6" y="6" width="12" height="12" rx="2" />
+          </svg>
+        </button>
+      )}
+      {(!sending || hasDraft) && (
+        <button
+          onClick={sendMessage}
+          disabled={!hasDraft || status === 'error'}
+          title={t("chat.send")}
+          aria-label={t("chat.send")}
+          data-testid="chat-send"
+          className="chat-send"
+          data-ready={(hasDraft && status !== 'error') || undefined}
+        >
+          <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 21 }}>arrow_upward</span>
+        </button>
+      )}
+    </>
   )
   // Keep recording/transcription controls reachable even if a draft changes.
   // Landscape only: portrait now carries the microphone in the primary row
@@ -8674,6 +8688,75 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     )
   }
 
+  // One row of the transcript. Keyed by position, as the bubbles always were.
+  const renderRow = (msg: ChatMessage, i: number) => {
+          const longKey = `${i}:${msg.timestamp}`;
+          // Which model actually answered, as the turn recorded it. The header
+          // pills are a request; this is the record — the one thing on screen
+          // that settles "which model are you" after a mid-conversation
+          // switch. Provider by its full display name, model by its full id —
+          // a record, so nothing is trimmed off it; nothing when not recorded.
+          const served = msg.role === 'assistant' && msg.model
+            ? `${msg.provider ? `${hermesProviderName(msg.provider)} · ` : ''}${msg.model}`
+            : null;
+          const hasAudio = (msg.audio?.length ?? 0) > 0;
+          return (
+            <ChatMessageRow
+              key={i}
+              msg={msg}
+              longKey={longKey}
+              expanded={expandedLong.has(longKey)}
+              onToggleExpand={toggleLongMessage}
+              served={served}
+              t={t}
+              onPreview={setPreview}
+              onOpenEmail={setOpenEmailUid}
+              // Only a bubble with a player reads the notes: the rest get one
+              // constant, so a note landing on today's reply leaves them alone.
+              cloudSpoken={hasAudio ? cloudSpoken : NO_AUDIO_NOTES}
+              autoplayBlocked={hasAudio ? autoplayBlocked : NO_AUDIO_NOTES}
+              onOpenProviders={openProvidersFromNotice}
+              onSwitchTo={switchFromNotice}
+              terminal={terminal}
+            />
+          );
+  }
+  // What the assistant asked, beside the turn that asked it (`asksBeforeLast`).
+  const asks = <>
+        {/* Attached to the IN-FLIGHT turn, next to the pills, and never to a
+            message: see the note on `clarifies` above for why this is the one
+            thing a turn produces that is deliberately not persisted. */}
+        {!reloadingSkill && clarifies.map(card => (
+          <ClarifyPrompt key={card.requestId} card={card} onAnswer={answerClarify} />
+        ))}
+
+        {/* The agent's own `ask_user` question, one card per request.
+            OpenClaw only, and not by a harness check here but by construction:
+            they arrive on the gateway socket, and a Hermes box raises none —
+            its equivalent is the clarify card above. Beside the clarifies for
+            the same reason they sit there: this is the turn STOPPING to ask,
+            not something it has already done. */}
+        {!reloadingSkill && questions.map(card => (
+          <AskUserPrompt key={card.id} card={card} nowMs={questionNow} onAnswer={answerQuestion} />
+        ))}
+
+        {/* Operator approvals, one card each, beside the mail they resemble.
+            OpenClaw only, and not by a harness check here but by construction:
+            they arrive on the gateway socket, and a Hermes box has none — its
+            own approvals are answered by `hermes-dashboard-turn.ts` the moment
+            they are raised, so there is never one of these waiting there. */}
+        {!reloadingSkill && approvals.map(card => (
+          <ApprovalPrompt
+            key={card.id}
+            card={card}
+            nowMs={approvalNow}
+            onDecide={decideApproval}
+            pendingCount={actionableApprovals.length}
+            onAllowAll={allowAllApprovals}
+          />
+        ))}
+  </>
+
   return (
     <>
     <NewAppCardSlot card={newApp} />
@@ -9006,7 +9089,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                       className="claw-tab-hover-close chat-icon-button"
                       style={TAB_CONTROL_STYLE}
                     >
-                      <TabControlGlyph />
+                      <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 15 }}>restart_alt</span>
                     </button>
                   )}
                 </div>
@@ -9210,38 +9293,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             popup — a keystroke, a streamed chunk, a clock — no longer parses
             the Markdown of the whole conversation again. Keyed by position,
             as the bubbles always were, so their own state stays put. */}
-        {!reloadingSkill && messages.map((msg, i) => {
-          const longKey = `${i}:${msg.timestamp}`;
-          // Which model actually answered, as the turn recorded it. The header
-          // pills are a request; this is the record — the one thing on screen
-          // that settles "which model are you" after a mid-conversation
-          // switch. Provider by its full display name, model by its full id —
-          // a record, so nothing is trimmed off it; nothing when not recorded.
-          const served = msg.role === 'assistant' && msg.model
-            ? `${msg.provider ? `${hermesProviderName(msg.provider)} · ` : ''}${msg.model}`
-            : null;
-          const hasAudio = (msg.audio?.length ?? 0) > 0;
-          return (
-            <ChatMessageRow
-              key={i}
-              msg={msg}
-              longKey={longKey}
-              expanded={expandedLong.has(longKey)}
-              onToggleExpand={toggleLongMessage}
-              served={served}
-              t={t}
-              onPreview={setPreview}
-              onOpenEmail={setOpenEmailUid}
-              // Only a bubble with a player reads the notes: the rest get one
-              // constant, so a note landing on today's reply leaves them alone.
-              cloudSpoken={hasAudio ? cloudSpoken : NO_AUDIO_NOTES}
-              autoplayBlocked={hasAudio ? autoplayBlocked : NO_AUDIO_NOTES}
-              onOpenProviders={openProvidersFromNotice}
-              onSwitchTo={switchFromNotice}
-              terminal={terminal}
-            />
-          );
-        })}
+        {!reloadingSkill && messages.slice(0, asksBeforeLast ? -1 : undefined).map(renderRow)}
+        {asksBeforeLast && asks}
+        {!reloadingSkill && asksBeforeLast && messages.slice(-1).map((msg) => renderRow(msg, messages.length - 1))}
 
         {!reloadingSkill && <ToolCallPills toolCalls={toolCalls} runningLabel={t("chat.running")} />}
 
@@ -9273,23 +9327,6 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           canControl={chatUser === null}
         />
 
-        {/* Attached to the IN-FLIGHT turn, next to the pills, and never to a
-            message: see the note on `clarifies` above for why this is the one
-            thing a turn produces that is deliberately not persisted. */}
-        {!reloadingSkill && clarifies.map(card => (
-          <ClarifyPrompt key={card.requestId} card={card} onAnswer={answerClarify} />
-        ))}
-
-        {/* The agent's own `ask_user` question, one card per request.
-            OpenClaw only, and not by a harness check here but by construction:
-            they arrive on the gateway socket, and a Hermes box raises none —
-            its equivalent is the clarify card above. Beside the clarifies for
-            the same reason they sit there: this is the turn STOPPING to ask,
-            not something it has already done. */}
-        {!reloadingSkill && questions.map(card => (
-          <AskUserPrompt key={card.id} card={card} nowMs={questionNow} onAnswer={answerQuestion} />
-        ))}
-
         {/* Outgoing mail, one card per batch. Below the clarifies and above the
             image banner, i.e. at the bottom of the transcript where the turn
             that produced it just ended — this is a decision about what the
@@ -9305,21 +9342,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           />
         ))}
 
-        {/* Operator approvals, one card each, beside the mail they resemble.
-            OpenClaw only, and not by a harness check here but by construction:
-            they arrive on the gateway socket, and a Hermes box has none — its
-            own approvals are answered by `hermes-dashboard-turn.ts` the moment
-            they are raised, so there is never one of these waiting there. */}
-        {!reloadingSkill && approvals.map(card => (
-          <ApprovalPrompt
-            key={card.id}
-            card={card}
-            nowMs={approvalNow}
-            onDecide={decideApproval}
-            pendingCount={actionableApprovals.length}
-            onAllowAll={allowAllApprovals}
-          />
-        ))}
+        {!asksBeforeLast && asks}
 
         {/* The picture outlives the turn that asked for it, so this banner is
             the only thing on screen during the 20-40s wait — the tool pill has
@@ -9761,7 +9784,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           aria-activedescendant={slash.activeOptionId}
           aria-autocomplete="list"
           placeholder={
-            status !== 'connected'
+            status === 'error'
+              ? t("chat.connectionFailed")
+              : status !== 'connected'
               ? t("chat.connectingPlaceholder")
               : greetingPending
                 ? t("chat.greetingPlaceholder")

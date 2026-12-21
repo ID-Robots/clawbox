@@ -279,7 +279,10 @@ const nextConfig: NextConfig = {
       // Security Policy" errors. A data: URL is inert as a network
       // destination — it carries its own bytes and reaches nothing —
       // so allowing it opens no channel out of the box.
-      `connect-src 'self' data: ws: wss: ${LOCAL_LAN_SOURCES}`,
+      // `blob:` likewise: the chat makes a spoken reply's clip itself and its
+      // player FETCHES that object URL to draw the clip's waveform. Refused,
+      // every such reply had a plain bar and a console error (TASK-3836).
+      `connect-src 'self' data: blob: ws: wss: ${LOCAL_LAN_SOURCES}`,
       // Frames: code-server and the sandboxed webapp iframes are
       // same-origin, but an app the coding agent builds with its own
       // server (a Next.js app on :4199, a game with pointer lock) is

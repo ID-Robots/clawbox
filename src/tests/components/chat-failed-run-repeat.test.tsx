@@ -339,7 +339,7 @@ describe.each([
   const SWAP = "clawbox-swap-0123456789abcdef";
   const ANTHROPIC = { provider: "anthropic", model: "claude-opus-5-5" };
   /** The blinking cursor both surfaces draw only on the LIVE streaming bubble. */
-  const liveCursor = () => document.querySelector('.chat-caret');
+  const liveCursor = () => document.querySelector('.chat-live');
   const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 150)); });
 
   /** A run that hits the account's limit — and the gateway's own repeat of that error, seconds later. */

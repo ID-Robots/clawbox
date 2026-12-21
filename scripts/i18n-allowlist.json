@@ -189,6 +189,11 @@
       "file": "src/components/SetupWizard.tsx",
       "text": "ClawBox",
       "reason": "The accessible name of the logo link — the product name, read out as-is in every locale."
+    },
+    {
+      "file": "src/components/chat-demo/ChatDemo.tsx",
+      "text": "*",
+      "reason": "The internal review console at /chat-demo: 404 on a production server unless CLAWBOX_CHAT_DEMO=1, reached by no link in the device UI. The chat it frames is the real one, in the language picked there."
     }
   ]
 }

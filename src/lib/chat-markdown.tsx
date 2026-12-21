@@ -200,6 +200,7 @@ type MdBlock =
   | { kind: "table"; header: string[] | null; rows: string[][] }
   | { kind: "list"; items: { marker: string; text: string }[] }
   | { kind: "embed"; attrs: EmbedAttrs | null }
+  | { kind: "quote"; body: string }
   | { kind: "para"; lines: string[] };
 
 type EmbedAttrs = ReturnType<typeof embedAttributes>;
@@ -583,6 +584,8 @@ function splitDetails(inner: string, fallbackSummary: string): { summary: string
     body: inner.slice(match[0].length).trim(),
   };
 }
+/** A quoted line. The marker needs a space or nothing after it, so `>5 kB` and `>>> code` stay as written. */
+const QUOTE_RE = /^\s{0,3}>(?:\s(.*))?$/;
 const HEADING_RE = /^\s{0,3}(#{1,6})\s+(.*)$/;
 const TABLE_ROW_RE = /^\s*\|.*\|\s*$/;
 // A divider needs at least one dash, so a real row of short cells such as
@@ -745,6 +748,15 @@ function parseBlocks(text: string, detailsLabel: string, embeds: boolean, stream
 
     if (!line.trim()) {
       flushPara();
+      continue;
+    }
+
+    if (QUOTE_RE.test(line)) {
+      flushPara();
+      const body: string[] = [];
+      while (i < lines.length && QUOTE_RE.test(lines[i])) body.push(QUOTE_RE.exec(lines[i++])?.[1] ?? "");
+      i--;
+      blocks.push({ kind: "quote", body: body.join("\n") });
       continue;
     }
 
@@ -926,6 +938,12 @@ export function renderText(
             spaced={spaced}
             commandLabels={commandLabels}
           />
+        );
+      case "quote":
+        return (
+          <blockquote key={i} className={`chat-md-quote ${spaced ? "mt-2" : ""}`}>
+            {renderText(block.body, tableLabel, detailsLabel, embedLabels, streaming, commandLabels)}
+          </blockquote>
         );
       case "embed":
         // A half-streamed shortcode draws nothing until it is whole.

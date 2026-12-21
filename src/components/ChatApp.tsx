@@ -39,7 +39,7 @@ import { OwnTurnClock } from '@/components/ChatStatusClocks'
 import { stopSpokenReply } from '@/lib/spoken-reply-playback'
 import { extractImageFilesFromClipboard } from '@/lib/clipboard'
 import { useT } from '@/lib/i18n'
-import { useChatToolCalls, ToolCallPills } from '@/lib/chat-tool-events'
+import { useChatToolCalls, ToolCallPills, toolCallRecord } from '@/lib/chat-tool-events'
 import { isCodingAgentTool, isCodingStartTool } from '@/lib/use-coding-agent-activity'
 import { isClawdleTool } from '@/lib/clawdle/use-clawdle-chat-cards'
 import { cardsForChat, CodingChatCards, NewAppCardSlot, NewAppToggleButton, useCodingChatCards, useNewAppCard } from '@/components/CodingChatCards'
@@ -346,11 +346,22 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     const timer = window.setTimeout(() => setQuestionNow(Date.now()), Math.max(0, soonest - Date.now()))
     return () => window.clearTimeout(timer)
   }, [questions, questionNow])
+  // Where the answered cards stand. At the end of the transcript while anything
+  // waits, and there still when it is answered (the outcome is announced where
+  // the person is); above the reply once that reply has landed after them.
+  const asksOpen = clarifies.length > 0 || questions.some(card => card.status === 'pending')
+  const [asksSettledAt, setAsksSettledAt] = useState<number | null>(null)
+  if (asksOpen ? asksSettledAt !== null : asksSettledAt === null && questions.length > 0) setAsksSettledAt(asksOpen ? null : messages.length)
+  const asksBeforeLast = asksSettledAt !== null && !sending && messages.length > asksSettledAt
+    && messages[messages.length - 1]?.role === 'assistant'
   // The send is waiting out a gateway that is still starting (dispatchSend).
   const [startingUp, setStartingUp] = useState(false)
   // The send is held while a trial's claim sets up ClawBox AI (dispatchSend).
   const [clawaiGettingReady, setClawaiGettingReady] = useState(false)
   const { toolCalls, applyToolEvent, clearToolCalls } = useChatToolCalls()
+  // What the socket's handlers read: the steps of the turn on screen.
+  const toolCallsRef = useRef(toolCalls)
+  useEffect(() => { toolCallsRef.current = toolCalls }, [toolCalls])
   // The coding cards — one per run of its own, one per team, live then
   // settled — and the Create card over the composer, the SAME host the mascot
   // chat renders (src/components/CodingChatCards.tsx). This page is the
@@ -759,7 +770,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // than dropped: the transcript this surface replays carries all four, so
     // discarding them here would make the live bubble and the reloaded one
     // disagree the moment anything renders them.
-    extra?: Pick<ChatMessage, 'reasoning' | 'toolCalls' | 'model' | 'provider' | 'files' | 'unconfirmed'>,
+    extra?: Pick<ChatMessage, 'reasoning' | 'toolCalls' | 'model' | 'provider' | 'files' | 'unconfirmed' | 'idempotencyKey'>,
   ) => {
     const reply: ChatMessage = {
       role: 'assistant',
@@ -1275,7 +1286,14 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
               // `unconfirmed` until a history read shows the box holds a reply
               // for this turn: a read answered just before the box stored it
               // must not take the bubble back off the screen.
-              appendAssistantReply(text, images, audio, { ...(files.length ? { files } : {}), unconfirmed: true })
+              // Its run rides along, as in the mascot chat: a history read finds the
+              // same reply by it, and its steps stay with it.
+              const finalRun = typeof payload.runId === 'string' && payload.runId ? payload.runId : undefined
+              appendAssistantReply(text, images, audio, {
+                ...(files.length ? { files } : {}), unconfirmed: true,
+                ...(finalRun ? { idempotencyKey: finalRun } : {}),
+                ...toolCallRecord(finalRun, toolCallsRef.current),
+              })
             }
             applyStreaming('')
             // A reply another model wrote — the picked one failed and the
@@ -1284,7 +1302,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             // under the reply, or the owner reads "I'm deepseek" under a
             // header that says otherwise (a box, 2026-09-17).
             const fallbackNote = describeFallbackReply(runFailureRef.current.settle(payload))
-            if (fallbackNote) setMessages(prev => [...prev, { role: 'system', text: fallbackNote, timestamp: Date.now() }])
+            if (fallbackNote) setMessages(prev => [...prev, { role: 'system', text: fallbackNote, timestamp: Date.now(), variant: 'notice' }])
             clearToolCalls()
             runIdRef.current = null
             setSending(false)
@@ -2212,6 +2230,39 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     </button>
   )
 
+  // One row of the transcript, keyed by position.
+  const renderRow = (msg: ChatMessage, i: number) => {
+          const longKey = `${i}:${msg.timestamp}`
+          return (
+            <ChatMessageRow
+              key={i}
+              msg={msg}
+              longKey={longKey}
+              expanded={expandedLong.has(longKey)}
+              onToggleExpand={toggleLongMessage}
+              served={msg.role === 'assistant' && msg.model ? `${msg.provider ? `${msg.provider} · ` : ''}${msg.model}` : null}
+              t={t}
+              onPreview={setPreview}
+              onOpenEmail={setOpenEmailUid}
+              cloudSpoken={NO_AUDIO_NOTES}
+              autoplayBlocked={NO_AUDIO_NOTES}
+              onOpenProviders={openProvidersSettings}
+              onSwitchTo={switchFromNotice}
+              terminal={!onStandaloneAppPage()}
+            />
+          )
+  }
+  const asks = <>
+        {/* The agent's own question — Hermes' clarify, OpenClaw's `ask_user` —
+            after the pills: the turn STOPPING to ask (TASK-2943). */}
+        {clarifies.map(card => (
+          <ClarifyPrompt key={card.requestId} card={card} onAnswer={answerClarify} />
+        ))}
+        {questions.map(card => (
+          <AskUserPrompt key={card.id} card={card} nowMs={questionNow} onAnswer={answerQuestion} />
+        ))}
+  </>
+
   return (
     <div
       data-testid="chatapp"
@@ -2360,38 +2411,13 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         {/* One memoised row per message, the mascot chat's own (ChatMessageRow):
             a render of this page no longer parses the conversation. On
             `/app/<id>` no desktop listens for a Terminal, so Copy alone there. */}
-        {messages.map((msg, i) => {
-          const longKey = `${i}:${msg.timestamp}`
-          return (
-            <ChatMessageRow
-              key={i}
-              msg={msg}
-              longKey={longKey}
-              expanded={expandedLong.has(longKey)}
-              onToggleExpand={toggleLongMessage}
-              served={msg.role === 'assistant' && msg.model ? `${msg.provider ? `${msg.provider} · ` : ''}${msg.model}` : null}
-              t={t}
-              onPreview={setPreview}
-              onOpenEmail={setOpenEmailUid}
-              cloudSpoken={NO_AUDIO_NOTES}
-              autoplayBlocked={NO_AUDIO_NOTES}
-              onOpenProviders={openProvidersSettings}
-              onSwitchTo={switchFromNotice}
-              terminal={!onStandaloneAppPage()}
-            />
-          )
-        })}
+        {messages.slice(0, asksBeforeLast ? -1 : undefined).map(renderRow)}
+        {asksBeforeLast && asks}
+        {asksBeforeLast && messages.slice(-1).map((msg) => renderRow(msg, messages.length - 1))}
 
         <ToolCallPills toolCalls={toolCalls} runningLabel={t("chat.running")} />
 
-        {/* The agent's own question — Hermes' clarify, OpenClaw's `ask_user` —
-            after the pills: the turn STOPPING to ask (TASK-2943). */}
-        {clarifies.map(card => (
-          <ClarifyPrompt key={card.requestId} card={card} onAnswer={answerClarify} />
-        ))}
-        {questions.map(card => (
-          <AskUserPrompt key={card.id} card={card} nowMs={questionNow} onAnswer={answerQuestion} />
-        ))}
+        {!asksBeforeLast && asks}
 
         {/* The coding cards, after the pills and before the reply in flight:
             a team's card, then each run's — they stay once the work ends and
@@ -2585,7 +2611,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           aria-controls={slash.open ? slash.listboxId : undefined}
           aria-activedescendant={slash.activeOptionId}
           aria-autocomplete="list"
-          placeholder={status === 'connected' ? t("chat.messagePlaceholder") : t("chat.connectingPlaceholder")}
+          placeholder={status === 'connected' ? t("chat.messagePlaceholder") : status === 'error' ? t("chat.connectionFailed") : t("chat.connectingPlaceholder")}
           disabled={status !== 'connected'}
           rows={1}
           style={{

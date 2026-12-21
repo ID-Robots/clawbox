@@ -60,6 +60,32 @@ export function ApprovalPrompt({ card, nowMs, onDecide, pendingCount = 1, onAllo
         ? t("chat.approval.expired")
         : "";
 
+  if (settled && !card.error) {
+    // Decided: one line — what became of it, then what it was — so the record
+    // stays without standing between the question and the answer.
+    return (
+      <div
+        data-testid="chat-approval"
+        data-approval-id={card.id}
+        data-approval-kind={card.kind}
+        data-approval-status={lapsed && card.status === "pending" ? "expired" : card.status}
+        className="chat-decided"
+        data-tone={card.status === "allowed" ? "ok" : undefined}
+      >
+        <span className="material-symbols-rounded" aria-hidden="true">
+          {card.status === "allowed" ? "check_circle" : lapsed ? "timer_off" : "block"}
+        </span>
+        <div style={{ minWidth: 0 }}>
+          <span data-testid="chat-approval-result" role="status" aria-live="polite">{ending}</span>{" "}
+          {card.headline ? <span data-testid="chat-approval-headline">{card.headline}</span> : null}{" "}
+          {card.detail ? (
+            <span data-testid="chat-approval-detail" className={card.kind === "exec" ? "chat-decided-code" : undefined}>{card.detail}</span>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid="chat-approval"
@@ -74,7 +100,7 @@ export function ApprovalPrompt({ card, nowMs, onDecide, pendingCount = 1, onAllo
     >
       <div className="chat-ask-head">
         <span className="material-symbols-rounded" aria-hidden="true">
-          {settled ? (card.status === "allowed" ? "check_circle" : lapsed ? "timer_off" : "block") : critical ? "warning" : "front_hand"}
+          {settled ? (card.status === "allowed" ? "check_circle" : lapsed ? "timer_off" : "block") : critical ? "warning" : "gpp_maybe"}
         </span>
         <span>{t("chat.approval.title")}</span>
       </div>

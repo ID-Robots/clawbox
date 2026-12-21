@@ -1,0 +1,42 @@
+.demo { --d-ink: #e8edf4; --d-ink-2: #a7b2c2; --d-line: rgba(255, 255, 255, 0.11); --d-ground: #0a0f16; --d-panel: #111824; --d-on: rgba(255, 255, 255, 0.09); position: fixed; inset: 0; display: grid; grid-template-columns: 268px minmax(0, 1fr); background: var(--d-ground); color: var(--d-ink); font-size: 14px; line-height: 1.45; }
+.demo[data-theme="light"] { --d-ink: #17202f; --d-ink-2: #55627a; --d-line: rgba(17, 27, 46, 0.14); --d-ground: #e9edf2; --d-panel: #ffffff; --d-on: rgba(17, 27, 46, 0.075); }
+.demo button, .demo select { font: inherit; color: inherit; }
+.demo button { cursor: pointer; border: 1px solid var(--d-line); background: transparent; border-radius: 9px; min-height: 34px; padding: 4px 12px; }
+.demo button:hover:not(:disabled) { background: var(--d-on); }
+.demo button:disabled { opacity: 0.45; cursor: default; }
+.demo button:focus-visible, .demo select:focus-visible { outline: 2px solid #f97316; outline-offset: 2px; }
+.demo .demo-primary { background: #f97316; border-color: transparent; color: #1a0e05; font-weight: 600; }
+.demo .demo-primary:hover:not(:disabled) { background: #fb8634; }
+.demo-list { overflow-y: auto; background: var(--d-panel); border-right: 1px solid var(--d-line); padding: 18px 12px 28px; scrollbar-width: thin; }
+.demo-list header { padding: 0 8px 6px; }
+.demo-list h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+.demo-list header p { margin: 4px 0 12px; color: var(--d-ink-2); font-size: 13px; }
+.demo-list header button { width: 100%; }
+.demo-list h2 { margin: 20px 8px 4px; font-size: 13px; font-weight: 600; color: var(--d-ink-2); }
+.demo-list li button { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; width: 100%; border: 0; text-align: left; padding: 6px 8px; min-height: 32px; }
+.demo-list li button[aria-current="true"] { background: var(--d-on); font-weight: 600; }
+.demo-list small { color: var(--d-ink-2); font-size: 11.5px; font-weight: 400; flex-shrink: 0; }
+.demo-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.demo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--d-line); }
+.demo-choice { display: inline-flex; padding: 2px; border-radius: 10px; border: 1px solid var(--d-line); }
+.demo .demo-choice button { border: 0; min-height: 28px; padding: 2px 11px; border-radius: 8px; color: var(--d-ink-2); }
+.demo .demo-choice button[aria-pressed="true"] { background: var(--d-on); color: var(--d-ink); font-weight: 600; }
+.demo-locale { display: inline-flex; align-items: center; gap: 7px; color: var(--d-ink-2); font-size: 13px; }
+.demo-locale select { background: var(--d-panel); border: 1px solid var(--d-line); border-radius: 8px; min-height: 30px; padding: 0 6px; }
+.demo-frame { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.demo-frame iframe { width: 100%; height: 100%; border: 0; display: block; }
+.demo-frame[data-surface="phone"] { padding: 14px; }
+.demo-frame[data-surface="phone"] iframe { width: 390px; height: 844px; max-width: 100%; max-height: 100%; border-radius: 30px; box-shadow: 0 0 0 1px var(--d-line), 0 0 0 9px #05080d; }
+.demo-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 10px 14px; border-top: 1px solid var(--d-line); background: var(--d-panel); }
+.demo-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.demo-note { flex: 1 1 340px; min-width: 0; display: flex; flex-wrap: wrap; column-gap: 10px; }
+.demo-note span { color: var(--d-ink-2); }
+.demo-note em { flex-basis: 100%; font-style: normal; font-size: 13px; color: var(--d-ink-2); min-height: 19px; }
+.demo-list-toggle { display: none; }
+@media (max-width: 860px) {
+  .demo { grid-template-columns: minmax(0, 1fr); }
+  .demo-list { display: none; position: absolute; inset: 0 auto 0 0; width: 280px; z-index: 5; }
+  .demo-list[data-open="true"] { display: block; }
+  .demo-list-toggle { display: inline-block; }
+  .demo-frame[data-surface="phone"] { padding: 8px; }
+}

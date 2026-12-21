@@ -132,6 +132,8 @@
 }
 .chat-surface [role="tabpanel"]:focus-visible { outline-offset: -2px; }
 .chat-surface button { -webkit-tap-highlight-color: transparent; }
+/* The product's display face is for its big headings; in a chat every heading is text. */
+.chat-surface :is(h1, h2, h3, h4) { font-family: inherit; letter-spacing: normal; }
 
 .chat-icon-button {
   display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
@@ -157,7 +159,8 @@
 .chat-button[data-kind="primary"]:hover { background: var(--chat-accent-hover); }
 .chat-button[data-kind="quiet"] { border-color: transparent; color: var(--chat-ink-2); }
 .chat-button[data-kind="danger"] { border-color: var(--chat-bad-edge); color: var(--chat-bad-ink); }
-.chat-button[aria-disabled="true"], .chat-button:disabled { opacity: 0.5; cursor: default; transform: none; }
+.chat-button[aria-disabled="true"], .chat-button:disabled { opacity: 0.55; cursor: default; transform: none; }
+.chat-button[data-kind="primary"]:is([aria-disabled="true"], :disabled) { background: var(--chat-fill-3) !important; color: var(--chat-ink-2) !important; opacity: 0.75; }
 @media (pointer: coarse) { .chat-button { min-height: 42px; } }
 
 .chat-link-button { border: 0; background: none; padding: 2px 0; font: inherit; color: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--chat-line-2); }
@@ -198,18 +201,27 @@
   font-size: var(--chat-fs); line-height: 1.5; word-break: break-word; white-space: pre-wrap;
 }
 .chat-answer { width: 100%; min-width: 0; color: var(--chat-ink); font-size: var(--chat-fs); line-height: var(--chat-lh); word-break: break-word; }
-.chat-caret { display: inline-block; width: 7px; height: 1.05em; margin-left: 3px; border-radius: 2px; background: var(--chat-accent); vertical-align: -0.16em; }
-@media (prefers-reduced-motion: no-preference) { .chat-caret { animation: chat-caret 1.1s ease-in-out infinite; } }
+/* The caret stands after the last character, whatever block that is in: drawn
+   as an element after the text it fell to a line of its own under every one. */
+.chat-live > div:last-child:not(:has(> div, > table, > pre, > iframe, > button))::after,
+.chat-live > div:last-child > div:last-child > span:last-child::after,
+.chat-live > :is(h2, h3):last-child::after { content: ""; display: inline-block; width: 7px; height: 1.02em; margin-left: 4px; border-radius: 2px; background: var(--chat-accent); vertical-align: -0.15em; }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-live > div:last-child::after, .chat-live > div:last-child > div:last-child > span:last-child::after, .chat-live > :is(h2, h3):last-child::after { animation: chat-caret 1.1s ease-in-out infinite; }
+}
 @keyframes chat-caret { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
 .chat-served { margin-top: 8px; font-size: 11.5px; line-height: 1.35; color: var(--chat-ink-3); word-break: break-all; }
 
 /* Markdown inside an answer. */
 .chat-answer a, .chat-md-link { color: var(--chat-accent-ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--chat-accent-edge); }
 .chat-answer a:hover { text-decoration-color: currentcolor; }
+.chat-answer a:is(.chat-icon-button, .spoken-reply-download) { color: var(--chat-ink-3); text-decoration: none; }
+.chat-answer a.chat-icon-button:hover { color: var(--chat-ink); }
 .chat-md-h2 { font-weight: 700; font-size: 1.13em; line-height: 1.3; margin-bottom: 4px; color: var(--chat-ink); }
 .chat-md-h3 { font-weight: 650; font-size: 1.02em; line-height: 1.35; margin-bottom: 2px; color: var(--chat-ink); }
 .chat-md-code { font-family: var(--f-mono); font-size: 0.88em; padding: 1px 5px; border-radius: 5px; background: var(--chat-fill-2); }
 .chat-md-pre { margin: 10px 0; padding: 12px 14px; border-radius: 11px; background: var(--chat-well); border: 1px solid var(--chat-line); color: var(--chat-ink); font-family: var(--f-mono); font-size: 12.5px; line-height: 1.55; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
+.chat-md-quote { padding: 1px 0 1px 14px; border-left: 2px solid var(--chat-line-2); color: var(--chat-ink-2); }
 .chat-md-table { width: 100%; border-collapse: collapse; font-size: 0.92em; line-height: 1.45; font-variant-numeric: tabular-nums; }
 .chat-md-table th { text-align: left; font-weight: 600; font-size: 0.9em; color: var(--chat-ink-3); padding: 6px 14px 6px 0; border-bottom: 1px solid var(--chat-line-2); vertical-align: bottom; }
 .chat-md-table td { padding: 7px 14px 7px 0; border-bottom: 1px solid var(--chat-line); vertical-align: top; }
@@ -228,6 +240,8 @@
 .chat-step:last-child::before { bottom: 50%; }
 .chat-step:only-child::before { display: none; }
 .chat-step-node { position: absolute; left: 0; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); display: flex; align-items: center; justify-content: center; background: var(--chat-ground); border-radius: 50%; }
+.chat-step-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--chat-accent); }
+@media (prefers-reduced-motion: no-preference) { .chat-step-dot { animation: chat-caret 1.4s ease-in-out infinite; } }
 .chat-step[data-tone="running"] { color: var(--chat-ink); }
 .chat-step[data-tone="failed"] { color: var(--chat-bad-ink); }
 .chat-step[data-tone="done"] .chat-step-node { color: var(--chat-ok-ink); }
@@ -239,7 +253,7 @@
 .chat-fold:hover { background: var(--chat-fill-1); color: var(--chat-ink-2); }
 .chat-fold .material-symbols-rounded { font-size: 16px; transition: transform var(--d-2) var(--ease-standard); }
 .chat-fold[aria-expanded="true"] .material-symbols-rounded { transform: rotate(90deg); }
-.chat-aside { margin-top: 4px; padding-left: 14px; border-left: 1px solid var(--chat-line-2); color: var(--chat-ink-2); font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+.chat-aside { margin: 4px 0 10px; padding-left: 14px; border-left: 1px solid var(--chat-line-2); color: var(--chat-ink-2); font-size: 13px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
 
 .chat-status { display: flex; align-items: center; gap: 8px; min-height: 24px; font-size: 13px; line-height: 1.4; color: var(--chat-ink-2); }
 .chat-status[data-tone="wait"] { color: var(--chat-wait-ink); }
@@ -281,6 +295,12 @@
 .chat-answered { align-self: flex-start; display: flex; align-items: center; gap: 7px; width: auto !important; max-width: 100%; padding: 4px 10px 4px 7px; border: 1px solid var(--chat-line); border-radius: 9px; background: transparent; color: var(--chat-ink-2); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .chat-transcript > .chat-answered { margin-inline: max(0px, calc((100% - var(--chat-measure)) / 2)) auto; }
 .chat-answered > .material-symbols-rounded { font-size: 16px; color: var(--chat-ok-ink); }
+
+/* A decision that was made. */
+.chat-decided { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.45; color: var(--chat-ink-2); word-break: break-word; }
+.chat-decided > .material-symbols-rounded { font-size: 17px; line-height: 19px; color: var(--chat-ink-3); }
+.chat-decided[data-tone="ok"] > .material-symbols-rounded { color: var(--chat-ok-ink); }
+.chat-decided-code { font-family: var(--f-mono); font-size: 12px; color: var(--chat-ink-3); }
 
 /* ── Notices, in three weights ──────────────────────────────────────────── */
 .chat-whisper { display: flex; align-items: center; gap: 12px; font-size: 12.5px; line-height: 1.45; color: var(--chat-ink-3); }

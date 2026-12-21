@@ -195,7 +195,7 @@ function CodingTeamActivityCard(
       style={{
         display: "flex",
         flexDirection: "column",
-        gap: 4,
+        gap: 7,
         padding: "10px 12px",
         borderRadius: 14,
         background: "var(--chat-raised)",

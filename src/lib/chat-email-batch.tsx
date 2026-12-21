@@ -767,7 +767,7 @@ export function EmailBatchCard({ card, hermes, onApprove, onCancel }: EmailBatch
           >
             {sending
               ? t("chat.emailBatch.sending")
-              : included.length === 1
+              : included.length === 1 || noneSelected
                 ? t("chat.emailBatch.sendOne")
                 : t("chat.emailBatch.sendAll", { count: String(included.length) })}
           </button>

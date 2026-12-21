@@ -124,10 +124,14 @@ function ChatMessageRowImpl({
   const bodyText = isStopped ? t('chat.stopped') : draftRefs ? draftRefs.text : msg.text;
   // A long paste folds behind "Show more": the paste is the owner's
   // own text, and the answer should not sit a page of it away.
-  const isLongUser = isUser && bodyText.length > USER_CLAMP_CHARS;
+  // The files a turn carried are its first lines, marked by the composer and by
+  // the history reader alike (`📎 name`); here they are drawn as files.
+  const sentFiles = isUser ? (/^(?:📎 .+(?:\n|$))+/.exec(bodyText)?.[0] ?? '').split('\n').filter(Boolean).map(line => line.slice(3)) : [];
+  const words = sentFiles.length ? bodyText.replace(/^(?:📎 .+(?:\n|$))+/, '') : bodyText;
+  const isLongUser = isUser && words.length > USER_CLAMP_CHARS;
   const shownText = isLongUser && !expanded
-    ? `${bodyText.slice(0, USER_CLAMP_CHARS).trimEnd()}…`
-    : bodyText;
+    ? `${words.slice(0, USER_CLAMP_CHARS).trimEnd()}…`
+    : words;
   // A line with nothing to act on is a whisper between turns; one that failed,
   // or that offers a way on, is a notice with an icon and its buttons.
   const isWhisper = isStopped || (isSystem && isSuccess);
@@ -222,6 +226,16 @@ function ChatMessageRowImpl({
               </div>
             );
             })}
+          </div>
+        )}
+        {sentFiles.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: shownText ? 7 : 0 }}>
+            {sentFiles.map((name, j) => (
+              <span key={j} className="chat-chip" style={{ paddingRight: 10 }}>
+                <span className="material-symbols-rounded" aria-hidden="true">attach_file</span>
+                <span className="chat-chip-name">{name}</span>
+              </span>
+            ))}
           </div>
         )}
         {bodyText ? (isUser ? shownText : renderText(bodyText, t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, false, msg.role === 'assistant' ? commandLabels(t, terminal) : undefined)) : null}
@@ -363,11 +377,10 @@ export const ChatMessageRow = memo(ChatMessageRowImpl, sameRowProps)
 export const StreamingReplyBubble = memo(function StreamingReplyBubble({ text, t, terminal = true }: { text: string; t: Translate; terminal?: boolean }) {
   return (
     <div className="chat-row" data-role="assistant">
-      <div className="chat-answer">
+      <div className="chat-answer chat-live">
         {/* Lifted out HERE, not on the way into state, so an interrupted
             turn keeps the directive and can still become cards. */}
         {renderText(streamingDraftRefsText(streamingEmailRefsText(text)), t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, true, commandLabels(t, terminal))}
-        <span className="chat-caret" aria-hidden="true" />
       </div>
     </div>
   )

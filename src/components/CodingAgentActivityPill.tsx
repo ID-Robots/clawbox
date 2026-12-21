@@ -103,8 +103,8 @@ const CARD_TONE: Record<CodingRunStatus, { color: string; icon: string }> = {
 
 /** How each kind of step reads at a glance: tools blue, files green, commands mono. */
 const CHIP_TONE: Record<ProgressDescription["kind"], React.CSSProperties> = {
-  tool: { background: "var(--chat-info-tint)", color: "var(--chat-info-ink)" },
-  file: { background: "var(--chat-ok-wash)", color: "var(--chat-ok-ink)" },
+  tool: { background: "var(--chat-fill-2)", color: "var(--chat-ink-2)" },
+  file: { background: "var(--chat-fill-2)", color: "var(--chat-ink-2)" },
   command: { background: "var(--chat-well)", color: "var(--chat-ink-2)", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" },
   text: { background: "transparent", color: "var(--chat-ink-3)", paddingLeft: 0 },
 };
@@ -611,7 +611,7 @@ function CodingAgentActivityPill(
       style={{
         display: "flex",
         flexDirection: "column",
-        gap: 4,
+        gap: 7,
         padding: compact ? "7px 12px" : "10px 12px",
         borderRadius: 14,
         background: "var(--chat-raised)",
@@ -658,7 +658,7 @@ function CodingAgentActivityPill(
             // Compact, the title shares the line with the outcome — and
             // gives way to it: the reason is what the line is for.
             flex: compact ? "0 1 auto" : 1,
-            maxWidth: compact ? "30%" : undefined,
+            maxWidth: compact ? "42%" : undefined,
           }}>
             {title}
           </span>
@@ -667,8 +667,10 @@ function CodingAgentActivityPill(
               data-testid="coding-agent-activity-summary"
               style={{ display: "flex", alignItems: "center", gap: 6, flex: "1 1 0", minWidth: 0, fontSize: 12.5, color: "var(--chat-ink-3)", whiteSpace: "nowrap" }}
             >
-              <span style={{ color: tone.color, flexShrink: 0 }}>{label}</span>
-              <span aria-hidden="true" style={{ flexShrink: 0 }}>·</span>
+              {/* The glyph and its colour already say how it ended; the words are
+                  for whoever hears the card, and for a run with no result to show. */}
+              <span className={resultLine ? "sr-only" : undefined} style={{ color: tone.color, flexShrink: 0 }}>{label}</span>
+              {resultLine ? null : <span aria-hidden="true" style={{ flexShrink: 0 }}>·</span>}
               <span aria-hidden="true" style={{ flexShrink: 0 }}><RunClock from={run.startedAt} to={run.completedAt} ticking={false} /></span>
               {run.prNumber != null ? (
                 <span

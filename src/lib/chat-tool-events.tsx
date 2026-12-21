@@ -1,7 +1,6 @@
 import { useCallback, useState } from "react";
 import type { ChatToolSummary } from "@/lib/chat-history-cache";
 import AgentBrowserIcon from "@/components/AgentBrowserIcon";
-import { ChatMark } from "@/components/ChatStates";
 import PrimeRadiantIcon from "@/components/PrimeRadiantIcon";
 import { chatStepEn } from "@/lib/chat-step-translations";
 import { APP_GLYPHS, apps } from "@/lib/desktop-apps";
@@ -594,6 +593,17 @@ export function useChatToolCalls(): {
   return { toolCalls, applyToolEvent, clearToolCalls };
 }
 
+/**
+ * The steps a live turn took, for the reply they led to. The gateway stores no
+ * record of them, so without this they left the screen the moment the answer
+ * landed. Only on a reply its run names: that is how a history read finds the
+ * same reply again and keeps them (`mergeRestoredTranscript`).
+ */
+export function toolCallRecord(runId: string | undefined, calls: readonly ChatToolCall[]): { toolCalls?: ChatToolSummary[] } {
+  if (!runId || calls.length === 0) return {};
+  return { toolCalls: calls.map(({ name, detail }) => ({ name, ...(detail ? { detail } : {}) })) };
+}
+
 // ---------------------------------------------------------------------------
 // Rendering. Restyled after the Claude Code web UI: while a turn runs, each
 // step is a quiet text row rather than a colored pill; once the turn is done,
@@ -610,7 +620,7 @@ function StepNode({ tone }: { tone: ChipTone }) {
   return (
     <span className="chat-step-node" aria-hidden="true">
       {tone === "running"
-        ? <ChatMark working size={16} />
+        ? <span className="chat-step-dot" />
         : <span className="material-symbols-rounded" style={{ fontSize: 15 }}>{tone === "failed" ? "close" : "check"}</span>}
     </span>
   );
@@ -689,6 +699,11 @@ export function groupConsecutiveBy<T>(items: T[], key: (item: T) => string): T[]
   return groups;
 }
 
+/** What one unbranded call was asked to do, beside its name; a branded one is named by its app, a run of them by its count. */
+function stepDetail(group: readonly { name: string; detail?: string }[]): string | undefined {
+  return group.length === 1 && !toolBrand(group[0].name, group[0].detail) ? group[0].detail : undefined;
+}
+
 function countedLabel(label: string, count: number): string {
   return count > 1 ? `${label} (${count})` : label;
 }
@@ -713,6 +728,7 @@ export function ToolCallPills({ toolCalls, runningLabel }: { toolCalls: ChatTool
             tone={running ? "running" : "done"}
             label={countedLabel(stepLabelFor(group[0].name, group[0].detail), group.length)}
             brand={toolBrand(group[0].name, group[0].detail)}
+            detail={stepDetail(group)}
             {...(running ? { suffix: runningLabel } : {})}
           />
         );
@@ -775,6 +791,7 @@ export function ToolCallSummaryChips(
               tone={group[0].status === "error" ? "failed" : "done"}
               label={countedLabel(stepLabelFor(group[0].name, group[0].detail), group.length)}
               brand={toolBrand(group[0].name, group[0].detail)}
+              detail={stepDetail(group)}
               // Every collapsed call keeps its argument summary — one per line.
               title={group.map((call) => (call.detail ? `${call.name}: ${call.detail}` : call.name)).join("\n")}
             />
