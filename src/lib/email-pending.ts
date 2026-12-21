@@ -443,11 +443,20 @@ export function dropDuplicatesOf(draft: PendingEmail): PendingEmail[] {
  * meanwhile, and that twin's send cannot sweep the claimed one. A refused send
  * asks here before it puts its draft back (`twinSentSince`): the same words
  * already went out. In memory, like the claim: one server process, and a
- * restart ends every send in flight.
+ * restart ends every send in flight. On globalThis, like the disconnect counter
+ * (email-outcomes.ts): the twin may be approved from a route bundle, or the
+ * Telegram poller, holding another copy of this module.
  */
-const recentlySent = new Map<string, { id: string; createdAt: number; at: number }>();
+type SentRecord = Map<string, { id: string; createdAt: number; at: number }>;
+const SENT_KEY = Symbol.for("clawbox.email-pending.recently-sent");
+
+function recentlySentMap(): SentRecord {
+  const g = globalThis as unknown as Record<symbol, SentRecord | undefined>;
+  return (g[SENT_KEY] ??= new Map());
+}
 
 function noteSent(key: string, draft: PendingEmail): void {
+  const recentlySent = recentlySentMap();
   const now = Date.now();
   for (const [k, sent] of recentlySent) if (sent.at < now - 2 * DEDUPE_WINDOW_MS) recentlySent.delete(k);
   recentlySent.set(key, { id: draft.id, createdAt: draft.createdAt, at: now });
@@ -455,7 +464,7 @@ function noteSent(key: string, draft: PendingEmail): void {
 
 /** The id of a twin of `draft` (`dropDuplicatesOf`'s rule) sent at or after `since`, or null. */
 export function twinSentSince(draft: PendingEmail, since: number): string | null {
-  const sent = recentlySent.get(draftContentKey(draft));
+  const sent = recentlySentMap().get(draftContentKey(draft));
   return sent && sent.id !== draft.id && sent.at >= since && Math.abs(sent.createdAt - draft.createdAt) < DEDUPE_WINDOW_MS ? sent.id : null;
 }
 

@@ -292,18 +292,30 @@ describe("email-send: the SMTP approval queue", () => {
     expect(mockSend).toHaveBeenCalledTimes(3);
   });
 
-  it("does not put a refused draft back when an identical retry was queued and sent while it was out of the queue", async () => {
+  it.each([
+    ["from this copy of the modules", false],
+    ["from another copy of the modules, as another route bundle or the Telegram poller holds one", true],
+  ])("does not put a refused draft back when an identical retry was queued and sent while it was out of the queue (%s)", async (_from, otherCopy) => {
     const { SmtpError } = await import("@/lib/smtp-client");
     const original = queue(["a@example.com"], "Hello", "The same words.");
     const [row] = await source.listEmailApprovals(OWNER);
     let twinId = "";
+    let otherSend: ReturnType<typeof vi.fn> | null = null;
     mockSend.mockImplementationOnce(async () => {
       // While the original is on the wire the agent retries the same request: the
       // queue takes the twin (the original is out of it), the owner approves it, it goes.
+      let twinSource = source;
+      if (otherCopy) {
+        vi.resetModules();
+        twinSource = await import("@/lib/email-approval");
+        otherSend = vi.mocked((await import("@/lib/smtp-client")).sendMail);
+        otherSend.mockResolvedValue({ messageId: "twin@example.com" });
+        expect(twinSource).not.toBe(source);
+      }
       const twin = queue(["a@example.com"], "Hello", "The same words.");
       twinId = twin.id;
-      const twinRow = (await source.listEmailApprovals(OWNER)).find((r) => r.id.startsWith(`${twin.id}.`))!;
-      expect(await source.answerEmailApproval("email-send", twinRow.id, "approve", OWNER)).toEqual({ ok: true, already: false });
+      const twinRow = (await twinSource.listEmailApprovals(OWNER)).find((r) => r.id.startsWith(`${twin.id}.`))!;
+      expect(await twinSource.answerEmailApproval("email-send", twinRow.id, "approve", OWNER)).toEqual({ ok: true, already: false });
       // Then the mail server refuses the original.
       throw new SmtpError("auth", "535 authentication failed");
     });
@@ -315,7 +327,8 @@ describe("email-send: the SMTP approval queue", () => {
     expect(await source.listEmailApprovals(OWNER)).toEqual([]);
     expect(outcomes.getOutcome(original.id)).toMatchObject({ kind: "duplicate", sentAs: twinId });
     expect(outcomes.getOutcome(twinId)?.kind).toBe("sent");
-    expect(mockSend).toHaveBeenCalledTimes(2);
+    const sends = mockSend.mock.calls.length + (otherSend && otherSend !== mockSend ? (otherSend as ReturnType<typeof vi.fn>).mock.calls.length : 0);
+    expect(sends).toBe(2);
   });
 
   it("never puts back a draft whose send may have reached the mail server", async () => {
