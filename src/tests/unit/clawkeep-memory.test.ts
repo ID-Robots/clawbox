@@ -2841,13 +2841,14 @@ describe("a rebuild for an embedder the box itself just wrote", () => {
     shard.enabled = false;
     const argv = await withIndexer();
     await agentIndexWith(3);
-    const { startMemoryIndex } = await lib();
+    const { startMemoryIndex, memoryPassSettled } = await lib();
     const ops = await import("@/lib/openclaw-auth-ops");
     vi.mocked(ops.stopOpenclawGatewayForOffline).mockClear();
     vi.mocked(ops.openclawGatewayRuns).mockResolvedValue(true);
     try {
       expect((await startMemoryIndex("full", "manual", { embedderChanged: true })).accepted).toBe(true);
       expect((await settledMemoryRun(tmpDir)).status).toBe("succeeded");
+      await memoryPassSettled();
       expect(vi.mocked(ops.stopOpenclawGatewayForOffline)).toHaveBeenCalledTimes(1);
       const runs = (await fs.readFile(argv, "utf8")).trim().split("\n").filter((line) => line.startsWith("memory index"));
       expect(runs).toEqual(["memory index --agent main --force"]);
