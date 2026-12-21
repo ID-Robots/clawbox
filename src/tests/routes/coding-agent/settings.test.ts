@@ -540,7 +540,7 @@ describe("each settable field round-trips through the enable route's own setter"
     expect((await res.json()).changed).toEqual(["rolePlacement"]);
     res = await POST(post({ rolePlacement: { reviewer: "auto" }, roleModels: { worker: { effort: "low" } } }, owner()));
     expect(res.status).toBe(200);
-    expect((await res.json()).changed).toEqual(["roleModels", "rolePlacement"]);
+    expect((await res.json()).changed).toEqual(["rolePlacement", "roleModels"]);
     expect(stored.placement).toEqual({ worker: "build-pc", reviewer: "auto" });
     // Refused whole, before anything is written.
     setters.setMachineSettings.mockClear();
@@ -556,6 +556,15 @@ describe("each settable field round-trips through the enable route's own setter"
     }
     expect(setters.setMachineSettings).not.toHaveBeenCalled();
     expect(setters.setEffort).not.toHaveBeenCalled();
+  });
+
+  it("saves nothing else in the body when the placement is refused at the write: its machine removed after the check (TASK-3655)", async () => {
+    const { CodingAgentError } = await import("@/lib/coding-agent");
+    setters.setMachineSettings.mockRejectedValueOnce(new CodingAgentError("invalid", "\"build-pc\" is not one of this box's machines."));
+    const res = await POST(post({ effort: "low", roleModels: { worker: { effort: "low" } }, gitAuthorName: "Box", rolePlacement: { worker: "build-pc" } }, owner()));
+    expect(res.status).toBe(400);
+    expect(setters.setMachineSettings).toHaveBeenCalledTimes(1);
+    for (const s of everySetter().filter((s) => s !== setters.setMachineSettings)) expect(s).not.toHaveBeenCalled();
   });
 
   it("refuses a placement with 409 machines_off while Remote machines are off, unless the same body turns them on (TASK-3655)", async () => {

@@ -537,6 +537,26 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
   const changed: AgentSettableField[] = [];
   let transcripts: HistoryRetentionChange["transcripts"] = [];
 
+  // The switch and the placement in one write, the placement checked first:
+  // one refused changes neither (coding-agent.ts setMachineSettings). First of
+  // all: it is the one setter that can still refuse what the check passed (a
+  // machine removed since, the switch turned off since), and nothing else in
+  // the patch may be saved when it does.
+  if ("machinesEnabled" in patch || "rolePlacement" in patch) {
+    const saved = await setMachineSettings({
+      ...("machinesEnabled" in patch ? { enabled: patch.machinesEnabled } : {}),
+      ...("rolePlacement" in patch ? { placement: patch.rolePlacement } : {}),
+    });
+    if ("machinesEnabled" in patch) {
+      console.error(`[coding-agent] remote machines switched ${saved.enabled ? "on" : "off"} ${by}`);
+      changed.push("machinesEnabled");
+    }
+    if ("rolePlacement" in patch) {
+      // Not the names: a machine's name is the owner's.
+      console.error(`[coding-agent] where the team's workers and reviewers run was changed ${by}`);
+      changed.push("rolePlacement");
+    }
+  }
   const hasName = "gitAuthorName" in patch;
   const hasEmail = "gitAuthorEmail" in patch;
   if (hasName || hasEmail) {
@@ -565,23 +585,6 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     const saved = await setRoleModels(patch.roleModels);
     console.error(`[coding-agent] team role models set ${by}: ${JSON.stringify(saved)}`);
     changed.push("roleModels");
-  }
-  // The switch and the placement in one write, the placement checked first:
-  // one refused changes neither (coding-agent.ts setMachineSettings).
-  if ("machinesEnabled" in patch || "rolePlacement" in patch) {
-    const saved = await setMachineSettings({
-      ...("machinesEnabled" in patch ? { enabled: patch.machinesEnabled } : {}),
-      ...("rolePlacement" in patch ? { placement: patch.rolePlacement } : {}),
-    });
-    if ("machinesEnabled" in patch) {
-      console.error(`[coding-agent] remote machines switched ${saved.enabled ? "on" : "off"} ${by}`);
-      changed.push("machinesEnabled");
-    }
-    if ("rolePlacement" in patch) {
-      // Not the names: a machine's name is the owner's.
-      console.error(`[coding-agent] where the team's workers and reviewers run was changed ${by}`);
-      changed.push("rolePlacement");
-    }
   }
   if ("reviewPass" in patch) {
     const saved = await setReviewPass(patch.reviewPass);

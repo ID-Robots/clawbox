@@ -765,6 +765,15 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
     expect(configSetMany).not.toHaveBeenCalled();
   });
 
+  it("saves nothing else in the body when the placement is refused at the write (its machine removed after the check)", async () => {
+    const { listMachines } = await import("@/lib/coding-machines");
+    vi.mocked(listMachines).mockResolvedValueOnce([{ id: "m-build001", name: "build-pc" }] as never).mockResolvedValueOnce([]);
+    const res = await POST(request({ cookie: ownerCookie(), body: { effort: "low", rolePlacement: { worker: "build-pc" } } }));
+    expect(res.status).toBe(400);
+    expect(setEffort).not.toHaveBeenCalled();
+    expect(configSetMany).not.toHaveBeenCalled();
+  });
+
   it("refuses a placement alone 409 machines_off when Remote machines went off between the route's check and its write", async () => {
     // On for the route's check; off by the write (the owner's switch-off, queued first).
     let reads = 0;
