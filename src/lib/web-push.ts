@@ -29,7 +29,7 @@ import path, { untraced } from "@/lib/runtime-path";
 import { DATA_DIR } from "@/lib/config-store";
 import { DECISION_ID_RE } from "@/lib/coding-decision-state";
 import { RUN_ID_RE, TEAM_ID_SHAPE } from "@/lib/coding-team-messages";
-import { dropPairedDevicePush, ownerPushDevices, type DevicePush } from "@/lib/phone-pairing";
+import { dropAllPairedDevicePush, dropPairedDevicePush, ownerPushDevices, type DevicePush } from "@/lib/phone-pairing";
 
 export const VAPID_FILE = "web-push-vapid.json";
 const VAPID_SUBJECT = "https://clawbox.com";
@@ -207,7 +207,14 @@ let loading: Promise<VapidKeys> | null = null;
 
 function vapidKeys(): Promise<VapidKeys> {
   if (!loading) {
-    const attempt = Promise.resolve().then(() => readKeys() ?? makeKeys());
+    const attempt = Promise.resolve().then(async () => {
+      const kept = readKeys();
+      if (kept) return kept;
+      // No pair to sign with (none yet, or its file unreadable as one): every
+      // stored subscription was made with the lost key and would fail for good.
+      await dropAllPairedDevicePush();
+      return makeKeys();
+    });
     loading = attempt;
     // A failure is not kept: the next notification tries again.
     attempt.catch(() => { if (loading === attempt) loading = null; });
@@ -257,9 +264,11 @@ export async function notifyOwnerPhones(kind: PushKind, id: string): Promise<voi
   try {
     const payload = pushPayload(kind, id);
     if (!payload) return;
+    if ((await ownerPushDevices()).length === 0) return;
+    const keys = await vapidKeys();
+    // Read after the keys: a new pair has just dropped every subscription.
     const devices = await ownerPushDevices();
     if (devices.length === 0) return;
-    const keys = await vapidKeys();
     const plaintext = Buffer.from(JSON.stringify(payload), "utf-8");
     const urgency = kind === "decision" ? "high" : "normal";
     let failed = 0;

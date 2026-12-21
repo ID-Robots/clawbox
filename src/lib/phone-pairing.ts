@@ -401,6 +401,23 @@ export async function dropPairedDevicePush(id: string, endpoint: string): Promis
   });
 }
 
+/**
+ * Drop every phone's subscription: the box's VAPID pair was just made anew
+ * (src/lib/web-push.ts), and a subscription made with the old public key is
+ * refused by its push service for good. The phones stay paired.
+ */
+export async function dropAllPairedDevicePush(): Promise<void> {
+  await locked(async () => {
+    // Unreadable is not "none": the caller must not make a pair over rows it never saw.
+    const listed = await getKnown(PAIRED_DEVICES_CONFIG_KEY);
+    if (!listed.known) throw new Error("paired devices unreadable");
+    const devices = readDevices(listed.value);
+    if (!devices.some((d) => d.push !== undefined)) return;
+    for (const device of devices) delete device.push;
+    await setMany({ [PAIRED_DEVICES_CONFIG_KEY]: devices });
+  });
+}
+
 /** The owner's paired phones that can still sign in and have notifications on. */
 export async function ownerPushDevices(now = Date.now()): Promise<Array<{ id: string; push: DevicePush }>> {
   const owner = getSystemUsername();

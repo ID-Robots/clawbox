@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { cookieClaims } from "@/lib/owner-session";
 import { listPairedDevices, setPairedDevicePush } from "@/lib/phone-pairing";
 import { sessionIdentity } from "@/lib/route-auth";
+import { isSameOriginRequest } from "@/lib/same-origin";
 import type { SessionIdentity } from "@/lib/session-identity";
 import { parsePushSubscription, vapidPublicKey } from "@/lib/web-push";
 
@@ -35,6 +36,14 @@ async function ownerDevice(request: Request): Promise<{ who: SessionIdentity; pd
   return { who, pd: typeof claims.pd === "string" ? claims.pd : null };
 }
 
+/** A switch flipped from another site's page rides on the owner's cookie (src/lib/same-origin.ts). */
+function crossOrigin(): Response {
+  return NextResponse.json(
+    { error: "Notifications are switched from this ClawBox's own pages.", code: "cross_origin" },
+    { status: 403, headers: NO_STORE },
+  );
+}
+
 function notPaired(): Response {
   return NextResponse.json(
     { error: "Notifications are switched on from a paired phone.", code: "not_paired" },
@@ -50,20 +59,22 @@ export async function GET(request: Request): Promise<Response> {
   const caller = await ownerDevice(request);
   if (caller instanceof Response) return caller;
   if (!caller.pd) return notPaired();
-  const device = (await listPairedDevices(caller.who)).find((d) => d.id === caller.pd);
-  if (!device) return noDevice();
   let publicKey: string;
   try {
     publicKey = await vapidPublicKey();
   } catch {
     return NextResponse.json({ error: "Notifications are not available on this box." }, { status: 503, headers: NO_STORE });
   }
+  // Read after the key: a new pair has just dropped every phone's subscription.
+  const device = (await listPairedDevices(caller.who)).find((d) => d.id === caller.pd);
+  if (!device) return noDevice();
   return NextResponse.json({ publicKey, enabled: device.push !== undefined }, { headers: NO_STORE });
 }
 
 export async function POST(request: Request): Promise<Response> {
   const caller = await ownerDevice(request);
   if (caller instanceof Response) return caller;
+  if (!isSameOriginRequest(request)) return crossOrigin();
   if (!caller.pd) return notPaired();
   const text = await request.text().catch(() => "");
   let body: unknown = null;
@@ -83,6 +94,7 @@ export async function POST(request: Request): Promise<Response> {
 export async function DELETE(request: Request): Promise<Response> {
   const caller = await ownerDevice(request);
   if (caller instanceof Response) return caller;
+  if (!isSameOriginRequest(request)) return crossOrigin();
   const id = new URL(request.url).searchParams.get("id") ?? caller.pd;
   if (!id) return notPaired();
   if (!(await setPairedDevicePush(id, null))) return noDevice();

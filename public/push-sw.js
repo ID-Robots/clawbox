@@ -6,7 +6,8 @@
 // switch for the old caching worker.
 //
 // A push carries {title, kind, id} and nothing more (src/lib/web-push.ts). A
-// tap opens that decision-inbox entry, run or team in the Coding Agent app.
+// tap opens that decision-inbox entry, run or team in the Coding Agent app,
+// or shows it in a window already open on that address.
 
 const ROUTES = {
   decision: { shape: /^dec-[a-z0-9]{8}$/, url: (id) => `/app/coding?decision=${id}` },
@@ -48,7 +49,14 @@ self.addEventListener('notificationclick', (event) => {
     (async () => {
       const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
       const open = windows.find((w) => w.url === href)
-      if (open) return open.focus()
+      if (open) {
+        // That window may have moved on to another item since it loaded this
+        // URL, and focusing it alone would leave that one showing. It is not
+        // a client of this worker (scope /push-sw/), so navigate() is refused:
+        // the page hands the named item over itself (src/app/app/[id]/page.tsx).
+        open.postMessage({ type: 'clawbox-push-open', url: href })
+        return open.focus()
+      }
       return self.clients.openWindow(href)
     })()
   )

@@ -106,6 +106,30 @@ describe("who may switch notifications", () => {
     expect((await POST(req("POST", OWNER, subscription()))).status).toBe(409);
     expect((await DELETE(req("DELETE", OWNER))).status).toBe(409);
   });
+
+  it("not another site's page riding on the owner's cookie (403 cross_origin); our own page still switches", async () => {
+    const from = (r: Request, origin: string) => {
+      r.headers.set("origin", origin);
+      return r;
+    };
+    store.set(PAIRED_DEVICES_CONFIG_KEY, [row(OWNER_PHONE, "owner", { push: { endpoint: subscription().endpoint, p256dh: "p", auth: "a" } }), row(OWNER_OTHER, "owner")]);
+    const before = pushOf(OWNER_PHONE);
+    for (const res of [
+      await POST(from(req("POST", { ...OWNER, pd: OWNER_OTHER }, subscription()), "https://evil.example")),
+      await DELETE(from(req("DELETE"), "https://evil.example")),
+      await DELETE(from(req("DELETE", OWNER, undefined, `?id=${OWNER_PHONE}`), "null")),
+    ]) {
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ code: "cross_origin" });
+    }
+    expect(pushOf(OWNER_PHONE)).toEqual(before);
+    expect(pushOf(OWNER_OTHER)).toBeUndefined();
+
+    expect((await POST(from(req("POST", { ...OWNER, pd: OWNER_OTHER }, subscription()), "http://clawbox.local"))).status).toBe(200);
+    expect(pushOf(OWNER_OTHER)).toBeDefined();
+    expect((await DELETE(from(req("DELETE"), "http://clawbox.local"))).status).toBe(200);
+    expect(pushOf(OWNER_PHONE)).toBeUndefined();
+  });
 });
 
 describe("the switch", () => {

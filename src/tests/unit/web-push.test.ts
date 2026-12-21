@@ -12,6 +12,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import vm from "node:vm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DecisionEntry } from "@/lib/coding-decision-state";
 
@@ -94,6 +95,8 @@ function row(id: string, username: string, over: Record<string, unknown> = {}) {
 }
 
 async function subscribeOwnerPhone(endpoint = ENDPOINT) {
+  // As a phone does: it subscribes with the public key GET handed it.
+  await vapidPublicKey();
   const p = phone(endpoint);
   const push = parsePushSubscription(p.json);
   expect(push).not.toBeNull();
@@ -264,6 +267,59 @@ describe("a subscription the push service answers gone", () => {
   });
 });
 
+describe("a new VAPID pair", () => {
+  it("drops every stored subscription, made with the lost key; the phones stay paired", async () => {
+    await subscribeOwnerPhone();
+    const file = path.join(root, "data", VAPID_FILE);
+    const before = JSON.parse(fs.readFileSync(file, "utf-8")) as { publicKey: string };
+    fs.writeFileSync(file, "{ not json", { mode: 0o600 });
+    // A fresh module, as after a restart: nothing kept in memory signs for the old file.
+    vi.resetModules();
+    const fresh = await import("@/lib/web-push");
+    const sent = stubPushService();
+    await fresh.notifyOwnerPhones("run", "run-k3x9q2ab");
+    expect(sent).toEqual([]);
+    expect(await ownerPushDevices()).toEqual([]);
+    expect((store.get(PAIRED_DEVICES_CONFIG_KEY) as Array<{ push?: unknown }>).some((d) => d.push !== undefined)).toBe(false);
+    expect([...pairedDeviceIds(store.get(PAIRED_DEVICES_CONFIG_KEY))]).toEqual([OWNER_PHONE, MEMBER_PHONE]);
+    const after = JSON.parse(fs.readFileSync(file, "utf-8")) as { publicKey: string };
+    expect(after.publicKey).not.toBe(before.publicKey);
+    expect(await fresh.vapidPublicKey()).toBe(after.publicKey);
+  });
+
+  it("is not made over subscriptions it could not read: nothing dropped, nothing sent, the next send tries again", async () => {
+    await subscribeOwnerPhone();
+    const file = path.join(root, "data", VAPID_FILE);
+    const good = fs.readFileSync(file);
+    fs.writeFileSync(file, "{ not json", { mode: 0o600 });
+    vi.resetModules();
+    const config = await import("@/lib/config-store");
+    const known = vi.mocked(config.getKnown).getMockImplementation()!;
+    vi.mocked(config.getKnown).mockImplementation(async (key: string) => (key === PAIRED_DEVICES_CONFIG_KEY ? { value: undefined, known: false } : known(key)));
+    try {
+      const fresh = await import("@/lib/web-push");
+      const sent = stubPushService();
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      await fresh.notifyOwnerPhones("run", "run-k3x9q2ab");
+      expect(sent).toEqual([]);
+      expect(fs.readFileSync(file, "utf-8")).toBe("{ not json");
+      expect(await ownerPushDevices()).toHaveLength(1);
+    } finally {
+      vi.mocked(config.getKnown).mockImplementation(known);
+      fs.writeFileSync(file, good, { mode: 0o600 });
+    }
+  });
+
+  it("drops nothing while the stored pair reads", async () => {
+    await subscribeOwnerPhone();
+    vi.resetModules();
+    const fresh = await import("@/lib/web-push");
+    stubPushService();
+    await fresh.notifyOwnerPhones("run", "run-k3x9q2ab");
+    expect(await ownerPushDevices()).toHaveLength(1);
+  });
+});
+
 describe("no internet", () => {
   it("is swallowed with one log line that names no endpoint and no key", async () => {
     const p = await subscribeOwnerPhone();
@@ -330,6 +386,45 @@ describe("public/push-sw.js", () => {
     expect(sw).toContain("/app/coding?run=");
     expect(sw).toContain("/app/coding?team=");
     expect(sw).toContain("openWindow(");
+  });
+
+  it("a tap on an address a window already shows focuses it AND hands it the named item; otherwise opens a window", async () => {
+    const listeners: Record<string, (event: unknown) => void> = {};
+    const origin = "https://clawbox.example";
+    const href = `${origin}/app/coding?decision=dec-abcd1234`;
+    const posted: unknown[] = [];
+    const focus = vi.fn(async () => undefined);
+    const openWindow = vi.fn(async () => null);
+    let windows: Array<{ url: string; postMessage: (m: unknown) => void; focus: typeof focus }> = [];
+    const self = {
+      location: { origin },
+      registration: { showNotification: vi.fn() },
+      skipWaiting: vi.fn(),
+      clients: { matchAll: async () => windows, openWindow },
+      addEventListener: (type: string, fn: (event: unknown) => void) => {
+        listeners[type] = fn;
+      },
+    };
+    vm.runInNewContext(sw, { self, URL });
+    const tap = async (url: string) => {
+      let done: Promise<unknown> = Promise.resolve();
+      listeners.notificationclick({ notification: { close: vi.fn(), data: { url } }, waitUntil: (p: Promise<unknown>) => (done = p) });
+      await done;
+    };
+
+    windows = [
+      { url: `${origin}/app/coding?decision=dec-zzzz9999`, postMessage: (m) => posted.push(["other", m]), focus },
+      { url: href, postMessage: (m) => posted.push(["match", m]), focus },
+    ];
+    await tap("/app/coding?decision=dec-abcd1234");
+    expect(posted).toEqual([["match", { type: "clawbox-push-open", url: href }]]);
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(openWindow).not.toHaveBeenCalled();
+
+    windows = [{ url: `${origin}/app/coding`, postMessage: (m) => posted.push(["other", m]), focus }];
+    await tap("/app/coding?decision=dec-abcd1234");
+    expect(openWindow).toHaveBeenCalledWith(href);
+    expect(posted).toHaveLength(1);
   });
 
   it("intercepts nothing and caches nothing", () => {

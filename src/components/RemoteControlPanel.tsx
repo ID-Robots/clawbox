@@ -120,9 +120,11 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
   // public key, when this browser is one of the owner's paired phones — the
   // one that gets the switch. `pushOwner`: the owner, here or on a computer,
   // who sees each phone's on/off and can switch one off. `pushBlock`: why
-  // this browser cannot have them, said under the switch.
+  // this browser cannot have them, said under the switch. `pushDown`: the box
+  // could not hand this paired phone its key (503).
   const [pushKey, setPushKey] = useState<string | null>(null);
   const [pushOwner, setPushOwner] = useState(false);
+  const [pushDown, setPushDown] = useState(false);
   const [pushBlock, setPushBlock] = useState<ReturnType<typeof pushBlocker>>(null);
   const [pushBusy, setPushBusy] = useState(false);
 
@@ -140,17 +142,19 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
     return () => { live = false; };
   }, []);
 
-  // Whose notifications this browser may switch, once on mount. 409: the
-  // owner, in a browser that is no paired phone; 403: not the owner.
+  // Whose notifications this browser may switch, once on mount. 401/403: not
+  // the owner. Any other answer is the owner's — 409 in a browser that is no
+  // paired phone, 404 for a row gone meanwhile, 503 for a box without keys —
+  // who still sees the other phones' on/off; only a key gets the switch.
   useEffect(() => {
     let live = true;
     void (async () => {
       const res = await fetch("/login-api/pair/push", { cache: "no-store" });
       const data = res.ok ? await res.json() as { publicKey?: unknown } : null;
-      if (!live) return;
-      if (res.status === 409) setPushOwner(true);
-      if (typeof data?.publicKey !== "string") return;
+      if (!live || res.status === 401 || res.status === 403) return;
       setPushOwner(true);
+      if (res.status === 503) setPushDown(true);
+      if (typeof data?.publicKey !== "string") return;
       setPushKey(data.publicKey);
       setPushBlock(pushBlocker());
     })().catch(() => undefined);
@@ -385,6 +389,9 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
                         </button>
                       )}
                     </div>
+                  )}
+                  {d.current && pushKey === null && pushDown && (
+                    <p className="mt-1 text-[11px] text-[var(--text-muted)] m-0" data-testid="push-unavailable">{t("remoteControl.pair.pushFailed")}</p>
                   )}
                 </div>
                 <button

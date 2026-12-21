@@ -211,6 +211,23 @@ describe("Pair a phone — notifications (TASK-3704)", () => {
     expect(calls().some((c) => c.method === "POST" && c.url === "/login-api/pair/push")).toBe(false);
   });
 
+  it.each([
+    [404, { error: "No such device." }],
+    [503, { error: "Notifications are not available on this box." }],
+  ])("the owner's phone answered %i still sees the other phones' on/off and can switch one off, with no switch of its own", async (status, body) => {
+    pushBrowser();
+    deviceList = [THIS_PHONE, PHONE_ON, PHONE_OFF];
+    pushAnswer = { status, body };
+    render(<RemoteControlPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "remoteControl.pair.pushTurnOff" }));
+    expect(screen.getAllByText("remoteControl.pair.pushOn")).toHaveLength(1);
+    expect(screen.getAllByText("remoteControl.pair.pushOff")).toHaveLength(2);
+    expect(screen.queryByRole("switch")).toBeNull();
+    if (status === 503) expect(screen.getByTestId("push-unavailable")).toHaveTextContent("remoteControl.pair.pushFailed");
+    else expect(screen.queryByTestId("push-unavailable")).toBeNull();
+    await waitFor(() => expect(calls()).toContainEqual(expect.objectContaining({ url: `/login-api/pair/push?id=${PHONE_ON.id}`, method: "DELETE" })));
+  });
+
   it("a member sees no switch and no on/off", async () => {
     deviceList = [{ ...THIS_PHONE, username: "alice" }];
     render(<RemoteControlPanel />);

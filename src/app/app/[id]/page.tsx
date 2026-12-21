@@ -467,16 +467,33 @@ export default function StandaloneAppPage() {
   // `/app/coding?decision=…` (or `?run=…`, `?team=…`) opens the Coding Agent
   // on that inbox entry, run or team: where a tap on a phone notification
   // lands (public/push-sw.js, TASK-3704). Handed over the same two ways as the
-  // section above; an id not of its shape is ignored.
+  // section above; an id not of its shape is ignored. A tap whose address this
+  // window already shows focuses it and posts that address here, so the named
+  // item replaces whatever the window moved on to.
   useEffect(() => {
     if (id !== "coding") return;
-    const params = new URLSearchParams(window.location.search);
-    const decision = params.get("decision") ?? "";
-    const run = params.get("run") ?? "";
-    const team = params.get("team") ?? "";
-    if (DECISION_ID_RE.test(decision)) handoffCodingDecision(decision);
-    else if (RUN_ID_RE.test(run)) handoffCodingRun(run);
-    else if (TEAM_ID_SHAPE.test(team)) handoffCodingTeam(team);
+    const open = (search: string) => {
+      const params = new URLSearchParams(search);
+      const decision = params.get("decision") ?? "";
+      const run = params.get("run") ?? "";
+      const team = params.get("team") ?? "";
+      if (DECISION_ID_RE.test(decision)) handoffCodingDecision(decision);
+      else if (RUN_ID_RE.test(run)) handoffCodingRun(run);
+      else if (TEAM_ID_SHAPE.test(team)) handoffCodingTeam(team);
+    };
+    open(window.location.search);
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: unknown; url?: unknown } | null;
+      if (data?.type !== "clawbox-push-open" || typeof data.url !== "string") return;
+      try {
+        open(new URL(data.url, window.location.origin).search);
+      } catch {
+        /* not an address: nothing to open */
+      }
+    };
+    const container = typeof navigator !== "undefined" ? navigator.serviceWorker : undefined;
+    container?.addEventListener("message", onMessage);
+    return () => container?.removeEventListener("message", onMessage);
   }, [id]);
 
   // Hermes is an external dashboard rather than a React app. The desktop
