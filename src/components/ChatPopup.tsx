@@ -178,6 +178,8 @@ import {
   HISTORY_ATTEMPT_TIMEOUT_MS,
   HISTORY_RESTORE_DEADLINE_MS,
   HISTORY_RETRY_DELAYS_MS,
+  RESTART_OVERLAY_DELAY_MS,
+  reconnectDelayMs,
   TRANSCRIPT_REFRESH_MS,
   nextTranscriptRefreshMs,
   RECONNECT_DEADLINE_MS,
@@ -2579,6 +2581,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const connectedOnceRef = useRef(false)
   const hasEverConnectedRef = useRef(false)
+  // When the socket now open said hello; spent by its close (reconnectDelayMs).
+  const connectedAtRef = useRef<number | null>(null)
   const pendingModelSwitchResetRef = useRef<{ model: string; label: string; automatic?: boolean } | null>(null)
   // Sends queued while the WS handshake hasn't completed yet. Drained by
   // a useEffect when status flips to 'connected' so the user can type and
@@ -3241,6 +3245,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           // first handshake is not a reconnect; the open effect already read it.
           if (hasEverConnectedRef.current) refreshChatModelState()
           connectedOnceRef.current = true
+          connectedAtRef.current = Date.now()
           hasEverConnectedRef.current = true
 
           retryCountRef.current = 0
@@ -4018,9 +4023,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         skillInstalledRef.current = true
         reloadReasonRef.current = 'restart'
         setReloadReason('restart')
-        setReloadingSkill(true)
         setReloadProgress(0)
         startReloadProgressTimer()
+        // The overlay takes the conversation off the screen, so it waits for a
+        // drop that lasts: one the first attempt mends shows nothing at all.
+        setTimeout(() => {
+          if (skillInstalledRef.current && reloadReasonRef.current === 'restart') setReloadingSkill(true)
+        }, RESTART_OVERLAY_DELAY_MS)
       }
 
       // While a reload is in-flight the gateway is restarting — use the
@@ -4041,7 +4050,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         // is held (`pendingSendsRef`) and sent on the hello.
         setStatus('connecting')
         if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
-        retryTimerRef.current = setTimeout(() => { if (isCurrent()) void connect() }, RETRY_DELAY)
+        retryTimerRef.current = setTimeout(() => { if (isCurrent()) void connect() }, reconnectDelayMs(connectedAtRef.current, Date.now(), RETRY_DELAY))
+        connectedAtRef.current = null
         return
       }
       // Retries exhausted — the gateway isn't coming back on its own. Tear the

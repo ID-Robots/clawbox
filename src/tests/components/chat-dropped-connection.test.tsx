@@ -8,6 +8,18 @@ import { resetHarnessCache } from "@/lib/client-harness";
 // cases below wait out real retry delays. See test-timeout-hygiene.test.ts.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
+// How long a connection must have stood to earn the quick first attempt. The
+// shipped five seconds unless a case shortens it.
+const clocks = vi.hoisted(() => ({ steadyMs: 5_000 }));
+vi.mock("@/lib/chat-session-restore", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/chat-session-restore")>();
+  return {
+    ...actual,
+    reconnectDelayMs: (connectedAt: number | null, now: number, ordinaryMs: number) =>
+      actual.reconnectDelayMs(connectedAt === null ? null : connectedAt - (actual.STEADY_CONNECTION_MS - clocks.steadyMs), now, ordinaryMs),
+  };
+});
+
 /**
  * TASK-3836 — the socket goes away under a connected chat: a phone that slept,
  * a WiFi hop, a gateway restart. Reproduced in Chrome against a fake gateway:
@@ -88,6 +100,7 @@ describe.each(SURFACES)("a dropped connection in $name", ({ mount, working }) =>
     sent.length = 0;
     history = [assistant(GREETING, 1_000)];
     gateway = "up";
+    clocks.steadyMs = 5_000;
     resetHarnessCache();
     window.localStorage.clear();
     Element.prototype.scrollIntoView = vi.fn();
@@ -147,5 +160,29 @@ describe.each(SURFACES)("a dropped connection in $name", ({ mount, working }) =>
     await say("After the restart");
     await waitFor(() => expect(sends()).toEqual(["After the restart"]), { timeout: 8_000 });
     await screen.findByText(GREETING);
+  });
+
+  it("mends a passing drop at once, with the conversation and the draft left in place", async () => {
+    clocks.steadyMs = 0;
+    await connected();
+    const field = composer();
+    fireEvent.change(field, { target: { value: "half a sen" } });
+    act(() => { live().drop(); });
+    let covered = false;
+    const watch = setInterval(() => {
+      if (!screen.queryByText(GREETING) || (field as HTMLTextAreaElement).disabled) covered = true;
+    }, 10);
+    await waitFor(() => expect(sent.filter((f) => f.method === "connect")).toHaveLength(2), { timeout: 1_000 });
+    await act(async () => { await new Promise((r) => setTimeout(r, 1_200)); });
+    clearInterval(watch);
+    expect(covered).toBe(false);
+    expect(field).toHaveValue("half a sen");
+  });
+
+  it("asks a gateway that drops connections as soon as they come up no faster than before", async () => {
+    await connected();
+    act(() => { live().drop(); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 1_500)); });
+    expect(sockets).toHaveLength(1);
   });
 });

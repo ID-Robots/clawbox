@@ -167,6 +167,7 @@ import {
   HISTORY_ATTEMPT_TIMEOUT_MS,
   HISTORY_RESTORE_DEADLINE_MS,
   HISTORY_RETRY_DELAYS_MS,
+  reconnectDelayMs,
   RESTORE_HANDSHAKE_TIMEOUT_MS,
   TRANSCRIPT_REFRESH_MS,
   nextTranscriptRefreshMs,
@@ -620,6 +621,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const connectedOnceRef = useRef(false)
   const hasEverConnectedRef = useRef(false)
+  const connectedAtRef = useRef<number | null>(null)
   // The provider's own refusal rides on the lifecycle frames; see lib/chat-run-failure.ts.
   const runFailureRef = useRef(new RunFailureLedger())
   // The turns sent, by idempotency key, for the Anthropic account swap
@@ -1089,13 +1091,15 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // a live one gets a new socket after a pause. On the starting-retry timer,
   // which unmount and sign-out already cancel.
   const reconnectIfStillSignedIn = useCallback(() => {
+    const delay = reconnectDelayMs(connectedAtRef.current, Date.now(), DROP_RECONNECT_DELAY_MS)
+    connectedAtRef.current = null
     void confirmSessionStillValid().then((live) => {
       if (!live || signedOutRef.current || unmountedRef.current) return
       if (startingRetryTimerRef.current) clearTimeout(startingRetryTimerRef.current)
       startingRetryTimerRef.current = setTimeout(() => {
         startingRetryTimerRef.current = null
         if (!signedOutRef.current && !unmountedRef.current) void connectRef.current()
-      }, DROP_RECONNECT_DELAY_MS)
+      }, delay)
     })
   }, [])
 
@@ -1203,6 +1207,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           setStatus('connected')
           connectedOnceRef.current = true
           hasEverConnectedRef.current = true
+          connectedAtRef.current = Date.now()
           startingRetriesRef.current = 0
           const h = hello as Record<string, unknown>
           const snapshot = h.snapshot as Record<string, unknown> | undefined
