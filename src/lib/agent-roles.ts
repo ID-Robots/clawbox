@@ -63,12 +63,15 @@
  *   The store asks the desktop to open one with a window event:
  *   `window.dispatchEvent(new CustomEvent(OPEN_AGENT_ROLE_CHAT_EVENT, { detail }))`,
  *   detail {@link OpenAgentRoleChatDetail} = { agentId, roleId, name, firstTask }.
- *   Its conversation is {@link roleChatSessionKey}:
- *   - OpenClaw: the gateway session `agent:clawbox-role-<id>:main` — the
- *     gateway routes an `agent:<id>:…` key to that agent; no ClawBox route.
- *   - Hermes: POST /setup-api/hermes/chat with `sessionKey: "clawbox-role-<id>"`
- *     and `agent: "clawbox-role-<id>"` (the owner's turns only): the turn runs
- *     on the role's profile, created and resumed there. A role that is not
+ *   It opens as a tab of the owner's chat (ChatPopup):
+ *   - OpenClaw: a gateway session minted from `agent:clawbox-role-<id>:main`
+ *     (`agent:clawbox-role-<id>:clawbox-<tab>`) — the gateway routes an
+ *     `agent:<id>:…` key to that agent; no ClawBox route.
+ *   - Hermes: the tab's key is minted from the main chat's like any tab's
+ *     (`desktop-<tab>`), and the tab carries `agent: "clawbox-role-<id>"`; its
+ *     turns are POST /setup-api/hermes/chat with that `sessionKey` and `agent`
+ *     (the owner's turns only): the turn runs on the role's profile, created
+ *     and resumed there. A role that is not
  *     installed is answered 404 `role_not_installed`; `agent` from anyone but
  *     the owner 403 `owner_only`; an `agent` that is no role id 400 `invalid_agent`.
  */
@@ -225,12 +228,6 @@ export function roleIdFromAgentId(agentId: unknown): string | null {
 /** Is this one of ClawBox's role agents/profiles? */
 export function isRoleAgentId(agentId: unknown): boolean {
   return roleIdFromAgentId(agentId) !== null;
-}
-
-/** The conversation a role's chat runs in on each runtime (see the header). */
-export function roleChatSessionKey(runtime: AgentRoleRuntime, id: string): string {
-  const agentId = roleAgentId(id);
-  return runtime === "openclaw" ? `agent:${agentId}:main` : agentId;
 }
 
 function isConnectionId(value: unknown): value is ConnectionId {
