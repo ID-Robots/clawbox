@@ -322,6 +322,22 @@ describe("answerHermesExecApproval", () => {
     expect(await answer).toEqual({ ok: true, already: false });
   });
 
+  it("ignores a resolved result naming no well-formed answer (an older plugin), so the taken answer is unconfirmed", async () => {
+    vi.useFakeTimers();
+    reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
+    const answer = answerHermesExecApproval(REQ, "reject");
+    await settle();
+    const handed = reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
+    const [mine] = carriedOut(handed);
+    reportHermesExecApprovals({
+      origin: GATEWAY,
+      rows: [],
+      results: [{ id: REQ, resolved: true }, { ...mine, attempt: "not hex" }, { ...mine, attempt: 42 }, { ...mine, choice: "always" }, { ...mine, choice: null }],
+    });
+    await vi.advanceTimersByTimeAsync(HERMES_ANSWER_TIMEOUT_MS + 1);
+    expect(await answer).toMatchObject({ ok: false, status: 504, code: "unconfirmed" });
+  });
+
   it("a resolved result naming the other choice is a conflict, never this answer's confirmation", async () => {
     reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
     const answer = answerHermesExecApproval(REQ, "reject");

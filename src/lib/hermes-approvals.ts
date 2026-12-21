@@ -111,6 +111,8 @@ const MAX_TEXT = 4_000;
 const MAX_COMMAND = 8_000;
 const ORIGIN_RE = /^[a-f0-9]{16,64}$/;
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+/** The attempt id minted for each answer handed out: 8 random bytes, hex. */
+const ATTEMPT_RE = /^[a-f0-9]{16}$/;
 const PLATFORM_RE = /^[a-z0-9_.-]{1,40}$/;
 
 /**
@@ -236,7 +238,10 @@ export function reportHermesExecApprovals(
       // What an earlier answer to this request did (one this server stopped
       // waiting for, resent by the plugin): never this answer's confirmation.
       // Had it resolved the request, Hermes holds that answer, not this one.
-      if (resolved === true) {
+      // A result naming no well-formed answer (an older plugin's {id, resolved})
+      // says nothing about which one it was: ignored, so this one times out.
+      const named = typeof attempt === "string" && ATTEMPT_RE.test(attempt) && (choice === "once" || choice === "deny");
+      if (resolved === true && named) {
         s.answers.delete(id as string);
         pending.finish("conflict");
       }
