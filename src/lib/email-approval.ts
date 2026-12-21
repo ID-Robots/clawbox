@@ -58,7 +58,7 @@ import type { SessionIdentity } from "@/lib/session-identity";
 // A tap is a THIRD approval surface, not a special one: it writes the same
 // receipt and resolves the same duplicates as the desktop panel and the chat
 // card, so all three agree about what is still waiting.
-import { forgetFailedOutcome, getOutcome, outcomeKindFor, recordOutcome, resolveSent } from "@/lib/email-outcomes";
+import { emailStoresCleared, forgetFailedOutcome, getOutcome, outcomeKindFor, recordOutcome, resolveSent } from "@/lib/email-outcomes";
 import {
   advanceOffset,
   claimPrompt,
@@ -746,6 +746,7 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
 
   const settings = await getEmailCredentials();
   if (!settings) return refused(409, "unconfigured", "This device has no email account connected.");
+  const cleared = emailStoresCleared();
   // Loaded here: that module imports this one for the chat button it retires.
   const { approveQueuedDraft } = await import("@/lib/email-pending-settle");
   const settled = await approveQueuedDraft(entry, settings);
@@ -765,8 +766,15 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
         // Never put back: the server may have taken it, and a second send mails it twice.
         // Its text goes on the receipt instead — out of the queue, so nothing can send
         // it again — because this view hands back no draft, as the batch route does.
-        recordOutcome(settled.draft, "unconfirmed", { error: settled.error, body: settled.draft.body });
+        if (await stillConnectedAs(settings.address, cleared)) {
+          recordOutcome(settled.draft, "unconfirmed", { error: settled.error, body: settled.draft.body });
+        }
         return refused(502, "send_unconfirmed", "Handed to the mail server, and the answer never came back — check your Sent folder before sending it again.");
+      }
+      // Disconnected, or another account connected, while it was on the wire: the
+      // queue now belongs to that state, and this draft does not go back into it.
+      if (!(await stillConnectedAs(settings.address, cleared))) {
+        return refused(502, "send_failed", `Not sent: ${settled.error} The e-mail account was disconnected or changed meanwhile, so the draft was not put back in the queue.`);
       }
       // The mail server said no, so nothing went out: back in the queue,
       // unchanged, so its text is not lost with this answer (this view hands
@@ -778,6 +786,13 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
       forgetFailedOutcome(settled.draft.id);
       return refused(502, "send_failed", `Not sent: ${settled.error} The draft is back in the queue.`);
   }
+}
+
+/** Whether the account that authorised a send is still connected, with no disconnect since. */
+async function stillConnectedAs(address: string, cleared: number): Promise<boolean> {
+  if (emailStoresCleared() !== cleared) return false;
+  const current = await getEmailCredentials().catch(() => null);
+  return current?.address === address;
 }
 
 async function answerDraftCard(id: string, choice: ApprovalChoice, identity: SessionIdentity): Promise<ApprovalAnswer> {

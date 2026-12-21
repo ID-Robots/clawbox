@@ -263,6 +263,46 @@ describe("email-send: the SMTP approval queue", () => {
     outcomes.recordOutcome(draft, "failed", { body: draft.body });
     expect(outcomes.getOutcome(draft.id)).not.toHaveProperty("body");
   });
+
+  it("puts nothing of the draft back when the account was disconnected, reconnected or replaced while it was being sent", async () => {
+    const { SmtpError } = await import("@/lib/smtp-client");
+    const config = await import("@/lib/email-config");
+    const account = (await config.getEmailCredentials())!;
+    const refusal = new SmtpError("auth", "535 authentication failed");
+    const unconfirmed = new SmtpError("network", "connection reset after DATA");
+    const cases = [
+      { change: "disconnect", error: refusal },
+      { change: "reconnect", error: refusal },
+      { change: "replace", error: refusal },
+      { change: "disconnect", error: unconfirmed },
+      { change: "reconnect", error: unconfirmed },
+    ] as const;
+    for (const { change, error } of cases) {
+      await config.saveEmailSettings(account);
+      const draft = queue(["a@example.com"], `Hello ${change} ${error.kind}`, "Body.");
+      const row = (await source.listEmailApprovals(OWNER)).find((r) => r.id.startsWith(`${draft.id}.`))!;
+      mockSend.mockImplementationOnce(async () => {
+        // While the mail server answers, the owner connects another account (the
+        // queue stays), or disconnects (the stores are cleared) — and may connect
+        // the very same account again.
+        if (change === "replace") {
+          await config.saveEmailSettings({ ...account, address: "other@example.com" });
+        } else {
+          await config.clearEmailSettings();
+          pending.clearPending();
+          outcomes.clearOutcomes();
+          if (change === "reconnect") await config.saveEmailSettings(account);
+        }
+        throw error;
+      });
+
+      const answer = await source.answerEmailApproval("email-send", row.id, "approve", OWNER);
+      expect(answer).toMatchObject({ ok: false, status: 502, code: error.kind === "network" ? "send_unconfirmed" : "send_failed" });
+      expect(answer.ok === false && answer.error).not.toContain("The draft is back in the queue");
+      expect(pending.listPending()).toEqual([]);
+      expect(outcomes.getOutcome(draft.id)).not.toHaveProperty("body");
+    }
+  });
 });
 
 describe("email-draft: mailbox drafts with an undecided card", () => {

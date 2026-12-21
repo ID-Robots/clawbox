@@ -285,8 +285,20 @@ export function forgetFailedOutcome(id: string): void {
   }
 }
 
+const CLEARED_KEY = Symbol.for("clawbox.email-outcomes.cleared");
+
+/**
+ * How many disconnects this process has seen. A send started under one value
+ * puts nothing back under another: the stores it came from are gone, even if
+ * the same account was connected again meanwhile.
+ */
+export function emailStoresCleared(): number {
+  return (globalThis as unknown as Record<symbol, number | undefined>)[CLEARED_KEY] ?? 0;
+}
+
 /** Used when the account is disconnected, alongside clearPending(). */
 export function clearOutcomes(): void {
+  (globalThis as unknown as Record<symbol, number | undefined>)[CLEARED_KEY] = emailStoresCleared() + 1;
   try {
     if (fs.existsSync(OUTCOMES_PATH)) fs.unlinkSync(OUTCOMES_PATH);
   } catch {
