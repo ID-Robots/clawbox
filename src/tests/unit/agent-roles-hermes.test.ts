@@ -187,6 +187,12 @@ describe("uninstallRoleFromHermes", () => {
     expect(fs.existsSync(path.join(home(), "SOUL.md"))).toBe(true);
   });
 
+  it("answers true when nothing can be at the role's path (profiles is not a folder)", async () => {
+    fs.rmSync(path.join(root, "profiles"), { recursive: true, force: true });
+    fs.writeFileSync(path.join(root, "profiles"), "");
+    expect(await uninstallRoleFromHermes("inbox-triage", root)).toBe(true);
+  });
+
   // A dashboard that served the role keeps its state.db open; a reinstall's new
   // state.db is then refused ("replaced underneath") until it restarts.
   it.skipIf(!fs.existsSync("/proc/self/fd"))("restarts the dashboard once the folder is gone when the dashboard held a file in it", async () => {

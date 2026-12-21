@@ -327,7 +327,8 @@ export async function uninstallRoleFromHermes(id: string, root: string = hermesH
       await fsp.lstat(at.home);
       return false;
     } catch (err) {
-      return (err as NodeJS.ErrnoException)?.code === "ENOENT";
+      const code = (err as NodeJS.ErrnoException)?.code;
+      return code === "ENOENT" || code === "ENOTDIR";
     }
   }
   const held = await dashboardHoldsProfile(paths.home).catch(() => false);
