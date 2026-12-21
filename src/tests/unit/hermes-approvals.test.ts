@@ -101,7 +101,9 @@ describe("listHermesExecApprovals", () => {
     expect(cut.action.endsWith("…")).toBe(true);
     expect(long.startsWith(cut.action.slice(0, -1))).toBe(true);
     expect(cut.detail).toContain("too long to show here in full");
+    expect(cut.approvable).toBe(false);
     expect(rows.find((r) => r.id === "flagged")!.detail).toContain("too long to show here in full");
+    expect(rows.find((r) => r.id === "flagged")!.approvable).toBe(false);
   });
 
   it("returns [] when Hermes is not the active harness", async () => {

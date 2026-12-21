@@ -29,7 +29,7 @@
 //
 // No auth here: the route that calls these admits the owner's session only.
 
-import type { ApprovalAnswer, ApprovalChoice, ApprovalRow } from "@/lib/coding-decision-state";
+import { MAX_APPROVAL_ACTION_CHARS, shownWhole, type ApprovalAnswer, type ApprovalChoice, type ApprovalRow } from "@/lib/coding-decision-state";
 import { readApproval, type ApprovalDecision, type ApprovalKind } from "@/lib/gateway-approvals";
 import { getActiveHarness } from "@/lib/harness";
 import {
@@ -62,6 +62,11 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
+}
+
+/** Context text cut with a visible mark: never what an approve covers. */
+function bounded(value: string, max: number): string {
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
 function finite(value: unknown): number | null {
@@ -116,13 +121,17 @@ function rowOf(kind: ApprovalKind, raw: unknown): ApprovalRow | null {
   const description = text(request.description);
   const headline = title && description ? `${title}: ${description}` : title || description;
 
+  // What the approve covers (an exec's command, another kind's headline) goes
+  // in whole; the context around it is bounded, so a detail holding a whole
+  // approvable action is never cut by the view — the view would then offer
+  // Reject only for a request the answer path still lets through.
   const lines: string[] = [];
   if (kind === "exec") {
     if (command) lines.push(command);
-    if (text(request.warningText)) lines.push(`Warning: ${text(request.warningText)}`);
+    if (text(request.warningText)) lines.push(`Warning: ${bounded(text(request.warningText), 4_000)}`);
   } else {
     if (headline) lines.push(headline);
-    if (command) lines.push(`Command: ${command}`);
+    if (command) lines.push(`Command: ${bounded(command, 4_000)}`);
   }
   const facts: Array<[string, unknown]> = [
     ["Folder", request.cwd ?? plan?.cwd],
@@ -132,9 +141,12 @@ function rowOf(kind: ApprovalKind, raw: unknown): ApprovalRow | null {
     ["Tool", request.toolName],
     ["Session", request.sessionKey ?? plan?.sessionKey],
   ];
-  for (const [label, value] of facts) if (text(value)) lines.push(`${label}: ${text(value)}`);
+  for (const [label, value] of facts) if (text(value)) lines.push(`${label}: ${bounded(text(value), 500)}`);
 
   const what = kind === "exec" ? command || headline : headline || (command ? `Command: ${command}` : "");
+  // Longer than the view shows: it may only be rejected here (see `TOO_LONG_NOTE`).
+  const whole = shownWhole(what, MAX_APPROVAL_ACTION_CHARS);
+  if (!whole) lines.unshift(TOO_LONG_NOTE);
   return {
     source: "openclaw-exec",
     id: rowIdOf(id),
@@ -143,8 +155,16 @@ function rowOf(kind: ApprovalKind, raw: unknown): ApprovalRow | null {
     detail: lines.length ? lines.join("\n") : null,
     createdAt,
     expiresAt: finite(entry.expiresAtMs),
+    ...(whole ? {} : { approvable: false as const }),
   };
 }
+
+/**
+ * Said in the row of a request too long for the view, and when one is approved
+ * anyway: the view cuts it, and an approve must never cover a part the owner
+ * did not see. The chat card and Terminal show it whole.
+ */
+const TOO_LONG_NOTE = "This request is too long to show here in full: approve it in the chat or in Terminal, or reject it here.";
 
 async function readPending(): Promise<ApprovalRow[]> {
   if ((await getActiveHarness()) !== "openclaw") return [];
@@ -238,6 +258,12 @@ export async function answerOpenclawExecApproval(rowId: string, choice: Approval
   // `deny` is accepted for every request; anything else only when offered.
   if (decision !== "deny" && !card.decisions.includes(decision)) {
     return refused(409, "decision_not_offered", "This request cannot be approved once from here. Answer it in the chat or in Terminal.");
+  }
+  // What the row showed as its action, read off the record the resolve acts on:
+  // a request the view had to cut is never approved from it.
+  const shown = card.kind === "exec" ? card.detail : card.headline && card.detail ? `${card.headline}: ${card.detail}` : card.headline || card.detail;
+  if (decision !== "deny" && !shownWhole(shown, MAX_APPROVAL_ACTION_CHARS)) {
+    return refused(409, "too_long_to_show", TOO_LONG_NOTE);
   }
 
   let result: Record<string, unknown>;

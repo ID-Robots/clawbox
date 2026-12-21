@@ -165,4 +165,16 @@ describe("parseApprovalRow", () => {
     expect(parsed.action.length).toBe(8_000);
     expect(parsed.action.endsWith("…")).toBe(true);
   });
+
+  it("never lets Approve cover a cut: a row cut anywhere is approvable: false, and stays so when parsed again", () => {
+    const cutAction = parseApprovalRow({ ...row(), action: "x".repeat(8_001) })!;
+    expect(cutAction.approvable).toBe(false);
+    // The browser parses what the route handed it: the "…" fits, the mark stays.
+    expect(parseApprovalRow(JSON.parse(JSON.stringify(cutAction)))!.approvable).toBe(false);
+    expect(parseApprovalRow({ ...row(), detail: "y".repeat(16_001) })!.approvable).toBe(false);
+    // A whole 8,000-character command, and its detail with the command again and its facts, fit.
+    const whole = parseApprovalRow({ ...row(), action: "x".repeat(8_000), detail: `${"x".repeat(8_000)}\nFolder: /opt/project` })!;
+    expect(whole.detail!.endsWith("Folder: /opt/project")).toBe(true);
+    expect(whole).not.toHaveProperty("approvable");
+  });
 });

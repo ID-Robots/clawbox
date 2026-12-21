@@ -230,6 +230,8 @@ function toApprovalRow(row: ReportedRow): ApprovalRow {
     detail: lines.filter(Boolean).join("\n\n"),
     createdAt: row.createdAt,
     expiresAt: row.expiresAt,
+    // The cut is this module's, to the view's own length: say it, so no Approve is drawn.
+    ...(row.complete ? {} : { approvable: false as const }),
   };
 }
 

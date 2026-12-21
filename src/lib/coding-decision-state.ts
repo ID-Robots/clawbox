@@ -364,9 +364,9 @@ export interface ApprovalRow {
   expiresAt: number | null;
   /**
    * False when the owner cannot be shown all of what Approve would allow — a
-   * mailbox draft that could not be read just now — so the view offers Reject
-   * only; the source's answer path refuses an approve of it as well. Absent
-   * means it may be approved.
+   * mailbox draft that could not be read just now, a command or text longer
+   * than the view shows — so the view offers Reject only. Absent means it may
+   * be approved.
    */
   approvable?: false;
 }
@@ -384,14 +384,28 @@ export type ApprovalAnswer =
 /** A source id: one token of printable characters. */
 export const APPROVAL_ID_RE = /^[^\s\u0000-\u001f\u007f]{1,200}$/;
 export const MAX_APPROVAL_AGENT_CHARS = 80;
-/** Room for a long command; anything past it is cut with a visible "…", never silently. */
+/**
+ * Room for a long command; anything past it is cut with a visible "…", never
+ * silently — and a row cut anywhere may only be rejected from the view: an
+ * approve must never cover text the owner was not shown.
+ */
 export const MAX_APPROVAL_ACTION_CHARS = 8_000;
-export const MAX_APPROVAL_DETAIL_CHARS = 4_000;
+/** Room for the detail of a whole 8,000-character command: the command again, with its facts or reason. */
+export const MAX_APPROVAL_DETAIL_CHARS = 16_000;
+
+function keptPlain(v: string): string {
+  return v.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim();
+}
+
+/** Whether the view shows this text whole (`parseApprovalRow` cuts nothing of it). */
+export function shownWhole(text: string, max: number): boolean {
+  return keptPlain(text).length <= max;
+}
 
 /** Text that keeps its line breaks and tabs: nothing else that is not plain text, bounded with a visible cut. */
 function keptText(v: unknown, max: number): string {
   if (typeof v !== "string") return "";
-  const text = v.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim();
+  const text = keptPlain(v);
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
@@ -406,6 +420,8 @@ export function parseApprovalRow(raw: unknown): ApprovalRow | null {
   const action = keptText(r.action, MAX_APPROVAL_ACTION_CHARS);
   if (!action) return null;
   const detail = keptText(r.detail, MAX_APPROVAL_DETAIL_CHARS);
+  const cut = !shownWhole(r.action as string, MAX_APPROVAL_ACTION_CHARS)
+    || (typeof r.detail === "string" && !shownWhole(r.detail, MAX_APPROVAL_DETAIL_CHARS));
   return {
     source: r.source,
     id: r.id,
@@ -414,7 +430,7 @@ export function parseApprovalRow(raw: unknown): ApprovalRow | null {
     detail: detail || null,
     createdAt,
     expiresAt: num(r.expiresAt),
-    ...(r.approvable === false ? { approvable: false as const } : {}),
+    ...(r.approvable === false || cut ? { approvable: false as const } : {}),
   };
 }
 
