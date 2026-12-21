@@ -11,6 +11,7 @@
 
 import net from "net";
 import { afterEach, describe, expect, it } from "vitest";
+import { outcomeKindFor } from "@/lib/email-outcomes";
 import {
   buildMessage,
   encodeHeaderValue,
@@ -39,6 +40,8 @@ interface SinkOptions {
   rejectRecipient?: string;
   /** Refuse the message after DATA, like a provider blocking the sender. */
   rejectData?: boolean;
+  /** Raw bytes to answer the end of the message with, instead of a reply. */
+  dataReply?: string;
   /**
    * Quote the credential it was just given back in its failure reply. Real
    * servers should not, and some do quote the offending command; either way
@@ -85,7 +88,7 @@ async function startSink(options: SinkOptions = {}): Promise<Sink> {
             inData = false;
             messages.push(dataBuffer);
             dataBuffer = "";
-            socket.write(options.rejectData ? "550 5.7.1 Message refused\r\n" : "250 2.0.0 Ok: queued\r\n");
+            socket.write(options.dataReply ?? (options.rejectData ? "550 5.7.1 Message refused\r\n" : "250 2.0.0 Ok: queued\r\n"));
           } else {
             // RFC 5321 §4.5.2: the receiver strips one leading dot.
             dataBuffer += `${line.startsWith(".") ? line.slice(1) : line}\r\n`;
@@ -361,6 +364,22 @@ describe("sendMail", () => {
       text: "x",
     }).catch((e) => e)) as SmtpError;
     expect(err.kind).toBe("blocked");
+  });
+
+  it("calls a send not-sent only on a reject code or a failure before the message went out", async () => {
+    const send = async (options: SinkOptions) => {
+      const s = await sink(options);
+      return sendMail(config(s.port), { from: "box@example.com", to: ["owner@example.com"], subject: "Hi", text: "x" }).catch((e) => e);
+    };
+    // Refused in so many words, at the end of the message or before it: not sent.
+    expect(outcomeKindFor(await send({ rejectData: true }))).toBe("failed");
+    expect(outcomeKindFor(await send({ dataReply: "451 4.3.0 Try again later\r\n" }))).toBe("failed");
+    expect(outcomeKindFor(await send({ rejectRecipient: "owner@example.com" }))).toBe("failed");
+    // The whole message was sent, then no readable refusal: it may have been accepted.
+    const garbled = await send({ dataReply: "x".repeat(70 * 1024) });
+    expect(garbled).toMatchObject({ kind: "protocol", mayHaveBeenSent: true });
+    expect(outcomeKindFor(garbled)).toBe("unconfirmed");
+    expect(outcomeKindFor(await send({ dataReply: "354 Go ahead\r\n" }))).toBe("unconfirmed");
   });
 
   it("refuses a subject containing a line break", async () => {

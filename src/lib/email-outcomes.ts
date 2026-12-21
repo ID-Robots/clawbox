@@ -239,7 +239,9 @@ export function resolveSent(draft: PendingEmail): PendingEmail[] {
  * the owner would act on by re-sending.
  *
  * A network-kind SmtpError is the same uncertainty wearing the mail server's
- * type, so it is treated as unconfirmed too.
+ * type, so it is treated as unconfirmed too. So is any SmtpError raised once
+ * the whole message was on the wire without a 4xx/5xx reply refusing it
+ * (`mayHaveBeenSent`): an unreadable answer there may follow an accepted mail.
  *
  * HERE, not beside either caller: the desktop route and the Telegram callback
  * both classify a failed send, and this one judgement decides whether the owner
@@ -247,7 +249,7 @@ export function resolveSent(draft: PendingEmail): PendingEmail[] {
  * path — the one nobody exercises by hand — comes to disagree.
  */
 export function outcomeKindFor(err: unknown): "failed" | "unconfirmed" {
-  return err instanceof SmtpError && err.kind !== "network" ? "failed" : "unconfirmed";
+  return err instanceof SmtpError && err.kind !== "network" && !err.mayHaveBeenSent ? "failed" : "unconfirmed";
 }
 
 /** Newest first — the same order the queue itself is listed in. */
