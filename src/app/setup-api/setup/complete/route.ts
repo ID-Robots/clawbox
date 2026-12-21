@@ -68,8 +68,16 @@ export async function POST(request: Request) {
       if (owner || !sentCookie) {
         const pd = claims?.pd;
         // 24h session, current generation; a paired phone's ends when the cookie it replaces would.
-        const seconds = typeof pd === "string" ? pairedCookieSeconds(claims?.exp) : 86400;
-        const cookie = createSessionCookie(seconds, secret, gen, typeof pd === "string" ? { u: getSystemUsername(), pd } : undefined);
+        // Max-Age and the signed expiry come from one clock read (TASK-3792).
+        const now = Date.now();
+        const seconds = typeof pd === "string" ? pairedCookieSeconds(claims?.exp, now) : 86400;
+        const cookie = createSessionCookie(
+          seconds,
+          secret,
+          gen,
+          typeof pd === "string" ? { u: getSystemUsername(), pd } : undefined,
+          Math.floor(now / 1000) + seconds,
+        );
         res.cookies.set("clawbox_session", cookie, {
           httpOnly: true,
           sameSite: "lax",

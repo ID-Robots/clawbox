@@ -45,14 +45,14 @@ function requestIsHttps(req: Request): boolean {
 // (→ caller falls back to a fresh 24h) when the cookie is absent, unparseable,
 // or nearly expired; the caller just re-proved the current password, so a fresh
 // window is acceptable there.
-function remainingSessionSeconds(req: Request): number | null {
+function remainingSessionSeconds(req: Request, now = Date.now()): number | null {
   const m = /(?:^|;\s*)clawbox_session=([^;]+)/.exec(req.headers.get("cookie") || "");
   if (!m) return null;
   try {
     const payload = decodeURIComponent(m[1]).split(".")[0];
     const data = JSON.parse(Buffer.from(payload, "base64url").toString());
     if (typeof data.exp !== "number") return null;
-    const remaining = data.exp - Math.floor(Date.now() / 1000);
+    const remaining = data.exp - Math.floor(now / 1000);
     return remaining > 60 ? Math.min(remaining, 86400) : null;
   } catch {
     return null;
@@ -227,11 +227,13 @@ export async function POST(request: Request) {
       // Worst case they just see the login screen, like setup/complete.
       try {
         const secret = await getSessionSigningSecret();
-        // A paired phone's replacement ends when the cookie it replaces would.
-        const duration = typeof pd === "string" ? pairedCookieSeconds(callerClaims?.exp) : remainingSessionSeconds(request) ?? 86400;
+        // A paired phone's replacement ends when the cookie it replaces would;
+        // Max-Age and the signed expiry come from one clock read (TASK-3792).
+        const now = Date.now();
+        const duration = typeof pd === "string" ? pairedCookieSeconds(callerClaims?.exp, now) : remainingSessionSeconds(request, now) ?? 86400;
         const res = NextResponse.json({ success: true, reauthenticated: true });
         const identity = typeof pd === "string" ? { u: getSystemUsername(), pd } : undefined;
-        res.cookies.set("clawbox_session", createSessionCookie(duration, secret, gen, identity), {
+        res.cookies.set("clawbox_session", createSessionCookie(duration, secret, gen, identity, Math.floor(now / 1000) + duration), {
           httpOnly: true,
           sameSite: "lax",
           path: "/",
