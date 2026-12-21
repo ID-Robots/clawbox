@@ -131,13 +131,19 @@ export interface CapCheck {
   used: number;
   /** False when part of the period's spend of this kind is not measured. */
   complete: boolean;
-  /** used / cap, in percent, rounded down. */
+  /** used / cap, in percent, rounded down; at most MAX_PERCENT. */
   percent: number;
   /** Owed the 80% notice. */
   warn: boolean;
   /** The cap is reached: calls on this kind of model are refused. */
   reached: boolean;
 }
+
+/**
+ * Where the shown percent stops. A save takes any cap above 0, and a spend far
+ * over a tiny one must not overflow to Infinity, which JSON sends as null.
+ */
+const MAX_PERCENT = 1_000_000;
 
 /** Every cap the agent has, against what it spent. An agent with no spend record spent nothing. */
 export function evaluateCaps(caps: AgentCaps, spend: AgentSpend | undefined): CapCheck[] {
@@ -158,7 +164,7 @@ export function evaluateCaps(caps: AgentCaps, spend: AgentSpend | undefined): Ca
       cap,
       used,
       complete,
-      percent: Math.floor(Math.round(ratio * 1e11) / 1e9),
+      percent: Math.min(Math.floor(Math.round(ratio * 1e11) / 1e9), MAX_PERCENT),
       warn: ratio >= NOTICE_AT,
       reached: ratio >= 1,
     });

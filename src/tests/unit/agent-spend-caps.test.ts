@@ -173,6 +173,18 @@ describe("80% notice", () => {
     expect(evaluateCaps({ ...NO_CAPS, dailyUsd: 1 }, spent(0.57))[0]).toMatchObject({ percent: 57 });
   });
 
+  it("keeps the percent a finite number for the tiniest cap a save accepts", () => {
+    const totals = { calls: 1, tokens: 1, usd: 1, usdComplete: true, credits: 0, creditsComplete: true };
+    const spend = { agentId: "main", today: { totals, rows: [] }, month: { totals, rows: [] } } as unknown as Parameters<typeof evaluateCaps>[1];
+    for (const dailyUsd of [1e-298, Number.MIN_VALUE]) {
+      const parsed = parseCapsSave({ agentId: "main", caps: { dailyUsd } });
+      expect(parsed.ok).toBe(true);
+      const [check] = evaluateCaps({ ...NO_CAPS, dailyUsd }, spend);
+      // The caps response is JSON, where Infinity would arrive as null.
+      expect(JSON.parse(JSON.stringify(check))).toMatchObject({ percent: 1_000_000, warn: true, reached: true });
+    }
+  });
+
   it("stays quiet below 80% and never warns about a cap it cannot measure", async () => {
     const h = harness({ main: { dailyUsd: 1, dailyCredits: 1 } }, 0.79);
     await h.caps.sweepSpendCaps();
