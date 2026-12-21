@@ -28,6 +28,8 @@
  *                             need carry no secret. Read once at startup and
  *                             DELETED from process.env before any child can
  *                             inherit it (mcp/lib/api.ts primeApiToken)
+ *   CLAWBOX_MCP_TOKEN_FILE    a coding run's server only: the PATH of the
+ *                             run's own token, read instead of both above
  *   CLAWBOX_MCP_PROFILE       full (default) | core | browser | run-read pins
  *                             the tool set; auto makes it FOLLOW THE MODEL — a
  *                             device running the on-device provider on a small

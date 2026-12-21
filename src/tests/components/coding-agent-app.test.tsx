@@ -4267,6 +4267,30 @@ describe("the Team page in the app (redesign step 5)", () => {
     expect(screen.getByTestId("coding-team-loading")).toHaveTextContent(t("codingAgent.team.loading"));
   });
 
+  it("a run handed off over a team still waiting for the lists stays open once they are in: the run is the latest ask", async () => {
+    stubFetch({ enabled: true, readiness: READY }, [RUN], { projects: [SITE_PROJECT] });
+    stubTeams([TEAM]);
+    // The first teams read is slow: the team stays pending while the run is handed off.
+    const answer = globalThis.fetch as typeof fetch;
+    let releaseTeams: (() => void) | null = null;
+    let held = false;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
+      if (!held && input.toString().startsWith("/setup-api/coding-agent/team")) {
+        held = true;
+        await new Promise<void>((resolve) => { releaseTeams = resolve; });
+      }
+      return answer(input, init);
+    }));
+    render(<CodingAgentApp meta={{ teamId: TEAM.id }} />);
+    await waitFor(() => expect(releaseTeams).not.toBeNull());
+    act(() => { window.dispatchEvent(new CustomEvent(OPEN_CODING_RUN_EVENT, { detail: { runId: RUN.id } })); });
+    await act(async () => { releaseTeams?.(); await new Promise((r) => setTimeout(r, 50)); });
+    // The lists are in: one page or the other is drawn.
+    await waitFor(() => expect(screen.queryByTestId("coding-agent-run-page") ?? screen.queryByTestId("coding-agent-team-page")).not.toBeNull());
+    expect(screen.queryByTestId("coding-agent-team-page")).toBeNull();
+    expect(screen.getByTestId("coding-agent-run-page")).toBeInTheDocument();
+  });
+
   it("shows one sentence and Ask in the chat on a home where nothing has ever run — no drawing", async () => {
     stubFetch({ enabled: true, readiness: READY }, [], { projects: [] });
     const seen: unknown[] = [];

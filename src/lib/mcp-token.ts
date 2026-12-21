@@ -74,9 +74,28 @@ let cached: string | null = null;
  */
 let lastReadFileId: string | null = null;
 
-function readTokenFile(): string | null {
+/**
+ * A coding run's OWN bearer, `data/.mcp-run-token` (TASK-3780). A run's MCP
+ * server is pointed at this file by its environment (`CLAWBOX_MCP_TOKEN_FILE`,
+ * a path, never a value: argv and --mcp-config are world-readable in /proc)
+ * and never reads `data/.mcp-token`. `verifyMcpBearer` takes it like the
+ * assistant's, so a run keeps every tool it has; the routes that ANSWER a
+ * decision-inbox entry do not (`isMcpRunBearer`, `verifyAssistantMcpBearer`):
+ * an answer is the owner's, or the assistant's on the owner's word, and a run
+ * is neither.
+ *
+ * The FILE is the authority, cached by its identity (one `statSync` per check,
+ * a read only when it changed): this module is loaded more than once in one
+ * server — the proxy's bundle and the routes' — and every copy must take the
+ * same token. Minted by a run's spawn (`ensureMcpRunTokenFile`), never by a
+ * check: a box that never ran a coding run has none and accepts none.
+ */
+const RUN_TOKEN_PATH = path.join(DATA_ROOT, "data", ".mcp-run-token");
+let runToken: { fileId: string; token: string } | null = null;
+
+function readTokenFile(file: string = TOKEN_PATH): string | null {
   try {
-    const raw = fs.readFileSync(TOKEN_PATH, "utf-8").trim();
+    const raw = fs.readFileSync(file, "utf-8").trim();
     if (raw && raw.length >= 16) return raw;
   } catch {
     // absent, or unreadable to this uid
@@ -118,11 +137,73 @@ function matches(presented: string, expected: string): boolean {
   );
 }
 
-export function verifyMcpBearer(headerValue: string | null): boolean {
-  if (!headerValue) return false;
+function presentedBearer(headerValue: string | null): string | null {
+  if (!headerValue) return null;
   const match = headerValue.match(/^Bearer\s+(.+)$/i);
-  if (!match) return false;
-  const presented = match[1].trim();
+  if (!match) return null;
+  return match[1].trim() || null;
+}
+
+function readRunToken(): string | null {
+  let fileId: string;
+  try {
+    const st = fs.statSync(RUN_TOKEN_PATH, { throwIfNoEntry: false });
+    if (!st) return null;
+    // The size too: a rewrite in place inside one timestamp tick keeps the
+    // inode and the mtime (see lastReadFileId).
+    fileId = `${st.dev}:${st.ino}:${st.mtimeMs}:${st.size}`;
+  } catch {
+    return null;
+  }
+  if (runToken?.fileId === fileId) return runToken.token;
+  const token = readTokenFile(RUN_TOKEN_PATH);
+  runToken = token ? { fileId, token } : null;
+  return token;
+}
+
+/**
+ * The run token's file, minted when there is none: what a run's MCP config
+ * names (coding-agent.ts runClawboxServer). Created whole — a 0600 temp file
+ * linked into place — so a spawn beside it either wins or reads the winner's,
+ * and nobody reads half a token. Never throws: a box that cannot write it gets
+ * a run whose server has no bearer, never the assistant's.
+ */
+export function ensureMcpRunTokenFile(): string {
+  if (readRunToken()) return RUN_TOKEN_PATH;
+  const tmp = `${RUN_TOKEN_PATH}.${process.pid}.${crypto.randomBytes(6).toString("hex")}`;
+  try {
+    fs.mkdirSync(path.dirname(RUN_TOKEN_PATH), { recursive: true });
+    fs.writeFileSync(tmp, crypto.randomBytes(32).toString("hex"), { mode: 0o600, flag: "wx" });
+    try {
+      fs.linkSync(tmp, RUN_TOKEN_PATH);
+    } catch {
+      // Another spawn's token is there: it stands. What is there and is not a
+      // token (empty, cut short), or a filesystem without links, is replaced whole.
+      if (!readRunToken()) fs.renameSync(tmp, RUN_TOKEN_PATH);
+    }
+  } catch {
+    // Unwritable: the run's server finds no token and its calls answer 401.
+  } finally {
+    try { fs.unlinkSync(tmp); } catch { /* linked and unlinked, or renamed away */ }
+  }
+  return RUN_TOKEN_PATH;
+}
+
+/** Whether the header carries a coding run's own token (above) — refused by the decision inbox's answers. */
+export function isMcpRunBearer(headerValue: string | null): boolean {
+  const presented = presentedBearer(headerValue);
+  const token = presented ? readRunToken() : null;
+  return presented !== null && token !== null && matches(presented, token);
+}
+
+/** The MCP bearer of a caller: the assistant's, or a coding run's own (see RUN_TOKEN_PATH). */
+export function verifyMcpBearer(headerValue: string | null): boolean {
+  return isMcpRunBearer(headerValue) || verifyAssistantMcpBearer(headerValue);
+}
+
+/** The ASSISTANT's bearer only (`data/.mcp-token`), never a coding run's. */
+export function verifyAssistantMcpBearer(headerValue: string | null): boolean {
+  const presented = presentedBearer(headerValue);
   if (!presented) return false;
 
   if (matches(presented, getMcpToken())) return true;
@@ -183,4 +264,5 @@ export function verifyMcpBearer(headerValue: string | null): boolean {
 export function _resetMcpTokenCacheForTests(): void {
   cached = null;
   lastReadFileId = null;
+  runToken = null;
 }

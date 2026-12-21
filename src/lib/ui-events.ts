@@ -62,9 +62,22 @@ export interface OpenCodingRunOptions {
 
 type PendingRunWindow = Window & { __clawboxPendingCodingRun?: unknown };
 
+/**
+ * A cold open applies only the most recent of the run, team and decision
+ * handoffs: each one clears the other two slots before it parks its own, so a
+ * decision parked before a run's notification tap cannot open over the run.
+ */
+function clearPendingCoding(): void {
+  const w = window as PendingRunWindow & PendingTeamWindow & PendingDecisionWindow;
+  delete w.__clawboxPendingCodingRun;
+  delete w.__clawboxPendingCodingTeam;
+  delete w.__clawboxPendingCodingDecision;
+}
+
 /** The handoff WITHOUT opening the app — for a desktop that opens it itself. */
 export function handoffCodingRun(runId: string): void {
   if (typeof window === "undefined") return;
+  clearPendingCoding();
   const w = window as PendingRunWindow;
   w.__clawboxPendingCodingRun = runId;
   window.dispatchEvent(new CustomEvent(OPEN_CODING_RUN_EVENT, { detail: { runId } }));
@@ -110,6 +123,7 @@ type PendingTeamWindow = Window & { __clawboxPendingCodingTeam?: unknown };
 /** The handoff WITHOUT opening the app — for a desktop that opens it itself. */
 export function handoffCodingTeam(teamId: string): void {
   if (typeof window === "undefined") return;
+  clearPendingCoding();
   const w = window as PendingTeamWindow;
   w.__clawboxPendingCodingTeam = teamId;
   window.dispatchEvent(new CustomEvent(OPEN_CODING_TEAM_EVENT, { detail: { teamId } }));
@@ -146,6 +160,7 @@ type PendingDecisionWindow = Window & { __clawboxPendingCodingDecision?: unknown
 /** The handoff WITHOUT opening the app — for a desktop that opens it itself. */
 export function handoffCodingDecision(decisionId: string): void {
   if (typeof window === "undefined") return;
+  clearPendingCoding();
   const w = window as PendingDecisionWindow;
   w.__clawboxPendingCodingDecision = decisionId;
   window.dispatchEvent(new CustomEvent(OPEN_CODING_DECISION_EVENT, { detail: { decisionId } }));

@@ -347,6 +347,25 @@ describe("restartGateway when the restart outlives its client", () => {
     quiet.forEach((s) => s.mockRestore());
   });
 
+  it("waits a slow stop out for a caller nobody holds a request open for", async () => {
+    // A sign-in saved as a background task. A gateway in its start-up checks
+    // over large agent databases took 65 s and 269 s to stop on the owner's
+    // box (2026-12-20); the tunnel-sized minute answered "still stopping" and
+    // the sign-in was rolled back both times.
+    const { runOpenclawDoctorFix } = await load();
+    stopOutlivedThen(["Job=88\nActiveState=deactivating\nSubState=stop-sigterm\nResult=success\n"]);
+    const quiet = [vi.spyOn(console, "warn"), vi.spyOn(console, "error")].map((s) => s.mockImplementation(() => {}));
+    let outcome: unknown = "pending";
+    runOpenclawDoctorFix({ waitOutStop: true }).then((o) => { outcome = o; }, (e: unknown) => { outcome = e; });
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(outcome).toBe("pending");
+    // The unit's TimeoutStopSec=330 is over by then: only now is it "still stopping".
+    await vi.advanceTimersByTimeAsync(100_000);
+    expect(outcome).toBe("gateway-still-stopping");
+    expect(doctorSpawned()).toBe(false);
+    quiet.forEach((s) => s.mockRestore());
+  });
+
   it.each(["active", "activating"])(
     "does not run doctor when the stop job settled with the unit %s again",
     async (activeState) => {

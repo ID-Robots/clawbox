@@ -9,11 +9,14 @@ import { describe, expect, it, vi } from "vitest";
 import {
   CODING_TEAM_CHANGED_EVENT,
   dispatchOpenCodingTeam,
+  handoffCodingDecision,
+  handoffCodingRun,
   handoffCodingTeam,
   notifyCodingTeamChanged,
   onCodingTeamChanged,
   OPEN_APP_EVENT,
   OPEN_CODING_TEAM_EVENT,
+  takePendingCodingDecision,
   takePendingCodingRun,
   takePendingCodingTeam,
   type OpenAppDetail,
@@ -67,5 +70,23 @@ describe("the team-changed signal", () => {
     notifyCodingTeamChanged();
     expect(listener).toHaveBeenCalledTimes(1);
     expect(CODING_TEAM_CHANGED_EVENT).toBe("clawbox:coding-team-changed");
+  });
+});
+
+describe("handoffs queued before the Coding Agent mounts (TASK-3704)", () => {
+  const taken = () => ({ decision: takePendingCodingDecision(), run: takePendingCodingRun(), team: takePendingCodingTeam() });
+
+  it("a decision, then a run's notification tap: only the run is taken", () => {
+    handoffCodingDecision("dec-k3x9q2ab");
+    handoffCodingRun("run-k3x9q2ab");
+    expect(taken()).toEqual({ decision: null, run: "run-k3x9q2ab", team: null });
+  });
+
+  it.each([
+    ["a team", () => { handoffCodingRun("run-k3x9q2ab"); handoffCodingDecision("dec-k3x9q2ab"); handoffCodingTeam("team-k3x9q2ab"); }, { decision: null, run: null, team: "team-k3x9q2ab" }],
+    ["a decision", () => { handoffCodingTeam("team-k3x9q2ab"); handoffCodingRun("run-k3x9q2ab"); handoffCodingDecision("dec-k3x9q2ab"); }, { decision: "dec-k3x9q2ab", run: null, team: null }],
+  ])("the most recent, %s, is the only one left", (_name, queue, want) => {
+    queue();
+    expect(taken()).toEqual(want);
   });
 });
