@@ -207,6 +207,44 @@ describe("POST /setup-api/setup/complete", () => {
     }
   });
 
+  it("re-signs a paired phone to the very expiry it replaces, its Max-Age from the same instant, though a second passes between clock reads (TASK-3792)", async () => {
+    const previousUser = process.env.CLAWBOX_USER;
+    process.env.CLAWBOX_USER = "clawbox";
+    const PD = "c".repeat(32);
+    const at = new Date().toISOString();
+    await fs.writeFile(CONFIG_PATH, JSON.stringify({
+      paired_devices: [{ id: PD, username: "clawbox", name: "iPhone · Safari", pairedAt: at, lastSeen: at }],
+    }), "utf-8");
+    const phoneCookie = createSessionCookie(900, SECRET, 0, { u: "clawbox", pd: PD });
+    const replaced = readSessionClaims(phoneCookie, SECRET, 0)!.exp as number;
+    // Every clock read lands a second after the one before, at .999 of its second:
+    // any two reads fall on either side of a second boundary.
+    const reads: number[] = [];
+    let t = Math.floor(Date.now() / 1000) * 1000 + 999;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => {
+      t += 1000;
+      reads.push(t);
+      return t;
+    });
+    let res: Response;
+    try {
+      res = await completePost(new Request(ROUTE_URL, { method: "POST", headers: { cookie: `clawbox_session=${phoneCookie}` } }));
+    } finally {
+      clock.mockRestore();
+      if (previousUser === undefined) delete process.env.CLAWBOX_USER;
+      else process.env.CLAWBOX_USER = previousUser;
+    }
+
+    expect(res.status).toBe(200);
+    const setCookie = res.headers.get("set-cookie") ?? "";
+    const claims = readSessionClaims(/clawbox_session=([^;]+)/.exec(setCookie)?.[1] ?? "", SECRET, 0);
+    expect(claims).toEqual(expect.objectContaining({ u: "clawbox", pd: PD }));
+    expect(claims!.exp).toBe(replaced);
+    // Max-Age is what is left from one of the route's own reads to that same expiry.
+    const maxAge = Number(/Max-Age=(\d+)/.exec(setCookie)?.[1]);
+    expect(reads.map((r) => Math.floor(r / 1000))).toContain(replaced - maxAge);
+  });
+
   // The route mints a 24 h owner session. Middleware's bootstrap allow-list
   // keeps it shut to an anonymous caller today; this is the handler refusing
   // for itself, so a loosened list or a path that dodges the matcher cannot

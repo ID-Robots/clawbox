@@ -91,14 +91,17 @@ export async function GET(request: Request): Promise<Response> {
   }
   // No sign-in could be made: the token is not spent.
   if (!secret) return refused(request);
-  const paired = await redeemPairingToken(token, request.headers.get("user-agent")).catch(() => null);
+  const now = Date.now();
+  const paired = await redeemPairingToken(token, request.headers.get("user-agent"), now).catch(() => null);
   if (!paired) return refused(request);
-  // Signed with the generation redemption checked, never a separate read.
+  // Signed with the generation redemption checked, never a separate read — and
+  // to end PAIRED_SESSION_SECONDS from the instant its device row was paired,
+  // the one clock read its Max-Age counts from too (TASK-3792).
   const cookie = createSessionCookie(PAIRED_SESSION_SECONDS, secret, paired.gen, {
     u: paired.username,
     ...(paired.sv ? { sv: paired.sv } : {}),
     pd: paired.deviceId,
-  });
+  }, Math.floor(now / 1000) + PAIRED_SESSION_SECONDS);
   await recordAudit(
     { event: "login", actor: paired.username, detail: { remote: isTunnelRequest(request.headers), via: "phone_pairing" } },
     request,

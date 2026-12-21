@@ -229,13 +229,28 @@ async function announceToChat(entry: DecisionEntry, tapSecret: string | null): P
 }
 
 /**
+ * The phone leg (TASK-3704): a web push to the owner's paired phones that
+ * switched notifications on — a fixed title and the entry's id, never its
+ * words (src/lib/web-push.ts). Not behind the Telegram switch.
+ */
+async function pushLeg(entry: DecisionEntry): Promise<void> {
+  try {
+    // Lazy, like the Telegram leg: the store imports this module.
+    const { notifyOwnerPhones } = await import("@/lib/web-push");
+    await notifyOwnerPhones("decision", entry.id);
+  } catch (err) {
+    console.error("[coding-decisions] could not post the phone notice for %s:", logSafe(entry.id), err instanceof Error ? err.message : err);
+  }
+}
+
+/**
  * A NEW entry (or one re-opened because its answer failed — the desktop only,
- * see "The chat leg"). `tapSecret`: the plain secret its chat buttons carry,
- * handed over once by openDecision and never stored.
+ * see "The chat leg"; the phone leg likewise). `tapSecret`: the plain secret
+ * its chat buttons carry, handed over once by openDecision and never stored.
  */
 export async function announceDecision(entry: DecisionEntry, tapSecret: string | null = null): Promise<void> {
   await post(entry, "opened");
-  if (entry.answer === null) await announceToChat(entry, tapSecret);
+  if (entry.answer === null) await Promise.all([announceToChat(entry, tapSecret), pushLeg(entry)]);
 }
 
 /** An entry answered or superseded. */

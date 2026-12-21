@@ -164,6 +164,8 @@ describe("the floor: what no rule may ever reach", () => {
       "//home/clawbox/anywhere/.git-credentials",
       "//home/clawbox/clawbox/data/config.json",
       "//home/clawbox/clawbox/data/secrets.json",
+      // A coding run's own bearer (TASK-3780).
+      "//home/clawbox/clawbox/data/.mcp-run-token",
       // Names, not values — but which project holds which credential is the owner's to know.
       "//home/clawbox/clawbox/data/secrets-audit.log",
     ];

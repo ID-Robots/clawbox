@@ -1,0 +1,7 @@
+{
+  "name": "clawbox-spend-cap",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "openclaw": { "extensions": ["./index.mjs"] }
+}

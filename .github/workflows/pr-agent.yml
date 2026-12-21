@@ -39,7 +39,10 @@ jobs:
     # a slash command on a PR from someone with write-level access to the repo. author_association below
     # is only a cheap pre-filter (MEMBER is any org member, COLLABORATOR any invited collaborator, whatever
     # their permission): the first step checks the commenter's actual permission.
+    # Skipped while the repository variable PR_AGENT_RUNNER is set: another runner then serves PR-Agent
+    # for this repository. Rollback: delete the variable.
     if: >-
+      vars.PR_AGENT_RUNNER == '' &&
       github.event.sender.type != 'Bot' && (
         (github.event_name == 'pull_request_target' && !github.event.pull_request.draft &&
          github.event.pull_request.head.repo.full_name == github.repository) ||
