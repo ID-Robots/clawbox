@@ -179,27 +179,29 @@ const NAME_CHECK = "case \"$1\" in ''|-*|*[!a-z0-9-]*) exit 2 ;; esac";
 
 /**
  * Ends the run's process there: the PID its bootstrap saved, and only when
- * (where /proc says) it is still working in this workspace — never a name, never
- * a PID the remote printed. Its group first, when it leads one (the SSH session's).
- * Then, where there is /proc, whatever is still working in the checkout after
- * the harness exited — a build or a dev server it left running — is ended too:
- * a process whose working directory is the checkout or under it, never another.
+ * (where /proc says) it is still working in this workspace or carries the
+ * run's marker — never a name, never a PID the remote printed. Its group
+ * first, when it leads one (the SSH session's). Then, where there is /proc,
+ * every other process of the run, wherever it works now — a build or a dev
+ * server the harness left running, one that moved to /tmp: each carries
+ * `CBM_RUN=<workspace>` in its environment (RUN_SCRIPT exports it for the
+ * harness, its children inherit it), and a process without it is never
+ * signalled, even one working in the checkout.
  *
  * Returns non-zero, and keeps the saved PID for the next try, when a process is
  * still there after the KILL — or when the saved one is still there and /proc
  * will not say where it works: it may be the run's, so nothing goes on.
- * The caller must not be working in the checkout itself.
  */
 const STOP_RUN = [
   "stop_run() {",
-  "  f=\"$ws/pid\"",
+  "  f=\"$ws/pid\"; m=\"CBM_RUN=${ws##*/}\"",
   "  r=$(cd \"$ws/repo\" 2>/dev/null && pwd -P) || r=",
   "  p=$(cat \"$f\" 2>/dev/null) || p=",
   "  case \"$p\" in *[!0-9]*) p= ;; esac",
   "  if [ -n \"$p\" ] && [ -d /proc/self ]; then",
   "    if run_alive \"$p\"; then",
   "      c=$(readlink \"/proc/$p/cwd\" 2>/dev/null) || { run_alive \"$p\" && return 1; c=; }",
-  "      [ -n \"$r\" ] && [ \"$c\" = \"$r\" ] || p=",
+  "      { [ -n \"$r\" ] && [ \"$c\" = \"$r\" ]; } || run_ours \"/proc/$p\" || p=",
   "    else",
   "      p=",
   "    fi",
@@ -208,8 +210,8 @@ const STOP_RUN = [
   "    kill -TERM -- \"-$p\" 2>/dev/null || kill -TERM \"$p\" 2>/dev/null",
   "    run_gone 10 \"$p\" || { kill -KILL -- \"-$p\" 2>/dev/null || kill -KILL \"$p\" 2>/dev/null; run_gone 5 \"$p\" || return 1; }",
   "  fi",
-  "  if [ -n \"$r\" ] && [ -d /proc/self ]; then",
-  "    l=$(run_left \"$r\")",
+  "  if [ -d /proc/self ]; then",
+  "    l=$(run_left)",
   "    if [ -n \"$l\" ]; then",
   "      kill -TERM $l 2>/dev/null",
   "      run_gone 10 $l || { kill -KILL $l 2>/dev/null; run_gone 5 $l || return 1; }",
@@ -226,21 +228,25 @@ const STOP_RUN = [
   "}",
   // $1 seconds, then PIDs: 0 as soon as none of them is alive.
   "run_gone() {",
-  "  n=$1; shift; i=0",
+  "  w=$1; shift; i=0",
   "  while :; do",
   "    a=; for q in \"$@\"; do run_alive \"$q\" && a=1; done",
   "    [ -n \"$a\" ] || return 0",
-  "    [ \"$i\" -lt \"$n\" ] || return 1",
+  "    [ \"$i\" -lt \"$w\" ] || return 1",
   "    sleep 1; i=$((i+1))",
   "  done",
   "}",
-  // Every process but this script working in $1 (the checkout) or under it.
+  // $1 a /proc/<pid> folder: a process of this user that carries the run's marker ($m).
+  "run_ours() {",
+  "  [ -O \"$1\" ] || return 1",
+  "  tr '\\0' '\\n' < \"$1/environ\" 2>/dev/null | grep -qxF \"$m\"",
+  "}",
+  // Every process but this script that carries the run's marker.
   "run_left() {",
   "  for d in /proc/[0-9]*; do",
   "    q=${d#/proc/}",
   "    [ \"$q\" = \"$$\" ] && continue",
-  "    c=$(readlink \"$d/cwd\" 2>/dev/null) || continue",
-  "    case \"$c\" in \"$1\"|\"$1\"/*) echo \"$q\" ;; esac",
+  "    run_ours \"$d\" && echo \"$q\"",
   "  done",
   "}",
 ].join("\n");
@@ -284,6 +290,8 @@ export const RUN_SCRIPT = [
   STOP_RUN,
   "stop_run || exit 255",
   "cd \"$ws/repo\" 2>/dev/null || exit 255",
+  // The run's marker, inherited by every process it starts: stop_run finds them by it.
+  "CBM_RUN=\"${ws##*/}\"; export CBM_RUN",
   "echo \"$$\" > \"$ws/pid\"",
   "exec \"$@\"",
 ].join("\n");

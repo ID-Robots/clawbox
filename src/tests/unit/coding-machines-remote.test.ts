@@ -347,28 +347,44 @@ describe("the wipe on the machine", () => {
     expect(fs.existsSync(ws)).toBe(false);
   });
 
-  it.skipIf(!fs.existsSync("/proc/self"))("ends what the run left working in its checkout after its harness exited — and only that", async () => {
+  it.skipIf(!fs.existsSync("/proc/self"))("ends every process the run left after its harness exited, wherever it works now — and no process that is not the run's", async () => {
     const remote = await import("@/lib/coding-machines-remote");
     const real = await vi.importActual<typeof import("child_process")>("child_process");
     const home = path.join(base, "left-home");
     const ws = path.join(home, remote.REMOTE_WORK_DIR, "team-abcdefgh-t1-1");
-    fs.mkdirSync(path.join(ws, "repo", "web"), { recursive: true });
-    // The harness is gone (its saved PID is a process that ended); a dev server it started goes on in the checkout.
-    const harness = real.spawnSync("sh", ["-c", "echo $$"], { encoding: "utf8" });
-    fs.writeFileSync(path.join(ws, "pid"), harness.stdout);
-    const left = real.spawn("sleep", ["60"], { cwd: path.join(ws, "repo", "web"), detached: true, stdio: "ignore" });
-    const bystander = real.spawn("sleep", ["60"], { cwd: home, detached: true, stdio: "ignore" });
-    const leftExited = new Promise<void>((resolve) => left.once("exit", () => resolve()));
+    fs.mkdirSync(path.join(ws, "repo"), { recursive: true });
+    fs.mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
+    // The harness starts a background writer that moves to / and goes on after the harness exits.
+    const bgPid = path.join(home, "bg.pid");
+    fs.writeFileSync(path.join(home, ".local", "bin", "claude"), `#!/bin/sh\ncd /\nsleep 60 </dev/null >/dev/null 2>&1 &\necho $! > '${bgPid}'\n`, { mode: 0o755 });
+    const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home } as unknown as NodeJS.ProcessEnv;
+    const block = remote.envBlock(remote.remoteRunEnv({ credential: { kind: "api_key", secret: "sk-ant-api03-EXAMPLE-ONLY-0123456789" }, model: "claude-sonnet-5-5", effort: "high" }));
+    // Not the run's: a process working in the checkout without its marker, and another workspace's run.
+    const inCheckout = real.spawn("sleep", ["60"], { cwd: path.join(ws, "repo"), detached: true, stdio: "ignore", env });
+    const otherRun = real.spawn("sleep", ["60"], { cwd: home, detached: true, stdio: "ignore", env: { ...env, CBM_RUN: "team-abcdefgh-t2-1" } });
+    const gone = (pid: number) => {
+      try {
+        return / Z /.test(fs.readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^.*\)/, ")"));
+      } catch {
+        return true;
+      }
+    };
+    let bg = 0;
     try {
-      const out = real.spawnSync("sh", ["-c", remote.WIPE_SCRIPT, "clawbox-wipe", "team-abcdefgh-t1-1"], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home } as unknown as NodeJS.ProcessEnv, encoding: "utf8" });
+      expect(real.spawnSync("sh", ["-c", remote.RUN_SCRIPT, "clawbox-run", "team-abcdefgh-t1-1", "claude", "-p"], { env, input: block, encoding: "utf8" }).status).toBe(0);
+      bg = Number(fs.readFileSync(bgPid, "utf8").trim());
+      expect(gone(bg)).toBe(false);
+      expect(fs.readlinkSync(`/proc/${bg}/cwd`)).toBe("/");
+      const out = real.spawnSync("sh", ["-c", remote.WIPE_SCRIPT, "clawbox-wipe", "team-abcdefgh-t1-1"], { env, encoding: "utf8" });
       expect(out.stdout).toContain("CBM:wiped");
-      await leftExited;
+      await vi.waitFor(() => expect(gone(bg)).toBe(true), { timeout: 5_000 });
       expect(fs.existsSync(ws)).toBe(false);
-      expect(() => process.kill(bystander.pid!, 0)).not.toThrow();
+      expect(gone(inCheckout.pid!)).toBe(false);
+      expect(gone(otherRun.pid!)).toBe(false);
     } finally {
-      for (const child of [left, bystander]) {
+      for (const pid of [bg, -inCheckout.pid!, -otherRun.pid!]) {
         try {
-          process.kill(-child.pid!, "SIGKILL");
+          if (pid) process.kill(pid, "SIGKILL");
         } catch {
           // already gone
         }
