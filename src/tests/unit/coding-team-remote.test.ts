@@ -630,6 +630,42 @@ describe("a reviewer on a coding machine", () => {
     expect(remote.sendCheckout).not.toHaveBeenCalled();
   });
 
+  it("never sends a local worker's checker to a machine: it checks on the box, on the box's own engine", async () => {
+    runner.getRolePlacement.mockResolvedValue({ worker: "local", reviewer: "auto" });
+    const { createBoard, postTask, saveBoard } = await import("@/lib/coding-team-board");
+    const { newRunAcceptance } = await import("@/lib/coding-acceptance");
+    const dir = path.join(root, "site");
+    fs.mkdirSync(dir, { recursive: true });
+    const b = createBoard({ goal: "Build it", projectId: null, directory: dir, source: "owner" }, { kind: "owner" });
+    // No reviewer per task: a task with checks gets a CHECKER.
+    b.shape = { parallelism: 1, review: "none", rationale: "" };
+    const t1 = postTask(b, { kind: "planner" }, { task_description: "Scaffold index.html", files_hint: ["index.html"] });
+    b.status = "working";
+    b.branch = `clawbox/${b.id}`;
+    b.base = "main";
+    // t1 was merged, its checker not started yet, when the box went; its worker ran on the box's own engine.
+    Object.assign(t1, {
+      status: "complete", result: "index done", attempts: 1, worktree: null, branch: null, assigned_to: "run-00000002", reviewRunId: null,
+      acceptance: newRunAcceptance(3, [{ id: "c1", text: "index.html has a <title>", evidence: "file", origin: "agent" }]),
+    });
+    b.plannerRunId = "run-00000001";
+    b.runs.push({ id: "run-00000001", role: "planner", taskId: null }, { id: "run-00000002", role: "worker", taskId: "t1" });
+    saveBoard(b);
+    seq = 2;
+    runs.set("run-00000001", { id: "run-00000001", status: "completed", summary: PLAN, directory: dir });
+    runs.set("run-00000002", { id: "run-00000002", status: "completed", summary: "index done", directory: dir, filesTouched: ["index.html"], permissionDenials: 0, deniedActions: [], provider: "local" });
+    team.claimOrphanedTeams();
+    expect(await team.resumeOrphanedTeams()).toBe(1);
+    await finished(b.id);
+    const checkers = starts.filter((s) => (s.team as { role?: string }).role === "reviewer");
+    expect(checkers.length).toBeGreaterThan(0);
+    for (const checker of checkers) {
+      expect(checker).not.toHaveProperty("machine");
+      expect(checker).toMatchObject({ provider: "local" });
+    }
+    expect(remote.sendCheckout).not.toHaveBeenCalled();
+  });
+
   it("never starts for a task held while its checkout was being sent, and gives the checkout back", async () => {
     runner.getRolePlacement.mockResolvedValue({ worker: "local", reviewer: "auto" });
     outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];

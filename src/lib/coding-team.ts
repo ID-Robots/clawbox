@@ -3728,12 +3728,17 @@ async function reviewIn(
       ? withRepoMap(CHECKER_BRIEF, board, checker.folder)
       : shell ? withRepoMap(asked(SHELL_REVIEWER_BRIEF), board, shell.folder) : withRepoMap(asked(REVIEWER_BRIEF), board, null);
     const readOnly = shell ? {} : { readOnly: true };
+    // A local worker's checker stays local, as a local run's acceptance checker
+    // does: never the reviewer role's cloud provider, and never its machine.
+    const localChecker = Boolean(checker && opts.workerRunId && getRun(opts.workerRunId)?.provider === "local");
     // A fresh review is placed like a worker; a re-ask goes where the review went.
     const placed: TeamPlacement = resumeOf
       ? { ...placedAt, note: null, release: () => {} }
       : lostOnce
         ? { machine: null, note: "machine_lost", release: () => {} }
-        : await sendToMachine(board, "reviewer", await placeTeamRun(board, "reviewer", task), checkout);
+        : localChecker
+          ? { machine: null, note: null, release: () => {} }
+          : await sendToMachine(board, "reviewer", await placeTeamRun(board, "reviewer", task), checkout);
     // Stopped — or its task held or reopened (`holdDependents`) — while the
     // checkout was sent: a run not started yet has no id they could stop, so
     // nothing starts, and the checkout goes back.
@@ -3758,8 +3763,7 @@ async function reviewIn(
           effort: board.effort,
           ...machine,
           ...givenFiles(board),
-          // A local worker's checker stays local, as a local run's acceptance checker does: never the reviewer role's cloud provider.
-          ...(checker && opts.workerRunId && getRun(opts.workerRunId)?.provider === "local" ? { provider: "local" } : {}),
+          ...(localChecker ? { provider: "local" } : {}),
         });
       if (!resumeOf) placedAt = placed;
       if (placed.machine) remoteRuns.push(run.id);
