@@ -4258,6 +4258,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     | { key: string; phase: 'failed'; kind: RestoreFailureKind }
     | null
   >(null)
+  // Has the conversation on screen been read yet? Until it has, an empty list
+  // is not an empty conversation, and the greeting must not say it is.
+  const [transcriptRead, setTranscriptRead] = useState(false)
   const loadHistory = useCallback(async (opts?: { restore?: boolean; change?: { moved: boolean } }) => {
     // A harness with no durable transcript has nothing to replay. Returning
     // before the bootstrap bookkeeping rather than calling and catching keeps
@@ -4331,6 +4334,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         if (mightAutoGreet) setIsBootstrappingHistory(false)
         return
       }
+      setTranscriptRead(true)
       // Any read of this conversation that answers ends a restore's wait or
       // failure — including a later ordinary one, once the gateway is free.
       setRestoreState(prev => (prev && prev.key === keyAtCall ? null : prev))
@@ -4538,7 +4542,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
    * cancelled here: the two history-refetch timers, the picture wait, the
    * queued turns (stashed with the tab, not dropped).
    */
-  const switchSession = useCallback(async (key: string, opts?: { auto?: boolean }) => {
+  const switchSession = useCallback(async (key: string, opts?: { auto?: boolean; fresh?: boolean }) => {
     if (!key || key === sessionKeyRef.current) return
     // A tab picked here is the owner's own answer to "where am I": an arrival
     // still waiting on the box is settled by it, and the box's record as of
@@ -4605,6 +4609,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // Blanks the view and marks the greet done, so an empty new tab does not
     // greet itself with an unasked-for "hi".
     clearTranscript()
+    // A tab the + has just made is empty by construction; any other one is
+    // empty only once its read says so.
+    setTranscriptRead(opts?.fresh === true)
     const connectionSignal = connectionAbortRef.current?.signal
     void subscribeSessionApprovals(wsRequest, key, (replay, forKey) => {
       if (forKey !== sessionKeyRef.current) return
@@ -4712,7 +4719,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         seq: nextSeq,
       }]
     })
-    await switchSession(key)
+    await switchSession(key, { fresh: true })
     return sessionKeyRef.current === key ? key : null
   }, [adapter, switchSession, t, markTabsDirty, pinned])
   useEffect(() => { newTabRef.current = newTab }, [newTab])
@@ -9338,12 +9345,19 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           </div>
         )}
 
-        {status === 'connected' && !reloadingSkill && messages.length === 0 && !streaming && !sending && !isBootstrappingHistory && !restoreState && (
+        {status === 'connected' && !reloadingSkill && messages.length === 0 && !streaming && !sending && !isBootstrappingHistory && !restoreState && (!transcriptRead && caps.canListHistory ? (
+          // Still being read. Held back for a moment, so a read that answers at
+          // once goes straight from nothing to the conversation.
+          <div data-testid="chat-transcript-loading" role="status" aria-label={t("chat.connectingPlaceholder")} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, opacity: 0, animation: 'chatTranscriptWait 0.15s ease-out 0.3s forwards' }}>
+            <style>{`@keyframes chatTranscriptWait { to { opacity: 1 } }`}</style>
+            <div style={SPINNER_STYLE} />
+          </div>
+        ) : (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 8, color: 'rgba(255,255,255,0.3)', fontSize: 13 }}>
             <img src={harnessId === 'hermes' ? '/hermes-agent.png' : '/clawbox-crab.png'} alt="" style={{ width: 25, height: 25, objectFit: 'contain', opacity: 0.4 }} />
             <span>{t("chat.saySomething")}</span>
           </div>
-        )}
+        ))}
 
         {/* One memoised row per message (ChatMessageRow.tsx): a render of the
             popup — a keystroke, a streamed chunk, a clock — no longer parses

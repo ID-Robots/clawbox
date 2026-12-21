@@ -209,6 +209,23 @@ describe("chat tabs", () => {
     expect(params(frames("sessions.messages.subscribe")[0])).toEqual({ key: MAIN, includeApprovals: true });
   });
 
+  it("never calls a conversation empty while it is still being read — but a tab the + just made is", async () => {
+    const empty = translations.en["chat.saySomething"];
+    historyDelayMs[MAIN] = 300;
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(frames("chat.history")).toHaveLength(1));
+    await settle();
+    expect(screen.queryByText(empty)).toBeNull();
+    expect(screen.getByTestId("chat-transcript-loading")).toBeInTheDocument();
+    await screen.findByText(SEED_TEXT);
+    expect(screen.queryByTestId("chat-transcript-loading")).toBeNull();
+
+    const plus = await screen.findByRole("button", { name: "New chat" });
+    fireEvent.click(plus);
+    await screen.findByText(empty);
+    expect(screen.queryByTestId("chat-transcript-loading")).toBeNull();
+  });
+
   it("the + opens a tab on a fresh session under the same agent: history read, subscribed, no reset, no greet", async () => {
     await mountReady();
     const key = await openNewTab();

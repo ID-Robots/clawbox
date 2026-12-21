@@ -961,6 +961,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // nothing new hands back the same array (mergeRestoredTranscript).
   const messagesRef = useRef(messages)
   useEffect(() => { messagesRef.current = messages }, [messages])
+  // Until the conversation has been read, an empty list is not an empty
+  // conversation — see ChatPopup's.
+  const [transcriptRead, setTranscriptRead] = useState(false)
   const loadHistory = useCallback(async (opts?: { restore?: boolean; change?: { moved: boolean } }) => {
     const transport = adapterRef.current
     // A harness with no replay has nothing to read, and asking would be a call
@@ -1004,6 +1007,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           onRetry: () => { if (!overtaken()) setRestoreState({ phase: 'retrying' }) },
         })
         : await read()
+      setTranscriptRead(true)
       // Any read that answers ends a restore's wait or failure.
       setRestoreState(null)
       // Three things read now — the restore, the re-read each pushed append
@@ -2538,7 +2542,14 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           </div>
         )}
 
-        {status === 'connected' && messages.length === 0 && !streaming && !restoreState && (
+        {status === 'connected' && messages.length === 0 && !streaming && !restoreState && !transcriptRead && caps.canListHistory && (
+          <div data-testid="chatapp-transcript-loading" role="status" aria-label={t("chat.connectingPlaceholder")} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, opacity: 0, animation: 'chatapp-transcript-wait 0.15s ease-out 0.3s forwards' }}>
+            <style>{`@keyframes chatapp-transcript-wait { to { opacity: 1 } }`}</style>
+            <div style={{ width: 24, height: 24, border: '2px solid rgba(249,115,22,0.2)', borderTopColor: '#f97316', borderRadius: '50%', animation: 'chatapp-spin 0.8s linear infinite' }} />
+          </div>
+        )}
+
+        {status === 'connected' && messages.length === 0 && !streaming && !restoreState && (transcriptRead || !caps.canListHistory) && (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 12, color: 'rgba(255,255,255,0.3)', fontSize: 13, padding: '0 16px' }}>
             <img src={harnessId === 'hermes' ? '/hermes-agent.png' : '/clawbox-crab.png'} alt="" style={{ width: 25, height: 25, objectFit: 'contain', opacity: 0.4 }} />
             <span>{t("chat.saySomething")}</span>
