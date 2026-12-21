@@ -1,0 +1,322 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseAgentRole, type AgentRole, type AgentRoleNeeds } from "@/lib/agent-roles";
+
+// An agent role on OpenClaw (TASK-3711, src/lib/agent-roles-openclaw.ts): one
+// more agent in the roster, the owner's agent pinned when the roster did not
+// name it, the workspace seeded first; the uninstall takes exactly the role's
+// agent away — the owner's agent, staff agents and other roles stay as they are.
+
+/** The box's openclaw.json as the fake gateway holds it, and what was asked of it. */
+const state = vi.hoisted(() => ({
+  home: "",
+  config: {} as Record<string, unknown>,
+  batches: [] as Array<Array<readonly string[]>>,
+  unsets: [] as string[],
+  rpc: [] as Array<[string, unknown]>,
+  gatewayDown: false,
+}));
+
+/** Apply one config path write the way the gateway's merge patch would. */
+function applyPath(config: Record<string, unknown>, configPath: string, value: unknown): void {
+  const segments = configPath.match(/[^.[\]"]+/g)!;
+  let node = config;
+  for (const seg of segments.slice(0, -1)) {
+    if (typeof node[seg] !== "object" || node[seg] === null) node[seg] = {};
+    node = node[seg] as Record<string, unknown>;
+  }
+  const last = segments[segments.length - 1];
+  if (value === undefined) delete node[last];
+  else node[last] = structuredClone(value);
+}
+
+vi.mock("@/lib/openclaw-config", () => ({
+  get OPENCLAW_HOME() {
+    return state.home;
+  },
+  openclawIsAbsent: () => false,
+  readConfigStrict: async () => structuredClone(state.config),
+  runOpenclawConfigSetBatch: async (batch: Array<readonly string[]>) => {
+    state.batches.push(batch);
+    for (const [p, json] of batch) applyPath(state.config, p, JSON.parse(json));
+  },
+  runOpenclawConfigUnset: async (p: string) => {
+    state.unsets.push(p);
+    applyPath(state.config, p, undefined);
+  },
+}));
+
+vi.mock("@/lib/openclaw-gateway-ws", () => {
+  class GatewayWsUnavailableError extends Error {}
+  return {
+    GatewayWsUnavailableError,
+    gatewayWsCall: async (method: string, params: { agentId: string }) => {
+      state.rpc.push([method, params]);
+      if (state.gatewayDown) throw new GatewayWsUnavailableError("down");
+      // The core's agents.delete: the agent's entry (and its bindings) go.
+      const agents = state.config.agents as Record<string, unknown>;
+      if (agents.entries) delete (agents.entries as Record<string, unknown>)[params.agentId];
+      else agents.list = (agents.list as Array<{ id: string }>).filter((e) => e.id !== params.agentId);
+      return {};
+    },
+  };
+});
+
+vi.mock("@/lib/language-persona", () => ({
+  openclawWorkspaceDir: () => path.join(state.home, "workspace"),
+}));
+
+import {
+  installRoleOnOpenclaw,
+  planRoleInstall,
+  planRoleUninstall,
+  roleAgentEntry,
+  roleWorkspaceDir,
+  uninstallRoleFromOpenclaw,
+  type RoleRosterWrite,
+} from "@/lib/agent-roles-openclaw";
+import { planStaffRoster, type RosterWrite } from "@/lib/org-staff-agents";
+
+const HOME = "/home/clawbox/.openclaw";
+const OWNER_WS = "/home/clawbox/.openclaw/workspace";
+
+function role(id = "research", name = "Rae"): AgentRole {
+  const parsed = parseAgentRole({
+    id,
+    version: 2,
+    name: "Research",
+    tagline: "Finds and checks facts.",
+    description: "Researches a topic and cites its sources.",
+    icon: "travel_explore",
+    persona: { name, instructions: `You are ${name}, a careful researcher.` },
+    skills: [
+      { openclaw: "summarize", why: "sums up long pages" },
+      { openclaw: "notion", why: "files findings", optional: true },
+      { hermes: "arxiv", why: "searches papers" },
+    ],
+    connections: [{ id: "google", why: "saves reports to Drive" }],
+    firstTask: "Find three recent sources on home batteries.",
+  });
+  if (!parsed.role) throw new Error(parsed.errors.join("; "));
+  return parsed.role;
+}
+
+const NEEDS: AgentRoleNeeds = {
+  skills: [
+    { name: "summarize", why: "sums up long pages", present: true, optional: false },
+    { name: "notion", why: "files findings", present: false, optional: true },
+    { name: "arxiv", why: "searches papers", present: false, optional: false },
+  ],
+  connections: [{ id: "google", why: "saves reports to Drive", connected: false }],
+};
+
+function apply(config: Record<string, unknown>, writes: readonly (RoleRosterWrite | RosterWrite)[]): Record<string, unknown> {
+  const out = structuredClone(config);
+  for (const w of writes) applyPath(out, w.path, w.value);
+  return out;
+}
+
+function plan(config: Record<string, unknown>, r = role(), skills = ["summarize"]) {
+  return planRoleInstall(config, { role: r, skills, openclawHome: HOME, ownerWorkspace: OWNER_WS });
+}
+
+describe("planRoleInstall", () => {
+  it("on a box with no roster: the role's entry, and the owner's agent pinned around it", () => {
+    const before = { agents: { defaults: { model: { primary: "clawai/flash" } } } };
+    const p = plan(before);
+    const after = apply(before, p.writes) as { agents: Record<string, unknown> & { entries: Record<string, unknown>; defaults: { systemAgent: { agentId: string } } } };
+    expect(after.agents.entries["clawbox-role-research"]).toEqual({ name: "Rae", workspace: `${HOME}/roles/research`, skills: ["summarize"] });
+    expect(after.agents.entries.main).toEqual({ workspace: OWNER_WS });
+    expect(after.agents.ownership).toBe("explicit");
+    expect(after.agents.defaults.systemAgent.agentId).toBe("main");
+    expect(p.pinned).toEqual({ ownerEntry: "main", ownership: true, systemAgent: "main" });
+    // The owner's entry is written before the role's: never a fleet without its owner.
+    expect(p.writes[0].path).toBe('agents.entries["main"]');
+    // Idempotent.
+    expect(plan(after).writes).toEqual([]);
+  });
+
+  it("on a roster that already names the owner: only the role's entry, nothing of the owner's rewritten", () => {
+    const before = {
+      agents: {
+        ownership: "explicit",
+        defaults: { systemAgent: { agentId: "work" } },
+        entries: { work: { workspace: "/w", skills: ["github"] }, "clawbox-role-travel-planner": { name: "Tia", workspace: "/t", skills: [] } },
+      },
+    };
+    const p = plan(before);
+    expect(p.writes).toEqual([{ path: 'agents.entries["clawbox-role-research"]', value: roleAgentEntry(HOME, role(), ["summarize"]) }]);
+    expect(p.pinned).toEqual({ ownerEntry: null, ownership: false, systemAgent: null });
+  });
+
+  it("pins the owner when the roster holds only roles and staff agents", () => {
+    const before = { agents: { entries: { "clawbox-role-travel-planner": { name: "Tia", workspace: "/t", skills: [] } } } };
+    const after = apply(before, plan(before).writes) as { agents: { entries: Record<string, unknown>; defaults: { systemAgent: { agentId: string } } } };
+    expect(after.agents.entries.main).toEqual({ workspace: OWNER_WS });
+    expect(after.agents.defaults.systemAgent.agentId).toBe("main");
+  });
+
+  it("appends to a legacy agents.list roster, every other entry as it is", () => {
+    const before = { agents: { list: [{ id: "main", workspace: "/m", default: true }, { id: "coder", workspace: "/c" }] } };
+    const p = plan(before);
+    expect(p.writes).toEqual([
+      { path: "agents.list", value: [...before.agents.list, { id: "clawbox-role-research", ...roleAgentEntry(HOME, role(), ["summarize"]) }] },
+      { path: "agents.defaults.systemAgent.agentId", value: "main" },
+    ]);
+    expect(plan(apply(before, p.writes)).writes).toEqual([]);
+  });
+
+  it("carries the staff MCP deny while a member of staff has a relay entry", () => {
+    const before = { agents: { entries: { main: { workspace: OWNER_WS, tools: { deny: ["cbstaff-*"] } } } }, mcp: { servers: { "cbstaff-1a2b3c4d-docs": {} } } };
+    const entry = (apply(before, plan(before).writes).agents as { entries: Record<string, { tools?: unknown }> }).entries["clawbox-role-research"];
+    expect(entry.tools).toEqual({ deny: ["cbstaff-*"] });
+  });
+});
+
+describe("planStaffRoster leaves clawbox-role-* entries alone", () => {
+  const roleEntry = roleAgentEntry(HOME, role(), ["summarize"]);
+  const otherRole = roleAgentEntry(HOME, role("travel-planner", "Tia"), []);
+
+  it("in the agents.entries shape, the switch on and off", () => {
+    const before = {
+      agents: {
+        ownership: "explicit",
+        defaults: { systemAgent: { agentId: "main" } },
+        entries: { main: { workspace: OWNER_WS }, "clawbox-role-research": roleEntry, "clawbox-role-travel-planner": otherRole },
+      },
+    };
+    const on = planStaffRoster(before, { staff: ["maria"], openclawHome: HOME, ownerWorkspace: OWNER_WS, marks: null });
+    expect(on.writes.some((w) => w.path.includes("clawbox-role-"))).toBe(false);
+    const withStaff = apply(before, on.writes) as { agents: { entries: Record<string, unknown> } };
+    expect(withStaff.agents.entries["clawbox-role-research"]).toEqual(roleEntry);
+    expect(withStaff.agents.entries["clawbox-staff-maria"]).toBeDefined();
+    // No owner entry re-pinned over the roster the roles made.
+    expect(withStaff.agents.entries.main).toEqual({ workspace: OWNER_WS });
+
+    const off = planStaffRoster(withStaff, { staff: [], openclawHome: HOME, ownerWorkspace: OWNER_WS, marks: on.marks });
+    const without = apply(withStaff, off.writes) as { agents: { entries: Record<string, unknown> } };
+    expect(off.writes.some((w) => w.path.includes("clawbox-role-"))).toBe(false);
+    expect(without.agents.entries).toEqual(before.agents.entries);
+  });
+
+  it("in the legacy agents.list shape", () => {
+    const before = {
+      agents: {
+        list: [{ id: "main", workspace: OWNER_WS }, { id: "clawbox-role-research", ...roleEntry }, { id: "clawbox-role-travel-planner", ...otherRole }],
+      },
+    };
+    const on = planStaffRoster(before, { staff: ["maria"], openclawHome: HOME, ownerWorkspace: OWNER_WS, marks: null });
+    const list = (apply(before, on.writes).agents as { list: Array<{ id: string }> }).list;
+    expect(list.slice(0, 3)).toEqual(before.agents.list);
+    expect(list.map((e) => e.id)).toEqual(["main", "clawbox-role-research", "clawbox-role-travel-planner", "clawbox-staff-maria"]);
+    const off = planStaffRoster(apply(before, on.writes), { staff: [], openclawHome: HOME, ownerWorkspace: OWNER_WS, marks: on.marks });
+    expect((apply(apply(before, on.writes), off.writes).agents as { list: unknown[] }).list).toEqual(before.agents.list);
+  });
+});
+
+describe("planRoleUninstall (the config edit when the gateway cannot be asked)", () => {
+  it("unsets only the role's entry", () => {
+    const config = { agents: { entries: { main: {}, "clawbox-role-research": {}, "clawbox-staff-maria": {} } } };
+    expect(planRoleUninstall(config, "clawbox-role-research")).toEqual([{ path: 'agents.entries["clawbox-role-research"]' }]);
+    expect(planRoleUninstall(config, "clawbox-role-absent")).toEqual([]);
+    expect(planRoleUninstall(config, "main")).toEqual([]);
+  });
+
+  it("rewrites a legacy list without the role's entry only", () => {
+    const config = { agents: { list: [{ id: "main" }, { id: "clawbox-role-research" }, { id: "coder" }] } };
+    expect(planRoleUninstall(config, "clawbox-role-research")).toEqual([{ path: "agents.list", value: [{ id: "main" }, { id: "coder" }] }]);
+  });
+});
+
+describe("install and uninstall on OpenClaw", () => {
+  const OWNER_FILES = { "USER.md": "# USER.md\n- **Name:** Alex\n", "SOUL.md": "the owner's soul\n", "MEMORY.md": "owner memory\n" };
+
+  beforeEach(() => {
+    state.home = fs.mkdtempSync(path.join(os.tmpdir(), "agent-roles-openclaw-"));
+    state.batches = [];
+    state.unsets = [];
+    state.rpc = [];
+    state.gatewayDown = false;
+    fs.mkdirSync(path.join(state.home, "workspace"), { recursive: true });
+    for (const [name, text] of Object.entries(OWNER_FILES)) fs.writeFileSync(path.join(state.home, "workspace", name), text);
+    // A box whose roster the staff switch made: the owner's agent, a member of staff, another role.
+    state.config = {
+      agents: {
+        ownership: "explicit",
+        defaults: { systemAgent: { agentId: "main" }, model: { primary: "clawai/flash" } },
+        entries: {
+          main: { workspace: path.join(state.home, "workspace") },
+          "clawbox-staff-maria": { name: "maria (staff)", workspace: "/s", skills: [] },
+          "clawbox-role-travel-planner": { name: "Tia", workspace: "/t", skills: [] },
+        },
+      },
+      skills: { entries: { summarize: { enabled: true } } },
+    };
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    fs.rmSync(state.home, { recursive: true, force: true });
+    vi.restoreAllMocks();
+  });
+
+  it("seeds the workspace, then writes the entry in one hot batch; nothing else changes", async () => {
+    const before = structuredClone(state.config);
+    const r = role();
+    await installRoleOnOpenclaw(r, NEEDS, ["summarize"]);
+    const ws = roleWorkspaceDir(state.home, "research");
+    expect(fs.statSync(ws).mode & 0o777).toBe(0o700);
+    expect(fs.readFileSync(path.join(ws, "USER.md"), "utf-8")).toBe(OWNER_FILES["USER.md"]);
+    expect(fs.readFileSync(path.join(ws, "IDENTITY.md"), "utf-8")).toContain("- **Name:** Rae");
+    const soul = fs.readFileSync(path.join(ws, "SOUL.md"), "utf-8");
+    expect(soul).toContain("You are Rae");
+    expect(soul).toContain("`arxiv`: not installed");
+    expect(soul).toContain("Connection google: not connected");
+    expect(fs.existsSync(path.join(ws, "MEMORY.md"))).toBe(false);
+    expect(state.batches).toHaveLength(1);
+    const after = state.config as { agents: { entries: Record<string, unknown> } };
+    expect(after.agents.entries["clawbox-role-research"]).toEqual({ name: "Rae", workspace: ws, skills: ["summarize"] });
+    const rest = { ...after.agents.entries };
+    delete rest["clawbox-role-research"];
+    expect({ ...state.config, agents: { ...(state.config.agents as object), entries: rest } }).toEqual(before);
+  });
+
+  it("uninstalls through the core's agents.delete and leaves the owner's agent and every other entry unchanged", async () => {
+    await installRoleOnOpenclaw(role(), NEEDS, ["summarize"]);
+    const ws = roleWorkspaceDir(state.home, "research");
+    fs.mkdirSync(path.join(state.home, "agents", "clawbox-role-research", "sessions"), { recursive: true });
+    fs.mkdirSync(path.join(state.home, "agents", "main", "sessions"), { recursive: true });
+    const beforeInstall = structuredClone(state.config) as { agents: { entries: Record<string, unknown> } };
+    delete beforeInstall.agents.entries["clawbox-role-research"];
+
+    await uninstallRoleFromOpenclaw("research");
+    expect(state.rpc).toEqual([["agents.delete", { agentId: "clawbox-role-research", deleteFiles: false }]]);
+    expect(state.unsets).toEqual([]);
+    expect(state.config).toEqual(beforeInstall);
+    expect(fs.existsSync(ws)).toBe(false);
+    expect(fs.existsSync(path.join(state.home, "agents", "clawbox-role-research"))).toBe(false);
+    // The owner's workspace and agent directory are untouched.
+    expect(fs.readFileSync(path.join(state.home, "workspace", "MEMORY.md"), "utf-8")).toBe(OWNER_FILES["MEMORY.md"]);
+    expect(fs.existsSync(path.join(state.home, "agents", "main", "sessions"))).toBe(true);
+  });
+
+  it("edits the config itself when the gateway cannot be asked", async () => {
+    await installRoleOnOpenclaw(role(), NEEDS, ["summarize"]);
+    state.gatewayDown = true;
+    await uninstallRoleFromOpenclaw("research");
+    expect(state.unsets).toEqual(['agents.entries["clawbox-role-research"]']);
+    const entries = (state.config.agents as { entries: Record<string, unknown> }).entries;
+    expect(Object.keys(entries).sort()).toEqual(["clawbox-role-travel-planner", "clawbox-staff-maria", "main"]);
+  });
+
+  it("pins the owner's agent on a box that had no roster, and keeps the pin after the uninstall", async () => {
+    state.config = { agents: { defaults: { model: { primary: "clawai/flash" } } } };
+    await installRoleOnOpenclaw(role(), NEEDS, ["summarize"]);
+    await uninstallRoleFromOpenclaw("research");
+    const agents = state.config.agents as { entries: Record<string, unknown>; ownership: string; defaults: { systemAgent: { agentId: string } } };
+    expect(agents.entries).toEqual({ main: { workspace: path.join(state.home, "workspace") } });
+    expect(agents.ownership).toBe("explicit");
+    expect(agents.defaults.systemAgent.agentId).toBe("main");
+  });
+});

@@ -1,0 +1,284 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * /setup-api/agent-roles, …/install, …/uninstall (TASK-3711): the owner's
+ * catalogue of ready agents on BOTH runtimes. Needs are computed on the
+ * active runtime and never promised; an install creates the agent with the
+ * installer of that runtime and records it; an uninstall removes it through
+ * the same installer and drops the record. Everyone but the owner is 403
+ * owner_only (never 401), and a write from another site 403 cross_origin.
+ */
+
+const box = vi.hoisted(() => ({
+  root: "",
+  store: {} as Record<string, unknown>,
+  harness: "openclaw" as "openclaw" | "hermes",
+  owner: true as boolean | null,
+  openclawAbsent: false,
+  hermesHome: "",
+  emailConfigured: true,
+}));
+const installOpenclaw = vi.hoisted(() => vi.fn());
+const uninstallOpenclaw = vi.hoisted(() => vi.fn());
+const installHermes = vi.hoisted(() => vi.fn());
+const uninstallHermes = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/config-store", () => ({
+  get: async (key: string) => structuredClone(box.store[key]),
+  set: async (key: string, value: unknown) => {
+    box.store[key] = structuredClone(value);
+  },
+  resolveConfigRoot: () => box.root,
+}));
+vi.mock("@/lib/owner-session", () => ({
+  personSession: async () => (box.owner === null ? null : { username: box.owner ? "owner" : "maria", isOwner: box.owner }),
+}));
+vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => box.harness }));
+vi.mock("@/lib/openclaw-config", () => ({ openclawIsAbsent: () => box.openclawAbsent }));
+vi.mock("@/lib/hermes-env", () => ({ hermesHome: () => box.hermesHome }));
+vi.mock("@/lib/openclaw-skill-info", () => ({
+  listSkills: async () => [
+    { name: "summarize", eligible: true },
+    { name: "himalaya", eligible: false },
+  ],
+}));
+vi.mock("@/lib/hermes-skills-server", () => ({
+  enumerateInstalledSkills: async () => [
+    { id: "himalaya", name: "himalaya", enabled: true, incompatible: false },
+    { id: "summarize", name: "summarize", enabled: false, incompatible: false },
+  ],
+}));
+vi.mock("@/lib/email-config", () => ({ getEmailCredentials: async () => (box.emailConfigured ? { address: "a@b.c" } : null) }));
+vi.mock("@/lib/agent-roles-openclaw", () => ({ installRoleOnOpenclaw: installOpenclaw, uninstallRoleFromOpenclaw: uninstallOpenclaw }));
+vi.mock("@/lib/agent-roles-hermes", () => ({ installRoleOnHermes: installHermes, uninstallRoleFromHermes: uninstallHermes }));
+
+import { GET } from "@/app/setup-api/agent-roles/route";
+import { POST as INSTALL } from "@/app/setup-api/agent-roles/install/route";
+import { POST as UNINSTALL } from "@/app/setup-api/agent-roles/uninstall/route";
+
+const ROLE = {
+  id: "customer-support",
+  version: 2,
+  name: "Customer support",
+  tagline: "Answers customers kindly.",
+  description: "Reads the support inbox and drafts replies.",
+  icon: "support_agent",
+  persona: { name: "Sam", instructions: "You are Sam." },
+  skills: [
+    { openclaw: "himalaya", hermes: "himalaya", why: "reads e-mail" },
+    { openclaw: "summarize", hermes: "summarize", why: "sums up threads", optional: true },
+  ],
+  connections: [
+    { id: "email", why: "the support inbox" },
+    { id: "shopify", why: "order lookups" },
+  ],
+  firstTask: "Summarise the newest support e-mails.",
+};
+
+function req(url: string, init: { method?: string; body?: unknown; origin?: string } = {}): Request {
+  return new Request(`http://clawbox.local${url}`, {
+    method: init.method ?? "GET",
+    headers: { "content-type": "application/json", host: "clawbox.local", ...(init.origin ? { origin: init.origin } : {}) },
+    ...(init.body !== undefined ? { body: typeof init.body === "string" ? init.body : JSON.stringify(init.body) } : {}),
+  });
+}
+
+const install = (body: unknown, origin?: string) => INSTALL(req("/setup-api/agent-roles/install", { method: "POST", body, origin }));
+const uninstall = (body: unknown, origin?: string) => UNINSTALL(req("/setup-api/agent-roles/uninstall", { method: "POST", body, origin }));
+
+beforeEach(() => {
+  box.root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-roles-routes-"));
+  box.hermesHome = path.join(box.root, "hermes-home");
+  fs.mkdirSync(box.hermesHome);
+  fs.mkdirSync(path.join(box.root, "config", "agent-roles"), { recursive: true });
+  fs.writeFileSync(path.join(box.root, "config", "agent-roles", "customer-support.json"), JSON.stringify(ROLE));
+  fs.writeFileSync(path.join(box.root, "config", "agent-roles", "broken.json"), "{");
+  box.store = {};
+  box.harness = "openclaw";
+  box.owner = true;
+  box.openclawAbsent = false;
+  box.emailConfigured = true;
+  for (const m of [installOpenclaw, uninstallOpenclaw, installHermes, uninstallHermes]) m.mockReset();
+  installOpenclaw.mockResolvedValue({ agentId: "clawbox-role-customer-support" });
+  installHermes.mockResolvedValue({ profile: "clawbox-role-customer-support", home: "/h" });
+  uninstallOpenclaw.mockResolvedValue(undefined);
+  uninstallHermes.mockResolvedValue(true);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  fs.rmSync(box.root, { recursive: true, force: true });
+  vi.restoreAllMocks();
+});
+
+describe("GET /setup-api/agent-roles", () => {
+  it("lists the valid roles with their agent id and needs on OpenClaw", async () => {
+    const res = await GET(req("/setup-api/agent-roles"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.runtime).toBe("openclaw");
+    expect(body.roles).toHaveLength(1);
+    expect(body.roles[0]).toMatchObject({ ...ROLE, agentId: "clawbox-role-customer-support", installed: false });
+    expect(body.roles[0].needs).toEqual({
+      // OpenClaw lists himalaya but cannot run it here: missing, never promised.
+      skills: [
+        { name: "himalaya", why: "reads e-mail", present: false, optional: false },
+        { name: "summarize", why: "sums up threads", present: true, optional: true },
+      ],
+      // shopify has no integration on the box: always missing.
+      connections: [
+        { id: "email", why: "the support inbox", connected: true },
+        { id: "shopify", why: "order lookups", connected: false },
+      ],
+    });
+  });
+
+  it("computes needs on Hermes when Hermes is the active runtime", async () => {
+    box.harness = "hermes";
+    box.emailConfigured = false;
+    const body = await (await GET(req("/setup-api/agent-roles"))).json();
+    expect(body.runtime).toBe("hermes");
+    expect(body.roles[0].needs.skills.map((s: { present: boolean }) => s.present)).toEqual([true, false]);
+    expect(body.roles[0].needs.connections[0].connected).toBe(false);
+  });
+
+  it.each([[false], [null]])("is the owner's only (%s): 403 owner_only, never 401", async (owner) => {
+    box.owner = owner;
+    const res = await GET(req("/setup-api/agent-roles"));
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ ok: false, code: "owner_only", retryable: false });
+  });
+});
+
+describe.each(["openclaw", "hermes"] as const)("install and uninstall on %s", (runtime) => {
+  const installer = () => (runtime === "openclaw" ? installOpenclaw : installHermes);
+  const remover = () => (runtime === "openclaw" ? uninstallOpenclaw : uninstallHermes);
+
+  beforeEach(() => {
+    box.harness = runtime;
+  });
+
+  it("installs with that runtime's installer, records it, and lists it installed", async () => {
+    const res = await install({ id: "customer-support" });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toMatchObject({ ok: true, id: "customer-support", agentId: "clawbox-role-customer-support" });
+    expect(body.needs.connections).toEqual([
+      { id: "email", why: "the support inbox", connected: true },
+      { id: "shopify", why: "order lookups", connected: false },
+    ]);
+    expect(installer()).toHaveBeenCalledTimes(1);
+    const [roleArg, needsArg, skillsArg] = installer().mock.calls[0];
+    expect(roleArg).toMatchObject({ id: "customer-support", persona: { name: "Sam" } });
+    expect(needsArg).toEqual(body.needs);
+    // Only the skills present on this runtime reach the agent.
+    expect(skillsArg).toEqual(runtime === "openclaw" ? ["summarize"] : ["himalaya"]);
+    expect((runtime === "openclaw" ? installHermes : installOpenclaw)).not.toHaveBeenCalled();
+    expect(box.store.agent_roles).toMatchObject({ "customer-support": { runtime, agentId: "clawbox-role-customer-support", version: 2 } });
+    const listed = await (await GET(req("/setup-api/agent-roles"))).json();
+    expect(listed.roles[0].installed).toBe(true);
+  });
+
+  it("uninstalls with that runtime's installer and drops the record", async () => {
+    await install({ id: "customer-support" });
+    const res = await uninstall({ id: "customer-support" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, id: "customer-support", removed: true });
+    expect(remover()).toHaveBeenCalledWith("customer-support");
+    expect(box.store.agent_roles).toEqual({});
+    expect((await uninstall({ id: "customer-support" })).status).toBe(409);
+  });
+
+  it("answers 503 runtime_unavailable when the runtime is not on the box", async () => {
+    if (runtime === "openclaw") box.openclawAbsent = true;
+    else fs.rmSync(box.hermesHome, { recursive: true });
+    const res = await install({ id: "customer-support" });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ ok: false, code: "runtime_unavailable", retryable: true });
+    expect(installer()).not.toHaveBeenCalled();
+  });
+
+  it("records nothing when the installer fails, and says it can be retried", async () => {
+    installer().mockRejectedValue(new Error("gateway refused"));
+    const res = await install({ id: "customer-support" });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ ok: false, code: "install_failed", retryable: true });
+    expect(box.store.agent_roles).toBeUndefined();
+  });
+
+  it("keeps the record when the removal fails, so it can be retried", async () => {
+    await install({ id: "customer-support" });
+    remover().mockRejectedValue(new Error("busy"));
+    const res = await uninstall({ id: "customer-support" });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ ok: false, code: "uninstall_failed", retryable: true });
+    expect(box.store.agent_roles).toMatchObject({ "customer-support": { runtime } });
+  });
+});
+
+describe("refusals", () => {
+  it.each([
+    [{ id: "../etc" }],
+    [{ id: "Customer" }],
+    [{}],
+    ["not json"],
+  ])("400 invalid_role_id for %j, before anything is touched", async (body) => {
+    for (const call of [install, uninstall]) {
+      const res = await call(body);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ ok: false, code: "invalid_role_id", retryable: false });
+    }
+    expect(installOpenclaw).not.toHaveBeenCalled();
+  });
+
+  it("404 unknown_role for a role with no file (or an invalid one)", async () => {
+    for (const id of ["no-such-role", "broken"]) {
+      expect((await install({ id })).status).toBe(404);
+      const res = await uninstall({ id });
+      expect(res.status).toBe(404);
+      expect((await res.json()).code).toBe("unknown_role");
+    }
+  });
+
+  it("409 not_installed for a known role that is not installed, also when it is installed on the other runtime", async () => {
+    expect((await uninstall({ id: "customer-support" })).status).toBe(409);
+    box.harness = "hermes";
+    await install({ id: "customer-support" });
+    box.harness = "openclaw";
+    const res = await uninstall({ id: "customer-support" });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ ok: false, code: "not_installed", retryable: false });
+    expect(uninstallOpenclaw).not.toHaveBeenCalled();
+  });
+
+  it("a recorded role whose file is gone can still be removed", async () => {
+    await install({ id: "customer-support" });
+    fs.rmSync(path.join(box.root, "config", "agent-roles", "customer-support.json"));
+    expect((await uninstall({ id: "customer-support" })).status).toBe(200);
+  });
+
+  it("403 owner_only for anyone but the owner, and 403 cross_origin for another site", async () => {
+    box.owner = false;
+    expect((await (await install({ id: "customer-support" })).json()).code).toBe("owner_only");
+    expect((await (await uninstall({ id: "customer-support" })).json()).code).toBe("owner_only");
+    box.owner = true;
+    const res = await install({ id: "customer-support" }, "https://evil.example");
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("cross_origin");
+    expect((await uninstall({ id: "customer-support" }, "https://evil.example")).status).toBe(403);
+    expect(installOpenclaw).not.toHaveBeenCalled();
+  });
+});
+
+describe("the route files", () => {
+  it("are dynamic and use no store guard", () => {
+    for (const file of ["route.ts", "install/route.ts", "uninstall/route.ts"]) {
+      const src = fs.readFileSync(path.join(process.cwd(), "src/app/setup-api/agent-roles", file), "utf-8");
+      expect(src).toMatch(/^export const dynamic = "force-dynamic";/m);
+      expect(src).not.toMatch(/openclawAppsGuard|hermesSkillsGuard/);
+    }
+  });
+});

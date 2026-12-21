@@ -59,6 +59,8 @@ import { isMediaOwnedBy, recordMediaOwner } from "@/lib/chat-media-owners";
 import { orgMemberStrictOf, readOrgMode } from "@/lib/org-mode-server";
 import { staffCommandRefusal, staffMessageVerdict } from "@/lib/org-staff-policy";
 import { ensureStaffHermesProfile, staffGuardLoaded, staffHermesProfilePaths, type StaffHermesProfile } from "@/lib/hermes-staff-profile";
+import { roleIdFromAgentId } from "@/lib/agent-roles";
+import { installedRoleHermesProfile, type RoleHermesProfile } from "@/lib/agent-roles-hermes";
 import { recordMemberReplyMedia } from "@/lib/chat-reply-media";
 import { personSession } from "@/lib/owner-session";
 import { sessionExpiredHeaders } from "@/lib/session-expiry";
@@ -1318,6 +1320,11 @@ export async function POST(request: Request) {
      * Stop reaches the box before the turn does (see `stopLiveTurns`).
      */
     turnId?: string;
+    /**
+     * An installed agent role's agent, `clawbox-role-<id>` (TASK-3711,
+     * src/lib/agent-roles.ts): the owner's turn runs on that role's profile.
+     */
+    agent?: unknown;
   };
   try {
     body = await request.json();
@@ -1328,6 +1335,30 @@ export async function POST(request: Request) {
   const message = typeof body.message === "string" ? body.message.trim() : "";
   if (!message) {
     return NextResponse.json({ error: "message is required" }, { status: 400 });
+  }
+
+  // ── An agent role's chat (TASK-3711) ──────────────────────────────────────
+  //
+  // The owner talks to an installed role: the turn runs on the role's own
+  // profile (src/lib/agent-roles-hermes.ts) — created AND resumed there, so
+  // the dashboard's profile check (src/lib/hermes-dashboard-turn.ts) holds —
+  // with the owner's tools, model and approvals. Only the owner's own browser
+  // may name one; a role that is not installed is refused before anything is
+  // recorded or run.
+  let role: RoleHermesProfile | null = null;
+  if (body.agent !== undefined && body.agent !== null && body.agent !== "") {
+    const roleId = roleIdFromAgentId(body.agent);
+    if (!roleId) {
+      return NextResponse.json({ error: "That is not an agent role.", code: "invalid_agent" }, { status: 400 });
+    }
+    if (!(await personSession(request))?.isOwner) {
+      return NextResponse.json({ error: "Only the owner of this ClawBox can chat with an agent role.", code: "owner_only" }, { status: 403 });
+    }
+    const { roleInstalledOn } = await import("@/lib/agent-roles-server");
+    role = (await roleInstalledOn(roleId, "hermes")) ? await installedRoleHermesProfile(roleId) : null;
+    if (!role) {
+      return NextResponse.json({ error: "That agent role is not installed on this ClawBox.", code: "role_not_installed" }, { status: 404 });
+    }
   }
 
   // ── A member of staff on an organisation box (TASK-2444, TASK-2445) ──────
@@ -1760,7 +1791,7 @@ export async function POST(request: Request) {
     if (imagePaths.length === 0 && documentPaths.length === 0 && isSlashCommandMessage(message) && !typedResetCommand(message)) {
       const ran = await runHermesSlashCommand({
         command: message.trim(),
-        ...(staff ? { profile: staff.profile } : {}),
+        ...(staff ? { profile: staff.profile } : role ? { profile: role.profile } : {}),
         ...(rawSessionId ? { sessionId: rawSessionId } : {}),
         ...(rawModel ? { model: rawModel } : {}),
         ...(wantsProvider ? { provider: rawProvider } : {}),
@@ -1867,7 +1898,7 @@ export async function POST(request: Request) {
           ...(reportedUserDefined === undefined ? {} : { providerIsUserDefined: reportedUserDefined }),
           ...(rawReasoning ? { reasoning: rawReasoning } : {}),
           ...(rawSessionId ? { sessionId: rawSessionId } : {}),
-          ...(staff ? { profile: staff.profile, cwd: staff.folder, denyApprovals: true } : {}),
+          ...(staff ? { profile: staff.profile, cwd: staff.folder, denyApprovals: true } : role ? { profile: role.profile } : {}),
           signal: live.signal,
           onOpenFailure: (failure) => {
             lastOpen.failure = failure;
@@ -1893,8 +1924,8 @@ export async function POST(request: Request) {
           + `its own model ${turn.model || "(unnamed)"} answers`);
       }
       // A member's session, record and billing rows are in their own
-      // profile's state.db: every read the turn makes opens that one.
-      return withHermesStateHome(staff?.home, () => (streamed
+      // profile's state.db (a role's in the role's): every read the turn makes opens that one.
+      return withHermesStateHome(staff?.home ?? role?.home, () => (streamed
         ? streamTurn(turn, rawSessionId, sessionKey, wantsProvider, live, listening)
         : settledTurnResponse(turn, rawSessionId, sessionKey, wantsProvider, live, listening)));
     };
@@ -1946,6 +1977,7 @@ export async function POST(request: Request) {
     // global `--profile`, ahead of the subcommand, where Hermes reads it before
     // anything else (hermes_cli/main.py).
     if (staff) args.unshift(`--profile=${staff.profile}`);
+    else if (role) args.unshift(`--profile=${role.profile}`);
     if (firstImage) args.push("--image", firstImage);
     // The creation flags below go on a NEW conversation only. From Hermes v0.22.4
     // `hermes chat` runs through the gateway, and a resume keeps the session's
@@ -2007,7 +2039,7 @@ export async function POST(request: Request) {
       // config.yaml's pairing, which is the same read the validation above makes
       // when it has a reason to: recorded too, because a blank under a reply the
       // box knows the model of is a false unknown, not modesty.
-      const answered = await withHermesStateHome(staff?.home, () => settleTurn(threaded, sessionKey, text, "", cliServed, live.startedAt));
+      const answered = await withHermesStateHome(staff?.home ?? role?.home, () => settleTurn(threaded, sessionKey, text, "", cliServed, live.startedAt));
       live.emit("done", answered);
       // The one-shot answer is held to the same rule as the stream: a session
       // that ran out while the CLI was answering is signed out rather than
