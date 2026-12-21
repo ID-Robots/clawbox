@@ -351,6 +351,20 @@ describe("the machine test", () => {
     expect(outcome.test).toMatchObject({ ok: false, reachable: true, installedClaude: false, failure: "install_failed" });
   });
 
+  it("says the second look's own failure after an install: a changed host key, not a failed installer", async () => {
+    remote.claude = null;
+    await addHost();
+    // The probe and the installer go through; the look after them meets another host key.
+    let sshCalls = 0;
+    proc.answer = (bin, argv) => bin === "ssh" && ++sshCalls === 3
+      ? { code: 255, stderr: "@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\nHost key verification failed.\n" }
+      : defaultAnswer(bin, argv);
+    const outcome = await lib.testMachine("build-pc");
+    expect(sshCalls).toBe(3);
+    expect(outcome.test).toMatchObject({ ok: false, reachable: false, installedClaude: false, failure: "host_key_changed" });
+    expect(outcome.message).toMatch(/no longer presents the host key/);
+  });
+
   it("counts git and node only when their version check exits 0", async () => {
     await addHost();
     await lib.testMachine("build-pc");

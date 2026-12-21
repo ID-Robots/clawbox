@@ -923,10 +923,10 @@ async function testSshMachine(machine: SshMachine): Promise<MachineTest> {
     const install = await runOverSsh(target, ["bash", "-lc", INSTALL_SCRIPT], INSTALL_TIMEOUT_MS);
     if (install.code === 0) {
       const again = await readFacts(target);
-      if (again.ok) {
-        facts = again.facts;
-        installedClaude = facts.claude !== null;
-      }
+      // The second look failed in its own right (the host key changed, the key refused): that is the answer.
+      if (!again.ok) return failedTest(again.failure);
+      facts = again.facts;
+      installedClaude = facts.claude !== null;
     }
   }
   const failure: MachineTestFailure | null = !facts.claude
