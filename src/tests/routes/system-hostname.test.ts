@@ -12,6 +12,7 @@ const setControlUiAllowedOriginsMock = vi.fn();
 const restartGatewayMock = vi.fn();
 const gatewayStartPhaseMock = vi.fn();
 const waitForGatewayStartMock = vi.fn();
+const gatewayStartBudgetMock = vi.fn();
 const getMock = vi.fn();
 const setMock = vi.fn();
 
@@ -45,6 +46,7 @@ vi.mock("@/lib/openclaw-config", () => ({
 // test host's own gateway must not decide which branch these cases take.
 vi.mock("@/lib/gateway-start-guard", () => ({
   GATEWAY_STOP_SETTLE_MS: 20_000,
+  gatewayStartBudgetMs: gatewayStartBudgetMock,
   gatewayStartPhase: gatewayStartPhaseMock,
   waitForGatewayStartBeforeStop: waitForGatewayStartMock,
 }));
@@ -80,6 +82,7 @@ beforeEach(() => {
   gatewayIsAbsentMock.mockReset().mockReturnValue(false);
   gatewayStartPhaseMock.mockReset().mockResolvedValue("idle");
   waitForGatewayStartMock.mockReset().mockResolvedValue("settled");
+  gatewayStartBudgetMock.mockReset().mockResolvedValue(600_000);
 });
 
 afterEach(async () => {
@@ -358,6 +361,73 @@ describe("/setup-api/system/hostname POST", () => {
       expect(restartGatewayMock).not.toHaveBeenCalled();
       settleStart();
       await vi.waitFor(() => expect(restartGatewayMock).toHaveBeenCalledWith({ awaitReady: false }));
+    });
+
+    // TASK-3790: a pre-start running a memory-index rebuild is let run up to
+    // 30 min by its unit; a fixed 600 s wait restarted the gateway inside it.
+    it("waits out a pre-start longer than 10 min that the unit's start budget allows, then restarts once", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        gatewayStartBudgetMock.mockResolvedValue(30 * 60_000);
+        // The route's look, then 12 min of 1 s polls in the pre-start, then starting.
+        const preStartPolls = 12 * 60;
+        let polls = 0;
+        gatewayStartPhaseMock.mockImplementation(async () => (polls++ <= preStartPolls ? "pre-start" : "starting"));
+        let pollsAtRestart = -1;
+        restartGatewayMock.mockImplementation(async () => { pollsAtRestart = polls; });
+        execFileMock.mockReturnValue({ stdout: "" });
+        getMock.mockResolvedValue("clawbox");
+        const mod = await import("@/app/setup-api/system/hostname/route");
+        const res = await mod.POST(makeRequest({ hostname: "kitchen" }));
+        expect(res.status).toBe(200);
+
+        // Past the old 600 s and still in the pre-start: no restart, not even the start's wait.
+        await vi.advanceTimersByTimeAsync(11 * 60_000);
+        expect(polls).toBeLessThanOrEqual(preStartPolls);
+        expect(waitForGatewayStartMock).not.toHaveBeenCalled();
+        expect(restartGatewayMock).not.toHaveBeenCalled();
+
+        // Once the pre-start is over: exactly one restart, and never another.
+        await vi.advanceTimersByTimeAsync(2 * 60_000);
+        expect(waitForGatewayStartMock).toHaveBeenCalledTimes(1);
+        expect(restartGatewayMock).toHaveBeenCalledTimes(1);
+        expect(restartGatewayMock).toHaveBeenCalledWith({ awaitReady: false });
+        expect(pollsAtRestart).toBeGreaterThan(preStartPolls);
+        await vi.advanceTimersByTimeAsync(30 * 60_000);
+        expect(restartGatewayMock).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("restarts once when a pre-start outlasts even the unit's start budget", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        gatewayStartBudgetMock.mockResolvedValue(2 * 60_000);
+        // A pre-start that never ends.
+        gatewayStartPhaseMock.mockResolvedValue("pre-start");
+        execFileMock.mockReturnValue({ stdout: "" });
+        getMock.mockResolvedValue("clawbox");
+        const mod = await import("@/app/setup-api/system/hostname/route");
+        const res = await mod.POST(makeRequest({ hostname: "kitchen" }));
+        expect(res.status).toBe(200);
+
+        // Inside the budget: still waiting on the pre-start.
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(waitForGatewayStartMock).not.toHaveBeenCalled();
+        expect(restartGatewayMock).not.toHaveBeenCalled();
+
+        // Once the budget runs out: the restart goes anyway, exactly once.
+        await vi.advanceTimersByTimeAsync(2 * 60_000);
+        expect(waitForGatewayStartMock).toHaveBeenCalledTimes(1);
+        expect(restartGatewayMock).toHaveBeenCalledTimes(1);
+        expect(restartGatewayMock).toHaveBeenCalledWith({ awaitReady: false });
+        await vi.advanceTimersByTimeAsync(30 * 60_000);
+        expect(waitForGatewayStartMock).toHaveBeenCalledTimes(1);
+        expect(restartGatewayMock).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("leaves the name to a restart in flight by then, and does not restart a second time", async () => {
