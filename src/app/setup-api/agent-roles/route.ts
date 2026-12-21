@@ -33,7 +33,7 @@ export async function GET(req: Request) {
     const listing: AgentRoleListing[] = roles.map((role) => ({
       ...role,
       agentId: roleAgentId(role.id),
-      installed: installed[role.id]?.runtime === runtime,
+      installed: Boolean(installed[role.id]?.[runtime]),
       needs: computeRoleNeeds(role, runtime, present, connected),
     }));
     return roleAnswer({ runtime, roles: listing });

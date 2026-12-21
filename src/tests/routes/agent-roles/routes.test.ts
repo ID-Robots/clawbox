@@ -187,7 +187,7 @@ describe.each(["openclaw", "hermes"] as const)("install and uninstall on %s", (r
     // Only the skills present on this runtime reach the agent.
     expect(skillsArg).toEqual(runtime === "openclaw" ? ["summarize"] : ["himalaya"]);
     expect((runtime === "openclaw" ? installHermes : installOpenclaw)).not.toHaveBeenCalled();
-    expect(box.store.agent_roles).toMatchObject({ "customer-support": { runtime, agentId: "clawbox-role-customer-support", version: 2 } });
+    expect(box.store.agent_roles).toMatchObject({ "customer-support": { [runtime]: { runtime, agentId: "clawbox-role-customer-support", version: 2 } } });
     const listed = await (await GET(req("/setup-api/agent-roles"))).json();
     expect(listed.roles[0].installed).toBe(true);
   });
@@ -225,7 +225,7 @@ describe.each(["openclaw", "hermes"] as const)("install and uninstall on %s", (r
     const res = await uninstall({ id: "customer-support" });
     expect(res.status).toBe(500);
     expect(await res.json()).toMatchObject({ ok: false, code: "uninstall_failed", retryable: true });
-    expect(box.store.agent_roles).toMatchObject({ "customer-support": { runtime } });
+    expect(box.store.agent_roles).toMatchObject({ "customer-support": { [runtime]: { runtime } } });
   });
 });
 
@@ -239,8 +239,58 @@ it("keeps the record and says nothing was removed when the Hermes remover left a
   expect(body).toMatchObject({ ok: false, code: "profile_conflict", retryable: false });
   expect(body.removed).toBeUndefined();
   expect(body.error).toContain("nothing was removed");
-  expect(box.store.agent_roles).toMatchObject({ "customer-support": { runtime: "hermes", agentId: "clawbox-role-customer-support" } });
+  expect(box.store.agent_roles).toMatchObject({ "customer-support": { hermes: { runtime: "hermes", agentId: "clawbox-role-customer-support" } } });
   expect((await (await GET(req("/setup-api/agent-roles"))).json()).roles[0].installed).toBe(true);
+});
+
+describe("a role on both runtimes of one box", () => {
+  const listedInstalled = async () => (await (await GET(req("/setup-api/agent-roles"))).json()).roles[0].installed;
+
+  it("installing on Hermes then OpenClaw keeps both records, and each runtime lists it installed", async () => {
+    box.harness = "hermes";
+    expect((await install({ id: "customer-support" })).status).toBe(200);
+    box.harness = "openclaw";
+    expect((await install({ id: "customer-support" })).status).toBe(200);
+    expect(box.store.agent_roles).toMatchObject({
+      "customer-support": {
+        hermes: { runtime: "hermes", agentId: "clawbox-role-customer-support" },
+        openclaw: { runtime: "openclaw", agentId: "clawbox-role-customer-support" },
+      },
+    });
+    expect(await listedInstalled()).toBe(true);
+    box.harness = "hermes";
+    expect(await listedInstalled()).toBe(true);
+  });
+
+  it("uninstalling on one runtime drops only that runtime's record; the other can still be removed", async () => {
+    box.harness = "openclaw";
+    await install({ id: "customer-support" });
+    box.harness = "hermes";
+    await install({ id: "customer-support" });
+    const res = await uninstall({ id: "customer-support" });
+    expect(await res.json()).toEqual({ ok: true, id: "customer-support", removed: true });
+    expect(uninstallHermes).toHaveBeenCalledWith("customer-support");
+    expect(box.store.agent_roles).toEqual({ "customer-support": { openclaw: expect.objectContaining({ runtime: "openclaw" }) } });
+    expect(await listedInstalled()).toBe(false);
+    box.harness = "openclaw";
+    expect(await listedInstalled()).toBe(true);
+    expect((await uninstall({ id: "customer-support" })).status).toBe(200);
+    expect(uninstallOpenclaw).toHaveBeenCalledWith("customer-support");
+    expect(box.store.agent_roles).toEqual({});
+  });
+
+  it("still reads the older one-record shape as installed on its runtime", async () => {
+    box.store.agent_roles = { "customer-support": { runtime: "hermes", agentId: "clawbox-role-customer-support", version: 1, installedAt: 1 } };
+    box.harness = "openclaw";
+    expect(await listedInstalled()).toBe(false);
+    await install({ id: "customer-support" });
+    expect(box.store.agent_roles).toMatchObject({ "customer-support": { hermes: { runtime: "hermes", version: 1 }, openclaw: { runtime: "openclaw", version: 2 } } });
+    box.store.agent_roles = { "customer-support": { runtime: "hermes", agentId: "clawbox-role-customer-support", version: 1, installedAt: 1 } };
+    box.harness = "hermes";
+    expect(await listedInstalled()).toBe(true);
+    expect((await uninstall({ id: "customer-support" })).status).toBe(200);
+    expect(box.store.agent_roles).toEqual({});
+  });
 });
 
 describe("refusals", () => {

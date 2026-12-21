@@ -14,8 +14,11 @@
  *     connection is connected when the box's own state says so (channels.md,
  *     email.md, google-connect.md). Ids the box has no integration for
  *     (shopify, …) always read missing. A probe that fails reads missing.
- *   * What is installed is recorded in the device store under `agent_roles`:
- *     `{ <roleId>: { runtime, agentId, version, installedAt } }`.
+ *   * What is installed is recorded in the device store under `agent_roles`,
+ *     per runtime, so a dual-runtime box keeps both:
+ *     `{ <roleId>: { openclaw?: rec, hermes?: rec } }`, rec `{ runtime,
+ *     agentId, version, installedAt }`. The older one-record shape
+ *     `{ <roleId>: rec }` still reads as that rec's runtime.
  */
 
 import fs from "fs";
@@ -47,7 +50,8 @@ export interface InstalledRoleRecord {
   installedAt: number;
 }
 
-export type InstalledRoles = Record<string, InstalledRoleRecord>;
+/** Per role id, the record of each runtime it is installed on. */
+export type InstalledRoles = Record<string, Partial<Record<AgentRoleRuntime, InstalledRoleRecord>>>;
 
 type Json = Record<string, unknown>;
 
@@ -131,15 +135,24 @@ function readRecord(raw: unknown): InstalledRoleRecord | null {
   };
 }
 
-/** The installed roles as recorded; entries with an id that is no role id are dropped. */
+/**
+ * The installed roles as recorded, per runtime; entries with an id that is no
+ * role id are dropped. An entry in the older one-record shape reads as
+ * installed on that record's runtime.
+ */
 export async function readInstalledRoles(): Promise<InstalledRoles> {
   const raw = await get(AGENT_ROLES_KEY);
   const out: InstalledRoles = Object.create(null);
   if (!isRecord(raw)) return out;
   for (const [id, value] of Object.entries(raw)) {
     const safe = safeRoleId(id);
-    const record = readRecord(value);
-    if (safe && record && record.agentId === roleAgentId(safe)) out[safe] = record;
+    if (!safe) continue;
+    const old = readRecord(value);
+    const records: Json = old ? { [old.runtime]: old } : isRecord(value) ? value : {};
+    for (const runtime of ["openclaw", "hermes"] as const) {
+      const record = readRecord(records[runtime]);
+      if (record?.runtime === runtime && record.agentId === roleAgentId(safe)) out[safe] = { ...out[safe], [runtime]: record };
+    }
   }
   return out;
 }
@@ -148,19 +161,22 @@ export async function readInstalledRoles(): Promise<InstalledRoles> {
 export async function roleInstalledOn(id: string, runtime: AgentRoleRuntime): Promise<boolean> {
   const safe = safeRoleId(id);
   if (!safe) return false;
-  return (await readInstalledRoles())[safe]?.runtime === runtime;
+  return Boolean((await readInstalledRoles())[safe]?.[runtime]);
 }
 
+/** Record `id` installed on `record.runtime`; its record on the other runtime stays. */
 export async function recordRoleInstalled(id: string, record: InstalledRoleRecord): Promise<void> {
   const all = await readInstalledRoles();
-  await set(AGENT_ROLES_KEY, { ...all, [id]: record });
+  await set(AGENT_ROLES_KEY, { ...all, [id]: { ...all[id], [record.runtime]: record } });
 }
 
-export async function recordRoleRemoved(id: string): Promise<void> {
+/** Drop `id`'s record on `runtime` only; its record on the other runtime stays. */
+export async function recordRoleRemoved(id: string, runtime: AgentRoleRuntime): Promise<void> {
   const all = await readInstalledRoles();
-  if (!(id in all)) return;
-  const rest: InstalledRoles = { ...all };
-  delete rest[id];
+  if (!all[id]?.[runtime]) return;
+  const rest: InstalledRoles = { ...all, [id]: { ...all[id] } };
+  delete rest[id][runtime];
+  if (Object.keys(rest[id]).length === 0) delete rest[id];
   await set(AGENT_ROLES_KEY, rest);
 }
 

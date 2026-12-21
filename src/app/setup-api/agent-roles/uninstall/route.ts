@@ -30,7 +30,7 @@ export async function POST(req: Request) {
   try {
     const { getActiveHarness } = await import("@/lib/harness");
     const active = await getActiveHarness();
-    if ((await readInstalledRoles())[id]?.runtime !== active) {
+    if (!(await readInstalledRoles())[id]?.[active]) {
       if (!(await findAgentRole(id))) return roleFailure(404, "unknown_role", "There is no agent role with that id on this ClawBox.", false);
       return roleFailure(409, "not_installed", "That agent role is not installed.", false);
     }
@@ -55,7 +55,7 @@ export async function POST(req: Request) {
           return roleFailure(409, "profile_conflict", "The role's Hermes profile could not be confirmed as made by ClawBox, so nothing was removed; it was left as it is.", false);
         }
       }
-      await recordRoleRemoved(id);
+      await recordRoleRemoved(id, runtime);
       return roleAnswer({ ok: true, id, removed: true });
     } catch (err) {
       console.error(`[agent-roles] could not uninstall ${id}:`, err instanceof Error ? err.message : err);
