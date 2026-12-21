@@ -108,8 +108,10 @@ describe("POST /setup-api/hermes/exec-approvals", () => {
 
     const answer = mirror.answerHermesExecApproval("r1", "approve");
     for (let i = 0; i < 5; i++) await Promise.resolve();
-    expect(await (await post(report)).json()).toEqual({ answers: [{ id: "r1", choice: "once" }] });
-    expect((await post({ origin: ORIGIN, rows: [], results: [{ id: "r1", resolved: true }] })).status).toBe(200);
+    const { answers } = await (await post(report)).json();
+    expect(answers).toEqual([{ id: "r1", choice: "once", attempt: expect.stringMatching(/^[a-f0-9]{16}$/) }]);
+    // What the plugin did comes back with the answer's attempt id and choice.
+    expect((await post({ origin: ORIGIN, rows: [], results: [{ ...answers[0], resolved: true }] })).status).toBe(200);
     expect(await answer).toEqual({ ok: true, already: false });
     expect(await mirror.listHermesExecApprovals()).toEqual([]);
   });

@@ -152,7 +152,7 @@ function hermesRow(id: string, command: string, ageMs: number) {
 }
 
 /** The Hermes plugin's report, sent the way it sends it; answers with what the owner told it to do. */
-async function pluginReport(rows: unknown[], results: unknown[] = []): Promise<Array<{ id: string; choice: string }>> {
+async function pluginReport(rows: unknown[], results: unknown[] = []): Promise<Array<{ id: string; choice: string; attempt: string }>> {
   const res = await hermesRoute.POST(
     new Request("http://localhost/setup-api/hermes/exec-approvals", {
       method: "POST",
@@ -162,11 +162,11 @@ async function pluginReport(rows: unknown[], results: unknown[] = []): Promise<A
     }),
   );
   expect(res.status).toBe(200);
-  return ((await res.json()) as { answers: Array<{ id: string; choice: string }> }).answers;
+  return ((await res.json()) as { answers: Array<{ id: string; choice: string; attempt: string }> }).answers;
 }
 
 /** The plugin's next reports, until one carries an answer the owner gave. */
-async function pluginTakesAnswer(rows: unknown[]): Promise<Array<{ id: string; choice: string }>> {
+async function pluginTakesAnswer(rows: unknown[]): Promise<Array<{ id: string; choice: string; attempt: string }>> {
   for (let i = 0; i < 50; i++) {
     await new Promise((r) => setTimeout(r, 5));
     const answers = await pluginReport(rows);
@@ -312,13 +312,16 @@ describe("approve and reject reach the owning source's decide path", () => {
     await pluginReport(rows);
 
     const approved = center.answerApproval("hermes-exec", "h-ok", "approve", OWNER);
-    expect(await pluginTakesAnswer(rows)).toEqual([{ id: "h-ok", choice: "once" }]);
-    await pluginReport([rows[1]], [{ id: "h-ok", resolved: true }]);
+    const [once] = await pluginTakesAnswer(rows);
+    expect(once).toEqual({ id: "h-ok", choice: "once", attempt: expect.stringMatching(/^[a-f0-9]{16}$/) });
+    // The plugin's result echoes the answer's attempt id and choice.
+    await pluginReport([rows[1]], [{ ...once, resolved: true }]);
     expect(await approved).toEqual({ ok: true, already: false });
 
     const rejected = center.answerApproval("hermes-exec", "h-no", "reject", OWNER);
-    expect(await pluginTakesAnswer([rows[1]])).toEqual([{ id: "h-no", choice: "deny" }]);
-    await pluginReport([], [{ id: "h-no", resolved: true }]);
+    const [deny] = await pluginTakesAnswer([rows[1]]);
+    expect(deny).toEqual({ id: "h-no", choice: "deny", attempt: expect.stringMatching(/^[a-f0-9]{16}$/) });
+    await pluginReport([], [{ ...deny, resolved: true }]);
     expect(await rejected).toEqual({ ok: true, already: false });
 
     expect((await center.listApprovals(OWNER)).approvals).toEqual([]);

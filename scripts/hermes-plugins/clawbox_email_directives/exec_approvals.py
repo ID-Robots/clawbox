@@ -24,7 +24,9 @@ does two things, nothing else:
     and is carried out with ``resolve_gateway_approval(session_key, choice,
     request_id=…)`` — the call ``/approve`` and ``/deny`` make
     (``gateway/slash_commands.py``), keyed on the exact request so it can never
-    answer the next one in the queue.
+    answer the next one in the queue. What it did goes back with the answer's
+    attempt id and choice, so a late result of an earlier answer can never
+    confirm a later, different one.
 
 ONLY ``once`` AND ``deny``. An approval from the view covers the one call it
 was asked about. ``session`` and ``always`` widen what later calls may do and
@@ -87,6 +89,10 @@ MAX_COMMAND = 8000
 
 #: ``_ApprovalEntry`` mints ``uuid4().hex``; anything else is not ours to answer.
 REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+#: The id ClawBox mints for each answer it hands out (``attempt`` in src/lib/hermes-approvals.ts).
+#: Echoed with the choice in the result, so ClawBox confirms only the answer that was carried out.
+ATTEMPT = re.compile(r"[a-f0-9]{1,64}")
 
 #: This process's mirror: the gateway and the dashboard never replace each other's rows.
 ORIGIN = uuid.uuid4().hex
@@ -195,15 +201,19 @@ def resolve(answers) -> list[dict]:
     for answer in answers[:MAX_ROWS]:
         if not isinstance(answer, dict):
             continue
-        request_id, choice = answer.get("id"), answer.get("choice")
+        request_id, choice, attempt = answer.get("id"), answer.get("choice"), answer.get("attempt")
         if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
+            continue
+        # An answer ClawBox could not tell apart from another one to the same request is never carried out.
+        if not isinstance(attempt, str) or not ATTEMPT.fullmatch(attempt):
             continue
         key, data = where.get(request_id, (None, None))
         resolved = False
-        if key and choice in CHOICES and (choice == "deny" or _complete(data)):
+        if key and isinstance(choice, str) and choice in CHOICES and (choice == "deny" or _complete(data)):
             resolved = gate.resolve_gateway_approval(key, choice, request_id=request_id) > 0
             logger.info("clawbox_email_directives: the owner answered approval %s with %s from the Approvals view (resolved=%s)", request_id, choice, resolved)
-        results.append({"id": request_id, "resolved": resolved})
+        # Which answer this was: kept with the result, also when it is sent again.
+        results.append({"id": request_id, "resolved": resolved, "attempt": attempt, "choice": choice if isinstance(choice, str) and choice in CHOICES else None})
     return results
 
 

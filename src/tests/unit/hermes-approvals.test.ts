@@ -42,6 +42,14 @@ function row(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** The attempt id ClawBox mints for each answer it hands out. */
+const ATTEMPT = expect.stringMatching(/^[a-f0-9]{16}$/);
+
+/** What the plugin says back for the answers a report handed it: each with its attempt and choice echoed. */
+function carriedOut(handed: ReturnType<typeof reportHermesExecApprovals>, resolved = true) {
+  return (handed?.answers ?? []).map((a) => ({ ...a, resolved }));
+}
+
 /** Let the adapter's awaits (harness read) run, so its answer is waiting for the plugin. */
 async function settle() {
   for (let i = 0; i < 5; i++) await Promise.resolve();
@@ -142,20 +150,20 @@ describe("answerHermesExecApproval", () => {
     // The plugin's next report picks the answer up …
     const handed = reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
     // … carries it out with Hermes' resolve, and says so with the next one.
-    reportHermesExecApprovals({ origin: GATEWAY, rows: [], results: [{ id: REQ, resolved: true }] });
+    reportHermesExecApprovals({ origin: GATEWAY, rows: [], results: carriedOut(handed) });
     return { handed, result: await answer };
   }
 
   it("approve is Hermes' `once`", async () => {
     const { handed, result } = await answerThroughPlugin("approve");
-    expect(handed).toEqual({ answers: [{ id: REQ, choice: "once" }] });
+    expect(handed).toEqual({ answers: [{ id: REQ, choice: "once", attempt: ATTEMPT }] });
     expect(result).toEqual({ ok: true, already: false });
     expect(await listHermesExecApprovals()).toEqual([]);
   });
 
   it("reject is Hermes' `deny`", async () => {
     const { handed, result } = await answerThroughPlugin("reject");
-    expect(handed).toEqual({ answers: [{ id: REQ, choice: "deny" }] });
+    expect(handed).toEqual({ answers: [{ id: REQ, choice: "deny", attempt: ATTEMPT }] });
     expect(result).toEqual({ ok: true, already: false });
   });
 
@@ -175,8 +183,9 @@ describe("answerHermesExecApproval", () => {
     expect(reportHermesExecApprovals({ origin: GATEWAY, rows: [cut] })).toEqual({ answers: [] });
     const answer = answerHermesExecApproval(REQ, "reject");
     await settle();
-    expect(reportHermesExecApprovals({ origin: GATEWAY, rows: [cut] })).toEqual({ answers: [{ id: REQ, choice: "deny" }] });
-    reportHermesExecApprovals({ origin: GATEWAY, rows: [], results: [{ id: REQ, resolved: true }] });
+    const handed = reportHermesExecApprovals({ origin: GATEWAY, rows: [cut] });
+    expect(handed).toEqual({ answers: [{ id: REQ, choice: "deny", attempt: ATTEMPT }] });
+    reportHermesExecApprovals({ origin: GATEWAY, rows: [], results: carriedOut(handed) });
     expect(await answer).toEqual({ ok: true, already: false });
   });
 
@@ -195,8 +204,8 @@ describe("answerHermesExecApproval", () => {
     reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
     const answer = answerHermesExecApproval(REQ, "reject");
     await settle();
-    reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
-    reportHermesExecApprovals({ origin: GATEWAY, rows: [], results: [{ id: REQ, resolved: false }] });
+    const handed = reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
+    reportHermesExecApprovals({ origin: GATEWAY, rows: [], results: carriedOut(handed, false) });
     expect(await answer).toEqual({ ok: true, already: true });
   });
 
@@ -216,8 +225,9 @@ describe("answerHermesExecApproval", () => {
     const answer = answerHermesExecApproval(REQ, "approve");
     await settle();
     expect(reportHermesExecApprovals({ origin: DASHBOARD, rows: [row({ id: "other" })] })).toEqual({ answers: [] });
-    expect(reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] })).toEqual({ answers: [{ id: REQ, choice: "once" }] });
-    reportHermesExecApprovals({ origin: GATEWAY, rows: [], results: [{ id: REQ, resolved: true }] });
+    const handed = reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
+    expect(handed).toEqual({ answers: [{ id: REQ, choice: "once", attempt: ATTEMPT }] });
+    reportHermesExecApprovals({ origin: GATEWAY, rows: [], results: carriedOut(handed) });
     expect(await answer).toEqual({ ok: true, already: false });
   });
 
@@ -243,6 +253,68 @@ describe("answerHermesExecApproval", () => {
     expect(await second).toMatchObject({ ok: false, status: 504, code: "hermes_no_answer" });
     // Still pending in Hermes, so still listed.
     expect((await listHermesExecApprovals()).map((r) => r.id)).toEqual([REQ]);
+  });
+
+  it("a late result of an earlier Approve never confirms a later Reject of the same request", async () => {
+    vi.useFakeTimers();
+    reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
+    const approve = answerHermesExecApproval(REQ, "approve");
+    await settle();
+    // The plugin takes the Approve and carries it out, but its report saying so does not get through.
+    const handedApprove = reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
+    await vi.advanceTimersByTimeAsync(HERMES_ANSWER_TIMEOUT_MS + 1);
+    expect(await approve).toMatchObject({ ok: false, status: 504 });
+
+    // The owner rejects it; the plugin takes the Reject too …
+    const reject = answerHermesExecApproval(REQ, "reject");
+    await settle();
+    const handedReject = reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
+    expect(handedReject).toEqual({ answers: [{ id: REQ, choice: "deny", attempt: ATTEMPT }] });
+    expect(handedReject!.answers[0].attempt).not.toBe(handedApprove!.answers[0].attempt);
+    // … and resends the Approve's result beside the Reject's (Hermes no longer held the request).
+    reportHermesExecApprovals({ origin: GATEWAY, rows: [], results: [...carriedOut(handedApprove), ...carriedOut(handedReject, false)] });
+    expect(await reject).toEqual({ ok: false, status: 409, code: "hermes_answer_conflict", error: expect.stringContaining("Check the list again") });
+    expect(await listHermesExecApprovals()).toEqual([]);
+  });
+
+  it("a stale result that arrives before the plugin took the later answer refuses it, and it is never handed out", async () => {
+    vi.useFakeTimers();
+    reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
+    const approve = answerHermesExecApproval(REQ, "approve");
+    await settle();
+    const handedApprove = reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
+    await vi.advanceTimersByTimeAsync(HERMES_ANSWER_TIMEOUT_MS + 1);
+    await approve;
+    const reject = answerHermesExecApproval(REQ, "reject");
+    await settle();
+    expect(reportHermesExecApprovals({ origin: GATEWAY, rows: [], results: carriedOut(handedApprove) })).toEqual({ answers: [] });
+    expect(await reject).toMatchObject({ ok: false, status: 409, code: "hermes_answer_conflict" });
+  });
+
+  it("confirms an answer only with its own attempt id and choice", async () => {
+    reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
+    const answer = answerHermesExecApproval(REQ, "reject");
+    await settle();
+    const handed = reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
+    const [mine] = carriedOut(handed, false);
+    // Another attempt's, a result without one (an older plugin), or the other choice: none settles it while it did nothing …
+    reportHermesExecApprovals({
+      origin: GATEWAY,
+      rows: [row()],
+      results: [{ ...mine, attempt: "f".repeat(16) }, { id: REQ, resolved: false }, { ...mine, choice: "once" }],
+    });
+    // … and the answer is still waiting for its own result, which confirms it.
+    reportHermesExecApprovals({ origin: GATEWAY, rows: [], results: [{ ...mine, resolved: true }] });
+    expect(await answer).toEqual({ ok: true, already: false });
+  });
+
+  it("a resolved result naming the other choice is a conflict, never this answer's confirmation", async () => {
+    reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
+    const answer = answerHermesExecApproval(REQ, "reject");
+    await settle();
+    const handed = reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
+    reportHermesExecApprovals({ origin: GATEWAY, rows: [], results: carriedOut(handed).map((r) => ({ ...r, choice: "once" })) });
+    expect(await answer).toMatchObject({ ok: false, status: 409, code: "hermes_answer_conflict" });
   });
 });
 
@@ -310,22 +382,26 @@ d("exec_approvals.py (the Hermes plugin)", () => {
     const out = plugin<{ results: unknown; calls: unknown; left: unknown }>(
       [
         "results = x.resolve([",
-        "    {'id': 'r1', 'choice': 'always'}, {'id': 'r1', 'choice': 'session'},",
-        "    {'id': 'gone', 'choice': 'once'}, {'id': 'r1', 'choice': 'once'}, {'id': 'r2', 'choice': 'deny'},",
-        "    {'id': 'r3', 'choice': 'once'}, {'id': 'r3', 'choice': 'deny'},",
+        "    {'id': 'r1', 'choice': 'always', 'attempt': 'a1'}, {'id': 'r1', 'choice': 'session', 'attempt': 'a2'},",
+        "    {'id': 'gone', 'choice': 'once', 'attempt': 'a3'}, {'id': 'r1', 'choice': 'once'}, {'id': 'r1', 'choice': 'once', 'attempt': 'not hex'},",
+        "    {'id': 'r1', 'choice': 'once', 'attempt': 'a4'}, {'id': 'r2', 'choice': ['deny'], 'attempt': 'a8'}, {'id': 'r2', 'choice': 'deny', 'attempt': 'a5'},",
+        "    {'id': 'r3', 'choice': 'once', 'attempt': 'a6'}, {'id': 'r3', 'choice': 'deny', 'attempt': 'a7'},",
         "])",
         "print(json.dumps({'results': results, 'calls': calls, 'left': gate.pending_gateway_approval_count()}))",
       ].join("\n"),
     );
+    // Each result names the answer it is about (attempt and choice); an answer without a usable attempt is not carried out.
     expect(out.results).toEqual([
-      { id: "r1", resolved: false },
-      { id: "r1", resolved: false },
-      { id: "gone", resolved: false },
-      { id: "r1", resolved: true },
-      { id: "r2", resolved: true },
+      { id: "r1", resolved: false, attempt: "a1", choice: null },
+      { id: "r1", resolved: false, attempt: "a2", choice: null },
+      { id: "gone", resolved: false, attempt: "a3", choice: "once" },
+      { id: "r1", resolved: true, attempt: "a4", choice: "once" },
+      // A choice that is not a word is never carried out, and the answers after it still are.
+      { id: "r2", resolved: false, attempt: "a8", choice: null },
+      { id: "r2", resolved: true, attempt: "a5", choice: "deny" },
       // A command the view could not show whole is never approved from it; a deny still goes through.
-      { id: "r3", resolved: false },
-      { id: "r3", resolved: true },
+      { id: "r3", resolved: false, attempt: "a6", choice: "once" },
+      { id: "r3", resolved: true, attempt: "a7", choice: "deny" },
     ]);
     expect(out.calls).toEqual([
       ["agent:main:telegram:dm:42", "once", "r1"],
@@ -397,6 +473,37 @@ d("exec_approvals.py (the Hermes plugin)", () => {
     // 1: the owner's answer comes back and is carried out; 2: saying so fails
     // (ClawBox restarting); 3: the next round still says so.
     expect(out.reports).toEqual([[], [{ id: "r1", resolved: true }], [{ id: "r1", resolved: true }]]);
+  });
+
+  it("resends an Approve's result with its attempt and choice, so a later Reject's own result is told apart", () => {
+    const out = plugin<{ reports: unknown[]; calls: unknown }>(
+      [
+        "class Stop(BaseException): pass",
+        "replies = [[{'id': 'r1', 'choice': 'once', 'attempt': 'aa'}], None, [{'id': 'r1', 'choice': 'deny', 'attempt': 'bb'}], []]",
+        "reports = []",
+        "def report(rows, results):",
+        "    reports.append(list(results))",
+        "    if len(reports) > 8: raise Stop()",
+        "    return replies.pop(0)",
+        "x.report = report",
+        "x.snapshot = lambda now: [{'id': 'r9'}]",
+        "def wait(timeout=None):",
+        "    if not replies: raise Stop()",
+        "    return False",
+        "x._wake.wait = wait",
+        "try:",
+        "    x._run()",
+        "except Stop:",
+        "    pass",
+        "print(json.dumps({'reports': reports, 'calls': calls}))",
+      ].join("\n"),
+    );
+    const approved = { id: "r1", resolved: true, attempt: "aa", choice: "once" };
+    // 1: the Approve comes back and is carried out; 2: saying so fails; 3: it is
+    // said again, beside the Reject handed out meanwhile; 4: the Reject found
+    // nothing to resolve, and says so under its own attempt.
+    expect(out.reports).toEqual([[], [approved], [approved], [{ id: "r1", resolved: false, attempt: "bb", choice: "deny" }]]);
+    expect(out.calls).toEqual([["agent:main:telegram:dm:42", "once", "r1"]]);
   });
 
   it("reports nothing once the queue is empty, and forgets what it saw", () => {

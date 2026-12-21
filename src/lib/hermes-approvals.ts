@@ -141,11 +141,23 @@ interface Report {
 interface PendingAnswer {
   origin: string;
   choice: "once" | "deny";
+  /**
+   * Minted for this answer and handed out with it; the plugin echoes it, with
+   * the choice, in what it says Hermes did. Only a result carrying both
+   * confirms this answer: a late result of an earlier answer to the same
+   * request never does.
+   */
+  attempt: string;
   taken: boolean;
-  /** Hermes' resolve said whether it found the request; null: the answer timed out untaken. */
-  done: Promise<boolean | null>;
-  finish: (resolved: boolean | null) => void;
+  /**
+   * Hermes' resolve said whether it found the request; null: the answer timed
+   * out; "conflict": an earlier answer to the request, not this one, resolved it.
+   */
+  done: Promise<Settled>;
+  finish: (resolved: Settled) => void;
 }
+
+type Settled = boolean | null | "conflict";
 
 interface MirrorState {
   reports: Map<string, Report>;
@@ -208,7 +220,7 @@ function parseRow(value: unknown): ReportedRow | null {
 export function reportHermesExecApprovals(
   body: unknown,
   now = Date.now(),
-): { answers: Array<{ id: string; choice: "once" | "deny" }> } | null {
+): { answers: Array<{ id: string; choice: "once" | "deny"; attempt: string }> } | null {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const { origin, rows, results } = body as Record<string, unknown>;
   if (typeof origin !== "string" || !ORIGIN_RE.test(origin) || !Array.isArray(rows)) return null;
@@ -217,9 +229,19 @@ export function reportHermesExecApprovals(
   // What the answers it took did — before the rows, which no longer hold them.
   for (const result of Array.isArray(results) ? results.slice(0, MAX_ROWS) : []) {
     if (!result || typeof result !== "object") continue;
-    const { id, resolved } = result as Record<string, unknown>;
+    const { id, resolved, attempt, choice } = result as Record<string, unknown>;
     const pending = typeof id === "string" ? s.answers.get(id) : undefined;
     if (!pending || pending.origin !== origin) continue;
+    if (attempt !== pending.attempt || choice !== pending.choice) {
+      // What an earlier answer to this request did (one this server stopped
+      // waiting for, resent by the plugin): never this answer's confirmation.
+      // Had it resolved the request, Hermes holds that answer, not this one.
+      if (resolved === true) {
+        s.answers.delete(id as string);
+        pending.finish("conflict");
+      }
+      continue;
+    }
     s.answers.delete(id as string);
     pending.finish(resolved === true);
   }
@@ -244,11 +266,11 @@ export function reportHermesExecApprovals(
     }
   }
 
-  const answers: Array<{ id: string; choice: "once" | "deny" }> = [];
+  const answers: Array<{ id: string; choice: "once" | "deny"; attempt: string }> = [];
   for (const [id, pending] of s.answers) {
     if (pending.origin !== origin || pending.taken) continue;
     pending.taken = true;
-    answers.push({ id, choice: pending.choice });
+    answers.push({ id, choice: pending.choice, attempt: pending.attempt });
   }
   return { answers };
 }
@@ -330,14 +352,16 @@ export async function answerHermesExecApproval(id: string, choice: ApprovalChoic
     // Someone answered it a moment ago: theirs is the answer, this one changes
     // nothing — unless theirs never reached Hermes, which is no answer at all.
     const settled = await withTimeout(earlier.done, HERMES_ANSWER_TIMEOUT_MS);
+    if (settled === "conflict") return CONFLICT();
     return settled === null ? NO_ANSWER() : { ok: true, already: true };
   }
 
-  let finish: (resolved: boolean | null) => void = () => {};
-  const done = new Promise<boolean | null>((resolve) => {
+  let finish: (resolved: Settled) => void = () => {};
+  const done = new Promise<Settled>((resolve) => {
     finish = resolve;
   });
-  const pending: PendingAnswer = { origin: row.origin, choice: hermesChoice, taken: false, done, finish };
+  const attempt = crypto.randomBytes(8).toString("hex");
+  const pending: PendingAnswer = { origin: row.origin, choice: hermesChoice, attempt, taken: false, done, finish };
   s.answers.set(id, pending);
 
   const resolved = await withTimeout(done, HERMES_ANSWER_TIMEOUT_MS);
@@ -347,6 +371,7 @@ export async function answerHermesExecApproval(id: string, choice: ApprovalChoic
     pending.finish(null);
     return NO_ANSWER();
   }
+  if (resolved === "conflict") return CONFLICT();
   if (resolved) {
     // Gone from Hermes' queue: off the list now, not at the plugin's next report.
     const report = s.reports.get(row.origin);
@@ -361,6 +386,16 @@ function NO_ANSWER(): ApprovalAnswer {
     status: 504,
     code: "hermes_no_answer",
     error: "Hermes did not take the answer in time. Try again, or answer it in the chat that asked.",
+  };
+}
+
+/** An earlier answer to the request reached Hermes, not this one: whichever it was, this one did not decide it. */
+function CONFLICT(): ApprovalAnswer {
+  return {
+    ok: false,
+    status: 409,
+    code: "hermes_answer_conflict",
+    error: "An earlier answer to this approval reached Hermes first, so this one was not carried out. Check the list again.",
   };
 }
 
