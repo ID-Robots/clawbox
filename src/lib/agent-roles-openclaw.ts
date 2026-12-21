@@ -8,7 +8,8 @@
  *     skills }` — the persona's name, `<OpenClaw home>/roles/<id>` (under the
  *     state directory, outside the Files carve-out), and the role's skills the
  *     box HAS (a per-agent skill allow-list; a missing one is named in SOUL.md
- *     instead). A legacy `agents.list` roster gets the entry appended instead.
+ *     instead). A legacy `agents.list` roster gets the entry appended instead
+ *     (and the owner's entry first, in the same write, when it has none).
  *     While any member of staff holds an MCP relay entry the role's entry
  *     carries the same `cbstaff-*` deny every owner agent carries.
  *   * The roster: a second agent makes a fleet, and the core then routes
@@ -180,6 +181,12 @@ export function planRoleInstall(config: unknown, input: RoleInstallInput): RoleI
       return item;
     });
     if (!found) next.push({ id: agentId, ...entry });
+    if (ownerIds(view).length === 0) {
+      // The roster did not name the owner's agent: pinned first in the same
+      // write, or the role would be the roster's only agent and so its default.
+      next.unshift({ id: owner, workspace: input.ownerWorkspace, ...(entry.tools ? { tools: entry.tools } : {}) });
+      pinned.ownerEntry = owner;
+    }
     if (!isDeepStrictEqual(next, list)) writes.push({ path: "agents.list", value: next });
   } else {
     if (!isDeepStrictEqual(view.entryOf(agentId), entry)) writes.push({ path: entryPath(agentId), value: entry });
@@ -343,7 +350,11 @@ export async function installRoleOnOpenclaw(role: AgentRole, needs: AgentRoleNee
   if (!rosterHolds(config, agentId)) {
     const isRoleWrite = (w: RoleRosterWrite) => w.path === entryPath(agentId) || w.path === "agents.list";
     // The pins first: the core never holds a fleet whose owner it was not told.
-    await setBatch(plan.writes.filter((w) => !isRoleWrite(w)));
+    // A legacy list's owner entry is one of them: that list, without the role.
+    const pins = plan.writes.filter((w) => !isRoleWrite(w));
+    const list = plan.pinned.ownerEntry ? plan.writes.find((w) => w.path === "agents.list") : undefined;
+    if (list) pins.unshift({ path: "agents.list", value: (list.value as unknown[]).filter((e) => !(isRecord(e) && e.id === agentId)) });
+    await setBatch(pins);
     writes = plan.writes.filter(isRoleWrite);
     created = await createAgentThroughGateway(agentId, role.persona.name, workspace);
   }

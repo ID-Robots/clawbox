@@ -2266,9 +2266,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // answered (or when it cannot: not the owner, an older build) — and then no
   // tab is ever said to have lost its role.
   const [installedRoles, setInstalledRoles] = useState<Array<{ id: string; agentId: string; name: string; firstTask: string; icon: string }> | null>(null)
+  // Reads overlap (mount, the change event, a role chat, the menu): only the newest one's answer is kept.
+  const rolesReadSeqRef = useRef(0)
   const loadRoles = useCallback(async () => {
+    const seq = ++rolesReadSeqRef.current
     const listed = await readAgentRoles()
-    if (listed) setInstalledRoles(listed.filter(r => r.installed).map(r => ({ id: r.id, agentId: r.agentId, name: r.name, firstTask: r.firstTask, icon: r.icon })))
+    if (listed && seq === rolesReadSeqRef.current) setInstalledRoles(listed.filter(r => r.installed).map(r => ({ id: r.id, agentId: r.agentId, name: r.name, firstTask: r.firstTask, icon: r.icon })))
   }, [])
   useEffect(() => {
     void loadRoles()
@@ -4839,16 +4842,19 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       if (roleMenuRef.current && e.target instanceof Node && roleMenuRef.current.contains(e.target)) return
       setRoleMenuOpen(false)
     }
+    // At the document's capture phase, and stopped there: the chat's own
+    // Escape (on window) must not close the whole chat with the menu.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
+      e.stopPropagation()
       setRoleMenuOpen(false)
       roleMenuRef.current?.querySelector<HTMLButtonElement>('[data-testid="chat-new-tab-roles"]')?.focus()
     }
     document.addEventListener('pointerdown', onDown)
-    document.addEventListener('keydown', onKey)
+    document.addEventListener('keydown', onKey, true)
     return () => {
       document.removeEventListener('pointerdown', onDown)
-      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('keydown', onKey, true)
     }
   }, [roleMenuOpen, loadRoles])
 
@@ -9297,7 +9303,6 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               onPointerDown={stopHeaderDrag}
               onClick={() => setRoleMenuOpen(open => !open)}
               disabled={status !== 'connected'}
-              aria-haspopup="menu"
               aria-expanded={roleMenuOpen}
               title={t('agentRoles.chatMenu')}
               aria-label={t('agentRoles.chatMenu')}
@@ -9316,7 +9321,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             </button>
             {roleMenuOpen && (
               <div
-                role="menu"
+                role="group"
                 aria-label={t('agentRoles.chatMenu')}
                 data-testid="chat-role-menu"
                 onPointerDown={stopHeaderDrag}
@@ -9331,7 +9336,6 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                   <button
                     key={role.id}
                     type="button"
-                    role="menuitem"
                     data-testid={`chat-role-${role.id}`}
                     onClick={() => { setRoleMenuOpen(false); void openRoleChat(roleChatDetail(role)) }}
                     style={{

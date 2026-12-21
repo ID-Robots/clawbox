@@ -1539,7 +1539,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "agentRoles.uninstalling": "Uninstalling…",
     "agentRoles.chat": "Chat",
     "agentRoles.chatWith": "Chat with {name}",
-    "agentRoles.chatElsewhere": "Open the chat on the ClawBox desktop (clawbox.local) to talk to {name}.",
+    "agentRoles.chatElsewhere": "Open the chat on the ClawBox desktop ({address}) to talk to {name}.",
     "agentRoles.back": "All agent roles",
     "agentRoles.loading": "Loading agent roles…",
     "agentRoles.loadError": "The agent roles could not be read.",

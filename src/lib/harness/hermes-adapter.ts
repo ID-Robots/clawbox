@@ -850,8 +850,14 @@ export class HermesAdapter implements HarnessAdapter {
   async conversationSize(sessionKey: string): Promise<ConversationSize | null> {
     const sessionId = this.sessions.get(sessionKey);
     if (!sessionId) return null;
+    // A role tab's session is in the role's profile (TASK-3711): the route measures it there.
+    const ctx = this.context();
+    const agent = ctx.sessionKey === sessionKey ? ctx.agent : undefined;
     try {
-      const res = await this.fetchImpl(`${SIZE_ROUTE}?sessionId=${encodeURIComponent(sessionId)}`, { cache: "no-store" });
+      const res = await this.fetchImpl(
+        `${SIZE_ROUTE}?sessionId=${encodeURIComponent(sessionId)}${agent ? `&agent=${encodeURIComponent(agent)}` : ""}`,
+        { cache: "no-store" },
+      );
       if (!res.ok) return null;
       const data = await readJsonBody(res);
       const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
@@ -872,12 +878,15 @@ export class HermesAdapter implements HarnessAdapter {
   async compactConversation(sessionKey: string): Promise<{ tokensBefore?: number; tokensAfter?: number }> {
     const sessionId = this.sessions.get(sessionKey);
     if (!sessionId) throw new HarnessError("invalid-input", "This conversation has no session to shorten yet.");
+    // A role tab's session is shortened in the role's profile (TASK-3711).
+    const ctx = this.context();
+    const agent = ctx.sessionKey === sessionKey ? ctx.agent : undefined;
     let res: Response;
     try {
       res = await this.fetchImpl(COMPRESS_ROUTE, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId }),
+        body: JSON.stringify({ sessionId, ...(agent ? { agent } : {}) }),
       });
     } catch (err) {
       throw asHarnessError(err, "upstream");

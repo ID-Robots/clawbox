@@ -1,6 +1,6 @@
 export const dynamic = "force-dynamic";
 
-import { roleAgentId } from "@/lib/agent-roles";
+import { roleAgentId, type AgentRole, type AgentRoleRuntime } from "@/lib/agent-roles";
 import {
   availableRoleRuntime,
   findAgentRole,
@@ -24,12 +24,19 @@ export async function POST(req: Request) {
   if (refused) return refused;
   const id = await roleIdOfBody(req);
   if (!id) return roleFailure(400, "invalid_role_id", "That is not an agent role id.", false);
-  const role = await findAgentRole(id);
-  if (!role) return roleFailure(404, "unknown_role", "There is no agent role with that id on this ClawBox.", false);
-
-  const { getActiveHarness } = await import("@/lib/harness");
-  const runtime = await availableRoleRuntime(await getActiveHarness());
-  if (!runtime) return roleFailure(503, "runtime_unavailable", "The assistant is not installed on this ClawBox yet.", true);
+  let role: AgentRole;
+  let runtime: AgentRoleRuntime;
+  try {
+    const found = await findAgentRole(id);
+    if (!found) return roleFailure(404, "unknown_role", "There is no agent role with that id on this ClawBox.", false);
+    const { getActiveHarness } = await import("@/lib/harness");
+    const available = await availableRoleRuntime(await getActiveHarness());
+    if (!available) return roleFailure(503, "runtime_unavailable", "The assistant is not installed on this ClawBox yet.", true);
+    [role, runtime] = [found, available];
+  } catch (err) {
+    console.error(`[agent-roles] could not install ${id}:`, err instanceof Error ? err.message : err);
+    return roleFailure(500, "install_failed", "The role could not be installed. Try again in a moment.", true);
+  }
 
   return withRoleLock(async () => {
     try {

@@ -30,6 +30,8 @@ const state = vi.hoisted(() => ({
   atRestart: null as { batches: number; workspace: boolean; agentDir: boolean } | null,
   /** runOpenclawConfigSetBatch fails. */
   failBatch: false,
+  /** agents.create on a legacy list-shaped config appends to agents.list (else it writes agents.entries). */
+  createAppendsToList: false,
 }));
 
 vi.mock("@/lib/gateway-hot-apply", () => ({
@@ -111,7 +113,9 @@ vi.mock("@/lib/openclaw-gateway-ws", () => {
         state.configAtCreate = structuredClone(state.config);
         const { agentId, name, workspace } = params as { agentId: string; name: string; workspace: string };
         state.tombstones.delete(agentId);
-        agents.entries = { ...(agents.entries as object), [agentId]: { name, workspace, agentDir: `/agents/${agentId}/agent`, identity: { name } } };
+        const made = { name, workspace, agentDir: `/agents/${agentId}/agent`, identity: { name } };
+        if (state.createAppendsToList && agents.entries === undefined && Array.isArray(agents.list)) agents.list = [...agents.list, { id: agentId, ...made }];
+        else agents.entries = { ...(agents.entries as object), [agentId]: made };
         fs.writeFileSync(path.join(workspace, "IDENTITY.md"), `# IDENTITY.md\n\n- Name: ${name}\n`);
         if (state.restartRequired) throw restartRequired();
         return { ok: true, agentId, name, workspace };
@@ -136,9 +140,11 @@ import {
   planRoleUninstall,
   roleAgentEntry,
   roleWorkspaceDir,
+  rosterHolds,
   uninstallRoleFromOpenclaw,
   type RoleRosterWrite,
 } from "@/lib/agent-roles-openclaw";
+import { resolveDefaultAgentId } from "@/lib/openclaw-default-agent";
 import { planStaffRoster, type RosterWrite } from "@/lib/org-staff-agents";
 
 const HOME = "/home/clawbox/.openclaw";
@@ -230,6 +236,22 @@ describe("planRoleInstall", () => {
     expect(plan(apply(before, p.writes)).writes).toEqual([]);
   });
 
+  it("pins the owner's entry first in the same write on an empty legacy agents.list: the role never becomes the default", () => {
+    const before = { agents: { list: [] as unknown[] } };
+    const p = plan(before);
+    expect(p.writes).toEqual([
+      { path: "agents.list", value: [{ id: "main", workspace: OWNER_WS }, { id: "clawbox-role-research", ...roleAgentEntry(HOME, role(), ["summarize"]) }] },
+      { path: "agents.defaults.systemAgent.agentId", value: "main" },
+    ]);
+    expect(p.pinned.ownerEntry).toBe("main");
+    const after = apply(before, p.writes);
+    expect(resolveDefaultAgentId(after)).toBe("main");
+    expect(plan(after).writes).toEqual([]);
+    // A list that holds only the role (as the core's agents.create can leave it) gets the owner too.
+    const onlyRole = { agents: { list: [{ id: "clawbox-role-research", ...roleAgentEntry(HOME, role(), ["summarize"]) }] } };
+    expect(resolveDefaultAgentId(apply(onlyRole, plan(onlyRole).writes))).toBe("main");
+  });
+
   it("carries the staff MCP deny while a member of staff has a relay entry", () => {
     const before = { agents: { entries: { main: { workspace: OWNER_WS, tools: { deny: ["cbstaff-*"] } } } }, mcp: { servers: { "cbstaff-1a2b3c4d-docs": {} } } };
     const entry = (apply(before, plan(before).writes).agents as { entries: Record<string, { tools?: unknown }> }).entries["clawbox-role-research"];
@@ -308,6 +330,7 @@ describe("install and uninstall on OpenClaw", () => {
     state.restarts = 0;
     state.atRestart = null;
     state.failBatch = false;
+    state.createAppendsToList = false;
     fs.mkdirSync(path.join(state.home, "workspace"), { recursive: true });
     for (const [name, text] of Object.entries(OWNER_FILES)) fs.writeFileSync(path.join(state.home, "workspace", name), text);
     // A box whose roster the staff switch made: the owner's agent, a member of staff, another role.
@@ -351,6 +374,25 @@ describe("install and uninstall on OpenClaw", () => {
     delete rest["clawbox-role-research"];
     expect({ ...state.config, agents: { ...(state.config.agents as object), entries: rest } }).toEqual(before);
   });
+
+  it.each([
+    ["cannot be asked", true, false],
+    ["creates the agent in agents.entries", false, false],
+    ["creates the agent in agents.list", false, true],
+  ])(
+    "on a legacy config with an empty agents.list keeps the owner as the default agent (gateway %s)",
+    async (_label, down, appends) => {
+      state.gatewayDown = down;
+      state.createAppendsToList = appends;
+      state.config = { agents: { list: [] } };
+      await installRoleOnOpenclaw(role(), NEEDS, ["summarize"]);
+      expect(rosterHolds(state.config, "clawbox-role-research")).toBe(true);
+      expect(rosterHolds(state.config, "main")).toBe(true);
+      expect(resolveDefaultAgentId(state.config)).toBe("main");
+      // The owner's entry was in the roster before the core was asked to create the role.
+      if (!down) expect(rosterHolds(state.configAtCreate, "main")).toBe(true);
+    },
+  );
 
   it("uninstalls through the core's agents.delete and leaves the owner's agent and every other entry unchanged", async () => {
     await installRoleOnOpenclaw(role(), NEEDS, ["summarize"]);

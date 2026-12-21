@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
+import { roleIdFromAgentId } from "@/lib/agent-roles";
 import { getActiveHarness } from "@/lib/harness";
 import { readHermesSessionBytes, withHermesStateHome } from "@/lib/harness/hermes-turn-record";
 import { staffHermesProfilePaths } from "@/lib/hermes-staff-profile";
@@ -13,7 +14,7 @@ import { requireSession } from "@/lib/route-auth";
  * How large a Hermes conversation is, for the chat's long-chat check on Local
  * AI (TASK-2127; the OpenClaw twin is the gateway's own `sessions.describe`).
  *
- * GET ?sessionId=<Hermes session id> → `{ tokens, window, limit }`
+ * GET ?sessionId=<Hermes session id>[&agent=clawbox-role-<id>] → `{ tokens, window, limit }`
  *
  *  - `tokens`: an ESTIMATE — the live rows of the session in `state.db`
  *    (`readHermesSessionBytes`), a token per four bytes. The local turn's own
@@ -62,11 +63,27 @@ export async function GET(request: Request) {
   if (!SESSION_ID.test(sessionId)) {
     return NextResponse.json({ error: "A Hermes session id is required." }, { status: 400 });
   }
+  // An agent role's conversation (TASK-3711) is in the role's own profile's
+  // store: the owner's only, of a role installed on Hermes, as the chat route has it.
+  const agent = new URL(request.url).searchParams.get("agent");
+  let roleHome: string | undefined;
+  if (agent) {
+    const roleId = roleIdFromAgentId(agent);
+    if (!roleId) return NextResponse.json({ error: "That is not an agent role.", code: "invalid_agent" }, { status: 400 });
+    const { personSession } = await import("@/lib/owner-session");
+    if (!(await personSession(request))?.isOwner) {
+      return NextResponse.json({ error: "Only the owner of this ClawBox can chat with an agent role.", code: "owner_only" }, { status: 403 });
+    }
+    const { roleInstalledOn } = await import("@/lib/agent-roles-server");
+    const { installedRoleHermesProfile } = await import("@/lib/agent-roles-hermes");
+    roleHome = (await roleInstalledOn(roleId, "hermes")) ? (await installedRoleHermesProfile(roleId))?.home : undefined;
+    if (!roleHome) return NextResponse.json({ error: "That agent role is not installed on this ClawBox.", code: "role_not_installed" }, { status: 404 });
+  }
   // A member of staff's conversations are in their own profile's store
   // (src/lib/hermes-staff-profile.ts), and only those are measured for them;
   // a box whose switch cannot be read measures nothing for a non-owner.
   const member = await orgMemberStrictOf(request);
-  const home = member && member !== "unknown" ? staffHermesProfilePaths(member.username)?.home : undefined;
+  const home = roleHome ?? (member && member !== "unknown" ? staffHermesProfilePaths(member.username)?.home : undefined);
   const window = getLlamaCppServerContextSize("hermes");
   const [bytes, limit] = await Promise.all([
     member && !home ? Promise.resolve(null) : withHermesStateHome(home, () => readHermesSessionBytes(sessionId)),

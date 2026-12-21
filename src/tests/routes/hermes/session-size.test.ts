@@ -19,6 +19,13 @@ vi.mock("@/lib/harness/hermes-turn-record", () => ({
 }));
 vi.mock("@/lib/org-mode-server", () => ({ orgMemberStrictOf: vi.fn(async () => null) }));
 vi.mock("@/lib/hermes-config-yaml", () => ({ readHermesConfigValue: vi.fn() }));
+// An agent role's chat (TASK-3711): who asks, and whether the role is installed on Hermes.
+const roleBox = vi.hoisted(() => ({ owner: true, installed: true }));
+vi.mock("@/lib/owner-session", () => ({ personSession: async () => ({ username: roleBox.owner ? "owner" : "maria", isOwner: roleBox.owner }) }));
+vi.mock("@/lib/agent-roles-server", () => ({ roleInstalledOn: async () => roleBox.installed }));
+vi.mock("@/lib/agent-roles-hermes", () => ({
+  installedRoleHermesProfile: async (id: string) => ({ profile: `clawbox-role-${id}`, home: `/hermes/profiles/clawbox-role-${id}` }),
+}));
 
 import { GET } from "@/app/setup-api/hermes/session-size/route";
 import { requireSession } from "@/lib/route-auth";
@@ -41,6 +48,8 @@ beforeEach(() => {
   vi.mocked(readHermesSessionBytes).mockResolvedValue(401840);
   vi.mocked(orgMemberStrictOf).mockResolvedValue(null);
   scope.homes.length = 0;
+  roleBox.owner = true;
+  roleBox.installed = true;
   config({ "compression.enabled": "true", "compression.threshold": "0.5" });
 });
 
@@ -79,6 +88,18 @@ describe("GET /setup-api/hermes/session-size", () => {
     expect((await (await ask()).json()).tokens).toBeNull();
     expect(readHermesSessionBytes).toHaveBeenCalledTimes(1);
     expect(scope.homes).toEqual([]);
+  });
+
+  it("measures an agent role's conversation in the role's own profile's store, for the owner of an installed role only", async () => {
+    const askRole = (agent: string) => GET(new Request(`http://localhost/setup-api/hermes/session-size?sessionId=${SESSION}&agent=${agent}`));
+    expect((await (await askRole("clawbox-role-research")).json()).tokens).toBe(100460);
+    expect(scope.homes).toEqual(["/hermes/profiles/clawbox-role-research"]);
+    expect((await askRole("main")).status).toBe(400);
+    roleBox.installed = false;
+    expect((await askRole("clawbox-role-research")).status).toBe(404);
+    roleBox.owner = false;
+    expect((await askRole("clawbox-role-research")).status).toBe(403);
+    expect(readHermesSessionBytes).toHaveBeenCalledTimes(1);
   });
 
   it("refuses anything that is not a Hermes session id", async () => {

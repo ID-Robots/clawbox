@@ -118,7 +118,8 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
   const { t } = useT();
   const [roles, setRoles] = useState<AgentRoleListing[]>([]);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [loadError, setLoadError] = useState('');
+  /** Why the last list read failed (empty when the route gave no words); null when it did not. */
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState<Record<string, Busy>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -135,21 +136,32 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
     return () => { mounted.current = false };
   }, []);
 
-  /** The box's answer applied. The first read shows its own state; a re-read after an action keeps the list on screen. */
-  const apply = useCallback((answer: ListAnswer) => {
-    if (!mounted.current) return;
+  /** The newest list read: an older answer that arrives after it is dropped. */
+  const loadSeq = useRef(0);
+
+  /**
+   * The box's answer applied. The first read shows its own state; a re-read
+   * after an action keeps the list on screen, with a banner when it failed.
+   */
+  const apply = useCallback((seq: number, answer: ListAnswer) => {
+    if (!mounted.current || seq !== loadSeq.current) return;
     if (answer.roles) {
       setRoles(answer.roles);
+      setLoadError(null);
       setPhase('ready');
       return;
     }
     setLoadError(answer.error);
     setPhase(prev => (prev === 'ready' ? prev : 'error'));
   }, []);
-  const load = useCallback(async () => apply(await fetchListing()), [apply]);
+  const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    apply(seq, await fetchListing());
+  }, [apply]);
 
   useEffect(() => {
-    void fetchListing().then(apply);
+    const seq = ++loadSeq.current;
+    void fetchListing().then(answer => apply(seq, answer));
   }, [apply]);
 
   const act = useCallback(async (role: AgentRoleListing, kind: Busy) => {
@@ -177,6 +189,8 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
     }
     // Whatever happened, the box's own answer is what is shown next.
     await load();
+    // Also once the section is gone (the owner switched tabs): the chat re-reads its roles.
+    window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT));
     if (!mounted.current) return;
     setBusy(prev => {
       const next = { ...prev };
@@ -184,7 +198,6 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
       return next;
     });
     if (failure) setErrors(prev => ({ ...prev, [role.id]: failure as string }));
-    window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT));
   }, [load, t]);
 
   const chat = useCallback((role: AgentRoleListing) => {
@@ -298,7 +311,8 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
 
   const hintLine = (role: AgentRoleListing) => chatHint === role.id ? (
     <p role="status" className="relative z-10 mt-2 text-xs text-[var(--text-secondary)]">
-      {t('agentRoles.chatElsewhere', { name: role.name })}
+      {/* The address this page reached the box on: its desktop is there too, whatever the box is named. */}
+      {t('agentRoles.chatElsewhere', { name: role.name, address: window.location.host })}
     </p>
   ) : null;
 
@@ -512,6 +526,23 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
         </div>
       )}
       {selected && <h2 id="agent-roles-title" className="sr-only">{t('agentRoles.title')}</h2>}
+      {/* A re-read after an action failed: the list on screen is the last one read. */}
+      {phase === 'ready' && loadError !== null && (
+        <div
+          role="alert"
+          data-testid="agent-roles-refresh-error"
+          className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300"
+        >
+          <span className="min-w-0 flex-1 break-words">{t('agentRoles.loadError')}{loadError ? ` ${loadError}` : ''}</span>
+          <button
+            type="button"
+            onClick={() => { void load(); }}
+            className={`shrink-0 rounded-md px-2 py-0.5 font-semibold text-[var(--text-primary)] hover:bg-white/10 ${FOCUS_RING}`}
+          >
+            {t('agentRoles.retry')}
+          </button>
+        </div>
+      )}
       {body}
     </section>
   );

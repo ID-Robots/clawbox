@@ -177,9 +177,9 @@ afterEach(() => {
 });
 
 describe("a role chat on OpenClaw", () => {
-  async function mountGatewayChat() {
+  async function mountGatewayChat(onClose: () => void = () => {}) {
     installGateway();
-    render(<ChatPopup isOpen onClose={() => {}} />);
+    render(<ChatPopup isOpen onClose={onClose} />);
     await waitFor(() => expect(sockets.length).toBeGreaterThan(0));
     await waitFor(() => expect(sent.some((f) => f.method === "chat.history")).toBe(true));
     await settle();
@@ -242,6 +242,46 @@ describe("a role chat on OpenClaw", () => {
     fireEvent.click(screen.getByTestId("chat-new-tab"));
     await waitFor(() => expect(tabs()).toHaveLength(3));
     expect(activeTab()!.getAttribute("data-session-key")).toMatch(/^agent:main:clawbox-[a-z0-9]{12}$/);
+  });
+
+  it("the role menu is a disclosure, and Escape closes it without closing the chat", async () => {
+    const onClose = vi.fn();
+    await mountGatewayChat(onClose);
+    const toggle = await screen.findByTestId("chat-new-tab-roles");
+    await waitFor(() => expect(toggle).not.toBeDisabled());
+    fireEvent.click(toggle);
+    await screen.findByTestId("chat-role-research");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).not.toHaveAttribute("aria-haspopup");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryAllByRole("menuitem")).toHaveLength(0);
+    fireEvent.keyDown(toggle, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("chat-role-menu")).toBeNull());
+    expect(document.activeElement).toBe(toggle);
+    expect(onClose).not.toHaveBeenCalled();
+    // With the menu closed, Escape is the chat's again.
+    fireEvent.keyDown(toggle, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the newest answer when an older read of the roles arrives after it", async () => {
+    await mountGatewayChat();
+    await screen.findByTestId("chat-new-tab-roles");
+    const base = globalThis.fetch;
+    const held: Array<(installed: boolean) => void> = [];
+    vi.stubGlobal("fetch", vi.fn((input: unknown, init?: RequestInit) => (
+      String(input) === "/setup-api/agent-roles"
+        ? new Promise((resolve) => { held.push((installed) => resolve({ ok: true, json: async () => listing(installed) })); })
+        : base(input as RequestInfo, init)
+    )));
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    expect(held).toHaveLength(2);
+    // The newer read says installed; the older one, answering last, said not.
+    await act(async () => { held[1](true); });
+    await act(async () => { held[0](false); });
+    await settle(30);
+    expect(screen.getByTestId("chat-new-tab-roles")).toBeInTheDocument();
   });
 
   it("offers no role menu when no role is installed", async () => {

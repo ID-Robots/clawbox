@@ -20,6 +20,7 @@ const box = vi.hoisted(() => ({
   openclawAbsent: false,
   hermesHome: "",
   emailConfigured: true,
+  harnessFails: false,
 }));
 const installOpenclaw = vi.hoisted(() => vi.fn());
 const uninstallOpenclaw = vi.hoisted(() => vi.fn());
@@ -36,7 +37,12 @@ vi.mock("@/lib/config-store", () => ({
 vi.mock("@/lib/owner-session", () => ({
   personSession: async () => (box.owner === null ? null : { username: box.owner ? "owner" : "maria", isOwner: box.owner }),
 }));
-vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => box.harness }));
+vi.mock("@/lib/harness", () => ({
+  getActiveHarness: async () => {
+    if (box.harnessFails) throw new Error("harness state unreadable");
+    return box.harness;
+  },
+}));
 vi.mock("@/lib/openclaw-config", () => ({
   GatewayNotReadyError: class GatewayNotReadyError extends Error {},
   openclawIsAbsent: () => box.openclawAbsent,
@@ -104,6 +110,7 @@ beforeEach(() => {
   box.owner = true;
   box.openclawAbsent = false;
   box.emailConfigured = true;
+  box.harnessFails = false;
   for (const m of [installOpenclaw, uninstallOpenclaw, installHermes, uninstallHermes]) m.mockReset();
   installOpenclaw.mockResolvedValue({ agentId: "clawbox-role-customer-support" });
   installHermes.mockResolvedValue({ profile: "clawbox-role-customer-support", home: "/h" });
@@ -254,6 +261,19 @@ describe("refusals", () => {
     const res = await uninstall({ id: "customer-support" });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ ok: false, code: "not_installed", retryable: false });
+    expect(uninstallOpenclaw).not.toHaveBeenCalled();
+  });
+
+  it("answers the roles error shape, retryable, when a step before the lock throws", async () => {
+    await install({ id: "customer-support" });
+    box.harnessFails = true;
+    const installed = await install({ id: "customer-support" });
+    expect(installed.status).toBe(500);
+    expect(await installed.json()).toMatchObject({ ok: false, code: "install_failed", retryable: true });
+    const removed = await uninstall({ id: "customer-support" });
+    expect(removed.status).toBe(500);
+    expect(await removed.json()).toMatchObject({ ok: false, code: "uninstall_failed", retryable: true });
+    expect(installOpenclaw).toHaveBeenCalledTimes(1);
     expect(uninstallOpenclaw).not.toHaveBeenCalled();
   });
 

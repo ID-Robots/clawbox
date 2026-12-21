@@ -6,7 +6,7 @@ const table: Record<string, string> = {
   "agentRoles.availableHeading": "利用できるロール",
   "agentRoles.back": "すべてのエージェントロール",
   "agentRoles.chat": "チャット",
-  "agentRoles.chatElsewhere": "{name}と話すには、ClawBox デスクトップ（clawbox.local）でチャットを開いてください。",
+  "agentRoles.chatElsewhere": "{name}と話すには、ClawBox デスクトップ（{address}）でチャットを開いてください。",
   "agentRoles.chatMenu": "エージェントロールとチャット",
   "agentRoles.chatWith": "{name}とチャット",
   "agentRoles.confirmBody": "{name}はこの ClawBox から削除されます。あなたのアシスタント、スキル、ほかのエージェントはそのまま残ります。",

@@ -3,7 +3,7 @@
   "version": 1,
   "name": "Smart-home helper",
   "tagline": "Helps you set up, automate and troubleshoot your smart home.",
-  "description": "Hugo helps you get more from your smart home: choosing devices that work together, setting up scenes and routines, writing automations and fixing devices that drop off. It explains each step in plain words.\n\nClawBox has no Home Assistant connection yet, so the store lists it as needed. Until then Hugo plans, explains and writes automations for you to apply in your own hub, and never claims to control a device.",
+  "description": "Hugo helps you get more from your smart home: choosing devices that work together, setting up scenes and routines, writing automations and fixing devices that drop off. It explains each step in plain words.\n\nClawBox has no Home Assistant connection yet, so the store lists it as needed. Until then Hugo plans, explains and writes Home Assistant automations for you to apply in your own hub, and never claims to control a device through it. Philips Hue is different: once the optional Hue skill (openhue) is set up and paired with your bridge, Hugo can control your Hue lights and scenes, after your yes.",
   "icon": "home_iot_device",
   "persona": {
     "name": "Hugo",

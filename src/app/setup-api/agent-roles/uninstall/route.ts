@@ -1,5 +1,6 @@
 export const dynamic = "force-dynamic";
 
+import type { AgentRoleRuntime } from "@/lib/agent-roles";
 import {
   availableRoleRuntime,
   findAgentRole,
@@ -24,14 +25,21 @@ export async function POST(req: Request) {
   const id = await roleIdOfBody(req);
   if (!id) return roleFailure(400, "invalid_role_id", "That is not an agent role id.", false);
 
-  const { getActiveHarness } = await import("@/lib/harness");
-  const active = await getActiveHarness();
-  if ((await readInstalledRoles())[id]?.runtime !== active) {
-    if (!(await findAgentRole(id))) return roleFailure(404, "unknown_role", "There is no agent role with that id on this ClawBox.", false);
-    return roleFailure(409, "not_installed", "That agent role is not installed.", false);
+  let runtime: AgentRoleRuntime;
+  try {
+    const { getActiveHarness } = await import("@/lib/harness");
+    const active = await getActiveHarness();
+    if ((await readInstalledRoles())[id]?.runtime !== active) {
+      if (!(await findAgentRole(id))) return roleFailure(404, "unknown_role", "There is no agent role with that id on this ClawBox.", false);
+      return roleFailure(409, "not_installed", "That agent role is not installed.", false);
+    }
+    const available = await availableRoleRuntime(active);
+    if (!available) return roleFailure(503, "runtime_unavailable", "The assistant is not installed on this ClawBox yet.", true);
+    runtime = available;
+  } catch (err) {
+    console.error(`[agent-roles] could not uninstall ${id}:`, err instanceof Error ? err.message : err);
+    return roleFailure(500, "uninstall_failed", "The role could not be removed. Try again in a moment.", true);
   }
-  const runtime = await availableRoleRuntime(active);
-  if (!runtime) return roleFailure(503, "runtime_unavailable", "The assistant is not installed on this ClawBox yet.", true);
 
   return withRoleLock(async () => {
     try {

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import userEvent from "@testing-library/user-event";
 import { StrictMode, type ReactNode } from "react";
-import AgentRolesSection from "@/components/AgentRolesSection";
+import AgentRolesSection, { AGENT_ROLES_CHANGED_EVENT } from "@/components/AgentRolesSection";
 import AppStore from "@/components/AppStore";
 import HermesSkillsStore from "@/components/HermesSkillsStore";
 import { OPEN_AGENT_ROLE_CHAT_EVENT, type AgentRoleListing, type OpenAgentRoleChatDetail } from "@/lib/agent-roles";
@@ -352,7 +352,8 @@ describe.each(HOSTS)("Agent roles in $name", ({ open }) => {
     await open();
     const el = await section();
     fireEvent.click(within(el).getByTestId("agent-role-chat-research"));
-    expect(await within(el).findByText("Open the chat on the ClawBox desktop (clawbox.local) to talk to Research."))
+    // The address the page reached the box on, never a fixed name a renamed box no longer answers to.
+    expect(await within(el).findByText(`Open the chat on the ClawBox desktop (${window.location.host}) to talk to Research.`))
       .toBeInTheDocument();
   });
 });
@@ -380,6 +381,80 @@ describe("Agent roles when the box cannot list them", () => {
     render(<AppStore installedAppIds={[]} onInstall={vi.fn()} onUninstall={vi.fn()} />);
     await screen.findByTestId("store-tab-agent-roles");
     expect(listReads).toBe(0);
+  });
+});
+
+describe("Agent roles while the box answers late", () => {
+  const OUTREACH: AgentRoleListing = { ...structuredClone(SUPPORT), id: "outreach", agentId: "clawbox-role-outreach", name: "Outreach" };
+
+  /** List reads after the first are held until released, each answering what the box listed when it was asked. */
+  function holdListReads() {
+    const base = globalThis.fetch;
+    const held: Array<() => void> = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => (
+      String(input) === "/setup-api/agent-roles"
+        ? new Promise((resolve) => {
+          const answer = base(input, init);
+          held.push(() => resolve(answer));
+        })
+        : base(input, init)
+    )));
+    return held;
+  }
+
+  it("an older list that arrives after a newer one does not undo it", async () => {
+    roles.push(structuredClone(OUTREACH));
+    render(<AgentRolesSection />);
+    await screen.findByTestId("agent-role-card-outreach");
+    const held = holdListReads();
+    fireEvent.click(screen.getByTestId("agent-role-install-customer-support"));
+    await waitFor(() => expect(held).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("agent-role-install-outreach"));
+    await waitFor(() => expect(held).toHaveLength(2));
+    // The newer read (both installed) answers first, the older one (only Customer support) last.
+    await act(async () => { held[1](); });
+    await act(async () => { held[0](); });
+    await waitFor(() => expect(screen.getByTestId("agent-role-chat-customer-support")).not.toBeDisabled());
+    expect(screen.getByTestId("agent-role-chat-outreach")).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-role-install-outreach")).toBeNull();
+  });
+
+  it("keeps the list when the re-read after an action fails, says so, and retries", async () => {
+    render(<AgentRolesSection />);
+    await screen.findByTestId("agent-role-card-research");
+    const base = globalThis.fetch;
+    let fail = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
+      String(input) === "/setup-api/agent-roles" && fail
+        ? reply(503, { ok: false, code: "runtime_unavailable", error: "The assistant is not running yet.", retryable: true })
+        : base(input, init)
+    )));
+    fireEvent.click(screen.getByTestId("agent-role-install-customer-support"));
+    const banner = await screen.findByTestId("agent-roles-refresh-error");
+    expect(banner).toHaveTextContent("The agent roles could not be read. The assistant is not running yet.");
+    // The last list read stays on screen.
+    expect(screen.getByTestId("agent-role-install-customer-support")).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(within(banner).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByTestId("agent-role-chat-customer-support")).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-roles-refresh-error")).toBeNull();
+  });
+
+  it("tells the chat about an install that finished after the section was closed", async () => {
+    let release: (r: Reply) => void = () => {};
+    actionReply = () => new Promise<Reply>((resolve) => { release = resolve; });
+    const changed = vi.fn();
+    window.addEventListener(AGENT_ROLES_CHANGED_EVENT, changed);
+    try {
+      const { unmount } = render(<AgentRolesSection />);
+      fireEvent.click(await screen.findByTestId("agent-role-install-customer-support"));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      unmount();
+      release(reply(200, { ok: true, id: "customer-support", agentId: "clawbox-role-customer-support", needs: { skills: [], connections: [] } }));
+      await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    } finally {
+      window.removeEventListener(AGENT_ROLES_CHANGED_EVENT, changed);
+    }
   });
 });
 

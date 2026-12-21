@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
+import { roleIdFromAgentId } from "@/lib/agent-roles";
 import { getActiveHarness } from "@/lib/harness";
 import { runHermesSlashCommand } from "@/lib/hermes-slash-exec";
 import { requireSession } from "@/lib/route-auth";
@@ -14,7 +15,7 @@ import { isSameOriginRequest } from "@/lib/same-origin";
  * first" for a long chat on Local AI (TASK-2127; the OpenClaw twin is the
  * gateway's `sessions.compact`).
  *
- * POST `{ sessionId }` → 200 `{ compressed: true, tokensBefore?, tokensAfter? }`,
+ * POST `{ sessionId, agent? }` (`agent`: an agent role's, TASK-3711) → 200 `{ compressed: true, tokensBefore?, tokensAfter? }`,
  * 409 `{ error }` when Hermes compressed nothing (an idle session with nothing
  * to fold, a lock held elsewhere, a summary that would grow, a fold that left
  * the request no smaller), 503 when the dashboard could not be reached.
@@ -40,7 +41,7 @@ export async function POST(request: Request) {
   if ((await getActiveHarness()) !== "hermes") {
     return NextResponse.json({ error: "Hermes is not this box's runtime." }, { status: 409 });
   }
-  let body: { sessionId?: unknown };
+  let body: { sessionId?: unknown; agent?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -55,10 +56,25 @@ export async function POST(request: Request) {
   if (hermesSessionFor(await chatPrincipalOf(request), sessionId) !== sessionId) {
     return NextResponse.json({ error: "That conversation belongs to someone else on this ClawBox.", code: "not_your_chat" }, { status: 403 });
   }
+  // An agent role's conversation (TASK-3711) lives in the role's own profile:
+  // the owner's only, of a role installed on Hermes, as the chat route has it.
+  let roleProfile: string | undefined;
+  if (body.agent !== undefined && body.agent !== null && body.agent !== "") {
+    const roleId = roleIdFromAgentId(body.agent);
+    if (!roleId) return NextResponse.json({ error: "That is not an agent role.", code: "invalid_agent" }, { status: 400 });
+    const { personSession } = await import("@/lib/owner-session");
+    if (!(await personSession(request))?.isOwner) {
+      return NextResponse.json({ error: "Only the owner of this ClawBox can chat with an agent role.", code: "owner_only" }, { status: 403 });
+    }
+    const { roleInstalledOn } = await import("@/lib/agent-roles-server");
+    const { installedRoleHermesProfile } = await import("@/lib/agent-roles-hermes");
+    roleProfile = (await roleInstalledOn(roleId, "hermes")) ? (await installedRoleHermesProfile(roleId))?.profile : undefined;
+    if (!roleProfile) return NextResponse.json({ error: "That agent role is not installed on this ClawBox.", code: "role_not_installed" }, { status: 404 });
+  }
   // A member of staff's conversation lives in their own Hermes profile on an
   // organisation box (src/lib/hermes-staff-profile.ts).
   const member = await orgMemberStrictOf(request);
-  const profile = member && member !== "unknown" ? staffHermesProfilePaths(member.username)?.profile : undefined;
+  const profile = roleProfile ?? (member && member !== "unknown" ? staffHermesProfilePaths(member.username)?.profile : undefined);
   if (member && !profile) return NextResponse.json({ error: "Hermes could not be reached." }, { status: 503 });
   const ran = await runHermesSlashCommand({ command: "/compress", sessionId, rpc: "session.compress", signal: request.signal, ...(profile ? { profile } : {}) });
   if (!ran) return NextResponse.json({ error: "Hermes could not be reached." }, { status: 503 });
