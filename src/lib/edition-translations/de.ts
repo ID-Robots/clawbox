@@ -2300,6 +2300,7 @@ export const de: Record<string, string> = {
   "codingAgent.approvals.wants.exec": "Möchte diesen Befehl ausführen:",
   "codingAgent.approvals.wants.emailSend": "Möchte diese E-Mail senden:",
   "codingAgent.approvals.wants.emailDraft": "Möchte diesen Entwurf freigeben lassen:",
+  "codingAgent.approvals.wants.request": "Möchte Ihre Freigabe hierfür:",
   "codingAgent.approvals.detail": "Einzelheiten",
   "codingAgent.approvals.approve": "Genehmigen",
   "codingAgent.approvals.reject": "Ablehnen",

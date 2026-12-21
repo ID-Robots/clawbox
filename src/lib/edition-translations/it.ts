@@ -2312,6 +2312,7 @@ export const it: Record<string, string> = {
   "codingAgent.approvals.wants.exec": "Vuole eseguire questo comando:",
   "codingAgent.approvals.wants.emailSend": "Vuole inviare questa email:",
   "codingAgent.approvals.wants.emailDraft": "Vuole che approvi questa bozza:",
+  "codingAgent.approvals.wants.request": "Chiede la tua approvazione per questo:",
   "codingAgent.approvals.detail": "Dettagli",
   "codingAgent.approvals.approve": "Approva",
   "codingAgent.approvals.reject": "Rifiuta",

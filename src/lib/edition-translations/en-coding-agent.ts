@@ -1401,13 +1401,15 @@ export const codingAgentEn: Record<string, string> = {
   // as rows with Approve and Reject. `source.email` is a row's chip (OpenClaw
   // and Hermes are shown as themselves); `sourceName.*` name a source that
   // could not be read, inside `sourcesFailed`; `badge` is the desktop icon's
-  // count, read out.
+  // count, read out. `wants.request` heads an OpenClaw plugin's or system
+  // agent's request, which runs no command.
   "codingAgent.approvals.subtitle": "Everything an agent waits on you for. Only you, signed in on this ClawBox, can answer here.",
   "codingAgent.approvals.noneOpen": "Nothing is waiting on you. When an agent asks to run a command or send an email, or a coding run needs your decision, it appears here.",
   "codingAgent.approvals.source.email": "Email",
   "codingAgent.approvals.wants.exec": "Wants to run this command:",
   "codingAgent.approvals.wants.emailSend": "Wants to send this email:",
   "codingAgent.approvals.wants.emailDraft": "Wants this draft approved:",
+  "codingAgent.approvals.wants.request": "Wants your approval for this:",
   "codingAgent.approvals.detail": "Details",
   "codingAgent.approvals.approve": "Approve",
   "codingAgent.approvals.reject": "Reject",

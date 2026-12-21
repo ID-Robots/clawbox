@@ -2301,6 +2301,7 @@ export const nl: Record<string, string> = {
   "codingAgent.approvals.wants.exec": "Wil deze opdracht uitvoeren:",
   "codingAgent.approvals.wants.emailSend": "Wil deze e-mail versturen:",
   "codingAgent.approvals.wants.emailDraft": "Wil dat je dit concept goedkeurt:",
+  "codingAgent.approvals.wants.request": "Vraagt je goedkeuring hiervoor:",
   "codingAgent.approvals.detail": "Meer details",
   "codingAgent.approvals.approve": "Goedkeuren",
   "codingAgent.approvals.reject": "Afwijzen",

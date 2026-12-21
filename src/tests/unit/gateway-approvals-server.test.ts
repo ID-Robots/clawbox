@@ -174,6 +174,8 @@ describe("listOpenclawExecApprovals", () => {
         detail: "Post to the team channel: Send the weekly summary\nPlugin: slack\nTool: post",
         createdAt: NOW - 10_000,
         expiresAt: NOW + 60_000,
+        // Not a command: the view shows it as the plugin's request.
+        kind: "plugin",
       },
       {
         source: "openclaw-exec",
@@ -184,8 +186,15 @@ describe("listOpenclawExecApprovals", () => {
         detail: "rm -rf build &&\n  make install\nFolder: /opt/project\nHost: gateway\nSession: agent:main:main",
         createdAt: NOW - 60_000,
         expiresAt: NOW + 30 * 60_000,
+        kind: "exec",
       },
     ]);
+  });
+
+  it("carries each request's kind on its row: only an exec is a command", async () => {
+    approvals = [execApproval("exec-1"), pluginApproval("plugin-1"), { ...pluginApproval("system-1"), kind: "system-agent" }];
+    const rows = await lib.listOpenclawExecApprovals();
+    expect(Object.fromEntries(rows.map((row) => [row.id, row.kind]))).toEqual({ "exec-1": "exec", "plugin-1": "plugin", "system-1": "system-agent" });
   });
 
   it("asks what `openclaw approvals pending` asks, on the shared token with operator.admin and no device", async () => {

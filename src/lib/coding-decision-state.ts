@@ -340,6 +340,10 @@ export type ApprovalSource = (typeof APPROVAL_SOURCES)[number];
 export const APPROVAL_CHOICES = ["approve", "reject"] as const;
 export type ApprovalChoice = (typeof APPROVAL_CHOICES)[number];
 
+/** What an OpenClaw request is (the gateway's approval kinds): only an `exec` runs a command. */
+export const APPROVAL_REQUEST_KINDS = ["exec", "plugin", "system-agent"] as const;
+export type ApprovalRequestKind = (typeof APPROVAL_REQUEST_KINDS)[number];
+
 export const isApprovalSource = (v: unknown): v is ApprovalSource => isOneOf(APPROVAL_SOURCES, v);
 export const isApprovalChoice = (v: unknown): v is ApprovalChoice => isOneOf(APPROVAL_CHOICES, v);
 
@@ -362,6 +366,12 @@ export interface ApprovalRow {
   createdAt: number;
   /** When the source gives up on it unanswered, or null. */
   expiresAt: number | null;
+  /**
+   * An OpenClaw row's request kind: a `plugin` or `system-agent` request runs
+   * no command and is never shown as one. Absent on the other sources (a
+   * Hermes row is always a command).
+   */
+  kind?: ApprovalRequestKind;
   /**
    * False when the owner cannot be shown all of what Approve would allow — a
    * mailbox draft that could not be read just now, a command or text longer
@@ -430,6 +440,7 @@ export function parseApprovalRow(raw: unknown): ApprovalRow | null {
     detail: detail || null,
     createdAt,
     expiresAt: num(r.expiresAt),
+    ...(isOneOf(APPROVAL_REQUEST_KINDS, r.kind) ? { kind: r.kind } : {}),
     ...(r.approvable === false || cut ? { approvable: false as const } : {}),
   };
 }

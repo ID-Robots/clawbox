@@ -174,8 +174,10 @@ const APPROVAL_GLYPH: Record<ApprovalSource, string> = {
   "email-draft": "drafts",
 };
 
-/** Commands are shown in monospace; an e-mail's line is a sentence. */
 const isExecSource = (source: ApprovalSource) => source === "openclaw-exec" || source === "hermes-exec";
+
+/** Commands are shown in monospace; an e-mail's line, or an OpenClaw plugin's or system agent's request, is a sentence. */
+const isCommandRow = (row: Pick<ApprovalRow, "source" | "kind">) => isExecSource(row.source) && (row.kind ?? "exec") === "exec";
 
 const approvalKey = (row: Pick<ApprovalRow, "source" | "id">) => `${row.source}\u0000${row.id}`;
 
@@ -487,13 +489,13 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
   const approvalCard = (row: ApprovalRow) => {
     const key = approvalKey(row);
     const busyChoice = approvalBusy[key];
-    const exec = isExecSource(row.source);
+    const exec = isCommandRow(row);
     const failed = key in approvalFailed;
     const failedDetail = approvalFailed[key];
     return (
       <div key={key} data-testid="approval-row" data-source={row.source} data-approval-id={row.id} className={`${CARD_SURFACE} p-4`}>
         <div className="flex items-start gap-3">
-          <span className="material-symbols-rounded shrink-0 text-[var(--coral-bright)]" style={{ fontSize: 20 }} aria-hidden="true">{APPROVAL_GLYPH[row.source]}</span>
+          <span className="material-symbols-rounded shrink-0 text-[var(--coral-bright)]" style={{ fontSize: 20 }} aria-hidden="true">{exec || !isExecSource(row.source) ? APPROVAL_GLYPH[row.source] : KIND_GLYPH.approval}</span>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)]">
               <span data-testid="approval-source" className="rounded-full bg-white/[0.08] px-2 py-px font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
@@ -503,7 +505,11 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
               <span data-testid="approval-when">{t("codingAgent.decisions.askedAgo", { when: timeAgo(row.createdAt, t) })}</span>
             </div>
             <div className="mt-1.5 text-xs text-[var(--text-muted)]">
-              {t(exec ? "codingAgent.approvals.wants.exec" : row.source === "email-draft" ? "codingAgent.approvals.wants.emailDraft" : "codingAgent.approvals.wants.emailSend")}
+              {t(exec
+                ? "codingAgent.approvals.wants.exec"
+                : isExecSource(row.source)
+                  ? "codingAgent.approvals.wants.request"
+                  : row.source === "email-draft" ? "codingAgent.approvals.wants.emailDraft" : "codingAgent.approvals.wants.emailSend")}
             </div>
             {exec ? (
               <pre data-testid="approval-action" className={`${INSET_SURFACE} mt-1 px-3 py-2 m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-relaxed text-[var(--text-primary)]`}>{row.action}</pre>
@@ -568,7 +574,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
             ? t("codingAgent.approvals.answeredElsewhere")
             : t(done.choice === "approve" ? "codingAgent.approvals.approved" : "codingAgent.approvals.rejected")}
         </div>
-        <div className={`mt-0.5 truncate text-[var(--text-muted)] ${isExecSource(done.row.source) ? "font-mono" : ""}`}>
+        <div className={`mt-0.5 truncate text-[var(--text-muted)] ${isCommandRow(done.row) ? "font-mono" : ""}`}>
           {approvalSourceLabel(t, done.row.source)}{done.row.agent ? ` · ${done.row.agent}` : ""} · {done.row.action.split("\n")[0]}
         </div>
       </div>

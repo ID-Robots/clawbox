@@ -167,6 +167,8 @@ function rowOf(kind: ApprovalKind, raw: unknown): ApprovalRow | null {
     detail: lines.length ? lines.join("\n") : null,
     createdAt,
     expiresAt: finite(entry.expiresAtMs),
+    // Only an exec runs a command; the view shows the others as the request they are.
+    kind,
     ...(whole ? {} : { approvable: false as const }),
   };
 }

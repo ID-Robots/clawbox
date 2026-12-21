@@ -1459,6 +1459,7 @@ const table: Record<string, string> = {
   "codingAgent.approvals.wants.emailDraft": "Иска одобрение на тази чернова:",
   "codingAgent.approvals.wants.emailSend": "Иска да изпрати този имейл:",
   "codingAgent.approvals.wants.exec": "Иска да изпълни тази команда:",
+  "codingAgent.approvals.wants.request": "Иска одобрението ви за това:",
   "codingAgent.artifactsShowAll": "Покажи всички {n}",
   "codingAgent.artifactsShowFewer": "Покажи по-малко",
   "codingAgent.artifactsTitle": "Доказателства от това изпълнение",

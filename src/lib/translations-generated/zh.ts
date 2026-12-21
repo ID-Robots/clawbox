@@ -1459,6 +1459,7 @@ const table: Record<string, string> = {
   "codingAgent.approvals.wants.emailDraft": "请求批准此草稿：",
   "codingAgent.approvals.wants.emailSend": "请求发送此邮件：",
   "codingAgent.approvals.wants.exec": "请求运行此命令：",
+  "codingAgent.approvals.wants.request": "请求批准以下内容：",
   "codingAgent.artifactsShowAll": "显示全部 {n} 项",
   "codingAgent.artifactsShowFewer": "收起",
   "codingAgent.artifactsTitle": "本次运行的证据",

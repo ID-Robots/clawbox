@@ -2296,6 +2296,7 @@ export const es: Record<string, string> = {
   "codingAgent.approvals.wants.exec": "Quiere ejecutar este comando:",
   "codingAgent.approvals.wants.emailSend": "Quiere enviar este correo:",
   "codingAgent.approvals.wants.emailDraft": "Quiere que apruebes este borrador:",
+  "codingAgent.approvals.wants.request": "Quiere tu aprobación para esto:",
   "codingAgent.approvals.detail": "Detalles",
   "codingAgent.approvals.approve": "Aprobar",
   "codingAgent.approvals.reject": "Rechazar",

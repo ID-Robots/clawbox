@@ -2297,6 +2297,7 @@ export const sv: Record<string, string> = {
   "codingAgent.approvals.wants.exec": "Vill köra det här kommandot:",
   "codingAgent.approvals.wants.emailSend": "Vill skicka det här e-postmeddelandet:",
   "codingAgent.approvals.wants.emailDraft": "Vill att du godkänner det här utkastet:",
+  "codingAgent.approvals.wants.request": "Vill ha ditt godkännande för detta:",
   "codingAgent.approvals.detail": "Detaljer",
   "codingAgent.approvals.approve": "Godkänn",
   "codingAgent.approvals.reject": "Avvisa",

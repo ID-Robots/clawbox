@@ -2287,6 +2287,7 @@ export const bg: Record<string, string> = {
   "codingAgent.approvals.wants.exec": "Иска да изпълни тази команда:",
   "codingAgent.approvals.wants.emailSend": "Иска да изпрати този имейл:",
   "codingAgent.approvals.wants.emailDraft": "Иска одобрение на тази чернова:",
+  "codingAgent.approvals.wants.request": "Иска одобрението ви за това:",
   "codingAgent.approvals.detail": "Подробности",
   "codingAgent.approvals.approve": "Одобряване",
   "codingAgent.approvals.reject": "Отхвърляне",

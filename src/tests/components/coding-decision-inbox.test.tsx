@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { translations } from "@/lib/translations";
-import CodingDecisionInbox from "@/components/CodingDecisionInbox";
+import CodingDecisionInbox, { readApprovalList } from "@/components/CodingDecisionInbox";
 import type { ApprovalRow, DecisionEntry } from "@/lib/coding-decision-state";
 
 const t = (key: string, params?: Record<string, string | number>) => {
@@ -343,6 +343,32 @@ describe("the inbox's approval rows", () => {
     // Coding entries are drawn as they always were, below.
     expect(entries()).toHaveLength(1);
     expect(screen.queryByTestId("coding-decision-none")).toBeNull();
+  });
+
+  it("shows an OpenClaw plugin's or system agent's request as the request it is, never as a command; OpenClaw and Hermes execs keep the command label", () => {
+    const plugin = approval({ id: "plugin-1", kind: "plugin", action: "Post to the team channel: Send the weekly summary", createdAt: NOW - 10_000 });
+    const system = approval({ id: "system-1", kind: "system-agent", action: "Restart the gateway: apply the new model", createdAt: NOW - 20_000 });
+    const openclawExec = approval({ id: "exec-1", kind: "exec", createdAt: NOW - 30_000 });
+    const hermesExec = approval({ source: "hermes-exec", id: "h1", action: "rm -rf ./tmp", createdAt: NOW - 40_000 });
+    // As the route hands them over: the kind survives the defensive read, an unknown one does not.
+    const rows = readApprovalList([plugin, system, openclawExec, hermesExec, { ...plugin, id: "odd-1", kind: "shell", createdAt: NOW - 50_000 }]);
+    expect(rows.map((r) => r.kind ?? null)).toEqual(["plugin", "system-agent", "exec", null, null]);
+    render(<CodingDecisionInbox decisions={[]} approvals={rows.slice(0, 4)} approvalsFailed={[]} />);
+    const [p, s, oc, h] = screen.getAllByTestId("approval-row");
+    for (const row of [p, s]) {
+      expect(row).toHaveTextContent(translations.en["codingAgent.approvals.wants.request"]);
+      expect(row).not.toHaveTextContent(translations.en["codingAgent.approvals.wants.exec"]);
+      const action = within(row).getByTestId("approval-action");
+      expect(action.tagName).not.toBe("PRE");
+      expect(action.className).not.toContain("font-mono");
+    }
+    expect(within(p).getByTestId("approval-action")).toHaveTextContent("Post to the team channel: Send the weekly summary");
+    for (const row of [oc, h]) {
+      expect(row).toHaveTextContent(translations.en["codingAgent.approvals.wants.exec"]);
+      const action = within(row).getByTestId("approval-action");
+      expect(action.tagName).toBe("PRE");
+      expect(action.className).toContain("font-mono");
+    }
   });
 
   it("offers only Reject for a row the owner could not be shown whole", () => {

@@ -1459,6 +1459,7 @@ const table: Record<string, string> = {
   "codingAgent.approvals.wants.emailDraft": "この下書きの承認を求めています:",
   "codingAgent.approvals.wants.emailSend": "このメールの送信を求めています:",
   "codingAgent.approvals.wants.exec": "このコマンドの実行を求めています:",
+  "codingAgent.approvals.wants.request": "次の内容の承認を求めています:",
   "codingAgent.artifactsShowAll": "すべて表示（{n}）",
   "codingAgent.artifactsShowFewer": "表示を減らす",
   "codingAgent.artifactsTitle": "この実行の証跡",

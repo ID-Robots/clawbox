@@ -1459,6 +1459,7 @@ const table: Record<string, string> = {
   "codingAgent.approvals.wants.emailDraft": "Wil dat je dit concept goedkeurt:",
   "codingAgent.approvals.wants.emailSend": "Wil deze e-mail versturen:",
   "codingAgent.approvals.wants.exec": "Wil deze opdracht uitvoeren:",
+  "codingAgent.approvals.wants.request": "Vraagt je goedkeuring hiervoor:",
   "codingAgent.artifactsShowAll": "Alle {n} tonen",
   "codingAgent.artifactsShowFewer": "Minder tonen",
   "codingAgent.artifactsTitle": "Bewijs van deze run",

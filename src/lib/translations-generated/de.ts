@@ -1459,6 +1459,7 @@ const table: Record<string, string> = {
   "codingAgent.approvals.wants.emailDraft": "Möchte diesen Entwurf freigeben lassen:",
   "codingAgent.approvals.wants.emailSend": "Möchte diese E-Mail senden:",
   "codingAgent.approvals.wants.exec": "Möchte diesen Befehl ausführen:",
+  "codingAgent.approvals.wants.request": "Möchte Ihre Freigabe hierfür:",
   "codingAgent.artifactsShowAll": "Alle {n} anzeigen",
   "codingAgent.artifactsShowFewer": "Weniger anzeigen",
   "codingAgent.artifactsTitle": "Belege aus diesem Lauf",

@@ -2309,6 +2309,7 @@ export const zh: Record<string, string> = {
   "codingAgent.approvals.wants.exec": "请求运行此命令：",
   "codingAgent.approvals.wants.emailSend": "请求发送此邮件：",
   "codingAgent.approvals.wants.emailDraft": "请求批准此草稿：",
+  "codingAgent.approvals.wants.request": "请求批准以下内容：",
   "codingAgent.approvals.detail": "详情",
   "codingAgent.approvals.approve": "批准",
   "codingAgent.approvals.reject": "拒绝",

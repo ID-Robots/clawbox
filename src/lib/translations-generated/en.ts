@@ -1459,6 +1459,7 @@ const table: Record<string, string> = {
   "codingAgent.approvals.wants.emailDraft": "Wants this draft approved:",
   "codingAgent.approvals.wants.emailSend": "Wants to send this email:",
   "codingAgent.approvals.wants.exec": "Wants to run this command:",
+  "codingAgent.approvals.wants.request": "Wants your approval for this:",
   "codingAgent.artifactsShowAll": "Show all {n}",
   "codingAgent.artifactsShowFewer": "Show fewer",
   "codingAgent.artifactsTitle": "Evidence from this run",
