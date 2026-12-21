@@ -28,7 +28,7 @@
  * who then gets no card, as when it is on.
  */
 
-import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import { DEFAULT_EC2_USER, EC2_DEFAULTS, MAX_MACHINES, type MachineTest, type MachineTestFailure, type MachineView } from "@/lib/coding-machines-shape";
 import type { CloudBudgetStatus, CloudPrices } from "@/lib/coding-machines-budget";
@@ -191,17 +191,25 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
   const [ebsDraft, setEbsDraft] = useState("");
   // The stored price table reached the drafts: until it has, "Save prices" would replace it with an empty one.
   const [pricesLoaded, setPricesLoaded] = useState(false);
+  // The same, for applyBudget's stable callback.
+  const pricesLoadedRef = useRef(false);
 
-  /** The figures, and — when a save answered them — the drafts the owner edits. */
-  const applyBudget = useCallback((next: unknown, prices: unknown, drafts: boolean) => {
+  /**
+   * The figures, and the drafts the owner edits: both on the first read
+   * ("all"), only the one a save answered ("cap", "prices") — an unsaved edit
+   * of the other stays. The price drafts also take the first price table that
+   * arrives at all: a first read that could not get it is made good by a later one.
+   */
+  const applyBudget = useCallback((next: unknown, prices: unknown, drafts: "all" | "cap" | "prices" | "none") => {
     if (isBudget(next)) {
       setBudget(next);
-      if (drafts) setCapDraft(String(next.capEur));
+      if (drafts === "all" || drafts === "cap") setCapDraft(String(next.capEur));
     }
-    if (isPrices(prices) && drafts) {
+    if (isPrices(prices) && (drafts === "all" || drafts === "prices" || !pricesLoadedRef.current)) {
       setPriceRows(Object.entries(prices.instanceHourEur).map(([type, price]) => ({ type, price: String(price) })));
       setEbsDraft(String(prices.ebsGbMonthEur));
       setPricesLoaded(true);
+      pricesLoadedRef.current = true;
     }
   }, []);
 
@@ -214,8 +222,8 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
       }
       if (!list.ok || !list.data) throw new Error(`HTTP ${list.status}`);
       setMachines(viewsOf(list.data.machines));
-      if (money?.ok && money.data) applyBudget(money.data.budget, money.data.prices, drafts);
-      else applyBudget(list.data.budget, null, drafts);
+      if (money?.ok && money.data) applyBudget(money.data.budget, money.data.prices, drafts ? "all" : "none");
+      else applyBudget(list.data.budget, null, drafts ? "all" : "none");
       setLoaded(true);
     } catch {
       // What the card last knew stays: an empty list would invite the owner to
@@ -236,12 +244,13 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
   }, [load, enabled]);
 
   // The spend moves while the card is open (an EC2 instance running): the
-  // figures are read again every minute — never the cap or price drafts.
+  // figures are read again every minute — never the cap or price drafts, but
+  // for a price table the first read could not get.
   useEffect(() => {
     if (!enabled || !loaded) return;
     let live = true;
     const timer = setInterval(() => {
-      void call(`${BASE}/budget`).then((r) => { if (live && r.ok && r.data) applyBudget(r.data.budget, null, false); }, () => {});
+      void call(`${BASE}/budget`).then((r) => { if (live && r.ok && r.data) applyBudget(r.data.budget, r.data.prices, "none"); }, () => {});
     }, BUDGET_REFRESH_MS);
     return () => { live = false; clearInterval(timer); };
   }, [enabled, loaded, applyBudget]);
@@ -374,7 +383,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
   const saveCap = async () => {
     const data = await run("cap", `${BASE}/budget`, post({ capEur: Number(capDraft.trim()) }));
     if (!data) return;
-    applyBudget(data.budget, data.prices, true);
+    applyBudget(data.budget, data.prices, "cap");
     setNotice(t("codingAgent.machines.budget.saved"));
   };
 
@@ -383,7 +392,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
     for (const row of priceRows) if (row.type.trim()) instanceHourEur[row.type.trim()] = Number(row.price.trim());
     const data = await run("prices", `${BASE}/budget`, post({ prices: { instanceHourEur, ebsGbMonthEur: Number(ebsDraft.trim()) } }));
     if (!data) return;
-    applyBudget(data.budget, data.prices, true);
+    applyBudget(data.budget, data.prices, "prices");
     setNotice(t("codingAgent.machines.budget.saved"));
   };
 

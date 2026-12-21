@@ -389,6 +389,42 @@ describe("the monthly cloud budget", () => {
     expect((within(box).getByTestId("coding-agent-machines-budget-cap") as HTMLInputElement).value).toBe("300");
   });
 
+  it("takes the price table from a later read when the first could not get it, and keeps the cap the owner is editing", async () => {
+    const timers = vi.spyOn(globalThis, "setInterval");
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    let budgetDown = true;
+    vi.mocked(fetch).mockImplementation(async (input: string | URL, init?: RequestInit) => {
+      if (budgetDown && input.toString() === "/setup-api/coding-agent/machines/budget") return json({ error: "down" }, 500);
+      return answer(input, init);
+    });
+    render(<CodingAgentMachinesCard />);
+    const box = await screen.findByTestId("coding-agent-machines-budget");
+    await waitFor(() => expect(screen.getByTestId("coding-agent-machines-prices-save")).toBeDisabled());
+    fireEvent.change(within(box).getByTestId("coding-agent-machines-budget-cap"), { target: { value: "300" } });
+    budgetDown = false;
+    await waitFor(() => expect(timers.mock.calls.some((c) => c[1] === 60_000)).toBe(true));
+    (timers.mock.calls.find((c) => c[1] === 60_000)![0] as () => void)();
+    await waitFor(() => expect(screen.getByTestId("coding-agent-machines-prices-save")).toBeEnabled());
+    expect((screen.getAllByTestId("coding-agent-machines-price-value") as HTMLInputElement[]).map((i) => i.value)).toEqual(["0.09", "0.18"]);
+    expect((within(box).getByTestId("coding-agent-machines-budget-cap") as HTMLInputElement).value).toBe("300");
+  });
+
+  it("keeps an unsaved price edit when the cap is saved, and an unsaved cap when the prices are", async () => {
+    render(<CodingAgentMachinesCard />);
+    const box = await screen.findByTestId("coding-agent-machines-budget");
+    const values = await screen.findAllByTestId("coding-agent-machines-price-value");
+    fireEvent.change(values[0], { target: { value: "0.5" } });
+    fireEvent.change(within(box).getByTestId("coding-agent-machines-budget-cap"), { target: { value: "300" } });
+    fireEvent.click(within(box).getByTestId("coding-agent-machines-budget-cap-save"));
+    await waitFor(() => expect(within(box).getByTestId("coding-agent-machines-budget-left")).toHaveTextContent("€287.70"));
+    expect((screen.getAllByTestId("coding-agent-machines-price-value")[0] as HTMLInputElement).value).toBe("0.5");
+    fireEvent.change(within(box).getByTestId("coding-agent-machines-budget-cap"), { target: { value: "400" } });
+    fireEvent.click(screen.getByTestId("coding-agent-machines-prices-save"));
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST" && c.url.endsWith("/budget"))).toHaveLength(2));
+    await waitFor(() => expect(screen.getByTestId("coding-agent-machines-prices-save")).toBeEnabled());
+    expect((within(box).getByTestId("coding-agent-machines-budget-cap") as HTMLInputElement).value).toBe("400");
+  });
+
   it("warns at 80% and says nothing new starts once it is capped", async () => {
     budget = { month: "2026-12", capEur: 200, spentEur: 170, leftEur: 30, forecastEur: 260, level: "warn" };
     const view = render(<CodingAgentMachinesCard />);
