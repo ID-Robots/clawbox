@@ -94,15 +94,20 @@ vi.mock("@/lib/smtp-client", async (importOriginal) => ({
 /** The mail draft backend: user → draft id → the backend's JSON, and what it sent. */
 const backend = vi.hoisted(() => ({
   known: true,
+  /** The draft settings read never answers. */
+  hang: false,
   mailbox: {} as Record<string, Record<string, Record<string, unknown>>>,
   sends: [] as { user: string; draftId: string }[],
 }));
 vi.mock("@/lib/mail-draft-approval-config", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/mail-draft-approval-config")>()),
-  readDraftApprovalConfig: async () => ({
-    config: { enabled: true, endpoint: "http://127.0.0.1:8790", authHeader: "Authorization", authValue: "placeholder" },
-    known: backend.known,
-  }),
+  readDraftApprovalConfig: async () => {
+    if (backend.hang) await new Promise(() => {});
+    return {
+      config: { enabled: true, endpoint: "http://127.0.0.1:8790", authHeader: "Authorization", authValue: "placeholder" },
+      known: backend.known,
+    };
+  },
 }));
 vi.mock("@/lib/mail-draft-backend", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/mail-draft-backend")>();
@@ -197,6 +202,7 @@ beforeEach(async () => {
   gw.calls = [];
   smtp.sent = [];
   backend.known = true;
+  backend.hang = false;
   backend.mailbox = {
     [OWNER.username]: {
       [DRAFT_A]: { id: DRAFT_A, to: ["ivan@example.com"], cc: [], subject: "Offer for Acme", body: "Hello Ivan,\nthe offer is attached.\n" },
@@ -220,8 +226,8 @@ afterEach(() => {
 });
 
 describe("APPROVAL_ADAPTERS", () => {
-  it("holds the real adapters: OpenClaw exec, both e-mail kinds, Hermes exec", () => {
-    expect(center.APPROVAL_ADAPTERS.map((a) => [...a.sources])).toEqual([["openclaw-exec"], ["email-send", "email-draft"], ["hermes-exec"]]);
+  it("holds the real adapters: OpenClaw exec, each e-mail kind on its own, Hermes exec", () => {
+    expect(center.APPROVAL_ADAPTERS.map((a) => [...a.sources])).toEqual([["openclaw-exec"], ["email-send"], ["email-draft"], ["hermes-exec"]]);
   });
 });
 
@@ -388,15 +394,21 @@ describe("one source that cannot be read", () => {
     expect(rowOf(out.approvals, "email-send", mail.id)).toBeDefined();
   });
 
-  it("the e-mail draft settings unreadable: both e-mail kinds are named failed and the Hermes rows are still listed", async () => {
+  it("the e-mail draft settings unreadable or not answering: only email-draft is named failed; the SMTP queue and the Hermes rows are still listed", async () => {
     harness.active = "hermes";
-    backend.known = false;
-    queue("a@example.com", "Hidden with its source", "Body.");
+    const mail = queue("a@example.com", "Listed without the mailbox", "Body.");
     await pluginReport([hermesRow("h1", "rm -rf ./build", 1_000)]);
 
-    const out = await center.listApprovals(OWNER);
-    expect(out.failed).toEqual(["email-send", "email-draft"]);
-    expect(keys(out.approvals)).toEqual(["hermes-exec:h1"]);
+    backend.known = false;
+    const unreadable = await center.listApprovals(OWNER);
+    expect(unreadable.failed).toEqual(["email-draft"]);
+    expect(keys(unreadable.approvals).sort()).toEqual([`email-send:${mail.id}`, "hermes-exec:h1"]);
+
+    backend.known = true;
+    backend.hang = true;
+    const hung = await center.listApprovals(OWNER, center.APPROVAL_ADAPTERS, 1_000);
+    expect(hung.failed).toEqual(["email-draft"]);
+    expect(keys(hung.approvals).sort()).toEqual([`email-send:${mail.id}`, "hermes-exec:h1"]);
   });
 });
 

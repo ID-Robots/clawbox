@@ -25,7 +25,7 @@ import {
   type ApprovalRow,
   type ApprovalSource,
 } from "@/lib/coding-decision-state";
-import { answerEmailApproval, listEmailApprovals } from "@/lib/email-approval";
+import { answerEmailApproval, listDraftEmailApprovals, listQueuedEmailApprovals } from "@/lib/email-approval";
 import { answerOpenclawExecApproval, listOpenclawExecApprovals } from "@/lib/gateway-approvals-server";
 import { answerHermesExecApproval, listHermesExecApprovals } from "@/lib/hermes-approvals";
 import type { SessionIdentity } from "@/lib/session-identity";
@@ -40,8 +40,9 @@ export interface ApprovalAdapter {
 }
 
 /**
- * The adapters the route asks, one per source module. The exec sources list
- * [] while their harness is not the box's active one.
+ * The adapters the route asks, one per source module — the e-mail module's two
+ * read apart, so a mailbox that fails or hangs never hides the box's own SMTP
+ * queue. The exec sources list [] while their harness is not the box's active one.
  */
 export const APPROVAL_ADAPTERS: ApprovalAdapter[] = [
   {
@@ -49,7 +50,8 @@ export const APPROVAL_ADAPTERS: ApprovalAdapter[] = [
     list: () => listOpenclawExecApprovals(),
     answer: (_source, id, choice) => answerOpenclawExecApproval(id, choice),
   },
-  { sources: ["email-send", "email-draft"], list: listEmailApprovals, answer: answerEmailApproval },
+  { sources: ["email-send"], list: () => listQueuedEmailApprovals(), answer: answerEmailApproval },
+  { sources: ["email-draft"], list: listDraftEmailApprovals, answer: answerEmailApproval },
   {
     sources: ["hermes-exec"],
     list: () => listHermesExecApprovals(),

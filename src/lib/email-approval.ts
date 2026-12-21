@@ -690,19 +690,26 @@ function draftRow(entry: OpenDraftApproval): ApprovalRow {
   };
 }
 
+/** The SMTP queue (`email-send`): this box's own file, never held up by the mailbox below. */
+export async function listQueuedEmailApprovals(): Promise<ApprovalRow[]> {
+  return listPending().map(sendRow);
+}
+
 /**
- * Every e-mail waiting on the owner: the SMTP queue (`email-send`) and the
- * mailbox drafts this person has an undecided card for (`email-draft`, empty
- * while that feature is off). Throws when the draft settings or ledger cannot
- * be read.
+ * The mailbox drafts this person has an undecided card for (`email-draft`,
+ * empty while that feature is off). Throws when the draft settings or ledger
+ * cannot be read.
  */
-export async function listEmailApprovals(identity: SessionIdentity): Promise<ApprovalRow[]> {
-  const rows = listPending().map(sendRow);
+export async function listDraftEmailApprovals(identity: SessionIdentity): Promise<ApprovalRow[]> {
   // Loaded here: the draft-card module pulls the session secret in behind it,
   // and every Telegram and chat path that imports this file would pay for it.
   const { listOpenDraftApprovals } = await import("@/lib/mail-draft-approval");
-  for (const entry of await listOpenDraftApprovals(identity)) rows.push(draftRow(entry));
-  return rows;
+  return (await listOpenDraftApprovals(identity)).map(draftRow);
+}
+
+/** Every e-mail waiting on the owner: both of the above. Throws when the drafts cannot be read. */
+export async function listEmailApprovals(identity: SessionIdentity): Promise<ApprovalRow[]> {
+  return [...(await listQueuedEmailApprovals()), ...(await listDraftEmailApprovals(identity))];
 }
 
 /**

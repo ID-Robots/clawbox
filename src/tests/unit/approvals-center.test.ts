@@ -32,8 +32,8 @@ afterEach(() => {
 });
 
 describe("the adapters' list", () => {
-  it("holds one adapter per source module, every source answered by exactly one", () => {
-    expect(APPROVAL_ADAPTERS.map((a) => [...a.sources])).toEqual([["openclaw-exec"], ["email-send", "email-draft"], ["hermes-exec"]]);
+  it("holds one adapter per source module (the e-mail module's two kinds apart), every source answered by exactly one", () => {
+    expect(APPROVAL_ADAPTERS.map((a) => [...a.sources])).toEqual([["openclaw-exec"], ["email-send"], ["email-draft"], ["hermes-exec"]]);
   });
 });
 
