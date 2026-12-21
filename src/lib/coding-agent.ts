@@ -6245,6 +6245,10 @@ interface RunStore {
   unannounced: Set<string>;
   /** Runs whose proof pack is being written, and how many writes — see heldOn. Optional: a store from an older module. */
   proofPackWriting?: Map<string, number>;
+  /** The secret values each chain's pack is scrubbed with — see proofScrub. Optional: a store from an older module. */
+  proofScrub?: Map<string, readonly RunSecret[]>;
+  /** Runs the boot sweep settled as lost or reattached — see proofAfterRestart. Optional: a store from an older module. */
+  proofAfterRestart?: Set<string>;
   /** One lifecycle change at a time per run — see transitions. */
   transitions: Map<string, Promise<CodingRun>>;
   /** Starts past the gate and not yet visible to loadRuns() — see startingRuns. */
@@ -11062,11 +11066,16 @@ const PROOF_SCREENS: CaptureScreens = (request) => captureProofScreens(request);
 /**
  * The owner's secret values as a run's settle carried them, kept until the
  * pack its chain ends with is written: the proof command's output is scrubbed
- * with them (the run's own redaction table is dropped at its settle).
+ * with them (the run's own redaction table is dropped at its settle). Per
+ * PROCESS, as proofPackWriting below: the chain may end in another copy.
  */
-const proofScrub = new Map<string, readonly RunSecret[]>();
-/** Runs the boot sweep settled as lost: their packs are built from the record, without the proof command and screenshots. */
-const proofAfterRestart = new Set<string>();
+const proofScrub: Map<string, readonly RunSecret[]> = store.proofScrub ?? (store.proofScrub = new Map<string, readonly RunSecret[]>());
+/**
+ * Runs the boot sweep settled as lost or reattached: their packs are built
+ * from the record, without the proof command and screenshots. Per PROCESS: the
+ * boot hook's copy marks them, a route's copy may settle them (its Resume).
+ */
+const proofAfterRestart: Set<string> = store.proofAfterRestart ?? (store.proofAfterRestart = new Set<string>());
 /**
  * Runs whose pack is being gathered and written, and how many writes: Clear
  * keeps them meanwhile (heldOn). Per PROCESS: the boot hook's copy of this

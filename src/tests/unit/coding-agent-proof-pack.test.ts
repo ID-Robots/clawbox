@@ -611,6 +611,49 @@ describe("a run reattached after a restart", () => {
     expect(pack.custom).toMatchObject({ status: "missing", reason: "not taken: the web server restarted while the run was working" });
     expect(fs.readdirSync(evidenceDir(started.id)).filter((n) => n.startsWith("proof-file-"))).toEqual([]);
   });
+
+  it("runs no proof command when a route's copy of this module resumes it after the boot hook's copy reattached it (CodeRabbit 4992854877)", async () => {
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    expect((await completePack(started.id)).custom).toMatchObject({ status: "present", output: "proved here" });
+    await lib._resetCodingAgentStateForTests();
+    // What the last server left: the run live in its scope and still working (no result yet), no pack.
+    const unit = `clawbox-run-${started.id}-reattached.scope`;
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    const runs = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    fs.writeFileSync(runsFile, JSON.stringify(runs.map((r) => (r.id === started.id ? { ...r, status: "running", completedAt: null, unit, pgid: null, streamOffset: 0 } : r))));
+    const streams = path.join(root, "data", "coding-agent-streams");
+    fs.mkdirSync(streams, { recursive: true });
+    fs.writeFileSync(path.join(streams, `${started.id}.jsonl`), `${INIT}\n`);
+    fs.rmSync(boxPackFile(started.id));
+    for (const name of fs.readdirSync(evidenceDir(started.id))) if (name.startsWith("proof-")) fs.rmSync(path.join(evidenceDir(started.id), name));
+    const shimDir = path.join(base, "shim");
+    const scopeState = path.join(base, "is-active");
+    fs.mkdirSync(shimDir, { recursive: true });
+    fs.writeFileSync(scopeState, "active");
+    fs.writeFileSync(path.join(shimDir, "systemctl"), `#!/usr/bin/env bash\nfor a in "$@"; do if [ "$a" = "is-active" ]; then cat ${JSON.stringify(scopeState)}; exit 0; fi; done\nexit 0\n`, { mode: 0o755 });
+    const pathBefore = process.env.PATH ?? "";
+    process.env.PATH = `${shimDir}:${pathBefore}`;
+    await lib._resetCodingAgentStateForTests();
+    // The boot hook's copy of this module reattaches it (process-store.ts)…
+    vi.resetModules();
+    const boot = await import("@/lib/coding-agent");
+    // …and the routes' copy takes the owner's Pause and Resume.
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(lib).not.toBe(boot);
+    expect(await boot.reconcileAfterRestart()).toBe(0);
+    expect(lib.getRun(started.id)?.status).toBe("running");
+    lib.pauseRun(started.id);
+    fs.writeFileSync(scopeState, "inactive");
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("paused"), { timeout: 15_000, interval: 50 });
+    process.env.PATH = pathBefore;
+    await lib.resumeRun(started.id);
+    const pack = await completePack(started.id);
+    expect(lib.getRun(started.id)?.status).toBe("completed");
+    expect(pack.custom).toMatchObject({ status: "missing", reason: "not taken: the web server restarted while the run was working" });
+    expect(fs.readdirSync(evidenceDir(started.id)).filter((n) => n.startsWith("proof-file-"))).toEqual([]);
+  });
 });
 
 describe("a fix round for failed acceptance checks", () => {
