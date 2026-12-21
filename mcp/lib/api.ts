@@ -16,7 +16,11 @@ import { ApiError, type ErrorRule, matchRule, ToolError } from "./errors";
 export const API_BASE = process.env.CLAWBOX_API_BASE || "http://127.0.0.1:80";
 export const CLAWBOX_ROOT = process.env.CLAWBOX_ROOT || "/home/clawbox/clawbox";
 
-const TOKEN_FILE = join(CLAWBOX_ROOT, "data", ".mcp-token");
+// A coding run's server is handed the PATH of the run's own token
+// (src/lib/mcp-token.ts) and reads that file only: never data/.mcp-token, the
+// assistant's, nor a CLAWBOX_MCP_TOKEN in an environment it inherited.
+const RUN_TOKEN_FILE = (process.env.CLAWBOX_MCP_TOKEN_FILE || "").trim();
+const TOKEN_FILE = RUN_TOKEN_FILE || join(CLAWBOX_ROOT, "data", ".mcp-token");
 const MIN_TOKEN_LEN = 16;
 const DEFAULT_TIMEOUT_MS = 8_000;
 
@@ -35,7 +39,7 @@ let cached: { token: string; source: TokenSource } | null = null;
  */
 export function apiToken(): { token: string; source: TokenSource } {
   if (cached) return cached;
-  const fromEnv = (process.env.CLAWBOX_MCP_TOKEN || "").trim();
+  const fromEnv = RUN_TOKEN_FILE ? "" : (process.env.CLAWBOX_MCP_TOKEN || "").trim();
   if (fromEnv.length >= MIN_TOKEN_LEN) {
     cached = { token: fromEnv, source: "env" };
     return cached;

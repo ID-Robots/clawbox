@@ -42,6 +42,10 @@ beforeEach(() => {
   ].join(NL));
   for (const f of [
     "clawbox/data/.session-secret",
+    "clawbox/data/.mcp-run-token",
+    // Left by an interrupted atomic write (mcp-token.ts ensureMcpRunTokenFile).
+    "clawbox/data/.mcp-run-token.4242.a1b2c3d4e5f6",
+    "clawbox/data/.mcp-run-token.77.0f0f0f0f0f0f",
     ".openclaw/client/credentials.sqlite",
     ".openclaw/state/openclaw.sqlite",
     ".clawbox-vault/key",
@@ -80,6 +84,8 @@ describe("clone-firstboot.sh --wipe (TASK-3117)", () => {
     for (const f of ["clawbox/data/.session-secret", ".openclaw/client/credentials.sqlite", ".openclaw/state/openclaw.sqlite", ".clawbox-vault"]) {
       expect(exists(f), f).toBe(false);
     }
+    // The run token, and the temp files an interrupted write of it left (TASK-3780).
+    expect(fs.readdirSync(path.join(home, "clawbox/data")).filter((f) => f.startsWith(".mcp-run-token"))).toEqual([]);
   });
 
   it("removes Google Chrome's own config directory and keeps the browser the image selected (TASK-3481)", () => {
