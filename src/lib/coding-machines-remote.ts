@@ -178,30 +178,30 @@ const ENV_PROLOGUE = [
 const NAME_CHECK = "case \"$1\" in ''|-*|*[!a-z0-9-]*) exit 2 ;; esac";
 
 /**
- * Ends the run's process there: the PID its bootstrap saved, and only when
- * (where /proc says) it is still working in this workspace or carries the
- * run's marker — never a name, never a PID the remote printed. Its group
- * first, when it leads one (the SSH session's). Then, where there is /proc,
- * every other process of the run, wherever it works now — a build or a dev
- * server the harness left running, one that moved to /tmp: each carries
- * `CBM_RUN=<workspace>` in its environment (RUN_SCRIPT exports it for the
- * harness, its children inherit it), and a process without it is never
- * signalled, even one working in the checkout.
+ * Ends the run's processes there: each carries `CBM_RUN=<workspace>` in its
+ * environment (RUN_SCRIPT exports it for the harness; every process it starts
+ * inherits it) — never a name, never a PID the remote printed, and a process
+ * without the marker is never signalled, wherever it works. The PID the
+ * bootstrap saved first, and its group (the SSH session's) when it leads one;
+ * then every other marked process of this user, wherever it works now — a
+ * build or a dev server the harness left running, one that moved to /tmp —
+ * looked for again after each round, so one started while the others were
+ * ended is ended too.
  *
  * Returns non-zero, and keeps the saved PID for the next try, when a process is
  * still there after the KILL — or when the saved one is still there and /proc
- * will not say where it works: it may be the run's, so nothing goes on.
+ * will not say whose it is: it may be the run's, so nothing goes on.
  */
 const STOP_RUN = [
   "stop_run() {",
   "  f=\"$ws/pid\"; m=\"CBM_RUN=${ws##*/}\"",
-  "  r=$(cd \"$ws/repo\" 2>/dev/null && pwd -P) || r=",
   "  p=$(cat \"$f\" 2>/dev/null) || p=",
   "  case \"$p\" in *[!0-9]*) p= ;; esac",
   "  if [ -n \"$p\" ] && [ -d /proc/self ]; then",
   "    if run_alive \"$p\"; then",
-  "      c=$(readlink \"/proc/$p/cwd\" 2>/dev/null) || { run_alive \"$p\" && return 1; c=; }",
-  "      { [ -n \"$r\" ] && [ \"$c\" = \"$r\" ]; } || run_ours \"/proc/$p\" || p=",
+  "      run_ours \"/proc/$p\"; o=$?",
+  "      if [ \"$o\" = 2 ]; then run_alive \"$p\" && return 1; p=",
+  "      elif [ \"$o\" != 0 ]; then p=; fi",
   "    else",
   "      p=",
   "    fi",
@@ -211,11 +211,13 @@ const STOP_RUN = [
   "    run_gone 10 \"$p\" || { kill -KILL -- \"-$p\" 2>/dev/null || kill -KILL \"$p\" 2>/dev/null; run_gone 5 \"$p\" || return 1; }",
   "  fi",
   "  if [ -d /proc/self ]; then",
-  "    l=$(run_left)",
-  "    if [ -n \"$l\" ]; then",
+  "    k=0",
+  "    while l=$(run_left); [ -n \"$l\" ]; do",
+  "      [ \"$k\" -lt 5 ] || return 1",
   "      kill -TERM $l 2>/dev/null",
   "      run_gone 10 $l || { kill -KILL $l 2>/dev/null; run_gone 5 $l || return 1; }",
-  "    fi",
+  "      k=$((k+1))",
+  "    done",
   "  fi",
   "  rm -f \"$f\"",
   "}",
@@ -236,10 +238,12 @@ const STOP_RUN = [
   "    sleep 1; i=$((i+1))",
   "  done",
   "}",
-  // $1 a /proc/<pid> folder: a process of this user that carries the run's marker ($m).
+  // $1 a /proc/<pid> folder: 0 a process of this user carrying the run's marker ($m),
+  // 2 one of this user whose environment cannot be read, 1 any other.
   "run_ours() {",
   "  [ -O \"$1\" ] || return 1",
-  "  tr '\\0' '\\n' < \"$1/environ\" 2>/dev/null | grep -qxF \"$m\"",
+  "  e=$(tr '\\0' '\\n' < \"$1/environ\" 2>/dev/null) || return 2",
+  "  printf '%s\\n' \"$e\" | grep -qxF \"$m\"",
   "}",
   // Every process but this script that carries the run's marker.
   "run_left() {",

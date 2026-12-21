@@ -392,7 +392,43 @@ describe("the wipe on the machine", () => {
     }
   });
 
-  it.skipIf(!fs.existsSync("/proc/self"))("goes no further, and keeps the saved PID, while the saved process is there and /proc will not say where it works", async () => {
+  it.skipIf(!fs.existsSync("/proc/self"))("ends a writer the run starts while its processes are being ended", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    const real = await vi.importActual<typeof import("child_process")>("child_process");
+    const home = path.join(base, "late-home");
+    const ws = path.join(home, remote.REMOTE_WORK_DIR, "team-abcdefgh-t1-1");
+    fs.mkdirSync(path.join(ws, "repo"), { recursive: true });
+    const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home } as unknown as NodeJS.ProcessEnv;
+    // A process of the run that, told to end, starts one more writer first.
+    const late = path.join(home, "late.pid");
+    const parent = real.spawn("sh", ["-c", `trap 'sleep 60 </dev/null >/dev/null 2>&1 & echo $! > "${late}"; exit 0' TERM; while :; do sleep 1; done`], { cwd: "/", detached: true, stdio: "ignore", env: { ...env, CBM_RUN: "team-abcdefgh-t1-1" } });
+    const gone = (pid: number) => {
+      try {
+        return / Z /.test(fs.readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^.*\)/, ")"));
+      } catch {
+        return true;
+      }
+    };
+    let child = 0;
+    try {
+      await vi.waitFor(() => expect(gone(parent.pid!)).toBe(false));
+      const out = real.spawnSync("sh", ["-c", remote.WIPE_SCRIPT, "clawbox-wipe", "team-abcdefgh-t1-1"], { env, encoding: "utf8" });
+      expect(out.stdout).toContain("CBM:wiped");
+      child = Number(fs.readFileSync(late, "utf8").trim());
+      expect(child).toBeGreaterThan(0);
+      expect(gone(child)).toBe(true);
+    } finally {
+      for (const pid of [child, -parent.pid!]) {
+        try {
+          if (pid) process.kill(pid, "SIGKILL");
+        } catch {
+          // already gone
+        }
+      }
+    }
+  });
+
+  it.skipIf(!fs.existsSync("/proc/self"))("goes no further, and keeps the saved PID, while the saved process is there and /proc will not say whose it is", async () => {
     const remote = await import("@/lib/coding-machines-remote");
     const real = await vi.importActual<typeof import("child_process")>("child_process");
     const home = path.join(base, "blind-home");
@@ -400,10 +436,10 @@ describe("the wipe on the machine", () => {
     fs.mkdirSync(path.join(ws, "repo"), { recursive: true });
     fs.mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
     fs.writeFileSync(path.join(home, ".local", "bin", "claude"), "#!/bin/sh\necho started\n", { mode: 0o755 });
-    // A readlink that cannot read /proc/<pid>/cwd: the process cannot be inspected.
+    // A tr that cannot read /proc/<pid>/environ: the process cannot be inspected.
     const shims = path.join(base, "blind-shims");
     fs.mkdirSync(shims, { recursive: true });
-    fs.writeFileSync(path.join(shims, "readlink"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(shims, "tr"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     const earlier = real.spawn("sleep", ["60"], { cwd: path.join(ws, "repo"), detached: true, stdio: "ignore" });
     try {
       fs.writeFileSync(path.join(ws, "pid"), `${earlier.pid}\n`);
@@ -463,10 +499,10 @@ describe("the env block on the machine", () => {
     fs.mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
     // The new harness says whether the earlier one was still there when it started.
     fs.writeFileSync(path.join(home, ".local", "bin", "claude"), "#!/bin/sh\nif kill -0 \"$OLD\" 2>/dev/null && ! grep -q ') Z ' \"/proc/$OLD/stat\" 2>/dev/null; then echo old-alive; else echo old-gone; fi\n", { mode: 0o755 });
-    // A harness of the paused run: its ssh client ended, it went on working in the workspace.
-    const earlier = real.spawn("sleep", ["60"], { cwd: path.join(ws, "repo"), detached: true, stdio: "ignore" });
-    // Another process the PID file could name by mistake, working elsewhere: never touched.
-    const bystander = real.spawn("sleep", ["60"], { cwd: home, detached: true, stdio: "ignore" });
+    // A harness of the paused run, with the run's marker: its ssh client ended, it went on working in the workspace.
+    const earlier = real.spawn("sleep", ["60"], { cwd: path.join(ws, "repo"), detached: true, stdio: "ignore", env: { PATH: process.env.PATH ?? "/usr/bin:/bin", CBM_RUN: "team-abcdefgh-t1-1" } });
+    // Another process the PID file could name (its PID reused), working in the checkout without the run's marker: never touched.
+    const bystander = real.spawn("sleep", ["60"], { cwd: path.join(ws, "repo"), detached: true, stdio: "ignore" });
     const exited = (child: typeof earlier) => new Promise<void>((resolve) => child.once("exit", () => resolve()));
     try {
       fs.writeFileSync(path.join(ws, "pid"), `${earlier.pid}\n`);
