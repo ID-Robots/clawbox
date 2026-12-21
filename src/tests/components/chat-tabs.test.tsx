@@ -267,6 +267,23 @@ describe("chat tabs", () => {
     expect(frames("sessions.messages.subscribe").map((f) => params(f).key)).toEqual([MAIN, key, MAIN]);
   });
 
+  it("shows a returned-to tab at once from what it held, then what the box gained, each message once", async () => {
+    await mountReady();
+    await openNewTab();
+    expect(screen.queryByText(SEED_TEXT)).toBeNull();
+    histories[MAIN] = [...histories[MAIN], assistantMessage("Written while you were away", 900)];
+    historyDelayMs[MAIN] = 300;
+
+    fireEvent.click(tabs()[0].querySelector("button") ?? tabs()[0]);
+    await settle();
+    // The read is still out: the conversation is already there.
+    expect(screen.getByText(SEED_TEXT)).toBeInTheDocument();
+    expect(screen.queryByText("Written while you were away")).toBeNull();
+
+    await screen.findByText("Written while you were away");
+    expect(screen.getAllByText(SEED_TEXT)).toHaveLength(1);
+  });
+
   it("closing the tab takes ONE tap, then deletes its session and returns to its neighbour", async () => {
     await mountReady();
     const key = await openNewTab();

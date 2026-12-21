@@ -2242,7 +2242,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // The composer a tab was left with: its draft and the turns queued behind
   // its running one. Restored when the tab is shown again, so text typed for
   // one conversation is never sent into another.
-  const tabStashRef = useRef<Map<string, { input: string; queuedSends: QueuedSend[]; attachments: ChatAttachment[]; runId: string | null; voiceTurnKey: string | null; askedTurnKey: string | null; turn?: TurnLine | null }>>(new Map())
+  const tabStashRef = useRef<Map<string, { input: string; queuedSends: QueuedSend[]; attachments: ChatAttachment[]; runId: string | null; voiceTurnKey: string | null; askedTurnKey: string | null; turn?: TurnLine | null; messages?: ChatMessage[] }>>(new Map())
   // Bumped when a closed tab's stash is dropped: the queued-thumbnail sweep
   // runs again on it, since the queue on screen need not change at all.
   const [droppedStashes, setDroppedStashes] = useState(0)
@@ -4564,7 +4564,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // The status line of a run left going rides with it too: its clock counts
     // from when the turn started, not from when the owner came back (TASK-2494).
     const turn = sendingRef.current && turnLineRef.current.startedAt > 0 ? { ...turnLineRef.current, verb: turnVerbRef.current } : null
-    if (oldKey) tabStashRef.current.set(oldKey, { input, queuedSends, attachments, runId: runIdRef.current, voiceTurnKey: voiceTurnKeyRef.current, askedTurnKey: askedTurnKeyRef.current, turn })
+    if (oldKey) tabStashRef.current.set(oldKey, { input, queuedSends, attachments, runId: runIdRef.current, voiceTurnKey: voiceTurnKeyRef.current, askedTurnKey: askedTurnKeyRef.current, turn, messages: messagesRef.current })
     voiceTurnKeyRef.current = null
     // Rides with the tab for the same reason: a question typed in THIS tab and
     // still running is owed its clip when the owner comes back, and a single
@@ -4612,6 +4612,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // A tab the + has just made is empty by construction; any other one is
     // empty only once its read says so.
     setTranscriptRead(opts?.fresh === true)
+    // A tab the owner comes back to shows what it held when they left, at
+    // once; the read below then adds what the box has gained since. Without
+    // the clips this chat made: clearTranscript has just released them.
+    const held = tabStashRef.current.get(key)?.messages
+    if (held?.length) {
+      messagesRef.current = held.map(m => m.audio?.some(src => src.startsWith('blob:')) ? { ...m, audio: m.audio.filter(src => !src.startsWith('blob:')) } : m)
+      setMessages(messagesRef.current)
+    }
     const connectionSignal = connectionAbortRef.current?.signal
     void subscribeSessionApprovals(wsRequest, key, (replay, forKey) => {
       if (forKey !== sessionKeyRef.current) return
