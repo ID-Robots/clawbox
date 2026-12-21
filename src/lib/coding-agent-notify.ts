@@ -179,6 +179,22 @@ async function notifyTelegramUnlessOff(what: string, message: string): Promise<v
 }
 
 /**
+ * The phone leg (TASK-3704): a web push to the owner's paired phones that
+ * switched notifications on — a fixed title and the run's or team's id, never
+ * the text above (src/lib/web-push.ts). Not behind the Telegram switch; never
+ * throws.
+ */
+async function notifyPhones(kind: "run" | "team", id: string): Promise<void> {
+  try {
+    // Lazy: the many modules that import this one need none of it.
+    const { notifyOwnerPhones } = await import("@/lib/web-push");
+    await notifyOwnerPhones(kind, id);
+  } catch (err) {
+    console.error("[coding-agent] phone notice failed:", err instanceof Error ? err.message : err);
+  }
+}
+
+/**
  * Fire every leg. Never throws; never blocks the caller on Telegram (the
  * Hermes CLI path alone can take seconds) or on the chat (a Hermes turn takes
  * as long as the assistant's answer), which is why it is `void`ed from the
@@ -189,7 +205,7 @@ async function notifyTelegramUnlessOff(what: string, message: string): Promise<v
 export async function announceCodingAgent(run: CodingRun): Promise<void> {
   const message = buildAnnouncement(run);
   await notifyDesktop(run, message);
-  await Promise.all([notifyTelegramUnlessOff(run.id, message), notifyOriginChat(run), tickRunStep(run)]);
+  await Promise.all([notifyTelegramUnlessOff(run.id, message), notifyOriginChat(run), tickRunStep(run), notifyPhones("run", run.id)]);
 }
 
 /**
@@ -830,7 +846,7 @@ export async function announceCodingTeam(board: TeamBoard): Promise<void> {
   } catch (err) {
     console.error("[coding-team] desktop notice failed:", err instanceof Error ? err.message : err);
   }
-  await notifyTelegramUnlessOff(board.id, message);
+  await Promise.all([notifyTelegramUnlessOff(board.id, message), notifyPhones("team", board.id)]);
 }
 
 /**

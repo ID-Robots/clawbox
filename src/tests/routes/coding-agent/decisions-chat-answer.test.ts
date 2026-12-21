@@ -120,6 +120,38 @@ describe("who may call it", () => {
     expect(store.getDecision(entry.id)?.status).toBe("open");
   });
 
+  it("refuses a coding run's own token, even with the button's secret; the hooks' bearer answers the same tap (TASK-3780)", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-decision-chat-root-"));
+    const savedRoot = process.env.CLAWBOX_ROOT;
+    process.env.CLAWBOX_ROOT = root;
+    try {
+      vi.resetModules();
+      const { ensureMcpRunTokenFile } = await import("@/lib/mcp-token");
+      ({ POST } = await import("@/app/setup-api/coding-agent/decisions/chat-answer/route"));
+      store = await import("@/lib/coding-decisions");
+      state = await import("@/lib/coding-decision-state");
+      const runToken = fs.readFileSync(ensureMcpRunTokenFile(), "utf8").trim();
+      const entry = openMergeEntry();
+      const res = await POST(new Request("http://127.0.0.1/setup-api/coding-agent/decisions/chat-answer", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${runToken}` },
+        body: JSON.stringify(tap(`callback_data: ${button(entry, 0)}`)),
+      }));
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ handled: false });
+      expect(store.getDecision(entry.id)?.status).toBe("open");
+      expect(ownerChatIds).not.toHaveBeenCalled();
+
+      expect(await (await post(tap(`callback_data: ${button(entry, 0)}`))).json()).toEqual({ handled: true, outcome: "answer" });
+      await replied();
+      expect(engine.answerReviewDecision).toHaveBeenCalledWith(RUN, "mergeNow");
+    } finally {
+      if (savedRoot === undefined) delete process.env.CLAWBOX_ROOT;
+      else process.env.CLAWBOX_ROOT = savedRoot;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("leaves ordinary conversation, other channels and unknown harnesses alone", async () => {
     expect(await (await post(tap("merge it please"))).json()).toEqual({ handled: false });
     expect(await (await post(tap("clawbox-decision:dec-abcd1234:0", { channel: "whatsapp" }))).json()).toEqual({ handled: false });

@@ -32,6 +32,10 @@ const readTelegramAllowFrom = vi.hoisted(() => vi.fn());
 const readConfigStrict = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/openclaw-config", () => ({ readTelegramAllowFrom, readConfigStrict }));
 
+// The phone leg (TASK-3704); src/tests/unit/web-push.test.ts covers the send itself.
+const notifyOwnerPhones = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/web-push", () => ({ notifyOwnerPhones }));
+
 import { announceAnthropicLimit, announceCloudBudget, announceCodingAgent, announceCodingTeam, buildAnnouncement, buildAnthropicLimitNotice, buildTeamAnnouncement } from "@/lib/coding-agent-notify";
 import type { TeamBoard } from "@/lib/coding-team-board";
 import type { CloudBudgetStatus } from "@/lib/coding-machines-budget";
@@ -158,6 +162,7 @@ beforeEach(() => {
   notifyHermesTelegramUser.mockReset().mockResolvedValue(true);
   readTelegramAllowFrom.mockReset().mockResolvedValue([]);
   readConfigStrict.mockReset().mockResolvedValue({});
+  notifyOwnerPhones.mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -243,6 +248,35 @@ describe("a team's text", () => {
     kvSet.mockImplementation(() => { throw new Error("disk full"); });
     readTelegramAllowFrom.mockRejectedValue(new Error("no config"));
     await expect(announceCodingTeam(board())).resolves.toBeUndefined();
+  });
+});
+
+describe("the phone leg (TASK-3704)", () => {
+  it("pushes a finished run to the owner's phones by its id alone — never the task or the summary", async () => {
+    await announceCodingAgent(run());
+    expect(notifyOwnerPhones).toHaveBeenCalledTimes(1);
+    expect(notifyOwnerPhones).toHaveBeenCalledWith("run", "run-k3x9q2ab");
+    expect(JSON.stringify(notifyOwnerPhones.mock.calls)).not.toContain("DO-NOT-LEAK");
+  });
+
+  it("pushes a settled team by its id alone, also with the Telegram leg switched off", async () => {
+    process.env.CLAWBOX_CODING_AGENT_TELEGRAM = "off";
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    try {
+      await announceCodingTeam(board());
+    } finally {
+      delete process.env.CLAWBOX_CODING_AGENT_TELEGRAM;
+    }
+    expect(notifyOwnerPhones).toHaveBeenCalledTimes(1);
+    expect(notifyOwnerPhones).toHaveBeenCalledWith("team", "team-k3x9q2ab");
+    expect(JSON.stringify(notifyOwnerPhones.mock.calls)).not.toContain("DO-NOT-LEAK");
+  });
+
+  it("a push that fails never reaches the caller, and the desktop card still goes up", async () => {
+    notifyOwnerPhones.mockRejectedValue(new Error("no internet"));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await expect(announceCodingAgent(run())).resolves.toBeUndefined();
+    expect(ringEntry().runId).toBe("run-k3x9q2ab");
   });
 });
 

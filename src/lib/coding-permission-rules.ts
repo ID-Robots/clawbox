@@ -201,7 +201,7 @@ const HARD_SEGMENTS: readonly string[] = [
   // Key material and credential files by name, wherever they sit.
   "id_rsa", "id_ed25519", ".netrc", ".npmrc", ".pypirc", ".pgpass",
   ".git-credentials", ".credentials.json", ".claude.json", ".env",
-  ".session-secret", ".mcp-token",
+  ".session-secret", ".mcp-token", ".mcp-run-token",
   // The box's own stores.
   "config.json", "kv.json", "coding-agent-runs.json",
   "email-pending.json", "email-outcomes.json", "email-approval-prompts.json",

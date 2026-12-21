@@ -5559,6 +5559,72 @@ describe("POST /setup-api/ai-models/configure", () => {
         .some((command) => command.startsWith("config set agents.defaults.model.primary anthropic/"));
     }
 
+    describe("the gateway is the sign-in's for its migration", () => {
+      // The Anthropic account pool stops and starts the gateway on its own
+      // clock. On 2026-12-20 its window opened six minutes into a ChatGPT
+      // sign-in's doctor, started the gateway beside it, and the sign-in's
+      // config writes were refused as "still starting". The pool's sync and
+      // `withOpenclawGatewayStopped` both read this ownership.
+      async function migrations(): Promise<number> {
+        return (await import("@/lib/openclaw-offline-ownership")).offlineOwnership().migrations;
+      }
+
+      it("holds it from before doctor until the restart it issued is answered", async () => {
+        mockRead.mockImplementation(() => holding());
+        const during: number[] = [];
+        vi.mocked(runOpenclawDoctorFix).mockImplementation(async () => {
+          during.push(await migrations());
+          return "completed";
+        });
+        let answered: (back: boolean) => void = () => {};
+        const hot = await import("@/lib/gateway-hot-apply");
+        vi.mocked(hot.restartGatewayAnsweringEarly).mockResolvedValueOnce({
+          back: new Promise<boolean>((resolve) => { answered = resolve; }),
+        } as Awaited<ReturnType<typeof hot.restartGatewayAnsweringEarly>>);
+
+        const res = await configurePost(signIn());
+
+        expect(res.status).toBe(200);
+        expect(during).toEqual([1]);
+        // Answered early, the gateway still coming up: the pool must not stop it yet.
+        expect(await migrations()).toBe(1);
+        answered(true);
+        await vi.waitFor(async () => expect(await migrations()).toBe(0));
+      });
+
+      it("lets it go after the restore when the sign-in is rolled back", async () => {
+        vi.mocked(runOpenclawDoctorFix).mockResolvedValueOnce("gateway-still-stopping");
+        const quiet = [vi.spyOn(console, "warn"), vi.spyOn(console, "error")].map((spy) => spy.mockImplementation(() => {}));
+        const heldAtRestore: number[] = [];
+        mockRestartGateway.mockImplementationOnce(async () => {
+          heldAtRestore.push(await migrations());
+        });
+
+        const res = await configurePost(signIn());
+        quiet.forEach((spy) => spy.mockRestore());
+
+        expect(res.status).toBe(502);
+        expect(heldAtRestore).toEqual([1]);
+        expect(await migrations()).toBe(0);
+      });
+
+      it("asks doctor to wait a slow stop out only for a save that runs as a background task", async () => {
+        mockRead.mockImplementation(() => holding());
+        (await import("@/lib/background-tasks")).resetBackgroundTasksForTests();
+
+        expect((await configurePost(signIn())).status).toBe(200);
+        expect(vi.mocked(runOpenclawDoctorFix).mock.calls.at(-1)).toEqual([]);
+
+        const started = await configurePost(signIn({ background: true }));
+        expect(started.status).toBe(202);
+        const { taskId } = await started.json();
+        const { getBackgroundTask } = await import("@/lib/background-tasks");
+        await vi.waitFor(() => expect(getBackgroundTask(taskId)?.state).not.toBe("running"));
+        expect(vi.mocked(runOpenclawDoctorFix).mock.calls.at(-1)).toEqual([{ waitOutStop: true }]);
+        await vi.waitFor(async () => expect(await migrations()).toBe(0));
+      });
+    });
+
     it("writes nothing to the store when the migration imported the sign-in", async () => {
       mockRead.mockImplementation(() => holding());
 
