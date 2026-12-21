@@ -515,11 +515,14 @@ export function claimPendingIfUnchanged(id: string, fingerprint: string): ClaimR
  * the failure hands the whole message back to them, and NOT acceptable when the
  * request has been abandoned and nobody will read that response.
  *
- * So this exists for exactly one caller: a batch that has claimed a draft and
+ * So this exists for two cases only: a batch that has claimed a draft and
  * then discovers, BEFORE anything has touched the network, that it must stop.
- * At that instant no duplicate is possible, because no message was sent.
+ * At that instant no duplicate is possible, because no message was sent. And
+ * the Approvals view's send that the mail server itself REFUSED (ending
+ * `failed`, `outcomeKindFor`): it said no, so nothing went out, and that view
+ * hands no draft back to the person, so the queue is where its text survives.
  *
- * It must never be used to put back a draft whose send already began. Once
+ * It must never be used to put back a draft whose send may have landed. Once
  * bytes have gone to a mail server, "it failed" and "it was accepted and the
  * connection dropped before it said so" are indistinguishable from here, and
  * requeueing the second one mails a stranger the same message twice.

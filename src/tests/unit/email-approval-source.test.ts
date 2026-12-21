@@ -214,9 +214,37 @@ describe("email-send: the SMTP approval queue", () => {
     const draft = queue(["a@example.com"], "Hello", "Body.");
     const [row] = await source.listEmailApprovals(OWNER);
 
-    expect(await source.answerEmailApproval("email-send", row.id, "approve", OWNER)).toMatchObject({ ok: false, status: 502, code: "send_failed" });
+    const failed = await source.answerEmailApproval("email-send", row.id, "approve", OWNER);
+    expect(failed).toMatchObject({ ok: false, status: 502, code: "send_failed" });
+    expect(failed.ok === false && failed.error).toContain("back in the queue");
     expect(outcomes.getOutcome(draft.id)?.kind).toBe("failed");
     expect(await source.answerEmailApproval("email-send", draft.id, "approve", OWNER)).toMatchObject({ ok: false, status: 400, code: "invalid_id" });
+  });
+
+  it("puts a draft the mail server refused back in the queue, unchanged, so the same row can send it once that is fixed", async () => {
+    const { SmtpError } = await import("@/lib/smtp-client");
+    mockSend.mockRejectedValueOnce(new SmtpError("auth", "535 authentication failed"));
+    const draft = queue(["a@example.com"], "Hello", "Body the owner wrote.");
+    const [row] = await source.listEmailApprovals(OWNER);
+
+    expect(await source.answerEmailApproval("email-send", row.id, "approve", OWNER)).toMatchObject({ ok: false, code: "send_failed" });
+    expect(pending.getPending(draft.id)).toEqual(draft);
+    expect(await source.listEmailApprovals(OWNER)).toEqual([row]);
+    expect(await source.answerEmailApproval("email-send", row.id, "approve", OWNER)).toEqual({ ok: true, already: false });
+    expect(mockSend).toHaveBeenCalledTimes(2);
+    expect(pending.getPending(draft.id)).toBeNull();
+  });
+
+  it("never puts back a draft whose send may have reached the mail server", async () => {
+    const { SmtpError } = await import("@/lib/smtp-client");
+    mockSend.mockRejectedValueOnce(new SmtpError("network", "connection reset after DATA"));
+    const draft = queue(["a@example.com"], "Hello", "Body.");
+    const [row] = await source.listEmailApprovals(OWNER);
+
+    expect(await source.answerEmailApproval("email-send", row.id, "approve", OWNER)).toMatchObject({ ok: false, status: 502, code: "send_unconfirmed" });
+    expect(outcomes.getOutcome(draft.id)?.kind).toBe("unconfirmed");
+    expect(pending.getPending(draft.id)).toBeNull();
+    expect(await source.listEmailApprovals(OWNER)).toEqual([]);
   });
 });
 

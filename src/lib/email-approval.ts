@@ -49,6 +49,7 @@ import {
   claimPendingIfUnchanged,
   draftFingerprint,
   listPending,
+  restorePending,
   type PendingEmail,
   type PendingEmailView,
 } from "@/lib/email-pending";
@@ -760,9 +761,17 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
     case "send_failed":
       // Never the recipient, never the subject, never a line of the body.
       console.error(`[email/approvals] approved send failed: kind=${settled.smtpKind} host=${settings.smtpHost}`);
-      return settled.ending === "unconfirmed"
-        ? refused(502, "send_unconfirmed", "Handed to the mail server, and the answer never came back — check your Sent folder before sending it again.")
-        : refused(502, "send_failed", `Not sent: ${settled.error} The draft is no longer queued.`);
+      if (settled.ending === "unconfirmed") {
+        // Never put back: the server may have taken it, and a second send mails it twice.
+        return refused(502, "send_unconfirmed", "Handed to the mail server, and the answer never came back — check your Sent folder before sending it again.");
+      }
+      // The mail server said no, so nothing went out: back in the queue,
+      // unchanged, so its text is not lost with this answer (this view hands
+      // back no draft, as the batch route does) and the owner can send it again
+      // from Approvals or Settings. Its chat button was retired before the send
+      // and is not posted again.
+      restorePending(settled.draft);
+      return refused(502, "send_failed", `Not sent: ${settled.error} The draft is back in the queue.`);
   }
 }
 
