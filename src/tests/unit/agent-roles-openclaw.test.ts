@@ -21,6 +21,28 @@ const state = vi.hoisted(() => ({
   tombstones: new Set<string>(),
   /** The config as agents.create found it. */
   configAtCreate: null as Record<string, unknown> | null,
+  /** agents.create/delete save the change, then answer UNAVAILABLE applied-restart-required. */
+  restartRequired: false,
+  /** ...and when false here, they answer UNAVAILABLE without saving anything. */
+  restartRequiredSaves: true,
+  restarts: 0,
+  /** What the restart found done: the config batches written, the role's folders still there. */
+  atRestart: null as { batches: number; workspace: boolean; agentDir: boolean } | null,
+  /** runOpenclawConfigSetBatch fails. */
+  failBatch: false,
+}));
+
+vi.mock("@/lib/gateway-hot-apply", () => ({
+  restartGatewayAnsweringEarly: async () => {
+    state.restarts += 1;
+    state.restartRequired = false;
+    state.atRestart = {
+      batches: state.batches.length,
+      workspace: fs.existsSync(path.join(state.home, "roles", "research")),
+      agentDir: fs.existsSync(path.join(state.home, "agents", "clawbox-role-research")),
+    };
+    return { back: Promise.resolve(true) };
+  },
 }));
 
 /** Apply one config path write the way the gateway's merge patch would. */
@@ -43,6 +65,7 @@ vi.mock("@/lib/openclaw-config", () => ({
   openclawIsAbsent: () => false,
   readConfigStrict: async () => structuredClone(state.config),
   runOpenclawConfigSetBatch: async (batch: Array<readonly string[]>) => {
+    if (state.failBatch) throw new Error("config write failed");
     // The core refuses a config write of an id agents.delete left a tombstone for.
     for (const [p] of batch) {
       const id = /^agents\.entries\["([^"]+)"\]/.exec(p)?.[1];
@@ -59,11 +82,27 @@ vi.mock("@/lib/openclaw-config", () => ({
 
 vi.mock("@/lib/openclaw-gateway-ws", () => {
   class GatewayWsUnavailableError extends Error {}
+  class GatewayRpcError extends Error {
+    readonly code: string;
+    constructor(message: string, code: string) {
+      super(message);
+      this.name = "GatewayRpcError";
+      this.code = code;
+    }
+  }
+  // The core after a write it saved but could not apply (OpenClaw 2026.12.6).
+  const restartRequired = () =>
+    new GatewayRpcError(
+      "Agent configuration was saved but its application to the active Gateway was not confirmed (applied-restart-required); run config.get, then apply the saved config or restart the Gateway.",
+      "UNAVAILABLE",
+    );
   return {
     GatewayWsUnavailableError,
+    GatewayRpcError,
     gatewayWsCall: async (method: string, params: { agentId: string; name?: string; workspace?: string }) => {
       state.rpc.push([method, params]);
       if (state.gatewayDown) throw new GatewayWsUnavailableError("down");
+      if (state.restartRequired && !state.restartRequiredSaves) throw restartRequired();
       const agents = state.config.agents as Record<string, unknown>;
       if (method === "agents.create") {
         // The core's agents.create: the tombstone claimed, the entry written
@@ -73,12 +112,14 @@ vi.mock("@/lib/openclaw-gateway-ws", () => {
         state.tombstones.delete(agentId);
         agents.entries = { ...(agents.entries as object), [agentId]: { name, workspace, agentDir: `/agents/${agentId}/agent`, identity: { name } } };
         fs.writeFileSync(path.join(workspace, "IDENTITY.md"), `# IDENTITY.md\n\n- Name: ${name}\n`);
+        if (state.restartRequired) throw restartRequired();
         return { ok: true, agentId, name, workspace };
       }
       // The core's agents.delete: the agent's entry (and its bindings) go, a tombstone stays.
       if (agents.entries) delete (agents.entries as Record<string, unknown>)[params.agentId];
       else agents.list = (agents.list as Array<{ id: string }>).filter((e) => e.id !== params.agentId);
       state.tombstones.add(params.agentId);
+      if (state.restartRequired) throw restartRequired();
       return {};
     },
   };
@@ -261,6 +302,11 @@ describe("install and uninstall on OpenClaw", () => {
     state.gatewayDown = false;
     state.tombstones = new Set();
     state.configAtCreate = null;
+    state.restartRequired = false;
+    state.restartRequiredSaves = true;
+    state.restarts = 0;
+    state.atRestart = null;
+    state.failBatch = false;
     fs.mkdirSync(path.join(state.home, "workspace"), { recursive: true });
     for (const [name, text] of Object.entries(OWNER_FILES)) fs.writeFileSync(path.join(state.home, "workspace", name), text);
     // A box whose roster the staff switch made: the owner's agent, a member of staff, another role.
@@ -387,5 +433,67 @@ describe("install and uninstall on OpenClaw", () => {
     expect(agents.entries).toEqual({ main: { workspace: path.join(state.home, "workspace") } });
     expect(agents.ownership).toBe("explicit");
     expect(agents.defaults.systemAgent.agentId).toBe("main");
+  });
+
+  describe("agents.create / agents.delete answer UNAVAILABLE applied-restart-required with the config saved", () => {
+    it("the first install on an unpinned box finishes (entry, IDENTITY.md, skills) and restarts the gateway once", async () => {
+      // A box whose owner's agent is not pinned yet: roster ['main'] only.
+      state.config = { agents: { defaults: { model: { primary: "clawai/flash" } }, entries: { main: {} } } };
+      state.restartRequired = true;
+      await expect(installRoleOnOpenclaw(role(), NEEDS, ["summarize"])).resolves.toEqual({ agentId: "clawbox-role-research" });
+      const ws = roleWorkspaceDir(state.home, "research");
+      const entries = (state.config.agents as { entries: Record<string, unknown> }).entries;
+      expect(entries["clawbox-role-research"]).toEqual({ name: "Rae", workspace: ws, skills: ["summarize"] });
+      expect(fs.readFileSync(path.join(ws, "IDENTITY.md"), "utf-8")).toContain("- **Name:** Rae");
+      expect(state.restarts).toBe(1);
+      // The restart came after the role's entry was written.
+      expect(state.atRestart?.batches).toBe(state.batches.length);
+      // Out of "restart required": the next call goes through as usual.
+      await uninstallRoleFromOpenclaw("research");
+      expect(state.restarts).toBe(1);
+      expect(state.rpc.map(([method]) => method)).toEqual(["agents.create", "agents.delete"]);
+    });
+
+    it("the uninstall removes the role's folders and restarts the gateway once", async () => {
+      await installRoleOnOpenclaw(role(), NEEDS, ["summarize"]);
+      const ws = roleWorkspaceDir(state.home, "research");
+      fs.mkdirSync(path.join(state.home, "agents", "clawbox-role-research", "sessions"), { recursive: true });
+      state.restartRequired = true;
+      await expect(uninstallRoleFromOpenclaw("research")).resolves.toBeUndefined();
+      expect(state.unsets).toEqual([]);
+      expect(Object.keys((state.config.agents as { entries: Record<string, unknown> }).entries)).not.toContain("clawbox-role-research");
+      expect(fs.existsSync(ws)).toBe(false);
+      expect(fs.existsSync(path.join(state.home, "agents", "clawbox-role-research"))).toBe(false);
+      expect(state.restarts).toBe(1);
+      // The restart came after the role's folders were removed.
+      expect(state.atRestart).toMatchObject({ workspace: false, agentDir: false });
+      // ...and the role installs again.
+      await installRoleOnOpenclaw(role(), NEEDS, ["summarize"]);
+      expect(fs.readFileSync(path.join(ws, "SOUL.md"), "utf-8")).toContain("You are Rae");
+      expect(state.restarts).toBe(1);
+    });
+
+    it("still fails, without a restart, when the core answered UNAVAILABLE and saved nothing", async () => {
+      state.restartRequired = true;
+      state.restartRequiredSaves = false;
+      await expect(installRoleOnOpenclaw(role(), NEEDS, ["summarize"])).rejects.toThrow(/applied-restart-required/);
+      expect(state.restarts).toBe(0);
+    });
+
+    it("an uninstall still fails, without a restart and with the folders kept, when the core saved nothing", async () => {
+      await installRoleOnOpenclaw(role(), NEEDS, ["summarize"]);
+      state.restartRequired = true;
+      state.restartRequiredSaves = false;
+      await expect(uninstallRoleFromOpenclaw("research")).rejects.toThrow(/applied-restart-required/);
+      expect(state.restarts).toBe(0);
+      expect(fs.existsSync(roleWorkspaceDir(state.home, "research"))).toBe(true);
+    });
+
+    it("restarts the gateway even when the install fails after the core saved the agent", async () => {
+      state.restartRequired = true;
+      state.failBatch = true;
+      await expect(installRoleOnOpenclaw(role(), NEEDS, ["summarize"])).rejects.toThrow(/config write failed/);
+      expect(state.restarts).toBe(1);
+    });
   });
 });

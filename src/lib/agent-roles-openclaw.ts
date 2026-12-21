@@ -27,7 +27,10 @@
  *     until `agents.create` claims that, so a role installs again after its
  *     uninstall. The entry's own fields, and everything when the gateway
  *     cannot be asked, are written hot with runOpenclawConfigSetBatch
- *     (`agents.*` is hot in the core's reload table): no restart.
+ *     (`agents.*` is hot in the core's reload table): no restart. When
+ *     `agents.create`/`agents.delete` answers UNAVAILABLE with the change saved
+ *     (`applied-restart-required`, seen on a box's first role), the install or
+ *     uninstall finishes and the gateway is restarted to apply it.
  *   * Uninstall goes through the core's own `agents.delete` (files kept, then
  *     removed here), a config edit only when the gateway cannot be asked,
  *     then the role workspace and `<OpenClaw home>/agents/<agentId>` go.
@@ -272,19 +275,44 @@ export class RoleRuntimeUnavailableError extends Error {
 const AGENT_CREATE_TIMEOUT_MS = 60_000;
 
 /**
+ * `agents.create` / `agents.delete` answered UNAVAILABLE after the core SAVED
+ * the change (`applied-restart-required`: the running gateway did not apply
+ * it, and answers every later `agents.*` call the same until it restarts).
+ * As with a config write that answered UNAVAILABLE, the file says: true when
+ * it holds the change.
+ */
+async function savedButNotApplied(err: unknown, saved: (config: unknown) => boolean): Promise<boolean> {
+  const { GatewayRpcError } = await import("@/lib/openclaw-gateway-ws");
+  if (!(err instanceof GatewayRpcError) || err.code !== "UNAVAILABLE") return false;
+  const { readConfigStrict } = await import("@/lib/openclaw-config");
+  return saved(await readConfigStrict().catch(() => null));
+}
+
+/** Out of "restart required": only a restart applies the saved roster. A refusal is logged, the role stays saved. */
+async function restartForSavedRoster(agentId: string): Promise<void> {
+  console.log(`[agent-roles] the gateway saved ${agentId} but needs a restart to apply it; restarting it`);
+  const { restartGatewayAnsweringEarly } = await import("@/lib/gateway-hot-apply");
+  await restartGatewayAnsweringEarly().catch((err) => {
+    console.error("[agent-roles] gateway restart after the roster change failed:", err instanceof Error ? err.message : err);
+  });
+}
+
+/**
  * Create one agent the way the core creates agents (`agents.create`). An
  * earlier `agents.delete` of the same id leaves a tombstone, and the core
  * refuses a plain config write of that id until `agents.create` claims it. False
  * when the gateway could not be asked — the caller then writes the config
- * itself; a refusal throws.
+ * itself; "restart-required" when the core saved it but only a restart applies
+ * it; a refusal throws.
  */
-async function createAgentThroughGateway(agentId: string, name: string, workspace: string): Promise<boolean> {
+async function createAgentThroughGateway(agentId: string, name: string, workspace: string): Promise<boolean | "restart-required"> {
   const { gatewayWsCall, GatewayWsUnavailableError } = await import("@/lib/openclaw-gateway-ws");
   try {
     await gatewayWsCall("agents.create", { agentId, name, workspace }, { timeoutMs: AGENT_CREATE_TIMEOUT_MS });
     return true;
   } catch (err) {
     if (err instanceof GatewayWsUnavailableError) return false;
+    if (await savedButNotApplied(err, (config) => rosterHolds(config, agentId))) return "restart-required";
     throw err;
   }
 }
@@ -311,19 +339,26 @@ export async function installRoleOnOpenclaw(role: AgentRole, needs: AgentRoleNee
   await seedRoleWorkspace(workspace, role, needs, ownerWorkspace);
   const plan = planRoleInstall(config, input);
   let writes = plan.writes;
+  let created: boolean | "restart-required" = false;
   if (!rosterHolds(config, agentId)) {
     const isRoleWrite = (w: RoleRosterWrite) => w.path === entryPath(agentId) || w.path === "agents.list";
     // The pins first: the core never holds a fleet whose owner it was not told.
     await setBatch(plan.writes.filter((w) => !isRoleWrite(w)));
     writes = plan.writes.filter(isRoleWrite);
-    if (await createAgentThroughGateway(agentId, role.persona.name, workspace)) {
+    created = await createAgentThroughGateway(agentId, role.persona.name, workspace);
+  }
+  try {
+    if (created) {
       // The core wrote an IDENTITY.md of its own: the role's again. Then the
       // entry the core made, as the role has it (its skills, the staff deny).
       await seedRoleWorkspace(workspace, role, needs, ownerWorkspace);
       writes = planRoleInstall(await readConfigStrict(), input).writes;
     }
+    await setBatch(writes);
+  } finally {
+    // Also when the rest failed: a retry no longer meets the core's answer.
+    if (created === "restart-required") await restartForSavedRoster(agentId);
   }
-  await setBatch(writes);
   const pins = [
     plan.pinned.ownerEntry ? `the owner's agent ${plan.pinned.ownerEntry}` : "",
     plan.pinned.ownership ? "agents.ownership" : "",
@@ -336,15 +371,17 @@ export async function installRoleOnOpenclaw(role: AgentRole, needs: AgentRoleNee
 /**
  * Remove one agent the way the core removes agents (`agents.delete`), its
  * files kept. False when the gateway could not be asked — the caller then
- * edits the config instead; a refusal throws.
+ * edits the config instead; "restart-required" when the core saved it but
+ * only a restart applies it; a refusal throws.
  */
-async function deleteAgentThroughGateway(agentId: string): Promise<boolean> {
+async function deleteAgentThroughGateway(agentId: string): Promise<boolean | "restart-required"> {
   const { gatewayWsCall, GatewayWsUnavailableError } = await import("@/lib/openclaw-gateway-ws");
   try {
     await gatewayWsCall("agents.delete", { agentId, deleteFiles: false });
     return true;
   } catch (err) {
     if (err instanceof GatewayWsUnavailableError) return false;
+    if (await savedButNotApplied(err, (config) => config !== null && !rosterHolds(config, agentId))) return "restart-required";
     throw err;
   }
 }
@@ -361,13 +398,18 @@ export async function uninstallRoleFromOpenclaw(id: string): Promise<void> {
   if (openclawIsAbsent()) throw new RoleRuntimeUnavailableError("OpenClaw is not installed on this ClawBox.");
   const agentId = roleAgentId(safe);
   const config: unknown = await readConfigStrict();
-  if (rosterHolds(config, agentId) && !(await deleteAgentThroughGateway(agentId))) {
+  const deleted = rosterHolds(config, agentId) ? await deleteAgentThroughGateway(agentId) : true;
+  if (!deleted) {
     for (const write of planRoleUninstall(config, agentId)) {
       if (write.value === undefined) await runOpenclawConfigUnset(write.path);
       else await runOpenclawConfigSetBatch([[write.path, JSON.stringify(write.value), "--json"]]);
     }
   }
-  await fsp.rm(roleWorkspaceDir(OPENCLAW_HOME, safe), { recursive: true, force: true });
-  await fsp.rm(path.join(OPENCLAW_HOME, "agents", agentId), { recursive: true, force: true });
+  try {
+    await fsp.rm(roleWorkspaceDir(OPENCLAW_HOME, safe), { recursive: true, force: true });
+    await fsp.rm(path.join(OPENCLAW_HOME, "agents", agentId), { recursive: true, force: true });
+  } finally {
+    if (deleted === "restart-required") await restartForSavedRoster(agentId);
+  }
   console.log(`[agent-roles] removed ${agentId} from OpenClaw`);
 }
