@@ -128,14 +128,16 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
   const [pushBlock, setPushBlock] = useState<ReturnType<typeof pushBlocker>>(null);
   const [pushBusy, setPushBusy] = useState(false);
 
-  // Only the latest read's answer is shown: one sent earlier that answers
-  // later (the mount read, after the refresh below) is the older list.
+  // A read's answer is shown unless a newer read's answer already was: one
+  // sent earlier that answers later (the mount read, after the refresh below)
+  // is the older list. A failed read sets nothing, so it never discards one.
   const listRead = useRef(0);
+  const listApplied = useRef(0);
   const loadDevices = useCallback(async (): Promise<PairedDevice[] | null> => {
     const read = ++listRead.current;
     const list = await fetchPairedDevices();
     // null: the list stays as it was
-    if (list && read === listRead.current) setDevices(list);
+    if (list && read > listApplied.current) { listApplied.current = read; setDevices(list); }
     return list;
   }, []);
 
@@ -143,7 +145,9 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
   useEffect(() => {
     let live = true;
     const read = ++listRead.current;
-    void fetchPairedDevices().then((list) => { if (live && list && read === listRead.current) setDevices(list); });
+    void fetchPairedDevices().then((list) => {
+      if (live && list && read > listApplied.current) { listApplied.current = read; setDevices(list); }
+    });
     return () => { live = false; };
   }, []);
 
@@ -190,20 +194,39 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
         if (permission === "denied") setPushBlock("blocked");
         return;
       }
+      // The box's key now, before any subscription goes: a page that read it
+      // before a key reset must not drop this phone's working subscription
+      // for one the box refuses. A changed key is taken, with the list again
+      // (a reset dropped every phone's subscription).
+      let key = pushKey;
+      const keyNow = async () => {
+        const now = await fetch("/login-api/pair/push", { cache: "no-store" });
+        const data = now.ok ? await now.json() as { publicKey?: unknown } : null;
+        if (typeof data?.publicKey !== "string") throw new Error();
+        if (data.publicKey !== key) { setPushKey(data.publicKey); void loadDevices(); }
+        return data.publicKey;
+      };
+      key = await keyNow();
       const reg = await activePushRegistration();
-      // One made with another key cannot be reused: start from none.
-      await (await reg.pushManager.getSubscription())?.unsubscribe();
-      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64urlToBytes(pushKey) });
-      // With the key it was made with: one the box no longer has (a key reset
-      // since this page read it) is refused (409 stale_key) and goes below.
-      const res = await fetch("/login-api/pair/push", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...sub.toJSON(), publicKey: pushKey }),
-      });
-      if (!res.ok) {
+      for (let retried = false; ; retried = true) {
+        // One made with another key cannot be reused: start from none.
+        await (await reg.pushManager.getSubscription())?.unsubscribe();
+        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64urlToBytes(key) });
+        // With the key it was made with: one the box no longer has (a key reset
+        // since the read above) is refused (409 stale_key).
+        const res = await fetch("/login-api/pair/push", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...sub.toJSON(), publicKey: key }),
+        });
+        if (res.ok) break;
         await sub.unsubscribe().catch(() => false);
-        throw new Error();
+        const stale = res.status === 409 && (await res.json().catch(() => null) as { code?: unknown } | null)?.code === "stale_key";
+        if (!stale || retried) throw new Error();
+        // The key is read again and the panel takes it; once more only if it changed.
+        const used = key;
+        key = await keyNow();
+        if (key === used) throw new Error();
       }
       await loadDevices();
     } catch {

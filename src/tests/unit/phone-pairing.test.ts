@@ -536,6 +536,30 @@ describe("notifications on a paired phone (TASK-3704)", () => {
     expect((await listPairedDevices(OWNER))[0].push).toEqual(now);
   });
 
+  it("a switch-on verified before a password change does not overwrite a newer generation's: it is refused and stores nothing", async () => {
+    const id = await ownerPhone();
+    store.set("session_generation", 1);
+    const newer = { ...PUSH, gen: 1 };
+    expect(await setPairedDevicePush(id, newer)).toBe(true);
+    // The older request commits last, with the generation its cookie was verified at.
+    expect(await setPairedDevicePush(id, { ...OTHER_PUSH, gen: 0 })).toBe(false);
+    expect(pushOf(id)).toEqual(newer);
+    expect(await ownerPushDevices()).toEqual([{ id, push: newer }]);
+  });
+
+  it("a session generation the store cannot read switches nothing on", async () => {
+    const id = await ownerPhone();
+    const { getKnown } = await import("@/lib/config-store");
+    vi.mocked(getKnown).mockImplementation(async (key: string) =>
+      key === "session_generation" ? { value: undefined, known: false } : { value: stored(key), known: true });
+    try {
+      expect(await setPairedDevicePush(id, PUSH)).toBe(false);
+    } finally {
+      vi.mocked(getKnown).mockImplementation(async (key: string) => ({ value: stored(key), known: true }));
+    }
+    expect(pushOf(id)).toBeUndefined();
+  });
+
   it.each([
     ["without a generation", (() => { const { gen: _gen, ...bare } = PUSH; return bare; })()],
     ["stored as null (a corrupt row)", null],

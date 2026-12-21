@@ -387,7 +387,9 @@ export async function touchPairedDevice(id: unknown, now = Date.now()): Promise<
  * src/lib/web-push.ts checked, with the session generation the caller's
  * cookie was verified at) or off (null), on its own row (TASK-3704).
  * On only for one of the owner's phones that can still sign in: nobody else
- * gets these notifications. False when there is no such row.
+ * gets these notifications. False when there is no such row, or when
+ * `push.gen` is not the session generation now (strict read): a request
+ * verified before a password change must not overwrite a newer enrollment.
  */
 export async function setPairedDevicePush(id: string, push: (DevicePush & { gen: number }) | null, now = Date.now()): Promise<boolean> {
   return locked(async () => {
@@ -396,6 +398,7 @@ export async function setPairedDevicePush(id: string, push: (DevicePush & { gen:
     if (!device) return false;
     if (push) {
       if (device.username !== getSystemUsername() || !deviceLive(device, null, now)) return false;
+      if ((await generationNow().catch(() => null)) !== push.gen) return false;
       device.push = { endpoint: push.endpoint, p256dh: push.p256dh, auth: push.auth, gen: push.gen };
     } else if (device.push !== undefined) {
       delete device.push;

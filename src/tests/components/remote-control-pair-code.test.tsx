@@ -220,6 +220,94 @@ describe("Pair a phone — notifications (TASK-3704)", () => {
     expect(screen.getByRole("switch", { name: "remoteControl.pair.pushLabel" })).toHaveAttribute("aria-checked", "false");
   });
 
+  /** The box's key, one per GET of /login-api/pair/push in turn (the last one stays), each read recorded in `order`. */
+  function keysInTurn(order: string[], keys: string[]) {
+    let gets = 0;
+    pushAnswer = { status: 200, body: null, after: () => {
+      const key = keys[Math.min(gets++, keys.length - 1)];
+      pushAnswer.body = { publicKey: key, enabled: false };
+      order.push(`key:${key}`);
+    } };
+  }
+
+  /** POST /login-api/pair/push answered in turn by `answers` (the last one stays). */
+  function postsInTurn(answers: { status: number; body: unknown }[]) {
+    let n = 0;
+    const answer = fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/login-api/pair/push" && init?.method === "POST") {
+        const { status, body } = answers[Math.min(n++, answers.length - 1)];
+        return json(body, status);
+      }
+      return answer(input, init);
+    }));
+  }
+
+  const posted = () => calls().filter((c) => c.method === "POST" && c.url === "/login-api/pair/push").map((c) => JSON.parse(String(c.body)).publicKey);
+  const keyBytes = (key: string) => Array.from(Buffer.from(key, "base64"));
+  const STALE = { status: 409, body: { error: "x", code: "stale_key" } };
+
+  it("a page holding an old key reads the box's key before any subscription goes, takes the new one and subscribes with it", async () => {
+    const browser = pushBrowser();
+    // The phone's working subscription, made with the box's key now.
+    const working = { unsubscribe: vi.fn(async () => { browser.order.push("unsubscribe"); return true; }) };
+    browser.pushManager.getSubscription.mockImplementation(async () => working as never);
+    deviceList = [THIS_PHONE];
+    keysInTurn(browser.order, ["BOldKey", "BNewKey"]);
+    render(<RemoteControlPanel />);
+    fireEvent.click(await screen.findByRole("switch", { name: "remoteControl.pair.pushLabel" }));
+    await waitFor(() => expect(posted()).toEqual(["BNewKey"]), { timeout: 2000 });
+    expect(browser.order.indexOf("key:BNewKey")).toBeLessThan(browser.order.indexOf("unsubscribe"));
+    expect(keyBytes("BNewKey")).toEqual(Array.from(browser.pushManager.subscribe.mock.calls[0][0].applicationServerKey as Uint8Array));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.queryByText("remoteControl.pair.pushFailed")).toBeNull();
+  });
+
+  it("a key read that fails on the tap leaves the phone's working subscription alone and says it failed", async () => {
+    const browser = pushBrowser();
+    const working = { unsubscribe: vi.fn(async () => true) };
+    browser.pushManager.getSubscription.mockImplementation(async () => working as never);
+    deviceList = [THIS_PHONE];
+    let gets = 0;
+    pushAnswer = { status: 200, body: { publicKey: "BOldKey", enabled: false }, after: () => {
+      if (++gets > 1) pushAnswer = { status: 503, body: { error: "x" } };
+    } };
+    render(<RemoteControlPanel />);
+    fireEvent.click(await screen.findByRole("switch", { name: "remoteControl.pair.pushLabel" }));
+    expect(await screen.findByText("remoteControl.pair.pushFailed", {}, { timeout: 2000 })).toBeInTheDocument();
+    expect(working.unsubscribe).not.toHaveBeenCalled();
+    expect(browser.pushManager.subscribe).not.toHaveBeenCalled();
+    expect(posted()).toEqual([]);
+  });
+
+  it("a 409 stale_key reads the key again, takes it, and tries once more with it", async () => {
+    const browser = pushBrowser();
+    deviceList = [THIS_PHONE];
+    // Mount, the tap's read, then the read after the 409: a reset in between.
+    keysInTurn(browser.order, ["BOldKey", "BOldKey", "BNewKey"]);
+    postsInTurn([STALE, { status: 200, body: { ok: true, enabled: true } }]);
+    render(<RemoteControlPanel />);
+    fireEvent.click(await screen.findByRole("switch", { name: "remoteControl.pair.pushLabel" }));
+    await waitFor(() => expect(posted()).toEqual(["BOldKey", "BNewKey"]), { timeout: 2000 });
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.queryByText("remoteControl.pair.pushFailed")).toBeNull();
+    expect(browser.subscription.unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("tries once more at most: a key that changes on every read ends in failure after two posts", async () => {
+    const browser = pushBrowser();
+    deviceList = [THIS_PHONE];
+    keysInTurn(browser.order, ["BKeyAAA", "BKeyBBB", "BKeyCCC", "BKeyDDD"]);
+    postsInTurn([STALE]);
+    render(<RemoteControlPanel />);
+    fireEvent.click(await screen.findByRole("switch", { name: "remoteControl.pair.pushLabel" }));
+    expect(await screen.findByText("remoteControl.pair.pushFailed")).toBeInTheDocument();
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(posted()).toEqual(["BKeyBBB", "BKeyCCC"]);
+    expect(browser.order.filter((o) => o.startsWith("key:"))).toEqual(["key:BKeyAAA", "key:BKeyBBB", "key:BKeyCCC"]);
+    expect(browser.subscription.unsubscribe).toHaveBeenCalledTimes(2);
+  });
+
   it("reads the list again once the box answered the key, so a row a key reset dropped does not keep its switch on", async () => {
     pushBrowser();
     // The list is read before the reset, the key after it (the reset dropped every subscription).
@@ -253,6 +341,69 @@ describe("Pair a phone — notifications (TASK-3704)", () => {
     expect(toggle).toHaveAttribute("aria-checked", "false");
     await act(async () => { releaseFirst?.(); await new Promise((r) => setTimeout(r, 20)); });
     expect(screen.getByRole("switch", { name: "remoteControl.pair.pushLabel" })).toHaveAttribute("aria-checked", "false");
+  });
+
+  /**
+   * Device-list GETs answered in turn by `answers` (a promise holds one back);
+   * the rest by the suite's stub. `keyAfterMount`: the key's GET answers only
+   * once the mount read has.
+   */
+  function listReads(answers: Record<number, () => Promise<Response> | Response>, keyAfterMount = false) {
+    const answer = fetch;
+    let n = 0;
+    let mountAnswered = () => {};
+    const mount = new Promise<void>((r) => { mountAnswered = r; });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const get = (init?.method ?? "GET") === "GET";
+      if (url.startsWith("/login-api/pair/devices") && get) {
+        n += 1;
+        const res = answers[n] ? await answers[n]() : await answer(input, init);
+        if (n === 1) mountAnswered();
+        return res;
+      }
+      if (keyAfterMount && url.startsWith("/login-api/pair/push") && get) await mount;
+      return answer(input, init);
+    }));
+    return () => n;
+  }
+
+  it("a failed newer read never discards an older read's list: the mount read answering after a failed refresh is shown", async () => {
+    pushBrowser();
+    deviceList = [THIS_PHONE];
+    pushAnswer = { status: 200, body: { publicKey: "BPlaceholderKey", enabled: false } };
+    let releaseFirst: (() => void) | null = null;
+    const reads = listReads({
+      1: async () => { const list = json({ devices: [THIS_PHONE] }); await new Promise<void>((r) => { releaseFirst = r; }); return list; },
+      2: () => json({ error: "x" }, 500),
+    });
+    render(<RemoteControlPanel />);
+    await waitFor(() => expect(reads()).toBe(2));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    await act(async () => { releaseFirst?.(); await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.getByRole("switch", { name: "remoteControl.pair.pushLabel" })).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("a failed newer read never discards an older read's list: a refresh answering after a failed one is shown", async () => {
+    pushBrowser();
+    deviceList = [THIS_PHONE, PHONE_ON];
+    pushAnswer = { status: 200, body: { publicKey: "BPlaceholderKey", enabled: false } };
+    let releaseSecond: (() => void) | null = null;
+    const reads = listReads({
+      // The refresh after the key: it says the other phone is off now, and answers late.
+      2: async () => { const list = json({ devices: [THIS_PHONE, { ...PHONE_ON, push: false }] }); await new Promise<void>((r) => { releaseSecond = r; }); return list; },
+      // The read after a Revoke fails.
+      3: () => json({ error: "x" }, 500),
+    }, true);
+    render(<RemoteControlPanel />);
+    expect(await screen.findByText("remoteControl.pair.pushOn")).toBeInTheDocument();
+    await waitFor(() => expect(reads()).toBe(2));
+    fireEvent.click(screen.getAllByRole("button", { name: "remoteControl.pair.revoke" })[0]);
+    await waitFor(() => expect(reads()).toBe(3));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    await act(async () => { releaseSecond?.(); await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.queryByText("remoteControl.pair.pushOn")).toBeNull();
+    expect(screen.getAllByText("remoteControl.pair.pushOff")).toHaveLength(1);
   });
 
   it.each([404, 409, 503])("reads the list again on the owner's %i too: another phone a key reset dropped reads off", async (status) => {
