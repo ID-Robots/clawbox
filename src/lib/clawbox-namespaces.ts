@@ -59,6 +59,8 @@ export const CLAWBOX_PAGE_ROOTS = [
   "/app",
   // A permanent public link's stable address, `/l/<id>` (TASK-2278).
   "/l",
+  // The desktop style mockups (TASK-3837), a 404 unless the server was started for them.
+  "/desktop-mockups",
 ] as const;
 
 /**
