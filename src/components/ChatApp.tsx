@@ -1099,6 +1099,22 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     })
   }, [])
 
+  // A chat that HAS been connected keeps trying: a gateway restart refuses
+  // every attempt for ten to twenty seconds, and the first refusal used to end
+  // in the error panel until somebody pressed Retry. Bounded by the
+  // starting-gateway ladder, on its timer. False: out of tries, or never
+  // connected at all, and the panel is the answer.
+  const retryAfterDrop = useCallback((): boolean => {
+    if (!hasEverConnectedRef.current || startingRetriesRef.current >= STARTING_MAX_RETRIES) return false
+    startingRetriesRef.current++
+    if (startingRetryTimerRef.current) clearTimeout(startingRetryTimerRef.current)
+    startingRetryTimerRef.current = setTimeout(() => {
+      startingRetryTimerRef.current = null
+      if (!signedOutRef.current && !unmountedRef.current && !wsRef.current) void connectRef.current()
+    }, STARTING_RETRY_DELAY_MS)
+    return true
+  }, [])
+
   const connect = useCallback(async () => {
     // A signed-out page opens nothing: the next stop is /login.
     if (signedOutRef.current) return
@@ -1159,6 +1175,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       token = config.token
       wsUrl = config.wsUrl
     } catch {
+      if (retryAfterDrop()) return
       setStatus('error')
       setErrorMsg('Failed to get gateway config')
       return
@@ -1631,6 +1648,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       if (!connectedOnceRef.current && !isSessionExpiredClose(event)) {
         void confirmSessionStillValid().then((live) => {
           if (!live || signedOutRef.current || unmountedRef.current || wsRef.current) return
+          // Not a gateway that turned this client down: asking again at once is
+          // what keeps its limiter locked.
+          const turnedDown = event?.code === 1008 || /unauthor|rate.?limit|too many/i.test(event?.reason ?? '')
+          if (!turnedDown && retryAfterDrop()) return
           setStatus('error')
           setErrorMsg('Could not connect to gateway')
         })

@@ -135,4 +135,17 @@ describe.each(SURFACES)("a dropped connection in $name", ({ mount, working }) =>
     expect(working()).toBeNull();
     expect(sends()).toEqual([]);
   });
+
+  it("comes back by itself after a restart that refuses the first attempts", async () => {
+    await connected();
+    gateway = "away";
+    act(() => { live().drop(); });
+    await waitFor(() => expect(sockets.length).toBeGreaterThanOrEqual(3), { timeout: 10_000 });
+    expect(screen.queryByText("chat.retry")).toBeNull();
+    history = [assistant(GREETING, 1_000), assistant("Back again.", 2_000)];
+    gateway = "up";
+    await say("After the restart");
+    await waitFor(() => expect(sends()).toEqual(["After the restart"]), { timeout: 8_000 });
+    await screen.findByText(GREETING);
+  });
 });
