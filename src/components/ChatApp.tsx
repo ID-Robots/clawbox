@@ -619,6 +619,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   const historyReadOrderRef = useRef<HistoryReadOrder>({ issued: 0, applied: 0 })
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const connectedOnceRef = useRef(false)
+  const hasEverConnectedRef = useRef(false)
   // The provider's own refusal rides on the lifecycle frames; see lib/chat-run-failure.ts.
   const runFailureRef = useRef(new RunFailureLedger())
   // The turns sent, by idempotency key, for the Anthropic account swap
@@ -1184,6 +1185,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           clearHandshakeTimer()
           setStatus('connected')
           connectedOnceRef.current = true
+          hasEverConnectedRef.current = true
           startingRetriesRef.current = 0
           const h = hello as Record<string, unknown>
           const snapshot = h.snapshot as Record<string, unknown> | undefined
@@ -1634,6 +1636,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         })
         return
       }
+      // Connecting from now, not from when the retry fires: a message sent in
+      // between is held for the hello instead of lost to the closed socket.
+      setStatus('connecting')
       // A live chat dropped: with 4401, or over plain HTTP — where the box cuts
       // a lapsed session's socket — with no code at all. This page has no poll
       // of its own to hear the 401s the desktop hears, so it asks.
@@ -2142,6 +2147,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         text: `Could not deliver ${dropped} queued message${dropped === 1 ? '' : 's'} — gateway is unreachable.`,
         timestamp: Date.now(),
       }])
+      // Never sent, so nothing will end this run but this.
+      setSending(false)
+      runIdRef.current = null
     }
   }, [status, dispatchSend])
 
@@ -2306,6 +2314,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
 
 
   // Notify parent of thinking state
+  const composerOpen = status === 'connected' || (status === 'connecting' && hasEverConnectedRef.current)
   useEffect(() => { onThinkingChange?.(sending) }, [sending, onThinkingChange])
 
   // A picture IS a message: the bubble draws it and no caption is invented for
@@ -2878,7 +2887,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           aria-activedescendant={slash.activeOptionId}
           aria-autocomplete="list"
           placeholder={status === 'connected' ? t("chat.messagePlaceholder") : t("chat.connectingPlaceholder")}
-          disabled={status !== 'connected'}
+          // Usable through a dropped connection (what is sent is held for the
+          // hello), as in ChatPopup; not before the first one.
+          disabled={!composerOpen}
           rows={1}
           style={{
             flex: 1, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
@@ -2929,7 +2940,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         ) : (
           <button
             onClick={sendMessage}
-            disabled={!sendable || status !== 'connected'}
+            disabled={!sendable || !composerOpen}
             title={t("chat.send")}
             style={{
               width: 36, height: 36, borderRadius: 10, border: 'none',

@@ -4036,6 +4036,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // schedules starts one.
       if (retryCountRef.current < maxRetries && Date.now() + RETRY_DELAY < (connectionDeadlineRef.current ?? Number.POSITIVE_INFINITY)) {
         retryCountRef.current++
+        // Said now, not when the retry fires: until then a message sent went
+        // to the closed socket and was lost to "Not connected". Connecting, it
+        // is held (`pendingSendsRef`) and sent on the hello.
+        setStatus('connecting')
         if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
         retryTimerRef.current = setTimeout(() => { if (isCurrent()) void connect() }, RETRY_DELAY)
         return
@@ -7298,6 +7302,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         text: `Could not deliver ${dropped} queued message${dropped === 1 ? '' : 's'} — gateway is unreachable.`,
         timestamp: Date.now(),
       }])
+      // Never sent, so nothing will end this run but this.
+      sendingRef.current = false
+      setSending(false)
+      runIdRef.current = null
     }
   }, [status, dispatchTurn])
 
@@ -7982,7 +7990,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // behind it takes the level (the push waiting in the sticky-effort effect).
   // Disabled meanwhile, because a level picked now could not be applied yet.
   const effortStarting = caps.canPatchSessionDefaults
-    && (effortWaitingForAgent || (reloadingSkill && reloadReason === 'restart'))
+    && (effortWaitingForAgent || (reloadReason === 'restart' && (reloadingSkill || status === 'connecting')))
   const reloadTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   // Drives the reload overlay's progress bar from 0 toward 90% (it parks at
   // 90 until the gateway answers, then the resolve callback completes it to
@@ -10012,8 +10020,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           // Block input while the WS handshake is still in flight. Allowing
           // sends during 'connecting' caused them to queue behind a busy
           // gateway loop and feel broken to users — better to clearly gate
-          // the input until the connection is ready.
-          disabled={status !== 'connected' || greetingPending}
+          // the input until the connection is ready. Not for a chat that was
+          // connected and has just dropped: the owner may be mid-sentence, and
+          // a disabled field takes the focus and the keys with it. What they
+          // send is held for the hello; the restart overlay, once up, gates it.
+          disabled={(status !== 'connected' && !(status === 'connecting' && hasEverConnectedRef.current && !reloadingSkill)) || greetingPending}
           rows={1}
           style={{
             width: '100%',
