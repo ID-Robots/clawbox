@@ -6,7 +6,7 @@ const table: Record<string, string> = {
   "agentRoles.availableHeading": "可用角色",
   "agentRoles.back": "全部智能体角色",
   "agentRoles.chat": "聊天",
-  "agentRoles.chatElsewhere": "请在 ClawBox 桌面（{address}）打开聊天，与 {name} 对话。",
+  "agentRoles.chatElsewhere": "请在 ClawBox 桌面（clawbox.local）打开聊天，与 {name} 对话。",
   "agentRoles.chatMenu": "与智能体角色聊天",
   "agentRoles.chatWith": "与 {name} 聊天",
   "agentRoles.confirmBody": "{name} 将从这台 ClawBox 移除。你自己的助手、技能和其他智能体保持不变。",

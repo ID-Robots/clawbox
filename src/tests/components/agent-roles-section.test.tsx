@@ -352,8 +352,7 @@ describe.each(HOSTS)("Agent roles in $name", ({ open }) => {
     await open();
     const el = await section();
     fireEvent.click(within(el).getByTestId("agent-role-chat-research"));
-    // The address the page reached the box on, never a fixed name a renamed box no longer answers to.
-    expect(await within(el).findByText(`Open the chat on the ClawBox desktop (${window.location.host}) to talk to Research.`))
+    expect(await within(el).findByText("Open the chat on the ClawBox desktop (clawbox.local) to talk to Research."))
       .toBeInTheDocument();
   });
 });

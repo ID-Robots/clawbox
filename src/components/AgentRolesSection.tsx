@@ -311,8 +311,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
 
   const hintLine = (role: AgentRoleListing) => chatHint === role.id ? (
     <p role="status" className="relative z-10 mt-2 text-xs text-[var(--text-secondary)]">
-      {/* The address this page reached the box on: its desktop is there too, whatever the box is named. */}
-      {t('agentRoles.chatElsewhere', { name: role.name, address: window.location.host })}
+      {t('agentRoles.chatElsewhere', { name: role.name })}
     </p>
   ) : null;
 
