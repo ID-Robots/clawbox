@@ -10,6 +10,7 @@ import {
   parseTabList,
   parseTabRecord,
   tabLabelFromText,
+  tabRoleAgentId,
   type ChatTabInventory,
 } from "@/lib/chat-tabs";
 
@@ -195,5 +196,58 @@ describe("merging one device's change", () => {
   it("refuses an invalid record without dropping the valid ones beside it", () => {
     const inv = mergeTabInventory(empty(), { upsert: [{ key: "agent:main:main", label: "x", createdAt: NOW } as never, tab(PHONE_TAB)] }, NOW).inventory;
     expect(inv.tabs.map((t) => t.key)).toEqual([PHONE_TAB]);
+  });
+});
+
+describe("a role tab's agent (TASK-3711)", () => {
+  const ROLE_TAB = "desktop-0a1b2c3d4e5f";
+  const ROLE_AGENT = "clawbox-role-customer-support";
+
+  it("keeps a role agent on an owner's tab and rebuilds it from the role id alphabet", () => {
+    expect(parseTabRecord({ key: ROLE_TAB, label: "Customer support", createdAt: NOW, agent: ROLE_AGENT }, NOW)).toEqual({
+      key: ROLE_TAB,
+      label: "Customer support",
+      createdAt: NOW,
+      agent: ROLE_AGENT,
+    });
+  });
+
+  it("drops an agent that is no role's, and any agent on a ClawBox user's tab", () => {
+    for (const agent of ["main", "clawbox-role-", "clawbox-role-Bad", "clawbox-role-a--b", "clawbox-staff-x", 7, null]) {
+      const record = parseTabRecord({ key: ROLE_TAB, label: "x", createdAt: NOW, agent }, NOW);
+      expect(record?.key).toBe(ROLE_TAB);
+      expect(record).not.toHaveProperty("agent");
+    }
+    const users = parseTabRecord({ key: "desktop-utab-0a1b2c3d4e5f-alice", label: "x", createdAt: NOW, agent: ROLE_AGENT }, NOW);
+    expect(users?.key).toBe("desktop-utab-0a1b2c3d4e5f-alice");
+    expect(users).not.toHaveProperty("agent");
+  });
+
+  it("carries the agent through the merge, the stored inventory and a later upsert without it", () => {
+    const first = mergeTabInventory(empty(), { upsert: [{ key: ROLE_TAB, label: "Customer support", createdAt: NOW - 1000, agent: ROLE_AGENT }] }, NOW);
+    expect(first.inventory.tabs[0].agent).toBe(ROLE_AGENT);
+    // The file on disk is read back through the same parse.
+    const reread = parseTabInventory(JSON.parse(JSON.stringify(first.inventory)), NOW);
+    expect(reread.tabs[0].agent).toBe(ROLE_AGENT);
+    // An older browser's copy of the tab has no agent: it does not take it away.
+    const stale = mergeTabInventory(reread, { upsert: [{ key: ROLE_TAB, label: "Customer support", createdAt: NOW - 1000 }] }, NOW);
+    expect(stale.changed).toBe(false);
+    expect(stale.inventory.tabs[0].agent).toBe(ROLE_AGENT);
+  });
+
+  it("gives a tab adopted from its transcript the agent the opening device names, once", () => {
+    const adopted = mergeTabInventory(empty(), { upsert: [{ key: ROLE_TAB, label: "", createdAt: NOW - 1000, autoLabel: true }] }, NOW).inventory;
+    const named = mergeTabInventory(adopted, { upsert: [{ key: ROLE_TAB, label: "Customer support", createdAt: NOW - 1000, agent: ROLE_AGENT }] }, NOW);
+    expect(named.changed).toBe(true);
+    expect(named.inventory.tabs[0]).toMatchObject({ label: "Customer support", agent: ROLE_AGENT });
+    const other = mergeTabInventory(named.inventory, { upsert: [{ key: ROLE_TAB, label: "x", createdAt: NOW, agent: "clawbox-role-research" }] }, NOW);
+    expect(other.inventory.tabs[0].agent).toBe(ROLE_AGENT);
+  });
+
+  it("names the role a tab talks to: an OpenClaw key's agent, else the Hermes tab's own", () => {
+    expect(tabRoleAgentId({ key: `agent:${ROLE_AGENT}:clawbox-0a1b2c3d4e5f` })).toBe(ROLE_AGENT);
+    expect(tabRoleAgentId({ key: ROLE_TAB, agent: ROLE_AGENT })).toBe(ROLE_AGENT);
+    expect(tabRoleAgentId({ key: PHONE_TAB })).toBeNull();
+    expect(tabRoleAgentId({ key: ROLE_TAB })).toBeNull();
   });
 });

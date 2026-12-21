@@ -11,6 +11,7 @@ import { attachWebappAiBridge } from "@/lib/webapp-ai-bridge";
 import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
+import { OPEN_AGENT_ROLE_CHAT_EVENT } from "@/lib/agent-roles";
 import { CodingDecisionNotice, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
 import { OPEN_SYSTEM_SETTINGS, toastDetailForNotice } from "@/lib/notify-action";
 import { noteBoxClock } from "@/lib/box-clock";
@@ -1809,6 +1810,15 @@ function ChromeDesktopInner() {
     const handler = () => { setChatOpen(true); raiseChat(); };
     window.addEventListener(CHAT_ATTACH_EVENT, handler);
     return () => window.removeEventListener(CHAT_ATTACH_EVENT, handler);
+  }, [raiseChat]);
+  // An agent role's "Chat with" in the store (TASK-3711): the chat opens on top
+  // of the store, and ChatPopup opens the role's tab with its first task in
+  // the composer, unsent. Taken (preventDefault), so the store knows a chat
+  // answered — the standalone store page has none.
+  useEffect(() => {
+    const handler = (event: Event) => { event.preventDefault(); setChatOpen(true); raiseChat(); };
+    window.addEventListener(OPEN_AGENT_ROLE_CHAT_EVENT, handler);
+    return () => window.removeEventListener(OPEN_AGENT_ROLE_CHAT_EVENT, handler);
   }, [raiseChat]);
 
   // Chat-first on a phone and in the installed home-screen app: the page lands
