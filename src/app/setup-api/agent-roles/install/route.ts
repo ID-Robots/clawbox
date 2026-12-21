@@ -1,0 +1,59 @@
+export const dynamic = "force-dynamic";
+
+import { roleAgentId } from "@/lib/agent-roles";
+import {
+  availableRoleRuntime,
+  findAgentRole,
+  readRoleState,
+  recordRoleInstalled,
+  roleAnswer,
+  roleFailure,
+  roleIdOfBody,
+  roleOwnerRefusal,
+  withRoleLock,
+} from "@/lib/agent-roles-server";
+
+/**
+ * POST /setup-api/agent-roles/install `{ id }` — create the role's agent on
+ * the ACTIVE runtime with its persona and the skills the box has, and record
+ * it (TASK-3711): `{ ok, id, agentId, needs }`. Installing again refreshes it.
+ * The owner's own browser only. Failures `{ ok: false, code, error, retryable }`.
+ */
+export async function POST(req: Request) {
+  const refused = await roleOwnerRefusal(req, true);
+  if (refused) return refused;
+  const id = await roleIdOfBody(req);
+  if (!id) return roleFailure(400, "invalid_role_id", "That is not an agent role id.", false);
+  const role = await findAgentRole(id);
+  if (!role) return roleFailure(404, "unknown_role", "There is no agent role with that id on this ClawBox.", false);
+
+  const { getActiveHarness } = await import("@/lib/harness");
+  const runtime = await availableRoleRuntime(await getActiveHarness());
+  if (!runtime) return roleFailure(503, "runtime_unavailable", "The assistant is not installed on this ClawBox yet.", true);
+
+  return withRoleLock(async () => {
+    try {
+      const { needs, skills } = await readRoleState(role, runtime);
+      if (runtime === "openclaw") {
+        const { installRoleOnOpenclaw } = await import("@/lib/agent-roles-openclaw");
+        await installRoleOnOpenclaw(role, needs, skills);
+      } else {
+        const { installRoleOnHermes } = await import("@/lib/agent-roles-hermes");
+        await installRoleOnHermes(role, needs, skills);
+      }
+      const agentId = roleAgentId(role.id);
+      await recordRoleInstalled(role.id, { runtime, agentId, version: role.version, installedAt: Date.now() });
+      return roleAnswer({ ok: true, id: role.id, agentId, needs });
+    } catch (err) {
+      const name = err instanceof Error ? err.name : "";
+      console.error(`[agent-roles] could not install ${role.id}:`, err instanceof Error ? err.message : err);
+      if (name === "RoleRuntimeUnavailableError") {
+        return roleFailure(503, "runtime_unavailable", "The assistant is not installed on this ClawBox yet.", true);
+      }
+      if (name === "RoleProfileConflictError") {
+        return roleFailure(409, "profile_conflict", "A Hermes profile with this role's name already exists and was not made by ClawBox; it was left as it is.", false);
+      }
+      return roleFailure(500, "install_failed", "The role could not be installed. Try again in a moment.", true);
+    }
+  });
+}

@@ -1,0 +1,287 @@
+/**
+ * An agent role on Hermes (TASK-3711): a profile of its own,
+ * `~/.hermes/profiles/clawbox-role-<id>`. SERVER ONLY. The template is a
+ * member of staff's profile (src/lib/hermes-staff-profile.ts), but with the
+ * owner's full tools and MCP servers: a role is the owner's assistant in
+ * another role, not a limited one.
+ *
+ *   * config.yaml is the owner's, plus `gateway.standalone: true` — out of the
+ *     messaging multiplexer, so the owner's Telegram/Discord/e-mail adapters
+ *     are never started a second time for it (`.env` is the owner's). It is
+ *     rewritten from the owner's on every install.
+ *   * `.env` and `auth.json` are links to the owner's: the box's provider keys
+ *     and sign-ins serve the role without a copy that could go stale.
+ *   * SOUL.md is the persona plus the generated "What you need" section.
+ *   * `skills/` links the owner's installed skill folders the role uses and
+ *     the box has (Hermes skills live in $HERMES_HOME/skills, per profile).
+ *   * `plugins/` links the owner's enabled plugins: Hermes keeps one plugin
+ *     manager per profile home and scans only `<home>/plugins` for it.
+ *   * `.clawbox-role.json` is the marker: the uninstall removes the folder only
+ *     when the marker names that role, and removes every link without touching
+ *     what it points at.
+ *
+ * The dashboard hosts a named profile per session (`profile` on
+ * session.create / session.resume / slash.exec, `--profile` on the CLI), which
+ * is how hermes/chat runs an owner turn with `agent: clawbox-role-<id>` on it.
+ * Note that src/lib/job-alerts-sources.ts reads every `profiles/*`, so a job a
+ * role makes is listed with the owner's.
+ */
+
+import fs from "fs";
+import { promises as fsp } from "fs";
+import { randomUUID } from "crypto";
+import yaml from "js-yaml";
+import path from "@/lib/runtime-path";
+import { hermesHome } from "@/lib/hermes-env";
+import { roleAgentId, safeRoleId, safeRoleSkillName, type AgentRole, type AgentRoleNeeds } from "@/lib/agent-roles";
+import { roleSoulMarkdown } from "@/lib/agent-roles-server";
+
+type Json = Record<string, unknown>;
+
+function isRecord(value: unknown): value is Json {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** The marker that says a profile folder is a role's, and whose. */
+export const ROLE_MARKER_FILE = ".clawbox-role.json";
+
+export interface RoleHermesProfile {
+  /** The profile name the dashboard is handed: `clawbox-role-<id>`. */
+  profile: string;
+  /** The profile's HERMES_HOME. */
+  home: string;
+}
+
+/** Where a role's profile lives, or null for an id that is not a role id. */
+export function roleHermesProfilePaths(id: string, root: string = hermesHome()): RoleHermesProfile | null {
+  const safe = safeRoleId(id);
+  if (!safe) return null;
+  const profile = roleAgentId(safe);
+  return { profile, home: path.join(root, "profiles", profile) };
+}
+
+/** A role profile's config.yaml: the owner's, out of the messaging multiplexer. Pure. */
+export function roleHermesConfig(ownerConfig: unknown): Json {
+  const cfg: Json = isRecord(ownerConfig) ? structuredClone(ownerConfig) : {};
+  cfg.gateway = { ...(isRecord(cfg.gateway) ? cfg.gateway : {}), standalone: true };
+  return cfg;
+}
+
+/** The role profile's SOUL.md: who it is, its instructions and what it needs. Pure. */
+export function roleHermesSoul(role: AgentRole, needs: AgentRoleNeeds): string {
+  return `# ${role.persona.name}\n\nYour name is ${role.persona.name}. You are the ${role.name} assistant of this ClawBox's owner: ${role.tagline}\n\n${roleSoulMarkdown(role, needs)}`;
+}
+
+/** `plugins.enabled` as a list of names: a YAML list, or the JSON text `hermes config set` leaves. */
+function pluginNames(value: unknown): string[] {
+  let names: unknown = value;
+  if (typeof value === "string") {
+    try {
+      names = JSON.parse(value);
+    } catch {
+      names = null;
+    }
+  }
+  return Array.isArray(names) ? names.filter((n): n is string => typeof n === "string") : [];
+}
+
+/** The owner's enabled plugins, each rebuilt as one safe path segment. */
+export function enabledPluginNames(ownerConfig: unknown): string[] {
+  const plugins = isRecord(ownerConfig) && isRecord(ownerConfig.plugins) ? ownerConfig.plugins : {};
+  const disabled = new Set(pluginNames(plugins.disabled));
+  const out: string[] = [];
+  for (const name of pluginNames(plugins.enabled)) {
+    const safe = safeRoleSkillName(name);
+    if (safe && !disabled.has(name) && !out.includes(safe)) out.push(safe);
+  }
+  return out;
+}
+
+const SKILL_WALK_DEPTH = 4;
+
+/**
+ * The owner's skill folders by name: every folder under `<root>/skills` that
+ * holds a SKILL.md (a skill folder is a leaf), dot folders skipped, the first
+ * of a name kept. Links are not followed.
+ */
+export async function ownerSkillDirs(root: string): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (depth > SKILL_WALK_DEPTH) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = await fsp.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    if (depth > 0 && entries.some((e) => e.isFile() && e.name === "SKILL.md")) {
+      const name = path.basename(dir);
+      if (!found.has(name)) found.set(name, dir);
+      return;
+    }
+    for (const e of entries) {
+      if (e.isDirectory() && !e.name.startsWith(".")) await walk(path.join(dir, e.name), depth + 1);
+    }
+  };
+  await walk(path.join(root, "skills"), 0);
+  return found;
+}
+
+/** Point `link` at `target`, replacing a link that is there (never followed); removed when the target is gone. */
+async function linkTo(link: string, target: string): Promise<void> {
+  const exists = fs.existsSync(target);
+  let current: string | null = null;
+  try {
+    current = await fsp.readlink(link);
+  } catch {
+    current = null;
+  }
+  if (exists && current === target) return;
+  if (current !== null) await fsp.unlink(link);
+  else await fsp.rm(link, { force: true, recursive: true });
+  if (exists) await fsp.symlink(target, link);
+}
+
+/** Make `dir`'s links exactly `wanted` (name → target): stale links go, real files and folders stay. */
+async function syncLinks(dir: string, wanted: ReadonlyMap<string, string>): Promise<void> {
+  await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
+  for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink() && !wanted.has(entry.name)) await fsp.unlink(path.join(dir, entry.name));
+  }
+  for (const [name, target] of wanted) await linkTo(path.join(dir, name), target);
+}
+
+async function writeIfChanged(file: string, content: string): Promise<void> {
+  let current: string | null = null;
+  try {
+    current = await fsp.readFile(file, "utf-8");
+  } catch {
+    current = null;
+  }
+  if (current === content) return;
+  const temp = `${file}.tmp-${process.pid}-${randomUUID()}`;
+  try {
+    await fsp.writeFile(temp, content, { mode: 0o600 });
+    await fsp.rename(temp, file);
+  } finally {
+    await fsp.rm(temp, { force: true }).catch(() => undefined);
+  }
+}
+
+interface RoleMarker {
+  roleId: string;
+  agentId: string;
+  version: number;
+}
+
+/** The marker in `home`, or null (none, unreadable, or not a role's). */
+async function readMarker(home: string): Promise<RoleMarker | null> {
+  try {
+    const raw = JSON.parse(await fsp.readFile(path.join(home, ROLE_MARKER_FILE), "utf-8")) as unknown;
+    if (!isRecord(raw) || typeof raw.roleId !== "string" || typeof raw.agentId !== "string") return null;
+    return { roleId: raw.roleId, agentId: raw.agentId, version: typeof raw.version === "number" ? raw.version : 1 };
+  } catch {
+    return null;
+  }
+}
+
+/** Thrown when the profile folder is there and is not this role's: nothing is written into it. */
+export class RoleProfileConflictError extends Error {
+  constructor(profile: string) {
+    super(`The Hermes profile ${profile} exists and was not made for this role.`);
+    this.name = "RoleProfileConflictError";
+  }
+}
+
+/**
+ * Install (or re-install) a role's profile. `skills` are the role's Hermes
+ * skills the box has (presentRoleSkills). Throws when it could not.
+ */
+export async function installRoleOnHermes(
+  role: AgentRole,
+  needs: AgentRoleNeeds,
+  skills: readonly string[],
+  root: string = hermesHome(),
+): Promise<RoleHermesProfile> {
+  const paths = roleHermesProfilePaths(role.id, root);
+  if (!paths) throw new Error(`Not an agent role id: ${JSON.stringify(role.id)}`);
+  if (fs.existsSync(paths.home)) {
+    const marker = await readMarker(paths.home);
+    if (!marker || marker.roleId !== role.id) throw new RoleProfileConflictError(paths.profile);
+  }
+  await fsp.mkdir(paths.home, { recursive: true, mode: 0o700 });
+  await fsp.chmod(paths.home, 0o700).catch(() => undefined);
+  // The marker first: an install cut short is still one the uninstall can take back.
+  await writeIfChanged(
+    path.join(paths.home, ROLE_MARKER_FILE),
+    `${JSON.stringify({ roleId: role.id, agentId: paths.profile, version: role.version }, null, 2)}\n`,
+  );
+  await fsp.mkdir(path.join(paths.home, "memories"), { recursive: true, mode: 0o700 });
+
+  let owner: unknown = {};
+  try {
+    owner = yaml.load(await fsp.readFile(path.join(root, "config.yaml"), "utf-8"));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
+  }
+  await writeIfChanged(
+    path.join(paths.home, "config.yaml"),
+    `# Written by ClawBox for the agent role ${role.id} (src/lib/agent-roles-hermes.ts).\n# The owner's config with gateway.standalone; rewritten from it on every install.\n${yaml.dump(roleHermesConfig(owner), { noRefs: true, lineWidth: -1 })}`,
+  );
+  await linkTo(path.join(paths.home, ".env"), path.join(root, ".env"));
+  await linkTo(path.join(paths.home, "auth.json"), path.join(root, "auth.json"));
+  await writeIfChanged(path.join(paths.home, "SOUL.md"), roleHermesSoul(role, needs));
+
+  const dirs = await ownerSkillDirs(root);
+  const wantedSkills = new Map<string, string>();
+  for (const name of skills) {
+    const safe = safeRoleSkillName(name);
+    const dir = safe ? dirs.get(safe) : undefined;
+    if (safe && dir) wantedSkills.set(safe, dir);
+  }
+  await syncLinks(path.join(paths.home, "skills"), wantedSkills);
+
+  const wantedPlugins = new Map<string, string>();
+  for (const name of enabledPluginNames(owner)) {
+    const target = path.join(root, "plugins", name);
+    if (fs.existsSync(target)) wantedPlugins.set(name, target);
+  }
+  await syncLinks(path.join(paths.home, "plugins"), wantedPlugins);
+  console.log(`[agent-roles] installed ${paths.profile} on Hermes (${wantedSkills.size} skill(s), ${wantedPlugins.size} plugin(s) linked)`);
+  return paths;
+}
+
+/** A role's profile when it is installed (the folder is there and its marker names the role), else null. */
+export async function installedRoleHermesProfile(id: string, root: string = hermesHome()): Promise<RoleHermesProfile | null> {
+  const paths = roleHermesProfilePaths(id, root);
+  if (!paths) return null;
+  const marker = await readMarker(paths.home);
+  return marker && marker.roleId === safeRoleId(id) && marker.agentId === paths.profile ? paths : null;
+}
+
+/** Unlink every link directly in `dir` (never what it points at). */
+async function unlinkLinksIn(dir: string): Promise<void> {
+  let entries: fs.Dirent[];
+  try {
+    entries = await fsp.readdir(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) if (entry.isSymbolicLink()) await fsp.unlink(path.join(dir, entry.name));
+}
+
+/**
+ * Remove a role's profile: only when its marker names that role. The links
+ * go first, each as a link, so nothing they point at is touched. Answers
+ * whether a profile was removed.
+ */
+export async function uninstallRoleFromHermes(id: string, root: string = hermesHome()): Promise<boolean> {
+  const paths = await installedRoleHermesProfile(id, root);
+  if (!paths) return false;
+  await unlinkLinksIn(path.join(paths.home, "skills"));
+  await unlinkLinksIn(path.join(paths.home, "plugins"));
+  await unlinkLinksIn(paths.home);
+  await fsp.rm(paths.home, { recursive: true, force: true });
+  console.log(`[agent-roles] removed ${paths.profile} from Hermes`);
+  return true;
+}
