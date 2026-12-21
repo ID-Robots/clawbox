@@ -253,11 +253,15 @@ function Shots({ pack, tr }: { pack: ProofPack; tr: Tr }) {
 
 export default function CodingRunProofPack({ runId, pack }: { runId: string; pack?: ProofPackView | null }) {
   const tr = useTr();
-  // What the card read itself, kept with the run it belongs to; the page's own
-  // pack is shown unless it is not complete and the card read one since.
+  // The last pack the page gave and what the card read itself, each kept with
+  // the run it belongs to (a poll that carries no pack keeps the page's last);
+  // the page's is shown unless it is not complete and the card read one since.
+  const [given, setGiven] = useState<{ runId: string; view: ProofPackView } | null>(pack ? { runId, view: pack } : null);
+  if (pack && (given?.view !== pack || given.runId !== runId)) setGiven({ runId, view: pack });
+  const supplied = pack ?? (given?.runId === runId ? given.view : null);
   const [read, setRead] = useState<{ runId: string; view: ProofPackView } | null>(null);
   const fetched = read?.runId === runId ? read.view : null;
-  const view = fetched && !(pack && isPack(pack) && pack.complete) ? fetched : pack ?? null;
+  const view = fetched && !(supplied && isPack(supplied) && supplied.complete) ? fetched : supplied;
 
   // Read the run when the page holds no complete pack — none yet, the route's
   // "no pack" answer, or one not complete — until it does, at most

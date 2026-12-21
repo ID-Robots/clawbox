@@ -227,6 +227,18 @@ describe("a settled run's proof pack card", () => {
     expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([`/setup-api/coding-agent/runs?id=${RUN}`, `/setup-api/coding-agent/runs?id=${OTHER}`]);
   });
 
+  it("keeps the page's complete pack when a later poll carries none, and reads nothing", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () => json({ error: "unexpected" }, 404));
+    vi.stubGlobal("fetch", fetchMock);
+    const { rerender } = render(<CodingRunProofPack runId={RUN} pack={FULL} />);
+    expect(screen.getByTestId("coding-run-proof-pack")).toHaveAttribute("data-state", "complete");
+    rerender(<CodingRunProofPack runId={RUN} />);
+    expect(screen.getByTestId("coding-run-proof-pack")).toHaveAttribute("data-state", "complete");
+    await act(async () => { await vi.advanceTimersByTimeAsync(PROOF_REFRESH_MS * 2); });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("reads a pack that is not complete again until the box completes it, then stops", async () => {
     vi.useFakeTimers();
     const pending: ProofPack = { ...SPARSE, complete: false, reason: "the run's chain is still going", custom: { ...SPARSE.custom, status: "missing", reason: "not taken yet: the box takes it once the run's chain is over" } };
