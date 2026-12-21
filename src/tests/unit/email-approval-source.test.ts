@@ -292,6 +292,32 @@ describe("email-send: the SMTP approval queue", () => {
     expect(mockSend).toHaveBeenCalledTimes(3);
   });
 
+  it("does not put a refused draft back when an identical retry was queued and sent while it was out of the queue", async () => {
+    const { SmtpError } = await import("@/lib/smtp-client");
+    const original = queue(["a@example.com"], "Hello", "The same words.");
+    const [row] = await source.listEmailApprovals(OWNER);
+    let twinId = "";
+    mockSend.mockImplementationOnce(async () => {
+      // While the original is on the wire the agent retries the same request: the
+      // queue takes the twin (the original is out of it), the owner approves it, it goes.
+      const twin = queue(["a@example.com"], "Hello", "The same words.");
+      twinId = twin.id;
+      const twinRow = (await source.listEmailApprovals(OWNER)).find((r) => r.id.startsWith(`${twin.id}.`))!;
+      expect(await source.answerEmailApproval("email-send", twinRow.id, "approve", OWNER)).toEqual({ ok: true, already: false });
+      // Then the mail server refuses the original.
+      throw new SmtpError("auth", "535 authentication failed");
+    });
+
+    const answer = await source.answerEmailApproval("email-send", row.id, "approve", OWNER);
+    expect(answer).toMatchObject({ ok: false, status: 502, code: "send_failed" });
+    expect(answer.ok === false && answer.error).not.toContain("The draft is back in the queue");
+    expect(pending.listPending()).toEqual([]);
+    expect(await source.listEmailApprovals(OWNER)).toEqual([]);
+    expect(outcomes.getOutcome(original.id)).toMatchObject({ kind: "duplicate", sentAs: twinId });
+    expect(outcomes.getOutcome(twinId)?.kind).toBe("sent");
+    expect(mockSend).toHaveBeenCalledTimes(2);
+  });
+
   it("never puts back a draft whose send may have reached the mail server", async () => {
     const { SmtpError } = await import("@/lib/smtp-client");
     mockSend.mockRejectedValueOnce(new SmtpError("network", "connection reset after DATA"));

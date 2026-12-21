@@ -52,6 +52,7 @@ import {
   listPending,
   rejectWhileSending,
   restorePending,
+  twinSentSince,
   type PendingEmail,
   type PendingEmailView,
 } from "@/lib/email-pending";
@@ -762,6 +763,7 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
   // Held from before the claim until the put-back below is decided: a Reject
   // that finds the draft out of the queue meanwhile is kept, not lost.
   const sending = holdWhileSending(entry.id);
+  const claimedAt = Date.now();
   try {
     const settled = await approveQueuedDraft(entry, settings);
     switch (settled.kind) {
@@ -796,6 +798,13 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
         if (sending.rejected) {
           recordOutcome(settled.draft, "rejected");
           return refused(502, "send_failed", `Not sent: ${settled.error} It was rejected meanwhile, so the draft was not put back in the queue.`);
+        }
+        // An identical retry the queue took while this draft was out of it, sent
+        // meanwhile: the same words went out, so it is covered, not offered again.
+        const sentAs = twinSentSince(settled.draft, claimedAt);
+        if (sentAs) {
+          recordOutcome(settled.draft, "duplicate", { sentAs });
+          return refused(502, "send_failed", `Not sent: ${settled.error} An identical e-mail was sent meanwhile, so the draft was not put back in the queue.`);
         }
         // The mail server said no, so nothing went out: back in the queue,
         // unchanged, so its text is not lost with this answer (this view hands

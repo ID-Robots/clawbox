@@ -419,6 +419,7 @@ export function queuePending(input: { to: string[]; subject: string; body: strin
 export function dropDuplicatesOf(draft: PendingEmail): PendingEmail[] {
   try {
     const key = draftContentKey(draft);
+    noteSent(key, draft);
     const drafts = readAll();
     const twins = drafts.filter(
       (d) =>
@@ -434,6 +435,28 @@ export function dropDuplicatesOf(draft: PendingEmail): PendingEmail[] {
     console.error("[email/pending] could not sweep duplicates:", err instanceof Error ? err.message : err);
     return [];
   }
+}
+
+/**
+ * What this process sent lately, by what it says (`draftContentKey`). A draft
+ * claimed for a send is off disk, so the queue can admit an identical retry
+ * meanwhile, and that twin's send cannot sweep the claimed one. A refused send
+ * asks here before it puts its draft back (`twinSentSince`): the same words
+ * already went out. In memory, like the claim: one server process, and a
+ * restart ends every send in flight.
+ */
+const recentlySent = new Map<string, { id: string; createdAt: number; at: number }>();
+
+function noteSent(key: string, draft: PendingEmail): void {
+  const now = Date.now();
+  for (const [k, sent] of recentlySent) if (sent.at < now - 2 * DEDUPE_WINDOW_MS) recentlySent.delete(k);
+  recentlySent.set(key, { id: draft.id, createdAt: draft.createdAt, at: now });
+}
+
+/** The id of a twin of `draft` (`dropDuplicatesOf`'s rule) sent at or after `since`, or null. */
+export function twinSentSince(draft: PendingEmail, since: number): string | null {
+  const sent = recentlySent.get(draftContentKey(draft));
+  return sent && sent.id !== draft.id && sent.at >= since && Math.abs(sent.createdAt - draft.createdAt) < DEDUPE_WINDOW_MS ? sent.id : null;
 }
 
 /** Newest first — the owner wants to see what just arrived. */
