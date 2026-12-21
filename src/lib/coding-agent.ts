@@ -15441,9 +15441,10 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
         // below read the status. `null` — the pool has not been read since
         // boot — goes the slow way, which settles the pause itself if it must.
         const another = run.anthropicAccount ? anotherAccountLikely(run.anthropicAccount, Date.now(), limitModelOf(run, accountLimit)) : false;
-        // Never a pause for a run on a coding machine the box's test limit ended: its
-        // resume would start it again where its first process may still run (continueOnAnotherAccount).
-        if (another === false && !(run.machine && state.simulatedLimit)) {
+        // Never a pause for a run on a coding machine the box's test limit ended, or
+        // whose ssh was lost: its resume would start it again where its first process
+        // may still run. The continuation ends it as a machine lost (continueOnAnotherAccount).
+        if (another === false && !(run.machine && (state.simulatedLimit || exitCode === REMOTE_LOST_EXIT))) {
           const resetsAt = earliestAccountReset(run.anthropicAccount, accountLimit.until, limitModelOf(run, accountLimit));
           run.status = "paused";
           run.resumable = true;

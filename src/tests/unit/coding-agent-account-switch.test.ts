@@ -796,10 +796,14 @@ describe("a run on a coding machine (TASK-3655)", () => {
     expect(calls()).toHaveLength(1);
   });
 
-  it("is never continued on another account when its ssh was lost after the harness said it was limited: it ends as a machine lost", async () => {
+  it.each([
+    ["another account to continue on", true],
+    ["no other account, where a pause would resume it there", false],
+  ])("is never continued or paused when its ssh was lost after the harness said it was limited: it ends as a machine lost — %s", async (_case, two) => {
     installRemote(["lostlimit", "ok"]);
     makeProject("site");
-    await twoAccounts();
+    if (two) await twoAccounts();
+    else await pool.addApiKeyAccount({ label: "Only", key: KEY_A });
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic", team, machine: MACHINE });
     const run = await settled(started.id);
     expect(run.status).toBe("failed");
