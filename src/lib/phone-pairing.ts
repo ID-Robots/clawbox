@@ -28,6 +28,9 @@
 //           its owner. Rows past either are not listed, a member cannot revoke
 //           them, and they go with the next write; a password change drops
 //           the rows whose sessions it ended (forgetPairedDevices).
+//   push    the phone's web push subscription (TASK-3704, src/lib/web-push.ts)
+//           sits on its own row, so whatever drops the row drops it too:
+//           Revoke, a password change, the dead-row prune.
 
 import crypto from "crypto";
 import { getSessionGeneration, getSystemUsername } from "@/lib/auth";
@@ -88,6 +91,15 @@ export interface PairedDevice {
   lastSeen: string;
   /** The id of the code the phone used. */
   codeId?: string;
+  /** Notifications on: where its push service takes one, and the keys to encrypt it for (TASK-3704). */
+  push?: DevicePush;
+}
+
+/** A browser's push subscription, as src/lib/web-push.ts checked it: an https endpoint and two base64url keys. */
+export interface DevicePush {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
 }
 
 function sha256(text: string): string {
@@ -348,4 +360,51 @@ export async function touchPairedDevice(id: unknown, now = Date.now()): Promise<
     device.lastSeen = new Date(now).toISOString();
     await setMany({ [PAIRED_DEVICES_CONFIG_KEY]: devices });
   });
+}
+
+/**
+ * Switch a paired phone's notifications on (`push`, a subscription
+ * src/lib/web-push.ts checked) or off (null), on its own row (TASK-3704).
+ * On only for one of the owner's phones that can still sign in: nobody else
+ * gets these notifications. False when there is no such row.
+ */
+export async function setPairedDevicePush(id: string, push: DevicePush | null, now = Date.now()): Promise<boolean> {
+  return locked(async () => {
+    const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY));
+    const device = devices.find((d) => d.id === id);
+    if (!device) return false;
+    if (push) {
+      if (device.username !== getSystemUsername() || !deviceLive(device, null, now)) return false;
+      device.push = { endpoint: push.endpoint, p256dh: push.p256dh, auth: push.auth };
+    } else if (device.push !== undefined) {
+      delete device.push;
+    } else {
+      return true;
+    }
+    await setMany({ [PAIRED_DEVICES_CONFIG_KEY]: devices });
+    return true;
+  });
+}
+
+/**
+ * Drop the subscription a push service answered gone (404/410) — only while
+ * the row still holds that one: a phone that subscribed again since keeps
+ * its new one.
+ */
+export async function dropPairedDevicePush(id: string, endpoint: string): Promise<void> {
+  await locked(async () => {
+    const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY));
+    const device = devices.find((d) => d.id === id);
+    if (!device?.push || device.push.endpoint !== endpoint) return;
+    delete device.push;
+    await setMany({ [PAIRED_DEVICES_CONFIG_KEY]: devices });
+  });
+}
+
+/** The owner's paired phones that can still sign in and have notifications on. */
+export async function ownerPushDevices(now = Date.now()): Promise<Array<{ id: string; push: DevicePush }>> {
+  const owner = getSystemUsername();
+  return readDevices(await get(PAIRED_DEVICES_CONFIG_KEY))
+    .filter((d) => d.username === owner && d.push !== undefined && deviceLive(d, null, now))
+    .map((d) => ({ id: d.id, push: d.push as DevicePush }));
 }
