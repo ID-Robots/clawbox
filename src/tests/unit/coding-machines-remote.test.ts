@@ -500,7 +500,7 @@ describe("the env block on the machine", () => {
     // The new harness says whether the earlier one was still there when it started.
     fs.writeFileSync(path.join(home, ".local", "bin", "claude"), "#!/bin/sh\nif kill -0 \"$OLD\" 2>/dev/null && ! grep -q ') Z ' \"/proc/$OLD/stat\" 2>/dev/null; then echo old-alive; else echo old-gone; fi\n", { mode: 0o755 });
     // A harness of the paused run, with the run's marker: its ssh client ended, it went on working in the workspace.
-    const earlier = real.spawn("sleep", ["60"], { cwd: path.join(ws, "repo"), detached: true, stdio: "ignore", env: { PATH: process.env.PATH ?? "/usr/bin:/bin", CBM_RUN: "team-abcdefgh-t1-1" } });
+    const earlier = real.spawn("sleep", ["60"], { cwd: path.join(ws, "repo"), detached: true, stdio: "ignore", env: { PATH: process.env.PATH ?? "/usr/bin:/bin", CBM_RUN: "team-abcdefgh-t1-1" } as unknown as NodeJS.ProcessEnv });
     // Another process the PID file could name (its PID reused), working in the checkout without the run's marker: never touched.
     const bystander = real.spawn("sleep", ["60"], { cwd: path.join(ws, "repo"), detached: true, stdio: "ignore" });
     const exited = (child: typeof earlier) => new Promise<void>((resolve) => child.once("exit", () => resolve()));
