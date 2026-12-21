@@ -811,6 +811,18 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(stateOf(id)).toBe("terminated");
   });
 
+  it("never hands the instance it holds for one holder to another: busy until it is released", async () => {
+    expect((await ec2.ec2Acquire(MACHINE, "run-a")).ok).toBe(true);
+    aws.state.calls = [];
+    expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "busy" });
+    expect(ops("RunInstances")).toEqual([]);
+    // The same holder asking again is handed its own.
+    expect((await ec2.ec2Acquire(MACHINE, "run-a")).ok).toBe(true);
+    await ec2.ec2Release(MACHINE, "run-a");
+    expect((await ec2.ec2Acquire(MACHINE, "run-b")).ok).toBe(true);
+    expect(ops("RunInstances")).toEqual([]);
+  });
+
   it("never hands an instance that keeps one task's work to another task, even with life left", async () => {
     const holder = "coding-team:team-abcdefgh-t1-1";
     await ec2.ec2Acquire(MACHINE, holder);

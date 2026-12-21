@@ -572,6 +572,65 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     expect(lib.isMachineFree(view.id)).toBe(true);
   });
 
+  it("never answers a holder's second acquire ok after its own release under way cleared the claim: claimed again, or given back to another holder's claim", async () => {
+    const view = await addCloud();
+    const target = { ...TARGET, machineId: view.id };
+    ec2.ec2Acquire.mockResolvedValue({ ok: true, target });
+    expect((await lib.acquireMachine(view.id, "run-a")).ok).toBe(true);
+    // run-a releases (held in the driver) and asks again (readied slowly) at once.
+    const gate = () => {
+      let open!: () => void;
+      const shut = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      return { open, shut };
+    };
+    const release1 = gate();
+    const ready1 = gate();
+    ec2.ec2Release.mockImplementationOnce(async () => {
+      await release1.shut;
+      return { ok: true };
+    });
+    ec2.ec2Acquire.mockImplementationOnce(async () => {
+      await ready1.shut;
+      return { ok: true, target };
+    });
+    const release = lib.releaseMachine(view.id, "run-a");
+    const again = lib.acquireMachine(view.id, "run-a");
+    await vi.waitFor(() => expect(ec2.ec2Acquire).toHaveBeenCalledTimes(2));
+    release1.open();
+    expect(await release).toBe(true);
+    ready1.open();
+    // Nobody claimed it meanwhile: run-a holds it, and the claim says so.
+    expect(await again).toEqual({ ok: true, target });
+    expect(lib.isMachineFree(view.id)).toBe(false);
+    expect(await lib.acquireMachine(view.id, "run-b")).toEqual({ ok: false, reason: "busy" });
+
+    // The same race, and run-b claims the machine before run-a's instance is ready: run-a gives it back.
+    const release2 = gate();
+    const ready2 = gate();
+    ec2.ec2Release.mockImplementationOnce(async () => {
+      await release2.shut;
+      return { ok: true };
+    });
+    ec2.ec2Acquire.mockImplementationOnce(async () => {
+      await ready2.shut;
+      return { ok: true, target };
+    });
+    const releaseB = lib.releaseMachine(view.id, "run-a");
+    const againB = lib.acquireMachine(view.id, "run-a");
+    await vi.waitFor(() => expect(ec2.ec2Acquire).toHaveBeenCalledTimes(3));
+    release2.open();
+    expect(await releaseB).toBe(true);
+    expect(await lib.acquireMachine(view.id, "run-b")).toEqual({ ok: true, target });
+    ec2.ec2Release.mockClear();
+    ready2.open();
+    expect(await againB).toEqual({ ok: false, reason: "busy" });
+    expect(ec2.ec2Release).toHaveBeenCalledWith(expect.objectContaining({ id: view.id }), "run-a");
+    expect(await lib.releaseMachine(view.id, "run-a")).toBe(false);
+    expect(await lib.releaseMachine(view.id, "run-b")).toBe(true);
+  });
+
   it("forgets an EC2 machine's kept work only once its removal is written", async () => {
     const view = await addCloud();
     ec2.ec2Forget.mockResolvedValue({ ok: true });

@@ -1069,6 +1069,18 @@ export async function acquireMachine(id: string, holder: string): Promise<Acquir
     if (current === undefined && state.holders.get(machine.id) === claim) state.holders.delete(machine.id);
     return { ok: false, reason: started.reason };
   }
+  if (state.holders.get(machine.id) !== claim) {
+    // Its claim was cleared while the instance was readied (a release of this
+    // holder's own, under way when it asked again): the driver holds it for
+    // this holder now, so the claim says so again — unless another holder
+    // claimed the machine meanwhile, or it is being removed: then it is given back.
+    if (!state.holders.has(machine.id) && !state.removing.has(machine.id)) {
+      state.holders.set(machine.id, claim);
+      return { ok: true, target: started.target };
+    }
+    await ec2Release(machine, holder).catch(() => undefined);
+    return { ok: false, reason: "busy" };
+  }
   return { ok: true, target: started.target };
 }
 

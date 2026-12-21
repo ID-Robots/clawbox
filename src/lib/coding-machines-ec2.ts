@@ -1064,6 +1064,9 @@ async function launch(s: Session, machine: Ec2Machine, now: number): Promise<{ o
 const REUSE_ORDER: Record<string, number> = { running: 0, pending: 1, stopped: 2, stopping: 3 };
 
 async function acquireNow(machine: Ec2Machine, holder: string): Promise<{ ok: true; target: SshTarget } | Ec2Refusal> {
+  // Held for another holder (its release not through yet): never handed to this one too.
+  const held = st.held.get(machine.id);
+  if (held && held.holder !== holder) return refuse("busy");
   const now = Date.now();
   if ((await cloudBudgetStatus(now)).level === "capped") return refuse("budget_capped");
   const opened = await openSession(machine);
