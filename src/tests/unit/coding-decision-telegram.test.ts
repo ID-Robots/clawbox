@@ -37,6 +37,10 @@ vi.mock("@/lib/openclaw-config", () => ({ readTelegramAllowFrom, readConfigStric
 const readActiveTelegramBot = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/telegram-bot-identity", () => ({ readActiveTelegramBot }));
 
+// The phone leg (TASK-3704); src/tests/unit/web-push.test.ts covers the send itself.
+const notifyOwnerPhones = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/web-push", () => ({ notifyOwnerPhones }));
+
 import { announceDecision, decisionChatMessage } from "@/lib/coding-decision-notify";
 import { fixRoundsOutDecision, normalizeOpenDecision, reviewDecision, runQuestionDecision, teamFixRoundsOutDecision } from "@/lib/coding-decision-state";
 
@@ -76,6 +80,7 @@ beforeEach(() => {
   notifyHermesTelegramUser.mockReset().mockResolvedValue(true);
   readTelegramAllowFrom.mockReset().mockResolvedValue(["6001"]);
   readActiveTelegramBot.mockReset().mockResolvedValue({ token: TOKEN, known: true });
+  notifyOwnerPhones.mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -255,6 +260,33 @@ describe("once per entry", () => {
     await announceDecision(reopened);
     expect(pushPendingAction).toHaveBeenCalledTimes(1);
     expect(sent).toHaveLength(0);
+    expect(notifyOwnerPhones).not.toHaveBeenCalled();
+  });
+});
+
+describe("the phone leg (TASK-3704)", () => {
+  it("pushes a new entry to the owner's phones by its id alone, beside the chat and the desktop", async () => {
+    const sent = stubTelegram();
+    await announceDecision(entry(runQuestionDecision({ runId: "run-k3x9q2ab", projectId: "site", text: SECRET_QUESTION })), SECRET);
+    expect(notifyOwnerPhones).toHaveBeenCalledTimes(1);
+    expect(notifyOwnerPhones).toHaveBeenCalledWith("decision", "dec-abcd1234");
+    expect(JSON.stringify(notifyOwnerPhones.mock.calls)).not.toContain("DO-NOT-LEAK");
+    expect(sent).toHaveLength(1);
+  });
+
+  it("is not behind the Telegram switch, and a push that fails costs neither the entry's other notices nor the caller", async () => {
+    process.env.CLAWBOX_CODING_AGENT_TELEGRAM = "off";
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    await announceDecision(entry(), SECRET);
+    expect(notifyOwnerPhones).toHaveBeenCalledWith("decision", "dec-abcd1234");
+
+    delete process.env.CLAWBOX_CODING_AGENT_TELEGRAM;
+    notifyOwnerPhones.mockRejectedValue(new Error("no internet"));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const sent = stubTelegram();
+    await expect(announceDecision(entry(), SECRET)).resolves.toBeUndefined();
+    expect(sent).toHaveLength(1);
+    expect(pushPendingAction).toHaveBeenCalledTimes(2);
   });
 });
 

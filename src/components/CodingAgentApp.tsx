@@ -1198,6 +1198,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
         // The dispatcher also parks the id on `window` for a cold open; this
         // window is up, so take it back rather than leave it for a later mount.
         takePendingCodingRun();
+        // A team still waiting for the lists would replace the run once they are in.
+        setPendingTeamId(null);
         setOpenRunId(id);
         setOpenTeamId(null);
         setPage("home");

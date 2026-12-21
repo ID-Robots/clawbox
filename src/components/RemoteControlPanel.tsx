@@ -31,6 +31,52 @@ interface PairedDevice {
   lastSeen: string;
   /** The id of the code this phone used. */
   codeId?: string;
+  /** Notifications on (TASK-3704). */
+  push?: boolean;
+  /** The phone asking. */
+  current?: boolean;
+}
+
+/** The scope the push worker is registered under: no page of the app lives there, so it controls none. */
+const PUSH_SCOPE = "/push-sw/";
+
+/** Why notifications cannot work in this browser, or null when they can be asked for. */
+function pushBlocker(): "insecure" | "homeScreen" | "unsupported" | "blocked" | null {
+  if (typeof window === "undefined") return null;
+  if (!window.isSecureContext) return "insecure";
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = window.matchMedia?.("(display-mode: standalone)")?.matches === true || (navigator as { standalone?: boolean }).standalone === true;
+  if (ios && !standalone) return "homeScreen";
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return "unsupported";
+  if (Notification.permission === "denied") return "blocked";
+  return null;
+}
+
+/** The push worker's registration once it is active: a push subscription needs an active worker. */
+async function activePushRegistration(): Promise<ServiceWorkerRegistration> {
+  const reg = await navigator.serviceWorker.register("/push-sw.js", { scope: PUSH_SCOPE });
+  const worker = reg.active ? null : reg.installing ?? reg.waiting;
+  if (worker) {
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 10_000);
+      const check = () => {
+        if (worker.state !== "activated" && worker.state !== "redundant") return;
+        clearTimeout(timer);
+        worker.removeEventListener("statechange", check);
+        resolve();
+      };
+      worker.addEventListener("statechange", check);
+      check();
+    });
+  }
+  return reg;
+}
+
+function base64urlToBytes(value: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "="));
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
 }
 
 /** The paired phones this person may see, or null when the box did not say. Sets no state. */
@@ -70,20 +116,144 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
   const [making, setMaking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [devices, setDevices] = useState<PairedDevice[] | null>(null);
+  // Notifications (TASK-3704) are the owner's alone. `pushKey`: the box's
+  // public key, when this browser is one of the owner's paired phones — the
+  // one that gets the switch. `pushOwner`: the owner, here or on a computer,
+  // who sees each phone's on/off and can switch one off. `pushBlock`: why
+  // this browser cannot have them, said under the switch. `pushDown`: the box
+  // could not hand this paired phone its key (503).
+  const [pushKey, setPushKey] = useState<string | null>(null);
+  const [pushOwner, setPushOwner] = useState(false);
+  const [pushDown, setPushDown] = useState(false);
+  const [pushBlock, setPushBlock] = useState<ReturnType<typeof pushBlocker>>(null);
+  const [pushBusy, setPushBusy] = useState(false);
 
+  // A read's answer is shown unless a newer read's answer already was: one
+  // sent earlier that answers later (the mount read, after the refresh below)
+  // is the older list. A failed read sets nothing, so it never discards one.
+  const listRead = useRef(0);
+  const listApplied = useRef(0);
   const loadDevices = useCallback(async (): Promise<PairedDevice[] | null> => {
+    const read = ++listRead.current;
     const list = await fetchPairedDevices();
     // null: the list stays as it was
-    if (list) setDevices(list);
+    if (list && read > listApplied.current) { listApplied.current = read; setDevices(list); }
     return list;
   }, []);
 
   // The list once on mount; the update waits on the request's own promise.
   useEffect(() => {
     let live = true;
-    void fetchPairedDevices().then((list) => { if (live && list) setDevices(list); });
+    const read = ++listRead.current;
+    void fetchPairedDevices().then((list) => {
+      if (live && list && read > listApplied.current) { listApplied.current = read; setDevices(list); }
+    });
     return () => { live = false; };
   }, []);
+
+  // Whose notifications this browser may switch, once on mount. 401/403: not
+  // the owner. Any other answer is the owner's — 409 in a browser that is no
+  // paired phone, 404 for a row gone meanwhile, 503 for a box without keys —
+  // who still sees the other phones' on/off; only a key gets the switch. The
+  // list is read again after that answer: one read before a key reset (which
+  // drops every phone's subscription) would keep a dropped row's switch on.
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      const res = await fetch("/login-api/pair/push", { cache: "no-store" });
+      const data = res.ok ? await res.json() as { publicKey?: unknown } : null;
+      if (!live || res.status === 401 || res.status === 403) return;
+      setPushOwner(true);
+      void loadDevices();
+      if (res.status === 503) setPushDown(true);
+      if (typeof data?.publicKey !== "string") return;
+      setPushKey(data.publicKey);
+      setPushBlock(pushBlocker());
+    })().catch(() => undefined);
+    return () => { live = false; };
+  }, [loadDevices]);
+
+  const pushBlockText = (block: NonNullable<ReturnType<typeof pushBlocker>>) =>
+    block === "insecure" ? t("remoteControl.pair.pushInsecure")
+      : block === "homeScreen" ? t("remoteControl.pair.pushHomeScreen")
+        : block === "blocked" ? t("remoteControl.pair.pushBlocked")
+          : t("remoteControl.pair.pushUnsupported");
+
+  // On: the permission is asked inside the tap, before anything else is
+  // awaited (iOS asks only then); then the push worker, the subscription
+  // with the box's key, and the box told. Nothing is sent before this.
+  const switchPushOn = async () => {
+    setError(null);
+    const block = pushBlocker();
+    setPushBlock(block);
+    if (block || !pushKey) return;
+    setPushBusy(true);
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        if (permission === "denied") setPushBlock("blocked");
+        return;
+      }
+      // The box's key now, before any subscription goes: a page that read it
+      // before a key reset must not drop this phone's working subscription
+      // for one the box refuses. A changed key is taken, with the list again
+      // (a reset dropped every phone's subscription).
+      let key = pushKey;
+      const keyNow = async () => {
+        const now = await fetch("/login-api/pair/push", { cache: "no-store" });
+        const data = now.ok ? await now.json() as { publicKey?: unknown } : null;
+        if (typeof data?.publicKey !== "string") throw new Error();
+        if (data.publicKey !== key) { setPushKey(data.publicKey); void loadDevices(); }
+        return data.publicKey;
+      };
+      key = await keyNow();
+      const reg = await activePushRegistration();
+      for (let retried = false; ; retried = true) {
+        // One made with another key cannot be reused: start from none.
+        await (await reg.pushManager.getSubscription())?.unsubscribe();
+        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64urlToBytes(key) });
+        // With the key it was made with: one the box no longer has (a key reset
+        // since the read above) is refused (409 stale_key).
+        const res = await fetch("/login-api/pair/push", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...sub.toJSON(), publicKey: key }),
+        });
+        if (res.ok) break;
+        await sub.unsubscribe().catch(() => false);
+        const stale = res.status === 409 && (await res.json().catch(() => null) as { code?: unknown } | null)?.code === "stale_key";
+        if (!stale || retried) throw new Error();
+        // The key is read again and the panel takes it; once more only if it changed.
+        const used = key;
+        key = await keyNow();
+        if (key === used) throw new Error();
+      }
+      await loadDevices();
+    } catch {
+      setError(t("remoteControl.pair.pushFailed"));
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  // Off: this phone's subscription goes (`own`), and the box forgets it.
+  const switchPushOff = async (id: string, own: boolean) => {
+    setError(null);
+    setPushBusy(true);
+    try {
+      if (own && "serviceWorker" in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration(PUSH_SCOPE).catch(() => undefined);
+        await (await reg?.pushManager.getSubscription())?.unsubscribe().catch(() => false);
+      }
+      const res = await fetch(own ? "/login-api/pair/push" : `/login-api/pair/push?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!res.ok) throw new Error();
+    } catch {
+      setError(t("remoteControl.pair.pushFailed"));
+    } finally {
+      setPushBusy(false);
+    }
+    await loadDevices();
+  };
 
   // While a code is on screen: it runs out on time, and a phone that used it
   // shows up in the list (which spends it, so the QR goes).
@@ -215,6 +385,47 @@ function PairPhoneSection({ remoteOn, address, onStart, startLabel, startDisable
                   <div className="text-[11px] text-[var(--text-muted)]">
                     {t("remoteControl.pair.pairedAt", { date: when(d.pairedAt) })} · {t("remoteControl.pair.lastSeen", { date: when(d.lastSeen) })}
                   </div>
+                  {d.current && pushKey !== null ? (
+                    <div className="mt-2 space-y-1">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-xs text-[var(--text-secondary)]">{t("remoteControl.pair.pushLabel")}</span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={d.push === true}
+                          aria-label={t("remoteControl.pair.pushLabel")}
+                          disabled={pushBusy}
+                          onClick={() => (d.push ? switchPushOff(d.id, true) : switchPushOn())}
+                          className={`relative inline-flex items-center w-10 h-5 rounded-full transition-colors cursor-pointer border-none shrink-0 disabled:opacity-50 ${d.push ? "bg-orange-500" : "bg-white/15"}`}
+                        >
+                          <span
+                            className="absolute w-4 h-4 rounded-full bg-white shadow-md transition-transform duration-200"
+                            style={{ left: 2, transform: d.push ? "translateX(18px)" : "translateX(0)" }}
+                          />
+                        </button>
+                      </div>
+                      {!d.push && pushBlock && (
+                        <p className="text-[11px] text-[var(--text-muted)] m-0" data-testid="push-blocked">{pushBlockText(pushBlock)}</p>
+                      )}
+                    </div>
+                  ) : pushOwner && (
+                    <div className="mt-1 flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                      <span>{d.push ? t("remoteControl.pair.pushOn") : t("remoteControl.pair.pushOff")}</span>
+                      {d.push && (
+                        <button
+                          type="button"
+                          onClick={() => switchPushOff(d.id, false)}
+                          disabled={pushBusy}
+                          className="px-2 py-0.5 bg-white/[0.04] hover:bg-white/[0.08] rounded text-[11px] text-[var(--text-secondary)] border-none cursor-pointer disabled:opacity-50"
+                        >
+                          {t("remoteControl.pair.pushTurnOff")}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {d.current && pushKey === null && pushDown && (
+                    <p className="mt-1 text-[11px] text-[var(--text-muted)] m-0" data-testid="push-unavailable">{t("remoteControl.pair.pushFailed")}</p>
+                  )}
                 </div>
                 <button
                   type="button"

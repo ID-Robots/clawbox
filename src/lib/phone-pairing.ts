@@ -28,6 +28,12 @@
 //           its owner. Rows past either are not listed, a member cannot revoke
 //           them, and they go with the next write; a password change drops
 //           the rows whose sessions it ended (forgetPairedDevices).
+//   push    the phone's web push subscription (TASK-3704, src/lib/web-push.ts)
+//           sits on its own row, so whatever drops the row drops it too:
+//           Revoke, a password change, the dead-row prune. It also carries
+//           the session generation the cookie that switched it on was
+//           verified at, and is on only while that is the generation now: a
+//           password change ends it even where dropping its row failed.
 
 import crypto from "crypto";
 import { getSessionGeneration, getSystemUsername } from "@/lib/auth";
@@ -88,6 +94,17 @@ export interface PairedDevice {
   lastSeen: string;
   /** The id of the code the phone used. */
   codeId?: string;
+  /** Notifications on: where its push service takes one, and the keys to encrypt it for (TASK-3704). */
+  push?: DevicePush;
+}
+
+/** A browser's push subscription, as src/lib/web-push.ts checked it: an https endpoint and two base64url keys. */
+export interface DevicePush {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  /** The session generation it was switched on under (pushOn); none: never on. */
+  gen?: number;
 }
 
 function sha256(text: string): string {
@@ -164,6 +181,18 @@ async function generationNow(): Promise<number> {
   const { value, known } = await getKnown("session_generation");
   if (!known) throw new Error("session generation unreadable");
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+/**
+ * Which of these rows' subscriptions are on (TASK-3704): the ones switched on
+ * under the session generation now, by the strict read — a password change
+ * since ends them even where dropping their rows failed — and none when the
+ * store cannot say. Read only when a row holds a subscription.
+ */
+async function pushOn(devices: readonly PairedDevice[]): Promise<(push: DevicePush | undefined) => boolean> {
+  const gen = devices.some((d) => d.push !== undefined) ? await generationNow().catch(() => null) : null;
+  // `?.`: a row is not checked for its push, and a corrupt one may hold null.
+  return (push) => gen !== null && push?.gen === gen;
 }
 
 /**
@@ -303,7 +332,10 @@ export async function redeemPairingToken(
  */
 export async function listPairedDevices(viewer: SessionIdentity, now = Date.now()): Promise<PairedDevice[]> {
   const accounts = (await accountsNow()) ?? [];
-  const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY)).filter((d) => deviceLive(d, accounts, now));
+  const live = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY)).filter((d) => deviceLive(d, accounts, now));
+  // A subscription that is not on (pushOn) is listed as none: it is sent nothing.
+  const on = await pushOn(live);
+  const devices = live.map(({ push, ...d }) => (on(push) ? { ...d, push } : d));
   return viewer.isOwner ? devices : devices.filter((d) => d.username === viewer.username);
 }
 
@@ -348,4 +380,73 @@ export async function touchPairedDevice(id: unknown, now = Date.now()): Promise<
     device.lastSeen = new Date(now).toISOString();
     await setMany({ [PAIRED_DEVICES_CONFIG_KEY]: devices });
   });
+}
+
+/**
+ * Switch a paired phone's notifications on (`push`, a subscription
+ * src/lib/web-push.ts checked, with the session generation the caller's
+ * cookie was verified at) or off (null), on its own row (TASK-3704).
+ * On only for one of the owner's phones that can still sign in: nobody else
+ * gets these notifications. False when there is no such row, or when
+ * `push.gen` is not the session generation now (strict read): a request
+ * verified before a password change must not overwrite a newer enrollment.
+ */
+export async function setPairedDevicePush(id: string, push: (DevicePush & { gen: number }) | null, now = Date.now()): Promise<boolean> {
+  return locked(async () => {
+    const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY));
+    const device = devices.find((d) => d.id === id);
+    if (!device) return false;
+    if (push) {
+      if (device.username !== getSystemUsername() || !deviceLive(device, null, now)) return false;
+      if ((await generationNow().catch(() => null)) !== push.gen) return false;
+      device.push = { endpoint: push.endpoint, p256dh: push.p256dh, auth: push.auth, gen: push.gen };
+    } else if (device.push !== undefined) {
+      delete device.push;
+    } else {
+      return true;
+    }
+    await setMany({ [PAIRED_DEVICES_CONFIG_KEY]: devices });
+    return true;
+  });
+}
+
+/**
+ * Drop the subscription a push service answered gone (404/410) — only while
+ * the row still holds that one: a phone that subscribed again since keeps
+ * its new one.
+ */
+export async function dropPairedDevicePush(id: string, endpoint: string): Promise<void> {
+  await locked(async () => {
+    const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY));
+    const device = devices.find((d) => d.id === id);
+    if (!device?.push || device.push.endpoint !== endpoint) return;
+    delete device.push;
+    await setMany({ [PAIRED_DEVICES_CONFIG_KEY]: devices });
+  });
+}
+
+/**
+ * Drop every phone's subscription: the box's VAPID pair was just made anew
+ * (src/lib/web-push.ts), and a subscription made with the old public key is
+ * refused by its push service for good. The phones stay paired.
+ */
+export async function dropAllPairedDevicePush(): Promise<void> {
+  await locked(async () => {
+    // Unreadable is not "none": the caller must not make a pair over rows it never saw.
+    const listed = await getKnown(PAIRED_DEVICES_CONFIG_KEY);
+    if (!listed.known) throw new Error("paired devices unreadable");
+    const devices = readDevices(listed.value);
+    if (!devices.some((d) => d.push !== undefined)) return;
+    for (const device of devices) delete device.push;
+    await setMany({ [PAIRED_DEVICES_CONFIG_KEY]: devices });
+  });
+}
+
+/** The owner's paired phones that can still sign in and have notifications on (pushOn, read after the rows). */
+export async function ownerPushDevices(now = Date.now()): Promise<Array<{ id: string; push: DevicePush }>> {
+  const owner = getSystemUsername();
+  const devices = readDevices(await get(PAIRED_DEVICES_CONFIG_KEY))
+    .filter((d) => d.username === owner && d.push !== undefined && deviceLive(d, null, now));
+  const on = await pushOn(devices);
+  return devices.filter((d) => on(d.push)).map((d) => ({ id: d.id, push: d.push as DevicePush }));
 }
