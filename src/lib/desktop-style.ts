@@ -1,0 +1,83 @@
+"use client";
+
+/**
+ * Desktop style directions (TASK-3837): a second look for the shell's icons and
+ * menus, OFF unless something turns one on. With none on, every reader here
+ * answers null and the shell draws exactly what it always drew.
+ *
+ * This module is the only part the desktop always loads, so it holds no
+ * drawing: the icons, the stylesheet and the menu keys live in
+ * src/components/desk/ and arrive by a dynamic import when a direction is
+ * asked for, by NEXT_PUBLIC_CLAWBOX_DESKTOP_STYLE (a build-time flag:
+ * "keycap", "cutout" or "drafting", with "-light" for the light theme) or by
+ * the mockup page (src/app/desktop-mockups).
+ */
+
+import { useSyncExternalStore, type ReactNode } from "react";
+
+export const DESKTOP_STYLE_IDS = ["keycap", "cutout", "drafting"] as const;
+export type DesktopStyleId = (typeof DESKTOP_STYLE_IDS)[number];
+export type DesktopStyleTheme = "dark" | "light";
+export interface DesktopStyleChoice {
+  style: DesktopStyleId;
+  theme: DesktopStyleTheme;
+}
+
+export interface DesktopStylePack extends DesktopStyleChoice {
+  /** A built-in app's whole icon, tile included, filling its box. Null: the shipped one. */
+  appIcon(appId: string): ReactNode | null;
+  /** A shell glyph by its Material Symbols name. Null: the shipped glyph. */
+  glyph(name: string, size: number): ReactNode | null;
+  /** Wire a menu that just opened: roles, arrow keys, focus. Returns the undo. */
+  openMenu(el: HTMLElement): () => void;
+}
+
+let active: DesktopStylePack | null = null;
+const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+
+/** Turn a direction on (or, with null, back to the shipped look). */
+export function setDesktopStylePack(pack: DesktopStylePack | null): void {
+  active = pack;
+  const root = document.documentElement;
+  if (pack) {
+    root.dataset.desk = pack.style;
+    root.dataset.deskTheme = pack.theme;
+  } else {
+    delete root.dataset.desk;
+    delete root.dataset.deskTheme;
+  }
+  for (const listener of [...listeners]) listener();
+}
+
+export function useDesktopStylePack(): DesktopStylePack | null {
+  return useSyncExternalStore(subscribe, () => active, () => null);
+}
+
+/** "drafting-light" → the direction and its theme; anything else → null. */
+export function parseDesktopStyle(value: string | null | undefined): DesktopStyleChoice | null {
+  const match = /^([a-z]+)(?:-(dark|light))?$/.exec(value ?? "");
+  const style = DESKTOP_STYLE_IDS.find((id) => id === match?.[1]);
+  return style ? { style, theme: match?.[2] === "light" ? "light" : "dark" } : null;
+}
+
+/** The direction this build was made with, or null: the shipped look. */
+export function builtInDesktopStyle(): DesktopStyleChoice | null {
+  return parseDesktopStyle(process.env.NEXT_PUBLIC_CLAWBOX_DESKTOP_STYLE);
+}
+
+/**
+ * What the mockup page puts inside a window in place of the app (which would
+ * ask the box for the owner's real data). Never set on a desktop.
+ */
+type MockWindowContent = (app: { id: string; type: string; name: string }) => ReactNode | null;
+let mockContent: MockWindowContent | null = null;
+export function setMockWindowContent(render: MockWindowContent | null): void {
+  mockContent = render;
+}
+export function mockWindowContent(app: { id: string; type: string; name: string }): ReactNode | null {
+  return mockContent?.(app) ?? null;
+}

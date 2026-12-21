@@ -36,6 +36,7 @@ import PetSprite from '@/components/PetSprite'
 import EggMascot from '@/components/EggMascot'
 import { petLayout, widestFreeSpan, PET_BODY_PX, MASCOT_SHELF_Z_INDEX, type PetLayout, type Span } from '@/lib/pet-layout'
 import { pickSpinnerVerb } from '@/lib/spinner-verbs'
+import DeskGlyph, { useDeskMenu } from '@/components/DeskGlyph'
 
 // ── ClawBox Mascot — lazy, sarcastic, scandalous ──
 //
@@ -407,6 +408,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     setHiddenState(next)
   }, [])
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null)
+  const ctxMenuRef = useDeskMenu(ctxMenu)
   const ctxOpenedAt = useRef(0)
 
   // ── Which body this mascot wears ──
@@ -2433,6 +2435,8 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
           re-run on every step of the animation beneath it. */}
       {ctxMenu && (
         <div
+          ref={ctxMenuRef}
+          data-desk-part="menu"
           data-testid="mascot-context-menu"
           className="fixed z-[99999] min-w-[220px] py-1 bg-[#2d2d2d] rounded-lg shadow-2xl border border-white/10 text-sm text-white/90"
           style={{
@@ -2447,14 +2451,14 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
               onClick={() => { mascotSleep(); setCtxMenu(null) }}
               className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
             >
-              <span className="text-base">💤</span> {tr('mascot.menuSleep', 'Sleep')}
+              <DeskGlyph name="bedtime"><span className="text-base">💤</span></DeskGlyph> {tr('mascot.menuSleep', 'Sleep')}
             </button>
           )}
           <button
             onClick={() => { applyHidden(true); kv.set('clawbox-mascot-hidden', '1'); setCtxMenu(null); window.dispatchEvent(new Event('clawbox-hide-mascot')) }}
             className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3 text-red-400"
           >
-            <span className="text-base">👁️‍🗨️</span> {tr('mascot.menuHide', 'Hide mascot')}
+            <DeskGlyph name="visibility_off"><span className="text-base">👁️‍🗨️</span></DeskGlyph> {tr('mascot.menuHide', 'Hide mascot')}
           </button>
         </div>
       )}

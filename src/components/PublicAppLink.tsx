@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useT } from "@/lib/i18n";
 import { useModalDialog } from "@/hooks/useModalDialog";
 import { opensAppApi, type PublicLinkApiAccess } from "@/lib/public-link-access";
+import DeskGlyph from "@/components/DeskGlyph";
 
 /**
  * The desktop's side of public app links (TASK-1478): the context-menu rows
@@ -197,7 +198,7 @@ export function PublicLinkMenuItems({
   if (!link) {
     return (
       <button onClick={onCreate} data-testid="ctx-public-link-create" className={ROW}>
-        <span className="material-symbols-rounded" style={{ fontSize: 16 }}>public</span> {t("publicLink.create")}
+        <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>public</span></DeskGlyph> {t("publicLink.create")}
       </button>
     );
   }
@@ -206,11 +207,11 @@ export function PublicLinkMenuItems({
   return (
     <>
       <div data-testid="ctx-public-link-status" className="px-4 py-1.5 text-xs text-emerald-300/90 font-medium flex items-center gap-2">
-        <span className="material-symbols-rounded" style={{ fontSize: 14 }}>public</span>
+        <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 14 }}>public</span></DeskGlyph>
         {url ? statusLine(t, link, locale) : t("publicLink.starting")}
       </div>
       <div data-testid="ctx-public-link-password-status" className="px-4 pb-1 text-[11px] text-white/75 flex items-center gap-1.5">
-        <span className="material-symbols-rounded" aria-hidden style={{ fontSize: 13 }}>{link.passwordProtected ? "lock" : "lock_open"}</span>
+        <DeskGlyph><span className="material-symbols-rounded" aria-hidden style={{ fontSize: 13 }}>{link.passwordProtected ? "lock" : "lock_open"}</span></DeskGlyph>
         {t(link.passwordProtected ? "publicLink.password.statusOn" : "publicLink.password.statusOff")}
       </div>
       {/* `w-0 min-w-full`: the note wraps inside the menu's width instead of widening it (the menu is placed for ~220 px). */}
@@ -218,18 +219,18 @@ export function PublicLinkMenuItems({
       {shareUrl && (
         <>
           <button onClick={() => { void navigator.clipboard?.writeText(shareUrl); }} data-testid="ctx-public-link-copy" className={ROW}>
-            <span className="material-symbols-rounded" style={{ fontSize: 16 }}>content_copy</span> {t("publicLink.copy")}
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>content_copy</span></DeskGlyph> {t("publicLink.copy")}
           </button>
           <button onClick={() => { window.open(shareUrl, "_blank", "noopener,noreferrer"); }} data-testid="ctx-public-link-open" className={ROW}>
-            <span className="material-symbols-rounded" style={{ fontSize: 16 }}>open_in_new</span> {t("publicLink.open")}
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>open_in_new</span></DeskGlyph> {t("publicLink.open")}
           </button>
         </>
       )}
       <button onClick={onPassword} data-testid="ctx-public-link-password" className={ROW}>
-        <span className="material-symbols-rounded" style={{ fontSize: 16 }}>password</span> {t("publicLink.password.manage")}
+        <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>password</span></DeskGlyph> {t("publicLink.password.manage")}
       </button>
       <button onClick={onDisable} data-testid="ctx-public-link-disable" className={`${ROW} text-red-400`}>
-        <span className="material-symbols-rounded" style={{ fontSize: 16 }}>public_off</span> {t("publicLink.disable")}
+        <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 16 }}>public_off</span></DeskGlyph> {t("publicLink.disable")}
       </button>
     </>
   );
@@ -245,7 +246,7 @@ export function PublicLinkBadge({ appId }: { appId: string }) {
       aria-label={t("publicLink.badge")}
       className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 ring-2 ring-black/40 flex items-center justify-center"
     >
-      <span className="material-symbols-rounded text-white" aria-hidden style={{ fontSize: 13 }}>public</span>
+      <DeskGlyph><span className="material-symbols-rounded text-white" aria-hidden style={{ fontSize: 13 }}>public</span></DeskGlyph>
     </span>
   );
 }
@@ -354,7 +355,7 @@ function LinkPasswordManager({
   return (
     <div data-testid="public-link-password-section" style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid rgba(255,255,255,0.1)", display: "grid", gap: 10 }}>
       <div data-testid="public-link-password-status" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: isProtected ? "#6ee7b7" : "rgba(255,255,255,0.75)" }}>
-        <span className="material-symbols-rounded" aria-hidden style={{ fontSize: 16 }}>{isProtected ? "lock" : "lock_open"}</span>
+        <DeskGlyph><span className="material-symbols-rounded" aria-hidden style={{ fontSize: 16 }}>{isProtected ? "lock" : "lock_open"}</span></DeskGlyph>
         {t(isProtected ? "publicLink.password.statusOn" : "publicLink.password.statusOff")}
       </div>
       {isProtected && justSet && !editing && (
@@ -478,7 +479,7 @@ export function PublicLinkDialog({
         style={{ width: "min(440px, 100%)", maxHeight: "100%", overflowY: "auto", borderRadius: 14, background: "#1c1c22", border: "1px solid rgba(255,255,255,0.1)", boxShadow: "0 8px 40px rgba(0,0,0,0.6)", padding: "18px 20px", color: "rgba(255,255,255,0.9)" }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-          <span className="material-symbols-rounded" aria-hidden style={{ fontSize: 22, color: "#f97316" }}>public</span>
+          <DeskGlyph><span className="material-symbols-rounded" aria-hidden style={{ fontSize: 22, color: "#f97316" }}>public</span></DeskGlyph>
           <span style={{ fontSize: 14.5, fontWeight: 600 }}>{t("publicLink.title", { name: appName })}</span>
         </div>
         <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.55, color: "rgba(255,255,255,0.7)" }}>{t("publicLink.intro")}</p>

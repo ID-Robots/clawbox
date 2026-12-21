@@ -47,6 +47,7 @@ import { endTerminalSession } from "@/lib/terminal-sessions";
 import { isMacPlatform, shortcutLabel, terminalShortcut } from "@/lib/terminal-keys";
 import TerminalApp, { type TerminalTabAction } from "./TerminalApp";
 import TerminalSettingsSheet from "./TerminalSettingsSheet";
+import DeskGlyph from "@/components/DeskGlyph";
 
 export interface TerminalTabsProps {
   /** Typed into the FIRST tab's shell once it is alive — see TerminalApp. */
@@ -612,6 +613,7 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
         <div
           ref={tabMenuRef}
           role="menu"
+          data-desk-part="menu"
           data-terminal-tab-menu
           data-testid="terminal-tab-menu"
           className="fixed min-w-[200px] py-1.5 rounded-xl shadow-2xl border border-[var(--border-subtle)] text-sm text-[var(--text-primary)]"
@@ -619,23 +621,23 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
           onKeyDown={onTabMenuKeyDown}
         >
           <button type="button" role="menuitem" data-testid="terminal-tab-menu-rename" className={TAB_MENU_ITEM} onClick={() => { const id = tabMenu.id; closeTabMenu(); setState((prev) => selectTab(prev, id)); setRenamingId(id); }}>
-            <span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">edit</span>
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">edit</span></DeskGlyph>
             {tr("terminal.renameTab", "Rename tab")}
             <span className={TAB_MENU_KEYS}>F2</span>
           </button>
           <button type="button" role="menuitem" data-testid="terminal-tab-menu-new" className={TAB_MENU_ITEM} disabled={tabs.length >= MAX_TERMINAL_TABS} onClick={() => { closeTabMenu(); onAdd(); }}>
-            <span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">add</span>
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">add</span></DeskGlyph>
             {t("terminal.newTab")}
             <span className={TAB_MENU_KEYS}>{shortcutLabel("newTab", mac)}</span>
           </button>
           <div role="separator" className="my-1 border-t border-[var(--border-subtle)]" />
           <button type="button" role="menuitem" data-testid="terminal-tab-menu-close" className={TAB_MENU_ITEM} onClick={() => { const id = tabMenu.id; closeTabMenu(); onClose(id); setTimeout(focusTerminal, 0); }}>
-            <span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">close</span>
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">close</span></DeskGlyph>
             {t("terminal.closeTab")}
             <span className={TAB_MENU_KEYS}>{shortcutLabel("closeTab", mac)}</span>
           </button>
           <button type="button" role="menuitem" data-testid="terminal-tab-menu-close-others" className={TAB_MENU_ITEM} disabled={tabs.length < 2} onClick={() => { const id = tabMenu.id; closeTabMenu(); setState((prev) => closeOtherTabs(prev, id)); setTimeout(focusTerminal, 0); }}>
-            <span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">tab_close</span>
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 17 }} aria-hidden="true">tab_close</span></DeskGlyph>
             {tr("terminal.closeOtherTabs", "Close other tabs")}
           </button>
         </div>,

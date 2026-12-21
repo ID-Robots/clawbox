@@ -13,6 +13,7 @@ import {
   type BackgroundTaskView,
 } from "@/lib/background-task-client";
 import { EMBED_MODEL_DOWNLOAD_KIND } from "@/lib/background-task-kinds";
+import DeskGlyph from "@/components/DeskGlyph";
 
 /**
  * One background task's progress, drawn the same way wherever it is drawn:
@@ -31,7 +32,7 @@ type Translate = ReturnType<typeof useT>["t"];
 function StepIcon({ state }: { state: BackgroundTaskView["steps"][number]["state"] }) {
   const icon = state === "done" ? "check_circle" : state === "failed" ? "cancel" : state === "running" ? "progress_activity" : "radio_button_unchecked";
   const tone = state === "done" ? "text-emerald-400" : state === "failed" ? "text-red-400" : state === "running" ? "text-orange-300 animate-spin" : "text-white/30";
-  return <span className={`material-symbols-rounded shrink-0 ${tone}`} style={{ fontSize: 14 }} aria-hidden="true">{icon}</span>;
+  return <DeskGlyph><span className={`material-symbols-rounded shrink-0 ${tone}`} style={{ fontSize: 14 }} aria-hidden="true">{icon}</span></DeskGlyph>;
 }
 
 function etaText(t: Translate, seconds: number | null): string | null {
@@ -177,7 +178,7 @@ export function BackgroundTaskProgress({
           aria-expanded={logOpen}
           data-testid={`${testId}-log-toggle`}
         >
-          <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">{logOpen ? "expand_less" : "expand_more"}</span>
+          <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">{logOpen ? "expand_less" : "expand_more"}</span></DeskGlyph>
           {logOpen ? t("backgroundTasks.hideLog") : t("backgroundTasks.showLog")}
         </button>
         {cancellable && (

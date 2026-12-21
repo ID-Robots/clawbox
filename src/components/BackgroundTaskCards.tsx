@@ -17,6 +17,7 @@ import { BackgroundTaskProgress, taskHeadline, useCancelBackgroundTask } from "@
 import { isProviderAuthTask } from "@/lib/provider-auth-task-client";
 import { isSettingsJob } from "@/lib/settings-job-client";
 import { notifyProvidersChanged } from "@/lib/ui-events";
+import DeskGlyph from "@/components/DeskGlyph";
 
 /**
  * The desktop's corner card for long work Settings started — an install, a
@@ -173,14 +174,14 @@ const BackgroundTaskCard = memo(function BackgroundTaskCard({
     >
       <div className="flex items-start gap-3 px-4 pt-3">
         <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 border ${tone.ring}`}>
-          <span
+          <DeskGlyph><span
             className={`material-symbols-rounded ${tone.icon}`}
             style={{ fontSize: 20 }}
             aria-hidden="true"
             data-testid={spinner ? "background-task-spinner" : undefined}
           >
             {tone.name}
-          </span>
+          </span></DeskGlyph>
         </div>
         <div className="flex-1 min-w-0">
           <div className="text-sm font-semibold text-white truncate" title={task.title}>{task.title}</div>
@@ -196,7 +197,7 @@ const BackgroundTaskCard = memo(function BackgroundTaskCard({
             aria-label={t("backgroundTasks.dismiss")}
             data-testid="background-task-dismiss"
           >
-            <span className="material-symbols-rounded" style={{ fontSize: 18 }}>close</span>
+            <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 18 }}>close</span></DeskGlyph>
           </button>
         )}
       </div>
