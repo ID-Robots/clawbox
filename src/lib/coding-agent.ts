@@ -6269,6 +6269,8 @@ interface RunStore {
   acceptanceDeciding?: Set<string>;
   /** Whether what each settled acceptance checker held is confirmed gone — see checkerCleanup. Optional: a store from an older module. */
   checkerCleanup?: Map<string, Promise<boolean>>;
+  /** A builder's values kept for its checker's redaction table — see acceptanceScrub. Optional: a store from an older module. */
+  acceptanceScrub?: Map<string, readonly RunSecret[]>;
   /** Runs whose record says settled while their commit is still being made — see waitForRun. */
   unannounced: Set<string>;
   /** One lifecycle change at a time per run — see transitions. */
@@ -14134,8 +14136,14 @@ async function settleFinishSteps(run: CodingRun, state: LiveRun, restoreCarried:
  * builder's own redaction table is dropped when it settles, and the checker
  * may quote what the builder's work holds. Never handed to the checker: only
  * its redaction table holds them (registerRunRedaction).
+ *
+ * In the process-shared store, like every other table of live state: after a
+ * restart the boot hook's copy of this module puts a checker's builder values
+ * back here (restoreSecretsAfterRestart), and the routes' copy arms the table
+ * of the same checker resumed through them from here (TASK-3663).
  */
-const acceptanceScrub = new Map<string, readonly RunSecret[]>();
+const acceptanceScrub: Map<string, readonly RunSecret[]> =
+  store.acceptanceScrub ?? (store.acceptanceScrub = new Map<string, readonly RunSecret[]>());
 
 /** Acceptance fix rounds whose harness reported a start error after its spawn (spawnRun's `error`): settled as gave_up on the checks. */
 const fixRoundUnstarted = new Set<string>();

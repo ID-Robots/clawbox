@@ -663,4 +663,49 @@ describe("a web server restart under a live checker", () => {
     expect(await kept(checkerId)).not.toContain(STORED);
     expect(await kept(started.id)).not.toContain(STORED);
   });
+
+  it("keeps a builder-only value for the routes' copy of the module: the checker paused and resumed through it after the restart still has its answer masked", async () => {
+    await withSecrets(false);
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), result("Done.")]));
+    hold("builder", 1);
+    hold("checker", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    // The owner switches injection off while the builder works: its checker is handed nothing, so only the builder's kept values mask it.
+    await (await import("@/lib/project-secrets")).setInjectSecrets(false);
+    fs.writeFileSync(path.join(base, "release-builder-1"), "");
+    let checkerId = "";
+    const left = await leftOnDisk(started.id, (r) => {
+      const a = r.acceptance as { state?: string; checkerRunId?: string | null } | null;
+      if (a?.state !== "checking" || !a.checkerRunId || turns("checker") !== 1) return false;
+      checkerId = a.checkerRunId;
+      return onDisk().some((c) => c.id === checkerId && c.status === "running");
+    });
+    expect(left.runs.find((r) => r.id === checkerId)?.secretNames).toEqual([]);
+
+    // The boot hook's copy takes the checker over and reads its session.
+    await restart(left, checkerId);
+    const opened = stream([init("sess-checker-1")]);
+    fs.mkdirSync(path.dirname(streamLog(checkerId)), { recursive: true });
+    fs.writeFileSync(streamLog(checkerId), opened);
+    await vi.waitFor(() => expect(lib.getRun(checkerId)?.streamOffset).toBe(Buffer.byteLength(opened)), { timeout: 10_000, interval: 20 });
+    // The routes' copy: the same process, a module of its own (process-store.ts). The owner pauses the checker there, then resumes it.
+    vi.resetModules();
+    const routes = await import("@/lib/coding-agent");
+    routes.pauseRun(checkerId);
+    await vi.waitFor(() => expect(lib.getRun(checkerId)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(checkerId, 20_000)).toBe(true);
+    // Its copy of the work, which a real restart leaves and this one's settle of the last server's run took.
+    fs.mkdirSync(lib.getRun(checkerId)!.directory, { recursive: true });
+    // The resume opens with "You were paused…", not the checker's task: the harness counts it as its second builder turn.
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]));
+    await routes.resumeRun(checkerId);
+    const done = await settled(started.id);
+
+    expect(turns("builder")).toBe(2);
+    expect(done.acceptance?.state).toBe("passed");
+    expect(done.acceptance?.results.find((r) => r.id === "c1")?.evidence).toContain("<secret:DEPLOY_TOKEN>");
+    expect(await kept(checkerId)).not.toContain(STORED);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
 });
