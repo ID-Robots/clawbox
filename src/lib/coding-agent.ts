@@ -11089,6 +11089,8 @@ const PROOF_NOT_YET: ProofAbsent = { status: "missing", reason: "not taken yet: 
 const PROOF_RESTART: ProofAbsent = { status: "missing", reason: "not taken: the web server restarted while the run was working" };
 const PROOF_RESTART_FINISHING: ProofAbsent = { status: "missing", reason: "not taken: the web server restarted while the run's finish steps ran" };
 const PROOF_RESTART_CHAIN: ProofAbsent = { status: "missing", reason: "not taken: the web server restarted before the run's chain was over" };
+/** A Pause that raced the run's final message: the run settled as it ended, and nothing more is run for it. */
+const PROOF_PAUSED_AS_FINISHED = "the owner pressed Pause as the run finished";
 
 /** Does this run's chain end with a pack of its own (settleChainProofPack) — a single run, or a team's planner? */
 function proofChainOrigin(run: CodingRun): boolean {
@@ -11106,6 +11108,7 @@ async function proofFinishStepsAbsent(run: CodingRun, ended: "stop" | "pause" | 
   if (run.readOnly) return na("a read-only run changes nothing");
   if (run.multiFolder) return na("finish steps do not run for a multi-folder run");
   if (ended === "stop") return na("the owner stopped the run");
+  if (ended === "pause") return na(PROOF_PAUSED_AS_FINISHED);
   if (run.status !== "completed") return na(`finish steps run only for a run that completed; this one ended ${run.status}`);
   if (run.filesTouched.length === 0 && run.commit === null) return na("the run changed nothing to check");
   if (!(await readFinishStepsSwitch().catch(() => true))) return na("the owner switched finish steps off");
@@ -11118,6 +11121,7 @@ function proofHeavyAbsent(run: CodingRun, ended: "stop" | "pause" | null): Proof
   if (run.acceptanceOf !== null) return { status: "not_applicable", reason: "an acceptance checker changes nothing" };
   if (run.readOnly) return { status: "not_applicable", reason: "a read-only run changes nothing" };
   if (ended === "stop") return { status: "not_applicable", reason: "the owner stopped the run" };
+  if (ended === "pause") return { status: "not_applicable", reason: PROOF_PAUSED_AS_FINISHED };
   if (run.status !== "completed") return { status: "not_applicable", reason: `taken only for a run that completed; this one ended ${run.status}` };
   return null;
 }
@@ -11191,10 +11195,12 @@ async function settleProofPack(run: CodingRun, ended: "stop" | "pause" | null, s
  * the pull request, when there is one (refreshPrProof). Before the copies are
  * settled: the proof command and the screenshots run in the run's folder. Not
  * while a review pass, a checker or another attempt still works on it — that
- * one's settle comes back here — and not for a pause.
+ * one's settle comes back here — and not for a paused run. A Pause that raced
+ * the final message left a run that is over: its pack is completed, without
+ * the proof command and the screenshots (proofHeavyAbsent).
  */
 async function settleChainProofPack(from: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
-  if (ended === "pause" || from.reviewLoopOf !== null || from.acceptanceOf !== null || (from.team && from.team.role !== "planner")) return;
+  if (from.status === "paused" || from.reviewLoopOf !== null || from.acceptanceOf !== null || (from.team && from.team.role !== "planner")) return;
   try {
     const origin = loadRuns().find((r) => r.id === (from.reviewOf ?? from.id));
     if (!origin || !isSettled(origin.status) || origin.acceptance?.state === "checking") return;

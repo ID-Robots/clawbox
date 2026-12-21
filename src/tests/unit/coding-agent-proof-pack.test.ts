@@ -433,6 +433,27 @@ describe("a paused run the owner stops", () => {
   });
 });
 
+describe("a run the owner pauses as it finishes", () => {
+  it("gets its complete pack once its chain is over, without the proof command or screenshots (CodeRabbit 4992854879)", async () => {
+    // The harness's result is in, and its process is still going when the Pause comes.
+    installHarness();
+    fs.writeFileSync(path.join(binDir, "claude-ds"), ["#!/usr/bin/env bash", "head -n 1 > /dev/null", "echo hi > \"$PWD/page.html\"", `printf '%s\\n' '${INIT}' '${RESULT}'`, "sleep 30", "exit 0"].join("\n"), { mode: 0o755 });
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.summary).toBe("Done."), { timeout: 15_000, interval: 50 });
+    lib.pauseRun(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("completed"), { timeout: 15_000, interval: 50 });
+    await vi.waitFor(() => expect(lib.runChainOpen(started.id)).toBe(false), { timeout: 30_000, interval: 50 });
+    const pack = readPack(started.id)!;
+    expect(pack).toMatchObject({ complete: true, reason: null });
+    expectEverySectionAccountedFor(pack);
+    expect(pack.custom).toMatchObject({ status: "not_applicable", reason: "the owner pressed Pause as the run finished" });
+    expect(pack.finishSteps).toMatchObject({ status: "not_applicable", reason: "the owner pressed Pause as the run finished" });
+    expect(captureProofScreens).not.toHaveBeenCalled();
+    expect(fs.readdirSync(evidenceDir(started.id)).filter((n) => n.startsWith("proof-file-"))).toEqual([]);
+    expect(JSON.parse(fs.readFileSync(boxPackFile(started.id), "utf-8"))).toEqual(pack);
+  });
+});
+
 describe("a run a restart cut short in its finish steps", () => {
   it("gets its pack from its record: the proof command is not run, and says why", async () => {
     installHarness();
