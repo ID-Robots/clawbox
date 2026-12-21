@@ -81,6 +81,26 @@ describe("openclaw-session-store", () => {
       ]);
     });
 
+    it("reads only the sessions under a key prefix, whatever the key's case, and parses no other entry", () => {
+      // The chat asks this on every send, open and focus (chat-tab-store.ts):
+      // on a box with thousands of cron sessions, parsing them all each time
+      // held the web server for a fifth of a second.
+      const cron = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`agent:main:cron:${i}`, JSON.stringify({ sessionId: `c${i}` })]));
+      const root = makeAgentStore({
+        ...cron,
+        "agent:main:main": JSON.stringify({ sessionId: "s1" }),
+        "agent:main:clawbox-1": JSON.stringify({ sessionId: "s2" }),
+        "agent:Main:clawbox-2": JSON.stringify({ sessionId: "s3" }),
+        "agent:main:clawbox_x": JSON.stringify({ sessionId: "s4" }),
+      });
+      const parse = vi.spyOn(JSON, "parse");
+      const rows = readSessionEntries("main", root, "agent:main:clawbox-");
+      const parsed = parse.mock.calls.length;
+      parse.mockRestore();
+      expect(rows?.map((row) => row.key)).toEqual(["agent:Main:clawbox-2", "agent:main:clawbox-1"]);
+      expect(parsed).toBe(2);
+    });
+
     it("is null for an agent without a store, and for a store that cannot be read", () => {
       const root = mkdtempSync(path.join(os.tmpdir(), "clawbox-session-store-"));
       tmpRoots.push(root);
