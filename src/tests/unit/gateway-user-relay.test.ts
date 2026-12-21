@@ -5,6 +5,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { WebSocket, WebSocketServer } from "ws";
+import { roleAgentId } from "@/lib/agent-roles";
 
 // The chat socket of a ClawBox user who is not the owner
 // (scripts/gateway-user-relay.js): they never hold the gateway's token, their
@@ -35,6 +36,7 @@ const relay = requireCjs("../../../scripts/gateway-user-relay.js") as {
 
 const ALICE_MAIN = "agent:main:clawbox-user-alice";
 const ALICE_TAB = "agent:main:clawbox-utab-0123456789ab-alice";
+const ROLE_AGENT = roleAgentId("customer-support");
 
 function connected(): ReturnType<typeof relay.createRelayState> {
   const state = relay.createRelayState("alice");
@@ -116,6 +118,22 @@ describe("requests from a user's chat", () => {
       expect(out.toClient).toMatchObject({ ok: false, error: { code: "FORBIDDEN" } });
     },
   );
+
+  // TASK-3711: an agent role is the owner's alone. The owner's chat never
+  // meets this filter (ws-config hands the owner the gateway's own socket).
+  it.each([
+    ["chat.send", { sessionKey: `agent:${ROLE_AGENT}:clawbox-user-alice`, message: "hi", idempotencyKey: "k" }],
+    ["chat.send", { sessionKey: `agent:${ROLE_AGENT.toUpperCase()}:clawbox-utab-0123456789ab-alice`, message: "hi" }],
+    ["chat.history", { sessionKey: `agent:${ROLE_AGENT}:clawbox-utab-0123456789ab-alice` }],
+    ["sessions.reset", { key: `agent:${ROLE_AGENT}:clawbox-user-alice` }],
+    ["chat.send", { sessionKey: ALICE_MAIN, message: "hi", agentId: ROLE_AGENT }],
+    ["commands.list", { scope: "text", agentId: ROLE_AGENT }],
+  ])("refuses %s to an agent role, on the user's own key or by its name", (method, params) => {
+    const out = relay.filterClientFrame(connected(), { type: "req", id: "r4", method, params });
+    expect(out.toGateway).toBeUndefined();
+    expect(out.reset).toBeUndefined();
+    expect(out.toClient).toMatchObject({ type: "res", id: "r4", ok: false, error: { code: "FORBIDDEN" } });
+  });
 
   it("refuses a second connect, and drops anything that is not a request", () => {
     expect(relay.filterClientFrame(connected(), { type: "req", id: "x", method: "connect", params: {} }).toClient).toMatchObject({ ok: false });
@@ -468,6 +486,21 @@ describe("a user's chat end to end through the relay", () => {
     expect(JSON.stringify(received)).not.toContain("OWNER-SECRET-TURN");
     expect(JSON.stringify(received)).not.toContain("\"dt\"");
     expect(received.find((f) => f.event === "chat")).toMatchObject({ payload: { sessionKey: ALICE_MAIN, message: "hello alice" } });
+  });
+
+  it("never passes a user's turn to an agent role, and still sends their own (TASK-3711)", async () => {
+    const received = await browse(port, (send, main) => {
+      send({ type: "req", id: "role-key", method: "chat.send", params: { sessionKey: `agent:${ROLE_AGENT}:clawbox-user-alice`, message: "hi", idempotencyKey: "k1" } });
+      send({ type: "req", id: "role-name", method: "chat.send", params: { sessionKey: main, message: "hi", agentId: ROLE_AGENT, idempotencyKey: "k2" } });
+      send({ type: "req", id: "own", method: "chat.send", params: { sessionKey: main, message: "hi", idempotencyKey: "k3" } });
+    }, (frame, _send, done) => {
+      if (frame.event === "chat") done();
+    });
+    for (const id of ["role-key", "role-name"]) {
+      expect(received.find((f) => f.id === id)).toMatchObject({ ok: false, error: { code: "FORBIDDEN", message: "Agent roles are only for the owner of this ClawBox." } });
+    }
+    expect(seenByGateway.filter((f) => f.method === "chat.send").map((f) => f.params?.sessionKey)).toEqual([ALICE_MAIN]);
+    expect(JSON.stringify(seenByGateway)).not.toContain(ROLE_AGENT);
   });
 
   it("runs a user's /new on the relay's own admin socket, for their session only", async () => {
