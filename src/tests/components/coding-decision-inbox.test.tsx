@@ -345,6 +345,15 @@ describe("the inbox's approval rows", () => {
     expect(screen.queryByTestId("coding-decision-none")).toBeNull();
   });
 
+  it("offers only Reject for a row the owner could not be shown whole", () => {
+    const unread = approval({ source: "email-draft", id: "card.unread", action: "Send an e-mail draft", detail: "ClawBox could not read this draft", approvable: false });
+    render(<CodingDecisionInbox decisions={[]} approvals={[unread, MAIL]} approvalsFailed={[]} />);
+    const [mail, draft] = screen.getAllByTestId("approval-row");
+    expect(within(draft).queryByTestId("approval-approve")).toBeNull();
+    expect(within(draft).getByTestId("approval-reject")).toBeInTheDocument();
+    expect(within(mail).getByTestId("approval-approve")).toBeInTheDocument();
+  });
+
   it("approves with one POST of { source, id, choice }, holds both buttons while it is on its way, and the row goes", async () => {
     let release: (r: Response) => void = () => {};
     answers.push(() => new Promise<Response>((resolve) => { release = resolve; }));

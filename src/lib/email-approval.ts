@@ -622,10 +622,16 @@ async function settle(token: string | null, prompt: ApprovalPrompt, verdict: str
 // the freeze `approve_batch` keeps — not about whatever the draft says by the
 // time the click lands.
 //
+// A MAILBOX DRAFT THE VIEW COULD NOT READ is listed with `.unread` after that
+// id and `approvable: false`: the owner saw no recipients and no body, so it
+// may be kept (Reject) but never sent from that row — a matching hash says the
+// draft did not change, not that anyone read it.
+//
 // No auth here: the route that calls these admits the owner's session only.
 
 const SEND_REF_RE = /^(.+)\.([0-9a-f]{32})$/;
-const DRAFT_REF_RE = /^([A-Za-z0-9_-]{22})\.([0-9a-f]{64})$/;
+const DRAFT_REF_RE = /^([A-Za-z0-9_-]{22})\.([0-9a-f]{64})(\.unread)?$/;
+const UNREAD_SUFFIX = ".unread";
 
 function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
@@ -655,7 +661,7 @@ function draftRow(entry: OpenDraftApproval): ApprovalRow {
   const list = (label: string, values: readonly string[]) => (values.length ? [`${label}: ${values.join(", ")}`] : []);
   return {
     source: "email-draft",
-    id: `${entry.cardId}.${entry.hash}`,
+    id: `${entry.cardId}.${entry.hash}${view ? "" : UNREAD_SUFFIX}`,
     agent: "assistant",
     action: view ? oneLine(`Send e-mail draft to ${view.to.join(", ")} — ${view.subject}`) : "Send an e-mail draft",
     detail: view
@@ -673,9 +679,11 @@ function draftRow(entry: OpenDraftApproval): ApprovalRow {
             ? ["", "(Too long to show whole, so it cannot be sent from here. Send it from your mail app.)"]
             : []),
         ].join("\n")
-      : "ClawBox could not read this draft from the mail service just now.",
+      : "ClawBox could not read this draft from the mail service just now, so it cannot be sent from here. Open Approvals again to read it.",
     createdAt: entry.createdAt,
     expiresAt: entry.expiresAt,
+    // No preview, or one too long to show whole (decideCard refuses those as too_long): Reject only.
+    ...(view && !view.bodyTruncated && !view.headerTruncated ? {} : { approvable: false as const }),
   };
 }
 
@@ -761,6 +769,10 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
 async function answerDraftCard(id: string, choice: ApprovalChoice, identity: SessionIdentity): Promise<ApprovalAnswer> {
   const ref = typeof id === "string" ? DRAFT_REF_RE.exec(id) : null;
   if (!ref) return refused(400, "invalid_id", "That is not an e-mail approval id.");
+  // Served without a preview: Keep still works, Send never does from this row.
+  if (ref[3] && choice === "approve") {
+    return refused(409, "no_preview", "ClawBox could not show this draft, so it was not sent. Open Approvals again to read it first.");
+  }
   const { cardDraftId, decideCard, mintCard } = await import("@/lib/mail-draft-approval");
   const refusedBy = (answer: { status: number; body: Record<string, unknown> }) =>
     refused(

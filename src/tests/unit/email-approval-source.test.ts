@@ -23,6 +23,8 @@ vi.mock("@/lib/smtp-client", async (importOriginal) => ({
 /** The mailbox the draft backend holds: user → draft id → the backend's JSON. */
 const backend = vi.hoisted(() => ({
   enabled: true,
+  /** The mail service is not answering reads. */
+  down: false,
   mailbox: {} as Record<string, Record<string, Record<string, unknown>>>,
   sends: [] as { user: string; draftId: string; hash: string }[],
 }));
@@ -38,6 +40,7 @@ vi.mock("@/lib/mail-draft-backend", async (importOriginal) => {
   return {
     ...real,
     fetchDraft: vi.fn(async (_config: unknown, user: string, draftId: string) => {
+      if (backend.down) return { ok: false, reason: "unreachable" };
       const raw = backend.mailbox[user]?.[draftId];
       const draft = raw ? real.normalizeDraft(structuredClone(raw), draftId) : null;
       return draft ? { ok: true, draft } : { ok: false, reason: "not_found" };
@@ -92,6 +95,7 @@ beforeEach(async () => {
     },
   };
   backend.sends = [];
+  backend.down = false;
   vi.resetModules();
   vi.clearAllMocks();
   source = await import("@/lib/email-approval");
@@ -281,6 +285,37 @@ describe("email-draft: mailbox drafts with an undecided card", () => {
     expect((await cards.decideCard(OWNER, second.body.token, "keep")).status).toBe(200);
     // The first card is still open, but for a version nobody is asked about.
     expect(await source.listEmailApprovals(OWNER)).toEqual([]);
+  });
+
+  it("a draft listed without a preview offers no Approve, and is never sent from that row — even once the mailbox answers again", async () => {
+    await cards.mintCard(OWNER, DRAFT_ID);
+    backend.down = true;
+    const [row] = await source.listEmailApprovals(OWNER);
+    expect(row).toMatchObject({ source: "email-draft", action: "Send an e-mail draft", approvable: false });
+    expect(row.detail).toContain("cannot be sent from here");
+    expect(row.id).toMatch(/^[A-Za-z0-9_-]{22}\.[0-9a-f]{64}\.unread$/);
+
+    // The mailbox is back and the hash still matches: the owner still read nothing.
+    backend.down = false;
+    expect(await source.answerEmailApproval("email-draft", row.id, "approve", OWNER)).toMatchObject({ ok: false, status: 409, code: "no_preview" });
+    expect(backend.sends).toEqual([]);
+    // The next list shows it, and that row may be approved.
+    const [shown] = await source.listEmailApprovals(OWNER);
+    expect(shown.id).toBe(row.id.slice(0, -".unread".length));
+    expect(shown).not.toHaveProperty("approvable");
+    // Keep is still offered for the unread row.
+    expect(await source.answerEmailApproval("email-draft", row.id, "reject", OWNER)).toEqual({ ok: true, already: false });
+    expect(backend.sends).toEqual([]);
+  });
+
+  it("offers no Approve for a draft too long to show whole, as its send is refused anyway", async () => {
+    backend.mailbox[OWNER.username][DRAFT_ID].subject = "S".repeat(1_500);
+    await cards.mintCard(OWNER, DRAFT_ID);
+    const [row] = await source.listEmailApprovals(OWNER);
+    expect(row.detail).toContain("cannot be sent from here");
+    expect(row).toMatchObject({ approvable: false });
+    expect(await source.answerEmailApproval("email-draft", row.id, "approve", OWNER)).toMatchObject({ ok: false, code: "too_long" });
+    expect(backend.sends).toEqual([]);
   });
 
   it("refuses a draft the assistant revised after it was shown", async () => {

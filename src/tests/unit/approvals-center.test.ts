@@ -155,6 +155,11 @@ describe("parseApprovalRow", () => {
     expect(parseApprovalRow([row()])).toBeNull();
   });
 
+  it("keeps a source's `approvable: false`, and adds nothing to a row that may be approved", () => {
+    expect(parseApprovalRow({ ...row(), approvable: false })).toMatchObject({ approvable: false });
+    expect(parseApprovalRow({ ...row(), approvable: true })).not.toHaveProperty("approvable");
+  });
+
   it("cuts an over-long action with a visible mark, never silently", () => {
     const parsed = parseApprovalRow({ ...row(), action: "x".repeat(9_000) })!;
     expect(parsed.action.length).toBe(8_000);

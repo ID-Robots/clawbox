@@ -362,6 +362,13 @@ export interface ApprovalRow {
   createdAt: number;
   /** When the source gives up on it unanswered, or null. */
   expiresAt: number | null;
+  /**
+   * False when the owner cannot be shown all of what Approve would allow — a
+   * mailbox draft that could not be read just now — so the view offers Reject
+   * only; the source's answer path refuses an approve of it as well. Absent
+   * means it may be approved.
+   */
+  approvable?: false;
 }
 
 /**
@@ -407,6 +414,7 @@ export function parseApprovalRow(raw: unknown): ApprovalRow | null {
     detail: detail || null,
     createdAt,
     expiresAt: num(r.expiresAt),
+    ...(r.approvable === false ? { approvable: false as const } : {}),
   };
 }
 

@@ -519,15 +519,18 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
           </div>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void answerApproval(row, "approve")}
-            disabled={Boolean(busyChoice)}
-            data-testid="approval-approve"
-            className={`${BTN_PRIMARY} flex-1 @md:flex-none disabled:opacity-50 disabled:cursor-wait`}
-          >
-            {busyChoice === "approve" ? t("codingAgent.approvals.approving") : t("codingAgent.approvals.approve")}
-          </button>
+          {/* Not offered for what the owner could not be shown whole: its detail says why. */}
+          {row.approvable !== false && (
+            <button
+              type="button"
+              onClick={() => void answerApproval(row, "approve")}
+              disabled={Boolean(busyChoice)}
+              data-testid="approval-approve"
+              className={`${BTN_PRIMARY} flex-1 @md:flex-none disabled:opacity-50 disabled:cursor-wait`}
+            >
+              {busyChoice === "approve" ? t("codingAgent.approvals.approving") : t("codingAgent.approvals.approve")}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void answerApproval(row, "reject")}
