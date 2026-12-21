@@ -17,7 +17,8 @@ import {
  * POST /setup-api/agent-roles/uninstall `{ id }` — remove the role's agent
  * from the ACTIVE runtime and nothing else (TASK-3711): `{ ok, id, removed:
  * true }`. A role whose file is gone can still be removed while it is
- * recorded. The owner's own browser only.
+ * recorded. The owner's own browser only. A Hermes profile whose marker does
+ * not name the role is left, recorded: 409 `profile_conflict`.
  */
 export async function POST(req: Request) {
   const refused = await roleOwnerRefusal(req, true);
@@ -48,7 +49,11 @@ export async function POST(req: Request) {
         await uninstallRoleFromOpenclaw(id);
       } else {
         const { uninstallRoleFromHermes } = await import("@/lib/agent-roles-hermes");
-        await uninstallRoleFromHermes(id);
+        if (!(await uninstallRoleFromHermes(id))) {
+          // A folder at the profile's path that its marker does not prove is
+          // the role's is never deleted, and the record stays with it.
+          return roleFailure(409, "profile_conflict", "The role's Hermes profile could not be confirmed as made by ClawBox, so nothing was removed; it was left as it is.", false);
+        }
       }
       await recordRoleRemoved(id);
       return roleAnswer({ ok: true, id, removed: true });

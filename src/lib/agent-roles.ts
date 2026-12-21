@@ -45,7 +45,9 @@
  *   Failure: { ok: false, code, error, retryable } — 400 invalid_role_id,
  *   404 unknown_role, 409 not_installed, 503 runtime_unavailable; also
  *   403 owner_only / cross_origin, 409 profile_conflict (Hermes: a profile of
- *   that name exists that ClawBox did not make), 500 install_failed /
+ *   that name exists that ClawBox did not make — on uninstall, one whose
+ *   marker no longer names the role: nothing removed, the record kept),
+ *   500 install_failed /
  *   uninstall_failed / list_failed (retryable).
  *   `installed` is true when the role is recorded as installed on the ACTIVE
  *   runtime; a role installed on the other runtime of a dual box reads false

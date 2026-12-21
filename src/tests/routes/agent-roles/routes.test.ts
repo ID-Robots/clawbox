@@ -229,6 +229,20 @@ describe.each(["openclaw", "hermes"] as const)("install and uninstall on %s", (r
   });
 });
 
+it("keeps the record and says nothing was removed when the Hermes remover left a profile its marker does not prove", async () => {
+  box.harness = "hermes";
+  await install({ id: "customer-support" });
+  uninstallHermes.mockResolvedValue(false);
+  const res = await uninstall({ id: "customer-support" });
+  expect(res.status).toBe(409);
+  const body = await res.json();
+  expect(body).toMatchObject({ ok: false, code: "profile_conflict", retryable: false });
+  expect(body.removed).toBeUndefined();
+  expect(body.error).toContain("nothing was removed");
+  expect(box.store.agent_roles).toMatchObject({ "customer-support": { runtime: "hermes", agentId: "clawbox-role-customer-support" } });
+  expect((await (await GET(req("/setup-api/agent-roles"))).json()).roles[0].installed).toBe(true);
+});
+
 describe("refusals", () => {
   it.each([
     [{ id: "../etc" }],

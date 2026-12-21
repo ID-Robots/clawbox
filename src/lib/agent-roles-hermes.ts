@@ -307,7 +307,9 @@ async function unlinkLinksIn(dir: string): Promise<void> {
 /**
  * Remove a role's profile: only when its marker names that role. The links
  * go first, each as a link, so nothing they point at is touched. Answers
- * whether a profile was removed.
+ * whether the role's profile is gone: true once it is removed or when nothing
+ * is at its path, false when something is there that its marker (missing,
+ * unreadable or another role's) does not prove is that role's — left as it is.
  *
  * A dashboard that served the role keeps its profile's state.db open after the
  * folder is gone, and refuses that profile for good once a reinstall puts a new
@@ -318,7 +320,16 @@ async function unlinkLinksIn(dir: string): Promise<void> {
  */
 export async function uninstallRoleFromHermes(id: string, root: string = hermesHome()): Promise<boolean> {
   const paths = await installedRoleHermesProfile(id, root);
-  if (!paths) return false;
+  if (!paths) {
+    const at = roleHermesProfilePaths(id, root);
+    if (!at) return false;
+    try {
+      await fsp.lstat(at.home);
+      return false;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException)?.code === "ENOENT";
+    }
+  }
   const held = await dashboardHoldsProfile(paths.home).catch(() => false);
   await unlinkLinksIn(path.join(paths.home, "skills"));
   await unlinkLinksIn(path.join(paths.home, "plugins"));

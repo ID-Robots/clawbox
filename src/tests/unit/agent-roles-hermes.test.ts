@@ -174,7 +174,17 @@ describe("uninstallRoleFromHermes", () => {
     fs.writeFileSync(path.join(stray, ROLE_MARKER_FILE), JSON.stringify({ roleId: "other", agentId: "clawbox-role-other" }));
     expect(await uninstallRoleFromHermes("research", root)).toBe(false);
     expect(fs.existsSync(stray)).toBe(true);
-    expect(await uninstallRoleFromHermes("nothing-here", root)).toBe(false);
+    // Nothing at the role's path: gone already.
+    expect(await uninstallRoleFromHermes("nothing-here", root)).toBe(true);
+  });
+
+  it("answers false and removes nothing when the role's marker is missing or unreadable", async () => {
+    await installRoleOnHermes(role(), NEEDS, [], root);
+    fs.writeFileSync(path.join(home(), ROLE_MARKER_FILE), "{ not json");
+    expect(await uninstallRoleFromHermes("inbox-triage", root)).toBe(false);
+    fs.rmSync(path.join(home(), ROLE_MARKER_FILE));
+    expect(await uninstallRoleFromHermes("inbox-triage", root)).toBe(false);
+    expect(fs.existsSync(path.join(home(), "SOUL.md"))).toBe(true);
   });
 
   // A dashboard that served the role keeps its state.db open; a reinstall's new
