@@ -676,6 +676,51 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     expect(await lib.acquireMachine(view.id, "run-b")).toEqual({ ok: false, reason: "busy" });
   });
 
+  it("keeps the claim an acquire answered ok on when the same holder's newer acquire on it fails", async () => {
+    const view = await addCloud();
+    const target = { ...TARGET, machineId: view.id };
+    ec2.ec2Acquire.mockResolvedValue({ ok: true, target });
+    expect((await lib.acquireMachine(view.id, "run-a")).ok).toBe(true);
+    const gate = () => {
+      let open!: () => void;
+      const shut = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      return { open, shut };
+    };
+    const released = gate();
+    const first = gate();
+    const second = gate();
+    ec2.ec2Release.mockImplementationOnce(async () => {
+      await released.shut;
+      return { ok: true };
+    });
+    ec2.ec2Acquire.mockImplementationOnce(async () => {
+      await first.shut;
+      return { ok: true, target };
+    }).mockImplementationOnce(async () => {
+      await second.shut;
+      return { ok: false, reason: "budget_capped" };
+    });
+    const release = lib.releaseMachine(view.id, "run-a");
+    const again1 = lib.acquireMachine(view.id, "run-a");
+    await vi.waitFor(() => expect(ec2.ec2Acquire).toHaveBeenCalledTimes(2));
+    released.open();
+    expect(await release).toBe(true);
+    const again2 = lib.acquireMachine(view.id, "run-a");
+    await vi.waitFor(() => expect(ec2.ec2Acquire).toHaveBeenCalledTimes(3));
+    first.open();
+    expect(await again1).toEqual({ ok: true, target });
+    // The newer one is refused at the cap: the machine run-a was handed stays its own.
+    second.open();
+    expect(await again2).toEqual({ ok: false, reason: "budget_capped" });
+    expect(lib.isMachineFree(view.id)).toBe(false);
+    expect(await lib.acquireMachine(view.id, "run-b")).toEqual({ ok: false, reason: "busy" });
+    ec2.ec2Release.mockClear();
+    expect(await lib.releaseMachine(view.id, "run-a")).toBe(true);
+    expect(ec2.ec2Release).toHaveBeenCalledWith(expect.objectContaining({ id: view.id }), "run-a");
+  });
+
   it("forgets an EC2 machine's kept work only once its removal is written", async () => {
     const view = await addCloud();
     ec2.ec2Forget.mockResolvedValue({ ok: true });

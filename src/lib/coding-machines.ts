@@ -190,6 +190,8 @@ async function storedSecretNames(): Promise<Set<string> | null> {
 interface Claim {
   holder: string;
   ec2: Ec2Machine | null;
+  /** An acquire answered ok on it: a failed acquire of the same holder leaves it standing. */
+  held?: boolean;
 }
 
 interface MachinesState {
@@ -1065,8 +1067,9 @@ export async function acquireMachine(id: string, holder: string): Promise<Acquir
   if (machine.kind === "ssh") return { ok: true, target: sshTargetOf(machine) };
   const started = await ec2Acquire(machine, holder);
   if (!started.ok) {
-    // Its own new claim only: a holder asking again keeps the machine it held.
-    if (current === undefined && state.holders.get(machine.id) === claim) state.holders.delete(machine.id);
+    // Its own new claim only, and only while no acquire answered ok on it: a
+    // holder asking again keeps the machine it held.
+    if (current === undefined && state.holders.get(machine.id) === claim && !claim.held) state.holders.delete(machine.id);
     return { ok: false, reason: started.reason };
   }
   const now = state.holders.get(machine.id);
@@ -1076,15 +1079,21 @@ export async function acquireMachine(id: string, holder: string): Promise<Acquir
     // this holder now, so the claim says so again — unless another holder
     // claimed the machine meanwhile, or it is being removed: then it is given back.
     if (now === undefined && !state.removing.has(machine.id)) {
+      claim.held = true;
       state.holders.set(machine.id, claim);
       return { ok: true, target: started.target };
     }
     // A newer claim of this same holder, its own acquire after this one: the
     // driver's hold is that acquire's too, and a release here would end it.
-    if (now?.holder === holder && !state.removing.has(machine.id)) return { ok: true, target: started.target };
+    // The claim stands from here, whatever that newer acquire answers.
+    if (now?.holder === holder && !state.removing.has(machine.id)) {
+      now.held = true;
+      return { ok: true, target: started.target };
+    }
     await ec2Release(machine, holder).catch(() => undefined);
     return { ok: false, reason: "busy" };
   }
+  claim.held = true;
   return { ok: true, target: started.target };
 }
 
