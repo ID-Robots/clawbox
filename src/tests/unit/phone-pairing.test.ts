@@ -39,8 +39,10 @@ import {
   clearPairingTokens,
   createPairingToken,
   deviceNameFromUserAgent,
+  dropPairedDevicePush,
   forgetPairedDevices,
   listPairedDevices,
+  ownerPushDevices,
   PAIRED_SESSION_SECONDS,
   PAIRING_RATE_LIMIT,
   PAIRING_TOKEN_TTL_MS,
@@ -48,6 +50,7 @@ import {
   redeemPairingToken,
   resetPairingRateLimit,
   revokePairedDevice,
+  setPairedDevicePush,
   touchPairedDevice,
 } from "@/lib/phone-pairing";
 import { identityFromClaims, PAIRED_DEVICES_CONFIG_KEY, pairedCookieSeconds, pairedDeviceIds } from "@/lib/session-identity";
@@ -445,6 +448,76 @@ describe("a device row is kept only while a cookie could still use it", () => {
     // From a browser that is no phone: none is kept.
     await forgetPairedDevices(null);
     expect(store.get(PAIRED_DEVICES_CONFIG_KEY)).toEqual([]);
+  });
+});
+
+describe("notifications on a paired phone (TASK-3704)", () => {
+  /** A subscription as src/lib/web-push.ts accepts one; placeholders, never sent anywhere here. */
+  const PUSH = { endpoint: "https://fcm.googleapis.com/fcm/send/placeholder-1", p256dh: "B".repeat(87), auth: "A".repeat(22) };
+  const OTHER_PUSH = { ...PUSH, endpoint: "https://fcm.googleapis.com/fcm/send/placeholder-2" };
+  const pushOf = (id: string) => (store.get(PAIRED_DEVICES_CONFIG_KEY) as Array<{ id: string; push?: unknown }>).find((d) => d.id === id)?.push;
+  const ownerPhone = async (now = T0) => (await redeemPairingToken(await make(OWNER, now), PHONE_UA, now))!.deviceId;
+
+  it("subscribe puts the subscription on the phone's own row; unsubscribe takes it off", async () => {
+    const id = await ownerPhone();
+    expect(await setPairedDevicePush(id, PUSH)).toBe(true);
+    expect(pushOf(id)).toEqual(PUSH);
+    expect(await ownerPushDevices()).toEqual([{ id, push: PUSH }]);
+
+    expect(await setPairedDevicePush(id, null)).toBe(true);
+    expect(pushOf(id)).toBeUndefined();
+    expect(await ownerPushDevices()).toEqual([]);
+    // Off twice is still off; a phone that is not paired has nothing to switch.
+    expect(await setPairedDevicePush(id, null)).toBe(true);
+    expect(await setPairedDevicePush("0".repeat(32), PUSH)).toBe(false);
+  });
+
+  it("is the owner's alone: a member's phone cannot switch it on", async () => {
+    const alices = (await redeemPairingToken(await make(ALICE), PHONE_UA, T0))!.deviceId;
+    expect(await setPairedDevicePush(alices, PUSH)).toBe(false);
+    expect(pushOf(alices)).toBeUndefined();
+    expect(await ownerPushDevices()).toEqual([]);
+  });
+
+  it("revoke removes the subscription with the row", async () => {
+    const id = await ownerPhone();
+    await setPairedDevicePush(id, PUSH);
+    expect(await revokePairedDevice(OWNER, id)).toBe(true);
+    expect(await ownerPushDevices()).toEqual([]);
+    expect(JSON.stringify(store.get(PAIRED_DEVICES_CONFIG_KEY))).not.toContain(PUSH.endpoint);
+  });
+
+  it("a password change removes the subscriptions of the phones it signed out, and the changing phone keeps its own", async () => {
+    const kept = await ownerPhone();
+    const other = await ownerPhone(T0 + 1);
+    await setPairedDevicePush(kept, PUSH);
+    await setPairedDevicePush(other, OTHER_PUSH);
+    await forgetPairedDevices(null, kept);
+    expect(await ownerPushDevices()).toEqual([{ id: kept, push: PUSH }]);
+    await forgetPairedDevices(null);
+    expect(await ownerPushDevices()).toEqual([]);
+    expect(JSON.stringify(store.get(PAIRED_DEVICES_CONFIG_KEY))).not.toContain("fcm.googleapis.com");
+  });
+
+  it("a phone past its session is never sent to, and goes with its subscription at the next write", async () => {
+    const old = await ownerPhone();
+    await setPairedDevicePush(old, PUSH);
+    const end = T0 + PAIRED_SESSION_SECONDS * 1000 + 2 * 60_000;
+    expect(await ownerPushDevices(end)).toEqual([]);
+    expect(await setPairedDevicePush(old, PUSH, end)).toBe(false);
+    await redeemPairingToken(await make(ALICE, end), PHONE_UA, end);
+    expect(JSON.stringify(store.get(PAIRED_DEVICES_CONFIG_KEY))).not.toContain(PUSH.endpoint);
+  });
+
+  it("a subscription answered gone is dropped only while the row still holds that one", async () => {
+    const id = await ownerPhone();
+    await setPairedDevicePush(id, OTHER_PUSH);
+    // The phone subscribed again before the old endpoint's 410 came back.
+    await dropPairedDevicePush(id, PUSH.endpoint);
+    expect(pushOf(id)).toEqual(OTHER_PUSH);
+    await dropPairedDevicePush(id, OTHER_PUSH.endpoint);
+    expect(pushOf(id)).toBeUndefined();
+    expect([...pairedDeviceIds(store.get(PAIRED_DEVICES_CONFIG_KEY))]).toEqual([id]);
   });
 });
 

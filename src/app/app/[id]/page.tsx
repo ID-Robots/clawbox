@@ -21,7 +21,9 @@ import {
 } from "@/lib/builtin-wallpapers";
 import { apps } from "@/lib/desktop-apps";
 import { I18nProvider, useT } from "@/lib/i18n";
-import { handoffSettingsSection, STANDALONE_SETTINGS_SECTION_PARAM } from "@/lib/ui-events";
+import { handoffCodingDecision, handoffCodingRun, handoffCodingTeam, handoffSettingsSection, STANDALONE_SETTINGS_SECTION_PARAM } from "@/lib/ui-events";
+import { DECISION_ID_RE } from "@/lib/coding-decision-state";
+import { RUN_ID_RE, TEAM_ID_SHAPE } from "@/lib/coding-team-messages";
 import { attachWebappKvBridge } from "@/lib/webapp-kv-bridge";
 import { attachWebappAiBridge } from "@/lib/webapp-ai-bridge";
 import type { InstalledMeta } from "@/lib/store-categories";
@@ -460,6 +462,21 @@ export default function StandaloneAppPage() {
     if (id !== "settings") return;
     const section = new URLSearchParams(window.location.search).get(STANDALONE_SETTINGS_SECTION_PARAM);
     if (section) handoffSettingsSection(section);
+  }, [id]);
+
+  // `/app/coding?decision=…` (or `?run=…`, `?team=…`) opens the Coding Agent
+  // on that inbox entry, run or team: where a tap on a phone notification
+  // lands (public/push-sw.js, TASK-3704). Handed over the same two ways as the
+  // section above; an id not of its shape is ignored.
+  useEffect(() => {
+    if (id !== "coding") return;
+    const params = new URLSearchParams(window.location.search);
+    const decision = params.get("decision") ?? "";
+    const run = params.get("run") ?? "";
+    const team = params.get("team") ?? "";
+    if (DECISION_ID_RE.test(decision)) handoffCodingDecision(decision);
+    else if (RUN_ID_RE.test(run)) handoffCodingRun(run);
+    else if (TEAM_ID_SHAPE.test(team)) handoffCodingTeam(team);
   }, [id]);
 
   // Hermes is an external dashboard rather than a React app. The desktop

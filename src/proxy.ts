@@ -380,6 +380,10 @@ const PUBLIC_EXACT = new Set([
   // charge forever and the desktop kept showing the previous build. The file
   // is public by nature (it is what every visitor already holds).
   "/sw.js",
+  // The push-only worker a paired phone registers for notifications
+  // (TASK-3704): a browser fetches it for its update check without asking
+  // whether it is signed in, like /sw.js.
+  "/push-sw.js",
   "/favicon.ico",
   "/favicon.svg",
   "/favicon-32.png",

@@ -27,9 +27,12 @@ let service = "active";
 /** The device-list answer makeCode waits for, released by the test. */
 let releaseDevices: (() => void) | null = null;
 let holdDevices = false;
+/** The device list, and the answer of GET /login-api/pair/push (TASK-3704): 403 is a member's. */
+let deviceList: unknown[] = [];
+let pushAnswer: { status: number; body: unknown } = { status: 403, body: { error: "owner_only" } };
 
-function json(body: unknown): Response {
-  return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
 beforeEach(() => {
@@ -39,13 +42,18 @@ beforeEach(() => {
   service = "active";
   holdDevices = false;
   releaseDevices = null;
+  deviceList = [];
+  pushAnswer = { status: 403, body: { error: "owner_only" } };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.startsWith("/login-api/pair/devices")) {
       if (holdDevices) {
         await new Promise<void>((resolve) => { releaseDevices = resolve; });
       }
-      return json({ devices: [] });
+      return json({ devices: deviceList });
+    }
+    if (url.startsWith("/login-api/pair/push")) {
+      return (init?.method ?? "GET") === "GET" ? json(pushAnswer.body, pushAnswer.status) : json({ ok: true });
     }
     if (url === "/login-api/pair" && init?.method === "POST") {
       return json({ url: `${address}/login-api/pair?t=${"a".repeat(64)}`, id: "0123456789abcdef", expiresAt: Date.now() + 300_000 });
@@ -127,5 +135,88 @@ describe("Pair a phone — a code on screen", () => {
     expect(await screen.findByText(ADDRESS_A)).toBeInTheDocument();
     expect(screen.queryByTestId("pair-phone-qr")).toBeNull();
     expect(screen.getByRole("button", { name: "remoteControl.pair.show" })).toBeInTheDocument();
+  });
+});
+
+describe("Pair a phone — notifications (TASK-3704)", () => {
+  const at = "2026-12-18T10:00:00.000Z";
+  const THIS_PHONE = { id: "a".repeat(32), username: "owner", name: "Android · Chrome", pairedAt: at, lastSeen: at, push: false, current: true };
+  const PHONE_ON = { ...THIS_PHONE, id: "b".repeat(32), name: "iPhone · Safari", push: true, current: false };
+  const PHONE_OFF = { ...THIS_PHONE, id: "c".repeat(32), name: "Android · Firefox", push: false, current: false };
+  const SUB_JSON = { endpoint: "https://fcm.googleapis.com/fcm/send/test", keys: { p256dh: "BPlaceholder", auth: "APlaceholder" } };
+  const calls = () => (fetch as unknown as { mock: { calls: [RequestInfo | URL, RequestInit | undefined][] } }).mock.calls
+    .map(([url, init]) => ({ url: String(url), method: init?.method ?? "GET", body: init?.body }));
+
+  /** A browser that can have push: a secure context with the Notification, PushManager and service worker APIs, recorded. */
+  function pushBrowser(secure = true) {
+    const order: string[] = [];
+    const pushManager = {
+      getSubscription: vi.fn(async () => null),
+      subscribe: vi.fn(async (_opts: PushSubscriptionOptionsInit) => { order.push("subscribe"); return { toJSON: () => SUB_JSON, unsubscribe: vi.fn(async () => true) }; }),
+    };
+    const register = vi.fn(async (_url: string, _opts: RegistrationOptions) => { order.push("register"); return { active: {}, pushManager }; });
+    const requestPermission = vi.fn(async () => { order.push("permission"); return "granted"; });
+    Object.defineProperty(window, "isSecureContext", { value: secure, configurable: true });
+    vi.stubGlobal("PushManager", function PushManager() {});
+    vi.stubGlobal("Notification", Object.assign(function Notification() {}, { permission: "default", requestPermission }));
+    Object.defineProperty(navigator, "serviceWorker", { value: { register, getRegistration: vi.fn(async () => undefined) }, configurable: true });
+    return { order, register, pushManager, requestPermission };
+  }
+
+  afterEach(() => {
+    delete (window as { isSecureContext?: boolean }).isSecureContext;
+    delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+  });
+
+  it("the owner's phone gets the switch on its own row; other rows say on or off, and one that is on can be switched off", async () => {
+    pushBrowser();
+    deviceList = [THIS_PHONE, PHONE_ON, PHONE_OFF];
+    pushAnswer = { status: 200, body: { publicKey: "BPlaceholderKey", enabled: false } };
+    render(<RemoteControlPanel />);
+    const toggle = await screen.findByRole("switch", { name: "remoteControl.pair.pushLabel" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(screen.getAllByRole("switch")).toHaveLength(1);
+    expect(screen.getByText("remoteControl.pair.pushOn")).toBeInTheDocument();
+    expect(screen.getByText("remoteControl.pair.pushOff")).toBeInTheDocument();
+    expect(screen.queryByTestId("push-blocked")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "remoteControl.pair.pushTurnOff" }));
+    await waitFor(() => expect(calls()).toContainEqual(expect.objectContaining({ url: `/login-api/pair/push?id=${PHONE_ON.id}`, method: "DELETE" })));
+  });
+
+  it("switching on asks for permission inside the tap, then registers the push worker under its narrow scope, subscribes and tells the box", async () => {
+    const browser = pushBrowser();
+    deviceList = [THIS_PHONE];
+    pushAnswer = { status: 200, body: { publicKey: "BPlaceholderKey", enabled: false } };
+    render(<RemoteControlPanel />);
+    fireEvent.click(await screen.findByRole("switch", { name: "remoteControl.pair.pushLabel" }));
+    await waitFor(() => expect(calls()).toContainEqual(expect.objectContaining({ url: "/login-api/pair/push", method: "POST" })));
+    expect(browser.order).toEqual(["permission", "register", "subscribe"]);
+    expect(browser.register).toHaveBeenCalledWith("/push-sw.js", { scope: "/push-sw/" });
+    const opts = browser.pushManager.subscribe.mock.calls[0][0];
+    expect(opts.userVisibleOnly).toBe(true);
+    expect(opts.applicationServerKey).toBeInstanceOf(Uint8Array);
+    expect(JSON.parse(String(calls().find((c) => c.method === "POST" && c.url === "/login-api/pair/push")?.body))).toEqual(SUB_JSON);
+  });
+
+  it("says plainly when push cannot work here, and sends nothing: not a secure context", async () => {
+    const browser = pushBrowser(false);
+    deviceList = [THIS_PHONE];
+    pushAnswer = { status: 200, body: { publicKey: "BPlaceholderKey", enabled: false } };
+    render(<RemoteControlPanel />);
+    expect(await screen.findByTestId("push-blocked")).toHaveTextContent("remoteControl.pair.pushInsecure");
+    fireEvent.click(screen.getByRole("switch", { name: "remoteControl.pair.pushLabel" }));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(browser.requestPermission).not.toHaveBeenCalled();
+    expect(calls().some((c) => c.method === "POST" && c.url === "/login-api/pair/push")).toBe(false);
+  });
+
+  it("a member sees no switch and no on/off", async () => {
+    deviceList = [{ ...THIS_PHONE, username: "alice" }];
+    render(<RemoteControlPanel />);
+    expect(await screen.findByTestId("paired-devices")).toBeInTheDocument();
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText("remoteControl.pair.pushOff")).toBeNull();
   });
 });
