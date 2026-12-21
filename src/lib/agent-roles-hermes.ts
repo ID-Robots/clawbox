@@ -259,6 +259,40 @@ export async function installedRoleHermesProfile(id: string, root: string = herm
   return marker && marker.roleId === safeRoleId(id) && marker.agentId === paths.profile ? paths : null;
 }
 
+/**
+ * Does the running Hermes dashboard hold a file in `home`? Its main process and
+ * that process's children, read from /proc (the dashboard runs as the box's own
+ * account, so its descriptors are readable). False whenever it cannot be told.
+ */
+export async function dashboardHoldsProfile(home: string): Promise<boolean> {
+  const { hermesDashboardMainPid } = await import("@/lib/hermes-dashboard-control");
+  const main = await hermesDashboardMainPid().catch(() => null);
+  if (!main?.pid) return false;
+  const pids = [main.pid];
+  try {
+    for (const tid of await fsp.readdir(`/proc/${main.pid}/task`)) {
+      const children = await fsp.readFile(`/proc/${main.pid}/task/${tid}/children`, "utf-8").catch(() => "");
+      for (const pid of children.split(/\s+/)) if (/^\d+$/.test(pid)) pids.push(Number(pid));
+    }
+  } catch {
+    // No children list here: the main process alone.
+  }
+  const prefix = `${home}${path.sep}`;
+  for (const pid of pids) {
+    let fds: string[];
+    try {
+      fds = await fsp.readdir(`/proc/${pid}/fd`);
+    } catch {
+      continue;
+    }
+    for (const fd of fds) {
+      const target = await fsp.readlink(`/proc/${pid}/fd/${fd}`).catch(() => "");
+      if (target.startsWith(prefix)) return true;
+    }
+  }
+  return false;
+}
+
 /** Unlink every link directly in `dir` (never what it points at). */
 async function unlinkLinksIn(dir: string): Promise<void> {
   let entries: fs.Dirent[];
@@ -274,14 +308,27 @@ async function unlinkLinksIn(dir: string): Promise<void> {
  * Remove a role's profile: only when its marker names that role. The links
  * go first, each as a link, so nothing they point at is touched. Answers
  * whether a profile was removed.
+ *
+ * A dashboard that served the role keeps its profile's state.db open after the
+ * folder is gone, and refuses that profile for good once a reinstall puts a new
+ * state.db at the same path ("state.db was replaced underneath the gateway",
+ * measured on a board): the role could not answer again until the dashboard
+ * restarted. So when the dashboard held a file in the profile, it is restarted
+ * (the shared bounce) once the folder is gone.
  */
 export async function uninstallRoleFromHermes(id: string, root: string = hermesHome()): Promise<boolean> {
   const paths = await installedRoleHermesProfile(id, root);
   if (!paths) return false;
+  const held = await dashboardHoldsProfile(paths.home).catch(() => false);
   await unlinkLinksIn(path.join(paths.home, "skills"));
   await unlinkLinksIn(path.join(paths.home, "plugins"));
   await unlinkLinksIn(paths.home);
   await fsp.rm(paths.home, { recursive: true, force: true });
   console.log(`[agent-roles] removed ${paths.profile} from Hermes`);
+  if (held) {
+    const { bounceHermesDashboardShared } = await import("@/lib/hermes-bounce-claim");
+    const outcome = await bounceHermesDashboardShared(`agent role ${paths.profile} uninstalled while the dashboard held its files`);
+    console.log(`[agent-roles] restarted the Hermes dashboard to let go of ${paths.profile}: ${outcome}`);
+  }
   return true;
 }
