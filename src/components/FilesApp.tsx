@@ -276,7 +276,22 @@ export default function FilesApp({ initialPath = "" }: { initialPath?: string } 
   const [memberView, setMemberView] = useState(memberViewSeen);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  // List by default (local owner preference): the grid is a poster wall for
+  // images, the list is what you can actually read a folder in. Persisted
+  // across window reopens, same as showHidden below, so the toggle sticks.
+  const [viewMode, setViewModeState] = useState<ViewMode>(() => {
+    if (typeof window === "undefined") return "list";
+    return window.localStorage.getItem("clawbox.files.viewMode") === "grid" ? "grid" : "list";
+  });
+  const viewModeRef = useRef(viewMode);
+  const toggleViewMode = useCallback(() => {
+    const next: ViewMode = viewModeRef.current === "grid" ? "list" : "grid";
+    viewModeRef.current = next;
+    setViewModeState(next);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("clawbox.files.viewMode", next);
+    }
+  }, []);
   // Hidden by default — matches every desktop file manager. Persisted across
   // window reopens so the user's choice sticks. Reading lazily inside
   // useState's initializer guards against SSR (no `window` until mount).
@@ -1284,7 +1299,7 @@ export default function FilesApp({ initialPath = "" }: { initialPath?: string } 
               <Icon name={showHidden ? "visibility" : "visibility_off"} size={18} />
             </button>
             <button
-              onClick={() => setViewMode(v => v === "grid" ? "list" : "grid")}
+              onClick={toggleViewMode}
               className="p-1.5 rounded-md transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-white/[0.06] cursor-pointer"
               title={viewMode === "grid" ? t("files.switchToList") : t("files.switchToGrid")}
             >

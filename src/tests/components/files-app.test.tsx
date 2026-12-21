@@ -67,6 +67,8 @@ const flush = () => act(async () => { await Promise.resolve(); await Promise.res
 
 beforeEach(() => {
   window.localStorage.clear();
+  // These older cases were written against the grid as the starting view.
+  window.localStorage.setItem("clawbox.files.viewMode", "grid");
   stubFetch();
 });
 afterEach(() => {
@@ -75,6 +77,28 @@ afterEach(() => {
 });
 
 describe("FilesApp — the toolbar in a window", () => {
+  it("opens in list view by default and remembers the last view chosen", async () => {
+    window.localStorage.removeItem("clawbox.files.viewMode");
+    const { unmount } = render(<FilesApp />);
+    await screen.findByTestId("files-list");
+    expect(screen.queryByTestId("files-grid")).toBeNull();
+    // Toggling to grid both switches the view and persists the choice.
+    fireEvent.click(screen.getByTitle(t("files.switchToGrid")));
+    await screen.findByTestId("files-grid");
+    expect(window.localStorage.getItem("clawbox.files.viewMode")).toBe("grid");
+    unmount();
+    // A fresh window comes back to the remembered grid, not the default.
+    render(<FilesApp />);
+    await screen.findByTestId("files-grid");
+    expect(screen.queryByTestId("files-list")).toBeNull();
+  });
+
+  it("ignores a stored value it does not recognize and falls back to list", async () => {
+    window.localStorage.setItem("clawbox.files.viewMode", "tiles");
+    render(<FilesApp />);
+    await screen.findByTestId("files-list");
+  });
+
   it("keeps the whole trail in a wide window, and lets the ancestors — never the current folder — give way", async () => {
     render(<FilesApp initialPath="Projects/angry-pigs" />);
     const crumbs = await screen.findByTestId("files-breadcrumbs");

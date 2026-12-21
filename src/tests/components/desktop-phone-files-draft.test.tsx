@@ -37,6 +37,8 @@ beforeEach(() => {
   resetPhoneSnapshotsForTests();
   fetched = [];
   window.localStorage.clear();
+  // These cases open entries by their grid tile title.
+  window.localStorage.setItem("clawbox.files.viewMode", "grid");
   Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
   Object.defineProperty(window, "innerHeight", { value: 844, configurable: true });
   vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
