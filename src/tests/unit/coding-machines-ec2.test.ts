@@ -871,11 +871,57 @@ describe("warm instances, idle stop and lifetime", () => {
     await ec2.ec2Acquire(MACHINE, holder);
     expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
     await ec2.ec2Release(MACHINE, holder);
-    // Gone from AWS altogether (terminated long ago in the console).
+    // Gone from AWS altogether (terminated long ago in the console): NotFound by
+    // name, past the time a new id takes to show.
     aws.state.instances = [];
-    await ec2.sweepEc2Machines();
+    await ec2.sweepEc2Machines(Date.now() + 11 * MIN);
     expect(JSON.parse(fs.readFileSync(path.join(root, "data", ec2.KEPT_WORK_FILE_NAME), "utf8")).kept).toEqual([]);
     expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
+  });
+
+  it("keeps the hold on kept work while the list only misses its instance: stopped, never terminated, once it shows again", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const instance = aws.state.instances[0];
+    expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+    await ec2.ec2Release(MACHINE, holder);
+    // Missing from the box's list for a while, and not named ended either.
+    const tags = instance.Tags;
+    instance.Tags = tags.map((t) => (t.Key === "clawbox-coding" ? { ...t, Value: OTHER_BOX } : t));
+    await ec2.sweepEc2Machines(Date.now() + 11 * MIN);
+    expect(JSON.parse(fs.readFileSync(path.join(root, "data", ec2.KEPT_WORK_FILE_NAME), "utf8")).kept).toEqual([{ holder, machineId: MACHINE.id, instanceId: instance.InstanceId }]);
+    // Listed again, its lifetime over: its disk still holds the work.
+    instance.Tags = tags.map((t) => (t.Key === "clawbox-launched-at" ? { ...t, Value: new Date(Date.now() - 9 * HOUR).toISOString() } : t));
+    aws.state.calls = [];
+    await ec2.sweepEc2Machines();
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(instance.InstanceId)).toBe("stopped");
+  });
+
+  it.skipIf(process.getuid?.() === 0)("writes a kept-work list whose write failed again at the next sweep, so a restart still keeps the instance", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const instance = aws.state.instances[0];
+    const data = path.join(root, "data");
+    const file = path.join(data, ec2.KEPT_WORK_FILE_NAME);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    fs.chmodSync(data, 0o500);
+    try {
+      expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+    } finally {
+      fs.chmodSync(data, 0o700);
+    }
+    expect(fs.existsSync(file)).toBe(false);
+    expect(warn.mock.calls.flat().join(" ")).toContain("could not be written");
+    await ec2.ec2Release(MACHINE, holder);
+    await ec2.sweepEc2Machines();
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).kept).toEqual([{ holder, machineId: MACHINE.id, instanceId: instance.InstanceId }]);
+    await restart();
+    instance.Tags = instance.Tags.map((t) => (t.Key === "clawbox-launched-at" ? { ...t, Value: new Date(Date.now() - 9 * HOUR).toISOString() } : t));
+    aws.state.calls = [];
+    await ec2.sweepEc2Machines();
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(instance.InstanceId)).toBe("stopped");
   });
 
   it("reads the launch template whenever the machine has one: an AMI of its own does not hide the template's extra volume", async () => {

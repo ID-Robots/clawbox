@@ -142,6 +142,8 @@ interface Ec2State {
   keptRead: boolean;
   /** KEPT_PATH is there but could not be read: never written over, and every instance is treated as keeping work (stopped, never terminated, at its lifetime's end). */
   keptUnreadable: boolean;
+  /** The last write of KEPT_PATH failed: written again by every sweep until it is (sweepEc2Machines), so a restart finds what memory holds. */
+  keptUnsaved: boolean;
 }
 
 const st = processStore<Ec2State>("coding-machines-ec2", () => ({
@@ -154,6 +156,7 @@ const st = processStore<Ec2State>("coding-machines-ec2", () => ({
   kept: new Map(),
   keptRead: false,
   keptUnreadable: false,
+  keptUnsaved: false,
 }));
 
 /**
@@ -188,7 +191,7 @@ function keptWork(): Map<string, { machineId: string; instanceId: string }> {
   return st.kept;
 }
 
-/** The kept map written back (0600, through a temp file): logged, never thrown — the map in memory still holds. */
+/** The kept map written back (0600, through a temp file): logged, never thrown — the map in memory still holds, and the next sweep writes it again. */
 function saveKeptWork(): void {
   // What could not be read is never written over: its rows would be lost.
   keptWork();
@@ -202,9 +205,11 @@ function saveKeptWork(): void {
     const rows = [...keptWork()].map(([holder, k]) => ({ holder, machineId: k.machineId, instanceId: k.instanceId }));
     fs.writeFileSync(tmp, `${JSON.stringify({ version: 1, kept: rows }, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(tmp, KEPT_PATH);
+    st.keptUnsaved = false;
   } catch {
     fs.rmSync(tmp, { force: true });
-    console.warn("[coding-machines] the kept EC2 work list could not be written (kept in memory only)");
+    st.keptUnsaved = true;
+    console.warn("[coding-machines] the kept EC2 work list could not be written (kept in memory only; written again at the next sweep)");
   }
 }
 
@@ -847,19 +852,19 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
     left.push(instance);
   }
   if (instances.complete) {
-    // Kept work on an instance AWS no longer lists at all is gone with it: forgotten, so its holder is not refused forever.
-    forgetKept((k) => k.machineId === machine.id && !seen.has(k.instanceId));
-  }
-  if (entries && instances.complete) {
-    // Counted by the ledger, not answered by AWS under this box's tag: asked
-    // for by name. Only AWS saying it is ended (or, past a new id's delay,
-    // does not exist) closes the count; any other answer keeps counting it
-    // until the next sweep.
+    // Counted by the ledger, or keeping work not brought back, and not
+    // answered by AWS under this box's tag: asked for by name. Only AWS saying
+    // it is ended (or, past a new id's delay, does not exist) closes the count
+    // and forgets the kept work (so its holder is not refused forever); any
+    // other answer keeps both until the next sweep — a list can miss an
+    // instance for a while, and its disk may hold the only copy of that work.
     // Only from a complete list: one cut short says nothing about the rest.
-    const missing = [...liveLedgerInstances(entries)].filter(([id, owner]) => owner === machine.id && !seen.has(id)).map(([id]) => id);
-    const gone: string[] = [];
-    for (const id of missing) if (await endedByName(s, id, entries, now)) gone.push(id);
-    await noted(ledgerTerminated(gone, Date.now()));
+    const missing = entries ? [...liveLedgerInstances(entries)].filter(([id, owner]) => owner === machine.id && !seen.has(id)).map(([id]) => id) : [];
+    const keptMissing = [...keptWork().values()].filter((k) => k.machineId === machine.id && !seen.has(k.instanceId)).map((k) => k.instanceId);
+    const gone = new Set<string>();
+    for (const id of new Set([...missing, ...keptMissing])) if (await endedByName(s, id, entries ?? [], now)) gone.add(id);
+    if (entries) await noted(ledgerTerminated(missing.filter((id) => gone.has(id)), Date.now()));
+    forgetKept((k) => k.machineId === machine.id && gone.has(k.instanceId));
   }
   return left;
 }
@@ -896,6 +901,8 @@ export function sweepEc2Machines(now: number = Date.now()): Promise<void> {
       return;
     }
     const known = new Set(machines.map((m) => m.id));
+    // A kept-work list whose last write failed: written now, before a restart can lose it.
+    if (st.keptUnsaved) saveKeptWork();
     if (entries) {
       // A removed machine's keys left with it: its instances were terminated
       // by the removal, and the ledger stops counting them.
@@ -1199,7 +1206,8 @@ export async function ec2Release(machine: Ec2Machine, holder: string): Promise<{
  * terminating it (its disk, still counted, keeps the work), and `holder` is
  * handed that instance again, or nothing, for a later harvest. Removing the
  * machine, or the owner terminating it, still ends it. `keep` false: the work
- * came back, and the instance is under the usual rules again. In memory.
+ * came back, and the instance is under the usual rules again. On disk
+ * (KEPT_PATH) before the release, so a restart keeps it.
  * Answers whether an EC2 instance now keeps the work.
  */
 /** A removed machine's kept work, forgotten — once its removal is done (coding-machines.ts removeMachine). */
