@@ -12,6 +12,11 @@ import {
   uninstallRoleFromHermes,
 } from "@/lib/agent-roles-hermes";
 
+// The running dashboard (none unless a test says so) and its shared restart.
+const { dashboardMainPid, bounceDashboard } = vi.hoisted(() => ({ dashboardMainPid: vi.fn(), bounceDashboard: vi.fn() }));
+vi.mock("@/lib/hermes-dashboard-control", () => ({ hermesDashboardMainPid: dashboardMainPid }));
+vi.mock("@/lib/hermes-bounce-claim", () => ({ bounceHermesDashboardShared: bounceDashboard }));
+
 // An agent role on Hermes (TASK-3711, src/lib/agent-roles-hermes.ts): a
 // profile of its own with the owner's config (plus gateway.standalone), the
 // owner's keys and sign-ins linked, the role's persona and needs in SOUL.md,
@@ -170,5 +175,36 @@ describe("uninstallRoleFromHermes", () => {
     expect(await uninstallRoleFromHermes("research", root)).toBe(false);
     expect(fs.existsSync(stray)).toBe(true);
     expect(await uninstallRoleFromHermes("nothing-here", root)).toBe(false);
+  });
+
+  // A dashboard that served the role keeps its state.db open; a reinstall's new
+  // state.db is then refused ("replaced underneath") until it restarts.
+  it.skipIf(!fs.existsSync("/proc/self/fd"))("restarts the dashboard once the folder is gone when the dashboard held a file in it", async () => {
+    await installRoleOnHermes(role(), NEEDS, [], root);
+    fs.writeFileSync(path.join(home(), "state.db"), "");
+    const fd = fs.openSync(path.join(home(), "state.db"), "r");
+    dashboardMainPid.mockResolvedValue({ read: true, pid: process.pid });
+    let folderAtBounce: boolean | null = null;
+    bounceDashboard.mockImplementation(async () => {
+      folderAtBounce = fs.existsSync(home());
+      return "restarted";
+    });
+    try {
+      expect(await uninstallRoleFromHermes("inbox-triage", root)).toBe(true);
+    } finally {
+      fs.closeSync(fd);
+    }
+    expect(bounceDashboard).toHaveBeenCalledTimes(1);
+    expect(folderAtBounce).toBe(false);
+  });
+
+  it("does not restart the dashboard when it holds nothing of the role, or there is none", async () => {
+    await installRoleOnHermes(role(), NEEDS, [], root);
+    dashboardMainPid.mockResolvedValue({ read: true, pid: process.pid });
+    expect(await uninstallRoleFromHermes("inbox-triage", root)).toBe(true);
+    await installRoleOnHermes(role(), NEEDS, [], root);
+    dashboardMainPid.mockResolvedValue({ read: true, pid: null });
+    expect(await uninstallRoleFromHermes("inbox-triage", root)).toBe(true);
+    expect(bounceDashboard).not.toHaveBeenCalled();
   });
 });
