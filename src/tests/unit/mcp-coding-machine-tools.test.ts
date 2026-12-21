@@ -186,19 +186,22 @@ describe("coding_machine_list, _remove, _test", () => {
     expect(api).not.toHaveBeenCalled();
   });
 
-  it("lists ten machines with every field at its longest whole, through the registrar's cap", async () => {
-    const test = { at: 8.64e15, ok: false, reachable: true, diskFreeMb: Number.MAX_SAFE_INTEGER, git: "g".repeat(80), node: "n".repeat(80), claude: "c".repeat(80), installedClaude: true, failure: "host_key_changed" };
-    const ec2 = (i: number) => ({
-      id: `m-abcd12${String(i).padStart(2, "0")}`, name: `n${"x".repeat(29)}${String(i).padStart(2, "0")}`, kind: "ec2", user: "u".repeat(32), createdAt: 1, hasKey: true, busy: true, healthy: false, lastTest: test,
-      region: `ap-${"s".repeat(26)}-1`, instanceTypes: Array.from({ length: 8 }, (_, k) => `${"t".repeat(15)}${k}.${"x".repeat(15)}`), ami: `ami-${"0".repeat(17)}`, launchTemplate: "l".repeat(128),
-      volumeGb: 2000, idleMinutes: 1440, ttlHours: 72,
+  it.each(["ec2", "ssh"] as const)("lists ten %s machines with every field at its longest whole, through the registrar's cap", async (kind) => {
+    // Backslashes in the version lines: printable, and each one two characters in JSON.
+    const test = { at: 8.64e15, ok: false, reachable: true, diskFreeMb: Number.MAX_SAFE_INTEGER, git: "\\".repeat(80), node: "\\".repeat(80), claude: "\\".repeat(80), installedClaude: true, failure: "host_key_changed" };
+    const machine = (i: number) => ({
+      id: `m-abcd12${String(i).padStart(2, "0")}`, name: `n${"x".repeat(29)}${String(i).padStart(2, "0")}`, kind, user: "u".repeat(32), createdAt: 1, hasKey: true, busy: true, healthy: false, lastTest: test,
+      ...(kind === "ec2"
+        ? { region: `ap-${"s".repeat(26)}-1`, instanceTypes: Array.from({ length: 8 }, (_, k) => `${"t".repeat(15)}${k}.${"x".repeat(15)}`), ami: `ami-${"0".repeat(17)}`, launchTemplate: "l".repeat(128), volumeGb: 2000, idleMinutes: 1440, ttlHours: 72 }
+        : { host: `${"h".repeat(63)}.${"h".repeat(63)}.${"h".repeat(63)}.${"h".repeat(61)}`, port: 65_535, hostKey: "", fingerprint: FINGERPRINT }),
     });
     const budget = { month: "2026-12", capEur: 100_000, spentEur: 99_999.99, leftEur: 0.01, forecastEur: 999_999.99, level: "capped" };
-    apiGet.mockResolvedValueOnce({ machines: Array.from({ length: 10 }, (_, i) => ec2(i)), budget });
+    apiGet.mockResolvedValueOnce({ machines: Array.from({ length: 10 }, (_, i) => machine(i)), budget });
     const text = ((await harness().call("coding_machine_list", {})) as { text: string }).text;
     const [, ...rest] = text.split("\n");
-    const rows = JSON.parse(rest.join("\n")) as { name: string }[];
-    expect(rows.map((r) => r.name)).toEqual(Array.from({ length: 10 }, (_, i) => ec2(i).name));
+    const rows = JSON.parse(rest.join("\n")) as { name: string; last_test: { git: string } }[];
+    expect(rows.map((r) => r.name)).toEqual(Array.from({ length: 10 }, (_, i) => machine(i).name));
+    expect(rows[9].last_test.git).toBe(test.git);
   });
 
   it("answers every tool's machines_off with the same CONFLICT and its next step, never to retry", async () => {

@@ -113,6 +113,8 @@ export function cloudBudgetLine(b: CloudBudgetLine | undefined): string | null {
  * coding_machine_list's cap: the longest answer MAX_MACHINES machines can
  * make — every field at its longest, of the longer kind, as compact JSON, the
  * budget line ahead of it — measured with the very functions that write it.
+ * The version lines are any printable text (cleanVersionText): backslashes,
+ * each written as two in JSON, are their longest.
  * The registrar cuts a result at its cap, and a cut list drops machines and
  * ends its JSON mid-row; a real answer is a few hundred bytes.
  */
@@ -123,9 +125,9 @@ const MACHINE_LIST_MAX_CHARS = (() => {
     ok: false,
     reachable: true,
     diskFreeMb: Number.MAX_SAFE_INTEGER,
-    git: "g".repeat(MAX_TEXT),
-    node: "n".repeat(MAX_TEXT),
-    claude: "c".repeat(MAX_TEXT),
+    git: "\\".repeat(MAX_TEXT),
+    node: "\\".repeat(MAX_TEXT),
+    claude: "\\".repeat(MAX_TEXT),
     installedClaude: true,
     failure: longest(MACHINE_TEST_FAILURES) as MachineTest["failure"],
   };
