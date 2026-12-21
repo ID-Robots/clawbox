@@ -526,6 +526,8 @@ import {
   applyRolePlacementPatch,
   CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY,
   CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY,
+  MACHINES_OFF_KIND,
+  MACHINES_OFF_REFUSAL,
   placedMachineFrom,
   rolePlacementFrom,
   type PlacedMachine,
@@ -3095,7 +3097,7 @@ export interface RunTeam {
  * the first reset time in its sentence, so a queue waits instead of spending
  * an attempt on a run that would only be refused upstream.
  */
-export type CodingAgentErrorKind = "disabled" | "not_ready" | "busy" | "invalid" | "not_found" | "limited";
+export type CodingAgentErrorKind = "disabled" | "not_ready" | "busy" | "invalid" | "not_found" | "limited" | typeof MACHINES_OFF_KIND;
 
 /**
  * Thrown by startRun/stopRun; the routes map `kind` to a status code.
@@ -3556,10 +3558,14 @@ const machineSettingsTurn = processStore<{ chain: Promise<unknown> }>("coding-ag
  * in ONE config write after the placement was checked: a placement refused (a
  * machine removed meanwhile, a list that could not be read) leaves the switch
  * as it was. Each call reads, checks and writes in its turn, so two edits of
- * different roles never write back the other's stale half.
+ * different roles never write back the other's stale half. A placement alone
+ * is refused `machines_off` while the switch is off — read in that turn, so an
+ * owner's switch-off that came first is never written over by a placement the
+ * route let through before it.
  */
 export function setMachineSettings(input: { enabled?: unknown; placement?: unknown }): Promise<{ enabled?: boolean; placement?: RolePlacement }> {
   const work = async () => {
+    if ("placement" in input && !("enabled" in input) && !(await getMachinesEnabled())) throw new CodingAgentError(MACHINES_OFF_KIND, MACHINES_OFF_REFUSAL);
     const entries: Record<string, unknown> = {};
     const saved: { enabled?: boolean; placement?: RolePlacement } = {};
     if ("enabled" in input) {

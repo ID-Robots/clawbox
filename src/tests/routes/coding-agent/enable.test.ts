@@ -765,6 +765,17 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
     expect(configSetMany).not.toHaveBeenCalled();
   });
 
+  it("refuses a placement alone 409 machines_off when Remote machines went off between the route's check and its write", async () => {
+    // On for the route's check; off by the write (the owner's switch-off, queued first).
+    let reads = 0;
+    vi.mocked(configGet).mockImplementation(async (key: string) =>
+      key === "coding_agent_machines_enabled" ? ++reads === 1 : key === "clawai_plan_tier" ? "flash" : undefined);
+    const res = await POST(request({ cookie: ownerCookie(), body: { rolePlacement: { worker: "build-pc" } } }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ kind: "machines_off", error: expect.stringMatching(/Settings -> Coding Agent/) });
+    expect(configSetMany).not.toHaveBeenCalled();
+  });
+
   it("refuses a Remote machines switch that is not true or false, before any setting in the same body is written", async () => {
     for (const machinesEnabled of [null, "true", 1]) {
       const res = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled, effort: "high" } }));
