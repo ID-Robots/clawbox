@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import { IDLE_MEMORY_RUN, settledMemoryRun } from "@/tests/helpers/memory-run-state";
 import { processStartKey } from "@/lib/process-identity";
@@ -2802,6 +2803,58 @@ describe("a rebuild for an embedder the box itself just wrote", () => {
     const started = await startMemoryIndex("full", "manual");
     expect(started).toMatchObject({ accepted: false, declined: "disabled" });
     await expect(fs.access(argv)).rejects.toThrow();
+  });
+
+  /** The agent database with `chunks` rows in its memory index, where the pass would look. */
+  async function agentIndexWith(chunks: number): Promise<void> {
+    const db = path.join(tmpDir, "agent-index.sqlite");
+    const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+    const handle = new DatabaseSync(db);
+    handle.exec("CREATE TABLE memory_index_chunks (id TEXT PRIMARY KEY)");
+    for (let i = 0; i < chunks; i += 1) handle.prepare("INSERT INTO memory_index_chunks VALUES (?)").run(`c${i}`);
+    handle.close();
+    process.env.CLAWKEEP_MEMORY_AGENT_DB = db;
+  }
+
+  it("leaves a new embedder over an index that holds nothing to the running gateway, and stops nothing (TASK-3710)", async () => {
+    // A new box right after setup: the cloud defaults move the embedder, and
+    // the offline pass stopped the gateway just as the first chat was sent.
+    shard.enabled = false;
+    const argv = await withIndexer();
+    await agentIndexWith(0);
+    const { startMemoryIndex } = await lib();
+    const ops = await import("@/lib/openclaw-auth-ops");
+    vi.mocked(ops.stopOpenclawGatewayForOffline).mockClear();
+    vi.mocked(ops.openclawGatewayRuns).mockResolvedValue(true);
+    try {
+      const started = await startMemoryIndex("full", "manual", { embedderChanged: true });
+      expect(started).toMatchObject({ accepted: false, declined: "gateway_indexes" });
+      expect(vi.mocked(ops.stopOpenclawGatewayForOffline)).not.toHaveBeenCalled();
+      await expect(fs.access(argv)).rejects.toThrow();
+    } finally {
+      vi.mocked(ops.openclawGatewayRuns).mockResolvedValue(false);
+      delete process.env.CLAWKEEP_MEMORY_AGENT_DB;
+    }
+  });
+
+  it("still rebuilds offline for a new embedder when the index holds chunks", async () => {
+    shard.enabled = false;
+    const argv = await withIndexer();
+    await agentIndexWith(3);
+    const { startMemoryIndex } = await lib();
+    const ops = await import("@/lib/openclaw-auth-ops");
+    vi.mocked(ops.stopOpenclawGatewayForOffline).mockClear();
+    vi.mocked(ops.openclawGatewayRuns).mockResolvedValue(true);
+    try {
+      expect((await startMemoryIndex("full", "manual", { embedderChanged: true })).accepted).toBe(true);
+      expect((await settledMemoryRun(tmpDir)).status).toBe("succeeded");
+      expect(vi.mocked(ops.stopOpenclawGatewayForOffline)).toHaveBeenCalledTimes(1);
+      const runs = (await fs.readFile(argv, "utf8")).trim().split("\n").filter((line) => line.startsWith("memory index"));
+      expect(runs).toEqual(["memory index --agent main --force"]);
+    } finally {
+      vi.mocked(ops.openclawGatewayRuns).mockResolvedValue(false);
+      delete process.env.CLAWKEEP_MEMORY_AGENT_DB;
+    }
   });
 });
 
