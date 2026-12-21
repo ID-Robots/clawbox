@@ -333,8 +333,10 @@ function filterClientFrame(state, frame) {
   const params = isRecord(frame.params) ? frame.params : {};
   const keyParam = KEYED_METHODS[method];
   // An agent role is the owner's alone, as the chat offers it: no user's
-  // chat reaches one, by a key on its agent or by naming it.
-  if ((keyParam && typeof params[keyParam] === "string" && isRoleAgent(agentIdOfKey(params[keyParam].trim()))) || isRoleAgent(params.agentId)) {
+  // chat reaches one, by a key on its agent (read case-blind, as the user's
+  // own keys are) or by naming it.
+  const roleKey = keyParam && typeof params[keyParam] === "string" && isRoleAgent(agentIdOfKey(params[keyParam].trim().toLowerCase()));
+  if (roleKey || (params.agentId !== undefined && (typeof params.agentId !== "string" || isRoleAgent(params.agentId)))) {
     return { toClient: refusalFrame(id, "Agent roles are only for the owner of this ClawBox.") };
   }
   let forwarded = frame;

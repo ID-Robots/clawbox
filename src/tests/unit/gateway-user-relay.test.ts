@@ -124,6 +124,8 @@ describe("requests from a user's chat", () => {
   it.each([
     ["chat.send", { sessionKey: `agent:${ROLE_AGENT}:clawbox-user-alice`, message: "hi", idempotencyKey: "k" }],
     ["chat.send", { sessionKey: `agent:${ROLE_AGENT.toUpperCase()}:clawbox-utab-0123456789ab-alice`, message: "hi" }],
+    ["chat.send", { sessionKey: `AGENT:${ROLE_AGENT}:clawbox-user-alice`, message: "hi" }],
+    ["chat.send", { sessionKey: ALICE_MAIN, message: "hi", agentId: [ROLE_AGENT] }],
     ["chat.history", { sessionKey: `agent:${ROLE_AGENT}:clawbox-utab-0123456789ab-alice` }],
     ["sessions.reset", { key: `agent:${ROLE_AGENT}:clawbox-user-alice` }],
     ["chat.send", { sessionKey: ALICE_MAIN, message: "hi", agentId: ROLE_AGENT }],
