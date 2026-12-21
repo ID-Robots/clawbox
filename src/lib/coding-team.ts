@@ -96,7 +96,7 @@ import {
   MAX_WAIT_MS,
   noteTeamMessageSent,
   OwnerStoppedTeamError,
-  projectScopeFor,
+  proofProjectFor,
   queueRunMessage,
   readTokenBreakdown,
   resolveWorkingDirectory,
@@ -4930,7 +4930,7 @@ async function teamProofSections(board: TeamBoard): Promise<string[]> {
   try {
     const runIds = board.tasks.filter((t) => t.status === "complete" && t.assigned_to).map((t) => t.assigned_to as string);
     if (!runIds.length) return [];
-    const project = await projectScopeFor({ projectId: board.projectId ?? null, directory: board.copyOf ?? board.directory }).catch(() => null);
+    const project = await proofProjectFor({ projectId: board.projectId ?? null, directory: board.copyOf ?? board.directory }).catch(() => null);
     return await publicProofSections(runIds, project);
   } catch {
     // A pull request without its proof blocks is still the team's pull request.

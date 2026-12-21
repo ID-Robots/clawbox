@@ -22,7 +22,9 @@ export const dynamic = "force-dynamic";
  *        on each, the effort levels, the retention modes, the parallel-run
  *        range — so a caller can offer the owner valid options. `?project=`
  *        adds that project's finish steps (`projectFinishSteps`): detected in
- *        its folder, with the owner's edits and custom steps.
+ *        its folder, with the owner's edits and custom steps — and its proof
+ *        pack (`projectProofPack`), `&kind=codeProject|folder` naming which of
+ *        two projects of that name (`kind` in a `projectProofPack` write too).
  * POST { <any subset of the settable fields> } → validated WHOLE (400
  *        `owner_setting` too for a finish step's COMMAND from anyone but the
  *        owner's browser session — the assistant may switch steps off and on;
@@ -62,9 +64,9 @@ async function admit(request: Request): Promise<NextResponse | null> {
 export async function GET(request: Request) {
   const refused = await admit(request);
   if (refused) return refused;
-  const project = new URL(request.url).searchParams.get("project");
+  const query = new URL(request.url).searchParams;
   try {
-    return NextResponse.json(await readCodingSettings(project));
+    return NextResponse.json(await readCodingSettings(query.get("project"), query.get("kind")));
   } catch (err) {
     if (err instanceof CodingAgentError) {
       return NextResponse.json({ error: err.message, kind: err.kind }, { status: httpStatusForCodingError(err.kind) });

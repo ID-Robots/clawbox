@@ -8,8 +8,9 @@
  * touched, and the project's own proof command with its time limit.
  *
  * Read and written through the coding settings door
- * (/setup-api/coding-agent/settings, `?project=` and `projectProofPack`),
- * where every other coding setting lives. Folded to one line and read only
+ * (/setup-api/coding-agent/settings, `?project=&kind=` and `projectProofPack`),
+ * where every other coding setting lives. The kind goes with the name: a code
+ * project and a folder project can have the same one, and settings of their own. Folded to one line and read only
  * when unfolded. The choices are buttons; the command and its time limit take
  * fields only after the owner taps Change (coding-agent-no-inputs.test.tsx
  * names that exception).
@@ -46,7 +47,7 @@ function num(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
-export default function CodingProjectProofPackCard({ project }: { project: string }) {
+export default function CodingProjectProofPackCard({ project, kind }: { project: string; kind: "codeProject" | "folder" }) {
   const tr = useTr();
   const [view, setView] = useState<View | null>(null);
   const [busy, setBusy] = useState(false);
@@ -74,7 +75,7 @@ export default function CodingProjectProofPackCard({ project }: { project: strin
   const load = useCallback(async () => {
     const mine = ++scope.current;
     try {
-      const res = await fetch(`${SETTINGS}?project=${encodeURIComponent(project)}`, { cache: "no-store" });
+      const res = await fetch(`${SETTINGS}?project=${encodeURIComponent(project)}&kind=${kind}`, { cache: "no-store" });
       if (mine !== scope.current) return;
       // A second ClawBox user has no say in the owner's coding settings.
       if (res.status === 403) { setHidden(true); return; }
@@ -88,7 +89,7 @@ export default function CodingProjectProofPackCard({ project }: { project: strin
     } catch {
       if (mine === scope.current) setError(tr("codingAgent.projectProof.loadFailed", "Could not read this project's proof pack settings."));
     }
-  }, [project, tr]);
+  }, [project, kind, tr]);
 
   const save = async (change: Record<string, unknown>): Promise<boolean> => {
     setBusy(true);
@@ -97,7 +98,7 @@ export default function CodingProjectProofPackCard({ project }: { project: strin
       const res = await fetch(SETTINGS, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectProofPack: { project, ...change } }),
+        body: JSON.stringify({ projectProofPack: { project, kind, ...change } }),
       });
       const data = await res.json().catch(() => null) as { error?: unknown; settings?: unknown } | null;
       if (!res.ok || !take(data?.settings)) {

@@ -6,7 +6,7 @@
  *
  * THE STORE is the box's config.json, beside the project's finish steps
  * (./coding-finish-steps-run.ts): `coding_agent_project_proof_pack` keyed by
- * the same project scope, holding only what differs from the defaults — a
+ * the project's kind and name (ProofProject), holding only what differs from the defaults — a
  * project nobody touched has no row, and gets the safe summary on its pull
  * requests, screenshots on, and no proof command.
  *
@@ -81,18 +81,46 @@ const MAX_PACK_BYTES = 2 * 1024 * 1024;
 
 // ─── The store ───────────────────────────────────────────────────────────────
 
+/**
+ * Which project a pack's settings belong to. A code project's id and a folder
+ * project's name can be the same word, so the kind is part of the row's key —
+ * `code:<id>`, `folder:<name>` — or one project's proof command would run in
+ * the other's folder (coding-agent.ts proofProjectFor says which a run is).
+ */
+export interface ProofProject {
+  kind: "codeProject" | "folder";
+  name: string;
+  /**
+   * A project of the other kind has this name too. A row under the bare name,
+   * written before the kind was kept, is then neither's: both projects read
+   * it, and nothing says which it was meant for.
+   */
+  shared: boolean;
+}
+
+/** A row's key: the kind before the name. A bare name is a row from before the kind was kept. */
+function rowKey(project: ProofProject): string {
+  return `${project.kind === "codeProject" ? "code" : "folder"}:${project.name}`;
+}
+
 function storedMap(raw: unknown): Record<string, unknown> {
   const map = Object.create(null) as Record<string, unknown>;
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (isProjectScope(k)) map[k] = v;
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (isProjectScope(k.replace(/^(code|folder):/, ""))) map[k] = v;
   }
   return map;
 }
 
+/** A project's row: its own, else the bare name's while no project of the other kind has that name. */
+function rowOf(map: Record<string, unknown>, project: ProofProject): unknown {
+  if (rowKey(project) in map) return map[rowKey(project)];
+  return project.shared ? undefined : map[project.name];
+}
+
 /** One project's settings; the defaults for a project nobody touched, or no project at all. */
-export async function readProjectProofPack(project: string | null): Promise<ProjectProofPack> {
-  if (!project || !isProjectScope(project)) return parseProjectProofPack(null);
-  return parseProjectProofPack(storedMap(await configGet(PROJECT_PROOF_PACK_KEY))[project]);
+export async function readProjectProofPack(project: ProofProject | null): Promise<ProjectProofPack> {
+  if (!project || !isProjectScope(project.name)) return parseProjectProofPack(null);
+  return parseProjectProofPack(rowOf(storedMap(await configGet(PROJECT_PROOF_PACK_KEY)), project));
 }
 
 /** One write at a time: a read-modify-write across an await is not a write. */
@@ -103,17 +131,19 @@ let writing: Promise<unknown> = Promise.resolve();
  * and store the answer. `recheck` sees the settings as stored, inside this
  * write, and throws to refuse it: an owner's change queued before is honoured.
  */
-export function setProjectProofPack(project: string, patch: ProjectProofPackPatch, recheck?: (stored: ProjectProofPack) => void): Promise<ProjectProofPack> {
+export function setProjectProofPack(project: ProofProject, patch: ProjectProofPackPatch, recheck?: (stored: ProjectProofPack) => void): Promise<ProjectProofPack> {
   const mine = writing.then(async () => {
-    if (!isProjectScope(project)) throw new TypeError("That is not a project name.");
+    if (!isProjectScope(project.name)) throw new TypeError("That is not a project name.");
     const map = storedMap(await configGet(PROJECT_PROOF_PACK_KEY));
-    const stored = parseProjectProofPack(map[project]);
+    const stored = parseProjectProofPack(rowOf(map, project));
     recheck?.(stored);
     const next = applyProjectProofPackPatch(stored, patch);
     // Only what differs from the defaults is a row: a project put back as it was has none.
+    // Under its own key from now on: the bare name's row, if it was this project's, is in `next`.
     const row = projectProofPackRow(next);
-    if (row) map[project] = row;
-    else delete map[project];
+    delete map[project.name];
+    if (row) map[rowKey(project)] = row;
+    else delete map[rowKey(project)];
     await configSet(PROJECT_PROOF_PACK_KEY, { ...map });
     return next;
   });
@@ -122,11 +152,12 @@ export function setProjectProofPack(project: string, patch: ProjectProofPackPatc
 }
 
 /** A removed project's row goes with it. */
-export function deleteProjectProofPack(project: string): Promise<void> {
+export function deleteProjectProofPack(project: ProofProject): Promise<void> {
   const mine = writing.then(async () => {
     const map = storedMap(await configGet(PROJECT_PROOF_PACK_KEY));
-    if (!(project in map)) return;
-    delete map[project];
+    const keys = [rowKey(project), ...(project.shared ? [] : [project.name])].filter((k) => k in map);
+    if (keys.length === 0) return;
+    for (const k of keys) delete map[k];
     await configSet(PROJECT_PROOF_PACK_KEY, { ...map });
   });
   writing = mine.catch(() => undefined);
@@ -455,8 +486,8 @@ export interface CollectProofPackOptions {
   /** The box is done with this pack (see ProofPack.complete); else `reason` says why not. */
   complete: boolean;
   reason?: string | null;
-  /** The project scope its settings are read under. */
-  project: string | null;
+  /** The project its settings are read under (coding-agent.ts proofProjectFor). */
+  project: ProofProject | null;
   /** Decided by the runner where a section does not apply to this run; absent: read from the record. */
   finishSteps?: ProofAbsent | null;
   acceptance?: ProofAbsent | null;
@@ -550,7 +581,7 @@ export async function collectProofPack(run: ProofPackRun, opts: CollectProofPack
  * GitHub (redactForGitHub, quoted values too): one section per run that has a
  * pack, none under `none`. Never throws.
  */
-export async function publicProofSections(runIds: readonly string[], project: string | null): Promise<string[]> {
+export async function publicProofSections(runIds: readonly string[], project: ProofProject | null): Promise<string[]> {
   try {
     const { publish } = await readProjectProofPack(project);
     if (publish === "none") return [];

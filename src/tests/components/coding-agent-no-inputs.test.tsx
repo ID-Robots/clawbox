@@ -178,8 +178,8 @@ function stubBox() {
       if ((q.get("file") ?? "").endsWith("report.md")) return new Response("# Result\n\nThe toggle works.", { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
       return json({ error: "There is no such artifact.", kind: "not_found" }, 404);
     }
-    if (url === "/setup-api/coding-agent/settings?project=site") {
-      return json({ projectProofPack: { project: "site", publish: "summary", screens: true, command: null, timeoutSec: 300, publishModes: ["summary", "detailed", "none"], minTimeoutSec: 10, maxTimeoutSec: 900, maxCommandChars: 300 } });
+    if (url === "/setup-api/coding-agent/settings?project=site&kind=codeProject") {
+      return json({ projectProofPack: { project: "site", kind: "codeProject", publish: "summary", screens: true, command: null, timeoutSec: 300, publishModes: ["summary", "detailed", "none"], minTimeoutSec: 10, maxTimeoutSec: 900, maxCommandChars: 300 } });
     }
     if (url === "/setup-api/users/me") return json({ user: null });
     if (init?.method && init.method !== "GET") return json({ ok: true });

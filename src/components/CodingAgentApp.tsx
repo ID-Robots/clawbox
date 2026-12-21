@@ -3945,7 +3945,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
               {/* What the box keeps of every finished run here and what a
                   pull request carries of it (src/lib/coding-proof-pack.ts).
                   Folded, and read only when unfolded. */}
-              <CodingProjectProofPackCard key={`proof-${p.folder}`} project={p.folder} />
+              <CodingProjectProofPackCard key={`proof-${p.kind}-${p.folder}`} project={p.folder} kind={p.kind} />
               {/* The repositories this project's runs get a copy of each of
                   (TASK-2757, src/lib/project-folders.ts): its own folder, and
                   any other project folder added here. Folder projects only. */}

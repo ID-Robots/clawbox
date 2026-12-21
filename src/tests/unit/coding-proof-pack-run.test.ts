@@ -60,9 +60,13 @@ import {
   setProjectProofPack,
   writeProofPack,
   type ProofPackRun,
+  type ProofProject,
 } from "@/lib/coding-proof-pack-run";
 
 const RUN = "run-proof001";
+/** The folder project most tests are about; no code project has its name. */
+const SITE: ProofProject = { kind: "folder", name: "site", shared: false };
+const DEFAULTS = { publish: "summary", screens: true, command: null, timeoutSec: 300 };
 let base: string;
 
 /** Runs the command as it is: the sandbox is not what is under test. */
@@ -89,25 +93,47 @@ afterEach(() => {
 
 describe("the store", () => {
   it("answers the defaults for a project nobody touched, and for no project", async () => {
-    expect(await readProjectProofPack("site")).toEqual({ publish: "summary", screens: true, command: null, timeoutSec: 300 });
-    expect(await readProjectProofPack(null)).toEqual({ publish: "summary", screens: true, command: null, timeoutSec: 300 });
+    expect(await readProjectProofPack(SITE)).toEqual(DEFAULTS);
+    expect(await readProjectProofPack(null)).toEqual(DEFAULTS);
   });
 
   it("keeps only what differs from the defaults, keyed by project, and drops the row put back", async () => {
-    await setProjectProofPack("site", { command: "make proof", publish: "detailed" });
-    await setProjectProofPack("other", { screens: false });
-    expect(config.get(PROJECT_PROOF_PACK_KEY)).toEqual({ site: { command: "make proof", publish: "detailed" }, other: { screens: false } });
-    expect(await readProjectProofPack("site")).toEqual({ publish: "detailed", screens: true, command: "make proof", timeoutSec: 300 });
-    await setProjectProofPack("site", { command: null, publish: "summary" });
-    expect(config.get(PROJECT_PROOF_PACK_KEY)).toEqual({ other: { screens: false } });
-    await deleteProjectProofPack("other");
+    const other: ProofProject = { kind: "codeProject", name: "other", shared: false };
+    await setProjectProofPack(SITE, { command: "make proof", publish: "detailed" });
+    await setProjectProofPack(other, { screens: false });
+    expect(config.get(PROJECT_PROOF_PACK_KEY)).toEqual({ "folder:site": { command: "make proof", publish: "detailed" }, "code:other": { screens: false } });
+    expect(await readProjectProofPack(SITE)).toEqual({ publish: "detailed", screens: true, command: "make proof", timeoutSec: 300 });
+    await setProjectProofPack(SITE, { command: null, publish: "summary" });
+    expect(config.get(PROJECT_PROOF_PACK_KEY)).toEqual({ "code:other": { screens: false } });
+    await deleteProjectProofPack(other);
     expect(config.get(PROJECT_PROOF_PACK_KEY)).toEqual({});
+  });
+
+  it("keeps a code project's settings and a folder project's of the same name apart (CodeRabbit 5008677408)", async () => {
+    const code: ProofProject = { kind: "codeProject", name: "site", shared: true };
+    const folder: ProofProject = { kind: "folder", name: "site", shared: true };
+    await setProjectProofPack(code, { command: "make proof", publish: "detailed" });
+    expect(await readProjectProofPack(folder)).toEqual(DEFAULTS);
+    await setProjectProofPack(folder, { screens: false, publish: "none" });
+    expect(await readProjectProofPack(code)).toEqual({ publish: "detailed", screens: true, command: "make proof", timeoutSec: 300 });
+    expect(await readProjectProofPack(folder)).toEqual({ publish: "none", screens: false, command: null, timeoutSec: 300 });
+  });
+
+  it("reads a row from before the kind was kept as its project's while no project of the other kind has the name, and as nobody's once one does", async () => {
+    config.set(PROJECT_PROOF_PACK_KEY, { site: { command: "make proof" } });
+    const alone: ProofProject = { kind: "codeProject", name: "site", shared: false };
+    expect((await readProjectProofPack(alone)).command).toBe("make proof");
+    expect((await readProjectProofPack({ ...alone, shared: true })).command).toBeNull();
+    expect((await readProjectProofPack({ kind: "folder", name: "site", shared: true })).command).toBeNull();
+    // Written once, it is under the project's own key, and the bare one is gone.
+    await setProjectProofPack(alone, { screens: false });
+    expect(config.get(PROJECT_PROOF_PACK_KEY)).toEqual({ "code:site": { command: "make proof", screens: false } });
   });
 
   it("never hands a refused command to a shell, however it got into the file", async () => {
     config.set(PROJECT_PROOF_PACK_KEY, { site: { command: "pkill -f next-server", timeoutSec: 99999 }, "../x": { command: "make" } });
-    expect(await readProjectProofPack("site")).toEqual({ publish: "summary", screens: true, command: null, timeoutSec: 300 });
-    await expect(setProjectProofPack("../x", { screens: false })).rejects.toThrow();
+    expect(await readProjectProofPack(SITE)).toEqual(DEFAULTS);
+    await expect(setProjectProofPack({ ...SITE, name: "../x" }, { screens: false })).rejects.toThrow();
   });
 });
 
@@ -305,7 +331,7 @@ describe("collectProofPack, the writer and the reader", () => {
     ({ sandbox, scrub: keep, previewScript: "scripts/clawbox-preview.mjs", captureScreens: capture ?? null });
 
   it("marks what the project did not set as not applicable, and a screenshot the box cannot take as missing", async () => {
-    const pack = await collectProofPack(run, { complete: true, project: "site", heavy: heavy() });
+    const pack = await collectProofPack(run, { complete: true, project: SITE, heavy: heavy() });
     expect(pack.diff).toMatchObject({ status: "present", totals: { files: 1, added: 1, removed: 1, commits: 1 } });
     expect(pack.finishSteps).toMatchObject({ status: "missing", reason: expect.any(String) });
     expect(pack.acceptance).toMatchObject({ status: "not_applicable", reason: expect.any(String) });
@@ -316,7 +342,7 @@ describe("collectProofPack, the writer and the reader", () => {
   it("runs the project's command once and asks the screenshot taker for the changed pages", async () => {
     config.set(PROJECT_PROOF_PACK_KEY, { site: { command: "echo proved" } });
     const capture = vi.fn(async (req: { changedFiles: string[] }) => ({ shots: [{ name: "shot-1.png", page: `/${req.changedFiles[0]}`, viewport: "1280x800" }], reason: null }));
-    const pack = await collectProofPack(run, { complete: true, project: "site", heavy: heavy(capture) });
+    const pack = await collectProofPack(run, { complete: true, project: SITE, heavy: heavy(capture) });
     expect(pack.custom).toMatchObject({ status: "present", command: "echo proved", exitCode: 0, output: "proved" });
     expect(capture).toHaveBeenCalledTimes(1);
     expect(capture.mock.calls[0][0]).toMatchObject({ runId: RUN, directory: repo, changedFiles: ["index.html"] });
@@ -335,7 +361,7 @@ describe("collectProofPack, the writer and the reader", () => {
         called();
         return new Promise<never>(() => undefined);
       });
-      const packing = collectProofPack(run, { complete: true, project: "site", heavy: heavy(capture) });
+      const packing = collectProofPack(run, { complete: true, project: SITE, heavy: heavy(capture) });
       await reached;
       await vi.advanceTimersByTimeAsync(PROOF_SCREENS_DEADLINE_MS + 15_000);
       expect((await packing).screens).toEqual({ status: "present", shots: [shot], reason: "the screenshots were not finished within 3 minutes" });
@@ -346,7 +372,7 @@ describe("collectProofPack, the writer and the reader", () => {
 
   it("takes neither when this write does not, and says why", async () => {
     config.set(PROJECT_PROOF_PACK_KEY, { site: { command: "echo proved" } });
-    const pack = await collectProofPack(run, { complete: false, reason: "chain going", project: "site", heavy: { status: "missing", reason: "not taken yet" } });
+    const pack = await collectProofPack(run, { complete: false, reason: "chain going", project: SITE, heavy: { status: "missing", reason: "not taken yet" } });
     expect(pack).toMatchObject({ complete: false, reason: "chain going" });
     expect(pack.custom).toMatchObject({ status: "missing", reason: "not taken yet" });
     expect(pack.screens).toMatchObject({ status: "missing", reason: "not taken yet" });
@@ -354,20 +380,20 @@ describe("collectProofPack, the writer and the reader", () => {
 
   it("respects the project's switch, and a change with no page in it", async () => {
     config.set(PROJECT_PROOF_PACK_KEY, { site: { screens: false } });
-    expect((await collectProofPack(run, { complete: true, project: "site", heavy: heavy() })).screens).toMatchObject({ status: "not_applicable", reason: expect.stringContaining("switched off") });
+    expect((await collectProofPack(run, { complete: true, project: SITE, heavy: heavy() })).screens).toMatchObject({ status: "not_applicable", reason: expect.stringContaining("switched off") });
     config.clear();
     fs.writeFileSync(path.join(repo, "lib.py"), "x = 1\n");
     git(repo, "add", "-A");
     git(repo, "commit", "--quiet", "-m", "python");
     const libOnly = { ...run, headAtStart: git(repo, "rev-parse", "--short", "HEAD~1") };
-    expect((await collectProofPack(libOnly, { complete: true, project: "site", heavy: heavy() })).screens).toMatchObject({ status: "not_applicable", reason: "no file the run changed shows on a screen" });
+    expect((await collectProofPack(libOnly, { complete: true, project: SITE, heavy: heavy() })).screens).toMatchObject({ status: "not_applicable", reason: "no file the run changed shows on a screen" });
   });
 
   it("writes both files over whatever the run left there, and reads the pack back", async () => {
     const dir = path.join(evidence.root, RUN);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, PROOF_PACK_FILE), "{\"the agent\": \"wrote this\"}");
-    const pack = await collectProofPack(run, { complete: true, project: "site", heavy: heavy() });
+    const pack = await collectProofPack(run, { complete: true, project: SITE, heavy: heavy() });
     expect(writeProofPack(pack)).toBe(true);
     expect(readProofPack(RUN)).toEqual(pack);
     expect(fs.readFileSync(path.join(dir, PROOF_PACK_MD_FILE), "utf-8")).toContain(`# Proof pack — ${RUN}`);
@@ -378,13 +404,13 @@ describe("collectProofPack, the writer and the reader", () => {
   it("reads back, shows and publishes only the box's own copy: a pack in the evidence folder is an export the run can write (CodeRabbit 4990274480)", async () => {
     const dir = path.join(evidence.root, RUN);
     fs.mkdirSync(dir, { recursive: true });
-    const pack = await collectProofPack(run, { complete: true, project: "site", heavy: heavy() });
+    const pack = await collectProofPack(run, { complete: true, project: SITE, heavy: heavy() });
     const forged: ProofPack = { ...pack, diff: { ...pack.diff, totals: { ...pack.diff.totals, files: 99 } } };
     // A pack the run wrote itself, before the box wrote one: not the box's.
     fs.writeFileSync(path.join(dir, PROOF_PACK_FILE), JSON.stringify(forged));
     expect(readProofPack(RUN)).toBeNull();
     expect(proofPackView({ id: RUN, status: "completed" })).toEqual({ complete: false, reason: NO_PROOF_PACK_REASON });
-    expect(await publicProofSections([RUN], "site")).toEqual([]);
+    expect(await publicProofSections([RUN], SITE)).toEqual([]);
     // The box's write: its own copy beside the run records, and the export.
     expect(writeProofPack(pack)).toBe(true);
     expect(fs.readdirSync(evidence.packs)).toEqual([`${RUN}.json`]);
@@ -392,7 +418,7 @@ describe("collectProofPack, the writer and the reader", () => {
     // The run overwrites the export after the box: what is read and published is still the box's.
     fs.writeFileSync(path.join(dir, PROOF_PACK_FILE), JSON.stringify(forged));
     expect(readProofPack(RUN)).toEqual(pack);
-    const [summary] = await publicProofSections([RUN], "site");
+    const [summary] = await publicProofSections([RUN], SITE);
     expect(summary).toContain("- Diff: 1 file changed, +1 −1, 1 commit");
     expect(summary).not.toContain("99 files");
   });
@@ -402,7 +428,7 @@ describe("collectProofPack, the writer and the reader", () => {
     fs.mkdirSync(dir, { recursive: true });
     const victim = path.join(base, "config.json");
     fs.writeFileSync(victim, "{\"the owner's\": true}");
-    const pack = await collectProofPack(run, { complete: true, project: "site", heavy: heavy() });
+    const pack = await collectProofPack(run, { complete: true, project: SITE, heavy: heavy() });
     // The writer's temporary names known in advance, and a link planted at each in the evidence folder.
     const suffix = Buffer.alloc(8, 0xab);
     vi.mocked(randomBytes).mockReturnValue(suffix as never);
@@ -419,7 +445,7 @@ describe("collectProofPack, the writer and the reader", () => {
   });
 
   it("leaves no temporary file behind when a write fails after its file was created (disk full)", async () => {
-    const pack = await collectProofPack(run, { complete: true, project: "site", heavy: heavy() });
+    const pack = await collectProofPack(run, { complete: true, project: SITE, heavy: heavy() });
     const real = fs.writeFileSync;
     const full = vi.spyOn(fs, "writeFileSync").mockImplementation(((file: unknown, ...rest: unknown[]) => {
       if (typeof file === "number") throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
@@ -438,17 +464,17 @@ describe("collectProofPack, the writer and the reader", () => {
     expect(proofPackView({ id: RUN, status: "running" })).toBeNull();
     expect(proofPackView({ id: RUN, status: "finishing" })).toBeNull();
     expect(proofPackView({ id: RUN, status: "completed" })).toEqual({ complete: false, reason: NO_PROOF_PACK_REASON });
-    writeProofPack(await collectProofPack(run, { complete: true, project: "site", heavy: heavy() }));
+    writeProofPack(await collectProofPack(run, { complete: true, project: SITE, heavy: heavy() }));
     expect((proofPackView({ id: RUN, status: "completed" }) as ProofPack).runId).toBe(RUN);
   });
 
   it("gives a pull request the public part as the project publishes it", async () => {
-    writeProofPack(await collectProofPack(run, { complete: true, project: "site", heavy: heavy() }));
-    const [summary] = await publicProofSections([RUN, "run-nopack00"], "site");
+    writeProofPack(await collectProofPack(run, { complete: true, project: SITE, heavy: heavy() }));
+    const [summary] = await publicProofSections([RUN, "run-nopack00"], SITE);
     expect(summary).toContain(`\`${RUN}\``);
     expect(summary).toContain("- Diff: 1 file changed, +1 −1, 1 commit");
     expect(summary).not.toContain("index.html");
     config.set(PROJECT_PROOF_PACK_KEY, { site: { publish: "none" } });
-    expect(await publicProofSections([RUN], "site")).toEqual([]);
+    expect(await publicProofSections([RUN], SITE)).toEqual([]);
   });
 });

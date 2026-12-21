@@ -460,7 +460,7 @@ import { acceptanceDraftPath, addCheckCheckout, addCheckCopy, askAcceptanceRound
 import { failedSteps, FINISH_STEP_PENDING_REASON, finishStepsRecord, parseFinishStepsRecord, type FinishStepOutcome, type FinishStepPlan, type FinishStepsRecord } from "@/lib/coding-finish-steps";
 import { FINISH_STEPS_CONFIG_KEY, MAX_FINISH_ROUNDS, projectFinishStepsPlan, readFinishStepsSwitch, runFinishSteps, takeFinishRound } from "@/lib/coding-finish-steps-run";
 import { withProofSection, type ProofAbsent } from "@/lib/coding-proof-pack";
-import { collectProofPack, publicProofSections, readProjectProofPack, readProofPack, writeProofPack, type CaptureScreens, type ProofPackHeavy } from "@/lib/coding-proof-pack-run";
+import { collectProofPack, publicProofSections, readProjectProofPack, readProofPack, writeProofPack, type CaptureScreens, type ProofPackHeavy, type ProofProject } from "@/lib/coding-proof-pack-run";
 import { captureProofScreens } from "@/lib/coding-proof-screens";
 import { commitRunWork, headCommitShort, lastCommit, type LastCommit, newestCommitSince } from "@/lib/coding-git";
 import { healWorktreePaths } from "@/lib/coding-worktree-heal";
@@ -8511,6 +8511,23 @@ export async function projectScopeFor(run: Pick<CodingRun, "projectId" | "direct
 }
 
 /**
+ * WHICH project a run's proof pack settings are read under: projectScopeFor's
+ * name with the kind it names. A code project's id and a folder project's name
+ * can be the same word, and the two must never share a proof command or what
+ * their pull requests publish. `shared`: the other kind has that name too.
+ */
+export async function proofProjectFor(run: Pick<CodingRun, "projectId" | "directory">): Promise<ProofProject | null> {
+  const name = await projectScopeFor(run);
+  return name ? proofProjectNamed(typeof run.projectId === "string" && run.projectId ? "codeProject" : "folder", name) : null;
+}
+
+/** A project's proof pack identity by its kind and name: `shared` looks for a project of the other kind of that name. */
+export async function proofProjectNamed(kind: ProofProject["kind"], name: string): Promise<ProofProject> {
+  const other = kind === "codeProject" ? path.join(await getDefaultDirectory(), name) : projectPath(name);
+  return { kind, name, shared: await fs.promises.stat(other).then((s) => s.isDirectory(), () => false) };
+}
+
+/**
  * The plaintext an in-flight run holds, keyed by run id.
  *
  * IN MEMORY, never on the record and never persisted: the run record goes to
@@ -11155,7 +11172,7 @@ async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reas
     const pack = await collectProofPack(run, {
       complete: opts.complete,
       reason: opts.reason ?? null,
-      project: await projectScopeFor(run).catch(() => null),
+      project: await proofProjectFor(run).catch(() => null),
       finishSteps: await proofFinishStepsAbsent(run, opts.ended),
       acceptance: checker ? { status: "not_applicable", reason: `an acceptance checker's answer is on the run it checked (${run.acceptanceOf})` } : null,
       diff: checker || run.readOnly ? { status: "not_applicable", reason: checker ? "an acceptance checker changes nothing" : "a read-only run changes nothing" } : null,
@@ -11250,7 +11267,7 @@ async function refreshPrProof(origin: CodingRun): Promise<void> {
     const section = await publicProofFor(run);
     // No section is "take the block out" only under `none`: a pack or setting that
     // could not be read this time leaves the block the pull request has.
-    if (section === null && (await readProjectProofPack(await projectScopeFor(run).catch(() => null))).publish !== "none") return;
+    if (section === null && (await readProjectProofPack(await proofProjectFor(run).catch(() => null))).publish !== "none") return;
     for (const { directory, number } of targets) {
       try {
         const updated = await updatePullRequestBody({ directory, number, rewrite: (body) => withProofSection(body, section) });
@@ -11891,7 +11908,7 @@ function prBody(origin: CodingRun, last: CodingRun, taskMode: PrBodyTaskMode, pr
 
 /** The public part of a run's proof pack as its project publishes it, ready for GitHub; null for none. */
 async function publicProofFor(run: CodingRun): Promise<string | null> {
-  const [section] = await publicProofSections([run.id], await projectScopeFor(run).catch(() => null));
+  const [section] = await publicProofSections([run.id], await proofProjectFor(run).catch(() => null));
   return section ?? null;
 }
 

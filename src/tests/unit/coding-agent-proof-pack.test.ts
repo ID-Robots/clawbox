@@ -612,6 +612,24 @@ describe("a run a restart cut short in its finish steps", () => {
   });
 });
 
+describe("a folder project and a code project of the same name", () => {
+  it("never runs the code project's proof command in the folder project's runs (CodeRabbit 5008677408)", async () => {
+    installHarness("echo hi > \"$PWD/page.html\"");
+    // The code project's command was saved while it was the only "site" (beforeEach)…
+    fs.mkdirSync(path.join(base, "home", "Projects", "site"), { recursive: true });
+    // …and a folder project has the name too: that row is neither's now.
+    const inFolder = await lib.startRun({ task: "build it", directory: "site", source: "owner" });
+    expect((await completePack(inFolder.id)).custom).toMatchObject({ status: "not_applicable", reason: "the project set no proof command" });
+    // Saved for the code project, the command is the code project's alone.
+    const store = await import("@/lib/coding-proof-pack-run");
+    await store.setProjectProofPack({ kind: "codeProject", name: "site", shared: true }, { command: PROOF_COMMAND });
+    const inCode = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    expect((await completePack(inCode.id)).custom).toMatchObject({ status: "present", output: "proved here" });
+    const again = await lib.startRun({ task: "build it", directory: "site", source: "owner" });
+    expect((await completePack(again.id)).custom).toMatchObject({ status: "not_applicable", reason: "the project set no proof command" });
+  });
+});
+
 describe("a run reattached after a restart", () => {
   it("runs no proof command when it settles: the empty secret list it settles with is the one the restart lost (CodeRabbit 4990274474)", async () => {
     installHarness();

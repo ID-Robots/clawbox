@@ -706,7 +706,7 @@ export type ProjectProofPackPatchCheck =
  */
 export function readProjectProofPackPatch(raw: unknown, owner: boolean): ProjectProofPackPatchCheck {
   if (!isPlainObject(raw)) return { ok: false, error: "The proof pack takes { publish?, screens?, command?, timeoutSec? }." };
-  const unknown = Object.keys(raw).filter((k) => k !== "publish" && k !== "screens" && k !== "command" && k !== "timeoutSec" && k !== "project");
+  const unknown = Object.keys(raw).filter((k) => k !== "publish" && k !== "screens" && k !== "command" && k !== "timeoutSec" && k !== "project" && k !== "kind");
   if (unknown.length) return { ok: false, error: `Unknown proof pack field "${unknown[0].slice(0, 40)}". Use publish, screens, command or timeoutSec.` };
   const ownerOnly = (what: string): ProjectProofPackPatchCheck => ({ ok: false, ownerOnly: true, error: `Only the owner can ${what}; the assistant may switch screenshots, publish less or clear the command.` });
   const patch: ProjectProofPackPatch = {};

@@ -268,11 +268,11 @@ describe("a project's proof pack settings card", () => {
     const posts: unknown[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
       const url = input.toString();
-      if (url === "/setup-api/coding-agent/settings?project=site") return json(view());
+      if (url === "/setup-api/coding-agent/settings?project=site&kind=folder") return json(view());
       if (url === "/setup-api/coding-agent/settings" && init?.method === "POST") {
-        const body = JSON.parse(String(init.body)) as { projectProofPack: Partial<Stored> & { project: string } };
+        const body = JSON.parse(String(init.body)) as { projectProofPack: Partial<Stored> & { project: string; kind: string } };
         posts.push(body);
-        const { project: _project, ...change } = body.projectProofPack;
+        const { project: _project, kind: _kind, ...change } = body.projectProofPack;
         Object.assign(stored, change);
         return json({ changed: ["projectProofPack"], settings: view() });
       }
@@ -294,7 +294,7 @@ describe("a project's proof pack settings card", () => {
 
   it("reads only when unfolded and shows the defaults: the safe summary, screenshots on, no command, its time limit", async () => {
     stubSettings();
-    render(<CodingProjectProofPackCard project="site" />);
+    render(<CodingProjectProofPackCard project="site" kind="folder" />);
     const card = await unfold();
     expect(within(card).getByTestId("coding-project-proof-pack-state")).toHaveTextContent(`${t("codingAgent.projectProof.publishSummary")} · ${t("codingAgent.projectProof.screensOn")}`);
     expect(within(card).getByTestId("coding-project-proof-publish-summary")).toHaveAttribute("aria-pressed", "true");
@@ -308,21 +308,21 @@ describe("a project's proof pack settings card", () => {
 
   it("changes what is published and the screenshots with a tap each", async () => {
     const posts = stubSettings();
-    render(<CodingProjectProofPackCard project="site" />);
+    render(<CodingProjectProofPackCard project="site" kind="folder" />);
     const card = await unfold();
     fireEvent.click(within(card).getByTestId("coding-project-proof-publish-none"));
     await waitFor(() => expect(within(card).getByTestId("coding-project-proof-publish-none")).toHaveAttribute("aria-pressed", "true"));
     fireEvent.click(within(card).getByTestId("coding-project-proof-screens-off"));
     await waitFor(() => expect(within(card).getByTestId("coding-project-proof-screens-off")).toHaveAttribute("aria-pressed", "true"));
     expect(posts).toEqual([
-      { projectProofPack: { project: "site", publish: "none" } },
-      { projectProofPack: { project: "site", screens: false } },
+      { projectProofPack: { project: "site", kind: "folder", publish: "none" } },
+      { projectProofPack: { project: "site", kind: "folder", screens: false } },
     ]);
   });
 
   it("takes the command and its time limit in fields only after Change, and saves what changed", async () => {
     const posts = stubSettings();
-    render(<CodingProjectProofPackCard project="site" />);
+    render(<CodingProjectProofPackCard project="site" kind="folder" />);
     const card = await unfold();
     fireEvent.click(within(card).getByTestId("coding-project-proof-command-change"));
     expect(card.querySelectorAll("input")).toHaveLength(2);
@@ -330,7 +330,7 @@ describe("a project's proof pack settings card", () => {
     fireEvent.change(within(card).getByTestId("coding-project-proof-timeout-input"), { target: { value: "120" } });
     fireEvent.click(within(card).getByTestId("coding-project-proof-command-save"));
     await within(card).findByTestId("coding-project-proof-command-text");
-    expect(posts).toEqual([{ projectProofPack: { project: "site", command: "./prove.sh --quick", timeoutSec: 120 } }]);
+    expect(posts).toEqual([{ projectProofPack: { project: "site", kind: "folder", command: "./prove.sh --quick", timeoutSec: 120 } }]);
     expect(within(card).getByTestId("coding-project-proof-command-text")).toHaveTextContent("./prove.sh --quick");
     expect(within(card).getByTestId("coding-project-proof-timeout")).toHaveTextContent("120 s");
     expect(card.querySelectorAll("input")).toHaveLength(0);
@@ -338,12 +338,12 @@ describe("a project's proof pack settings card", () => {
 
   it("removes a command, and shows the box's refusal in its own words", async () => {
     const posts = stubSettings({ command: "./prove.sh" });
-    render(<CodingProjectProofPackCard project="site" />);
+    render(<CodingProjectProofPackCard project="site" kind="folder" />);
     const card = await unfold();
     fireEvent.click(within(card).getByTestId("coding-project-proof-command-change"));
     fireEvent.click(within(card).getByTestId("coding-project-proof-command-remove"));
     await within(card).findByTestId("coding-project-proof-command-none");
-    expect(posts).toEqual([{ projectProofPack: { project: "site", command: null } }]);
+    expect(posts).toEqual([{ projectProofPack: { project: "site", kind: "folder", command: null } }]);
 
     vi.mocked(fetch).mockResolvedValueOnce(json({ error: "timeoutSec is a whole number of seconds from 10 to 900.", kind: "invalid" }, 400));
     fireEvent.click(within(card).getByTestId("coding-project-proof-command-change"));

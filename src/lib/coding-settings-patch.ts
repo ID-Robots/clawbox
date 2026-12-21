@@ -77,6 +77,7 @@ import {
   setTeamsPerProject,
   MAX_TEAMS_AT_ONCE,
   MIN_TEAMS_AT_ONCE,
+  proofProjectNamed,
   REVIEW_BOTS_REFUSAL,
   resolveWorkingDirectory,
   TEAMS_PER_PROJECT_MODES,
@@ -104,7 +105,7 @@ import {
   type ProjectProofPack,
   type ProjectProofPackPatch,
 } from "./coding-proof-pack";
-import { readProjectProofPack, setProjectProofPack } from "./coding-proof-pack-run";
+import { readProjectProofPack, setProjectProofPack, type ProofProject } from "./coding-proof-pack-run";
 import { isProjectScope } from "./project-mcp-servers";
 import { CODING_GIT_EMAIL_REFUSAL, CODING_GIT_NAME_REFUSAL, normalizeCodingGitEmail, normalizeCodingGitName } from "./coding-git-identity";
 import { MAX_FIX_ROUNDS, MIN_FIX_ROUNDS } from "./coding-fix-rounds";
@@ -199,6 +200,8 @@ export interface CodingSettingsView {
 /** A project's proof pack settings as the settings door shows them, with the choices and bounds beside them. */
 export interface ProjectProofPackView extends ProjectProofPack {
   project: string;
+  /** Which of a code project and a folder project of that name it is. */
+  kind: ProofProject["kind"];
   publishModes: readonly string[];
   minTimeoutSec: number;
   maxTimeoutSec: number;
@@ -213,23 +216,29 @@ export interface ProjectFinishStepsView {
   maxCommandChars: number;
 }
 
-/** The settable set as it stands, off one status read — with one project's finish steps and proof pack when `project` is named. */
-export async function readCodingSettings(project?: string | null): Promise<CodingSettingsView> {
+/**
+ * The settable set as it stands, off one status read — with one project's
+ * finish steps and proof pack when `project` is named (`proofKind`: which
+ * project of that name the proof pack is about, see proofProjectOf).
+ */
+export async function readCodingSettings(project?: string | null, proofKind?: string | null): Promise<CodingSettingsView> {
   const view = settingsViewFrom(await getCodingAgentStatus());
   if (project) {
     // The finish steps' read refuses a name that is no project first.
     view.projectFinishSteps = await readProjectFinishStepsView(project);
-    view.projectProofPack = await readProjectProofPackView(project);
+    view.projectProofPack = await readProjectProofPackView(project, proofKind);
   }
   return view;
 }
 
 /** One project's proof pack settings: the defaults (the safe summary, screenshots on, no command) for a project nobody touched. */
-export async function readProjectProofPackView(project: string): Promise<ProjectProofPackView> {
+export async function readProjectProofPackView(project: string, kind?: string | null): Promise<ProjectProofPackView> {
   if (!isProjectScope(project)) throw new CodingAgentError("invalid", "That is not a project name.");
+  const found = await proofProjectOf(project, kind);
   return {
     project,
-    ...(await readProjectProofPack(project)),
+    kind: found.kind,
+    ...(await readProjectProofPack(found)),
     publishModes: PROOF_PUBLISH_MODES,
     minTimeoutSec: MIN_PROOF_TIMEOUT_SEC,
     maxTimeoutSec: MAX_PROOF_TIMEOUT_SEC,
@@ -260,6 +269,24 @@ async function projectScopeDirectory(project: string): Promise<string> {
     if (!(err instanceof CodingAgentError)) throw err;
     return (await resolveWorkingDirectory({ directory: project })).directory;
   }
+}
+
+/**
+ * The project a proof pack setting is about, filed as its runs read it
+ * (proofProjectFor): `kind` says which of a code project and a folder project
+ * of that name; without it, the code project when there is one, else the
+ * folder, the way projectScopeDirectory finds the same name.
+ */
+async function proofProjectOf(project: string, kind: unknown): Promise<ProofProject> {
+  if (kind != null && kind !== "codeProject" && kind !== "folder") throw new CodingAgentError("invalid", 'kind is "codeProject" or "folder".');
+  const resolved = kind === "folder" ? await resolveWorkingDirectory({ directory: project })
+    : kind === "codeProject" ? await resolveWorkingDirectory({ projectId: project })
+      : await resolveWorkingDirectory({ projectId: project }).catch((err: unknown) => {
+        if (err instanceof CodingAgentError) return resolveWorkingDirectory({ directory: project });
+        throw err;
+      });
+  // A code project by the id its runs record (a multi-folder project's id resolves to its folder).
+  return resolved.projectId ? proofProjectNamed("codeProject", resolved.projectId) : proofProjectNamed("folder", project);
 }
 
 /** The view cut out of a status the caller already holds (the route re-reads once after a write). */
@@ -541,7 +568,7 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     const raw = patch.projectProofPack;
     const project = isPlainObject(raw) ? raw.project : undefined;
     if (typeof project !== "string" || !isProjectScope(project)) {
-      return refuse("projectProofPack needs the project it is about: { project: \"<name>\", publish?, screens?, command?, timeoutSec? }.");
+      return refuse("projectProofPack needs the project it is about: { project: \"<name>\", kind?, publish?, screens?, command?, timeoutSec? }.");
     }
     const finishFor = (patch.projectFinishSteps as { project?: unknown } | undefined)?.project;
     if (finishFor !== undefined && finishFor !== project) {
@@ -550,18 +577,19 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     const read = readProjectProofPackPatch(raw, opts.owner === true);
     if (!read.ok) return read.ownerOnly ? refuse(`${read.error} ${SETTINGS_PAGE_SENTENCE}`, OWNER_SETTING_KIND) : refuse(read.error);
     // A project this box does not have is refused here, before anything is written.
+    let proofProject: ProofProject;
     try {
-      await projectScopeDirectory(project);
+      proofProject = await proofProjectOf(project, (raw as { kind?: unknown }).kind);
     } catch (err) {
       if (err instanceof CodingAgentError) return refuse(err.message);
       throw err;
     }
     // Publishing more than the project does now is the owner's: the assistant
     // may lower it (to none) but never raise it back. Checked again as written.
-    if (opts.owner !== true && raisesProofPublish(await readProjectProofPack(project), read.patch)) {
+    if (opts.owner !== true && raisesProofPublish(await readProjectProofPack(proofProject), read.patch)) {
       return refuse(PROOF_PUBLISH_RAISE_OWNER_REFUSAL, OWNER_SETTING_KIND);
     }
-    patch.projectProofPack = { project, patch: read.patch };
+    patch.projectProofPack = { project: proofProject, patch: read.patch };
   }
 
   const fields = AGENT_SETTABLE_FIELDS.filter((f) => f in patch);
@@ -723,6 +751,7 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     changed.push("finishSteps");
   }
   let project: string | null = null;
+  let proofKind: string | null = null;
   if ("projectFinishSteps" in patch) {
     // Shaped by `checkCodingSettingsPatch`, which is the only way in here.
     const checked = patch.projectFinishSteps as { project: string; patch: ProjectFinishStepsPatch };
@@ -734,13 +763,14 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
   }
   if ("projectProofPack" in patch) {
     // Shaped by `checkCodingSettingsPatch`, which is the only way in here.
-    const checked = patch.projectProofPack as { project: string; patch: ProjectProofPackPatch };
-    project = checked.project;
+    const checked = patch.projectProofPack as { project: ProofProject; patch: ProjectProofPackPatch };
+    project = checked.project.name;
+    proofKind = checked.project.kind;
     // The assistant's rule again, against the mode as stored when it is
     // written: an owner who turned publishing down meanwhile keeps theirs.
-    if (actor === "owner") await setProjectProofPack(project, checked.patch);
+    if (actor === "owner") await setProjectProofPack(checked.project, checked.patch);
     else {
-      await setProjectProofPack(project, checked.patch, (stored) => {
+      await setProjectProofPack(checked.project, checked.patch, (stored) => {
         if (raisesProofPublish(stored, checked.patch)) throw new OwnerSettingError(PROOF_PUBLISH_RAISE_OWNER_REFUSAL);
       });
     }
@@ -749,5 +779,5 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     changed.push("projectProofPack");
   }
 
-  return { changed, transcripts, settings: await readCodingSettings(project) };
+  return { changed, transcripts, settings: await readCodingSettings(project, proofKind) };
 }

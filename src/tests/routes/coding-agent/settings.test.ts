@@ -666,14 +666,19 @@ describe("finish steps", () => {
 
   it("reads a folder project's steps: a name that is no code project is the folder of that name in the project folder", async () => {
     const { CodingAgentError, resolveWorkingDirectory } = await import("@/lib/coding-agent");
-    vi.mocked(resolveWorkingDirectory)
-      .mockRejectedValueOnce(new CodingAgentError("not_found", "There is no code project with that id on this ClawBox."))
-      .mockResolvedValueOnce({ directory: "/srv/owner-projects/site", projectId: null });
+    // Asked twice: by the finish steps' read, then by the proof pack's.
+    for (let i = 0; i < 2; i += 1) {
+      vi.mocked(resolveWorkingDirectory)
+        .mockRejectedValueOnce(new CodingAgentError("not_found", "There is no code project with that id on this ClawBox."))
+        .mockResolvedValueOnce({ directory: "/srv/owner-projects/site", projectId: null });
+    }
     const res = await GET(get(agent(), "?project=site"));
     expect(res.status).toBe(200);
-    expect(vi.mocked(resolveWorkingDirectory).mock.calls.slice(-2)).toEqual([[{ projectId: "site" }], [{ directory: "site" }]]);
+    expect(vi.mocked(resolveWorkingDirectory).mock.calls.slice(-4)).toEqual([[{ projectId: "site" }], [{ directory: "site" }], [{ projectId: "site" }], [{ directory: "site" }]]);
     expect(finish.projectFinishStepsPlan).toHaveBeenCalledWith("/srv/owner-projects/site", "site");
-    expect((await res.json()).projectFinishSteps).toMatchObject({ project: "site" });
+    const body = await res.json();
+    expect(body.projectFinishSteps).toMatchObject({ project: "site" });
+    expect(body.projectProofPack).toMatchObject({ project: "site", kind: "folder" });
   });
 
   it("refuses a change for a project this box does not have, before anything is written", async () => {
@@ -735,10 +740,12 @@ describe("finish steps", () => {
 // writes is what the next GET, and the next run, reads.
 describe("a project's proof pack", () => {
   const proofOf = async (auth: Auth) => (await (await GET(get(auth, "?project=site"))).json()).projectProofPack;
+  /** "site" as these tests' resolver answers it: a code project, and no folder project of that name. */
+  const SITE = { kind: "codeProject", name: "site", shared: false } as const;
 
   it("reads beside the project's finish steps with its defaults: the safe summary published, screenshots on, no command", async () => {
     expect(await proofOf(agent())).toEqual({
-      project: "site", publish: "summary", screens: true, command: null, timeoutSec: 300,
+      project: "site", kind: "codeProject", publish: "summary", screens: true, command: null, timeoutSec: 300,
       publishModes: ["summary", "detailed", "none"], minTimeoutSec: 10, maxTimeoutSec: 900, maxCommandChars: 300,
     });
     expect((await (await GET(get(agent()))).json())).not.toHaveProperty("projectProofPack");
@@ -803,11 +810,11 @@ describe("a project's proof pack", () => {
     // Kept as checked, a raise as written: an owner who lowered it meanwhile keeps theirs.
     const seam = await import("@/lib/coding-settings-patch");
     const store = await import("@/lib/coding-proof-pack-run");
-    await store.setProjectProofPack("site", { publish: "detailed" });
+    await store.setProjectProofPack(SITE, { publish: "detailed" });
     const checked = await seam.checkCodingSettingsPatch({ projectProofPack: { project: "site", publish: "detailed" } }, []);
     expect(checked.ok).toBe(true);
     if (!checked.ok) return;
-    await store.setProjectProofPack("site", { publish: "summary" });
+    await store.setProjectProofPack(SITE, { publish: "summary" });
     expect(await seam.applyCodingSettingsPatch(checked.patch, "assistant").then(() => null, (err: unknown) => err)).toMatchObject({ kind: "owner_setting" });
     expect(await proofOf(owner())).toMatchObject({ publish: "summary" });
   });
@@ -819,16 +826,16 @@ describe("a project's proof pack", () => {
     const checked = await seam.checkCodingSettingsPatch({ projectProofPack: { project: "site", publish: "summary" } }, []);
     expect(checked.ok).toBe(true);
     if (!checked.ok) return;
-    const ownerOff = store.setProjectProofPack("site", { publish: "none" });
+    const ownerOff = store.setProjectProofPack(SITE, { publish: "none" });
     const assistant = seam.applyCodingSettingsPatch(checked.patch, "assistant").then(() => null, (err: unknown) => err);
     await ownerOff;
     expect(await assistant).toMatchObject({ kind: "owner_setting", message: expect.stringMatching(/^Only the owner can publish more of the proof pack/) });
     expect(await proofOf(owner())).toMatchObject({ publish: "none" });
     // Through the route: the owner's write lands between the check and the
     // write (during the switch applied first), and the answer is the check's own.
-    await store.setProjectProofPack("site", { publish: "summary" });
+    await store.setProjectProofPack(SITE, { publish: "summary" });
     finish.setFinishStepsSwitch.mockImplementationOnce(async (on: boolean) => {
-      await store.setProjectProofPack("site", { publish: "none" });
+      await store.setProjectProofPack(SITE, { publish: "none" });
       return on;
     });
     const res = await POST(post({ finishSteps: true, projectProofPack: { project: "site", publish: "summary" } }, agent()));
@@ -837,6 +844,24 @@ describe("a project's proof pack", () => {
     expect(json.kind).toBe("owner_setting");
     expect(json.error).toMatch(/^Only the owner can publish more of the proof pack .*Settings page\.$/);
     expect(await proofOf(owner())).toMatchObject({ publish: "none" });
+  });
+
+  it("keeps a code project's proof pack and a folder project's of the same name apart: each reads and writes its own (CodeRabbit 5008677408)", async () => {
+    const { resolveWorkingDirectory } = await import("@/lib/coding-agent");
+    // A folder is the one of that name in the project folder; an id, the code project.
+    vi.mocked(resolveWorkingDirectory).mockImplementation(async (input: { projectId?: string | null; directory?: string | null }) => (input.directory
+      ? { directory: `/srv/owner-projects/${input.directory}`, projectId: null }
+      : { directory: `/srv/projects/${input.projectId}`, projectId: input.projectId ?? null }));
+    const proof = async (kind: string) => (await (await GET(get(owner(), `?project=site&kind=${kind}`))).json()).projectProofPack;
+    expect((await POST(post({ projectProofPack: { project: "site", kind: "codeProject", command: "./prove.sh", publish: "detailed" } }, owner()))).status).toBe(200);
+    expect((await POST(post({ projectProofPack: { project: "site", kind: "folder", screens: false } }, owner()))).status).toBe(200);
+    expect(await proof("codeProject")).toMatchObject({ project: "site", kind: "codeProject", publish: "detailed", screens: true, command: "./prove.sh" });
+    expect(await proof("folder")).toMatchObject({ project: "site", kind: "folder", publish: "summary", screens: false, command: null });
+    // The rows a run of each reads (coding-agent.ts proofProjectFor).
+    const store = await import("@/lib/coding-proof-pack-run");
+    expect((await store.readProjectProofPack({ kind: "codeProject", name: "site", shared: true })).command).toBe("./prove.sh");
+    expect((await store.readProjectProofPack({ kind: "folder", name: "site", shared: true })).command).toBeNull();
+    expect((await POST(post({ projectProofPack: { project: "site", kind: "both", screens: false } }, owner()))).status).toBe(400);
   });
 
   it("refuses a command that kills by name, an unknown field, a time limit out of range, no project and two projects at once, before anything is written", async () => {
