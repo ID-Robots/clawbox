@@ -158,9 +158,10 @@ export async function postApprovalAnswer(source: ApprovalSource, id: string, cho
 /**
  * The refusals that do not say the answer failed: it was handed on and its
  * result never came back (an exec's resolve not confirmed in time, an e-mail
- * the mail server may have taken), so it may have been applied.
+ * the mail server may have taken, a mailbox draft whose send lost the mail
+ * service's answer), so it may have been applied.
  */
-const UNCONFIRMED_CODES = new Set(["unconfirmed", "send_unconfirmed"]);
+const UNCONFIRMED_CODES = new Set(["unconfirmed", "send_unconfirmed", "send_uncertain"]);
 
 /** The chip a row's source is shown with: product names as they are, e-mail in the owner's language. */
 function approvalSourceLabel(t: Translate, source: ApprovalSource): string {

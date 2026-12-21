@@ -434,11 +434,14 @@ describe("the inbox's approval rows", () => {
   it("says an answer whose result never came back may have gone through, with its own headline, never that it failed", async () => {
     answers.push(() => json({ error: "The OpenClaw gateway did not confirm the answer in time. Check the list again.", code: "unconfirmed" }, 504));
     answers.push(() => json({ error: "Handed to the mail server, and the answer never came back — check your Sent folder before sending it again.", code: "send_unconfirmed" }, 502));
-    render(<CodingDecisionInbox decisions={[]} approvals={[approval(), MAIL]} approvalsFailed={[]} />);
-    const [mail, exec] = screen.getAllByTestId("approval-row");
+    answers.push(() => json({ error: "ClawBox lost the mail service's answer, so this draft may or may not have been sent. Check the Sent folder before trying again.", code: "send_uncertain" }, 502));
+    const draft = approval({ source: "email-draft", id: "card-1.abc", action: "Send e-mail draft to a friend — Friday", createdAt: NOW - 60_000 });
+    render(<CodingDecisionInbox decisions={[]} approvals={[approval(), MAIL, draft]} approvalsFailed={[]} />);
+    const [mail, draftRow, exec] = screen.getAllByTestId("approval-row");
     fireEvent.click(within(exec).getByTestId("approval-approve"));
     fireEvent.click(within(mail).getByTestId("approval-approve"));
-    for (const [row, reason] of [[exec, "did not confirm the answer in time"], [mail, "check your Sent folder"]] as const) {
+    fireEvent.click(within(draftRow).getByTestId("approval-approve"));
+    for (const [row, reason] of [[exec, "did not confirm the answer in time"], [mail, "check your Sent folder"], [draftRow, "may or may not have been sent"]] as const) {
       const said = await within(row).findByTestId("approval-failed");
       expect(said).toHaveTextContent(translations.en["codingAgent.approvals.answerUnconfirmed"]);
       expect(said).not.toHaveTextContent(translations.en["codingAgent.approvals.answerFailed"]);
