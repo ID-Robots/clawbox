@@ -612,6 +612,49 @@ describe("a run a restart cut short in its finish steps", () => {
   });
 });
 
+describe("a run the server restarted under after it settled, before its first pack was written", () => {
+  it("gets its pack after the restart, while a settled run from before proof packs gains none, nor a pull request edit (CodeRabbit 5008677427)", async () => {
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    let release = (): void => undefined;
+    commitLookup.held = new Promise<void>((resolve) => { release = resolve; });
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    // What the disk holds when the server goes: the run settled, its settle still to write its pack.
+    let left: Array<Record<string, unknown>> = [];
+    try {
+      await vi.waitFor(() => {
+        left = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+        expect(left.find((r) => r.id === started.id)?.status).toBe("completed");
+      }, { timeout: 30_000, interval: 50 });
+      expect(fs.existsSync(boxPackFile(started.id))).toBe(false);
+    } finally {
+      release();
+    }
+    await completePack(started.id);
+    await lib._resetCodingAgentStateForTests();
+    // The restart came first: none of what this process wrote after it is there.
+    fs.rmSync(boxPackFile(started.id));
+    for (const file of ["proof-pack.json", "proof-pack.md"]) fs.rmSync(path.join(evidenceDir(started.id), file));
+    // Beside it, a run that settled before proof packs existed, with a pull request.
+    const { proofPending: _mark, ...settled } = left.find((r) => r.id === started.id)!;
+    const older = { ...settled, id: "run-older001", pr: { phase: "merged", number: 9, url: "https://github.com/o/site/pull/9", branch: "clawbox/older", base: "main", startedAt: 1, endedAt: 2 } };
+    fs.writeFileSync(runsFile, JSON.stringify([older, ...left]));
+    prBodies.set(9, "Body.");
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    const pack = await completePack(started.id);
+    expectEverySectionAccountedFor(pack);
+    expect(pack.custom).toMatchObject({ status: "missing", reason: "not taken: the web server restarted before the run's chain was over" });
+    expect(lib.getRun(started.id)?.proofPending).toBeUndefined();
+    // The sweep passed the older run first: no pack, no edit.
+    expect(readPack(older.id)).toBeNull();
+    expect(fs.existsSync(boxPackFile(older.id))).toBe(false);
+    expect(updatePullRequestBody.mock.calls.filter(([input]) => input.number === 9)).toEqual([]);
+    expect(prBodies.get(9)).toBe("Body.");
+  });
+});
+
 describe("a folder project and a code project of the same name", () => {
   it("never runs the code project's proof command in the folder project's runs (CodeRabbit 5008677408)", async () => {
     installHarness("echo hi > \"$PWD/page.html\"");

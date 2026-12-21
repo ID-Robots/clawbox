@@ -2320,6 +2320,13 @@ export interface CodingRun {
    * pattern and a leak nobody can see.
    */
   leftover: boolean;
+  /**
+   * The run settled and the box still owes it a proof pack: set with the
+   * settled status, in the same write, and gone once a pack is written. A
+   * restart in between finishes the pack (finishProofPacksAfterRestart); a run
+   * from before proof packs, with no pack and no mark, is left as it is.
+   */
+  proofPending?: true;
   /** Why the run's work could not be committed at settle — null when it was, or when there was nothing to commit. A team acts on it: a worker whose commit failed has no branch to merge. */
   commitError: string | null;
   /**
@@ -5617,6 +5624,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
       return typeof at === "number" && Number.isFinite(at) && at > 0 ? Math.floor(at) : 0;
     })(),
     leftover: raw.leftover === true,
+    ...(raw.proofPending === true ? { proofPending: true as const } : {}),
     commitError: typeof raw.commitError === "string" ? raw.commitError : null,
     // Only a worktree this code could have written: the path reaches
     // `git worktree remove` and `rm`, so a hand-edited record with half a
@@ -11178,7 +11186,10 @@ async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reas
       diff: checker || run.readOnly ? { status: "not_applicable", reason: checker ? "an acceptance checker changes nothing" : "a read-only run changes nothing" } : null,
       heavy,
     });
-    writeProofPack(pack);
+    if (writeProofPack(pack) && run.proofPending) {
+      delete run.proofPending;
+      persist();
+    }
   } catch (err) {
     console.error(`[coding-agent] ${run.id}: the proof pack could not be written:`, err instanceof Error ? err.message : err);
   } finally {
@@ -11284,14 +11295,16 @@ async function refreshPrProof(origin: CodingRun): Promise<void> {
 /**
  * The packs a restart left unfinished: a settled run whose chain is over (no
  * review pass, checker or settle of its own still going) and whose pack still
- * reads not complete is completed from its record, without the proof command
+ * reads not complete — or that has none while its record says one is owed
+ * (proofPending) — is completed from its record, without the proof command
  * and screenshots. `skip`: the runs the sweep handles itself. Never throws.
  */
 async function finishProofPacksAfterRestart(skip: ReadonlySet<string>): Promise<void> {
   for (const run of loadRuns()) {
     if (skip.has(run.id) || !isSettled(run.status) || live.has(run.id) || runChainOpen(run.id)) continue;
     const pack = readProofPack(run.id);
-    if (!pack || pack.complete) continue;
+    // No pack and no mark: a run from before proof packs, which gains none.
+    if (pack ? pack.complete : !run.proofPending) continue;
     await writeRunProofPack(run, { complete: true, ended: null, heavy: PROOF_RESTART_CHAIN, secrets: [] });
     // Its pull request still carries the part marked not complete.
     await refreshPrProof(run);
@@ -15873,6 +15886,9 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // Until the wake below, a wait that begins now waits too (waitForRun): the
   // status already says settled, the branch does not have the work yet.
   store.unannounced.add(run.id);
+  // Its pack is owed from here (settleProofPack): on the record before any
+  // write of the settled status, so a restart first still finishes it.
+  if (settled !== "paused") run.proofPending = true;
   trackSettleWork((async () => {
     try {
       await adoptRunBranchWork(run);
@@ -18289,6 +18305,8 @@ export function stopRun(id: string): CodingRun {
     run.completedAt = run.completedAt ?? Date.now();
     // The book is closed on the pause, so its reason describes nothing now.
     run.pauseReason = null;
+    // Its pack is owed (settleProofPack below), across a restart too.
+    run.proofPending = true;
     // A pause left the group alone (a paused run may be resumed into the same
     // folder, and anything it started is still wanted); closing the book on it
     // is where that stops being true.
