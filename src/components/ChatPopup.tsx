@@ -4843,9 +4843,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       setRoleMenuOpen(false)
     }
     // At the document's capture phase, and stopped there: the chat's own
-    // Escape (on window) must not close the whole chat with the menu.
+    // Escape (on window) must not close the whole chat with the menu. A key
+    // pressed in another chat's window (a pinned tab, TASK-3648) is that
+    // window's, and passes untouched.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
+      const inChat = e.target instanceof Element ? e.target.closest('[data-testid="chat-popup"]') : null
+      if (inChat !== null && inChat !== popupRef.current) return
       e.stopPropagation()
       setRoleMenuOpen(false)
       roleMenuRef.current?.querySelector<HTMLButtonElement>('[data-testid="chat-new-tab-roles"]')?.focus()

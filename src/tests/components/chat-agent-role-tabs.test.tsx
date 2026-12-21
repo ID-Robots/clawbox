@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import type { ReactNode } from "react";
 import ChatPopup from "@/components/ChatPopup";
 import { AGENT_ROLES_CHANGED_EVENT } from "@/components/AgentRolesSection";
@@ -262,6 +262,30 @@ describe("a role chat on OpenClaw", () => {
     // With the menu closed, Escape is the chat's again.
     fireEvent.keyDown(toggle, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("with the role menu open, Escape in a pinned chat window is that window's", async () => {
+    const onClose = vi.fn();
+    const pinnedClose = vi.fn();
+    await mountGatewayChat(onClose);
+    const main = screen.getByTestId("chat-popup");
+    const { container } = render(<ChatPopup isOpen onClose={pinnedClose} windowSession="agent:main:clawbox-abcdefabcdef" />);
+    const pinnedWindow = container.querySelector<HTMLElement>('[data-testid="chat-popup"]')!;
+    const pinnedComposer = await within(pinnedWindow).findByRole("textbox");
+    await settle(50);
+    const toggle = await within(main).findByTestId("chat-new-tab-roles");
+    await waitFor(() => expect(toggle).not.toBeDisabled());
+    fireEvent.click(toggle);
+    await within(main).findByTestId("chat-role-research");
+
+    fireEvent.keyDown(pinnedComposer, { key: "Escape" });
+    expect(pinnedClose).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(within(main).getByTestId("chat-role-menu")).toBeInTheDocument();
+    // Pressed in the main chat, it still closes the menu and only the menu.
+    fireEvent.keyDown(toggle, { key: "Escape" });
+    await waitFor(() => expect(within(main).queryByTestId("chat-role-menu")).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("keeps the newest answer when an older read of the roles arrives after it", async () => {
