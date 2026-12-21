@@ -181,28 +181,41 @@ const NAME_CHECK = "case \"$1\" in ''|-*|*[!a-z0-9-]*) exit 2 ;; esac";
  * Ends the run's process there: the PID its bootstrap saved, and only when
  * (where /proc says) it is still working in this workspace — never a name, never
  * a PID the remote printed. Its group first, when it leads one (the SSH session's).
- * Returns non-zero only when that process is still there after the KILL.
+ * Then, where there is /proc, whatever is still working in the checkout after
+ * the harness exited — a build or a dev server it left running — is ended too:
+ * a process whose working directory is the checkout or under it, never another.
+ *
+ * Returns non-zero, and keeps the saved PID for the next try, when a process is
+ * still there after the KILL — or when the saved one is still there and /proc
+ * will not say where it works: it may be the run's, so nothing goes on.
+ * The caller must not be working in the checkout itself.
  */
 const STOP_RUN = [
   "stop_run() {",
   "  f=\"$ws/pid\"",
-  "  [ -f \"$f\" ] || return 0",
-  "  p=$(cat \"$f\" 2>/dev/null)",
-  "  rm -f \"$f\"",
-  "  case \"$p\" in ''|*[!0-9]*) return 0 ;; esac",
-  "  if [ -d /proc/self ]; then",
-  "    [ -d \"/proc/$p\" ] || return 0",
-  "    c=$(readlink \"/proc/$p/cwd\" 2>/dev/null) || return 0",
-  "    r=$(cd \"$ws/repo\" 2>/dev/null && pwd -P) || return 0",
-  "    [ \"$c\" = \"$r\" ] || return 0",
+  "  r=$(cd \"$ws/repo\" 2>/dev/null && pwd -P) || r=",
+  "  p=$(cat \"$f\" 2>/dev/null) || p=",
+  "  case \"$p\" in *[!0-9]*) p= ;; esac",
+  "  if [ -n \"$p\" ] && [ -d /proc/self ]; then",
+  "    if run_alive \"$p\"; then",
+  "      c=$(readlink \"/proc/$p/cwd\" 2>/dev/null) || { run_alive \"$p\" && return 1; c=; }",
+  "      [ -n \"$r\" ] && [ \"$c\" = \"$r\" ] || p=",
+  "    else",
+  "      p=",
+  "    fi",
   "  fi",
-  "  kill -TERM -- \"-$p\" 2>/dev/null || kill -TERM \"$p\" 2>/dev/null || return 0",
-  "  i=0",
-  "  while run_alive \"$p\" && [ \"$i\" -lt 10 ]; do sleep 1; i=$((i+1)); done",
-  "  kill -KILL -- \"-$p\" 2>/dev/null || kill -KILL \"$p\" 2>/dev/null || true",
-  "  i=0",
-  "  while run_alive \"$p\" && [ \"$i\" -lt 5 ]; do sleep 1; i=$((i+1)); done",
-  "  ! run_alive \"$p\"",
+  "  if [ -n \"$p\" ]; then",
+  "    kill -TERM -- \"-$p\" 2>/dev/null || kill -TERM \"$p\" 2>/dev/null",
+  "    run_gone 10 \"$p\" || { kill -KILL -- \"-$p\" 2>/dev/null || kill -KILL \"$p\" 2>/dev/null; run_gone 5 \"$p\" || return 1; }",
+  "  fi",
+  "  if [ -n \"$r\" ] && [ -d /proc/self ]; then",
+  "    l=$(run_left \"$r\")",
+  "    if [ -n \"$l\" ]; then",
+  "      kill -TERM $l 2>/dev/null",
+  "      run_gone 10 $l || { kill -KILL $l 2>/dev/null; run_gone 5 $l || return 1; }",
+  "    fi",
+  "  fi",
+  "  rm -f \"$f\"",
   "}",
   // A zombie is gone: it holds no files and writes nothing.
   "run_alive() {",
@@ -210,6 +223,25 @@ const STOP_RUN = [
   "  [ -r \"/proc/$1/stat\" ] || return 0",
   "  s=$(sed -n 's/.*) \\(.\\) .*/\\1/p' \"/proc/$1/stat\" 2>/dev/null)",
   "  [ \"$s\" != Z ]",
+  "}",
+  // $1 seconds, then PIDs: 0 as soon as none of them is alive.
+  "run_gone() {",
+  "  n=$1; shift; i=0",
+  "  while :; do",
+  "    a=; for q in \"$@\"; do run_alive \"$q\" && a=1; done",
+  "    [ -n \"$a\" ] || return 0",
+  "    [ \"$i\" -lt \"$n\" ] || return 1",
+  "    sleep 1; i=$((i+1))",
+  "  done",
+  "}",
+  // Every process but this script working in $1 (the checkout) or under it.
+  "run_left() {",
+  "  for d in /proc/[0-9]*; do",
+  "    q=${d#/proc/}",
+  "    [ \"$q\" = \"$$\" ] && continue",
+  "    c=$(readlink \"$d/cwd\" 2>/dev/null) || continue",
+  "    case \"$c\" in \"$1\"|\"$1\"/*) echo \"$q\" ;; esac",
+  "  done",
   "}",
 ].join("\n");
 
@@ -246,11 +278,12 @@ export const RUN_SCRIPT = [
   ENV_PROLOGUE,
   "case \"$1\" in ''|-*|*[!a-z0-9-]*) exit 255 ;; esac",
   "ws=\"$HOME/" + REMOTE_WORK_DIR + "/$1\"; shift",
-  "cd \"$ws/repo\" 2>/dev/null || exit 255",
+  "[ -d \"$ws/repo\" ] || exit 255",
   "PATH=\"$HOME/.local/bin:$PATH\"; export PATH",
   "command -v \"$1\" >/dev/null 2>&1 || exit 255",
   STOP_RUN,
   "stop_run || exit 255",
+  "cd \"$ws/repo\" 2>/dev/null || exit 255",
   "echo \"$$\" > \"$ws/pid\"",
   "exec \"$@\"",
 ].join("\n");
@@ -259,7 +292,8 @@ export const RUN_SCRIPT = [
  * After the run: $1 workspace, $2 the commit it started from, $3 the message.
  * What is left of the run is ended, its leftovers committed as the box (the
  * identity comes in the env block), and base..HEAD written to stdout as a
- * bundle — nothing when it made no commit.
+ * bundle — nothing when it made no commit. A process of the run that will not
+ * end (STOP_RUN) exits 6 before anything is committed: the workspace is kept.
  */
 export const HARVEST_SCRIPT = [
   ENV_PROLOGUE,
@@ -267,7 +301,7 @@ export const HARVEST_SCRIPT = [
   "case \"$2\" in ''|*[!0-9a-f]*) exit 2 ;; esac",
   "ws=\"$HOME/" + REMOTE_WORK_DIR + "/$1\"",
   STOP_RUN,
-  "stop_run",
+  "stop_run || exit 6",
   "cd \"$ws/repo\" 2>/dev/null || exit 3",
   "git add -A >/dev/null 2>&1 || exit 4",
   "if ! git diff --cached --quiet >/dev/null 2>&1; then git commit -q --no-verify -m \"$3\" >/dev/null 2>&1 || exit 4; fi",
@@ -276,12 +310,12 @@ export const HARVEST_SCRIPT = [
   "exec git bundle create - \"$2..HEAD\" 2>/dev/null",
 ].join("\n");
 
-/** $1 workspace: what is left of the run is ended and the workspace removed. */
+/** $1 workspace: what is left of the run is ended and the workspace removed — never while a process of it is still there (exit 6). */
 export const WIPE_SCRIPT = [
   NAME_CHECK,
   "ws=\"$HOME/" + REMOTE_WORK_DIR + "/$1\"",
   STOP_RUN,
-  "stop_run",
+  "stop_run || exit 6",
   "rm -rf \"$ws\" && echo CBM:wiped",
 ].join("\n");
 
@@ -699,7 +733,8 @@ async function bringBack(target: SshTarget, name: string, checkout: string, mess
     const harvested = await overSsh(target, ["sh", "-c", HARVEST_SCRIPT, "clawbox-harvest", name, base, message], { input: envBlock(identity), stdoutFile: file, timeoutMs: HARVEST_TIMEOUT_MS });
     if (harvested.code !== 0) {
       const lost = harvested.spawnFailed || harvested.timedOut || harvested.code === null || harvested.code === REMOTE_LOST_EXIT;
-      return { reached: !lost, commits: 0, detail: lost ? "the machine could not be reached to bring the work back" : "the work on the machine could not be committed" };
+      const detail = lost ? "the machine could not be reached to bring the work back" : harvested.code === 6 /* stop_run */ ? "a process of the run on the machine would not end" : "the work on the machine could not be committed";
+      return { reached: !lost, commits: 0, detail };
     }
     if (!fs.existsSync(file) || fs.statSync(file).size === 0) return { reached: true, commits: 0, detail: null };
     const fetched = await gitIn(checkout, ["fetch", "-q", "--no-tags", file, "HEAD"]);
