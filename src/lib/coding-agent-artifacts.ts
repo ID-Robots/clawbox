@@ -128,8 +128,10 @@ export function artifactsRoot(): string {
 
 /**
  * The box's own copy of each run's proof pack, `<runId>.json`, beside the run
- * records: outside the public subtrees, so no run can write it. It is the copy
- * the box shows and publishes; the evidence folder's are exports.
+ * records: outside the public subtrees, and denied to a run's file tools by
+ * name. It is the copy the box shows and publishes; the evidence folder's are
+ * exports. A run's shell is not kept out: runs run as the web server's user,
+ * with no OS boundary around data/, so this copy has the run records' guard.
  */
 export const PROOF_PACKS_SUBTREE = "coding-agent-proof-packs";
 
