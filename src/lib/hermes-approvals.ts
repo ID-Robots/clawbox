@@ -142,8 +142,9 @@ interface PendingAnswer {
   origin: string;
   choice: "once" | "deny";
   taken: boolean;
-  done: Promise<boolean>;
-  finish: (resolved: boolean) => void;
+  /** Hermes' resolve said whether it found the request; null: the answer timed out untaken. */
+  done: Promise<boolean | null>;
+  finish: (resolved: boolean | null) => void;
 }
 
 interface MirrorState {
@@ -326,13 +327,14 @@ export async function answerHermesExecApproval(id: string, choice: ApprovalChoic
   const s = state();
   const earlier = s.answers.get(id);
   if (earlier) {
-    // Someone answered it a moment ago: theirs is the answer, this one changes nothing.
-    await withTimeout(earlier.done, HERMES_ANSWER_TIMEOUT_MS);
-    return { ok: true, already: true };
+    // Someone answered it a moment ago: theirs is the answer, this one changes
+    // nothing — unless theirs never reached Hermes, which is no answer at all.
+    const settled = await withTimeout(earlier.done, HERMES_ANSWER_TIMEOUT_MS);
+    return settled === null ? NO_ANSWER() : { ok: true, already: true };
   }
 
-  let finish: (resolved: boolean) => void = () => {};
-  const done = new Promise<boolean>((resolve) => {
+  let finish: (resolved: boolean | null) => void = () => {};
+  const done = new Promise<boolean | null>((resolve) => {
     finish = resolve;
   });
   const pending: PendingAnswer = { origin: row.origin, choice: hermesChoice, taken: false, done, finish };
@@ -341,12 +343,9 @@ export async function answerHermesExecApproval(id: string, choice: ApprovalChoic
   const resolved = await withTimeout(done, HERMES_ANSWER_TIMEOUT_MS);
   if (resolved === null) {
     if (s.answers.get(id) === pending) s.answers.delete(id);
-    return {
-      ok: false,
-      status: 504,
-      code: "hermes_no_answer",
-      error: "Hermes did not take the answer in time. Try again, or answer it in the chat that asked.",
-    };
+    // Null, not false: false is "answered elsewhere", and a waiter told that would say already:true.
+    pending.finish(null);
+    return NO_ANSWER();
   }
   if (resolved) {
     // Gone from Hermes' queue: off the list now, not at the plugin's next report.
@@ -354,6 +353,15 @@ export async function answerHermesExecApproval(id: string, choice: ApprovalChoic
     if (report) report.rows = report.rows.filter((r) => r.id !== id);
   }
   return { ok: true, already: !resolved };
+}
+
+function NO_ANSWER(): ApprovalAnswer {
+  return {
+    ok: false,
+    status: 504,
+    code: "hermes_no_answer",
+    error: "Hermes did not take the answer in time. Try again, or answer it in the chat that asked.",
+  };
 }
 
 async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {

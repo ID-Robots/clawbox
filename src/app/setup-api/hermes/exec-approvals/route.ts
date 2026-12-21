@@ -21,6 +21,7 @@
 export const dynamic = "force-dynamic";
 
 import { NextResponse } from "next/server";
+import { readJsonObject } from "@/lib/bounded-json";
 import { verifyMcpBearer } from "@/lib/mcp-token";
 import { HERMES_REPORTER_HEADER, reportHermesExecApprovals, verifyHermesReporter } from "@/lib/hermes-approvals";
 
@@ -35,21 +36,14 @@ export async function POST(request: Request) {
   if (!verifyHermesReporter(request.headers.get(HERMES_REPORTER_HEADER))) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
-  const declared = Number(request.headers.get("content-length") ?? "");
-  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
-    return NextResponse.json({ error: "Body too large" }, { status: 413 });
+  // Metered in bytes as it arrives — a chunked body declares no length — and cut past the cap.
+  const read = await readJsonObject(request, MAX_BODY_BYTES);
+  if (!read.ok) {
+    return read.reason === "too_long"
+      ? NextResponse.json({ error: "Body too large" }, { status: 413 })
+      : NextResponse.json({ error: "Expected a JSON body" }, { status: 400 });
   }
-  let body: unknown;
-  try {
-    const raw = await request.text();
-    if (raw.length > MAX_BODY_BYTES) {
-      return NextResponse.json({ error: "Body too large" }, { status: 413 });
-    }
-    body = JSON.parse(raw);
-  } catch {
-    return NextResponse.json({ error: "Expected a JSON body" }, { status: 400 });
-  }
-  const answer = reportHermesExecApprovals(body);
+  const answer = reportHermesExecApprovals(read.body);
   if (!answer) return NextResponse.json({ error: "Expected { origin, rows }" }, { status: 400 });
   return NextResponse.json(answer);
 }

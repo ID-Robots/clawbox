@@ -114,6 +114,30 @@ describe("POST /setup-api/hermes/exec-approvals", () => {
     expect(await mirror.listHermesExecApprovals()).toEqual([]);
   });
 
+  it("caps the body in bytes as it arrives: a chunked body with no length, and one under the cap in characters but over it in bytes, are 413", async () => {
+    const big = new TextEncoder().encode(JSON.stringify({ ...report, pad: "x".repeat(4 * 1024 * 1024) }));
+    const chunked = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let at = 0; at < big.length; at += 64 * 1024) controller.enqueue(big.subarray(at, at + 64 * 1024));
+        controller.close();
+      },
+    });
+    const res = await POST(
+      new Request("http://localhost/setup-api/hermes/exec-approvals", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...asPlugin() },
+        body: chunked,
+        duplex: "half",
+      } as RequestInit),
+    );
+    expect(res.status).toBe(413);
+    // 2.2 M characters, each two bytes in UTF-8.
+    const wide = JSON.stringify({ ...report, pad: "é".repeat(2_200_000) });
+    expect(wide.length).toBeLessThan(4 * 1024 * 1024);
+    expect((await post(wide)).status).toBe(413);
+    expect(await mirror.listHermesExecApprovals()).toEqual([]);
+  });
+
   it("answers 400 to a body that is not a report", async () => {
     expect((await post("{not json")).status).toBe(400);
     expect((await post({ origin: "x", rows: [] })).status).toBe(400);

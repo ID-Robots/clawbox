@@ -277,8 +277,10 @@ def _run() -> None:
                     if results:
                         continue  # say at once what the answers did
                 else:
-                    reported = True  # unsent: the next round sends it again
-                    results = []
+                    # Unsent: the next round sends the rows again, and the results
+                    # too — those answers were carried out, and ClawBox is still
+                    # waiting to hear so (it ignores ids it no longer tracks).
+                    reported = True
         except Exception:  # noqa: BLE001 - the reporter must outlive one bad round
             logger.warning("clawbox_email_directives: the approvals reporter failed a round", exc_info=True)
             rows = []

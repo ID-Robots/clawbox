@@ -78,15 +78,17 @@ function finite(value: unknown): number | null {
  *
  * The core takes any well-formed Unicode as an approval id, and a row id is one
  * token of printable characters. An id that is not plainly safe travels as
- * `id64_<base64url of its UTF-16>`, as `openclaw approvals pending` prints it;
- * `_` is outside the safe set, so a raw id that itself starts `id64_` is always
- * encoded and a token can never be mistaken for one.
+ * `id64_<base64url of its UTF-16>`, as `openclaw approvals pending` prints it.
+ * The safe set includes `_`, so a raw id that itself starts `id64_` is encoded
+ * on purpose, and a token can never be mistaken for one.
  */
 const SAFE_ID_RE = /^[A-Za-z0-9._:][A-Za-z0-9._:-]{0,127}$/;
 const ID_TOKEN_PREFIX = "id64_";
 
 function rowIdOf(id: string): string {
-  return SAFE_ID_RE.test(id) ? id : `${ID_TOKEN_PREFIX}${Buffer.from(id, "utf16le").toString("base64url")}`;
+  return SAFE_ID_RE.test(id) && !id.startsWith(ID_TOKEN_PREFIX)
+    ? id
+    : `${ID_TOKEN_PREFIX}${Buffer.from(id, "utf16le").toString("base64url")}`;
 }
 
 function approvalIdOf(rowId: string): string | null {

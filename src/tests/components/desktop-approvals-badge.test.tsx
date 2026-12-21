@@ -206,6 +206,24 @@ describe("the badge's beat", () => {
     expect(screen.queryByTestId("desktop-approvals-badge")).toBeNull();
   });
 
+  it("never lets an older read that lands late put back a count a newer read replaced", async () => {
+    view = { decisions: [OPEN_ENTRY], approvals: [EXEC], approvalsFailed: [] };
+    render(<Counter />);
+    await waitFor(() => expect(screen.getByTestId("counter").getAttribute("data-count")).toBe("2"));
+    // A read is on its way with the old count when an answer triggers another …
+    let releaseOld: () => void = () => {};
+    const stale = { decisions: [OPEN_ENTRY], approvals: [EXEC], approvalsFailed: [] };
+    fetchStub.mockImplementationOnce(() => new Promise<Response>((resolve) => { releaseOld = () => resolve(reply(stale) as unknown as Response); }));
+    await act(async () => { notifyCodingDecisionChanged(); });
+    view = { decisions: [], approvals: [], approvalsFailed: [] };
+    await act(async () => { notifyCodingDecisionChanged(); });
+    await waitFor(() => expect(screen.getByTestId("counter").getAttribute("data-count")).toBe("0"));
+    // … and the older one lands last.
+    await act(async () => { releaseOld(); });
+    await wait(20);
+    expect(screen.getByTestId("counter").getAttribute("data-count")).toBe("0");
+  });
+
   it("keeps the last count when a read fails, and reads nothing while it is off", async () => {
     view = { decisions: [OPEN_ENTRY], approvals: [EXEC], approvalsFailed: [] };
     const { unmount } = render(<Counter />);

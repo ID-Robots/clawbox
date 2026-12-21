@@ -229,6 +229,21 @@ describe("answerHermesExecApproval", () => {
     expect(await answer).toEqual({ ok: false, status: 504, code: "hermes_no_answer", error: expect.any(String) });
     expect(reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] })).toEqual({ answers: [] });
   });
+
+  it("a second answer while the first never reached Hermes is a 504 too, never already:true", async () => {
+    vi.useFakeTimers();
+    reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
+    const first = answerHermesExecApproval(REQ, "approve");
+    await vi.advanceTimersByTimeAsync(HERMES_ANSWER_TIMEOUT_MS / 2);
+    // A double click, or a second open view, while the plugin is not polling.
+    const second = answerHermesExecApproval(REQ, "approve");
+    await vi.advanceTimersByTimeAsync(HERMES_ANSWER_TIMEOUT_MS / 2 + 1);
+    expect(await first).toMatchObject({ ok: false, status: 504, code: "hermes_no_answer" });
+    // Settled with the first one's timeout, not left to run out on its own.
+    expect(await second).toMatchObject({ ok: false, status: 504, code: "hermes_no_answer" });
+    // Still pending in Hermes, so still listed.
+    expect((await listHermesExecApprovals()).map((r) => r.id)).toEqual([REQ]);
+  });
 });
 
 // ── The plugin side: the shipped exec_approvals.py against a stand-in gate ──
@@ -352,6 +367,36 @@ d("exec_approvals.py (the Hermes plugin)", () => {
     expect(out.sent).toHaveLength(2);
     expect(out.sent[0]).not.toHaveProperty("x-clawbox-hermes-reporter");
     expect(out.sent[1]).toMatchObject({ authorization: `Bearer ${"m".repeat(32)}`, "x-clawbox-hermes-reporter": "ab".repeat(32) });
+  });
+
+  it("keeps what carried-out answers did when a report does not get through, and sends it with the next", () => {
+    const out = plugin<{ reports: unknown[] }>(
+      [
+        "class Stop(BaseException): pass",
+        "replies = [[{'id': 'r1', 'choice': 'once'}], None, []]",
+        "reports = []",
+        "def report(rows, results):",
+        "    reports.append(list(results))",
+        "    return replies.pop(0)",
+        "x.report = report",
+        "x.snapshot = lambda now: [{'id': 'r2'}]",
+        "x.resolve = lambda answers: [{'id': a['id'], 'resolved': True} for a in answers]",
+        "waits = []",
+        "def wait(timeout=None):",
+        "    waits.append(timeout)",
+        "    if not replies: raise Stop()",
+        "    return False",
+        "x._wake.wait = wait",
+        "try:",
+        "    x._run()",
+        "except Stop:",
+        "    pass",
+        "print(json.dumps({'reports': reports}))",
+      ].join("\n"),
+    );
+    // 1: the owner's answer comes back and is carried out; 2: saying so fails
+    // (ClawBox restarting); 3: the next round still says so.
+    expect(out.reports).toEqual([[], [{ id: "r1", resolved: true }], [{ id: "r1", resolved: true }]]);
   });
 
   it("reports nothing once the queue is empty, and forgets what it saw", () => {

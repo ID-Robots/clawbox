@@ -83,9 +83,15 @@ function useApprovalsBeat(read: () => Promise<void>, enabled: boolean): void {
  */
 export function useApprovalsCount(enabled: boolean): number {
   const [count, setCount] = useState(0);
+  // Reads overlap (the poll, an answer's refresh): a read older than the last
+  // one that landed must not put its stale count back.
+  const issued = useRef(0);
+  const landed = useRef(0);
   const read = useCallback(async () => {
+    const mine = ++issued.current;
     const view = await readApprovalsView("open");
-    if (!view) return;
+    if (!view || mine < landed.current) return;
+    landed.current = mine;
     setCount(view.decisions.filter((d) => d.status === "open").length + (view.approvals?.length ?? 0));
   }, []);
   useApprovalsBeat(read, enabled);

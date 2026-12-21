@@ -337,6 +337,15 @@ describe("answerOpenclawExecApproval", () => {
     expect(seen).toEqual([]);
   });
 
+  it("encodes a raw id that itself starts with the token prefix, so it is answered as itself", async () => {
+    approvals = [execApproval("id64_abc")];
+    const [row] = await lib.listOpenclawExecApprovals();
+    expect(row.id).toBe(`id64_${Buffer.from("id64_abc", "utf16le").toString("base64url")}`);
+    expect(await lib.answerOpenclawExecApproval(row.id, "approve")).toEqual({ ok: true, already: false });
+    expect(seen.filter((s) => s.method === "approval.get").map((s) => s.params)).toEqual([{ id: "id64_abc" }]);
+    expect(approvals[0]).toMatchObject({ status: "allowed", decision: "allow-once" });
+  });
+
   it("refuses when OpenClaw is not the active harness, or the answer is not approve/reject", async () => {
     expect(await lib.answerOpenclawExecApproval("exec-1", "maybe" as never)).toMatchObject({ ok: false, status: 400 });
     harness.active = "hermes";
