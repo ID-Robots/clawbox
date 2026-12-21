@@ -15067,6 +15067,43 @@ record_gateway_left_running() {
   return 1
 }
 
+# OpenClaw's own updater can convert an npm install into a releases tree and
+# leave `.openclaw-launcher` beside the npm package, naming the release
+# launcher. The npm CLI tree then forwards into that release in-process
+# (release-launcher-forward.mjs): a unit whose ExecStart still names the npm
+# path starts the release's worker module while its service layout reports the
+# npm package's version. The gateway reads that as a drifted installation and
+# refuses every shared-state open from startup on ("Shared-state worker policy
+# changed while its actor is in use", openclaw#211777; 2026-12-20, on a box
+# whose core had moved to 2026.12.16 under a 2026.12.6 pin: Discord ingress
+# for pika and fennec stopped and neither answered). Start the launcher the
+# marker names instead. Reinstalling the package replaces the tree and drops
+# the marker, so the next update's copy of the template runs the npm path.
+gateway_unit_release_launcher() {
+  local marker="${NPM_PREFIX:-$CLAWBOX_HOME/.npm-global}/lib/node_modules/openclaw/.openclaw-launcher" launcher=""
+  [ -f "$marker" ] || return 0
+  launcher="$(head -1 "$marker" 2>/dev/null | tr -d '\r' || true)"
+  case "$launcher" in
+    /*) ;;
+    *) return 0 ;;
+  esac
+  case "$launcher" in
+    *[!A-Za-z0-9._/-]*) return 0 ;;
+  esac
+  [ -f "$launcher" ] || return 0
+  printf '%s\n' "$launcher"
+}
+
+# Point a just-copied unit's ExecStart at that launcher, keeping the template's
+# arguments. Leaves the unit as copied when no launcher marker is there.
+gateway_unit_point_at_release_launcher() {
+  local unit="$1" launcher=""
+  launcher="$(gateway_unit_release_launcher)" || return 0
+  [ -n "$launcher" ] || return 0
+  grep -q '^ExecStart=/home/clawbox/\.npm-global/bin/openclaw ' "$unit" || return 0
+  sed -i "s|^ExecStart=/home/clawbox/\.npm-global/bin/openclaw |ExecStart=/usr/bin/node $launcher |" "$unit"
+}
+
 step_gateway_setup() {
   # DO NOT DELETE THIS GUARD AS "REDUNDANT" NOW THAT THE UPDATER FILTERS STEPS.
   #
@@ -15086,6 +15123,9 @@ step_gateway_setup() {
   # re-runs it AS openclaw once OpenClaw is the choice.
   is_unselected_edition && { echo "  [no agent chosen yet] skipping OpenClaw gateway setup"; return 0; }
   cp "$SRC_DIR/config/clawbox-gateway.service" /etc/systemd/system/
+  if ! gateway_unit_point_at_release_launcher /etc/systemd/system/clawbox-gateway.service; then
+    echo "  Warning: could not point the gateway unit's ExecStart at OpenClaw's release launcher" >&2
+  fi
 
   # Mask any leftover user-level openclaw-gateway.service. Standalone
   # OpenClaw (and some older `openclaw gateway install` paths) dropped a
