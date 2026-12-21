@@ -59,6 +59,7 @@ function applyPath(config: Record<string, unknown>, configPath: string, value: u
 }
 
 vi.mock("@/lib/openclaw-config", () => ({
+  GatewayNotReadyError: class GatewayNotReadyError extends Error {},
   get OPENCLAW_HOME() {
     return state.home;
   },

@@ -37,7 +37,10 @@ vi.mock("@/lib/owner-session", () => ({
   personSession: async () => (box.owner === null ? null : { username: box.owner ? "owner" : "maria", isOwner: box.owner }),
 }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => box.harness }));
-vi.mock("@/lib/openclaw-config", () => ({ openclawIsAbsent: () => box.openclawAbsent }));
+vi.mock("@/lib/openclaw-config", () => ({
+  GatewayNotReadyError: class GatewayNotReadyError extends Error {},
+  openclawIsAbsent: () => box.openclawAbsent,
+}));
 vi.mock("@/lib/hermes-env", () => ({ hermesHome: () => box.hermesHome }));
 vi.mock("@/lib/openclaw-skill-info", () => ({
   listSkills: async () => [
