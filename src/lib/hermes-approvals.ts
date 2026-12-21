@@ -353,7 +353,7 @@ export async function answerHermesExecApproval(id: string, choice: ApprovalChoic
     // nothing — unless theirs never reached Hermes, which is no answer at all.
     const settled = await withTimeout(earlier.done, HERMES_ANSWER_TIMEOUT_MS);
     if (settled === "conflict") return CONFLICT();
-    return settled === null ? NO_ANSWER() : { ok: true, already: true };
+    return settled === null ? timedOut(earlier) : { ok: true, already: true };
   }
 
   let finish: (resolved: Settled) => void = () => {};
@@ -369,7 +369,7 @@ export async function answerHermesExecApproval(id: string, choice: ApprovalChoic
     if (s.answers.get(id) === pending) s.answers.delete(id);
     // Null, not false: false is "answered elsewhere", and a waiter told that would say already:true.
     pending.finish(null);
-    return NO_ANSWER();
+    return timedOut(pending);
   }
   if (resolved === "conflict") return CONFLICT();
   if (resolved) {
@@ -378,6 +378,19 @@ export async function answerHermesExecApproval(id: string, choice: ApprovalChoic
     if (report) report.rows = report.rows.filter((r) => r.id !== id);
   }
   return { ok: true, already: !resolved };
+}
+
+/**
+ * The wait ran out. Taken: the plugin has the answer and may well have carried
+ * it out, so "try again" would be a guess; the next report says. Not taken: it
+ * never reached Hermes, which is no answer at all.
+ */
+function timedOut(pending: PendingAnswer): ApprovalAnswer {
+  return pending.taken ? UNCONFIRMED() : NO_ANSWER();
+}
+
+function UNCONFIRMED(): ApprovalAnswer {
+  return { ok: false, status: 504, code: "unconfirmed", error: "Hermes did not confirm the answer in time. Check the list again." };
 }
 
 function NO_ANSWER(): ApprovalAnswer {

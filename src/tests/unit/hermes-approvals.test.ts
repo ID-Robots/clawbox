@@ -255,6 +255,20 @@ describe("answerHermesExecApproval", () => {
     expect((await listHermesExecApprovals()).map((r) => r.id)).toEqual([REQ]);
   });
 
+  it("an answer the plugin took but never confirmed in time is a 504 unconfirmed, not 'try again'", async () => {
+    vi.useFakeTimers();
+    reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
+    const first = answerHermesExecApproval(REQ, "approve");
+    await settle();
+    expect(reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] })).toEqual({ answers: [{ id: REQ, choice: "once", attempt: ATTEMPT }] });
+    // A second click while the plugin holds the first answer waits on it, and is told the same.
+    const second = answerHermesExecApproval(REQ, "approve");
+    await vi.advanceTimersByTimeAsync(HERMES_ANSWER_TIMEOUT_MS + 1);
+    const unconfirmed = { ok: false, status: 504, code: "unconfirmed", error: "Hermes did not confirm the answer in time. Check the list again." };
+    expect(await first).toEqual(unconfirmed);
+    expect(await second).toEqual(unconfirmed);
+  });
+
   it("a late result of an earlier Approve never confirms a later Reject of the same request", async () => {
     vi.useFakeTimers();
     reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
@@ -263,7 +277,7 @@ describe("answerHermesExecApproval", () => {
     // The plugin takes the Approve and carries it out, but its report saying so does not get through.
     const handedApprove = reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
     await vi.advanceTimersByTimeAsync(HERMES_ANSWER_TIMEOUT_MS + 1);
-    expect(await approve).toMatchObject({ ok: false, status: 504 });
+    expect(await approve).toMatchObject({ ok: false, status: 504, code: "unconfirmed" });
 
     // The owner rejects it; the plugin takes the Reject too …
     const reject = answerHermesExecApproval(REQ, "reject");
