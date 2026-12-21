@@ -54,7 +54,7 @@ export default function VoiceSecureNotice({
     : t("chat.voice.secureNotice.failed", { settings });
   const linkStyle = {
     background: "none", border: "none", padding: 0, cursor: "pointer",
-    color: "rgba(255,255,255,0.85)", textDecoration: "underline", fontSize: 11.5, flexShrink: 0,
+    color: "var(--chat-ink)", textDecoration: "underline", fontSize: 12.5, flexShrink: 0,
   } as const;
 
   return (
@@ -62,12 +62,9 @@ export default function VoiceSecureNotice({
       data-testid="voice-secure-notice"
       data-tunnel={staff ? "staff" : destination?.kind ?? "checking"}
       role="note"
-      style={{
-        padding: "6px 14px", display: "flex", alignItems: "center", gap: 8,
-        background: "rgba(0,0,0,0.2)", fontSize: 11.5, color: "rgba(255,255,255,0.6)",
-      }}
+      className="chat-strip"
     >
-      <span className="material-symbols-rounded" aria-hidden style={{ fontSize: 15, flexShrink: 0 }}>info</span>
+      <span className="material-symbols-rounded" aria-hidden>info</span>
       <span style={{ flex: 1, whiteSpace: "normal" }}>{text}</span>
       {destination?.kind === "ready" && (
         <button
@@ -95,7 +92,7 @@ export default function VoiceSecureNotice({
         onClick={onDismiss}
         aria-label={t("chat.voice.dismiss")}
         title={t("chat.voice.dismiss")}
-        style={{ ...linkStyle, textDecoration: "none", display: "flex", color: "rgba(255,255,255,0.5)" }}
+        style={{ ...linkStyle, textDecoration: "none", display: "flex", color: "var(--chat-ink-3)" }}
       >
         <span className="material-symbols-rounded" aria-hidden style={{ fontSize: 15 }}>close</span>
       </button>

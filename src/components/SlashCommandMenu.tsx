@@ -162,7 +162,7 @@ export default function SlashCommandMenu({
       // The composer is a drag handle in the mascot chat; a pointer that lands
       // on the menu must not start moving the window behind it.
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation() }}
-      className="header-dropdown-popover slash-command-menu"
+      className="header-dropdown-popover slash-command-menu chat-surface"
       style={{
         position: 'fixed',
         left: coords.left,

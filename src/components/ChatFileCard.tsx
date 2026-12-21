@@ -49,35 +49,35 @@ export default function ChatFileCard({ src }: { src: string }) {
       aria-label={`${t('chat.fileFromAssistant')}: ${name}`}
       style={{
         display: 'flex', alignItems: 'center', gap: 10,
-        width: '100%', maxWidth: 360, minWidth: 0, boxSizing: 'border-box',
-        padding: '8px 10px', borderRadius: 10,
-        background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.1)',
+        width: '100%', maxWidth: 380, minWidth: 0, boxSizing: 'border-box',
+        padding: '10px 10px 10px 12px', borderRadius: 12,
+        background: 'var(--chat-fill-1)', border: '1px solid var(--chat-line)',
         opacity: missing ? 0.55 : 1,
       }}
     >
       <div
         aria-hidden="true"
         style={{
-          flexShrink: 0, width: 36, height: 36, borderRadius: 8,
-          background: 'rgba(249,115,22,0.15)', color: '#fb923c',
+          flexShrink: 0, width: 40, height: 40, borderRadius: 9,
+          background: 'var(--chat-accent-tint)', color: 'var(--chat-accent-ink)',
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
         }}
       >
         <span className="material-symbols-rounded" style={{ fontSize: 18, lineHeight: 1 }}>description</span>
-        {extension && <span style={{ fontSize: 8, fontWeight: 700, lineHeight: 1, marginTop: 1 }}>{extension}</span>}
+        {extension && <span style={{ fontSize: 9, fontWeight: 700, lineHeight: 1, marginTop: 1 }}>{extension}</span>}
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div
           title={name}
           style={{
-            fontSize: 13, color: 'rgba(255,255,255,0.9)',
+            fontSize: 14, fontWeight: 500, color: 'var(--chat-ink)',
             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           }}
         >
           {name}
         </div>
         {shownSize !== null && (
-          <div data-testid="chat-file-size" style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.5)' }}>
+          <div data-testid="chat-file-size" style={{ fontSize: 12.5, color: 'var(--chat-ink-3)' }}>
             {formatFileSize(shownSize)}
           </div>
         )}
@@ -88,10 +88,10 @@ export default function ChatFileCard({ src }: { src: string }) {
         title={t('chat.downloadFile')}
         aria-label={`${t('chat.downloadFile')}: ${name}`}
         {...(href.startsWith('http') ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+        className="chat-icon-button"
         style={{
           flexShrink: 0, width: 36, height: 36, borderRadius: 8,
-          background: 'rgba(255,255,255,0.08)', color: '#fff',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none',
+          textDecoration: 'none',
         }}
       >
         <span className="material-symbols-rounded" style={{ fontSize: 20 }}>download</span>

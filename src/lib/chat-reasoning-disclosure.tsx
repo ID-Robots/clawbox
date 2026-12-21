@@ -18,64 +18,28 @@ import { useState } from "react";
 // bubble owns whether it is open, so expanding one cannot reflow the others and
 // appending a turn cannot reshuffle which one was open.
 
-/** Dim enough to read as an aside, bright enough to read as a control. */
-const TRIGGER_FG = "rgba(255,255,255,0.55)";
-const BODY_FG = "rgba(255,255,255,0.62)";
-const BODY_BORDER = "rgba(255,255,255,0.12)";
-
 export function ReasoningDisclosure({ reasoning, label }: { reasoning: string; label: string }) {
   const [open, setOpen] = useState(false);
   if (!reasoning) return null;
   return (
-    <div style={{ marginTop: 8 }}>
+    <div style={{ marginBottom: 6 }}>
       <button
         type="button"
         data-testid="chat-reasoning-toggle"
+        className="chat-fold"
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 4,
-          padding: 0,
-          border: "none",
-          background: "none",
-          color: TRIGGER_FG,
-          fontSize: 12,
-          fontWeight: 500,
-          cursor: "pointer",
-          fontFamily: "inherit",
-        }}
       >
-        <span
-          className="material-symbols-rounded"
-          aria-hidden="true"
-          style={{
-            fontSize: 16,
-            transition: "transform 120ms ease",
-            transform: open ? "rotate(180deg)" : "none",
-          }}
-        >
-          expand_more
-        </span>
+        <span className="material-symbols-rounded" aria-hidden="true">chevron_right</span>
         <span>{label}</span>
       </button>
       {open ? (
         <div
           data-testid="chat-reasoning-body"
-          style={{
-            marginTop: 6,
-            paddingLeft: 8,
-            borderLeft: `2px solid ${BODY_BORDER}`,
-            color: BODY_FG,
-            fontSize: 12.5,
-            lineHeight: 1.45,
-            // The monologue is prose the model wrote for itself: it arrives with
-            // its own line breaks and no markdown worth trusting, so it is shown
-            // as written rather than rendered.
-            whiteSpace: "pre-wrap",
-            wordBreak: "break-word",
-          }}
+          // The monologue is prose the model wrote for itself: it arrives with
+          // its own line breaks and no markdown worth trusting, so it is shown
+          // as written rather than rendered.
+          className="chat-aside"
         >
           {reasoning}
         </div>

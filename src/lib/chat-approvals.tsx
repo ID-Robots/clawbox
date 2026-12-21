@@ -17,13 +17,6 @@ import {
   type ApprovalCard,
   type ApprovalDecision,
 } from "@/lib/gateway-approvals";
-// The shared card palette — same values, one home; see chat-card-style.ts.
-import { BODY_FG, CARD_BG, CARD_BORDER, MUTED_FG, TITLE_FG } from "@/lib/chat-card-style";
-
-const CRITICAL_BG = "rgba(239,68,68,0.10)";
-const CRITICAL_BORDER = "1px solid rgba(239,68,68,0.35)";
-const CRITICAL_FG = "#fca5a5";
-
 /** The label for each decision the request offered, in the gateway's order. */
 const DECISION_LABEL: Record<ApprovalDecision, string> = {
   "allow-once": "chat.approval.allowOnce",
@@ -73,33 +66,15 @@ export function ApprovalPrompt({ card, nowMs, onDecide, pendingCount = 1, onAllo
       data-approval-id={card.id}
       data-approval-kind={card.kind}
       data-approval-status={lapsed && card.status === "pending" ? "expired" : card.status}
-      style={{
-        alignSelf: "flex-start",
-        maxWidth: "100%",
-        display: "flex",
-        flexDirection: "column",
-        gap: 8,
-        padding: "10px 12px",
-        borderRadius: 12,
-        background: critical ? CRITICAL_BG : CARD_BG,
-        border: critical ? CRITICAL_BORDER : CARD_BORDER,
-        // Settled is a state to SEE. The card stays so a question the box asked
-        // never silently vanishes, and it is obviously no longer a control.
-        opacity: settled ? 0.6 : 1,
-      }}
+      className="chat-ask"
+      data-critical={critical && !settled ? "true" : undefined}
+      // Settled is a state to SEE. The card stays so a question the box asked
+      // never silently vanishes, and it is obviously no longer a control.
+      data-settled={settled ? "true" : undefined}
     >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
-          color: critical ? CRITICAL_FG : TITLE_FG,
-          fontSize: 12,
-          fontWeight: 600,
-        }}
-      >
-        <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 15 }}>
-          {critical ? "warning" : "gavel"}
+      <div className="chat-ask-head">
+        <span className="material-symbols-rounded" aria-hidden="true">
+          {settled ? (card.status === "allowed" ? "check_circle" : lapsed ? "timer_off" : "block") : critical ? "warning" : "front_hand"}
         </span>
         <span>{t("chat.approval.title")}</span>
       </div>
@@ -107,7 +82,7 @@ export function ApprovalPrompt({ card, nowMs, onDecide, pendingCount = 1, onAllo
       {card.headline ? (
         <div
           data-testid="chat-approval-headline"
-          style={{ color: BODY_FG, fontSize: 13, lineHeight: 1.4, wordBreak: "break-word" }}
+          className="chat-ask-lede"
         >
           {card.headline}
         </div>
@@ -116,22 +91,16 @@ export function ApprovalPrompt({ card, nowMs, onDecide, pendingCount = 1, onAllo
       {card.detail ? (
         <div
           data-testid="chat-approval-detail"
-          style={{
-            color: BODY_FG,
-            fontSize: 12.5,
-            lineHeight: 1.4,
-            wordBreak: "break-word",
-            // The command as written, because that is the thing being judged.
-            fontFamily: card.kind === "exec" ? "ui-monospace, monospace" : "inherit",
-            whiteSpace: "pre-wrap",
-          }}
+          // The command as written, because that is the thing being judged.
+          className={card.kind === "exec" ? "chat-ask-code" : "chat-ask-lede"}
+          style={card.kind === "exec" ? undefined : { whiteSpace: "pre-wrap" }}
         >
           {card.detail}
         </div>
       ) : null}
 
       {card.context.length > 0 ? (
-        <div data-testid="chat-approval-context" style={{ color: MUTED_FG, fontSize: 12, wordBreak: "break-word" }}>
+        <div data-testid="chat-approval-context" className="chat-ask-note">
           {card.context.join(" · ")}
         </div>
       ) : null}
@@ -141,7 +110,7 @@ export function ApprovalPrompt({ card, nowMs, onDecide, pendingCount = 1, onAllo
           data-testid="chat-approval-result"
           role="status"
           aria-live="polite"
-          style={{ color: MUTED_FG, fontSize: 12.5 }}
+          className="chat-ask-note"
         >
           {ending}
         </div>
@@ -154,11 +123,11 @@ export function ApprovalPrompt({ card, nowMs, onDecide, pendingCount = 1, onAllo
           <div
             role="status"
             aria-live="polite"
-            style={{ color: MUTED_FG, fontSize: 12, lineHeight: 1.4 }}
+            className="chat-ask-note"
           >
             {t("chat.approval.summary")}
           </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+          <div className="chat-ask-actions">
             {card.decisions.map((decision) => (
               <button
                 key={decision}
@@ -174,18 +143,8 @@ export function ApprovalPrompt({ card, nowMs, onDecide, pendingCount = 1, onAllo
                   if (!actionable) return;
                   void onDecide(card, decision);
                 }}
-                style={{
-                  padding: "6px 12px",
-                  borderRadius: 8,
-                  fontSize: 12.5,
-                  cursor: actionable ? "pointer" : "default",
-                  opacity: actionable ? 1 : 0.5,
-                  border: decision === "deny"
-                    ? "1px solid rgba(255,255,255,0.22)"
-                    : "1px solid rgba(249,115,22,0.5)",
-                  background: decision === "deny" ? "transparent" : "rgba(249,115,22,0.18)",
-                  color: decision === "deny" ? BODY_FG : TITLE_FG,
-                }}
+                className="chat-button"
+                data-kind={decision === "deny" ? "danger" : decision === "allow-once" ? "primary" : undefined}
               >
                 {card.busy === decision ? t("chat.approval.working") : t(DECISION_LABEL[decision])}
               </button>
@@ -200,16 +159,7 @@ export function ApprovalPrompt({ card, nowMs, onDecide, pendingCount = 1, onAllo
                   if (!actionable) return;
                   void onAllowAll();
                 }}
-                style={{
-                  padding: "6px 12px",
-                  borderRadius: 8,
-                  fontSize: 12.5,
-                  cursor: actionable ? "pointer" : "default",
-                  opacity: actionable ? 1 : 0.5,
-                  border: "1px solid rgba(249,115,22,0.5)",
-                  background: "rgba(249,115,22,0.18)",
-                  color: TITLE_FG,
-                }}
+                className="chat-button"
               >
                 {t("chat.approval.allowAll").replace("{count}", String(pendingCount))}
               </button>
@@ -228,10 +178,11 @@ export function ApprovalPrompt({ card, nowMs, onDecide, pendingCount = 1, onAllo
         <div
           data-testid="chat-approval-error"
           role="alert"
-          style={{ color: CRITICAL_FG, fontSize: 12.5, wordBreak: "break-word" }}
+          className="chat-ask-note"
+          style={{ color: "var(--chat-bad-ink)" }}
         >
           <div>{t("chat.approval.failed")}</div>
-          <div data-testid="chat-approval-error-reason" style={{ color: MUTED_FG, marginTop: 2 }}>
+          <div data-testid="chat-approval-error-reason" style={{ color: "var(--chat-ink-3)", marginTop: 2 }}>
             {card.error === APPROVAL_NO_DECISION_RECORDED
               ? t("chat.approval.unreadable")
               : card.error}

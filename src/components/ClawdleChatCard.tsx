@@ -66,19 +66,19 @@ export default function ClawdleChatCard({ card, onOpen, onDismiss }: {
         gap: 8,
         padding: "10px 12px",
         borderRadius: 14,
-        background: "rgba(0,0,0,0.35)",
-        border: "1px solid rgba(255,255,255,0.1)",
-        color: "rgba(255,255,255,0.85)",
-        fontSize: 12,
+        background: "var(--chat-raised)",
+        border: "1px solid var(--chat-line)",
+        color: "var(--chat-ink)",
+        fontSize: 13,
         maxWidth: "100%",
         minWidth: 220,
         alignSelf: "stretch",
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18, color: "#f97316", flexShrink: 0 }}>draw</span>
+        <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18, color: "var(--chat-accent-ink)", flexShrink: 0 }}>draw</span>
         <span
-          style={{ fontWeight: 600, fontSize: 12.5, color: "rgba(255,255,255,0.9)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}
+          style={{ fontWeight: 600, fontSize: 14, color: "var(--chat-ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}
           data-testid="clawdle-chat-card-title"
         >
           {title}
@@ -98,9 +98,9 @@ export default function ClawdleChatCard({ card, onOpen, onDismiss }: {
             minWidth: 32,
             margin: "-6px 0",
             background: "transparent",
-            border: "1px solid rgba(52,211,153,0.35)",
+            border: "1px solid var(--chat-line-2)",
             borderRadius: 8,
-            color: "#a7f3d0",
+            color: "var(--chat-ink)",
             cursor: "pointer",
             font: "inherit",
             fontSize: 12,
@@ -128,7 +128,7 @@ export default function ClawdleChatCard({ card, onOpen, onDismiss }: {
             border: 0,
             borderRadius: 8,
             background: "transparent",
-            color: "rgba(255,255,255,0.45)",
+            color: "var(--chat-ink-3)",
             cursor: "pointer",
             flexShrink: 0,
           }}
@@ -136,7 +136,7 @@ export default function ClawdleChatCard({ card, onOpen, onDismiss }: {
           <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18 }}>close</span>
         </button>
       </div>
-      <div style={{ height: VIEW_HEIGHT, borderRadius: 8, overflow: "hidden", background: "rgba(255,255,255,0.04)" }}>
+      <div style={{ height: VIEW_HEIGHT, borderRadius: 8, overflow: "hidden", background: "var(--chat-fill-1)" }}>
         {inView && visible ? <ClawdleCanvasView canvasId={card.id} className="h-full" /> : null}
       </div>
     </div>

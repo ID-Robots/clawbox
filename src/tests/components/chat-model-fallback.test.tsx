@@ -251,10 +251,8 @@ describe.each([
     expect(bubbles(wholeText(NO_QUOTA_LINE))).toHaveLength(1);
     expect(line.querySelector("a")?.getAttribute("href")).toBe("https://console.x.ai/");
     // Calm blue, never the red of an error.
-    const colours = coloursAround(line);
-    expect(colours[0]).toBe("rgb(191, 219, 254)");
-    expect(colours).not.toContain("rgb(239, 68, 68)");
-    expect(colours).not.toContain("rgb(252, 165, 165)");
+    expect(line.closest("[data-tone]")).toHaveAttribute("data-tone", "info");
+    expect(coloursAround(line)).not.toContain("var(--chat-bad-ink)");
     expect(bubbles(STOPPED)).toHaveLength(0);
     expect(document.body.textContent ?? "").not.toMatch(/is not available on this xAI account|Switched the chat to Grok/);
 
@@ -287,7 +285,7 @@ describe.each([
       errorMessage: "429 Too many requests for team T and model grok-4.7. Your team's rate limit is — Requests per Minute (actual/limit): 0/0.",
     });
     const line = await screen.findByText(/That message did not go through — .* its rate limit is 0/);
-    expect(coloursAround(line)[0]).toBe("rgb(191, 219, 254)");
+    expect(line.closest("[data-tone]")).toHaveAttribute("data-tone", "info");
   });
 
   it("costs nothing for a provider whose models do not fall back", async () => {

@@ -60,26 +60,18 @@ export default function LocalAiLongChatOffer({
       role="alert"
       data-testid="chat-local-ai-long-chat"
       data-kind={kind}
-      style={{
-        margin: "8px 0", padding: "12px 14px", borderRadius: 10,
-        background: "rgba(59,130,246,0.08)", border: "1px solid rgba(96,165,250,0.3)",
-        display: "flex", flexDirection: "column", gap: 8, fontSize: 13, color: "rgba(255,255,255,0.85)",
-      }}
+      className="chat-ask"
     >
-      <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
-        <span
-          className="material-symbols-rounded"
-          aria-hidden="true"
-          style={{ fontSize: 18, color: "rgba(191,219,254,0.9)", marginTop: 1, flexShrink: 0 }}
-        >
+      <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
+        <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 19, color: "var(--chat-wait-ink)", marginTop: 1, flexShrink: 0 }}>
           {kind === "fit" ? "history" : "timer_off"}
         </span>
         <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 4 }}>
-          <strong style={{ color: "#fff", fontWeight: 600 }}>{title}</strong>
-          <span style={{ color: "rgba(255,255,255,0.72)", lineHeight: 1.45 }}>{body}</span>
+          <strong style={{ color: "var(--chat-ink)", fontWeight: 600, fontSize: 14 }}>{title}</strong>
+          <span style={{ color: "var(--chat-ink-2)", fontSize: 13.5, lineHeight: 1.5 }}>{body}</span>
           {pendingText && (
-            <span data-testid="chat-local-ai-long-chat-pending" style={{ color: "rgba(255,255,255,0.55)", fontSize: 12 }}>
-              <q style={{ fontStyle: "italic", color: "rgba(255,255,255,0.75)" }}>{quoted(pendingText)}</q>{" "}
+            <span data-testid="chat-local-ai-long-chat-pending" className="chat-ask-note">
+              <q style={{ fontStyle: "italic", color: "var(--chat-ink-2)" }}>{quoted(pendingText)}</q>{" "}
               {t("localModels.longChat.pending")}
             </span>
           )}
@@ -89,33 +81,27 @@ export default function LocalAiLongChatOffer({
           onClick={onDismiss}
           aria-label={t("localModels.chatBannerDismiss")}
           data-testid="chat-local-ai-long-chat-dismiss"
-          style={{
-            background: "none", border: "none", cursor: "pointer", padding: 2, borderRadius: 6,
-            color: "rgba(255,255,255,0.45)", display: "flex", alignItems: "center", justifyContent: "center",
-            flexShrink: 0,
-          }}
+          className="chat-icon-button"
+          style={{ margin: "-4px -6px 0 0" }}
         >
           <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 17 }}>close</span>
         </button>
       </div>
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+      <div className="chat-ask-actions">
         {onNewChat && (
         <button
           type="button"
           onClick={onNewChat}
           data-testid="chat-local-ai-long-chat-new"
-          style={{
-            display: "inline-flex", alignItems: "center", gap: 6,
-            padding: "6px 12px", borderRadius: 8, border: "none", cursor: "pointer",
-            background: "#3b82f6", color: "#fff", fontSize: 12.5, fontWeight: 600,
-          }}
+          className="chat-button"
+          data-kind="primary"
         >
           <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 16 }}>add_comment</span>
           {t("localModels.longChat.newChat")}
           <span
             style={{
               marginLeft: 2, padding: "1px 6px", borderRadius: 999, fontSize: 10.5, fontWeight: 600,
-              background: "rgba(255,255,255,0.22)",
+              background: "rgba(26,14,5,0.16)",
             }}
           >
             {t("localModels.longChat.recommended")}
@@ -128,11 +114,7 @@ export default function LocalAiLongChatOffer({
             onClick={onShorten}
             disabled={shortening}
             data-testid="chat-local-ai-long-chat-shorten"
-            style={{
-              padding: "6px 12px", borderRadius: 8, cursor: shortening ? "default" : "pointer",
-              background: "transparent", border: "1px solid rgba(255,255,255,0.25)",
-              color: shortening ? "rgba(255,255,255,0.45)" : "rgba(255,255,255,0.85)", fontSize: 12.5,
-            }}
+            className="chat-button"
           >
             {t("localModels.longChat.shorten")}
           </button>

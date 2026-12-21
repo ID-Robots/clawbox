@@ -119,10 +119,10 @@ export function LocalAiLeanNote() {
       data-testid="chat-local-ai-lean-note"
       style={{
         display: "flex", alignItems: "flex-start", gap: 6, flexShrink: 0,
-        margin: "4px 14px 4px", padding: "2px 4px", minWidth: 0,
+        margin: "8px var(--chat-gutter) 2px", padding: "2px 4px", minWidth: 0,
         background: "none", border: "none", borderRadius: 6, cursor: "pointer",
-        textAlign: "left", font: "inherit", fontSize: 11.5, lineHeight: 1.4,
-        color: "rgba(255,255,255,0.55)",
+        textAlign: "left", font: "inherit", fontSize: 12.5, lineHeight: 1.45,
+        color: "var(--chat-ink-3)",
       }}
     >
       <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 14, marginTop: 1, flexShrink: 0 }}>
@@ -150,24 +150,13 @@ export default function LocalAiChatBanner({ onDismiss }: LocalAiChatBannerProps)
     <div
       role="note"
       data-testid="chat-local-ai-banner"
-      style={{
-        display: "flex", alignItems: "flex-start", gap: 10,
-        margin: "10px 14px 0", padding: "9px 8px 9px 12px",
-        borderRadius: 10, flexShrink: 0,
-        background: "rgba(59,130,246,0.08)",
-        border: "1px solid rgba(96,165,250,0.28)",
-        fontSize: 12.5, lineHeight: 1.45,
-      }}
+      className="chat-notice"
+      data-tone="info"
+      style={{ width: "auto", margin: "12px var(--chat-gutter) 0", flexShrink: 0 }}
     >
-      <span
-        className="material-symbols-rounded"
-        aria-hidden="true"
-        style={{ fontSize: 17, color: "rgba(191,219,254,0.85)", marginTop: 1, flexShrink: 0 }}
-      >
-        computer
-      </span>
-      <p style={{ margin: 0, flex: 1, minWidth: 0, color: "rgba(255,255,255,0.72)" }}>
-        <strong style={{ color: "#fff", fontWeight: 600 }}>{t("localModels.chatBannerTitle")}</strong>{" "}
+      <span className="material-symbols-rounded" aria-hidden="true">memory</span>
+      <p className="chat-notice-body" style={{ margin: 0, color: "var(--chat-ink-2)" }}>
+        <strong style={{ color: "var(--chat-ink)", fontWeight: 600 }}>{t("localModels.chatBannerTitle")}</strong>{" "}
         {t("localModels.chatBannerBody")}
       </p>
       <button
@@ -175,11 +164,8 @@ export default function LocalAiChatBanner({ onDismiss }: LocalAiChatBannerProps)
         onClick={onDismiss}
         aria-label={t("localModels.chatBannerDismiss")}
         data-testid="chat-local-ai-banner-dismiss"
-        style={{
-          background: "none", border: "none", cursor: "pointer", padding: 2, borderRadius: 6,
-          color: "rgba(255,255,255,0.45)", display: "flex", alignItems: "center", justifyContent: "center",
-          flexShrink: 0,
-        }}
+        className="chat-icon-button"
+        style={{ margin: "-4px -6px -4px 0" }}
       >
         <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 17 }}>close</span>
       </button>

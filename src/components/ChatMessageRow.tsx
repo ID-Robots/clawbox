@@ -128,44 +128,45 @@ function ChatMessageRowImpl({
   const shownText = isLongUser && !expanded
     ? `${bodyText.slice(0, USER_CLAMP_CHARS).trimEnd()}…`
     : bodyText;
+  // A line with nothing to act on is a whisper between turns; one that failed,
+  // or that offers a way on, is a notice with an icon and its buttons.
+  const isWhisper = isStopped || (isSystem && isSuccess);
+  if (isWhisper) {
+    return (
+      <div className="chat-whisper" data-role="system" data-variant={msg.variant}>
+        <span>{renderText(bodyText)}</span>
+      </div>
+    );
+  }
+  if (isSystem) {
+    return (
+      <div className="chat-notice" data-role="system" data-tone={isNotice ? 'info' : 'bad'} style={{ color: isNotice ? 'var(--chat-info-ink)' : 'var(--chat-bad-ink)' }}>
+        <span className="material-symbols-rounded" aria-hidden="true">{isNotice ? 'info' : 'error'}</span>
+        <div className="chat-notice-body">
+          <div style={{ color: 'var(--chat-ink)' }}>{renderText(bodyText, t("chat.table"), t("chat.detailsSummary"))}</div>
+          {msg.actions && <ChatNoticeActions actions={msg.actions} t={t} onOpenProviders={onOpenProviders} onSwitchTo={onSwitchTo} />}
+        </div>
+      </div>
+    );
+  }
   return (
-    <div style={{
-      display: 'flex',
-      justifyContent: isUser ? 'flex-end' : 'flex-start',
-    }}>
-      {/* Three treatments, after the Claude Code web UI: the owner's
-          words in a quiet right-aligned pill, the assistant's answer
-          as plain unbubbled text, and system notices as a bordered
-          row that keeps the green/red verdict on the text alone. */}
-      <div style={isUser ? {
-        maxWidth: '85%',
-        padding: '8px 14px',
-        borderRadius: 14,
-        background: 'rgba(255,255,255,0.07)',
-        border: '1px solid rgba(255,255,255,0.07)',
-        color: 'rgba(255,255,255,0.92)',
-        fontSize: 13.5,
-        lineHeight: 1.45,
-        wordBreak: 'break-word',
-        whiteSpace: 'pre-wrap',
-      } : isSystem ? {
-        width: '100%',
-        padding: '6px 12px',
-        borderRadius: 10,
-        background: 'rgba(255,255,255,0.02)',
-        border: `1px solid ${isStopped ? 'rgba(255,255,255,0.12)' : isSuccess ? 'rgba(34,197,94,0.25)' : isNotice ? 'rgba(147,197,253,0.3)' : 'rgba(239,68,68,0.3)'}`,
-        color: isStopped ? 'rgba(255,255,255,0.55)' : isSuccess ? '#86efac' : isNotice ? '#bfdbfe' : '#fca5a5',
-        fontSize: 12.5,
-        lineHeight: 1.45,
-        wordBreak: 'break-word',
-      } : {
-        width: '100%',
-        padding: '2px 2px',
-        color: 'rgba(255,255,255,0.88)',
-        fontSize: 13.5,
-        lineHeight: 1.5,
-        wordBreak: 'break-word',
-      }}>
+    <div className="chat-row" data-role={msg.role}>
+      {/* The owner's words in a warm block on the right; the assistant's
+          answer is the page itself, with no box around it. */}
+      <div className={isUser ? 'chat-user' : 'chat-answer'}>
+        {/* What the agent did and thought, folded above the answer it led to —
+            where the live steps stood while it worked, so nothing moves when the
+            turn lands. Off the stored message, so a replayed turn shows the same. */}
+        {msg.role === 'assistant' && msg.reasoning && (
+          <ReasoningDisclosure reasoning={msg.reasoning} label={t("chat.reasoning")} />
+        )}
+        {msg.role === 'assistant' && msg.toolCalls && msg.toolCalls.length > 0 && (
+          <ToolCallSummaryChips
+            toolCalls={msg.toolCalls}
+            label={t("chat.toolsUsed")}
+            ranLabel={t(msg.toolCalls.length === 1 ? "chat.ranCommand" : "chat.ranCommands", { n: msg.toolCalls.length })}
+          />
+        )}
         {msg.images && msg.images.length > 0 && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: bodyText ? 6 : 0 }}>
             {msg.images.map((src, j) => {
@@ -185,14 +186,14 @@ function ChatMessageRowImpl({
                   onClick={() => onPreview({ src, alt: imageAlt })}
                   style={{
                     padding: 0, border: 'none', background: 'none',
-                    cursor: 'zoom-in', lineHeight: 0, borderRadius: 8, maxWidth: '100%',
+                    cursor: 'zoom-in', lineHeight: 0, borderRadius: 12, maxWidth: '100%',
                   }}
                 >
                   {/* A generated picture IS the message, not decoration:
                       it gets a real alt so a screen reader announces it,
                       and it is contained rather than cropped so the image
                       the user asked for does not lose its edges. */}
-                  <img src={src} alt={imageAlt} style={{ maxWidth: '100%', maxHeight: 220, borderRadius: 8, objectFit: 'contain' }} />
+                  <img src={src} alt={imageAlt} style={{ maxWidth: '100%', maxHeight: 320, borderRadius: 12, objectFit: 'contain' }} />
                 </button>
                 {/* Same-origin, so the `download` attribute is enough to
                     save it under the name the harness gave it.
@@ -209,8 +210,8 @@ function ChatMessageRowImpl({
                   title={t("chat.downloadImage")}
                   aria-label={t("chat.downloadImage")}
                   style={{
-                    position: 'absolute', top: 6, right: 6,
-                    width: 26, height: 26, borderRadius: 8,
+                    position: 'absolute', top: 8, right: 8,
+                    width: 32, height: 32, borderRadius: 9,
                     background: 'rgba(0,0,0,0.62)', color: '#fff',
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                     textDecoration: 'none',
@@ -224,18 +225,14 @@ function ChatMessageRowImpl({
           </div>
         )}
         {bodyText ? (isUser ? shownText : renderText(bodyText, t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, false, msg.role === 'assistant' ? commandLabels(t, terminal) : undefined)) : null}
-        {isSystem && msg.actions && <ChatNoticeActions actions={msg.actions} t={t} onOpenProviders={onOpenProviders} onSwitchTo={onSwitchTo} />}
         {isLongUser && (
           <button
             type="button"
             data-testid="chat-user-expand"
             aria-expanded={expanded}
             onClick={() => onToggleExpand(longKey)}
-            style={{
-              display: 'block', marginTop: 6, background: 'none', border: 0,
-              padding: 0, color: 'rgba(255,255,255,0.55)', cursor: 'pointer',
-              font: 'inherit', fontSize: 12, textDecoration: 'underline',
-            }}
+            className="chat-link-button"
+            style={{ display: 'block', marginTop: 6, fontSize: 13 }}
           >
             {expanded ? t("chat.showLess") : t("chat.showMore")}
           </button>
@@ -298,12 +295,12 @@ function ChatMessageRowImpl({
                 downloadName={mediaFileName(src)}
               />
               {cloudSpoken.includes(src) && (
-                <span data-testid="chat-audio-cloud" style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)' }}>
+                <span data-testid="chat-audio-cloud" style={{ fontSize: 12, color: 'var(--chat-ink-3)' }}>
                   {t("chat.spokenByCloud")}
                 </span>
               )}
               {autoplayBlocked.includes(src) && (
-                <span data-testid="chat-audio-blocked" style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)' }}>
+                <span data-testid="chat-audio-blocked" style={{ fontSize: 12, color: 'var(--chat-ink-2)' }}>
                   {t("chat.tapToHearReply")}
                 </span>
               )}
@@ -332,21 +329,6 @@ function ChatMessageRowImpl({
             ))}
           </div>
         )}
-        {/* What the agent DID and what it was thinking, under the
-            answer and never inside it. Both come off the stored
-            message, so a replayed turn shows exactly what the live one
-            did — the chips sit where the live pills sat, and the
-            monologue stays collapsed until it is asked for. */}
-        {msg.role === 'assistant' && msg.toolCalls && msg.toolCalls.length > 0 && (
-          <ToolCallSummaryChips
-            toolCalls={msg.toolCalls}
-            label={t("chat.toolsUsed")}
-            ranLabel={t(msg.toolCalls.length === 1 ? "chat.ranCommand" : "chat.ranCommands", { n: msg.toolCalls.length })}
-          />
-        )}
-        {msg.role === 'assistant' && msg.reasoning && (
-          <ReasoningDisclosure reasoning={msg.reasoning} label={t("chat.reasoning")} />
-        )}
         {served && (
           <div
             data-testid="chat-served-model"
@@ -356,13 +338,9 @@ function ChatMessageRowImpl({
             // a middot, so the label says what they are; the visible
             // text stays as short as the bubble needs it to be.
             aria-label={`${t("chat.servedBy")}: ${served}`}
-            // 0.55 over the panel's #0d1117 is ~6:1 — AA. The quiet
-            // 0.35 the tool chips use is ~3.2:1, which is fine for a
-            // decoration and not for the one line that answers a
-            // question. Wraps rather than clips: an id cut to an
-            // ellipsis with the rest in a mouse-only title is not
-            // visible.
-            style={{ marginTop: 4, fontSize: 11, lineHeight: 1.3, color: 'rgba(255,255,255,0.55)', wordBreak: 'break-all' }}
+            // Wraps rather than clips: an id cut to an ellipsis with the rest
+            // in a mouse-only title is not visible.
+            className="chat-served"
           >
             {served}
           </div>
@@ -382,19 +360,14 @@ export const ChatMessageRow = memo(ChatMessageRowImpl, sameRowProps)
  * again on every chunk, but not on every keystroke the owner types while it
  * arrives, nor on every other render of the popup.
  */
-export const StreamingReplyBubble = memo(function StreamingReplyBubble({ text, t }: { text: string; t: Translate }) {
+export const StreamingReplyBubble = memo(function StreamingReplyBubble({ text, t, terminal = true }: { text: string; t: Translate; terminal?: boolean }) {
   return (
-    <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
-      <div style={{
-        width: '100%', padding: '2px 2px',
-        color: 'rgba(255,255,255,0.88)',
-        fontSize: 13.5, lineHeight: 1.5, wordBreak: 'break-word',
-      }}>
+    <div className="chat-row" data-role="assistant">
+      <div className="chat-answer">
         {/* Lifted out HERE, not on the way into state, so an interrupted
             turn keeps the directive and can still become cards. */}
-        {renderText(streamingDraftRefsText(streamingEmailRefsText(text)), t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, true, commandLabels(t))}
-        <span style={{ display: 'inline-block', width: 6, height: 14, background: '#f97316', borderRadius: 1, marginLeft: 2, animation: 'blink 1s step-end infinite', verticalAlign: 'text-bottom' }} />
-        <style>{`@keyframes blink { 50% { opacity: 0 } }`}</style>
+        {renderText(streamingDraftRefsText(streamingEmailRefsText(text)), t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, true, commandLabels(t, terminal))}
+        <span className="chat-caret" aria-hidden="true" />
       </div>
     </div>
   )

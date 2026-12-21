@@ -63,14 +63,14 @@ const TAG_STYLE: Partial<Record<string, React.CSSProperties>> = {
   blockquote: {
     margin: '0 0 10px',
     paddingLeft: 10,
-    borderLeft: '2px solid rgba(255,255,255,0.18)',
-    color: 'rgba(255,255,255,0.62)',
+    borderLeft: '2px solid var(--chat-line-2)',
+    color: 'var(--chat-ink-2)',
   },
   pre: {
     margin: '0 0 10px',
     padding: 8,
     borderRadius: 6,
-    background: 'rgba(0,0,0,0.28)',
+    background: 'var(--chat-well)',
     // A <pre> from a stranger is the one place a single unbroken line can be
     // arbitrarily long, so it scrolls itself rather than widening the panel.
     overflowX: 'auto',
@@ -80,19 +80,19 @@ const TAG_STYLE: Partial<Record<string, React.CSSProperties>> = {
   code: {
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
     fontSize: 12,
-    background: 'rgba(0,0,0,0.24)',
+    background: 'var(--chat-well)',
     borderRadius: 4,
     padding: '1px 4px',
   },
   table: { borderCollapse: 'collapse', margin: '0 0 10px', maxWidth: '100%' },
-  td: { border: '1px solid rgba(255,255,255,0.12)', padding: '4px 8px', verticalAlign: 'top' },
+  td: { border: '1px solid var(--chat-line-2)', padding: '4px 8px', verticalAlign: 'top' },
   th: {
-    border: '1px solid rgba(255,255,255,0.12)',
+    border: '1px solid var(--chat-line-2)',
     padding: '4px 8px',
     textAlign: 'left',
     fontWeight: 600,
   },
-  hr: { border: 0, borderTop: '1px solid rgba(255,255,255,0.12)', margin: '12px 0' },
+  hr: { border: 0, borderTop: '1px solid var(--chat-line-2)', margin: '12px 0' },
 }
 
 /**
@@ -136,8 +136,8 @@ function renderNode(node: EmailNode, key: number, t: Translate): React.ReactNode
           padding: '2px 7px',
           margin: '2px 0',
           borderRadius: 6,
-          border: '1px dashed rgba(255,255,255,0.22)',
-          color: 'rgba(255,255,255,0.45)',
+          border: '1px dashed var(--chat-line-2)',
+          color: 'var(--chat-ink-3)',
           fontSize: 11,
           verticalAlign: 'middle',
         }}
@@ -166,7 +166,7 @@ function renderNode(node: EmailNode, key: number, t: Translate): React.ReactNode
         // noopener so the opened page cannot reach back through `window.opener`;
         // noreferrer so it is not told which page sent the reader.
         rel="noopener noreferrer nofollow"
-        style={{ color: '#fdba74', textDecoration: 'underline' }}
+        style={{ color: 'var(--chat-accent-ink)', textDecoration: 'underline' }}
       >
         {children}
       </a>
@@ -196,9 +196,9 @@ function Address({ value }: { value: EmailAddress }): React.ReactElement {
   if (!value.name) return <span>{value.address}</span>
   return (
     <span>
-      <span style={{ color: 'rgba(255,255,255,0.88)' }}>{value.name}</span>
+      <span style={{ color: 'var(--chat-ink)' }}>{value.name}</span>
       {value.address ? (
-        <span style={{ color: 'rgba(255,255,255,0.45)' }}> &lt;{value.address}&gt;</span>
+        <span style={{ color: 'var(--chat-ink-3)' }}> &lt;{value.address}&gt;</span>
       ) : null}
     </span>
   )
@@ -218,18 +218,16 @@ function AddressList({ values }: { values: EmailAddress[] }): React.ReactElement
 }
 
 const ROW_LABEL: React.CSSProperties = {
-  color: 'rgba(255,255,255,0.4)',
-  fontSize: 11.5,
-  textTransform: 'uppercase',
-  letterSpacing: '0.04em',
+  color: 'var(--chat-ink-3)',
+  fontSize: 13,
   whiteSpace: 'nowrap',
   paddingRight: 10,
   verticalAlign: 'top',
 }
 
 const ROW_VALUE: React.CSSProperties = {
-  fontSize: 12.5,
-  color: 'rgba(255,255,255,0.75)',
+  fontSize: 13,
+  color: 'var(--chat-ink-2)',
   wordBreak: 'break-word',
 }
 
@@ -264,28 +262,12 @@ export function EmailCard({
       data-testid="chat-email-card"
       onClick={() => onOpen(uid)}
       aria-label={t('chat.email.openFull')}
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        width: '100%',
-        marginTop: 6,
-        padding: '7px 10px',
-        borderRadius: 8,
-        border: '1px solid rgba(249,115,22,0.25)',
-        background: 'rgba(249,115,22,0.10)',
-        color: '#fdba74',
-        font: 'inherit',
-        fontSize: 12,
-        textAlign: 'left',
-        cursor: 'pointer',
-      }}
+      className="chat-suggestion"
+      style={{ marginTop: 6, minHeight: 42, maxWidth: 340 }}
     >
-      <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 16 }}>
-        mail
-      </span>
+      <span className="material-symbols-rounded" aria-hidden="true">mail</span>
       <span style={{ flex: 1, minWidth: 0 }}>{t('chat.email.openFull')}</span>
-      <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 16 }}>
+      <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 16, color: 'var(--chat-ink-3)' }}>
         open_in_full
       </span>
     </button>
@@ -334,9 +316,9 @@ const PANEL_BUTTON: React.CSSProperties = {
   gap: 6,
   padding: '5px 10px',
   borderRadius: 8,
-  border: '1px solid rgba(255,255,255,0.14)',
-  background: 'rgba(255,255,255,0.06)',
-  color: 'rgba(255,255,255,0.8)',
+  border: '1px solid var(--chat-line-2)',
+  background: 'var(--chat-fill-2)',
+  color: 'var(--chat-ink-2)',
   font: 'inherit',
   fontSize: 12,
   cursor: 'pointer',
@@ -473,13 +455,12 @@ export function EmailFullView({
       // Portalled to <body> for the same reason the image preview is: the chat
       // root carries a transform, which makes it the containing block for a
       // fixed-position child and would trap this inside the popup.
-      className="main-screen-scrim"
+      className="main-screen-scrim chat-surface"
       style={{
         position: 'fixed',
         inset: 0,
         zIndex: 10030,
-        background: 'rgba(0,0,0,0.82)',
-        backdropFilter: 'blur(2px)',
+        background: 'rgba(5,8,14,0.72)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -499,10 +480,10 @@ export function EmailFullView({
           flexDirection: 'column',
           width: 'min(720px, 100%)',
           maxHeight: '100%',
-          borderRadius: 12,
-          border: '1px solid rgba(255,255,255,0.10)',
-          background: '#101725',
-          color: 'rgba(255,255,255,0.85)',
+          borderRadius: 16,
+          border: '1px solid var(--chat-line-2)',
+          background: 'var(--chat-ground)',
+          color: 'var(--chat-ink)',
           overflow: 'hidden',
         }}
       >
@@ -512,15 +493,15 @@ export function EmailFullView({
             display: 'flex',
             alignItems: 'flex-start',
             gap: 10,
-            padding: '12px 14px',
-            borderBottom: '1px solid rgba(255,255,255,0.08)',
+            padding: '16px 14px 14px 20px',
+            borderBottom: '1px solid var(--chat-line)',
             flexShrink: 0,
           }}
         >
           <div style={{ flex: 1, minWidth: 0 }}>
             <h2
               id={titleId}
-              style={{ margin: 0, fontSize: 15, fontWeight: 600, color: '#fff', wordBreak: 'break-word' }}
+              style={{ margin: 0, fontSize: 18, lineHeight: 1.3, fontWeight: 650, color: 'var(--chat-ink)', wordBreak: 'break-word' }}
             >
               {message ? message.subject || t('chat.email.noSubject') : t('chat.email.title')}
             </h2>
@@ -584,19 +565,19 @@ export function EmailFullView({
             minHeight: 0,
             overflowY: 'auto',
             overflowX: 'hidden',
-            padding: 14,
-            fontSize: 13.5,
-            lineHeight: 1.5,
+            padding: '18px 20px',
+            fontSize: 15,
+            lineHeight: 1.6,
           }}
         >
           {state.phase === 'loading' && (
-            <p role="status" style={{ color: 'rgba(255,255,255,0.5)' }}>
+            <p role="status" style={{ color: 'var(--chat-ink-3)' }}>
               {t('chat.email.loading')}
             </p>
           )}
           {state.phase === 'error' && (
             <div role="alert">
-              <p style={{ color: '#fca5a5' }}>{t('chat.email.failed')}</p>
+              <p style={{ color: 'var(--chat-bad-ink)' }}>{t('chat.email.failed')}</p>
               <button type="button" style={PANEL_BUTTON} onClick={onRetry}>
                 {t('chat.email.retry')}
               </button>
@@ -615,11 +596,11 @@ export function EmailFullView({
                     marginBottom: 12,
                     padding: '8px 10px',
                     borderRadius: 8,
-                    border: '1px solid rgba(255,255,255,0.10)',
-                    background: 'rgba(255,255,255,0.04)',
+                    border: '1px solid var(--chat-line)',
+                    background: 'var(--chat-fill-1)',
                   }}
                 >
-                  <span style={{ flex: 1, minWidth: 180, fontSize: 12, color: 'rgba(255,255,255,0.6)' }}>
+                  <span style={{ flex: 1, minWidth: 180, fontSize: 12, color: 'var(--chat-ink-2)' }}>
                     {t('chat.email.imagesBlocked')}
                   </span>
                   <button
@@ -639,7 +620,7 @@ export function EmailFullView({
               {message.truncated && (
                 <p
                   data-testid="email-truncated"
-                  style={{ marginTop: 12, fontSize: 12, color: 'rgba(255,255,255,0.5)', fontStyle: 'italic' }}
+                  style={{ marginTop: 12, fontSize: 12, color: 'var(--chat-ink-3)', fontStyle: 'italic' }}
                 >
                   {t('chat.email.truncated')}
                 </p>
@@ -660,8 +641,8 @@ export function EmailFullView({
             style={{
               flexShrink: 0,
               padding: '10px 14px',
-              borderTop: '1px solid rgba(255,255,255,0.08)',
-              background: 'rgba(0,0,0,0.18)',
+              borderTop: '1px solid var(--chat-line)',
+              background: 'var(--chat-raised)',
             }}
           >
             <div style={{ ...ROW_LABEL, paddingRight: 0, marginBottom: 6 }}>
@@ -677,9 +658,9 @@ export function EmailFullView({
                     gap: 6,
                     padding: '4px 8px',
                     borderRadius: 6,
-                    background: 'rgba(255,255,255,0.06)',
+                    background: 'var(--chat-fill-2)',
                     fontSize: 11.5,
-                    color: 'rgba(255,255,255,0.72)',
+                    color: 'var(--chat-ink-2)',
                     maxWidth: '100%',
                   }}
                 >
@@ -690,7 +671,7 @@ export function EmailFullView({
                     {file.filename}
                   </span>
                   {file.size >= 0 && (
-                    <span style={{ color: 'rgba(255,255,255,0.4)' }}>{formatBytes(file.size)}</span>
+                    <span style={{ color: 'var(--chat-ink-3)' }}>{formatBytes(file.size)}</span>
                   )}
                 </li>
               ))}

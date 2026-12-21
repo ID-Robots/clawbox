@@ -12,8 +12,8 @@ import { I18nProvider } from "@/lib/i18n";
 import { EmailBatchCard, type EmailBatchCardState, type EmailBatchDraft } from "@/lib/chat-email-batch";
 
 /** The card's own colours, as jsdom serialises them. */
-const OK_FG = "rgb(134, 239, 172)";
-const WARN_FG = "rgb(252, 211, 77)";
+const OK_FG = "var(--chat-ok-ink)";
+const WARN_FG = "var(--chat-wait-ink)";
 
 /** Longer than the clamp, so the "show the whole message" path is exercised. */
 const LONG_TAIL = "Then, quietly, a paragraph nobody asked for. ";
@@ -527,10 +527,10 @@ describe("a draft decided somewhere other than this card", () => {
 
     // Green for the one that went, red for the one the mail server refused —
     // and the three that simply left without being sent read as notes.
-    expect(colourOf(0)).toBe("rgb(134, 239, 172)");
-    expect(colourOf(4)).toBe("rgb(248, 113, 113)");
+    expect(colourOf(0)).toBe("var(--chat-ok-ink)");
+    expect(colourOf(4)).toBe("var(--chat-bad-ink)");
     for (const index of [1, 2, 3]) {
-      expect(colourOf(index)).toBe("rgba(255, 255, 255, 0.5)");
+      expect(colourOf(index)).toBe("var(--chat-ink-3)");
       expect(colourOf(index)).not.toBe(colourOf(4));
     }
   });
@@ -541,7 +541,7 @@ describe("a draft decided somewhere other than this card", () => {
     await mount(
       card({ status: "settled", drafts: [draft(1)], outcomes: [{ id: "draft-1", ok: false, kind: "unconfirmed" }] }),
     );
-    expect(getComputedStyle(screen.getByTestId("chat-email-batch-outcome")).color).toBe("rgb(252, 211, 77)");
+    expect(getComputedStyle(screen.getByTestId("chat-email-batch-outcome")).color).toBe("var(--chat-wait-ink)");
   });
 
   it("never says a send nobody could confirm was decided somewhere else", async () => {
@@ -555,7 +555,7 @@ describe("a draft decided somewhere other than this card", () => {
     expect(summary).toHaveTextContent("not confirmed");
     expect(summary).not.toHaveTextContent("decided somewhere else");
     // Amber, like the row: something to look at, not something that failed.
-    expect(getComputedStyle(summary).color).toBe("rgb(252, 211, 77)");
+    expect(getComputedStyle(summary).color).toBe("var(--chat-wait-ink)");
   });
 
   it("does not count a draft handled elsewhere as one that failed to send", async () => {

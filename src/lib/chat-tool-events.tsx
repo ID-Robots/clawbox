@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import type { ChatToolSummary } from "@/lib/chat-history-cache";
 import AgentBrowserIcon from "@/components/AgentBrowserIcon";
+import { ChatMark } from "@/components/ChatStates";
 import PrimeRadiantIcon from "@/components/PrimeRadiantIcon";
 import { chatStepEn } from "@/lib/chat-step-translations";
 import { APP_GLYPHS, apps } from "@/lib/desktop-apps";
@@ -602,21 +603,18 @@ export function useChatToolCalls(): {
 // glyph and the text itself.
 // ---------------------------------------------------------------------------
 
-const ROW_FG_RUNNING = "#fdba74";
-const ROW_FG_DONE = "rgba(255,255,255,0.45)";
-// The palette the chat already uses for an error banner — so "it ran" and
-// "it went wrong" stay one glance apart.
-const ROW_FG_FAILED = "#fca5a5";
-
 type ChipTone = "running" | "done" | "failed";
 
-const ROW_FG: Record<ChipTone, string> = {
-  running: ROW_FG_RUNNING,
-  done: ROW_FG_DONE,
-  failed: ROW_FG_FAILED,
-};
-
-const CHIP_GLYPH: Record<ChipTone, string> = { running: "🔧", done: "✓", failed: "!" };
+/** The rail's node: the chat's mark while a step runs, then its outcome. */
+function StepNode({ tone }: { tone: ChipTone }) {
+  return (
+    <span className="chat-step-node" aria-hidden="true">
+      {tone === "running"
+        ? <ChatMark working size={16} />
+        : <span className="material-symbols-rounded" style={{ fontSize: 15 }}>{tone === "failed" ? "close" : "check"}</span>}
+    </span>
+  );
+}
 
 /**
  * The app's mark beside its step: the desktop icon's own drawing — the two
@@ -657,26 +655,17 @@ function BrandMark({ brand }: { brand: ToolBrand }) {
  * both from here.
  */
 function ToolChip(
-  { tone, label, suffix, title, brand }: { tone: ChipTone; label: string; suffix?: string; title?: string; brand?: ToolBrand | null },
+  { tone, label, suffix, title, brand, detail }: { tone: ChipTone; label: string; suffix?: string; title?: string; brand?: ToolBrand | null; detail?: string },
 ) {
+  const tr = useTr();
   return (
-    <div
-      title={title}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 6,
-        padding: "1px 2px",
-        color: ROW_FG[tone],
-        fontSize: 12,
-        fontWeight: 500,
-        maxWidth: "100%",
-      }}
-    >
-      <span aria-hidden="true" style={{ width: 14, textAlign: "center", flexShrink: 0 }}>{CHIP_GLYPH[tone]}</span>
-      {brand ? <BrandMark brand={brand} /> : null}
-      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
-      {suffix ? <span style={{ opacity: 0.7, flexShrink: 0 }}>· {suffix}</span> : null}
+    <div className="chat-step" data-tone={tone} title={title}>
+      <StepNode tone={tone} />
+      {brand ? <span className="chat-brand-mark" style={{ display: "inline-flex" }}><BrandMark brand={brand} /></span> : null}
+      <span className="chat-step-label">{label}</span>
+      {detail ? <span className="chat-step-detail">{detail}</span> : null}
+      {tone === "failed" ? <span className="sr-only">{tr("chat.step.failed", "failed")}</span> : null}
+      {suffix ? <span className="sr-only">{suffix}</span> : null}
     </div>
   );
 }
@@ -711,7 +700,7 @@ export function ToolCallPills({ toolCalls, runningLabel }: { toolCalls: ChatTool
   // the same function of the call, so what groups is what reads alike.
   const groups = groupConsecutiveBy(toolCalls, (tc) => tc.prettyName);
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 2, alignItems: "flex-start" }}>
+    <div className="chat-steps">
       {groups.map((group) => {
         // The running call is always the group's newest member; a group with
         // one still in flight shows as running so the count keeps ticking up
@@ -761,43 +750,20 @@ export function ToolCallSummaryChips(
   if (!toolCalls || toolCalls.length === 0) return null;
   const anyFailed = toolCalls.some((c) => c.status === "error");
   return (
-    <div data-testid="chat-tool-summary" aria-label={label} style={{ marginTop: 8 }}>
+    <div data-testid="chat-tool-summary" role="group" aria-label={label} style={{ marginBottom: 6 }}>
       <button
         type="button"
         data-testid="chat-tool-summary-toggle"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 4,
-          background: "none",
-          border: 0,
-          padding: "2px 4px",
-          marginLeft: -4,
-          borderRadius: 6,
-          cursor: "pointer",
-          font: "inherit",
-          fontSize: 12,
-          fontWeight: 500,
-          color: anyFailed ? ROW_FG_FAILED : "rgba(255,255,255,0.5)",
-        }}
+        className="chat-fold"
+        style={anyFailed ? { color: "var(--chat-bad-ink)" } : undefined}
       >
+        <span className="material-symbols-rounded" aria-hidden="true">chevron_right</span>
         <span>{ranLabel ?? countedLabel(label, toolCalls.length)}</span>
-        <span
-          aria-hidden="true"
-          className="material-symbols-rounded"
-          style={{
-            fontSize: 14,
-            transform: open ? "rotate(90deg)" : "none",
-            transition: "transform 120ms ease",
-          }}
-        >
-          chevron_right
-        </span>
       </button>
       {open && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 2, alignItems: "flex-start", marginTop: 2 }}>
+        <div className="chat-steps" style={{ marginTop: 2 }}>
           {groupConsecutiveBy(
             toolCalls,
             // Tone is part of the key: a failed call must never disappear into a

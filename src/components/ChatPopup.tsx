@@ -117,6 +117,8 @@ import { splitMediaDirectives, mediaFileName, mediaUrl, isImageMedia, boundedAud
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
 import { samePlainData } from '@/lib/same-plain-data'
 import { RecordingClock, SpeakingReplyLabel, TurnClock } from '@/components/ChatStatusClocks'
+import { ChatMark, ChatConnectingState, ChatEmptyState, ChatErrorState, ChatRestoreRunsChip, ChatStatusLine, ChatThemeButton } from '@/components/ChatStates'
+import { ChatImagePreview } from '@/components/ChatImagePreview'
 // The live final, the pushed append and the history merge, written once for
 // this chat and the full-page one (TASK-1372).
 import {
@@ -317,14 +319,12 @@ const RETRY_DELAY = 3000
 // having to reload.
 const AUTH_BACKOFF_DELAY = 30000
 
-const SPINNER_STYLE: React.CSSProperties = { width: 24, height: 24, border: '2px solid rgba(249,115,22,0.2)', borderTopColor: '#f97316', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }
-// The status line's small sibling of SPINNER_STYLE.
 /**
  * The mic button is held to talk: no page scroll, text selection or iOS
  * callout may start under the finger holding it (src/lib/chat-hold-to-talk.ts).
  */
 const HOLD_SURFACE_STYLE: React.CSSProperties = { touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }
-const TURN_SPINNER_STYLE: React.CSSProperties = { width: 12, height: 12, border: '2px solid rgba(249,115,22,0.25)', borderTopColor: '#f97316', borderRadius: '50%', animation: 'spin 0.8s linear infinite', flexShrink: 0 }
+
 
 // The chat used to clip up to two sentences out of every assistant reply into
 // `clawbox-mascot-convo-lines` so the crab could quote them back. It has been
@@ -687,14 +687,6 @@ function countImages(msgs: ChatMessage[]): number {
   return total
 }
 
-// The two controls floating over the full-size preview (download, close).
-const PREVIEW_BUTTON_STYLE: React.CSSProperties = {
-  width: 38, height: 38, borderRadius: 10, border: 'none',
-  background: 'rgba(255,255,255,0.12)', color: '#fff',
-  display: 'flex', alignItems: 'center', justifyContent: 'center',
-  textDecoration: 'none', backdropFilter: 'blur(6px)',
-}
-
 // 420, not the old 400, because of the header. The three selector pills spend
 // ~120px on their own padding, chevrons and gaps, so a 400px panel left ~154px
 // for the three LABELS — and the widest shipped default pairing, "Claude" +
@@ -810,21 +802,7 @@ const tabDomId = (key: string | null) =>
  * tab beside it is itself an activation target. So the BOX is the target and
  * the 10px glyph inside it is only the ink.
  */
-const TAB_CONTROL_STYLE: React.CSSProperties = {
-  background: 'none', border: 'none', padding: 0,
-  marginLeft: 2, marginRight: -2, width: 24, height: 24, borderRadius: 5,
-  display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-  color: 'rgba(255,255,255,0.45)', cursor: 'pointer',
-  transition: 'background 0.15s, color 0.15s',
-}
-const onTabControlEnter = (e: React.MouseEvent<HTMLButtonElement>) => {
-  e.currentTarget.style.color = 'rgba(255,255,255,0.9)'
-  e.currentTarget.style.background = 'rgba(255,255,255,0.12)'
-}
-const onTabControlLeave = (e: React.MouseEvent<HTMLButtonElement>) => {
-  e.currentTarget.style.color = 'rgba(255,255,255,0.45)'
-  e.currentTarget.style.background = 'transparent'
-}
+const TAB_CONTROL_STYLE: React.CSSProperties = { marginLeft: 2, marginRight: -4, minWidth: 24, minHeight: 24, borderRadius: 6 }
 const TabControlGlyph = () => (
   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
     <path d="M18 6L6 18M6 6l12 12" />
@@ -1582,10 +1560,6 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // The desktop's one modal-dialog behaviour: focus in, Tab trapped, focus
   // restored, the page behind inerted, and Escape closing THIS and stopping
   // there — which is why the chat's own Escape handler needs no special case.
-  const previewPanelRef = useModalDialog<HTMLDivElement>({
-    open: preview !== null,
-    onClose: closePreview,
-  })
   // The message the full-message panel is showing, or null when it is closed.
   // Only the id lives here: the panel fetches the mail itself when it opens, so
   // no message content is held in this component's state or in the transcript.
@@ -7946,7 +7920,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     const el = inputRef.current
     if (!el) return
     el.style.height = 'auto'
-    if (input && el.scrollHeight > 0) el.style.height = Math.min(el.scrollHeight, 100) + 'px'
+    if (input && el.scrollHeight > 0) el.style.height = Math.min(el.scrollHeight, 160) + 'px'
   }, [input])
 
   // Listen for skill installs — flag for /new after reconnect
@@ -8210,15 +8184,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         title={tr('chat.attachFile', 'Attach file')}
         aria-label={tr('chat.attachFile', 'Attach file')}
         data-testid="chat-attach"
-        style={{
-          width: 36, height: 36, borderRadius: 10, border: 'none',
-          background: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.4)',
-          cursor: status === 'connected' ? 'pointer' : 'default',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          flexShrink: 0, transition: 'all 0.15s',
-        }}
-        onMouseEnter={(e) => { if (status === 'connected') { e.currentTarget.style.background = 'rgba(249,115,22,0.15)'; e.currentTarget.style.color = '#f97316' } }}
-        onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; e.currentTarget.style.color = 'rgba(255,255,255,0.4)' }}
+        className="chat-tool"
       >
         <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 20 }}>attach_file</span>
       </button>
@@ -8231,14 +8197,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         title={t("chat.stop")}
         aria-label={t("chat.stop")}
         data-testid="chat-stop"
-        style={{
-          width: 36, height: 36, borderRadius: 10, border: 'none',
-          background: 'rgba(239,68,68,0.2)', color: '#ef4444',
-          cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-          flexShrink: 0, transition: 'background 0.15s',
-        }}
-        onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(239,68,68,0.35)'}
-        onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(239,68,68,0.2)'}
+        className="chat-send"
+        data-stop="true"
       >
         <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
           <rect x="6" y="6" width="12" height="12" rx="2" />
@@ -8251,18 +8211,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         title={t("chat.send")}
         aria-label={t("chat.send")}
         data-testid="chat-send"
-        style={{
-          width: 36, height: 36, borderRadius: 10, border: 'none',
-          background: (input.trim() || attachments.length > 0) ? 'linear-gradient(135deg, #f97316, #ea580c)' : 'rgba(255,255,255,0.06)',
-          color: (input.trim() || attachments.length > 0) ? '#fff' : 'rgba(255,255,255,0.2)',
-          cursor: (input.trim() || attachments.length > 0) ? 'pointer' : 'default',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          flexShrink: 0, transition: 'all 0.15s',
-        }}
+        className="chat-send"
+        data-ready={((input.trim() || attachments.length > 0) && status !== 'error') || undefined}
       >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M22 2L11 13M22 2l-7 20-4-9-9-4z" />
-        </svg>
+        <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 21 }}>arrow_upward</span>
       </button>
     )
   )
@@ -8326,10 +8278,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         aria-controls={open ? 'chat-composer-options' : undefined}
         data-testid="composer-options-toggle"
         className="chat-composer-options-toggle"
-        style={{
-          background: open ? 'rgba(249,115,22,0.2)' : 'rgba(255,255,255,0.06)',
-          color: open ? '#f97316' : portraitComposer ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.4)',
-        }}
+        style={open ? { background: 'var(--chat-accent-tint)', color: 'var(--chat-accent-ink)' } : { background: 'transparent' }}
       >
         {portraitComposer ? (
           <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 24 }}>add</span>
@@ -8667,8 +8616,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           style={large ? HOLD_SURFACE_STYLE : {
             ...HOLD_SURFACE_STYLE,
             width: 36, height: 36, borderRadius: 10, border: 'none',
-            background: heldToSend ? 'rgba(239,68,68,0.4)' : 'rgba(239,68,68,0.25)', color: '#ef4444',
-            boxShadow: heldToSend ? '0 0 0 3px rgba(239,68,68,0.35)' : undefined,
+            background: 'var(--chat-bad)', color: '#fff',
+            boxShadow: heldToSend ? '0 0 0 3px var(--chat-bad-edge)' : undefined,
             cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
             flexShrink: 0,
           }}
@@ -8717,17 +8666,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         aria-keyshortcuts={HOLD_TO_TALK_KEY}
         data-testid="voice-record"
         data-size="compact"
-        style={{
-          ...HOLD_SURFACE_STYLE,
-          width: 36, height: 36, borderRadius: 10, border: 'none',
-          background: 'rgba(255,255,255,0.06)',
-          color: voice.state === 'transcribing' ? '#f97316' : 'rgba(255,255,255,0.4)',
-          cursor: status === 'connected' && voice.state === 'idle' ? 'pointer' : 'default',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          flexShrink: 0, transition: 'all 0.15s',
-        }}
-        onMouseEnter={(e) => { if (status === 'connected' && voice.state === 'idle') { e.currentTarget.style.background = 'rgba(249,115,22,0.15)'; e.currentTarget.style.color = '#f97316' } }}
-        onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; if (voice.state !== 'transcribing') e.currentTarget.style.color = 'rgba(255,255,255,0.4)' }}
+        className="chat-tool"
+        style={{ ...HOLD_SURFACE_STYLE, ...(voice.state === 'transcribing' ? { color: 'var(--chat-accent-ink)', opacity: 1 } : {}) }}
       >
         <span className="material-symbols-rounded" style={{ fontSize: 20 }}>{icon}</span>
       </button>
@@ -8739,6 +8679,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     <NewAppCardSlot card={newApp} />
     <div
       data-testid="chat-popup"
+      className="chat-surface"
       // A window the Screenshot overlay can pick, like an app window (TASK-3648)
       // — on the desktop: a phone's full-screen chat is the screen, not a window.
       data-chat-window={mobile ? undefined : ''}
@@ -8757,7 +8698,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         position: 'fixed',
         ...posStyle,
         ...(panelMode
-          ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 16 }
+          ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 18 }
           : mobile
             ? {
                 width: 'auto', height: 'auto', maxHeight: 'none', borderRadius: 0,
@@ -8791,7 +8732,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                     : trayMode
                     ? `calc(100vh - ${77 + barInset}px)`
                     : `calc(100vh - ${182 + barInset}px)`,
-                borderRadius: 16,
+                borderRadius: 18,
               }),
         // The docked panel owns its strip and stays above the windows beside
         // it; the floating popup takes the place in the focus order the desktop
@@ -8803,8 +8744,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         // a chat in the focus order would be opened and never seen.
         zIndex: panelMode || mobile ? DESKTOP_LAYERS.chat : floatingZIndex ?? DESKTOP_LAYERS.chat,
         overflow: 'hidden',
-        boxShadow: mobile ? 'none' : '0 8px 40px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.08)',
-        background: '#0d1117',
+        boxShadow: mobile ? 'none' : 'var(--chat-shadow)',
+        background: 'var(--chat-ground)',
         display: 'flex',
         flexDirection: 'column',
         transformOrigin,
@@ -8818,7 +8759,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         // after a drop does not put the burst back and play it again.
         transform: visible ? 'scale(1) translateY(0)' : (mobile ? 'translateY(100%)' : 'scale(0.72) translateY(14px)'),
         animation: (visible && !mobile && !dragRef.current && !burstTakenByDragRef.current)
-          ? 'clawChatBurstIn 0.62s cubic-bezier(0.34, 1.56, 0.64, 1) both'
+          ? 'clawChatBurstIn 0.3s var(--ease-emphasis) both'
           : undefined,
         // Mobile / drag still use a transition; the desktop entrance is the
         // keyframe animation, so we only transition opacity there to avoid
@@ -8833,22 +8774,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       }}
     >
       <ChatDropOverlay active={drop.dragActive} t={t} />
-      {/* Spring burst out of the mascot: overshoot + tilt-wobble, transform +
-          opacity only. transform-origin (set on the container) pins it to where
-          the crab is. The previous version also tweened filter:blur/brightness/
-          drop-shadow every frame — a full-layer repaint per frame that dropped
-          frames on the Jetson iGPU (esp. while chat is connecting). The
-          transform spring already carries the "erupt and settle" feel. */}
+      {/* The popup grows out of the mascot (transform-origin on the container)
+          and is there: no overshoot, no tilt. It opens many times a day, and the
+          entrance only has to say where it came from. Transform and opacity
+          alone — a filter tween repaints the whole layer every frame, which
+          dropped frames on the Jetson iGPU. */}
       <style>{`@keyframes clawChatBurstIn {
-        0%   { opacity: 0; transform: scale(0.12) translateY(38px) rotate(-8deg); }
-        45%  { opacity: 1; transform: scale(1.08) translateY(-6px) rotate(2.4deg); }
-        65%  { transform: scale(0.965) translateY(3px) rotate(-1.4deg); }
-        82%  { transform: scale(1.015) translateY(-1px) rotate(0.5deg); }
-        100% { opacity: 1; transform: scale(1) translateY(0) rotate(0deg); }
-      }
-      @keyframes clawImageGenPulse {
-        0%, 100% { opacity: 0.45; transform: scale(0.92); }
-        50%      { opacity: 1;    transform: scale(1.08); }
+        from { opacity: 0; transform: scale(0.94) translateY(14px); }
+        to   { opacity: 1; transform: scale(1) translateY(0); }
       }
       @keyframes clawHeaderPulse {
         0%, 100% { opacity: 1; }
@@ -8907,6 +8840,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       )}
       <div
         data-testid="chat-header"
+        className="chat-header"
         id={HEADER_REGION_ID + idSuffix}
         // Out of the layout AND the accessibility tree while folded, never just
         // transparent; the strip's toggle is how both get it back.
@@ -8914,15 +8848,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         onPointerDown={mobile || panelMode ? undefined : onDragStart}
         style={{
           flexShrink: 0,
-          minHeight: 40,
+          minHeight: 46,
           display: headerHidden ? 'none' : 'flex',
           alignItems: 'center',
           // The phone header carries two more controls outside fullscreen; a
           // tighter gap keeps the tab its room on a 360px screen.
-          gap: mobile && !fullscreenChat ? 4 : 8,
-          padding: '0 8px 0 14px',
-          background: 'rgba(0,0,0,0.2)',
-          borderBottom: '1px solid rgba(255,255,255,0.06)',
+          gap: 2,
+          padding: '0 9px 0 10px',
           userSelect: 'none',
           cursor: mobile || panelMode ? 'default' : 'grab',
           touchAction: 'none',
@@ -8967,14 +8899,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                     // plate as a long one: without it every tab was exactly as
                     // wide as its text, and the whole strip re-flowed the moment
                     // a tab was renamed from the owner's first message.
-                    padding: '4px 8px', borderRadius: 8, minWidth: 92, maxWidth: 150, minHeight: 24,
-                    background: active && tabs.length > 0 ? 'rgba(255,255,255,0.08)' : 'transparent',
-                    color: active ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.5)',
-                    fontSize: 12, fontWeight: 600, letterSpacing: 0.2,
+                    padding: '3px 10px', borderRadius: 9, minWidth: 92, maxWidth: 170, minHeight: 26,
+                    // Alone, main wears no plate: it is the title.
+                    ...(active && tabs.length === 0 && !windowSession ? { background: 'transparent' } : {}),
+                    color: active ? 'var(--chat-ink)' : 'var(--chat-ink-3)',
+                    fontSize: 13, fontWeight: 600,
                     userSelect: 'none', transition: 'background 0.15s, color 0.15s',
                   }}
-                  onMouseEnter={(e) => { if (switchable) { e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; e.currentTarget.style.color = 'rgba(255,255,255,0.8)' } }}
-                  onMouseLeave={(e) => { if (!active) { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'rgba(255,255,255,0.5)' } }}
                 >
                   <div
                     role="tab"
@@ -9026,10 +8957,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                     }}
                   >
                     {busy && (
-                      <span data-testid="chat-tab-busy" aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: '#f97316', flexShrink: 0, animation: 'clawHeaderPulse 1.2s ease-in-out infinite' }} />
+                      <span data-testid="chat-tab-busy" aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--chat-accent)', flexShrink: 0, animation: 'clawHeaderPulse 1.2s ease-in-out infinite' }} />
                     )}
                     {!busy && unread && (
-                      <span data-testid="chat-tab-unread" aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e', flexShrink: 0 }} />
+                      <span data-testid="chat-tab-unread" aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--chat-ok)', flexShrink: 0 }} />
                     )}
                     <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flex: 1 }}>{tab.label}</span>
                   </div>
@@ -9046,9 +8977,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                       aria-label={t('chat.tabClose')}
                       title={t('chat.tabClose')}
                       data-testid="chat-tab-close"
+                      className="chat-icon-button"
                       style={TAB_CONTROL_STYLE}
-                      onMouseEnter={onTabControlEnter}
-                      onMouseLeave={onTabControlLeave}
                     >
                       <TabControlGlyph />
                     </button>
@@ -9073,10 +9003,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                       aria-label={t('chat.tabRestart')}
                       title={t('chat.tabRestart')}
                       data-testid="chat-tab-restart"
-                      className="claw-tab-hover-close"
+                      className="claw-tab-hover-close chat-icon-button"
                       style={TAB_CONTROL_STYLE}
-                      onMouseEnter={onTabControlEnter}
-                      onMouseLeave={onTabControlLeave}
                     >
                       <TabControlGlyph />
                     </button>
@@ -9091,13 +9019,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             onPointerDown={stopHeaderDrag}
             onClick={() => { onOpenFull(); onClose() }}
             title={tr('chat.openFullUi', 'Open full UI')}
-            style={{
-              background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)',
-              cursor: 'pointer', padding: 4, borderRadius: 6,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.background = 'rgba(255,255,255,0.1)' }}
-            onMouseLeave={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = 'none' }}
+            className="chat-icon-button"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M8 3H5a2 2 0 00-2 2v3m18 0V5a2 2 0 00-2-2h-3m0 18h3a2 2 0 002-2v-3M3 16v3a2 2 0 002 2h3" />
@@ -9114,13 +9036,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             title={t('chat.openInWindow')}
             aria-label={t('chat.openInWindow')}
             data-testid="chat-open-in-window"
-            style={{
-              background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)',
-              cursor: 'pointer', padding: 4, borderRadius: 6,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.background = 'rgba(255,255,255,0.1)' }}
-            onMouseLeave={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = 'none' }}
+            className="chat-icon-button"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6M15 3h6v6M10 14L21 3" />
@@ -9138,13 +9054,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           title={t('chat.tabNew')}
           aria-label={t('chat.tabNew')}
           data-testid="chat-new-tab"
-          style={{
-            background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)',
-            cursor: 'pointer', padding: 4, borderRadius: 6,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}
-          onMouseEnter={(e) => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.background = 'rgba(255,255,255,0.1)' }}
-          onMouseLeave={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = 'none' }}
+          className="chat-icon-button"
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
             <path d="M12 5v14M5 12h14" />
@@ -9159,13 +9069,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             onPointerDown={stopHeaderDrag}
             onClick={() => togglePanelMode('left')}
             title={tr('chat.dockToLeft', 'Dock to left')}
-            style={{
-              background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)',
-              cursor: 'pointer', padding: 4, borderRadius: 6,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.background = 'rgba(255,255,255,0.1)' }}
-            onMouseLeave={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = 'none' }}
+            className="chat-icon-button"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="3" y="3" width="18" height="18" rx="2" />
@@ -9178,15 +9082,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             onPointerDown={stopHeaderDrag}
             onClick={() => togglePanelMode('right')}
             title={panelMode ? tr('chat.undockPanel', 'Undock panel') : tr('chat.dockToRight', 'Dock to right')}
-            style={{
-              background: panelMode ? 'rgba(249,115,22,0.2)' : 'none',
-              border: 'none',
-              color: panelMode ? '#f97316' : 'rgba(255,255,255,0.4)',
-              cursor: 'pointer', padding: 4, borderRadius: 6,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}
-            onMouseEnter={(e) => { e.currentTarget.style.color = panelMode ? '#f97316' : '#fff'; e.currentTarget.style.background = panelMode ? 'rgba(249,115,22,0.3)' : 'rgba(255,255,255,0.1)' }}
-            onMouseLeave={(e) => { e.currentTarget.style.color = panelMode ? '#f97316' : 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = panelMode ? 'rgba(249,115,22,0.2)' : 'none' }}
+            className="chat-icon-button"
+            data-on={panelMode || undefined}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <rect x="3" y="3" width="18" height="18" rx="2" />
@@ -9197,6 +9094,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         {/* A phone outside fullscreen: the text size and the way into
             fullscreen chat. In fullscreen both live on the strip instead. */}
         {mobile && !fullscreenChat && !portraitComposer && renderViewControls(40)}
+        {!mobile && <ChatThemeButton onPointerDown={stopHeaderDrag} />}
         {mobile ? (
           // On a phone the chat is where the page LANDS (src/lib/mobile-chat-first.ts),
           // so closing it is not dismissing a popup but going to the desktop
@@ -9208,7 +9106,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             aria-label={t("chat.showDesktop")}
             title={t("chat.showDesktop")}
             style={{
-              background: 'rgba(255,255,255,0.06)', border: 'none', color: 'rgba(255,255,255,0.75)',
+              background: 'var(--chat-fill-2)', border: 'none', color: 'var(--chat-ink-2)',
               cursor: 'pointer', minHeight: 36, padding: '0 10px', borderRadius: 10,
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
               fontSize: 12.5, fontFamily: 'inherit', flexShrink: 0,
@@ -9223,13 +9121,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           onPointerDown={stopHeaderDrag}
           onClick={onClose}
           aria-label={t("window.close")}
-          style={{
-            background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)',
-            cursor: 'pointer', padding: 4, borderRadius: 6,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}
-          onMouseEnter={(e) => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.background = 'rgba(255,255,255,0.1)' }}
-          onMouseLeave={(e) => { e.currentTarget.style.color = 'rgba(255,255,255,0.4)'; e.currentTarget.style.background = 'none' }}
+          className="chat-icon-button"
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
             <path d="M18 6L6 18M6 6l12 12" />
@@ -9266,83 +9158,52 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         // The phone's text size, applied to each entry of the conversation
         // (globals.css, `[data-chat-text-scale]`) and to nothing around it.
         data-chat-text-scale={textScale !== 1 ? textScale : undefined}
-        style={{
-          // 22px at the bottom: the 12px all round plus the gap the end
-          // sentinel used to add after the last bubble.
-          flex: 1, overflowY: 'auto', padding: '12px 14px 22px',
-          display: 'flex', flexDirection: 'column', gap: 10,
-          userSelect: 'text',
-          scrollbarWidth: 'thin',
-          scrollbarColor: 'rgba(255,255,255,0.1) transparent',
-          ...(textScale !== 1 ? { '--chat-text-scale': String(textScale) } as React.CSSProperties : {}),
-        }}
+        className="chat-transcript"
+        style={textScale !== 1 ? { '--chat-text-scale': String(textScale) } as React.CSSProperties : undefined}
       >
         {(status === 'connecting' || reloadingSkill) && (reloadingSkill || messages.length === 0) && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 14, color: 'rgba(255,255,255,0.5)', fontSize: 13 }}>
-            <style>{`@keyframes spin { to { transform: rotate(360deg) } } @keyframes dots { 0%,20% { content: '' } 40% { content: '.' } 60% { content: '..' } 80%,100% { content: '...' } } @keyframes clawReloadFill { from { transform: scaleX(0.04) } to { transform: scaleX(0.9) } }`}</style>
-            {reloadingSkill ? (
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14, width: '85%' }}>
-                <div style={SPINNER_STYLE} />
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, width: '100%' }}>
-                  {/* Two states only: a skill change no longer restarts the
-                      gateway, so it never raises this overlay (TASK-508).
-                      Worded through `tr` with the English as the floor, not
-                      bare `t`: with no I18nProvider above this component the
-                      key comes back as itself, and the three regression tests
-                      that pin a terminal socket failure TEARING THIS OVERLAY
-                      DOWN (TASK-712) assert on the English words — a raw
-                      'chat.switchingProvider' would make their "not on
-                      screen" pass whether the overlay was stuck or not. */}
-                  <span>{reloadReason === 'provider' ? tr('chat.switchingProvider', 'Switching AI provider...') : tr('chat.restartingChat', 'Restarting chat...')}</span>
-                  <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={reloadProgress >= 100 ? 100 : undefined} aria-busy={reloadProgress < 100} aria-label={tr('chat.reloadProgress', 'Reload progress')} style={{ width: '100%', height: 4, borderRadius: 2, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
-                    {/* Compositor-only fill: a transform:scaleX keyframe eases
-                        0→90% and holds; when the gateway answers (reloadProgress
-                        hits 100) we drop the animation and transition to full.
-                        No JS ticks, no width/layout thrash — stays smooth even
-                        while the box is pinned restarting the gateway. */}
-                    <div style={{
-                      height: '100%', width: '100%', borderRadius: 2, background: '#f97316',
-                      transformOrigin: 'left',
-                      transform: reloadProgress >= 100 ? 'scaleX(1)' : 'scaleX(0.04)',
-                      transition: reloadProgress >= 100 ? 'transform 0.3s ease-out' : undefined,
-                      animation: reloadProgress >= 100 ? undefined : 'clawReloadFill 14s cubic-bezier(0.16, 1, 0.3, 1) forwards',
-                      willChange: 'transform',
-                    }} />
-                  </div>
-                  <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.25)' }}>{tr('chat.reloadMayTake', 'This may take up to 30 seconds')}</span>
-                </div>
+          reloadingSkill ? (
+            <div className="chat-state">
+              <style>{`@keyframes clawReloadFill { from { transform: scaleX(0.04) } to { transform: scaleX(0.9) } }`}</style>
+              <ChatMark working size={30} />
+              {/* Two states only: a skill change no longer restarts the gateway,
+                  so it never raises this overlay (TASK-508). Worded through `tr`
+                  with the English as the floor, not bare `t`: the regression
+                  tests that pin a terminal socket failure TEARING THIS OVERLAY
+                  DOWN (TASK-712) assert on the English words. */}
+              <span className="chat-state-title" role="status">{reloadReason === 'provider' ? tr('chat.switchingProvider', 'Switching AI provider...') : tr('chat.restartingChat', 'Restarting chat...')}</span>
+              <div className="chat-meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={reloadProgress >= 100 ? 100 : undefined} aria-busy={reloadProgress < 100} aria-label={tr('chat.reloadProgress', 'Reload progress')}>
+                {/* Compositor-only fill: a scaleX keyframe eases 0→90% and holds;
+                    when the gateway answers (reloadProgress hits 100) it gives way
+                    to a transition to full. No JS ticks, no layout — smooth even
+                    while the box is pinned restarting the gateway. */}
+                <span style={{
+                  transform: reloadProgress >= 100 ? 'scaleX(1)' : 'scaleX(0.04)',
+                  transition: reloadProgress >= 100 ? 'transform 0.3s ease-out' : undefined,
+                  animation: reloadProgress >= 100 ? undefined : 'clawReloadFill 14s cubic-bezier(0.16, 1, 0.3, 1) forwards',
+                }} />
               </div>
-            ) : (
-              <>
-                <div style={SPINNER_STYLE} />
-                {t("chat.connectingGateway")}
-              </>
-            )}
-          </div>
+              <span style={{ fontSize: 13, color: 'var(--chat-ink-3)' }}>{tr('chat.reloadMayTake', 'This may take up to 30 seconds')}</span>
+            </div>
+          ) : (
+            <ChatConnectingState>{t("chat.connectingGateway")}</ChatConnectingState>
+          )
         )}
 
         {status === 'error' && !reloadingSkill && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 12, color: 'rgba(255,255,255,0.5)', fontSize: 13, textAlign: 'center', padding: 20 }}>
-            <span style={{ fontSize: 28 }}>⚠️</span>
-            <span>{errorMsg || t("chat.connectionFailed")}</span>
-            {!signedOut && (
-              <button
-                onClick={() => { retryCountRef.current = 0; connect() }}
-                style={{
-                  background: 'rgba(249,115,22,0.2)', border: '1px solid rgba(249,115,22,0.3)',
-                  color: '#f97316', borderRadius: 8, padding: '6px 16px', cursor: 'pointer',
-                  fontSize: 13, fontWeight: 500,
-                }}
-              >{t("chat.retry")}</button>
-            )}
-          </div>
+          <ChatErrorState
+            message={errorMsg || t("chat.connectionFailed")}
+            retryLabel={t("chat.retry")}
+            onRetry={signedOut ? undefined : () => { retryCountRef.current = 0; connect() }}
+          />
         )}
 
         {status === 'connected' && !reloadingSkill && messages.length === 0 && !streaming && !sending && !isBootstrappingHistory && !restoreState && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 8, color: 'rgba(255,255,255,0.3)', fontSize: 13 }}>
-            <img src={harnessId === 'hermes' ? '/hermes-agent.png' : '/clawbox-crab.png'} alt="" style={{ width: 25, height: 25, objectFit: 'contain', opacity: 0.4 }} />
-            <span>{t("chat.saySomething")}</span>
-          </div>
+          <ChatEmptyState
+            hermes={harnessId === 'hermes'}
+            owner={chatUser === null && !orgMember}
+            onSuggest={(text) => { setInput(text); inputRef.current?.focus() }}
+          />
         )}
 
         {/* One memoised row per message (ChatMessageRow.tsx): a render of the
@@ -9467,27 +9328,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             fetching on the composer's behalf look identical to the person
             waiting, and should. */}
         {!reloadingSkill && (generatingImage || drawing) && (
-          <div
-            role="status"
-            aria-live="polite"
-            style={{
-              display: 'inline-flex', alignItems: 'center', gap: 8,
-              alignSelf: 'flex-start',
-              padding: '5px 11px', borderRadius: 999,
-              background: 'rgba(249,115,22,0.12)',
-              border: '1px solid rgba(249,115,22,0.25)',
-              color: '#fdba74', fontSize: 12, fontWeight: 500,
-            }}
-          >
-            <span
-              className="material-symbols-rounded"
-              aria-hidden="true"
-              style={{ fontSize: 15, animation: 'clawImageGenPulse 1.4s ease-in-out infinite' }}
-            >
-              imagesmode
-            </span>
-            <span>{t("chat.generatingImage")}</span>
-          </div>
+          <ChatStatusLine testId="chat-generating-image">{t("chat.generatingImage")}</ChatStatusLine>
         )}
 
         {/* Streaming message — the same plain treatment the finished answer
@@ -9506,13 +9347,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             turn and keeps its own clock — and loading only while llama-server
             is not ready (src/lib/use-local-ai-long-chat.ts). */}
         {!reloadingSkill && (sending || isBootstrappingHistory || longChat.shorteningSince > 0) && (
-          <div
-            data-testid="chat-turn-status"
-            role="status"
-            style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 2px', fontSize: 12, color: 'rgba(255,255,255,0.5)' }}
+          <ChatStatusLine
+            testId="chat-turn-status"
+            clock={sending && turnStartedAt > 0
+              ? <TurnClock startedAt={turnStartedAt} />
+              : longChat.shorteningSince > 0 && <TurnClock startedAt={longChat.shorteningSince} />}
           >
-            <span aria-hidden="true" style={TURN_SPINNER_STYLE} />
-            <span>{(!sending && longChat.shorteningSince > 0) || longChat.phase === 'shortening'
+            {(!sending && longChat.shorteningSince > 0) || longChat.phase === 'shortening'
               ? tr('localModels.chatCompacting', localModelsEn['localModels.chatCompacting'])
               // Ahead of the harness's own words: Hermes says "Thinking…" from
               // the moment it is asked, over a llama-server still loading.
@@ -9520,11 +9361,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               : turnStatus ?? (
                 sending && turnVerbRef.current ? `${turnVerbRef.current}…`
                 : t("chat.working")
-              )}</span>
-            {sending && turnStartedAt > 0
-              ? <TurnClock startedAt={turnStartedAt} />
-              : longChat.shorteningSince > 0 && <TurnClock startedAt={longChat.shorteningSince} />}
-          </div>
+              )}
+          </ChatStatusLine>
         )}
 
         {/* A conversation too long for the local model, or one whose summary
@@ -9553,19 +9391,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             holding the owner's last message in it. */}
         {restoreState && !reloadingSkill && status === 'connected' && (
           restoreState.phase === 'retrying' ? (
-            <div
-              data-testid="chat-restore-status"
-              role="status"
-              style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 2px', fontSize: 12, color: 'rgba(255,255,255,0.5)' }}
-            >
-              <span aria-hidden="true" style={TURN_SPINNER_STYLE} />
-              <span>{tr('chat.restore.restoring', 'Restoring this conversation…')}</span>
-            </div>
+            <ChatStatusLine testId="chat-restore-status">{tr('chat.restore.restoring', 'Restoring this conversation…')}</ChatStatusLine>
           ) : (
             <div
               data-testid="chat-restore-failed"
               role="alert"
-              style={{ margin: '8px 0', padding: '12px 14px', borderRadius: 10, background: 'rgba(249,115,22,0.08)', border: '1px solid rgba(249,115,22,0.25)', display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13, color: 'rgba(255,255,255,0.85)' }}
+              className="chat-ask"
             >
               <span>
                 {restoreState.kind === 'busy'
@@ -9574,23 +9405,24 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                     ? tr('chat.restore.timeout', 'The box did not answer while this conversation was being restored.')
                     : tr('chat.restore.failed', 'This conversation could not be restored.')}
               </span>
-              <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.5)' }}>
+              <span className="chat-ask-note">
                 {tr('chat.restore.hint', 'Try again, or start a new chat to carry on. Nothing in this conversation is deleted.')}
               </span>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div className="chat-ask-actions">
                 <button
                   type="button"
                   onClick={() => {
                     setRestoreState({ key: sessionKeyRef.current, phase: 'retrying' })
                     void loadHistory({ restore: true })
                   }}
-                  style={{ background: 'rgba(249,115,22,0.2)', border: '1px solid rgba(249,115,22,0.3)', color: '#f97316', borderRadius: 8, padding: '6px 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500 }}
+                  className="chat-button"
+                  data-kind="primary"
                 >{tr('chat.restore.retry', 'Try again')}</button>
                 {/* New chats are the main chat's: a tab's own window holds its one session. */}
                 {!pinned && <button
                   type="button"
                   onClick={newTab}
-                  style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.15)', color: 'rgba(255,255,255,0.85)', borderRadius: 8, padding: '6px 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500 }}
+                  className="chat-button"
                 >{tr('chat.restore.newChat', 'Start a new chat')}</button>}
               </div>
             </div>
@@ -9604,45 +9436,24 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             The seconds are what tells a wait from a hang — the same counter
             Settings → Voice runs while it auditions a voice. */}
         {speakingSince !== null && (
-          <div
-            data-testid="chat-speaking-reply"
-            role="status"
-            style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 2px', fontSize: 12, color: 'rgba(255,255,255,0.5)' }}
-          >
-            <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 15 }}>graphic_eq</span>
-            <SpeakingReplyLabel since={speakingSince} t={t} />
-          </div>
+          <ChatStatusLine testId="chat-speaking-reply" icon="graphic_eq"><SpeakingReplyLabel since={speakingSince} t={t} /></ChatStatusLine>
         )}
 
         {/* The line above, when the voice could not speak the reply after all:
             it ends in a word rather than in silence. Where the speaking line
             was, so it reads as that wait's outcome. */}
         {speakingSince === null && speakFailure && speakFailureShown && (
-          <div
-            data-testid="chat-speak-failed"
-            role="status"
-            style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 2px', fontSize: 12, color: 'rgba(251,146,60,0.9)' }}
-          >
-            <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 15 }}>volume_off</span>
-            <span>
+          <ChatStatusLine testId="chat-speak-failed" icon="volume_off" tone="wait">
               {speakFailure.noAnswer
                 ? tr('chat.speakFailed.noAnswer', 'Voice is not answering right now — try again in a moment.')
                 : tr('chat.speakFailed.refused', 'The voice could not speak this reply.')}
-            </span>
-          </div>
+          </ChatStatusLine>
         )}
 
         {queuedSends.map((q) => (
-          <div key={q.id} style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <div data-testid="chat-queued-send" style={{
-              maxWidth: '85%', padding: '7px 12px',
-              borderRadius: 14,
-              background: 'rgba(255,255,255,0.04)',
-              color: 'rgba(255,255,255,0.6)',
-              fontSize: 13, lineHeight: 1.4, wordBreak: 'break-word',
-              display: 'flex', alignItems: 'center', gap: 8,
-              border: '1px dashed rgba(255,255,255,0.25)',
-            }}>
+          <div key={q.id} className="chat-row" data-role="user">
+            <div data-testid="chat-queued-send" className="chat-queued">
+              <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 16, color: 'var(--chat-accent-ink)', flexShrink: 0 }}>schedule_send</span>
               {/* The pictures this turn will send, from the same object URLs
                   the composer strip drew them with; an image with no preview
                   (no object URLs here) still shows that one is attached. */}
@@ -9651,7 +9462,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                   key={`${a.path}-${i}`}
                   src={a.previewUrl}
                   alt={t('chat.attachment.previewAlt', { name: a.name })}
-                  style={{ width: 28, height: 28, borderRadius: 6, objectFit: 'cover', display: 'block', flexShrink: 0, background: 'rgba(0,0,0,0.35)' }}
+                  style={{ width: 28, height: 28, borderRadius: 6, objectFit: 'cover', display: 'block', flexShrink: 0, background: 'var(--chat-well)' }}
                 />
               ) : (
                 <span key={`${a.path}-${i}`} className="material-symbols-rounded" role="img" aria-label={t('chat.attachment.previewAlt', { name: a.name })} style={{ fontSize: 18 }}>image</span>
@@ -9661,12 +9472,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                 onClick={() => cancelQueuedSend(q.id)}
                 title={t("cancel")}
                 aria-label={t("cancel")}
-                style={{
-                  background: 'transparent', border: 'none', cursor: 'pointer',
-                  color: 'rgba(255,255,255,0.5)', padding: 0, lineHeight: 1,
-                  fontSize: 14, fontWeight: 700,
-                }}
-              >×</button>
+                className="chat-icon-button"
+              ><span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 17 }}>close</span></button>
             </div>
           </div>
         ))}
@@ -9682,31 +9489,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             newest message rather than covering it. 42px: a thumb target on a
             phone. This tab's own count, like the cards it stands in for. */}
         {chatCodingCards.autoHiddenCount > 0 && (
-          <div
-            data-testid="coding-agent-restore-row"
-            style={{ position: 'sticky', bottom: 0, alignSelf: 'flex-end', display: 'flex', justifyContent: 'flex-end', zIndex: 1, pointerEvents: 'none' }}
-          >
-            <button
-              ref={restoreChipRef}
-              type="button"
-              data-testid="coding-agent-restore"
-              onClick={restoreCodingRuns}
-              title={t("codingAgent.chatRestore")}
-              aria-label={t("codingAgent.chatRestore")}
-              style={{
-                pointerEvents: 'auto',
-                width: 42, height: 42, borderRadius: '50%',
-                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                padding: 0, fontSize: 20, lineHeight: 1, cursor: 'pointer',
-                background: 'rgba(13,17,23,0.92)',
-                border: '1px solid rgba(252,211,77,0.45)',
-                boxShadow: '0 2px 10px rgba(0,0,0,0.45)',
-                color: '#fcd34d',
-              }}
-            >
-              <span aria-hidden="true">🤖</span>
-            </button>
-          </div>
+          <ChatRestoreRunsChip ref={restoreChipRef} label={t("codingAgent.chatRestore")} onClick={restoreCodingRuns} />
         )}
 
       </div>
@@ -9732,9 +9515,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           file-picker case and for non-images, which have no thumbnail. */}
       <ChatUploadChips uploads={uploadTracker.uploads} onCancel={uploadTracker.cancel} t={t} />
       {attachments.length > 0 && (
-        <div data-testid="chat-attachments" style={{ padding: '6px 14px 0', display: 'flex', gap: 6, flexWrap: 'wrap', background: 'rgba(0,0,0,0.2)', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+        <div data-testid="chat-attachments" className="chat-strip" style={{ gap: 6, flexWrap: 'wrap' }}>
           {attachments.map((a, i) => (
-            <div key={`${a.path}-${i}`} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: a.previewUrl ? '3px 6px 3px 3px' : '3px 8px', borderRadius: 8, background: 'rgba(249,115,22,0.15)', fontSize: 11, color: '#f97316' }}>
+            <div key={`${a.path}-${i}`} className="chat-chip" style={a.previewUrl ? { paddingLeft: 4 } : undefined}>
               {a.previewUrl ? (
                 // Raw <img>, like the other three in this file: the source is
                 // a `blob:` object URL for bytes the browser already holds, so
@@ -9743,23 +9526,24 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                 <img
                   src={a.previewUrl}
                   alt={t('chat.attachment.previewAlt', { name: a.name })}
-                  style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover', display: 'block', background: 'rgba(0,0,0,0.35)' }}
+                  style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover', display: 'block', background: 'var(--chat-well)' }}
                 />
               ) : (
-                <span className="material-symbols-rounded" style={{ fontSize: 14 }}>{a.kind === 'folder' ? 'folder' : isPreviewableImage(a.type) ? 'image' : 'attach_file'}</span>
+                <span className="material-symbols-rounded" aria-hidden="true">{a.kind === 'folder' ? 'folder' : isPreviewableImage(a.type) ? 'image' : 'attach_file'}</span>
               )}
-              <span style={{ maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>
+              <span className="chat-chip-name">{a.name}</span>
               {a.kind === 'folder' && typeof a.fileCount === 'number' && (
-                <span data-testid="chat-attachment-folder-count" style={{ color: 'rgba(255,255,255,0.5)', whiteSpace: 'nowrap' }}>
+                <span data-testid="chat-attachment-folder-count" style={{ color: 'var(--chat-ink-3)', whiteSpace: 'nowrap' }}>
                   {t('chat.attachment.folderFiles', { count: a.fileCount })}
                 </span>
               )}
               <button
                 onClick={() => removeAttachment(i)}
                 aria-label={t('chat.attachment.remove', { name: a.name })}
-                style={{ background: 'none', border: 'none', color: '#f97316', cursor: 'pointer', padding: 0, display: 'flex' }}
+                className="chat-icon-button"
+                style={{ minWidth: 24, minHeight: 24 }}
               >
-                <span className="material-symbols-rounded" style={{ fontSize: 14 }}>close</span>
+                <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 16 }}>close</span>
               </button>
             </div>
           ))}
@@ -9778,16 +9562,17 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           data-testid="chat-attachment-error"
           role="status"
           aria-live="polite"
-          style={{ padding: '6px 14px 0', display: 'flex', alignItems: 'flex-start', gap: 6, background: 'rgba(0,0,0,0.2)', fontSize: 11.5, color: '#f87171' }}
+          className="chat-strip"
+          data-tone="bad"
         >
-          <span className="material-symbols-rounded" aria-hidden style={{ fontSize: 15, flexShrink: 0 }}>error</span>
+          <span className="material-symbols-rounded" aria-hidden="true">error</span>
           <span style={{ flex: 1 }}>
             {t(`chat.attachment.error.${attachmentError.reason}`, { ...attachmentError.params, name: attachmentError.file })}
             {attachmentError.detail ? ` ${attachmentError.detail}` : ''}
           </span>
           <button
             onClick={() => setAttachmentError(null)}
-            style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, textDecoration: 'underline', fontSize: 11.5 }}
+            className="chat-link-button"
           >
             {t('chat.voice.dismiss')}
           </button>
@@ -9826,17 +9611,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           data-held={voice.state === 'recording' && heldToSend ? heldToSend : undefined}
           role="status"
           aria-live="polite"
-          style={{
-            padding: '6px 14px', display: 'flex', alignItems: 'center', gap: 8,
-            background: 'rgba(0,0,0,0.2)', fontSize: 11.5,
-            color: voice.state === 'error' ? '#f87171' : '#f97316',
-          }}
+          className="chat-strip"
+          data-tone={voice.state === 'error' ? 'bad' : undefined}
+          style={{ alignItems: 'center', paddingBottom: 4, color: voice.state === 'error' ? undefined : 'var(--chat-ink)' }}
         >
           {voice.state === 'recording' && (
-            <span
-              aria-hidden
-              style={{ width: 8, height: 8, borderRadius: '50%', background: '#ef4444', flexShrink: 0, animation: 'claw-pulse 1s ease-in-out infinite' }}
-            />
+            <span aria-hidden="true" className="chat-rec" />
           )}
           {/* One line while a capture is live — the row sits over the composer
               and a wrapping status would push the input around every second.
@@ -9880,14 +9660,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             <button
               onClick={cancelVoice}
               data-testid="voice-cancel"
-              style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, textDecoration: 'underline', fontSize: 11.5 }}
+              className="chat-link-button"
             >{t("chat.voice.cancel")}</button>
           )}
           {voice.state === 'error' && voice.canRetry && (
             <button
               onClick={retryTranscribe}
               data-testid="voice-retry"
-              style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, textDecoration: 'underline', fontSize: 11.5 }}
+              className="chat-link-button"
             >{t("chat.retry")}</button>
           )}
           {voice.state === 'error' && (
@@ -9909,7 +9689,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       {/* Same reason as the status row above: whoever can start a capture must
           always be able to end one. */}
       {(voice.state === 'recording' || voice.state === 'transcribing') && (
-        <div data-testid="voice-privacy" style={{ padding: '0 14px 6px', background: 'rgba(0,0,0,0.2)', fontSize: 10.5, color: 'rgba(255,255,255,0.45)' }}>
+        <div data-testid="voice-privacy" className="chat-strip" style={{ paddingTop: 0, paddingBottom: 4, fontSize: 12, color: 'var(--chat-ink-3)' }}>
           {t("chat.voice.privacy")}
         </div>
       )}
@@ -9923,9 +9703,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           data-testid="chat-model-kept"
           role="status"
           aria-live="polite"
-          style={{ padding: '6px 14px 0', display: 'flex', alignItems: 'flex-start', gap: 6, background: 'rgba(0,0,0,0.2)', fontSize: 11.5, color: 'rgba(255,255,255,0.6)' }}
+          className="chat-strip"
         >
-          <span className="material-symbols-rounded" aria-hidden style={{ fontSize: 15, flexShrink: 0 }}>info</span>
+          <span className="material-symbols-rounded" aria-hidden="true">info</span>
           <span style={{ flex: 1 }}>{t('chat.keepsItsModel')}</span>
         </div>
       )}
@@ -9936,12 +9716,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       <div
         data-testid="chat-composer"
         className="chat-composer"
-        style={{
-        padding: mobile ? '10px 12px 10px' : '10px 14px 10px',
-        borderTop: attachments.length > 0 ? 'none' : '1px solid rgba(255,255,255,0.06)',
-        background: 'rgba(0,0,0,0.2)',
-        display: 'flex', flexDirection: 'column', gap: 8,
-      }}>
+        data-framed={!mobile || undefined}
+        style={{ padding: '8px 12px 10px', display: 'flex', flexDirection: 'column', gap: 8 }}
+      >
+        {/* On a big screen the text and its controls share one frame; a phone
+            draws its own box around the primary row (below). */}
+        <div className={mobile ? undefined : 'chat-composer-frame'} style={mobile ? { display: 'contents' } : undefined}>
         {/* Primary phone row: the fold control, text, then microphone and
             send/stop (portrait) or microphone-or-send/stop (landscape). Folded,
             this row IS the composer — the text box and its send action. */}
@@ -9953,7 +9733,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           style={portraitComposer
             ? {
                 display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '2px 8px 8px',
-                borderRadius: 22, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
+                borderRadius: 22,
               }
             : mobile ? { display: 'flex', alignItems: 'flex-end', gap: 8 } : { display: 'contents' }}
         >
@@ -9996,17 +9776,17 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           style={{
             width: '100%',
             // Upright the rounded box around the row is the field's frame.
-            background: portraitComposer ? 'transparent' : 'rgba(255,255,255,0.06)',
-            border: portraitComposer ? 'none' : '1px solid rgba(255,255,255,0.08)',
-            borderRadius: 12, padding: '8px 12px', color: '#fff', fontSize: 13.5,
-            resize: 'none', outline: 'none', maxHeight: 100, lineHeight: 1.4,
+            background: portraitComposer || !mobile ? 'transparent' : 'var(--chat-raised)',
+            border: portraitComposer || !mobile ? 'none' : '1px solid var(--chat-line-2)',
+            borderRadius: 12, padding: '9px 10px 7px', fontSize: 'var(--chat-fs)',
+            resize: 'none', outline: 'none', maxHeight: 160, lineHeight: 1.45,
             fontFamily: 'inherit',
             ...(portraitComposer ? { flex: '1 0 100%', minWidth: 0 } : mobile ? { flex: 1, minWidth: 0 } : {}),
           }}
           onInput={(e) => {
             const el = e.currentTarget
             el.style.height = 'auto'
-            el.style.height = Math.min(el.scrollHeight, 100) + 'px'
+            el.style.height = Math.min(el.scrollHeight, 160) + 'px'
           }}
         />
         {/* Portrait phone: the record control sits IN this row, between the
@@ -10094,16 +9874,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             title={input.trim().length === 0 ? t("chat.generatePictureEmpty") : t("chat.generatePicture")}
             aria-label={t("chat.generatePicture")}
             data-testid="generate-image"
-            style={{
-              width: 36, height: 36, borderRadius: 10, border: 'none',
-              background: 'rgba(255,255,255,0.06)',
-              color: drawing ? '#f97316' : 'rgba(255,255,255,0.4)',
-              cursor: status === 'connected' && !drawing && input.trim().length > 0 ? 'pointer' : 'default',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              flexShrink: 0, transition: 'all 0.15s',
-            }}
-            onMouseEnter={(e) => { if (status === 'connected' && !drawing && input.trim().length > 0) { e.currentTarget.style.background = 'rgba(249,115,22,0.15)'; e.currentTarget.style.color = '#f97316' } }}
-            onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; if (!drawing) e.currentTarget.style.color = 'rgba(255,255,255,0.4)' }}
+            className="chat-tool"
+            style={drawing ? { color: 'var(--chat-accent-ink)', opacity: 1 } : undefined}
           >
             <span className="material-symbols-rounded" style={{ fontSize: 20 }}>
               {drawing ? 'hourglass_top' : 'imagesmode'}
@@ -10134,6 +9906,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             hermesProviders.length > 0 ? (
               <>
                 <HeaderDropdown
+                  chat
                   ariaLabel={tr('chat.pillChatProvider', 'Chat provider')}
                   value={hermesProvider}
                   triggerLabel={hermesProviderPill}
@@ -10154,6 +9927,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                     on which spelling of the provider counts. */}
                 {!isClawboxAiProvider(hermesProvider) && showModelPill && (
                   <HeaderDropdown
+                  chat
                     ariaLabel={tr('chat.pillHermesModel', 'Hermes model')}
                     /* While the new provider's list loads there is no model to
                        name yet — an ellipsis holds the pill's place rather than
@@ -10191,6 +9965,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                     than borrowing the effort scale's vocabulary. */}
                 {hermesReasoningOptions.length > 0 && (
                   <HeaderDropdown
+                  chat
                     ariaLabel={hermesBinaryReasoning ? tr('chat.pillThinking', 'Thinking') : tr('chat.pillReasoningEffort', 'Reasoning effort')}
                     value={hermesEffectiveReasoning}
                     /* Brain glyph instead of a "Thinking: " word prefix — see
@@ -10212,6 +9987,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           ) : (<>
           {providerPicker && (
             <HeaderDropdown
+                  chat
               ariaLabel={tr('chat.pillChatProvider', 'Chat provider')}
               value={providerPicker.activeId}
               triggerLabel={providerPicker.triggerLabel}
@@ -10226,6 +10002,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           )}
           {providerModelPicker && (
             <HeaderDropdown
+                  chat
               ariaLabel={tr('chat.pillProviderModel', '{provider} model', { provider: providerModelPicker.activeOption.label })}
               value={providerModelPicker.activeModelId}
               triggerLabel={shortModelPillLabel(
@@ -10250,6 +10027,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               the gateway ("thinkingLevel … not supported for llamacpp/gemma…"). */}
           {visibleThinkingLevels.length > 1 && (
             <HeaderDropdown
+                  chat
               ariaLabel={tr('chat.pillReasoningEffort', 'Reasoning effort')}
               value={effectiveThinkingLevel}
               options={thinkingLevelOptions}
@@ -10272,6 +10050,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         </div>
         </div>
         )}
+        </div>
       </div>
 
       {/* The portrait phone's menu and its two sheets (TASK-2778). Drawn inside
@@ -10390,72 +10169,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           `transform`, which makes it the containing block for fixed-position
           descendants — an overlay rendered inside it would be clipped to the
           popup instead of covering the screen. */}
-      {preview && createPortal(
-        // Backdrop: dismissal only. The dialog role belongs on the panel — on
-        // the backdrop the accessible dialog would be the whole viewport and
-        // its name would swallow every bit of text behind the scrim.
-        //
-        // No backdrop blur. A blur under a full-viewport scrim is a re-blur of
-        // the WHOLE screen — 7.4 MP on the spread desktop — on every frame
-        // anything behind it moves, and the crab behind it always moves. At
-        // 0.85 black the blurred desktop was 15% of what was seen; one step
-        // darker (0.9, from 0.85 + blur(2px)) keeps it just as far back.
-        <div
-          data-testid="chat-image-preview-scrim"
-          className="main-screen-scrim"
-          onClick={closePreview}
-          style={{
-            position: 'fixed', inset: 0, zIndex: 10020,
-            background: 'rgba(0,0,0,0.9)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            padding: 24,
-          }}
-        >
-          {/* Clicking the picture or its controls must not dismiss, or the
-              image is impossible to inspect without losing it. */}
-          <div
-            ref={previewPanelRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label={t("chat.imagePreview")}
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              position: 'relative', display: 'flex',
-              maxWidth: '100%', maxHeight: '100%',
-            }}
-          >
-            <img
-              src={preview.src}
-              alt={preview.alt}
-              style={{
-                maxWidth: '100%', maxHeight: '100%', objectFit: 'contain',
-                borderRadius: 12, boxShadow: '0 8px 40px rgba(0,0,0,0.6)',
-              }}
-            />
-            <div style={{ position: 'absolute', top: 16, right: 16, display: 'flex', gap: 8 }}>
-              <a
-                href={preview.src}
-                download={mediaFileName(preview.src)}
-                title={t("chat.downloadImage")}
-                aria-label={t("chat.downloadImage")}
-                style={PREVIEW_BUTTON_STYLE}
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 20 }}>download</span>
-              </a>
-              <button
-                type="button"
-                onClick={closePreview}
-                title={t("chat.closePreview")}
-                aria-label={t("chat.closePreview")}
-                style={{ ...PREVIEW_BUTTON_STYLE, cursor: 'pointer' }}
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 20 }}>close</span>
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body,
-      )}
+      <ChatImagePreview preview={preview} onClose={closePreview} t={t} />
     </div>
     </>
   )

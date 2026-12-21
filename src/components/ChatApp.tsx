@@ -20,7 +20,6 @@ import { RunFailureLedger } from '@/lib/chat-run-failure'
 import { readChatFirstEnvironment, shouldAutoFocusChatInput } from '@/lib/mobile-chat-first'
 import { describeChatSwap, reportAnthropicChatFailure, TurnLedger } from '@/lib/anthropic-chat-swap'
 import { modelAvailabilityText, modelFallbackNotice, ModelFallbackWatch, openProvidersSettings, reportModelFallback, switchChatToProvider, type ModelFallbackSignal } from '@/lib/model-fallback-chat'
-import ChatNoticeActions from '@/components/ChatNoticeActions'
 import { useClawboxLogin } from '@/lib/use-clawbox-login'
 import { PORTAL_LOGIN_URL } from '@/lib/max-subscription'
 import {
@@ -30,12 +29,14 @@ import {
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
 import { samePlainData } from '@/lib/same-plain-data'
 
-import { renderText, audioLabel, type CommandLabels } from '@/lib/chat-markdown'
 import { PROGRESS_CARD_CHANGED_EVENT, useGatewayProgressCard } from '@/lib/chat-progress-card'
 import { ChatProgressCard } from '@/components/ChatProgressCard'
-import SpokenReplyPlayer from '@/components/SpokenReplyPlayer'
+// One message row, one preview and one set of states for both chats.
+import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
+import { ChatImagePreview } from '@/components/ChatImagePreview'
+import { ChatMark, ChatConnectingState, ChatEmptyState, ChatErrorState, ChatRestoreRunsChip, ChatStatusLine, ChatThemeButton } from '@/components/ChatStates'
+import { OwnTurnClock } from '@/components/ChatStatusClocks'
 import { stopSpokenReply } from '@/lib/spoken-reply-playback'
-import ChatFileCard from '@/components/ChatFileCard'
 import { extractImageFilesFromClipboard } from '@/lib/clipboard'
 import { useT } from '@/lib/i18n'
 import { useChatToolCalls, ToolCallPills } from '@/lib/chat-tool-events'
@@ -208,201 +209,6 @@ const DROP_RECONNECT_DELAY_MS = 3000
 /** The coding cards' poll here: no desktop ring tells this page of a run, so it keeps the slow idle beat (TASK-3060). */
 const CHAT_APP_CARD_OPTIONS = { idlePoll: true } as const
 
-type Translate = (key: string, params?: Record<string, string | number>) => string
-
-/**
- * What an assistant reply's command cards say (chat-markdown's CommandCard).
- * On `/app/<id>` no desktop listens for a Terminal to open, so Copy only.
- */
-const commandLabels = (t: Translate): CommandLabels => ({
-  card: t("chat.command.card"), copy: t("chat.command.copy"), copied: t("chat.command.copied"),
-  ...(onStandaloneAppPage() ? {} : { openInTerminal: t("chat.command.openInTerminal"), run: t("chat.command.run") }),
-})
-
-// ── One bubble of this page's transcript ──
-//
-// A component of its own so React can SKIP it, for the reason the mascot
-// chat's rows are one (ChatMessageRow.tsx): this page renders on every
-// keystroke in the composer, every streamed chunk and every status change, and
-// while the bubbles were built inline each of those renders parsed the
-// Markdown of every reply in the conversation again and handed React a fresh
-// tree to diff — for a transcript that had not changed. Memoised, a bubble
-// renders again only when what it shows does.
-//
-// Not the mascot chat's row: this page draws its own bubbles (the orange pill,
-// the rounded grey answer, smaller pictures with no preview, no tool chips),
-// and the markup below is the one it drew inline, line for line. The parent
-// still keys rows by position, so a bubble's own state — an open `<details>`,
-// a player mid-clip — stays exactly where it was.
-
-interface ChatAppMessageRowProps {
-  msg: ChatMessage
-  t: Translate
-  onOpenEmail: (uid: number) => void
-  /** A notice's "Settings → Providers" and one-click switch (ChatNoticeActions). Stable. */
-  onOpenProviders?: () => void
-  onSwitchTo?: (target: { model: string; label: string; provider: string | null }) => void
-}
-
-// The message by VALUE: a history read rebuilds every message object from the
-// box's answer even when only the newest one is new, and compared by identity
-// every reply would be parsed again at the end of every turn. `t` and the
-// opener are stable (the provider's memoised translator, a state setter).
-function sameChatAppRowProps(prev: ChatAppMessageRowProps, next: ChatAppMessageRowProps): boolean {
-  return prev.t === next.t
-    && prev.onOpenEmail === next.onOpenEmail
-    && prev.onOpenProviders === next.onOpenProviders
-    && prev.onSwitchTo === next.onSwitchTo
-    && samePlainData(prev.msg, next.msg)
-}
-
-const ChatAppMessageRow = memo(function ChatAppMessageRow({ msg, t, onOpenEmail, onOpenProviders, onSwitchTo }: ChatAppMessageRowProps) {
-  // `MEDIA:` is lifted on the way INTO state — by the shared history
-  // projection and by the live `final` handler — so what is stored
-  // already carries its pictures and clips and the bubble just draws
-  // them. Only the mail directives are derived here, because a card is
-  // fetched when the owner opens it and must not be built from a turn
-  // that is still streaming.
-  const emailRefs = msg.role === 'assistant' ? splitEmailRefs(msg.text) : null
-  // Where the owner pressed Stop: neutral, and worded here so a marker replayed
-  // from the box's transcript reads in the chat's current language.
-  const isStopped = msg.role === 'system' && msg.variant === 'stopped'
-  // A fact about the owner's account (no API quota right now), not a fault:
-  // calm blue, never the red of an error.
-  const isNotice = msg.role === 'system' && msg.variant === 'notice'
-  // Drafts waiting for the person's Send (`EMAIL_DRAFT:<id>`): same rule.
-  const draftRefs = emailRefs ? splitDraftRefs(emailRefs.text) : null
-  const bodyText = isStopped ? t("chat.stopped") : draftRefs ? draftRefs.text : msg.text
-  const images = msg.images ?? []
-  const audio = msg.audio ?? []
-  const files = msg.files ?? []
-  return (
-    <div style={{
-      display: 'flex',
-      justifyContent: msg.role === 'user' ? 'flex-end' : 'flex-start',
-    }}>
-      <div style={{
-        maxWidth: '85%',
-        padding: msg.role === 'system' ? '6px 12px' : '8px 14px',
-        borderRadius: msg.role === 'user' ? '14px 14px 4px 14px' : '14px 14px 14px 4px',
-        background: msg.role === 'user'
-          ? 'linear-gradient(135deg, #f97316 0%, #ea580c 100%)'
-          : isStopped
-            ? 'rgba(255,255,255,0.04)'
-            : isNotice
-            ? 'rgba(59,130,246,0.12)'
-            : msg.role === 'system'
-            ? 'rgba(239,68,68,0.15)'
-            : 'rgba(255,255,255,0.06)',
-        color: msg.role === 'user' ? '#fff' : isStopped ? 'rgba(255,255,255,0.55)' : isNotice ? '#bfdbfe' : msg.role === 'system' ? '#ef4444' : 'rgba(255,255,255,0.85)',
-        fontSize: 13.5,
-        lineHeight: 1.45,
-        wordBreak: 'break-word',
-      }}>
-        {images.length > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: bodyText ? 6 : 0 }}>
-            {images.map((src, j) => (
-              // A picture the agent drew IS the message, so it gets a
-              // real alt and is contained rather than cropped; one the
-              // customer sent is announced as theirs, because an
-              // accessible name is read out verbatim. `contain` applies
-              // to both — a sent photo is letterboxed rather than cropped
-              // here, matching the mascot chat.
-              <img
-                key={j}
-                src={src}
-                alt={msg.role === 'user' ? t("chat.sentImage") : t("chat.generatedImage")}
-                style={{ maxWidth: 180, maxHeight: 140, borderRadius: 8, objectFit: 'contain' }}
-              />
-            ))}
-          </div>
-        )}
-        {msg.role === 'user' ? msg.text : renderText(bodyText, t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, false, msg.role === 'assistant' ? commandLabels(t) : undefined)}
-        {msg.role === 'system' && msg.actions && <ChatNoticeActions actions={msg.actions} t={t} onOpenProviders={onOpenProviders} onSwitchTo={onSwitchTo} />}
-        {files.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: bodyText ? 8 : 0, minWidth: 0 }}>
-            {files.map(src => <ChatFileCard key={src} src={src} />)}
-          </div>
-        )}
-        {audio.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: bodyText ? 8 : 0 }}>
-            {/* The same player the mascot chat draws, from the same
-                component: two surfaces showing the same spoken reply must
-                not offer two different controls for it. Keyed by the URL
-                — the harness names every file with a uuid, so
-                re-rendering a transcript cannot hand one player
-                another's audio. */}
-            {audio.map(src => (
-              <SpokenReplyPlayer
-                key={src}
-                src={src}
-                // `bodyText`, never `msg.text`: the stored text still
-                // carries the directives, and a screen reader would read
-                // the absolute media path and the mail ids out loud.
-                label={audioLabel(bodyText, t("chat.audioReply"))}
-                downloadName={mediaFileName(src)}
-              />
-            ))}
-          </div>
-        )}
-        {emailRefs && emailRefs.uids.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: bodyText ? 8 : 0 }}>
-            {emailRefs.uids.map(uid => (
-              <EmailCard key={uid} uid={uid} onOpen={onOpenEmail} t={t} />
-            ))}
-          </div>
-        )}
-        {draftRefs && draftRefs.draftIds.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {draftRefs.draftIds.map(id => (
-              <EmailDraftCard key={id} draftId={id} t={t} />
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}, sameChatAppRowProps)
-
-/**
- * The reply while it streams in, in the bubble the finished answer gets.
- *
- * Memoised on the text for the reason the rows are: the reply has to be parsed
- * again on every chunk, but not on every keystroke the owner types while it
- * arrives, nor on any other render of the page.
- */
-const ChatAppStreamingBubble = memo(function ChatAppStreamingBubble({ text, t }: { text: string; t: Translate }) {
-  return (
-    <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
-      <div style={{
-        maxWidth: '85%', padding: '8px 14px',
-        borderRadius: '14px 14px 14px 4px',
-        background: 'rgba(255,255,255,0.06)',
-        color: 'rgba(255,255,255,0.85)',
-        fontSize: 13.5, lineHeight: 1.45, wordBreak: 'break-word',
-      }}>
-        {/* Stripped at RENDER, not on the way into state: the directive
-            lands in the last chunk before the turn finalises, so without
-            this the bare id sits in the bubble for that moment, and an
-            abort keeps the raw buffer it was holding — so the turn it
-            leaves behind can still become cards and pictures. No cards
-            and no pictures while streaming: half a directive is not an id
-            or a path yet.
-
-            A payload-less `MEDIA:` is deliberately kept as text by
-            `splitMediaDirectives` — a line that names nothing is not
-            swallowed — so a Stop landing exactly on the colon leaves that
-            token in the bubble and in the stored turn. Shown and stored
-            still agree, which is the property that matters; there is no
-            `dropUnfinishedDirective` equivalent for media, and the
-            mascot chat accepts the same token. */}
-        {renderText(streamingDraftRefsText(streamingEmailRefsText(splitMediaDirectives(text).text)), t("chat.table"), t("chat.detailsSummary"), { play: t("chat.embed.play"), openOnYouTube: t("chat.embed.openOnYouTube"), untitled: t("chat.embed.untitled") }, true, commandLabels(t))}
-        <span style={{ display: 'inline-block', width: 6, height: 14, background: '#f97316', borderRadius: 1, marginLeft: 2, animation: 'chatapp-blink 1s step-end infinite', verticalAlign: 'text-bottom' }} />
-      </div>
-    </div>
-  )
-})
-
 function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhoneChromeHiddenChange }: ChatAppProps) {
   const { t, locale } = useT()
   const tr = useTr()
@@ -488,6 +294,17 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     return named === null ? null : parseEmailUid(named)
   })
   const closeEmail = useCallback(() => setOpenEmailUid(null), [])
+  const [preview, setPreview] = useState<{ src: string; alt: string } | null>(null)
+  const closePreview = useCallback(() => setPreview(null), [])
+  // A long paste folds, and the owner unfolds it — as in the mascot chat.
+  const [expandedLong, setExpandedLong] = useState<Set<string>>(() => new Set())
+  const toggleLongMessage = useCallback((longKey: string) => {
+    setExpandedLong(prev => {
+      const next = new Set(prev)
+      if (!next.delete(longKey)) next.add(longKey)
+      return next
+    })
+  }, [])
   const [input, setInput] = useState('')
   const [streaming, setStreamingState] = useState('')
   // The streaming buffer, mirrored in a ref, and the ONLY way it is written.
@@ -2352,14 +2169,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       <button
         onClick={() => fileInputRef.current?.click()}
         title={t("chat.attachImage")}
-        style={{
-          width: 32, height: 32, borderRadius: 8, border: 'none',
-          background: 'transparent', color: 'rgba(255,255,255,0.35)',
-          cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-          flexShrink: 0, transition: 'color 0.15s',
-        }}
-        onMouseEnter={(e) => e.currentTarget.style.color = 'rgba(255,255,255,0.7)'}
-        onMouseLeave={(e) => e.currentTarget.style.color = 'rgba(255,255,255,0.35)'}
+        className="chat-tool"
       >
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
@@ -2370,14 +2180,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       <button
         onClick={() => cameraInputRef.current?.click()}
         title={t("chat.takePhoto")}
-        style={{
-          width: 32, height: 32, borderRadius: 8, border: 'none',
-          background: 'transparent', color: 'rgba(255,255,255,0.35)',
-          cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-          flexShrink: 0, transition: 'color 0.15s',
-        }}
-        onMouseEnter={(e) => e.currentTarget.style.color = 'rgba(255,255,255,0.7)'}
-        onMouseLeave={(e) => e.currentTarget.style.color = 'rgba(255,255,255,0.35)'}
+        className="chat-tool"
       >
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z" />
@@ -2389,17 +2192,39 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // A phone folds them behind one control (TASK-1157) — where there is
   // anything to fold; with nothing to attach the row is already minimal.
   const tuckable = phone && attachControls !== null
+  const sendButton = sending ? (
+    <button type="button" onClick={abort} title={t("chat.stop")} aria-label={t("chat.stop")} className="chat-send" data-stop="true">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <rect x="6" y="6" width="12" height="12" rx="2" />
+      </svg>
+    </button>
+  ) : (
+    <button
+      type="button"
+      onClick={sendMessage}
+      disabled={!sendable || status !== 'connected'}
+      title={t("chat.send")}
+      aria-label={t("chat.send")}
+      className="chat-send"
+      data-ready={(sendable && status === 'connected') || undefined}
+    >
+      <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 21 }}>arrow_upward</span>
+    </button>
+  )
 
   return (
     <div
       data-testid="chatapp"
+      className="chat-surface"
+      data-chat-page={!phone || undefined}
+      data-chat-mobile={phone || undefined}
       {...drop.dropHandlers}
       style={{
         width: '100%',
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
-        background: '#0d1117',
+        background: 'var(--chat-ground)',
         overflow: 'hidden',
         // The drop target is drawn over the whole chat.
         position: 'relative',
@@ -2423,45 +2248,37 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       {!hideHeader && (
         <div
           id={HEADER_REGION_ID}
+          className="chat-header"
           data-testid="chatapp-header"
           hidden={headerHidden || undefined}
           style={{
           display: headerHidden ? 'none' : 'flex',
           alignItems: 'center',
           gap: 8,
+          minHeight: 46, boxSizing: 'border-box',
           padding: '6px 14px',
-          background: 'linear-gradient(135deg, rgba(249,115,22,0.12) 0%, rgba(13,17,23,0.95) 100%)',
-          borderBottom: '1px solid rgba(249,115,22,0.15)',
           flexShrink: 0,
         }}>
-          <img src={harnessId === 'hermes' ? '/hermes-agent.png' : '/clawbox-crab.png'} alt="" style={{ width: 14, height: 14, objectFit: 'contain', opacity: 0.7 }} />
-          <span style={{ fontSize: 13, fontWeight: 500, color: 'rgba(255,255,255,0.7)', flex: 1 }}>{t("chat.title")}</span>
+          <img src={harnessId === 'hermes' ? '/hermes-agent.png' : '/clawbox-crab.png'} alt="" style={{ width: 20, height: 20, objectFit: 'contain' }} />
+          <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--chat-ink)', flex: 1 }}>{t("chat.title")}</span>
           {/* A connection indicator is honest only where there IS a connection
               that can be down. On a harness with no socket the adapter reports
               itself connected so the composer works, and a green dot beside that
               would be describing a wire that does not exist. */}
           {caps.hasLiveConnection && status === 'connecting' && (
-            <div style={{
-              width: 10, height: 10,
-              border: '2px solid rgba(249,115,22,0.3)',
-              borderTopColor: '#f97316',
-              borderRadius: '50%',
-              animation: 'chatapp-spin 0.8s linear infinite',
-            }} />
+            <ChatMark working />
           )}
           {caps.hasLiveConnection && status === 'connected' && (
-            <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#22c55e', boxShadow: '0 0 6px rgba(34,197,94,0.5)' }} />
+            <div style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--chat-ok)' }} />
           )}
           {caps.hasLiveConnection && status === 'error' && !signedOut && (
             <button
               onClick={connect}
-              style={{
-                background: 'rgba(249,115,22,0.2)', border: '1px solid rgba(249,115,22,0.3)',
-                color: '#f97316', borderRadius: 6, padding: '2px 10px', cursor: 'pointer',
-                fontSize: 12, fontWeight: 500,
-              }}
+              className="chat-button"
+              style={{ minHeight: 28, padding: '2px 10px' }}
             >{t("chat.reconnect")}</button>
           )}
+          <ChatThemeButton size={phone ? 32 : 28} />
           {/* A phone outside fullscreen: the text size and the way in. */}
           {phone && !fullscreenChat && (
             <>
@@ -2478,7 +2295,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
               aria-label={t("chat.showDesktop")}
               style={{
                 display: 'flex', alignItems: 'center', gap: 6, minHeight: 32, padding: '0 10px',
-                borderRadius: 10, background: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.75)',
+                borderRadius: 10, background: 'var(--chat-fill-2)', color: 'var(--chat-ink-2)',
                 fontSize: 12.5, textDecoration: 'none', flexShrink: 0,
               }}
             >
@@ -2496,102 +2313,74 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       {localAiLean && <LocalAiLeanNote />}
 
       {/* Messages area */}
-      <div ref={transcriptRef} data-testid="chatapp-transcript" data-chat-text-scale={textScale !== 1 ? textScale : undefined} style={{
-        // 22px at the bottom: the 12px all round plus the gap the end sentinel
-        // used to add after the last bubble.
-        flex: 1, overflowY: 'auto', padding: '12px 14px 22px',
-        display: 'flex', flexDirection: 'column', gap: 10,
-        ...(textScale !== 1 ? { '--chat-text-scale': String(textScale) } as React.CSSProperties : {}),
-        scrollbarWidth: 'thin',
-        scrollbarColor: 'rgba(255,255,255,0.1) transparent',
-      }}>
-        <style>{`@keyframes chatapp-spin { to { transform: rotate(360deg) } } @keyframes chatapp-blink { 50% { opacity: 0 } } @keyframes chatapp-bounce-dot { 0%, 80%, 100% { transform: translateY(0) } 40% { transform: translateY(-5px) } }`}</style>
-
+      <div ref={transcriptRef} data-testid="chatapp-transcript" data-chat-text-scale={textScale !== 1 ? textScale : undefined} className="chat-transcript" style={textScale !== 1 ? { '--chat-text-scale': String(textScale) } as React.CSSProperties : undefined}>
         {status === 'connecting' && messages.length === 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 12, color: 'rgba(255,255,255,0.4)', fontSize: 13 }}>
-            <div style={{ width: 24, height: 24, border: '2px solid rgba(249,115,22,0.2)', borderTopColor: '#f97316', borderRadius: '50%', animation: 'chatapp-spin 0.8s linear infinite' }} />
-            {/* Named for assistive tech either way, and the label names the
-                GATEWAY only on a box that runs one — elsewhere the wait is the
-                harness resolving, and `chat.connectingPlaceholder` is the word
-                the composer itself already carries in this exact state, so no
-                new string is invented for ten locales to chase. */}
-            <span role="status" aria-live="polite">
-              {caps.hasLiveConnection ? t("chat.connectingGateway") : t("chat.connectingPlaceholder")}
-            </span>
-          </div>
+          // The label names the GATEWAY only on a box that runs one — elsewhere
+          // the wait is the harness resolving.
+          <ChatConnectingState>
+            {caps.hasLiveConnection ? t("chat.connectingGateway") : t("chat.connectingPlaceholder")}
+          </ChatConnectingState>
         )}
 
         {caps.hasLiveConnection && status === 'error' && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 12, color: 'rgba(255,255,255,0.5)', fontSize: 13, textAlign: 'center', padding: 20 }}>
-            <span style={{ fontSize: 28 }}>⚠️</span>
-            <span>{errorMsg || t("chat.connectionFailed")}</span>
-            {!signedOut && (
-              <button
-                onClick={connect}
-                style={{
-                  background: 'rgba(249,115,22,0.2)', border: '1px solid rgba(249,115,22,0.3)',
-                  color: '#f97316', borderRadius: 8, padding: '6px 16px', cursor: 'pointer',
-                  fontSize: 13, fontWeight: 500,
-                }}
-              >{t("chat.retry")}</button>
-            )}
-          </div>
+          <ChatErrorState message={errorMsg || t("chat.connectionFailed")} retryLabel={t("chat.retry")} onRetry={signedOut ? undefined : connect} />
         )}
 
         {status === 'connected' && messages.length === 0 && !streaming && !restoreState && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', flex: 1, gap: 12, color: 'rgba(255,255,255,0.3)', fontSize: 13, padding: '0 16px' }}>
-            <img src={harnessId === 'hermes' ? '/hermes-agent.png' : '/clawbox-crab.png'} alt="" style={{ width: 25, height: 25, objectFit: 'contain', opacity: 0.4 }} />
-            <span>{t("chat.saySomething")}</span>
+          <ChatEmptyState
+            hermes={harnessId === 'hermes'}
+            owner={chatUser === null}
+            onSuggest={(text) => { setInput(text); inputRef.current?.focus() }}
+          >
             {offerAllowed && !clawboxLogin.loading && !clawboxLogin.loggedIn && !welcomeDismissed && (
-              <div style={{
-                marginTop: 8,
-                padding: '12px 14px',
-                background: 'linear-gradient(135deg, rgba(249,115,22,0.12), rgba(249,115,22,0.04))',
-                border: '1px solid rgba(249,115,22,0.35)',
-                borderRadius: 12,
-                color: 'rgba(255,255,255,0.85)',
-                fontSize: 12.5,
-                lineHeight: 1.5,
-                maxWidth: 360,
-                position: 'relative',
-              }}>
-                <button
-                  type="button"
-                  aria-label={t('chat.portalWelcomeDismiss')}
-                  onClick={dismissWelcome}
-                  style={{
-                    position: 'absolute', top: 6, right: 8,
-                    background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.4)',
-                    fontSize: 14, lineHeight: 1, cursor: 'pointer', padding: 4,
-                  }}
-                >×</button>
-                <div style={{ fontWeight: 600, color: '#fff', marginBottom: 4 }}>{t('chat.portalWelcomeTitle')}</div>
-                <div style={{ marginBottom: 10 }}>
+              <div className="chat-notice" style={{ maxWidth: 460, marginTop: 6, textAlign: 'left' }}>
+                <span className="material-symbols-rounded" aria-hidden="true" style={{ color: 'var(--chat-accent-ink)' }}>cloud</span>
+                <div className="chat-notice-body">
+                <div style={{ fontWeight: 600, color: 'var(--chat-ink)', marginBottom: 2 }}>{t('chat.portalWelcomeTitle')}</div>
+                <div style={{ marginBottom: 10, color: 'var(--chat-ink-2)' }}>
                   {t('chat.portalWelcomeBody')}
                 </div>
                 <a
                   href={PORTAL_LOGIN_URL}
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={{
-                    display: 'inline-flex', alignItems: 'center', gap: 6,
-                    padding: '6px 12px', borderRadius: 8,
-                    background: 'linear-gradient(135deg, #f97316, #ea580c)',
-                    color: '#fff', fontWeight: 600, textDecoration: 'none', fontSize: 12.5,
-                  }}
+                  className="chat-button"
                 >
                   {t('chat.portalWelcomeCta')}
                 </a>
+                </div>
+                <button type="button" aria-label={t('chat.portalWelcomeDismiss')} onClick={dismissWelcome} className="chat-icon-button" style={{ margin: '-4px -6px 0 0' }}>
+                  <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 17 }}>close</span>
+                </button>
               </div>
             )}
-          </div>
+          </ChatEmptyState>
         )}
 
-        {/* One memoised row per message: a render of this page no longer
-            parses the conversation — see ChatAppMessageRow. */}
-        {messages.map((msg, i) => (
-          <ChatAppMessageRow key={i} msg={msg} t={t} onOpenEmail={setOpenEmailUid} onOpenProviders={openProvidersSettings} onSwitchTo={switchFromNotice} />
-        ))}
+        {/* One memoised row per message, the mascot chat's own (ChatMessageRow):
+            a render of this page no longer parses the conversation. On
+            `/app/<id>` no desktop listens for a Terminal, so Copy alone there. */}
+        {messages.map((msg, i) => {
+          const longKey = `${i}:${msg.timestamp}`
+          return (
+            <ChatMessageRow
+              key={i}
+              msg={msg}
+              longKey={longKey}
+              expanded={expandedLong.has(longKey)}
+              onToggleExpand={toggleLongMessage}
+              served={msg.role === 'assistant' && msg.model ? `${msg.provider ? `${msg.provider} · ` : ''}${msg.model}` : null}
+              t={t}
+              onPreview={setPreview}
+              onOpenEmail={setOpenEmailUid}
+              cloudSpoken={NO_AUDIO_NOTES}
+              autoplayBlocked={NO_AUDIO_NOTES}
+              onOpenProviders={openProvidersSettings}
+              onSwitchTo={switchFromNotice}
+              terminal={!onStandaloneAppPage()}
+            />
+          )
+        })}
 
         <ToolCallPills toolCalls={toolCalls} runningLabel={t("chat.running")} />
 
@@ -2609,50 +2398,20 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             report the outcome (CodingChatCards.tsx). */}
         {chatUser === null && <CodingChatCards cards={codingCards} openFromChat={openFromChat} canControl />}
         {chatUser === null && codingCards.autoHiddenCount > 0 && (
-          <div data-testid="coding-agent-restore-row" style={{ position: 'sticky', bottom: 0, alignSelf: 'flex-end', display: 'flex', justifyContent: 'flex-end', zIndex: 1, pointerEvents: 'none' }}>
-            <button
-              type="button"
-              data-testid="coding-agent-restore"
-              onClick={codingCards.restore}
-              title={t("codingAgent.chatRestore")}
-              aria-label={t("codingAgent.chatRestore")}
-              style={{
-                pointerEvents: 'auto',
-                width: 42, height: 42, borderRadius: '50%',
-                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                padding: 0, fontSize: 20, lineHeight: 1, cursor: 'pointer',
-                background: 'rgba(13,17,23,0.92)',
-                border: '1px solid rgba(252,211,77,0.45)',
-                boxShadow: '0 2px 10px rgba(0,0,0,0.45)',
-                color: '#fcd34d',
-              }}
-            >
-              <span aria-hidden="true">🤖</span>
-            </button>
-          </div>
+          <ChatRestoreRunsChip label={t("codingAgent.chatRestore")} onClick={codingCards.restore} />
         )}
 
-        {streaming && <ChatAppStreamingBubble text={streaming} t={t} />}
+        {/* Media directives come out at RENDER, not on the way into state: an
+            abort keeps the raw buffer, so the turn it leaves behind can still
+            become cards and pictures. */}
+        {streaming && <StreamingReplyBubble text={splitMediaDirectives(streaming).text} t={t} terminal={!onStandaloneAppPage()} />}
 
-        {sending && !streaming && (
-          <div style={{ display: 'flex', justifyContent: 'flex-start' }}>
-            <div style={{
-              padding: '10px 16px',
-              borderRadius: '14px 14px 14px 4px',
-              background: 'rgba(255,255,255,0.06)',
-              display: 'flex', gap: 4, alignItems: 'center',
-            }}>
-              {[0, 0.15, 0.3].map((delay, i) => (
-                <div key={i} style={{
-                  width: 6, height: 6, borderRadius: '50%', background: 'rgba(249,115,22,0.6)',
-                  animation: `chatapp-bounce-dot 1s ${delay}s ease-in-out infinite`,
-                }} />
-              ))}
-              {(startingUp || clawaiGettingReady) && (
-                <span role="status" style={{ marginLeft: 6, fontSize: 12, color: 'rgba(255,255,255,0.6)' }}>{t(clawaiGettingReady ? 'chat.clawaiGettingReady' : 'chat.startingUp')}</span>
-              )}
-            </div>
-          </div>
+        {/* The turn's own line, for the whole of it — under the stream too: a
+            moving second is the cheapest proof a long turn is alive. */}
+        {sending && (
+          <ChatStatusLine testId="chatapp-turn-status" clock={<OwnTurnClock />}>
+            {t(clawaiGettingReady ? 'chat.clawaiGettingReady' : startingUp ? 'chat.startingUp' : 'chat.working')}
+          </ChatStatusLine>
         )}
 
         {/* The conversation being brought back, or one that could not be
@@ -2662,19 +2421,12 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             the socket has gone. Nothing is reset or deleted. */}
         {restoreState && status === 'connected' && (
           restoreState.phase === 'retrying' ? (
-            <div
-              data-testid="chatapp-restore-status"
-              role="status"
-              style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 2px', fontSize: 12, color: 'rgba(255,255,255,0.5)' }}
-            >
-              <span aria-hidden="true" style={{ width: 10, height: 10, border: '2px solid rgba(249,115,22,0.3)', borderTopColor: '#f97316', borderRadius: '50%', animation: 'chatapp-spin 0.8s linear infinite', flexShrink: 0 }} />
-              <span>{tr('chat.restore.restoring', 'Restoring this conversation…')}</span>
-            </div>
+            <ChatStatusLine testId="chatapp-restore-status">{tr('chat.restore.restoring', 'Restoring this conversation…')}</ChatStatusLine>
           ) : (
             <div
               data-testid="chatapp-restore-failed"
               role="alert"
-              style={{ margin: '8px 0', padding: '12px 14px', borderRadius: 10, background: 'rgba(249,115,22,0.08)', border: '1px solid rgba(249,115,22,0.25)', display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13, color: 'rgba(255,255,255,0.85)' }}
+              className="chat-ask"
             >
               <span>
                 {restoreState.kind === 'busy'
@@ -2683,10 +2435,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
                     ? tr('chat.restore.timeout', 'The box did not answer while this conversation was being restored.')
                     : tr('chat.restore.failed', 'This conversation could not be restored.')}
               </span>
-              <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.5)' }}>
+              <span className="chat-ask-note">
                 {tr('chat.restore.hintRetry', 'Try again in a moment. Nothing in this conversation is deleted.')}
               </span>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div className="chat-ask-actions">
                 <button
                   type="button"
                   onClick={() => {
@@ -2699,7 +2451,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
                     setRestoreState({ phase: 'retrying' })
                     void loadHistory({ restore: true })
                   }}
-                  style={{ background: 'rgba(249,115,22,0.2)', border: '1px solid rgba(249,115,22,0.3)', color: '#f97316', borderRadius: 8, padding: '6px 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500 }}
+                  className="chat-button"
+                  data-kind="primary"
                 >{tr('chat.restore.retry', 'Try again')}</button>
               </div>
             </div>
@@ -2731,14 +2484,14 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         <div
           role="status"
           aria-live="polite"
-          style={{
-            padding: '8px 14px 0',
-            background: 'rgba(0,0,0,0.2)',
-            color: '#f59e0b', fontSize: 12, lineHeight: 1.4, flexShrink: 0,
-          }}
+          className="chat-strip"
+          data-tone="bad"
         >
+          <span className="material-symbols-rounded" aria-hidden="true">error</span>
+          <span style={{ flex: 1 }}>
           {t(`chat.attachment.error.${attachmentError.reason}`, { ...attachmentError.params, name: attachmentError.file })}
           {attachmentError.detail ? ` ${attachmentError.detail}` : ''}
+          </span>
         </div>
       )}
 
@@ -2747,62 +2500,26 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
 
       {/* Staged attachments */}
       {pendingAttachments.length > 0 && (
-        <div style={{
-          padding: '8px 14px 0',
-          borderTop: '1px solid rgba(255,255,255,0.06)',
-          background: 'rgba(0,0,0,0.2)',
-          display: 'flex', gap: 6, overflowX: 'auto', flexShrink: 0,
-        }}>
+        <div className="chat-strip" style={{ gap: 6, flexWrap: 'wrap' }}>
           {pendingAttachments.map((item) => (
-            <div key={item.path} style={{ position: 'relative', flexShrink: 0 }}>
-              {/* A picture shows itself; anything else shows its name, because a
-                  document has no thumbnail and an empty tile says nothing about
-                  what is attached. */}
-              {item.previewUrl ? (
-                // Named, not `alt=""`: a thumbnail is the only thing on screen
-                // that says WHICH file is attached, and a decorative image tells
-                // a screen-reader user nothing at all.
-                <img src={item.previewUrl} alt={t('chat.attachment.previewAlt', { name: item.name })} style={{ width: 56, height: 56, borderRadius: 8, objectFit: 'cover', border: '1px solid rgba(255,255,255,0.1)' }} />
-              ) : item.kind === 'folder' ? (
-                // A dropped folder: its name and how many files it carries.
-                <div
-                  title={item.name}
-                  style={{
-                    width: 56, height: 56, borderRadius: 8,
-                    border: '1px solid rgba(249,115,22,0.35)',
-                    background: 'rgba(249,115,22,0.08)',
-                    color: 'rgba(255,255,255,0.7)', fontSize: 9, lineHeight: 1.2,
-                    padding: 4, overflow: 'hidden', wordBreak: 'break-all',
-                    display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1,
-                  }}
-                >
-                  <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18, color: '#f97316' }}>folder</span>
-                  <span style={{ maxHeight: 20, overflow: 'hidden' }}>{item.name}</span>
-                  {typeof item.fileCount === 'number' && (
-                    <span style={{ color: 'rgba(255,255,255,0.45)' }}>{t('chat.attachment.folderFiles', { count: item.fileCount })}</span>
-                  )}
-                </div>
-              ) : (
-                <div style={{
-                  width: 56, height: 56, borderRadius: 8,
-                  border: '1px solid rgba(255,255,255,0.1)',
-                  background: 'rgba(255,255,255,0.04)',
-                  color: 'rgba(255,255,255,0.55)', fontSize: 9, lineHeight: 1.2,
-                  padding: 4, overflow: 'hidden', wordBreak: 'break-all',
-                }}>{item.name}</div>
+            <div key={item.path} className="chat-chip" title={item.name} style={item.previewUrl ? { paddingLeft: 4 } : undefined}>
+              {/* Named, not `alt=""`: a thumbnail is what says WHICH file is
+                  attached, and a decorative image tells a screen reader nothing. */}
+              {item.previewUrl
+                ? <img src={item.previewUrl} alt={t('chat.attachment.previewAlt', { name: item.name })} style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover' }} />
+                : <span className="material-symbols-rounded" aria-hidden="true">{item.kind === 'folder' ? 'folder' : 'attach_file'}</span>}
+              <span className="chat-chip-name">{item.name}</span>
+              {item.kind === 'folder' && typeof item.fileCount === 'number' && (
+                <span style={{ color: 'var(--chat-ink-3)', whiteSpace: 'nowrap' }}>{t('chat.attachment.folderFiles', { count: item.fileCount })}</span>
               )}
               <button
                 onClick={() => removePendingAttachment(item)}
                 aria-label={t('chat.attachment.remove', { name: item.name })}
-                style={{
-                  position: 'absolute', top: -6, right: -6,
-                  width: 18, height: 18, borderRadius: '50%',
-                  background: '#ef4444', border: 'none', color: '#fff',
-                  fontSize: 11, cursor: 'pointer',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  lineHeight: 1,
-                }}
-              >×</button>
+                className="chat-icon-button"
+                style={{ minWidth: 24, minHeight: 24 }}
+              >
+                <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 16 }}>close</span>
+              </button>
             </div>
           ))}
         </div>
@@ -2812,18 +2529,20 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       {chatUser === null && <NewAppCardSlot card={newApp} />}
 
       {/* Input area */}
-      <div style={{
-        padding: '10px 14px 12px',
-        borderTop: (pendingAttachments.length > 0 || newApp.show) ? 'none' : '1px solid rgba(255,255,255,0.06)',
-        background: 'rgba(0,0,0,0.2)',
-        display: 'flex', gap: 8, alignItems: 'flex-end',
-        // A phone's unfolded attachment buttons take a line of their own.
-        flexWrap: tuckable ? 'wrap' : undefined,
-      }}>
-        {!tuckable && attachControls}
+      <div
+        className="chat-composer"
+        data-framed={!phone || undefined}
+        style={{
+          padding: '10px 14px 12px',
+          display: 'flex', gap: 8, alignItems: 'flex-end',
+          // A phone's unfolded attachment buttons take a line of their own.
+          flexWrap: tuckable ? 'wrap' : undefined,
+        }}
+      >
+        <div className={phone ? undefined : 'chat-composer-frame'} style={phone ? { display: 'contents' } : undefined}>
         {/* Create: the Coding Agent's New app card, right here — the chat is
             where the request lands, so it is where it starts. */}
-        {!tuckable && chatUser === null && <NewAppToggleButton card={newApp} />}
+        {phone && !tuckable && chatUser === null && <NewAppToggleButton card={newApp} />}
         {/* A phone: the fold control leads the row, so the button just
             pressed never moves; the attachment buttons it folds away sit
             on a line of their own after Send when unfolded (below). */}
@@ -2838,8 +2557,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             data-testid="chatapp-composer-options-toggle"
             style={{
               width: 36, height: 36, borderRadius: 10, border: 'none', flexShrink: 0,
-              background: composerOptionsOpen ? 'rgba(249,115,22,0.2)' : 'rgba(255,255,255,0.06)',
-              color: composerOptionsOpen ? '#f97316' : 'rgba(255,255,255,0.4)',
+              background: composerOptionsOpen ? 'var(--chat-accent-tint)' : 'var(--chat-fill-2)',
+              color: composerOptionsOpen ? 'var(--chat-accent-ink)' : 'var(--chat-ink-3)',
               cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
             }}
           >
@@ -2870,9 +2589,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           disabled={status !== 'connected'}
           rows={1}
           style={{
-            flex: 1, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
-            borderRadius: 12, padding: '8px 12px', color: '#fff', fontSize: 13.5,
-            resize: 'none', outline: 'none', maxHeight: 100, lineHeight: 1.4,
+            ...(phone
+              ? { flex: 1, background: 'var(--chat-raised)', border: '1px solid var(--chat-line-2)' }
+              : { width: '100%', background: 'transparent', border: 'none' }),
+            borderRadius: 12, padding: '9px 10px 7px', fontSize: 'var(--chat-fs)',
+            resize: 'none', outline: 'none', maxHeight: 160, lineHeight: 1.45,
             fontFamily: 'inherit',
             // A phone's row can wrap (see the container), so the field must be
             // allowed to give ground rather than push Send off the line.
@@ -2881,7 +2602,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           onInput={(e) => {
             const el = e.currentTarget
             el.style.height = 'auto'
-            el.style.height = Math.min(el.scrollHeight, 100) + 'px'
+            el.style.height = Math.min(el.scrollHeight, 160) + 'px'
           }}
         />
         {slash.open && (
@@ -2898,41 +2619,13 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             hermes={harnessId === 'hermes'}
           />
         )}
-        {sending ? (
-          <button
-            onClick={abort}
-            title={t("chat.stop")}
-            style={{
-              width: 36, height: 36, borderRadius: 10, border: 'none',
-              background: 'rgba(239,68,68,0.2)', color: '#ef4444',
-              cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-              flexShrink: 0, transition: 'background 0.15s',
-            }}
-            onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(239,68,68,0.35)'}
-            onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(239,68,68,0.2)'}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-              <rect x="6" y="6" width="12" height="12" rx="2" />
-            </svg>
-          </button>
-        ) : (
-          <button
-            onClick={sendMessage}
-            disabled={!sendable || status !== 'connected'}
-            title={t("chat.send")}
-            style={{
-              width: 36, height: 36, borderRadius: 10, border: 'none',
-              background: sendable ? 'linear-gradient(135deg, #f97316, #ea580c)' : 'rgba(255,255,255,0.06)',
-              color: sendable ? '#fff' : 'rgba(255,255,255,0.2)',
-              cursor: sendable ? 'pointer' : 'default',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              flexShrink: 0, transition: 'all 0.15s',
-            }}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M22 2L11 13M22 2l-7 20-4-9-9-4z" />
-            </svg>
-          </button>
+        {phone ? sendButton : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            {attachControls}
+            {chatUser === null && <NewAppToggleButton card={newApp} />}
+            <span style={{ flex: 1 }} />
+            {sendButton}
+          </div>
         )}
         {tuckable && composerOptionsOpen && (
           <div
@@ -2944,7 +2637,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             {chatUser === null && <NewAppToggleButton card={newApp} />}
           </div>
         )}
+        </div>
       </div>
+
+      <ChatImagePreview preview={preview} onClose={closePreview} t={t} />
 
       {/* Keyed by uid so opening a second card starts a fresh load rather than
           showing the first message under the second one's header. */}

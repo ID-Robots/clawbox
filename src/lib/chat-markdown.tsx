@@ -124,7 +124,7 @@ function linkifyPlain(text: string, keyPrefix: string): React.ReactNode {
         key={`${keyPrefix}-url-${m.index}`}
         href={href}
         text={raw}
-        link={<a href={href} target="_blank" rel="noopener noreferrer" className="text-[#f97316] underline break-all">{raw}</a>}
+        link={<a href={href} target="_blank" rel="noopener noreferrer" className="chat-md-link break-all">{raw}</a>}
       />,
     );
     last = m.index + raw.length;
@@ -138,16 +138,16 @@ export function renderInline(text: string, keyPrefix: string) {
   const drawn = parts.map((seg, j) => {
     if (seg.startsWith('```') && seg.endsWith('```')) {
       const code = seg.slice(3, -3).replace(/^\w*\n/, '');
-      return <pre key={`${keyPrefix}-${j}`} className="bg-white/[0.06] rounded-lg px-3 py-2 my-1.5 text-xs overflow-x-auto whitespace-pre-wrap break-words">{code}</pre>;
+      return <pre key={`${keyPrefix}-${j}`} className="chat-md-pre">{code}</pre>;
     }
     if (seg.startsWith('`') && seg.endsWith('`')) {
       const inner = seg.slice(1, -1);
-      const code = <code key={`${keyPrefix}-${j}`} className="bg-white/[0.08] rounded px-1.5 py-px text-[0.9em]">{inner}</code>;
+      const code = <code key={`${keyPrefix}-${j}`} className="chat-md-code">{inner}</code>;
       // A span that is one address and nothing else is a link that keeps the
       // code look; a command or a path around it (`curl https://x`) is not.
       const href = WHOLE_URL_RE.test(inner) && trimUrlTail(inner) === inner ? urlHref(inner) : null;
       if (!href) return code;
-      return <a key={`${keyPrefix}-${j}`} href={href} target="_blank" rel="noopener noreferrer" className="text-[#f97316] underline break-all">{code}</a>;
+      return <a key={`${keyPrefix}-${j}`} href={href} target="_blank" rel="noopener noreferrer" className="chat-md-link break-all">{code}</a>;
     }
     // Emphasis renders its own contents: `**Gravity `-11`**` reached the bubble
     // with its backticks intact — the one code span on the page drawn as
@@ -159,7 +159,7 @@ export function renderInline(text: string, keyPrefix: string) {
     const linkMatch = seg.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
     if (linkMatch) {
       const href = isSafeHref(linkMatch[2]) ? linkMatch[2] : "#";
-      return <a key={`${keyPrefix}-${j}`} href={href} target="_blank" rel="noopener noreferrer" className="text-[#f97316] underline">{linkMatch[1]}</a>;
+      return <a key={`${keyPrefix}-${j}`} href={href} target="_blank" rel="noopener noreferrer" className="chat-md-link">{linkMatch[1]}</a>;
     }
     return <span key={`${keyPrefix}-${j}`}>{linkifyPlain(seg, `${keyPrefix}-${j}`)}</span>;
   });
@@ -286,7 +286,6 @@ export function commandRunnable(command: string): boolean {
  */
 export type CommandLabels = { card: string; copy: string; copied: string; openInTerminal?: string; run?: string };
 
-const COMMAND_BUTTON = "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11.5px] font-medium cursor-pointer";
 
 /**
  * One command: Copy; Open in Terminal — a NEW Terminal window with the
@@ -307,14 +306,14 @@ function CommandCard({ command, labels, streaming }: { command: string; labels: 
     window.dispatchEvent(new CustomEvent("clawbox:open-terminal", { detail }));
   };
   return (
-    <div role="group" aria-label={labels.card} data-testid="chat-command-card" className="bg-white/[0.06] rounded-lg my-1.5">
-      <pre data-testid="chat-command-text" className="px-3 py-2 text-xs overflow-x-auto whitespace-pre-wrap break-words">{command}</pre>
+    <div role="group" aria-label={labels.card} data-testid="chat-command-card" className="chat-command">
+      <pre data-testid="chat-command-text" className="chat-md-pre" style={{ margin: 0, border: 0, borderRadius: 0 }}>{command}</pre>
       {!streaming && (
-        <div className="flex flex-wrap gap-1.5 px-2 pb-2">
+        <div className="chat-command-actions">
           <button
             type="button"
             data-testid="chat-command-copy"
-            className={`${COMMAND_BUTTON} border-white/15 bg-white/[0.06] text-white/80 hover:bg-white/[0.12]`}
+            className="chat-fold" style={{ marginLeft: 0 }}
             onClick={() => { void copyToClipboard(command).then((ok) => { if (ok) setCopied(true); }); }}
           >
             <span aria-hidden="true" className="material-symbols-rounded" style={{ fontSize: 14 }}>{copied ? "check" : "content_copy"}</span>
@@ -324,7 +323,7 @@ function CommandCard({ command, labels, streaming }: { command: string; labels: 
             <button
               type="button"
               data-testid="chat-command-open"
-              className={`${COMMAND_BUTTON} border-white/15 bg-white/[0.06] text-white/80 hover:bg-white/[0.12]`}
+              className="chat-fold" style={{ marginLeft: 0 }}
               onClick={() => openTerminal({ paste: command })}
             >
               <span aria-hidden="true" className="material-symbols-rounded" style={{ fontSize: 14 }}>terminal</span>
@@ -335,7 +334,7 @@ function CommandCard({ command, labels, streaming }: { command: string; labels: 
             <button
               type="button"
               data-testid="chat-command-run"
-              className={`${COMMAND_BUTTON} border-[#f97316]/50 bg-[#f97316]/10 text-[#fdba74] hover:bg-[#f97316]/20`}
+              className="chat-fold" style={{ marginLeft: 0, color: "var(--chat-accent-ink)" }}
               onClick={() => openTerminal({ run: command })}
             >
               <span aria-hidden="true" className="material-symbols-rounded" style={{ fontSize: 14 }}>play_arrow</span>
@@ -464,7 +463,7 @@ function YouTubeEmbed(
         )}
       </div>
       {title && <div className="mt-1 text-[13px] font-medium">{title}</div>}
-      <a href={watch} target="_blank" rel="noopener noreferrer" className="text-xs text-[#f97316] underline">
+      <a href={watch} target="_blank" rel="noopener noreferrer" className="chat-md-link text-xs">
         {labels.openOnYouTube}
       </a>
     </div>
@@ -504,9 +503,10 @@ function EmbedBlock({ attrs, labels, spaced }: { attrs: EmbedAttrs; labels: Embe
     return (
       <div
         data-testid="chat-embed-hosted"
-        className={`${className} inline-flex max-w-full items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-[13px]`}
+        className={`${className} inline-flex max-w-full items-center gap-2 rounded-lg px-3 py-2 text-[13px]`}
+        style={{ border: "1px solid var(--chat-line)", background: "var(--chat-fill-1)" }}
       >
-        <span aria-hidden="true" className="material-symbols-rounded text-white/50" style={{ fontSize: 18 }}>widgets</span>
+        <span aria-hidden="true" className="material-symbols-rounded" style={{ fontSize: 18, color: "var(--chat-ink-3)" }}>widgets</span>
         <span className="font-medium">{title || labels.untitled}</span>
       </div>
     );
@@ -514,7 +514,7 @@ function EmbedBlock({ attrs, labels, spaced }: { attrs: EmbedAttrs; labels: Embe
   if (href) {
     return (
       <div className={className}>
-        <a href={href} target="_blank" rel="noopener noreferrer" className="text-[#f97316] underline break-all">{title || attrs.url}</a>
+        <a href={href} target="_blank" rel="noopener noreferrer" className="chat-md-link break-all">{title || attrs.url}</a>
       </div>
     );
   }
@@ -855,8 +855,8 @@ function DetailsBlock(
         data-testid="chat-markdown-details-toggle"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="inline-flex items-center gap-1 border-0 bg-transparent p-0 text-left font-medium text-white/60 cursor-pointer"
-        style={{ font: "inherit", fontSize: 12.5, fontWeight: 500 }}
+        className="inline-flex items-center gap-1 border-0 bg-transparent p-0 text-left font-medium cursor-pointer"
+        style={{ font: "inherit", fontWeight: 500, color: "var(--chat-ink-2)" }}
       >
         <span
           aria-hidden="true"
@@ -872,7 +872,7 @@ function DetailsBlock(
         <span>{renderInline(summary, "details-summary")}</span>
       </button>
       {open && body && (
-        <div data-testid="chat-markdown-details-body" className="mt-1 pl-4 border-l border-white/10">
+        <div data-testid="chat-markdown-details-body" className="mt-1 pl-4" style={{ borderLeft: "1px solid var(--chat-line-2)" }}>
           {renderText(body, tableLabel, detailsLabel, embedLabels, streaming, commandLabels)}
         </div>
       )}
@@ -910,7 +910,7 @@ export function renderText(
         const command = commandLabels ? commandText(block.code, block.lang) : null;
         if (command !== null) return <CommandCard key={i} command={command} labels={commandLabels!} streaming={streaming} />;
         return (
-          <pre key={i} className="bg-white/[0.06] rounded-lg px-3 py-2 my-1.5 text-xs overflow-x-auto whitespace-pre-wrap break-words">{block.code}</pre>
+          <pre key={i} className="chat-md-pre">{block.code}</pre>
         );
       }
       case "details":
@@ -932,9 +932,9 @@ export function renderText(
         return block.attrs && embedLabels ? <EmbedBlock key={i} attrs={block.attrs} labels={embedLabels} spaced={spaced} /> : null;
       case "heading":
         return block.level <= 2 ? (
-          <h2 key={i} className={`font-bold text-sm ${spaced ? "mt-2.5" : ""} mb-1`}>{renderInline(block.text, `h-${i}`)}</h2>
+          <h2 key={i} className={`chat-md-h2 ${spaced ? "mt-2.5" : ""}`}>{renderInline(block.text, `h-${i}`)}</h2>
         ) : (
-          <h3 key={i} className={`font-semibold text-[13.5px] ${spaced ? "mt-2" : ""} mb-0.5`}>{renderInline(block.text, `h-${i}`)}</h3>
+          <h3 key={i} className={`chat-md-h3 ${spaced ? "mt-2" : ""}`}>{renderInline(block.text, `h-${i}`)}</h3>
         );
       case "table":
         return (
@@ -951,12 +951,12 @@ export function renderText(
             tabIndex={0}
             className={`${spaced ? "mt-2" : ""} max-w-full overflow-x-auto`}
           >
-            <table className="w-full text-xs border-collapse">
+            <table className="chat-md-table">
               {block.header && (
                 <thead>
                   <tr>
                     {block.header.map((cell, ci) => (
-                      <th key={ci} className="text-left font-semibold px-2 py-1 border-b border-white/20 align-top">{renderInline(cell, `t-${i}-h-${ci}`)}</th>
+                      <th key={ci}>{renderInline(cell, `t-${i}-h-${ci}`)}</th>
                     ))}
                   </tr>
                 </thead>
@@ -965,7 +965,7 @@ export function renderText(
                 {block.rows.map((row, ri) => (
                   <tr key={ri}>
                     {row.map((cell, ci) => (
-                      <td key={ci} className="px-2 py-1 border-b border-white/[0.08] align-top">{renderInline(cell, `t-${i}-${ri}-${ci}`)}</td>
+                      <td key={ci}>{renderInline(cell, `t-${i}-${ri}-${ci}`)}</td>
                     ))}
                   </tr>
                 ))}
@@ -975,11 +975,11 @@ export function renderText(
         );
       case "list":
         return (
-          <div key={i} className="my-1 pl-1">
+          <div key={i} className="my-1.5">
             {block.items.map((item, li) => (
-              <div key={li} className="flex gap-1.5 mb-0.5">
-                <span className="opacity-40">{item.marker}</span>
-                <span>{renderInline(item.text, `${i}-${li}`)}</span>
+              <div key={li} className="flex gap-2 mb-1">
+                <span className="chat-md-marker">{item.marker}</span>
+                <span className="min-w-0">{renderInline(item.text, `${i}-${li}`)}</span>
               </div>
             ))}
           </div>

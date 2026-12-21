@@ -2339,9 +2339,9 @@ input[type="range"].appearance-none::-moz-range-track {
    the moment the chat removes it. The fold interpolates `height: auto`
    where the browser can (interpolate-size); elsewhere the height snaps at
    the halfway frame, under a card that is already half faded. The card
-   sits in the transcript's flex column (ChatPopup's `chat-transcript`,
-   `gap: 10`), and a gap is not the card's to fold: a card folded to 0 still
-   left its 10px, and the transcript jumped by it at the removal. The
+   sits in the transcript's flex column (`.chat-transcript`, app/chat.css,
+   `gap: 12px`), and a gap is not the card's to fold: a card folded to 0 still
+   left its 12px, and the transcript jumped by it at the removal. The
    negative margin takes the gap in with the card, so the last frame is the
    layout the removal leaves. The border goes by its style, not only its
    width: a browser snaps a width between 0 and 1px UP to 1px, so the card's
@@ -2360,7 +2360,7 @@ input[type="range"].appearance-none::-moz-range-track {
     border-bottom-width: 0;
     border-top-style: none;
     border-bottom-style: none;
-    margin-bottom: -10px;
+    margin-bottom: -12px;
     overflow: hidden;
   }
 }

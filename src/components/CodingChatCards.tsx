@@ -612,16 +612,8 @@ export function NewAppToggleButton({ card }: { card: NewAppCardState }) {
       aria-label={t("codingAgent.createNewProject")}
       aria-pressed={on}
       data-testid="chat-new-app-toggle"
-      style={{
-        width: 36, height: 36, borderRadius: 10, border: "none",
-        background: on ? "rgba(249,115,22,0.2)" : "rgba(255,255,255,0.06)",
-        color: on ? "#f97316" : "rgba(255,255,255,0.4)",
-        cursor: "pointer",
-        display: "flex", alignItems: "center", justifyContent: "center",
-        flexShrink: 0, transition: "all 0.15s",
-      }}
-      onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(249,115,22,0.15)"; e.currentTarget.style.color = "#f97316"; }}
-      onMouseLeave={(e) => { e.currentTarget.style.background = on ? "rgba(249,115,22,0.2)" : "rgba(255,255,255,0.06)"; e.currentTarget.style.color = on ? "#f97316" : "rgba(255,255,255,0.4)"; }}
+      className="chat-tool"
+      style={on ? { background: "var(--chat-accent-tint)", color: "var(--chat-accent-ink)" } : undefined}
     >
       <span className="material-symbols-rounded" style={{ fontSize: 22 }}>add</span>
     </button>

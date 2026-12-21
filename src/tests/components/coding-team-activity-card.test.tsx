@@ -102,7 +102,7 @@ describe("CodingTeamActivityCard", () => {
     expect(open).toHaveTextContent("Open");
     expect(open.style.minHeight).toBe("32px");
     expect(open.style.background).toBe("transparent");
-    expect(open.style.border).toBe("1px solid rgba(52, 211, 153, 0.35)");
+    expect(open.style.border).toBe("1px solid var(--chat-line-2)");
     fireEvent.click(open);
     expect(onOpen).toHaveBeenCalledTimes(1);
     const dismiss = screen.getByTestId("coding-team-activity-dismiss");

@@ -53,6 +53,8 @@ interface HeaderDropdownProps {
    * live in globals.css, next to the block documenting the wizard's Hermes
    * rules; nothing here re-types a hex. */
   hermes?: boolean
+  /** Drawn inside a chat: the portaled list takes the chat's own theme (app/chat.css). */
+  chat?: boolean
   /** Stop pointer events from bubbling to the chat header drag handler.
    * Pass through whatever the chat popup uses. */
   onPointerDown?: (event: ReactPointerEvent<HTMLElement>) => void
@@ -88,6 +90,7 @@ export function HeaderDropdown({
   disabled = false,
   id,
   hermes = false,
+  chat = false,
   onPointerDown,
 }: HeaderDropdownProps) {
   const [open, setOpen] = useState(false)
@@ -445,7 +448,7 @@ export function HeaderDropdown({
           id={listboxId}
           role="listbox"
           aria-label={ariaLabel}
-          className={`header-dropdown-popover${isField ? ' header-dropdown-popover--field' : ''}`}
+          className={`header-dropdown-popover${isField ? ' header-dropdown-popover--field' : ''}${chat ? ' chat-surface' : ''}`}
           data-agent={agent}
           onPointerDown={onPointerDown}
           onKeyDown={handleListKeyDown}
