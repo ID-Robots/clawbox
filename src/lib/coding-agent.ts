@@ -15141,9 +15141,11 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // to (continueOnAnotherAccount): a failure with the way out in it.
       run.status = "failed";
       run.error = state.forcedAccountFailure;
-    } else if (state.accountMove && state.endRequested === null && state.outcome?.status !== "completed") {
+    } else if (state.accountMove && state.endRequested === null && state.outcome?.status !== "completed" && !state.outputUnread) {
       // The swap ended this process to move the run (moveRunsOffDeadAccounts):
-      // not the work failing — the account switch below carries it on.
+      // not the work failing — the account switch below carries it on. Not
+      // one whose log was passed over unread: it is not carried on (below),
+      // and ends as the unread run it is.
       run.status = "failed";
       run.error = null;
     } else if (state.simulatedLimit) {
@@ -15311,7 +15313,10 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     // paused, with the reset time on the record — for the box to resume it at
     // the first reset. Only a run nobody asked to end, and only on the
     // harness's own limit line (see anthropicLimitOf).
-    if (run.status === "failed" && run.provider === "anthropic" && state.endRequested === null && !state.timedOut && !state.forcedAccountFailure) {
+    // Nor once part of its log was passed over unread (passOverStream): carried
+    // on — on another account, or by the box at the reset — it would go on
+    // from work nobody read, so it stays failed with its own words.
+    if (run.status === "failed" && run.provider === "anthropic" && state.endRequested === null && !state.timedOut && !state.forcedAccountFailure && !state.outputUnread) {
       accountLimit = state.accountMove ? null : anthropicLimitOf(run, state);
       // Refused rather than capped, or moved by a swap (TASK-1260): carried on
       // too, through the same continuation, after the cleanup below.
@@ -15429,7 +15434,9 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // far below what the session holds — and goes on from the summary.
   // Not under the local-only AI lock (TASK-2501), which may have gone on while
   // this run worked: the carry-on would be a new process on a cloud model.
-  if (contextCarryOn && run.status === "failed" && run.sessionId && (runsOnLocalEngine(run.provider) || !isCloudAiLockedSync())) {
+  // Nor once part of its log was passed over unread (passOverStream): the
+  // carry-on would go on from work nobody read, so it stays failed.
+  if (contextCarryOn && !state.outputUnread && run.status === "failed" && run.sessionId && (runsOnLocalEngine(run.provider) || !isCloudAiLockedSync())) {
     const { overflow, maxReplyTokens, attempt } = contextCarryOn;
     run.contextRecoveries = attempt;
     run.status = "running";

@@ -25,7 +25,7 @@ import { saveEnv } from "@/tests/helpers/env";
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 40_000 });
 
 const announceCodingAgent = vi.hoisted(() => vi.fn(async (run: { id: string; status: string }) => { void run; }));
-vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent, announceCodingRunToChat: vi.fn(async () => {}) }));
+vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent, announceCodingRunToChat: vi.fn(async () => {}), announceAnthropicLimit: vi.fn(async () => {}) }));
 vi.mock("@/lib/mem-available", () => ({ memAvailableMb: vi.fn(async () => 8000) }));
 vi.mock("@/lib/project-icon", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/project-icon")>()),
@@ -127,6 +127,13 @@ function hold(kind: "builder" | "checker", n: number): void {
   fs.writeFileSync(path.join(base, `${kind}-${n}.sh`), `for i in $(seq 1 600); do [ -f ${JSON.stringify(gate)} ] && break; sleep 0.05; done\n`);
 }
 
+/** As `hold`, for builder turn 1 — which first says its session, so its record has one to carry on in. */
+function holdAfterInit(): void {
+  hold("builder", 1);
+  const wait = fs.readFileSync(path.join(base, "builder-1.sh"), "utf-8");
+  fs.writeFileSync(path.join(base, "builder-1.sh"), `printf '%s\\n' '${JSON.stringify(init("sess-builder"))}'\n${wait}`);
+}
+
 function writeConfig(cfg: Record<string, unknown>): void {
   fs.mkdirSync(path.join(root, "data"), { recursive: true });
   fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ clawai_token: "claw_test_token", coding_agent_enabled: true, coding_agent_review_rounds: 0, ...cfg }), "utf-8");
@@ -207,6 +214,44 @@ async function kept(id: string): Promise<string> {
   const { artifactsDir } = await import("@/lib/coding-agent-artifacts");
   const report = path.join(artifactsDir(id), "report.md");
   return `${JSON.stringify(lib.getRun(id))}\n${fs.existsSync(report) ? fs.readFileSync(report, "utf-8") : ""}`;
+}
+
+/**
+ * A run held by `holdAfterInit`: the first server after the restart cannot
+ * read the store, so what it prints — a write among it — is passed over
+ * unread; the next server can, and reads on from after that gap, where the
+ * run printed `after` and ended. Answers the run settled.
+ */
+async function readOnAfterGap(id: string, after: unknown[]): Promise<Run> {
+  const left = await leftOnDisk(id, (r) => r.status === "running" && r.sessionId === "sess-builder" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+  await restart({ runs: left.runs, secrets: "not json" }, id);
+  expect(lib.getRun(id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+  const unread = stream([
+    { type: "assistant", message: { content: [{ type: "tool_use", id: "w-1", name: "Write", input: { file_path: path.join(root, "data", "code-projects", "site", "token.txt") } }] } },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w-1", content: "ok" }] } },
+  ]);
+  fs.mkdirSync(path.dirname(streamLog(id)), { recursive: true });
+  fs.writeFileSync(streamLog(id), unread);
+  const passed = await leftOnDisk(id, (r) => r.status === "running" && r.streamOffset === Buffer.byteLength(unread));
+
+  await lib._resetCodingAgentStateForTests();
+  scopes.active.clear();
+  fs.writeFileSync(runsFile(), JSON.stringify(passed.runs.map((r) => (r.id === id ? { ...r, status: "running", unit: unitOf(id), pgid: null } : r))));
+  fs.writeFileSync(secretsFile(), left.secrets);
+  fs.writeFileSync(streamLog(id), unread + stream(after));
+  await lib._resetCodingAgentStateForTests();
+  vi.resetModules();
+  lib = await import("@/lib/coding-agent");
+  expect(await lib.reconcileAfterRestart()).toBe(1);
+  return settled(id);
+}
+
+/** Two Anthropic accounts in the pool, the run's first and one it could be carried on to. */
+async function twoAccounts(): Promise<{ work: string; personal: string }> {
+  const pool = await import("@/lib/anthropic-accounts");
+  const work = await pool.addApiKeyAccount({ label: "Work", key: "sk-ant-api03-account-A-work-000000000000" });
+  const personal = await pool.addApiKeyAccount({ label: "Personal", key: "sk-ant-api03-account-B-personal-111111111" });
+  return { work: work.id, personal: personal.id };
 }
 
 async function withSecrets(oneRun: boolean): Promise<void> {
@@ -379,6 +424,61 @@ describe("a web server restart under a live builder", () => {
     expect(done.status).toBe("failed");
     expect(done.error).toMatch(/503/);
     expect(done.retries).toBe(0);
+    expect(turns("builder")).toBe(1);
+  });
+
+  it("is never carried on past an outgrown context window once its output was passed over: a later server that reads the refusal after the gap leaves it failed", async () => {
+    await withSecrets(false);
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const outgrown = "API Error: 400 This model's maximum context length is 1048576 tokens. However, you requested 1049351 tokens (1017351 in the messages, 32000 in the completion). Please reduce the length of the messages or completion.";
+    const done = await readOnAfterGap(started.id, [{ type: "result", subtype: "success", is_error: true, result: outgrown, num_turns: 1 }]);
+
+    // What the unread part did is not known, so the session is not carried on: failed with the provider's words.
+    expect(done.status).toBe("failed");
+    expect(done.error).toContain("maximum context length is 1048576 tokens");
+    expect(done.contextRecoveries ?? 0).toBe(0);
+    expect(turns("builder")).toBe(1);
+  });
+
+  it("is never carried on to another Anthropic account once its output was passed over: a later server that reads the account's limit after the gap leaves it failed", async () => {
+    await withSecrets(false);
+    const { work } = await twoAccounts();
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic" });
+    expect(started.anthropicAccount).toBe(work);
+    const limit = "You've hit your session limit · resets 10:50pm";
+    const done = await readOnAfterGap(started.id, [
+      { type: "assistant", error: "rate_limit", message: { model: "<synthetic>", content: [{ type: "text", text: limit }] } },
+      { type: "result", subtype: "success", is_error: true, result: limit, num_turns: 1 },
+    ]);
+
+    // Neither moved to the second account nor paused for the box to resume at the reset: failed with the limit's words.
+    expect(done.status).toBe("failed");
+    expect(done.error).toContain(limit);
+    expect(done.anthropicAccount).toBe(work);
+    expect(done.accountSwitches).toEqual([]);
+    expect(turns("builder")).toBe(1);
+  });
+
+  it("is never moved to another Anthropic account by a swap while its output is passed over: it ends failed as the unread run it is", async () => {
+    await withSecrets(false);
+    const { work } = await twoAccounts();
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && r.sessionId === "sess-builder" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    await restart({ runs: left.runs, secrets: "not json" }, started.id);
+    expect(lib.getRun(started.id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+
+    // The chat hits the weekly limit on the run's account: the swap moves live runs off it.
+    await lib.armAnthropicAccounts();
+    await (await import("@/lib/anthropic-accounts")).markLimited(work, Date.now() + 60 * 60_000, "weekly", { source: "chat" });
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/the rest of its output was not read/);
+    expect(done.anthropicAccount).toBe(work);
+    expect(done.accountSwitches).toEqual([]);
     expect(turns("builder")).toBe(1);
   });
 
