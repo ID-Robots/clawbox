@@ -41,9 +41,11 @@ import {
   sendOwnerTelegramButtons,
   sendOwnerTelegramText,
   TELEGRAM_CHAT_ID_RE,
+  type TelegramButton,
   type TelegramCallbackButton,
 } from "@/lib/telegram-owner-send";
 import { updateNoticeEn } from "@/lib/edition-translations/en-update-notice";
+import { WHATS_NEW_DOCS_URL } from "@/lib/whats-new";
 import { drawJitter, clampJitter, isCheckDue, type UpdateCheckPlan } from "@/lib/update-notice-schedule";
 
 const TAG = "[update-notice]";
@@ -114,7 +116,7 @@ export interface UpdateAvailability {
   target: string | null;
   /** The target, for people: `4.3.1`, or `4.3.0 (beta@1a2b3c4)` for a branch build. */
   version: string | null;
-  /** Up to three Highlights titles from the target's release notes. */
+  /** Up to three Highlights titles: the target's, newest release first when the box skips releases. */
   highlights: string[];
 }
 
@@ -161,13 +163,16 @@ export async function checkForUpdate(fresh: boolean): Promise<UpdateAvailability
       let notesVersion: string | null = null;
       let highlights: string[] = [];
       try {
-        const { readUpdateWhatsNew } = await import("@/lib/update-whats-new-server");
+        const { readHighlightTitlesSince, readUpdateWhatsNew } = await import("@/lib/update-whats-new-server");
         const notes = await readUpdateWhatsNew();
         notesVersion = notes.version;
         // A tag names one version; Highlights that belong to another are not
         // this update's news. A branch build is whatever its ref says.
         if (!/^v\d/.test(target) || notes.version === displayVersion(target)) {
           highlights = notes.highlights.slice(0, MAX_HIGHLIGHTS).map((h) => h.title.trim()).filter(Boolean);
+          // More than one release behind: the releases it skips are news too (TASK-3817).
+          const skipped = notes.version ? await readHighlightTitlesSince(current, notes.version, MAX_HIGHLIGHTS) : null;
+          if (skipped?.length) highlights = skipped;
         }
       } catch {
         // The notice still says which version; the news is a bonus.
@@ -201,23 +206,58 @@ async function updateRunning(): Promise<boolean> {
 
 // ── The message ─────────────────────────────────────────────────────────────
 
-/** The Telegram message: version, a few lines of news, what the button does. */
-export function buildTelegramNotice(a: UpdateAvailability, t: Translate): string {
-  const lines = [t("updateNotice.available", { version: a.version ?? "", current: a.current })];
-  if (a.highlights.length) {
-    lines.push("", t("updateNotice.whatsNew"), ...a.highlights.map((h) => `• ${h}`));
+/** Where "Open ClawBox" goes on the home network. */
+export const LOCAL_BOX_URL = "http://clawbox.local";
+
+/**
+ * The address "Open ClawBox" opens (TASK-3817): the box's permanent
+ * `https://<boxHandle>.clawbox.tech` while the named tunnel ClawBox AI gave it
+ * is running and connected (`stableLinkHost`, the stable public links' own
+ * test), else http://clawbox.local. Never a quick tunnel's address: it changes
+ * on every start, so a message read days later would open nothing.
+ */
+export async function openBoxUrl(): Promise<string> {
+  try {
+    const { stableLinkHost } = await import("@/lib/public-app-links");
+    const host = await stableLinkHost();
+    if (host) return `https://${host}`;
+  } catch {
+    // The home network's name, below.
   }
+  return LOCAL_BOX_URL;
+}
+
+/** Telegram opens an https address from a button; http://clawbox.local goes in the text instead. */
+function opensFromButton(openUrl: string): boolean {
+  return openUrl.startsWith("https://");
+}
+
+/** The news: a few Highlights titles and where the whole list is. */
+function newsLines(a: UpdateAvailability, t: Translate): string[] {
+  return [
+    "",
+    ...(a.highlights.length ? [t("updateNotice.whatsNew"), ...a.highlights.map((h) => `• ${h}`)] : []),
+    t("updateNotice.allChanges", { url: WHATS_NEW_DOCS_URL }),
+  ];
+}
+
+/** The Telegram message: version, a few lines of news, what the button does. */
+export function buildTelegramNotice(a: UpdateAvailability, t: Translate, openUrl: string = LOCAL_BOX_URL): string {
+  const lines = [t("updateNotice.available", { version: a.version ?? "", current: a.current }), ...newsLines(a, t)];
   lines.push("", t("updateNotice.tapUpdate"));
+  if (!opensFromButton(openUrl)) lines.push("", t("updateNotice.openLink", { url: openUrl }));
   return lines.join("\n");
 }
 
 /** The same notice without a button, for a send path that cannot carry one. */
-export function buildPlainNotice(a: UpdateAvailability, t: Translate): string {
+export function buildPlainNotice(a: UpdateAvailability, t: Translate, openUrl: string = LOCAL_BOX_URL): string {
   return [
     t("updateNotice.available", { version: a.version ?? "", current: a.current }),
-    ...(a.highlights.length ? ["", t("updateNotice.whatsNew"), ...a.highlights.map((h) => `• ${h}`)] : []),
+    ...newsLines(a, t),
     "",
     t("updateNotice.openSettings"),
+    "",
+    t("updateNotice.openLink", { url: openUrl }),
   ].join("\n");
 }
 
@@ -228,6 +268,13 @@ export function buildDesktopNotice(a: UpdateAvailability, t: Translate): string 
 
 export function updateButton(t: Translate): TelegramCallbackButton {
   return { text: t("updateNotice.button"), callback_data: UPDATE_BUTTON_DATA };
+}
+
+/** Update, and "Open ClawBox" beside it when the box has a permanent https address. */
+export function noticeButtons(t: Translate, openUrl: string = LOCAL_BOX_URL): TelegramButton[] {
+  return opensFromButton(openUrl)
+    ? [updateButton(t), { text: t("updateNotice.openButton"), url: openUrl }]
+    : [updateButton(t)];
 }
 
 async function telegramOwners(harness: Harness): Promise<string[]> {
@@ -246,9 +293,16 @@ async function telegramOwners(harness: Harness): Promise<string[]> {
  * token cannot be read for a Bot API send — the same words in plain text,
  * which `hermes send` can still deliver.
  */
-async function sendNoticeTo(chatId: string, a: UpdateAvailability, t: Translate, harness: Harness): Promise<boolean> {
-  if (await sendOwnerTelegramButtons(chatId, buildTelegramNotice(a, t), [updateButton(t)], { harness })) return true;
-  return sendOwnerTelegramText(chatId, buildPlainNotice(a, t), { harness });
+async function sendNoticeTo(
+  chatId: string,
+  a: UpdateAvailability,
+  t: Translate,
+  harness: Harness,
+  openUrl?: string,
+): Promise<boolean> {
+  openUrl ??= await openBoxUrl();
+  if (await sendOwnerTelegramButtons(chatId, buildTelegramNotice(a, t, openUrl), noticeButtons(t, openUrl), { harness })) return true;
+  return sendOwnerTelegramText(chatId, buildPlainNotice(a, t, openUrl), { harness });
 }
 
 export type NoticeChannel = "telegram" | "desktop";
@@ -267,8 +321,10 @@ export async function deliverUpdateNotice(
   const which = harness ?? (await getActiveHarness());
   const owners = (await telegramOwners(which)).slice(0, MAX_RECIPIENTS);
   let delivered = 0;
+  // Looked up once for everybody: the tunnel check can take seconds.
+  const openUrl = owners.length ? await openBoxUrl() : undefined;
   for (const owner of owners) {
-    if (await sendNoticeTo(owner, a, t, which)) delivered += 1;
+    if (await sendNoticeTo(owner, a, t, which, openUrl)) delivered += 1;
     else console.warn(`${TAG} the Telegram notice to one approved user was not delivered`);
   }
   if (delivered > 0) {
