@@ -252,7 +252,7 @@ import {
   type ResolvedRunSecrets,
 } from "@/lib/project-secrets";
 import { appendSecretAudit, SECRETS_AUDIT_FILE_NAME } from "@/lib/secrets-audit";
-import { forgetRunSecrets, redactForRun, redactSecrets, registerRunSecrets, type RunSecret } from "@/lib/secret-redact";
+import { forgetRunSecrets, redactForRun, redactSecrets, registerRunSecrets, runSecretsOf, type RunSecret } from "@/lib/secret-redact";
 import { CLAWBOX_READ_ONLY_TOOLS, RUN_READ_PROFILE } from "@/lib/clawbox-run-read-tools";
 import { CLAWBOX_READ_ONLY_ENTRY, resolveRunMcpPlan, type RunMcpPlan } from "@/lib/project-mcp-servers";
 import { listProjectFolders as listMultiFolderProjects, readProjectFolders as readMultiFolderList, type ProjectFolder } from "@/lib/project-folders";
@@ -15533,6 +15533,9 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   const carriedMcp = runMcpPlan.get(run.id);
   // …and an `openai` run's key, for the retry.
   const carriedOpenAIKey = runOpenAIKey.get(run.id);
+  // …and every value its redaction table held (the account's token, the
+  // OpenAI key, the MCP servers' credentials), for its proof pack's scrub.
+  const carriedScrub = runSecretsOf(run.id);
   // …and its process group, which the cleanup forgets once it has signalled
   // it: the prune below waits for that group to be gone.
   const settledGroup = run.pgid;
@@ -15870,7 +15873,7 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // is complete here (its copy goes the moment its team is woken); a
       // chain's origin gets what is known now, and its complete pack once the
       // chain is over (settleChainProofPack). Not for a pause: it is not over.
-      if (settled !== "paused") await settleProofPack(run, state.endRequested, Object.entries(carriedSecrets ?? {}).map(([name, value]) => ({ name, value })));
+      if (settled !== "paused") await settleProofPack(run, state.endRequested, [...carriedScrub, ...Object.entries(carriedSecrets ?? {}).map(([name, value]) => ({ name, value }))]);
       pushProgress(run, settled === "paused" ? RUNNER_STEP.paused : RUNNER_STEP.finished(settled));
       persist(true);
     } finally {

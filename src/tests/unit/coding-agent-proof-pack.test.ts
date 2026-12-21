@@ -135,7 +135,7 @@ function expectEverySectionAccountedFor(pack: ProofPack): void {
 }
 
 beforeEach(async () => {
-  restore = saveEnv("HOME", "CLAWBOX_ROOT", "USER", "LOGNAME", "PATH", "SESSION_SECRET", "CLAWBOX_MCP_TOKEN");
+  restore = saveEnv("HOME", "CLAWBOX_ROOT", "USER", "LOGNAME", "PATH", "SESSION_SECRET", "CLAWBOX_MCP_TOKEN", "OPENCLAW_HOME");
   base = fs.mkdtempSync(path.join(os.tmpdir(), "coding-proof-"));
   const home = path.join(base, "home");
   root = path.join(home, "clawbox");
@@ -217,6 +217,27 @@ describe("a single run", () => {
     // Not a file anyone looks at on a screen: no screenshots to take.
     expect(pack.screens).toMatchObject({ status: "not_applicable", reason: "no file the run changed shows on a screen" });
     expect(pack.custom).toMatchObject({ status: "not_applicable", reason: "the project set no proof command" });
+  });
+});
+
+describe("the proof command's output", () => {
+  it("is scrubbed of every value the run held, its MCP servers' credentials too, after its settle dropped them (CodeRabbit 4992854880)", async () => {
+    const BOARD_TOKEN = "fixture-board-token-0123456789";
+    // The box's OpenClaw config with the project's server in it, read where this module finds it.
+    process.env.OPENCLAW_HOME = path.join(base, "home", ".openclaw");
+    fs.mkdirSync(process.env.OPENCLAW_HOME, { recursive: true });
+    fs.writeFileSync(path.join(process.env.OPENCLAW_HOME, "openclaw.json"), JSON.stringify({ mcp: { servers: { board: { command: "node", args: ["board.js"], env: { BOARD_TOKEN } } } } }), { mode: 0o600 });
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    // The project's own file holds the value; its proof command prints it.
+    fs.writeFileSync(path.join(root, "data", "code-projects", "site", "board.env"), `${BOARD_TOKEN}\n`);
+    writeConfig({ coding_agent_mcp_servers: { site: ["board"] }, coding_agent_project_proof_pack: { site: { command: "cat board.env" } } });
+    installHarness();
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const pack = await completePack(started.id);
+    expect(pack.custom).toMatchObject({ status: "present", exitCode: 0, output: "<secret:board.BOARD_TOKEN>" });
+    expect(fs.readFileSync(boxPackFile(started.id), "utf-8")).not.toContain(BOARD_TOKEN);
+    expect(fs.readFileSync(path.join(evidenceDir(started.id), "proof-pack.md"), "utf-8")).not.toContain(BOARD_TOKEN);
   });
 });
 
