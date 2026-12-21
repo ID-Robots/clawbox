@@ -62,6 +62,12 @@ export interface HermesTurnContext {
    * Hermes session the next turn resumes.
    */
   sessionKey: string;
+  /**
+   * The agent role that conversation talks to, `clawbox-role-<id>` (TASK-3711):
+   * a role tab's `agent` (src/lib/chat-tabs.ts). Sent with each turn, so the
+   * route runs it on the role's own profile. Absent for every other chat.
+   */
+  agent?: string;
 }
 
 const CHAT_ROUTE = "/setup-api/hermes/chat";
@@ -576,6 +582,10 @@ export class HermesAdapter implements HarnessAdapter {
           // agent with no idea what "it" is.
           ...(resumed ? { sessionId: resumed } : {}),
           ...(turnId ? { turnId } : {}),
+          // An agent role's tab: the turn runs on that role's profile. Read
+          // from the context captured above, like the key, so a reply never
+          // lands on the role of a tab the owner has since moved to.
+          ...(ctx.agent ? { agent: ctx.agent } : {}),
         }),
         signal: controller.signal,
       });

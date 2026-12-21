@@ -1,0 +1,372 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import type { ReactNode } from "react";
+import ChatPopup from "@/components/ChatPopup";
+import { AGENT_ROLES_CHANGED_EVENT } from "@/components/AgentRolesSection";
+import { resetHarnessCache } from "@/lib/client-harness";
+import { OPEN_AGENT_ROLE_CHAT_EVENT, type OpenAgentRoleChatDetail } from "@/lib/agent-roles";
+import { installHermesBox, mountHermesChat, type HermesBox } from "@/tests/helpers/hermes-chat-box";
+import { translations } from "@/lib/translations";
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+vi.mock("@/lib/i18n", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/i18n")>();
+  return {
+    ...actual,
+    useT: () => ({
+      t: (key: string, params?: Record<string, string | number>) => {
+        let str = translations.en[key] ?? key;
+        for (const [k, v] of Object.entries(params ?? {})) str = str.replaceAll(`{${k}}`, String(v));
+        return str;
+      },
+    }),
+    I18nProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+  };
+});
+
+/**
+ * Chatting with an installed agent role (TASK-3711).
+ *
+ * The store's "Chat with <role>" fires OPEN_AGENT_ROLE_CHAT_EVENT; the chat
+ * opens (page.tsx) and the popup opens a tab bound to that role's agent, named
+ * after the role, with its first task in the composer and nothing sent.
+ *
+ *  - OpenClaw: the tab's key names the role's agent —
+ *    `agent:clawbox-role-<id>:clawbox-<tab>` — which is how the gateway routes it;
+ *  - Hermes: the key is the usual `desktop-<tab>` and the tab carries the agent,
+ *    which every turn sends in the /setup-api/hermes/chat body;
+ *  - a role tab whose role has since been uninstalled says so and sends nothing.
+ */
+
+const ROLE: OpenAgentRoleChatDetail = {
+  agentId: "clawbox-role-research",
+  roleId: "research",
+  name: "Research",
+  firstTask: "Find three recent reviews of the Jetson Orin Nano and sum them up.",
+};
+const listing = (installed: boolean) => ({
+  runtime: "openclaw",
+  roles: [{
+    id: ROLE.roleId,
+    version: 1,
+    name: ROLE.name,
+    tagline: "Finds and sums up what you need to know.",
+    description: "Searches, reads and reports back with sources.",
+    icon: "travel_explore",
+    persona: { name: "Rhea", instructions: "You are Rhea." },
+    skills: [],
+    connections: [],
+    firstTask: ROLE.firstTask,
+    agentId: ROLE.agentId,
+    installed,
+    needs: { skills: [], connections: [] },
+  }],
+});
+
+/** Whether the box lists the role as installed right now. */
+let roleInstalled = true;
+/** Bodies POSTed to /setup-api/chat/tabs, so what the box is told about a tab can be read. */
+let tabPosts: Array<{ upsert?: Array<Record<string, unknown>> }> = [];
+/** While true /setup-api/chat/tabs answers 503: the strip comes from the browser's cache alone. */
+let tabsDown = false;
+
+const tabs = () => screen.getAllByTestId("chat-tab");
+const activeTab = () => tabs().find((el) => el.getAttribute("aria-selected") === "true");
+const openRole = () => act(async () => {
+  window.dispatchEvent(new CustomEvent(OPEN_AGENT_ROLE_CHAT_EVENT, { detail: ROLE, cancelable: true }));
+});
+
+async function settle(ms = 30) {
+  await act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+}
+
+// ── OpenClaw: one gateway ──
+const MAIN = "agent:main:main";
+const ROLE_TAB_KEY = /^agent:clawbox-role-research:clawbox-[a-z0-9]{12}$/;
+const sent: Array<Record<string, unknown>> = [];
+const sockets: FakeGatewayWs[] = [];
+
+class FakeGatewayWs {
+  static readonly OPEN = 1;
+  readyState = FakeGatewayWs.OPEN;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  constructor(public url: string) {
+    sockets.push(this);
+    setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } }), 0);
+  }
+
+  send(raw: string) {
+    let frame: Record<string, unknown>;
+    try { frame = JSON.parse(raw) as Record<string, unknown>; } catch { return; }
+    if (frame.type !== "req") return;
+    sent.push(frame);
+    const id = frame.id as string;
+    const params = (frame.params ?? {}) as Record<string, unknown>;
+    switch (frame.method) {
+      case "connect":
+        this.respond(id, { snapshot: { sessionDefaults: { mainSessionKey: MAIN } } });
+        return;
+      case "chat.history":
+        this.respond(id, { messages: [] });
+        return;
+      case "chat.send": {
+        const key = String(params.sessionKey);
+        this.respond(id, { runId: params.idempotencyKey, status: "started" });
+        setTimeout(() => this.emit({
+          type: "event",
+          event: "chat",
+          payload: { sessionKey: key, runId: params.idempotencyKey, state: "final", message: { role: "assistant", content: [{ type: "text", text: "Here are three." }], timestamp: 700 } },
+        }), 5);
+        return;
+      }
+      default:
+        this.respond(id, {});
+    }
+  }
+
+  close() {}
+  addEventListener() {}
+  removeEventListener() {}
+
+  private respond(id: string, payload: unknown) {
+    setTimeout(() => this.emit({ type: "res", id, ok: true, payload }), 0);
+  }
+
+  emit(data: unknown) {
+    this.onmessage?.({ data: JSON.stringify(data) } as MessageEvent);
+  }
+}
+
+function installGateway() {
+  vi.stubGlobal("WebSocket", FakeGatewayWs as unknown as typeof WebSocket);
+  vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/setup-api/agent-roles") return { ok: true, json: async () => listing(roleInstalled) };
+    if (url.includes("/setup-api/chat/tabs")) {
+      tabPosts.push(JSON.parse(String(init?.body ?? "{}")));
+      return { ok: true, json: async () => ({ tabs: tabPosts[tabPosts.length - 1].upsert ?? [] }) };
+    }
+    if (url.includes("/setup-api/gateway/ws-config")) return { ok: true, json: async () => ({ token: "t", wsUrl: "ws://localhost/gw" }) };
+    if (url.includes("/setup-api/harness/active")) return { ok: true, json: async () => ({ active: "openclaw", edition: "openclaw" }) };
+    if (url.includes("/setup-api/chat/model")) return { ok: true, json: async () => ({ options: [], activeOptionId: "" }) };
+    if (url.includes("/setup-api/chat/spoken-history")) return { ok: true, json: async () => ({ items: [] }) };
+    return { ok: true, json: async () => ({}) };
+  }));
+}
+
+beforeEach(() => {
+  resetHarnessCache();
+  window.localStorage.clear();
+  Element.prototype.scrollIntoView = vi.fn();
+  roleInstalled = true;
+  tabPosts = [];
+  tabsDown = false;
+  sent.length = 0;
+  sockets.length = 0;
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+  resetHarnessCache();
+});
+
+describe("a role chat on OpenClaw", () => {
+  async function mountGatewayChat() {
+    installGateway();
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(sockets.length).toBeGreaterThan(0));
+    await waitFor(() => expect(sent.some((f) => f.method === "chat.history")).toBe(true));
+    await settle();
+  }
+
+  it("opens a tab keyed to the role's agent, named after the role, with the first task unsent", async () => {
+    await mountGatewayChat();
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    const tab = activeTab()!;
+    expect(tab.getAttribute("data-session-key")).toMatch(ROLE_TAB_KEY);
+    expect(tab.textContent).toBe("Research");
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toBe(ROLE.firstTask));
+    await settle(80);
+    expect(sent.some((f) => f.method === "chat.send")).toBe(false);
+    // The box's strip learns of it under the same key.
+    await waitFor(() => expect(tabPosts.some((p) => p.upsert?.some((t) => ROLE_TAB_KEY.test(String(t.key)) && t.label === "Research"))).toBe(true));
+
+    // Send goes to the role's agent, on the tab's own key.
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(sent.filter((f) => f.method === "chat.send")).toHaveLength(1));
+    const send = sent.find((f) => f.method === "chat.send")!;
+    expect((send.params as Record<string, unknown>).sessionKey).toBe(tab.getAttribute("data-session-key"));
+    expect((send.params as Record<string, unknown>).message).toBe(ROLE.firstTask);
+  });
+
+  it("asked for before the chat has connected, opens the tab once it has", async () => {
+    installGateway();
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    expect(activeTab()!.getAttribute("data-session-key")).toMatch(ROLE_TAB_KEY);
+  });
+
+  it("a second ask shows the tab already open with that role instead of a new one", async () => {
+    await mountGatewayChat();
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    const key = activeTab()!.getAttribute("data-session-key");
+    fireEvent.click(tabs()[0]);
+    await waitFor(() => expect(activeTab()).toBe(tabs()[0]));
+    await openRole();
+    await waitFor(() => expect(activeTab()!.getAttribute("data-session-key")).toBe(key));
+    expect(tabs()).toHaveLength(2);
+  });
+
+  it("the New chat button offers a chat with each installed role", async () => {
+    await mountGatewayChat();
+    const toggle = await screen.findByTestId("chat-new-tab-roles");
+    await waitFor(() => expect(toggle).not.toBeDisabled());
+    fireEvent.click(toggle);
+    const item = await screen.findByTestId("chat-role-research");
+    expect(item).toHaveTextContent("Chat with Research");
+    fireEvent.click(item);
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    expect(activeTab()!.getAttribute("data-session-key")).toMatch(ROLE_TAB_KEY);
+    expect(screen.queryByTestId("chat-role-menu")).toBeNull();
+    // The plain + still opens a plain tab under the owner's agent.
+    fireEvent.click(screen.getByTestId("chat-new-tab"));
+    await waitFor(() => expect(tabs()).toHaveLength(3));
+    expect(activeTab()!.getAttribute("data-session-key")).toMatch(/^agent:main:clawbox-[a-z0-9]{12}$/);
+  });
+
+  it("offers no role menu when no role is installed", async () => {
+    roleInstalled = false;
+    await mountGatewayChat();
+    await settle(50);
+    expect(screen.queryByTestId("chat-new-tab-roles")).toBeNull();
+  });
+
+  it("a role tab whose role was uninstalled says so and sends nothing", async () => {
+    await mountGatewayChat();
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toBe(ROLE.firstTask));
+
+    roleInstalled = false;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    expect(await screen.findByTestId("chat-role-gone")).toHaveTextContent("Research is no longer installed on this ClawBox");
+    expect(screen.getByTestId("chat-send")).toBeDisabled();
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await settle(80);
+    expect(sent.some((f) => f.method === "chat.send")).toBe(false);
+    // The words stay where they were.
+    expect(textarea.value).toBe(ROLE.firstTask);
+    // Main is unaffected.
+    fireEvent.click(tabs()[0]);
+    await waitFor(() => expect(screen.queryByTestId("chat-role-gone")).toBeNull());
+  });
+});
+
+describe("a role chat on Hermes", () => {
+  let box: HermesBox;
+
+  function installRoles() {
+    box = installHermesBox();
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/setup-api/agent-roles") return { ok: true, json: async () => ({ ...listing(roleInstalled), runtime: "hermes" }) };
+      if (url.includes("/setup-api/chat/tabs")) {
+        if (tabsDown) return { ok: false, status: 503, json: async () => ({ error: "down" }) };
+        tabPosts.push(JSON.parse(String(init?.body ?? "{}")));
+        return { ok: true, json: async () => ({ tabs: tabPosts[tabPosts.length - 1].upsert ?? [] }) };
+      }
+      return base(input, init);
+    }));
+  }
+
+  it("opens a desktop tab that carries the role's agent, and every turn in it sends that agent", async () => {
+    installRoles();
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    const tab = activeTab()!;
+    const key = tab.getAttribute("data-session-key")!;
+    expect(key).toMatch(/^desktop-[a-z0-9]{12}$/);
+    expect(tab.textContent).toBe("Research");
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toBe(ROLE.firstTask));
+    await settle(80);
+    expect(box.chatPosts).toHaveLength(0);
+    // The box keeps the tab with its agent, for every device.
+    await waitFor(() => expect(tabPosts.some((p) => p.upsert?.some((t) => t.key === key && t.agent === ROLE.agentId))).toBe(true));
+
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(1));
+    expect(box.chatPosts[0]).toMatchObject({ message: ROLE.firstTask, sessionKey: key, agent: ROLE.agentId });
+    await screen.findAllByText("hello back");
+
+    // The main conversation sends no agent.
+    fireEvent.click(tabs()[0]);
+    await waitFor(() => expect(activeTab()).toBe(tabs()[0]));
+    await waitFor(() => expect(textarea).not.toBeDisabled());
+    fireEvent.change(textarea, { target: { value: "and you?" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(2));
+    expect(box.chatPosts[1]).not.toHaveProperty("agent");
+    expect(box.chatPosts[1].sessionKey).toBe("desktop");
+  });
+
+  it("keeps sending the agent after a reload before the box has answered, and from the tab's own window", async () => {
+    installRoles();
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    const key = activeTab()!.getAttribute("data-session-key")!;
+    await settle(50);
+
+    // A reload while the box cannot answer for the strip: the cached copy is all there is.
+    cleanup();
+    resetHarnessCache();
+    tabsDown = true;
+    const textarea = await mountHermesChat(box);
+    await waitFor(() => expect(activeTab()!.getAttribute("data-session-key")).toBe(key));
+    fireEvent.change(textarea, { target: { value: "start with the first one" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(1));
+    expect(box.chatPosts[0]).toMatchObject({ sessionKey: key, agent: ROLE.agentId });
+
+    // The tab moved to a window of its own: it never syncs, and still talks to the role.
+    cleanup();
+    resetHarnessCache();
+    render(<ChatPopup isOpen onClose={() => {}} windowSession={key} />);
+    const inWindow = await screen.findByRole("textbox");
+    await waitFor(() => expect(inWindow).not.toBeDisabled());
+    await settle(50);
+    fireEvent.change(inWindow, { target: { value: "and the second" } });
+    fireEvent.keyDown(inWindow, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(2));
+    expect(box.chatPosts[1]).toMatchObject({ sessionKey: key, agent: ROLE.agentId });
+  });
+
+  it("a role tab whose role was uninstalled says so and sends nothing", async () => {
+    installRoles();
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toBe(ROLE.firstTask));
+    roleInstalled = false;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await screen.findByTestId("chat-role-gone");
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await settle(80);
+    expect(box.chatPosts).toHaveLength(0);
+  });
+});

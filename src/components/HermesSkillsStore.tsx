@@ -55,6 +55,8 @@ import { SkillDetail } from './hermes-skills/SkillDetail';
 import { type BrowseFacetGroup, useSkillCatalog } from './hermes-skills/useSkillCatalog';
 import { useInstalledSkills } from './hermes-skills/useInstalledSkills';
 import { useSkillDetail } from './hermes-skills/useSkillDetail';
+import AgentRolesSection from './AgentRolesSection';
+import { useT } from '@/lib/i18n';
 
 // Hermes-flavoured skills store — the Hermes edition's equivalent of the
 // OpenClaw App Store. Fully self-contained: it manages its own installed list,
@@ -248,7 +250,10 @@ const SELECT_CLS =
 
 export default function HermesSkillsStore({ testId }: { testId?: string }) {
   const COPY = useCopy();
-  const [tab, setTab] = useState<'installed' | 'browse'>('installed');
+  const { t } = useT();
+  // 'roles': the Agent roles section (TASK-3711) — the Hermes edition has no
+  // App Store window, so its roles live here.
+  const [tab, setTab] = useState<'installed' | 'browse' | 'roles'>('installed');
   const [selected, setSelected] = useState<AnySkill | null>(null);
   const [progress, setProgress] = useState<Record<string, ProgressState>>({});
   const [confirmInstall, setConfirmInstall] = useState<HermesSkill | null>(null);
@@ -850,7 +855,7 @@ export default function HermesSkillsStore({ testId }: { testId?: string }) {
    * standing beside the new tab's results. In the handler, not an effect: the
    * tab only ever changes because someone pressed the button.
    */
-  const selectTab = useCallback((next: 'installed' | 'browse') => {
+  const selectTab = useCallback((next: 'installed' | 'browse' | 'roles') => {
     setTab(next);
     setFilterLive('');
   }, []);
@@ -1044,7 +1049,7 @@ export default function HermesSkillsStore({ testId }: { testId?: string }) {
         </div>
 
         <div className="flex gap-1.5 mb-3" role="tablist" aria-label={COPY.tablistLabel}>
-          {(['installed', 'browse'] as const).map((key) => (
+          {(['installed', 'browse', 'roles'] as const).map((key) => (
             <button
               key={key}
               type="button"
@@ -1060,12 +1065,12 @@ export default function HermesSkillsStore({ testId }: { testId?: string }) {
                   : 'bg-[var(--surface-card)] text-[var(--text-secondary)] hover:opacity-90'
               }`}
             >
-              {key === 'installed' ? COPY.tabInstalled(installed.counts.total) : COPY.tabBrowse}
+              {key === 'installed' ? COPY.tabInstalled(installed.counts.total) : key === 'browse' ? COPY.tabBrowse : t('agentRoles.tab')}
             </button>
           ))}
         </div>
 
-        <div className="flex flex-col gap-2">
+        <div className={`flex flex-col gap-2${tab === 'roles' ? ' hidden' : ''}`}>
           {/* One row only once there is room for it: the container's @sm is
               384 px, where search beside two selects left the input under
               100 px wide with its placeholder, icon and clear button
@@ -1143,7 +1148,17 @@ export default function HermesSkillsStore({ testId }: { testId?: string }) {
           while the grid scrolls — and below @2xl it is not rendered here at all,
           because a 224 px column beside a card grid is not a layout a 384 px
           store has room for. It lives in the header's drawer instead. */}
-      <div className="flex-1 flex min-h-0 @container">
+      {tab === 'roles' && (
+        <div
+          id="hs-tabpanel"
+          role="tabpanel"
+          aria-labelledby="hs-tab-roles"
+          className="flex-1 min-h-0 overflow-y-auto p-4 @container"
+        >
+          <AgentRolesSection />
+        </div>
+      )}
+      {tab !== 'roles' && <div className="flex-1 flex min-h-0 @container">
         <div className="hidden @2xl:block w-56 shrink-0 overflow-y-auto border-r border-[var(--border-subtle)] p-4">
           <FacetRail
             groups={groups}
@@ -1306,7 +1321,7 @@ export default function HermesSkillsStore({ testId }: { testId?: string }) {
           </>
         )}
         </div>
-      </div>
+      </div>}
     </div>
   );
 }
