@@ -15013,7 +15013,8 @@ function moveRunsOffDeadAccounts(): string[] {
     if (!state || state.endRequested !== null || state.accountMove || state.simulatedLimit) continue;
     state.accountMove = true;
     endProcess(state);
-    moved.push(run.id);
+    // One whose output is passed over is not carried on (finishRun): it ends failed, not moved.
+    if (!state.outputUnread) moved.push(run.id);
   }
   return moved;
 }
