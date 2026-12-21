@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
+import { StrictMode, type ReactNode } from "react";
+import AgentRolesSection from "@/components/AgentRolesSection";
 import AppStore from "@/components/AppStore";
 import HermesSkillsStore from "@/components/HermesSkillsStore";
 import { OPEN_AGENT_ROLE_CHAT_EVENT, type AgentRoleListing, type OpenAgentRoleChatDetail } from "@/lib/agent-roles";
@@ -379,5 +380,17 @@ describe("Agent roles when the box cannot list them", () => {
     render(<AppStore installedAppIds={[]} onInstall={vi.fn()} onUninstall={vi.fn()} />);
     await screen.findByTestId("store-tab-agent-roles");
     expect(listReads).toBe(0);
+  });
+});
+
+describe("Agent roles under StrictMode (next dev)", () => {
+  it("shows the box's list after React's mount, unmount and mount again", async () => {
+    render(
+      <StrictMode>
+        <AgentRolesSection />
+      </StrictMode>,
+    );
+    expect(await screen.findByTestId("agent-role-card-research")).toBeInTheDocument();
+    expect(screen.queryByText("Loading agent roles…")).toBeNull();
   });
 });

@@ -129,7 +129,11 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const returnFocusId = useRef<string | null>(null);
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false }, []);
+  // Set again on every mount: StrictMode unmounts and remounts once in development.
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false };
+  }, []);
 
   /** The box's answer applied. The first read shows its own state; a re-read after an action keeps the list on screen. */
   const apply = useCallback((answer: ListAnswer) => {

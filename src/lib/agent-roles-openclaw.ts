@@ -21,11 +21,17 @@
  *     the owner's workspace (without one the core starts its first-
  *     conversation ritual), IDENTITY.md (the persona's name) and SOUL.md (the
  *     instructions plus "What you need").
- *   * Written hot with runOpenclawConfigSetBatch (`agents.*` is hot in the
- *     core's reload table): no restart. Uninstall goes through the core's own
- *     `agents.delete` (files kept, then removed here), a config edit only when
- *     the gateway cannot be asked, then the role workspace and
- *     `<OpenClaw home>/agents/<agentId>` go. Nothing else is touched: the
+ *   * An agent the roster does not hold is created by the core's own
+ *     `agents.create` (the pins written before it): `agents.delete` leaves a
+ *     tombstone for the id, and the core refuses a plain config write of it
+ *     until `agents.create` claims that, so a role installs again after its
+ *     uninstall. The entry's own fields, and everything when the gateway
+ *     cannot be asked, are written hot with runOpenclawConfigSetBatch
+ *     (`agents.*` is hot in the core's reload table): no restart.
+ *   * Uninstall goes through the core's own `agents.delete` (files kept, then
+ *     removed here), a config edit only when the gateway cannot be asked,
+ *     then the role workspace and `<OpenClaw home>/agents/<agentId>` go.
+ *     Nothing else is touched: the
  *     owner's agent, skills, staff agents and other roles stay as they are.
  */
 
@@ -262,9 +268,33 @@ export class RoleRuntimeUnavailableError extends Error {
   }
 }
 
+/** How long `agents.create` may take: the core prepares the agent's runtime before it answers. */
+const AGENT_CREATE_TIMEOUT_MS = 60_000;
+
 /**
- * Install (or re-install) a role's agent on OpenClaw: the workspace first,
- * then the roster in one hot batch. Throws when it could not.
+ * Create one agent the way the core creates agents (`agents.create`). An
+ * earlier `agents.delete` of the same id leaves a tombstone, and the core
+ * refuses a plain config write of that id until `agents.create` claims it. False
+ * when the gateway could not be asked — the caller then writes the config
+ * itself; a refusal throws.
+ */
+async function createAgentThroughGateway(agentId: string, name: string, workspace: string): Promise<boolean> {
+  const { gatewayWsCall, GatewayWsUnavailableError } = await import("@/lib/openclaw-gateway-ws");
+  try {
+    await gatewayWsCall("agents.create", { agentId, name, workspace }, { timeoutMs: AGENT_CREATE_TIMEOUT_MS });
+    return true;
+  } catch (err) {
+    if (err instanceof GatewayWsUnavailableError) return false;
+    throw err;
+  }
+}
+
+/**
+ * Install (or re-install) a role's agent on OpenClaw: the workspace first;
+ * then, for an agent the roster does not hold, the owner's pins and the
+ * core's `agents.create` (a config write of the entry when the gateway cannot
+ * be asked); then the role's entry as the role has it, in one hot batch.
+ * Throws when it could not.
  */
 export async function installRoleOnOpenclaw(role: AgentRole, needs: AgentRoleNeeds, skills: readonly string[]): Promise<{ agentId: string }> {
   const { OPENCLAW_HOME, openclawIsAbsent, readConfigStrict, runOpenclawConfigSetBatch } = await import("@/lib/openclaw-config");
@@ -273,11 +303,27 @@ export async function installRoleOnOpenclaw(role: AgentRole, needs: AgentRoleNee
   const config: unknown = await readConfigStrict();
   const ownerWorkspace = ownerWorkspaceOf(config, openclawWorkspaceDir());
   const agentId = roleAgentId(role.id);
-  await seedRoleWorkspace(roleWorkspaceDir(OPENCLAW_HOME, role.id), role, needs, ownerWorkspace);
-  const plan = planRoleInstall(config, { role, skills, openclawHome: OPENCLAW_HOME, ownerWorkspace });
-  if (plan.writes.length > 0) {
-    await runOpenclawConfigSetBatch(plan.writes.map((w) => [w.path, JSON.stringify(w.value), "--json"]));
+  const workspace = roleWorkspaceDir(OPENCLAW_HOME, role.id);
+  const input: RoleInstallInput = { role, skills, openclawHome: OPENCLAW_HOME, ownerWorkspace };
+  const setBatch = async (writes: readonly RoleRosterWrite[]) => {
+    if (writes.length > 0) await runOpenclawConfigSetBatch(writes.map((w) => [w.path, JSON.stringify(w.value), "--json"]));
+  };
+  await seedRoleWorkspace(workspace, role, needs, ownerWorkspace);
+  const plan = planRoleInstall(config, input);
+  let writes = plan.writes;
+  if (!rosterHolds(config, agentId)) {
+    const isRoleWrite = (w: RoleRosterWrite) => w.path === entryPath(agentId) || w.path === "agents.list";
+    // The pins first: the core never holds a fleet whose owner it was not told.
+    await setBatch(plan.writes.filter((w) => !isRoleWrite(w)));
+    writes = plan.writes.filter(isRoleWrite);
+    if (await createAgentThroughGateway(agentId, role.persona.name, workspace)) {
+      // The core wrote an IDENTITY.md of its own: the role's again. Then the
+      // entry the core made, as the role has it (its skills, the staff deny).
+      await seedRoleWorkspace(workspace, role, needs, ownerWorkspace);
+      writes = planRoleInstall(await readConfigStrict(), input).writes;
+    }
   }
+  await setBatch(writes);
   const pins = [
     plan.pinned.ownerEntry ? `the owner's agent ${plan.pinned.ownerEntry}` : "",
     plan.pinned.ownership ? "agents.ownership" : "",

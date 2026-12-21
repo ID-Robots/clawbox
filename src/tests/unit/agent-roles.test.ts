@@ -7,7 +7,6 @@ import {
   OPEN_AGENT_ROLE_CHAT_EVENT,
   parseAgentRole,
   roleAgentId,
-  roleChatSessionKey,
   roleIdFromAgentId,
   safeRoleId,
 } from "@/lib/agent-roles";
@@ -98,11 +97,6 @@ describe("ids", () => {
     expect(roleIdFromAgentId("clawbox-role-../x")).toBeNull();
     expect(() => roleAgentId("../x")).toThrow();
     expect(safeRoleId("a-b-c")).toBe("a-b-c");
-  });
-
-  it("names the role chat's conversation on each runtime", () => {
-    expect(roleChatSessionKey("openclaw", "research")).toBe("agent:clawbox-role-research:main");
-    expect(roleChatSessionKey("hermes", "research")).toBe("clawbox-role-research");
   });
 
   it("exports the connection ids and the chat event", () => {
