@@ -178,6 +178,27 @@ describe("a run's own browser", () => {
     expect(fs.existsSync(mocks.launched[0].profileDir)).toBe(false);
   });
 
+  it("does not fall back to the shared browser for a run that ended while its own failed to start", async () => {
+    let release!: () => void;
+    mocks.gate = new Promise<void>((resolve) => { release = resolve; });
+    mocks.failLaunch = true;
+    const launching = call({ action: "launch", codingRunId: RUN });
+    await vi.waitFor(() => expect(mocks.launchPersistentContext).toHaveBeenCalled());
+    await sessions.closeSessionsForRun(RUN);
+    release();
+    expect((await launching).status).toBe(400);
+    expect(mocks.connectOverCDP).not.toHaveBeenCalled();
+  });
+
+  it("closes a browser whose only page was a blocked address", async () => {
+    const res = await call({ action: "launch", codingRunId: RUN, url: "http://169.254.169.254/" });
+    expect(res.status).toBe(400);
+    const [ctx] = mocks.launched;
+    ctx.pages().forEach((p) => p.isClosed.mockReturnValue(true));
+    await sessions.closeRunBrowserIfIdle(RUN);
+    expect(ctx.close).toHaveBeenCalledTimes(1);
+  });
+
   it("closes the browser with the run's last session, not before", async () => {
     const one = await call({ action: "launch", codingRunId: RUN });
     const two = await call({ action: "launch", codingRunId: RUN });

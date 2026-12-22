@@ -614,14 +614,21 @@ async function startRunBrowser(runId: string): Promise<RunBrowserHandle> {
   }
   // The blank page the browser opens with is the run's first page.
   let spare: import("playwright").Page | undefined = context.pages()[0];
+  // Pages being opened count as open, so a page closing beside them cannot make the browser look idle.
+  let opening = 0;
   const handle: RunBrowserHandle = {
     kind: visible ? "desktop" : "headless",
     context,
-    pageCount: () => context.pages().length,
+    pageCount: () => context.pages().length + opening,
     newPage: async () => {
-      const page = spare && !spare.isClosed() ? spare : await context.newPage();
-      spare = undefined;
-      return page;
+      opening += 1;
+      try {
+        const page = spare && !spare.isClosed() ? spare : await context.newPage();
+        spare = undefined;
+        return page;
+      } finally {
+        opening -= 1;
+      }
     },
     close: async () => {
       await context.close().catch(() => {});
@@ -721,21 +728,36 @@ export async function POST(req: Request) {
       // its one page keeps it from collecting blank tabs.
       const ownPage = Boolean(runId) || kind === "desktop";
       const page = runBrowser ? await runBrowser.newPage() : ownPage ? await context.newPage() : (context.pages().at(-1) ?? await context.newPage());
-      await installNavGuard(page as unknown as GuardablePage, runId);
-      installDownloadCapture(page as unknown as DownloadablePage, runId);
-      await page.bringToFront().catch(() => {});
+      try {
+        await installNavGuard(page as unknown as GuardablePage, runId);
+        installDownloadCapture(page as unknown as DownloadablePage, runId);
+        await page.bringToFront().catch(() => {});
 
-      const { url } = body;
-      if (url) {
-        const nav = await resolveNavUrl(url, runId);
-        if (!nav.ok) {
-          // A page opened for this run and never registered is a tab nothing
-          // would ever close — the sweep only knows sessions.
-          if (ownPage) await page.close().catch(() => {});
-          if (runBrowser) await closeRunBrowserIfIdle(requestedRunId!);
-          return NextResponse.json({ error: nav.error }, { status: 400 });
+        const { url } = body;
+        if (url) {
+          const nav = await resolveNavUrl(url, runId);
+          if (!nav.ok) {
+            // A page opened for this run and never registered is a tab nothing
+            // would ever close — the sweep only knows sessions.
+            if (ownPage) await page.close().catch(() => {});
+            if (runBrowser) await closeRunBrowserIfIdle(requestedRunId!);
+            return NextResponse.json({ error: nav.error }, { status: 400 });
+          }
+          await page.goto(nav.url, { waitUntil: "domcontentloaded", timeout: 15000 }).catch(() => {});
         }
-        await page.goto(nav.url, { waitUntil: "domcontentloaded", timeout: 15000 }).catch(() => {});
+
+        // The run may have settled while this launch was starting (the runner's
+        // close found no session yet): its page must not outlive it.
+        if (requestedRunId && !liveBrowserRun(requestedRunId)) {
+          if (ownPage) await page.close().catch(() => {});
+          if (runBrowser) await closeRunBrowser(requestedRunId);
+          return NextResponse.json({ error: "Coding run is not active" }, { status: 400 });
+        }
+      } catch (err) {
+        // Never registered, so nothing would close it: not the page, nor a browser it was the last in.
+        if (ownPage) await page.close().catch(() => {});
+        if (runBrowser) await closeRunBrowserIfIdle(requestedRunId!);
+        throw err;
       }
 
       // `requestedRunId`, not `runId`: a launch tagged with the active run

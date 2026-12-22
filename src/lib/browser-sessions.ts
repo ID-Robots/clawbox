@@ -97,7 +97,10 @@ export function openSession<P extends SessionPage>(
 
 /** Forget a session WITHOUT closing its page — for a page that is already gone. */
 export function dropSession(id: string): void {
+  const session = sessions.get(id);
   sessions.delete(id);
+  // Its tab is already gone: a run's browser with no page left goes too.
+  if (session?.inRunBrowser && session.runId) void closeRunBrowserIfIdle(session.runId);
 }
 
 /** The live session for an id, or null. Does NOT stamp the activity clock. */
@@ -235,6 +238,9 @@ export async function acquireRunBrowser<B extends RunBrowser>(
       return browser;
     } catch (err) {
       if (err instanceof RunEndedError) throw err;
+      // The run ended while it was starting: the caller must not fall back to
+      // the shared browser for a run that no longer exists.
+      if (launch.ended) throw new RunEndedError();
       console.warn("[Browser] run browser did not start; the run uses the shared browser:", err instanceof Error ? err.message : err);
       return null;
     } finally {
