@@ -923,6 +923,9 @@ async function testSshMachine(machine: SshMachine): Promise<MachineTest> {
   let installedClaude = false;
   if (!facts.claude) {
     const install = await runOverSsh(target, ["bash", "-lc", INSTALL_SCRIPT], INSTALL_TIMEOUT_MS);
+    // ssh's own failure (exit 255: the host key changed, the key refused, the
+    // connection lost) or the time running out is that, not the installer's.
+    if (install.timedOut || install.code === 255) return failedTest(sshFailure(install));
     if (install.code === 0) {
       const again = await readFacts(target);
       // The second look failed in its own right (the host key changed, the key refused): that is the answer.
