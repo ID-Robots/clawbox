@@ -5,6 +5,7 @@ import { useT } from "@/lib/i18n";
 import { notifyActionLabel, parseNotifyAction, type NotifyAction } from "@/lib/notify-action";
 import { dispatchOpenSettingsSection } from "@/lib/ui-events";
 import { NOTICE_AUTO_HIDE_MS } from "@/lib/use-auto-hide";
+import DeskGlyph from "@/components/DeskGlyph";
 
 /**
  * The desktop's toast surface.
@@ -123,9 +124,9 @@ function ToastHost({ onArrive }: { onArrive?: () => void }) {
         const action = toast.action;
         const body = (
           <>
-            <span className="material-symbols-rounded text-[var(--coral-bright)] shrink-0" style={{ fontSize: 20 }} aria-hidden="true">
+            <DeskGlyph><span className="material-symbols-rounded text-[var(--coral-bright)] shrink-0" style={{ fontSize: 20 }} aria-hidden="true">
               notifications
-            </span>
+            </span></DeskGlyph>
             <span className="block flex-1 min-w-0 text-sm text-white break-words">
               {toast.message}
               {/* Where the click goes, SAID on an actionable notice: the whole
@@ -140,7 +141,7 @@ function ToastHost({ onArrive }: { onArrive?: () => void }) {
                   data-testid="toast-action-label"
                 >
                   {notifyActionLabel(action, t)}
-                  <span className="material-symbols-rounded" style={{ fontSize: 14 }}>chevron_right</span>
+                  <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 14 }}>chevron_right</span></DeskGlyph>
                 </span>
               )}
             </span>
@@ -185,7 +186,7 @@ function ToastHost({ onArrive }: { onArrive?: () => void }) {
               onClick={() => dismiss(toast.id)}
               className="shrink-0 cursor-pointer pl-1 pr-4 py-3 text-white/50 hover:text-white"
             >
-              <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">close</span>
+              <DeskGlyph><span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">close</span></DeskGlyph>
             </button>
           </div>
         );

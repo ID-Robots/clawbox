@@ -1109,6 +1109,7 @@ export default function FilesApp({ initialPath = "" }: { initialPath?: string } 
       // Ctrl/⌘+A, Delete and Escape work on the selection.
       tabIndex={-1}
       className="flex h-full overflow-hidden relative bg-[var(--bg-deep)] text-[var(--text-primary)] font-body outline-none"
+      data-desk-part="files"
       data-testid="files-app"
       data-narrow={narrow || undefined}
       onClick={closeContextMenu}
@@ -1796,6 +1797,7 @@ function ContextMenu({ entry, selectionCount = 1, x, y, onOpen, onAnnotate, onDo
     <div
       ref={menuRef}
       role="menu"
+      data-desk-part="menu"
       aria-label={tr("files.actionsFor", "Actions for {name}", { name: entry.name })}
       tabIndex={-1}
       className="fixed z-50 min-w-[160px] py-1.5 rounded-xl shadow-2xl border border-[var(--border-subtle)] overflow-hidden outline-none"

@@ -1,0 +1,388 @@
+/*
+ * Desktop style directions (TASK-3837). Every rule hangs on `html[data-desk]`,
+ * which is set only while a direction is on: without it this file matches
+ * nothing. Shell surfaces are found by `data-desk-part` (menu, tray, launcher,
+ * shelf, window, titlebar, tile, tile-own, tile-add, recents).
+ *
+ * `!important` answers the shell's own inline styles, never another rule here.
+ * No backdrop blur and no free-running animation: docs/agents/desktop.md says
+ * what each costs on a box.
+ */
+
+/* ── Tokens ─────────────────────────────────────────────────────────────── */
+html[data-desk] {
+  --dk-accent: #ff7a1f;
+  --dk-danger: #ff6b66;
+  --dk-font: "Hanken Grotesk", system-ui, sans-serif;
+}
+
+@font-face { font-family: "Hanken Grotesk"; src: url("/fonts/app-styles/hankengrotesk/HankenGrotesk-wght.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Bricolage Grotesque"; src: url("/fonts/app-styles/bricolagegrotesque/BricolageGrotesque-opsz-wdth-wght.woff2") format("woff2"); font-weight: 200 800; font-stretch: 75% 100%; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("/fonts/app-styles/ibmplexmono/IBMPlexMono-Medium.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+
+/* Keycap: graphite or aluminium, one light from above, one accent. */
+html[data-desk="keycap"] {
+  --dk-plate: #22262c; --dk-plate-2: #1b1f24; --dk-edge: #3a414a; --dk-top: rgba(255, 255, 255, 0.09); --dk-under: #0e1114;
+  --dk-key: #353c45; --dk-key-lo: #2a3038; --dk-lip: #101418;
+  --dk-ink: #eef1f4; --dk-ink-2: #b3bbc5; --dk-ink-3: #97a1ad; --dk-line: rgba(255, 255, 255, 0.08);
+  --dk-inlay: #ff7d26; --dk-radius: 14px; --dk-row: 36px; --dk-sheet: #dfe4ea; --dk-fold: #aab3be;
+  --dk-danger: #ff918b; --dk-shadow: 0 1px 0 var(--dk-top) inset, 0 18px 40px -12px rgba(0, 0, 0, 0.7), 0 3px 0 var(--dk-under);
+}
+html[data-desk="keycap"][data-desk-theme="light"] {
+  --dk-plate: #eceef1; --dk-plate-2: #e0e3e7; --dk-edge: #c3c9d0; --dk-top: #ffffff; --dk-under: #b0b7c0;
+  --dk-key: #ffffff; --dk-key-lo: #f0f2f5; --dk-lip: #b3bac3;
+  --dk-ink: #1c2127; --dk-ink-2: #4a535e; --dk-ink-3: #515b67; --dk-line: rgba(20, 28, 38, 0.11);
+  --dk-inlay: #ea5b06; --dk-accent: #c94a00; --dk-danger: #c3211f; --dk-sheet: #ffffff; --dk-fold: #a9b2bd;
+  --dk-shadow: 0 1px 0 var(--dk-top) inset, 0 16px 36px -14px rgba(26, 36, 50, 0.45), 0 3px 0 var(--dk-under);
+}
+
+/* Cutout: flat planes, no line, no shadow, one big corner. */
+html[data-desk="cutout"] {
+  --dk-font: "Bricolage Grotesque", system-ui, sans-serif;
+  --dk-plate: #12233f; --dk-plate-2: #0c1a31; --dk-edge: transparent; --dk-key: #ff7a29; --dk-key-lo: #ff7a29;
+  --dk-ink: #f3f7fd; --dk-ink-2: #bccbe2; --dk-ink-3: #93a6c4; --dk-line: #22385d; --dk-on: #10203a;
+  --dk-inlay: currentColor; --dk-radius: 4px 22px 22px 22px; --dk-row: 40px; --dk-sheet: #dfe8f5; --dk-fold: #9db2d0;
+  --dk-shadow: 6px 6px 0 rgba(3, 9, 20, 0.6); --dk-danger: #ff9a95;
+}
+html[data-desk="cutout"][data-desk-theme="light"] {
+  --dk-plate: #ffffff; --dk-plate-2: #e6edf7; --dk-ink: #14264a; --dk-ink-2: #43567c; --dk-ink-3: #4f6083; --dk-line: #dde6f2;
+  --dk-shadow: 6px 6px 0 rgba(20, 38, 74, 0.24); --dk-accent: #c94a00; --dk-danger: #c42a2c; --dk-sheet: #dbe5f3; --dk-fold: #98acca;
+}
+
+/* Drafting: hairlines, monospace, inversion; the accent marks state only. */
+html[data-desk="drafting"] {
+  --dk-font: "IBM Plex Mono", ui-monospace, monospace;
+  --dk-plate: #0c0e11; --dk-plate-2: #14171b; --dk-edge: #59616b; --dk-key: #f2f4f6; --dk-key-lo: #f2f4f6;
+  --dk-ink: #f2f4f6; --dk-ink-2: #b4bcc5; --dk-ink-3: #8a939d; --dk-line: #2d333a; --dk-on: #0c0e11;
+  --dk-inlay: currentColor; --dk-radius: 2px; --dk-row: 30px; --dk-shadow: none; --dk-danger: #ff8078;
+}
+html[data-desk="drafting"][data-desk-theme="light"] {
+  --dk-plate: #fcfdfd; --dk-plate-2: #eff2f4; --dk-edge: #6d7680; --dk-key: #14181c; --dk-key-lo: #14181c;
+  --dk-ink: #14181c; --dk-ink-2: #434c56; --dk-ink-3: #5c6670; --dk-line: #d3d9de; --dk-on: #fcfdfd;
+  --dk-accent: #c94a00; --dk-danger: #b81f1c;
+}
+
+/* ── Glyphs ─────────────────────────────────────────────────────────────── */
+html[data-desk] .desk-glyph { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; line-height: 0; }
+.dg-mark { fill: var(--dk-inlay); stroke: var(--dk-inlay); }
+.dg-soft { opacity: 0.45; }
+.dg-back { opacity: 0.62; }
+.dg-sheet { fill: var(--dk-sheet); }
+.dg-fold { fill: var(--dk-fold); }
+/* Where the colour is the message (the shield, the battery, a delete), the whole glyph wears it. */
+html[data-desk] :is([data-testid="shelf-battery"], [data-testid="shelf-clawkeep-shield-button"], .text-red-400, .desktop-notice-stack) { --dk-inlay: currentColor; }
+html[data-desk] :is([data-desk-part="files"] [role="option"], [role="menu"]) [data-glyph] { --dk-inlay: currentColor; }
+html[data-desk="keycap"] [data-desk-part="menu"] [data-glyph] { --dk-inlay: #ff7d26; }
+html[data-desk="keycap"][data-desk-theme="light"] [data-desk-part="menu"] [data-glyph] { --dk-inlay: #ea5b06; }
+html[data-desk="keycap"] [data-desk-part="menu"] .text-red-400 [data-glyph] { --dk-inlay: currentColor; }
+html[data-desk="drafting"] [data-desk-part="files"] [role="option"] [data-glyph] { color: var(--dk-ink-2) !important; }
+html[data-desk="drafting"] [data-desk-part="files"] [role="option"] [data-glyph^="folder"] { color: var(--dk-ink) !important; }
+
+/* ── App icons ──────────────────────────────────────────────────────────── */
+.desk-app { display: block; width: 100%; height: 100%; }
+html[data-desk] :is([data-desk-part="tile"], [data-desk-part="tile-own"], [data-desk-part="tile-add"]) { transition: translate 90ms ease-out, box-shadow 90ms ease-out, background-color 120ms; scale: 1 !important; }
+
+html[data-desk="keycap"] :is([data-desk-part="tile"], [data-desk-part="tile-own"], [data-desk-part="tile-add"]) {
+  background: linear-gradient(#3b424b, #2a3037) !important; border: 0 !important; border-radius: 26% !important; translate: 0 -2px;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.2) inset, 0 0 0 1px #14181c, 0 4px 0 #0f1316, 0 9px 14px -4px rgba(0, 0, 0, 0.6) !important;
+}
+html[data-desk="keycap"][data-desk-theme="light"] :is([data-desk-part="tile"], [data-desk-part="tile-own"], [data-desk-part="tile-add"]) {
+  background: linear-gradient(#ffffff, #e6e9ed) !important;
+  box-shadow: 0 1px 0 #fff inset, 0 0 0 1px #b6bdc6, 0 4px 0 #a2abb5, 0 9px 14px -5px rgba(26, 36, 50, 0.45) !important;
+}
+html[data-desk="keycap"] button:hover > [data-desk-part^="tile"], html[data-desk="keycap"] button:focus-visible > [data-desk-part^="tile"] { background: linear-gradient(#48505b, #323942) !important; }
+html[data-desk="keycap"][data-desk-theme="light"] button:is(:hover, :focus-visible) > [data-desk-part^="tile"] { background: linear-gradient(#ffffff, #f3f5f7) !important; }
+/* The key goes down under the finger. */
+html[data-desk="keycap"] button:active [data-desk-part^="tile"] { translate: 0 1px; box-shadow: 0 1px 0 rgba(255, 255, 255, 0.12) inset, 0 0 0 1px #14181c, 0 1px 0 #0f1316 !important; }
+.desk-app-keycap .l { fill: var(--dk-ink); }
+.desk-app-keycap .s { stroke: var(--dk-ink); stroke-linecap: round; stroke-linejoin: round; }
+.desk-app-keycap .i { fill: var(--dk-inlay); }
+.desk-app-keycap .is { stroke: var(--dk-inlay); stroke-linecap: round; stroke-linejoin: round; }
+.desk-app-keycap .x { fill: #2b3138; }
+html[data-desk-theme="light"] .desk-app-keycap .x { fill: #f3f5f7; }
+
+.desk-app-cutout .paper { fill: #ffffff; }
+.desk-app-cutout .paper2 { fill: #d5deeb; }
+html[data-desk-theme="light"] .desk-app-cutout .paper { fill: #cfdcf0; }
+html[data-desk-theme="light"] .desk-app-cutout .paper2 { fill: #aec1de; }
+html[data-desk="keycap"] [data-desk-part="tile-add"] [data-glyph] { color: var(--dk-inlay) !important; }
+html[data-desk="cutout"] [data-desk-part="tile"] { background: none !important; box-shadow: none !important; border-radius: 0 !important; }
+html[data-desk="cutout"] [data-desk-part="tile-own"] { box-shadow: none !important; border-radius: 0 !important; }
+html[data-desk="cutout"] [data-desk-part="tile-add"] { background: var(--dk-key) !important; border: 0 !important; box-shadow: none !important; border-radius: 0 !important; }
+html[data-desk="cutout"] [data-desk-part="tile-add"] [data-glyph] { color: var(--dk-on) !important; }
+html[data-desk="cutout"] button:hover > [data-desk-part^="tile"], html[data-desk="cutout"] button:focus-visible > [data-desk-part^="tile"] { translate: 0 -3px; }
+html[data-desk="cutout"] button:active > [data-desk-part^="tile"] { translate: 0 0; }
+
+html[data-desk="drafting"] :is([data-desk-part="tile"], [data-desk-part="tile-own"], [data-desk-part="tile-add"]) {
+  background: var(--dk-plate) !important; border: 0 !important; border-radius: 2px !important; box-shadow: 0 0 0 1px var(--dk-edge) !important;
+}
+html[data-desk="drafting"] [data-desk-part="tile-add"] { background: transparent !important; box-shadow: none !important; outline: 1px dashed var(--dk-ink-2); outline-offset: -1px; }
+html[data-desk="drafting"] [data-desk-part="tile-add"] [data-glyph] { color: var(--dk-ink) !important; }
+.desk-app-drafting :is(.d, .g) { fill: none; stroke: var(--dk-ink); stroke-width: 1.5; stroke-miterlimit: 8; }
+.desk-app-drafting .g { stroke-width: 0.6; opacity: 0.32; }
+.desk-app-drafting .m { fill: var(--dk-ink); }
+/* Under 48px the construction lines go and the line holds its weight. */
+html[data-desk="drafting"] :is(.w-12, .w-10, .w-6)[data-desk-part="tile"] .g { display: none; }
+html[data-desk="drafting"] :is(.w-12, .w-10, .w-6)[data-desk-part="tile"] .d { stroke-width: 2; }
+html[data-desk="drafting"] .w-6[data-desk-part="tile"] .d { stroke-width: 3; }
+html[data-desk="drafting"] button:hover > [data-desk-part="tile"], html[data-desk="drafting"] button:focus-visible > [data-desk-part="tile"] { box-shadow: 0 0 0 2px var(--dk-ink) !important; }
+html[data-desk="drafting"] button:active > [data-desk-part="tile"] { background: var(--dk-ink) !important; }
+html[data-desk="drafting"] button:active > [data-desk-part="tile"] .desk-app-drafting:not([data-foreign]) { filter: invert(1); }
+@media (prefers-reduced-motion: no-preference) {
+  html[data-desk="drafting"] button:hover > [data-desk-part="tile"] .d { stroke-dasharray: 1; animation: dk-draw 420ms ease-out; }
+}
+@keyframes dk-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
+/* The names under the desktop's icons. */
+html[data-desk] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button { gap: 9px; padding: 6px 10px 4px; border-radius: 12px; }
+html[data-desk] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button > span:last-child { font-family: var(--dk-font); font-weight: 600; }
+html[data-desk="drafting"] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button { border-radius: 0; }
+html[data-desk="drafting"] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button > span:last-child { font-size: 11.5px; font-weight: 500; }
+html[data-desk="cutout"] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button { border-radius: 4px 18px 18px 18px; }
+html[data-desk] [data-desktop-icon-id] button:is(:hover, :active) { background: transparent; }
+html[data-desk] [data-desktop-icon-id] button.ring-2 { background: color-mix(in srgb, var(--dk-plate) 62%, transparent); --tw-ring-color: var(--dk-accent); }
+html[data-desk][data-desk-plain][data-desk-theme="light"] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button > span:last-child { color: var(--dk-ink); text-shadow: none !important; }
+
+/* ── Focus ──────────────────────────────────────────────────────────────── */
+html[data-desk] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"], [data-desk-part="shelf"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-window-controls]) button:focus-visible { outline: 2px solid var(--dk-accent); outline-offset: 1px; }
+/* Inside the tile: the launcher's scrolling page cuts off anything around it. */
+html[data-desk] [data-desk-part="launcher"] button:focus-visible { outline-offset: -2px; }
+html[data-desk] [data-desk-part="menu"]:focus { outline: none; }
+
+/* ── Text and fills the shell wears, in the direction's own ink ─────────── */
+html[data-desk] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-desk-part="shelf"], [data-testid="shelf-tooltip"], .desktop-notice-stack > div, .desktop-notice-stack [role="status"]) { font-family: var(--dk-font); }
+html[data-desk] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-desk-part="shelf"], .desktop-notice-stack) :is(.text-white, .text-white\/90, .text-white\/85, .text-white\/80) { color: var(--dk-ink); }
+html[data-desk] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-desk-part="shelf"], .desktop-notice-stack) :is(.text-white\/75, .text-white\/70, .text-white\/60) { color: var(--dk-ink-2); }
+html[data-desk] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-desk-part="shelf"], .desktop-notice-stack) :is(.text-white\/50, .text-white\/40) { color: var(--dk-ink-3); }
+
+/* ── Menus ──────────────────────────────────────────────────────────────── */
+html[data-desk] [data-desk-part="menu"] {
+  min-width: 228px; padding: 6px; color: var(--dk-ink); background: var(--dk-plate) !important; backdrop-filter: none !important;
+  border: 1px solid var(--dk-edge); border-radius: var(--dk-radius); box-shadow: var(--dk-shadow); font-size: 13.5px; font-weight: 500; scrollbar-width: thin;
+}
+html[data-desk] [data-desk-part="menu"] > button {
+  min-height: var(--dk-row); padding: 0 12px 0 10px; gap: 11px; font-size: inherit; line-height: 1.25; color: var(--dk-ink); background: transparent; border-radius: 9px; outline: none; cursor: pointer;
+  transition: none;
+}
+html[data-desk] [data-desk-part="menu"] > button.text-red-400 { color: var(--dk-danger); }
+html[data-desk] [data-desk-part="menu"] > button.text-red-400 [data-glyph] { color: inherit !important; }
+html[data-desk] [data-desk-part="menu"] > button:disabled { opacity: 0.45; cursor: default; }
+html[data-desk] [data-desk-part="menu"] > button > [data-glyph] { width: 18px !important; height: 18px !important; }
+html[data-desk] [data-desk-part="menu"] > button > [data-glyph] svg { width: 18px; height: 18px; }
+html[data-desk] [data-desk-part="menu"] > button:not(.text-red-400) > [data-glyph] { color: var(--dk-ink-2) !important; }
+/* A title row, and the lines between groups. */
+html[data-desk] [data-desk-part="menu"] > div:not(.border-t) { padding: 7px 11px 6px; font-size: 12px; color: var(--dk-ink-3); }
+html[data-desk] [data-desk-part="menu"] > div.border-b { border-color: var(--dk-line); margin-bottom: 5px; }
+html[data-desk] [data-desk-part="menu"] > div.border-t { margin: 5px 8px; border-color: var(--dk-line); }
+html[data-desk] [data-desk-part="menu"] .ml-auto { font-size: 11.5px; color: var(--dk-ink-3); font-family: "IBM Plex Mono", ui-monospace, monospace; }
+
+/* Keycap: the row under the pointer is a raised key; pressed, it goes down. */
+html[data-desk="keycap"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { background: linear-gradient(var(--dk-key), var(--dk-key-lo)); box-shadow: 0 1px 0 var(--dk-top) inset, 0 0 0 1px var(--dk-edge), 0 2px 0 var(--dk-lip); }
+html[data-desk="keycap"] [data-desk-part="menu"] > button:not(:disabled):active { translate: 0 2px; box-shadow: 0 0 0 1px var(--dk-edge); }
+html[data-desk="keycap"] [data-desk-part="menu"] > button { margin-bottom: 2px; }
+
+html[data-desk="keycap"] [data-desk-part="menu"] > button:is(:hover, :focus) .ml-auto { color: var(--dk-ink-2); }
+
+/* Cutout: the row fills, corner to corner. */
+html[data-desk="cutout"]:not([data-desk-theme="light"]) [data-desk-part="menu"] { --dk-plate: #1c3560; --dk-line: #31507f; }
+html[data-desk="cutout"] [data-desk-part="menu"] { padding: 8px 0; border: 0; font-size: 15px; font-weight: 600; min-width: 244px; overflow: hidden auto; }
+html[data-desk="cutout"] [data-desk-part="menu"] > button { border-radius: 0; padding: 0 20px 0 16px; gap: 13px; }
+html[data-desk="cutout"] [data-desk-part="menu"] > button > [data-glyph], html[data-desk="cutout"] [data-desk-part="menu"] > button > [data-glyph] svg { width: 20px !important; height: 20px !important; }
+html[data-desk="cutout"] [data-desk-part="menu"] > div:not(.border-t) { padding: 5px 16px 7px; font-size: 13px; }
+html[data-desk="cutout"] [data-desk-part="menu"] > div.border-t { margin: 7px 0; border-top-width: 2px; }
+html[data-desk="cutout"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { background: var(--dk-key); color: var(--dk-on); }
+html[data-desk="cutout"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) :is([data-glyph], .ml-auto) { color: var(--dk-on) !important; }
+html[data-desk="cutout"] [data-desk-part="menu"] > button:not(:disabled):active { background: #ffb27f; }
+html[data-desk="cutout"][data-desk-theme="light"] [data-desk-part="menu"] { --dk-on: #10203a; }
+
+/* Drafting: the row inverts. */
+html[data-desk="drafting"] [data-desk-part="menu"] { padding: 0; font-size: 12.5px; min-width: 236px; }
+html[data-desk="drafting"] [data-desk-part="menu"] > button { border-radius: 0; padding: 0 12px 0 9px; gap: 10px; }
+html[data-desk="drafting"] [data-desk-part="menu"] > div:not(.border-t) { padding: 6px 10px; font-size: 11.5px; background: var(--dk-plate-2); border-bottom: 1px solid var(--dk-line); margin: 0; }
+html[data-desk="drafting"] [data-desk-part="menu"] > div [data-glyph] { color: var(--dk-ink-2) !important; }
+html[data-desk="drafting"] [data-desk-part="menu"] > div.border-t { margin: 0; border-color: var(--dk-edge); }
+html[data-desk="drafting"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { background: var(--dk-key); color: var(--dk-on); }
+html[data-desk="drafting"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) :is([data-glyph], .ml-auto) { color: var(--dk-on) !important; }
+html[data-desk="drafting"] [data-desk-part="menu"] > button:not(:disabled):active { box-shadow: 4px 0 0 var(--dk-accent) inset; }
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-desk="keycap"] [data-desk-part="menu"] { animation: dk-key 130ms cubic-bezier(0.2, 0.7, 0.2, 1); }
+  html[data-desk="cutout"] [data-desk-part="menu"] { animation: dk-unfold 190ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+  html[data-desk="drafting"] [data-desk-part="menu"] { animation: dk-plot 110ms steps(5, end); }
+}
+@keyframes dk-key { from { opacity: 0; scale: 0.97; } }
+@keyframes dk-unfold { from { clip-path: inset(0 100% 100% 0); } to { clip-path: inset(0 -6px -6px 0); } }
+@keyframes dk-plot { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0 0 0 0); } }
+
+/* ── Shelf ──────────────────────────────────────────────────────────────── */
+html[data-desk] [data-desk-part="shelf"]:not(:has([data-compact])) { background: var(--dk-plate-2) !important; border-top: 1px solid var(--dk-edge) !important; }
+html[data-desk="keycap"] [data-desk-part="shelf"]:not(:has([data-compact])) { background: linear-gradient(var(--dk-plate), var(--dk-plate-2)) !important; box-shadow: 0 1px 0 var(--dk-top) inset; }
+html[data-desk="cutout"] [data-desk-part="shelf"]:not(:has([data-compact])) { background: var(--dk-plate) !important; border-top: 0 !important; }
+html[data-desk="drafting"] [data-desk-part="shelf"]:not(:has([data-compact])) { background: var(--dk-plate) !important; }
+html[data-desk] [data-desk-part="shelf"] .bg-white\/10:not(button) { background: var(--dk-line); }
+html[data-desk] [data-desk-part="shelf"] :is(button):is(:hover) { background: color-mix(in srgb, var(--dk-ink) 11%, transparent); }
+html[data-desk] [data-desk-part="shelf"] button:active { background: color-mix(in srgb, var(--dk-ink) 18%, transparent); }
+html[data-desk="drafting"] [data-desk-part="shelf"] button { border-radius: 0; }
+html[data-desk="cutout"] [data-desk-part="shelf"] button { border-radius: 4px 12px 12px 12px; }
+html[data-desk="keycap"] [data-desk-part="shelf"] button { border-radius: 11px; }
+html[data-desk] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > [class*="w-10"] { transform: scale(0.84) translateY(-2px); }
+/* Running, and the one in front. */
+html[data-desk] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > div { background: var(--dk-ink-3); }
+html[data-desk] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute { bottom: 0; }
+html[data-desk] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > .bg-white { background: var(--dk-accent); }
+html[data-desk="drafting"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > div { border-radius: 0; height: 2px; }
+html[data-desk="cutout"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > div { border-radius: 0; height: 3px; }
+html[data-desk="cutout"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > .bg-white { width: 26px; }
+html[data-desk="drafting"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > .bg-white { width: 32px; }
+/* The launcher's button. */
+html[data-desk] [data-testid="shelf-launcher-button"] > div { background: transparent; border: 0; border-radius: inherit; }
+html[data-desk] [data-testid="shelf-launcher-button"] [data-glyph] { color: var(--dk-ink); }
+html[data-desk="keycap"] [data-testid="shelf-launcher-button"] > div { background: linear-gradient(var(--dk-key), var(--dk-key-lo)); box-shadow: 0 1px 0 var(--dk-top) inset, 0 0 0 1px var(--dk-edge), 0 2px 0 var(--dk-lip); width: 36px; height: 34px; }
+html[data-desk="keycap"] [data-testid="shelf-launcher-button"]:active > div { translate: 0 2px; box-shadow: 0 0 0 1px var(--dk-edge); }
+html[data-desk="drafting"] [data-testid="shelf-launcher-button"] > div { width: 34px; height: 34px; box-shadow: 0 0 0 1px var(--dk-edge); }
+html[data-desk="cutout"] [data-testid="shelf-launcher-button"] > div { background: var(--dk-key); width: 36px; height: 36px; border-radius: 4px 12px 12px 12px; }
+html[data-desk="cutout"] [data-testid="shelf-launcher-button"] [data-glyph] { color: var(--dk-on); }
+/* The shield's glow copies the icon font's glyph: under a direction the pulse disc is enough. */
+html[data-desk] .desk-glyph:is(.clawkeep-shelf-glow, .clawkeep-shelf-glow-red, .clawkeep-shelf-glow-orange)::before,
+html[data-desk] .desk-glyph:is(.clawkeep-shelf-glow, .clawkeep-shelf-glow-red, .clawkeep-shelf-glow-orange)::after { content: none; }
+html[data-desk][data-desk-theme="light"] [data-desk-part="shelf"] .text-emerald-300 { color: #0a7a55; }
+html[data-desk][data-desk-theme="light"] [data-desk-part="shelf"] :is(.text-amber-300, .text-amber-400, .text-orange-300) { color: #a85a00; }
+html[data-desk][data-desk-theme="light"] [data-desk-part="shelf"] :is(.text-red-400, .text-red-500) { color: #c3211f; }
+html[data-desk][data-desk-theme="light"] [data-testid="shelf-security-scan-spinner"] > span { border-color: var(--dk-line); border-top-color: #0a7a55; }
+html[data-desk] [data-testid="shelf-tooltip"] { background: var(--dk-plate); color: var(--dk-ink); border: 1px solid var(--dk-edge); border-radius: 7px; font-size: 12.5px; font-weight: 500; }
+html[data-desk="cutout"] [data-testid="shelf-tooltip"] { background: var(--dk-key); color: var(--dk-on, #10203a); border: 0; border-radius: 0; font-weight: 600; }
+html[data-desk="drafting"] [data-testid="shelf-tooltip"] { border-radius: 0; font-size: 11.5px; }
+/* The phone's handle and its two buttons, at home. */
+html[data-desk] [data-phone-nav] .bg-white\/70 { background: var(--dk-ink-2); }
+html[data-desk] .mobile-app-window { background: var(--dk-plate); }
+
+/* ── Power menu and launcher ────────────────────────────────────────────── */
+html[data-desk] [data-desk-part="tray"] { background: var(--dk-plate) !important; border: 1px solid var(--dk-edge) !important; border-radius: 14px; box-shadow: var(--dk-shadow); }
+html[data-desk] :is([data-desk-part="tray"], [data-desk-part="launcher"]) :is(.border-b, .border-t) { border-color: var(--dk-line); }
+html[data-desk="cutout"] [data-desk-part="tray"] { border: 0 !important; border-radius: 22px 22px 4px 22px; }
+html[data-desk="drafting"] [data-desk-part="tray"] { border-radius: 2px; }
+html[data-desk] [data-desk-part="tray"] button { height: 42px; border-radius: 10px; background: color-mix(in srgb, var(--dk-ink) 9%, transparent); }
+html[data-desk] [data-desk-part="tray"] button:hover { background: color-mix(in srgb, var(--dk-ink) 16%, transparent); }
+html[data-desk="keycap"] [data-desk-part="tray"] button { background: linear-gradient(var(--dk-key), var(--dk-key-lo)); box-shadow: 0 1px 0 var(--dk-top) inset, 0 0 0 1px var(--dk-edge), 0 3px 0 var(--dk-lip); }
+html[data-desk="keycap"] [data-desk-part="tray"] button:active { translate: 0 3px; box-shadow: 0 0 0 1px var(--dk-edge); }
+html[data-desk="cutout"] [data-desk-part="tray"] button { border-radius: 4px 14px 14px 14px; background: var(--dk-plate-2); }
+html[data-desk="cutout"] [data-desk-part="tray"] button:hover { background: var(--dk-key); }
+html[data-desk="cutout"] [data-desk-part="tray"] button:hover span { color: var(--dk-on, #10203a); }
+html[data-desk="drafting"] [data-desk-part="tray"] button { border-radius: 0; background: transparent; box-shadow: 0 0 0 1px var(--dk-edge); }
+html[data-desk="drafting"] [data-desk-part="tray"] button:hover { background: var(--dk-key); }
+html[data-desk="drafting"] [data-desk-part="tray"] button:hover span { color: var(--dk-on); }
+/* Armed: the second press does it. */
+html[data-desk] [data-desk-part="tray"] button[class*="bg-yellow-500"] { background: #ffc73a; box-shadow: none; }
+html[data-desk] [data-desk-part="tray"] button[class*="bg-red-500"] { background: #d92f2c; box-shadow: none; }
+html[data-desk] [data-desk-part="tray"] button[class*="bg-yellow-500"] span { color: #241a00 !important; --dk-inlay: currentColor; }
+html[data-desk] [data-desk-part="tray"] button[class*="bg-red-500"] span { color: #ffffff !important; --dk-inlay: currentColor; }
+
+html[data-desk] [data-desk-part="launcher"] { background: var(--dk-plate) !important; border-color: var(--dk-edge) !important; border-radius: 20px 20px 0 0; }
+html[data-desk="cutout"] [data-desk-part="launcher"] { border: 0 !important; border-radius: 4px 34px 0 0; }
+html[data-desk="drafting"] [data-desk-part="launcher"] { border-radius: 0; }
+html[data-desk] [data-desk-part="launcher"] > .sticky { background: var(--dk-plate) !important; }
+html[data-desk] [data-desk-part="launcher"] input { background: var(--dk-plate-2); color: var(--dk-ink); border-color: var(--dk-edge); border-radius: 11px; font-weight: 500; }
+html[data-desk] [data-desk-part="launcher"] input::placeholder { color: var(--dk-ink-3); }
+html[data-desk] [data-desk-part="launcher"] input:focus { border-color: var(--dk-accent); }
+html[data-desk="keycap"] [data-desk-part="launcher"] input { box-shadow: 0 2px 3px rgba(0, 0, 0, 0.22) inset; }
+html[data-desk="cutout"] [data-desk-part="launcher"] input { border: 2px solid transparent; border-radius: 4px 14px 14px 14px; font-size: 15px; }
+html[data-desk="cutout"] [data-desk-part="launcher"] input:focus { border-color: var(--dk-key); }
+html[data-desk="drafting"] [data-desk-part="launcher"] input { border-radius: 0; font-size: 12.5px; }
+html[data-desk] [data-desk-part="launcher"] button:hover { background: color-mix(in srgb, var(--dk-ink) 9%, transparent); }
+html[data-desk="drafting"] [data-desk-part="launcher"] button { border-radius: 0; }
+html[data-desk="drafting"] [data-desk-part="launcher"] .text-xs { font-size: 11px; }
+html[data-desk="cutout"] [data-desk-part="launcher"] .text-xs { font-size: 13px; font-weight: 600; }
+html[data-desk] [data-desk-part="launcher"] [class*="bg-white/70"] { background: var(--dk-accent); }
+html[data-desk] [data-desk-part="launcher"] [class*="bg-white/25"] { background: var(--dk-ink-3); }
+
+/* ── Windows ────────────────────────────────────────────────────────────── */
+html[data-desk="drafting"] [data-desk-part="window"] { border-radius: 0 !important; box-shadow: 0 0 0 1px var(--dk-edge) !important; }
+html[data-desk="cutout"] [data-desk-part="window"]:not([data-maximized]):not([data-snapped]) { border-radius: 4px 18px 0 0 !important; }
+html[data-desk="cutout"] [data-desk-part="window"] { box-shadow: 0 0 0 1px var(--dk-line) !important; }
+html[data-desk="cutout"] [data-desk-part="window"][data-active="true"]:not([data-maximized]):not([data-snapped]) { box-shadow: 0 0 0 1px var(--dk-line), var(--dk-shadow) !important; }
+html[data-desk="keycap"] [data-desk-part="window"]:not([data-maximized]):not([data-snapped]) { border-radius: 13px !important; }
+html[data-desk="keycap"] [data-desk-part="window"] { box-shadow: 0 0 0 1px var(--dk-edge), 0 3px 0 var(--dk-under), 0 22px 44px -14px rgba(0, 0, 0, 0.6) !important; }
+html[data-desk] [data-desk-part="titlebar"] { font-family: var(--dk-font); background: var(--dk-plate) !important; border-color: var(--dk-line) !important; border-radius: 0 !important; height: 38px; }
+html[data-desk] [data-desk-part="titlebar"] > div:first-child > span { color: var(--dk-ink); font-size: 13px; font-weight: 600; padding-left: 6px; }
+html[data-desk] [data-active="false"] > [data-desk-part="titlebar"] { background: var(--dk-plate-2) !important; }
+html[data-desk] [data-active="false"] > [data-desk-part="titlebar"] > div:first-child > span { color: var(--dk-ink-3); }
+html[data-desk="drafting"] [data-desk-part="titlebar"] > div:first-child > span { font-size: 12px; font-weight: 500; }
+html[data-desk] [data-window-controls] { gap: 5px; }
+html[data-desk] [data-window-controls] button { width: 28px; height: 26px; border-radius: 8px; }
+html[data-desk] [data-window-controls] [data-glyph] { color: var(--dk-ink-2); }
+html[data-desk] [data-window-controls] button:hover { background: color-mix(in srgb, var(--dk-ink) 13%, transparent); }
+html[data-desk="keycap"] [data-window-controls] button { background: linear-gradient(var(--dk-key), var(--dk-key-lo)); box-shadow: 0 0 0 1px var(--dk-edge), 0 2px 0 var(--dk-lip); height: 24px; }
+html[data-desk="keycap"] [data-window-controls] button:active { translate: 0 2px; box-shadow: 0 0 0 1px var(--dk-edge); }
+html[data-desk="cutout"] [data-window-controls] button { border-radius: 4px 9px 9px 9px; }
+/* What an app puts in its title bar (the Terminal's gear) wears the bar's ink. */
+html[data-desk] [data-window-titlebar-actions] [data-glyph] { color: var(--dk-ink-2); }
+html[data-desk] [data-window-titlebar-actions] button:hover { background: color-mix(in srgb, var(--dk-ink) 13%, transparent); }
+html[data-desk="drafting"] [data-window-controls] { gap: 0; margin-right: -8px; align-self: stretch; }
+html[data-desk="drafting"] [data-window-controls] button { border-radius: 0; width: 36px; height: 100%; border-left: 1px solid var(--dk-line); }
+html[data-desk="drafting"] [data-window-controls] button:hover { background: var(--dk-key); }
+html[data-desk="drafting"] [data-window-controls] button:hover [data-glyph] { color: var(--dk-on); }
+html[data-desk] [data-window-controls] button:last-child:hover { background: #d92f2c; }
+html[data-desk] [data-window-controls] button:last-child:hover [data-glyph] { color: #ffffff; --dk-inlay: currentColor; }
+
+/* ── Notices ────────────────────────────────────────────────────────────── */
+html[data-desk] .desktop-notice-stack [role="status"] { background: var(--dk-plate); border: 1px solid var(--dk-edge); border-radius: 14px; box-shadow: var(--dk-shadow); }
+html[data-desk="cutout"] .desktop-notice-stack [role="status"] { border: 0; border-radius: 22px 4px 22px 22px; }
+html[data-desk="drafting"] .desktop-notice-stack [role="status"] { border-radius: 0; font-size: 12px; }
+html[data-desk="cutout"] .desktop-notice-stack [role="status"] .rounded-full.w-9 { border-radius: 0; }
+html[data-desk="drafting"] .desktop-notice-stack [role="status"] :is(button, .rounded-full.w-9) { border-radius: 0; }
+html[data-desk][data-desk-theme="light"] .desktop-notice-stack :is(.text-orange-400, .text-orange-300) { color: #b84300; }
+html[data-desk][data-desk-theme="light"] .desktop-notice-stack .text-emerald-400 { color: #0a7a55; }
+html[data-desk][data-desk-theme="light"] .desktop-notice-stack :is(.text-red-300, .text-red-400) { color: #b81f1c; }
+html[data-desk][data-desk-theme="light"] .desktop-notice-stack :is([class~="bg-white/5"], [class~="bg-white/10"], [class*="hover:bg-white/"]:hover) { background: color-mix(in srgb, var(--dk-ink) 9%, transparent); }
+html[data-desk] .desktop-notice-stack :is(.text-white\/30, .text-white\/25, .text-white\/20) { color: var(--dk-ink-3); }
+html[data-desk][data-desk-theme="light"] .desktop-notice-stack [class*="border-white/"] { border-color: var(--dk-ink-3); }
+html[data-desk][data-desk-theme="light"] .desktop-notice-stack > [role="status"][class*="border-white/"] { border-color: var(--dk-edge); }
+/* The card's accent is inline and made for a dark card. */
+html[data-desk][data-desk-theme="light"] [data-testid="coding-agent-notice"] .w-9 [data-glyph] { filter: brightness(0.56) saturate(1.3); }
+html[data-desk][data-desk-theme="light"] .desktop-notice-stack [data-glyph="person_add"] { color: #0f6f9f !important; }
+html[data-desk] .desktop-notice-stack button[class*="bg-orange-500"] { background: #ff7a29; color: #1f1000; }
+html[data-desk] .desktop-notice-stack button[class*="bg-[#229ED9]"] { background: #0f6f9f; color: #ffffff; }
+
+/* ── The Files app, and any app on the shell's tokens, in the light ─────── */
+html[data-desk] [data-desk-part="files"] { font-family: var(--dk-font); }
+html[data-desk] [data-desk-part="files"] {
+  --bg-deep: var(--dk-plate); --bg-surface: var(--dk-plate-2); --bg-elevated: var(--dk-plate); --text-primary: var(--dk-ink); --text-secondary: var(--dk-ink-2);
+  --text-muted: var(--dk-ink-3); --border-subtle: var(--dk-line); --coral-bright: var(--dk-accent);
+}
+html[data-desk][data-desk-theme="light"] [data-desk-part="files"] { --coral-bright: #8f3400; }
+/* Whole class names (`~=`): a substring would also match the `hover:` ones. */
+html[data-desk][data-desk-theme="light"] [data-desk-part="files"] :is([class~="bg-white/[0.04]"], [class~="bg-white/[0.06]"], [class~="bg-white/[0.08]"]),
+html[data-desk][data-desk-theme="light"] [data-desk-part="files"] :is([class*="hover:bg-white/"]):hover { background: color-mix(in srgb, var(--dk-ink) 8%, transparent); }
+/* The type colours are the app's own, made for a dark window. */
+html[data-desk]:is([data-desk="keycap"], [data-desk="cutout"])[data-desk-theme="light"] [data-desk-part="files"] [role="option"] [data-glyph] { filter: brightness(0.8) saturate(1.1); }
+html[data-desk="drafting"] [data-desk-part="files"] [role="option"] .text-xs { font-size: 11px; letter-spacing: -0.02em; }
+html[data-desk="cutout"] [data-desk-part="files"] [role="option"] .text-xs { font-size: 11.5px; }
+html[data-desk="drafting"] [data-desk-part="files"] :is(button, [role="option"]) { border-radius: 0; }
+html[data-desk="cutout"] [data-desk-part="files"] [role="option"] { border-radius: 4px 16px 16px 16px; }
+
+/* ── The uninstall question, the drop cell and the selection band ───────── */
+html[data-desk] [data-testid="uninstall-dialog"] { font-family: var(--dk-font); background: var(--dk-plate); color: var(--dk-ink); border: 1px solid var(--dk-edge); border-radius: 18px; box-shadow: var(--dk-shadow); }
+html[data-desk="cutout"] [data-testid="uninstall-dialog"] { border: 0; border-radius: 4px 34px 34px 34px; }
+html[data-desk="drafting"] [data-testid="uninstall-dialog"] { border-radius: 0; }
+html[data-desk] [data-testid="uninstall-dialog"] h3 { font-family: inherit; color: var(--dk-ink); }
+html[data-desk] [data-testid="uninstall-dialog"] p { color: var(--dk-ink-2); }
+html[data-desk] [data-testid="uninstall-dialog"] button { color: var(--dk-ink); background: color-mix(in srgb, var(--dk-ink) 10%, transparent); border-radius: 10px; min-height: 42px; }
+html[data-desk] [data-testid="uninstall-dialog"] button:last-child { background: #d92f2c; color: #ffffff; }
+html[data-desk="keycap"] [data-testid="uninstall-dialog"] button { box-shadow: 0 0 0 1px var(--dk-edge), 0 3px 0 var(--dk-lip); }
+html[data-desk="keycap"] [data-testid="uninstall-dialog"] button:active { translate: 0 3px; box-shadow: 0 0 0 1px var(--dk-edge); }
+html[data-desk="cutout"] [data-testid="uninstall-dialog"] button { border-radius: 4px 14px 14px 14px; }
+html[data-desk="drafting"] [data-testid="uninstall-dialog"] button { border-radius: 0; }
+html[data-desk] [data-testid="uninstall-dialog"] button:focus-visible { outline: 2px solid var(--dk-accent); outline-offset: 2px; }
+html[data-desk] [data-desk-part="ghost"] { border-color: var(--dk-accent); background: color-mix(in srgb, var(--dk-accent) 16%, transparent); border-radius: 26%; }
+html[data-desk]:is([data-desk="cutout"], [data-desk="drafting"]) [data-desk-part="ghost"] { border-radius: 0; }
+html[data-desk] [data-testid="desktop-marquee"] { border-color: var(--dk-accent); background: color-mix(in srgb, var(--dk-accent) 16%, transparent); }
+
+/* ── Phone ──────────────────────────────────────────────────────────────── */
+@media (max-width: 767px) {
+  html[data-desk] [data-desk-part="menu"] { --dk-row: 44px; font-size: 15px; min-width: 250px; }
+  html[data-desk="drafting"] [data-desk-part="menu"] { font-size: 13.5px; }
+}
+html[data-desk] [data-desk-part="recents"] { font-family: var(--dk-font); background: color-mix(in srgb, var(--dk-plate-2) 96%, transparent) !important; }
+html[data-desk] [data-desk-part="recents"] :is(.text-white\/90, .text-white\/70, .text-white\/60) { color: var(--dk-ink); }
+html[data-desk="drafting"] [data-desk-part="recents"] .rounded-2xl { border-radius: 0; border-color: var(--dk-edge); }
+html[data-desk="cutout"] [data-desk-part="recents"] .rounded-2xl { border-radius: 4px 28px 28px 28px; border: 0; }

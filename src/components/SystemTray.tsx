@@ -9,6 +9,7 @@ import CrabWaitMark from "./CrabWaitMark";
 import { mainInsets } from "@/lib/desktop-screens";
 import { useDeskScreens } from "@/lib/use-desk-screens";
 import { useDesktopClock } from "@/lib/use-desktop-clock";
+import DeskGlyph from "@/components/DeskGlyph";
 
 const BRAND_ORANGE = "#fe6e00";
 
@@ -210,11 +211,11 @@ function SystemTray({
           {/* Icon */}
           {rebootState.phase === "restoring" ? (
             <div className="w-16 h-16 rounded-full flex items-center justify-center" style={{ backgroundColor: BRAND_ORANGE }}>
-              <span className="material-symbols-rounded text-white" style={{ fontSize: 32 }}>check</span>
+              <DeskGlyph><span className="material-symbols-rounded text-white" style={{ fontSize: 32 }}>check</span></DeskGlyph>
             </div>
           ) : rebootState.phase === "shutdown" ? (
             <div className="w-16 h-16 rounded-full flex items-center justify-center bg-white/10">
-              <span className="material-symbols-rounded text-white/60" style={{ fontSize: 32 }}>power_settings_new</span>
+              <DeskGlyph><span className="material-symbols-rounded text-white/60" style={{ fontSize: 32 }}>power_settings_new</span></DeskGlyph>
             </div>
           ) : (
             /* The device's own wait mark, and the crab in it is an INLINE data
@@ -308,6 +309,7 @@ function SystemTray({
         style={{ transformOrigin: "bottom right", ...(mainIns ? { right: 8 + mainIns.right, bottom: 64 + mainIns.bottom } : {}) }}
       >
         <div
+          data-desk-part="tray"
           className="rounded-xl overflow-hidden"
           style={{
             // No backdrop blur, and a fill that much more opaque — the
@@ -364,7 +366,7 @@ function SystemTray({
                   confirmAction === "restart" ? "bg-yellow-500/30 hover:bg-yellow-500/40" : "bg-white/10 hover:bg-white/15"
                 }`}
               >
-                <span className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 16 }}>restart_alt</span>
+                <DeskGlyph><span className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 16 }}>restart_alt</span></DeskGlyph>
                 <span className="text-sm text-white/80 whitespace-nowrap">{confirmAction === "restart" ? t("tray.confirm") : t("tray.restart")}</span>
               </button>
               <button
@@ -373,7 +375,7 @@ function SystemTray({
                   confirmAction === "shutdown" ? "bg-red-500/30 hover:bg-red-500/40" : "bg-white/10 hover:bg-white/15"
                 }`}
               >
-                <span className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 16 }}>power_settings_new</span>
+                <DeskGlyph><span className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 16 }}>power_settings_new</span></DeskGlyph>
                 <span className="text-sm text-white/80 whitespace-nowrap">{confirmAction === "shutdown" ? t("tray.confirm") : t("tray.shutDown")}</span>
               </button>
             </div>
@@ -390,7 +392,7 @@ function SystemTray({
               }}
               className="flex items-center justify-center gap-2 h-10 rounded-lg transition-colors cursor-pointer bg-white/10 hover:bg-white/15 w-full"
             >
-              <span className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 16 }}>{showUser ? "switch_account" : "lock"}</span>
+              <DeskGlyph><span className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 16 }}>{showUser ? "switch_account" : "lock"}</span></DeskGlyph>
               <span className="text-sm text-white/80">{showUser ? t("tray.switchUser") : t("tray.lock")}</span>
             </button>
           </div>

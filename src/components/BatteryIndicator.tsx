@@ -5,6 +5,7 @@ import { useT } from "@/lib/i18n";
 import type { BatteryState, BatteryStatus } from "@/lib/battery";
 import { useMayUseOwnerApis } from "@/lib/use-session-user";
 import { setVisibleInterval } from "@/lib/visible-interval";
+import DeskGlyph from "@/components/DeskGlyph";
 
 /**
  * The battery in the shelf's tray: a glyph and the percentage, on a laptop
@@ -157,14 +158,14 @@ const BatteryIndicator = memo(function BatteryIndicator({ className = "" }: { cl
       data-low={low ? (critical ? "critical" : "low") : undefined}
       className={`flex items-center gap-0.5 h-10 px-1.5 select-none ${tone} ${className}`}
     >
-      <span
+      <DeskGlyph><span
         aria-hidden="true"
         data-testid="shelf-battery-glyph"
         className={`material-symbols-rounded ${low ? "" : "text-white/60"}`}
         style={{ fontSize: 18 }}
       >
         {glyphFor(reading)}
-      </span>
+      </span></DeskGlyph>
       <span aria-hidden="true" className="text-xs font-medium tabular-nums">{`${percent}%`}</span>
     </div>
   );

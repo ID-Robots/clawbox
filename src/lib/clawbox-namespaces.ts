@@ -61,6 +61,8 @@ export const CLAWBOX_PAGE_ROOTS = [
   "/l",
   // The chat's demo of every event, off unless CLAWBOX_CHAT_DEMO=1 (docs/design/chat.md).
   "/chat-demo",
+  // The desktop style mockups (TASK-3837), a 404 unless the server was started for them.
+  "/desktop-mockups",
 ] as const;
 
 /**
