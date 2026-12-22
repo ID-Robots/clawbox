@@ -43,19 +43,18 @@ vi.mock("@/lib/coding-git", async (importOriginal) => ({
   }),
   newestCommitSince: vi.fn(async () => null),
 }));
-// Awaited by the next spawn's preparation (prepareRunGitIdentity), after its
-// secrets were resolved and before a resume shifts its start past the pause.
-// The finish steps' own look at the identity is not it.
-const identity = vi.hoisted(() => ({ hold: null as null | (() => Promise<void>) }));
-vi.mock("@/lib/coding-git-identity", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/lib/coding-git-identity")>();
+// Awaited by the next spawn's preparation (prepareRunMcp), after its secrets
+// were resolved and before a resume shifts its start past the pause.
+const mcpPlan = vi.hoisted(() => ({ hold: null as null | (() => Promise<void>) }));
+vi.mock("@/lib/project-mcp-servers", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/project-mcp-servers")>();
   return {
     ...real,
-    resolveCodingGitIdentity: vi.fn(async (dir: string) => {
-      const hold = new Error().stack?.includes("prepareRunGitIdentity") ? identity.hold : null;
-      if (hold) identity.hold = null;
+    resolveRunMcpPlan: vi.fn(async (project: string | null) => {
+      const hold = mcpPlan.hold;
+      mcpPlan.hold = null;
       await hold?.();
-      return real.resolveCodingGitIdentity(dir);
+      return real.resolveRunMcpPlan(project);
     }),
   };
 });
@@ -216,12 +215,16 @@ async function printsThenEnds(id: string, lines: unknown[]): Promise<void> {
 }
 
 async function settled(id: string): Promise<Run> {
-  await vi.waitFor(() => {
+  const quiet = () => vi.waitFor(() => {
     const run = lib.getRun(id);
     expect(["running", "queued"].includes(run?.status ?? "running")).toBe(false);
     expect(["checking", "fixing"].includes(run?.acceptance?.state ?? "")).toBe(false);
     expect(lib.listRuns().some((r) => r.status === "running")).toBe(false);
   }, { timeout: 40_000, interval: 50 });
+  await quiet();
+  // Its settle can still be on the way to a checker the record does not show yet: that one is waited for too.
+  expect(await lib.waitForRunSettled(id, 20_000)).toBe(true);
+  await quiet();
   const checker = lib.getRun(id)?.acceptance?.checkerRunId;
   if (checker) expect(await lib.waitForRunSettled(checker, 20_000)).toBe(true);
   expect(await lib.waitForRunSettled(id, 20_000)).toBe(true);
@@ -313,7 +316,7 @@ afterEach(async () => {
   scopes.active.clear();
   commit.hold = null;
   commit.sha = null;
-  identity.hold = null;
+  mcpPlan.hold = null;
   restore();
   announceCodingAgent.mockClear();
   fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
@@ -742,7 +745,7 @@ describe("a web server restart under a builder's draft round", () => {
     // between its resolve (the value it hands the run) and its shifted start:
     // the owner saves the value again there, and the resume outlasts the turn.
     commit.hold = async () => {
-      identity.hold = async () => {
+      mcpPlan.hold = async () => {
         const [first] = lib.listRuns();
         await secrets.setSecret({ name: "DEPLOY_TOKEN", value: "a-new-deploy-token-0123456789", scope: "site", inject: true });
         savedAt = Date.now();
