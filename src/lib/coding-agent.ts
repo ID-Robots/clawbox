@@ -1050,6 +1050,12 @@ export const CODING_AGENT_RESET_KEYS = [
   // the placeholder underneath it.
   CODING_AGENT_GIT_NAME_CONFIG_KEY,
   CODING_AGENT_GIT_EMAIL_CONFIG_KEY,
+  // Remote machines (TASK-3655): the switch is consent for runs to leave the
+  // box, and the placement says where they go — both settings, so "start over"
+  // turns the switch off and the roles back to the box. The machines and their
+  // keys are things the owner added, and stay.
+  CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY,
+  CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY,
   // The CONSENT for handing a run the owner's stored secrets, so "start over"
   // withdraws it. The SECRETS themselves are deliberately not cleared — they
   // are credentials the owner pasted, and the same reasoning applies as to the
