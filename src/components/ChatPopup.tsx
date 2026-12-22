@@ -121,6 +121,9 @@ import { CHAT_TABS_ROUTE, chatOriginKey, conversationToFollow, isChatTabKey, nex
 import { HarnessError, type HarnessStatus, type TurnEvent, type TurnResult, type HarnessAdapter } from '@/lib/harness/transport'
 import { splitMediaDirectives, mediaUrl, isImageMedia, boundedAudio } from '@/lib/chat-media'
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
+import { ChatNextReplies } from '@/components/ChatReplySuggestions'
+import { useReplySuggestions, type ReplySuggestion, type ReplySuggestionSource } from '@/lib/chat-reply-suggestions'
+import { useDraftWaiting } from '@/lib/chat-email-draft'
 import { samePlainData } from '@/lib/same-plain-data'
 import { RecordingClock, SpeakingReplyLabel, TurnClock } from '@/components/ChatStatusClocks'
 import { ChatMark, ChatConnectingState, ChatEmptyState, ChatErrorState, ChatErrorStrip, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine, ChatThemeButton } from '@/components/ChatStates'
@@ -361,6 +364,8 @@ interface ChatPopupProps {
   orgMember?: boolean
   /** Whether this person's desktop has a Terminal: without one, command cards offer Copy alone. */
   terminal?: boolean
+  /** Where suggested replies come from (chat-reply-suggestions.ts). None: the chat offers none. */
+  replySuggestions?: ReplySuggestionSource
   onOpenFull?: () => void
   onOpenSettingsSection?: (section: 'ai' | 'localAi') => void
   onThinkingChange?: (thinking: boolean) => void
@@ -1055,7 +1060,7 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
   return Array.from(transcript.querySelectorAll(CODING_CARD_SELECTOR), el => el.getAttribute('data-run-id') ?? '')
 }
 
-function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone }: ChatPopupProps) {
+function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, replySuggestions, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone }: ChatPopupProps) {
   const { t, locale } = useT()
   // A tab opened in a window of its own (see `windowSession`). Fixed for the
   // popup's life: the desktop mounts one popup per window.
@@ -8277,6 +8282,35 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     e.stopPropagation()
   }, [])
 
+  // Suggested replies under the newest answer. A decision that waits, a
+  // failure, a picture on its way or words in the composer put them aside.
+  const draftWaiting = useDraftWaiting(replySuggestions && messages.findLast(m => m.role === 'assistant')?.text)
+  const replies = useReplySuggestions({
+    source: replySuggestions,
+    chat: activeTabKey ?? mainSessionKey,
+    sessionKey: sessionKeyRef,
+    messages,
+    busy: sending || !!streaming || queuedSends.length > 0,
+    aside: isBootstrappingHistory || status === 'error' || reloadingSkill || restoreState !== null
+      || clarifies.length > 0 || questions.some(card => card.status === 'pending' && card.expiresAtMs > questionNow) || actionableApprovals.length > 0
+      || emailBatches.some(card => card.status !== 'settled') || draftWaiting
+      || longChat.offer !== null || longChat.shorteningSince > 0 || generatingImage || drawing
+      || input.trim() !== '' || attachments.length > 0 || voice.state !== 'idle',
+  })
+  const sendReply = (reply: ReplySuggestion, keyboard: boolean) => {
+    if (!replies.take()) return
+    stopSpokenReply()
+    enqueueRun(reply.send, { asked: true })
+    if (keyboard) inputRef.current?.focus()
+  }
+  const editReply = (reply: ReplySuggestion) => {
+    setInput(reply.send)
+    const el = inputRef.current
+    // In the press itself: a phone opens its keyboard for nothing else.
+    el?.focus()
+    requestAnimationFrame(() => el?.setSelectionRange(reply.send.length, reply.send.length))
+  }
+
   // The Create planner is a window of its own (PopoutWindow, portalled to the
   // body), so it stays up with the conversation closed: the desktop's `+`
   // tile and the Coding Agent's Create open the planner, not the chat. The
@@ -9510,6 +9544,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             "Shorten this conversation first" the owner chose, which has no
             turn and keeps its own clock — and loading only while llama-server
             is not ready (src/lib/use-local-ai-long-chat.ts). */}
+        <ChatNextReplies enabled={!!replySuggestions && !reloadingSkill && messages.length > 0} suggestions={replies.suggestions} onSend={sendReply} onEdit={editReply}>
         {!reloadingSkill && (sending || isBootstrappingHistory || longChat.shorteningSince > 0) && (
           <ChatStatusLine
             testId="chat-turn-status"
@@ -9531,6 +9566,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               )}
           </ChatStatusLine>
         )}
+        </ChatNextReplies>
 
         {/* A conversation too long for the local model, or one whose summary
             ran out of time: a new chat (one click, the waiting message goes

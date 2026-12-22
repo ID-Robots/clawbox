@@ -93,6 +93,9 @@ import {
 } from '@/lib/chat-transcript-reconcile'
 import { subscribeSessionMessages } from '@/lib/gateway-approvals'
 import { AskUserPrompt } from '@/lib/chat-ask-user'
+import { ChatNextReplies } from '@/components/ChatReplySuggestions'
+import { useReplySuggestions, type ReplySuggestion, type ReplySuggestionSource } from '@/lib/chat-reply-suggestions'
+import { useDraftWaiting } from '@/lib/chat-email-draft'
 import { ClarifyPrompt, expireClarifyCard, upsertClarifyCard, type ClarifyCardState } from '@/lib/chat-clarify'
 import {
   loadPendingQuestions,
@@ -202,6 +205,8 @@ interface ChatAppProps {
    * instead, one tap behind the strip; one that does not keeps its bar.
    */
   onPhoneChromeHiddenChange?: (hidden: boolean) => void
+  /** Where suggested replies come from (chat-reply-suggestions.ts). None: the chat offers none. */
+  replySuggestions?: ReplySuggestionSource
 }
 
 // What the phone's fullscreen strip and its text size button open (TASK-1157).
@@ -215,7 +220,7 @@ const DROP_RECONNECT_DELAY_MS = 3000
 /** The coding cards' poll here: no desktop ring tells this page of a run, so it keeps the slow idle beat (TASK-3060). */
 const CHAT_APP_CARD_OPTIONS = { idlePoll: true } as const
 
-function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhoneChromeHiddenChange }: ChatAppProps) {
+function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhoneChromeHiddenChange, replySuggestions }: ChatAppProps) {
   const { t, locale } = useT()
   const tr = useTr()
   // The phone layout (TASK-1157), the same view settings the mascot chat uses
@@ -1956,10 +1961,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     }
   }, [dispatchSend, applyStreaming])
 
-  const sendMessage = useCallback(async () => {
-    const text = input.trim()
-    const staged = [...pendingAttachments]
-    if ((!text && staged.length === 0) || sending) return
+  const sendTurn = useCallback(async (text: string, staged: ChatAttachment[]) => {
     // A new prompt: the reply still speaking stops; its bubble keeps the clip.
     stopSpokenReply()
 
@@ -1979,13 +1981,6 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // No caption invented for a picture-only turn: the bubble draws the picture,
     // which is the message, and the mascot chat says nothing there either.
     const displayText = [fileNames, text].filter(Boolean).join('\n')
-    setInput('')
-    setPendingAttachments([])
-    setAttachmentError(null)
-    // Safe here and not later: a thumbnail is only ever rendered by the composer
-    // strip, which this send has just emptied — the bubble above draws the box's
-    // own media ref.
-    revokePreviews(staged)
     // Stamped onto the bubble as well as the request: it is how a history
     // read recognises the server's copy of this exact turn.
     const idempotencyKey = uuid()
@@ -2015,7 +2010,21 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     }
 
     await dispatchSend(text, staged, idempotencyKey)
-  }, [input, sending, pendingAttachments, caps.hasLiveConnection, status, dispatchSend, applyStreaming, scrollToBottom])
+  }, [caps.hasLiveConnection, status, dispatchSend, applyStreaming, scrollToBottom])
+
+  const sendMessage = useCallback(async () => {
+    const text = input.trim()
+    const staged = [...pendingAttachments]
+    if ((!text && staged.length === 0) || sending) return
+    setInput('')
+    setPendingAttachments([])
+    setAttachmentError(null)
+    // Safe here and not later: a thumbnail is only ever rendered by the composer
+    // strip, which this send has just emptied — the bubble draws the box's own
+    // media ref.
+    revokePreviews(staged)
+    await sendTurn(text, staged)
+  }, [input, sending, pendingAttachments, sendTurn])
 
   // The Create card — and the Coding Agent app's hand-off buttons — send
   // their one message through CHAT_MESSAGE_EVENT, the way the mascot chat
@@ -2359,6 +2368,30 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     </button>
   )
 
+  // Suggested replies under the newest answer, as in the mascot chat.
+  const draftWaiting = useDraftWaiting(replySuggestions && messages.findLast(m => m.role === 'assistant')?.text)
+  const replies = useReplySuggestions({
+    source: replySuggestions,
+    chat: MAIN_CHAT_ORIGIN,
+    sessionKey: sessionKeyRef,
+    messages,
+    busy: sending || !!streaming,
+    aside: status === 'error' || restoreState !== null || clarifies.length > 0 || questions.some(card => card.status === 'pending' && card.expiresAtMs > questionNow)
+      || draftWaiting || input.trim() !== '' || pendingAttachments.length > 0,
+  })
+  const sendReply = (reply: ReplySuggestion, keyboard: boolean) => {
+    if (!replies.take()) return
+    void sendTurn(reply.send, [])
+    if (keyboard) inputRef.current?.focus()
+  }
+  const editReply = (reply: ReplySuggestion) => {
+    setInput(reply.send)
+    const el = inputRef.current
+    // In the press itself: a phone opens its keyboard for nothing else.
+    el?.focus()
+    requestAnimationFrame(() => el?.setSelectionRange(reply.send.length, reply.send.length))
+  }
+
   // One row of the transcript, keyed by position.
   const renderRow = (msg: ChatMessage, i: number) => {
           const longKey = `${i}:${msg.timestamp}`
@@ -2567,11 +2600,13 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
 
         {/* The turn's own line, for the whole of it — under the stream too: a
             moving second is the cheapest proof a long turn is alive. */}
+        <ChatNextReplies enabled={!!replySuggestions && messages.length > 0} suggestions={replies.suggestions} onSend={sendReply} onEdit={editReply}>
         {sending && (
           <ChatStatusLine testId="chatapp-turn-status" clock={<OwnTurnClock />}>
             {t(startingUp ? 'chat.startingUp' : status === 'connecting' ? 'chat.connectingPlaceholder' : clawaiGettingReady ? 'chat.clawaiGettingReady' : 'chat.working')}
           </ChatStatusLine>
         )}
+        </ChatNextReplies>
 
         {/* The conversation being brought back, or one that could not be
             (TASK-1158). While a "not yet" is being waited out, one quiet line;

@@ -41,6 +41,14 @@ While a turn runs, each step is a line on the rail: a dot while it runs, a tick 
 
 Long work has cards of its own: task progress is pinned over the composer with one segment per step, so it reads when folded. A coding run or team is one card in the transcript, newest step first, one line when it ends.
 
+## Suggested replies
+
+Up to three things the owner may well say next, under the newest finished answer (TASK-3847). They have the owner's own shape on the owner's side, outlined and not filled: words not said yet. A press says the whole message at once and it stands in the conversation like any other. The pencil beside it puts the same message in the composer to be changed first; it is a button and not a long press, so it is there on a phone and for a keyboard.
+
+They only ever write to the assistant. They run, approve, buy, send and delete nothing, a message that begins with "/" is not offered at all, and every approval stays where it was. Whatever waits for a decision comes first: while an approval, a question, a mail draft or a failure is on screen they are put aside, as they are while a turn runs or the composer holds words. After the owner's next message, from any device, they are gone.
+
+The room they come into, three lines high, is there from the moment a chat has a source for them, and the working line stands in it. So an answer does not move when they arrive. Only replies that need more than three lines push it up, by the difference. A chat with no source has no such room and looks as it did.
+
 ## Notices
 
 1. **Whisper.** One small centred line between two hairlines: stopped, model switched, effort changed. Nothing to do.
@@ -204,3 +212,9 @@ Sentence case, plain and short. Text goes through the locale files. No emoji as 
 | pickers | Provider, model and effort on the desktop | `pickers` |
 | ask-user-lapsed | The question expired or was withdrawn | `ask-user-lapsed` |
 | mail-draft-gone | The draft no longer exists | `mail-draft-gone` |
+| reply-suggestions | Replies were offered for the newest finished answer | `suggest-marketing`, `suggest-build` |
+| reply-chosen | The owner pressed one | `suggest-marketing` |
+| reply-answers | The answer ends in a question and the replies are its answers | `suggest-question` |
+| reply-edit | The pencil: the message in the composer, unsent | `suggest-edit` |
+| reply-none | Nothing was offered | `suggest-none` |
+| reply-aside | An approval or a mail draft waits | `suggest-approval`, `suggest-draft` |
