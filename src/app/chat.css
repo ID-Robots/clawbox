@@ -189,7 +189,7 @@
   flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
   display: flex; flex-direction: column; gap: 12px;
   padding: 18px var(--chat-gutter) 26px;
-  user-select: text; scrollbar-width: thin; scrollbar-color: var(--chat-line-2) transparent;
+  overscroll-behavior: contain; user-select: text; scrollbar-width: thin; scrollbar-color: var(--chat-line-2) transparent;
   overflow-wrap: break-word;
 }
 /* The measure holds for every card too, whatever width a card asks for itself. */

@@ -602,6 +602,7 @@ import {
 import { useChatFileDrop, useChatUploads } from '@/lib/use-chat-drop'
 import { ChatDropOverlay, ChatUploadChips } from './ChatDropUploads'
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
+import { useVisibleArea } from '@/lib/use-visible-area'
 import { usePortrait } from '@/lib/use-portrait'
 import { useChatFullscreen, useChatTextScale } from '@/lib/use-chat-phone-layout'
 import {
@@ -1651,6 +1652,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // onDragStart); cleared when the chat closes, so the next open bursts.
   const burstTakenByDragRef = useRef(false)
   const popupRef = useRef<HTMLDivElement>(null)
+  useVisibleArea(popupRef, mobile && isOpen)
 
   // Remembered size: read once on mount; written by the resize handler when
   // the pointer goes up (see handleResizeStart). Not by an effect on `size` —
@@ -8312,8 +8314,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         bottom: `calc(${SHELF_HEIGHT_PX + DESKTOP_GAP + ins.bottom}px + env(safe-area-inset-bottom, 0px))`,
       }
     : mobile
-      // Full screen on a phone, under a trial box's banner (0 everywhere else).
-      ? { left: 0, top: barInset, right: 0, bottom: 0 }
+      // Full screen on a phone, under a trial box's banner (0 everywhere else)
+      // and over the keyboard: `useVisibleArea` sets the two properties while
+      // something covers the page, and without them this is the whole of it.
+      ? { left: 0, right: 0, top: `max(${barInset}px, var(--view-top, 0px))`, height: `calc(var(--view-bottom, 100%) - max(${barInset}px, var(--view-top, 0px)))` }
       : pos
         ? { left: pos.x, top: pos.y, bottom: 'auto' }
         : trayMode
@@ -8343,6 +8347,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       </button>
     )
   )
+  // A press that takes the focus off the composer closes a phone's keyboard, and
+  // the whole chat moved by its height in the moment the message went out.
+  const keepKeyboard = mobile ? (e: React.MouseEvent) => e.preventDefault() : undefined
   // While a turn runs: Stop, and Send beside it once there is something to put
   // in line — a phone has no other way to queue a message it has typed.
   const hasDraft = input.trim().length > 0 || attachments.length > 0
@@ -8357,6 +8364,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       )}
       {(!sending || hasDraft) && (
         <button
+          onMouseDown={keepKeyboard}
           onClick={sendMessage}
           disabled={!hasDraft || status === 'error'}
           title={t("chat.send")}
@@ -8922,14 +8930,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 18 }
           : mobile
             ? {
-                width: 'auto', height: 'auto', maxHeight: 'none', borderRadius: 0,
+                width: 'auto', maxHeight: 'none', borderRadius: 0,
                 // Full-screen on a phone, the installed app included: the header
                 // must clear the status bar / notch and the composer — with the
                 // big microphone in it — the gesture bar, or the one control a
                 // driver reaches for sits under the system's own. Under a
                 // trial box's banner (`barInset`) the banner already clears it.
                 paddingTop: barInset > 0 ? 0 : 'env(safe-area-inset-top, 0px)',
-                paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+                paddingBottom: 'var(--view-safe-bottom, env(safe-area-inset-bottom, 0px))',
                 boxSizing: 'border-box',
               }
             : {
@@ -8965,7 +8973,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         // a chat in the focus order would be opened and never seen.
         zIndex: panelMode || mobile ? DESKTOP_LAYERS.chat : floatingZIndex ?? DESKTOP_LAYERS.chat,
         overflow: 'hidden',
-        boxShadow: mobile ? 'none' : 'var(--chat-shadow)',
+        boxShadow: mobile ? 'var(--view-below, none)' : 'var(--chat-shadow)',
         background: 'var(--chat-ground)',
         display: 'flex',
         flexDirection: 'column',
