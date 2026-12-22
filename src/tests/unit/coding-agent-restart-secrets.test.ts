@@ -17,6 +17,7 @@
  * would have written there.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -670,6 +671,43 @@ describe("a web server restart under a live builder", () => {
     expect(await kept(started.id)).not.toContain(STORED);
     expect(turns("builder")).toBe(1);
     expect(fs.existsSync(path.join(base, "builder-2.env"))).toBe(false);
+  });
+
+  it("never merges its work into the project's base branch once its output was passed over: with no pull request it ends failed and its branch stays unmerged", async () => {
+    const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@x", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@x" };
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env }).trim();
+    writeConfig({ coding_agent_inject_secrets: true });
+    const secrets = await import("@/lib/project-secrets");
+    secrets._resetSecretKeyCacheForTests();
+    await secrets.setSecret({ name: "DEPLOY_TOKEN", value: STORED, scope: "shop", inject: true });
+    const dir = path.join(home, "Projects", "shop");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "README.md"), "# shop\n");
+    git(dir, "init", "--quiet", "-b", "main");
+    git(dir, "add", "-A");
+    git(dir, "commit", "--quiet", "-m", "first");
+    // Its first turn commits its work on the run's branch, then works on.
+    hold("builder", 1);
+    const wait = fs.readFileSync(path.join(base, "builder-1.sh"), "utf-8");
+    fs.writeFileSync(path.join(base, "builder-1.sh"), `echo work > work.txt && git add -A && git -c user.name=t -c user.email=t@x commit --quiet -m work\n${wait}`);
+    const started = await lib.startRun({ task: "build", directory: "shop", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    const wt = left.runs.find((r) => r.id === started.id)!.worktree as { path: string; branch: string };
+    await vi.waitFor(() => expect(git(dir, "log", "--format=%s", wt.branch)).toContain("work"), { timeout: 10_000, interval: 20 });
+
+    await restart({ runs: left.runs, secrets: "not json" }, started.id);
+    // Its copy as the last server left it under the live run: this test's reset stopped that run, whose settle put the copy away.
+    if (!fs.existsSync(wt.path)) git(dir, "worktree", "add", "--quiet", wt.path, wt.branch);
+    expect(lib.getRun(started.id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    await printsThenEnds(started.id, [init("sess-builder"), said(`I put ${STORED} in work.txt`), result("Done.")]);
+    const done = await settled(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.worktree?.result).not.toBeNull(), { timeout: 10_000, interval: 20 });
+
+    expect(done.status).toBe("failed");
+    expect(lib.getRun(started.id)?.worktree?.result).toMatchObject({ kind: "unmerged" });
+    expect(lib.getRun(started.id)?.worktree?.result?.detail).toMatch(/the rest of its output was not read/);
+    expect(git(dir, "ls-tree", "--name-only", "main")).not.toContain("work.txt");
+    expect(git(dir, "ls-tree", "--name-only", wt.branch)).toContain("work.txt");
   });
 });
 

@@ -16877,6 +16877,8 @@ async function reopenWorktree(previous: CodingRun): Promise<RunWorktree | null> 
 
 /** Why a stopped run's work is on its branch and not in the project — the record's, the feed's and the assistant's words. */
 const STOPPED_UNMERGED = "the run was stopped before it finished, so its work stays on its branch, unmerged; the owner decides whether to merge it";
+/** Why work whose output was passed over unread after a restart is on its branch and not in the project. */
+const UNREAD_UNMERGED = "the web server restarted without every secret value the run held, so the rest of its output was not read and its work stays on its branch, unmerged; the owner decides whether to merge it";
 
 /** Every live run working in this exact folder — the question "is anybody still in there?". */
 /**
@@ -17054,8 +17056,12 @@ async function settleRunWorktree(run: CodingRun, wt: RunWorktree | null = run.wo
       say(RUNNER_STEP.worktreeParked(wt.branch, reason));
       persist(true);
     };
-    if (run.status === "stopped" || unmerged) {
-      const why = unmerged ?? STOPPED_UNMERGED;
+    // Nor is work whose output was passed over unread after a restart
+    // (passOverStream), the run's own or the run its review pass reviewed:
+    // the owner looks at it before it goes home.
+    const unread = run.outputUnread === true || owner?.outputUnread === true ? UNREAD_UNMERGED : null;
+    if (run.status === "stopped" || unmerged || unread) {
+      const why = unmerged ?? unread ?? STOPPED_UNMERGED;
       wt.result = { kind: "unmerged", reason: "stopped", detail: why, base: null, commit: null };
       await park(why);
       return;
