@@ -17,7 +17,11 @@
  * tool the owner never ticked; `coding-agent-app.test.tsx` pins that the fold
  * is closed on open), and a live run's acceptance list AFTER the owner taps
  * Edit checks (`CodingRunAcceptance`: the checks that define done are the
- * owner's to set before the checker looks, and the card itself is text). The Settings case below is the positive control: the
+ * owner's to set before the checker looks, and the card itself is text), and
+ * the project page's Proof pack fold AFTER the owner taps Change
+ * (`CodingProjectProofPackCard`: what is published and the screenshots are
+ * buttons; the custom proof command and its time limit are the owner's to
+ * type, as a finish step's command is). The Settings case below is the positive control: the
  * same query finds fields THERE, so a green run on the other faces means
  * "none drawn", not "nothing looked".
  *
@@ -87,6 +91,16 @@ const DONE = {
   worktree: { path: "/srv/projects/.worktrees/run-done0001", branch: "clawbox/run-done0001", base: "master", project: DIR, removed: false },
   artifacts: [{ name: "report.md", bytes: 120, kind: "markdown" }, { name: "shot-1.png", bytes: 20_480, kind: "image" }],
   effort: "max", provider: "anthropic",
+  // The box's proof pack (src/lib/coding-proof-pack.ts), as a full read carries it.
+  proofPack: {
+    version: 1, runId: "run-done0001", writtenAt: NOW - 50_000, complete: true, reason: null,
+    finishSteps: { status: "present", reason: null, verdict: "passed", steps: [{ id: "node-test", name: "Tests (vitest)", command: "npm test", result: "pass", reason: null, durationMs: 4_000, output: "12 passed" }] },
+    acceptance: { status: "present", reason: null, state: "failed", checks: [{ id: "c1", text: "npm test passes", result: "pass", evidence: "12 passed" }, { id: "c2", text: "The header shows the toggle", result: "fail", evidence: "No toggle" }] },
+    diff: { status: "present", reason: null, files: [{ path: "index.html", added: 4, removed: 1 }], totals: { files: 1, added: 4, removed: 1, commits: 1 }, commits: [{ sha: "abc1234", subject: "Add a dark mode toggle" }] },
+    screens: { status: "present", reason: null, shots: [{ name: "proof-screen-1-desktop.png", page: "/", viewport: "desktop" }] },
+    custom: { status: "not_applicable", reason: "the project set no proof command", command: null, exitCode: null, timedOut: false, durationMs: 0, output: "", files: [] },
+    pr: { number: 12, url: "https://github.com/owner/site/pull/12" },
+  },
 };
 const LIVE = {
   ...DONE, id: "run-live00001", task: "Wire the settings drawer", status: "running", completedAt: null, summary: null,
@@ -163,6 +177,9 @@ function stubBox() {
     if (url.startsWith("/setup-api/coding-agent/artifacts")) {
       if ((q.get("file") ?? "").endsWith("report.md")) return new Response("# Result\n\nThe toggle works.", { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
       return json({ error: "There is no such artifact.", kind: "not_found" }, 404);
+    }
+    if (url === "/setup-api/coding-agent/settings?project=site&kind=codeProject") {
+      return json({ projectProofPack: { project: "site", kind: "codeProject", publish: "summary", screens: true, command: null, timeoutSec: 300, publishModes: ["summary", "detailed", "none"], minTimeoutSec: 10, maxTimeoutSec: 900, maxCommandChars: 300 } });
     }
     if (url === "/setup-api/users/me") return json({ user: null });
     if (init?.method && init.method !== "GET") return json({ ok: true });
@@ -256,9 +273,29 @@ describe("the Coding Agent app draws no inputs (the 2026-10-30 rule)", () => {
     const page = await openRun(DONE.id);
     await within(page).findByTestId("coding-agent-summary");
     await within(page).findByTestId("coding-agent-run-changed");
+    // The proof pack card: every section, the screenshots and the links are text, pictures and links.
+    const proof = within(page).getByTestId("coding-run-proof-pack");
+    for (const key of ["finishSteps", "acceptance", "diff", "screens", "custom"]) expect(within(proof).getByTestId(`coding-run-proof-section-${key}`)).toBeInTheDocument();
+    expect(within(proof).getByTestId("coding-run-proof-reason-custom")).toHaveTextContent("the project set no proof command");
     // The Details fold opened too: the run id with its copy button is text and a button.
     const more = within(page).getByTestId("coding-agent-run-more");
     fireEvent.click(more.querySelector("summary")!);
+    expect(fields()).toEqual([]);
+  });
+
+  it("the named exception: a project's Proof pack fold takes fields only after the owner taps Change", async () => {
+    stubBox();
+    render(<CodingAgentApp />);
+    const page = await openProject();
+    const fold = within(page).getByTestId("coding-project-proof-pack");
+    (fold as HTMLDetailsElement).open = true;
+    fireEvent(fold, new Event("toggle"));
+    // Unfolded and read: what is published and the screenshots are buttons.
+    await within(fold).findByTestId("coding-project-proof-publish-summary");
+    expect(fields()).toEqual([]);
+    fireEvent.click(within(fold).getByTestId("coding-project-proof-command-change"));
+    expect(fields().length).toBeGreaterThan(0);
+    fireEvent.click(within(fold).getByTestId("coding-project-proof-command-cancel"));
     expect(fields()).toEqual([]);
   });
 

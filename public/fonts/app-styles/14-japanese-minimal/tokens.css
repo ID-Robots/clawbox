@@ -1,0 +1,52 @@
+/* 14 Japanese Minimal — ClawBox app style, served by the box at /fonts/app-styles/14-japanese-minimal/tokens.css */
+@font-face{font-family:"Crimson Pro";src:url("/fonts/app-styles/crimsonpro/CrimsonPro-wght.woff2") format("woff2");font-weight:200 900;font-style:normal;font-display:swap}
+@font-face{font-family:"Hanken Grotesk";src:url("/fonts/app-styles/hankengrotesk/HankenGrotesk-wght.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+:root{
+  /* colour */
+  --bg: #f6f4ee;
+  --surface: #f6f4ee;
+  --surface-2: #ebe7dd;
+  --text: #1d1c1a;
+  --muted: #615e57;
+  --accent: #c03a22;
+  --on-accent: #ffffff;
+  --success: #1d1c1a;
+  --warning: #c03a22;
+  --danger: #c03a22;
+  --hair: #d6d1c4;
+  /* type */
+  --font-serif: "Crimson Pro", Georgia, serif;
+  --font-ui: "Hanken Grotesk", system-ui, sans-serif;
+  --t-display: 200 104px/1 var(--font-serif);
+  --ls-display: -0.01em;
+  --t-h1: 300 40px/1.2 var(--font-serif);
+  --ls-h1: 0;
+  --t-h2: 500 11px/1.4 var(--font-ui);
+  --ls-h2: 0.28em;
+  --t-body: 400 15px/1.7 var(--font-ui);
+  --ls-body: 0.02em;
+  --t-small: 400 13px/1.6 var(--font-ui);
+  --ls-small: 0.03em;
+  /* space */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 16px;
+  --s-4: 24px;
+  --s-5: 32px;
+  --s-6: 48px;
+  --s-7: 72px;
+  --s-8: 96px;
+  /* radius */
+  --r-sm: 0;
+  --r-md: 0;
+  --r-lg: 0;
+  --r-pill: 999px;
+  /* elevation */
+  --shadow-1: none;
+  --shadow-2: none;
+  /* motion */
+  --dur-fast: 200ms;
+  --dur-base: 400ms;
+  --dur-slow: 1000ms;
+  --ease: cubic-bezier(.4,0,.2,1);
+}

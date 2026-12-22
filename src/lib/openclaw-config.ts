@@ -4299,7 +4299,7 @@ export type OpenclawDoctorFixOutcome =
   /** Doctor was not run: the gateway is up or coming up (another surface restarted it). */
   | "gateway-not-stopped";
 
-export async function runOpenclawDoctorFix(): Promise<OpenclawDoctorFixOutcome> {
+export async function runOpenclawDoctorFix(options: { waitOutStop?: boolean } = {}): Promise<OpenclawDoctorFixOutcome> {
   if (gatewayIsAbsent()) return "completed";
   // A stop that outlives its client is waited for rather than raced: on an
   // x64 bridge the stop waits for OpenClaw's own drain, and doctor started
@@ -4311,6 +4311,14 @@ export async function runOpenclawDoctorFix(): Promise<OpenclawDoctorFixOutcome> 
   // settle 45 + the last show 10, then the caller's rollback and, for either
   // refusal, a restore that only asks (reset-failed, a 5 s restart client, one
   // show).
+  //
+  // `waitOutStop`: a caller nobody holds a request open for (a sign-in saved as
+  // a background task) waits the stop out for as long as the unit may take
+  // (TimeoutStopSec=330) instead. A gateway that is answering turns, or is
+  // still in its start-up checks over large agent databases, takes minutes to
+  // stop; the minute above then answered "still stopping", the sign-in was
+  // rolled back, and the owner was told to sign in again against the same
+  // gateway (the owner's box, 2026-12-20: 65 s and 269 s for two stops).
   const stopAskedAt = Date.now();
   let state: UnitState | null = null;
   let stillStopping = false;
@@ -4318,7 +4326,7 @@ export async function runOpenclawDoctorFix(): Promise<OpenclawDoctorFixOutcome> 
     const stop = await runUnitJob("/usr/bin/sudo", ["-n", "/usr/bin/systemctl", "stop", "clawbox-gateway.service"], {
       unit: "clawbox-gateway.service",
       timeoutMs: 15_000,
-      settleBudgetMs: 45_000,
+      settleBudgetMs: options.waitOutStop === true ? UNIT_JOB_SETTLE_BUDGET_MS : 45_000,
     });
     if (stop.kind === "in-flight") stillStopping = true;
     else if (stop.kind === "settled") state = stop.state;

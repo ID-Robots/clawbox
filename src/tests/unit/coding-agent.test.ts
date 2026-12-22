@@ -536,6 +536,23 @@ describe("a run", () => {
     expect(argv).toContain("--mcp-config");
   });
 
+  // TASK-3482: a task that names a kit style builds an app though it says
+  // neither "app" nor a visual word; backend work still hears nothing of it.
+  it("gives the app styles brief to a task naming a kit style in an empty project, not to a backend task", async () => {
+    const brief = () => {
+      const argv = fs.readFileSync(argvFile(), "utf-8").split("\n").filter(Boolean);
+      return argv[argv.indexOf("--append-system-prompt") + 1];
+    };
+    fs.rmSync(path.join(makeProject("timer"), "index.html"));
+    const timer = await finished((await lib.startRun({ task: "Make a Swiss Grid pomodoro timer", projectId: "timer", source: "agent" })).id);
+    expect(timer.visual).toBe(false);
+    expect(brief()).toContain(lib.appStylesBrief());
+
+    fs.rmSync(path.join(makeProject("backup"), "index.html"));
+    await finished((await lib.startRun({ task: "Fix the backup script", projectId: "backup", source: "agent" })).id);
+    expect(brief()).not.toContain("ClawBox app styles");
+  });
+
   it("turns the stream-json into a faithful record and tells the owner", async () => {
     makeProject("site");
     const started = await lib.startRun({ task: "Add a dark mode toggle", projectId: "site", source: "owner" });
@@ -1272,14 +1289,23 @@ describe("what a run can verify with", () => {
     expect(server.env.CLAWBOX_MCP_PROFILE).toBe("browser");
     expect(server.env.CLAWBOX_RUN_DIR).toBe(run.directory);
     expect(server.env.CLAWBOX_RUN_ARTIFACTS_DIR).toBe(path.join(root, "data", "coding-agent-artifacts", run.id));
-    // argv is world-readable in /proc: neither bearer may ride in it, nor in
-    // the server's env block inside --mcp-config. What the server is given is
-    // the root whose data/.mcp-token it reads through its file fallback — and
-    // that file is there to be read.
-    for (const bearer of ["the-mcp-bearer-token-value", onDisk]) expect(argv.join(" ")).not.toContain(bearer);
+    // argv is world-readable in /proc: no bearer may ride in it, nor in the
+    // server's env block inside --mcp-config. What the server is given is the
+    // PATH of the run's own token (TASK-3780) — not the assistant's
+    // data/.mcp-token — and that file is there to be read, 0600, and denied to
+    // the run's own tools.
+    const runTokenFile = path.join(root, "data", ".mcp-run-token");
+    expect(server.env.CLAWBOX_MCP_TOKEN_FILE).toBe(runTokenFile);
+    const runToken = fs.readFileSync(runTokenFile, "utf-8").trim();
+    expect(runToken).toMatch(/^[0-9a-f]{64}$/);
+    expect(fs.statSync(runTokenFile).mode & 0o777).toBe(0o600);
+    for (const bearer of ["the-mcp-bearer-token-value", onDisk, runToken]) {
+      expect(argv.join(" ")).not.toContain(bearer);
+      expect(fs.readFileSync(envFile(), "utf-8")).not.toContain(bearer);
+    }
     expect(server.env.CLAWBOX_MCP_TOKEN).toBeUndefined();
     expect(server.env.CLAWBOX_ROOT).toBe(root);
-    expect(fs.readFileSync(path.join(server.env.CLAWBOX_ROOT, "data", ".mcp-token"), "utf-8")).toBe(onDisk);
+    expect(lib.denyRulesCover(argv.slice(argv.indexOf("--disallowedTools") + 1), runTokenFile)).toBe(true);
 
     // The browser family plus the media tools the owner's switches allow, and
     // nothing else MCP: both media switches default ON, so this run has both.
@@ -2391,12 +2417,12 @@ describe("the report", () => {
     expect(done.status).toBe("completed");
     expect(fs.readFileSync(reportOf(run.id), "utf-8")).toBe(`${done.summary}\n`);
     // Renamed into place: nothing half-written is left beside it.
-    // The report, beside the box's stop for package installs (ensureArtifactsDir) and nothing else.
-    expect(fs.readdirSync(path.dirname(reportOf(run.id))).sort()).toEqual(["package.json", "report.md"]);
+    // The report, beside the box's stop for package installs (ensureArtifactsDir) and the box's proof pack, and nothing else.
+    expect(fs.readdirSync(path.dirname(reportOf(run.id))).sort()).toEqual(["package.json", "proof-pack.json", "proof-pack.md", "report.md"]);
     // The listing the app reads carries it as markdown, which is what opens
     // it rendered rather than as plain text.
     const artifactsLib = await import("@/lib/coding-agent-artifacts");
-    expect(artifactsLib.listArtifacts(run.id)).toMatchObject([{ name: "report.md", kind: "markdown" }]);
+    expect(artifactsLib.listArtifacts(run.id).find((a) => a.name === "report.md")).toMatchObject({ name: "report.md", kind: "markdown" });
   });
 
   it("files the closing message of a run that did not finish, too", async () => {
@@ -2514,8 +2540,8 @@ describe("the evidence folder at settle", () => {
 
     expect(done.status).toBe("completed");
     const dir = evidenceOf(run.id);
-    // …beside the box's own stop for package installs (ensureArtifactsDir), which is not the run's and stays.
-    expect(fs.readdirSync(dir).sort()).toEqual(["package.json", "report.md", "tests.txt", "venv-attempt"]);
+    // …beside the box's own stop for package installs (ensureArtifactsDir), which is not the run's and stays, and its proof pack.
+    expect(fs.readdirSync(dir).sort()).toEqual(["package.json", "proof-pack.json", "proof-pack.md", "report.md", "tests.txt", "venv-attempt"]);
     expect(fs.readdirSync(path.join(dir, "venv-attempt"))).toEqual([]);
     const line = done.progress.find((l) => l.startsWith("Removed from the evidence folder"));
     expect(line).toBe(RUNNER_STEP.evidencePruned("latest.txt, venv-attempt/venv/"));

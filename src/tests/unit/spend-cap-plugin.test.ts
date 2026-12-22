@@ -1,0 +1,249 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { agentHasCap, createCapsReader, createGate, primaryModelRef, readBearer } from "../../../scripts/openclaw-plugins/clawbox-spend-cap/spend-cap.mjs";
+
+// Starts real processes (python3) and imports the plugin fresh: past vitest's 5 s default on a loaded runner.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+// The runtimes' spend-cap gates (TASK-3706): the OpenClaw plugin's
+// before_agent_reply / before_model_request hooks and the Hermes plugin's
+// pre_llm_call hook. Both read the caps file themselves and leave an uncapped
+// agent alone; both let a call go whenever the box cannot answer.
+
+const REPO = path.resolve(__dirname, "../../..");
+const REFUSED = "This agent has reached its daily spending cap ($1.20 of $1.00), so the model was not asked.";
+const capsFile = (agents: Record<string, Record<string, number>>, runtime = "openclaw") => ({ version: 1, runtimes: { [runtime]: agents } });
+
+describe("OpenClaw gate logic", () => {
+  it("knows an agent is capped only from a positive cap", () => {
+    expect(agentHasCap(capsFile({ main: { dailyUsd: 1 } }), "openclaw", "main")).toBe(true);
+    expect(agentHasCap(capsFile({ main: { dailyUsd: 0 } }), "openclaw", "main")).toBe(false);
+    expect(agentHasCap(capsFile({ main: { dailyUsd: 1 } }), "hermes", "main")).toBe(false);
+    expect(agentHasCap(null, "openclaw", "main")).toBe(false);
+  });
+
+  it("never asks the box about an agent without a cap", async () => {
+    const ask = vi.fn();
+    const gate = createGate({ readCaps: () => capsFile({ coder: { dailyUsd: 1 } }), ask });
+    expect(await gate.check("main", "anthropic", "claude-haiku-5-5")).toEqual({ allowed: true });
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("refuses with the box's reason, keeps the answer a few seconds, and asks again after", async () => {
+    let now = 0;
+    const ask = vi.fn(async (): Promise<{ allowed: boolean; reason?: string }> => ({ allowed: false, reason: REFUSED }));
+    const gate = createGate({ readCaps: () => capsFile({ main: { dailyUsd: 1 } }), ask, now: () => now });
+    expect(await gate.check("main", "anthropic", "claude-haiku-5-5")).toEqual({ allowed: false, reason: REFUSED });
+    expect(await gate.check("main", "anthropic", "claude-haiku-5-5")).toEqual({ allowed: false, reason: REFUSED });
+    expect(ask).toHaveBeenCalledTimes(1);
+    // It names its runtime: the box decides with the caps that made it ask.
+    expect(ask).toHaveBeenCalledWith({ runtime: "openclaw", agentId: "main", provider: "anthropic", model: "claude-haiku-5-5" });
+    // The owner raised the cap: the next answer after the TTL lets the call go.
+    ask.mockResolvedValue({ allowed: true });
+    now += 6_000;
+    expect(await gate.check("main", "anthropic", "claude-haiku-5-5")).toEqual({ allowed: true });
+  });
+
+  it("lets the call go when the box cannot answer", async () => {
+    const gate = createGate({ readCaps: () => capsFile({ main: { dailyUsd: 1 } }), ask: async () => { throw new Error("down"); } });
+    expect(await gate.check("main", "anthropic", "m")).toEqual({ allowed: true });
+  });
+
+  it("reads the caps file as the box replaces it (write, then rename over)", () => {
+    const dir = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "clawbox-capsfile-"));
+    try {
+      const file = path.join(dir, "agent-spend-caps.json");
+      const read = createCapsReader(file);
+      expect(read()).toBeNull();
+      fs.writeFileSync(file, JSON.stringify(capsFile({ main: { dailyUsd: 1 } })));
+      expect(agentHasCap(read(), "openclaw", "main")).toBe(true);
+      const tmp = `${file}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(capsFile({ main: { dailyUsd: 2 } })));
+      fs.renameSync(tmp, file);
+      expect(read().runtimes.openclaw.main.dailyUsd).toBe(2);
+      fs.writeFileSync(file, "{ not json");
+      expect(read()).toBeNull();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("sends only a bearer that is token-shaped (it goes into a header)", () => {
+    expect(readBearer({ CLAWBOX_MCP_TOKEN: "a".repeat(32), CLAWBOX_ROOT: "/nonexistent" })).toBe("a".repeat(32));
+    expect(readBearer({ CLAWBOX_MCP_TOKEN: `${"a".repeat(32)}\r\nX-Evil: 1`, CLAWBOX_ROOT: "/nonexistent" })).toBe("");
+  });
+
+  it("finds an agent's primary model in openclaw.json", () => {
+    const cfg = { agents: { defaults: { model: { primary: "deepseek/deepseek-v4-flash" } }, list: [{ id: "coder", model: "anthropic/claude-sonnet-5-5" }] } };
+    expect(primaryModelRef(cfg, "coder")).toEqual({ provider: "anthropic", model: "claude-sonnet-5-5" });
+    expect(primaryModelRef(cfg, "main")).toEqual({ provider: "deepseek", model: "deepseek-v4-flash" });
+    expect(primaryModelRef({}, "main")).toBeNull();
+  });
+});
+
+describe("OpenClaw plugin hooks", () => {
+  let root: string;
+  let handlers: Record<string, (event: unknown, ctx: unknown) => Promise<unknown>>;
+  const fetchMock = vi.fn();
+
+  beforeEach(async () => {
+    root = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "clawbox-spendcap-"));
+    fs.mkdirSync(path.join(root, "data"));
+    fs.writeFileSync(path.join(root, "data", ".mcp-token"), "a".repeat(32));
+    vi.stubEnv("CLAWBOX_ROOT", root);
+    vi.stubEnv("CLAWBOX_MCP_TOKEN", "");
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockReset();
+    vi.resetModules();
+    const plugin = (await import("../../../scripts/openclaw-plugins/clawbox-spend-cap/index.mjs")).default;
+    handlers = {};
+    plugin.register({ on: (name: string, fn: (event: unknown, ctx: unknown) => Promise<unknown>) => { handlers[name] = fn; }, config: {} });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const writeCaps = (agents: Record<string, Record<string, number>>) =>
+    fs.writeFileSync(path.join(root, "data", "agent-spend-caps.json"), JSON.stringify(capsFile(agents)));
+
+  it("registers the two gates", () => {
+    expect(Object.keys(handlers).sort()).toEqual(["before_agent_reply", "before_model_request"]);
+  });
+
+  it("does nothing at all with no caps file", async () => {
+    expect(await handlers.before_agent_reply({ cleanedBody: "hi" }, { agentId: "main", modelProviderId: "anthropic", modelId: "m" })).toBeUndefined();
+    expect(await handlers.before_model_request({ provider: "anthropic", model: "m", payload: {} }, { agentId: "main" })).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("answers a turn over the cap with the reason, and withholds a model request", async () => {
+    writeCaps({ main: { dailyUsd: 1 } });
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ allowed: false, reason: REFUSED })));
+    expect(await handlers.before_agent_reply({ cleanedBody: "hi" }, { agentId: "main", modelProviderId: "anthropic", modelId: "m" }))
+      .toEqual({ handled: true, reply: { text: REFUSED }, reason: "spend-cap" });
+    await expect(handlers.before_model_request({ provider: "anthropic", model: "other", payload: {} }, { agentId: "main" })).rejects.toThrow(REFUSED);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("http://127.0.0.1:80/setup-api/ai-models/spend-caps/gate");
+    expect(init.headers.Authorization).toBe(`Bearer ${"a".repeat(32)}`);
+    expect(JSON.parse(init.body)).toEqual({ runtime: "openclaw", agentId: "main", provider: "anthropic", model: "m" });
+  });
+
+  it("lets a capped agent's call go when the box allows it or fails", async () => {
+    writeCaps({ main: { dailyUsd: 1 } });
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ allowed: true })));
+    expect(await handlers.before_model_request({ provider: "anthropic", model: "m", payload: {} }, { agentId: "main" })).toBeUndefined();
+    fetchMock.mockImplementationOnce(async () => new Response("no", { status: 500 }));
+    expect(await handlers.before_model_request({ provider: "anthropic", model: "n", payload: {} }, { agentId: "main" })).toBeUndefined();
+  });
+});
+
+const hasPython3 = spawnSync("python3", ["--version"], { stdio: "ignore" }).status === 0;
+
+(hasPython3 ? describe : describe.skip)("Hermes plugin (pre_llm_call)", () => {
+  function py<T>(body: string): T {
+    const program = ["import json, sys", "sys.path.insert(0, sys.argv[1])", body].join("\n");
+    return JSON.parse(execFileSync("python3", ["-I", "-c", program, path.join(REPO, "scripts/hermes-plugins")], { encoding: "utf-8" }));
+  }
+
+  it("names the agent by its profile", () => {
+    expect(py(`from clawbox_spend_cap.spend_cap import agent_id_of
+print(json.dumps([agent_id_of("/srv/box/.hermes"), agent_id_of("/srv/box/.hermes/profiles/clawbox-staff-ivan"), agent_id_of(None)]))`))
+      .toEqual(["default", "clawbox-staff-ivan", "default"]);
+  });
+
+  it("ends a capped agent's turn with the reason, leaves an uncapped one alone, and lets a turn go when the box fails", () => {
+    const out = py<Record<string, unknown>>(`
+import tempfile, os, types
+# The profile's YAML through a stand-in loader: the host's python3 may have neither Hermes' nor PyYAML.
+sys.modules["hermes_yaml"] = types.SimpleNamespace(safe_load=lambda text: {"model": {"provider": "anthropic", "default": "claude-haiku-5-5"}})
+import clawbox_spend_cap as plugin
+from clawbox_spend_cap.spend_cap import Gate
+home = tempfile.mkdtemp()
+with open(os.path.join(home, "config.yaml"), "w") as f:
+    f.write("model:\\n  provider: anthropic\\n  default: claude-haiku-5-5\\n")
+caps = {"version": 1, "runtimes": {"hermes": {"default": {"dailyUsd": 1}}}}
+asked = []
+def ask(body):
+    asked.append(body)
+    return {"allowed": False, "reason": ${JSON.stringify(REFUSED)}}
+plugin._current_home = lambda: home
+plugin._gate = Gate(read_caps=lambda: caps, ask=ask)
+blocked = plugin.pre_llm_call(model="claude-haiku-5-5", session_id="s", platform="cli")
+caps["runtimes"]["hermes"] = {"clawbox-staff-ivan": {"dailyUsd": 1}}
+uncapped = plugin.pre_llm_call(model="claude-haiku-5-5")
+caps["runtimes"]["hermes"] = {"default": {"dailyUsd": 1}}
+def down(body):
+    raise OSError("down")
+plugin._gate = Gate(read_caps=lambda: caps, ask=down)
+failed = plugin.pre_llm_call(model="claude-haiku-5-5")
+print(json.dumps({"blocked": blocked, "uncapped": uncapped, "failed": failed, "asked": asked}))
+`);
+    expect(out.blocked).toEqual({ action: "block", message: REFUSED });
+    expect(out.uncapped).toBeNull();
+    expect(out.failed).toBeNull();
+    expect(out.asked).toEqual([{ runtime: "hermes", agentId: "default", provider: "anthropic", model: "claude-haiku-5-5" }]);
+  });
+
+  it("reads the profile's provider with Hermes' own YAML loader (its runtime has no PyYAML)", () => {
+    const out = py<string[]>(`
+import tempfile, os, types
+seen = []
+def safe_load(text):
+    seen.append("hermes_yaml")
+    return {"model": {"provider": "clawai"}, "providers": {"clawai": {"base_url": "https://proxy.example/api/ai"}}}
+sys.modules["hermes_yaml"] = types.SimpleNamespace(safe_load=safe_load)
+from clawbox_spend_cap.spend_cap import provider_of
+home = tempfile.mkdtemp()
+open(os.path.join(home, "config.yaml"), "w").write("model: {}")
+print(json.dumps(list(provider_of(home)) + seen))
+`);
+    expect(out).toEqual(["clawai", "https://proxy.example/api/ai", "hermes_yaml"]);
+  });
+
+  it("never follows a redirect with the bearer", () => {
+    const out = py<{ error: string; seen: Array<string | null> }>(`
+import os, threading, http.server
+seen = []
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_POST(self):
+        seen.append(self.headers.get("Authorization"))
+        self.send_response(302)
+        self.send_header("Location", "http://127.0.0.1:%d/elsewhere" % self.server.server_port)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+    do_GET = do_POST
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+os.environ["CLAWBOX_MCP_TOKEN"] = "a" * 32
+from clawbox_spend_cap import spend_cap
+spend_cap._paths = lambda: {"apiBase": "http://127.0.0.1:%d" % srv.server_port, "token": "/nonexistent"}
+try:
+    spend_cap.ask_box({"agentId": "default", "provider": "anthropic"})
+    error = ""
+except Exception as err:
+    error = type(err).__name__
+srv.shutdown()
+print(json.dumps({"error": error, "seen": seen}))
+`);
+    expect(out.error).toBe("HTTPError");
+    expect(out.seen).toEqual([`Bearer ${"a".repeat(32)}`]);
+  });
+
+  it("registers the pre_llm_call hook its manifest declares", () => {
+    const out = py<string[]>(`import clawbox_spend_cap as plugin
+names = []
+class Ctx:
+    def register_hook(self, name, fn): names.append(name)
+plugin.register(Ctx())
+print(json.dumps(names))`);
+    expect(out).toEqual(["pre_llm_call"]);
+    expect(fs.readFileSync(path.join(REPO, "scripts/hermes-plugins/clawbox_spend_cap/plugin.yaml"), "utf-8")).toMatch(/provides_hooks:\n {2}- pre_llm_call/);
+  });
+});

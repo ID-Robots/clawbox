@@ -97,20 +97,29 @@ export async function bumpSessionGeneration(): Promise<number> {
 export interface SessionCookieIdentity {
   u: string;
   sv?: string;
+  /** A phone paired by QR code (TASK-3703): the cookie lives while its device is listed. */
+  pd?: string;
 }
 
-/** Create a signed session cookie value bound to the given generation. */
+/**
+ * Create a signed session cookie value bound to the given generation.
+ * `expiresAt` (epoch seconds), when given, is signed as `exp` verbatim: a
+ * caller that also sets the cookie's Max-Age counts both from ONE clock read
+ * (TASK-3792), so a second boundary between two reads cannot lengthen it.
+ */
 export function createSessionCookie(
   durationSeconds: number,
   secret: string,
   gen: number = 0,
   identity?: SessionCookieIdentity,
+  expiresAt?: number,
 ): string {
-  const exp = Math.floor(Date.now() / 1000) + durationSeconds;
+  const exp = expiresAt ?? Math.floor(Date.now() / 1000) + durationSeconds;
   const claims: Record<string, unknown> = { exp, gen };
   if (identity) {
     claims.u = identity.u;
     if (identity.sv) claims.sv = identity.sv;
+    if (identity.pd) claims.pd = identity.pd;
   }
   const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
   const sig = crypto.createHmac("sha256", secret).update(payload).digest("hex");

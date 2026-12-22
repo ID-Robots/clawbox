@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   order: [] as string[],
   begin: vi.fn(() => true),
   end: vi.fn(),
+  forget: vi.fn<(username: string | null, keep?: string) => Promise<void>>(async () => undefined),
 }));
 
 vi.mock("@/lib/owner-session", () => ({ personSession: h.who }));
@@ -26,6 +27,7 @@ vi.mock("@/lib/clawbox-users", () => ({
   resetUserPassword: h.reset,
 }));
 vi.mock("@/lib/password-change-lock", () => ({ beginPasswordChange: h.begin, endPasswordChange: h.end }));
+vi.mock("@/lib/phone-pairing", () => ({ forgetPairedDevices: h.forget }));
 vi.mock("@/lib/auth", () => ({
   getSystemUsername: () => "owner",
   isSafePasswordChars: (s: string) => !/[\u0000-\u001f\u007f]/.test(s),
@@ -48,6 +50,7 @@ beforeEach(async () => {
   h.findUser.mockImplementation(async (name: string) => (name === "ivan" ? { username: "ivan", createdAt: "x", sv: "1" } : null));
   h.rotate.mockImplementation(async () => { h.order.push("rotate"); return "2"; });
   h.reset.mockImplementation(async () => { h.order.push("reset"); return "ok"; });
+  h.forget.mockImplementation(async () => { h.order.push("forget"); });
   ({ POST } = await import("@/app/setup-api/users/password/route"));
 });
 
@@ -55,10 +58,25 @@ describe("POST /setup-api/users/password", () => {
   it("ends the user's sessions first, then resets the password", async () => {
     const res = await POST(req({ username: "ivan", password: "a-new-password" }));
     expect(res.status).toBe(200);
-    expect(h.order).toEqual(["rotate", "reset"]);
+    expect(h.order).toEqual(["rotate", "forget", "reset"]);
     expect(h.reset).toHaveBeenCalledWith("ivan", "a-new-password");
     expect(h.begin).toHaveBeenCalledWith("ivan");
     expect(h.end).toHaveBeenCalledWith("ivan");
+  });
+
+  it("drops the rows of the phones paired by the user, signed out with their sessions (TASK-3703)", async () => {
+    const res = await POST(req({ username: "ivan", password: "a-new-password" }));
+    expect(res.status).toBe(200);
+    expect(h.forget).toHaveBeenCalledWith("ivan");
+  });
+
+  it("still resets the password when those rows cannot be dropped (TASK-3703)", async () => {
+    h.forget.mockRejectedValueOnce(new Error("EIO"));
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await POST(req({ username: "ivan", password: "a-new-password" }));
+    expect(res.status).toBe(200);
+    expect(h.reset).toHaveBeenCalledWith("ivan", "a-new-password");
+    quiet.mockRestore();
   });
 
   it("refuses everyone but the owner — another user, the agent's bearer — 403 owner_only", async () => {
@@ -100,6 +118,7 @@ describe("POST /setup-api/users/password", () => {
     const res = await POST(req({ username: "ivan", password: "a-new-password" }));
     expect(res.status).toBe(404);
     expect(h.reset).not.toHaveBeenCalled();
+    expect(h.forget).not.toHaveBeenCalled();
   });
 
   it("says when the box's helper predates the verb", async () => {

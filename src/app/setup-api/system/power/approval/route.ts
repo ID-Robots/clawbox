@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { hasPersonSession } from "@/lib/owner-session";
-import { isApprovalAction, pendingPowerApproval, PowerApprovalConflict, resolvePowerApproval } from "@/lib/power-approval";
+import { isApprovalAction, isHandoffChoice, pendingPowerApproval, PowerApprovalConflict, resolvePowerApproval } from "@/lib/power-approval";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 export const dynamic = "force-dynamic";
@@ -24,8 +24,12 @@ export async function POST(req: Request) {
   if (!body || typeof body.id !== "string" || !isApprovalAction(body.action) || typeof body.approve !== "boolean") {
     return NextResponse.json({ error: "Invalid confirmation" }, { status: 400 });
   }
+  // A held coding hand-off's yes says where it runs: "Send to the cloud" or "Do it locally" (TASK-3660).
+  if (body.action === "coding_handoff" && body.approve && !isHandoffChoice(body.choice)) {
+    return NextResponse.json({ error: "Invalid confirmation" }, { status: 400 });
+  }
   try {
-    const applied = await resolvePowerApproval(body.id, body.action, body.approve);
+    const applied = await resolvePowerApproval(body.id, body.action, body.approve, isHandoffChoice(body.choice) ? body.choice : undefined);
     return NextResponse.json({ applied }, { status: applied ? 200 : 409 });
   } catch (err) {
     // An update already in flight is not a failure to retry: the 409 and the

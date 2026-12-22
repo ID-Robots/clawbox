@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { installSessionFixture, type SessionFixture } from "@/tests/helpers/session";
 import * as childProcess from "child_process";
 import fs from "fs/promises";
+import { writeFileSync } from "fs";
 
 vi.mock("@/lib/root-step-runner", () => ({
   ROOT_STEP_LAUNCHER: "/usr/local/libexec/clawbox/clawbox-run-root-step.sh",
@@ -28,14 +29,23 @@ vi.mock("@/lib/config-store", () => ({
   DATA_DIR: "/test/data",
 }));
 
-vi.mock("@/lib/auth", () => ({
+vi.mock("@/lib/auth", async () => ({
   getSystemUsername: vi.fn(() => process.env.CLAWBOX_USER || "clawbox"),
   PASSWORD_CONTROL_CHAR_RE: /[\r\n\x00-\x1f\x7f]/,
   isSafePasswordChars: (s: string) => !/[\r\n\x00-\x1f\x7f]/.test(s),
   verifyPassword: vi.fn(async () => true),
   bumpSessionGeneration: vi.fn(async () => 1),
-  getSessionSigningSecret: vi.fn(async () => "test-secret"),
+  // The fixture's own secret and the real check, so the route's read of the
+  // caller's claims (TASK-3703) verifies the fixture cookie.
+  getSessionSigningSecret: vi.fn(async () => process.env.SESSION_SECRET ?? "test-secret"),
+  getSessionGeneration: vi.fn(async () => 0),
+  readSessionClaims: (await vi.importActual<typeof import("@/lib/auth")>("@/lib/auth")).readSessionClaims,
   createSessionCookie: vi.fn(() => "reissued.cookie"),
+}));
+
+vi.mock("@/lib/phone-pairing", () => ({
+  clearPairingTokens: vi.fn(async () => {}),
+  forgetPairedDevices: vi.fn(async () => {}),
 }));
 
 
@@ -266,12 +276,157 @@ describe("POST /setup-api/system/credentials", () => {
     expect(res.headers.get("set-cookie")).toContain("clawbox_session=reissued.cookie");
   });
 
+  it("ends every unspent phone-pairing code before the OS password changes on a real change (TASK-3703)", async () => {
+    const { get } = await import("@/lib/config-store");
+    vi.mocked(get).mockResolvedValue(true);
+    const { clearPairingTokens } = await import("@/lib/phone-pairing");
+
+    const res = await credentialsPost(jsonRequest({
+      password: "newsecurepassword123",
+      currentPassword: "oldpassword123",
+    }, { Cookie: session.cookie }));
+
+    expect(res.status).toBe(200);
+    expect(vi.mocked(clearPairingTokens)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(clearPairingTokens).mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(startRootStep).mock.invocationCallOrder[0]);
+  });
+
+  it("leaves no unspent code when the generation bump fails after the OS password changed (TASK-3703)", async () => {
+    const { get } = await import("@/lib/config-store");
+    vi.mocked(get).mockResolvedValue(true);
+    const { bumpSessionGeneration } = await import("@/lib/auth");
+    vi.mocked(bumpSessionGeneration).mockRejectedValueOnce(new Error("EIO"));
+    const { clearPairingTokens } = await import("@/lib/phone-pairing");
+
+    const res = await credentialsPost(jsonRequest({
+      password: "newsecurepassword123",
+      currentPassword: "oldpassword123",
+    }, { Cookie: session.cookie }));
+
+    expect(res.status).toBe(500);
+    expect(startRootStep).toHaveBeenCalled();
+    // Gone before the OS password changed, so the failed bump left none behind.
+    expect(vi.mocked(clearPairingTokens)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(clearPairingTokens).mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(startRootStep).mock.invocationCallOrder[0]);
+  });
+
+  it("changes nothing when the codes cannot be cleared, and says so (TASK-3703)", async () => {
+    const { get } = await import("@/lib/config-store");
+    vi.mocked(get).mockResolvedValue(true);
+    const { bumpSessionGeneration } = await import("@/lib/auth");
+    const { clearPairingTokens } = await import("@/lib/phone-pairing");
+    vi.mocked(clearPairingTokens).mockRejectedValueOnce(new Error("EIO"));
+
+    const res = await credentialsPost(jsonRequest({
+      password: "newsecurepassword123",
+      currentPassword: "oldpassword123",
+    }, { Cookie: session.cookie }));
+
+    expect(res.status).toBe(500);
+    expect(startRootStep).not.toHaveBeenCalled();
+    expect(vi.mocked(bumpSessionGeneration)).not.toHaveBeenCalled();
+    expect(res.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("re-issues a paired phone's cookie with its device and the owner, no longer than it had left, and Revoke still ends it (TASK-3703)", async () => {
+    process.env.CLAWBOX_USER = "clawbox";
+    const PD = "e".repeat(32);
+    const at = new Date().toISOString();
+    const writeConfig = (gen: number, devices: unknown[]) => writeFileSync(
+      `${session.root}/data/config.json`,
+      JSON.stringify({ password_configured: true, setup_complete: true, session_generation: gen, paired_devices: devices }),
+    );
+    writeConfig(0, [{ id: PD, username: "clawbox", name: "Android · Chrome", pairedAt: at, lastSeen: at }]);
+    const actual = await vi.importActual<typeof import("@/lib/auth")>("@/lib/auth");
+    const secret = process.env.SESSION_SECRET!;
+    const phoneCookie = actual.createSessionCookie(600, secret, 0, { u: "clawbox", pd: PD });
+    const { get } = await import("@/lib/config-store");
+    vi.mocked(get).mockResolvedValue(true);
+    const { bumpSessionGeneration, createSessionCookie } = await import("@/lib/auth");
+    vi.mocked(createSessionCookie).mockImplementationOnce(actual.createSessionCookie);
+    const { forgetPairedDevices } = await import("@/lib/phone-pairing");
+
+    const res = await credentialsPost(jsonRequest({
+      password: "newsecurepassword123",
+      currentPassword: "oldpassword123",
+    }, { Cookie: `clawbox_session=${phoneCookie}` }));
+
+    expect(res.status).toBe(200);
+    const value = /clawbox_session=([^;]+)/.exec(res.headers.get("set-cookie") ?? "")?.[1] ?? "";
+    const claims = actual.readSessionClaims(value, secret, 1);
+    const before = actual.readSessionClaims(phoneCookie, secret, 0)!;
+    expect(claims).toEqual(expect.objectContaining({ u: "clawbox", pd: PD, gen: 1 }));
+    expect(claims!.exp as number).toBeLessThanOrEqual(before.exp as number);
+    // Every other phone was signed out with the bump: their rows go, this one's stays.
+    expect(vi.mocked(forgetPairedDevices)).toHaveBeenCalledWith(null, PD);
+    expect(vi.mocked(forgetPairedDevices).mock.invocationCallOrder[0])
+      .toBeGreaterThan(vi.mocked(bumpSessionGeneration).mock.invocationCallOrder[0]);
+
+    // The verifier every route uses: the owner's while the phone is listed, nobody's after Revoke.
+    const { sessionIdentity } = await import("@/lib/route-auth");
+    const asPhone = () => new Request("http://localhost/any", { headers: { cookie: `clawbox_session=${value}` } });
+    writeConfig(1, [{ id: PD, username: "clawbox", name: "Android · Chrome", pairedAt: at, lastSeen: at }]);
+    expect(await sessionIdentity(asPhone())).toEqual({ username: "clawbox", isOwner: true });
+    writeConfig(1, []);
+    expect(await sessionIdentity(asPhone())).toBeNull();
+  });
+
+  it("drops every paired phone's row on a change from a browser that is no phone (TASK-3703)", async () => {
+    const { get } = await import("@/lib/config-store");
+    vi.mocked(get).mockResolvedValue(true);
+    const { forgetPairedDevices } = await import("@/lib/phone-pairing");
+
+    const res = await credentialsPost(jsonRequest({
+      password: "newsecurepassword123",
+      currentPassword: "oldpassword123",
+    }, { Cookie: session.cookie }));
+
+    expect(res.status).toBe(200);
+    expect(vi.mocked(forgetPairedDevices)).toHaveBeenCalledWith(null, undefined);
+  });
+
+  it("refuses a change whose cookie no longer verifies on the route's own read, before anything changes (TASK-3703)", async () => {
+    const { get } = await import("@/lib/config-store");
+    vi.mocked(get).mockResolvedValue(true);
+    const { getSessionSigningSecret, bumpSessionGeneration } = await import("@/lib/auth");
+    // Admitted by the session check, then unreadable on the claims read (it
+    // expired in between): no change, and never a cookie without its device.
+    vi.mocked(getSessionSigningSecret).mockResolvedValueOnce("some-other-secret-0123456789");
+
+    const res = await credentialsPost(jsonRequest({
+      password: "newsecurepassword123",
+      currentPassword: "oldpassword123",
+    }, { Cookie: session.cookie }));
+
+    expect(res.status).toBe(401);
+    expect(startRootStep).not.toHaveBeenCalled();
+    expect(vi.mocked(bumpSessionGeneration)).not.toHaveBeenCalled();
+    expect(res.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("still changes it for a request with no session cookie at all where test mode admits one (the e2e-install harness)", async () => {
+    const { get } = await import("@/lib/config-store");
+    vi.mocked(get).mockResolvedValue(true);
+    process.env.CLAWBOX_TEST_MODE = "1";
+    try {
+      const res = await credentialsPost(jsonRequest({ password: "newsecurepassword123", currentPassword: "oldpassword123" }));
+      expect(res.status).toBe(200);
+      expect(startRootStep).toHaveBeenCalled();
+    } finally {
+      delete process.env.CLAWBOX_TEST_MODE;
+    }
+  });
+
   it("does NOT bump the generation on first-boot password set", async () => {
     // get() defaults to false (password_configured unset) → first-boot path.
     const { bumpSessionGeneration } = await import("@/lib/auth");
+    const { clearPairingTokens } = await import("@/lib/phone-pairing");
     const res = await credentialsPost(jsonRequest({ password: "securepassword123" }));
     expect(res.status).toBe(200);
     expect(vi.mocked(bumpSessionGeneration)).not.toHaveBeenCalled();
+    expect(vi.mocked(clearPairingTokens)).not.toHaveBeenCalled();
   });
 
   it("mints the owner's session on the first-boot password set", async () => {

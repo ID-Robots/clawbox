@@ -8,6 +8,7 @@ import { readJsonObject } from "@/lib/bounded-json";
 import { findUser, resetUserPassword, rotateUserSessionVersion } from "@/lib/clawbox-users";
 import { personSession } from "@/lib/owner-session";
 import { beginPasswordChange, endPasswordChange } from "@/lib/password-change-lock";
+import { forgetPairedDevices } from "@/lib/phone-pairing";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { USER_PASSWORD_MAX, USER_PASSWORD_MIN, checkUsername } from "@/lib/username-rules";
 
@@ -86,6 +87,10 @@ export async function POST(req: Request) {
     }
     if (!stored) return refuse(500, "sessions_not_ended", "The user's sessions could not be signed out, so the password was not changed. Try again.");
     if (gone) return refuse(404, "unknown_user", `There is no user named "${username}" on this box.`);
+    // Their paired phones were signed out with them (TASK-3703): the rows go too.
+    await forgetPairedDevices(username).catch((err) => {
+      console.error("[users] could not drop the user's signed-out paired phones:", err instanceof Error ? err.message : err);
+    });
 
     // 3. The password.
     const result = await resetUserPassword(username, password);

@@ -1,0 +1,60 @@
+/* 11 Synthwave — ClawBox app style, served by the box at /fonts/app-styles/11-synthwave/tokens.css */
+@font-face{font-family:"Orbitron";src:url("/fonts/app-styles/orbitron/Orbitron-wght.woff2") format("woff2");font-weight:400 900;font-style:normal;font-display:swap}
+@font-face{font-family:"Outfit";src:url("/fonts/app-styles/outfit/Outfit-wght.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+:root{
+  /* colour */
+  --bg: #150a2a;
+  --surface: #1e1038;
+  --surface-2: #2a1750;
+  --text: #f7eeff;
+  --muted: #c3acdf;
+  --accent: #ff4fae;
+  --accent-2: #36e2ea;
+  --on-accent: #1a0628;
+  --success: #36e2ea;
+  --warning: #ffb86b;
+  --danger: #ff6b6b;
+  --sun-a: #ffd36b;
+  --sun-b: #ff4fae;
+  --sun-c: #9b4dff;
+  --grid: rgba(255,79,174,.55);
+  --line: rgba(195,172,223,.18);
+  /* type */
+  --font-display: "Orbitron", "Outfit", sans-serif;
+  --font-ui: "Outfit", system-ui, sans-serif;
+  --t-display: 700 68px/1 var(--font-display);
+  --ls-display: 0.02em;
+  --t-h1: 600 34px/1.1 var(--font-ui);
+  --ls-h1: -0.01em;
+  --t-h2: 600 14px/1.2 var(--font-ui);
+  --ls-h2: 0.16em;
+  --t-body: 400 16px/1.45 var(--font-ui);
+  --ls-body: 0;
+  --t-small: 400 14px/1.4 var(--font-ui);
+  --ls-small: 0;
+  --t-num: 700 26px/1 var(--font-display);
+  --ls-num: 0.02em;
+  /* space */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 40px;
+  --s-8: 56px;
+  /* radius */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 18px;
+  --r-pill: 999px;
+  /* elevation */
+  --shadow-1: 0 0 0 1px rgba(195,172,223,.18);
+  --shadow-pink: 0 0 0 1px rgba(255,79,174,.6), 0 0 24px -4px rgba(255,79,174,.55);
+  --shadow-cyan: 0 0 0 1px rgba(54,226,234,.55), 0 0 22px -6px rgba(54,226,234,.6);
+  /* motion */
+  --dur-fast: 120ms;
+  --dur-base: 220ms;
+  --dur-slow: 500ms;
+  --ease: cubic-bezier(.2,.8,.2,1);
+}

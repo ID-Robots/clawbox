@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getLlamaCppBaseUrl } from "@/lib/llamacpp";
 import { verifyLocalAiBearer } from "@/lib/local-ai-token";
+import { LOCAL_CODING_HEADER } from "@/lib/local-ai-proxy-url";
 import { externalEngineSelected } from "@/lib/external-engine";
 import {
   beginLocalAiUse,
@@ -199,7 +200,8 @@ export async function proxyLocalAiRequest(
   let use = beginLocalAiUse(provider);
 
   try {
-    await ensureLocalAiReady(provider, { counted: true });
+    // A local coding run's request waits for the window its run raised; a chat call uses a server that serves its own (TASK-3660 round 6).
+    await ensureLocalAiReady(provider, { counted: true, ...(request.headers.get(LOCAL_CODING_HEADER) === "1" ? { coding: true } : {}) });
   } catch (err) {
     endLocalAiUse(provider, use);
     return NextResponse.json(

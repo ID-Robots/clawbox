@@ -13,6 +13,7 @@ import { DATA_DIR } from "./config-store";
 import { registerWebappInPreferences } from "./webapp-registry";
 import { ensureWebappIcon, htmlHint, safeAppId } from "./webapp-icon";
 import { WEBAPP_KV_CLIENT_SNIPPET } from "./webapp-sandbox";
+import { appStyleById, appStyleCss, unknownAppStyleMessage } from "./app-styles";
 
 // ── Paths ──
 
@@ -225,11 +226,17 @@ function metaPath(projectId: string): string {
 export async function initProject(
   projectId: string,
   name: string,
-  opts?: { color?: string; description?: string; template?: "blank" | "app" }
+  opts?: { color?: string; description?: string; template?: "blank" | "app"; style?: string }
 ): Promise<ProjectMeta> {
   if (!validateProjectId(projectId)) throw new ValidationError("Invalid project ID");
   // Before anything is created on disk — see assertProjectName.
   const projectName = assertProjectName(name);
+  // An app style (src/lib/app-styles.ts): the scaffold's CSS starts with its
+  // tokens, fonts and page defaults in place of the plain dark look.
+  // The kit's own id from here on, never the caller's string.
+  const styleId = opts?.style === undefined ? null : appStyleById(opts.style)?.id;
+  if (styleId === undefined) throw new ValidationError(unknownAppStyleMessage(String(opts?.style)));
+  const styleCss = styleId ? appStyleCss(styleId) : null;
 
   const dir = projectDir(projectId);
   const exists = await fs.stat(dir).catch(() => null);
@@ -298,10 +305,12 @@ jobs:
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${escapeHtml(projectName)}</title>
   ${WEBAPP_KV_CLIENT_SNIPPET}
-  <style>
+  ${styleCss ? `<style data-clawbox-style="${styleId}">
+${styleCss}body { min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+</style>` : `<style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #1a1a2e; color: #e0e0e0; min-height: 100vh; display: flex; align-items: center; justify-content: center; }
-  </style>
+  </style>`}
 </head>
 <body>
   <h1>${escapeHtml(projectName)}</h1>
@@ -332,7 +341,17 @@ jobs:
 
     await fs.writeFile(
       path.join(dir, "style.css"),
-      `* { margin: 0; padding: 0; box-sizing: border-box; }
+      styleCss ? `${styleCss}
+/* The app's own CSS: write it with the variables above (see /fonts/app-styles/${styleId}/style.md). */
+#app {
+  padding: var(--s-6);
+}
+
+h1 {
+  color: var(--accent);
+  margin: 0 0 var(--s-4);
+}
+` : `* { margin: 0; padding: 0; box-sizing: border-box; }
 
 body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;

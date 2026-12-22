@@ -1,0 +1,55 @@
+/* 06 Neo-Brutalist — ClawBox app style, served by the box at /fonts/app-styles/06-neo-brutalist/tokens.css */
+@font-face{font-family:"Archivo";src:url("/fonts/app-styles/archivo/Archivo-wdth-wght.woff2") format("woff2");font-weight:100 900;font-style:normal;font-stretch:62% 125%;font-display:swap}
+:root{
+  /* colour */
+  --bg: #f3eee2;
+  --surface: #ffffff;
+  --yellow: #ffd43b;
+  --blue: #8fb4ff;
+  --pink: #ff9ccf;
+  --green: #5fe08f;
+  --text: #111111;
+  --muted: #4a4741;
+  --accent: #ff5b36;
+  --on-accent: #111111;
+  --success: #1f8a4c;
+  --warning: #c05a00;
+  --danger: #d62828;
+  /* type */
+  --font-ui: "Archivo", "Arial Black", sans-serif;
+  --t-display: 900 84px/.9 var(--font-ui);
+  --ls-display: -0.02em;
+  --t-h1: 900 56px/.95 var(--font-ui);
+  --ls-h1: -0.02em;
+  --t-h2: 900 20px/1 var(--font-ui);
+  --ls-h2: 0;
+  --t-body: 600 16px/1.4 var(--font-ui);
+  --ls-body: 0;
+  --t-small: 500 14px/1.35 var(--font-ui);
+  --ls-small: 0;
+  --t-label: 800 12px/1 var(--font-ui);
+  --ls-label: 0.06em;
+  /* space */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 20px;
+  --s-6: 24px;
+  --s-7: 32px;
+  --s-8: 48px;
+  /* radius */
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-pill: 999px;
+  /* elevation */
+  --shadow-1: 4px 4px 0 #111111;
+  --shadow-2: 6px 6px 0 #111111;
+  --shadow-3: 8px 8px 0 #111111;
+  /* motion */
+  --dur-fast: 90ms;
+  --dur-base: 140ms;
+  --dur-slow: 300ms;
+  --ease: cubic-bezier(.3,1.6,.6,1);
+}

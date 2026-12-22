@@ -18,6 +18,9 @@ vi.mock("@/lib/llamacpp", () => ({
   getDefaultLlamaCppModel: () => "gemma4-e2b-it-q4_0",
   getLlamaCppBaseUrl: () => "http://127.0.0.1:8080/v1",
   getLlamaCppProxyBaseUrl: () => "http://127.0.0.1/setup-api/local-ai/llamacpp/v1",
+  // No local coding run holds the window here.
+  getLlamaCppRaisedWindow: () => 0,
+  getLlamaCppServerContextSize: () => 32768,
 }));
 
 const servedModels = vi.fn(async (): Promise<string[]> => ["gemma4-e2b-it-q4_0"]);
