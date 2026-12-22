@@ -494,6 +494,27 @@ describe("the env block on the machine", () => {
     expect(fs.readFileSync(path.join(ws, "pid"), "utf8").trim()).toMatch(/^\d+$/);
   });
 
+  it("hands the run a secret with line ends whole — a PEM key, a CR, a backslash, the closing newline — never in argv or a file there", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    const real = await vi.importActual<typeof import("child_process")>("child_process");
+    const home = path.join(base, "pem-home");
+    const ws = path.join(home, remote.REMOTE_WORK_DIR, "team-abcdefgh-t1-1");
+    fs.mkdirSync(path.join(ws, "repo"), { recursive: true });
+    fs.mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".local", "bin", "claude"), "#!/bin/sh\nprintf '[%s][%s]' \"$DEPLOY_KEY\" \"$PLAIN\"\n", { mode: 0o755 });
+    const pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\\nEXAMPLE\r\nONLY-not-a-key\n-----END OPENSSH PRIVATE KEY-----\n";
+    const block = remote.envBlock(remote.remoteRunEnv({ credential: { kind: "api_key", secret: "sk-ant-api03-EXAMPLE-ONLY-0123456789" }, model: "claude-sonnet-5-5", effort: "high", pass: { DEPLOY_KEY: pem, PLAIN: "a\\nb c" } }));
+    // A single-line value goes as it always did.
+    expect(block).toContain("PLAIN=a\\nb c\n");
+    const out = real.spawnSync("sh", ["-c", remote.RUN_SCRIPT, "clawbox-run", "team-abcdefgh-t1-1", "claude", "-p"], { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home } as unknown as NodeJS.ProcessEnv, input: block, encoding: "utf8" });
+    expect(out.status).toBe(0);
+    expect(out.stdout).toBe(`[${pem}][a\\nb c]`);
+    const files: string[] = [];
+    const walk = (dir: string) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else files.push(p); } };
+    walk(home);
+    expect(files.filter((f) => fs.readFileSync(f, "utf8").includes("EXAMPLE"))).toEqual([]);
+  });
+
   it.skipIf(!fs.existsSync("/proc/self"))("ends an earlier run's process still working in the workspace before it starts — and only that one", async () => {
     const remote = await import("@/lib/coding-machines-remote");
     const real = await vi.importActual<typeof import("child_process")>("child_process");

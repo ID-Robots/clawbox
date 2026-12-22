@@ -152,14 +152,18 @@ export function remoteRunEnv(input: {
 
 /**
  * The block as the bootstrap reads it: one `NAME=value` line each, then an
- * empty line. A name that is not one, or a value a line cannot carry (a line
- * end, a NUL), is left out rather than mangled.
+ * empty line. A value with a line end in it (a PEM key the owner stored) goes
+ * as `\NAME=` and the value with `\` written `\\`, LF `\n` and CR `\r`, which
+ * the bootstrap turns back with printf's %b — whole, still never in argv or a
+ * file. A name that is not one, or a value with a NUL (no environment can hold
+ * one), is left out rather than mangled.
  */
 export function envBlock(env: Record<string, string>): string {
   const lines: string[] = [];
   for (const [name, value] of Object.entries(env)) {
-    if (!ENV_NAME_RE.test(name) || typeof value !== "string" || /[\r\n\0]/.test(value)) continue;
-    lines.push(`${name}=${value}`);
+    if (!ENV_NAME_RE.test(name) || typeof value !== "string" || value.includes("\0")) continue;
+    if (/[\r\n]/.test(value)) lines.push(`\\${name}=${value.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/\r/g, "\\r")}`);
+    else lines.push(`${name}=${value}`);
   }
   return `${lines.join("\n")}${lines.length ? "\n" : ""}\n`;
 }
@@ -171,7 +175,11 @@ const ENV_PROLOGUE = [
   "unset ANTHROPIC_API_KEY ANTHROPIC_OAUTH_TOKEN ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_BASE_URL CLAUDE_CODE_API_BASE_URL CLAUDE_CODE_EFFORT_LEVEL",
   "while IFS= read -r l; do",
   "  [ -n \"$l\" ] || break",
-  "  case \"$l\" in [A-Za-z_]*=*) export \"$l\" ;; esac",
+  // `\NAME=…`: a value with line ends, escaped (envBlock). The x keeps a trailing line end from $(…).
+  "  case \"$l\" in",
+  "    '\\'[A-Za-z_]*=*) l=${l#?}; v=$(printf '%bx' \"${l#*=}\"); export \"${l%%=*}=${v%x}\" ;;",
+  "    [A-Za-z_]*=*) export \"$l\" ;;",
+  "  esac",
   "done",
 ].join("\n");
 
