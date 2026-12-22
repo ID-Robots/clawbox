@@ -10790,6 +10790,18 @@ if [ "$CLAWBOX_HOOK_PLUGIN_READY" = "1" ] && [ -n "$CLAWBOX_SPEND_CAP_NODE" ]; t
   fi
 fi
 
+# ── The model call behind the chat's suggested replies ────────────────────
+#
+# scripts/openclaw-plugins/clawbox-reply-suggestions (TASK-3847): one gateway
+# method, no hook and no grant. Without it the chat has no suggestions.
+CLAWBOX_REPLY_SUGGESTIONS_ID="clawbox-reply-suggestions"
+CLAWBOX_REPLY_SUGGESTIONS_SRC="$CLAWBOX_ROOT/scripts/openclaw-plugins/$CLAWBOX_REPLY_SUGGESTIONS_ID"
+install_clawbox_hook_plugin "$CLAWBOX_REPLY_SUGGESTIONS_ID" "$OPENCLAW_HOME_DIR/extensions/$CLAWBOX_REPLY_SUGGESTIONS_ID" \
+  "the chat shows no suggested replies" \
+  "$CLAWBOX_REPLY_SUGGESTIONS_SRC/openclaw.plugin.json" \
+  "$CLAWBOX_REPLY_SUGGESTIONS_SRC/package.json" \
+  "$CLAWBOX_REPLY_SUGGESTIONS_SRC/index.mjs"
+
 # ── What a backup can leave out ─────────────────────────────────────────────
 #
 # `clawbox-backup-scope`, a manifest-only plugin whose `backupResources` mark

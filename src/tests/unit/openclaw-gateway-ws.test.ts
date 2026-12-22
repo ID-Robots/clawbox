@@ -103,6 +103,20 @@ describe("gatewayWsCall", () => {
     await expect(lib.gatewayWsCall("config.patch", {})).rejects.toMatchObject({ name: "GatewayRpcError", code: "INVALID_REQUEST", message: "invalid config.patch params" });
   });
 
+  it("hangs up on the caller's abort, before the call and in the middle of it", async () => {
+    await load(await fakeGateway(() => null));
+    const cancel = new AbortController();
+    const call = lib.gatewayWsCall("sessions.list", {}, { signal: cancel.signal });
+    const refused = expect(call).rejects.toThrow("sessions.list was cancelled");
+    await vi.waitFor(() => expect(seen.map((s) => s.method)).toContain("sessions.list"));
+    cancel.abort();
+    await refused;
+    await vi.waitFor(() => expect(server!.clients.size).toBe(0));
+    seen = [];
+    await expect(lib.gatewayWsCall("sessions.list", {}, { signal: cancel.signal })).rejects.toThrow("cancelled");
+    expect(seen).toEqual([]);
+  });
+
   it("reports the gateway as unavailable — the CLI's case — when nothing listens", async () => {
     await load(1); // a port nothing listens on
     await expect(lib.gatewayWsCall("sessions.list", {})).rejects.toMatchObject({ name: "GatewayWsUnavailableError" });

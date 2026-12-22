@@ -1,0 +1,7 @@
+{
+  "id": "clawbox-reply-suggestions",
+  "name": "ClawBox reply suggestions",
+  "description": "One tool-free model call outside any conversation, for the suggested replies under the newest answer in the ClawBox chat.",
+  "activation": { "onStartup": true },
+  "configSchema": { "type": "object", "additionalProperties": false }
+}
