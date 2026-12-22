@@ -345,6 +345,23 @@ describe("a ChatGPT sign-in in Settings → Providers connects OpenAI for coding
     expect(box.coding_agent_providers).toEqual(["clawbox-ai", "openai"]);
   });
 
+  it("leaves the adoption undecided when the provider-list write fails, and adopts on the next boot", async () => {
+    const box = storedBox(FRESH_BOX);
+    const write = configSet.getMockImplementation()!;
+    configSet.mockImplementationOnce(async () => { throw new Error("ENOSPC"); });
+
+    await adoptSharedChatGPTSignIn();
+    expect(setSharedChatGPT).not.toHaveBeenCalled();
+    expect(box).not.toHaveProperty(OPENAI_SHARED_SIGNIN_CONFIG_KEY);
+    expect(box.coding_agent_providers).toEqual(["clawbox-ai"]);
+
+    configSet.mockImplementation(write);
+    await adoptSharedChatGPTSignIn();
+    expect(setSharedChatGPT).toHaveBeenCalledExactlyOnceWith(true);
+    expect(box[OPENAI_SHARED_SIGNIN_CONFIG_KEY]).toBe(true);
+    expect(box.coding_agent_providers).toEqual(["clawbox-ai", "openai"]);
+  });
+
   it("stores 'no' for a box with no ChatGPT sign-in, or with OpenAI switched off, and connects nothing", async () => {
     for (const [profiles, enabled] of [[{}, true], [CHATGPT_SIGNED_IN.auth.profiles, false]] as const) {
       const box = storedBox(FRESH_BOX);

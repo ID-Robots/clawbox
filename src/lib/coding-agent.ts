@@ -5116,13 +5116,15 @@ export async function connectOpenAIForCoding(): Promise<void> {
     // boot on OpenClaw (adoptSharedChatGPTSignIn), the question still open.
     const { getActiveHarness } = await import("@/lib/harness");
     if ((await getActiveHarness()) !== "openclaw") return;
-    await setSharedChatGPT(true);
     await connectedProvidersLock(async () => {
       const config = await configGetAll();
       const stored = connectedProvidersFrom(config[CODING_AGENT_CONNECTED_PROVIDERS_CONFIG_KEY], codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]));
       if (stored.includes("openai")) return;
       await configSet(CODING_AGENT_CONNECTED_PROVIDERS_CONFIG_KEY, [...stored, "openai"]);
     });
+    // Only once OpenAI is on the list: a failed write leaves an undecided
+    // box's adoption to the next boot instead of storing its answer.
+    await setSharedChatGPT(true);
   } catch (err) {
     console.warn("[coding-agent] could not connect OpenAI for coding runs:", err instanceof Error ? err.message : err);
   }
