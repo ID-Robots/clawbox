@@ -592,6 +592,7 @@ const table: Record<string, string> = {
   "chat.generatingImage": "Genererar bild…",
   "chat.greetingPlaceholder": "Väntar på att Klon ska vakna…",
   "chat.imagePreview": "Förhandsgranska bild",
+  "chat.interruptedByRestart": "En omstart avbröt det här meddelandet innan det besvarades. Du kan skicka det igen.",
   "chat.keepsItsModel": "Den här chatten behåller sin modell; starta en ny chatt för att använda den nya modellen.",
   "chat.messagePlaceholder": "Skriv ett meddelande...",
   "chat.modelPickers": "Modell och resonemang",

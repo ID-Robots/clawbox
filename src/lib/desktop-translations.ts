@@ -289,6 +289,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "chat.title": "Chat",
     "chat.connectingGateway": "Connecting to gateway...",
     "chat.startingUp": "Starting up, one moment…",
+    "chat.interruptedByRestart": "This message was interrupted by a restart before it was answered. You can send it again.",
     "chat.clawaiGettingReady": "Getting ClawBox AI ready, one moment…",
     "chat.switchingProvider": "Switching AI provider...",
     "chat.restartingChat": "Restarting chat...",

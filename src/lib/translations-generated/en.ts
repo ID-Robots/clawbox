@@ -592,6 +592,7 @@ const table: Record<string, string> = {
   "chat.generatingImage": "Generating image…",
   "chat.greetingPlaceholder": "Waiting for the Claw to wake up…",
   "chat.imagePreview": "Image preview",
+  "chat.interruptedByRestart": "This message was interrupted by a restart before it was answered. You can send it again.",
   "chat.keepsItsModel": "This chat keeps its model; start a new chat to use the new model.",
   "chat.messagePlaceholder": "Type a message...",
   "chat.modelPickers": "Model and reasoning",

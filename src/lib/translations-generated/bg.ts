@@ -592,6 +592,7 @@ const table: Record<string, string> = {
   "chat.generatingImage": "Генерира изображение…",
   "chat.greetingPlaceholder": "Изчакване Щипката да се събуди…",
   "chat.imagePreview": "Преглед на изображение",
+  "chat.interruptedByRestart": "Рестартиране прекъсна това съобщение, преди да получи отговор. Можете да го изпратите отново.",
   "chat.keepsItsModel": "Този чат пази своя модел; за новия модел започни нов чат.",
   "chat.messagePlaceholder": "Напиши съобщение...",
   "chat.modelPickers": "Модел и разсъждение",

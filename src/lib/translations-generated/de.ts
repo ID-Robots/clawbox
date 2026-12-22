@@ -592,6 +592,7 @@ const table: Record<string, string> = {
   "chat.generatingImage": "Bild wird erzeugt…",
   "chat.greetingPlaceholder": "Warte bis die Klaue aufwacht…",
   "chat.imagePreview": "Bildvorschau",
+  "chat.interruptedByRestart": "Diese Nachricht wurde durch einen Neustart unterbrochen, bevor sie beantwortet war. Sie können sie erneut senden.",
   "chat.keepsItsModel": "Dieser Chat behält sein Modell; starten Sie einen neuen Chat, um das neue Modell zu nutzen.",
   "chat.messagePlaceholder": "Nachricht eingeben...",
   "chat.modelPickers": "Modell und Denken",

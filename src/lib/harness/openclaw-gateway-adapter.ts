@@ -556,8 +556,9 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     // which is exactly how it would have stayed until the first caller that
     // does, and then a Stop would have looked like a hung send.
     if (req.signal?.aborted) throw new HarnessError("aborted", "Stopped.");
+    let ack: unknown;
     try {
-      await this.link.request("chat.send", {
+      ack = await this.link.request("chat.send", {
         sessionKey: req.sessionKey ?? this.link.sessionKey(),
         message: messageText || "(file attached)",
         deliver: false,
@@ -569,7 +570,9 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     // A Stop that landed while the ack was in flight still ends the run here:
     // the turn is on the gateway, and `abortTurn` is what calls it back.
     if (req.signal?.aborted) throw new HarnessError("aborted", "Stopped.");
-    return { text: "", acknowledgedOnly: true };
+    // A new turn is "started"; a key the gateway has seen answers with how it stands.
+    const status = (ack as { status?: unknown } | null | undefined)?.status;
+    return { text: "", acknowledgedOnly: true, ...(typeof status === "string" && status !== "started" ? { alreadyTaken: true } : {}) };
   }
 
   /**

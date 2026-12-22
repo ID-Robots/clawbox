@@ -592,6 +592,7 @@ const table: Record<string, string> = {
   "chat.generatingImage": "正在生成图片…",
   "chat.greetingPlaceholder": "等待爪子醒来…",
   "chat.imagePreview": "图片预览",
+  "chat.interruptedByRestart": "此消息在得到回复之前因重启而中断。您可以重新发送。",
   "chat.keepsItsModel": "此聊天会保留原来的模型；要使用新模型，请开始新的聊天。",
   "chat.messagePlaceholder": "输入消息...",
   "chat.modelPickers": "模型与推理",
