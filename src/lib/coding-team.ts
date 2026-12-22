@@ -1604,6 +1604,23 @@ async function closeOrphanedTeam(board: TeamBoard, sweep: { stopRequested: boole
       }
       if (!fs.existsSync(task.worktree)) continue;
       const run = runId ? getRun(runId) : null;
+      // A worker on a CODING MACHINE: what it committed there comes home onto
+      // its branch first, as at its own end (finishWorker). Work that could not
+      // be brought back is never merged by guess: its branch stays unmerged.
+      const remoteAt = placedMachineFrom(run?.machine);
+      let cameBack = true;
+      if (run && remoteAt) {
+        const closed = await closeOnMachine(board, remoteAt, { path: task.worktree, branch: task.branch }, {
+          bringBack: true,
+          message: buildCommitMessage({ runId: run.id, task: run.task, summary: run.summary }),
+          runIds: [run.id],
+        });
+        cameBack = closed.reached && closed.detail === null;
+        if (closed.commits > 0 || closed.detail) {
+          const came = closed.commits > 0 ? `${closed.commits} commit${closed.commits === 1 ? "" : "s"} came back onto ${task.branch}` : "no commit came back";
+          bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `Worker ${run.id} ran on ${remoteAt.name}: ${came}${closed.detail ? ` (${closed.detail})` : ""}.` });
+        }
+      }
       const harvested = await harvestWorktree(task.worktree, buildCommitMessage({ runId: runId ?? board.id, task: task.task_description, summary: run?.summary ?? null }));
       if (!harvested.ok) {
         bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `Could not commit what ${runId ?? "the worker"} left in its worktree: ${firstLine(harvested.detail, 200)}` });
@@ -1612,7 +1629,7 @@ async function closeOrphanedTeam(board: TeamBoard, sweep: { stopRequested: boole
         bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `Committed ${n} uncommitted file(s) ${runId ?? "the worker"} left behind on ${task.branch}: ${harvested.files.slice(0, 5).join(", ")}${n > 5 ? ", …" : ""}` });
       }
       const ahead = await changedFiles(board.directory, task.branch);
-      if (run?.status === "completed" && harvested.ok && ahead.length) {
+      if (run?.status === "completed" && harvested.ok && cameBack && ahead.length) {
         const result = await mergeWorkerBranch(board.directory, task.branch, `Coding team ${board.id}: ${task.task_id} — ${firstLine(task.task_description, 72)}`);
         if (result.ok) {
           if (result.merged) merged.push(task.branch);

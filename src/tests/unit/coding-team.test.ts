@@ -2435,6 +2435,27 @@ describe("the closing sweep at boot (closeOrphanedTeams)", () => {
     expect(notify.announceCodingTeam).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["merges what came back", { reached: true, commits: 2, detail: null }, true, (branch: string) => `2 commits came back onto ${branch}`],
+    ["keeps the branch unmerged when its work could not be brought back", { reached: false, commits: 0, detail: "build-pc could not be reached" }, false, () => "no commit came back (build-pc could not be reached)"],
+  ])("brings a finished worker's commits home from its coding machine before it reads its worktree — %s", async (_case, closed, mergedIt, said) => {
+    const board = await interrupted();
+    team._setSweepWaitForTests(50);
+    waitsBeforeSettle = Number.POSITIVE_INFINITY;
+    const machine = { id: "m-build001", name: "build-pc" };
+    runs.set("run-00000002", { ...runs.get("run-00000002")!, machine });
+    remoteBoundary.closeCheckout.mockResolvedValueOnce(closed as never);
+    expect(await team.closeOrphanedTeams()).toBe(1);
+    const t1 = path.join(root, "site/.clawbox/worktrees/t1-1");
+    expect(remoteBoundary.closeCheckout).toHaveBeenCalledTimes(1);
+    expect(remoteBoundary.closeCheckout).toHaveBeenCalledWith(expect.objectContaining({ machine, teamId: board.id, checkout: { path: t1, branch: `clawbox/${board.id}-t1-1` }, bringBack: true, runIds: ["run-00000002"] }));
+    expect(remoteBoundary.closeCheckout.mock.invocationCallOrder[0]).toBeLessThan(plumbing.harvestWorktree.mock.invocationCallOrder[0]);
+    expect(plumbing.mergeWorkerBranch.mock.calls.map((c) => c[1])).toEqual(mergedIt ? [`clawbox/${board.id}-t1-1`] : []);
+    const done = team.getTeam(board.id)!;
+    expect(done.log.filter((e) => e.type === "note").map((e) => e.message)).toContain(`Worker run-00000002 ran on build-pc: ${said(`clawbox/${board.id}-t1-1`)}.`);
+    if (!mergedIt) expect(done.error).toContain(`Unmerged work is on clawbox/${board.id}-t1-1.`);
+  });
+
   it("is stopped by the owner while it waits: the workers are stopped, their work harvested, and the team settles stopped", async () => {
     const board = await interrupted();
     waitsBeforeSettle = Number.POSITIVE_INFINITY;
