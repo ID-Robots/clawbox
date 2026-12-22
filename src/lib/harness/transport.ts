@@ -385,6 +385,8 @@ export interface TurnResult {
    * not paint `text` as the reply in that case — it is empty by construction.
    */
   readonly acknowledgedOnly?: boolean;
+  /** Beside `acknowledgedOnly`: the harness already held a turn under this key and started none. */
+  readonly alreadyTaken?: boolean;
 }
 
 /**

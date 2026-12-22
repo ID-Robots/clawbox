@@ -1,5 +1,6 @@
 import { uuid } from "@/lib/chat-history-cache";
 import { chatFailureNote, type ChatFailureWords } from "@/lib/chat-error-text";
+import { gatewayFrameError } from "@/lib/chat-gateway-starting";
 import { userTabKeyFor } from "@/lib/chat-scope";
 import { isChatTabKey } from "@/lib/chat-tabs";
 import { isSentinel, isInterSessionEnvelope } from "@/lib/chat-sentinels";
@@ -556,8 +557,9 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     // which is exactly how it would have stayed until the first caller that
     // does, and then a Stop would have looked like a hung send.
     if (req.signal?.aborted) throw new HarnessError("aborted", "Stopped.");
+    let ack: unknown;
     try {
-      await this.link.request("chat.send", {
+      ack = await this.link.request("chat.send", {
         sessionKey: req.sessionKey ?? this.link.sessionKey(),
         message: messageText || "(file attached)",
         deliver: false,
@@ -569,7 +571,13 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     // A Stop that landed while the ack was in flight still ends the run here:
     // the turn is on the gateway, and `abortTurn` is what calls it back.
     if (req.signal?.aborted) throw new HarnessError("aborted", "Stopped.");
-    return { text: "", acknowledgedOnly: true };
+    // A new turn is "started"; a key the gateway has seen answers with how it stands.
+    const { status, summary, stopReason } = (ack ?? {}) as { status?: unknown; summary?: unknown; stopReason?: unknown };
+    // Cancelled by a restart before it started, which the core answers as a success.
+    if (summary === "aborted" && stopReason === "restart") {
+      throw gatewayError(gatewayFrameError({ code: "UNAVAILABLE", message: "chat.send unavailable during gateway restart" }));
+    }
+    return { text: "", acknowledgedOnly: true, ...(typeof status === "string" && status !== "started" ? { alreadyTaken: true } : {}) };
   }
 
   /**
