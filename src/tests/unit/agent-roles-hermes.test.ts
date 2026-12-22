@@ -180,6 +180,20 @@ describe("uninstallRoleFromHermes", () => {
     expect(await installedRoleHermesProfile("inbox-triage", root)).toBeNull();
   });
 
+  it("removes the marker last: a removal cut short keeps it, so the uninstall can be asked again", async () => {
+    await installRoleOnHermes(role(), NEEDS, ["himalaya"], root);
+    const realRm = fs.promises.rm.bind(fs.promises);
+    const rm = vi.spyOn(fs.promises, "rm").mockImplementation(async (target, options) => {
+      if (target === path.join(home(), "memories")) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return realRm(target, options);
+    });
+    await expect(uninstallRoleFromHermes("inbox-triage", root)).rejects.toThrow("busy");
+    expect(await installedRoleHermesProfile("inbox-triage", root)).not.toBeNull();
+    rm.mockRestore();
+    expect(await uninstallRoleFromHermes("inbox-triage", root)).toBe(true);
+    expect(fs.existsSync(home())).toBe(false);
+  });
+
   it("leaves every other profile alone: a staff profile, another role, a folder without a marker", async () => {
     await installRoleOnHermes(role(), NEEDS, [], root);
     await installRoleOnHermes(role("travel-planner"), NEEDS, [], root);

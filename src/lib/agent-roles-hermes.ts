@@ -339,6 +339,10 @@ export async function uninstallRoleFromHermes(id: string, root: string = hermesH
   await unlinkLinksIn(path.join(paths.home, "skills"));
   await unlinkLinksIn(path.join(paths.home, "plugins"));
   await unlinkLinksIn(paths.home);
+  // The marker last: a removal cut short keeps it, so the uninstall can be asked again.
+  for (const name of await fsp.readdir(paths.home)) {
+    if (name !== ROLE_MARKER_FILE) await fsp.rm(path.join(paths.home, name), { recursive: true, force: true });
+  }
   await fsp.rm(paths.home, { recursive: true, force: true });
   console.log(`[agent-roles] removed ${paths.profile} from Hermes`);
   if (held) {
