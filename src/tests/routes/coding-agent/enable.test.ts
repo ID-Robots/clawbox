@@ -806,6 +806,20 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
     expect(configSetMany).toHaveBeenCalledWith({ coding_agent_machines_enabled: true, coding_agent_role_placement: { worker: "build-pc", reviewer: "local" } });
   });
 
+  it("leaves Remote machines off when the folder on disk or the local-only AI lock refuses the same body: nothing is written", async () => {
+    vi.mocked(configGet).mockImplementation(async (key: string) => (key === "clawai_plan_tier" ? "flash" : undefined));
+    // A folder outside the home that is not there: its setter would refuse it after the machine write.
+    const missing = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, defaultDirectory: "/nonexistent-clawbox-3655/site" } }));
+    expect([400, 404]).toContain(missing.status);
+    // The lock on: a cloud provider is refused by its setter, after the machine write.
+    cloudAiLock.mockResolvedValue(true);
+    const locked = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, providers: ["anthropic"], provider: "anthropic" } }));
+    expect(locked.status).toBe(400);
+    expect((await locked.json()).kind).toBe("invalid");
+    expect(configSetMany).not.toHaveBeenCalled();
+    expect(configSet).not.toHaveBeenCalled();
+  });
+
   it("refuses a Remote machines switch that is not true or false, before any setting in the same body is written", async () => {
     for (const machinesEnabled of [null, "true", 1]) {
       const res = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled, effort: "high" } }));

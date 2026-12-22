@@ -34,6 +34,7 @@ import {
   setAcceptanceMinFiles,
   setRoleModels,
   getMachinesEnabled,
+  resolveWorkingDirectory,
   setMachineSettings,
   setSetupComplete,
   setTeamDynamic,
@@ -46,7 +47,9 @@ import {
 } from "@/lib/coding-agent";
 import { MACHINES_OFF_KIND, MACHINES_OFF_REFUSAL } from "@/lib/coding-machines-placement";
 import { MAX_ACCEPTANCE_MIN_FILES, MIN_ACCEPTANCE_MIN_FILES } from "@/lib/coding-acceptance";
-import { CODING_AGENT_PROVIDER_CONFIG_KEY, CODING_PROVIDERS, codingProviderFrom, isCodingProvider } from "@/lib/coding-provider";
+import { CODING_AGENT_PROVIDER_CONFIG_KEY, CODING_PROVIDERS, codingProviderFrom, isCodingProvider, lockedProviderRefusal, providersUnderLock, type CodingProvider } from "@/lib/coding-provider";
+import { cloudAiLockOn } from "@/lib/feature-engine";
+import fs from "fs";
 import { EFFORT_LEVELS, isEffort } from "@/lib/coding-effort";
 import { CODING_GIT_EMAIL_REFUSAL, CODING_GIT_NAME_REFUSAL, normalizeCodingGitEmail, normalizeCodingGitName } from "@/lib/coding-git-identity";
 import path from "@/lib/runtime-path";
@@ -432,7 +435,7 @@ export async function POST(request: Request) {
   // What the remaining setters refuse on its face, in their words, for the same
   // reason — and because the machine settings are written first: a body with
   // `machinesEnabled: true` and a bad effort switched Remote machines on and
-  // then answered 400. (The folder's rules that read the disk stay the setter's.)
+  // then answered 400. (What they refuse from the disk or the lock: below.)
   const refuse = (error: string) => NextResponse.json({ error, kind: "invalid" }, { status: 400 });
   if (hasEffort && !isEffort(fields.effort)) return refuse(`Effort must be one of: ${EFFORT_LEVELS.join(", ")}.`);
   const folder = typeof fields.defaultDirectory === "string" ? fields.defaultDirectory.trim() : "";
@@ -468,6 +471,20 @@ export async function POST(request: Request) {
     const rolePlacementRefusal = hasRolePlacement ? await checkRolePlacementPatch(fields.rolePlacement) : null;
     if (rolePlacementRefusal) {
       return NextResponse.json({ error: rolePlacementRefusal, kind: "invalid" }, { status: 400 });
+    }
+    // What the setters below the machine write refuse from what is stored or on
+    // disk, asked before it as well: the local-only AI lock's providers, and the
+    // folder's own rules — except for a folder in the home not made yet, which
+    // its setter makes and checks then (setDefaultDirectory).
+    if (hasProviders || hasProvider) {
+      const allowed = providersUnderLock(await cloudAiLockOn());
+      const named = [...(hasProviders ? (fields.providers as CodingProvider[]) : []), ...(hasProvider && isCodingProvider(fields.provider) ? [fields.provider] : [])];
+      const locked = named.find((id) => !allowed.includes(id));
+      if (locked) return refuse(lockedProviderRefusal(locked));
+    }
+    if (hasDirectory && folder) {
+      const target = path.resolve(folder);
+      if (!(target.startsWith(path.resolve(os.homedir()) + path.sep) && !fs.existsSync(target))) await resolveWorkingDirectory({ directory: folder, asDefault: true });
     }
     // The family's availability BEFORE the write, read only on requests that
     // can actually move it. `ready` — not the raw switch — because `ready` is
