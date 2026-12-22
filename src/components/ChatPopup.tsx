@@ -3469,7 +3469,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           const owesStop = fallbackWatchRef.current.settle(signal.runId, answer)
           if (sessionKeyRef.current !== forKey) return
           const notice = modelFallbackNotice(answer, failureWordsRef.current)
-          if (notice) setMessages(prev => [...prev, { role: 'system', timestamp: Date.now(), ...notice }])
+          // Tagged with its run: the read that brings the resent turn's answer keeps it.
+          if (notice) setMessages(prev => [...prev, { role: 'system', timestamp: Date.now(), failedRun: signal.runId, ...notice }])
           else if (owesStop) setMessages(prev => [...prev, stoppedMarker()])
         })
     }
@@ -3885,7 +3886,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                 message: turnsRef.current.resendable(payload.runId),
               }).then((answer) => {
                 const line = describeChatSwap(answer, failureWordsRef.current)
-                if (line && sessionKeyRef.current === forKey) setMessages(prev => [...prev, { role: 'system', text: line, timestamp: Date.now(), variant: 'notice' }])
+                if (line && sessionKeyRef.current === forKey) setMessages(prev => [...prev, { role: 'system', text: line, timestamp: Date.now(), variant: 'notice', ...(typeof payload.runId === 'string' ? { failedRun: payload.runId } : {}) }])
               })
               // A model the provider no longer offers to this account — see ChatApp.
               const notOffered = fallbackWatchRef.current.fromChatError(settledError?.runId ?? payload.runId, failureContext, payload.errorMessage)
