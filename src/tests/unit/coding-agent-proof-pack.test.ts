@@ -9,7 +9,7 @@
  * coding-agent-finish-steps.test.ts uses; the finish-step plan is the one
  * thing substituted.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { execFileSync } from "child_process";
 import fs from "fs";
 import os from "os";
@@ -959,7 +959,7 @@ describe("a folder run's proof pack settings, bound to the project it started in
   const DETAILED_LINE = "  - Ok: passed";
   let projects: string;
   let home: string;
-  let logged: ReturnType<typeof vi.spyOn>;
+  let logged: MockInstance<typeof console.error>;
 
   /** The owner's settings: the project folder, the row of `alpha` (in it) and the row of `Projects` (the folder that holds it), each with a proof command and the detailed publish setting. */
   const settings = (folder: string): Record<string, unknown> => ({
@@ -981,13 +981,13 @@ describe("a folder run's proof pack settings, bound to the project it started in
     logged.mockRestore();
   });
 
-  /** A run in `alpha` that stays alive until `release()`: the owner can move the project folder meanwhile. */
-  async function liveRun(resume?: string): Promise<{ id: string; release: () => void }> {
-    const gate = path.join(base, `gate-${resume ?? "first"}`);
+  /** A run in `alpha` (or `directory`) that stays alive until `release()`: the owner can move the project folder meanwhile. */
+  async function liveRun(opts: { resume?: string; directory?: string } = {}): Promise<{ id: string; release: () => void }> {
+    const gate = path.join(base, `gate-${opts.resume ?? opts.directory ?? "first"}`);
     installHarness(`while [ ! -f "${gate}" ]; do sleep 0.05; done`);
-    const started = resume
-      ? await lib.startRun({ task: "again", resumeRunId: resume, source: "owner" })
-      : await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+    const started = opts.resume
+      ? await lib.startRun({ task: "again", resumeRunId: opts.resume, source: "owner" })
+      : await lib.startRun({ task: "build it", directory: opts.directory ?? "alpha", source: "owner" });
     return { id: started.id, release: () => fs.writeFileSync(gate, "go") };
   }
 
@@ -1025,7 +1025,7 @@ describe("a folder run's proof pack settings, bound to the project it started in
   it("runs its own project's command and publishes as its own project says while the project folder is where it started", async () => {
     writeConfig(settings(projects));
     const { id, release } = await liveRun();
-    expect(lib.getRun(id)?.folderProject).toBe("alpha");
+    expect(lib.getRun(id)?.folderProject).toBe(fs.realpathSync(path.join(projects, "alpha")));
     release();
     expect((await completePack(id)).custom).toMatchObject({ status: "present", command: PROOF_COMMAND, output: "proved here" });
     expect(fs.existsSync(path.join(evidenceDir(id), "proof-file-other.txt"))).toBe(false);
@@ -1048,7 +1048,7 @@ describe("a folder run's proof pack settings, bound to the project it started in
     expect(JSON.stringify(pack)).not.toContain("the other project");
     // Not the project it started in either: that one no longer holds its folder. Defaults, and the log says why.
     expect(await lib.proofProjectFor(lib.getRun(id)!)).toBeNull();
-    expect(loggedLines().some((line) => line.includes(id) && line.includes('project "alpha" no longer holds its folder'))).toBe(true);
+    expect(loggedLines().some((line) => line.includes(id) && line.includes('its project "alpha" no longer leads to the folder it started in'))).toBe(true);
   });
 
   it("publishes its pull request's block as the default summary, not as another project says, after the project folder moved", async () => {
@@ -1065,12 +1065,31 @@ describe("a folder run's proof pack settings, bound to the project it started in
     await vi.waitFor(() => expect(lib.runChainOpen(first.id)).toBe(false), { timeout: 30_000, interval: 50 });
     // The owner moves the project folder up, and continues the run: `Projects` is the first folder on its path now.
     writeConfig(settings(home));
-    const again = await liveRun(first.id);
-    expect(lib.getRun(again.id)?.folderProject).toBe("alpha");
+    const again = await liveRun({ resume: first.id });
+    expect(lib.getRun(again.id)?.folderProject).toBe(fs.realpathSync(path.join(projects, "alpha")));
     again.release();
     const pack = await completePack(again.id);
     expect(pack.custom).toMatchObject({ status: "not_applicable", reason: "the project set no proof command" });
     expect(fs.existsSync(path.join(evidenceDir(again.id), "proof-file-other.txt"))).toBe(false);
+  });
+
+  it("is not another project of the same name that the moved project folder leads to: a project called like the folder that holds it", async () => {
+    // `Projects` is a project of the project folder `Projects`; with the folder moved up to its parent, that name leads to the old project folder.
+    fs.mkdirSync(path.join(projects, "Projects"), { recursive: true });
+    const rows = { "folder:Projects": { command: OTHER_COMMAND, publish: "detailed" } };
+    writeConfig({ coding_agent_default_directory: projects, coding_agent_project_proof_pack: rows });
+    const first = await liveRun({ directory: "Projects" });
+    writeConfig({ coding_agent_default_directory: home, coding_agent_project_proof_pack: rows });
+    first.release();
+    const pack = await completePack(first.id);
+    expect(pack.custom).toMatchObject({ status: "not_applicable", reason: "the project set no proof command" });
+    expect(fs.existsSync(path.join(evidenceDir(first.id), "proof-file-other.txt"))).toBe(false);
+    expect(await lib.proofProjectFor(lib.getRun(first.id)!)).toBeNull();
+    // Where it started, the same project's own command runs.
+    writeConfig({ coding_agent_default_directory: projects, coding_agent_project_proof_pack: rows });
+    const own = await liveRun({ directory: "Projects" });
+    own.release();
+    expect((await completePack(own.id)).custom).toMatchObject({ status: "present", output: "the other project" });
   });
 
   it("gives a record from before the project was kept the default settings, and says why", async () => {

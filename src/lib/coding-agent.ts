@@ -1837,14 +1837,14 @@ export interface CodingRun {
   directory: string;
   projectId: string | null;
   /**
-   * The folder project the run started in: the first folder under the owner's
-   * project folder its directory sat in THEN, for a run in a folder rather than
-   * in a code project (`projectId` names that one). The project its proof pack
-   * settings belong to (`proofProjectFor`) — never found again from the path,
-   * which leads into another project once the owner has moved the project
-   * folder. A run that continues another keeps that one's. Absent: a code
-   * project's run, a run outside every project, and a record from before it
-   * was kept.
+   * The folder project the run started in: the path of the first folder under
+   * the owner's project folder its directory sat in THEN, for a run in a folder
+   * rather than in a code project (`projectId` names that one). The project its
+   * proof pack settings belong to (`proofProjectFor`) — never found again from
+   * the path, which leads into another project once the owner has moved the
+   * project folder. A run that continues another keeps that one's. Absent: a
+   * code project's run, a run outside every project, and a record from before
+   * it was kept.
    */
   folderProject?: string;
   source: CodingRunSource;
@@ -5638,7 +5638,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
       return typeof at === "number" && Number.isFinite(at) && at > 0 ? Math.floor(at) : 0;
     })(),
     leftover: raw.leftover === true,
-    ...(isProjectScope(raw.folderProject) ? { folderProject: raw.folderProject } : {}),
+    ...(typeof raw.folderProject === "string" && path.isAbsolute(raw.folderProject) ? { folderProject: raw.folderProject } : {}),
     ...(raw.proofPending === true ? { proofPending: true as const } : {}),
     ...(raw.pausedWithSecrets === true ? { pausedWithSecrets: true as const } : {}),
     commitError: typeof raw.commitError === "string" ? raw.commitError : null,
@@ -8525,22 +8525,29 @@ export function buildRunArgs(given: RunArgsOptions): string[] {
 export async function projectScopeFor(run: Pick<CodingRun, "projectId" | "directory">): Promise<string | null> {
   if (typeof run.projectId === "string" && run.projectId) return run.projectId;
   if (typeof run.directory !== "string" || !run.directory) return null;
+  const home = await folderProjectHome(run.directory);
+  return home ? path.basename(home) : null;
+}
+
+/** The folder project a directory sits in: the FIRST folder under the owner's project folder on its path, as that folder's path. Null when it sits in none. */
+async function folderProjectHome(directory: string): Promise<string | null> {
   const folders = await readProjectFolders();
   // Both spellings of the base, the way listProjects matches them: a run
   // records its folder symlink-resolved, and the owner's setting may not be.
   const realBase = await fs.promises.realpath(folders.base).catch(() => folders.base);
   for (const base of new Set([folders.base, realBase])) {
-    if (!run.directory.startsWith(base + path.sep)) continue;
-    const first = path.relative(base, run.directory).split(path.sep)[0];
+    if (!directory.startsWith(base + path.sep)) continue;
+    const first = path.relative(base, directory).split(path.sep)[0];
     // A dot-folder is state, not a project — the same cut listProjects makes.
-    if (first && !first.startsWith(".")) return first;
+    if (first && !first.startsWith(".")) return path.join(base, first);
   }
   return null;
 }
 
 /**
  * The folder project to record on a run being made (CodingRun.folderProject):
- * that of the run it continues, else the one `directory` sits in now. A run
+ * that of the run it continues, else the one `directory` sits in now — its
+ * folder's path, so that a project of the same NAME elsewhere is not it. A run
  * that continues another is not placed again from its path, which may lead into
  * another project by now. A code project is named by its `projectId`, and a
  * folder in no project has none: nothing is recorded for either.
@@ -8548,46 +8555,50 @@ export async function projectScopeFor(run: Pick<CodingRun, "projectId" | "direct
 export async function folderProjectFor(at: { projectId: string | null; directory: string }, continued: Pick<CodingRun, "folderProject"> | null): Promise<string | undefined> {
   if (at.projectId) return undefined;
   if (continued) return continued.folderProject;
-  const name = await projectScopeFor({ projectId: null, directory: at.directory }).catch(() => null);
-  return isProjectScope(name) ? name : undefined;
+  const home = await folderProjectHome(at.directory).catch(() => null);
+  return home && isProjectScope(path.basename(home)) ? home : undefined;
 }
 
 /**
  * WHICH project a run's proof pack settings are read under: the one it started
- * in — its code project's id, else its recorded folder project — with the kind
- * that names. A code project's id and a folder project's name can be the same
- * word, and the two must never share a proof command or what their pull
- * requests publish. `shared`: the other kind has that name too.
+ * in — its code project, else its recorded folder project — with the kind that
+ * names. A code project's id and a folder project's name can be the same word,
+ * and the two must never share a proof command or what their pull requests
+ * publish. `shared`: the other kind has that name too.
  *
  * Never found again from the run's path: with the owner's project folder moved
  * to an ancestor, the first folder on that path can be ANOTHER project, whose
  * command and publish choice are not the owner's choice for this run. A project
- * is the run's own only while it still holds the run's directory; a record
- * from before the project was kept, a run in no project and a project folder
- * moved since all answer null — the default settings: no proof command, the
- * default publish — and the log says which.
+ * is the run's own only while its name still leads, under the owner's project
+ * folder now, to the very folder it started in, and that folder holds the
+ * run's directory. A record from before the project was kept, a run in no
+ * project and a project folder moved since all answer null — the default
+ * settings: no proof command, the default publish — and the log says which.
  */
 export async function proofProjectFor(run: Pick<CodingRun, "projectId" | "directory" | "folderProject"> & { id?: string }): Promise<ProofProject | null> {
   const kind = typeof run.projectId === "string" && run.projectId ? "codeProject" : "folder";
-  const name = kind === "codeProject" ? run.projectId : run.folderProject;
+  const home = kind === "codeProject" ? projectPath(run.projectId as string) : run.folderProject;
+  const name = home ? path.basename(home) : "";
   const who = run.id ?? "a run";
-  if (!name) {
+  if (!home || !path.isAbsolute(home) || !isProjectScope(name)) {
     console.error(`[coding-agent] ${who}: no project was recorded when it started (a record from before, or a folder outside every project), so its proof pack uses the default settings`);
     return null;
   }
-  if (!(await projectHolds(kind, name, run.directory))) {
-    console.error(`[coding-agent] ${who}: its project "${name}" no longer holds its folder (the project folder moved?), so its proof pack uses the default settings`);
+  if (!(await projectHolds(kind, name, home, run.directory))) {
+    console.error(`[coding-agent] ${who}: its project "${name}" no longer leads to the folder it started in (the project folder moved?), so its proof pack uses the default settings`);
     return null;
   }
   return proofProjectNamed(kind, name);
 }
 
-/** Does the project, where it is now, hold `directory` — as its folder or inside it? Both spellings of the path, as projectScopeFor reads them. */
-async function projectHolds(kind: ProofProject["kind"], name: string, directory: string): Promise<boolean> {
+/** Does the project's name still lead to its `home`, under the owner's project folder as it is now, and does that folder hold `directory`? Both spellings of each path, as projectScopeFor reads them. */
+async function projectHolds(kind: ProofProject["kind"], name: string, home: string, directory: string): Promise<boolean> {
   if (typeof directory !== "string" || !directory) return false;
-  const home = kind === "codeProject" ? projectPath(name) : path.join(await getDefaultDirectory(), name);
+  const there = kind === "codeProject" ? home : path.join(await getDefaultDirectory(), name);
+  const real = (p: string) => fs.promises.realpath(p).catch(() => path.resolve(p));
+  const [realHome, realThere] = [await real(home), await real(there)];
+  if (path.resolve(home) !== path.resolve(there) && realHome !== realThere) return false;
   const dir = path.resolve(directory);
-  const realHome = await fs.promises.realpath(home).catch(() => home);
   return [path.resolve(home), realHome].some((root) => dir === root || dir.startsWith(root + path.sep));
 }
 

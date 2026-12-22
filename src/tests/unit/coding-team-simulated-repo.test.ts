@@ -475,7 +475,7 @@ describe("D3: the reviewer gate and the team's pull request", () => {
 
   it("keeps the project the team started in on its board, and reads the settings its proof blocks are published under from that, not from where its folder is by then (CodeRabbit review 6455603284)", async () => {
     runner.getAutoPr.mockResolvedValue(true);
-    runner.folderProjectFor.mockResolvedValue("skyhub");
+    runner.folderProjectFor.mockResolvedValue(repo);
     script = {
       "planner#1": plan(PLAN),
       "t1#1": { summary: "↑ flies forward", writes: { "src/keyboard.js": "export const up = 1;\n" } },
@@ -484,8 +484,8 @@ describe("D3: the reviewer gate and the team's pull request", () => {
     const done = await finished((await team.startTeam({ goal: "Fix ↑ on the keyboard", source: "agent" })).id);
     expect(done.status).toBe("done");
     expect(runner.folderProjectFor).toHaveBeenCalledWith({ projectId: null, directory: repo }, null);
-    expect(done.folderProject).toBe("skyhub");
-    expect(runner.proofProjectFor).toHaveBeenCalledWith(expect.objectContaining({ id: done.id, projectId: null, directory: repo, folderProject: "skyhub" }));
+    expect(done.folderProject).toBe(repo);
+    expect(runner.proofProjectFor).toHaveBeenCalledWith(expect.objectContaining({ id: done.id, projectId: null, directory: repo, folderProject: repo }));
   });
 });
 

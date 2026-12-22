@@ -29,7 +29,6 @@ import type { CiFailure } from "@/lib/coding-ci";
 import { emptyTokenBreakdown, readTokenBreakdown, type TokenBreakdown } from "@/lib/coding-agent";
 import { isOfferedEffort, type CodingEffort } from "@/lib/coding-effort";
 import { isChatOriginKey } from "@/lib/chat-tabs";
-import { isProjectScope } from "@/lib/project-mcp-servers";
 import { clampFixRounds, fixCapStop, parseFixCapStop, type FixCapStop, type FixRoundSource } from "@/lib/coding-fix-rounds";
 import { CODING_PROVIDERS, isCodingProvider, type CodingProvider } from "@/lib/coding-provider";
 import { isSettledTeamStatus, type TeamStatus } from "@/lib/coding-team-status";
@@ -496,7 +495,7 @@ export interface TeamBoard {
   goal: string;
   projectId: string | null;
   directory: string;
-  /** The folder project the team started in, as CodingRun.folderProject says it for a run: what its pull request's proof blocks are published under. Absent for a code project, a folder in no project, and a board from before. */
+  /** The folder project the team started in, as CodingRun.folderProject says it for a run (its folder's path): what its pull request's proof blocks are published under. Absent for a code project, a folder in no project, and a board from before. */
   folderProject?: string;
   /**
    * The project folder, on a team that works in a copy of its own: started
@@ -766,7 +765,7 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     goal: b.goal,
     projectId: typeof b.projectId === "string" ? b.projectId : null,
     directory: b.directory,
-    ...(isProjectScope(b.folderProject) ? { folderProject: b.folderProject } : {}),
+    ...(typeof b.folderProject === "string" && path.isAbsolute(b.folderProject) ? { folderProject: b.folderProject } : {}),
     ...(typeof b.copyOf === "string" ? { copyOf: b.copyOf } : {}),
     source: b.source === "agent" ? "agent" : "owner",
     ...(isChatOriginKey(b.originSessionKey) ? { originSessionKey: b.originSessionKey } : {}),
