@@ -22,7 +22,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
-import { readFirstTurn } from "@/tests/helpers/fake-harness";
+import { decodeHarnessStdin, readFirstTurn } from "@/tests/helpers/fake-harness";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -790,6 +790,25 @@ describe("a run on a coding machine (TASK-3655)", () => {
     const told = fs.readFileSync(path.join(base, "remote-args"), "utf-8");
     expect(told).toContain("THIS RUN IS ON A CODING MACHINE");
     expect(told).not.toContain("/fonts/app-styles/");
+  });
+
+  it("is never named the box's evidence or inputs folder, in its first turn or the turn that moves it to another account", async () => {
+    installRemote(["limit", "ok"]);
+    makeProject("site");
+    await twoAccounts();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic", team, machine: MACHINE });
+    expect((await settled(started.id)).status).toBe("completed");
+    const turns = fs.readFileSync(path.join(base, "turns"), "utf-8").trim().split("\n").map(decodeHarnessStdin);
+    expect(turns).toHaveLength(2);
+    expect(turns[0]).toMatch(/^build\n\n\[ClawBox harness: this folder contains: /);
+    expect(turns[1]).toMatch(/moved the run to another Anthropic account/);
+    const evidence = (await import("@/lib/coding-agent-artifacts")).artifactsDir(started.id);
+    const inputs = (await import("@/lib/coding-run-inputs")).runInputsDir(started.id);
+    for (const turn of turns) {
+      expect(turn).not.toContain(evidence);
+      expect(turn).not.toContain(inputs);
+      expect(turn).not.toMatch(/evidence folder|files were given/);
+    }
   });
 
   it.each([

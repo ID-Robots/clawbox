@@ -14904,7 +14904,12 @@ function accountSwitchContinuation(run: CodingRun, why: AccountTrouble["kind"] =
       : "the Anthropic account this run was using reached its usage limit";
   return `Your previous turn was cut off because ${cause}.`
     + " ClawBox has moved the run to another Anthropic account; the session, the folder, the branch and everything you have done are unchanged."
-    + ` Continue the task exactly where the transcript leaves off — do not start over and do not repeat work that is already done. Your evidence folder is ${artifactsDir(run.id)}.`;
+    + ` Continue the task exactly where the transcript leaves off — do not start over and do not repeat work that is already done.${evidenceNote(run)}`;
+}
+
+/** A continuation's sentence naming the run's evidence folder; none for a run on a coding machine, which has none (REMOTE_RUN_BRIEF). */
+function evidenceNote(run: Pick<CodingRun, "id" | "machine">, lead = " "): string {
+  return run.machine ? "" : `${lead}Your evidence folder is ${artifactsDir(run.id)}.`;
 }
 
 /**
@@ -15619,7 +15624,7 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     }
     runContextReply.set(run.id, maxReplyTokens);
     try {
-      spawnOrSettle(run, run.sessionId, state.tools, state.settings, contextRecoveryContinuation(artifactsDir(run.id)), true);
+      spawnOrSettle(run, run.sessionId, state.tools, state.settings, contextRecoveryContinuation(run.machine ? null : artifactsDir(run.id)), true);
       // A model has answered this run — a million tokens of it — so the
       // harness-fault verdict must judge the carry-on with the stretch before
       // it, as it does the transient retry's (TASK-1320): a refusal before the
@@ -16585,10 +16590,11 @@ function spawnRun(
   // file names up front opens them rather than globbing for them. Said even
   // when nothing was staged, because "you were given nothing" is what stops a
   // run hunting for a picture the assistant only meant to generate.
-  const inputsNote = runInputsNote(run);
+  // A run on a machine has neither folder (REMOTE_RUN_BRIEF): neither is named to it.
+  const inputsNote = remote ? "" : runInputsNote(run);
   const firstTurn = onMachine(stdinText ?? (resumeSessionId
-    ? `${run.task}\n\n[ClawBox harness: this continuation is a NEW run. Its evidence folder is ${artifactsDir(run.id)} — save screenshots and report.md there, not in any previous run's folder. ${inputsNote}]`
-    : `${run.task}\n\n[ClawBox harness: ${folderListing(run.directory)} ${multiFolderNote(run)}${inputsNote}]`));
+    ? `${run.task}\n\n[ClawBox harness: this continuation is a NEW run.${remote ? "" : ` Its evidence folder is ${artifactsDir(run.id)} — save screenshots and report.md there, not in any previous run's folder. ${inputsNote}`}]`
+    : `${run.task}\n\n[ClawBox harness: ${`${folderListing(run.directory)} ${multiFolderNote(run)}${inputsNote}`.trimEnd()}]`));
   try {
     child.stdin?.on("error", () => {
       // EPIPE when the wrapper dies before reading the task; `exit` reports it.
@@ -18852,14 +18858,14 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     const continuation = !run.sessionId
       ? undefined
       : fix
-        ? `${fix.nudge}\n\nYour evidence folder is ${artifactsDir(run.id)}.`
+        ? `${fix.nudge}${evidenceNote(run, "\n\n")}`
       : failedOnChecks.length
-        ? `${acceptanceNudge(failedOnChecks)}\n\nThe owner resumed this run themselves. Your evidence folder is ${artifactsDir(run.id)}.`
+        ? `${acceptanceNudge(failedOnChecks)}\n\nThe owner resumed this run themselves.${evidenceNote(run)}`
       : missing && deliverable
-        ? `${completionNudge(deliverable, missing)}\n\nThe owner resumed this run themselves. Your evidence folder is ${artifactsDir(run.id)}.`
+        ? `${completionNudge(deliverable, missing)}\n\nThe owner resumed this run themselves.${evidenceNote(run)}`
         : automatic
-          ? `You were paused because every Anthropic account on this ClawBox had reached its usage limit. The limit has reset and you are resumed in the same session. Continue the task where the transcript leaves off; do not start over. Your evidence folder is ${artifactsDir(run.id)}.`
-          : `You were ${gaveUp ? "stopped short and have been resumed by the owner" : "paused by the owner and are now resumed"} in the same session. Continue the task where the transcript leaves off; do not start over. Your evidence folder is ${artifactsDir(run.id)}.`;
+          ? `You were paused because every Anthropic account on this ClawBox had reached its usage limit. The limit has reset and you are resumed in the same session. Continue the task where the transcript leaves off; do not start over.${evidenceNote(run)}`
+          : `You were ${gaveUp ? "stopped short and have been resumed by the owner" : "paused by the owner and are now resumed"} in the same session. Continue the task where the transcript leaves off; do not start over.${evidenceNote(run)}`;
     spawnOrSettle(run, run.sessionId, tools, { effort: run.effort, maxTurns: run.maxTurns }, continuation);
     return cloneRun(run);
   } finally {
