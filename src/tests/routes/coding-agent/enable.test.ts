@@ -7,6 +7,9 @@
  * way email/pending does. A valid bearer and no credential get the identical
  * 403, so the answer leaks nothing about which one was tried.
  */
+import fs from "fs";
+import os from "os";
+import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSessionCookie } from "@/lib/auth";
 import { saveEnv } from "@/tests/helpers/env";
@@ -818,6 +821,30 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
     expect((await locked.json()).kind).toBe("invalid");
     expect(configSetMany).not.toHaveBeenCalled();
     expect(configSet).not.toHaveBeenCalled();
+  });
+
+  it("leaves Remote machines off when the folder named is a missing one in the home under a credential folder: nothing is written or made, and a valid missing one still is", async () => {
+    const restoreHome = saveEnv("HOME");
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "cbx-3655-home-"));
+    try {
+      process.env.HOME = home;
+      fs.mkdirSync(path.join(home, ".ssh"));
+      vi.mocked(configGet).mockImplementation(async (key: string) => (key === "clawai_plan_tier" ? "flash" : undefined));
+      const refused = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, defaultDirectory: path.join(home, ".ssh", "work") } }));
+      expect(refused.status).toBe(400);
+      expect((await refused.json()).kind).toBe("invalid");
+      expect(configSetMany).not.toHaveBeenCalled();
+      expect(configSet).not.toHaveBeenCalled();
+      expect(fs.existsSync(path.join(home, ".ssh", "work"))).toBe(false);
+      // A missing folder the rules allow is made, and Remote machines go on with it.
+      const made = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, defaultDirectory: path.join(home, "Projects", "new") } }));
+      expect(made.status).toBe(200);
+      expect(fs.statSync(path.join(home, "Projects", "new")).isDirectory()).toBe(true);
+      expect(configSetMany).toHaveBeenCalledWith(expect.objectContaining({ coding_agent_machines_enabled: true }));
+    } finally {
+      restoreHome();
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 
   it("refuses a Remote machines switch that is not true or false, before any setting in the same body is written", async () => {

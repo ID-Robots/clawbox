@@ -3294,6 +3294,37 @@ async function existingAncestorInside(target: string, home: string): Promise<boo
   }
 }
 
+/**
+ * A folder in the home that is not there yet, judged by resolveWorkingDirectory's
+ * credential rules BEFORE anything is made: as the folder it would be once made
+ * (the real path of the nearest ancestor that exists, then the missing rest).
+ * Throws the same refusal; a folder that exists, or one outside the home, is
+ * left to resolveWorkingDirectory.
+ */
+export async function refuseProtectedNewFolder(directory: string): Promise<void> {
+  const target = path.resolve(directory);
+  const home = path.resolve(homeDir());
+  if (!target.startsWith(home + path.sep) || fs.existsSync(target)) return;
+  const realHome = await fs.promises.realpath(home).catch(() => home);
+  const rest: string[] = [];
+  let probe = target;
+  let real: string | null = null;
+  while (real === null) {
+    try {
+      real = await fs.promises.realpath(probe);
+    } catch {
+      const parent = path.dirname(probe);
+      if (parent === probe) return;
+      rest.unshift(path.basename(probe));
+      probe = parent;
+    }
+  }
+  const made = path.join(real, ...rest);
+  if (isProtectedFilePath(made) || DENIED_HOME_SUBTREES.some((sub) => isInside(made, path.join(realHome, sub)))) {
+    throw new CodingAgentError("invalid", "That folder holds credentials or ClawBox's own state and cannot be a working folder.");
+  }
+}
+
 /** The owner's project folder: the one they chose, else ~/Projects. Never null. */
 export async function getDefaultDirectory(): Promise<string> {
   return defaultDirectoryFrom(await configGet(CODING_AGENT_DIR_CONFIG_KEY));
@@ -3341,6 +3372,8 @@ export async function setDefaultDirectory(directory: string | null): Promise<str
   // fresh box does not have, and "that folder does not exist" is a strange
   // thing to tell someone who just accepted the folder the device proposed.
   // Fenced to the owner's home: outside it, a missing folder is still an error.
+  // One the rules below would refuse is never made at all.
+  await refuseProtectedNewFolder(directory.trim());
   await ensureDirectoryInsideHome(directory.trim());
   const { directory: resolved } = await resolveWorkingDirectory({ directory, asDefault: true });
   await configSet(CODING_AGENT_DIR_CONFIG_KEY, resolved);

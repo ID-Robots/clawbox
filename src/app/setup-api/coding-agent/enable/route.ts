@@ -35,6 +35,7 @@ import {
   setRoleModels,
   getMachinesEnabled,
   resolveWorkingDirectory,
+  refuseProtectedNewFolder,
   setMachineSettings,
   setSetupComplete,
   setTeamDynamic,
@@ -474,8 +475,9 @@ export async function POST(request: Request) {
     }
     // What the setters below the machine write refuse from what is stored or on
     // disk, asked before it as well: the local-only AI lock's providers, and the
-    // folder's own rules — except for a folder in the home not made yet, which
-    // its setter makes and checks then (setDefaultDirectory).
+    // folder's own rules — for a folder in the home not made yet, the credential
+    // rules on the folder it would be; its setter makes and checks it then
+    // (setDefaultDirectory).
     if (hasProviders || hasProvider) {
       const allowed = providersUnderLock(await cloudAiLockOn());
       const named = [...(hasProviders ? (fields.providers as CodingProvider[]) : []), ...(hasProvider && isCodingProvider(fields.provider) ? [fields.provider] : [])];
@@ -485,6 +487,7 @@ export async function POST(request: Request) {
     if (hasDirectory && folder) {
       const target = path.resolve(folder);
       if (!(target.startsWith(path.resolve(os.homedir()) + path.sep) && !fs.existsSync(target))) await resolveWorkingDirectory({ directory: folder, asDefault: true });
+      else await refuseProtectedNewFolder(folder);
     }
     // The family's availability BEFORE the write, read only on requests that
     // can actually move it. `ready` — not the raw switch — because `ready` is
