@@ -6868,6 +6868,21 @@ function settleLostRun(run: CodingRun, tools: SpawnTools, readable: boolean): vo
   finishRun(run, state, null);
 }
 
+/** Every name a run's record says it held: this turn's, and an earlier turn's kept on it (prepareRunSecrets). */
+const heldNamesOf = (of: CodingRun): string[] => [...new Set([...of.secretNames, ...Object.keys(of.secretScopes ?? {})])];
+
+/** What the store gives back of the values a run held, by the names and scopes on its record (readRunSecretsBack). Never throws. */
+async function readSecretsBackOf(of: CodingRun): Promise<RunSecretsReadBack> {
+  const names = heldNamesOf(of);
+  try {
+    if (names.length === 0) return { env: {}, scopes: {}, expiresAt: {}, missing: [] };
+    return await readRunSecretsBack({ project: await projectScopeFor(of), scopes: of.secretScopes, runId: of.id, names, since: of.secretsResolvedAt ?? of.startedAt });
+  } catch {
+    // Not knowing its scope is not knowing which value it holds.
+    return { env: {}, scopes: {}, expiresAt: {}, missing: names };
+  }
+}
+
 /**
  * Put back what a run this server takes over from the last one was handed,
  * before a line of its log is read (TASK-3663). Its values, its redaction
@@ -6888,21 +6903,10 @@ function settleLostRun(run: CodingRun, tools: SpawnTools, readable: boolean): vo
  * builder of a checker whose record is gone. Fails closed. Never throws.
  */
 async function restoreSecretsAfterRestart(run: CodingRun): Promise<boolean> {
-  const readBack = async (of: CodingRun): Promise<RunSecretsReadBack> => {
-    // An earlier turn's names on the record too (prepareRunSecrets): missing.
-    const names = [...new Set([...of.secretNames, ...Object.keys(of.secretScopes ?? {})])];
-    try {
-      if (names.length === 0) return { env: {}, scopes: {}, expiresAt: {}, missing: [] };
-      return await readRunSecretsBack({ project: await projectScopeFor(of), scopes: of.secretScopes, runId: of.id, names, since: of.secretsResolvedAt ?? of.startedAt });
-    } catch {
-      // Not knowing its scope is not knowing which value it holds.
-      return { env: {}, scopes: {}, expiresAt: {}, missing: names };
-    }
-  };
-  const own = await readBack(run);
+  const own = await readSecretsBackOf(run);
   const missing = [...own.missing];
   const origin = typeof run.acceptanceOf === "string" ? loadRuns().find((r) => r.id === run.acceptanceOf) : undefined;
-  const builder = origin ? await readBack(origin) : null;
+  const builder = origin ? await readSecretsBackOf(origin) : null;
   if (typeof run.acceptanceOf === "string") missing.push(...(builder ? builder.missing : [`(its builder ${run.acceptanceOf})`]));
   if (missing.length > 0) {
     // Nothing is armed for a run nothing more is read of.
@@ -8677,6 +8681,39 @@ function auditUnstartedSpawn(runId: string): void {
 }
 
 /**
+ * A run PAUSED before a web server restart, resumed after it (TASK-3663): the
+ * values its redaction table holds beside its own — its builder's, for a
+ * checker, and a builder's own earlier turns' — lived in the last server's
+ * memory (acceptanceScrub), and a resume armed from nothing prints them in
+ * plain text. Put back here, from the store (readSecretsBackOf), when this
+ * server holds none of them:
+ *  - an acceptance checker: every name its builder's record holds;
+ *  - a builder held to acceptance checks (its draft round too): the names of
+ *    its earlier turns this resume does not hand it again (`handed`). What is
+ *    handed again is in its table, a one-run copy it still holds included.
+ * Answers the names that cannot be had back for certain (a one-run secret, one
+ * changed or removed since, a checker's builder whose record is gone): then
+ * nothing is put back, so a later try asks again. Only for a PAUSED run, and
+ * only for the names this server does not keep: the run it paused itself
+ * keeps them all (the settle of its pause sets them), so a resume with no
+ * restart in between reads nothing, whatever the store says now.
+ */
+async function keepSecretsAfterRestart(run: CodingRun, handed: Readonly<Record<string, string>>): Promise<string[]> {
+  if (run.status !== "paused") return [];
+  const of = typeof run.acceptanceOf === "string" ? run.acceptanceOf : null;
+  const builder = of ? loadRuns().find((r) => r.id === of) : run.acceptance && run.acceptanceOf === null ? run : undefined;
+  if (!builder) return of && !acceptanceScrub.has(of) ? [`(its builder ${of})`] : [];
+  const held = acceptanceScrub.get(builder.id) ?? [];
+  const lacking = heldNamesOf(builder).filter((n) => !held.some((s) => s.name === n) && (of !== null || !(n in handed)));
+  if (lacking.length === 0) return [];
+  const back = await readSecretsBackOf(builder);
+  const missing = back.missing.filter((n) => lacking.includes(n));
+  if (missing.length > 0) return missing;
+  acceptanceScrub.set(builder.id, [...held, ...lacking.filter((n) => n in back.env).map((name) => ({ name, value: back.env[name] }))]);
+  return [];
+}
+
+/**
  * Work out what this run may have, put it where the spawn can reach it, and
  * arm the redaction table for everything the run will say.
  *
@@ -8697,6 +8734,14 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   // hands the run (secretsResolvedAt).
   const resolvedAt = Date.now() - 1;
   const resolved = await resolveSecretsForRun({ project, runId: run.id });
+  // Before anything is armed: a resume that cannot keep what the run or its
+  // builder held out of its record is refused, the run left paused as it was —
+  // what this resolve claimed goes back, as for a resume the lock refuses.
+  const lost = await keepSecretsAfterRestart(run, resolved.env);
+  if (lost.length > 0) {
+    trackSettleWork(releaseRunSecretNames(run.id, resolved.claimed));
+    throw new CodingAgentError("invalid", `Not resumed: the box no longer keeps what hides the secret values this run or its builder held (${lost.join(", ")}), as after a web server restart, and they cannot be read back for certain (a one-run secret, or one changed or removed since), so what it prints could reach its record in plain text. It stays paused; Stop ends ${typeof run.acceptanceOf === "string" ? "the check" : "the run"}.`);
+  }
   runSecretEnv.set(run.id, resolved.env);
   runSecretScopes.set(run.id, resolved.scopes);
   runSecretExpiry.set(run.id, resolved.expiresAt);

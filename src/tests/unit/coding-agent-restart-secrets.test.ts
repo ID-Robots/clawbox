@@ -1006,3 +1006,144 @@ describe("a web server restart under a live checker", () => {
     expect(await kept(started.id)).not.toContain(STORED);
   });
 });
+
+describe("a web server restart over a run already paused", () => {
+  /** A checker whose builder held DEPLOY_TOKEN, injection switched off before the checker started, paused after its session opened. */
+  async function checkerPausedBeforeRestart(): Promise<{ builderId: string; checkerId: string; left: { runs: DiskRun[]; secrets: string } }> {
+    await withSecrets(false);
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), result("Done.")]));
+    hold("builder", 1);
+    hold("checker", 1);
+    const wait = fs.readFileSync(path.join(base, "checker-1.sh"), "utf-8");
+    fs.writeFileSync(path.join(base, "checker-1.sh"), `printf '%s\\n' '${JSON.stringify(init("sess-checker-1"))}'\n${wait}`);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    // Off before the checker starts: it is handed nothing, so only its builder's kept values mask it.
+    await (await import("@/lib/project-secrets")).setInjectSecrets(false);
+    fs.writeFileSync(path.join(base, "release-builder-1"), "");
+    let checkerId = "";
+    await leftOnDisk(started.id, (r) => {
+      const a = r.acceptance as { state?: string; checkerRunId?: string | null } | null;
+      if (a?.state !== "checking" || !a.checkerRunId || turns("checker") !== 1) return false;
+      checkerId = a.checkerRunId;
+      return onDisk().some((c) => c.id === checkerId && c.status === "running" && c.sessionId === "sess-checker-1");
+    });
+    lib.pauseRun(checkerId);
+    await vi.waitFor(() => expect(lib.getRun(checkerId)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(checkerId, 20_000)).toBe(true);
+    return { builderId: started.id, checkerId, left: await leftOnDisk(checkerId, (r) => r.status === "paused") };
+  }
+
+  /** The restart: the runs file and the store as `left` has them (or `secrets` instead), the module's memory forgotten, the boot sweep. */
+  async function restartPaused(left: { runs: DiskRun[]; secrets: string }, id: string, secrets = left.secrets): Promise<void> {
+    await lib._resetCodingAgentStateForTests();
+    fs.writeFileSync(runsFile(), JSON.stringify(left.runs));
+    fs.writeFileSync(secretsFile(), secrets);
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(await lib.reconcileAfterRestart()).toBe(0);
+    expect(lib.getRun(id)?.status).toBe("paused");
+    // Its copy of the work, which a real restart leaves and this one's settle of the last server's run took.
+    fs.mkdirSync(lib.getRun(id)!.directory, { recursive: true });
+  }
+
+  it("masks a checker paused before the restart with its builder's values when it is resumed: its answer is masked in both records", async () => {
+    const { builderId, checkerId, left } = await checkerPausedBeforeRestart();
+    await restartPaused(left, checkerId);
+    // The resume opens with "You were paused…", not the checker's task: the harness counts it as its second builder turn.
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]));
+    await lib.resumeRun(checkerId);
+    const done = await settled(builderId);
+
+    expect(turns("builder")).toBe(2);
+    expect(done.acceptance?.state).toBe("passed");
+    expect(done.acceptance?.results.find((r) => r.id === "c1")?.evidence).toContain("<secret:DEPLOY_TOKEN>");
+    expect(await kept(checkerId)).not.toContain(STORED);
+    expect(await kept(builderId)).not.toContain(STORED);
+  });
+
+  it("refuses to resume a paused checker whose builder's value cannot be had back: it stays paused as it was, nothing is spawned and the value is nowhere", async () => {
+    const { builderId, checkerId, left } = await checkerPausedBeforeRestart();
+    // The store cannot be read by the next server.
+    await restartPaused(left, checkerId, "not json");
+    const before = JSON.stringify(lib.getRun(checkerId));
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]));
+    await expect(lib.resumeRun(checkerId)).rejects.toThrow(/DEPLOY_TOKEN.*Stop/s);
+
+    expect(lib.getRun(checkerId)?.status).toBe("paused");
+    expect(JSON.stringify(lib.getRun(checkerId))).toBe(before);
+    expect(turns("builder")).toBe(1);
+    expect(turns("checker")).toBe(1);
+    expect(await kept(checkerId)).not.toContain(STORED);
+    expect(await kept(builderId)).not.toContain(STORED);
+    expect(fs.readFileSync(runsFile(), "utf-8")).not.toContain(STORED);
+  });
+
+  it("resumes a paused builder after a restart when this resume hands it all its values again, a one-run copy it still holds included", async () => {
+    await withSecrets(true);
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await leftOnDisk(started.id, (r) => r.status === "running" && r.sessionId === "sess-builder" && (r.secretNames as string[]).includes("ONE_RUN_TOKEN") && turns("builder") === 1);
+    lib.pauseRun(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(started.id, 20_000)).toBe(true);
+    const left = await leftOnDisk(started.id, (r) => r.status === "paused");
+
+    await restartPaused(left, started.id);
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), said(`token.txt holds ${ONE_RUN} and ${STORED}`), result("Done.")]));
+    await lib.resumeRun(started.id);
+    await settled(started.id);
+
+    expect(turns("builder")).toBe(2);
+    expect(await kept(started.id)).toContain("<secret:ONE_RUN_TOKEN>");
+    expect(await kept(started.id)).not.toContain(ONE_RUN);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
+  it("resumes a paused builder with no restart in between as before: a value it held and is not handed again stays masked, and nothing is refused", async () => {
+    await withSecrets(false);
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await leftOnDisk(started.id, (r) => r.status === "running" && r.sessionId === "sess-builder" && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    lib.pauseRun(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(started.id, 20_000)).toBe(true);
+    // Un-ticked in the pause: it cannot be read back, and need not be — this server still keeps it.
+    await (await import("@/lib/project-secrets")).setSecretInject({ name: "DEPLOY_TOKEN", scope: "site", inject: false });
+
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), said(`token.txt holds ${STORED}`), result(`Done; token.txt holds ${STORED}.`)]));
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]));
+    await lib.resumeRun(started.id);
+    const done = await settled(started.id);
+
+    expect(turns("builder")).toBe(2);
+    expect(turns("checker")).toBe(1);
+    expect(await kept(started.id)).not.toContain(STORED);
+    expect(await kept(done.acceptance!.checkerRunId!)).not.toContain(STORED);
+  });
+
+  it("masks what a builder held before its pause when it is resumed after a restart and is not handed it again: its turn and its checker's answer are masked", async () => {
+    await withSecrets(false);
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await leftOnDisk(started.id, (r) => r.status === "running" && r.sessionId === "sess-builder" && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    // Off in the pause: the resumed turn is handed nothing, so only the kept values mask it.
+    await (await import("@/lib/project-secrets")).setInjectSecrets(false);
+    lib.pauseRun(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(started.id, 20_000)).toBe(true);
+    const left = await leftOnDisk(started.id, (r) => r.status === "paused");
+
+    await restartPaused(left, started.id);
+    fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), said(`token.txt holds ${STORED}`), result(`Done; token.txt holds ${STORED}.`)]));
+    fs.writeFileSync(path.join(base, "checker-1.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]));
+    await lib.resumeRun(started.id);
+    const done = await settled(started.id);
+
+    expect(turns("builder")).toBe(2);
+    expect(turns("checker")).toBe(1);
+    expect(await kept(started.id)).not.toContain(STORED);
+    expect(await kept(done.acceptance!.checkerRunId!)).not.toContain(STORED);
+  });
+});
