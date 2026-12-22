@@ -469,6 +469,8 @@ async function settleTurn(
   served: { model?: string; provider?: string } = {},
   /** When this turn began (`LiveTurn.startedAt`): the files its reply names are a member's only if written since. */
   turnStartedAt: number | null = null,
+  /** An agent role's profile home (TASK-3711): the pictures it draws are in that profile's image cache. */
+  roleHome?: string,
 ): Promise<TurnPayload> {
   // Which person's conversation this Hermes session now carries, so only
   // they may resume it (src/lib/chat-scope-server.ts).
@@ -501,7 +503,7 @@ async function settleTurn(
     // The SAME root the caption was judged against, so the two halves cannot
     // disagree about which tree is already servable.
     servableRoot,
-    { cacheOnly: memberTurn },
+    { cacheOnly: memberTurn, profileHome: roleHome },
   );
   // A picture the AGENT drew, said the way every other picture in this chat is
   // said. Hermes has no `MEDIA:` convention of its own — the backend saves the
@@ -887,11 +889,12 @@ function streamTurn(
   requestNamedProvider: boolean,
   live: LiveTurn,
   listening: LiveTurnListenerOptions,
+  roleHome?: string,
 ): Response {
   // Attach BEFORE the run starts, so the response hears the first frame live
   // rather than out of the replay. Either would be correct; this is cheaper.
   const response = liveTurnResponse((listener) => live.attach(listener), listening);
-  runStreamedTurn(turn, fallbackSessionId, sessionKey, requestNamedProvider, live).catch((err) => {
+  runStreamedTurn(turn, fallbackSessionId, sessionKey, requestNamedProvider, live, roleHome).catch((err) => {
     // Nobody awaits the turn any more, so nothing above may escape as an
     // unhandled rejection — a transcript write failing on the error path is
     // the one way left to get here. The turn has ended either way.
@@ -917,13 +920,14 @@ async function settledTurnResponse(
   requestNamedProvider: boolean,
   live: LiveTurn,
   listening: LiveTurnListenerOptions,
+  roleHome?: string,
 ): Promise<Response> {
   const ending: { frame: LiveTurnFrame | null } = { frame: null };
   const detach = live.attach((frame) => {
     if (frame && (frame.event === "done" || frame.event === "error" || frame.event === "stopped")) ending.frame = frame;
   });
   try {
-    await runStreamedTurn(turn, fallbackSessionId, sessionKey, requestNamedProvider, live);
+    await runStreamedTurn(turn, fallbackSessionId, sessionKey, requestNamedProvider, live, roleHome);
   } catch (err) {
     // The same last resort `streamTurn` has: a transcript write failing on the
     // error path. The turn has ended either way.
@@ -951,6 +955,7 @@ async function runStreamedTurn(
   sessionKey: string,
   requestNamedProvider: boolean,
   live: LiveTurn,
+  roleHome?: string,
 ): Promise<void> {
   const send = (event: string, data: unknown) => live.emit(event, data);
   const threaded = turn.sessionId || fallbackSessionId;
@@ -1057,6 +1062,7 @@ async function runStreamedTurn(
           final.reasoning,
           await servedPair(final, turn, threaded, usageBefore),
           live.startedAt,
+          roleHome,
         ),
       );
     }
@@ -1119,6 +1125,7 @@ async function runStreamedTurn(
             "",
             await servedPair(null, turn, threaded, usageBefore),
             live.startedAt,
+            roleHome,
           ),
         );
         return;
@@ -1951,8 +1958,8 @@ export async function POST(request: Request) {
       // A member's session, record and billing rows are in their own
       // profile's state.db (a role's in the role's): every read the turn makes opens that one.
       return withHermesStateHome(staff?.home ?? role?.home, () => (streamed
-        ? streamTurn(turn, rawSessionId, sessionKey, wantsProvider, live, listening)
-        : settledTurnResponse(turn, rawSessionId, sessionKey, wantsProvider, live, listening)));
+        ? streamTurn(turn, rawSessionId, sessionKey, wantsProvider, live, listening, role?.home)
+        : settledTurnResponse(turn, rawSessionId, sessionKey, wantsProvider, live, listening, role?.home)));
     };
     // ── The one retry ───────────────────────────────────────────────────────
     //
@@ -2064,7 +2071,7 @@ export async function POST(request: Request) {
       // config.yaml's pairing, which is the same read the validation above makes
       // when it has a reason to: recorded too, because a blank under a reply the
       // box knows the model of is a false unknown, not modesty.
-      const answered = await withHermesStateHome(staff?.home ?? role?.home, () => settleTurn(threaded, sessionKey, text, "", cliServed, live.startedAt));
+      const answered = await withHermesStateHome(staff?.home ?? role?.home, () => settleTurn(threaded, sessionKey, text, "", cliServed, live.startedAt, role?.home));
       live.emit("done", answered);
       // The one-shot answer is held to the same rule as the stream: a session
       // that ran out while the CLI was answering is signed out rather than

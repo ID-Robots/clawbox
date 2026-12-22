@@ -43,6 +43,9 @@ vi.mock("@/lib/harness/hermes-turn-record", () => ({
 vi.mock("@/lib/harness/media-root", () => ({
   resolveInMediaRoot: vi.fn(async (p: string) => p),
   chatMediaRoot: vi.fn(async () => `/tmp/clawbox-role-media-${process.pid}`),
+  chatGeneratedImageDir: vi.fn(async () => `/tmp/clawbox-role-media-${process.pid}/chat-generated`),
+  GENERATED_IMAGE_RETENTION: { maxAgeMs: 1, maxBytes: 1 },
+  pruneMediaDir: vi.fn(async () => undefined),
 }));
 vi.mock("@/lib/hermes-model-options", () => ({
   getModelOptions: vi.fn(async () => null),
@@ -78,6 +81,7 @@ vi.mock("@/lib/agent-roles-server", async (importOriginal) => ({
 
 import { POST } from "@/app/setup-api/hermes/chat/route";
 import { ROLE_MARKER_FILE } from "@/lib/agent-roles-hermes";
+import { readHermesTurn } from "@/lib/harness/hermes-turn-record";
 
 let hermesRoot: string;
 let savedHome: string | undefined;
@@ -165,6 +169,32 @@ describe("an owner turn with agent=clawbox-role-<id>", () => {
     await POST(post({ message: "hello", agent: "clawbox-role-research" })).catch(() => undefined);
     expect(spawnMock).toHaveBeenCalled();
     expect((spawnMock.mock.calls[0][1] as string[]).slice(0, 2)).toEqual(["--profile=clawbox-role-research", "chat"]);
+  });
+
+  it("adopts a picture the role drew into its own profile's image cache", async () => {
+    // A box's layout: the Hermes home is ~/.hermes, which the browse root's guard refuses.
+    const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), "agent-roles-chat-home-"));
+    const savedUserHome = process.env.HOME;
+    fs.rmSync(hermesRoot, { recursive: true, force: true });
+    hermesRoot = path.join(fakeHome, ".hermes");
+    process.env.HOME = fakeHome;
+    process.env.HERMES_HOME = hermesRoot;
+    try {
+      installResearch();
+      const drawn = path.join(roleHome(), "cache", "images", "battery.png");
+      fs.mkdirSync(path.dirname(drawn), { recursive: true });
+      fs.writeFileSync(drawn, Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"));
+      vi.mocked(readHermesTurn).mockResolvedValueOnce({ text: "Here is the chart.", generatedImages: [drawn] });
+      const res = await POST(post({ message: "Draw the battery prices.", agent: "clawbox-role-research", sessionKey: "clawbox-role-research" }));
+      expect(res.status).toBe(200);
+      // Copied into the chat's media tree and said as the picture line the bubble lifts.
+      expect((await res.json()).text).toMatch(/\nMEDIA:\/tmp\/clawbox-role-media-\d+\/chat-generated\/agent-[\w-]+\.png$/);
+    } finally {
+      if (savedUserHome === undefined) delete process.env.HOME;
+      else process.env.HOME = savedUserHome;
+      fs.rmSync(fakeHome, { recursive: true, force: true });
+      fs.rmSync(`/tmp/clawbox-role-media-${process.pid}`, { recursive: true, force: true });
+    }
   });
 
   it("without an agent, the owner's turn is the owner's as before", async () => {
