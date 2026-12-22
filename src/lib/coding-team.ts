@@ -4915,15 +4915,21 @@ function teamPrBody(board: TeamBoard, taskMode: PrBodyTaskMode, proofs: readonly
   const tasks = board.tasks
     .filter((t) => t.status === "complete")
     .map((t) => `- ${t.task_id}${withTask ? `: ${firstLine(t.task_description, 160)}` : ""}${t.result ? ` — ${firstLine(t.result, 200)}` : ""}`);
-  return [
+  const lines = [
     ...(withTask ? [`Opened by ClawBox's coding team \`${board.id}\` for this goal:`, "", `> ${firstLine(board.goal, 600)}`] : [`Opened by ClawBox's coding team \`${board.id}\`.`]),
     "",
     "Tasks, each accepted:",
     ...tasks,
-    // The public part of each accepted task's run's proof pack, as the project publishes it.
-    ...proofs.flatMap((p) => ["", p]),
-  ].join("\n");
+  ];
+  // The public part of each accepted task's run's proof pack, as the project publishes it.
+  const body = [...lines, ...proofs.flatMap((p) => ["", p])].join("\n");
+  // Optional proof never costs the team its pull request: past the cap, one line says where the packs are.
+  if (body.length <= TEAM_PR_BODY_MAX_CHARS) return body;
+  return [...lines, "", "The accepted tasks' proof packs are left out: together they are too long for this description. Each is on its run's page in the Coding Agent app."].join("\n");
 }
+
+/** Where a team's pull request body stops taking proof blocks: GitHub refuses a body past 65,536 characters. */
+const TEAM_PR_BODY_MAX_CHARS = 60_000;
 
 /** The public part of the proof pack of each accepted task's run, ready for GitHub (publicProofSections). */
 async function teamProofSections(board: TeamBoard): Promise<string[]> {

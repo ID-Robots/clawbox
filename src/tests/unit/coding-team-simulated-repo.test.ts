@@ -78,6 +78,12 @@ vi.mock("@/lib/coding-pr", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-pr")>();
   return { ...actual, openPullRequest: github.openPullRequest, readPullRequest: github.readPullRequest, mergePullRequest: github.mergePullRequest, markPullRequestReady: github.markPullRequestReady };
 });
+// The public part of each accepted task's proof pack, as the team's pull request gets it: a test that needs one says so.
+const proofs = vi.hoisted(() => ({ sections: null as string[] | null }));
+vi.mock("@/lib/coding-proof-pack-run", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/coding-proof-pack-run")>();
+  return { ...actual, publicProofSections: async (...args: Parameters<typeof actual.publicProofSections>) => proofs.sections ?? actual.publicProofSections(...args) };
+});
 vi.mock("@/lib/coding-review", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-review")>();
   return { ...actual, pushBranch: github.pushBranch };
@@ -181,6 +187,7 @@ beforeEach(async () => {
   seq = 0;
   counts.clear();
   script = {};
+  proofs.sections = null;
   vi.resetModules();
   vi.clearAllMocks();
   runner.isCodingAgentEnabled.mockResolvedValue(true);
@@ -425,6 +432,36 @@ describe("D3: the reviewer gate and the team's pull request", () => {
     expect(body).not.toContain("private customer build");
     expect(body).not.toContain("Make ↑ fly forward");
     expect(body).toContain("- t1 — ↑ flies forward");
+  });
+
+  it("carries each block, and leaves them all out with a line saying so when together they would make the body too long for GitHub (CodeRabbit review 6453025852)", async () => {
+    const block = (n: number, size: number) => `<!-- clawbox:proof-pack -->\nProof pack of task ${n}: ${"x".repeat(size)}\n<!-- /clawbox:proof-pack -->`;
+    runner.getAutoPr.mockResolvedValue(true);
+    proofs.sections = [block(1, 100), block(2, 100)];
+    script = {
+      "planner#1": plan(PLAN),
+      "t1#1": { summary: "↑ flies forward", writes: { "src/keyboard.js": "export const up = 1;\n" } },
+      "t2#1": { summary: "spec updated", writes: { "spec/keyboard.spec.js": "expect(up).toBe(1);\n" } },
+    };
+    expect((await finished((await team.startTeam({ goal: "Fix ↑ on the keyboard", source: "agent" })).id)).status).toBe("done");
+    const small = String(github.openPullRequest.mock.calls[0][0].body);
+    expect(small).toContain(block(1, 100));
+    expect(small).toContain(block(2, 100));
+
+    github.openPullRequest.mockClear();
+    proofs.sections = [block(1, 40_000), block(2, 40_000)];
+    script = {
+      "planner#2": plan(PLAN),
+      "t1#2": { summary: "↑ flies forward", writes: { "src/keyboard.js": "export const up = 2;\n" } },
+      "t2#2": { summary: "spec updated", writes: { "spec/keyboard.spec.js": "expect(up).toBe(2);\n" } },
+    };
+    expect((await finished((await team.startTeam({ goal: "Fix ↑ on the keyboard", source: "agent" })).id)).status).toBe("done");
+    expect(github.openPullRequest).toHaveBeenCalledTimes(1);
+    const big = String(github.openPullRequest.mock.calls[0][0].body);
+    expect(big).not.toContain("clawbox:proof-pack");
+    expect(big).toContain("— ↑ flies forward");
+    expect(big).toContain("The accepted tasks' proof packs are left out: together they are too long for this description.");
+    expect(big.length).toBeLessThan(65_536);
   });
 });
 
