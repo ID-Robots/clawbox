@@ -6,7 +6,8 @@
  * month boundary; a straight-line forecast; a type that lost its price is
  * counted at the dearest, never as free; a ledger that cannot be read is
  * `capped`; the ledger is 0600 and one entry per start; the owner is told once
- * a month at 80%.
+ * a month at 80% — and the notice is kept until it was really shown (Telegram
+ * confirmed it, or the owner's desktop displayed and acknowledged it).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs";
@@ -16,7 +17,10 @@ import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
 import type { CloudLedgerEntry, CloudPrices } from "@/lib/coding-machines-budget";
 
-const notify = vi.hoisted(() => ({ announceCloudBudget: vi.fn(async (): Promise<boolean | undefined> => undefined) }));
+const notify = vi.hoisted(() => ({
+  announceCloudBudget: vi.fn(async (): Promise<boolean | undefined> => undefined),
+  buildCloudBudgetNotice: vi.fn((status: { level: string; month: string; spentEur: number }) => `${status.level} ${status.month} ${status.spentEur}`),
+}));
 vi.mock("@/lib/coding-agent-notify", () => notify);
 
 const T = (iso: string) => Date.parse(iso);
@@ -39,7 +43,8 @@ beforeEach(async () => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-cloud-budget-")));
   fs.mkdirSync(path.join(root, "data"), { recursive: true });
   process.env.CLAWBOX_ROOT = root;
-  notify.announceCloudBudget.mockClear();
+  notify.announceCloudBudget.mockReset();
+  notify.announceCloudBudget.mockImplementation(async () => undefined);
   vi.resetModules();
   lib = await import("@/lib/coding-machines-budget");
 });
@@ -290,5 +295,150 @@ describe("the 80% notice", () => {
     expect(await lib.announceCloudBudgetIfDue(T("2026-12-21T00:00:00Z"))).toBe(false);
     expect(await lib.announceCloudBudgetIfDue(T("2027-01-06T00:00:00Z"))).toBe(false);
     expect(notify.announceCloudBudget).toHaveBeenCalledTimes(2);
+  });
+
+  describe("kept until it was really shown", () => {
+    const DEC10 = T("2026-12-10T00:00:00Z");
+    /** EUR 170 of 200: past 80%. */
+    async function pastEighty() {
+      await lib.setCloudBudgetConfig({ capEur: 200, prices: { instanceHourEur: { "t3.large": 10 }, ebsGbMonthEur: 0 } });
+      await spend(17, "2026-12-01T00:00:00Z");
+    }
+    /** What a restart of the web server leaves: the files, not the process's memory. */
+    async function restart() {
+      (globalThis as Record<symbol, Map<string, unknown> | undefined>)[Symbol.for("clawbox.process-store")]?.clear();
+      vi.resetModules();
+      lib = await import("@/lib/coding-machines-budget");
+    }
+
+    it("with no Telegram and no desktop is still pending after 60 s and after a restart", async () => {
+      vi.useFakeTimers({ toFake: ["Date"], now: DEC10 });
+      try {
+        await pastEighty();
+        // No bot: nothing went out. The desktop's ring entry no longer counts as telling.
+        notify.announceCloudBudget.mockResolvedValue(false);
+        expect(await lib.announceCloudBudgetIfDue()).toBe(false);
+        const pending = { month: "2026-12", level: "warn", capEur: 200, message: "warn 2026-12 170" };
+        expect(await lib.pendingCloudBudgetNotice()).toEqual(pending);
+        // A minute is how long the ring kept it; the desktop was not open.
+        vi.setSystemTime(DEC10 + 61_000);
+        expect(await lib.pendingCloudBudgetNotice()).toEqual(pending);
+        await restart();
+        expect(await lib.pendingCloudBudgetNotice()).toEqual(pending);
+        // After the restart the sweep finds it still due, and Telegram is tried again.
+        vi.setSystemTime(DEC10 + 2 * 3_600_000);
+        notify.announceCloudBudget.mockResolvedValue(true);
+        expect(await lib.announceCloudBudgetIfDue()).toBe(true);
+        expect(await lib.pendingCloudBudgetNotice()).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("is shown once: the desktop's acknowledgement is what marks it, and no sweep raises it again", async () => {
+      await pastEighty();
+      notify.announceCloudBudget.mockResolvedValue(false);
+      // Sweeps, acquires and releases ask again and again: one notice, one Telegram try.
+      for (let i = 0; i < 4; i++) expect(await lib.announceCloudBudgetIfDue(DEC10 + i * 60_000)).toBe(false);
+      expect(notify.announceCloudBudget).toHaveBeenCalledTimes(1);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toEqual({ month: "2026-12", level: "warn", capEur: 200, message: "warn 2026-12 170" });
+      // Seeing it is not enough; the acknowledgement of THIS notice is.
+      expect(await lib.acknowledgeCloudBudgetNotice("2026-12", "capped", 200)).toBe(false);
+      expect(await lib.acknowledgeCloudBudgetNotice("2026-11", "warn", 200)).toBe(false);
+      expect(await lib.acknowledgeCloudBudgetNotice(undefined, "warn", 200)).toBe(false);
+      // Written again for another cap since, that one was not what the desktop showed.
+      expect(await lib.acknowledgeCloudBudgetNotice("2026-12", "warn", 180)).toBe(false);
+      expect(await lib.acknowledgeCloudBudgetNotice("2026-12", "warn", undefined)).toBe(false);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).not.toBeNull();
+      expect(await lib.acknowledgeCloudBudgetNotice("2026-12", "warn", 200)).toBe(true);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
+      // Asked again: nothing to show, nothing to acknowledge, nothing sent.
+      expect(await lib.acknowledgeCloudBudgetNotice("2026-12", "warn", 200)).toBe(false);
+      notify.announceCloudBudget.mockResolvedValue(true);
+      expect(await lib.announceCloudBudgetIfDue(DEC10 + 3 * 3_600_000)).toBe(false);
+      expect(await lib.announceCloudBudgetIfDue(DEC10 + 6 * 3_600_000)).toBe(false);
+      expect(notify.announceCloudBudget).toHaveBeenCalledTimes(1);
+      await restart();
+      expect(await lib.announceCloudBudgetIfDue(DEC10 + 9 * 3_600_000)).toBe(false);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
+      expect(notify.announceCloudBudget).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves nothing for the desktop once Telegram confirmed it", async () => {
+      await pastEighty();
+      notify.announceCloudBudget.mockResolvedValue(true);
+      expect(await lib.announceCloudBudgetIfDue(DEC10)).toBe(true);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
+      await restart();
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
+    });
+
+    it("becomes the cap's notice while it is pending, and an acknowledgement of the earlier words changes nothing", async () => {
+      await pastEighty();
+      notify.announceCloudBudget.mockResolvedValue(false);
+      await lib.announceCloudBudgetIfDue(DEC10);
+      await spend(3, "2026-12-05T00:00:00Z");
+      // Past the cap now, while nobody has seen the 80% one: one notice, now with the cap's words.
+      expect(await lib.announceCloudBudgetIfDue(DEC10 + 31 * 60_000)).toBe(false);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toEqual({ month: "2026-12", level: "capped", capEur: 200, message: "capped 2026-12 200" });
+      expect(await lib.acknowledgeCloudBudgetNotice("2026-12", "warn", 200)).toBe(false);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).not.toBeNull();
+      expect(await lib.acknowledgeCloudBudgetNotice("2026-12", "capped", 200)).toBe(true);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
+    });
+
+    it("is not marked shown by a Telegram message that told another cap", async () => {
+      await pastEighty();
+      let sent!: (delivered: boolean) => void;
+      notify.announceCloudBudget.mockImplementationOnce(() => new Promise<boolean>((resolve) => { sent = resolve; }));
+      const first = lib.announceCloudBudgetIfDue(DEC10);
+      await vi.waitFor(() => expect(notify.announceCloudBudget).toHaveBeenCalledTimes(1));
+      // The cap is lowered while the message that says EUR 200 is out; 170 is still past 80% of 180.
+      await lib.setCloudBudgetConfig({ capEur: 180 });
+      expect(await lib.announceCloudBudgetIfDue(DEC10)).toBe(false);
+      sent(true);
+      expect(await first).toBe(true);
+      // The owner read the notice of the old cap: the one for the cap in force is still to be shown.
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toEqual({ month: "2026-12", level: "warn", capEur: 180, message: "warn 2026-12 170" });
+      expect(await lib.acknowledgeCloudBudgetNotice("2026-12", "warn", 200)).toBe(false);
+      expect(await lib.acknowledgeCloudBudgetNotice("2026-12", "warn", 180)).toBe(true);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
+    });
+
+    it("starts clean in a new month and with a changed cap", async () => {
+      await pastEighty();
+      notify.announceCloudBudget.mockResolvedValue(false);
+      await lib.announceCloudBudgetIfDue(DEC10);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).not.toBeNull();
+      // A cap changed: the notice of the old one is not the owner's to see any more.
+      await lib.setCloudBudgetConfig({ capEur: 1000 });
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
+      // 80% of the new cap is a new notice, though the month is the same.
+      await spend(70, "2026-12-02T00:00:00Z");
+      expect(await lib.announceCloudBudgetIfDue(DEC10 + 31 * 60_000)).toBe(false);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toEqual({ month: "2026-12", level: "warn", capEur: 1000, message: "warn 2026-12 870" });
+      // A new month: December's was never seen and is gone; January's has its own.
+      expect(await lib.pendingCloudBudgetNotice(T("2027-01-02T00:00:00Z"))).toBeNull();
+      await spend(80, "2027-01-01T00:00:00Z");
+      expect(await lib.announceCloudBudgetIfDue(T("2027-01-05T00:00:00Z"))).toBe(false);
+      expect(await lib.pendingCloudBudgetNotice(T("2027-01-05T00:00:00Z"))).toEqual({ month: "2027-01", level: "warn", capEur: 1000, message: "warn 2027-01 800" });
+      expect(await lib.acknowledgeCloudBudgetNotice("2026-12", "warn", 200)).toBe(false);
+      expect(await lib.pendingCloudBudgetNotice(T("2027-01-05T00:00:00Z"))).not.toBeNull();
+    });
+
+    it("is never written for a spent-nothing cap of EUR 0, nor kept over a notice it cannot read", async () => {
+      await lib.setCloudBudgetConfig({ capEur: 0, prices: { instanceHourEur: { "t3.large": 10 }, ebsGbMonthEur: 0 } });
+      expect(await lib.announceCloudBudgetIfDue(DEC10)).toBe(false);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
+      expect(notify.announceCloudBudget).not.toHaveBeenCalled();
+      // Whatever else sits under the key is no notice: the due one is written over it.
+      const configPath = path.join(root, "data", "config.json");
+      fs.writeFileSync(configPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(configPath, "utf8")), coding_machines_cloud_notice: { month: "2026-12" } }));
+      await lib.setCloudBudgetConfig({ capEur: 200 });
+      await spend(17, "2026-12-01T00:00:00Z");
+      notify.announceCloudBudget.mockResolvedValue(false);
+      expect(await lib.announceCloudBudgetIfDue(DEC10)).toBe(false);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toEqual({ month: "2026-12", level: "warn", capEur: 200, message: "warn 2026-12 170" });
+    });
   });
 });

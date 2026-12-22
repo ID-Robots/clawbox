@@ -217,7 +217,10 @@ vi.mock("@/lib/project-secrets", () => ({
   },
 }));
 vi.mock("@/lib/portal-heartbeat", () => ({ getOrCreateDeviceId: async () => BOX }));
-const notify = vi.hoisted(() => ({ announceCloudBudget: vi.fn(async (): Promise<boolean | undefined> => undefined) }));
+const notify = vi.hoisted(() => ({
+  announceCloudBudget: vi.fn(async (): Promise<boolean | undefined> => undefined),
+  buildCloudBudgetNotice: vi.fn(() => "the cloud budget notice"),
+}));
 vi.mock("@/lib/coding-agent-notify", () => notify);
 
 // Assembled, so no source line has the shape of a real key.

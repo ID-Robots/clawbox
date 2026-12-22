@@ -5,6 +5,7 @@ import { useT } from "@/lib/i18n";
 import { notifyActionLabel, parseNotifyAction, type NotifyAction } from "@/lib/notify-action";
 import { dispatchOpenSettingsSection } from "@/lib/ui-events";
 import { NOTICE_AUTO_HIDE_MS } from "@/lib/use-auto-hide";
+import { setVisibleInterval } from "@/lib/visible-interval";
 
 /**
  * The desktop's toast surface.
@@ -35,6 +36,12 @@ import { NOTICE_AUTO_HIDE_MS } from "@/lib/use-auto-hide";
  * this list; it used to stand on its own in the bottom-right corner, over the
  * docked chat's composer and, on a phone, over the full-screen chat's input.
  * A toast arriving raises the column (`onArrive`), like any new bubble.
+ *
+ * The owner's desktop also asks the box for the cloud budget notice that
+ * nobody has shown yet (`budgetNotice`, TASK-3655): the ring's entry would be
+ * gone after a minute, so that notice is kept on the box instead, shown here
+ * as an ordinary toast the next time a desktop is open and visible, and
+ * acknowledged once shown.
  */
 
 export const TOAST_EVENT = "clawbox:toast";
@@ -51,6 +58,10 @@ const TOAST_MS = 8_000;
 const ACTIONABLE_TOAST_MS = NOTICE_AUTO_HIDE_MS;
 const MAX_TOASTS = 4;
 const MAX_CHARS = 280;
+const BUDGET_NOTICE_URL = "/setup-api/coding-agent/machines/budget/notice";
+/** How often a visible desktop asks for the pending cloud budget notice, on top of asking when it opens. */
+const BUDGET_NOTICE_POLL_MS = 60_000;
+const BUDGET_NOTICE_TIMEOUT_MS = 15_000;
 
 interface Toast {
   id: number;
@@ -78,7 +89,7 @@ function openNotifyAction(action: NotifyAction): void {
   }
 }
 
-function ToastHost({ onArrive }: { onArrive?: () => void }) {
+function ToastHost({ onArrive, budgetNotice = false }: { onArrive?: () => void; budgetNotice?: boolean }) {
   const { t } = useT();
   const [toasts, setToasts] = useState<Toast[]>([]);
   // Read at the event rather than subscribed with: the listener stays put.
@@ -114,6 +125,45 @@ function ToastHost({ onArrive }: { onArrive?: () => void }) {
       for (const timer of timers) clearTimeout(timer);
     };
   }, []);
+
+  useEffect(() => {
+    if (!budgetNotice) return;
+    let stopped = false;
+    let asking = false;
+    const ask = async () => {
+      if (asking) return;
+      asking = true;
+      try {
+        // A request that never settles must not stop the next ask for good.
+        const res = await fetch(BUDGET_NOTICE_URL, { cache: "no-store", signal: AbortSignal.timeout(BUDGET_NOTICE_TIMEOUT_MS) });
+        if (!res.ok) return;
+        const notice = (await res.json())?.notice;
+        if (!notice || typeof notice.message !== "string" || typeof notice.month !== "string" || typeof notice.level !== "string" || typeof notice.capEur !== "number") return;
+        // The page may have gone away, or been hidden, while the box answered.
+        if (stopped || document.visibilityState === "hidden") return;
+        window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message: notice.message } }));
+        // Shown: only now may the box count it so. A refused or lost
+        // acknowledgement leaves it pending, and it is shown again.
+        await fetch(BUDGET_NOTICE_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ month: notice.month, level: notice.level, capEur: notice.capEur }),
+          signal: AbortSignal.timeout(BUDGET_NOTICE_TIMEOUT_MS),
+        });
+      } catch {
+        // The next tick asks again.
+      } finally {
+        asking = false;
+      }
+    };
+    // Not into a hidden tab: nobody would see it, and it would be counted as shown.
+    if (document.visibilityState !== "hidden") void ask();
+    const stop = setVisibleInterval(() => { void ask(); }, BUDGET_NOTICE_POLL_MS);
+    return () => {
+      stopped = true;
+      stop();
+    };
+  }, [budgetNotice]);
 
   if (toasts.length === 0) return null;
 

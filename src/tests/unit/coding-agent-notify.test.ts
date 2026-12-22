@@ -36,7 +36,7 @@ vi.mock("@/lib/openclaw-config", () => ({ readTelegramAllowFrom, readConfigStric
 const notifyOwnerPhones = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/web-push", () => ({ notifyOwnerPhones }));
 
-import { announceAnthropicLimit, announceCloudBudget, announceCodingAgent, announceCodingTeam, buildAnnouncement, buildAnthropicLimitNotice, buildTeamAnnouncement } from "@/lib/coding-agent-notify";
+import { announceAnthropicLimit, announceCloudBudget, announceCodingAgent, announceCodingTeam, buildAnnouncement, buildAnthropicLimitNotice, buildCloudBudgetNotice, buildTeamAnnouncement } from "@/lib/coding-agent-notify";
 import type { TeamBoard } from "@/lib/coding-team-board";
 import type { CloudBudgetStatus } from "@/lib/coding-machines-budget";
 
@@ -693,8 +693,7 @@ describe("the Anthropic account-limit notices", () => {
 describe("the cloud budget notice (TASK-3655)", () => {
   const status: CloudBudgetStatus = { month: "2026-12", spentEur: 170, capEur: 200, leftEur: 30, forecastEur: 230, level: "warn" };
 
-  it("says delivered only when a channel really delivered: a Telegram leg that sent nothing is no delivery", async () => {
-    kvSet.mockImplementation(() => { throw new Error("disk full"); });
+  it("says delivered only when Telegram really delivered: no bot, or every send refused, is no delivery", async () => {
     // No bot configured: nothing went out.
     expect(await announceCloudBudget(status)).toBe(false);
     // A bot and an approved user, but every send refused.
@@ -705,5 +704,24 @@ describe("the cloud budget notice (TASK-3655)", () => {
     // The send really went out.
     notifyHermesTelegramUser.mockResolvedValue(true);
     expect(await announceCloudBudget(status)).toBe(true);
+    expect(notifyHermesTelegramUser).toHaveBeenLastCalledWith("42", buildCloudBudgetNotice(status));
+  });
+
+  it("puts nothing on the owner-notice ring: that entry lives a minute and nothing acknowledges it, so it is no delivery", async () => {
+    getActiveHarness.mockResolvedValue("hermes");
+    readHermesApprovedUsers.mockResolvedValue([]);
+    expect(await announceCloudBudget(status)).toBe(false);
+    getActiveHarness.mockResolvedValue("openclaw");
+    configGet.mockImplementation(async (key: string) => (key === "telegram_bot_token" ? "123:abc" : undefined));
+    readTelegramAllowFrom.mockResolvedValue(["1001"]);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+    expect(await announceCloudBudget(status)).toBe(true);
+    expect(kvSet).not.toHaveBeenCalled();
+  });
+
+  it("never lets a failing Telegram leg escape: it is no delivery", async () => {
+    configGet.mockImplementation(async (key: string) => (key === "telegram_bot_token" ? "123:abc" : undefined));
+    readTelegramAllowFrom.mockRejectedValue(new Error("no file"));
+    expect(await announceCloudBudget(status)).toBe(false);
   });
 });

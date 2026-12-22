@@ -7,7 +7,7 @@
  * message is rendered as text, can be dismissed, and that junk is ignored.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@/tests/helpers/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ToastHost, { TOAST_EVENT } from "@/components/ToastHost";
 import { OPEN_APP_EVENT, OPEN_SETTINGS_SECTION_EVENT } from "@/lib/ui-events";
 import { NOTICE_AUTO_HIDE_MS } from "@/lib/use-auto-hide";
@@ -250,5 +250,112 @@ describe("ToastHost — a notice that can be acted on", () => {
     expect(actionable).toHaveLength(1);
     expect(actionable[0].textContent).toContain("three");
     expect(actionable[0].outerHTML).not.toContain("example.invalid");
+  });
+});
+
+/**
+ * The cloud budget notice (TASK-3655): the owner-notice ring keeps an entry for
+ * a minute and nothing acknowledges it, so the notice is kept on the box and
+ * the owner's desktop asks for it — when it opens and every minute while it is
+ * on screen — shows it as an ordinary toast and then acknowledges it.
+ */
+describe("ToastHost's cloud budget notice", () => {
+  const URL = "/setup-api/coding-agent/machines/budget/notice";
+  const NOTICE = { month: "2026-12", level: "warn", capEur: 200, message: "Coding Agent cloud budget: EUR 170.00 of EUR 200.00 spent in 2026-12 (85%)." };
+  let answer: { status: number; notice: unknown };
+  let fetchMock: ReturnType<typeof vi.fn>;
+  const posts = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
+
+  beforeEach(() => {
+    answer = { status: 200, notice: NOTICE };
+    fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return new Response(JSON.stringify({ acknowledged: true }), { status: 200 });
+      return new Response(JSON.stringify({ notice: answer.notice }), { status: answer.status });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("shows the pending notice once as a toast, and acknowledges exactly that notice", async () => {
+    render(<ToastHost budgetNotice />);
+    expect(await screen.findByText(NOTICE.message)).toBeInTheDocument();
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0][0]).toBe(URL);
+    expect(JSON.parse(String((posts()[0][1] as RequestInit).body))).toEqual({ month: NOTICE.month, level: NOTICE.level, capEur: NOTICE.capEur });
+    expect(screen.getAllByText(NOTICE.message)).toHaveLength(1);
+  });
+
+  it("shows nothing, and acknowledges nothing, when the box has nothing pending — the reload after the acknowledgement", async () => {
+    answer = { status: 200, notice: null };
+    render(<ToastHost budgetNotice />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("toast-host")).toBeNull();
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("does not count a notice as shown when the box refused to give it", async () => {
+    answer = { status: 403, notice: NOTICE };
+    render(<ToastHost budgetNotice />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(NOTICE.message)).toBeNull();
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("asks nothing of a desktop that is not the owner's", async () => {
+    render(<ToastHost />);
+    render(<ToastHost budgetNotice={false} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("asks again every minute while the page is on screen, and not into a hidden tab", async () => {
+    vi.useFakeTimers();
+    answer = { status: 200, notice: null };
+    render(<ToastHost budgetNotice />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // Raised meanwhile, with the desktop open: the next minute shows it.
+    answer = { status: 200, notice: NOTICE };
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(screen.getByText(NOTICE.message)).toBeInTheDocument();
+    expect(posts()).toHaveLength(1);
+    // Acknowledged: the box has none, and the minute after shows nothing more.
+    answer = { status: 200, notice: null };
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("is not shown, nor acknowledged, when the tab was hidden while the box answered", async () => {
+    let hide = false;
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockImplementation(() => (hide ? "hidden" : "visible"));
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return new Response(JSON.stringify({ acknowledged: true }), { status: 200 });
+      hide = true;
+      return new Response(JSON.stringify({ notice: NOTICE }), { status: 200 });
+    });
+    try {
+      render(<ToastHost budgetNotice />);
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.queryByText(NOTICE.message)).toBeNull();
+      expect(posts()).toHaveLength(0);
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
+  it("is not shown into a tab nobody can see: it would count as shown", async () => {
+    const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      render(<ToastHost budgetNotice />);
+      await act(async () => { await Promise.resolve(); });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(screen.queryByText(NOTICE.message)).toBeNull();
+    } finally {
+      hidden.mockRestore();
+    }
   });
 });
