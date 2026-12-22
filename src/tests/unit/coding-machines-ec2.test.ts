@@ -878,6 +878,30 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(fs.readFileSync(file, "utf8")).toBe("{ not json");
   });
 
+  it.skipIf(process.getuid?.() === 0)("reads a kept-work list again at a sweep once it can be read, keeping the holds kept in memory meanwhile", async () => {
+    const before = "coding-team:team-abcdefgh-t9-9";
+    const during = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, before);
+    expect(ec2.ec2KeepWork(MACHINE.id, before, true)).toBe(true);
+    await ec2.ec2Release(MACHINE, before);
+    const file = path.join(root, "data", ec2.KEPT_WORK_FILE_NAME);
+    fs.chmodSync(file, 0o000);
+    try {
+      await restart();
+      // Kept while the list cannot be read: in memory only.
+      expect((await ec2.ec2Acquire(MACHINE, during)).ok).toBe(true);
+      expect(ec2.ec2KeepWork(MACHINE.id, during, true)).toBe(true);
+      await ec2.ec2Release(MACHINE, during);
+      await ec2.sweepEc2Machines();
+    } finally {
+      fs.chmodSync(file, 0o600);
+    }
+    // Readable again (the owner fixed it): the next sweep reads it, and writes both holds.
+    await ec2.sweepEc2Machines();
+    const rows = JSON.parse(fs.readFileSync(file, "utf8")).kept as { holder: string }[];
+    expect(rows.map((r) => r.holder).sort()).toEqual([during, before].sort());
+  });
+
   it("forgets kept work on an instance AWS no longer lists, so its holder is not refused for good", async () => {
     const holder = "coding-team:team-abcdefgh-t1-1";
     await ec2.ec2Acquire(MACHINE, holder);

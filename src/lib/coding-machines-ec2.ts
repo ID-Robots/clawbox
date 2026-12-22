@@ -176,21 +176,33 @@ const HOLDER_TEXT_RE = /^[\x20-\x7e]{1,200}$/;
 function keptWork(): Map<string, { machineId: string; instanceId: string }> {
   if (st.keptRead) return st.kept;
   st.keptRead = true;
+  readKeptWork();
+  return st.kept;
+}
+
+/**
+ * KEPT_PATH into the kept map — the first time, and again at each sweep while
+ * it could not be read (sweepEc2Machines): a hold kept in memory meanwhile is
+ * never replaced by the file's.
+ */
+function readKeptWork(): void {
   try {
     const raw = JSON.parse(fs.readFileSync(KEPT_PATH, "utf8")) as { kept?: unknown };
     for (const row of Array.isArray(raw.kept) ? raw.kept : []) {
       const r = row as { holder?: unknown; machineId?: unknown; instanceId?: unknown };
       if (typeof r.holder !== "string" || !HOLDER_TEXT_RE.test(r.holder) || typeof r.machineId !== "string" || !MACHINE_ID_RE.test(r.machineId)) continue;
       if (typeof r.instanceId !== "string" || !INSTANCE_ID_RE.test(r.instanceId)) continue;
-      st.kept.set(r.holder, { machineId: r.machineId, instanceId: r.instanceId });
+      if (!st.kept.has(r.holder)) st.kept.set(r.holder, { machineId: r.machineId, instanceId: r.instanceId });
     }
+    st.keptUnreadable = false;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+      st.keptUnreadable = false;
+    } else if (!st.keptUnreadable) {
       st.keptUnreadable = true;
       console.warn("[coding-machines] the kept EC2 work list could not be read: no instance is terminated at its lifetime's end until it can be");
     }
   }
-  return st.kept;
 }
 
 /** The kept map written back (0600, through a temp file): logged, never thrown — the map in memory still holds, and the next sweep writes it again. */
@@ -903,6 +915,12 @@ export function sweepEc2Machines(now: number = Date.now()): Promise<void> {
       return;
     }
     const known = new Set(machines.map((m) => m.id));
+    // A kept-work list that could not be read: read again, and once it is,
+    // written with the holds kept in memory meanwhile.
+    if (st.keptUnreadable) {
+      readKeptWork();
+      if (!st.keptUnreadable) saveKeptWork();
+    }
     // A kept-work list whose last write failed: written now, before a restart can lose it.
     if (st.keptUnsaved) saveKeptWork();
     if (entries) {
