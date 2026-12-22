@@ -205,12 +205,12 @@ describe("step_security_updates", () => {
     expect(runStep().status).toBe(0);
     expect(fs.existsSync(path.join(dir, "policy-seen"))).toBe(true);
     const leftover = path.join(dir, "policy-copy");
-    const r = spawnSync("sh", [leftover, "ssh", "restart"], { encoding: "utf-8", env: { PATH: "/usr/bin:/bin" } });
+    const r = spawnSync("sh", [leftover, "ssh", "restart"], { encoding: "utf-8", env: { PATH: "/usr/bin:/bin" } as unknown as NodeJS.ProcessEnv });
     expect(r.status).toBe(0);
     // With no lock file (a reboot emptied /run) it allows and creates none, so
     // no lock file other accounts could open is ever made by the policy.
     fs.rmSync(lock);
-    expect(spawnSync("sh", [leftover, "ssh", "restart"], { encoding: "utf-8", env: { PATH: "/usr/bin:/bin" } }).status).toBe(0);
+    expect(spawnSync("sh", [leftover, "ssh", "restart"], { encoding: "utf-8", env: { PATH: "/usr/bin:/bin" } as unknown as NodeJS.ProcessEnv }).status).toBe(0);
     expect(fs.existsSync(lock)).toBe(false);
   });
 

@@ -190,7 +190,7 @@ describe("parseReleaseHighlights on the releases this repo shipped", () => {
       poster: `https://docs.clawbox.com/whats-new/4.5.0/${slug}.webp`,
       kind: "video",
     });
-    const media = [clip("phone"), { src: "https://docs.clawbox.com/whats-new/4.5.0/one-claude-sign-in.webp", kind: "image" }, clip("make-an-app")];
+    const media: Array<{ src: string; poster?: string; kind: string }> = [clip("phone"), { src: "https://docs.clawbox.com/whats-new/4.5.0/one-claude-sign-in.webp", kind: "image" }, clip("make-an-app")];
     expect(parseReleaseHighlights(notes("4.5.0"), 100)).toEqual(
       WHATS_NEW_HIGHLIGHTS.map((item, i) => ({ title: whatsNewEn[item.title], body: whatsNewEn[item.body], media: media[i] })),
     );

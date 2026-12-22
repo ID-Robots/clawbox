@@ -431,7 +431,7 @@ describe("describeUpdateFailure", () => {
 
 describe("UpdateWhatsNewPanel — the window's variants", () => {
   it("draws notes for another release line as cards without pictures, marked as English", () => {
-    const highlights = Array.from({ length: 6 }, (_, n) => ({ title: `Feature ${n}`, body: `Body ${n}` }));
+    const highlights = Array.from({ length: 6 }, (_, n) => ({ title: `Feature ${n}`, body: `Body ${n}`, media: null }));
     render(
       <UpdateWhatsNewPanel
         variant="grid"

@@ -390,7 +390,7 @@ describe("ClawBox Vault's extension in a profile", () => {
 
   it("finds the folder only when it is complete, where the launcher looks", async () => {
     const dir = path.join(tmp, "vault", "extension");
-    const env = { CLAWBOX_VAULT_HOME: path.join(tmp, "vault") } as NodeJS.ProcessEnv;
+    const env = { CLAWBOX_VAULT_HOME: path.join(tmp, "vault") } as unknown as NodeJS.ProcessEnv;
     expect(await vaultExtensionDir(env)).toBeNull();
     for (const file of ["manifest.json", "build/background.js", "build/content.js", "build/popup.js"]) {
       fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
@@ -399,7 +399,7 @@ describe("ClawBox Vault's extension in a profile", () => {
     expect(await vaultExtensionDir(env)).toBeNull();
     fs.writeFileSync(path.join(dir, "popup.html"), "");
     expect(await vaultExtensionDir(env)).toBe(dir);
-    expect(await vaultExtensionDir({ CLAWBOX_VAULT_EXTENSION_DIR: dir } as NodeJS.ProcessEnv, "/nowhere")).toBe(dir);
+    expect(await vaultExtensionDir({ CLAWBOX_VAULT_EXTENSION_DIR: dir } as unknown as NodeJS.ProcessEnv, "/nowhere")).toBe(dir);
   });
 
   it("knows whether the profile has it installed", async () => {
