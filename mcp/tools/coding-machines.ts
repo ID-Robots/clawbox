@@ -199,7 +199,7 @@ export function registerCodingMachineTools(reg: Registrar, ctx: Pick<McpContext,
       const listed = await apiGet<{ machines?: MachineView[] }>(MACHINES, { timeoutMs: 15_000, rules: MACHINE_RULES });
       const target = (listed.machines ?? []).find((m) => m.id === machine) ?? (listed.machines ?? []).find((m) => m.name === machine);
       if (!target) throw new ToolError("NOT_FOUND", "There is no such machine.", "Call coding_machine_list for the machines' names.");
-      const res = await api<{ removed: { id: string; name: string } }>(MACHINES, {
+      const res = await api<{ removed: { id: string; name: string }; warning?: string }>(MACHINES, {
         method: "DELETE",
         query: { id: target.id },
         timeoutMs: 15_000,
@@ -209,6 +209,8 @@ export function registerCodingMachineTools(reg: Registrar, ctx: Pick<McpContext,
           next: `Do not call it again yet. Call coding_machine_list: only if a machine with the id ${target.id} is still listed, call coding_machine_remove again with machine "${target.id}". A machine listed under the name "${target.name}" with another id is a different one: leave it.`,
         },
       });
+      // An EC2 machine's instances nobody could end: the user is told to, in the AWS console.
+      if (res.warning) return text(`Removed "${res.removed.name}" (${res.removed.id}) and its stored keys. Tell the user: ${res.warning}`);
       return text(`Removed "${res.removed.name}" (${res.removed.id}) and its stored keys.`);
     },
   );

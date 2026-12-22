@@ -630,6 +630,12 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(budget.liveLedgerInstances(await budget.readCloudLedger()).get("i-0aaaaaaaaaaaaaaa4")).toBe(added.id);
   });
 
+  it("keeps counting a removed machine's instance AWS has said nothing about: its removal could not end it (keys AWS refused)", async () => {
+    await budget.ledgerStarted({ instanceId: "i-0aaaaaaaaaaaaaaa5", machineId: "m-removed2", type: "t3.large", volumeGb: 30, at: Date.now() });
+    await ec2.sweepEc2Machines();
+    expect(budget.liveLedgerInstances(await budget.readCloudLedger()).get("i-0aaaaaaaaaaaaaaa5")).toBe("m-removed2");
+  });
+
   it("refuses the removal while the ledger cannot be read: an instance only it counts could be left running", async () => {
     await ec2.ec2Acquire(MACHINE, "run-a");
     fs.writeFileSync(path.join(root, "data", "coding-machines-ledger.json"), "{ not json");

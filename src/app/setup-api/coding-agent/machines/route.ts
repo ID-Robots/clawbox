@@ -20,7 +20,8 @@ export const dynamic = "force-dynamic";
  *        subnetId?, securityGroupId?, volumeGb?, idleMinutes?, ttlHours?, user?,
  *        accessKeyId, secretAccessKey }
  *        → { machine: MachineView }.
- * DELETE ?id=<id> → { removed: { id, name } }; 409 `busy` while a run holds it.
+ * DELETE ?id=<id> → { removed: { id, name }, warning? }; 409 `busy` while a run holds it.
+ *        `warning`: an EC2 machine's instances nobody could end (removeMachine).
  *        The id only, never a name: a name resolved on each request would let a
  *        repeated DELETE remove a same-name machine added after the first.
  *
@@ -76,7 +77,7 @@ export async function DELETE(request: Request) {
   if (!id || !MACHINE_ID_RE.test(id)) return machineRefusal("Name the machine to remove by its id (?id=m-…), as the list shows it.", "invalid", 400, { field: "id" });
   try {
     const removed = await removeMachine(id);
-    return machineAnswer({ removed: { id: removed.id, name: removed.name } });
+    return machineAnswer({ removed: { id: removed.id, name: removed.name }, ...(removed.warning ? { warning: removed.warning } : {}) });
   } catch (err) {
     return machineFailure(err, "remove the machine");
   }

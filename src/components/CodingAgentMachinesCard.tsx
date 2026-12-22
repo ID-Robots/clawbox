@@ -383,7 +383,9 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
       delete next[m.id];
       return next;
     });
-    setNotice(t("codingAgent.machines.removed", { name: m.name }));
+    // An EC2 machine's instances nobody could end: the owner's to end, said as the server words it.
+    if (typeof data.warning === "string") setError(data.warning);
+    else setNotice(t("codingAgent.machines.removed", { name: m.name }));
     await load(false);
   };
 

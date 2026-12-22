@@ -810,6 +810,15 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     await lib.removeMachine("cloud");
     expect(await lib.machineViews()).toEqual([]);
   });
+
+  it.each(["aws_auth", "no_key"] as const)("tells the owner to end in the AWS console the instances of an EC2 machine removed with %s, which nothing here could end", async (reason) => {
+    const view = await addCloud();
+    ec2.ec2Forget.mockResolvedValueOnce({ ok: false, reason });
+    const removed = await lib.removeMachine("cloud");
+    expect(await lib.machineViews()).toEqual([]);
+    expect(removed.warning).toContain(`end the instances tagged clawbox-machine=${view.id} in the AWS console`);
+    expect(removed.warning).toContain("The cloud budget keeps counting them");
+  });
 });
 
 describe("a run cannot read the list", () => {

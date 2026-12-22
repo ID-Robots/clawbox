@@ -152,6 +152,14 @@ describe("coding_machine_list, _remove, _test", () => {
     expect(text).not.toMatch(/EUR 0\.00|raises the cap/);
   });
 
+  it("tells the user to end in the AWS console an EC2 machine's instances its removal could not end", async () => {
+    apiGet.mockResolvedValueOnce({ machines: [SSH_VIEW] });
+    const warning = '"build-pc" was removed, but AWS refused its keys, so this ClawBox could not end its EC2 instances. End the instances tagged clawbox-machine=m-abcd1234 in the AWS console.';
+    api.mockResolvedValueOnce({ removed: { id: "m-abcd1234", name: "build-pc" }, warning });
+    const text = ((await harness().call("coding_machine_remove", { machine: "build-pc" })) as { text: string }).text;
+    expect(text).toBe(`Removed "build-pc" (m-abcd1234) and its stored keys. Tell the user: ${warning}`);
+  });
+
   it("says a removal that timed out may still be running: check the list for that machine's id before trying again, with the id", async () => {
     apiGet.mockResolvedValueOnce({ machines: [SSH_VIEW] });
     api.mockResolvedValueOnce({ removed: { id: "m-abcd1234", name: "build-pc" } });

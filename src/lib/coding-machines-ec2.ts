@@ -904,10 +904,6 @@ async function sweepMachine(machine: Ec2Machine, known: ReadonlySet<string>, now
 export function sweepEc2Machines(now: number = Date.now()): Promise<void> {
   if (st.sweeping) return st.sweeping;
   const run = (async () => {
-    // The ledger BEFORE the machines: a row in it was written after its
-    // machine was added, so that machine is in the list read after it — a
-    // machine added (and launched) meanwhile is never taken for a removed one.
-    const entries = await readLedgerOrNull();
     let machines;
     try {
       machines = await listMachines();
@@ -923,12 +919,10 @@ export function sweepEc2Machines(now: number = Date.now()): Promise<void> {
     }
     // A kept-work list whose last write failed: written now, before a restart can lose it.
     if (st.keptUnsaved) saveKeptWork();
-    if (entries) {
-      // A removed machine's keys left with it: its instances were terminated
-      // by the removal, and the ledger stops counting them.
-      const orphans = [...liveLedgerInstances(entries)].filter(([, owner]) => !known.has(owner)).map(([id]) => id);
-      await noted(ledgerTerminated(orphans, Date.now()));
-    }
+    // A removed machine's ledger rows are never closed here: its removal
+    // closed those AWS confirmed ended (ec2Forget), and one removed with keys
+    // AWS refused (or none) may still run — counted until AWS says it is gone
+    // (reconcile, from another machine's keys).
     const ec2 = machines.filter((m): m is Ec2Machine => m.kind === "ec2");
     if (!ec2.length) return;
     await Promise.all(ec2.map((m) => onMachine(m.id, () => sweepMachine(m, known, now))));

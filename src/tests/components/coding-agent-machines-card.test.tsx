@@ -74,6 +74,7 @@ let calls: { url: string; method: string; body: unknown }[];
 let machines: Record<string, unknown>[];
 let budget: Budget;
 let listStatus: number;
+let removeWarning: string | undefined;
 
 function stub() {
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
@@ -112,7 +113,7 @@ function stub() {
       const m = machines.find((x) => x.id === id)!;
       if (m.busy) return json({ error: "busy", kind: "busy" }, 409);
       machines = machines.filter((x) => x.id !== id);
-      return json({ removed: { id, name: m.name } });
+      return json({ removed: { id, name: m.name }, ...(removeWarning ? { warning: removeWarning } : {}) });
     }
     return json({ error: "unexpected" }, 404);
   }));
@@ -123,6 +124,7 @@ beforeEach(() => {
   machines = [SSH, EC2];
   budget = { ...OK_BUDGET };
   listStatus = 200;
+  removeWarning = undefined;
   stub();
 });
 
@@ -353,6 +355,17 @@ describe("the Machines card", () => {
     fireEvent.click(within(build).getByTestId("coding-agent-machine-remove-confirm"));
     expect(await screen.findByTestId("coding-agent-machines-error")).toHaveTextContent(t("codingAgent.machines.error.busy"));
     expect(screen.getAllByTestId("coding-agent-machine-row")).toHaveLength(1);
+  });
+
+  it("says an EC2 machine removed with instances nobody could end as a warning, never as a plain removal", async () => {
+    removeWarning = '"cloud-1" was removed, but AWS refused its keys, so this ClawBox could not end its EC2 instances. Any still running or stopped keep costing money: end the instances tagged clawbox-machine=m-cloud001 in the AWS console.';
+    render(<CodingAgentMachinesCard />);
+    const cloud = await row("cloud-1");
+    fireEvent.click(within(cloud).getByTestId("coding-agent-machine-remove"));
+    fireEvent.click(within(cloud).getByTestId("coding-agent-machine-remove-confirm"));
+    await waitFor(() => expect(screen.getAllByTestId("coding-agent-machine-row").map((r) => r.getAttribute("data-name"))).toEqual(["build-1"]));
+    expect(screen.getByTestId("coding-agent-machines-error")).toHaveTextContent(removeWarning);
+    expect(screen.queryByTestId("coding-agent-machines-notice")).toBeNull();
   });
 });
 

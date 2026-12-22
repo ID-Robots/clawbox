@@ -783,8 +783,13 @@ export async function addEc2Machine(input: Record<string, unknown> & { accessKey
   return viewOf(machine, new Set(secretNamesOf(machine)));
 }
 
-/** Forget a machine and its secrets. Refused while a run holds it. */
-export async function removeMachine(idOrName: unknown): Promise<Machine> {
+/**
+ * Forget a machine and its secrets. Refused while a run holds it. `warning`:
+ * an EC2 machine removed with keys AWS refused (or none), whose instances
+ * nothing could end — the owner ends them in the AWS console, and the cloud
+ * budget goes on counting them meanwhile (sweepEc2Machines).
+ */
+export async function removeMachine(idOrName: unknown): Promise<Machine & { warning?: string }> {
   const machine = await getMachine(idOrName);
   if (!machine) throw new MachineError("not_found", "There is no such machine.");
   return serialised(async () => {
@@ -795,12 +800,16 @@ export async function removeMachine(idOrName: unknown): Promise<Machine> {
     try {
       // A list with a row it cannot read refuses BEFORE anything is ended or deleted.
       await readMachines(true);
+      let warning: string | undefined;
       if (machine.kind === "ec2") {
         // Its instances go before its AWS keys do: afterwards nothing could end them.
-        // Keys AWS refuses (or that are gone) could not end them either.
+        // Keys AWS refuses (or that are gone) could not end them either: the owner is told to.
         const forgot = await ec2Forget(machine);
         if (!forgot.ok && forgot.reason !== "no_key" && forgot.reason !== "aws_auth") {
           throw new MachineError("unreachable", `This ClawBox could not terminate the EC2 instances of "${machine.name}" (${forgot.reason}); nothing was removed. Try again.`);
+        }
+        if (!forgot.ok) {
+          warning = `"${machine.name}" was removed, but ${forgot.reason === "aws_auth" ? "AWS refused its keys" : "its AWS keys were gone"}, so this ClawBox could not end its EC2 instances. Any still running or stopped keep costing money: end the instances tagged clawbox-machine=${machine.id} in the AWS console. The cloud budget keeps counting them until then.`;
         }
       }
       // The secrets first: a machine whose secrets could not be deleted stays
@@ -816,7 +825,7 @@ export async function removeMachine(idOrName: unknown): Promise<Machine> {
       await writeMachines(machines.filter((m) => m.id !== machine.id));
       // Removed: nothing of it is kept for a later harvest (never before the removal is written).
       if (machine.kind === "ec2") ec2ForgetKept(machine.id);
-      return machine;
+      return warning ? { ...machine, warning } : machine;
     } finally {
       state.removing.delete(machine.id);
     }
