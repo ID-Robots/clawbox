@@ -2115,6 +2115,12 @@ export interface CodingRun {
    */
   secretScopes?: Record<string, string>;
   /**
+   * When this turn's values were resolved (prepareRunSecrets). A restart's read
+   * back takes no entry saved after it: the start, shifted past a pause, can
+   * fall after it, and the run holds what was resolved then, not a later save.
+   */
+  secretsResolvedAt?: number;
+  /**
    * This spawn's log was passed over unread after a restart (passOverStream):
    * a later server that can read it on starts past what was skipped, where
    * its closing result may have been, and says so (finishRun) rather than
@@ -5518,6 +5524,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
         .filter((e): e is [string, string] => SECRET_NAME_RE.test(e[0]) && typeof e[1] === "string")
         .slice(0, MAX_SECRETS));
     })(),
+    ...(Number.isFinite((raw as { secretsResolvedAt?: unknown }).secretsResolvedAt) ? { secretsResolvedAt: (raw as { secretsResolvedAt: number }).secretsResolvedAt } : {}),
     ...((raw as { outputUnread?: unknown }).outputUnread === true ? { outputUnread: true } : {}),
     effort: isEffort(raw.effort) ? raw.effort : DEFAULT_EFFORT,
     // A record written before this field existed, or one left by a restart,
@@ -6886,7 +6893,7 @@ async function restoreSecretsAfterRestart(run: CodingRun): Promise<boolean> {
     const names = [...new Set([...of.secretNames, ...Object.keys(of.secretScopes ?? {})])];
     try {
       if (names.length === 0) return { env: {}, scopes: {}, expiresAt: {}, missing: [] };
-      return await readRunSecretsBack({ project: await projectScopeFor(of), scopes: of.secretScopes, runId: of.id, names, since: of.startedAt });
+      return await readRunSecretsBack({ project: await projectScopeFor(of), scopes: of.secretScopes, runId: of.id, names, since: Math.min(of.startedAt, of.secretsResolvedAt ?? of.startedAt) });
     } catch {
       // Not knowing its scope is not knowing which value it holds.
       return { env: {}, scopes: {}, expiresAt: {}, missing: names };
@@ -8685,6 +8692,9 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
     console.error("[coding-agent] could not clear spent one-run secrets:", err instanceof Error ? err.message : err);
   });
   const project = await projectScopeFor(run);
+  // Taken before the store is read: an entry saved from here on may be newer
+  // than what this resolve hands the run (secretsResolvedAt).
+  const resolvedAt = Date.now();
   const resolved = await resolveSecretsForRun({ project, runId: run.id });
   runSecretEnv.set(run.id, resolved.env);
   runSecretScopes.set(run.id, resolved.scopes);
@@ -8702,6 +8712,7 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   await prepareRunGitIdentity(run);
   registerRunRedaction(run.id, run.acceptanceOf);
   run.secretNames = resolved.names;
+  run.secretsResolvedAt = resolvedAt;
   // A name an earlier turn held, whose value still masks this run and its
   // checker (acceptanceScrub: a draft round's builder), stays on the record
   // under no scope when this turn does not have it from the same one, or not
@@ -18504,6 +18515,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     const progressAtBefore = [...run.progressAt];
     const secretNamesBefore = run.secretNames;
     const secretScopesBefore = run.secretScopes;
+    const secretsResolvedAtBefore = run.secretsResolvedAt;
     // The account the record was opened on, kept for the same reason as the
     // feed: `prepareRunAccount` moves `run.anthropicAccount` onto the account it
     // picked for this attempt, and a refused resume never used it — the record
@@ -18549,6 +18561,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
       run.progressAt.push(...progressAtBefore);
       run.secretNames = secretNamesBefore;
       run.secretScopes = secretScopesBefore;
+      run.secretsResolvedAt = secretsResolvedAtBefore;
       run.anthropicAccount = accountBefore;
       dropRunSecrets(run.id);
       runSecretScopes.delete(run.id);

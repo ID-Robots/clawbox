@@ -43,6 +43,22 @@ vi.mock("@/lib/coding-git", async (importOriginal) => ({
   }),
   newestCommitSince: vi.fn(async () => null),
 }));
+// Awaited by the next spawn's preparation (prepareRunGitIdentity), after its
+// secrets were resolved and before a resume shifts its start past the pause.
+// The finish steps' own look at the identity is not it.
+const identity = vi.hoisted(() => ({ hold: null as null | (() => Promise<void>) }));
+vi.mock("@/lib/coding-git-identity", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/coding-git-identity")>();
+  return {
+    ...real,
+    resolveCodingGitIdentity: vi.fn(async (dir: string) => {
+      const hold = new Error().stack?.includes("prepareRunGitIdentity") ? identity.hold : null;
+      if (hold) identity.hold = null;
+      await hold?.();
+      return real.resolveCodingGitIdentity(dir);
+    }),
+  };
+});
 vi.mock("@/lib/coding-pr", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-pr")>()),
   // Reached only with the auto-PR switch on: the run's own branch, its pull request opened at the settle, its checks not read here.
@@ -297,6 +313,7 @@ afterEach(async () => {
   scopes.active.clear();
   commit.hold = null;
   commit.sha = null;
+  identity.hold = null;
   restore();
   announceCodingAgent.mockClear();
   fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
@@ -701,6 +718,37 @@ describe("a web server restart under a builder's draft round", () => {
       savedAt = Date.now();
       const until = (first.completedAt ?? savedAt) + (savedAt - first.startedAt) + 100;
       while (Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+    };
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, inDraftRound);
+    expect(savedAt).toBeGreaterThan(0);
+    expect(left.runs.find((r) => r.id === started.id)!.startedAt as number).toBeGreaterThan(savedAt);
+
+    await restart(left, started.id);
+    expect(lib.getRun(started.id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    await printsThenEnds(started.id, [init("sess-builder"), said(`I listed the checks; token.txt holds ${STORED}`), result("Listed.")]);
+    await settled(started.id);
+
+    expect(turns("checker")).toBe(0);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
+  it("fails closed for a value saved again after its draft round's values were resolved: the start shifted past that save does not read the new value back as the one the run holds", async () => {
+    await withSecrets(false);
+    const secrets = await import("@/lib/project-secrets");
+    draftRoundHeld(DRAFT);
+    let savedAt = 0;
+    // Armed at the first turn's settle, so it holds the draft round's resume
+    // between its resolve (the value it hands the run) and its shifted start:
+    // the owner saves the value again there, and the resume outlasts the turn.
+    commit.hold = async () => {
+      identity.hold = async () => {
+        const [first] = lib.listRuns();
+        await secrets.setSecret({ name: "DEPLOY_TOKEN", value: "a-new-deploy-token-0123456789", scope: "site", inject: true });
+        savedAt = Date.now();
+        const until = (first.completedAt ?? savedAt) + (savedAt - first.startedAt) + 100;
+        while (Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+      };
     };
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
     const left = await leftOnDisk(started.id, inDraftRound);
