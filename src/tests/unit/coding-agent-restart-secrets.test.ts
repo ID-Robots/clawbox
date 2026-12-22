@@ -31,21 +31,24 @@ vi.mock("@/lib/project-icon", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/project-icon")>()),
   ensureProjectIcon: vi.fn(async () => ({ icon: "skipped", favicon: false })),
 }));
-/** A settle's commit waits on `commit.hold` when a test sets it: the pause between two turns, held open. */
-const commit = vi.hoisted(() => ({ hold: null as null | (() => Promise<void>) }));
+/** A settle's commit waits on `commit.hold` when a test sets it: the pause between two turns, held open. It commits as `commit.sha` when a test sets that. */
+const commit = vi.hoisted(() => ({ hold: null as null | (() => Promise<void>), sha: null as null | string }));
 vi.mock("@/lib/coding-git", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-git")>()),
   commitRunWork: vi.fn(async () => {
     const hold = commit.hold;
     commit.hold = null;
     await hold?.();
-    return { committed: false, reason: "no_changes" };
+    return commit.sha ? { committed: true, sha: commit.sha, initialized: false } : { committed: false, reason: "no_changes" };
   }),
   newestCommitSince: vi.fn(async () => null),
 }));
 vi.mock("@/lib/coding-pr", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-pr")>()),
-  openPullRequest: vi.fn(async () => ({ ok: false, detail: "no remote" })),
+  // Reached only with the auto-PR switch on: the run's own branch, its pull request opened at the settle, its checks not read here.
+  openPullRequest: vi.fn(async () => ({ ok: true, number: 7, url: "https://github.com/o/r/pull/7" })),
+  startRunBranch: vi.fn(async ({ runId }: { runId: string }) => ({ ok: true, branch: `clawbox/${runId}`, base: "beta" })),
+  readPullRequest: vi.fn(async () => ({ error: "not read in this test" })),
 }));
 
 /**
@@ -293,6 +296,7 @@ afterEach(async () => {
   await lib._resetCodingAgentStateForTests();
   scopes.active.clear();
   commit.hold = null;
+  commit.sha = null;
   restore();
   announceCodingAgent.mockClear();
   fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
@@ -505,6 +509,28 @@ describe("a web server restart under a live builder", () => {
     expect(onDisk().find((r) => r.id === started.id)?.outputUnread).toBe(true);
     // The owner is still told.
     expect(announceCodingAgent).toHaveBeenCalledWith(expect.objectContaining({ id: started.id, status: "completed" }));
+  });
+
+  it("carries a review pass that was due as refused once its output was passed over: its pull request is never read as reviewed", async () => {
+    await withSecrets(false);
+    writeConfig({ coding_agent_inject_secrets: true, coding_agent_review_pass: true, coding_agent_auto_pr: true });
+    commit.sha = "abc1234";
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    expect(started.pr?.phase).toBe("opening");
+    const done = await readOnAfterGap(started.id, [
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "w-2", name: "Write", input: { file_path: path.join(root, "data", "code-projects", "site", "index.html") } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w-2", content: "ok" }] } },
+      result("Done."),
+    ]);
+
+    expect(done.status).toBe("completed");
+    // No review pass is started...
+    expect(turns("builder")).toBe(1);
+    expect(lib.listRuns().map((r) => r.id)).toEqual([started.id]);
+    // ...and its pull request holds the pass as due and not run: no verdict, never a pass to merge on.
+    expect(done.pr?.number).toBe(7);
+    expect(done.pr?.reviewOk).toBe(false);
   });
 
   it("fails closed for a record with no scopes on it (from before they were kept) whose project entry was removed since: the box's entry of that name never stands in", async () => {

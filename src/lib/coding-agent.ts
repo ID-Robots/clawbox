@@ -11153,9 +11153,11 @@ async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Pr
   // Output passed over unread after a restart (passOverStream): what it was
   // seen to end with stands, but nothing carries it on by itself — no review
   // pass, draft round, checker or fix round (a round resumes this very record,
-  // clearing the mark). Its checks are said as not run; the rest goes on.
+  // clearing the mark). A pass that was due goes on as refused, so the pull
+  // request never reads it as one that was not needed. Its checks are said as
+  // not run; the rest goes on.
   const unread = ended === null && run.outputUnread === true;
-  const review = carried ? carried.review : ended !== null || unread ? "skipped" : await maybeStartReviewPass(run);
+  const review = carried ? carried.review : ended !== null ? "skipped" : await maybeStartReviewPass(run, !unread);
   if (unread) {
     const origin = from.reviewOf === null ? from : loadRuns().find((r) => r.id === from.reviewOf);
     const a = origin?.acceptance;
@@ -13041,8 +13043,9 @@ type ReviewPassOutcome = "started" | "skipped" | "refused";
  * (reviewOf set). startRun re-checks the owner's switch, readiness and the
  * one-run-at-a-time slot, so this can refuse for the same reasons any start
  * can — and a refusal is a logged line, never an error the settled run feels.
+ * `start` false: none is started, and one that was due answers "refused".
  */
-async function maybeStartReviewPass(finished: CodingRun): Promise<ReviewPassOutcome> {
+async function maybeStartReviewPass(finished: CodingRun, start = true): Promise<ReviewPassOutcome> {
   if (finished.status !== "completed") return "skipped";
   if (finished.reviewOf !== null || finished.acceptanceOf !== null) return "skipped";
   // A review-loop turn has already had its work reviewed — by GitHub's own
@@ -13063,6 +13066,7 @@ async function maybeStartReviewPass(finished: CodingRun): Promise<ReviewPassOutc
   // The switch as it stood when THIS run started — the same decision its
   // brief was written from — never the switch as it stands now.
   if (!finished.reviewPass) return "skipped";
+  if (!start) return "refused";
   try {
     const review = await startRun({
       task: reviewPassTask(finished),
