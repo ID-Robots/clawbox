@@ -1,11 +1,10 @@
 /* The demo page's own bar, menu and phone button. Not part of the desktop or the chat. */
 .hd { --hd-panel: #ffffff; --hd-ink: #1c2127; --hd-ink-2: #56616d; --hd-line: #c3c9d0; --hd-on: #eef1f4; }
-.hd header { align-items: center; gap: 6px 12px; padding: 6px 12px; }
+.hd header { position: relative; align-items: center; gap: 6px 12px; padding: 6px 12px; }
 .hd header > p { margin: 0 0 0 auto; color: var(--hd-ink-2); font-weight: 400; line-height: 1.35; }
 .hd main[data-screen="phone"] { background: #dfe3e8; }
-.hd-menu { position: relative; }
-.hd-panel { position: absolute; z-index: 5; top: calc(100% + 8px); left: 0; width: min(1080px, calc(100vw - 440px)); min-width: 620px; max-height: calc(100vh - 80px); overflow: auto; padding: 14px 16px; background: var(--hd-panel); border: 1px solid var(--hd-line); border-radius: 10px; box-shadow: 0 18px 44px rgba(20, 28, 38, 0.28); }
-.hd-panel .hd-scenes { columns: 4 200px; column-gap: 18px; }
+.hd-panel { position: absolute; z-index: 5; top: 46px; right: 12px; left: 12px; max-width: 1240px; margin: 0 auto; max-height: calc(100vh - 62px); overflow: auto; padding: 14px 16px; background: var(--hd-panel); border: 1px solid var(--hd-line); border-radius: 10px; box-shadow: 0 18px 44px rgba(20, 28, 38, 0.28); }
+.hd-panel .hd-scenes { columns: 6 185px; column-gap: 18px; }
 .hd-scenes section { break-inside: avoid-column; margin-bottom: 14px; }
 .hd-panel .hd-scenes section { break-inside: auto; }
 .hd-scenes h2 { margin: 0 0 4px; padding: 0 8px; break-after: avoid; font: 600 13px/1.4 system-ui, sans-serif; color: #56616d; }
