@@ -28,6 +28,8 @@ const installOpenclaw = vi.hoisted(() => vi.fn());
 const uninstallOpenclaw = vi.hoisted(() => vi.fn());
 const installHermes = vi.hoisted(() => vi.fn());
 const uninstallHermes = vi.hoisted(() => vi.fn());
+/** The marker check: whether the role's profile is proven ClawBox's. */
+const markedHermes = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/config-store", () => ({
   get: async (key: string) => {
@@ -75,7 +77,7 @@ vi.mock("@/lib/hermes-skills-server", () => ({
 }));
 vi.mock("@/lib/email-config", () => ({ getEmailCredentials: async () => (box.emailConfigured ? { address: "a@b.c" } : null) }));
 vi.mock("@/lib/agent-roles-openclaw", () => ({ installRoleOnOpenclaw: installOpenclaw, uninstallRoleFromOpenclaw: uninstallOpenclaw }));
-vi.mock("@/lib/agent-roles-hermes", () => ({ installRoleOnHermes: installHermes, uninstallRoleFromHermes: uninstallHermes }));
+vi.mock("@/lib/agent-roles-hermes", () => ({ installRoleOnHermes: installHermes, uninstallRoleFromHermes: uninstallHermes, installedRoleHermesProfile: markedHermes }));
 
 import { GET } from "@/app/setup-api/agent-roles/route";
 import { POST as INSTALL } from "@/app/setup-api/agent-roles/install/route";
@@ -128,11 +130,12 @@ beforeEach(() => {
   box.reads = 0;
   box.skillsFail = false;
   hermesSkills.rows = null;
-  for (const m of [installOpenclaw, uninstallOpenclaw, installHermes, uninstallHermes]) m.mockReset();
+  for (const m of [installOpenclaw, uninstallOpenclaw, installHermes, uninstallHermes, markedHermes]) m.mockReset();
   installOpenclaw.mockResolvedValue({ agentId: "clawbox-role-customer-support" });
   installHermes.mockResolvedValue({ profile: "clawbox-role-customer-support", home: "/h" });
   uninstallOpenclaw.mockResolvedValue(undefined);
   uninstallHermes.mockResolvedValue(true);
+  markedHermes.mockResolvedValue({ profile: "clawbox-role-customer-support", home: "/h" });
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 
@@ -292,6 +295,7 @@ describe.each(["openclaw", "hermes"] as const)("install and uninstall on %s", (r
 it("keeps the record and says nothing was removed when the Hermes remover left a profile its marker does not prove", async () => {
   box.harness = "hermes";
   await install({ id: "customer-support" });
+  markedHermes.mockResolvedValue(null);
   uninstallHermes.mockResolvedValue(false);
   const res = await uninstall({ id: "customer-support" });
   expect(res.status).toBe(409);
@@ -300,6 +304,8 @@ it("keeps the record and says nothing was removed when the Hermes remover left a
   expect(body.removed).toBeUndefined();
   expect(body.error).toContain("nothing was removed");
   expect(box.store.agent_roles).toMatchObject({ "customer-support": { hermes: { runtime: "hermes", agentId: "clawbox-role-customer-support" } } });
+  // Nothing was taken apart, so the record is not marked as being removed either.
+  expect((box.store.agent_roles as Record<string, Record<string, object>>)["customer-support"].hermes).not.toHaveProperty("removing");
   expect((await (await GET(req("/setup-api/agent-roles"))).json()).roles[0].installed).toBe(true);
 });
 
@@ -320,6 +326,16 @@ it("withdraws a Hermes role before taking its profile apart: a removal cut short
   expect(await (await uninstall({ id: "customer-support" })).json()).toEqual({ ok: true, id: "customer-support", removed: true });
   expect(uninstallHermes).toHaveBeenCalledTimes(2);
   expect(box.store.agent_roles).toEqual({});
+});
+
+it("an install over a Hermes role whose removal was cut short makes it installed again", async () => {
+  box.harness = "hermes";
+  await install({ id: "customer-support" });
+  uninstallHermes.mockRejectedValueOnce(new Error("EBUSY: resource busy or locked, rmdir 'skills'"));
+  expect((await uninstall({ id: "customer-support" })).status).toBe(500);
+  expect(await roleInstalledOn("customer-support", "hermes")).toBe(false);
+  expect((await install({ id: "customer-support" })).status).toBe(200);
+  expect(await roleInstalledOn("customer-support", "hermes")).toBe(true);
 });
 
 describe("a role on both runtimes of one box", () => {
