@@ -163,6 +163,32 @@ describe("who may call", () => {
     expect((await routes.main.DELETE(request("DELETE", `?id=${id}`, agent()))).status).toBe(200);
   });
 
+  it("refuses a coding run's own bearer a remove and a test (403 owner_only, nothing run, the machine kept); it still reads the list, and the owner and the assistant still test and remove", async () => {
+    const added = await routes.main.POST(request("POST", "", owner(), { kind: "ssh", name: "build-pc", host: HOST, port: 22, user: "dev", privateKey, hostKey: fingerprint }));
+    const { id } = ((await added.json()) as { machine: { id: string } }).machine;
+    const { ensureMcpRunTokenFile } = await import("@/lib/mcp-token");
+    const run = { bearer: fs.readFileSync(ensureMcpRunTokenFile(), "utf8").trim() };
+    expect(run.bearer).not.toBe(MCP_TOKEN);
+    proc.calls = [];
+    const answers = [
+      await routes.main.DELETE(request("DELETE", `?id=${id}`, run)),
+      await routes.test.POST(request("POST", "/test", run, { id })),
+    ];
+    for (const res of answers) {
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ kind: "owner_only" });
+    }
+    expect(proc.calls).toEqual([]);
+    // It reads the list (coding_machine_list, in the read-only tools a project may hand its runs): the machine is still there.
+    const listed = await routes.main.GET(request("GET", "", run));
+    expect(listed.status).toBe(200);
+    expect(((await listed.json()) as { machines: { id: string }[] }).machines.map((m) => m.id)).toEqual([id]);
+    // The owner's session and the assistant's bearer: unchanged.
+    expect((await routes.test.POST(request("POST", "/test", owner(), { id }))).status).toBe(200);
+    expect((await routes.test.POST(request("POST", "/test", agent(), { id }))).status).toBe(200);
+    expect((await routes.main.DELETE(request("DELETE", `?id=${id}`, agent()))).status).toBe(200);
+  });
+
   it("refuses no credential, a wrong bearer and another site's page", async () => {
     expect((await routes.main.GET(request("GET", "", {}))).status).toBe(403);
     expect((await routes.main.GET(request("GET", "", { bearer: "not-the-token-of-this-box-000000" }))).status).toBe(403);

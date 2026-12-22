@@ -6,7 +6,9 @@
  *
  * WHO: the OWNER's browser session or the MCP bearer — the settings route's
  * rule (src/app/setup-api/coding-agent/settings/route.ts). A signed-in
- * non-owner gets 403 `owner_only`. No answer ever carries a key.
+ * non-owner gets 403 `owner_only`. A coding run's own bearer only reads (GET):
+ * a remove or a test is the owner's session or the ASSISTANT's bearer. No
+ * answer ever carries a key.
  *
  * OFF: while the owner's Remote machines switch is off, every route answers
  * 409 `machines_off` after the caller is admitted, before any machine, ledger
@@ -16,7 +18,7 @@ import { NextResponse } from "next/server";
 import { getMachinesEnabled } from "@/lib/coding-agent";
 import { MachineError } from "@/lib/coding-machines";
 import { MACHINES_OFF_KIND, MACHINES_OFF_REFUSAL } from "@/lib/coding-machines-placement";
-import { verifyMcpBearer } from "@/lib/mcp-token";
+import { isMcpRunBearer, verifyAssistantMcpBearer } from "@/lib/mcp-token";
 import { personSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
@@ -39,7 +41,11 @@ export async function admitMachines(request: Request): Promise<NextResponse | nu
   if (who && !who.isOwner) {
     return machineRefusal("Only the box owner can manage the coding agent's machines.", "owner_only", 403);
   }
-  if (!who && !verifyMcpBearer(request.headers.get("authorization"))) {
+  // A coding run's own bearer reads (coding_machine_list, in the read-only tools
+  // a project may hand its runs) and nothing more: a remove can end EC2
+  // instances and a test acts on a host with its stored key.
+  const bearer = request.headers.get("authorization");
+  if (!who && !(verifyAssistantMcpBearer(bearer) || (request.method === "GET" && isMcpRunBearer(bearer)))) {
     return machineRefusal("Managing the coding agent's machines needs the owner's browser session or the box's own agent.", "owner_only", 403);
   }
   if (!isSameOriginRequest(request)) {
