@@ -2328,6 +2328,8 @@ export interface CodingRun {
    * from before proof packs, with no pack and no mark, is left as it is.
    */
   proofPending?: true;
+  /** The run paused holding secret values, lost to a restart before its Resume: its pack is then built without the proof command and screenshots (reconcileAfterRestart). */
+  pausedWithSecrets?: true;
   /** Why the run's work could not be committed at settle — null when it was, or when there was nothing to commit. A team acts on it: a worker whose commit failed has no branch to merge. */
   commitError: string | null;
   /**
@@ -5626,6 +5628,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
     })(),
     leftover: raw.leftover === true,
     ...(raw.proofPending === true ? { proofPending: true as const } : {}),
+    ...(raw.pausedWithSecrets === true ? { pausedWithSecrets: true as const } : {}),
     commitError: typeof raw.commitError === "string" ? raw.commitError : null,
     // Only a worktree this code could have written: the path reaches
     // `git worktree remove` and `rm`, so a hand-edited record with half a
@@ -6396,6 +6399,10 @@ export async function reconcileAfterRestart(): Promise<number> {
   const tools: SpawnTools = await reattachTools();
   const cutFinishing: string[] = [];
   for (const run of list) {
+    // Paused holding secret values: they went with the last server, and its
+    // Resume is handed only what resolves now — so its pack is built without
+    // the proof command and screenshots, as a lost run's. One that held none keeps them.
+    if (run.status === "paused" && run.pausedWithSecrets) proofAfterRestart.add(run.id);
     // Its finish steps were running when the web server went (TASK-3760):
     // the run completed, the steps not run yet are not judged, and it is
     // parked the way a Stop parks it — nothing is pushed or merged on a
@@ -15911,6 +15918,9 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // Its pack is owed from here (settleProofPack): on the record before any
   // write of the settled status, so a restart first still finishes it.
   if (settled !== "paused") run.proofPending = true;
+  // …and a pause holding secret values says so, for a restart before its Resume (reconcileAfterRestart).
+  if (settled === "paused" && carriedScrub.length > 0) run.pausedWithSecrets = true;
+  else delete run.pausedWithSecrets;
   trackSettleWork((async () => {
     try {
       await adoptRunBranchWork(run);

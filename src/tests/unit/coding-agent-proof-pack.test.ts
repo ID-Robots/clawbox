@@ -468,6 +468,24 @@ describe("a paused run the owner resumes, whose project server's credential no l
     expect(pack.custom).toMatchObject({ status: "present", exitCode: 0, output: "<secret:board.BOARD_TOKEN>\nproved here" });
     for (const file of [boxPackFile(id), path.join(evidenceDir(id), "proof-pack.md")]) expect(fs.readFileSync(file, "utf-8")).not.toContain(BOARD_TOKEN);
   });
+
+  it("after a restart, runs no proof command when it held secret values before the Pause, and one that held none takes its proof (CodeRabbit 5010298807)", async () => {
+    const plainId = await pausedRun("plain", false);
+    const heldId = await pausedRun("held", true);
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    writeConfig(PRINT_IT);
+    await lib.resumeRun(heldId);
+    const held = await completePack(heldId);
+    expectEverySectionAccountedFor(held);
+    expect(held.custom).toMatchObject({ status: "missing", reason: "not taken: the web server restarted while the run was working" });
+    for (const file of [boxPackFile(heldId), path.join(evidenceDir(heldId), "proof-pack.md")]) expect(fs.readFileSync(file, "utf-8")).not.toContain(BOARD_TOKEN);
+    expect(fs.readdirSync(evidenceDir(heldId)).filter((n) => n.startsWith("proof-file-"))).toEqual([]);
+    await lib.resumeRun(plainId);
+    expect((await completePack(plainId)).custom).toMatchObject({ status: "present", exitCode: 0, output: expect.stringContaining("proved here") });
+  });
 });
 
 describe("a run the owner pauses as it finishes", () => {
