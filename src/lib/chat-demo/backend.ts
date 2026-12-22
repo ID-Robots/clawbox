@@ -168,6 +168,8 @@ export class DemoBox {
   door: "open" | "down" | "starting" | "refused" = "open";
   /** How long the gateway takes to pick up, and to hand a conversation over. */
   openDelay = 120;
+  /** The box's answer to a turn an Anthropic account refused. */
+  swap: Json | null = null;
   historyDelay = 0;
   /** The next sends are refused as a gateway still starting. */
   sendRefusals = 0;
@@ -400,6 +402,7 @@ export class DemoBox {
         return json(provider ? { provider, current: this.hermesModels.current, models: HERMES_MODELS[provider] ?? [], stale: false } : this.hermesModels);
       }
       case "/setup-api/ai-models/catalog": return json({ provider: url.searchParams.get("provider"), models: [{ id: "claude-opus-5-5", label: "Opus 5.5", hint: "Most capable" }, { id: "claude-sonnet-5-5", label: "Sonnet 5.5", hint: "Fast and strong" }, { id: "claude-haiku-5", label: "Haiku 5", hint: "Quickest" }], allowCustom: true, fallback: false });
+      case "/setup-api/anthropic/failure": await wait(600); return json(this.swap ?? { handled: false });
       case "/setup-api/ai-models/model-fallback": await wait(700); return json(this.fallback ?? { handled: false });
       case "/setup-api/ai-models/status": return json({ connected: true, provider: "clawai", clawaiLoggedIn: true });
       case "/setup-api/ai-models/usage": return json({ usage: null });

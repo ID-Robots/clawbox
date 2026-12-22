@@ -93,7 +93,6 @@ import { speechTextFor } from '@/lib/speech-text'
 import { sameSpokenWords, shortSpeechTextFor, shortSpeechTextFromStream } from '@/lib/short-speech-text'
 import { SKILL_CHANGE_EVENT, buildSkillChangeMessage, type SkillChangeEvent } from '@/lib/skill-change-message'
 import { isSentinel, isInterSessionEnvelope } from '@/lib/chat-sentinels'
-import { useModalDialog } from '@/hooks/useModalDialog'
 // ── The harness transport ──
 // One adapter, both editions. This surface asks `caps` what the box can do and
 // `adapter` to do it; the only thing left that knows WHICH harness is running
@@ -113,7 +112,7 @@ import { chatKeyUser, defaultTranscriptKeyFor } from '@/lib/chat-scope'
 import { useSessionUser } from '@/lib/use-session-user'
 import { CHAT_TABS_ROUTE, chatOriginKey, conversationToFollow, isChatTabKey, nextTabSeq, parseActiveRecord, parseTabList, sortTabs, tabLabelFromText, type ChatActiveRecord, type ChatTabRecord } from '@/lib/chat-tabs'
 import { HarnessError, type HarnessStatus, type TurnEvent, type TurnResult, type HarnessAdapter } from '@/lib/harness/transport'
-import { splitMediaDirectives, mediaFileName, mediaUrl, isImageMedia, boundedAudio } from '@/lib/chat-media'
+import { splitMediaDirectives, mediaUrl, isImageMedia, boundedAudio } from '@/lib/chat-media'
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
 import { samePlainData } from '@/lib/same-plain-data'
 import { RecordingClock, SpeakingReplyLabel, TurnClock } from '@/components/ChatStatusClocks'
@@ -3886,7 +3885,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                 message: turnsRef.current.resendable(payload.runId),
               }).then((answer) => {
                 const line = describeChatSwap(answer, failureWordsRef.current)
-                if (line && sessionKeyRef.current === forKey) setMessages(prev => [...prev, { role: 'system', text: line, timestamp: Date.now() }])
+                if (line && sessionKeyRef.current === forKey) setMessages(prev => [...prev, { role: 'system', text: line, timestamp: Date.now(), variant: 'notice' }])
               })
               // A model the provider no longer offers to this account — see ChatApp.
               const notOffered = fallbackWatchRef.current.fromChatError(settledError?.runId ?? payload.runId, failureContext, payload.errorMessage)

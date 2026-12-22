@@ -56,7 +56,6 @@ import { prettifyAssistantText, isSentinel, isInterSessionEnvelope } from '@/lib
 import { splitEmailRefs, streamingEmailRefsText, dropUnfinishedDirective, parseEmailUid, CONTROL_UI_EMAIL_PARAM } from '@/lib/chat-email-refs'
 import { EmailCard, EmailFullView } from '@/lib/chat-email'
 import { splitDraftRefs, streamingDraftRefsText } from '@/lib/chat-email-draft-refs'
-import { EmailDraftCard } from '@/lib/chat-email-draft'
 // Same reason, one convention over: a generated picture and a spoken reply are
 // named by a `MEDIA:` line inside the reply text rather than delivered as
 // attachments (see lib/chat-media.ts), and only the mascot chat had learned to
@@ -67,7 +66,6 @@ import {
   splitAssistantMedia,
   boundedAudio,
   boundedFiles,
-  mediaFileName,
   isImageMedia,
   mediaUrl,
 } from '@/lib/chat-media'
@@ -1484,7 +1482,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
               }).then((answer) => {
                 const line = describeChatSwap(answer, failureWordsRef.current)
                 // Said in the conversation it happened in, or not at all.
-                if (line && sessionKeyRef.current === forKey) setMessages(prev => [...prev, { role: 'system', text: line, timestamp: Date.now() }])
+                if (line && sessionKeyRef.current === forKey) setMessages(prev => [...prev, { role: 'system', text: line, timestamp: Date.now(), variant: 'notice' }])
               })
               // A model the provider no longer offers to this account: the box
               // moves the chat to the next newest one and sends the turn again.
