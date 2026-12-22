@@ -15918,9 +15918,9 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // Its pack is owed from here (settleProofPack): on the record before any
   // write of the settled status, so a restart first still finishes it.
   if (settled !== "paused") run.proofPending = true;
-  // …and a pause holding secret values says so, for a restart before its Resume (reconcileAfterRestart).
-  if (settled === "paused" && carriedScrub.length > 0) run.pausedWithSecrets = true;
-  else delete run.pausedWithSecrets;
+  // …and a pause holding secret values — this stretch's, an earlier pause's, or ones a restart lost — says so until the run settles, for a restart before its Resume (reconcileAfterRestart).
+  if (settled !== "paused") delete run.pausedWithSecrets;
+  else if (carriedScrub.length > 0 || (proofScrub.get(run.id)?.length ?? 0) > 0 || proofAfterRestart.has(run.id)) run.pausedWithSecrets = true;
   trackSettleWork((async () => {
     try {
       await adoptRunBranchWork(run);
@@ -15971,7 +15971,11 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // A pause keeps its values for that pack: its Resume is handed only what resolves then.
       const scrub = [...(proofScrub.get(run.id) ?? []), ...carriedScrub, ...Object.entries(carriedSecrets ?? {}).map(([name, value]) => ({ name, value }))];
       if (settled === "paused") proofScrub.set(run.id, scrub);
-      else await settleProofPack(run, state.endRequested, scrub);
+      else {
+        // Taken again by the chain's origin and a review pass (settleProofPack); no other run keeps it.
+        proofScrub.delete(run.id);
+        await settleProofPack(run, state.endRequested, scrub);
+      }
       pushProgress(run, settled === "paused" ? RUNNER_STEP.paused : RUNNER_STEP.finished(settled));
       persist(true);
     } finally {
@@ -18342,6 +18346,7 @@ export function stopRun(id: string): CodingRun {
     run.pauseReason = null;
     // Its pack is owed (settleProofPack below), across a restart too.
     run.proofPending = true;
+    delete run.pausedWithSecrets;
     // A pause left the group alone (a paused run may be resumed into the same
     // folder, and anything it started is still wanted); closing the book on it
     // is where that stops being true.

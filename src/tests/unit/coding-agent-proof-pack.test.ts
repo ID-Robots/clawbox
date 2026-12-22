@@ -447,16 +447,24 @@ describe("a paused run the owner resumes, whose project server's credential no l
     lib = await import("@/lib/coding-agent");
   });
 
-  /** A run paused in its first spawn (`server`: handed the project server's credential); its next spawn finishes. */
-  async function pausedRun(name: string, server: boolean): Promise<string> {
+  /** How many spawns the run named `name` has had. */
+  const spawnsOf = (name: string): number => Number(fs.readFileSync(path.join(base, `${name}-spawns`), "utf-8").trim() || 0);
+
+  /** Pause the run once its spawn `n` is working. */
+  async function pauseAt(id: string, name: string, n: number): Promise<void> {
+    await vi.waitFor(() => expect(spawnsOf(name)).toBe(n), { timeout: 15_000, interval: 50 });
+    lib.pauseRun(id);
+    await vi.waitFor(() => expect(lib.getRun(id)?.status).toBe("paused"), { timeout: 15_000, interval: 50 });
+    await vi.waitFor(() => expect(lib.runChainOpen(id)).toBe(false), { timeout: 15_000, interval: 50 });
+  }
+
+  /** A run paused in its first spawn (`server`: handed the project server's credential); its spawns up to `working` work until paused, the next one finishes. */
+  async function pausedRun(name: string, server: boolean, working = 1): Promise<string> {
     writeConfig({ ...(server ? { coding_agent_mcp_servers: { site: ["board"] } } : {}), ...PRINT_IT });
-    const spawned = path.join(base, `${name}-spawned`);
-    installHarness(`if [ ! -e ${JSON.stringify(spawned)} ]; then touch ${JSON.stringify(spawned)}; printf '%s\\n' '${INIT}'; sleep 30; fi`);
+    const spawns = JSON.stringify(path.join(base, `${name}-spawns`));
+    installHarness(`n=$(( $(cat ${spawns} 2>/dev/null || echo 0) + 1 )); echo $n > ${spawns}; if [ $n -le ${working} ]; then printf '%s\\n' '${INIT}'; sleep 30; fi`);
     const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
-    await vi.waitFor(() => expect(fs.existsSync(spawned)).toBe(true), { timeout: 15_000, interval: 50 });
-    lib.pauseRun(started.id);
-    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("paused"), { timeout: 15_000, interval: 50 });
-    await vi.waitFor(() => expect(lib.runChainOpen(started.id)).toBe(false), { timeout: 15_000, interval: 50 });
+    await pauseAt(started.id, name, 1);
     return started.id;
   }
 
@@ -485,6 +493,22 @@ describe("a paused run the owner resumes, whose project server's credential no l
     expect(fs.readdirSync(evidenceDir(heldId)).filter((n) => n.startsWith("proof-file-"))).toEqual([]);
     await lib.resumeRun(plainId);
     expect((await completePack(plainId)).custom).toMatchObject({ status: "present", exitCode: 0, output: expect.stringContaining("proved here") });
+  });
+
+  it("after a restart, runs no proof command when an earlier Pause held secret values and the last one held none", async () => {
+    const id = await pausedRun("twice", true, 2);
+    // Off the project from here: the next stretch holds no secret value at its Pause.
+    writeConfig(PRINT_IT);
+    await lib.resumeRun(id);
+    await pauseAt(id, "twice", 2);
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    await lib.resumeRun(id);
+    const pack = await completePack(id);
+    expect(pack.custom).toMatchObject({ status: "missing", reason: "not taken: the web server restarted while the run was working" });
+    for (const file of [boxPackFile(id), path.join(evidenceDir(id), "proof-pack.md")]) expect(fs.readFileSync(file, "utf-8")).not.toContain(BOARD_TOKEN);
   });
 });
 
