@@ -351,8 +351,8 @@ export const SCENES: { group: string; scenes: DemoScene[] }[] = [
       {
         id: "effort", title: "How hard it thinks", note: "A quiet line when it changes, and the same quiet line when the model has no such setting.", events: ["effort", "effort-unavailable"], harness: "openclaw", surfaces: ["popup"], prepare: withPast,
         steps: [
-          { label: "The owner picks High", run: async (s) => { await s.composer(); await s.sleep(600); await pickEffort(s, "High"); await s.real(700); await s.shot("changed"); } },
-          { label: "A level this model does not have", run: async (s) => { s.box.refuse.effort = 'thinkingLevel "low" is not supported for this model (use off)'; await pickEffort(s, "Low"); await s.real(1100); } },
+          { label: "The owner picks High", run: async (s) => { await s.composer(); await s.sleep(600); await pickEffort(s, 3); await s.real(700); await s.shot("changed"); } },
+          { label: "A level this model does not have", run: async (s) => { s.box.refuse.effort = 'thinkingLevel "low" is not supported for this model (use off)'; await pickEffort(s, 1); await s.real(1100); } },
         ],
       },
       { id: "model-kept", title: "A chat that keeps its model", note: "The new model is for the next chat, and the line over the composer says so.", events: ["model-kept"], harness: "hermes", surfaces: POPUP_ONLY, steps: [{ label: "A pick in the middle of a chat", run: async (s) => { await s.answer(await s.ask("Which lamp uses the least?"), say("The hallway lamp, at 4 watts. It could stay on all year for about 10.", { model: "deepseek-v4-flash", provider: "clawai" })); await s.sleep(300); await pickProvider(s, "Anthropic"); await s.sleep(900); } }] },
@@ -458,10 +458,11 @@ async function pickProvider(s: Director, name: string): Promise<void> {
   await s.pressText(".header-dropdown-popover", name);
 }
 
-async function pickEffort(s: Director, name: string): Promise<void> {
+/** By place, not by name: off, low, medium, high read differently in every language. */
+async function pickEffort(s: Director, index: number): Promise<void> {
   await s.press(".chat-header-pills .header-dropdown-trigger", 1);
   await s.sleep(500);
-  await s.pressText(".header-dropdown-popover", name);
+  await s.press(".header-dropdown-popover .header-dropdown-option", index);
 }
 
 function onLocal(box: DemoBox): void {
