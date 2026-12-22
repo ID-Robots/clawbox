@@ -263,6 +263,20 @@ describe("the gateway's ChatGPT sign-in, shared from Settings → Providers (TAS
       expect((await lib.getOpenAIConnection()).connected).toBe(false);
     });
 
+    it("removes the shared copy when config.json cannot even be read, and still leaves an own login alone", async () => {
+      writeAuth(SHARED);
+      fs.writeFileSync(path.join(root, "data", "config.json"), "{ not json");
+
+      await expect(lib.setSharedChatGPT(false)).rejects.toThrow();
+      expect(fs.existsSync(authFile())).toBe(false);
+      expect(fs.readdirSync(lib.codexHome())).toEqual([]);
+
+      writeAuth(OWN);
+      const before = fs.readFileSync(authFile(), "utf8");
+      await expect(lib.setSharedChatGPT(false)).rejects.toThrow();
+      expect(fs.readFileSync(authFile(), "utf8")).toBe(before);
+    });
+
     it("leaves the Coding Agent's own auth.json exactly as it was", async () => {
       await share(true);
       writeAuth(OWN);

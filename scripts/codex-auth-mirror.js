@@ -614,7 +614,8 @@ function dedupePaths(files) {
  * So the gateway stays the one holder of the refresh token. The copy goes only
  * where nothing else is: an auth.json of any other shape is the owner's own
  * `codex login` and is never written, changed or removed. A switched-off share
- * takes the copy away; an unreadable config.json changes nothing either way.
+ * takes the copy away; an unreadable config.json changes nothing either way,
+ * except under the web server's own OFF (codingShareOff).
  * Writes are atomic (a 0600 temp file, then link or rename) because a timer
  * pass, the boot pass and a coding run's spawn-time pass can overlap.
  */
@@ -623,7 +624,7 @@ const codingAuthPath = path.join(clawboxRoot, "data", "coding-agent-codex", "aut
 const SHARED_AUTH_MODE = "chatgptAuthTokens";
 const CODING_SHARED_KEY = "coding_agent_openai_shared_signin";
 // The web server's OFF that config.json could not store (src/lib/coding-openai.ts):
-// this pass takes the copy away all the same.
+// this pass takes the copy away all the same, even when config.json cannot be read.
 const codingShareOff = process.env.CODEX_AUTH_MIRROR_CODING_OFF === "1";
 // Core's refresh fence (src/lib/openclaw-auth-store.ts): the profile holds this
 // marker, not a token, while core renews the sign-in or once that has failed.
@@ -713,14 +714,14 @@ function syncCodingCopy(credential, accessToken) {
   const config = readJson(configPath);
   // No config, or no coding home yet (the web server makes it when the share
   // is switched on): nothing to decide here.
-  if (!config || !fs.existsSync(path.dirname(codingAuthPath))) return;
+  if ((!config && !codingShareOff) || !fs.existsSync(path.dirname(codingAuthPath))) return;
   // An owner-locked folder (0500) would block every refresh and removal below.
   enforceMode(path.dirname(codingAuthPath), 0o700, 0o700);
   sweepLeftovers();
   const exists = fs.existsSync(codingAuthPath);
   const existing = exists ? readJson(codingAuthPath) : null;
   if (exists && !isSharedCopy(existing)) return; // the owner's own login
-  if (config[CODING_SHARED_KEY] !== true || codingShareOff) {
+  if (codingShareOff || config[CODING_SHARED_KEY] !== true) {
     if (exists) removeSharedCopy();
     return;
   }
