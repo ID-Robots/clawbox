@@ -661,6 +661,45 @@ describe("the spawn of a team's run placed on a machine", () => {
     expect(remoteRunLost(settled)).toBe(true);
   });
 
+  it.each([
+    ["ended there", 0, false],
+    ["one that would not end there", 6, true],
+  ])("ends a paused run's processes on its machine before its ssh on the box — %s", async (_case, stopCode, warned) => {
+    await readyBox();
+    const order: string[] = [];
+    answer = (s) => {
+      if ((s.argv[s.argv.length - 1] ?? "").includes("clawbox-stop")) {
+        order.push("stop on the machine");
+        return { code: stopCode, stdout: stopCode === 0 ? "CBM:stopped\n" : "" };
+      }
+      return { code: 0, never: true };
+    };
+    spawnMock.mockImplementation((bin: string, argv: string[], opts: { env?: Record<string, string>; stdio?: unknown[] }) => {
+      const child = fakeSpawn(bin, argv, opts) as EventEmitter & { kill: (signal?: string) => boolean };
+      // The run's ssh on the box: it ends when it is signalled.
+      if (argv.includes("ssh")) {
+        child.kill = (signal?: string) => {
+          order.push(`ssh ${signal}`);
+          setImmediate(() => {
+            child.emit("exit", null, signal);
+            child.emit("close", null, signal);
+          });
+          return true;
+        };
+      }
+      return child;
+    });
+    const run = await lib.startRun({ task: "Scaffold index.html", projectId: "site", source: "owner", team, machine: MACHINE });
+    lib.pauseRun(run.id);
+    for (let i = 0; i < 500 && lib.getRun(run.id)?.status === "running"; i++) await new Promise((r) => setTimeout(r, 10));
+    const paused = lib.getRun(run.id)!;
+    expect(paused.status).toBe("paused");
+    expect(order.slice(0, 2)).toEqual(["stop on the machine", "ssh SIGTERM"]);
+    const stop = sshCalls().find((s) => (s.argv[s.argv.length - 1] ?? "").includes("clawbox-stop"))!;
+    expect(stop.argv[stop.argv.length - 1]).toContain("team-abcdefgh-site");
+    expect(JSON.stringify(paused).includes(`Its processes on ${MACHINE.name} could not be stopped there`)).toBe(warned);
+  });
+
   it("never starts on the box when its machine cannot be reached", async () => {
     await readyBox();
     machines.acquireMachine.mockResolvedValue({ ok: false, reason: "unreachable" });

@@ -340,6 +340,15 @@ export const WIPE_SCRIPT = [
   "rm -rf \"$ws\" && echo CBM:wiped",
 ].join("\n");
 
+/** $1 workspace: what is left of the run is ended (a pause) — the workspace and its work stay, for the run's Resume; exit 6 while a process of it is still there. */
+export const STOP_SCRIPT = [
+  NAME_CHECK,
+  "ws=\"$HOME/" + REMOTE_WORK_DIR + "/$1\"",
+  STOP_RUN,
+  "stop_run || exit 6",
+  "echo CBM:stopped",
+].join("\n");
+
 // ── state ──────────────────────────────────────────────────────────────────
 
 /** A prepared connection for one run's spawn: ssh with the machine's key and pinned host key, the command word still to come. */
@@ -639,6 +648,21 @@ export function forgetRemoteSpawn(runId: string): void {
   if (!prep) return;
   state.spawns.delete(runId);
   prep.cleanup();
+}
+
+/**
+ * A run on a machine paused: ending its `ssh` on the box alone leaves the
+ * harness there free to go on working, so its processes there are ended
+ * (STOP_SCRIPT) over a connection of their own. Answers whether they are gone —
+ * false when the run has no connection here, the machine could not be reached
+ * or a process of it would not end.
+ */
+export async function stopRemoteRun(runId: string): Promise<boolean> {
+  const prep = state.spawns.get(runId);
+  const target = prep ? state.targets.get(prep.name)?.target : undefined;
+  if (!prep || !target) return false;
+  const stopped = await overSsh(target, ["sh", "-c", STOP_SCRIPT, "clawbox-stop", prep.name], { timeoutMs: WIPE_TIMEOUT_MS }).catch(() => null);
+  return stopped?.code === 0 && stopped.stdout.includes("CBM:stopped");
 }
 
 /**

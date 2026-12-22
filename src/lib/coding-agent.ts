@@ -545,6 +545,7 @@ import {
   REMOTE_LOST_EXIT,
   REMOTE_NOT_READY,
   REMOTE_RUN_BRIEF,
+  stopRemoteRun,
   type RemoteCredential,
 } from "@/lib/coding-machines-remote";
 import {
@@ -18248,6 +18249,21 @@ function requestEnd(run: CodingRun, state: LiveRun, kind: "stop" | "pause"): voi
   // shutting down. finishRun applies it if the pause is what actually lands.
   if (kind === "pause") state.pauseReason = takePauseReason(state);
   pushProgress(run, kind === "stop" ? RUNNER_STEP.stopRequested : RUNNER_STEP.pauseRequested);
+  if (kind === "pause" && run.machine && remoteSpawnOf(run.id)) {
+    // A run on a coding machine (TASK-3655): its processes THERE are ended
+    // first, and the pause lands as its ssh then ends. One that could not be
+    // ended there is said in its feed — its next start, harvest or wipe there
+    // ends it — and its ssh is ended anyway: a pause (the local-only AI lock's
+    // too) never leaves the run's process on the box going.
+    const where = run.machine.name;
+    trackSettleWork(stopRemoteRun(run.id).then((stopped) => {
+      if (!stopped) pushProgress(run, `Its processes on ${where} could not be stopped there: they may still be working until the run is resumed, closed or wiped there.`);
+      if (live.get(run.id) === state) endProcess(state);
+      persist();
+    }));
+    persist();
+    return;
+  }
   endProcess(state);
   persist();
 }
