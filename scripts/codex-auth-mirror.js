@@ -711,6 +711,8 @@ function syncCodingCopy(credential, accessToken) {
   // No config, or no coding home yet (the web server makes it when the share
   // is switched on): nothing to decide here.
   if (!config || !fs.existsSync(path.dirname(codingAuthPath))) return;
+  // An owner-locked folder (0500) would block every refresh and removal below.
+  enforceMode(path.dirname(codingAuthPath), 0o700, 0o700);
   sweepLeftovers();
   const exists = fs.existsSync(codingAuthPath);
   const existing = exists ? readJson(codingAuthPath) : null;

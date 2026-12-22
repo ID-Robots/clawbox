@@ -1694,6 +1694,26 @@ describe("the coding agent's shared copy of the ChatGPT sign-in (TASK-3850)", ()
     expect(readFileSync(codingAuth, "utf-8")).toBe(OWN_LOGIN);
   });
 
+  it("gives an owner-locked folder (0500) its owner bits back, so the timer pass still refreshes and removes the copy", () => {
+    seedProfile(accessToken("acct-1", "first"));
+    runWithRoot();
+    seedProfile(accessToken("acct-1", "second"));
+    chmodSync(codingDir, 0o500);
+
+    runWithRoot();
+
+    expect(statSync(codingDir).mode & 0o777).toBe(0o700);
+    expect(JSON.parse(readFileSync(codingAuth, "utf-8")).tokens.access_token).toBe(accessToken("acct-1", "second"));
+    expect(readdirSync(codingDir)).toEqual(["auth.json"]);
+
+    chmodSync(codingDir, 0o500);
+    setShare(false);
+    runWithRoot();
+
+    expect(statSync(codingDir).mode & 0o777).toBe(0o700);
+    expect(readdirSync(codingDir)).toEqual([]);
+  });
+
   it("takes only its own copy away when the share is switched off (sign-out in Providers)", () => {
     seedProfile(accessToken("acct-1"));
     runWithRoot();
