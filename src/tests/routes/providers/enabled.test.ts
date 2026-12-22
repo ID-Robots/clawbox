@@ -298,9 +298,9 @@ describe("the round trip", () => {
   it("ends and restores the coding agent's use of the ChatGPT sign-in with the OpenAI switch, and no other", async () => {
     setProviderEnabled.mockResolvedValue({ ok: true, provider: "openai" });
     await asOwner({ provider: "openai", enabled: false });
-    expect(setSharedChatGPT).toHaveBeenLastCalledWith(false);
+    expect(setSharedChatGPT).toHaveBeenLastCalledWith(false, { onceDecided: true });
     await asOwner({ provider: "openai", enabled: true });
-    expect(setSharedChatGPT).toHaveBeenLastCalledWith(true);
+    expect(setSharedChatGPT).toHaveBeenLastCalledWith(true, { onceDecided: true });
     setProviderEnabled.mockResolvedValue({ ok: true, provider: "openrouter" });
     await asOwner({ provider: "openrouter", enabled: false });
     expect(setSharedChatGPT).toHaveBeenCalledTimes(2);

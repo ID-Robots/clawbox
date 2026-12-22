@@ -219,6 +219,15 @@ describe("the gateway's ChatGPT sign-in, shared from Settings → Providers (TAS
     expect(fs.existsSync(path.join(home, "codex-called"))).toBe(false);
   });
 
+  it("is left undecided by the provider switch until the one-time adoption has answered", async () => {
+    await lib.setSharedChatGPT(false, { onceDecided: true });
+    await lib.setSharedChatGPT(true, { onceDecided: true });
+    expect(readConfig()).not.toHaveProperty(lib.OPENAI_SHARED_SIGNIN_CONFIG_KEY);
+    await share(true);
+    await lib.setSharedChatGPT(false, { onceDecided: true });
+    expect(readConfig()[lib.OPENAI_SHARED_SIGNIN_CONFIG_KEY]).toBe(false);
+  });
+
   describe("switched off (sign-out or switch-off in Providers), through the real mirror script", () => {
     let restoreOpenclaw: () => void;
     beforeEach(() => {

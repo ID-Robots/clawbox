@@ -232,9 +232,15 @@ export function syncSharedChatGPT(): Promise<void> {
   return mirrorPass;
 }
 
-/** Switch the shared use of the gateway's ChatGPT sign-in on or off, and bring the copy in line. Never throws. */
-export async function setSharedChatGPT(on: boolean): Promise<void> {
+/**
+ * Switch the shared use of the gateway's ChatGPT sign-in on or off, and bring
+ * the copy in line. `onceDecided`: only when the question is no longer open —
+ * the provider switch leaves an undecided box to its one-time adoption, which
+ * asks the switch itself (adoptSharedChatGPTSignIn). Never throws.
+ */
+export async function setSharedChatGPT(on: boolean, { onceDecided = false }: { onceDecided?: boolean } = {}): Promise<void> {
   try {
+    if (onceDecided && (await configGet(OPENAI_SHARED_SIGNIN_CONFIG_KEY)) === undefined) return;
     await configSet(OPENAI_SHARED_SIGNIN_CONFIG_KEY, on);
     if (on) ensureCodexHome();
   } catch (err) {

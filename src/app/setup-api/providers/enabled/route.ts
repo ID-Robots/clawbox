@@ -83,10 +83,11 @@ export async function POST(request: Request) {
   console.error(`[providers] ${logSafe(result.provider)} switched ${fields.enabled ? "on" : "off"} by the owner`);
   // The ChatGPT sign-in's shared use by coding runs follows the switch
   // (TASK-3850): off takes the access-token-only copy away, on puts it back.
-  // The Coding Agent's connected providers are not touched. Never throws.
+  // The Coding Agent's connected providers are not touched, nor a box whose
+  // one-time adoption has not run yet. Never throws.
   if (result.provider === "openai") {
     const on = fields.enabled;
-    await import("@/lib/coding-openai").then((m) => m.setSharedChatGPT(on)).catch((err: unknown) => {
+    await import("@/lib/coding-openai").then((m) => m.setSharedChatGPT(on, { onceDecided: true })).catch((err: unknown) => {
       console.error("[providers] could not bring the coding agent's ChatGPT sign-in in line:", err instanceof Error ? err.message : err);
     });
   }
