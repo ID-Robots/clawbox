@@ -357,7 +357,7 @@ import {
   worktreeHasChanges,
   type MergeHomeBlocker,
 } from "@/lib/coding-run-worktree";
-import { worktreeHintFor, worktreeHintText, worktreeProject } from "@/lib/coding-worktree-paths";
+import { toFolderPaths, worktreeHintFor, worktreeHintText, worktreeProject } from "@/lib/coding-worktree-paths";
 import { classifyFolders } from "@/lib/coding-folder-kind";
 import {
   countFixRound,
@@ -16273,7 +16273,12 @@ function spawnRun(
   const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, runNotes, lessonChannel: !run.readOnly && !run.acceptanceOf && runNotesHaveRoom(projectNotes), appStyles: run.visual === true || /\bapps?\b/i.test(run.task) || APP_STYLE_NAMED_RE.test(run.task), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp, acceptance: acceptanceBriefOf(run), noEdits: run.acceptanceOf !== null };
   if (codex) writeCodexRules(run.id);
   // On a machine: the run's own argv as it makes sense there, behind ssh.
-  const remoteSsh = remote ? remoteSpawnCommand(run.id, remoteRunArgs(runArgs)) : null;
+  // Its copy of the project there is the folder it starts in (REMOTE_RUN_BRIEF),
+  // at a path the box does not know: the box's paths of the project — and of a
+  // worktree of it, the run's own — in its brief and its task are said relative
+  // to that folder.
+  const onMachine = (text: string): string => (remote ? toFolderPaths(text, worktreeProject(run.directory) ?? run.directory, ".") : text);
+  const remoteSsh = remote ? remoteSpawnCommand(run.id, remoteRunArgs({ ...runArgs, extraBrief: runArgs.extraBrief ? onMachine(runArgs.extraBrief) : runArgs.extraBrief })) : null;
   if (remote && !remoteSsh) throw new Error(`The run was placed on ${run.machine?.name}, but ${REMOTE_NOT_READY}.`);
   const dropped = codex
     ? buildCodexSpawnArgv(tools.setprivPath, buildCodexRunArgs({ ...runArgs, model: run.requestedModel ?? defaultModelForProvider(run.provider) ?? DEFAULT_OPENAI_MODEL, readOnlyTools: mcpPlan?.readOnlyTools === true }))
@@ -16532,9 +16537,9 @@ function spawnRun(
   // when nothing was staged, because "you were given nothing" is what stops a
   // run hunting for a picture the assistant only meant to generate.
   const inputsNote = runInputsNote(run);
-  const firstTurn = stdinText ?? (resumeSessionId
+  const firstTurn = onMachine(stdinText ?? (resumeSessionId
     ? `${run.task}\n\n[ClawBox harness: this continuation is a NEW run. Its evidence folder is ${artifactsDir(run.id)} — save screenshots and report.md there, not in any previous run's folder. ${inputsNote}]`
-    : `${run.task}\n\n[ClawBox harness: ${folderListing(run.directory)} ${multiFolderNote(run)}${inputsNote}]`);
+    : `${run.task}\n\n[ClawBox harness: ${folderListing(run.directory)} ${multiFolderNote(run)}${inputsNote}]`));
   try {
     child.stdin?.on("error", () => {
       // EPIPE when the wrapper dies before reading the task; `exit` reports it.

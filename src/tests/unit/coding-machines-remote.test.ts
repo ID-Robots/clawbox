@@ -646,6 +646,30 @@ describe("the spawn of a team's run placed on a machine", () => {
     expect(redactForRun(run.id, `echoed ${TOKEN}`)).not.toContain(TOKEN);
   });
 
+  it("says the box's paths of the project and of its worktree relative to its start folder there, in its task and its brief", async () => {
+    await readyBox();
+    answer = () => ({ code: 0, never: true });
+    const project = path.join(process.env.CLAWBOX_ROOT!, "data", "code-projects", "site");
+    const own = path.join(project, ".clawbox", "worktrees", "t1-1");
+    fs.mkdirSync(own, { recursive: true });
+    await lib.startRun({
+      task: `Your folder: ${own} — the ONLY folder you work in. Edit ${own}/index.html and ${project}/src/app.js.`,
+      projectId: null,
+      directory: own,
+      source: "owner",
+      team,
+      machine: MACHINE,
+      extraBrief: `Repo map:\n- ${project}/src/app.js: the app\n- ${path.join(project, ".clawbox", "worktrees", "t2-1")}/styles.css: the styles`,
+    });
+    const [s] = harness();
+    const word = s.argv[s.argv.length - 1];
+    const turn = s.stdin[1];
+    for (const text of [word, turn]) expect(text).not.toContain(project);
+    expect(turn).toContain("Your folder: ./ — the ONLY folder you work in. Edit ./index.html and ./src/app.js.");
+    expect(word).toContain("./src/app.js: the app");
+    expect(word).toContain("./styles.css: the styles");
+  });
+
   it("is not retried by the run's transient retry when its machine dropped it, and records no harness fault for the box", async () => {
     await readyBox();
     answer = (s) => (s.argv.includes("ssh") ? { code: 255, stderrToFd: "client_loop: send disconnect: Connection reset by peer (ECONNRESET)\n" } : { code: 0 });

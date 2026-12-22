@@ -56,11 +56,17 @@ export function worktreeProject(folder: string): string | null {
  * With `folder` equal to `project` it takes worktree paths back to the
  * project — the words a reader in the project itself (a reviewer) needs
  * after the worktree is gone.
+ *
+ * With `folder` `.` every such path is said relative to the folder the reader
+ * starts in (`./<rel>`, the bare folder `./`): a run on a coding machine,
+ * whose copy of the project is its start folder there, at a path the box does
+ * not know.
  */
 export function toFolderPaths(text: string, project: string, folder: string): string {
-  if (!text || !path.posix.isAbsolute(project) || !path.posix.isAbsolute(folder)) return text;
+  const relative = folder === ".";
+  if (!text || !path.posix.isAbsolute(project) || (!relative && !path.posix.isAbsolute(folder))) return text;
   const root = path.posix.resolve(project);
-  const own = path.posix.resolve(folder);
+  const own = relative ? "." : path.posix.resolve(folder);
   if (root === "/") return text;
   let out = "";
   let from = 0;
@@ -81,7 +87,7 @@ export function toFolderPaths(text: string, project: string, folder: string): st
       while (nameEnd > end + worktrees.length && text[nameEnd - 1] === "." && !NAME_CHAR.test(text[nameEnd] ?? "")) nameEnd -= 1;
       if (nameEnd > end + worktrees.length) end = nameEnd;
     }
-    out += text.slice(from, at) + own;
+    out += text.slice(from, at) + (relative && text[end] !== "/" ? "./" : own);
     from = end;
   }
   return out + text.slice(from);
