@@ -367,6 +367,18 @@ describe("the Machines card", () => {
     expect(screen.getByTestId("coding-agent-machines-error")).toHaveTextContent(removeWarning);
     expect(screen.queryByTestId("coding-agent-machines-notice")).toBeNull();
   });
+
+  it("keeps the removal warning when the list read after it fails, and says the list could not be read too", async () => {
+    removeWarning = '"cloud-1" was removed, but AWS refused its keys, so this ClawBox could not end its EC2 instances. Any still running or stopped keep costing money: end the instances tagged clawbox-machine=m-cloud001 in the AWS console.';
+    render(<CodingAgentMachinesCard />);
+    const cloud = await row("cloud-1");
+    listStatus = 500;
+    fireEvent.click(within(cloud).getByTestId("coding-agent-machine-remove"));
+    fireEvent.click(within(cloud).getByTestId("coding-agent-machine-remove-confirm"));
+    await waitFor(() => expect(calls.filter((c) => c.url === "/setup-api/coding-agent/machines" && c.method === "GET")).toHaveLength(2));
+    await waitFor(() => expect(screen.getByTestId("coding-agent-machines-error")).toHaveTextContent(t("codingAgent.machines.loadFailed")));
+    expect(screen.getByTestId("coding-agent-machines-error")).toHaveTextContent(removeWarning);
+  });
 });
 
 describe("the monthly cloud budget", () => {

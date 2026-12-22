@@ -216,13 +216,14 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
     }
   }, []);
 
-  const load = useCallback(async (drafts: boolean) => {
+  /** Whether the list was read. */
+  const load = useCallback(async (drafts: boolean): Promise<boolean> => {
     const saves = budgetSaves.current;
     try {
       const [list, money] = await Promise.all([call(BASE), call(`${BASE}/budget`).catch(() => null)]);
       if (list.status === 404 || list.status === 403) {
         setHidden(true);
-        return;
+        return false;
       }
       if (!list.ok || !list.data) throw new Error(`HTTP ${list.status}`);
       setMachines(viewsOf(list.data.machines));
@@ -232,10 +233,12 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
         else applyBudget(list.data.budget, null, drafts ? "all" : "none");
       }
       setLoaded(true);
+      return true;
     } catch {
       // What the card last knew stays: an empty list would invite the owner to
       // add a machine that is already there.
       setError(t("codingAgent.machines.loadFailed"));
+      return false;
     }
   }, [applyBudget, t]);
 
@@ -385,9 +388,11 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
       return next;
     });
     // An EC2 machine's instances nobody could end: the owner's to end, said as the server words it.
-    if (typeof data.warning === "string") setError(data.warning);
+    const warning = typeof data.warning === "string" ? data.warning : null;
+    if (warning) setError(warning);
     else setNotice(t("codingAgent.machines.removed", { name: m.name }));
-    await load(false);
+    // A list read that fails after it says so without hiding that warning: both stay.
+    if (!(await load(false)) && warning) setError(`${warning} ${t("codingAgent.machines.loadFailed")}`);
   };
 
   const saveCap = async () => {
