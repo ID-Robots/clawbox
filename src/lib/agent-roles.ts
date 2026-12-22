@@ -47,6 +47,7 @@
  *   403 owner_only / cross_origin, 409 profile_conflict (Hermes: a profile of
  *   that name exists that ClawBox did not make — on uninstall, one whose
  *   marker no longer names the role: nothing removed, the record kept),
+ *   409 role_busy (Hermes: a turn of the role's chat is running; retryable),
  *   500 install_failed /
  *   uninstall_failed / list_failed (retryable).
  *   `installed` is true when the role is recorded as installed on the ACTIVE

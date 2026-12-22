@@ -1303,7 +1303,27 @@ export async function DELETE(request: Request) {
   return NextResponse.json({ stopped });
 }
 
+/**
+ * An agent role's turn holds the role's install from its admission until the
+ * turn ends (TASK-3711, `holdRoleTurn`). Given back here on every way out
+ * before the live turn begins — a refusal, a throw, a typed reset — and by
+ * the live turn's end after that.
+ */
+interface RoleTurnHold {
+  release: () => void;
+  byLiveTurn: boolean;
+}
+
 export async function POST(request: Request) {
+  const roleTurn: RoleTurnHold = { release: () => {}, byLiveTurn: false };
+  try {
+    return await chatTurn(request, roleTurn);
+  } finally {
+    if (!roleTurn.byLiveTurn) roleTurn.release();
+  }
+}
+
+async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
   }
@@ -1368,8 +1388,6 @@ export async function POST(request: Request) {
   // may name one; a role that is not installed is refused before anything is
   // recorded or run.
   let role: RoleHermesProfile | null = null;
-  // Is the role's install this turn was admitted for still the one installed?
-  let sameRoleInstall = async () => true;
   if (body.agent !== undefined && body.agent !== null && body.agent !== "") {
     const roleId = roleIdFromAgentId(body.agent);
     if (!roleId) {
@@ -1378,13 +1396,18 @@ export async function POST(request: Request) {
     if (!(await personSession(request))?.isOwner) {
       return NextResponse.json({ error: "Only the owner of this ClawBox can chat with an agent role.", code: "owner_only" }, { status: 403 });
     }
-    const { roleInstallToken } = await import("@/lib/agent-roles-server");
-    const installedAt = await roleInstallToken(roleId, "hermes");
-    role = installedAt !== null ? await installedRoleHermesProfile(roleId) : null;
+    // Read, proven and held in one section of the role lock, so no install or
+    // uninstall falls between them; held until this turn ends (see POST), so
+    // none runs while it does: they answer 409 role_busy.
+    const { holdRoleTurn, roleInstalledOn, withRoleLock } = await import("@/lib/agent-roles-server");
+    role = await withRoleLock(async () => {
+      const proven = (await roleInstalledOn(roleId, "hermes")) ? await installedRoleHermesProfile(roleId) : null;
+      if (proven) roleTurn.release = holdRoleTurn(roleId);
+      return proven;
+    });
     if (!role) {
       return NextResponse.json({ error: "That agent role is not installed on this ClawBox.", code: "role_not_installed" }, { status: 404 });
     }
-    sameRoleInstall = async () => (await roleInstallToken(roleId, "hermes")) === installedAt;
   }
 
   // ── A member of staff on an organisation box (TASK-2444, TASK-2445) ──────
@@ -1773,15 +1796,6 @@ export async function POST(request: Request) {
   const shownText = typeof body.displayText === "string" && body.displayText.trim()
     ? body.displayText.trim()
     : message;
-  // An agent role removed and installed again while this request was prepared
-  // is another install, under the same profile name: nothing of this turn is
-  // recorded or handed to it (TASK-3711).
-  if (!(await sameRoleInstall())) {
-    return NextResponse.json(
-      { error: "That agent role was removed or installed again in the meantime, so the message was not sent. Open its chat again.", code: "role_changed" },
-      { status: 409 },
-    );
-  }
   await appendTranscript({
     role: "user",
     // A document is shown as the composer labels it (`📎 name`), the way the
@@ -1806,6 +1820,12 @@ export async function POST(request: Request) {
   // later page load waiting on an answer that is not coming.
   const turnId = typeof body.turnId === "string" && TURN_ID_RE.test(body.turnId) ? body.turnId : undefined;
   const live = beginLiveTurn(sessionKey, { turnId });
+  // An agent role's hold is the live turn's from here: given back when the turn
+  // ends, which for a streamed or settled turn is after this handler returns.
+  roleTurn.byLiveTurn = true;
+  live.attach((frame) => {
+    if (frame === null) roleTurn.release();
+  });
   let handedOff = false;
   try {
     // ── A slash command ─────────────────────────────────────────────────────

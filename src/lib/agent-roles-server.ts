@@ -28,6 +28,7 @@ import path from "@/lib/runtime-path";
 import { get, resolveConfigRoot, set } from "@/lib/config-store";
 import { personSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { processStore } from "@/lib/process-store";
 import { createSerialLock } from "@/lib/serial-lock";
 import {
   CHECKABLE_CONNECTION_IDS,
@@ -160,17 +161,12 @@ export async function readInstalledRoles(): Promise<InstalledRoles> {
   return out;
 }
 
-/** Which install of `id` is on `runtime` (its record's `installedAt`) while it is installed and not being removed, else null. */
-export async function roleInstallToken(id: string, runtime: AgentRoleRuntime): Promise<number | null> {
-  const safe = safeRoleId(id);
-  if (!safe) return null;
-  const record = (await readInstalledRoles())[safe]?.[runtime];
-  return record && !record.removing ? record.installedAt : null;
-}
-
 /** Is `id` installed on `runtime` by the record, and not being removed? */
 export async function roleInstalledOn(id: string, runtime: AgentRoleRuntime): Promise<boolean> {
-  return (await roleInstallToken(id, runtime)) !== null;
+  const safe = safeRoleId(id);
+  if (!safe) return false;
+  const record = (await readInstalledRoles())[safe]?.[runtime];
+  return Boolean(record && !record.removing);
 }
 
 /** Record `id` installed on `record.runtime`; its record on the other runtime stays. */
@@ -189,8 +185,40 @@ export async function recordRoleRemoved(id: string, runtime: AgentRoleRuntime): 
   await set(AGENT_ROLES_KEY, rest);
 }
 
-/** One install or uninstall at a time (process-local): two clicks never interleave their writes. */
-export const withRoleLock = createSerialLock();
+/**
+ * One install or uninstall at a time (process-local): two clicks never
+ * interleave their writes. Per process, not per module instance, like the
+ * turns below: the chat route takes it too (src/lib/process-store.ts).
+ */
+export const withRoleLock = processStore("agent-roles.lock", createSerialLock);
+
+/** How many chat turns of each role are running, by role id (process-local: a restart ends the turns). */
+function roleTurns(): Map<string, number> {
+  return processStore("agent-roles.turns", () => new Map<string, number>());
+}
+
+/**
+ * Hold `id`'s install for one running chat turn (TASK-3711), taken inside
+ * `withRoleLock` with the read that admitted the turn: until it is given back
+ * the role's Hermes install and uninstall answer 409 `role_busy`. The release
+ * gives it back once, however often it is called.
+ */
+export function holdRoleTurn(id: string): () => void {
+  roleTurns().set(id, (roleTurns().get(id) ?? 0) + 1);
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    const left = (roleTurns().get(id) ?? 1) - 1;
+    if (left > 0) roleTurns().set(id, left);
+    else roleTurns().delete(id);
+  };
+}
+
+/** Is a chat turn of `id` running? */
+export function roleTurnRunning(id: string): boolean {
+  return roleTurns().has(id);
+}
 
 // ─── Needs ──────────────────────────────────────────────────────────────────
 

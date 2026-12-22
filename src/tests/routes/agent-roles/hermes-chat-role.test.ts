@@ -20,7 +20,7 @@ const appendMock = vi.hoisted(() => vi.fn());
 const slashMock = vi.hoisted(() => vi.fn());
 const stateHomes = vi.hoisted(() => [] as Array<string | null | undefined>);
 const who = vi.hoisted(() => ({ owner: true }));
-const recorded = vi.hoisted(() => ({ ids: new Set<string>(), installedAt: 1 }));
+const recorded = vi.hoisted(() => ({ ids: new Set<string>() }));
 
 vi.mock("@/lib/hermes-dashboard-turn", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/hermes-dashboard-turn")>()),
@@ -78,12 +78,14 @@ vi.mock("@/lib/chat-scope-server", () => ({
 vi.mock("@/lib/agent-roles-server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/agent-roles-server")>()),
   roleInstalledOn: vi.fn(async (id: string, runtime: string) => runtime === "hermes" && recorded.ids.has(id)),
-  roleInstallToken: vi.fn(async (id: string, runtime: string) => (runtime === "hermes" && recorded.ids.has(id) ? recorded.installedAt : null)),
 }));
 
-import { POST } from "@/app/setup-api/hermes/chat/route";
+import { DELETE, POST } from "@/app/setup-api/hermes/chat/route";
 import { ROLE_MARKER_FILE } from "@/lib/agent-roles-hermes";
+import { roleTurnRunning } from "@/lib/agent-roles-server";
+import { transcriptKeyFor } from "@/lib/chat-scope-server";
 import { readHermesTurn } from "@/lib/harness/hermes-turn-record";
+import { clearTranscript } from "@/lib/harness/transcript-store";
 import { getModelOptions, isPairAllowed, readCurrentFromCli, shouldEnforcePairing } from "@/lib/hermes-model-options";
 
 let hermesRoot: string;
@@ -122,7 +124,6 @@ beforeEach(() => {
   savedHome = process.env.HERMES_HOME;
   process.env.HERMES_HOME = hermesRoot;
   recorded.ids.clear();
-  recorded.installedAt = 1;
   who.owner = true;
   stateHomes.length = 0;
   for (const m of [openTurnMock, spawnMock, appendMock, slashMock]) m.mockReset();
@@ -131,6 +132,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // Every way out of a role turn gives its hold on the role's install back.
+  expect(roleTurnRunning("research")).toBe(false);
   if (savedHome === undefined) delete process.env.HERMES_HOME;
   else process.env.HERMES_HOME = savedHome;
   fs.rmSync(hermesRoot, { recursive: true, force: true });
@@ -255,6 +258,117 @@ describe("an owner turn with agent=clawbox-role-<id>", () => {
   });
 });
 
+describe("a role turn holds the role's install until the turn ends", () => {
+  const TURN = { message: "Find three sources.", agent: "clawbox-role-research", sessionKey: "clawbox-role-research" };
+  const held = () => roleTurnRunning("research");
+  const during: boolean[] = [];
+  const note = () => during.push(held());
+
+  function streamed(body: Record<string, unknown>): Request {
+    return new Request("http://localhost/setup-api/hermes/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "text/event-stream" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  beforeEach(() => {
+    during.length = 0;
+  });
+
+  it("a streamed turn holds it after its Response is returned, and gives it back when it ends by itself", async () => {
+    installResearch();
+    let finish = () => {};
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    openTurnMock.mockResolvedValue({
+      ...fakeTurn(),
+      async run() {
+        await gate;
+        return { text: "Here are three sources.", reasoning: "", status: "complete" };
+      },
+    });
+    const res = await POST(streamed(TURN));
+    expect(res.status).toBe(200);
+    expect(held()).toBe(true);
+    finish();
+    // The stream closes when the live turn ends.
+    expect(await res.text()).toContain("Here are three sources.");
+    expect(held()).toBe(false);
+  });
+
+  it("a streamed turn the owner stops gives it back by the time the Stop answers", async () => {
+    installResearch();
+    openTurnMock.mockImplementation(async (req: { signal: AbortSignal }) => ({
+      ...fakeTurn(),
+      run: () => new Promise((_resolve, reject) => {
+        req.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+      }),
+    }));
+    const res = await POST(streamed(TURN));
+    expect(held()).toBe(true);
+    const stop = await DELETE(new Request("http://localhost/setup-api/hermes/chat?sessionKey=clawbox-role-research", { method: "DELETE" }));
+    expect(await stop.json()).toEqual({ stopped: 1 });
+    expect(held()).toBe(false);
+    await res.text();
+  });
+
+  it.each<[string, Record<string, unknown>, () => void, number | "threw"]>([
+    ["a refusal after the admission", {}, () => {
+      vi.mocked(transcriptKeyFor).mockImplementationOnce(async () => {
+        note();
+        return { ok: false, status: 400, error: "That is not a chat of yours.", code: "invalid_session_key" } as never;
+      });
+    }, 400],
+    ["a throw before the turn begins", {}, () => {
+      appendMock.mockImplementationOnce(async () => {
+        note();
+        throw new Error("EROFS: read-only file system");
+      });
+    }, "threw"],
+    ["a typed reset", { message: "/new" }, () => {
+      vi.mocked(clearTranscript).mockImplementationOnce(async () => {
+        note();
+      });
+    }, 200],
+    ["a slash command", { message: "/reasoning high" }, () => {
+      slashMock.mockImplementationOnce(async () => {
+        note();
+        return { output: "ok", sessionId: "20261221_100000_abcdef", sessionModel: "", sessionProvider: "" };
+      });
+    }, 200],
+    ["a settled dashboard turn", {}, () => {
+      openTurnMock.mockResolvedValueOnce({
+        ...fakeTurn(),
+        async run() {
+          note();
+          return { text: "Here are three sources.", reasoning: "", status: "complete" };
+        },
+      });
+    }, 200],
+    ["the CLI's error", {}, () => {
+      openTurnMock.mockResolvedValueOnce(null);
+      spawnMock.mockImplementationOnce(() => {
+        note();
+        const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: vi.fn() });
+        setImmediate(() => {
+          child.stderr.emit("data", Buffer.from("Error: the provider refused the request\n"));
+          child.emit("close", 1);
+        });
+        return child;
+      });
+    }, 502],
+  ])("%s gives it back", async (_way, body, arrange, status) => {
+    installResearch();
+    arrange();
+    const answered = await POST(post({ ...TURN, ...body })).then((res) => res.status, () => "threw" as const);
+    expect(answered).toBe(status);
+    expect(during).toEqual([true]);
+    expect(held()).toBe(false);
+  });
+});
+
 describe("refused before anything is recorded or run", () => {
   function expectNothingRan(): void {
     expect(appendMock).not.toHaveBeenCalled();
@@ -282,19 +396,6 @@ describe("refused before anything is recorded or run", () => {
     fs.mkdirSync(roleHome(), { recursive: true });
     fs.writeFileSync(path.join(roleHome(), ROLE_MARKER_FILE), JSON.stringify({ roleId: "other", agentId: "clawbox-role-other" }));
     expect((await POST(post({ message: "hello", agent: "clawbox-role-research" }))).status).toBe(404);
-    expectNothingRan();
-  });
-
-  it("409 role_changed when the role was removed and installed again while the turn was prepared", async () => {
-    installResearch();
-    vi.mocked(getModelOptions).mockImplementationOnce(async () => {
-      // The owner removes the role and installs it again: the same profile name, another install.
-      recorded.installedAt += 1000;
-      return null as never;
-    });
-    const res = await POST(post({ message: "Find three sources.", agent: "clawbox-role-research", sessionKey: "clawbox-role-research", model: "deepseek-v4-flash" }));
-    expect(res.status).toBe(409);
-    expect((await res.json()).code).toBe("role_changed");
     expectNothingRan();
   });
 

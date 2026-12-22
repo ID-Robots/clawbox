@@ -82,7 +82,7 @@ vi.mock("@/lib/agent-roles-hermes", () => ({ installRoleOnHermes: installHermes,
 import { GET } from "@/app/setup-api/agent-roles/route";
 import { POST as INSTALL } from "@/app/setup-api/agent-roles/install/route";
 import { POST as UNINSTALL } from "@/app/setup-api/agent-roles/uninstall/route";
-import { roleInstalledOn, withRoleLock } from "@/lib/agent-roles-server";
+import { holdRoleTurn, roleInstalledOn, withRoleLock } from "@/lib/agent-roles-server";
 
 const ROLE = {
   id: "customer-support",
@@ -326,6 +326,30 @@ it("withdraws a Hermes role before taking its profile apart: a removal cut short
   expect(await (await uninstall({ id: "customer-support" })).json()).toEqual({ ok: true, id: "customer-support", removed: true });
   expect(uninstallHermes).toHaveBeenCalledTimes(2);
   expect(box.store.agent_roles).toEqual({});
+});
+
+it("a Hermes Update or Uninstall while a turn of the role runs answers 409 role_busy and changes nothing; once the turn ends both work", async () => {
+  box.harness = "hermes";
+  await install({ id: "customer-support" });
+  const before = structuredClone(box.store);
+  for (const m of [installHermes, uninstallHermes, markedHermes]) m.mockClear();
+  const release = holdRoleTurn("customer-support");
+  try {
+    for (const res of [await install({ id: "customer-support" }), await uninstall({ id: "customer-support" })]) {
+      expect(res.status).toBe(409);
+      const body = await res.json();
+      expect(body).toMatchObject({ ok: false, code: "role_busy", retryable: true });
+      expect(body.error).toContain("press Stop");
+    }
+    expect(installHermes).not.toHaveBeenCalled();
+    expect(uninstallHermes).not.toHaveBeenCalled();
+    expect(markedHermes).not.toHaveBeenCalled();
+    expect(box.store).toEqual(before);
+  } finally {
+    release();
+  }
+  expect((await install({ id: "customer-support" })).status).toBe(200);
+  expect(await (await uninstall({ id: "customer-support" })).json()).toEqual({ ok: true, id: "customer-support", removed: true });
 });
 
 it("an install over a Hermes role whose removal was cut short makes it installed again", async () => {

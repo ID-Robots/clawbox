@@ -11,6 +11,7 @@ import {
   roleFailure,
   roleIdOfBody,
   roleOwnerRefusal,
+  roleTurnRunning,
   withRoleLock,
 } from "@/lib/agent-roles-server";
 
@@ -21,6 +22,7 @@ import {
  * recorded. The owner's own browser only. A Hermes profile whose marker does
  * not name the role is left, recorded: 409 `profile_conflict`. A record that
  * changed while the request waited for the lock is left: 409 `role_changed`.
+ * On Hermes, while a turn of the role's chat runs: 409 `role_busy`.
  */
 export async function POST(req: Request) {
   const refused = await roleOwnerRefusal(req, true);
@@ -47,6 +49,10 @@ export async function POST(req: Request) {
   }
 
   return withRoleLock(async () => {
+    // A running turn of the role's chat holds its Hermes install: refused, never waited for here.
+    if (runtime === "hermes" && roleTurnRunning(id)) {
+      return roleFailure(409, "role_busy", "The role is answering a message. Wait for it to finish or press Stop, then try again.", true);
+    }
     try {
       // Read again under the lock: a removal and a new install that finished
       // while this request waited made another install, which is not removed.

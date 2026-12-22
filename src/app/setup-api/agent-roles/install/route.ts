@@ -10,6 +10,7 @@ import {
   roleFailure,
   roleIdOfBody,
   roleOwnerRefusal,
+  roleTurnRunning,
   withRoleLock,
 } from "@/lib/agent-roles-server";
 
@@ -17,7 +18,8 @@ import {
  * POST /setup-api/agent-roles/install `{ id }` — create the role's agent on
  * the ACTIVE runtime with its persona and the skills the box has, and record
  * it (TASK-3711): `{ ok, id, agentId, needs }`. Installing again refreshes it.
- * The owner's own browser only. Failures `{ ok: false, code, error, retryable }`.
+ * The owner's own browser only. Failures `{ ok: false, code, error, retryable }`;
+ * on Hermes, while a turn of the role's chat runs, 409 `role_busy`.
  */
 export async function POST(req: Request) {
   const refused = await roleOwnerRefusal(req, true);
@@ -39,6 +41,10 @@ export async function POST(req: Request) {
   }
 
   return withRoleLock(async () => {
+    // A running turn of the role's chat holds its Hermes install: refused, never waited for here.
+    if (runtime === "hermes" && roleTurnRunning(role.id)) {
+      return roleFailure(409, "role_busy", "The role is answering a message. Wait for it to finish or press Stop, then try again.", true);
+    }
     try {
       const { needs, skills } = await readRoleState(role, runtime);
       if (runtime === "openclaw") {
