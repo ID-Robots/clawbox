@@ -29,8 +29,11 @@ describe("chat split geometry", () => {
 
   it("keeps the divider between the two floors, and puts a bad ratio in the middle", () => {
     const { min, max } = splitRatioBounds(700);
-    expect(min).toBeCloseTo(250 / 700);
-    expect(max).toBeCloseTo(1 - 250 / 700);
+    expect(min).toBeCloseTo((250 + SPLIT_GAP_PX / 2) / 700);
+    expect(max).toBeCloseTo(1 - (250 + SPLIT_GAP_PX / 2) / 700);
+    // Each chat is its share of the panel less half the gap, and keeps its floor.
+    expect(min * 700 - SPLIT_GAP_PX / 2).toBeGreaterThanOrEqual(SPLIT_MIN_PANE_PX);
+    expect((1 - max) * 700 - SPLIT_GAP_PX / 2).toBeGreaterThanOrEqual(SPLIT_MIN_PANE_PX);
     expect(clampSplitRatio(0.01, 700)).toBeCloseTo(min);
     expect(clampSplitRatio(0.99, 700)).toBeCloseTo(max);
     expect(clampSplitRatio(0.6, 700)).toBe(0.6);

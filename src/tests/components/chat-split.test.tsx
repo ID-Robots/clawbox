@@ -5,6 +5,7 @@ import { tabDropOutcome, type TabDragZones } from "@/components/ChatSplitParts";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { translations } from "@/lib/translations";
 import { dispatchChatMessage, NEW_APP_EVENT } from "@/lib/ui-events";
+import { maximizedRect } from "@/lib/window-snap";
 import type { ReactNode } from "react";
 
 // Mounts ChatPopup through the fake gateway handshake — see test-timeout-hygiene.test.ts.
@@ -278,8 +279,9 @@ describe("two chats in the docked panel", () => {
       expect(onOpenInWindow).toHaveBeenCalledTimes(1);
       const [session, title, at] = onOpenInWindow.mock.calls[0];
       expect([session, title]).toEqual([LISBON, "Lisbon trip"]);
-      // Its header lands under the pointer, the window centred on it, and kept on the screen.
-      expect(at.y).toBe(Math.min(300 - 20, window.innerHeight - 680 - 8));
+      // Its header lands under the pointer, the window centred on it, and kept on the screen above the shelf.
+      const area = maximizedRect(0, { x: 400, y: 300 });
+      expect(at.y).toBe(Math.min(300 - 20, area.y + area.height - 680 - 8));
       expect(Math.abs(at.x + 260 - 400)).toBeLessThan(2);
       expect(popups()).toHaveLength(1);
       expect(stored()).toBeNull();
@@ -403,9 +405,9 @@ describe("two chats in the docked panel", () => {
       fireEvent.keyDown(bar, { key: "ArrowUp" });
       expect(stored()!.ratio).toBeCloseTo(0.5 - 16 / 700, 3);
       fireEvent.keyDown(bar, { key: "Home" });
-      expect(stored()!.ratio).toBeCloseTo(250 / 700, 3);
+      expect(stored()!.ratio).toBeCloseTo(254 / 700, 3);
       fireEvent.keyDown(bar, { key: "End" });
-      expect(stored()!.ratio).toBeCloseTo(1 - 250 / 700, 3);
+      expect(stored()!.ratio).toBeCloseTo(1 - 254 / 700, 3);
       expect(divider()!.getAttribute("aria-valuenow")).toBe("64");
     });
 
@@ -423,13 +425,13 @@ describe("two chats in the docked panel", () => {
       expect(bar.getAttribute("aria-valuenow")).toBe("36");
       expect(stored()!.ratio).toBe(0.5);
       pointer("pointerup", bar, 1000, 256);
-      expect(stored()!.ratio).toBeCloseTo(250 / 700, 3);
+      expect(stored()!.ratio).toBeCloseTo(254 / 700, 3);
 
       // Dragged past the floor, it stops at it.
       pointer("pointerdown", bar, 1000, 256);
       pointer("pointermove", bar, 1000, 20);
       pointer("pointerup", bar, 1000, 20);
-      expect(stored()!.ratio).toBeCloseTo(250 / 700, 3);
+      expect(stored()!.ratio).toBeCloseTo(254 / 700, 3);
     });
   });
 

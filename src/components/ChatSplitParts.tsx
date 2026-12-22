@@ -13,7 +13,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { DESKTOP_LAYERS, clampFloatingRect } from '@/lib/window-snap'
+import { DESKTOP_LAYERS, clampFloatingRect, maximizedRect } from '@/lib/window-snap'
 import {
   SPLIT_GAP_PX,
   SPLIT_KEY_PAGE_PX,
@@ -152,7 +152,10 @@ export function tabDropOutcome(x: number, y: number, zones: TabDragZones): TabDr
   if (!zones.window) return { kind: 'cancel' }
   // The window's header lands under the pointer, kept on the screen.
   const at = clampFloatingRect({ x: x - zones.window.w / 2, y: y - 20, width: zones.window.w, height: zones.window.h }, 8)
-  return { kind: 'window', at: { x: at.x, y: at.y }, size: zones.window }
+  // Above the shelf too: a window left over it has its composer and bottom edge underneath.
+  const area = maximizedRect(0, { x, y })
+  const top = Math.max(area.y + 8, Math.min(at.y, area.y + area.height - zones.window.h - 8))
+  return { kind: 'window', at: { x: at.x, y: top }, size: zones.window }
 }
 
 export function useChatTabDrag({ zones, onDrop, words }: {

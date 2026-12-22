@@ -47,7 +47,9 @@ export function splitFits(panelHeight: number): boolean {
 /** The smallest and largest share the upper chat may have in a panel this tall. */
 export function splitRatioBounds(panelHeight: number): { min: number; max: number } {
   if (!(panelHeight > 0)) return { min: 0.5, max: 0.5 }
-  const min = Math.min(0.5, SPLIT_MIN_PANE_PX / panelHeight)
+  // Each chat is its share of the panel less half the gap, so the floor is
+  // measured from there: a bare 250 / panelHeight left each a few px short.
+  const min = Math.min(0.5, (SPLIT_MIN_PANE_PX + SPLIT_GAP_PX / 2) / panelHeight)
   return { min, max: 1 - min }
 }
 
