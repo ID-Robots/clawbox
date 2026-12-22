@@ -951,6 +951,138 @@ describe("a folder project and a code project of the same name", () => {
   });
 });
 
+describe("a folder run's proof pack settings, bound to the project it started in (CodeRabbit review 6455603284)", () => {
+  /** What the project that holds the project folder has set, once the folder is moved up to its parent: not this run's choice. */
+  const OTHER_COMMAND = 'echo the other project; echo x > "$CLAWBOX_PROOF_DIR/other.txt"';
+  const PR_BLOCK = "Body.\n\n<!-- clawbox:proof-pack -->\nstill being completed\n<!-- /clawbox:proof-pack -->";
+  /** What the detailed publish setting adds: a line per finish step. */
+  const DETAILED_LINE = "  - Ok: passed";
+  let projects: string;
+  let home: string;
+  let logged: ReturnType<typeof vi.spyOn>;
+
+  /** The owner's settings: the project folder, the row of `alpha` (in it) and the row of `Projects` (the folder that holds it), each with a proof command and the detailed publish setting. */
+  const settings = (folder: string): Record<string, unknown> => ({
+    coding_agent_default_directory: folder,
+    coding_agent_project_proof_pack: {
+      "folder:alpha": { command: PROOF_COMMAND, publish: "detailed" },
+      "folder:Projects": { command: OTHER_COMMAND, publish: "detailed" },
+    },
+  });
+
+  beforeEach(() => {
+    home = path.join(base, "home");
+    projects = path.join(home, "Projects");
+    fs.mkdirSync(path.join(projects, "alpha"), { recursive: true });
+    logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    logged.mockRestore();
+  });
+
+  /** A run in `alpha` that stays alive until `release()`: the owner can move the project folder meanwhile. */
+  async function liveRun(resume?: string): Promise<{ id: string; release: () => void }> {
+    const gate = path.join(base, `gate-${resume ?? "first"}`);
+    installHarness(`while [ ! -f "${gate}" ]; do sleep 0.05; done`);
+    const started = resume
+      ? await lib.startRun({ task: "again", resumeRunId: resume, source: "owner" })
+      : await lib.startRun({ task: "build it", directory: "alpha", source: "owner" });
+    return { id: started.id, release: () => fs.writeFileSync(gate, "go") };
+  }
+
+  /** The text the box logged about a run's proof pack. */
+  const loggedLines = (): string[] => logged.mock.calls.map((c) => c.map(String).join(" ")).filter((line) => line.includes("proof pack uses the default settings"));
+
+  /** A finished run in `alpha`, on a pull request, its pack left not complete by a restart; then the restart, whose sweep refreshes the pull request's block. */
+  async function restartedOnPullRequest(opts: { moveRoot?: boolean; forget?: boolean }): Promise<string> {
+    writeConfig(settings(projects));
+    const { id, release } = await liveRun();
+    release();
+    const done = await completePack(id);
+    await lib._resetCodingAgentStateForTests();
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    const runs = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    fs.writeFileSync(runsFile, JSON.stringify(runs.map((r) => {
+      if (r.id !== id) return r;
+      // A record from before the project was kept has no folderProject.
+      const { folderProject: _kept, ...older } = r;
+      return { ...(opts.forget ? older : r), pr: { phase: "merged", number: 7, url: "https://github.com/o/alpha/pull/7", branch: "clawbox/alpha", base: "main", startedAt: 1, endedAt: 2 } };
+    })));
+    fs.writeFileSync(boxPackFile(id), JSON.stringify({ ...done, complete: false, reason: "the run's chain is still going" }));
+    fs.rmSync(path.join(evidenceDir(id), "proof-pack.json"));
+    prBodies.set(7, PR_BLOCK);
+    if (opts.moveRoot) writeConfig(settings(home));
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    await completePack(id);
+    await vi.waitFor(() => expect(prBodies.get(7)).not.toContain("still being completed"), { timeout: 10_000, interval: 50 });
+    return id;
+  }
+
+  it("runs its own project's command and publishes as its own project says while the project folder is where it started", async () => {
+    writeConfig(settings(projects));
+    const { id, release } = await liveRun();
+    expect(lib.getRun(id)?.folderProject).toBe("alpha");
+    release();
+    expect((await completePack(id)).custom).toMatchObject({ status: "present", command: PROOF_COMMAND, output: "proved here" });
+    expect(fs.existsSync(path.join(evidenceDir(id), "proof-file-other.txt"))).toBe(false);
+    expect(await lib.proofProjectFor(lib.getRun(id)!)).toMatchObject({ kind: "folder", name: "alpha" });
+    expect(loggedLines()).toEqual([]);
+    // Its pull request's block, after a restart, is the detailed one its project set.
+    await restartedOnPullRequest({});
+    expect(prBodies.get(7)).toContain(DETAILED_LINE);
+  });
+
+  it("uses neither the command nor the publish setting of another project when the owner moves the project folder to an ancestor while it works", async () => {
+    writeConfig(settings(projects));
+    const { id, release } = await liveRun();
+    // The ancestor holds `Projects`, a project of that name with a command and a broad publish setting of its own.
+    writeConfig(settings(home));
+    release();
+    const pack = await completePack(id);
+    expect(pack.custom).toMatchObject({ status: "not_applicable", reason: "the project set no proof command" });
+    expect(fs.existsSync(path.join(evidenceDir(id), "proof-file-other.txt"))).toBe(false);
+    expect(JSON.stringify(pack)).not.toContain("the other project");
+    // Not the project it started in either: that one no longer holds its folder. Defaults, and the log says why.
+    expect(await lib.proofProjectFor(lib.getRun(id)!)).toBeNull();
+    expect(loggedLines().some((line) => line.includes(id) && line.includes('project "alpha" no longer holds its folder'))).toBe(true);
+  });
+
+  it("publishes its pull request's block as the default summary, not as another project says, after the project folder moved", async () => {
+    await restartedOnPullRequest({ moveRoot: true });
+    expect(prBodies.get(7)).toContain("Proof pack** of coding run");
+    expect(prBodies.get(7)).not.toContain(DETAILED_LINE);
+  });
+
+  it("keeps the project of the run it continues, not the one its folder sits in under a project folder moved since", async () => {
+    writeConfig(settings(projects));
+    const first = await liveRun();
+    first.release();
+    await completePack(first.id);
+    await vi.waitFor(() => expect(lib.runChainOpen(first.id)).toBe(false), { timeout: 30_000, interval: 50 });
+    // The owner moves the project folder up, and continues the run: `Projects` is the first folder on its path now.
+    writeConfig(settings(home));
+    const again = await liveRun(first.id);
+    expect(lib.getRun(again.id)?.folderProject).toBe("alpha");
+    again.release();
+    const pack = await completePack(again.id);
+    expect(pack.custom).toMatchObject({ status: "not_applicable", reason: "the project set no proof command" });
+    expect(fs.existsSync(path.join(evidenceDir(again.id), "proof-file-other.txt"))).toBe(false);
+  });
+
+  it("gives a record from before the project was kept the default settings, and says why", async () => {
+    const id = await restartedOnPullRequest({ forget: true });
+    expect(lib.getRun(id)?.folderProject).toBeUndefined();
+    expect(await lib.proofProjectFor(lib.getRun(id)!)).toBeNull();
+    expect(prBodies.get(7)).toContain("Proof pack** of coding run");
+    expect(prBodies.get(7)).not.toContain(DETAILED_LINE);
+    expect(loggedLines().some((line) => line.includes(id) && line.includes("no project was recorded when it started"))).toBe(true);
+  });
+});
+
 describe("a run reattached after a restart", () => {
   it("runs no proof command when it settles: the empty secret list it settles with is the one the restart lost (CodeRabbit 4990274474)", async () => {
     installHarness();

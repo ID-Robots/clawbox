@@ -46,6 +46,8 @@ const runner = vi.hoisted(() => ({
   suiteSandbox: vi.fn(),
   teamRoleModelMap: vi.fn(),
   getMaxParallelRuns: vi.fn(),
+  folderProjectFor: vi.fn(),
+  proofProjectFor: vi.fn(),
 }));
 vi.mock("@/lib/coding-agent", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-agent")>();
@@ -79,10 +81,13 @@ vi.mock("@/lib/coding-pr", async (importOriginal) => {
   return { ...actual, openPullRequest: github.openPullRequest, readPullRequest: github.readPullRequest, mergePullRequest: github.mergePullRequest, markPullRequestReady: github.markPullRequestReady };
 });
 // The public part of each accepted task's proof pack, as the team's pull request gets it: a test that needs one says so.
-const proofs = vi.hoisted(() => ({ sections: null as string[] | null }));
+const proofs = vi.hoisted(() => ({ sections: null as string[] | null, projects: [] as unknown[] }));
 vi.mock("@/lib/coding-proof-pack-run", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-proof-pack-run")>();
-  return { ...actual, publicProofSections: async (...args: Parameters<typeof actual.publicProofSections>) => proofs.sections ?? actual.publicProofSections(...args) };
+  return { ...actual, publicProofSections: async (...args: Parameters<typeof actual.publicProofSections>) => {
+    proofs.projects.push(args[1]);
+    return proofs.sections ?? actual.publicProofSections(...args);
+  } };
 });
 vi.mock("@/lib/coding-review", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/coding-review")>();
@@ -188,6 +193,7 @@ beforeEach(async () => {
   counts.clear();
   script = {};
   proofs.sections = null;
+  proofs.projects = [];
   vi.resetModules();
   vi.clearAllMocks();
   runner.isCodingAgentEnabled.mockResolvedValue(true);
@@ -203,6 +209,9 @@ beforeEach(async () => {
     return { planner: ready, worker: ready, reviewer: ready };
   });
   runner.getMaxParallelRuns.mockResolvedValue(16);
+  // The project a team starts in and the one its proof blocks are read under: none, unless a case says.
+  runner.folderProjectFor.mockResolvedValue(undefined);
+  runner.proofProjectFor.mockResolvedValue(null);
   runner.suiteSandbox.mockResolvedValue({ bin: "/usr/bin/env", args: [], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: root } });
   runner.startRun.mockImplementation(async (input: Record<string, unknown>) => fakeRun(input));
   runner.waitForRun.mockImplementation(async (id: string) => {
@@ -462,6 +471,21 @@ describe("D3: the reviewer gate and the team's pull request", () => {
     expect(big).toContain("— ↑ flies forward");
     expect(big).toContain("The accepted tasks' proof packs are left out: together they are too long for this description.");
     expect(big.length).toBeLessThan(65_536);
+  });
+
+  it("keeps the project the team started in on its board, and reads the settings its proof blocks are published under from that, not from where its folder is by then (CodeRabbit review 6455603284)", async () => {
+    runner.getAutoPr.mockResolvedValue(true);
+    runner.folderProjectFor.mockResolvedValue("skyhub");
+    script = {
+      "planner#1": plan(PLAN),
+      "t1#1": { summary: "↑ flies forward", writes: { "src/keyboard.js": "export const up = 1;\n" } },
+      "t2#1": { summary: "spec updated", writes: { "spec/keyboard.spec.js": "expect(up).toBe(1);\n" } },
+    };
+    const done = await finished((await team.startTeam({ goal: "Fix ↑ on the keyboard", source: "agent" })).id);
+    expect(done.status).toBe("done");
+    expect(runner.folderProjectFor).toHaveBeenCalledWith({ projectId: null, directory: repo }, null);
+    expect(done.folderProject).toBe("skyhub");
+    expect(runner.proofProjectFor).toHaveBeenCalledWith(expect.objectContaining({ id: done.id, projectId: null, directory: repo, folderProject: "skyhub" }));
   });
 });
 

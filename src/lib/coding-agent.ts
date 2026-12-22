@@ -255,7 +255,7 @@ import {
 import { appendSecretAudit, SECRETS_AUDIT_FILE_NAME } from "@/lib/secrets-audit";
 import { forgetRunSecrets, redactForRun, redactSecrets, registerRunSecrets, runSecretsOf, type RunSecret } from "@/lib/secret-redact";
 import { CLAWBOX_READ_ONLY_TOOLS, RUN_READ_PROFILE } from "@/lib/clawbox-run-read-tools";
-import { CLAWBOX_READ_ONLY_ENTRY, resolveRunMcpPlan, type RunMcpPlan } from "@/lib/project-mcp-servers";
+import { CLAWBOX_READ_ONLY_ENTRY, isProjectScope, resolveRunMcpPlan, type RunMcpPlan } from "@/lib/project-mcp-servers";
 import { listProjectFolders as listMultiFolderProjects, readProjectFolders as readMultiFolderList, type ProjectFolder } from "@/lib/project-folders";
 import {
   anotherAccountLikely,
@@ -1836,6 +1836,17 @@ export interface CodingRun {
   /** Absolute working folder. */
   directory: string;
   projectId: string | null;
+  /**
+   * The folder project the run started in: the first folder under the owner's
+   * project folder its directory sat in THEN, for a run in a folder rather than
+   * in a code project (`projectId` names that one). The project its proof pack
+   * settings belong to (`proofProjectFor`) — never found again from the path,
+   * which leads into another project once the owner has moved the project
+   * folder. A run that continues another keeps that one's. Absent: a code
+   * project's run, a run outside every project, and a record from before it
+   * was kept.
+   */
+  folderProject?: string;
   source: CodingRunSource;
   /**
    * The owner's chat the assistant asked for this run from — a tab's session
@@ -5627,6 +5638,7 @@ function normalizeRun(raw: CodingRun): CodingRun {
       return typeof at === "number" && Number.isFinite(at) && at > 0 ? Math.floor(at) : 0;
     })(),
     leftover: raw.leftover === true,
+    ...(isProjectScope(raw.folderProject) ? { folderProject: raw.folderProject } : {}),
     ...(raw.proofPending === true ? { proofPending: true as const } : {}),
     ...(raw.pausedWithSecrets === true ? { pausedWithSecrets: true as const } : {}),
     commitError: typeof raw.commitError === "string" ? raw.commitError : null,
@@ -8527,14 +8539,56 @@ export async function projectScopeFor(run: Pick<CodingRun, "projectId" | "direct
 }
 
 /**
- * WHICH project a run's proof pack settings are read under: projectScopeFor's
- * name with the kind it names. A code project's id and a folder project's name
- * can be the same word, and the two must never share a proof command or what
- * their pull requests publish. `shared`: the other kind has that name too.
+ * The folder project to record on a run being made (CodingRun.folderProject):
+ * that of the run it continues, else the one `directory` sits in now. A run
+ * that continues another is not placed again from its path, which may lead into
+ * another project by now. A code project is named by its `projectId`, and a
+ * folder in no project has none: nothing is recorded for either.
  */
-export async function proofProjectFor(run: Pick<CodingRun, "projectId" | "directory">): Promise<ProofProject | null> {
-  const name = await projectScopeFor(run);
-  return name ? proofProjectNamed(typeof run.projectId === "string" && run.projectId ? "codeProject" : "folder", name) : null;
+export async function folderProjectFor(at: { projectId: string | null; directory: string }, continued: Pick<CodingRun, "folderProject"> | null): Promise<string | undefined> {
+  if (at.projectId) return undefined;
+  if (continued) return continued.folderProject;
+  const name = await projectScopeFor({ projectId: null, directory: at.directory }).catch(() => null);
+  return isProjectScope(name) ? name : undefined;
+}
+
+/**
+ * WHICH project a run's proof pack settings are read under: the one it started
+ * in — its code project's id, else its recorded folder project — with the kind
+ * that names. A code project's id and a folder project's name can be the same
+ * word, and the two must never share a proof command or what their pull
+ * requests publish. `shared`: the other kind has that name too.
+ *
+ * Never found again from the run's path: with the owner's project folder moved
+ * to an ancestor, the first folder on that path can be ANOTHER project, whose
+ * command and publish choice are not the owner's choice for this run. A project
+ * is the run's own only while it still holds the run's directory; a record
+ * from before the project was kept, a run in no project and a project folder
+ * moved since all answer null — the default settings: no proof command, the
+ * default publish — and the log says which.
+ */
+export async function proofProjectFor(run: Pick<CodingRun, "projectId" | "directory" | "folderProject"> & { id?: string }): Promise<ProofProject | null> {
+  const kind = typeof run.projectId === "string" && run.projectId ? "codeProject" : "folder";
+  const name = kind === "codeProject" ? run.projectId : run.folderProject;
+  const who = run.id ?? "a run";
+  if (!name) {
+    console.error(`[coding-agent] ${who}: no project was recorded when it started (a record from before, or a folder outside every project), so its proof pack uses the default settings`);
+    return null;
+  }
+  if (!(await projectHolds(kind, name, run.directory))) {
+    console.error(`[coding-agent] ${who}: its project "${name}" no longer holds its folder (the project folder moved?), so its proof pack uses the default settings`);
+    return null;
+  }
+  return proofProjectNamed(kind, name);
+}
+
+/** Does the project, where it is now, hold `directory` — as its folder or inside it? Both spellings of the path, as projectScopeFor reads them. */
+async function projectHolds(kind: ProofProject["kind"], name: string, directory: string): Promise<boolean> {
+  if (typeof directory !== "string" || !directory) return false;
+  const home = kind === "codeProject" ? projectPath(name) : path.join(await getDefaultDirectory(), name);
+  const dir = path.resolve(directory);
+  const realHome = await fs.promises.realpath(home).catch(() => home);
+  return [path.resolve(home), realHome].some((root) => dir === root || dir.startsWith(root + path.sep));
 }
 
 /** A project's proof pack identity by its kind and name: `shared` looks for a project of the other kind of that name. */
@@ -17563,6 +17617,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       task,
       directory,
       projectId,
+      folderProject: await folderProjectFor({ projectId, directory }, previous),
       source: input.source,
       status: "running",
       settings,
@@ -18036,6 +18091,8 @@ function newRunRecord(fields: {
   task: string;
   directory: string;
   projectId: string | null;
+  /** `folderProjectFor`'s answer for this start. */
+  folderProject?: string;
   source: CodingRunSource;
   status: "running" | "draft" | "queued";
   settings: RunSettings;
@@ -18062,6 +18119,7 @@ function newRunRecord(fields: {
     task: fields.task,
     directory: fields.directory,
     projectId: fields.projectId,
+    ...(fields.folderProject ? { folderProject: fields.folderProject } : {}),
     source: fields.source === "owner" ? "owner" : "agent",
     status: fields.status,
     startedAt: now,
@@ -18869,6 +18927,7 @@ export async function createDraftRun(input: StartRunInput): Promise<CodingRun> {
     task,
     directory,
     projectId,
+    folderProject: await folderProjectFor({ projectId, directory }, null),
     source: input.source,
     status: "draft",
     settings,
@@ -19135,7 +19194,7 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
   const origin = startOrigin(input, seed);
   const settings = await applyProviderChoice(await readRunSettings(), input, inherited);
   const announcedId = announcedRunId(input);
-  const run = newRunRecord({ ...(announcedId ? { id: announcedId } : {}), task, directory, projectId, source: input.source, status: "queued", settings, deliverable: requireDeliverable(input), acceptance: runAcceptanceFor(settings, input) });
+  const run = newRunRecord({ ...(announcedId ? { id: announcedId } : {}), task, directory, projectId, folderProject: await folderProjectFor({ projectId, directory }, seed), source: input.source, status: "queued", settings, deliverable: requireDeliverable(input), acceptance: runAcceptanceFor(settings, input) });
   if (origin) run.originSessionKey = origin;
   if (resumeRunId) run.resumedFrom = resumeRunId;
   // Claimed now, so the failure is not offered a second Fix CI while this one waits.
