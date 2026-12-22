@@ -26,9 +26,10 @@
 // through it possibly by whoever wrote what it read. Rendered as text, never as
 // markup, never acted on.
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { dispatchChatMessage } from '@/lib/ui-events'
 import { BODY_FG, ERROR_FG, MUTED_FG } from '@/lib/chat-card-style'
+import { splitDraftRefs } from '@/lib/chat-email-draft-refs'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
@@ -198,6 +199,31 @@ function formatSize(bytes: number | null): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+// The drafts whose card needs nothing more from the person, by id: sent, kept,
+// handed back for changes, or no longer there. What the chat asks before it
+// offers anything beside a card (`useDraftWaiting`).
+const answeredDrafts = new Set<string>()
+const answeredListeners = new Set<() => void>()
+function noteDraftAnswered(id: string, answered: boolean): void {
+  if (answeredDrafts.has(id) === answered) return
+  if (answered) answeredDrafts.add(id)
+  else answeredDrafts.delete(id)
+  for (const listener of [...answeredListeners]) listener()
+}
+function onDraftAnswered(listener: () => void): () => void {
+  answeredListeners.add(listener)
+  return () => { answeredListeners.delete(listener) }
+}
+
+/** Whether `answer` shows a draft that still waits for the person. A card still loading, or one in trouble, waits. */
+export function useDraftWaiting(answer: string | undefined): boolean {
+  return useSyncExternalStore(
+    onDraftAnswered,
+    () => answer !== undefined && splitDraftRefs(answer).draftIds.some((id) => !answeredDrafts.has(id)),
+    () => false,
+  )
+}
+
 export interface EmailDraftCardProps {
   draftId: string
   t: Translate
@@ -353,6 +379,12 @@ export function EmailDraftCard({ draftId, t }: EmailDraftCardProps) {
   // be closed — so the person sees it and can ask again once the card reopens.
   const keptChange = (phase.kind === 'refused' || phase.kind === 'failed') && change.trim() !== ''
 
+  // What became of the draft: the title asks for an approval only while one can be given.
+  const sent = (phase.kind === 'settled' && phase.state === 'sent') || (phase.kind === 'refused' && phase.reason === 'already_sent')
+  const answered = sent || (phase.kind === 'settled' && (phase.state === 'kept' || phase.state === 'revised'))
+    || ((phase.kind === 'refused' || phase.kind === 'failed') && phase.reason === 'gone')
+  useEffect(() => { noteDraftAnswered(draftId, answered) }, [draftId, answered])
+
   const longBody = draft !== null && draft.body.length > BODY_CLAMP_CHARS
   const shownBody = draft === null ? '' : longBody && !expanded ? `${draft.body.slice(0, BODY_CLAMP_CHARS).trimEnd()}…` : draft.body
 
@@ -406,9 +438,9 @@ export function EmailDraftCard({ draftId, t }: EmailDraftCardProps) {
     >
       <h3 id={`${idPrefix}-title`} className="chat-ask-head">
         <span className="material-symbols-rounded" aria-hidden="true">
-          {phase.kind === 'settled' && phase.state === 'sent' ? 'mark_email_read' : 'outgoing_mail'}
+          {sent ? 'mark_email_read' : 'outgoing_mail'}
         </span>
-        <span>{t('chat.emailDraft.title')}</span>
+        <span>{t(sent ? 'chat.emailDraft.titleSent' : answered ? 'chat.emailDraft.titleAnswered' : 'chat.emailDraft.title')}</span>
       </h3>
 
       {draft && (

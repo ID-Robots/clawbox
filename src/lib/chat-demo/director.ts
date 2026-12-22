@@ -1,7 +1,9 @@
 "use client";
 
 import type { DemoBox, DemoReply, DemoTurn } from "./backend";
+import type { ReplySuggestion } from "@/lib/chat-reply-suggestions";
 import type { DemoHarness, DemoSurface } from "./protocol";
+import type { ReplyBook } from "./reply-books";
 
 /** Thrown into a scene whose stage went away. */
 class SceneOver extends Error {}
@@ -25,6 +27,10 @@ export interface DemoScene {
   surfaces?: DemoSurface[];
   /** The box as the chat finds it, before it mounts. */
   prepare?: (box: DemoBox) => void;
+  /** The chat of this scene offers replies, and these are the ones with an answer. */
+  book?: ReplyBook;
+  /** The language the scene is in, whatever the console is set to. */
+  locale?: string;
   steps: DemoStep[];
 }
 
@@ -202,6 +208,25 @@ export class Director {
   }
   async send(): Promise<void> { (await this.find(`:is(${SURFACE}) .chat-send:not([data-stop])`)).click(); }
 
+  /**
+   * Press a suggested reply, and hand back the turn it started. A reviewer who
+   * was quicker, with another bubble or with words of their own, is answered instead.
+   */
+  async choose(index: number): Promise<DemoTurn> {
+    for (;;) {
+      const theirs = this.waiting.shift();
+      if (theirs) return theirs;
+      const bubble = document.querySelectorAll<HTMLElement>('[data-testid="chat-reply-send"]')[index];
+      if (bubble) {
+        const turn = this.next();
+        // `detail: 1`: a pointer's click, as a person's is.
+        bubble.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+        return turn;
+      }
+      await this.sleep(80);
+    }
+  }
+
   // ── The box answering ─────────────────────────────────────────────────────
 
   /** The answer, arriving. `from` is what is already on screen. */
@@ -224,11 +249,15 @@ export class Director {
   private toolSeq = 0;
 
   /** Think, stream, land: a whole ordinary answer. */
-  async answer(turn: DemoTurn, reply: DemoReply & { think?: number; pace?: number }): Promise<void> {
+  async answer(turn: DemoTurn, reply: DemoReply & { think?: number; pace?: number; suggest?: ReplySuggestion[] }): Promise<void> {
     turn.status("Thinking…");
     await this.sleep(reply.think ?? 700);
     await this.stream(turn, reply.text, { pace: reply.pace });
     await this.sleep(180);
     turn.finish(reply);
+    if (!reply.suggest) return;
+    // After the answer, as from a box that thinks about it: never with it.
+    await this.sleep(700);
+    this.box.suggest(reply.suggest, turn.key);
   }
 }
