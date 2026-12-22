@@ -435,6 +435,22 @@ describe("two chats in the docked panel", () => {
     });
   });
 
+  describe("Escape on the divider", () => {
+    it("ends the split, as it does inside the second chat, and does not close the chat", async () => {
+      const onClose = vi.fn();
+      putSplit(LISBON, "below");
+      mount({ onClose });
+      await screen.findByText(LISBON_TEXT);
+      const bar = divider()!;
+      bar.focus();
+      fireEvent.keyDown(bar, { key: "Escape" });
+      await waitFor(() => expect(popups()).toHaveLength(1));
+      expect(divider()).toBeNull();
+      expect(window.localStorage.getItem(SPLIT_KEY)).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+  });
+
   describe("what survives", () => {
     it("the split, its tab and the divider survive a remount, a dock side change, and closing and reopening the chat", async () => {
       putSplit(LISBON, "above", 0.4);
@@ -487,6 +503,8 @@ describe("two chats in the docked panel", () => {
       expect(divider()).toBeNull();
       expect(window.localStorage.getItem(SPLIT_KEY)).toBeNull();
       expect(tabEl(LISBON).getAttribute("data-placed")).toBeNull();
+      // The keys stay with the owner: the main chat's composer has them, not the body.
+      await waitFor(() => expect(document.activeElement).toBe(composer(mainRoot())));
       expect(frames("sessions.delete")).toHaveLength(0);
       expect(JSON.parse(window.localStorage.getItem(TABS_KEY)!).tabs.map((tb: { key: string }) => tb.key)).toEqual([LISBON, SINTRA]);
       // The tab is a normal tab again: choosing it shows it here.
@@ -506,6 +524,89 @@ describe("two chats in the docked panel", () => {
       fireEvent.click(tabEl(LISBON));
       await within(mainRoot()).findByText(LISBON_TEXT);
       await waitFor(() => expect(composer(mainRoot()).value).toBe("draft for Lisbon"));
+    });
+
+    it("a draft typed in the tab here goes with it into the split, and comes back with it", async () => {
+      window.localStorage.setItem(TABS_KEY, JSON.stringify({ ...JSON.parse(STRIP), active: LISBON }));
+      mount();
+      await screen.findByText(LISBON_TEXT);
+      await waitFor(() => expect(composer(mainRoot()).disabled).toBe(false));
+      fireEvent.change(composer(mainRoot()), { target: { value: "typed before the split" } });
+      await settle();
+      const button = screen.getByRole("button", { name: "Split below" });
+      await waitFor(() => expect(button.getAttribute("aria-disabled")).toBeNull());
+
+      fireEvent.click(button);
+      await waitFor(() => expect(popups()).toHaveLength(2));
+      await waitFor(() => expect(composer(paneRoot()!).value).toBe("typed before the split"));
+      expect(composer(mainRoot()).value).toBe("");
+
+      fireEvent.click(within(paneRoot()!).getByTestId("chat-popup-close"));
+      await waitFor(() => expect(popups()).toHaveLength(1));
+      fireEvent.click(tabEl(LISBON));
+      await within(mainRoot()).findByText(LISBON_TEXT);
+      await waitFor(() => expect(composer(mainRoot()).value).toBe("typed before the split"));
+    });
+
+    it("a draft left in a tab that is then dragged out goes with it too", async () => {
+      window.localStorage.setItem(TABS_KEY, JSON.stringify({ ...JSON.parse(STRIP), active: LISBON }));
+      mount();
+      await screen.findByText(LISBON_TEXT);
+      await waitFor(() => expect(composer(mainRoot()).disabled).toBe(false));
+      fireEvent.change(composer(mainRoot()), { target: { value: "left behind in Lisbon" } });
+      await settle();
+      fireEvent.click(tabEl(SINTRA));
+      await within(mainRoot()).findByText(SINTRA_TEXT);
+
+      dragTab(LISBON, [[900, 60], [1000, 500]]);
+      await waitFor(() => expect(popups()).toHaveLength(2));
+      await waitFor(() => expect(composer(paneRoot()!).value).toBe("left behind in Lisbon"));
+    });
+
+    describe("when the split has no room", () => {
+      const resizeTo = (height: number) => {
+        Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
+        act(() => { window.dispatchEvent(new Event("resize")); });
+      };
+      let height = 0;
+      beforeEach(() => { height = window.innerHeight; });
+      afterEach(() => { Object.defineProperty(window, "innerHeight", { configurable: true, value: height }); });
+
+      it("its chat is put away with what was typed in it, and comes back with it when there is room", async () => {
+        putSplit(LISBON, "below");
+        mount();
+        await screen.findByText(LISBON_TEXT);
+        await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+        fireEvent.change(composer(paneRoot()!), { target: { value: "half a thought" } });
+        await settle();
+
+        resizeTo(520);
+        await waitFor(() => expect(popups()).toHaveLength(1));
+        expect(divider()).toBeNull();
+        resizeTo(height);
+        await waitFor(() => expect(popups()).toHaveLength(2));
+        await waitFor(() => expect(composer(paneRoot()!).value).toBe("half a thought"));
+      });
+
+      it("its tab is an ordinary one meanwhile: choosing it opens it here and ends the split", async () => {
+        putSplit(LISBON, "below");
+        mount();
+        await screen.findByText(LISBON_TEXT);
+        await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+        fireEvent.change(composer(paneRoot()!), { target: { value: "half a thought" } });
+        await settle();
+
+        resizeTo(520);
+        await waitFor(() => expect(popups()).toHaveLength(1));
+        expect(tabEl(LISBON).getAttribute("data-placed")).toBeNull();
+        fireEvent.click(tabEl(LISBON));
+        await within(mainRoot()).findByText(LISBON_TEXT);
+        await waitFor(() => expect(composer(mainRoot()).value).toBe("half a thought"));
+        expect(window.localStorage.getItem(SPLIT_KEY)).toBeNull();
+        resizeTo(height);
+        await settle();
+        expect(popups()).toHaveLength(1);
+      });
     });
 
     it("a tab deleted on another device ends the split cleanly", async () => {
@@ -712,6 +813,28 @@ describe("two chats in the docked panel", () => {
       expect(strip.hasAttribute("data-drop-target")).toBe(false);
     });
 
+    it("a window that goes away in the middle of a drag takes the drag with it: letting go over the strip sends nothing back", async () => {
+      const onBackToMain = vi.fn();
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        const own = this.closest("[data-chat-session]") !== null;
+        const r = this.getAttribute("data-testid") === "chat-header" ? (own ? { left: 100, right: 620, top: 80, bottom: 126 } : HEADER)
+          : own ? { left: 100, right: 620, top: 80, bottom: 760 } : PANEL;
+        return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+      });
+      const { rerender } = render(desk({ windowed: [LISBON], onBackToMain }));
+      await ready();
+      const strip = within(mainRoot()).getByTestId("chat-tabs");
+      pointer("pointerdown", within(windowRoot()).getByTestId("chat-header"), 300, 100);
+      pointer("pointermove", window, 900, 30);
+      expect(strip.hasAttribute("data-drop-target")).toBe(true);
+
+      rerender(desk({ windowed: [], window: false, onBackToMain }));
+      await waitFor(() => expect(popups()).toHaveLength(1));
+      pointer("pointerup", window, 900, 30);
+      expect(onBackToMain).not.toHaveBeenCalled();
+      expect(strip.hasAttribute("data-drop-target")).toBe(false);
+    });
+
     it("the plain X is unchanged: the window closes, and the tab stays on the strip", async () => {
       const onClose = vi.fn();
       const onBackToMain = vi.fn();
@@ -768,6 +891,21 @@ describe("two chats in the docked panel", () => {
       fireEvent.click(maximize());
       expect(maximize().getAttribute("aria-label")).toBe("Maximize");
       expect(box()).toEqual(before);
+    });
+
+    it("a filled window goes on filling the desktop when the screen is resized", async () => {
+      await openWindow();
+      fireEvent.click(maximize());
+      const filled = box();
+      const width = window.innerWidth;
+      try {
+        Object.defineProperty(window, "innerWidth", { configurable: true, value: width - 200 });
+        act(() => { window.dispatchEvent(new Event("resize")); });
+        await waitFor(() => expect(box().w).toBe(filled.w - 200));
+        expect(maximize().getAttribute("aria-label")).toBe("Restore");
+      } finally {
+        Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+      }
     });
 
     it("a double-click on the header does the same; on a button or the tab it does not", async () => {

@@ -30,7 +30,7 @@ import {
 
 interface Panel { top: number; height: number }
 
-export function ChatSplitDivider({ ratio, panelHeight, top, horizontal, width, label, getPanel, onLive, onCommit }: {
+export function ChatSplitDivider({ ratio, panelHeight, top, horizontal, width, label, getPanel, onLive, onCommit, onEnd }: {
   ratio: number
   /** The panel's height as the layout reckons it, for the values the separator reports. */
   panelHeight: number
@@ -46,6 +46,8 @@ export function ChatSplitDivider({ ratio, panelHeight, top, horizontal, width, l
   onLive: (ratio: number) => void
   /** The ratio to keep. */
   onCommit: (ratio: number) => void
+  /** Escape on the divider: the same as in the second chat, the split ends. */
+  onEnd: () => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const dragging = useRef<{ ratio: number } | null>(null)
@@ -79,6 +81,12 @@ export function ChatSplitDivider({ ratio, panelHeight, top, horizontal, width, l
     if (drag) onCommit(drag.ratio)
   }
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      onEnd()
+      return
+    }
     const p = getPanel()
     if (!p || p.height <= 0) return
     let next: number | null = null
