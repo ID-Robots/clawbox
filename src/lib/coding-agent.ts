@@ -3319,6 +3319,8 @@ export async function refuseProtectedNewFolder(directory: string): Promise<void>
       probe = parent;
     }
   }
+  // The nearest part that exists is where the folder would be made: a file cannot hold one.
+  if (!(await fs.promises.stat(real)).isDirectory()) throw new CodingAgentError("invalid", "The working folder must be a directory.");
   const made = path.join(real, ...rest);
   if (!isInside(made, realHome)) throw new CodingAgentError("invalid", "The working folder must be inside the ClawBox home directory.");
   const checkout = await fs.promises.realpath(CONFIG_ROOT).catch(() => path.resolve(CONFIG_ROOT));

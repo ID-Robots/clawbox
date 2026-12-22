@@ -847,6 +847,24 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
     }
   });
 
+  it("leaves Remote machines off when the missing home folder named would be made under a file: nothing is written", async () => {
+    const restoreHome = saveEnv("HOME");
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "cbx-3655-home-"));
+    try {
+      process.env.HOME = home;
+      fs.writeFileSync(path.join(home, "notes.txt"), "a file, not a folder\n");
+      vi.mocked(configGet).mockImplementation(async (key: string) => (key === "clawai_plan_tier" ? "flash" : undefined));
+      const res = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, defaultDirectory: path.join(home, "notes.txt", "new") } }));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ kind: "invalid", error: "The working folder must be a directory." });
+      expect(configSetMany).not.toHaveBeenCalled();
+      expect(configSet).not.toHaveBeenCalled();
+    } finally {
+      restoreHome();
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("leaves Remote machines off for a missing home folder its setter would refuse as it would be made: through a link to a credential folder or out of the home, or in the checkout", async () => {
     const restoreHome = saveEnv("HOME");
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "cbx-3655-home-"));
