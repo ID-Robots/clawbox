@@ -28,7 +28,7 @@ import fs from "fs";
 import fsp from "fs/promises";
 import path from "@/lib/runtime-path";
 import { runChild } from "@/lib/child-run";
-import { get as configGet, set as configSet } from "@/lib/config-store";
+import { get as configGet, getKnown as configGetKnown, set as configSet } from "@/lib/config-store";
 import { ARTIFACT_RUN_ID_RE, artifactsDir, proofPacksDir } from "@/lib/coding-agent-artifacts";
 import type { RunAcceptance } from "@/lib/coding-acceptance";
 import { isSettled, type CodingRunStatus } from "@/lib/coding-agent-status";
@@ -117,10 +117,12 @@ function rowOf(map: Record<string, unknown>, project: ProofProject): unknown {
   return project.shared ? undefined : map[project.name];
 }
 
-/** One project's settings; the defaults for a project nobody touched, or no project at all. */
+/** One project's settings; the defaults for a project nobody touched, or no project at all. Throws when the store could not be read: that is not "nobody touched it". */
 export async function readProjectProofPack(project: ProofProject | null): Promise<ProjectProofPack> {
   if (!project || !isProjectScope(project.name)) return parseProjectProofPack(null);
-  return parseProjectProofPack(rowOf(storedMap(await configGet(PROJECT_PROOF_PACK_KEY)), project));
+  const stored = await configGetKnown(PROJECT_PROOF_PACK_KEY);
+  if (!stored.known) throw new Error("the project's proof pack settings could not be read");
+  return parseProjectProofPack(rowOf(storedMap(stored.value), project));
 }
 
 /** One write at a time: a read-modify-write across an await is not a write. */

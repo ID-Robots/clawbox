@@ -21,6 +21,7 @@ const config = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("@/lib/config-store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/config-store")>()),
   get: vi.fn(async (key: string) => config.get(key)),
+  getKnown: vi.fn(async (key: string) => ({ value: config.get(key), known: true })),
   set: vi.fn(async (key: string, value: unknown) => { config.set(key, JSON.parse(JSON.stringify(value))); }),
 }));
 // The real child runner, watched: which argv each git look got.
@@ -43,7 +44,7 @@ vi.mock("@/lib/coding-agent-artifacts", async (importOriginal) => ({
 
 import { randomBytes } from "crypto";
 import { runChild } from "@/lib/child-run";
-import { get as configGet } from "@/lib/config-store";
+import { get as configGet, getKnown as configGetKnown } from "@/lib/config-store";
 import type { DeliverableSandbox } from "@/lib/coding-deliverable-check";
 import { MAX_PROOF_COMMITS, PROOF_PACK_FILE, PROOF_PACK_MD_FILE, PROOF_OUTPUT_CHARS, type ProofPack } from "@/lib/coding-proof-pack";
 import {
@@ -379,13 +380,34 @@ describe("collectProofPack, the writer and the reader", () => {
     expect(pack.screens).toMatchObject({ status: "missing", reason: "not taken yet" });
   });
 
-  it("takes neither when a project's settings cannot be read, and says why: its default takes screenshots (CodeRabbit review 6451400010)", async () => {
-    vi.mocked(configGet).mockRejectedValueOnce(new Error("EIO: the config could not be read"));
-    const capture = vi.fn(async () => ({ shots: [], reason: null }));
-    const pack = await collectProofPack(run, { complete: true, project: SITE, heavy: heavy(capture) });
-    expect(capture).not.toHaveBeenCalled();
-    expect(pack.screens).toMatchObject({ status: "missing", reason: "not taken: the project's proof pack settings could not be read" });
-    expect(pack.custom).toMatchObject({ status: "missing", reason: "not taken: the project's proof pack settings could not be read" });
+  it("takes neither when a project's settings cannot be read, and says why: its default takes screenshots (CodeRabbit review 6451400010, 5011668359)", async () => {
+    // The real store, over a config file that is no JSON: a read that failed, not a project with no row.
+    const was = process.env.CLAWBOX_ROOT;
+    const box = path.join(base, "box");
+    fs.mkdirSync(path.join(box, "data"), { recursive: true });
+    fs.writeFileSync(path.join(box, "data", "config.json"), '{"coding_agent_project_proof_pack": {"site": {"screens": fal');
+    process.env.CLAWBOX_ROOT = box;
+    vi.resetModules();
+    const real = await vi.importActual<typeof import("@/lib/config-store")>("@/lib/config-store");
+    const mockedGet = vi.mocked(configGet).getMockImplementation()!;
+    const mockedGetKnown = vi.mocked(configGetKnown).getMockImplementation()!;
+    vi.mocked(configGet).mockImplementation(real.get);
+    vi.mocked(configGetKnown).mockImplementation(real.getKnown);
+    try {
+      const capture = vi.fn(async () => ({ shots: [], reason: null }));
+      const pack = await collectProofPack(run, { complete: true, project: SITE, heavy: heavy(capture) });
+      expect(capture).not.toHaveBeenCalled();
+      expect(pack.screens).toMatchObject({ status: "missing", reason: "not taken: the project's proof pack settings could not be read" });
+      expect(pack.custom).toMatchObject({ status: "missing", reason: "not taken: the project's proof pack settings could not be read" });
+      // A store that reads, with no row for the project: the defaults.
+      fs.writeFileSync(path.join(box, "data", "config.json"), "{}");
+      expect(await readProjectProofPack(SITE)).toEqual(DEFAULTS);
+    } finally {
+      vi.mocked(configGet).mockImplementation(mockedGet);
+      vi.mocked(configGetKnown).mockImplementation(mockedGetKnown);
+      if (was === undefined) delete process.env.CLAWBOX_ROOT;
+      else process.env.CLAWBOX_ROOT = was;
+    }
   });
 
   it("respects the project's switch, and a change with no page in it", async () => {
