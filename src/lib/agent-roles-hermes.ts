@@ -241,6 +241,7 @@ export async function installRoleOnHermes(
     const safe = safeRoleSkillName(name);
     const dir = safe ? dirs.get(safe) : undefined;
     if (safe && dir) wantedSkills.set(safe, dir);
+    else console.error(`[agent-roles] ${paths.profile}: no skill folder ${JSON.stringify(name)} under ${path.join(root, "skills")}; not linked`);
   }
   await syncLinks(path.join(paths.home, "skills"), wantedSkills);
 

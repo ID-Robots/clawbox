@@ -254,8 +254,8 @@ export async function readPresentSkills(runtime: AgentRoleRuntime): Promise<Set<
     const names = new Set<string>();
     for (const s of await enumerateInstalledSkills()) {
       if (s.enabled === false || s.incompatible) continue;
+      // The folder name only: it is what the installer links the role's skills by.
       names.add(s.id);
-      names.add(s.name);
     }
     return names;
   } catch (err) {

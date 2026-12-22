@@ -58,11 +58,13 @@ vi.mock("@/lib/openclaw-skill-info", () => ({
     { name: "himalaya", eligible: false },
   ],
 }));
+const HERMES_SKILLS = [
+  { id: "himalaya", name: "himalaya", enabled: true, incompatible: false },
+  { id: "summarize", name: "summarize", enabled: false, incompatible: false },
+];
+const hermesSkills = vi.hoisted(() => ({ rows: null as Array<Record<string, unknown>> | null }));
 vi.mock("@/lib/hermes-skills-server", () => ({
-  enumerateInstalledSkills: async () => [
-    { id: "himalaya", name: "himalaya", enabled: true, incompatible: false },
-    { id: "summarize", name: "summarize", enabled: false, incompatible: false },
-  ],
+  enumerateInstalledSkills: async () => hermesSkills.rows ?? HERMES_SKILLS,
 }));
 vi.mock("@/lib/email-config", () => ({ getEmailCredentials: async () => (box.emailConfigured ? { address: "a@b.c" } : null) }));
 vi.mock("@/lib/agent-roles-openclaw", () => ({ installRoleOnOpenclaw: installOpenclaw, uninstallRoleFromOpenclaw: uninstallOpenclaw }));
@@ -117,6 +119,7 @@ beforeEach(() => {
   box.emailConfigured = true;
   box.harnessFails = false;
   box.reads = 0;
+  hermesSkills.rows = null;
   for (const m of [installOpenclaw, uninstallOpenclaw, installHermes, uninstallHermes]) m.mockReset();
   installOpenclaw.mockResolvedValue({ agentId: "clawbox-role-customer-support" });
   installHermes.mockResolvedValue({ profile: "clawbox-role-customer-support", home: "/h" });
@@ -159,6 +162,16 @@ describe("GET /setup-api/agent-roles", () => {
     expect(body.runtime).toBe("hermes");
     expect(body.roles[0].needs.skills.map((s: { present: boolean }) => s.present)).toEqual([true, false]);
     expect(body.roles[0].needs.connections[0].connected).toBe(false);
+  });
+
+  it("on Hermes a skill is present by its folder name, the one the installer links by, never by its frontmatter name", async () => {
+    box.harness = "hermes";
+    // The folder is mail-reader; its SKILL.md calls it himalaya.
+    hermesSkills.rows = [{ id: "mail-reader", name: "himalaya", enabled: true, incompatible: false }];
+    const body = await (await GET(req("/setup-api/agent-roles"))).json();
+    expect(body.roles[0].needs.skills[0]).toMatchObject({ name: "himalaya", present: false });
+    await install({ id: "customer-support" });
+    expect(installHermes.mock.calls[0][2]).toEqual([]);
   });
 
   it.each([[false], [null]])("is the owner's only (%s): 403 owner_only, never 401", async (owner) => {

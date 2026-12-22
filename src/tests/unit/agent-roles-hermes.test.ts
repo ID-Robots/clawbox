@@ -141,6 +141,13 @@ describe("installRoleOnHermes", () => {
     expect(fs.existsSync(path.join(root, "skills", "email", "himalaya", "SKILL.md"))).toBe(true);
   });
 
+  it("says so in the log when a skill it was given has no folder to link", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await installRoleOnHermes(role(), NEEDS, ["himalaya", "no-such-skill"], root);
+    expect(fs.readdirSync(path.join(home(), "skills"))).toEqual(["himalaya"]);
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining('no skill folder "no-such-skill"'));
+  });
+
   it("never writes into a profile folder that is not this role's", async () => {
     fs.mkdirSync(home(), { recursive: true });
     fs.writeFileSync(path.join(home(), "config.yaml"), "mine: true\n");
