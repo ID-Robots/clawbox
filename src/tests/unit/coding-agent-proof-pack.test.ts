@@ -655,6 +655,82 @@ describe("a run the server restarted under after it settled, before its first pa
   });
 });
 
+describe("a run the server restarted under after its pack's box copy was written, before its exports", () => {
+  const exportFile = (runId: string, name: string): string => path.join(evidenceDir(runId), name);
+
+  it("gets its exports from that copy, its proof kept, while an unmarked run with a complete box copy is left as it is (CodeRabbit 5008677427)", async () => {
+    installHarness("echo hi > \"$PWD/part.txt\"");
+    const started = await lib.startRun({ task: "do t1", projectId: "site", source: "owner", team: { id: "team-abc12345", role: "worker", taskId: "t1" } });
+    const done = await completePack(started.id);
+    await lib._resetCodingAgentStateForTests();
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    const left = JSON.parse(fs.readFileSync(runsFile, "utf-8")) as Array<Record<string, unknown>>;
+    const box = JSON.parse(fs.readFileSync(boxPackFile(started.id), "utf-8")) as ProofPack;
+    // What the disk holds when the server goes: the box copy complete, the mark still set, no export.
+    for (const file of ["proof-pack.json", "proof-pack.md"]) fs.rmSync(exportFile(started.id, file));
+    const { proofPending: _mark, ...settled } = left.find((r) => r.id === started.id)!;
+    // Beside it, an unmarked run whose box copy is complete and whose exports are gone, with a pull request.
+    const unmarked = { ...settled, id: "run-unmark01", pr: { phase: "merged", number: 9, url: "https://github.com/o/site/pull/9", branch: "clawbox/unmarked", base: "main", startedAt: 1, endedAt: 2 } };
+    const unmarkedBox = JSON.stringify({ ...done, runId: unmarked.id });
+    fs.writeFileSync(boxPackFile(unmarked.id), unmarkedBox);
+    fs.writeFileSync(runsFile, JSON.stringify([unmarked, ...left.map((r) => (r.id === started.id ? { ...settled, proofPending: true } : r))]));
+    prBodies.set(9, "Body.");
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    const pack = await completePack(started.id);
+    expect(pack).toEqual(box);
+    expect(fs.readFileSync(exportFile(started.id, "proof-pack.md"), "utf-8")).toContain(started.id);
+    expect(pack.custom).toMatchObject({ status: "present", output: "proved here" });
+    expect(JSON.parse(fs.readFileSync(boxPackFile(started.id), "utf-8"))).toEqual(box);
+    expect(lib.getRun(started.id)?.proofPending).toBeUndefined();
+    // The sweep passed the unmarked run first: no export, its box copy as it was, no edit.
+    for (const file of ["proof-pack.json", "proof-pack.md"]) expect(fs.existsSync(exportFile(unmarked.id, file))).toBe(false);
+    expect(fs.readFileSync(boxPackFile(unmarked.id), "utf-8")).toBe(unmarkedBox);
+    expect(updatePullRequestBody.mock.calls.filter(([input]) => input.number === 9)).toEqual([]);
+    expect(prBodies.get(9)).toBe("Body.");
+  });
+
+  it("is marked again for a single run's complete pack, whose settle's not-complete pack cleared the mark (CodeRabbit 5008677427)", async () => {
+    // The proof command outlasts the runs file's flush: the clear is on disk before the complete pack is written.
+    writeConfig({ coding_agent_project_proof_pack: { site: { command: `sleep 2; ${PROOF_COMMAND}` } } });
+    installHarness();
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    vi.doMock("@/lib/coding-proof-pack-run", async (importOriginal) => {
+      const real = await importOriginal<typeof import("@/lib/coding-proof-pack-run")>();
+      return {
+        ...real,
+        // The server goes after the complete pack's box copy, before its exports.
+        writeProofPack: (pack: ProofPack) => {
+          const written = real.writeProofPack(pack);
+          if (!pack.complete) return written;
+          for (const file of ["proof-pack.json", "proof-pack.md"]) fs.rmSync(exportFile(pack.runId, file), { force: true });
+          return false;
+        },
+      };
+    });
+    try {
+      lib = await import("@/lib/coding-agent");
+    } finally {
+      vi.doUnmock("@/lib/coding-proof-pack-run");
+    }
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    await vi.waitFor(() => expect(JSON.parse(fs.readFileSync(boxPackFile(started.id), "utf-8")).complete).toBe(true), { timeout: 30_000, interval: 50 });
+    await vi.waitFor(() => expect(lib.runChainOpen(started.id)).toBe(false), { timeout: 10_000, interval: 50 });
+    const box = JSON.parse(fs.readFileSync(boxPackFile(started.id), "utf-8")) as ProofPack;
+    await lib._resetCodingAgentStateForTests();
+    expect(readPack(started.id)).toBeNull();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    await lib.reconcileAfterRestart();
+    const pack = await completePack(started.id);
+    expect(pack).toEqual(box);
+    expect(pack.custom).toMatchObject({ status: "present", output: "proved here" });
+    expect(lib.getRun(started.id)?.proofPending).toBeUndefined();
+  });
+});
+
 describe("a folder project and a code project of the same name", () => {
   it("never runs the code project's proof command in the folder project's runs (CodeRabbit 5008677408)", async () => {
     installHarness("echo hi > \"$PWD/page.html\"");

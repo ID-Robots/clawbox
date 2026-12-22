@@ -11188,7 +11188,8 @@ async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reas
     });
     if (writeProofPack(pack) && run.proofPending) {
       delete run.proofPending;
-      persist();
+      // At once: a mark left on disk has the next restart write a complete pack's exports again.
+      persist(true);
     }
   } catch (err) {
     console.error(`[coding-agent] ${run.id}: the proof pack could not be written:`, err instanceof Error ? err.message : err);
@@ -11248,6 +11249,9 @@ async function settleChainProofPack(from: CodingRun, ended: "stop" | "pause" | n
     const scrubbable = proofScrub.has(origin.id) && (from.id === origin.id || proofScrub.has(from.id));
     // …and a chain whose pack another end of it already completed (and dropped them) keeps that pack.
     if (!scrubbable && readProofPack(origin.id)?.complete) return;
+    // Owed again until all three files land (finishProofPacksAfterRestart): the settle's not-complete pack cleared the mark.
+    origin.proofPending = true;
+    persist(true);
     await writeRunProofPack(origin, { complete: true, ended, heavy: scrubbable ? null : proofHeavyAbsent(origin, ended) ?? PROOF_RESTART_CHAIN, secrets });
     proofScrub.delete(origin.id);
     proofScrub.delete(from.id);
@@ -11297,15 +11301,25 @@ async function refreshPrProof(origin: CodingRun): Promise<void> {
  * review pass, checker or settle of its own still going) and whose pack still
  * reads not complete — or that has none while its record says one is owed
  * (proofPending) — is completed from its record, without the proof command
- * and screenshots. `skip`: the runs the sweep handles itself. Never throws.
+ * and screenshots. One whose box copy is complete while its record still says
+ * a pack is owed gets its exports written from that copy. `skip`: the runs the
+ * sweep handles itself. Never throws.
  */
 async function finishProofPacksAfterRestart(skip: ReadonlySet<string>): Promise<void> {
   for (const run of loadRuns()) {
     if (skip.has(run.id) || !isSettled(run.status) || live.has(run.id) || runChainOpen(run.id)) continue;
     const pack = readProofPack(run.id);
-    // No pack and no mark: a run from before proof packs, which gains none.
-    if (pack ? pack.complete : !run.proofPending) continue;
-    await writeRunProofPack(run, { complete: true, ended: null, heavy: PROOF_RESTART_CHAIN, secrets: [] });
+    // No mark, and no pack (a run from before proof packs, which gains none) or a complete one.
+    if (!run.proofPending && (!pack || pack.complete)) continue;
+    if (pack?.complete) {
+      // Marked, its box copy complete: the restart came before the exports. They are written from that copy, its proof kept.
+      if (writeProofPack(pack)) {
+        delete run.proofPending;
+        persist(true);
+      }
+    } else {
+      await writeRunProofPack(run, { complete: true, ended: null, heavy: PROOF_RESTART_CHAIN, secrets: [] });
+    }
     // Its pull request still carries the part marked not complete.
     await refreshPrProof(run);
   }
