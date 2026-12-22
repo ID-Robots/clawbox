@@ -27,7 +27,10 @@ function makeAgentStore(entries: Record<string, string>) {
     AFTER UPDATE OF entry_json ON session_nodes
     BEGIN UPDATE session_nodes SET entry_valid = 0 WHERE session_key = NEW.session_key; END`);
   const insert = db.prepare("INSERT INTO session_nodes (session_key, entry_json) VALUES (?, ?)");
+  // One transaction: a commit to disk per row took this fixture past the test timeout.
+  db.exec("BEGIN");
   for (const [key, entry] of Object.entries(entries)) insert.run(key, entry);
+  db.exec("COMMIT");
   db.close();
   return root;
 }
