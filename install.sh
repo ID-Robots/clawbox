@@ -12165,10 +12165,15 @@ exit 0"
     systemctl reset-failed "${CLAWKEEP_SCAN_UNITS[@]}" "clawbox-root-update@security_updates.service" >/dev/null 2>&1 || true
     echo "  ClawKeep security scan removed (the experiment was retired)"
   fi
-  if [ -f "$policy" ] && [ ! -L "$policy" ] && [ "$(cat -- "$policy" 2>/dev/null)" = "$body" ] \
-    && { [ ! -e "$lock" ] || flock -n "$lock" true 2>/dev/null; }; then
-    echo "  Removing a policy-rc.d the retired security-update step left behind"
-    rm -f "$policy"
+  if [ -f "$policy" ] && [ ! -L "$policy" ]; then
+    # The step's own lock, taken the way it took it and held until the file is
+    # gone: a step still running under the old installer keeps its policy.
+    (
+      { mkdir -p "$(dirname "$lock")" && umask 077 && exec 9>"$lock" && flock -n 9; } 2>/dev/null || exit 0
+      printf '%s\n' "$body" | cmp -s - "$policy" || exit 0
+      echo "  Removing a policy-rc.d the retired security-update step left behind"
+      rm -f "$policy"
+    ) || true
   fi
   return 0
 }

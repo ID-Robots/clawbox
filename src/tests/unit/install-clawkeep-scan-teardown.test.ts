@@ -130,7 +130,7 @@ describe.each(Object.keys(SCRIPTS) as Script[])("%s — the retired scan's units
     expect(fs.existsSync(path.join(unitDir, TIMER))).toBe(false);
     expect(fs.existsSync(path.join(unitDir, SERVICE))).toBe(false);
     // The timer's link goes too, even where systemd was not there to remove it.
-    expect(fs.existsSync(path.join(unitDir, "timers.target.wants", TIMER))).toBe(false);
+    expect(fs.lstatSync(path.join(unitDir, "timers.target.wants", TIMER), { throwIfNoEntry: false })).toBeUndefined();
     const disable = r.calls.indexOf(`disable --now ${TIMER}`);
     const stop = r.calls.indexOf(`stop ${SERVICE}`);
     const reload = r.calls.indexOf("daemon-reload");
@@ -180,7 +180,7 @@ describe.each(Object.keys(SCRIPTS) as Script[])("%s — the retired scan's units
     expect(r.status, r.out).toBe(0);
     expect(fs.existsSync(path.join(unitDir, TIMER))).toBe(false);
     expect(fs.existsSync(path.join(unitDir, SERVICE))).toBe(false);
-    expect(fs.existsSync(path.join(unitDir, "timers.target.wants", TIMER))).toBe(false);
+    expect(fs.lstatSync(path.join(unitDir, "timers.target.wants", TIMER), { throwIfNoEntry: false })).toBeUndefined();
   });
 });
 
@@ -200,7 +200,7 @@ describe("install.sh — the retired security_updates step's policy-rc.d", () =>
 
   it("removes only that: another policy-rc.d, an edited copy, and a link are left alone, silently", () => {
     const policy = path.join(tmp, "policy-rc.d");
-    for (const body of ["#!/bin/sh\nexit 101\n", OUR_POLICY + "echo extra\n", OUR_POLICY.replace("exit 0", "exit 1")]) {
+    for (const body of ["#!/bin/sh\nexit 101\n", OUR_POLICY + "echo extra\n", OUR_POLICY + "\n", OUR_POLICY.replace("exit 0", "exit 1")]) {
       fs.writeFileSync(policy, body, { mode: 0o755 });
       const r = run("install.sh");
       expect(r.status, r.out).toBe(0);
@@ -228,6 +228,17 @@ describe("install.sh — the retired security_updates step's policy-rc.d", () =>
     // The lock file left by a finished step holds nothing: then it goes.
     const after = run("install.sh");
     expect(after.status, after.out).toBe(0);
+    expect(fs.existsSync(policy)).toBe(false);
+  });
+
+  it("holds the step's lock while it removes the file", () => {
+    const policy = path.join(tmp, "policy-rc.d");
+    const lock = path.join(tmp, "security-updates.lock");
+    const seen = path.join(tmp, "seen");
+    written(policy);
+    const r = run("install.sh", { prelude: `rm() { flock -n ${JSON.stringify(lock)} true && echo free > ${JSON.stringify(seen)} || echo held > ${JSON.stringify(seen)}; command rm "$@"; }` });
+    expect(r.status, r.out).toBe(0);
+    expect(fs.readFileSync(seen, "utf-8").trim()).toBe("held");
     expect(fs.existsSync(policy)).toBe(false);
   });
 

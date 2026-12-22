@@ -141,6 +141,44 @@ describe("the ClawKeep Repair now card", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(clawkeepTranslations.en["clawkeep.repair.startFailed"]);
   });
 
+  it("keeps an accepted repair on screen when the look after it fails, and asks again in 3 s", async () => {
+    vi.useFakeTimers();
+    let answer = () => new Response(JSON.stringify(idle), { status: 200 });
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => (init?.method === "POST"
+      ? new Response(JSON.stringify({ started: true, running: true }), { status: 202 })
+      : answer())));
+    render(<ClawKeepRepair />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    answer = () => new Response("down", { status: 502 });
+    fireEvent.click(screen.getByTestId("clawkeep-repair-now"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByTestId("clawkeep-repair-now")).toBeDisabled();
+    expect(screen.getByTestId("clawkeep-repair-now")).toHaveTextContent(clawkeepTranslations.en["clawkeep.repair.repairing"]);
+    answer = () => new Response(JSON.stringify(idle), { status: 200 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+    expect(screen.getByTestId("clawkeep-repair-now")).toBeEnabled();
+  });
+
+  it("ignores an older look that answers after a newer one", async () => {
+    vi.useFakeTimers();
+    let release: (r: Response) => void = () => {};
+    let gets = 0;
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return Promise.resolve(new Response(JSON.stringify({ started: true, running: true }), { status: 202 }));
+      gets += 1;
+      // The idle poll hangs; the look after the press answers first.
+      if (gets === 2) return new Promise<Response>((resolve) => { release = resolve; });
+      return Promise.resolve(new Response(JSON.stringify({ ...idle, repairRunning: gets > 2 }), { status: 200 }));
+    }));
+    render(<ClawKeepRepair />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    fireEvent.click(screen.getByTestId("clawkeep-repair-now"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByTestId("clawkeep-repair-now")).toBeDisabled();
+    await act(async () => { release(new Response(JSON.stringify(idle), { status: 200 })); await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByTestId("clawkeep-repair-now")).toBeDisabled();
+  });
+
   it("says a repair waited for a restart already under way, not that OpenClaw was fine", async () => {
     const lastRepair = { atMs: Date.now(), trigger: "owner", healthyBefore: false, healthyAfter: false, steps: [], note: "restart_in_flight" };
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...idle, lastRepair }), { status: 200 })));

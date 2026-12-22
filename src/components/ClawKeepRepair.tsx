@@ -50,21 +50,24 @@ export default function ClawKeepRepair() {
   const alive = useRef(true);
   /** Whether the last answer said a repair runs: a failed look keeps polling then. */
   const busy = useRef(false);
+  /** The newest look: an older one that answers late says nothing and sets no timer. */
+  const latest = useRef(0);
 
   const load = useCallback(async () => {
     window.clearTimeout(timer.current);
+    const look = ++latest.current;
     try {
       const res = await fetch(REPAIR_URL, { cache: "no-store" });
       if (!res.ok) throw new Error(String(res.status));
       const next = (await res.json()) as RepairStatus;
-      if (!alive.current) return;
+      if (!alive.current || look !== latest.current) return;
       setStatus(next);
       busy.current = next.repairRunning;
     } catch {
       // Leave what is shown and ask again: a web server restarting under the
       // card must not leave it on "Repairing…", or a first look on nothing, for good.
     }
-    if (alive.current) timer.current = window.setTimeout(() => { void load(); }, busy.current ? RUNNING_POLL_MS : IDLE_POLL_MS);
+    if (alive.current && look === latest.current) timer.current = window.setTimeout(() => { void load(); }, busy.current ? RUNNING_POLL_MS : IDLE_POLL_MS);
   }, []);
 
   useEffect(() => {
@@ -87,6 +90,9 @@ export default function ClawKeepRepair() {
         body: JSON.stringify({ action: "repair" }),
       });
       if (!res.ok) throw new Error(String(res.status));
+      // The box took it: a repair runs until an answer says it is over.
+      busy.current = true;
+      setStatus((prev) => (prev ? { ...prev, repairRunning: true } : prev));
       // The shelf's spinner reads the ClawKeep status: tell it now, not in 5 s.
       void refreshClawkeepStatus();
     } catch {
