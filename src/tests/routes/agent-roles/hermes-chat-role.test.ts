@@ -438,7 +438,7 @@ describe("a role tab's typed reset and Stop name the install the tab was opened 
   const code = async (res: Response) => (await res.json()).code;
 
   /** A streamed role turn that runs until it is aborted; resolves to its abort signal. */
-  async function runningTurn(install: number) {
+  async function runningTurn(install: number, turnId?: string) {
     let signal: AbortSignal | undefined;
     openTurnMock.mockImplementation(async (req: { signal: AbortSignal }) => ({
       ...fakeTurn(),
@@ -450,7 +450,7 @@ describe("a role tab's typed reset and Stop name the install the tab was opened 
     const res = await POST(new Request("http://localhost/setup-api/hermes/chat", {
       method: "POST",
       headers: { "content-type": "application/json", accept: "text/event-stream" },
-      body: JSON.stringify({ message: "Find three sources.", agent: AGENT, sessionKey: AGENT, install }),
+      body: JSON.stringify({ message: "Find three sources.", agent: AGENT, sessionKey: AGENT, install, turnId }),
     }));
     await vi.waitFor(() => expect(signal).toBeDefined());
     return { res, signal: () => signal! };
@@ -548,6 +548,17 @@ describe("a role tab's typed reset and Stop name the install the tab was opened 
       expect(held()).toBe(true);
       // The new tab's Stop works.
       expect(await (await stop(`&agent=${AGENT}&install=${NEW}`)).json()).toEqual({ stopped: 1 });
+      expect(running.signal().aborted).toBe(true);
+      await running.res.text();
+      expect(held()).toBe(false);
+    });
+
+    it("that names the turn running now stops it, also from a tab opened on an older install", async () => {
+      installResearch();
+      reinstalled();
+      const turnId = "6c1a9e5c-b506-40a1-a67b-4d02253b9c90";
+      const running = await runningTurn(OLD, turnId);
+      expect(await (await stop(`&turnId=${turnId}&agent=${AGENT}&install=${OLD}`)).json()).toEqual({ stopped: 1 });
       expect(running.signal().aborted).toBe(true);
       await running.res.text();
       expect(held()).toBe(false);

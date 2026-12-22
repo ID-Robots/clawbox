@@ -393,7 +393,7 @@ describe("a role chat on Hermes", () => {
     expect(box.chatPosts[1].sessionKey).toBe("desktop");
   });
 
-  it("takes the install the box lists now once the roles changed, and names no other", async () => {
+  it.each(["the change event", "the role menu"])("keeps the install its tab was opened on when %s reads a newer one, until the role's chat is asked for again", async (by) => {
     installRoles();
     await mountHermesChat(box);
     await openRole();
@@ -405,14 +405,30 @@ describe("a role chat on Hermes", () => {
     expect(box.chatPosts[0].install).toBe(1_700_000_000_000);
     await screen.findAllByText("hello back");
 
-    // The role is removed and installed again from the store, in this page: the change reaches the chat.
+    // The role is removed and installed again, and the page reads the list again.
     roleInstall = 1_700_000_900_000;
-    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    if (by === "the role menu") {
+      const toggle = screen.getByTestId("chat-new-tab-roles");
+      fireEvent.click(toggle);
+      await settle(50);
+      fireEvent.click(toggle);
+    } else {
+      await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    }
     await settle(50);
-    fireEvent.change(textarea, { target: { value: "and now?" } });
+    fireEvent.change(textarea, { target: { value: "/reset" } });
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
     await waitFor(() => expect(box.chatPosts).toHaveLength(2));
-    expect(box.chatPosts[1]).toMatchObject({ agent: ROLE.agentId, install: 1_700_000_900_000 });
+    expect(box.chatPosts[1]).toMatchObject({ message: "/reset", agent: ROLE.agentId, install: 1_700_000_000_000 });
+
+    // "Chat with" shows the same tab, now as the chat of the install that is there.
+    await openRole();
+    await settle(50);
+    expect(tabs()).toHaveLength(2);
+    fireEvent.change(textarea, { target: { value: "/reset" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(3));
+    expect(box.chatPosts[2]).toMatchObject({ message: "/reset", agent: ROLE.agentId, install: 1_700_000_900_000 });
   });
 
   it("keeps sending the agent after a reload before the box has answered, and from the tab's own window", async () => {

@@ -69,9 +69,9 @@ export interface HermesTurnContext {
    */
   agent?: string;
   /**
-   * The install of that role this page last read (`install` in the roles
+   * The install of that role the tab was opened on (`install` in the roles
    * listing, src/lib/agent-roles.ts). Sent with the role's turns and its Stop,
-   * so the box refuses a typed reset or a Stop from a page that was open before
+   * so the box refuses a typed reset or a Stop from a tab that was open before
    * the role was installed again, instead of acting on the replacement.
    */
   install?: number;

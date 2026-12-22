@@ -45,6 +45,7 @@ import {
 import { appendTranscript, clearTranscript } from "@/lib/harness/transcript-store";
 import {
   beginLiveTurn,
+  hasLiveTurn,
   liveTurnResponse,
   liveTurnResponseFor,
   stopLiveTurns,
@@ -1303,11 +1304,13 @@ export async function DELETE(request: Request) {
   // An agent role's tab names its agent and the install it was opened on
   // (TASK-3711): the key it stops turns under is shared by every install of the
   // role, so a Stop from a page older than the install is refused, not guessed
-  // at. The install is held while the turns settle, as a reset holds it.
+  // at. One that names the turn running now is that turn's own page: an older
+  // tab may still send to the replacement, and has to be able to stop it.
+  // The install is held while the turns settle, as a reset holds it.
   let release = () => {};
   const agent = params.get("agent");
   if (agent) {
-    const admitted = await admitRoleRequest(request, agent, params.get("install"));
+    const admitted = await admitRoleRequest(request, agent, params.get("install"), !turnId || !hasLiveTurn(which.key, turnId));
     if ("refusal" in admitted) return admitted.refusal;
     release = admitted.release;
   }

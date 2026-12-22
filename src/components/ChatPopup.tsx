@@ -2266,22 +2266,32 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // answered (or when it cannot: not the owner, an older build) — and then no
   // tab is ever said to have lost its role.
   const [installedRoles, setInstalledRoles] = useState<Array<{ id: string; agentId: string; name: string; firstTask: string; icon: string }> | null>(null)
-  // The install of each role this page last read, by agent: what a Hermes role
-  // tab names in its reset and Stop, so the box refuses them from a page that
-  // was open before the role was installed again. Read at send time, like the
-  // tab's agent (see hermesContext).
+  // The install of each role this page last read, by agent.
   const roleInstallsRef = useRef<ReadonlyMap<string, number>>(new Map())
+  // The install each Hermes role tab was opened on, by tab key: what it names in
+  // its reset and Stop, so the box refuses them once the role was installed
+  // again. Set once: a later read of the list (the menu, a change) does not move
+  // an open tab to the new install, only asking for the role's chat does.
+  const tabInstallsRef = useRef<Map<string, number>>(new Map())
+  const bindRoleTabs = useCallback(() => {
+    for (const tab of tabsRef.current) {
+      const install = tab.agent ? roleInstallsRef.current.get(tab.agent) : undefined
+      if (install !== undefined && !tabInstallsRef.current.has(tab.key)) tabInstallsRef.current.set(tab.key, install)
+    }
+  }, [])
   // Reads overlap (mount, the change event, a role chat, the menu): only the newest one's answer is kept.
   const rolesReadSeqRef = useRef(0)
   const loadRoles = useCallback(async () => {
     const seq = ++rolesReadSeqRef.current
+    bindRoleTabs() // tabs that came after the last read, before a newer one
     const listed = await readAgentRoles()
     if (listed && seq === rolesReadSeqRef.current) {
       const installed = listed.filter(r => r.installed)
       roleInstallsRef.current = new Map(installed.flatMap(r => typeof r.install === 'number' ? [[r.agentId, r.install] as const] : []))
+      bindRoleTabs()
       setInstalledRoles(installed.map(r => ({ id: r.id, agentId: r.agentId, name: r.name, firstTask: r.firstTask, icon: r.icon })))
     }
-  }, [])
+  }, [bindRoleTabs])
   useEffect(() => {
     void loadRoles()
     const onChanged = () => { void loadRoles() }
@@ -2705,7 +2715,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const hermesContext = useCallback(() => {
     // A Hermes key names no agent: a role's tab carries its own (TASK-3711).
     const agent = tabsRef.current.find(tb => tb.key === sessionKeyRef.current)?.agent
-    const install = agent ? roleInstallsRef.current.get(agent) : undefined
+    const install = agent ? tabInstallsRef.current.get(sessionKeyRef.current) ?? roleInstallsRef.current.get(agent) : undefined
     return {
       devicePairing: hermesDeviceRef.current,
       modelsReady: hermesScopeReadyRef.current,
@@ -4781,6 +4791,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     void loadRoles()
     const onGateway = adapter.id === 'openclaw'
     let key = [...tabsRef.current].reverse().find(tb => tabRoleAgentId(tb) === agentId)?.key ?? null
+    // Asked for now: the tab is the chat of the install that read answers with.
+    if (key) tabInstallsRef.current.delete(key)
     if (!key) {
       key = onGateway ? adapter.newSessionKey(`agent:${agentId}:main`) : adapter.newSessionKey(main)
       const record: ChatTab = { key, label: cleanTabLabel(detail.name) || agentId, createdAt: Date.now(), ...(onGateway ? {} : { agent: agentId }) }

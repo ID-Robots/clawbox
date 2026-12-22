@@ -287,9 +287,10 @@ function latest(sessionKey: string): LiveTurnState | null {
  * should follow. A turn the owner has already STOPPED is not, even while it is
  * still writing its ending down: the page that pressed Stop has drawn the stop,
  * and following the turn again would paint whatever it settled under it.
+ * With `turnId`, whether it is that turn.
  */
-export function hasLiveTurn(sessionKey: string): boolean {
-  return (registry().get(sessionKey) ?? []).some((turn) => !turn.ended && !turn.controller.signal.aborted);
+export function hasLiveTurn(sessionKey: string, turnId?: string): boolean {
+  return (registry().get(sessionKey) ?? []).some((turn) => !turn.ended && !turn.controller.signal.aborted && (!turnId || turn.id === turnId));
 }
 
 /**
