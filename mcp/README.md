@@ -775,10 +775,10 @@ one, realpath-checked on both sides.
 
 A run has a browser of its own (TASK-3884): a launch carrying its `codingRunId`
 starts a separate browser process on an empty temporary profile, so the run has
-none of the box browser's sign-ins, cookies or tabs and never shares its window
-or focus with the owner or another run. The real-browser switch keeps its meaning:
-on, it is a visible window on the box's own screen (`browser: "desktop"`); off,
-headless (`"headless"`). It is closed, and its profile folder removed, when the
+none of the box browser's sign-ins, cookies or tabs and never shares a window
+with the owner or another run. The real-browser switch keeps its meaning: on, it
+is a visible window on the box's own screen, which opens on top of the owner's
+(`browser: "desktop"`); off, headless (`"headless"`). It is closed, and its profile folder removed, when the
 run settles, is stopped or paused, or closes its last page. How many run browsers
 may be open at once follows the box's memory (one on an 8 GB board, up to six);
 over that, or if it cannot start, the run uses the shared browser as before. A
