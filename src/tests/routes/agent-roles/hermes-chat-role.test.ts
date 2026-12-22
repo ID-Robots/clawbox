@@ -1,3 +1,4 @@
+import { EventEmitter } from "events";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -82,6 +83,7 @@ vi.mock("@/lib/agent-roles-server", async (importOriginal) => ({
 import { POST } from "@/app/setup-api/hermes/chat/route";
 import { ROLE_MARKER_FILE } from "@/lib/agent-roles-hermes";
 import { readHermesTurn } from "@/lib/harness/hermes-turn-record";
+import { readCurrentFromCli } from "@/lib/hermes-model-options";
 
 let hermesRoot: string;
 let savedHome: string | undefined;
@@ -194,6 +196,29 @@ describe("an owner turn with agent=clawbox-role-<id>", () => {
       else process.env.HOME = savedUserHome;
       fs.rmSync(fakeHome, { recursive: true, force: true });
       fs.rmSync(`/tmp/clawbox-role-media-${process.pid}`, { recursive: true, force: true });
+    }
+  });
+
+  it("on the CLI records the model and provider of the role's own config.yaml, which served it, not the box's", async () => {
+    installResearch();
+    fs.writeFileSync(path.join(roleHome(), "config.yaml"), "model:\n  default: gpt-5.6-sol\n  provider: openai\n");
+    vi.mocked(readCurrentFromCli).mockResolvedValue({ provider: "clawai", model: "deepseek-v4-flash", reasoning: "" });
+    openTurnMock.mockResolvedValue(null);
+    spawnMock.mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: vi.fn() });
+      setImmediate(() => {
+        child.stderr.emit("data", Buffer.from("session_id: 20261221_100000_abcdef\n"));
+        child.stdout.emit("data", Buffer.from("Here are three sources."));
+        child.emit("close", 0);
+      });
+      return child;
+    });
+    try {
+      const res = await POST(post({ message: "hello", agent: "clawbox-role-research" }));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ model: "gpt-5.6-sol", provider: "openai" });
+    } finally {
+      vi.mocked(readCurrentFromCli).mockResolvedValue({ provider: "", model: "", reasoning: "" });
     }
   });
 

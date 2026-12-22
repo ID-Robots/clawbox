@@ -24,6 +24,7 @@ import {
   type HermesLocalBackend,
 } from "@/lib/hermes-reasoning";
 import { getConfiguredLocalAiBackend } from "@/lib/local-ai-backend";
+import { readHermesConfigValue } from "@/lib/hermes-config-yaml";
 import {
   isSmallLocalModel,
   slimLocalProfileEnabled,
@@ -1226,15 +1227,23 @@ async function cliServedPair(
   model: string,
   provider: string,
   resuming: boolean,
+  /** An agent role's profile home (TASK-3711): its run took what argv did not name from THAT config.yaml (`--profile`). */
+  profileHome?: string,
 ): Promise<{ model?: string; provider?: string }> {
   const complete = Boolean(model && provider);
-  const current = complete || resuming ? null : await readCurrentFromCli();
+  const current = complete || resuming ? null : profileHome ? await profileModelPair(profileHome) : await readCurrentFromCli();
   const servedModel = model || current?.model || "";
   const servedProvider = provider || current?.provider || "";
   return {
     ...(servedModel ? { model: servedModel } : {}),
     ...(servedProvider ? { provider: servedProvider } : {}),
   };
+}
+
+/** A Hermes profile's own pairing from its config.yaml, under the guards `readCurrentFromCli` applies. */
+async function profileModelPair(home: string): Promise<{ model: string; provider: string }> {
+  const [model, provider] = await Promise.all([readHermesConfigValue("model.default", home), readHermesConfigValue("model.provider", home)]);
+  return { model: model && isSafeHermesModelId(model) ? model : "", provider: provider && isPlausibleHermesProviderId(provider) ? provider : "" };
 }
 
 // GET /setup-api/hermes/chat?sessionKey=… → the turn still running for that
@@ -2052,6 +2061,7 @@ export async function POST(request: Request) {
       creating ? rawModel : "",
       creating && wantsProvider ? rawProvider : "",
       !creating,
+      role?.home,
     );
 
     try {
