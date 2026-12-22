@@ -72,8 +72,8 @@ describe("OpenClaw gate logic", () => {
   });
 
   it("sends only a bearer that is token-shaped (it goes into a header)", () => {
-    expect(readBearer({ CLAWBOX_MCP_TOKEN: "a".repeat(32), CLAWBOX_ROOT: "/nonexistent" })).toBe("a".repeat(32));
-    expect(readBearer({ CLAWBOX_MCP_TOKEN: `${"a".repeat(32)}\r\nX-Evil: 1`, CLAWBOX_ROOT: "/nonexistent" })).toBe("");
+    expect(readBearer({ CLAWBOX_MCP_TOKEN: "a".repeat(32), CLAWBOX_ROOT: "/nonexistent", NODE_ENV: "test" })).toBe("a".repeat(32));
+    expect(readBearer({ CLAWBOX_MCP_TOKEN: `${"a".repeat(32)}\r\nX-Evil: 1`, CLAWBOX_ROOT: "/nonexistent", NODE_ENV: "test" })).toBe("");
   });
 
   it("finds an agent's primary model in openclaw.json", () => {
