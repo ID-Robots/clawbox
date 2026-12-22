@@ -842,6 +842,38 @@ describe("a web server restart under a builder's draft round", () => {
     expect(turns("checker")).toBe(0);
     expect(await kept(started.id)).not.toContain(STORED);
   });
+
+  it("reads back a secret saved in the pause before its draft round's values were resolved, though its shifted start falls before that save: what the round prints is read, masked", async () => {
+    const NEW = "a-new-extra-token-0123456789";
+    await withSecrets(false);
+    const secrets = await import("@/lib/project-secrets");
+    draftRoundHeld(DRAFT);
+    // A first turn longer than the pause after it: the resume's start, shifted
+    // by that pause, lands before a secret saved in it, while the draft
+    // round's resolve, after the save, hands the run that secret.
+    fs.writeFileSync(path.join(base, "builder-1.sh"), "sleep 3\n");
+    let savedAt = 0;
+    commit.hold = async () => {
+      await secrets.setSecret({ name: "EXTRA_TOKEN", value: NEW, scope: "site", inject: true });
+      savedAt = Date.now();
+    };
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, inDraftRound);
+    const held = left.runs.find((r) => r.id === started.id)!;
+    expect(savedAt).toBeGreaterThan(0);
+    expect(held.secretScopes).toMatchObject({ DEPLOY_TOKEN: "site", EXTRA_TOKEN: "site" });
+    expect(held.startedAt as number).toBeLessThan(savedAt);
+    expect(held.secretsResolvedAt as number).toBeGreaterThan(savedAt);
+
+    await restart(left, started.id);
+    expect(lib.getRun(started.id)?.progress).not.toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    await printsThenEnds(started.id, [init("sess-builder"), said(`I listed the checks; token.txt holds ${NEW}`), result(`Listed; token.txt holds ${NEW}.`)]);
+    const done = await settled(started.id);
+
+    expect(done.error ?? "").not.toMatch(/the rest of its output was not read/);
+    expect(await kept(started.id)).toContain("<secret:EXTRA_TOKEN>");
+    expect(await kept(started.id)).not.toContain(NEW);
+  });
 });
 
 describe("a web server restart under a live review-loop round", () => {

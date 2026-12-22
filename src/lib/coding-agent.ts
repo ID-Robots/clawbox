@@ -6893,7 +6893,7 @@ async function restoreSecretsAfterRestart(run: CodingRun): Promise<boolean> {
     const names = [...new Set([...of.secretNames, ...Object.keys(of.secretScopes ?? {})])];
     try {
       if (names.length === 0) return { env: {}, scopes: {}, expiresAt: {}, missing: [] };
-      return await readRunSecretsBack({ project: await projectScopeFor(of), scopes: of.secretScopes, runId: of.id, names, since: Math.min(of.startedAt, of.secretsResolvedAt ?? of.startedAt) });
+      return await readRunSecretsBack({ project: await projectScopeFor(of), scopes: of.secretScopes, runId: of.id, names, since: of.secretsResolvedAt ?? of.startedAt });
     } catch {
       // Not knowing its scope is not knowing which value it holds.
       return { env: {}, scopes: {}, expiresAt: {}, missing: names };
