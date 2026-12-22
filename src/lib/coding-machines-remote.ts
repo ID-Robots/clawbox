@@ -372,6 +372,8 @@ interface RemoteState {
   closed: Set<string>;
   /** workspace name → the spawn preparations under way there, which its close waits for (prepareRemoteSpawn). */
   preparing?: Map<string, Set<Promise<void>>>;
+  /** workspace name → a pause's stop under way there, which a spawn there waits for (stopRemoteRun). */
+  stopping?: Map<string, Promise<void>>;
 }
 
 const state = processStore<RemoteState>("coding-machines-remote", () => ({ targets: new Map(), spawns: new Map(), closed: new Set() }));
@@ -586,6 +588,9 @@ export async function prepareRemoteSpawn(run: RemoteRunRef): Promise<void> {
   here.add(pending);
   preparing.set(name, here);
   try {
+    // A pause's stop still ending the run's processes there: a harness started
+    // now would carry the same marker, and be ended by it.
+    await state.stopping?.get(name);
     const target = await targetFor(machine.id, name);
     if (!target) return;
     let proxy: RemoteSpawnPrep["proxy"] = null;
@@ -653,16 +658,34 @@ export function forgetRemoteSpawn(runId: string): void {
 /**
  * A run on a machine paused: ending its `ssh` on the box alone leaves the
  * harness there free to go on working, so its processes there are ended
- * (STOP_SCRIPT) over a connection of their own. Answers whether they are gone —
- * false when the run has no connection here, the machine could not be reached
+ * (STOP_SCRIPT) over a connection of their own — named from the run's record
+ * when its prepared connection went with a restart of the web server. A spawn
+ * into the same workspace waits for it (prepareRemoteSpawn): a Resume right
+ * after is never ended by the pause's own stop. Answers whether they are gone —
+ * false when the workspace cannot be named, the machine could not be reached
  * or a process of it would not end.
  */
-export async function stopRemoteRun(runId: string): Promise<boolean> {
-  const prep = state.spawns.get(runId);
-  const target = prep ? state.targets.get(prep.name)?.target : undefined;
-  if (!prep || !target) return false;
-  const stopped = await overSsh(target, ["sh", "-c", STOP_SCRIPT, "clawbox-stop", prep.name], { timeoutMs: WIPE_TIMEOUT_MS }).catch(() => null);
-  return stopped?.code === 0 && stopped.stdout.includes("CBM:stopped");
+export async function stopRemoteRun(run: RemoteRunRef): Promise<boolean> {
+  const machine = placedMachineFrom(run.machine);
+  const name = state.spawns.get(run.id)?.name ?? (machine ? remoteWorkspaceName(run.team?.id, run.directory) : null);
+  if (!machine || !name) return false;
+  // Closed: its harvest or wipe ends what is left of the run there (STOP_RUN).
+  if (state.closed.has(name)) return true;
+  let done!: () => void;
+  const stopping = (state.stopping ??= new Map());
+  const pending = new Promise<void>((resolve) => {
+    done = resolve;
+  });
+  stopping.set(name, pending);
+  try {
+    const target = await targetFor(machine.id, name).catch(() => null);
+    if (!target) return false;
+    const stopped = await overSsh(target, ["sh", "-c", STOP_SCRIPT, "clawbox-stop", name], { timeoutMs: WIPE_TIMEOUT_MS }).catch(() => null);
+    return stopped?.code === 0 && stopped.stdout.includes("CBM:stopped");
+  } finally {
+    if (stopping.get(name) === pending) stopping.delete(name);
+    done();
+  }
 }
 
 /**

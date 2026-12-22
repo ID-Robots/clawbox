@@ -285,6 +285,31 @@ describe("closing a checkout", () => {
     expect(remote.remoteSpawnOf("run-late0001")).toBeNull();
   });
 
+  it("prepares a Resume's spawn only once the pause's stop there has answered: the stop never ends the resumed harness", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    const wt = worktree("t1-1");
+    const run = { id: "run-pause001", machine: MACHINE, team: { id: "team-abcdefgh" }, directory: wt.path, provider: "anthropic" };
+    // The stop on the machine is still ending the run's leftovers.
+    let stopChild: (EventEmitter & { stdout: EventEmitter }) | null = null;
+    answer = (s) => ((s.argv[s.argv.length - 1] ?? "").includes("clawbox-stop") ? { code: null, never: true } : { code: 0 });
+    spawnMock.mockImplementation((bin: string, argv: string[], opts: { env?: Record<string, string>; stdio?: unknown[] }) => {
+      const child = fakeSpawn(bin, argv, opts) as EventEmitter & { stdout: EventEmitter };
+      if ((argv[argv.length - 1] ?? "").includes("clawbox-stop")) stopChild = child;
+      return child;
+    });
+    const stopped = remote.stopRemoteRun(run);
+    await vi.waitFor(() => expect(stopChild).not.toBeNull());
+    const prepared = remote.prepareRemoteSpawn(run).then(() => "prepared");
+    await new Promise((r) => setTimeout(r, 50));
+    // Nothing of the Resume's connection while the stop is out.
+    expect(remote.remoteSpawnOf(run.id)).toBeNull();
+    stopChild!.stdout.emit("data", Buffer.from("CBM:stopped\n"));
+    stopChild!.emit("close", 0, null);
+    expect(await stopped).toBe(true);
+    expect(await prepared).toBe("prepared");
+    expect(remote.remoteSpawnOf(run.id)).not.toBeNull();
+  });
+
   it("never sends the ClawBox AI token to a proxy that is not HTTPS — not even the loopback, which is the machine's own there", async () => {
     const remote = await import("@/lib/coding-machines-remote");
     fs.writeFileSync(path.join(process.env.CLAWBOX_ROOT!, "data", "config.json"), JSON.stringify({ clawai_token: "cbx-token-0123456789abcdef" }));
@@ -689,9 +714,10 @@ describe("the spawn of a team's run placed on a machine", () => {
   });
 
   it.each([
-    ["ended there", 0, false],
-    ["one that would not end there", 6, true],
-  ])("ends a paused run's processes on its machine before its ssh on the box — %s", async (_case, stopCode, warned) => {
+    ["ended there", 0, false, false],
+    ["one that would not end there", 6, true, false],
+    ["its connection gone with a restart of the web server", 0, false, true],
+  ])("ends a paused run's processes on its machine before its ssh on the box — %s", async (_case, stopCode, warned, restarted) => {
     await readyBox();
     const order: string[] = [];
     answer = (s) => {
@@ -717,6 +743,8 @@ describe("the spawn of a team's run placed on a machine", () => {
       return child;
     });
     const run = await lib.startRun({ task: "Scaffold index.html", projectId: "site", source: "owner", team, machine: MACHINE });
+    // The run's prepared connection lives in memory: a restart takes it, the run's record names its machine still.
+    if (restarted) (await import("@/lib/coding-machines-remote")).forgetRemoteSpawn(run.id);
     lib.pauseRun(run.id);
     for (let i = 0; i < 500 && lib.getRun(run.id)?.status === "running"; i++) await new Promise((r) => setTimeout(r, 10));
     const paused = lib.getRun(run.id)!;
