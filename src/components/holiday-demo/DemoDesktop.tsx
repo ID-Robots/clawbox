@@ -12,6 +12,7 @@ import { FREE, layOut, talker } from "@/lib/holiday-demo/talk";
 import { dispatchOpenChat } from "@/lib/ui-events";
 import { installOneBox } from "./one-box";
 import "@/components/desk-mockup/mockup.css";
+import "./demo-phone.css";
 
 interface DemoDesktopProps {
   ask: DemoAsk;

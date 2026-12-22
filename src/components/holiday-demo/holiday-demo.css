@@ -25,6 +25,11 @@
 /* In the margin at the right edge, over no title and no control of the desktop or the chat. */
 .hd-tab { position: fixed; z-index: 2147483000; right: 0; top: 22%; width: 15px; height: 76px; padding: 0; border: 0; border-radius: 7px 0 0 7px; background: #1c2127; color: #fff; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28); font: 600 11.5px/15px system-ui, sans-serif; writing-mode: vertical-rl; text-align: center; cursor: pointer; touch-action: manipulation; }
 .hd-tab::after { content: ""; position: absolute; inset: -8px 0 -8px -8px; }
+/* With the chat up it has a place in the chat's own header, where nothing else stands; under a menu or a picture, none. */
+body:has([data-testid="chat-popup"][data-chat-portrait="true"]:not([inert])) .hd-tab { right: 6px; top: calc(12px + env(safe-area-inset-top, 0px)); width: 48px; height: 28px; border-radius: 8px; writing-mode: horizontal-tb; line-height: 28px; }
+body:has([aria-modal="true"]) .hd-tab { display: none; }
+/* In the strip over the icons, under the chat and every window: it covers nothing. */
+.hd-caption { position: fixed; z-index: 2; top: env(safe-area-inset-top, 0px); left: 0; right: 0; margin: 0; color: #fff; text-shadow: 0 1px 3px #000; font: 500 12px/24px system-ui, sans-serif; text-align: center; pointer-events: none; }
 .hd-sheet { position: fixed; z-index: 2147483001; inset: 0; overflow: auto; overscroll-behavior: contain; padding: calc(12px + env(safe-area-inset-top, 0px)) 14px calc(24px + env(safe-area-inset-bottom, 0px)); background: #fff; color: #1c2127; font: 500 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; gap: 12px; }
 .hd-sheet-head { display: flex; align-items: center; gap: 12px; }
 .hd-sheet-head p { flex: 1; margin: 0; }
