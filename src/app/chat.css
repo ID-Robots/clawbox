@@ -412,6 +412,8 @@
 .chat-surface[data-chat-portrait="true"] .chat-composer-primary { background: var(--chat-raised) !important; border: 1px solid var(--chat-line-2) !important; }
 .chat-surface[data-chat-portrait="true"] .chat-composer-primary .chat-voice-large:not(.chat-voice-large--recording):not(.chat-voice-large--busy) { color: var(--chat-ink-2); }
 .chat-surface[data-chat-mobile="true"] .chat-user { max-width: 88%; }
+/* A thumb's target on a phone's side, over the pickers' 30px above. */
+.chat-surface[data-chat-mobile="true"] .chat-header-pills .header-dropdown-trigger { min-height: 40px; }
 @media (pointer: coarse) {
   .chat-surface .chat-fold { min-height: 36px; }
   .chat-surface .chat-choice { min-height: 46px; }
