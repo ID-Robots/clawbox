@@ -856,6 +856,8 @@ describe("a web server restart under a builder's draft round", () => {
     commit.hold = async () => {
       await secrets.setSecret({ name: "EXTRA_TOKEN", value: NEW, scope: "site", inject: true });
       savedAt = Date.now();
+      // Two ms on, so the stamp the resolve takes (a millisecond back) is past it.
+      while (Date.now() < savedAt + 2) await new Promise((r) => setTimeout(r, 1));
     };
     const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
     const left = await leftOnDisk(started.id, inDraftRound);
