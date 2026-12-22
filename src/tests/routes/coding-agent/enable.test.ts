@@ -785,6 +785,27 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
     expect(configSetMany).not.toHaveBeenCalled();
   });
 
+  it("leaves Remote machines off when another setting in the same body is refused: nothing is written", async () => {
+    vi.mocked(configGet).mockImplementation(async (key: string) => (key === "clawai_plan_tier" ? "flash" : undefined));
+    const bodies = [
+      { machinesEnabled: true, effort: "invalid" },
+      { machinesEnabled: true, rolePlacement: { worker: "build-pc" }, gitAuthorEmail: "nobody" },
+      { machinesEnabled: true, defaultDirectory: "Projects/site" },
+      { machinesEnabled: true, providers: ["clawbox-ai", "mistral"] },
+    ];
+    for (const body of bodies) {
+      const res = await POST(request({ cookie: ownerCookie(), body }));
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect((await res.json()).kind).toBe("invalid");
+    }
+    expect(configSetMany).not.toHaveBeenCalled();
+    expect(configSet).not.toHaveBeenCalled();
+    // Valid, the same switch and placement go in one write.
+    const ok = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, rolePlacement: { worker: "build-pc" }, effort: "high" } }));
+    expect(ok.status).toBe(200);
+    expect(configSetMany).toHaveBeenCalledWith({ coding_agent_machines_enabled: true, coding_agent_role_placement: { worker: "build-pc", reviewer: "local" } });
+  });
+
   it("refuses a Remote machines switch that is not true or false, before any setting in the same body is written", async () => {
     for (const machinesEnabled of [null, "true", 1]) {
       const res = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled, effort: "high" } }));

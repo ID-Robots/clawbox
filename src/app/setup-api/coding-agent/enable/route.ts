@@ -46,7 +46,11 @@ import {
 } from "@/lib/coding-agent";
 import { MACHINES_OFF_KIND, MACHINES_OFF_REFUSAL } from "@/lib/coding-machines-placement";
 import { MAX_ACCEPTANCE_MIN_FILES, MIN_ACCEPTANCE_MIN_FILES } from "@/lib/coding-acceptance";
-import { CODING_AGENT_PROVIDER_CONFIG_KEY, codingProviderFrom } from "@/lib/coding-provider";
+import { CODING_AGENT_PROVIDER_CONFIG_KEY, CODING_PROVIDERS, codingProviderFrom, isCodingProvider } from "@/lib/coding-provider";
+import { EFFORT_LEVELS, isEffort } from "@/lib/coding-effort";
+import { CODING_GIT_EMAIL_REFUSAL, CODING_GIT_NAME_REFUSAL, normalizeCodingGitEmail, normalizeCodingGitName } from "@/lib/coding-git-identity";
+import path from "@/lib/runtime-path";
+import os from "os";
 import { get as configGet } from "@/lib/config-store";
 import { PR_BODY_TASK_MODES } from "@/lib/coding-pr-body";
 import { setFinishStepsSwitch } from "@/lib/coding-finish-steps-run";
@@ -425,6 +429,20 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
+  // What the remaining setters refuse on its face, in their words, for the same
+  // reason — and because the machine settings are written first: a body with
+  // `machinesEnabled: true` and a bad effort switched Remote machines on and
+  // then answered 400. (The folder's rules that read the disk stay the setter's.)
+  const refuse = (error: string) => NextResponse.json({ error, kind: "invalid" }, { status: 400 });
+  if (hasEffort && !isEffort(fields.effort)) return refuse(`Effort must be one of: ${EFFORT_LEVELS.join(", ")}.`);
+  const folder = typeof fields.defaultDirectory === "string" ? fields.defaultDirectory.trim() : "";
+  if (hasDirectory && folder && !path.isAbsolute(folder)) return refuse(`Give an absolute path, e.g. ${path.join(os.homedir(), "Projects")}.`);
+  const gitName = typeof fields.gitAuthorName === "string" ? fields.gitAuthorName.trim() : "";
+  if (hasGitAuthorName && gitName && !normalizeCodingGitName(gitName)) return refuse(CODING_GIT_NAME_REFUSAL);
+  const gitEmail = typeof fields.gitAuthorEmail === "string" ? fields.gitAuthorEmail.trim() : "";
+  if (hasGitAuthorEmail && gitEmail && !normalizeCodingGitEmail(gitEmail)) return refuse(CODING_GIT_EMAIL_REFUSAL);
+  if (hasProviders && (fields.providers as unknown[]).some((id) => !isCodingProvider(id))) return refuse(`providers must be a list of: ${CODING_PROVIDERS.join(", ")}.`);
+  if (hasProviders && (fields.providers as unknown[]).length === 0) return refuse("At least one provider must stay connected: runs need an account to start on.");
 
   try {
     // The per-role choices, checked whole before any setter runs, like the
