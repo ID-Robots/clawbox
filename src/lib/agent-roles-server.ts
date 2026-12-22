@@ -17,7 +17,7 @@
  *   * What is installed is recorded in the device store under `agent_roles`,
  *     per runtime, so a dual-runtime box keeps both:
  *     `{ <roleId>: { openclaw?: rec, hermes?: rec } }`, rec `{ runtime,
- *     agentId, version, installedAt }`. The older one-record shape
+ *     agentId, version, installedAt, removing? }`. The older one-record shape
  *     `{ <roleId>: rec }` still reads as that rec's runtime.
  */
 
@@ -48,6 +48,8 @@ export interface InstalledRoleRecord {
   agentId: string;
   version: number;
   installedAt: number;
+  /** An uninstall has started taking it apart: no longer installed for its consumers; a retry finishes it. */
+  removing?: true;
 }
 
 /** Per role id, the record of each runtime it is installed on. */
@@ -132,6 +134,7 @@ function readRecord(raw: unknown): InstalledRoleRecord | null {
     agentId: raw.agentId,
     version: typeof raw.version === "number" ? raw.version : 1,
     installedAt: typeof raw.installedAt === "number" ? raw.installedAt : 0,
+    ...(raw.removing === true ? { removing: true as const } : {}),
   };
 }
 
@@ -157,11 +160,12 @@ export async function readInstalledRoles(): Promise<InstalledRoles> {
   return out;
 }
 
-/** Is `id` installed on `runtime` by the record? */
+/** Is `id` installed on `runtime` by the record, and not being removed? */
 export async function roleInstalledOn(id: string, runtime: AgentRoleRuntime): Promise<boolean> {
   const safe = safeRoleId(id);
   if (!safe) return false;
-  return Boolean((await readInstalledRoles())[safe]?.[runtime]);
+  const record = (await readInstalledRoles())[safe]?.[runtime];
+  return Boolean(record && !record.removing);
 }
 
 /** Record `id` installed on `record.runtime`; its record on the other runtime stays. */

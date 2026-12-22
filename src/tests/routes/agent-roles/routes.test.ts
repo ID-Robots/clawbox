@@ -80,7 +80,7 @@ vi.mock("@/lib/agent-roles-hermes", () => ({ installRoleOnHermes: installHermes,
 import { GET } from "@/app/setup-api/agent-roles/route";
 import { POST as INSTALL } from "@/app/setup-api/agent-roles/install/route";
 import { POST as UNINSTALL } from "@/app/setup-api/agent-roles/uninstall/route";
-import { withRoleLock } from "@/lib/agent-roles-server";
+import { roleInstalledOn, withRoleLock } from "@/lib/agent-roles-server";
 
 const ROLE = {
   id: "customer-support",
@@ -301,6 +301,25 @@ it("keeps the record and says nothing was removed when the Hermes remover left a
   expect(body.error).toContain("nothing was removed");
   expect(box.store.agent_roles).toMatchObject({ "customer-support": { hermes: { runtime: "hermes", agentId: "clawbox-role-customer-support" } } });
   expect((await (await GET(req("/setup-api/agent-roles"))).json()).roles[0].installed).toBe(true);
+});
+
+it("withdraws a Hermes role before taking its profile apart: a removal cut short leaves it not installed for chat, and asking again finishes it", async () => {
+  box.harness = "hermes";
+  await install({ id: "customer-support" });
+  expect(await roleInstalledOn("customer-support", "hermes")).toBe(true);
+  let duringTeardown: boolean | undefined;
+  uninstallHermes.mockImplementationOnce(async () => {
+    duringTeardown = await roleInstalledOn("customer-support", "hermes");
+    throw new Error("EBUSY: resource busy or locked, rmdir 'skills'");
+  });
+  expect((await uninstall({ id: "customer-support" })).status).toBe(500);
+  expect(duringTeardown).toBe(false);
+  expect(await roleInstalledOn("customer-support", "hermes")).toBe(false);
+  // Still recorded, so the store offers the uninstall again, and it finishes.
+  expect((await (await GET(req("/setup-api/agent-roles"))).json()).roles[0].installed).toBe(true);
+  expect(await (await uninstall({ id: "customer-support" })).json()).toEqual({ ok: true, id: "customer-support", removed: true });
+  expect(uninstallHermes).toHaveBeenCalledTimes(2);
+  expect(box.store.agent_roles).toEqual({});
 });
 
 describe("a role on both runtimes of one box", () => {

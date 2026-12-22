@@ -5,6 +5,7 @@ import {
   availableRoleRuntime,
   findAgentRole,
   readInstalledRoles,
+  recordRoleInstalled,
   recordRoleRemoved,
   roleAnswer,
   roleFailure,
@@ -49,13 +50,18 @@ export async function POST(req: Request) {
     try {
       // Read again under the lock: a removal and a new install that finished
       // while this request waited made another install, which is not removed.
-      if ((await readInstalledRoles())[id]?.[runtime]?.installedAt !== installedAt) {
+      const record = (await readInstalledRoles())[id]?.[runtime];
+      if (!record || record.installedAt !== installedAt) {
         return roleFailure(409, "role_changed", "The role was removed or installed again in the meantime, so nothing was removed. Look at the store again.", false);
       }
       if (runtime === "openclaw") {
         const { uninstallRoleFromOpenclaw } = await import("@/lib/agent-roles-openclaw");
         await uninstallRoleFromOpenclaw(id);
       } else {
+        // No longer installed for chat, compress and session size BEFORE the
+        // profile is taken apart: a removal cut short leaves it withdrawn, and
+        // recorded (with its marker) so that asking again finishes it.
+        await recordRoleInstalled(id, { ...record, removing: true });
         const { uninstallRoleFromHermes } = await import("@/lib/agent-roles-hermes");
         if (!(await uninstallRoleFromHermes(id))) {
           // A folder at the profile's path that its marker does not prove is
