@@ -341,11 +341,24 @@ describe("the weekly run", () => {
 
     it("says a title once when a later release repeats it, and reads only notes after the installed version", async () => {
       gitFiles.set("RELEASE-NOTES-4.5.1.md", notesWith("4.5.1", ["ClawBox on your phone", "A clean checkout after every update"]));
+      readUpdateWhatsNew.mockResolvedValue({ ...NOTES, version: "4.5.1", highlights: [
+        { title: "ClawBox on your phone", body: "…" }, { title: "A clean checkout after every update", body: "…" },
+      ] });
       await writeState({ lastCheckedWeek: "2026-11-02" });
       await notice.runWeeklyUpdateCheck(monday(10, 30));
       expect(sendOwnerTelegramButtons.mock.calls[0][1]).toContain(
         "What's new:\n• ClawBox on your phone\n• A clean checkout after every update\n• One Claude sign-in for the whole box\n",
       );
+    });
+
+    it("keeps the target's titles first when the historical read only has older releases", async () => {
+      // The ref lists 4.5.1 but its notes file is unreadable there: the read answers with 4.5.0's titles only.
+      gitFiles.delete("RELEASE-NOTES-4.5.1.md");
+      await writeState({ lastCheckedWeek: "2026-11-02" });
+      await notice.runWeeklyUpdateCheck(monday(10, 30));
+      const text = sendOwnerTelegramButtons.mock.calls[0][1] as string;
+      expect(text).toContain("What's new:\n• A clean checkout after every update\n• ClawBox on your phone\n• One Claude sign-in for the whole box\n");
+      expect(text).not.toContain("Make me an app");
     });
 
     it("one release behind: the target's own Highlights, as before", async () => {
