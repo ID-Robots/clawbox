@@ -12589,7 +12589,10 @@ function watchReviewLoop(runId: string): void {
     }
     if (verdict.action === "merge") {
       if (unread) {
-        settleReview(run, "needs_owner", REVIEW_OUTPUT_UNREAD);
+        // Said with the auto-merge it could not turn off or read, as the bound merge below says it.
+        settleReview(run, "needs_owner", autoMergeState?.on === null
+          ? `${REVIEW_OUTPUT_UNREAD} GitHub's auto-merge could not be read: an auto-merge left on would merge it by itself. Check it on GitHub.`
+          : withAutoMergeNote(REVIEW_OUTPUT_UNREAD, autoMergeState));
         stop();
         return;
       }

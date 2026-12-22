@@ -516,6 +516,23 @@ describe("the review loop's watcher", () => {
     expect(lib.getRun(RUN_ID)?.pr?.autoMergeAt ?? null).toBeNull();
   });
 
+  it("says so when GitHub's auto-merge would not go off over a round passed over unread: the owner is told it may still merge, never only that it stays open", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    github.readAutoMergeFacts.mockResolvedValue({ state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true });
+    github.disableAutoMerge.mockResolvedValue({ ok: false, detail: "GitHub refused: not permitted." });
+    await boot({ coding_agent_auto_merge: true });
+    writeWithUnreadRound("polling", Date.now() - 10 * 60_000);
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
+
+    const detail = lib.getRun(RUN_ID)?.review?.detail;
+    expect(detail).toMatch(/the rest of its output was not read/);
+    expect(detail).toMatch(/could not turn GitHub's auto-merge off, so it may still merge by itself/);
+    expect(detail).toMatch(/GitHub refused: not permitted\./);
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
   it("readies its draft once the checks are green, and keeps watching for the review", async () => {
     // Readying is what starts CodeRabbit's one review, so it is neither a merge
     // nor an ending: the loop goes on polling, and the record says when.
