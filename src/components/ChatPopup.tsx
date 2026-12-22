@@ -9573,7 +9573,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             "Shorten this conversation first" the owner chose, which has no
             turn and keeps its own clock — and loading only while llama-server
             is not ready (src/lib/use-local-ai-long-chat.ts). */}
-        <ChatNextReplies enabled={!!replySuggestions && !reloadingSkill && messages.length > 0} suggestions={replies.suggestions} onSend={sendReply} onEdit={editReply}>
+        <ChatNextReplies enabled={!!replySuggestions && !reloadingSkill && messages.length > 0} suggestions={replies.suggestions} onSend={sendReply} onEdit={editReply} onPress={keepKeyboard}>
         {!reloadingSkill && (sending || isBootstrappingHistory || longChat.shorteningSince > 0) && (
           <ChatStatusLine
             testId="chat-turn-status"
