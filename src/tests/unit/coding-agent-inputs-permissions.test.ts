@@ -123,12 +123,13 @@ describe("the inputs tree", () => {
     expect(deniedFor(rules, "Read", pathMod.join(root, "data", "secrets", "x"))).toBe(true);
   });
 
-  it("denies the secret store and its audit trail by name, before either exists", async () => {
-    // Neither file is on disk in this fixture: the first save or the first
-    // copy creates them, after a run's rules may already have been computed.
+  it("denies the secret store, its audit trail and the two-factor key by name, before any exists", async () => {
+    // None is on disk in this fixture: the first save, the first copy or
+    // turning two-factor sign-in on (TASK-3114) creates them, after a run's
+    // rules may already have been computed.
     const lib = await import("@/lib/coding-agent");
     const rules = lib.fileDenyRules();
-    for (const file of ["secrets.json", "secrets-audit.log"]) {
+    for (const file of ["secrets.json", "secrets-audit.log", "two-factor.json"]) {
       for (const tool of ["Read", "Grep"]) {
         expect(deniedFor(rules, tool, pathMod.join(root, "data", file)), `${tool} ${file}`).toBe(true);
       }
