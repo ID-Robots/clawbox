@@ -15659,6 +15659,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       : accountDecision === "auth"
         ? { kind: "auth", text: accountAuthText ?? "" }
         : { kind: "moved" };
+    // The next stretch's table holds the next account's token only: this stretch's values stay for the pack's scrub.
+    if (carriedScrub.length > 0) proofScrub.set(run.id, [...(proofScrub.get(run.id) ?? []), ...carriedScrub]);
     trackSettleWork(continueOnAnotherAccount(run, state, exitCode, why, carriedSecrets, carriedAccount, carriedMcp));
     return;
   }
@@ -15688,6 +15690,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     pushProgress(run, RUNNER_STEP.contextCompacted(attempt, MAX_CONTEXT_RECOVERIES, overflow.context, overflow.window));
     persist(true);
     console.error(`[coding-agent] ${run.id}: the provider refused a request past the context window (${overflow.context ?? "?"} of ${overflow.window ?? "?"} tokens); carrying on in session ${run.sessionId}, compacted, with replies of at most ${maxReplyTokens} tokens (attempt ${attempt} of ${MAX_CONTEXT_RECOVERIES})`);
+    // …and its values stay for the pack's scrub: a dated copy past its day is not carried on below.
+    if (carriedScrub.length > 0) proofScrub.set(run.id, [...(proofScrub.get(run.id) ?? []), ...carriedScrub]);
     // The same run's next stretch of the same work: the same credentials,
     // less a dated copy whose day ended meanwhile (see the retry below).
     if (carriedSecrets || carriedAccount || carriedMcp || carriedOpenAIKey) {

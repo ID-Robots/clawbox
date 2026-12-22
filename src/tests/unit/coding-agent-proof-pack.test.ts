@@ -21,7 +21,7 @@ import type { ProofPack } from "@/lib/coding-proof-pack";
 vi.setConfig({ testTimeout: 40_000, hookTimeout: 40_000 });
 
 const announceCodingAgent = vi.hoisted(() => vi.fn(async (run: { status: string }) => { void run; }));
-vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent, announceCodingRunToChat: vi.fn(async () => undefined) }));
+vi.mock("@/lib/coding-agent-notify", () => ({ announceCodingAgent, announceCodingRunToChat: vi.fn(async () => undefined), announceAnthropicLimit: vi.fn(async () => undefined) }));
 vi.mock("@/lib/mem-available", () => ({ memAvailableMb: vi.fn(async () => 8000) }));
 vi.mock("@/lib/project-icon", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/project-icon")>()),
@@ -238,6 +238,70 @@ describe("the proof command's output", () => {
     expect(pack.custom).toMatchObject({ status: "present", exitCode: 0, output: "<secret:board.BOARD_TOKEN>" });
     expect(fs.readFileSync(boxPackFile(started.id), "utf-8")).not.toContain(BOARD_TOKEN);
     expect(fs.readFileSync(path.join(evidenceDir(started.id), "proof-pack.md"), "utf-8")).not.toContain(BOARD_TOKEN);
+  });
+});
+
+describe("a run carried on in place (CodeRabbit 5011668350)", () => {
+  const sq = (text: string) => `'${text.replace(/'/g, "'\\''")}'`;
+
+  /** A harness whose first spawn runs `first` and ends failed with `lines`; every later spawn succeeds. */
+  function installTwoStretches(first: string, lines: readonly string[]): void {
+    fs.writeFileSync(path.join(binDir, "claude"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(binDir, "claude-ds"), [
+      "#!/usr/bin/env bash",
+      "head -n 1 > /dev/null",
+      `counter=${sq(path.join(base, "counter"))}`,
+      'n=$(cat "$counter" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$counter"',
+      'if [ -n "${CLAUDE_DS_ANTHROPIC_CREDENTIAL_FILE:-}" ]; then rm -f "$CLAUDE_DS_ANTHROPIC_CREDENTIAL_FILE"; fi',
+      `if [ "$n" = 1 ]; then ${first}; printf '%s\\n' ${lines.map(sq).join(" ")}; exit 1; fi`,
+      `printf '%s\\n' ${sq(INIT)} ${sq(RESULT)}`,
+      "exit 0",
+    ].join("\n"), { mode: 0o755 });
+  }
+
+  it("after an account switch, scrubs the first account's token from its proof command's output", async () => {
+    const KEY_A = "sk-ant-api03-account-A-work-000000000000";
+    const KEY_B = "sk-ant-api03-account-B-personal-111111111";
+    const LIMIT_LINE = "You've hit your session limit · resets 10:50pm";
+    fs.writeFileSync(path.join(root, "data", ".session-secret"), "9d".repeat(32), { mode: 0o600 });
+    writeConfig({ clawai_tier: "pro", coding_agent_provider: "anthropic", coding_agent_project_proof_pack: { site: { command: "cat key.txt" } } });
+    const pool = await import("@/lib/anthropic-accounts");
+    await pool.addApiKeyAccount({ label: "Work", key: KEY_A });
+    await pool.addApiKeyAccount({ label: "Personal", key: KEY_B });
+    // The first stretch leaves the token it was handed in the project, then its account is at its limit.
+    installTwoStretches(`printf '%s\\n' ${sq(KEY_A)} > "$PWD/key.txt"`, [
+      INIT,
+      JSON.stringify({ type: "assistant", error: "rate_limit", message: { model: "<synthetic>", content: [{ type: "text", text: LIMIT_LINE }] } }),
+      JSON.stringify({ type: "result", subtype: "success", is_error: true, result: LIMIT_LINE, num_turns: 1 }),
+    ]);
+    try {
+      const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner", provider: "anthropic" });
+      const pack = await completePack(started.id);
+      expect(lib.getRun(started.id)?.accountSwitches).toHaveLength(1);
+      expect(pack.custom).toMatchObject({ status: "present", exitCode: 0, output: "<secret:ANTHROPIC_ACCOUNT>" });
+      expect(fs.readFileSync(boxPackFile(started.id), "utf-8")).not.toContain(KEY_A);
+    } finally {
+      pool._resetAnthropicAccountsForTests();
+      (await import("@/lib/anthropic-swap"))._resetAnthropicSwapForTests();
+    }
+  });
+
+  it("after a carry-on past the context window, scrubs a dated value whose day ended before it", async () => {
+    const TOKEN = "dated-deploy-token-0123456789";
+    const FIELD_400 = "API Error: 400 This model's maximum context length is 1048576 tokens. However, you requested 1049351 tokens (1017351 in the messages, 32000 in the completion). Please reduce the length of the messages or completion.";
+    writeConfig({ coding_agent_inject_secrets: true, coding_agent_project_proof_pack: { site: { command: "cat token.txt" } } });
+    const secrets = await import("@/lib/project-secrets");
+    secrets._resetSecretKeyCacheForTests();
+    await secrets.importSecret({ name: "DEPLOY_TOKEN", value: TOKEN, scope: "@box", source: "hermes", expiresAt: new Date(Date.now() + 6_000).toISOString() });
+    await secrets.setSecretInject({ name: "DEPLOY_TOKEN", scope: "@box", inject: true });
+    // The first stretch leaves the value in the project and outlives its date; the carry-on is not handed it.
+    installTwoStretches('printf "%s\\n" "$DEPLOY_TOKEN" > "$PWD/token.txt"; sleep 7', [INIT, JSON.stringify({ type: "result", subtype: "success", is_error: true, result: FIELD_400, num_turns: 3 })]);
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    const pack = await completePack(started.id);
+    expect(lib.getRun(started.id)?.contextRecoveries).toBe(1);
+    expect(fs.readFileSync(path.join(root, "data", "code-projects", "site", "token.txt"), "utf-8")).toContain(TOKEN);
+    expect(pack.custom).toMatchObject({ status: "present", exitCode: 0, output: "<secret:DEPLOY_TOKEN>" });
+    expect(fs.readFileSync(boxPackFile(started.id), "utf-8")).not.toContain(TOKEN);
   });
 });
 
