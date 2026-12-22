@@ -268,21 +268,22 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
     </ConfirmDialog>
   );
 
+  /** Install; on an installed role "Update": the same install again, which rewrites its persona and skills from what the box has now. */
   const installButton = (role: AgentRoleListing, large = false) => {
     const working = busy[role.id] === 'install';
     return (
       <button
         type="button"
-        data-testid={`agent-role-install-${role.id}`}
+        data-testid={`agent-role-${role.installed ? 'update' : 'install'}-${role.id}`}
         disabled={!!busy[role.id]}
         aria-busy={working || undefined}
         onClick={(e) => { e.stopPropagation(); void act(role, 'install'); }}
-        className={`inline-flex items-center gap-1.5 rounded-md font-semibold bg-[var(--coral-bright)] text-white hover:opacity-90 transition-opacity disabled:opacity-60 disabled:cursor-wait ${FOCUS_RING} ${
+        className={`inline-flex items-center gap-1.5 rounded-md font-semibold ${role.installed ? 'bg-white/10 text-[var(--text-primary)]' : 'bg-[var(--coral-bright)] text-white'} hover:opacity-90 transition-opacity disabled:opacity-60 disabled:cursor-wait ${FOCUS_RING} ${
           large ? 'px-5 py-2 text-sm' : 'px-3 py-1 text-xs'
         }`}
       >
         {working && <span className="w-3 h-3 border-2 border-white/40 border-t-white rounded-full motion-safe:animate-spin" aria-hidden="true" />}
-        {working ? t('agentRoles.installing') : t('agentRoles.install')}
+        {role.installed ? t('agentRoles.update') : working ? t('agentRoles.installing') : t('agentRoles.install')}
       </button>
     );
   };
@@ -389,6 +390,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
               {role.installed ? (
                 <>
                   {chatButton(role, true)}
+                  {installButton(role, true)}
                   <button
                     type="button"
                     data-testid={`agent-role-uninstall-${role.id}`}

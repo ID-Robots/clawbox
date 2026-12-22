@@ -39,6 +39,7 @@ const table: Record<string, string> = {
   "agentRoles.title": "Agentroller",
   "agentRoles.uninstall": "Avinstallera",
   "agentRoles.uninstalling": "Avinstallerar…",
+  "agentRoles.update": "Uppdatera",
   "agentSpend.capDailyCredits": "Per dag, krediter",
   "agentSpend.capDailyUsd": "Per dag, USD",
   "agentSpend.capMonthlyCredits": "Per månad, krediter",

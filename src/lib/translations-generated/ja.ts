@@ -39,6 +39,7 @@ const table: Record<string, string> = {
   "agentRoles.title": "エージェントロール",
   "agentRoles.uninstall": "アンインストール",
   "agentRoles.uninstalling": "アンインストール中…",
+  "agentRoles.update": "更新",
   "agentSpend.capDailyCredits": "1日あたり、クレジット",
   "agentSpend.capDailyUsd": "1日あたり、USD",
   "agentSpend.capMonthlyCredits": "1か月あたり、クレジット",

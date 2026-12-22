@@ -301,6 +301,23 @@ describe.each(HOSTS)("Agent roles in $name", ({ open }) => {
     expect(listReads).toBeGreaterThan(readsBefore);
   });
 
+  it("updates an installed role from its detail: the same install again, so a skill or connection added since reaches it", async () => {
+    await open();
+    const el = await section();
+    fireEvent.click(within(el).getByTestId("agent-role-card-research"));
+    const detail = await within(el).findByTestId("agent-role-detail-research");
+    const readsBefore = listReads;
+    const update = within(detail).getByTestId("agent-role-update-research");
+    expect(update).toHaveTextContent("Update");
+    fireEvent.click(update);
+    await waitFor(() => expect(posts).toEqual([{ url: "/setup-api/agent-roles/install", body: { id: "research" } }]));
+    await waitFor(() => expect(within(el).getByTestId("agent-role-update-research")).not.toBeDisabled());
+    expect(listReads).toBeGreaterThan(readsBefore);
+    // Still installed: Chat and Uninstall stay.
+    expect(within(el).getByTestId("agent-role-chat-research")).toBeInTheDocument();
+    expect(within(el).getByTestId("agent-role-uninstall-research")).toBeInTheDocument();
+  });
+
   it("shows the route's error when an uninstall fails", async () => {
     actionReply = (kind) => kind === "uninstall"
       ? reply(500, { ok: false, code: "uninstall_failed", error: "The agent could not be removed. Try again.", retryable: true })

@@ -39,6 +39,7 @@ const table: Record<string, string> = {
   "agentRoles.title": "Роли на агенти",
   "agentRoles.uninstall": "Деинсталирай",
   "agentRoles.uninstalling": "Деинсталиране…",
+  "agentRoles.update": "Актуализирай",
   "agentSpend.capDailyCredits": "Дневен, кредити",
   "agentSpend.capDailyUsd": "Дневен, USD",
   "agentSpend.capMonthlyCredits": "Месечен, кредити",

@@ -39,6 +39,7 @@ const table: Record<string, string> = {
   "agentRoles.title": "智能体角色",
   "agentRoles.uninstall": "卸载",
   "agentRoles.uninstalling": "正在卸载…",
+  "agentRoles.update": "更新",
   "agentSpend.capDailyCredits": "每日，积分",
   "agentSpend.capDailyUsd": "每日，美元",
   "agentSpend.capMonthlyCredits": "每月，积分",

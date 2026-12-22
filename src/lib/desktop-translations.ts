@@ -1537,6 +1537,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "agentRoles.installing": "Installing…",
     "agentRoles.uninstall": "Uninstall",
     "agentRoles.uninstalling": "Uninstalling…",
+    "agentRoles.update": "Update",
     "agentRoles.chat": "Chat",
     "agentRoles.chatWith": "Chat with {name}",
     "agentRoles.chatElsewhere": "Open the chat on the ClawBox desktop (clawbox.local) to talk to {name}.",
