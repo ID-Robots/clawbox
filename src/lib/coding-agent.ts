@@ -15245,8 +15245,10 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
         // got an access token alone and does not try (coding-openai.ts). The
         // copy may be gone by now — taken away at the spawn-time pass because
         // the gateway's renewal failed — so no key and no own login says it.
+        // A copy still there whose token ran out during the run is not a
+        // refused sign-in: the same words as at the spawn gate.
         const fix = !runOpenAIKey.has(run.id) && !hasCodexLogin()
-          ? "The ChatGPT sign-in from Settings → Providers was refused or has run out: sign in to ChatGPT again in Settings → Providers, or save an OpenAI API key in the Coding Agent app → Settings."
+          ? sharedChatGPTExpired() ? OPENAI_SHARED_EXPIRED : "The ChatGPT sign-in from Settings → Providers was refused or has run out: sign in to ChatGPT again in Settings → Providers, or save an OpenAI API key in the Coding Agent app → Settings."
           : "Reconnect OpenAI in the Coding Agent app → Settings.";
         run.error = `OpenAI did not accept this ClawBox's credential (${state.codexAuth}). ${fix}`.slice(0, MAX_ERROR_CHARS);
       }

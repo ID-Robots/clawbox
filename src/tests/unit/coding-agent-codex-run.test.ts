@@ -75,6 +75,7 @@ function signInWithChatGPT(): void {
  *   echo    closing words that quote the API key it was handed
  *   auth    OpenAI refusing the access token (401), as Codex reports it
  *   gone    the same, after the shared copy was taken away during the run
+ *   ranout  the same, after the shared copy's token ran out during the run
  */
 function installCodex(): void {
   fs.writeFileSync(path.join(binDir, "codex"), [
@@ -95,6 +96,10 @@ function installCodex(): void {
     "    exit 1 ;;",
     "  gone)",
     '    rm -f "$CODEX_HOME/auth.json"',
+    "    ev '{\"type\":\"turn.failed\",\"error\":{\"message\":\"unexpected status 401 Unauthorized: token expired\"}}'",
+    "    exit 1 ;;",
+    "  ranout)",
+    '    cp "$HOME/ranout-auth.json" "$CODEX_HOME/auth.json"',
     "    ev '{\"type\":\"turn.failed\",\"error\":{\"message\":\"unexpected status 401 Unauthorized: token expired\"}}'",
     "    exit 1 ;;",
     "  auth)",
@@ -282,6 +287,16 @@ describe("an OpenAI run", () => {
       const run = await finished((await lib.startRun({ task: "add hello.txt", directory: "site", source: "owner" })).id);
       expect(run.status).toBe("failed");
       expect(run.error).toMatch(/sign in to ChatGPT again in Settings → Providers/);
+    });
+
+    it("says what renews the token, not to sign in again, when it ran out while the run went on", async () => {
+      const expired = `hdr.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) - 60 })).toString("base64url")}.sig`;
+      fs.writeFileSync(path.join(home, "ranout-auth.json"), JSON.stringify({ auth_mode: "chatgptAuthTokens", OPENAI_API_KEY: null, tokens: { id_token: expired, access_token: expired, refresh_token: "", account_id: "acct-fixture" } }));
+      setMode("ranout");
+      const run = await finished((await lib.startRun({ task: "add hello.txt", directory: "site", source: "owner" })).id);
+      expect(run.status).toBe("failed");
+      expect(run.error).toMatch(/renews it the next time the chat answers on a ChatGPT model/);
+      expect(run.error).not.toMatch(/sign in to ChatGPT again/);
     });
 
     it("is refused before anything spawns when the copied token has expired, saying what renews it", async () => {
