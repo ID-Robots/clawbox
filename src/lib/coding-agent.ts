@@ -212,6 +212,7 @@ import {
   readOpenAIKey,
   refreshSharedChatGPT,
   setSharedChatGPT,
+  sharedChatGPTExpired,
   type OpenAISource,
 } from "@/lib/coding-openai";
 import { DATA_DIR_PUBLIC_SUBTREES, isInside, isProtectedFilePath, PROTECTED_HOME_DIRS } from "@/lib/file-guard";
@@ -4837,6 +4838,14 @@ const OPENAI_MISSING =
 
 const CODEX_MISSING =
   "The Codex CLI that OpenAI runs use is not installed on this ClawBox. Run: sudo bash install.sh --step codex_cli";
+
+/**
+ * An `openai` run on the shared ChatGPT sign-in whose access token has run out.
+ * Not "sign in again": OpenClaw renews the token only when the chat uses it
+ * (sharedChatGPTExpired), and the next start copies the renewed one.
+ */
+const OPENAI_SHARED_EXPIRED =
+  "The access token of the ChatGPT sign-in from Settings → Providers ran out while the chat was not using it, and the Coding Agent cannot renew it itself. OpenClaw renews it the next time the chat answers on a ChatGPT model: send the chat one message on a ChatGPT model, then start the run again. If Settings → Providers shows that ChatGPT needs a new sign-in, sign in there instead.";
 
 /**
  * The readiness probe proper, given the config values the caller already read.
@@ -19107,8 +19116,14 @@ async function assertCanSpawn(team: RunTeam | null = null, provider?: CodingProv
   // The shared ChatGPT sign-in (TASK-3850) first takes the gateway's freshest
   // access token, or goes when the gateway's renewal failed: a start, a resume
   // and a draft's start never begin on a token the gateway has replaced, and a
-  // sign-in that has to be made again is refused here in words.
-  if (provider === "openai") await refreshSharedChatGPT();
+  // sign-in that has to be made again is refused here in words. So is a run
+  // whose shared token has expired: OpenClaw has not renewed it while idle.
+  if (provider === "openai") {
+    await refreshSharedChatGPT();
+    if (sharedChatGPTExpired() && (await getOpenAIConnection()).source === "shared") {
+      throw new CodingAgentError("not_ready", OPENAI_SHARED_EXPIRED);
+    }
+  }
   const readiness = await checkReadiness();
   // The provider THIS run will use, when the caller knows it — not the owner's
   // default. `readiness.ready` is the default provider's verdict, and

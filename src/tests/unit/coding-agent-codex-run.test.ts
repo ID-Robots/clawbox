@@ -284,6 +284,19 @@ describe("an OpenAI run", () => {
       expect(run.error).toMatch(/sign in to ChatGPT again in Settings → Providers/);
     });
 
+    it("is refused before anything spawns when the copied token has expired, saying what renews it", async () => {
+      // A made-up access token whose `exp` passed a minute ago: the gateway has not renewed it while idle.
+      const expired = `hdr.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) - 60 })).toString("base64url")}.sig`;
+      fs.writeFileSync(path.join(codexHome(), "auth.json"), JSON.stringify({ auth_mode: "chatgptAuthTokens", OPENAI_API_KEY: null, tokens: { id_token: expired, access_token: expired, refresh_token: "", account_id: "acct-fixture" } }), { mode: 0o600 });
+      setMode("auth");
+
+      const refused = lib.startRun({ task: "add hello.txt", directory: "site", source: "owner" });
+
+      await expect(refused).rejects.toMatchObject({ kind: "not_ready" });
+      await expect(refused).rejects.toThrow(/ran out while the chat was not using it.*renews it the next time the chat answers on a ChatGPT model/);
+      expect(lib.listRuns()).toEqual([]);
+    });
+
     it("is refused before anything spawns when the gateway could not renew the sign-in", async () => {
       // The spawn-time pass, as the mirror runs it when core's renewal failed: the copy goes.
       fs.mkdirSync(path.join(root, "scripts"), { recursive: true });

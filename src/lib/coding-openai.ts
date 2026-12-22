@@ -207,6 +207,25 @@ export function hasSharedChatGPTLogin(): boolean {
 }
 
 /**
+ * Has the shared copy's access token run out (its JWT `exp`)? OpenClaw renews
+ * the gateway's ChatGPT sign-in only when the gateway itself uses it — no
+ * renewal while idle, and no supported way for ClawBox to ask for one (core
+ * 2026.12) — so after an idle spell the freshest token it holds may be expired.
+ * A token with no readable `exp` is not called expired.
+ */
+export function sharedChatGPTExpired(now = Date.now()): boolean {
+  const raw = readCodexAuth();
+  const access = tokensOf(raw)?.access_token;
+  if (!isSharedCopy(raw) || typeof access !== "string") return false;
+  try {
+    const exp = (JSON.parse(Buffer.from(access.split(".")[1] ?? "", "base64url").toString()) as { exp?: unknown }).exp;
+    return typeof exp === "number" && Number.isFinite(exp) && exp * 1000 <= now;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Run scripts/codex-auth-mirror.js once: the shared copy follows the gateway's
  * sign-in and the share switch (written, refreshed or taken away). One pass at a
  * time in this process, each one starting after the call. Never throws.
