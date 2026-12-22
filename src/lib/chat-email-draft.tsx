@@ -402,7 +402,7 @@ export function EmailDraftCard({ draftId, t }: EmailDraftCardProps) {
       aria-labelledby={`${idPrefix}-title`}
       className="chat-ask"
       style={{ marginTop: 10 }}
-      data-settled={settledLook && phase.kind !== 'failed' ? 'true' : undefined}
+      data-settled={settledLook && (phase.kind !== 'failed' || phase.reason === 'gone') ? 'true' : undefined}
     >
       <h3 id={`${idPrefix}-title`} className="chat-ask-head">
         <span className="material-symbols-rounded" aria-hidden="true">

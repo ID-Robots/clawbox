@@ -23,7 +23,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "ai.issueTokenPrefix": "Issue a token in the",
     "ai.clawboxPortal": "ClawBox portal",
     "ai.issueTokenSuffix": "and paste it here.",
-    "chat.portalWelcomeTitle": "👋 Welcome to ClawBox",
+    "chat.portalWelcomeTitle": "Welcome to ClawBox",
     "chat.portalWelcomeBody": "Sign in to the ClawBox portal to unlock all features — Remote Control, ClawKeep cloud backups, and more.",
     "chat.portalWelcomeCta": "Open ClawBox Portal →",
     "chat.portalWelcomeDismiss": "Dismiss",

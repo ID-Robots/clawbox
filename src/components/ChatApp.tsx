@@ -34,7 +34,7 @@ import { ChatProgressCard } from '@/components/ChatProgressCard'
 // One message row, one preview and one set of states for both chats.
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
 import { ChatImagePreview } from '@/components/ChatImagePreview'
-import { ChatMark, ChatConnectingState, ChatEmptyState, ChatErrorState, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine, ChatThemeButton } from '@/components/ChatStates'
+import { ChatMark, ChatConnectingState, ChatEmptyState, ChatErrorState, ChatErrorStrip, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine, ChatThemeButton } from '@/components/ChatStates'
 import { OwnTurnClock } from '@/components/ChatStatusClocks'
 import { stopSpokenReply } from '@/lib/spoken-reply-playback'
 import { extractImageFilesFromClipboard } from '@/lib/clipboard'
@@ -2438,7 +2438,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           </ChatConnectingState>
         )}
 
-        {caps.hasLiveConnection && status === 'error' && (
+        {caps.hasLiveConnection && status === 'error' && messages.length === 0 && (
           <ChatErrorState message={errorMsg || t("chat.connectionFailed")} retryLabel={t("chat.retry")} onRetry={signedOut ? undefined : connect} />
         )}
 
@@ -2555,6 +2555,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         )}
 
       </div>
+
+      {caps.hasLiveConnection && status === 'error' && messages.length > 0 && (
+        <ChatErrorStrip message={errorMsg || t("chat.connectionFailed")} retryLabel={t("chat.retry")} onRetry={signedOut ? undefined : connect} />
+      )}
 
       {/* The agent's progress card, over the composer and in the column —
           never over the messages or the text box. */}

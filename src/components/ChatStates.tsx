@@ -73,6 +73,17 @@ export function ChatErrorState({ message, retryLabel, onRetry }: { message: stri
   )
 }
 
+/** The same, under a conversation: a line over the composer, in sight wherever the reader has scrolled. */
+export function ChatErrorStrip({ message, retryLabel, onRetry }: { message: string; retryLabel: string; onRetry?: () => void }) {
+  return (
+    <div className="chat-strip" data-tone="bad" data-testid="chat-connection-error" role="alert">
+      <span className="material-symbols-rounded" aria-hidden="true">cloud_off</span>
+      <span style={{ flex: 1, minWidth: 0 }}>{message}</span>
+      {onRetry && <button type="button" className="chat-link-button" onClick={onRetry}>{retryLabel}</button>}
+    </div>
+  )
+}
+
 const SUGGESTIONS: { id: string; icon: string; fallback: string; owner?: boolean }[] = [
   { id: 'abilities', icon: 'explore', fallback: 'What can you do on this box?' },
   { id: 'mail', icon: 'mail', fallback: 'Summarise my unread email', owner: true },

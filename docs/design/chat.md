@@ -46,7 +46,7 @@ Long work has cards of its own: task progress is pinned over the composer with o
 1. **Whisper.** One small centred line between two hairlines: stopped, model switched, effort changed. Nothing to do.
 2. **Notice.** An icon, a sentence and its buttons, in the tone of what happened: red for a failure, blue for a fact about the account, amber for something that waits. The sentence says what happened, whose side it is on, and what helps.
 3. **State.** Takes the empty transcript: connecting, reading, no connection, empty. One icon, one sentence, at most one button.
-4. **Strip.** A line on the composer about the next message: no microphone here, this chat keeps its model.
+4. **Strip.** A line on the composer about the next message: no microphone here, this chat keeps its model, the connection failed under a conversation. It stays in sight wherever the reader has scrolled.
 
 Red is for something that failed. An account without quota has not failed, so it is blue.
 

@@ -624,7 +624,7 @@ const table: Record<string, string> = {
   "chat.portalWelcomeBody": "ClawBox ポータルにサインインすると、リモートコントロール、ClawKeep クラウドバックアップなど、すべての機能が使えるようになります。",
   "chat.portalWelcomeCta": "ClawBox ポータルを開く →",
   "chat.portalWelcomeDismiss": "閉じる",
-  "chat.portalWelcomeTitle": "👋 ClawBox へようこそ",
+  "chat.portalWelcomeTitle": "ClawBox へようこそ",
   "chat.progressCard.bar": "進捗",
   "chat.progressCard.clear": "保存された進捗を全員分消去",
   "chat.progressCard.clearFailed": "保存された進捗を消去できませんでした。",

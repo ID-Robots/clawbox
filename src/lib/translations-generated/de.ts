@@ -624,7 +624,7 @@ const table: Record<string, string> = {
   "chat.portalWelcomeBody": "Melden Sie sich im ClawBox-Portal an, um alle Funktionen freizuschalten — Fernsteuerung, ClawKeep-Cloud-Backups und mehr.",
   "chat.portalWelcomeCta": "ClawBox-Portal öffnen →",
   "chat.portalWelcomeDismiss": "Schließen",
-  "chat.portalWelcomeTitle": "👋 Willkommen bei ClawBox",
+  "chat.portalWelcomeTitle": "Willkommen bei ClawBox",
   "chat.progressCard.bar": "Fortschritt",
   "chat.progressCard.clear": "Gespeicherten Fortschritt für alle löschen",
   "chat.progressCard.clearFailed": "Der gespeicherte Fortschritt konnte nicht gelöscht werden.",

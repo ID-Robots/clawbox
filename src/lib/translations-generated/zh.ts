@@ -624,7 +624,7 @@ const table: Record<string, string> = {
   "chat.portalWelcomeBody": "登录 ClawBox 门户即可解锁全部功能——远程控制、ClawKeep 云备份等等。",
   "chat.portalWelcomeCta": "打开 ClawBox 门户 →",
   "chat.portalWelcomeDismiss": "关闭",
-  "chat.portalWelcomeTitle": "👋 欢迎使用 ClawBox",
+  "chat.portalWelcomeTitle": "欢迎使用 ClawBox",
   "chat.progressCard.bar": "进度",
   "chat.progressCard.clear": "为所有人清除已保存的进度",
   "chat.progressCard.clearFailed": "无法清除已保存的进度。",

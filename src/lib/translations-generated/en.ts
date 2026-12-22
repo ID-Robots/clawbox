@@ -624,7 +624,7 @@ const table: Record<string, string> = {
   "chat.portalWelcomeBody": "Sign in to the ClawBox portal to unlock all features — Remote Control, ClawKeep cloud backups, and more.",
   "chat.portalWelcomeCta": "Open ClawBox Portal →",
   "chat.portalWelcomeDismiss": "Dismiss",
-  "chat.portalWelcomeTitle": "👋 Welcome to ClawBox",
+  "chat.portalWelcomeTitle": "Welcome to ClawBox",
   "chat.progressCard.bar": "Progress",
   "chat.progressCard.clear": "Clear saved progress for everyone",
   "chat.progressCard.clearFailed": "Could not clear the saved progress card.",

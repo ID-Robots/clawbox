@@ -624,7 +624,7 @@ const table: Record<string, string> = {
   "chat.portalWelcomeBody": "Влезте в портала на ClawBox, за да отключите всички функции — дистанционно управление, резервни копия в облака на ClawKeep и още.",
   "chat.portalWelcomeCta": "Отваряне на портала на ClawBox →",
   "chat.portalWelcomeDismiss": "Затваряне",
-  "chat.portalWelcomeTitle": "👋 Добре дошли в ClawBox",
+  "chat.portalWelcomeTitle": "Добре дошли в ClawBox",
   "chat.progressCard.bar": "Напредък",
   "chat.progressCard.clear": "Изчисти запазения напредък за всички",
   "chat.progressCard.clearFailed": "Запазеният напредък не можа да бъде изчистен.",

@@ -624,7 +624,7 @@ const table: Record<string, string> = {
   "chat.portalWelcomeBody": "Meld je aan bij het ClawBox-portaal om alle functies te ontgrendelen — bediening op afstand, ClawKeep-cloudback-ups en meer.",
   "chat.portalWelcomeCta": "ClawBox-portaal openen →",
   "chat.portalWelcomeDismiss": "Sluiten",
-  "chat.portalWelcomeTitle": "👋 Welkom bij ClawBox",
+  "chat.portalWelcomeTitle": "Welkom bij ClawBox",
   "chat.progressCard.bar": "Voortgang",
   "chat.progressCard.clear": "Opgeslagen voortgang voor iedereen wissen",
   "chat.progressCard.clearFailed": "De opgeslagen voortgang kon niet worden gewist.",

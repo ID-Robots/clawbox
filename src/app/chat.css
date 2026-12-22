@@ -424,6 +424,8 @@
 @media (max-width: 480px) {
   .chat-surface .chat-run-head { flex-wrap: wrap; row-gap: 3px; }
   .chat-surface .chat-run-title { flex: 1 1 0 !important; min-width: 0; max-width: none !important; white-space: normal !important; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.3; }
+  /* The team card says its state again in the line under the name. */
+  .chat-surface [data-testid="coding-team-activity-status"] { display: none !important; }
   .chat-surface .chat-run-outcome { order: 1; flex: 1 0 100% !important; box-sizing: border-box; padding-left: 26px; }
   .chat-surface .chat-progress-toggle[aria-expanded="true"] :is(.chat-progress-summary, .chat-progress-sep:has(+ .chat-progress-summary)),
   .chat-surface .chat-progress-toggle[aria-expanded="false"] .chat-progress-meta:has(.chat-progress-summary) :is(.chat-progress-time:not([data-stale]), .chat-progress-sep) { display: none; }

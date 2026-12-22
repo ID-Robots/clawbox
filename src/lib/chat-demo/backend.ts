@@ -431,7 +431,7 @@ export class DemoBox {
         if (this.spoken.refuse) return json({ code: this.spoken.refuse }, { status: 503, headers: { "content-type": "application/json" } });
         return new Response(demoVoiceClip(), { headers: { "content-type": "audio/wav", "X-ClawBox-Voice-Engine": this.spoken.engine } });
       }
-      case "/setup-api/chat/transcribe": await wait(this.heard.delay); return json(this.heard.status === 200 ? { text: this.heard.text } : { error: this.heard.error ?? "upstream" }, { status: this.heard.status, headers: { "content-type": "application/json" } });
+      case "/setup-api/chat/transcribe": await wait(this.heard.delay); return json(this.heard.status === 200 ? { text: this.heard.text } : { ...(this.heard.error ? { error: this.heard.error } : {}) }, { status: this.heard.status, headers: { "content-type": "application/json" } });
       case "/setup-api/chat/attachments": return this.stage(init);
       case "/setup-api/chat/history": {
         if (method === "DELETE") { this.transcripts.delete(url.searchParams.get("sessionKey") ?? this.mainKey); return json({ ok: true }); }
@@ -444,7 +444,7 @@ export class DemoBox {
       case "/setup-api/hermes/commands": return json({ available: true, commands: DEMO_COMMANDS.map((c) => ({ id: `/${c.name}`, usage: `/${c.name}`, description: c.description, acceptsArgs: c.acceptsArgs, source: "harness" })) });
       case "/setup-api/hermes/session-size": return json({ tokens: this.sessionTokens, window: 32_768, limit: 24_576 });
       case "/setup-api/hermes/compress": await wait(this.compact.delay); this.sessionTokens = 6_000; return json({ compressed: true, tokensBefore: 98_000, tokensAfter: 6_000 });
-      case "/setup-api/chat/images": await wait(3500); if (this.refuse.picture) return json({ error: this.takeRefusal("picture") }, { status: 422, headers: { "content-type": "application/json" } }); return json({ media: [`/setup-api/chat/media?path=${encodeURIComponent(`${DEMO_MEDIA}/harbour.png`)}`] });
+      case "/setup-api/chat/images": await wait(3500); this.record(String(body.sessionKey ?? this.mainKey), { role: "user", text: String(body.prompt ?? ""), timestamp: Date.now() }); if (!this.refuse.picture) this.record(String(body.sessionKey ?? this.mainKey), { role: "assistant", text: `MEDIA:${DEMO_MEDIA}/harbour.png`, timestamp: Date.now() + 1 }); if (this.refuse.picture) return json({ error: this.takeRefusal("picture") }, { status: 422, headers: { "content-type": "application/json" } }); return json({ media: [`/setup-api/chat/media?path=${encodeURIComponent(`${DEMO_MEDIA}/harbour.png`)}`] });
       case "/setup-api/llamacpp/status": return json({ running: this.llamaReady });
       case "/setup-api/coding-agent/runs": return json({ runs: this.runs, starting: this.starting });
       case "/setup-api/coding-agent/team": return json({ teams: this.teams });

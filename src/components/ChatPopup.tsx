@@ -116,7 +116,7 @@ import { splitMediaDirectives, mediaUrl, isImageMedia, boundedAudio } from '@/li
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
 import { samePlainData } from '@/lib/same-plain-data'
 import { RecordingClock, SpeakingReplyLabel, TurnClock } from '@/components/ChatStatusClocks'
-import { ChatMark, ChatConnectingState, ChatEmptyState, ChatErrorState, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine, ChatThemeButton } from '@/components/ChatStates'
+import { ChatMark, ChatConnectingState, ChatEmptyState, ChatErrorState, ChatErrorStrip, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine, ChatThemeButton } from '@/components/ChatStates'
 import { ChatImagePreview } from '@/components/ChatImagePreview'
 // The live final, the pushed append and the history merge, written once for
 // this chat and the full-page one (TASK-1372).
@@ -804,7 +804,7 @@ const tabDomId = (key: string | null) =>
  * tab beside it is itself an activation target. So the BOX is the target and
  * the 10px glyph inside it is only the ink.
  */
-const TAB_CONTROL_STYLE: React.CSSProperties = { marginLeft: 2, marginRight: -4, minWidth: 24, minHeight: 24, borderRadius: 6 }
+const TAB_CONTROL_STYLE: React.CSSProperties = { marginLeft: 2, marginRight: -4, width: 24, height: 24, minWidth: 24, minHeight: 24, borderRadius: 6 }
 const TabControlGlyph = () => (
   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round">
     <path d="M18 6L6 18M6 6l12 12" />
@@ -9334,7 +9334,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           )
         )}
 
-        {status === 'error' && !reloadingSkill && (
+        {status === 'error' && !reloadingSkill && messages.length === 0 && (
           <ChatErrorState
             message={errorMsg || t("chat.connectionFailed")}
             retryLabel={t("chat.retry")}
@@ -9582,6 +9582,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         )}
 
       </div>
+
+      {status === 'error' && !reloadingSkill && messages.length > 0 && (
+        <ChatErrorStrip
+          message={errorMsg || t("chat.connectionFailed")}
+          retryLabel={t("chat.retry")}
+          onRetry={signedOut ? undefined : () => { retryCountRef.current = 0; connect() }}
+        />
+      )}
 
       {/* The agent's progress card, pinned at the top of the composer stack —
           in the column, so the transcript above gives up the height and the

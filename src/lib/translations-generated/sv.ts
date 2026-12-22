@@ -624,7 +624,7 @@ const table: Record<string, string> = {
   "chat.portalWelcomeBody": "Logga in i ClawBox-portalen för att låsa upp alla funktioner — fjärrstyrning, ClawKeep-molnsäkerhetskopior och mer.",
   "chat.portalWelcomeCta": "Öppna ClawBox-portalen →",
   "chat.portalWelcomeDismiss": "Stäng",
-  "chat.portalWelcomeTitle": "👋 Välkommen till ClawBox",
+  "chat.portalWelcomeTitle": "Välkommen till ClawBox",
   "chat.progressCard.bar": "Förlopp",
   "chat.progressCard.clear": "Rensa sparat förlopp för alla",
   "chat.progressCard.clearFailed": "Det sparade förloppet kunde inte rensas.",
