@@ -357,6 +357,25 @@ describe("a ChatGPT sign-in in Settings → Providers connects OpenAI for coding
     }
   });
 
+  it("connects nothing while the box runs Hermes, which holds its ChatGPT sign-in itself", async () => {
+    getActiveHarness.mockResolvedValue("hermes");
+    const box = storedBox(FRESH_BOX);
+    await connectOpenAIForCoding();
+    expect(setSharedChatGPT).not.toHaveBeenCalled();
+    expect(box).not.toHaveProperty(OPENAI_SHARED_SIGNIN_CONFIG_KEY);
+    expect(box.coding_agent_providers).toEqual(["clawbox-ai"]);
+  });
+
+  it("does not answer 'no' over a sign-in in Providers that landed while it read", async () => {
+    const box = storedBox(FRESH_BOX);
+    readConfigStrict.mockImplementation(async () => {
+      box[OPENAI_SHARED_SIGNIN_CONFIG_KEY] = true; // connectOpenAIForCoding, from the configure route
+      return {};
+    });
+    await adoptSharedChatGPTSignIn();
+    expect(box[OPENAI_SHARED_SIGNIN_CONFIG_KEY]).toBe(true);
+  });
+
   it("leaves the question open on Hermes, under the local-only AI lock, or while openclaw.json cannot be read", async () => {
     const cases: Array<() => void> = [
       () => getActiveHarness.mockResolvedValue("hermes"),
