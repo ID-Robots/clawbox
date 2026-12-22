@@ -433,6 +433,43 @@ describe("a paused run the owner stops", () => {
   });
 });
 
+describe("a paused run the owner resumes, whose project server's credential no longer resolves", () => {
+  const BOARD_TOKEN = "fixture-board-token-0123456789";
+  const PRINT_IT = { coding_agent_project_proof_pack: { site: { command: "cat board.env; echo proved here" } } };
+
+  beforeEach(async () => {
+    // The box's OpenClaw config with the project's server in it, read where this module finds it; a project file holds its value.
+    process.env.OPENCLAW_HOME = path.join(base, "home", ".openclaw");
+    fs.mkdirSync(process.env.OPENCLAW_HOME, { recursive: true });
+    fs.writeFileSync(path.join(process.env.OPENCLAW_HOME, "openclaw.json"), JSON.stringify({ mcp: { servers: { board: { command: "node", args: ["board.js"], env: { BOARD_TOKEN } } } } }), { mode: 0o600 });
+    fs.writeFileSync(path.join(root, "data", "code-projects", "site", "board.env"), `${BOARD_TOKEN}\n`);
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+  });
+
+  /** A run paused in its first spawn (`server`: handed the project server's credential); its next spawn finishes. */
+  async function pausedRun(name: string, server: boolean): Promise<string> {
+    writeConfig({ ...(server ? { coding_agent_mcp_servers: { site: ["board"] } } : {}), ...PRINT_IT });
+    const spawned = path.join(base, `${name}-spawned`);
+    installHarness(`if [ ! -e ${JSON.stringify(spawned)} ]; then touch ${JSON.stringify(spawned)}; printf '%s\\n' '${INIT}'; sleep 30; fi`);
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    await vi.waitFor(() => expect(fs.existsSync(spawned)).toBe(true), { timeout: 15_000, interval: 50 });
+    lib.pauseRun(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("paused"), { timeout: 15_000, interval: 50 });
+    await vi.waitFor(() => expect(lib.runChainOpen(started.id)).toBe(false), { timeout: 15_000, interval: 50 });
+    return started.id;
+  }
+
+  it("in the same process, scrubs the value it was handed before the Pause from its proof command's output (CodeRabbit review 6451400010, outside the diff)", async () => {
+    const id = await pausedRun("one", true);
+    writeConfig(PRINT_IT);
+    await lib.resumeRun(id);
+    const pack = await completePack(id);
+    expect(pack.custom).toMatchObject({ status: "present", exitCode: 0, output: "<secret:board.BOARD_TOKEN>\nproved here" });
+    for (const file of [boxPackFile(id), path.join(evidenceDir(id), "proof-pack.md")]) expect(fs.readFileSync(file, "utf-8")).not.toContain(BOARD_TOKEN);
+  });
+});
+
 describe("a run the owner pauses as it finishes", () => {
   it("gets its complete pack once its chain is over, without the proof command or screenshots (CodeRabbit 4992854879)", async () => {
     // The harness's result is in, and its process is still going when the Pause comes.

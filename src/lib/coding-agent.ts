@@ -15958,7 +15958,10 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // is complete here (its copy goes the moment its team is woken); a
       // chain's origin gets what is known now, and its complete pack once the
       // chain is over (settleChainProofPack). Not for a pause: it is not over.
-      if (settled !== "paused") await settleProofPack(run, state.endRequested, [...carriedScrub, ...Object.entries(carriedSecrets ?? {}).map(([name, value]) => ({ name, value }))]);
+      // A pause keeps its values for that pack: its Resume is handed only what resolves then.
+      const scrub = [...(proofScrub.get(run.id) ?? []), ...carriedScrub, ...Object.entries(carriedSecrets ?? {}).map(([name, value]) => ({ name, value }))];
+      if (settled === "paused") proofScrub.set(run.id, scrub);
+      else await settleProofPack(run, state.endRequested, scrub);
       pushProgress(run, settled === "paused" ? RUNNER_STEP.paused : RUNNER_STEP.finished(settled));
       persist(true);
     } finally {
