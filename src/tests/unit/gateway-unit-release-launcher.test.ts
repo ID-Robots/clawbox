@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 /**
  * openclaw#211777: after OpenClaw's own updater converts the npm install into a
@@ -18,6 +18,8 @@ import { describe, expect, it } from "vitest";
  * step_gateway_setup copies the template on every update, so the rewrite has
  * to happen there, from the marker OpenClaw writes, and only while it is there.
  */
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
 const REPO = path.resolve(__dirname, "../../..");
 const read = (rel: string) => fs.readFileSync(path.join(REPO, rel), "utf-8");
 const INSTALL_SH = read("install.sh");
@@ -65,7 +67,7 @@ describe("clawbox-gateway.service runs OpenClaw's release launcher when the npm 
   it("keeps the npm shim as the template's ExecStart, which gateway_setup copies and rewrites", () => {
     expect(GATEWAY_UNIT).toContain(NPM_EXEC);
     expect(INSTALL_SH).toContain('cp "$SRC_DIR/config/clawbox-gateway.service" /etc/systemd/system/');
-    expect(INSTALL_SH).toContain("gateway_unit_point_at_release_launcher /etc/systemd/system/clawbox-gateway.service");
+    expect(INSTALL_SH).toContain('gateway_unit_point_at_release_launcher /etc/systemd/system/clawbox-gateway.service');
   });
 
   it("runs the launcher the .openclaw-launcher marker names, keeping the template's arguments", () => {

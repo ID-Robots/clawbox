@@ -184,7 +184,7 @@ d("a mask the clawbox user cannot write is reported, and the gateway step still 
   function gatewaySetup(call: string) {
     const fn = shellFunction("step_gateway_setup");
     const etc = path.join(sandbox, "etc-systemd");
-    expect(fn.split("/etc/systemd/system").length - 1, "step_gateway_setup's unit paths").toBe(4);
+    expect(fn.split("/etc/systemd/system").length - 1, "step_gateway_setup's unit paths").toBe(5);
     const src = path.join(sandbox, "src");
     fs.mkdirSync(path.join(src, "config"), { recursive: true });
     fs.mkdirSync(etc, { recursive: true });
