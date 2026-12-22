@@ -40,6 +40,8 @@ let onSend: Send[] = [];
 let history: Record<string, Row[]> = {};
 /** The conversations with a turn running; a restart ends them all. */
 const running = new Set<unknown>();
+/** A gateway that turns every new socket down, instead of one that answers it. */
+let turnsDown = false;
 const sent: Array<{ method: string; params: Record<string, unknown> }> = [];
 const sockets: FakeGatewayWs[] = [];
 const live = () => sockets[sockets.length - 1];
@@ -55,7 +57,10 @@ class FakeGatewayWs {
 
   constructor(public url: string) {
     sockets.push(this);
-    setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } }), 0);
+    setTimeout(() => {
+      if (turnsDown) this.drop(1008, "unauthorized");
+      else this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } });
+    }, 0);
   }
 
   send(raw: string) {
@@ -126,6 +131,7 @@ beforeEach(() => {
   sockets.length = 0;
   sent.length = 0;
   running.clear();
+  turnsDown = false;
   onSend = ["take"];
   history = { [MAIN]: [assistant(GREETING, 1_000)] };
   resetHarnessCache();
@@ -290,9 +296,8 @@ describe.each(SURFACES)("a message sent while OpenClaw goes down for a restart, 
     await connected();
     onSend = [DRAINING];
     await say("Water the plants");
-    act(() => { live().drop(1012, "service restart"); });
-    await waitFor(() => expect(sockets).toHaveLength(2), { timeout: 5_000 });
-    act(() => { live().drop(1008, "unauthorized"); });
+    turnsDown = true;
+    restart();
     await screen.findByText(/Could not deliver 1 queued message/, {}, { timeout: 5_000 });
     expect(working()).toBeNull();
   });

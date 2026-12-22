@@ -592,7 +592,7 @@ const table: Record<string, string> = {
   "chat.generatingImage": "Afbeelding genereren…",
   "chat.greetingPlaceholder": "Wachten tot de Klauw wakker wordt…",
   "chat.imagePreview": "Afbeeldingsvoorbeeld",
-  "chat.interruptedByRestart": "Een herstart heeft dit bericht onderbroken voordat het was beantwoord. U kunt het opnieuw sturen.",
+  "chat.interruptedByRestart": "Een herstart heeft dit bericht onderbroken voordat het was beantwoord. Je kunt het opnieuw sturen.",
   "chat.keepsItsModel": "Deze chat houdt zijn model; start een nieuwe chat om het nieuwe model te gebruiken.",
   "chat.messagePlaceholder": "Typ een bericht...",
   "chat.modelPickers": "Model en redeneren",
