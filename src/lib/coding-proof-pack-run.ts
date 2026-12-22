@@ -518,13 +518,17 @@ async function within<T>(work: Promise<T>, ms: number, late: T): Promise<T> {
  * missing or not applicable with its reason. Never throws.
  */
 export async function collectProofPack(run: ProofPackRun, opts: CollectProofPackOptions): Promise<ProofPack> {
-  const settings = await readProjectProofPack(opts.project).catch(() => parseProjectProofPack(null));
-  const diff = opts.diff ?? await proofDiff({ base: run.headAtStart, directory: run.directory, worktree: run.worktree, multiFolder: !!run.multiFolder }).catch(() => ({ status: "missing" as const, reason: "git could not compare the run's work with where it started" }));
+  const read = await readProjectProofPack(opts.project).catch(() => null);
+  const settings = read ?? parseProjectProofPack(null);
+  // A project's settings that could not be read: nothing the owner may have switched off (screenshots are on by default) is run or taken.
+  const unread: ProofAbsent | null = read ? null : { status: "missing", reason: "not taken: the project's proof pack settings could not be read" };
+  const diff =opts.diff ?? await proofDiff({ base: run.headAtStart, directory: run.directory, worktree: run.worktree, multiFolder: !!run.multiFolder }).catch(() => ({ status: "missing" as const, reason: "git could not compare the run's work with where it started" }));
   const finishSteps: ProofPackFacts["finishSteps"] = opts.finishSteps ?? run.finishSteps ?? { status: "missing", reason: "no finish-step results are on the run's record" };
   const acceptance = opts.acceptance ?? acceptanceProofFacts(run.acceptance);
 
   let custom: ProofPackFacts["custom"];
-  if (!settings.command) custom = { status: "not_applicable", reason: "the project set no proof command" };
+  if (unread) custom = unread;
+  else if (!settings.command) custom = { status: "not_applicable", reason: "the project set no proof command" };
   else if (heavyAbsent(opts.heavy)) custom = opts.heavy;
   else {
     const heavy = opts.heavy;
@@ -534,7 +538,8 @@ export async function collectProofPack(run: ProofPackRun, opts: CollectProofPack
 
   let screens: ProofPackFacts["screens"];
   const changed = "status" in diff ? null : diff.files.map((f) => f.path);
-  if (!settings.screens) screens = { status: "not_applicable", reason: "screenshots are switched off for this project" };
+  if (unread) screens = unread;
+  else if (!settings.screens) screens = { status: "not_applicable", reason: "screenshots are switched off for this project" };
   else if (!changed) screens = { status: "missing", reason: "the files the run changed are not known, so the pages to look at are not either" };
   else if (changed.length === 0) screens = { status: "not_applicable", reason: "the run changed no files" };
   else if (interfaceFiles(changed).length === 0) screens = { status: "not_applicable", reason: "no file the run changed shows on a screen" };

@@ -43,6 +43,7 @@ vi.mock("@/lib/coding-agent-artifacts", async (importOriginal) => ({
 
 import { randomBytes } from "crypto";
 import { runChild } from "@/lib/child-run";
+import { get as configGet } from "@/lib/config-store";
 import type { DeliverableSandbox } from "@/lib/coding-deliverable-check";
 import { MAX_PROOF_COMMITS, PROOF_PACK_FILE, PROOF_PACK_MD_FILE, PROOF_OUTPUT_CHARS, type ProofPack } from "@/lib/coding-proof-pack";
 import {
@@ -376,6 +377,15 @@ describe("collectProofPack, the writer and the reader", () => {
     expect(pack).toMatchObject({ complete: false, reason: "chain going" });
     expect(pack.custom).toMatchObject({ status: "missing", reason: "not taken yet" });
     expect(pack.screens).toMatchObject({ status: "missing", reason: "not taken yet" });
+  });
+
+  it("takes neither when a project's settings cannot be read, and says why: its default takes screenshots (CodeRabbit review 6451400010)", async () => {
+    vi.mocked(configGet).mockRejectedValueOnce(new Error("EIO: the config could not be read"));
+    const capture = vi.fn(async () => ({ shots: [], reason: null }));
+    const pack = await collectProofPack(run, { complete: true, project: SITE, heavy: heavy(capture) });
+    expect(capture).not.toHaveBeenCalled();
+    expect(pack.screens).toMatchObject({ status: "missing", reason: "not taken: the project's proof pack settings could not be read" });
+    expect(pack.custom).toMatchObject({ status: "missing", reason: "not taken: the project's proof pack settings could not be read" });
   });
 
   it("respects the project's switch, and a change with no page in it", async () => {
