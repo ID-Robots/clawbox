@@ -524,6 +524,26 @@ describe("the wipe on the machine", () => {
   });
 });
 
+describe("the run's argv on the machine", () => {
+  it("keeps every flag of a resumed run — --resume, --max-turns, --effort — and one that comes after the box's tool lists", async () => {
+    const { buildRunArgs } = await import("@/lib/coding-agent");
+    const { remoteClaudeArgs } = await import("@/lib/coding-machines-remote");
+    const local = buildRunArgs({ resumeSessionId: "0123abcd-sess", maxTurns: 40, effort: "ultracode" });
+    const tail = { allowed: ["Bash(*)"], disallowed: ["Bash(rm -rf /*)"] };
+    const flagsOf = (argv: readonly string[]) => argv.filter((a) => a.startsWith("--"));
+    // Today's order: the box's lists last. Everything before them goes, the brief with the note, then the machine's lists.
+    const remote = remoteClaudeArgs(local, tail, "THE NOTE");
+    const cut = local.indexOf("--allowedTools");
+    expect(remote.slice(0, cut)).toEqual(local.slice(0, cut).map((a, i) => (local[i - 1] === "--append-system-prompt" ? `${a}\n\nTHE NOTE` : a)));
+    expect(remote.slice(cut)).toEqual(["--allowedTools", "Bash(*)", "--disallowedTools", "Bash(rm -rf /*)"]);
+    for (const [flag, value] of [["--resume", "0123abcd-sess"], ["--max-turns", "40"], ["--effort", "ultracode"]]) expect(remote[remote.indexOf(flag) + 1]).toBe(value);
+    // A flag a later order puts after the lists is never dropped with them.
+    const later = remoteClaudeArgs([...local, "--fallback-model", "claude-sonnet-5-6"], tail, "THE NOTE");
+    expect(flagsOf(later)).toEqual([...flagsOf(remote).filter((f) => f !== "--allowedTools" && f !== "--disallowedTools"), "--fallback-model", "--allowedTools", "--disallowedTools"]);
+    expect(later[later.indexOf("--fallback-model") + 1]).toBe("claude-sonnet-5-6");
+  });
+});
+
 describe("the env block on the machine", () => {
   it("is exported by the bootstrap and never written to a file there; claude reads the task after it", async () => {
     const remote = await import("@/lib/coding-machines-remote");

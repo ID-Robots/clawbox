@@ -698,7 +698,11 @@ export function remoteClaudeArgs(localArgs: readonly string[], tail: { allowed: 
   const out: string[] = [];
   for (let i = 0; i < localArgs.length; i++) {
     const arg = localArgs[i];
-    if (arg === "--allowedTools" || arg === "--disallowedTools") break;
+    // The box's lists are skipped, not the rest: a flag after them still goes.
+    if (arg === "--allowedTools" || arg === "--disallowedTools") {
+      while (i + 1 < localArgs.length && !localArgs[i + 1].startsWith("--")) i += 1;
+      continue;
+    }
     if (arg === "--mcp-config" || arg === "--settings" || arg === "--add-dir") {
       i += 1;
       continue;
