@@ -304,6 +304,14 @@ describe("retryWhileAgentStarting, a send refused by a gateway going down", () =
     expect(once).toHaveBeenCalledTimes(1);
   });
 
+  it("gives a send back when the gateway keeps coming up only to drop it", async () => {
+    const reconnected = vi.fn(async () => {});
+    let calls = 0;
+    const attempt = vi.fn(async () => { if (++calls > 50) return "never given back"; throw lost(); });
+    await expect(retryWhileAgentStarting(attempt, { reconnected, resendLost: true })).rejects.toThrow("Not connected");
+    expect(reconnected).toHaveBeenCalledTimes(5);
+  });
+
   it("does not repeat a command the gateway refused as restarting", async () => {
     const reconnected = vi.fn(async () => {});
     const refusal = draining();

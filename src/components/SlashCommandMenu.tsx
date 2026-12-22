@@ -64,8 +64,6 @@ const MARGIN = 8
 const GAP = 6
 /** Tall enough for the eight rows the source caps a filtered list at. */
 const MAX_DESIRED = 320
-/** Below this there is no room under the composer at all, whatever is above. */
-const MIN_SPACE_BELOW = 160
 
 export default function SlashCommandMenu({
   anchorRef,
@@ -108,7 +106,7 @@ export default function SlashCommandMenu({
       // Anchored by `bottom` rather than by a top derived from maxHeight: a
       // list that then renders shorter than its cap would otherwise float away
       // from the composer it belongs to.
-      const above = spaceAbove > spaceBelow || spaceBelow < MIN_SPACE_BELOW
+      const above = spaceAbove > spaceBelow
       return {
         left,
         width,
