@@ -526,6 +526,47 @@ describe("two chats in the docked panel", () => {
       await waitFor(() => expect(composer(mainRoot()).value).toBe("draft for Lisbon"));
     });
 
+    it("a half closed while it answers: its tab stays busy with Stop, and is done when the answer is", async () => {
+      putSplit(LISBON, "below");
+      mount();
+      await screen.findByText(LISBON_TEXT);
+      const say = async (root: HTMLElement, text: string) => {
+        await waitFor(() => expect(composer(root).disabled).toBe(false));
+        fireEvent.change(composer(root), { target: { value: text } });
+        fireEvent.keyDown(composer(root), { key: "Enter" });
+        await waitFor(() => expect(within(root).getByTestId("chat-stop")).toBeTruthy());
+        await settle();
+        const sends = sentTo("chat.send", LISBON);
+        return String(params(sends[sends.length - 1]).idempotencyKey);
+      };
+      const end = (runId: string, text: string) => act(async () => {
+        for (const ws of sockets) ws.emit({ type: "event", event: "chat", payload: { sessionKey: LISBON, runId, state: "final", message: assistantMessage(text, 900) } });
+      });
+
+      const first = await say(paneRoot()!, "first question");
+      fireEvent.click(within(paneRoot()!).getByTestId("chat-popup-close"));
+      await waitFor(() => expect(within(tabEl(LISBON)).getByTestId("chat-tab-busy")).toBeTruthy());
+      // A tab that is answering is not dragged out from under its answer.
+      dragTab(LISBON, [[900, 60], [1000, 500]]);
+      expect(paneRoot()).toBeNull();
+      fireEvent.click(tabEl(LISBON));
+      await waitFor(() => expect(within(mainRoot()).getByTestId("chat-stop")).toBeTruthy());
+      await end(first, "first answer");
+      await waitFor(() => expect(within(mainRoot()).queryByTestId("chat-stop")).toBeNull());
+
+      // Ended before the owner came back to it: nothing is left running.
+      fireEvent.click(within(mainRoot()).getByTestId("chat-split-below"));
+      await waitFor(() => expect(paneRoot()).not.toBeNull());
+      const second = await say(paneRoot()!, "second question");
+      fireEvent.click(within(paneRoot()!).getByTestId("chat-popup-close"));
+      await waitFor(() => expect(within(tabEl(LISBON)).getByTestId("chat-tab-busy")).toBeTruthy());
+      await end(second, "second answer");
+      expect(within(tabEl(LISBON)).queryByTestId("chat-tab-busy")).toBeNull();
+      fireEvent.click(tabEl(LISBON));
+      await settle();
+      expect(within(mainRoot()).queryByTestId("chat-stop")).toBeNull();
+    });
+
     it("a draft typed in the tab here goes with it into the split, and comes back with it", async () => {
       window.localStorage.setItem(TABS_KEY, JSON.stringify({ ...JSON.parse(STRIP), active: LISBON }));
       mount();
@@ -772,6 +813,21 @@ describe("two chats in the docked panel", () => {
       view.rerender(desk({ window: false, windowed: [], openTab: { key: LISBON, seq: 1 } }));
       await settle();
       expect(tabEl(SINTRA).getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("an answer still running in the window goes on in the main chat, with Stop", async () => {
+      const view = render(desk({ windowed: [LISBON], onBackToMain: vi.fn() }));
+      await ready();
+      fireEvent.change(composer(windowRoot()), { target: { value: "long question" } });
+      fireEvent.keyDown(composer(windowRoot()), { key: "Enter" });
+      await waitFor(() => expect(within(windowRoot()).getByTestId("chat-stop")).toBeTruthy());
+      await settle();
+      fireEvent.click(within(windowRoot()).getByTestId("chat-window-back"));
+      view.rerender(desk({ window: false, windowed: [], openTab: { key: LISBON, seq: 1 } }));
+      await waitFor(() => expect(tabEl(LISBON).getAttribute("aria-selected")).toBe("true"));
+      await waitFor(() => expect(within(mainRoot()).getByTestId("chat-stop")).toBeTruthy());
+      fireEvent.click(within(mainRoot()).getByTestId("chat-stop"));
+      await waitFor(() => expect(sentTo("chat.abort", LISBON)).toHaveLength(1));
     });
 
     it("opens the main chat on the tab when the chat was closed", async () => {

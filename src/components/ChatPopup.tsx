@@ -5009,17 +5009,31 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
   }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen, pinned, placeOf, focusPlace, commitSplit])
   useEffect(() => { switchSessionRef.current = switchSession }, [switchSession])
+  // A tab handed back while it answers goes on being busy here, as one this chat
+  // left mid-run is: Stop, and a composer that queues. Marked as it arrives, so
+  // the run's end clears it. A harness whose restore attaches to the live turn
+  // (`attachTurn`) finds it by itself, and a mark would keep it from doing so.
+  const adoptRun = useCallback((key: string) => {
+    if (adapter.attachLiveTurn || !composerHandoffs.get(key)?.turn) return
+    busyKeysRef.current.add(key)
+    setBusyKeys(new Set(busyKeysRef.current))
+  }, [adapter])
+  const adoptedTabRef = useRef(openTab?.seq ?? 0)
   // The desktop handing a tab back from its own window: shown here, with the
   // composer the window had. Waits for an open, connected chat; a tab the strip
   // no longer has is a request with nothing to show.
   const openedTabRef = useRef(openTab?.seq ?? 0)
   useEffect(() => {
     if (pinned || !openTab || openTab.seq === openedTabRef.current) return
+    if (openTab.seq !== adoptedTabRef.current) {
+      adoptedTabRef.current = openTab.seq
+      adoptRun(openTab.key)
+    }
     if (!isOpen || status !== 'connected') return
     openedTabRef.current = openTab.seq
     if (tabsRef.current.some(tb => tb.key === openTab.key)) void switchSession(openTab.key)
     else composerHandoffs.delete(openTab.key)
-  }, [openTab, isOpen, status, pinned, switchSession])
+  }, [openTab, isOpen, status, pinned, switchSession, adoptRun])
 
   /**
    * The + : a new tab, bound to a fresh session under the same agent. Resolves
@@ -8611,6 +8625,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     [splitShown, splitSide, splitRatio, panelTop, panelBottom],
   )
   const splitTab = split ? tabs.find(tb => tb.key === split.session) : undefined
+  // The second chat has gone (its own cleanup, run before this, handed its composer over).
+  const paneSession = splitShown && split ? split.session : null
+  const paneSessionRef = useRef(paneSession)
+  useLayoutEffect(() => {
+    const was = paneSessionRef.current
+    paneSessionRef.current = paneSession
+    if (was && was !== paneSession) adoptRun(was)
+  }, [paneSession, adoptRun])
   // The second chat's own X, Esc or divider: only the split ends. The owner's
   // place is the main chat's composer.
   const closeSplitPane = useCallback(() => {
@@ -9548,9 +9570,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               const switchable = status === 'connected' && !active && !!tab.key
               const select = () => { if (switchable) void switchSession(tab.key) }
               // A tab can be dragged out of the strip: into the split, or onto
-              // the desktop. Not main, not one already placed, and not the
-              // answer on screen mid-turn (the same rule as "Open in new window").
-              const draggable = !tab.main && !pinned && !mobile && !place && status === 'connected' && !(active && sending) && (panelMode || !!onOpenInWindow)
+              // the desktop. Not main, not one already placed, and not one
+              // that is answering (the same rule as "Open in new window").
+              const draggable = !tab.main && !pinned && !mobile && !place && status === 'connected' && !busy && !(active && sending) && (panelMode || !!onOpenInWindow)
               return (
                 /* The plate is the WRAPPER, and the tab and its control are
                    siblings inside it. role="tab" makes its descendants
