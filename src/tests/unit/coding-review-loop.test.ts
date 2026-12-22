@@ -478,6 +478,41 @@ describe("the review loop's watcher", () => {
     expect(lib.getRun(RUN_ID)?.review?.round).toBe(1);
   });
 
+  /** The loop's record with its last round's, whose output was passed over unread after a restart (settleLostRun). */
+  function writeWithUnreadRound(state: string): void {
+    const FIX_ID = "run-review0002";
+    const loop = record({ state, round: 1 });
+    const origin = { ...loop, review: { ...loop.review, fixRunId: FIX_ID } };
+    const fix = { ...record(), id: FIX_ID, status: "failed", pr: null, review: undefined, reviewLoopOf: RUN_ID, reviewRound: 1, outputUnread: true };
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([origin, fix]));
+  }
+
+  it("does not poll on after a restart from a round whose output was passed over unread: green and mergeable, the loop goes to the owner and the pull request stays open", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    await boot({ coding_agent_auto_merge: true });
+    writeWithUnreadRound("working");
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
+
+    expect(lib.getRun(RUN_ID)?.review?.detail).toMatch(/the rest of its output was not read/);
+    expect(lib.getRun(RUN_ID)?.pr?.phase).toBe("blocked");
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  it("does not merge over a round whose output was passed over unread, though the loop is already polling", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    await boot({ coding_agent_auto_merge: true });
+    writeWithUnreadRound("polling");
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
+
+    expect(lib.getRun(RUN_ID)?.review?.detail).toMatch(/the rest of its output was not read/);
+    expect(lib.getRun(RUN_ID)?.pr?.phase).toBe("blocked");
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
   it("readies its draft once the checks are green, and keeps watching for the review", async () => {
     // Readying is what starts CodeRabbit's one review, so it is neither a merge
     // nor an ending: the loop goes on polling, and the record says when.

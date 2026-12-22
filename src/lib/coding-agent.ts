@@ -12192,6 +12192,14 @@ function liveFixTurnFor(originId: string): boolean {
   return false;
 }
 
+/** Output passed over unread after a restart (passOverStream), the run's own or
+ *  its latest review round's: the loop neither polls on from it nor merges. */
+function reviewOutputUnread(origin: CodingRun): boolean {
+  if (origin.outputUnread === true) return true;
+  const fixRunId = origin.review?.fixRunId;
+  return !!fixRunId && loadRuns().find((r) => r.id === fixRunId)?.outputUnread === true;
+}
+
 export function resumePullRequestWatches(): void {
   for (const run of loadRuns()) {
     // The review loop first: its phase is pending too, and it owns the pull
@@ -12208,7 +12216,13 @@ export function resumePullRequestWatches(): void {
         // it settles. Polling beside it would drive one loop from two places —
         // a round opened over a fix that is still being written.
         if (liveFixTurnFor(run.id)) continue;
-        run.review = { ...run.review, state: "polling", roundStartedAt: Date.now() };
+        // Nor over a round lost with its output unread: its settle, still
+        // pending, would find the loop polling and never reach that guard.
+        if (reviewOutputUnread(run)) {
+          settleReview(run, "needs_owner", REVIEW_OUTPUT_UNREAD);
+          continue;
+        }
+        run.review ={ ...run.review, state: "polling", roundStartedAt: Date.now() };
         persist(true);
       }
       watchReviewLoop(run.id);
@@ -12557,6 +12571,11 @@ function watchReviewLoop(runId: string): void {
       return;
     }
     if (verdict.action === "merge") {
+      if (reviewOutputUnread(run)) {
+        settleReview(run, "needs_owner", REVIEW_OUTPUT_UNREAD);
+        stop();
+        return;
+      }
       // A loop an answer brought back merges only the head this snapshot read
       // (the merge carries its sha); one nobody answered merges as it always has.
       const bound = review.rearmedByAnswer === true;
