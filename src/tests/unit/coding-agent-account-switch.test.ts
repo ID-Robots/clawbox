@@ -735,7 +735,9 @@ describe("a run on a coding machine (TASK-3655)", () => {
       "#!/usr/bin/env bash",
       'cred=""',
       'while IFS= read -r l; do [ -n "$l" ] || break; case "$l" in ANTHROPIC_API_KEY=*) cred="api_key:${l#ANTHROPIC_API_KEY=}:" ;; esac; done',
-      readFirstTurn(),
+      // Each spawn's first turn and argv, kept for the cases that read what the run was told.
+      `head -n 1 >> ${sq(path.join(base, "turns"))}`,
+      `printf '%s\\n' "$*" >> ${sq(path.join(base, "remote-args"))}`,
       `counter=${sq(path.join(base, "counter"))}`,
       'n=$(cat "$counter" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$counter"',
       `printf 'call %s cred=%s args=\\n' "$n" "$cred" >> ${sq(callsLog())}`,
@@ -777,6 +779,17 @@ describe("a run on a coding machine (TASK-3655)", () => {
     expect(run.status).toBe("completed");
     expect(run.anthropicAccount).toBe(personal.id);
     expect(calls().map((c) => c.cred)).toEqual([`api_key:${KEY_A}:`, `api_key:${KEY_B}:`]);
+  });
+
+  it("is never told the box's app styles brief: the kit is served by the box, not on the machine", async () => {
+    installRemote(["ok"]);
+    makeProject("site");
+    await pool.addApiKeyAccount({ label: "Work", key: KEY_A });
+    const started = await lib.startRun({ task: "build a small app", projectId: "site", source: "owner", provider: "anthropic", team, machine: MACHINE });
+    expect((await settled(started.id)).status).toBe("completed");
+    const told = fs.readFileSync(path.join(base, "remote-args"), "utf-8");
+    expect(told).toContain("THIS RUN IS ON A CODING MACHINE");
+    expect(told).not.toContain("/fonts/app-styles/");
   });
 
   it.each([

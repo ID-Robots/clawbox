@@ -16199,7 +16199,8 @@ function remoteRunArgs(runArgs: RunArgsOptions): string[] {
   const tail = runArgs.readOnly
     ? { allowed: [...READ_ONLY_TOOLS.split(","), ...READ_ONLY_GIT_RULES], disallowed: READ_ONLY_BASH_DENYLIST }
     : { allowed: ["Bash(*)", ...(effort === ULTRACODE_EFFORT ? [WORKFLOW_TOOL] : []), TMP_READ_RULE], disallowed: [...BASH_KILL_DENYLIST, ...(runArgs.run?.team ? TEAM_MERGE_DENYLIST : [])] };
-  const local = buildRunArgs({ ...runArgs, mcp: null, hookSettings: null, cpuBudget: null, lessonChannel: false, visual: false, allowRules: [] });
+  // No app styles brief either: it tells the run to fetch the kit from the box's own loopback.
+  const local = buildRunArgs({ ...runArgs, mcp: null, hookSettings: null, cpuBudget: null, lessonChannel: false, visual: false, appStyles: false, allowRules: [] });
   return remoteClaudeArgs(local, tail, REMOTE_RUN_BRIEF);
 }
 
