@@ -1682,6 +1682,18 @@ describe("the coding agent's shared copy of the ChatGPT sign-in (TASK-3850)", ()
     expect(readdirSync(codingDir)).toEqual(["auth.json"]);
   });
 
+  it("clears what a killed pass left beside the copy, and puts a moved-aside own login back", () => {
+    seedProfile(accessToken("acct-1"));
+    const gone = spawnSync("node", ["-e", ""]).pid; // a pass that is no longer running
+    writeFileSync(path.join(codingDir, `auth.json.${gone}.0badc0de.tmp`), JSON.stringify({ auth_mode: "chatgptAuthTokens", tokens: { access_token: "half-written" } }), { mode: 0o600 });
+    writeFileSync(path.join(codingDir, `auth.json.${gone}.c0ffee00.gone`), OWN_LOGIN, { mode: 0o600 });
+
+    runWithRoot();
+
+    expect(readdirSync(codingDir)).toEqual(["auth.json"]);
+    expect(readFileSync(codingAuth, "utf-8")).toBe(OWN_LOGIN);
+  });
+
   it("takes only its own copy away when the share is switched off (sign-out in Providers)", () => {
     seedProfile(accessToken("acct-1"));
     runWithRoot();

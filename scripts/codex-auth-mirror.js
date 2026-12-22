@@ -667,15 +667,51 @@ function removeSharedCopy() {
 }
 
 /**
+ * What a pass that was killed midway (the web server gives one 20 s) left
+ * beside the copy: a temp file, or a file it had moved aside to judge. Told by
+ * the pass's pid, which is no longer running. A moved-aside own login goes back
+ * where it was (and stays put when something else is there now); the rest goes.
+ */
+function sweepLeftovers() {
+  const dir = path.dirname(codingAuthPath);
+  const leftover = new RegExp(`^${path.basename(codingAuthPath).replace(".", "\\.")}\\.(\\d+)\\.[0-9a-f]{8}\\.(tmp|gone)$`);
+  let names = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const match = leftover.exec(name);
+    if (!match || Number(match[1]) === process.pid) continue;
+    try {
+      process.kill(Number(match[1]), 0);
+      continue; // that pass is still at work
+    } catch (error) {
+      if (error.code === "EPERM") continue;
+    }
+    const file = path.join(dir, name);
+    try {
+      if (match[2] === "gone" && !isSharedCopy(readJson(file))) fs.linkSync(file, codingAuthPath);
+      fs.rmSync(file, { force: true });
+    } catch {
+      // gone meanwhile, or an own login kept aside because something else is there now
+    }
+  }
+}
+
+/**
  * `accessToken` is the freshest one the gateway holds for this account — see
  * main(): core's, or a Codex app-server home that rotated ahead of a store
  * this script cannot write back to.
  */
 function syncCodingCopy(credential, accessToken) {
-  const config = readJson(path.join(clawboxRoot, "data", "config.json"));
+  const configPath = path.join(clawboxRoot, "data", "config.json");
+  const config = readJson(configPath);
   // No config, or no coding home yet (the web server makes it when the share
   // is switched on): nothing to decide here.
   if (!config || !fs.existsSync(path.dirname(codingAuthPath))) return;
+  sweepLeftovers();
   const exists = fs.existsSync(codingAuthPath);
   const existing = exists ? readJson(codingAuthPath) : null;
   if (exists && !isSharedCopy(existing)) return; // the owner's own login
@@ -717,11 +753,19 @@ function syncCodingCopy(credential, accessToken) {
       ),
       { mode: 0o600, flag: "wx" },
     );
+    // Asked again at the last moment: a sign-out in Providers, or the owner's
+    // own `codex login`, may have landed while this pass read the stores.
+    const intent = readJson(configPath);
+    if (!intent || intent[CODING_SHARED_KEY] !== true) return;
     // Replacing our own copy is a rename, so a run re-reading it on a 401 sees
     // the old file or the new one, never half of one. Creating is a link,
     // which fails rather than overwrite an own login that landed meanwhile.
-    if (exists) fs.renameSync(temp, codingAuthPath);
-    else fs.linkSync(temp, codingAuthPath);
+    if (exists) {
+      if (!isSharedCopy(readJson(codingAuthPath))) return;
+      fs.renameSync(temp, codingAuthPath);
+    } else {
+      fs.linkSync(temp, codingAuthPath);
+    }
     log(`Codex auth.json ${exists ? "refreshed" : "created"} (access token only): ${codingAuthPath}`);
   } catch (error) {
     if (error.code !== "EEXIST") {
