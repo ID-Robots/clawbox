@@ -92,7 +92,7 @@ const CARD_CSS = `
   .chat-progress-spinner { animation: none; }
   .chat-progress-indeterminate { animation: none; transform: translateX(75%); }
 }
-.chat-progress-body a:focus-visible, .chat-progress-toggle:focus-visible, .chat-progress-action:focus-visible { outline: 2px solid ${CORAL}; outline-offset: 2px; }
+.chat-progress-body a:focus-visible, .chat-progress-toggle:focus-visible, .chat-progress-action:focus-visible { outline: 2px solid var(--chat-focus); outline-offset: 2px; }
 .chat-progress-toggle { container: chat-progress / inline-size; }
 .chat-progress-actions { display: flex; align-items: center; gap: 2px; padding-right: 6px; flex-shrink: 0; }
 .chat-progress-action { width: 28px; height: 28px; padding: 0; border: none; border-radius: 8px; background: none; color: ${MUTED_FG}; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; transition: background 0.15s, color 0.15s; }
@@ -444,9 +444,11 @@ export function ChatProgressCard({
                 key={index}
                 style={{
                   flex: 1, height: 3, borderRadius: 2,
+                  // Waiting is decided per step, as the plan list below decides it.
                   background: step.status === "completed" ? "var(--chat-ok)"
-                    : step.status !== "in_progress" ? "var(--chat-fill-3)"
-                      : blocked > 0 ? "var(--chat-wait)" : stale ? "var(--chat-ink-4)" : CORAL,
+                    : progressStepWaitingFor(step) !== null || (step.status === "in_progress" && noteWaiting) ? "var(--chat-wait)"
+                      : step.status !== "in_progress" ? "var(--chat-fill-3)"
+                        : stale ? "var(--chat-ink-4)" : CORAL,
                 }}
               />
             ))}

@@ -124,6 +124,16 @@ describe("ChatProgressCard — what it draws", () => {
     expect(steps.filter((li) => li.getAttribute("aria-current") === "step")).toHaveLength(1);
   });
 
+  it("colours the step that waits for the owner on the track, not the one in progress", async () => {
+    await renderCard(card({ steps: [
+      { step: "Inspect the failing route", status: "completed" },
+      { step: "Download files", status: "in_progress" },
+      { step: "Waiting for you: approve deployment", status: "pending" },
+    ] }));
+    const segments = Array.from(screen.getByTestId("chat-progress-card-track").children) as HTMLElement[];
+    expect(segments.map((s) => s.style.background)).toEqual(["var(--chat-ok)", "var(--chat-accent)", "var(--chat-wait)"]);
+  });
+
   it("speaks the owner's language", async () => {
     await renderCard(card(), "de");
     // English is the first catalogue loaded; the saved locale lands a moment later.

@@ -332,6 +332,7 @@ export interface AgentStartingRetryOptions {
    * For a `chat.send`: resolves on the next hello. Given, a call refused because
    * the gateway is going down waits for that and is asked once more, and so is
    * one whose socket closed before the answer when `resendLost` allows it.
+   * `resendLost: false` (a command) is not asked again either way.
    */
   reconnected?: (signal?: AbortSignal) => Promise<void>;
   resendLost?: boolean;
@@ -367,7 +368,9 @@ export async function retryWhileAgentStarting<T>(
       return await attempt();
     } catch (err) {
       if (opts.signal?.aborted) throw abortError();
-      if (opts.reconnected && (isGatewayRestartingRefusal(err) || (opts.resendLost && isConnectionLost(err)))) {
+      // Nor a command after a restart refusal: on a shared box the relay may
+      // already have run the reset a typed `/new …` starts with.
+      if (opts.reconnected && ((opts.resendLost !== false && isGatewayRestartingRefusal(err)) || (opts.resendLost && isConnectionLost(err)))) {
         opts.onWaiting?.({ attempt: attempts, delayMs: 0 });
         await opts.reconnected(opts.signal);
         started = now();

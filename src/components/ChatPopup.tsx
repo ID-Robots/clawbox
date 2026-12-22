@@ -4407,7 +4407,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // back-off: asked here, because the updater runs at the next render.
       if (opts?.change) {
         const shown = messagesRef.current
-        opts.change.moved = mergeRestoredTranscript(shown, chatMsgs, { keepFailureNotes: true }) !== shown
+        opts.change.moved = mergeRestoredTranscript(shown, chatMsgs, { keepFailureNotes: true, keepUnconfirmedReplies: true }) !== shown
       }
       // Preserve any optimistic user turns appended after this load was
       // dispatched but before chat.history responded — they haven't reached
@@ -4418,7 +4418,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // A failed turn's line is kept across the read: the box's own record of
       // the failure restores it when the box stored one, and nothing else
       // would put it back when it did not.
-      setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, { keepFailureNotes: true }))
+      setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, { keepFailureNotes: true, keepUnconfirmedReplies: true }))
       // The turn ended while this chat was cut off, and the event that says so
       // went by unheard. Left alone the chat works on it for ever, and
       // everything sent after it waits in the queue.
@@ -4426,7 +4426,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         const kept = dropUnfinishedDirective(streamingRef.current)
         const keptShown = Boolean(kept.trim()) && !isSentinel(streamingEmailRefsText(kept))
         setMessages(prev => withMissedTurnEnd<ChatMessage>(prev,
-          keptShown ? { role: 'assistant', text: kept, timestamp: Date.now() } : null,
+          // Flagged as the full-page chat flags it: the box may not hold this
+          // partial, and the next read would take it off the screen.
+          keptShown ? { role: 'assistant', text: kept, timestamp: Date.now(), unconfirmed: true } : null,
           endedRunNote(runAtCall), restartedRunsRef.current.has(runAtCall)))
         applyStreaming('')
         clearToolCalls()

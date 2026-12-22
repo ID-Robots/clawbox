@@ -98,7 +98,7 @@ const SURFACES = [
   { name: "the full page", mount: () => render(<ChatApp />), working: () => screen.queryByTitle("chat.stop") },
 ];
 
-describe.each(SURFACES)("a dropped connection in $name", ({ mount, working }) => {
+describe.each(SURFACES)("a dropped connection in $name", ({ name, mount, working }) => {
   beforeEach(() => {
     sockets.length = 0;
     sent.length = 0;
@@ -244,6 +244,30 @@ describe.each(SURFACES)("a dropped connection in $name", ({ mount, working }) =>
     history = [...history, { role: "user", content: [{ type: "text", text: "And again" }], timestamp: 4_000, idempotencyKey: `${runId}:user` }];
     act(() => { live().drop(); });
     await screen.findByText(/No reply came back for this message/, {}, { timeout: 3_000 });
+    await waitFor(() => expect(working()).toBeNull());
+  });
+
+  it("keeps a recovered partial reply on screen across the next history read", async () => {
+    await cutOffMidTurn("Half an ans");
+    atRest = true;
+    await screen.findByText("Half an ans", {}, { timeout: 3_000 });
+    await waitFor(() => expect(working()).toBeNull());
+    // The box never stored it: another read must not take it away.
+    const reads = sent.filter((f) => f.method === "chat.history").length;
+    act(() => { live().drop(); });
+    await waitFor(() => expect(sent.filter((f) => f.method === "chat.history").length).toBeGreaterThan(reads), { timeout: 3_000 });
+    await act(async () => { await new Promise((r) => setTimeout(r, 100)); });
+    expect(screen.getByText("Half an ans")).toBeTruthy();
+  });
+
+  // The full page lifts `MEDIA:` lines out of a kept reply; the mascot chat
+  // stores the raw text and its render lifts them.
+  it.runIf(name === "the full page")("keeps the voice clip and the file of a recovered reply, even one with no words", async () => {
+    await cutOffMidTurn("MEDIA:/w/clip.mp3\nMEDIA:/w/report.pdf\n");
+    atRest = true;
+    await screen.findByTestId("chat-file-card", {}, { timeout: 3_000 });
+    expect(screen.getByTestId("spoken-reply-player")).toBeTruthy();
+    expect(screen.queryByText(/No reply came back/)).toBeNull();
     await waitFor(() => expect(working()).toBeNull());
   });
 

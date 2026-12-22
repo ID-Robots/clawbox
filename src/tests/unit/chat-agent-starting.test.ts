@@ -304,6 +304,15 @@ describe("retryWhileAgentStarting, a send refused by a gateway going down", () =
     expect(once).toHaveBeenCalledTimes(1);
   });
 
+  it("does not repeat a command the gateway refused as restarting", async () => {
+    const reconnected = vi.fn(async () => {});
+    const refusal = draining();
+    const attempt = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValue("ok");
+    await expect(retryWhileAgentStarting(attempt, { reconnected, resendLost: false })).rejects.toBe(refusal);
+    expect(attempt).toHaveBeenCalledTimes(1);
+    expect(reconnected).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["another UNAVAILABLE", gatewayFrameError({ code: "UNAVAILABLE", retryable: true, message: "chat.send unavailable during gateway suspension", details: { reason: "gateway-suspending" } })],
     ["the same words under another code", gatewayFrameError({ code: "INVALID_REQUEST", message: "Gateway is restarting; retry after reconnecting" })],

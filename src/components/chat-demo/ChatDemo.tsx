@@ -53,7 +53,8 @@ export default function ChatDemo() {
     setHost("");
     setPaused(false);
     if (from === "list") setEverything(false);
-    window.history.replaceState(null, "", `?scene=${next.id}`);
+    // The whole view, so a shared or reloaded link shows what the reviewer saw.
+    window.history.replaceState(null, "", `?${new URLSearchParams({ scene: next.id, harness: next.harness ?? wanted.harness, theme: wanted.theme, surface, locale: wanted.locale })}`);
   }, []);
 
   // The address names the scene, so a finding can be linked.

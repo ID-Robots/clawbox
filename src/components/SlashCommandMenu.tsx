@@ -5,6 +5,7 @@ import type { RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { SlashCommand } from '@/lib/chat-slash-commands'
 import { SLASH_MENU_ATTRIBUTE } from '@/lib/use-slash-commands'
+import { visibleArea } from '@/lib/use-visible-area'
 
 /**
  * The composer's slash-command popover — one component, both chat surfaces.
@@ -90,8 +91,11 @@ export default function SlashCommandMenu({
       const rect = anchor.getBoundingClientRect()
       const width = Math.max(200, Math.min(rect.width, window.innerWidth - MARGIN * 2))
       const left = Math.max(MARGIN, Math.min(rect.left, window.innerWidth - width - MARGIN))
-      const spaceAbove = rect.top - MARGIN - GAP
-      const spaceBelow = window.innerHeight - rect.bottom - MARGIN - GAP
+      // Measured against what is seen: with the keyboard up, `innerHeight`
+      // still counts the part it covers, and the menu opened below, under it.
+      const seen = window.visualViewport ? visibleArea(window.visualViewport, window.innerHeight, 0) : null
+      const spaceAbove = rect.top - (seen?.top ?? 0) - MARGIN - GAP
+      const spaceBelow = (seen?.bottom ?? window.innerHeight) - rect.bottom - MARGIN - GAP
       // A composer sits at the BOTTOM of a chat, so the menu opens UPWARD —
       // over the transcript, which is the room there is — whenever there is
       // more of it above than below. Measured on the box first: the

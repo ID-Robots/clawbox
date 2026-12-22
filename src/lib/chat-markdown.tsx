@@ -678,6 +678,29 @@ function parseBlocks(text: string, detailsLabel: string, embeds: boolean, stream
       continue;
     }
 
+    // Before the embed and the disclosure: a quoted `<details>` is folded
+    // inside the quote, by the parse of its body.
+    if (QUOTE_RE.test(line)) {
+      flushPara();
+      const body: string[] = [];
+      // The depth limit is for quotes only: a quoted code block keeps every
+      // `> ` of its lines, which are code, not further quotes.
+      let fenced: string | undefined;
+      while (i < lines.length && QUOTE_RE.test(lines[i])) {
+        const inner = QUOTE_RE.exec(lines[i++])?.[1] ?? "";
+        if (fenced) {
+          body.push(inner);
+          if (closesFence(inner, fenced)) fenced = undefined;
+          continue;
+        }
+        fenced = FENCE_RE.exec(inner)?.[1];
+        body.push(fenced ? inner : inner.replace(QUOTE_EXCESS_RE, "$1"));
+      }
+      i--;
+      blocks.push({ kind: "quote", body: body.join("\n") });
+      continue;
+    }
+
     // `[embed … /]` is its own block, wherever on the line it starts and
     // however many lines its attributes run over. A `<details>` that opens
     // earlier on the line keeps it: its body comes back through here.
@@ -750,15 +773,6 @@ function parseBlocks(text: string, detailsLabel: string, embeds: boolean, stream
 
     if (!line.trim()) {
       flushPara();
-      continue;
-    }
-
-    if (QUOTE_RE.test(line)) {
-      flushPara();
-      const body: string[] = [];
-      while (i < lines.length && QUOTE_RE.test(lines[i])) body.push((QUOTE_RE.exec(lines[i++])?.[1] ?? "").replace(QUOTE_EXCESS_RE, "$1"));
-      i--;
-      blocks.push({ kind: "quote", body: body.join("\n") });
       continue;
     }
 

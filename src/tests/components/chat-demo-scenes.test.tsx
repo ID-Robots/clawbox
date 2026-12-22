@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@/tests/helpers/test-utils";
+import ChatDemo from "@/components/chat-demo/ChatDemo";
+import type { Director } from "@/lib/chat-demo/director";
 import { ALL_SCENES, sceneById, sceneFits } from "@/lib/chat-demo/scenes";
 
 /** Every event the chat can show (docs/design/chat.md, "Every event"). A new one gets a scene, and a line here. */
@@ -32,5 +35,29 @@ describe("the chat demo's scenes", () => {
     expect(sceneFits(sceneById("approval"), { harness: "hermes", surface: "popup" })).toBe(false);
     expect(sceneFits(sceneById("approval"), { harness: "openclaw", surface: "page" })).toBe(false);
     expect(sceneById("no such scene").id).toBe("empty");
+  });
+});
+
+describe("a question scene", () => {
+  it.each(["ask-user-many", "ask-user-lapsed", "clarify-expired"])("%s ends the turn it started", async (id) => {
+    const turn = { ended: false, finish() { this.ended = true; }, fail() { this.ended = true; }, stop() { this.ended = true; }, status() {}, say() {}, clarify() {}, clarifyExpire() {} };
+    const idle = async () => {};
+    const s = { held: null, box: { ask: () => "q1", closeQuestion() {} }, ask: async () => turn, sleep: idle, real: idle, shot: idle, press: idle, answer: async (t: typeof turn) => t.finish() } as unknown as Director;
+    for (const step of sceneById(id).steps) await step.run(s);
+    expect(turn.ended).toBe(true);
+  });
+});
+
+describe("the review console's address", () => {
+  it("keeps the whole view, not only the scene", () => {
+    window.history.replaceState(null, "", "/chat-demo");
+    Element.prototype.scrollIntoView ??= () => {};
+    render(<ChatDemo />);
+    fireEvent.click(screen.getByRole("button", { name: "Light" }));
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get("theme")).toBe("light");
+    expect(params.get("harness")).toBe("openclaw");
+    expect(params.get("surface")).toBe("popup");
+    expect(params.get("locale")).toBe("en");
   });
 });

@@ -30,6 +30,25 @@ describe("the chat's appearance", () => {
     expect(document.documentElement.dataset.chatTheme).toBeUndefined();
     expect(parseChatTheme("sepia")).toBe("dark");
   });
+
+  it("stops listening to the device's setting when the last chat goes", () => {
+    // A new query object per call, as a browser hands out.
+    const queries: Array<{ addEventListener: ReturnType<typeof vi.fn>; removeEventListener: ReturnType<typeof vi.fn> }> = [];
+    vi.stubGlobal("matchMedia", vi.fn(() => {
+      const q = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+      queries.push(q);
+      return q;
+    }));
+    try {
+      const { unmount } = renderHook(() => useChatTheme());
+      const added = queries.find((q) => q.addEventListener.mock.calls.length > 0);
+      expect(added).toBeDefined();
+      unmount();
+      expect(added!.removeEventListener).toHaveBeenCalledWith("change", added!.addEventListener.mock.calls[0][1]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("an empty chat", () => {
@@ -85,6 +104,19 @@ describe("a quote", () => {
     expect(quote?.querySelector("strong")?.textContent).toBe("40");
     cleanup();
     expect(render(<div>{renderText(">500 kB is too much")}</div>).container.querySelector("blockquote")).toBeNull();
+  });
+
+  it("folds a quoted disclosure inside the quote", () => {
+    const { container } = render(<div>{renderText("> <details><summary>Note</summary>Body</details>", undefined, "Details")}</div>);
+    const quote = container.querySelector("blockquote");
+    expect(quote?.querySelector('[data-testid="chat-markdown-details-toggle"]')?.textContent).toContain("Note");
+    expect(container.textContent).not.toContain(">");
+  });
+
+  it("keeps every marker of a quoted code line", () => {
+    const code = "> ".repeat(11) + "x";
+    const { container } = render(<div>{renderText(["> ```", `> ${code}`, "> ```"].join("\n"))}</div>);
+    expect(container.querySelector("blockquote pre, blockquote code")?.textContent).toContain(code);
   });
 });
 
