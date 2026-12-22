@@ -11479,8 +11479,9 @@ async function maybeOpenPullRequest(finished: CodingRun, ended: "stop" | "pause"
     // The review's verdict gates the merge as well as the checks: they answer
     // different questions, and a green suite over a review that failed is not
     // consent to merge. A review that was due and could not start is no
-    // verdict either. Written on the record — see PrState.reviewOk.
-    const reviewOk = finished.reviewOf !== null ? finished.status === "completed" : review !== "refused";
+    // verdict either, nor one whose output was passed over unread after a
+    // restart (CodingRun.outputUnread). Written on the record — see PrState.reviewOk.
+    const reviewOk = finished.reviewOf !== null ? finished.status === "completed" && finished.outputUnread !== true : review !== "refused";
     await beginPullRequestWatch(origin, { number, url, branch: prBranch, base, foundBy, reviewOk });
   } catch (err) {
     console.error(`[coding-agent] pull request for ${finished.id} not opened:`, err instanceof Error ? err.message : err);
@@ -11736,7 +11737,7 @@ async function adoptRunPullRequest(
     foundBy: "adopted",
     // The same verdict the opening path records, from the same two facts: the
     // review pass either ran over this chain and completed, or was never due.
-    reviewOk: finished.reviewOf !== null ? finished.status === "completed" : review !== "refused",
+    reviewOk: finished.reviewOf !== null ? finished.status === "completed" && finished.outputUnread !== true : review !== "refused",
   });
 }
 

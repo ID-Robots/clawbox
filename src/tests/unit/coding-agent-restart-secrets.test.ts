@@ -244,8 +244,8 @@ async function kept(id: string): Promise<string> {
  * unread; the next server can, and reads on from after that gap, where the
  * run printed `after` and ended. Answers the run settled.
  */
-async function readOnAfterGap(id: string, after: unknown[]): Promise<Run> {
-  const left = await leftOnDisk(id, (r) => r.status === "running" && r.sessionId === "sess-builder" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+async function readOnAfterGap(id: string, after: unknown[], turn = 1): Promise<Run> {
+  const left = await leftOnDisk(id, (r) => r.status === "running" && r.sessionId === "sess-builder" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === turn);
   await restart({ runs: left.runs, secrets: "not json" }, id);
   expect(lib.getRun(id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
   const unread = stream([
@@ -577,6 +577,36 @@ describe("a web server restart under a live builder", () => {
     // ...and its pull request holds the pass as due and not run: no verdict, never a pass to merge on.
     expect(done.pr?.number).toBe(7);
     expect(done.pr?.reviewOk).toBe(false);
+  });
+
+  it("opens its pull request as not reviewed when the review pass's own output was passed over: a pass read on to its success after the gap is no verdict", async () => {
+    await withSecrets(false);
+    writeConfig({ coding_agent_inject_secrets: true, coding_agent_review_pass: true, coding_agent_auto_pr: true });
+    commit.sha = "abc1234";
+    // Turn 1, the builder, writes a file, so a review pass is due; turn 2, the pass, says its session and waits.
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([
+      init("sess-builder"),
+      { type: "assistant", message: { content: [{ type: "tool_use", id: "w-1", name: "Write", input: { file_path: path.join(root, "data", "code-projects", "site", "index.html") } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "w-1", content: "ok" }] } },
+      result("Done."),
+    ]));
+    hold("builder", 2);
+    const wait = fs.readFileSync(path.join(base, "builder-2.sh"), "utf-8");
+    fs.writeFileSync(path.join(base, "builder-2.sh"), `printf '%s\\n' '${JSON.stringify(init("sess-builder"))}'\n${wait}`);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    let passId = "";
+    await vi.waitFor(() => {
+      passId = lib.listRuns().find((r) => r.reviewOf === started.id)?.id ?? "";
+      expect(passId).not.toBe("");
+    }, { timeout: 20_000, interval: 20 });
+
+    const pass = await readOnAfterGap(passId, [result("Reviewed: nothing to change.")], 2);
+
+    expect(pass.status).toBe("completed");
+    expect(pass.outputUnread).toBe(true);
+    const origin = lib.getRun(started.id);
+    expect(origin?.pr?.number).toBe(7);
+    expect(origin?.pr?.reviewOk).toBe(false);
   });
 
   it("fails closed for a record with no scopes on it (from before they were kept) whose project entry was removed since: the box's entry of that name never stands in", async () => {
