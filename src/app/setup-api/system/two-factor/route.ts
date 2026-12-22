@@ -105,10 +105,16 @@ export async function POST(request: Request) {
   } catch {
     return json({ error: "Invalid JSON" }, 400);
   }
+  // The verb is drawn from the allow-list, not compared against the body: each
+  // arm below proves the password or a code itself, and an unknown verb is
+  // refused before any of them runs (CodeQL js/user-controlled-bypass).
+  const ACTIONS = ["begin", "enable", "disable"] as const;
+  const verb = ACTIONS.find((candidate) => candidate === body.action);
+  if (!verb) return json({ error: "Unknown action" }, 400);
   const password = typeof body.password === "string" ? body.password : "";
   const code = typeof body.code === "string" ? body.code.trim() : "";
 
-  if (body.action === "begin") {
+  if (verb === "begin") {
     const read = await readTwoFactor();
     if (read.state === "unreadable") return unreadableResponse();
     if (read.state === "on") return json({ error: "Two-factor sign-in is already on.", code: "already_on" }, 409);
@@ -118,7 +124,7 @@ export async function POST(request: Request) {
     return json(beginSetup(owner));
   }
 
-  if (body.action === "enable") {
+  if (verb === "enable") {
     // The caller's own claims, read while they still verify (before the bump
     // below): the re-issued cookie keeps a paired phone's device and the
     // expiry this session already had.
@@ -175,7 +181,7 @@ export async function POST(request: Request) {
     return res;
   }
 
-  if (body.action === "disable") {
+  if (verb === "disable") {
     if (!password || !code) {
       await padResponseTime(startedAt);
       return json({ error: "Password and code are required", code: "missing" }, 400);

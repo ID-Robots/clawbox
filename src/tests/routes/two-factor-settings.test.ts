@@ -88,6 +88,16 @@ describe("/setup-api/system/two-factor", () => {
     expect(fs.existsSync(FILE)).toBe(false);
   });
 
+  it("refuses an unknown action before any password check", async () => {
+    for (const action of ["Begin", "toggle", undefined, ["disable"]]) {
+      const res = await route.POST(req("POST", { action, password: "right", code: "123456" }));
+      expect(res.status).toBe(400);
+    }
+    expect(verifyPassword).not.toHaveBeenCalled();
+    expect(recordFailure).not.toHaveBeenCalled();
+    expect(fs.existsSync(FILE)).toBe(false);
+  });
+
   it("turns on after the password and one right code, ends the other sessions, keeps this one, and never shows the key again", async () => {
     expect(await (await route.GET(req("GET"))).json()).toEqual({ enabled: false, unreadable: false });
 
