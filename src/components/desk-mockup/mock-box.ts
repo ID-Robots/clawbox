@@ -8,6 +8,7 @@
  */
 
 import { TOAST_EVENT } from "@/components/ToastHost";
+import { CLAWBOX_AI_CHAT_MODEL } from "@/lib/clawbox-ai-models";
 
 export const SCENARIOS = ["calm", "busy", "attention"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
@@ -54,6 +55,13 @@ const APPS = {
   },
 };
 
+const CHAT_MODEL = {
+  activeOptionId: "sample", activeModel: CLAWBOX_AI_CHAT_MODEL, activeSource: "primary", activeLabel: "ClawBox AI",
+  options: [{ id: "sample", label: "ClawBox AI", model: CLAWBOX_AI_CHAT_MODEL, provider: "clawai", available: true, settingsSection: "ai", isLocal: false }],
+  primary: { available: true, label: "ClawBox AI", model: CLAWBOX_AI_CHAT_MODEL },
+  local: { available: false, label: null, model: null },
+};
+
 export function mockToast(message: string): void {
   window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message } }));
 }
@@ -76,6 +84,7 @@ function boxFor(scenario: Scenario) {
     : attention
       ? [{ id: "run-sample-9", ts: now, type: "coding_agent", runId: "run-sample-9", status: "failed", projectId: "pantry-list", message: "" }]
       : [];
+  let chatOpened = false;
   let desktop: unknown = busy
     ? {
       v: 1, savedAt: now, focusedId: "files-mock", viewport: { width: 1440, height: 860 },
@@ -181,6 +190,11 @@ function boxFor(scenario: Scenario) {
         return json({ links: Object.values(links), stableAddress: true });
       }
       case "/setup-api/clawkeep/memory/search": return json({ results: [] });
+      // The chat is not part of the mockup, but its icon and the mascot open it, and it needs a model list to draw at all.
+      case "/setup-api/chat/model":
+        if (!chatOpened) { chatOpened = true; mockToast("Mockup: the chat is not part of this one, so it stays on Connecting."); }
+        return json(CHAT_MODEL);
+      case "/setup-api/gateway/ws-config": return json({ wsUrl: "ws://mockup.invalid", token: "", model: CLAWBOX_AI_CHAT_MODEL });
       case "/setup-api/pets": return json({ supported: true, placeholder: "crab", active: null, pets: [] });
       default: return json({});
     }
@@ -244,6 +258,27 @@ declare global {
   }
 }
 
+const PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420"><path fill="#bfe0f2" d="M0 0h640v420H0z"/><circle cx="520" cy="90" r="46" fill="#ffd25e"/><path fill="#5fa777" d="M0 270q160-90 330-20t310-40v210H0z"/><path fill="#2f7a55" d="M0 340q200-70 380-10t260-20v110H0z"/></svg>')}`;
+
+/** Files opens and downloads by address, not by fetch: those get sample content here too. */
+function mockFileAddresses(): void {
+  const page = URL.createObjectURL(new Blob(["<p style='font:16px sans-serif;margin:40px'>Sample document"], { type: "text/html" }));
+  const sample = (el: Element, value: string) => (!value.startsWith("/setup-api/files/") ? value : el instanceof HTMLImageElement ? PICTURE : page);
+  const set = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = function (name: string, value: string) {
+    if (name === "src" && this instanceof HTMLMediaElement) return; // an empty player
+    set.call(this, name, name === "src" ? sample(this, String(value)) : value);
+  };
+  // React sets a picture's address a second time, as a property, once it is on the page.
+  const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+  if (src?.set) Object.defineProperty(HTMLImageElement.prototype, "src", { ...src, set(value: string) { src.set?.call(this, sample(this as Element, String(value))); } });
+  const click = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () {
+    if (this.download) mockToast(`Mockup: this downloads ${this.download}.`);
+    else click.call(this);
+  };
+}
+
 /** Put the pretend box in front of the page. Before anything of the desktop loads. */
 export function installMockBox(scenario: Scenario): void {
   for (const key of Object.keys(localStorage)) if (key.startsWith("clawbox")) localStorage.removeItem(key);
@@ -273,4 +308,5 @@ export function installMockBox(scenario: Scenario): void {
   window.EventSource = MockEventSource as unknown as typeof EventSource;
   window.open = (url) => { mockToast(`Mockup: this opens ${String(url ?? "a page")} in a new tab.`); return null; };
   navigator.sendBeacon = () => true;
+  mockFileAddresses();
 }

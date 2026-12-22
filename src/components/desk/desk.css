@@ -91,7 +91,7 @@ html[data-desk="keycap"][data-desk-theme="light"] :is([data-desk-part="tile"], [
   box-shadow: 0 1px 0 #fff inset, 0 0 0 1px #b6bdc6, 0 4px 0 #a2abb5, 0 9px 14px -5px rgba(26, 36, 50, 0.45) !important;
 }
 html[data-desk="keycap"] button:hover > [data-desk-part^="tile"], html[data-desk="keycap"] button:focus-visible > [data-desk-part^="tile"] { background: linear-gradient(#48505b, #323942) !important; }
-html[data-desk="keycap"][data-desk-theme="light"] button:hover > [data-desk-part^="tile"] { background: linear-gradient(#ffffff, #f3f5f7) !important; }
+html[data-desk="keycap"][data-desk-theme="light"] button:is(:hover, :focus-visible) > [data-desk-part^="tile"] { background: linear-gradient(#ffffff, #f3f5f7) !important; }
 /* The key goes down under the finger. */
 html[data-desk="keycap"] button:active [data-desk-part^="tile"] { translate: 0 1px; box-shadow: 0 1px 0 rgba(255, 255, 255, 0.12) inset, 0 0 0 1px #14181c, 0 1px 0 #0f1316 !important; }
 .desk-app-keycap .l { fill: var(--dk-ink); }
@@ -105,6 +105,7 @@ html[data-desk-theme="light"] .desk-app-keycap .x { fill: #f3f5f7; }
 .desk-app-cutout .paper2 { fill: #d5deeb; }
 html[data-desk-theme="light"] .desk-app-cutout .paper { fill: #cfdcf0; }
 html[data-desk-theme="light"] .desk-app-cutout .paper2 { fill: #aec1de; }
+html[data-desk="keycap"] [data-desk-part="tile-add"] [data-glyph] { color: var(--dk-inlay) !important; }
 html[data-desk="cutout"] [data-desk-part="tile"] { background: none !important; box-shadow: none !important; border-radius: 0 !important; }
 html[data-desk="cutout"] [data-desk-part="tile-own"] { box-shadow: none !important; border-radius: 0 !important; }
 html[data-desk="cutout"] [data-desk-part="tile-add"] { background: var(--dk-key) !important; border: 0 !important; box-shadow: none !important; border-radius: 0 !important; }
@@ -144,6 +145,8 @@ html[data-desk][data-desk-plain][data-desk-theme="light"] :is([data-desktop-icon
 
 /* ── Focus ──────────────────────────────────────────────────────────────── */
 html[data-desk] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"], [data-desk-part="shelf"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-window-controls]) button:focus-visible { outline: 2px solid var(--dk-accent); outline-offset: 1px; }
+/* Inside the tile: the launcher's scrolling page cuts off anything around it. */
+html[data-desk] [data-desk-part="launcher"] button:focus-visible { outline-offset: -2px; }
 html[data-desk] [data-desk-part="menu"]:focus { outline: none; }
 
 /* ── Text and fills the shell wears, in the direction's own ink ─────────── */
@@ -250,7 +253,8 @@ html[data-desk] [data-testid="shelf-tooltip"] { background: var(--dk-plate); col
 html[data-desk="cutout"] [data-testid="shelf-tooltip"] { background: var(--dk-key); color: var(--dk-on, #10203a); border: 0; border-radius: 0; font-weight: 600; }
 html[data-desk="drafting"] [data-testid="shelf-tooltip"] { border-radius: 0; font-size: 11.5px; }
 /* The phone's handle and its two buttons, at home. */
-html[data-desk] [data-phone-nav]:not([data-compact]) .bg-white\/70 { background: var(--dk-ink-2); }
+html[data-desk] [data-phone-nav] .bg-white\/70 { background: var(--dk-ink-2); }
+html[data-desk] .mobile-app-window { background: var(--dk-plate); }
 
 /* ── Power menu and launcher ────────────────────────────────────────────── */
 html[data-desk] [data-desk-part="tray"] { background: var(--dk-plate) !important; border: 1px solid var(--dk-edge) !important; border-radius: 14px; box-shadow: var(--dk-shadow); }
@@ -295,6 +299,7 @@ html[data-desk] [data-desk-part="launcher"] [class*="bg-white/25"] { background:
 html[data-desk="drafting"] [data-desk-part="window"] { border-radius: 0 !important; box-shadow: 0 0 0 1px var(--dk-edge) !important; }
 html[data-desk="cutout"] [data-desk-part="window"]:not([data-maximized]):not([data-snapped]) { border-radius: 4px 18px 0 0 !important; }
 html[data-desk="cutout"] [data-desk-part="window"] { box-shadow: 0 0 0 1px var(--dk-line) !important; }
+html[data-desk="cutout"] [data-desk-part="window"][data-active="true"]:not([data-maximized]):not([data-snapped]) { box-shadow: 0 0 0 1px var(--dk-line), var(--dk-shadow) !important; }
 html[data-desk="keycap"] [data-desk-part="window"]:not([data-maximized]):not([data-snapped]) { border-radius: 13px !important; }
 html[data-desk="keycap"] [data-desk-part="window"] { box-shadow: 0 0 0 1px var(--dk-edge), 0 3px 0 var(--dk-under), 0 22px 44px -14px rgba(0, 0, 0, 0.6) !important; }
 html[data-desk] [data-desk-part="titlebar"] { font-family: var(--dk-font); background: var(--dk-plate) !important; border-color: var(--dk-line) !important; border-radius: 0 !important; height: 38px; }
@@ -309,6 +314,9 @@ html[data-desk] [data-window-controls] button:hover { background: color-mix(in s
 html[data-desk="keycap"] [data-window-controls] button { background: linear-gradient(var(--dk-key), var(--dk-key-lo)); box-shadow: 0 0 0 1px var(--dk-edge), 0 2px 0 var(--dk-lip); height: 24px; }
 html[data-desk="keycap"] [data-window-controls] button:active { translate: 0 2px; box-shadow: 0 0 0 1px var(--dk-edge); }
 html[data-desk="cutout"] [data-window-controls] button { border-radius: 4px 9px 9px 9px; }
+/* What an app puts in its title bar (the Terminal's gear) wears the bar's ink. */
+html[data-desk] [data-window-titlebar-actions] [data-glyph] { color: var(--dk-ink-2); }
+html[data-desk] [data-window-titlebar-actions] button:hover { background: color-mix(in srgb, var(--dk-ink) 13%, transparent); }
 html[data-desk="drafting"] [data-window-controls] { gap: 0; margin-right: -8px; align-self: stretch; }
 html[data-desk="drafting"] [data-window-controls] button { border-radius: 0; width: 36px; height: 100%; border-left: 1px solid var(--dk-line); }
 html[data-desk="drafting"] [data-window-controls] button:hover { background: var(--dk-key); }
@@ -326,6 +334,12 @@ html[data-desk][data-desk-theme="light"] .desktop-notice-stack :is(.text-orange-
 html[data-desk][data-desk-theme="light"] .desktop-notice-stack .text-emerald-400 { color: #0a7a55; }
 html[data-desk][data-desk-theme="light"] .desktop-notice-stack :is(.text-red-300, .text-red-400) { color: #b81f1c; }
 html[data-desk][data-desk-theme="light"] .desktop-notice-stack :is([class~="bg-white/5"], [class~="bg-white/10"], [class*="hover:bg-white/"]:hover) { background: color-mix(in srgb, var(--dk-ink) 9%, transparent); }
+html[data-desk] .desktop-notice-stack :is(.text-white\/30, .text-white\/25, .text-white\/20) { color: var(--dk-ink-3); }
+html[data-desk][data-desk-theme="light"] .desktop-notice-stack [class*="border-white/"] { border-color: var(--dk-ink-3); }
+html[data-desk][data-desk-theme="light"] .desktop-notice-stack > [role="status"][class*="border-white/"] { border-color: var(--dk-edge); }
+/* The card's accent is inline and made for a dark card. */
+html[data-desk][data-desk-theme="light"] [data-testid="coding-agent-notice"] .w-9 [data-glyph] { filter: brightness(0.56) saturate(1.3); }
+html[data-desk][data-desk-theme="light"] .desktop-notice-stack [data-glyph="person_add"] { color: #0f6f9f !important; }
 html[data-desk] .desktop-notice-stack button[class*="bg-orange-500"] { background: #ff7a29; color: #1f1000; }
 html[data-desk] .desktop-notice-stack button[class*="bg-[#229ED9]"] { background: #0f6f9f; color: #ffffff; }
 
@@ -339,6 +353,8 @@ html[data-desk][data-desk-theme="light"] [data-desk-part="files"] { --coral-brig
 /* Whole class names (`~=`): a substring would also match the `hover:` ones. */
 html[data-desk][data-desk-theme="light"] [data-desk-part="files"] :is([class~="bg-white/[0.04]"], [class~="bg-white/[0.06]"], [class~="bg-white/[0.08]"]),
 html[data-desk][data-desk-theme="light"] [data-desk-part="files"] :is([class*="hover:bg-white/"]):hover { background: color-mix(in srgb, var(--dk-ink) 8%, transparent); }
+/* The type colours are the app's own, made for a dark window. */
+html[data-desk]:is([data-desk="keycap"], [data-desk="cutout"])[data-desk-theme="light"] [data-desk-part="files"] [role="option"] [data-glyph] { filter: brightness(0.8) saturate(1.1); }
 html[data-desk="drafting"] [data-desk-part="files"] [role="option"] .text-xs { font-size: 11px; letter-spacing: -0.02em; }
 html[data-desk="cutout"] [data-desk-part="files"] [role="option"] .text-xs { font-size: 11.5px; }
 html[data-desk="drafting"] [data-desk-part="files"] :is(button, [role="option"]) { border-radius: 0; }

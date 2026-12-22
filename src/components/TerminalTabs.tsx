@@ -405,7 +405,7 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
       onClick={() => setSettingsOpen((open) => !open)}
       className={`w-6 h-6 flex items-center justify-center rounded-full transition-colors cursor-pointer border-none bg-transparent ${chrome?.actions ? palette.controlHoverClass : buttonHover} ${settingsOpen ? (light ? "bg-black/[0.08]" : "bg-white/10") : ""}`}
     >
-      <span className={`material-symbols-rounded ${chrome?.actions ? palette.controlClass : glyph}`} style={{ fontSize: 16 }} aria-hidden="true">settings</span>
+      <DeskGlyph><span className={`material-symbols-rounded ${chrome?.actions ? palette.controlClass : glyph}`} style={{ fontSize: 16 }} aria-hidden="true">settings</span></DeskGlyph>
     </button>
   );
 
