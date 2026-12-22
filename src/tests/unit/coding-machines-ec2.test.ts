@@ -313,6 +313,27 @@ function foreign(over: Partial<FakeInstance> & { InstanceId: string }): FakeInst
 }
 
 describe("a launch", () => {
+  it("stamps each attempt when it is made — after the image lookup and a refused type — in its launch tag and its ledger row alike", async () => {
+    const sentAt: number[] = [];
+    aws.state.runFails["t3.large"] = "InsufficientInstanceCapacity";
+    aws.state.hook = async (op) => {
+      if (op === "RunInstances") sentAt.push(Date.now());
+      // The image lookup takes a while; so does AWS's no for the first type.
+      if (op === "DescribeImages" || op === "RunInstances") await new Promise((r) => setTimeout(r, 200));
+    };
+    expect((await ec2.ec2Acquire(MACHINE, "run-a")).ok).toBe(true);
+    const tags = ops("RunInstances").map((c) => Date.parse(((c.input.TagSpecifications as { Tags: { Key: string; Value: string }[] }[])[0].Tags.find((t) => t.Key === "clawbox-launched-at"))!.Value));
+    expect(tags).toHaveLength(2);
+    // Each within the moment before its own call, never from before the lookup or the first try.
+    for (const [i, tag] of tags.entries()) {
+      expect(tag).toBeLessThanOrEqual(sentAt[i]);
+      expect(sentAt[i] - tag).toBeLessThan(100);
+    }
+    const [row] = await budget.readCloudLedger();
+    expect(row.type).toBe("m7i.xlarge");
+    expect(row.startedAt).toBe(tags[1]);
+  });
+
   it("tags the instance in the launch call and pins the host key it hands cloud-init", async () => {
     // What the ledger had pinned at the moment ssh first ran.
     let pinnedAtSsh: string | null = null;

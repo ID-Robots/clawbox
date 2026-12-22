@@ -1013,7 +1013,7 @@ async function bringUp(s: Session, machine: Ec2Machine, instanceId: string, host
   return refuse(failure ?? "ssh_timeout");
 }
 
-async function launch(s: Session, machine: Ec2Machine, now: number): Promise<{ ok: true; target: SshTarget; instanceId: string } | Ec2Refusal> {
+async function launch(s: Session, machine: Ec2Machine): Promise<{ ok: true; target: SshTarget; instanceId: string } | Ec2Refusal> {
   const prices = await cloudPrices();
   const priced = machine.instanceTypes.filter((t) => typeof prices.instanceHourEur[t] === "number");
   if (!priced.length) return refuse("unpriced_type");
@@ -1029,7 +1029,6 @@ async function launch(s: Session, machine: Ec2Machine, now: number): Promise<{ o
     console.warn(`[coding-machines] EC2 launch for ${machine.name} refused: ${UNSUPPORTED_NOTES[unsupported]}`);
     return refuse("aws_config");
   }
-  const launchedAt = new Date(now).toISOString();
   let last: Ec2Failure | null = null;
   for (const type of priced) {
     let id: string | undefined;
@@ -1043,11 +1042,14 @@ async function launch(s: Session, machine: Ec2Machine, now: number): Promise<{ o
         continue;
       }
       if (refused) return refuse(refused);
+      // When THIS attempt is made — after the image lookup and the wait for the
+      // turn — for its launch tag and its ledger row alike: never minutes early.
+      const at = Date.now();
       let instance: Instance | undefined;
       try {
         const res = await send<{ Instances?: Instance[] }>(
           s,
-          new s.sdk.RunInstancesCommand(launchInput(machine, type, s.boxId, launchedAt, rootDevice, { userData, clientToken: crypto.randomUUID(), templateVersion })),
+          new s.sdk.RunInstancesCommand(launchInput(machine, type, s.boxId, new Date(at).toISOString(), rootDevice, { userData, clientToken: crypto.randomUUID(), templateVersion })),
         );
         instance = res.Instances?.[0];
       } catch (err) {
@@ -1064,7 +1066,7 @@ async function launch(s: Session, machine: Ec2Machine, now: number): Promise<{ o
         continue;
       }
       try {
-        await ledgerStarted({ instanceId: id, machineId: machine.id, type, volumeGb: machine.volumeGb, hostKey: host.publicKey, at: now });
+        await ledgerStarted({ instanceId: id, machineId: machine.id, type, volumeGb: machine.volumeGb, hostKey: host.publicKey, at });
       } catch {
         // Not counted means not run: an instance the box cannot account for is ended now.
         await mutate(s, "terminate", id, machine.id).catch(() => false);
@@ -1158,7 +1160,7 @@ async function acquireNow(machine: Ec2Machine, holder: string): Promise<{ ok: tr
     // Its kept instance or nothing: a new one would not hold the work.
     if (!chosen && mine) return refuse("aws_failed");
     if (!chosen) {
-      const launched = await launch(s, machine, Date.now());
+      const launched = await launch(s, machine);
       if (!launched.ok) return launched;
       chosen = { target: launched.target, instanceId: launched.instanceId };
     }
