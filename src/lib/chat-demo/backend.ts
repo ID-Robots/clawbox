@@ -521,7 +521,7 @@ function hermesRow(row: DemoRow): Json {
   const pictures = media.filter((m) => /\.(?:png|jpe?g|webp)$/.test(m)).map(ref);
   const files = media.filter((m) => !/\.(?:png|jpe?g|webp|wav|mp3)$/.test(m)).map(ref);
   const attached = [...row.text.matchAll(/^\[Attached file: ([^\]]+)\]$/gm)].map((m) => m[1]).filter((m) => /\.(?:png|jpe?g|webp)$/.test(m)).map(ref);
-  return { ...row, text: row.text.replace(/^(?:MEDIA:.+|\[Attached file: [^\]]+\])$\n?/gm, "").trim(), images: [...pictures, ...attached, ...(row.images ?? [])], ...(files.length ? { files } : {}) };
+  return { ...row, text: row.text.replace(/^(?:MEDIA:.+|\[Attached file: [^\]]+\.(?:png|jpe?g|webp)\])$\n?/gm, "").replace(/^\[Attached file: (?:[^\]]*\/)?([^\]/]+)\]$/gm, "📎 $1").trim(), images: [...pictures, ...attached, ...(row.images ?? [])], ...(files.length ? { files } : {}) };
 }
 
 const DEMO_COMMANDS = [

@@ -2679,6 +2679,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           // announces from here. The role stays `textbox` on purpose — see the
           // note on the mascot chat's composer.
           aria-haspopup="listbox"
+          aria-label={t("chat.messagePlaceholder")}
           aria-controls={slash.open ? slash.listboxId : undefined}
           aria-activedescendant={slash.activeOptionId}
           aria-autocomplete="list"

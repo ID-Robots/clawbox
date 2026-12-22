@@ -49,12 +49,12 @@ function card(over: Partial<EmailBatchCardState> = {}): EmailBatchCardState {
  * the KEY. Asserting before that point passes against "chat.emailBatch.sendAll"
  * — which would let a card that never renders a count look correct.
  */
-async function mount(state: EmailBatchCardState, opts: { hermes?: boolean } = {}) {
+async function mount(state: EmailBatchCardState) {
   const onApprove = vi.fn();
   const onCancel = vi.fn();
   render(
     <I18nProvider>
-      <EmailBatchCard card={state} hermes={opts.hermes ?? true} onApprove={onApprove} onCancel={onCancel} />
+      <EmailBatchCard card={state} onApprove={onApprove} onCancel={onCancel} />
     </I18nProvider>,
   );
   await waitFor(
@@ -414,17 +414,13 @@ describe("reachable without a mouse", () => {
   });
 });
 
-describe("edition accent", () => {
-  it("wears Hermes green on a Hermes box", async () => {
-    await mount(card(), { hermes: true });
+describe("accent", () => {
+  // One chat, one accent, on either harness: the edition's green stood alone among coral cards.
+  it("is the chat's own primary button", async () => {
+    await mount(card());
     const button = await screen.findByTestId("chat-email-batch-approve");
-    expect(button.getAttribute("style")).toContain("rgb(18, 214, 164)");
-  });
-
-  it("wears OpenClaw coral otherwise", async () => {
-    await mount(card(), { hermes: false });
-    const button = await screen.findByTestId("chat-email-batch-approve");
-    expect(button.getAttribute("style")).toContain("--coral-bright");
+    expect(button).toHaveClass("chat-button");
+    expect(button).toHaveAttribute("data-kind", "primary");
   });
 });
 

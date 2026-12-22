@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
-import { accentFor } from "@/lib/edition-accent";
 
 // ── One consent for everything the agent wants to post ───────────────────────
 //
@@ -502,8 +501,6 @@ export interface EmailBatchApproval {
 
 export interface EmailBatchCardProps {
   card: EmailBatchCardState;
-  /** Hermes green, or OpenClaw coral. */
-  hermes: boolean;
   /** Send the ticked drafts. One call per gesture, whatever N is. */
   onApprove: (approval: EmailBatchApproval) => void | Promise<void>;
   /**
@@ -514,10 +511,9 @@ export interface EmailBatchCardProps {
   onCancel: (approval: EmailBatchApproval) => void | Promise<void>;
 }
 
-export function EmailBatchCard({ card, hermes, onApprove, onCancel }: EmailBatchCardProps) {
+export function EmailBatchCard({ card, onApprove, onCancel }: EmailBatchCardProps) {
   const { t } = useT();
   const idPrefix = useId();
-  const accent = accentFor(hermes);
   const { batchId, drafts, status, outcomes, requestError } = card;
 
   // Which drafts this send will include. Everything, until the owner unticks
@@ -718,7 +714,6 @@ export function EmailBatchCard({ card, hermes, onApprove, onCancel }: EmailBatch
             included={!dropped.has(draft.id) && !outcomeById.has(draft.id)}
             locked={busy || settled || outcomeById.has(draft.id)}
             outcome={outcomeById.get(draft.id)}
-            accentSolid={accent.solid}
             onToggle={toggle}
             t={t}
           />
@@ -761,9 +756,6 @@ export function EmailBatchCard({ card, hermes, onApprove, onCancel }: EmailBatch
             }}
             className="chat-button"
             data-kind="primary"
-            // The edition's own accent (src/lib/edition-accent.ts): a consent is
-            // coloured by the box it is given on. Flat, so its label stays AA.
-            style={{ background: accent.solid, color: hermes ? accent.on : "var(--chat-on-accent)" }}
           >
             {sending
               ? t("chat.emailBatch.sending")
@@ -1005,7 +997,6 @@ interface EmailBatchRowProps {
   included: boolean;
   locked: boolean;
   outcome?: EmailBatchOutcome;
-  accentSolid: string;
   onToggle: (id: string) => void;
   t: (key: string, vars?: Record<string, string>) => string;
 }
@@ -1017,7 +1008,6 @@ function EmailBatchRow({
   included,
   locked,
   outcome,
-  accentSolid,
   onToggle,
   t,
 }: EmailBatchRowProps) {
@@ -1068,7 +1058,7 @@ function EmailBatchRow({
           disabled={locked}
           aria-disabled={locked}
           onChange={() => onToggle(draft.id)}
-          style={{ marginTop: 2, width: 16, height: 16, accentColor: accentSolid }}
+          style={{ marginTop: 2, width: 16, height: 16, accentColor: "var(--chat-accent)" }}
         />
         <label htmlFor={checkId} style={{ flex: 1, minWidth: 0, cursor: locked ? "default" : "pointer" }}>
           <span style={{ display: "block", color: MUTED_FG, fontSize: 12.5, wordBreak: "break-word" }}>

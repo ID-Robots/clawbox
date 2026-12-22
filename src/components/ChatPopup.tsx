@@ -9401,7 +9401,6 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           <EmailBatchCard
             key={card.batchId}
             card={card}
-            hermes={harnessId === 'hermes'}
             onApprove={approveEmailBatch}
             onCancel={cancelEmailBatch}
           />
@@ -9847,6 +9846,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           // the attributes below carry the same three facts a combobox would:
           // a list exists, here it is, this row is current.
           aria-haspopup="listbox"
+          aria-label={t("chat.messagePlaceholder")}
           aria-controls={slash.open ? slash.listboxId : undefined}
           aria-activedescendant={slash.activeOptionId}
           aria-autocomplete="list"

@@ -374,12 +374,19 @@
 /* ── The shared pickers, inside a chat surface ──────────────────────────── */
 .chat-surface .chat-header-pills .header-dropdown-trigger { background: transparent; border-color: transparent; color: var(--chat-ink-2); border-radius: 9px; font-size: 12px; min-height: 30px; }
 .chat-surface .chat-header-pills .header-dropdown-trigger:hover:not(:disabled) { background: var(--chat-fill-2); border-color: transparent; color: var(--chat-ink); }
+.chat-surface .chat-voice-large--busy:disabled { background: var(--chat-accent-tint); color: var(--chat-accent-ink); opacity: 1; }
 .chat-surface .chat-header-pills .header-dropdown-trigger { padding: 5px 21px 5px 9px; }
 /* Three pickers name provider, model and effort: they take a line of their own before a name is cut. */
 .chat-surface:not([data-chat-mobile="true"]) .chat-composer-tail:has(.header-dropdown:nth-of-type(3)) { flex-basis: 380px; }
 .chat-surface .chat-header-pills .header-dropdown-trigger:focus-visible { outline-offset: -2px; }
 .chat-surface .header-dropdown-trigger-chevron { color: var(--chat-ink-3); }
-.header-dropdown-popover.chat-surface { background: var(--chat-raised-2); border-color: var(--chat-line-2); box-shadow: var(--chat-shadow-pop); }
+/* One accent in the chat, whichever assistant answers. */
+.chat-surface .header-dropdown,
+.header-dropdown-popover.chat-surface[data-agent] {
+  --dd-accent: var(--chat-accent); --dd-accent-soft: var(--chat-accent-wash); --dd-accent-strong: var(--chat-accent-tint);
+  --dd-accent-hot: var(--chat-accent-tint); --dd-accent-ring: var(--chat-focus);
+}
+.header-dropdown-popover.chat-surface:not(.header-dropdown-popover--field) { background: var(--chat-raised-2); border-color: var(--chat-line-2); box-shadow: var(--chat-shadow-pop); }
 .header-dropdown-popover.chat-surface .header-dropdown-option { color: var(--chat-ink); }
 .header-dropdown-popover.chat-surface .header-dropdown-option.is-unavailable { color: var(--chat-ink-2); }
 .header-dropdown-popover.chat-surface .header-dropdown-option-hint,

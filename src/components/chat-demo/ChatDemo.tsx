@@ -18,11 +18,11 @@ const LINGER_MS = 1600;
 interface Progress { at: number; total: number; label: string; state: "playing" | "paused" | "done"; }
 const START: Progress = { at: 0, total: 1, label: "", state: "playing" };
 
-function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (value: T) => void }) {
+function Choice<T extends string>({ label, value, options, off, onChange }: { label: string; value: T; options: [T, string][]; off?: (id: T) => boolean; onChange: (value: T) => void }) {
   return (
     <div className="demo-choice" role="group" aria-label={label}>
       {options.map(([id, name]) => (
-        <button key={id} type="button" aria-pressed={id === value} onClick={() => onChange(id)}>{name}</button>
+        <button key={id} type="button" aria-pressed={id === value} disabled={off?.(id)} title={off?.(id) ? "This event does not exist here" : undefined} onClick={() => onChange(id)}>{name}</button>
       ))}
     </div>
   );
@@ -104,7 +104,7 @@ export default function ChatDemo() {
         <header>
           <h1>Chat events</h1>
           <p>{ALL_SCENES.length} scenes. Scripted, invented, and nothing leaves this page.</p>
-          <button type="button" className="demo-primary" onClick={() => (everything ? setEverything(false) : everythingFrom(0))}>
+          <button type="button" className="demo-primary" onClick={() => { setNarrow(false); if (everything) setEverything(false); else everythingFrom(0); }}>
             {everything ? `Playing ${index + 1} of ${ALL_SCENES.length}. Stop after this one` : "Play everything"}
           </button>
         </header>
@@ -127,8 +127,8 @@ export default function ChatDemo() {
       <div className="demo-main">
         <div className="demo-bar">
           <button type="button" className="demo-list-toggle" aria-expanded={narrow} onClick={() => setNarrow((on) => !on)}>Scenes</button>
-          <Choice label="Assistant" value={view.harness} options={[["openclaw", "OpenClaw"], ["hermes", "Hermes"]]} onChange={(harness) => change({ harness })} />
-          <Choice label="Where" value={view.surface} options={[["popup", "Popup"], ["page", "Full page"], ["phone", "Phone"]]} onChange={(surface) => change({ surface })} />
+          <Choice label="Assistant" value={view.harness} options={[["openclaw", "OpenClaw"], ["hermes", "Hermes"]]} off={(id) => !!scene.harness && scene.harness !== id} onChange={(harness) => change({ harness })} />
+          <Choice label="Where" value={view.surface} options={[["popup", "Popup"], ["page", "Full page"], ["phone", "Phone"]]} off={(id) => !!scene.surfaces && !scene.surfaces.includes(id)} onChange={(surface) => change({ surface })} />
           <Choice label="Appearance" value={view.theme} options={[["dark", "Dark"], ["light", "Light"]]} onChange={(theme) => change({ theme })} />
           <label className="demo-locale">Language
             <select value={view.locale} onChange={(e) => change({ locale: e.target.value })}>

@@ -63,9 +63,10 @@ export default function VoiceSecureNotice({
       data-tunnel={staff ? "staff" : destination?.kind ?? "checking"}
       role="note"
       className="chat-strip"
+      style={{ flexWrap: "wrap" }}
     >
       <span className="material-symbols-rounded" aria-hidden>info</span>
-      <span style={{ flex: 1, whiteSpace: "normal" }}>{text}</span>
+      <span style={{ flex: "1 1 220px", minWidth: 0, whiteSpace: "normal" }}>{text}</span>
       {destination?.kind === "ready" && (
         <button
           type="button"

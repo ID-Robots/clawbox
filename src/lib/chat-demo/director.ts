@@ -67,8 +67,9 @@ export class Director {
   async play(): Promise<void> {
     try {
       for (const step of this.scene.steps) {
+        if (this.paused) this.report(this.at, step.label, "paused");
         await this.gate();
-        this.report(this.at, step.label, this.paused ? "paused" : "playing");
+        this.report(this.at, step.label, this.paused && !this.stepping ? "paused" : "playing");
         await step.run(this);
         this.at += 1;
         if (this.stepping) { this.stepping = false; this.paused = true; }

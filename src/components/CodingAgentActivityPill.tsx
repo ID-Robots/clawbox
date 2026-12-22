@@ -665,7 +665,7 @@ function CodingAgentActivityPill(
           {compact ? (
             <span
               data-testid="coding-agent-activity-summary"
-              style={{ display: "flex", alignItems: "center", gap: 6, flex: resultLine ? "1 1 0" : "1 0 auto", minWidth: 0, fontSize: 12.5, color: "var(--chat-ink-3)", whiteSpace: "nowrap" }}
+              style={{ display: "flex", alignItems: "center", gap: 6, flex: resultLine ? "1 1 0" : "1 0 auto", minWidth: 0, overflow: "hidden", fontSize: 12.5, color: "var(--chat-ink-3)", whiteSpace: "nowrap" }}
             >
               {/* The glyph and its colour already say how it ended; the words are
                   for whoever hears the card, and for a run with no result to show. */}
