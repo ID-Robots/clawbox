@@ -658,14 +658,14 @@ function CodingAgentActivityPill(
             // Compact, the title shares the line with the outcome — and
             // gives way to it: the reason is what the line is for.
             flex: compact ? "0 1 auto" : 1,
-            maxWidth: compact ? "42%" : undefined,
+            maxWidth: compact && resultLine ? "42%" : undefined,
           }}>
             {title}
           </span>
           {compact ? (
             <span
               data-testid="coding-agent-activity-summary"
-              style={{ display: "flex", alignItems: "center", gap: 6, flex: "1 1 0", minWidth: 0, fontSize: 12.5, color: "var(--chat-ink-3)", whiteSpace: "nowrap" }}
+              style={{ display: "flex", alignItems: "center", gap: 6, flex: resultLine ? "1 1 0" : "1 0 auto", minWidth: 0, fontSize: 12.5, color: "var(--chat-ink-3)", whiteSpace: "nowrap" }}
             >
               {/* The glyph and its colour already say how it ended; the words are
                   for whoever hears the card, and for a run with no result to show. */}

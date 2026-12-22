@@ -44,6 +44,22 @@ export function demoPicture(address: string): string | null {
   return address.includes("shelf") ? SHELF : HARBOUR;
 }
 
+let shelfPng: Promise<Blob> | null = null;
+/** The shelf as real PNG bytes: a picked file goes through the chat's own preview, which decodes it. */
+export function demoPicturePng(): Promise<Blob> {
+  return (shelfPng ??= new Promise<Blob>((resolve) => {
+    const image = new Image();
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 480; canvas.height = 360;
+      canvas.getContext("2d")?.drawImage(image, 0, 0, 480, 360);
+      canvas.toBlob((blob) => resolve(blob ?? new Blob(["demo"])), "image/png");
+    };
+    image.onerror = () => resolve(new Blob(["demo"]));
+    image.src = SHELF;
+  }));
+}
+
 /** A few seconds of soft, speech-shaped sound, so a player has a real clip and a real waveform. */
 export function demoVoiceClip(seconds = 5): Blob {
   const rate = 16_000;

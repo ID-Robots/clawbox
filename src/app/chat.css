@@ -33,6 +33,7 @@
   --chat-accent-wash: rgba(249, 115, 22, 0.09);
   --chat-accent-tint: rgba(249, 115, 22, 0.18);
   --chat-accent-edge: rgba(249, 115, 22, 0.36);
+  --chat-focus: #f97316;
   --chat-user: #2b1e17;
   --chat-user-ink: #fbeee4;
 
@@ -89,6 +90,7 @@
   --chat-accent-wash: rgba(249, 115, 22, 0.08);
   --chat-accent-tint: rgba(249, 115, 22, 0.16);
   --chat-accent-edge: rgba(214, 87, 8, 0.42);
+  --chat-focus: #c2500a;
   --chat-user: #fdeee2;
   --chat-user-ink: #3a1c0b;
 
@@ -127,7 +129,7 @@
 .chat-surface [role="tab"]:focus-visible,
 .chat-surface input:focus-visible,
 .chat-surface [role="tabpanel"]:focus-visible {
-  outline: 2px solid var(--chat-accent);
+  outline: 2px solid var(--chat-focus);
   outline-offset: 2px;
 }
 .chat-surface [role="tabpanel"]:focus-visible { outline-offset: -2px; }
@@ -190,7 +192,8 @@
   user-select: text; scrollbar-width: thin; scrollbar-color: var(--chat-line-2) transparent;
   overflow-wrap: break-word;
 }
-.chat-transcript > * { width: 100%; max-width: var(--chat-measure); margin-inline: auto; flex-shrink: 0; min-width: 0; box-sizing: border-box; }
+/* The measure holds for every card too, whatever width a card asks for itself. */
+.chat-transcript > * { width: 100%; max-width: var(--chat-measure) !important; margin-inline: auto; flex-shrink: 0; min-width: 0; box-sizing: border-box; }
 .chat-row { display: flex; }
 .chat-row[data-role="user"] { justify-content: flex-end; }
 .chat-row[data-role="user"]:not(:first-child) { margin-top: 14px; }
@@ -213,7 +216,7 @@
 .chat-served { margin-top: 8px; font-size: 11.5px; line-height: 1.35; color: var(--chat-ink-3); word-break: break-all; }
 
 /* Markdown inside an answer. */
-.chat-answer a, .chat-md-link { color: var(--chat-accent-ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--chat-accent-edge); }
+.chat-answer a, .chat-md-link { color: var(--chat-accent-ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--chat-accent-edge); overflow-wrap: anywhere; }
 .chat-answer a:hover { text-decoration-color: currentcolor; }
 .chat-answer a:is(.chat-icon-button, .spoken-reply-download) { color: var(--chat-ink-3); text-decoration: none; }
 .chat-answer a.chat-icon-button:hover { color: var(--chat-ink); }
@@ -222,8 +225,8 @@
 .chat-md-code { font-family: var(--f-mono); font-size: 0.88em; padding: 1px 5px; border-radius: 5px; background: var(--chat-fill-2); }
 .chat-md-pre { margin: 10px 0; padding: 12px 14px; border-radius: 11px; background: var(--chat-well); border: 1px solid var(--chat-line); color: var(--chat-ink); font-family: var(--f-mono); font-size: 12.5px; line-height: 1.55; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
 .chat-md-quote { padding: 1px 0 1px 14px; border-left: 2px solid var(--chat-line-2); color: var(--chat-ink-2); }
-.chat-md-table { width: 100%; border-collapse: collapse; font-size: 0.92em; line-height: 1.45; font-variant-numeric: tabular-nums; }
-.chat-md-table th { text-align: left; font-weight: 600; font-size: 0.9em; color: var(--chat-ink-3); padding: 6px 14px 6px 0; border-bottom: 1px solid var(--chat-line-2); vertical-align: bottom; }
+.chat-md-table { width: 100%; border-collapse: collapse; font-size: 0.92em; line-height: 1.45; font-variant-numeric: tabular-nums; word-break: normal; overflow-wrap: normal; }
+.chat-md-table th { text-align: left; font-weight: 600; font-size: 0.9em; color: var(--chat-ink-3); padding: 6px 14px 6px 0; border-bottom: 1px solid var(--chat-line-2); vertical-align: bottom; white-space: nowrap; }
 .chat-md-table td { padding: 7px 14px 7px 0; border-bottom: 1px solid var(--chat-line); vertical-align: top; }
 .chat-md-table tr:last-child td { border-bottom: 0; }
 .chat-md-marker { color: var(--chat-ink-3); font-variant-numeric: tabular-nums; min-width: 1.1em; flex-shrink: 0; }
@@ -280,11 +283,11 @@
 .chat-ask-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .chat-choice {
   display: flex; align-items: flex-start; gap: 10px; width: 100%; box-sizing: border-box; min-height: 40px; padding: 9px 12px; text-align: left;
-  border-radius: 10px; border: 1px solid var(--chat-line-2); background: var(--chat-fill-1); color: var(--chat-ink);
+  border-radius: 10px; border: 1px solid var(--chat-line-2); background: var(--chat-raised-2); color: var(--chat-ink);
   font: inherit; font-size: 13.5px; line-height: 1.4; cursor: pointer; word-break: break-word;
   transition: border-color var(--d-2) var(--ease-standard), background-color var(--d-2) var(--ease-standard);
 }
-.chat-choice:hover { background: var(--chat-fill-2); }
+.chat-choice:hover { border-color: var(--chat-accent-edge); }
 .chat-choice[data-picked="true"] { border-color: var(--chat-accent); background: var(--chat-accent-wash); }
 .chat-choice[aria-disabled="true"], .chat-choice:disabled { cursor: default; opacity: 0.55; }
 .chat-choice input { accent-color: var(--chat-accent); width: 16px; height: 16px; margin: 2px 0 0; flex-shrink: 0; }
@@ -300,6 +303,7 @@
 .chat-decided { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.45; color: var(--chat-ink-2); word-break: break-word; }
 .chat-decided > .material-symbols-rounded { font-size: 17px; line-height: 19px; color: var(--chat-ink-3); }
 .chat-decided[data-tone="ok"] > .material-symbols-rounded { color: var(--chat-ok-ink); }
+.chat-decided[data-parted="true"] [data-testid="chat-approval-detail"]::before { content: "\00b7"; margin-right: 0.4em; color: var(--chat-ink-3); }
 .chat-decided-code { font-family: var(--f-mono); font-size: 12px; color: var(--chat-ink-3); }
 
 /* ── Notices, in three weights ──────────────────────────────────────────── */
@@ -368,6 +372,10 @@
 /* ── The shared pickers, inside a chat surface ──────────────────────────── */
 .chat-surface .chat-header-pills .header-dropdown-trigger { background: transparent; border-color: transparent; color: var(--chat-ink-2); border-radius: 9px; font-size: 12px; min-height: 30px; }
 .chat-surface .chat-header-pills .header-dropdown-trigger:hover:not(:disabled) { background: var(--chat-fill-2); border-color: transparent; color: var(--chat-ink); }
+.chat-surface .chat-header-pills .header-dropdown-trigger { padding: 5px 21px 5px 9px; }
+/* Three pickers name provider, model and effort: they take a line of their own before a name is cut. */
+.chat-surface:not([data-chat-mobile="true"]) .chat-composer-tail:has(.header-dropdown:nth-of-type(3)) { flex-basis: 380px; }
+.chat-surface .chat-header-pills .header-dropdown-trigger:focus-visible { outline-offset: -2px; }
 .chat-surface .header-dropdown-trigger-chevron { color: var(--chat-ink-3); }
 .header-dropdown-popover.chat-surface { background: var(--chat-raised-2); border-color: var(--chat-line-2); box-shadow: var(--chat-shadow-pop); }
 .header-dropdown-popover.chat-surface .header-dropdown-option { color: var(--chat-ink); }

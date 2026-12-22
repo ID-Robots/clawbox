@@ -70,6 +70,7 @@ export function ApprovalPrompt({ card, nowMs, onDecide, pendingCount = 1, onAllo
         data-approval-kind={card.kind}
         data-approval-status={lapsed && card.status === "pending" ? "expired" : card.status}
         className="chat-decided"
+        data-parted={card.headline && card.detail ? "true" : undefined}
         data-tone={card.status === "allowed" ? "ok" : undefined}
       >
         <span className="material-symbols-rounded" aria-hidden="true">

@@ -9476,7 +9476,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         {queuedSends.map((q) => (
           <div key={q.id} className="chat-row" data-role="user">
             <div data-testid="chat-queued-send" className="chat-queued">
-              <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 16, color: 'var(--chat-accent-ink)', flexShrink: 0 }}>schedule_send</span>
+              <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 16, color: 'var(--chat-accent-ink)', flexShrink: 0 }}>schedule</span>
               {/* The pictures this turn will send, from the same object URLs
                   the composer strip drew them with; an image with no preview
                   (no object URLs here) still shows that one is attached. */}
@@ -9538,7 +9538,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           file-picker case and for non-images, which have no thumbnail. */}
       <ChatUploadChips uploads={uploadTracker.uploads} onCancel={uploadTracker.cancel} t={t} />
       {attachments.length > 0 && (
-        <div data-testid="chat-attachments" className="chat-strip" style={{ gap: 6, flexWrap: 'wrap' }}>
+        <div data-testid="chat-attachments" className="chat-strip" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
           {attachments.map((a, i) => (
             <div key={`${a.path}-${i}`} className="chat-chip" style={a.previewUrl ? { paddingLeft: 4 } : undefined}>
               {a.previewUrl ? (

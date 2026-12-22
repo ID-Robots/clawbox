@@ -119,8 +119,8 @@ export function LocalAiLeanNote() {
       data-testid="chat-local-ai-lean-note"
       style={{
         display: "flex", alignItems: "flex-start", gap: 6, flexShrink: 0,
-        margin: "8px var(--chat-gutter) 2px", padding: "2px 4px", minWidth: 0,
-        background: "none", border: "none", borderRadius: 6, cursor: "pointer",
+        padding: "8px var(--chat-gutter) 9px", minWidth: 0,
+        background: "var(--chat-ground)", border: "none", borderBottom: "1px solid var(--chat-line)", cursor: "pointer",
         textAlign: "left", font: "inherit", fontSize: 12.5, lineHeight: 1.45,
         color: "var(--chat-ink-3)",
       }}

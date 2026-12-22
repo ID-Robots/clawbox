@@ -446,6 +446,14 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // answer that arrives after a later one's is dropped (`claimHistoryRead`).
   const historyReadOrderRef = useRef<HistoryReadOrder>({ issued: 0, applied: 0 })
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  // onInput sizes the box while it is typed in; a send or a suggestion sets
+  // the text without that event — see the mascot chat's note.
+  useEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    if (input && el.scrollHeight > 0) el.style.height = Math.min(el.scrollHeight, 160) + 'px'
+  }, [input])
   const connectedOnceRef = useRef(false)
   // The provider's own refusal rides on the lifecycle frames; see lib/chat-run-failure.ts.
   const runFailureRef = useRef(new RunFailureLedger())
@@ -2526,7 +2534,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
 
       {/* Staged attachments */}
       {pendingAttachments.length > 0 && (
-        <div className="chat-strip" style={{ gap: 6, flexWrap: 'wrap' }}>
+        <div className="chat-strip" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
           {pendingAttachments.map((item) => (
             <div key={item.path} className="chat-chip" title={item.name} style={item.previewUrl ? { paddingLeft: 4 } : undefined}>
               {/* Named, not `alt=""`: a thumbnail is what says WHICH file is

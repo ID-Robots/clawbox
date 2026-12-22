@@ -547,7 +547,7 @@ export function EmailDraftCard({ draftId, t }: EmailDraftCardProps) {
         role="status"
         aria-live="polite"
         className="chat-ask-note"
-        style={isError ? { color: ERROR_FG } : undefined}
+        style={isError ? { color: ERROR_FG } : phase.kind === 'settled' && phase.state === 'sent' ? { color: 'var(--chat-ok-ink)' } : undefined}
       >
         {statusText}
       </div>

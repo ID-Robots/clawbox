@@ -124,7 +124,7 @@ function linkifyPlain(text: string, keyPrefix: string): React.ReactNode {
         key={`${keyPrefix}-url-${m.index}`}
         href={href}
         text={raw}
-        link={<a href={href} target="_blank" rel="noopener noreferrer" className="chat-md-link break-all">{raw}</a>}
+        link={<a href={href} target="_blank" rel="noopener noreferrer" className="chat-md-link">{raw}</a>}
       />,
     );
     last = m.index + raw.length;
@@ -147,7 +147,7 @@ export function renderInline(text: string, keyPrefix: string) {
       // code look; a command or a path around it (`curl https://x`) is not.
       const href = WHOLE_URL_RE.test(inner) && trimUrlTail(inner) === inner ? urlHref(inner) : null;
       if (!href) return code;
-      return <a key={`${keyPrefix}-${j}`} href={href} target="_blank" rel="noopener noreferrer" className="chat-md-link break-all">{code}</a>;
+      return <a key={`${keyPrefix}-${j}`} href={href} target="_blank" rel="noopener noreferrer" className="chat-md-link">{code}</a>;
     }
     // Emphasis renders its own contents: `**Gravity `-11`**` reached the bubble
     // with its backticks intact — the one code span on the page drawn as
@@ -515,7 +515,7 @@ function EmbedBlock({ attrs, labels, spaced }: { attrs: EmbedAttrs; labels: Embe
   if (href) {
     return (
       <div className={className}>
-        <a href={href} target="_blank" rel="noopener noreferrer" className="chat-md-link break-all">{title || attrs.url}</a>
+        <a href={href} target="_blank" rel="noopener noreferrer" className="chat-md-link">{title || attrs.url}</a>
       </div>
     );
   }

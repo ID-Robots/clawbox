@@ -3,7 +3,7 @@
 import { openChatWithDraft } from "./hand-offs";
 import { demoBrowser, demoId, type DemoBox, type DemoTurn } from "./backend";
 import type { DemoScene, Director } from "./director";
-import { DEMO_MEDIA } from "./media";
+import { DEMO_MEDIA, demoPicturePng } from "./media";
 
 /**
  * Every event the chat can show, as a scene. The ids are the ones EVENTS.md
@@ -144,7 +144,7 @@ export const SCENES: { group: string; scenes: DemoScene[] }[] = [
       },
       {
         id: "scroll-up", title: "Reading back while it writes", note: "The page follows the newest line only while the reader is at the bottom. Scrolled up, it holds still.", events: ["scroll-up"], prepare: (box) => { withPast(box); box.remember([{ role: "user", text: "How do I move the photo library?" }, { role: "assistant", text: T.markdown }, { role: "user", text: "And the rooms?" }, { role: "assistant", text: T.table }]); },
-        steps: [{ label: "The owner scrolls up mid-answer", run: async (s) => { const turn = await s.ask("Write me a short story about a harbour."); await s.sleep(500); await s.stream(turn, T.story, { until: 160 }); const pane = await s.find(".chat-transcript"); pane.scrollTo({ top: pane.scrollHeight - pane.clientHeight - 520, behavior: "smooth" }); await s.sleep(700); const held = pane.scrollTop; await s.stream(turn, T.story, { from: 160 }); turn.finish(say(T.story)); await s.sleep(400); pane.dataset.demoHeld = String(Math.abs(pane.scrollTop - held) < 2); } }],
+        steps: [{ label: "The owner scrolls up mid-answer", run: async (s) => { const turn = await s.ask("Write me a short story about a harbour."); await s.sleep(500); await s.stream(turn, T.story, { until: 160 }); const pane = await s.find(".chat-transcript"); pane.dispatchEvent(new WheelEvent("wheel", { deltaY: -520, bubbles: true })); pane.scrollTo({ top: pane.scrollHeight - pane.clientHeight - 520, behavior: "smooth" }); await s.real(900); const held = pane.scrollTop; await s.stream(turn, T.story, { from: 160 }); turn.finish(say(T.story)); await s.sleep(400); pane.dataset.demoHeld = String(Math.abs(pane.scrollTop - held) < 2); } }],
       },
       {
         id: "slash", title: "Slash commands", note: "The harness' own list, filtered as you type; Enter takes the marked one.", events: ["slash"], prepare: withPast,
@@ -188,7 +188,7 @@ export const SCENES: { group: string; scenes: DemoScene[] }[] = [
         ],
       },
       { id: "progress-waiting", title: "Progress that waits for you", note: "What the owner has to do is said at the top and counted apart.", events: ["progress-waiting"], harness: "openclaw", prepare: withPast, steps: [{ label: "A step is blocked on the owner", run: async (s) => { await s.composer(); s.box.setProgress({ steps: [{ step: "Find three venues", status: "completed" }, { step: "Waiting for you: pick a date for the workshop", status: "in_progress" }, { step: "Book the room", status: "pending" }] }); await s.sleep(1200); } }] },
-      { id: "progress-stale", title: "Progress gone quiet", note: "Nobody wrote it for an hour: no spinner, and it says since when. The chat asks for one update by itself.", events: ["progress-stale"], harness: "openclaw", prepare: withPast, steps: [{ label: "An old card", run: async (s) => { await s.composer(); s.box.setProgress({ minutesOld: 64, steps: [{ step: "Download the maps", status: "completed" }, { step: "Convert them for the tablet", status: "in_progress" }, { step: "Copy them over", status: "pending" }] }); await s.sleep(900); await s.shot("stale"); await s.sleep(1400); } }] },
+      { id: "progress-stale", title: "Progress gone quiet", note: "Nobody wrote it for an hour: no spinner, and it says since when. The chat asks for one update by itself.", events: ["progress-stale"], harness: "openclaw", prepare: withPast, steps: [{ label: "An old card", run: async (s) => { await s.composer(); s.box.setProgress({ minutesOld: 64, steps: [{ step: "Download the maps", status: "completed" }, { step: "Convert them for the tablet", status: "in_progress" }, { step: "Copy them over", status: "pending" }] }); await s.sleep(900); await s.shot("stale"); await s.real(3200); } }] },
       {
         id: "coding-run", title: "Coding run", note: "Starting, working with its plan and newest step, then one line with the result.", events: ["coding-start", "coding-run", "coding-done"], prepare: withPast,
         steps: [
@@ -202,13 +202,13 @@ export const SCENES: { group: string; scenes: DemoScene[] }[] = [
         id: "coding-team", title: "Coding team", note: "One card for the whole team: tasks done, who is at work, and the review's own sentence at the end.", events: ["team"], prepare: withPast,
         steps: [
           { label: "A team at work", run: async (s) => { await s.composer(); const at = Date.now() - 4 * 60_000; const card = (done: number) => ({ startStep: null, tasksDone: done, tasksTotal: 3, prNumber: null, resultLine: null, tasks: ["Shared calendar and its rules", "Invitations by e-mail", "Phone layout"].map((title, i) => ({ id: `T${i + 1}`, title, status: i < done ? "complete" : i === done ? "in_progress" : "pending", verdict: i < done ? "accepted" : null, workerRunId: null, reviewerRunId: null })), agents: [{ role: "worker", runId: "w1", state: "active", model: "claude-opus-5-5" }, { role: "reviewer", runId: "w2", state: "active", model: "claude-sonnet-5-5" }] }); s.box.teams = [{ id: "team-01", goal: "A shared family calendar with invitations", projectId: "family-calendar", status: "working", source: "agent", originSessionKey: "main", createdAt: at, metrics: { tokensUsed: 412_000 }, card: card(1) }]; s.box.ringRuns(); await s.sleep(1500); await s.press('[data-testid="coding-team-activity-toggle"]'); await s.sleep(700); await s.shot("team"); } },
-          { label: "The team is done", run: async (s) => { const team = s.box.teams[0]; s.box.teams = [{ ...team, status: "stopped", finishedAt: Date.now(), error: "Paused by you with 2 of 3 tasks accepted.", card: { ...(team.card as object), tasksDone: 2, resultLine: "Two parts are in; the phone layout is left." } }]; s.box.ringRuns(); await s.sleep(1500); } },
+          { label: "The team is done", run: async (s) => { const team = s.box.teams[0]; s.box.teams = [{ ...team, status: "stopped", finishedAt: Date.now(), error: "Paused by you with 2 of 3 tasks accepted.", card: { ...(team.card as object), tasksDone: 2, tasks: (team.card as { tasks: object[] }).tasks.map((task, i) => (i === 1 ? { ...task, status: "complete", verdict: "accepted" } : task)), resultLine: "Two parts are in; the phone layout is left." } }]; s.box.ringRuns(); await s.sleep(1500); } },
         ],
       },
       { id: "run-hidden", title: "Finished runs, put away", note: "A run that ended well leaves after five seconds. The round button at the end brings it back.", events: ["coding-restore"], prepare: (box) => { withPast(box); box.runs = [run({ id: "run-z", todos: plan(4) })]; }, steps: [{ label: "It ends well and leaves", run: async (s) => { await s.composer(); await s.sleep(1200); s.box.runs = [run({ id: "run-z", startedAt: Date.now() - 60_000, completedAt: Date.now(), status: "completed", summaryLine: "The diary is on your desktop." })]; s.box.ringRuns(); const from = Date.now(); while (Date.now() - from < 14_000 && !document.querySelector('[data-testid="coding-agent-restore"]')) await s.sleep(250); await s.shot("chip"); } }, { label: "The owner brings it back", run: async (s) => { await s.press('[data-testid="coding-agent-restore"]'); await s.sleep(800); } }] },
       {
         id: "canvas", title: "A drawing in the chat", note: "The canvas the assistant draws on, live in a card.", events: ["clawdle"], prepare: (box) => { withPast(box); box.openCanvas("shelf-plan", "Shelf plan"); },
-        steps: [{ label: "Shapes land one by one", run: async (s) => { await s.composer(); await s.find('[data-testid="clawdle-chat-card"]'); await s.sleep(700); const box = (x: number, y: number, w: number, h: number, color: string) => ({ op: "add", object: { type: "rect", x, y, w, h, color, thickness: 4 } }) as never; for (const op of [box(90, 70, 780, 26, "#a97b53"), box(150, 96, 26, 220, "#5b6b7a"), box(784, 96, 26, 220, "#5b6b7a"), box(230, 190, 200, 126, "#4c7a54"), box(520, 150, 180, 166, "#c8643f")]) { s.box.draw([op]); await s.sleep(500); } await s.sleep(500); } }],
+        steps: [{ label: "Shapes land one by one", run: async (s) => { await s.composer(); await s.find('[data-testid="clawdle-chat-card"]'); await s.sleep(700); const box = (x: number, y: number, w: number, h: number, color: string) => ({ op: "add", object: { type: "rect", rect: { x, y, width: w, height: h }, color, strokeWidth: 10 } }) as never; for (const op of [box(90, 70, 780, 26, "#a97b53"), box(150, 96, 26, 220, "#5b6b7a"), box(784, 96, 26, 220, "#5b6b7a"), box(230, 190, 200, 126, "#4c7a54"), box(520, 150, 180, 166, "#c8643f")]) { s.box.draw([op]); await s.sleep(500); } await s.sleep(500); } }],
       },
     ],
   },
@@ -297,8 +297,8 @@ export const SCENES: { group: string; scenes: DemoScene[] }[] = [
       {
         id: "drop", title: "Drag and drop", note: "The whole chat is the target while a file is over it, with the limits said up front.", events: ["drag-drop"], prepare: (box) => { withPast(box); box.upload.delay = 900; },
         steps: [
-          { label: "A file hovers over the chat", run: async (s) => { await s.composer(); drag("dragenter", ["shelf.png"]); drag("dragover", ["shelf.png"]); await s.sleep(1200); await s.shot("over"); } },
-          { label: "And is let go", run: async (s) => { drag("drop", ["shelf.png"]); await s.sleep(2200); } },
+          { label: "A file hovers over the chat", run: async (s) => { await s.composer(); await drag("dragenter", ["shelf.png"]); await drag("dragover", ["shelf.png"]); await s.sleep(1200); await s.shot("over"); } },
+          { label: "And is let go", run: async (s) => { await drag("drop", ["shelf.png"]); await s.sleep(2200); } },
         ],
       },
       {
@@ -324,7 +324,7 @@ export const SCENES: { group: string; scenes: DemoScene[] }[] = [
       { id: "model-switch", title: "Changing the model", note: "The chat reconnects on the new one and keeps the conversation.", events: ["model-switch", "notice-success"], harness: "openclaw", surfaces: POPUP_ONLY, prepare: withPast, steps: [{ label: "The owner picks another provider", run: async (s) => { await s.composer(); await pickProvider(s, "Anthropic"); await s.sleep(500); await s.shot("switching"); await s.real(2600); await s.sleep(400); } }] },
       { id: "model-kept", title: "A chat that keeps its model", note: "The new model is for the next chat, and the line over the composer says so.", events: ["model-kept"], harness: "hermes", surfaces: POPUP_ONLY, steps: [{ label: "A pick in the middle of a chat", run: async (s) => { await s.answer(await s.ask("Which lamp uses the least?"), say("The hallway lamp, at 4 watts. It could stay on all year for about 10.", { model: "deepseek-v4-flash", provider: "clawai" })); await s.sleep(300); await pickProvider(s, "Anthropic"); await s.sleep(900); } }] },
       { id: "fallback", title: "Another model answered", note: "One line under the reply: which one, and why not the one that was picked.", events: ["fallback"], harness: "openclaw", steps: failing("Plan the garden for spring.", async (s, turn) => { turn.lifecycle({ phase: "fallback", selectedProvider: "anthropic", selectedModel: "claude-opus-5-5", activeProvider: "deepseek", activeModel: "deepseek-v4-flash", reasonSummary: "rate_limit", attempts: [{ provider: "anthropic", model: "claude-opus-5-5", error: "429" }] }); await s.answer(turn, say("Start with the beds that get sun before noon: peas and spinach in March, then beans where the spinach was.", { think: 200 })); }) },
-      { id: "no-quota", title: "No quota on this account", note: "A fact about the account, said calmly, with the two ways on.", events: ["model-unavailable", "notice-info", "notice-actions"], harness: "openclaw", prepare: (box) => { box.fallback = { handled: true, accountExhausted: true, provider: "openai", model: "gpt-6-astra", alternative: { model: "deepseek/deepseek-v4-flash", label: "ClawBox AI", provider: "clawai" } }; }, steps: failing("Plan the garden for spring.", async (s, turn) => { turn.lifecycle({ phase: "finishing", error: "429 rate limit 0", errorObservation: { provider: "openai", model: "openai/gpt-6-astra", failoverReason: "rate_limit" } }); await s.real(900); turn.stop(); await s.sleep(600); }) },
+      { id: "no-quota", title: "No quota on this account", note: "A fact about the account, said calmly, with the two ways on.", events: ["model-unavailable", "notice-info", "notice-actions"], harness: "openclaw", prepare: (box) => { box.fallback = { handled: true, accountExhausted: true, provider: "xai", model: "grok-4.6", alternative: { model: "deepseek/deepseek-v4-flash", label: "ClawBox AI", provider: "clawai" } }; }, steps: failing("Plan the garden for spring.", async (s, turn) => { turn.lifecycle({ phase: "finishing", error: "429 rate limit 0", errorObservation: { provider: "xai", model: "xai/grok-4.6", failoverReason: "rate_limit" } }); await s.real(900); turn.stop(); await s.sleep(600); }) },
       { id: "allowance", title: "Weekly allowance used up", note: "When it comes back, and where to see the usage.", events: ["usage-limit"], steps: failing("Summarise the meeting notes.", (_s, turn) => turn.fail({ message: `429 {"error":{"code":"weekly_limit_exceeded","message":"Weekly token allowance used up.","resetAt":"${new Date(Date.now() + 2 * 86_400_000).toISOString()}"}}` })) },
       { id: "chat-limit", title: "This user's own chat limit", note: "Set by the owner for people who share the box.", events: ["user-limit"], steps: failing("One more question.", (_s, turn) => turn.fail({ message: "You have reached your chat limit on this ClawBox: 20 messages an hour. Try again in 12 minutes." })) },
       { id: "provider-trouble", title: "The provider has trouble", note: "Whose fault it is, and that waiting helps.", events: ["error", "retry"], harness: "openclaw", steps: failing("Translate this for me.", (_s, turn) => turn.fail({ message: "The agent run failed before producing a reply.", detail: { provider: "anthropic", model: "claude-sonnet-5-5", failoverReason: "overloaded" } })) },
@@ -416,20 +416,20 @@ function onLocal(box: DemoBox): void {
   box.hermesModels = { ...box.hermesModels, provider: "clawlocal", current: "gemma-4-e2b" };
 }
 
-const files = (names: [string, string][]) => names.map(([name, type]) => new File(["demo"], name, { type }));
+const files = async (names: [string, string][]) => Promise.all(names.map(async ([name, type]) => new File([type === "image/png" ? await demoPicturePng() : "demo"], name, { type })));
 
 /** The file picker's answer. */
 async function pick(s: Director, names: [string, string][]): Promise<void> {
   const input = (await s.find('input[type="file"]')) as HTMLInputElement;
   const list = new DataTransfer();
-  for (const file of files(names)) list.items.add(file);
+  for (const file of await files(names)) list.items.add(file);
   input.files = list.files;
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
-function drag(kind: "dragenter" | "dragover" | "drop", names: string[]): void {
+async function drag(kind: "dragenter" | "dragover" | "drop", names: string[]): Promise<void> {
   const list = new DataTransfer();
-  for (const file of files(names.map((name) => [name, "image/png"]))) list.items.add(file);
+  for (const file of await files(names.map((name) => [name, "image/png"]))) list.items.add(file);
   document.querySelector(".chat-transcript")?.dispatchEvent(new DragEvent(kind, { bubbles: true, cancelable: true, dataTransfer: list }));
 }
 
