@@ -361,6 +361,8 @@ interface RemoteState {
   spawns: Map<string, RemoteSpawnPrep>;
   /** Workspaces closed (wiped, released): no spawn is prepared into one — a later Resume of its run would hold the machine for nothing. */
   closed: Set<string>;
+  /** workspace name → the spawn preparations under way there, which its close waits for (prepareRemoteSpawn). */
+  preparing?: Map<string, Set<Promise<void>>>;
 }
 
 const state = processStore<RemoteState>("coding-machines-remote", () => ({ targets: new Map(), spawns: new Map(), closed: new Set() }));
@@ -564,6 +566,16 @@ export async function prepareRemoteSpawn(run: RemoteRunRef): Promise<void> {
   const machine = placedMachineFrom(run.machine);
   const name = machine ? remoteWorkspaceName(run.team?.id, run.directory) : null;
   if (!machine || !name || state.closed.has(name)) return;
+  // Waited for by the workspace's close (closeCheckout): a claim this takes
+  // after the close began is then released by it, never left behind.
+  let done!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    done = resolve;
+  });
+  const preparing = (state.preparing ??= new Map());
+  const here = preparing.get(name) ?? new Set<Promise<void>>();
+  here.add(pending);
+  preparing.set(name, here);
   try {
     const target = await targetFor(machine.id, name);
     if (!target) return;
@@ -600,6 +612,10 @@ export async function prepareRemoteSpawn(run: RemoteRunRef): Promise<void> {
     state.spawns.set(run.id, { name, bin: cmd.bin, prefix: cmd.argv.slice(0, -1), env: cmd.env, cleanup: cmd.cleanup, proxy });
   } catch {
     forgetRemoteSpawn(run.id);
+  } finally {
+    here.delete(pending);
+    if (!here.size && preparing.get(name) === here) preparing.delete(name);
+    done();
   }
 }
 
@@ -699,12 +715,19 @@ export async function closeCheckout(input: {
   message?: string;
   runIds?: readonly string[];
 }): Promise<CloseResult> {
-  for (const id of input.runIds ?? []) forgetRemoteSpawn(id);
   const machine = placedMachineFrom(input.machine);
   const name = remoteWorkspaceName(input.teamId, input.checkout.path);
-  if (!machine || !name) return { reached: false, commits: 0, detail: "the workspace could not be named" };
+  if (!machine || !name) {
+    for (const id of input.runIds ?? []) forgetRemoteSpawn(id);
+    return { reached: false, commits: 0, detail: "the workspace could not be named" };
+  }
   const holder = remoteHolder(name);
   state.closed.add(name);
+  // A spawn being prepared here may still take the machine for this workspace:
+  // waited for (no new one starts once it is closed), so what it took is
+  // released below with the rest, and its connection goes.
+  await Promise.all([...(state.preparing?.get(name) ?? [])]);
+  for (const id of input.runIds ?? []) forgetRemoteSpawn(id);
   const target = await targetFor(machine.id, name).catch(() => null);
   if (!target) {
     if (!state.targets.get(name)?.kept) state.targets.delete(name);

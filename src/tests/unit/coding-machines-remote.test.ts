@@ -255,6 +255,36 @@ describe("closing a checkout", () => {
     expect(machines.acquireMachine.mock.calls.length).toBe(acquired);
   });
 
+  it("waits for a spawn still being prepared before it closes: what that preparation takes of the machine is released, never left claimed", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    const wt = worktree("t1-1");
+    // The order the machine was taken and given back in, as each answer lands.
+    const order: string[] = [];
+    let answerLate!: () => void;
+    machines.acquireMachine.mockImplementationOnce(() => new Promise((resolve) => {
+      answerLate = () => {
+        order.push("acquired");
+        resolve({ ok: true, target: TARGET });
+      };
+    })).mockImplementation(async () => {
+      order.push("acquired");
+      return { ok: true, target: TARGET };
+    });
+    machines.releaseMachine.mockImplementation(async () => {
+      order.push("released");
+      return true;
+    });
+    // A resume's preparation asks for the machine; the run ends and its workspace is closed meanwhile.
+    const prepared = remote.prepareRemoteSpawn({ id: "run-late0001", machine: MACHINE, team: { id: "team-abcdefgh" }, directory: wt.path, provider: "anthropic" });
+    const closed = remote.closeCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: { path: wt.path }, bringBack: false, runIds: ["run-late0001"] });
+    await new Promise((r) => setTimeout(r, 50));
+    answerLate();
+    await prepared;
+    expect(await closed).toMatchObject({ reached: true });
+    expect(order.at(-1)).toBe("released");
+    expect(remote.remoteSpawnOf("run-late0001")).toBeNull();
+  });
+
   it("never sends the ClawBox AI token to a proxy that is not HTTPS — not even the loopback, which is the machine's own there", async () => {
     const remote = await import("@/lib/coding-machines-remote");
     fs.writeFileSync(path.join(process.env.CLAWBOX_ROOT!, "data", "config.json"), JSON.stringify({ clawai_token: "cbx-token-0123456789abcdef" }));
