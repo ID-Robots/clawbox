@@ -24,7 +24,14 @@ import {
   AgentStartingTimeoutError,
   gatewayFrameError,
   isGatewayStartingRefusal,
+  canResendUnacknowledged,
+  isConnectionLost,
+  isInputCancelledRefusal,
+  isRestartTwin,
   isSessionPreparationRefusal,
+  ReconnectWaits,
+  SERVICE_RESTART_CLOSE_CODE,
+  UndeliveredSendError,
   retryWhileAgentStarting,
 } from '@/lib/chat-gateway-starting'
 import { ClarifyPrompt, expireClarifyCard, upsertClarifyCard, type ClarifyCardState } from '@/lib/chat-clarify'
@@ -2486,6 +2493,18 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const startingWaitsRef = useRef(new Map<string, AbortController>())
   // Nor does a send outlive the chat that made it.
   useEffect(() => () => { for (const wait of startingWaitsRef.current.values()) wait.abort() }, [])
+  // The sends a restart refused, waiting for the next hello (dispatchTurn).
+  const reconnectWaitsRef = useRef(new ReconnectWaits())
+  // The runs a restart cut: such a turn is never sent again by itself, and its
+  // line says what happened. On a tab the owner left, once they are back in it.
+  const restartedRunsRef = useRef(new Set<string>())
+  const endedRunNote = useCallback((runId: string): ChatMessage & { failedRun: string } => ({
+    role: 'system',
+    text: restartedRunsRef.current.has(runId) ? failureWordsRef.current.t('chat.interruptedByRestart') : EMPTY_RUN_TEXT,
+    timestamp: Date.now(),
+    failedRun: runId,
+    variant: 'notice',
+  }), [])
   // What the gateway said about a run before it declared the turn dead — the
   // provider's own refusal rides on the lifecycle frames, never on the `chat`
   // error itself. See lib/chat-run-failure.ts.
@@ -2579,6 +2598,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     text: string
     attachments: ChatAttachment[]
     idempotencyKey: string
+    /** The conversation it was typed in; '' before the first hello has named one. */
+    sessionKey: string
   }>>([])
   // Everything that grows the transcript — the streaming reply, a new
   // message, a queued send, pills, cards, pictures that load late — followed
@@ -3257,8 +3278,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               for (const k of busyKeysRef.current) { if (k !== boundKey) next.add(k) }
               return next
             })
-            busyKeysRef.current.clear()
-            setBusyKeys(new Set())
+            // Not a tab whose message waits for this very hello: its turn is still to come.
+            busyKeysRef.current = new Set([...busyKeysRef.current].filter(k => k !== boundKey
+              && (startingWaitsRef.current.has(k) || pendingSendsRef.current.some(q => q.sessionKey === k))))
+            setBusyKeys(new Set(busyKeysRef.current))
           }
           // Ask the gateway to push every append to this session's transcript.
           // A generated picture is produced by a SEPARATE background run whose
@@ -3609,6 +3632,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           // again under this run's key, so this frame ends nothing and says nothing.
           // A tab the owner has left keeps its run in the stash, not in `runIdRef`.
           if (state === 'error' && typeof payload.runId === 'string' && (payload.runId === runIdRef.current || payload.runId === tabStashRef.current.get(sk)?.runId) && isSessionPreparationRefusal(payload.errorMessage)) return
+          // The same for a restart's refusal, or its cancel of a send not answered yet.
+          if (isRestartTwin(payload)) {
+            if (state === 'aborted' && typeof payload.runId === 'string') restartedRunsRef.current.add(payload.runId)
+            if (startingWaitsRef.current.has(sk) && (payload.runId === runIdRef.current || payload.runId === tabStashRef.current.get(sk)?.runId)) return
+          }
           // Every run's frames, shown or not: the gateway sends this socket only
           // what it added since the last frame, so one skipped while another
           // tab was open would leave a gap once this one is back.
@@ -3862,7 +3890,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             // was stopped rather than lost (2026-10-13 smoke test).
             // Not for a run the BOX stopped to move it off a model this account
             // cannot run: the fallback's own line says what happened instead.
-            if (state === 'aborted' && !fallbackWatchRef.current.holdStop(payload.runId)) setMessages(msgs => [...msgs, stoppedMarker()])
+            if (state === 'aborted' && !fallbackWatchRef.current.holdStop(payload.runId)) {
+              const ended = payload.stopReason === 'restart' && typeof payload.runId === 'string' ? endedRunNote(payload.runId) : stoppedMarker()
+              setMessages(msgs => [...msgs, ended])
+            }
             clearToolCalls()
             runIdRef.current = null
             sendingRef.current = false; setSending(false)
@@ -3969,6 +4000,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       clearDeadlineTimer()
       clearHandshakeTimer()
       wsRef.current = null
+      if (event?.code === SERVICE_RESTART_CLOSE_CODE) {
+        for (const run of [runIdRef.current, ...[...busyKeysRef.current].map(k => tabStashRef.current.get(k)?.runId)]) if (run) restartedRunsRef.current.add(run)
+      }
       // The socket is gone; nothing that was waiting on it can still arrive.
       failPending('Not connected')
       // …and a conversation read retrying on it would fail against a closed
@@ -4375,7 +4409,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         const keptShown = Boolean(kept.trim()) && !isSentinel(streamingEmailRefsText(kept))
         setMessages(prev => withMissedTurnEnd<ChatMessage>(prev,
           keptShown ? { role: 'assistant', text: kept, timestamp: Date.now() } : null,
-          { role: 'system', text: EMPTY_RUN_TEXT, timestamp: Date.now(), failedRun: runAtCall, variant: 'notice' }))
+          endedRunNote(runAtCall), restartedRunsRef.current.has(runAtCall)))
         applyStreaming('')
         clearToolCalls()
         clearClarifies()
@@ -4386,6 +4420,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         setSending(false)
         void settleEmailDraftsRef.current()
       }
+      // One a restart cut in this tab while the owner was in another.
+      const cutAway = restore && !sendingRef.current ? tabStashRef.current.get(keyAtCall)?.runId : null
+      if (idle && cutAway && restartedRunsRef.current.has(cutAway)) setMessages(prev => withEmptyRunNote<ChatMessage>(prev, endedRunNote(cutAway)))
       // The box is still answering this conversation: the page was reloaded,
       // or opened here, while a turn ran (TASK-2117). Follow it — thinking,
       // the text so far, Stop — rather than draw its question as unanswered.
@@ -4527,6 +4564,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // A send still waiting for a starting gateway belongs to the conversation
     // being cleared: it must not land in the fresh one.
     startingWaitsRef.current.get(key)?.abort()
+    pendingSendsRef.current = pendingSendsRef.current.filter(q => q.sessionKey !== key)
     await adapter.resetSession()
     // The next turn opens a fresh session on whatever the header names.
     noteConversationModel(key)
@@ -4804,6 +4842,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // Likewise a send of THIS tab still waiting for a starting gateway: it
     // must not reach the conversation this close is about to delete.
     startingWaitsRef.current.get(key)?.abort()
+    pendingSendsRef.current = pendingSendsRef.current.filter(q => q.sessionKey !== key)
     const dispose = async () => {
       // switchSession marks the key busy on the way out when its run is
       // live; the tab is gone now, so the mark must go too.
@@ -6620,12 +6659,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
      * painting, the same Stop, the same endings.
      */
     attach = false,
-  ) => {
     // The conversation this turn belongs to. A harness that answers on this
     // promise rather than on a keyed event stream needs it remembered: the
     // owner may be in another tab by the time the reply lands, and painting
-    // it there would put one conversation inside another.
-    const keyAtSend = sessionKeyRef.current
+    // it there would put one conversation inside another. Given for a message
+    // held for the hello: the owner may have changed tabs since typing it.
+    keyAtSend = sessionKeyRef.current,
+  ) => {
     if (!attach) {
       // Tell the box this is where the owner is now, so the phone (or the
       // desktop) they pick up next opens this conversation (TASK-1364). Best
@@ -6744,6 +6784,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         }, onEvent), {
           signal: startingWait.signal,
           onWaiting: () => { if (runIdRef.current === idempotencyKey) setTurnStatus(startingUp) },
+          // A gateway going down for a restart: the next hello is what the send waits for.
+          ...(caps.hasLiveConnection ? {
+            reconnected: (signal?: AbortSignal) => reconnectWaitsRef.current.next(signal),
+            resendLost: canResendUnacknowledged(text),
+          } : {}),
         }).then((sent) => {
           setTurnStatus(prev => (prev === startingUp ? null : prev))
           return sent
@@ -6765,14 +6810,21 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // sentence, not of the `timeout` code alone, which the adapter also puts
       // on any gateway refusal that merely mentions a timeout.
       const unacknowledged = err instanceof HarnessError && err.code === 'timeout' && isUnacknowledgedTurn(err)
+      // The box took it and the restart cancelled it, or it is a command whose
+      // answer the restart cut off: it may have run, so it is not sent again.
+      if (isInputCancelledRefusal(err)) restartedRunsRef.current.add(idempotencyKey)
+      const interrupted = restartedRunsRef.current.has(idempotencyKey) && (isInputCancelledRefusal(err) || isConnectionLost(err))
       const failure = err instanceof HarnessError && err.code === 'aborted'
         ? undefined
         : unacknowledged
           ? UNACKNOWLEDGED_TURN_TEXT
           : err instanceof TrialClawaiNotReadyError
             ? TRIAL_CLAWAI_NOT_READY_TEXT
+            : err instanceof UndeliveredSendError
+            ? err.message
             : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, failureWordsRef.current)
-      settleRun(keyAtSend, failure)
+      // A tab the owner left gets the interrupted line from its own read (loadHistory).
+      settleRun(keyAtSend, interrupted ? undefined : failure)
       // It failed in a tab the owner has left: the composer, the caret and
       // the pills on screen belong to the tab they are looking at now, and
       // the error waits in the left tab for their return (settleRun).
@@ -6825,8 +6877,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       if (!failure) {
         // The owner pressed Stop: say so under whatever was kept, so a
         // question with no answer does not read as a reply that got lost.
-        // The Hermes route records the same marker in its transcript.
-        setMessages(prev => [...prev, stoppedMarker()])
+        // The Hermes route records the same marker in its transcript; the
+        // gateway never took this one, so its marker is kept across the reads.
+        setMessages(prev => [...prev, { ...stoppedMarker(), ...(caps.hasLiveConnection ? { failedRun: idempotencyKey } : {}) }])
+        return
+      }
+      if (interrupted) {
+        setMessages(prev => [...prev, endedRunNote(idempotencyKey)])
         return
       }
       // The box's own chat-limit refusal is answered before the turn is
@@ -6836,7 +6893,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // on Hermes took the notice off screen at once (TASK-2826). The trial's
       // "ClawBox AI is not ready, the message was not sent" is never recorded
       // either (the turn was held, never sent): tagged the same way.
-      const neverSent = userChatLimitSentence(failure) || err instanceof TrialClawaiNotReadyError
+      const neverSent = userChatLimitSentence(failure) || err instanceof TrialClawaiNotReadyError || err instanceof UndeliveredSendError
       setMessages(prev => [...prev, {
         role: 'system',
         text: failure,
@@ -6869,7 +6926,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
     // A harness that merely ACKNOWLEDGED the turn answers on its own event
     // stream; those handlers paint the reply and end the run.
-    if (result.acknowledgedOnly) return
+    if (result.acknowledgedOnly) {
+      // Sent again after a restart, and the box already had it: it runs nothing
+      // new, so the transcript says how the turn stands.
+      if (result.alreadyTaken && sessionKeyRef.current === keyAtSend) void loadHistory({ restore: true })
+      return
+    }
     // What the conversation this turn belongs to is held to now. Noted for the
     // key it was SENT on, before the tab check below: the owner may be in
     // another tab by now, and this one's record must be right on their return.
@@ -6940,7 +7002,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // where the batch card appears.
     void settleEmailDrafts()
     runIdRef.current = null
-  }, [adapter, applyToolEvent, nudgeCodingAgent, refreshCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel])
+  }, [adapter, applyToolEvent, nudgeCodingAgent, refreshCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel, caps, loadHistory, endedRunNote])
   useEffect(() => { dispatchTurnRef.current = dispatchTurn }, [dispatchTurn])
 
   // Follow a turn the box is still running for the conversation on screen
@@ -7022,7 +7084,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // no socket is never "not connected yet", so parking its turns would hold
     // them forever waiting for a status change that has already happened.
     if (caps.hasLiveConnection && status !== 'connected') {
-      pendingSendsRef.current.push({ text, attachments: sendAttachments, idempotencyKey })
+      pendingSendsRef.current.push({ text, attachments: sendAttachments, idempotencyKey, sessionKey: sessionKeyRef.current })
       return
     }
     void dispatchTurn(text, sendAttachments, idempotencyKey)
@@ -7308,6 +7370,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     return () => window.removeEventListener(CHAT_ATTACH_EVENT, handler)
   }, [caps.canAttachImages, caps.canAttachDocuments, pinned])
 
+  // The sends waiting for a hello, before the ones queued behind them.
+  useEffect(() => {
+    if (status === 'connected') reconnectWaitsRef.current.settle()
+    else if (status === 'error') reconnectWaitsRef.current.settle(new UndeliveredSendError())
+  }, [status])
+
   // Drain queued sends on connect; flush them as system errors on error
   // so messages don't sit forever in a ref the user has no way to see.
   // Sequential dispatch preserves user-typed order on the gateway.
@@ -7318,7 +7386,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       pendingSendsRef.current = []
       void (async () => {
         for (const q of queue) {
-          await dispatchTurn(q.text, q.attachments, q.idempotencyKey)
+          await dispatchTurn(q.text, q.attachments, q.idempotencyKey, false, q.sessionKey || undefined)
         }
       })()
     } else if (status === 'error') {
@@ -7351,6 +7419,16 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     if (runIdRef.current && streamedSpeechRef.current?.runKey === runIdRef.current) stopSpokenReply()
     // A send still waiting for the gateway to finish starting is not sent at all.
     startingWaitsRef.current.get(sessionKeyRef.current)?.abort()
+    // Nor one held for the hello: nothing has it, so the run ends here.
+    const held = pendingSendsRef.current.find(q => q.idempotencyKey === runIdRef.current)
+    if (held) {
+      pendingSendsRef.current = pendingSendsRef.current.filter(q => q !== held)
+      sendingRef.current = false
+      setSending(false)
+      runIdRef.current = null
+      setMessages(prev => [...prev, { ...stoppedMarker(), failedRun: held.idempotencyKey }])
+      return
+    }
     try {
       await adapter.abortTurn()
     } catch (err) {

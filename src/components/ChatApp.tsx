@@ -155,7 +155,14 @@ import { ChatDropOverlay, ChatUploadChips } from './ChatDropUploads'
 import {
   gatewayFrameError,
   isGatewayStartingRefusal,
+  canResendUnacknowledged,
+  isConnectionLost,
+  isInputCancelledRefusal,
+  isRestartTwin,
   isSessionPreparationRefusal,
+  ReconnectWaits,
+  SERVICE_RESTART_CLOSE_CODE,
+  UndeliveredSendError,
   retryWhileAgentStarting,
   STARTING_MAX_RETRIES,
   STARTING_RETRY_DELAY_MS,
@@ -413,6 +420,17 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   const startingWaitRef = useRef<AbortController | null>(null)
   // Nor does a send outlive the chat that made it.
   useEffect(() => () => { startingWaitRef.current?.abort() }, [])
+  // The sends a restart refused, waiting for the next hello, and the runs a
+  // restart cut, for the line under them (ChatPopup has the reasons).
+  const reconnectWaitsRef = useRef(new ReconnectWaits())
+  const restartedRunsRef = useRef(new Set<string>())
+  const endedRunNote = useCallback((runId: string): ChatMessage & { failedRun: string } => ({
+    role: 'system',
+    text: restartedRunsRef.current.has(runId) ? failureWordsRef.current.t('chat.interruptedByRestart') : EMPTY_RUN_TEXT,
+    timestamp: Date.now(),
+    failedRun: runId,
+    variant: 'notice',
+  }), [])
   // Timer for the ack-only `chat.history` refetch — see ChatPopup.tsx for
   // the deferred-reply rationale. Single-flight + cleared on unmount so
   // a burst of acked turns doesn't pile up overlapping fetches.
@@ -883,7 +901,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         const keptShown = Boolean(kept.text.trim()) && !isSentinel(streamingEmailRefsText(kept.text))
         setMessages(prev => withMissedTurnEnd<ChatMessage>(prev,
           keptShown ? { role: 'assistant', text: prettifyAssistantText(kept.text), timestamp: Date.now(), images: kept.images, unconfirmed: true } : null,
-          { role: 'system', text: EMPTY_RUN_TEXT, timestamp: Date.now(), failedRun: runAtCall, variant: 'notice' }))
+          endedRunNote(runAtCall), restartedRunsRef.current.has(runAtCall)))
         applyStreaming('')
         clearToolCalls()
         setClarifies([])
@@ -1291,6 +1309,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           // A send refused because its session's preparation changed is asked
           // again under the same key (TASK-3510): its broadcast twin ends nothing.
           if (state === 'error' && payload.runId === runIdRef.current && isSessionPreparationRefusal(payload.errorMessage)) return
+          // The same for a restart's refusal, or its cancel of a send not answered yet.
+          if (isRestartTwin(payload)) {
+            if (state === 'aborted' && typeof payload.runId === 'string') restartedRunsRef.current.add(payload.runId)
+            if (startingWaitRef.current && payload.runId === runIdRef.current) return
+          }
           const msg = payload.message
           // The gateway reports a failed run TWICE (lib/chat-run-failure.ts):
           // the ledger settles it once, and says when this frame is the repeat.
@@ -1445,7 +1468,12 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             // it read as an answer that got lost (2026-10-13 smoke test).
             // Not for a run the BOX stopped to move it off a model this account
             // cannot run: the fallback's own line says what happened instead.
-            if (state === 'aborted' && !fallbackWatchRef.current.holdStop(payload.runId)) setMessages(msgs => [...msgs, { role: 'system', text: 'Stopped.', timestamp: Date.now(), variant: 'stopped' }])
+            if (state === 'aborted' && !fallbackWatchRef.current.holdStop(payload.runId)) {
+              const ended: ChatMessage = payload.stopReason === 'restart' && typeof payload.runId === 'string'
+                ? endedRunNote(payload.runId)
+                : { role: 'system', text: 'Stopped.', timestamp: Date.now(), variant: 'stopped' }
+              setMessages(msgs => [...msgs, ended])
+            }
             clearToolCalls()
             runIdRef.current = null
             setSending(false)
@@ -1502,6 +1530,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       if (wsRef.current !== ws) return
       clearHandshakeTimer()
       wsRef.current = null
+      if (event?.code === SERVICE_RESTART_CLOSE_CODE && runIdRef.current) restartedRunsRef.current.add(runIdRef.current)
       // Same reason as the reconnect path: a request still waiting on a socket
       // that has gone away has to be told, or it never settles.
       failPending('Not connected')
@@ -1807,6 +1836,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       }, onEvent), {
         signal: startingWait.signal,
         onWaiting: () => { if (runIdRef.current === idempotencyKey) setStartingUp(true) },
+        // A gateway going down for a restart: the next hello is what the send waits for.
+        ...(transport.capabilities.hasLiveConnection ? {
+          reconnected: (signal?: AbortSignal) => reconnectWaitsRef.current.next(signal),
+          resendLost: canResendUnacknowledged(text),
+        } : {}),
       }).catch((err: unknown) => {
         // Stop during the wait: the turn was never taken, and must not be sent later.
         throw err instanceof Error && err.name === 'AbortError' ? new HarnessError('aborted', 'Stopped.') : err
@@ -1821,10 +1855,17 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // a harness's own error text either: it is written for an operator reading
       // a log and has carried an absolute device path and a session UUID into
       // the customer's transcript (TASK-440).
+      //
+      // The box took it and the restart cancelled it, or it is a command whose
+      // answer the restart cut off: it may have run, so it is not sent again.
+      if (isInputCancelledRefusal(err)) restartedRunsRef.current.add(idempotencyKey)
+      const interrupted = restartedRunsRef.current.has(idempotencyKey) && (isInputCancelledRefusal(err) || isConnectionLost(err))
       const failure = err instanceof HarnessError && err.code === 'aborted'
         ? undefined
         : err instanceof TrialClawaiNotReadyError
           ? TRIAL_CLAWAI_NOT_READY_TEXT
+          : err instanceof UndeliveredSendError
+          ? err.message
           : describeChatFailure(err instanceof Error ? err.message : undefined, undefined, failureWordsRef.current)
       // What the box managed to write is the OWNER'S. Read, clear, THEN append,
       // all outside any updater, and before the failure line so the answer stays
@@ -1853,7 +1894,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         setMessages(prev => [...prev, { role: 'system', text: 'Stopped.', timestamp: Date.now(), variant: 'stopped' }])
         return
       }
-      setMessages(prev => [...prev, { role: 'system', text: failure, timestamp: Date.now() }])
+      setMessages(prev => [...prev, interrupted ? endedRunNote(idempotencyKey) : { role: 'system', text: failure, timestamp: Date.now() }])
       return
     }
     // Nothing was running after all (the follow found no turn): end quietly;
@@ -1867,7 +1908,12 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     }
     // The gateway answers on its event stream; that handler paints the reply and
     // ends the run, exactly as it always did.
-    if (result.acknowledgedOnly) return
+    if (result.acknowledgedOnly) {
+      // Sent again after a restart, and the box already had it: it runs nothing
+      // new, so the transcript says how the turn stands.
+      if (result.alreadyTaken) void loadHistory({ restore: true })
+      return
+    }
     const images = [...(result.media ?? [])]
     const audio = boundedAudio([...(result.audio ?? [])])
     // A protocol sentinel is machinery, never an answer — the same check the
@@ -1891,7 +1937,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     clearToolCalls()
     setSending(false)
     runIdRef.current = null
-  }, [applyStreaming, applyToolEvent, clearToolCalls, appendAssistantReply, nudgeCodingCards, refreshCodingCards, nudgeClawdleCards])
+  }, [applyStreaming, applyToolEvent, clearToolCalls, appendAssistantReply, nudgeCodingCards, refreshCodingCards, nudgeClawdleCards, loadHistory, endedRunNote])
 
   // Only while this page has no run of its own: a second follower would paint
   // the answer twice.
@@ -2011,6 +2057,12 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     void sendMessage()
   }, [input, sendMessage])
 
+  // The send waiting for a hello.
+  useEffect(() => {
+    if (status === 'connected') reconnectWaitsRef.current.settle()
+    else if (status === 'error') reconnectWaitsRef.current.settle(new UndeliveredSendError())
+  }, [status])
+
   // Drain queued sends on connect; flush them as system errors on error.
   // Sequential dispatch preserves user-typed order — chat.send acks fast
   // (per OpenClaw docs the response streams asynchronously), but firing
@@ -2047,6 +2099,14 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // harness that answers on a promise the fetch that carries it.
     // A send still waiting for the gateway to finish starting is not sent at all.
     startingWaitRef.current?.abort()
+    // Nor one held for the hello: nothing has it, so the run ends here.
+    if (pendingSendsRef.current.length > 0) {
+      pendingSendsRef.current = []
+      setSending(false)
+      runIdRef.current = null
+      setMessages(prev => [...prev, { role: 'system', text: 'Stopped.', timestamp: Date.now(), variant: 'stopped' }])
+      return
+    }
     if (!adapterRef.current.capabilities.canAbortTurn) return
     await adapterRef.current.abortTurn()
   }, [])
@@ -2505,7 +2565,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             moving second is the cheapest proof a long turn is alive. */}
         {sending && (
           <ChatStatusLine testId="chatapp-turn-status" clock={<OwnTurnClock />}>
-            {t(status === 'connecting' ? 'chat.connectingPlaceholder' : clawaiGettingReady ? 'chat.clawaiGettingReady' : startingUp ? 'chat.startingUp' : 'chat.working')}
+            {t(startingUp ? 'chat.startingUp' : status === 'connecting' ? 'chat.connectingPlaceholder' : clawaiGettingReady ? 'chat.clawaiGettingReady' : 'chat.working')}
           </ChatStatusLine>
         )}
 
