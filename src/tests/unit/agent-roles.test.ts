@@ -12,6 +12,9 @@ import {
 } from "@/lib/agent-roles";
 import { computeRoleNeeds, loadAgentRoles, presentRoleSkills, roleSoulMarkdown } from "@/lib/agent-roles-server";
 
+// The Hermes skill listing reads `skills.disabled` through the CLI; none runs here.
+vi.mock("@/lib/hermes-config-cache", () => ({ hermesConfigGet: async () => "" }));
+
 // The agent role format (TASK-3711, src/lib/agent-roles.ts): parsed strictly,
 // never repaired, and the needs of a role computed — never promised.
 
@@ -170,5 +173,39 @@ describe("loadAgentRoles", () => {
 
   it("answers no roles for a missing folder", async () => {
     expect(await loadAgentRoles(path.join(dir, "nope"))).toEqual([]);
+  });
+});
+
+describe("readPresentSkills on Hermes", () => {
+  let home: string;
+
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), "agent-roles-skills-"));
+    for (const [category, skill] of [["email", "himalaya"], ["productivity", "summarize"]]) {
+      fs.mkdirSync(path.join(home, "skills", category, skill), { recursive: true });
+      fs.writeFileSync(path.join(home, "skills", category, skill, "SKILL.md"), `---\nname: ${skill}\n---\n`);
+    }
+    vi.resetModules();
+    vi.stubEnv("HERMES_HOME", home);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it("an install's listing throws when a skills folder cannot be read; the catalogue's reads it missing", async () => {
+    const denied = path.join(home, "skills", "email");
+    const readdir = fs.promises.readdir.bind(fs.promises);
+    vi.spyOn(fs.promises, "readdir").mockImplementation(((dir: fs.PathLike, options?: unknown) => {
+      if (String(dir) === denied) return Promise.reject(Object.assign(new Error(`EACCES: permission denied, scandir '${denied}'`), { code: "EACCES" }));
+      return readdir(dir, options as never);
+    }) as typeof fs.promises.readdir);
+    const { readPresentSkills } = await import("@/lib/agent-roles-server");
+    // The catalogue (GET) stays lenient — and its walk is cached for a few seconds.
+    expect([...(await readPresentSkills("hermes"))]).toEqual(["summarize"]);
+    // The install's strict listing walks afresh and refuses the incomplete list.
+    await expect(readPresentSkills("hermes", true)).rejects.toThrow("EACCES");
   });
 });

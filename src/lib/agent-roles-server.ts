@@ -256,7 +256,7 @@ export async function readPresentSkills(runtime: AgentRoleRuntime, strict = fals
     }
     const { enumerateInstalledSkills } = await import("@/lib/hermes-skills-server");
     const names = new Set<string>();
-    for (const s of await enumerateInstalledSkills()) {
+    for (const s of await enumerateInstalledSkills({ strict })) {
       if (s.enabled === false || s.incompatible) continue;
       // The folder name only: it is what the installer links the role's skills by.
       names.add(s.id);
