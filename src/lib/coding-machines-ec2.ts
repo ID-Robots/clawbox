@@ -1282,7 +1282,12 @@ export function ec2Forget(machine: Ec2Machine): Promise<{ ok: true } | Ec2Refusa
         if ((await mutate(s, "terminate", id, machine.id)) || (await endedByName(s, id, entries, now))) ended.push(id);
         else unconfirmed++;
       }
-      await noted(ledgerTerminated(ended, Date.now()));
+      // Counted ended now, or the removal is refused: once the machine is gone, nothing would close its rows.
+      try {
+        await ledgerTerminated(ended, Date.now());
+      } catch {
+        return refuse("ledger_unwritable");
+      }
       // An instance not confirmed ended (or a list cut short) keeps the keys:
       // without them nothing could end it. The removal is refused; try again.
       if (unconfirmed > 0 || !instances.complete) return refuse("aws_failed");

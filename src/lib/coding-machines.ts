@@ -809,7 +809,7 @@ export async function removeMachine(idOrName: unknown): Promise<Machine & { warn
           throw new MachineError("unreachable", `This ClawBox could not terminate the EC2 instances of "${machine.name}" (${forgot.reason}); nothing was removed. Try again.`);
         }
         if (!forgot.ok) {
-          warning = `"${machine.name}" was removed, but ${forgot.reason === "aws_auth" ? "AWS refused its keys" : "its AWS keys were gone"}, so this ClawBox could not end its EC2 instances. Any still running or stopped keep costing money: end the instances tagged clawbox-machine=${machine.id} in the AWS console. The cloud budget keeps counting them until then.`;
+          warning = `"${machine.name}" was removed, but ${forgot.reason === "aws_auth" ? "AWS refused its keys" : "its AWS keys were gone"}, so this ClawBox could not end its EC2 instances. Any still running or stopped keep costing money: end the instances tagged clawbox-machine=${machine.id} in the AWS console. This ClawBox cannot see them end, so its cloud budget goes on counting them.`;
         }
       }
       // The secrets first: a machine whose secrets could not be deleted stays

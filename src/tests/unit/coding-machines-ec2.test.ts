@@ -636,6 +636,21 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(budget.liveLedgerInstances(await budget.readCloudLedger()).get("i-0aaaaaaaaaaaaaaa5")).toBe("m-removed2");
   });
 
+  it.skipIf(process.getuid?.() === 0)("refuses the removal while the ended instances cannot be counted ended: nothing would close their rows once the machine is gone", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    const id = aws.state.instances[0].InstanceId;
+    fs.chmodSync(path.join(root, "data"), 0o500);
+    try {
+      expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "ledger_unwritable" });
+    } finally {
+      fs.chmodSync(path.join(root, "data"), 0o700);
+    }
+    expect(stateOf(id)).toBe("terminated");
+    // Tried again: AWS says it is gone, and its row closes.
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: true });
+    expect(budget.liveLedgerInstances(await budget.readCloudLedger()).has(id)).toBe(false);
+  });
+
   it("refuses the removal while the ledger cannot be read: an instance only it counts could be left running", async () => {
     await ec2.ec2Acquire(MACHINE, "run-a");
     fs.writeFileSync(path.join(root, "data", "coding-machines-ledger.json"), "{ not json");

@@ -817,7 +817,7 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     const removed = await lib.removeMachine("cloud");
     expect(await lib.machineViews()).toEqual([]);
     expect(removed.warning).toContain(`end the instances tagged clawbox-machine=${view.id} in the AWS console`);
-    expect(removed.warning).toContain("The cloud budget keeps counting them");
+    expect(removed.warning).toContain("its cloud budget goes on counting them");
   });
 });
 
