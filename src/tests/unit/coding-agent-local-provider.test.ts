@@ -30,9 +30,28 @@ vi.mock("@/lib/coding-anthropic", async (importOriginal) => ({
   getAnthropicConnection,
 }));
 const getOpenAIConnection = vi.hoisted(() => vi.fn());
+const setSharedChatGPT = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/coding-openai", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-openai")>()),
   getOpenAIConnection,
+  setSharedChatGPT,
+}));
+// What the one-time adoption of a ChatGPT sign-in asks (TASK-3850): the
+// runtime, openclaw.json's profile entries and the provider switch.
+const getActiveHarness = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/harness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/harness")>()),
+  getActiveHarness,
+}));
+const readConfigStrict = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/openclaw-config", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/openclaw-config")>()),
+  readConfigStrict,
+}));
+const isProviderEnabled = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/provider-enablement", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/provider-enablement")>()),
+  isProviderEnabled,
 }));
 // The lock, as PR-C reads it: one boolean per call, failing closed. Mocked so
 // each case says which side of it the box is on.
@@ -50,11 +69,14 @@ vi.mock("@/lib/local-engine", async (importOriginal) => ({
 import os from "node:os";
 import path from "node:path";
 import { CODEX_LOCAL_REFUSAL, CODING_AGENT_PROVIDER_CONFIG_KEY, LOCAL_ENGINE_MODEL, lockedProviderRefusal } from "@/lib/coding-provider";
+import { OPENAI_SHARED_SIGNIN_CONFIG_KEY } from "@/lib/coding-openai";
 import {
+  adoptSharedChatGPTSignIn,
   buildRunArgs,
   buildRunEnv,
   CodingAgentError,
   connectAnthropicForCoding,
+  connectOpenAIForCoding,
   getCodingAgentStatus,
   getCodingProvider,
   getConnectedProviders,
@@ -83,6 +105,9 @@ const ENGINE = {
 const CONNECTED = { connected: true, hasKey: true, hasLogin: false, source: "key" as const };
 const OPENAI_READY = { connected: true, hasKey: true, hasLogin: false, source: "key" as const, status: "connected", limitedUntil: null, codexInstalled: true };
 
+/** openclaw.json of a box signed in to ChatGPT in Settings → Providers: the profile's entry, no credential. */
+const CHATGPT_SIGNED_IN = { auth: { profiles: { "openai:chatgpt": { provider: "openai", mode: "oauth" } } } };
+
 /** A box that had every cloud account set up and a team pinned to them, before the owner turned the lock on. */
 const CLOUD_BOX = {
   coding_agent_enabled: true,
@@ -102,6 +127,10 @@ beforeEach(() => {
   getOpenAIConnection.mockReset().mockResolvedValue(OPENAI_READY);
   cloudAiLockOn.mockReset().mockResolvedValue(false);
   resolveLocalEngine.mockReset().mockResolvedValue(ENGINE);
+  setSharedChatGPT.mockReset().mockResolvedValue(undefined);
+  getActiveHarness.mockReset().mockResolvedValue("openclaw");
+  readConfigStrict.mockReset().mockResolvedValue(CHATGPT_SIGNED_IN);
+  isProviderEnabled.mockReset().mockResolvedValue(true);
 });
 
 describe("a local run's environment and command line", () => {
@@ -263,6 +292,87 @@ describe("a Claude sign-in connects Anthropic for coding runs (TASK-3422)", () =
     cloudAiLockOn.mockResolvedValue(true);
     await connectAnthropicForCoding();
     expect(configSet).not.toHaveBeenCalled();
+  });
+});
+
+describe("a ChatGPT sign-in in Settings → Providers connects OpenAI for coding runs (TASK-3850)", () => {
+  const FRESH_BOX = { coding_agent_enabled: true, clawai_token: "claw_token", [CODING_AGENT_PROVIDER_CONFIG_KEY]: "clawbox-ai", coding_agent_providers: ["clawbox-ai"] };
+
+  /** A config store that keeps what is written, and the share switch `setSharedChatGPT` stores. */
+  function storedBox(initial: Record<string, unknown>) {
+    const box: Record<string, unknown> = structuredClone(initial);
+    configGet.mockImplementation(async (key: string) => box[key]);
+    configGetAll.mockImplementation(async () => structuredClone(box));
+    configSet.mockImplementation(async (key: string, value: unknown) => { box[key] = value; });
+    setSharedChatGPT.mockImplementation(async (on: boolean) => { box[OPENAI_SHARED_SIGNIN_CONFIG_KEY] = on; });
+    return box;
+  }
+
+  it("turns the shared use on and adds OpenAI, moving neither the default provider nor a role's pin", async () => {
+    const pins = { planner: { provider: "anthropic", model: "claude-fable-5-2" }, worker: { provider: "clawbox-ai", model: "economy" } };
+    const box = storedBox({ ...FRESH_BOX, coding_agent_role_models: pins });
+
+    await connectOpenAIForCoding();
+
+    expect(setSharedChatGPT).toHaveBeenCalledExactlyOnceWith(true);
+    expect(box.coding_agent_providers).toEqual(["clawbox-ai", "openai"]);
+    expect(box[CODING_AGENT_PROVIDER_CONFIG_KEY]).toBe("clawbox-ai");
+    expect(box.coding_agent_role_models).toEqual(pins);
+  });
+
+  it("adopts a sign-in the box already had once, and a Disconnect pressed after it holds through a restart", async () => {
+    const box = storedBox(FRESH_BOX);
+
+    await adoptSharedChatGPTSignIn();
+    expect(box.coding_agent_providers).toEqual(["clawbox-ai", "openai"]);
+    expect(box[OPENAI_SHARED_SIGNIN_CONFIG_KEY]).toBe(true);
+    expect(box[CODING_AGENT_PROVIDER_CONFIG_KEY]).toBe("clawbox-ai");
+
+    // The owner presses Disconnect on OpenAI in the Coding Agent's settings.
+    await setConnectedProviders(["clawbox-ai"]);
+    expect(box.coding_agent_providers).toEqual(["clawbox-ai"]);
+
+    // The next boot asks again: the answer is stored, nothing reconnects.
+    setSharedChatGPT.mockClear();
+    readConfigStrict.mockClear();
+    await adoptSharedChatGPTSignIn();
+    expect(box.coding_agent_providers).toEqual(["clawbox-ai"]);
+    expect(setSharedChatGPT).not.toHaveBeenCalled();
+    expect(readConfigStrict).not.toHaveBeenCalled();
+
+    // Only a new ChatGPT sign-in in Providers connects it again.
+    await connectOpenAIForCoding();
+    expect(box.coding_agent_providers).toEqual(["clawbox-ai", "openai"]);
+  });
+
+  it("stores 'no' for a box with no ChatGPT sign-in, or with OpenAI switched off, and connects nothing", async () => {
+    for (const [profiles, enabled] of [[{}, true], [CHATGPT_SIGNED_IN.auth.profiles, false]] as const) {
+      const box = storedBox(FRESH_BOX);
+      readConfigStrict.mockResolvedValue({ auth: { profiles } });
+      isProviderEnabled.mockResolvedValue(enabled);
+      await adoptSharedChatGPTSignIn();
+      expect(box[OPENAI_SHARED_SIGNIN_CONFIG_KEY]).toBe(false);
+      expect(box.coding_agent_providers).toEqual(["clawbox-ai"]);
+      expect(setSharedChatGPT).not.toHaveBeenCalled();
+    }
+  });
+
+  it("leaves the question open on Hermes, under the local-only AI lock, or while openclaw.json cannot be read", async () => {
+    const cases: Array<() => void> = [
+      () => getActiveHarness.mockResolvedValue("hermes"),
+      () => cloudAiLockOn.mockResolvedValue(true),
+      () => readConfigStrict.mockRejectedValue(new Error("EACCES")),
+    ];
+    for (const arrange of cases) {
+      getActiveHarness.mockResolvedValue("openclaw");
+      cloudAiLockOn.mockResolvedValue(false);
+      readConfigStrict.mockResolvedValue(CHATGPT_SIGNED_IN);
+      arrange();
+      const box = storedBox(FRESH_BOX);
+      await adoptSharedChatGPTSignIn();
+      expect(box).not.toHaveProperty(OPENAI_SHARED_SIGNIN_CONFIG_KEY);
+      expect(box.coding_agent_providers).toEqual(["clawbox-ai"]);
+    }
   });
 });
 

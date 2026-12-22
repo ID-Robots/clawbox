@@ -55,6 +55,8 @@ vi.mock("@/lib/config-store", async (importOriginal) => ({
 // The real rule, behind a spy: every test below runs the genuine
 // setProviderEnabled, and the log test alone answers "ok" for an id the rule
 // would refuse, to see what the route writes for it.
+// TASK-3850: the coding agent's use of the ChatGPT sign-in follows the switch.
+vi.mock("@/lib/coding-openai", () => ({ setSharedChatGPT: vi.fn() }));
 vi.mock("@/lib/provider-enablement", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/provider-enablement")>()),
   setProviderEnabled: vi.fn(),
@@ -72,6 +74,7 @@ let configSet: Mock;
 let setProviderEnabled: Mock;
 let notifyProviderSetChanged: Mock;
 let refreshInBackground: Mock;
+let setSharedChatGPT: Mock;
 
 function ownerCookie(): string {
   return `clawbox_session=${createSessionCookie(3600, SESSION_SECRET)}`;
@@ -124,6 +127,7 @@ beforeEach(async () => {
 
   ({ notifyProviderSetChanged, refreshInBackground } = (await import("@/app/setup-api/ai-models/catalog/route")) as unknown as { notifyProviderSetChanged: Mock; refreshInBackground: Mock });
 
+  ({ setSharedChatGPT } = (await import("@/lib/coding-openai")) as unknown as { setSharedChatGPT: Mock });
   ({ POST } = await import("@/app/setup-api/providers/enabled/route"));
 });
 
@@ -289,6 +293,17 @@ describe("the round trip", () => {
 
     expect(notifyProviderSetChanged).not.toHaveBeenCalled();
     expect(refreshInBackground).not.toHaveBeenCalled();
+  });
+
+  it("ends and restores the coding agent's use of the ChatGPT sign-in with the OpenAI switch, and no other", async () => {
+    setProviderEnabled.mockResolvedValue({ ok: true, provider: "openai" });
+    await asOwner({ provider: "openai", enabled: false });
+    expect(setSharedChatGPT).toHaveBeenLastCalledWith(false);
+    await asOwner({ provider: "openai", enabled: true });
+    expect(setSharedChatGPT).toHaveBeenLastCalledWith(true);
+    setProviderEnabled.mockResolvedValue({ ok: true, provider: "openrouter" });
+    await asOwner({ provider: "openrouter", enabled: false });
+    expect(setSharedChatGPT).toHaveBeenCalledTimes(2);
   });
 
   it("stores the canonical id whatever spelling the caller used", async () => {

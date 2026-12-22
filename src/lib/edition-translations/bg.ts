@@ -657,6 +657,8 @@ export const bg: Record<string, string> = {
   "codingAgent.openaiSignOutFailed": "Излизането от ChatGPT не успя.",
   "codingAgent.openaiCancel": "Отказ",
   "codingAgent.openaiBothNote": "Изпълненията използват запазения API ключ; влизането с ChatGPT се използва само когато няма запазен ключ.",
+  "codingAgent.openaiViaProviders": "използва входа в ChatGPT от Настройки → Доставчици",
+  "codingAgent.openaiProvidersNote": "Изпълненията използват входа в ChatGPT от Настройки → Доставчици, така че не е нужен втори вход. Излезте от ChatGPT там, за да спрете това. Ключ, запазен тук, или вход в ChatGPT, направен тук, е с предимство.",
   "codingAgent.runProvider": "платено от {provider}",
 
   "codingAgent.effortLabel": "Усилие",

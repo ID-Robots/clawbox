@@ -1604,6 +1604,143 @@ describe("codex-auth-mirror.js", () => {
   });
 });
 
+describe("the coding agent's shared copy of the ChatGPT sign-in (TASK-3850)", () => {
+  // The Coding Agent's Codex runs may use the gateway's ChatGPT sign-in. They
+  // get an ACCESS TOKEN ONLY, in Codex's `chatgptAuthTokens` mode (tokens held
+  // by a host application: Codex never refreshes or revokes them), so the
+  // gateway stays the one holder of the refresh token.
+  let root: string;
+  let codingDir: string;
+  let codingAuth: string;
+
+  beforeEach(() => {
+    root = path.join(home, "clawbox");
+    codingDir = path.join(root, "data", "coding-agent-codex");
+    codingAuth = path.join(codingDir, "auth.json");
+    mkdirSync(codingDir, { recursive: true });
+    setShare(true);
+  });
+
+  /** The share switch the web server keeps in config.json: true, false, or undefined (undecided). */
+  function setShare(on: boolean | undefined): void {
+    writeFileSync(path.join(root, "data", "config.json"), JSON.stringify(on === undefined ? {} : { coding_agent_openai_shared_signin: on }));
+  }
+
+  function runWithRoot(): void {
+    execFileSync("node", [SCRIPT, openclawHome, homeAuthPath], {
+      encoding: "utf-8",
+      env: { ...process.env, OPENCLAW_STATE_DIR: "", CODEX_AUTH_MIRROR_QUIET: "", CLAWBOX_ROOT: root },
+    });
+  }
+
+  /** An access token with an expiry, in seconds from now. */
+  function expiringToken(accountId: string, marker: string, inSeconds: number): string {
+    const payload = Buffer.from(JSON.stringify({
+      "https://api.openai.com/auth": { chatgpt_account_id: accountId },
+      exp: Math.floor(Date.now() / 1000) + inSeconds,
+    })).toString("base64url");
+    return `hdr.${payload}.sig-${marker}`;
+  }
+
+  const OWN_LOGIN = JSON.stringify({ OPENAI_API_KEY: null, tokens: { id_token: "own-id", access_token: "own-access", refresh_token: "own-refresh", account_id: "acct-own" }, last_refresh: "2026-12-01T00:00:00Z" });
+
+  it("holds the access token alone — never a refresh token — at mode 0600, and nothing else is left in the folder", () => {
+    seedProfile(accessToken("acct-1"));
+    runWithRoot();
+
+    const raw = readFileSync(codingAuth, "utf-8");
+    expect(raw).not.toContain("refresh-secret");
+    const copy = JSON.parse(raw);
+    expect(copy.auth_mode).toBe("chatgptAuthTokens");
+    expect(copy.tokens).toMatchObject({ access_token: accessToken("acct-1"), refresh_token: "", account_id: "acct-1" });
+    expect(statSync(codingAuth).mode & 0o777).toBe(0o600);
+    expect(readdirSync(codingDir)).toEqual(["auth.json"]);
+    // The gateway's own mirrors are what they were: core needs the refresh token there.
+    expect(JSON.parse(readFileSync(homeAuthPath, "utf-8")).tokens.refresh_token).toBe("refresh-secret");
+  });
+
+  it("follows the gateway's new access token, still without a refresh token", () => {
+    seedProfile(accessToken("acct-1", "first"));
+    runWithRoot();
+    seedProfile(accessToken("acct-1", "second"));
+    runWithRoot();
+
+    const raw = readFileSync(codingAuth, "utf-8");
+    expect(JSON.parse(raw).tokens).toMatchObject({ access_token: accessToken("acct-1", "second"), refresh_token: "" });
+    expect(raw).not.toContain("refresh-secret");
+    expect(readdirSync(codingDir)).toEqual(["auth.json"]);
+  });
+
+  it("never writes, changes or removes the Coding Agent's own ChatGPT sign-in, whatever the switch says", () => {
+    seedProfile(accessToken("acct-1"));
+    writeFileSync(codingAuth, OWN_LOGIN, { mode: 0o600 });
+    for (const on of [true, false, undefined]) {
+      setShare(on);
+      runWithRoot();
+      expect(readFileSync(codingAuth, "utf-8")).toBe(OWN_LOGIN);
+    }
+    expect(readdirSync(codingDir)).toEqual(["auth.json"]);
+  });
+
+  it("takes only its own copy away when the share is switched off (sign-out in Providers)", () => {
+    seedProfile(accessToken("acct-1"));
+    runWithRoot();
+    expect(existsSync(codingAuth)).toBe(true);
+
+    setShare(false);
+    runWithRoot();
+
+    expect(readdirSync(codingDir)).toEqual([]);
+    // The gateway's own sign-in is not this pass's to end.
+    expect(JSON.parse(readFileSync(homeAuthPath, "utf-8")).tokens.refresh_token).toBe("refresh-secret");
+  });
+
+  it("writes nothing while the share is undecided, without the coding agent's folder, or with config.json unreadable", () => {
+    seedProfile(accessToken("acct-1"));
+    setShare(undefined);
+    runWithRoot();
+    expect(readdirSync(codingDir)).toEqual([]);
+
+    rmSync(codingDir, { recursive: true });
+    setShare(true);
+    runWithRoot();
+    expect(existsSync(codingDir)).toBe(false);
+
+    // A half-written config.json neither adds the copy nor takes it away.
+    mkdirSync(codingDir);
+    runWithRoot();
+    const before = readFileSync(codingAuth, "utf-8");
+    writeFileSync(path.join(root, "data", "config.json"), "{\"coding_agent_openai_shared_si");
+    seedProfile(accessToken("acct-1", "later"));
+    runWithRoot();
+    expect(readFileSync(codingAuth, "utf-8")).toBe(before);
+  });
+
+  it("takes a live access token from an app-server rotation core could not record over core's expired one — never another account's, never a refresh token", () => {
+    const rotatedHome = (access: string) => {
+      mkdirSync(path.dirname(codexHomeAuthPath), { recursive: true });
+      writeFileSync(codexHomeAuthPath, JSON.stringify({ OPENAI_API_KEY: null, tokens: { access_token: access, refresh_token: "refresh-rotated-by-appserver", account_id: "acct-shared" } }));
+    };
+    const coreExpired = expiringToken("acct-shared", "core", -600);
+    seedAgentStore({});
+    seedSharedStore({ "openai:chatgpt": { type: "oauth", provider: "openai", access: coreExpired, refresh: "refresh-core", expires: Date.now() - 600_000 } });
+
+    const live = expiringToken("acct-shared", "rotated", 3600);
+    rotatedHome(live);
+    runWithRoot();
+    let raw = readFileSync(codingAuth, "utf-8");
+    expect(JSON.parse(raw).tokens).toMatchObject({ access_token: live, refresh_token: "" });
+    expect(raw).not.toContain("refresh-rotated-by-appserver");
+    expect(raw).not.toContain("refresh-core");
+
+    rotatedHome(expiringToken("acct-other", "rotated", 3600));
+    runWithRoot();
+    raw = readFileSync(codingAuth, "utf-8");
+    expect(JSON.parse(raw).tokens.access_token).toBe(coreExpired);
+    expect(raw).not.toContain("refresh-");
+  });
+});
+
 describe("gateway-pre-start.sh wiring", () => {
   const PRE_START = path.resolve(process.cwd(), "scripts/gateway-pre-start.sh");
 

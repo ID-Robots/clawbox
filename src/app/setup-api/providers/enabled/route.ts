@@ -81,6 +81,15 @@ export async function POST(request: Request) {
   // not a taint source cannot resurrect the alert — a barrier CodeQL fails to
   // recognise is one that never creates a finding either.
   console.error(`[providers] ${logSafe(result.provider)} switched ${fields.enabled ? "on" : "off"} by the owner`);
+  // The ChatGPT sign-in's shared use by coding runs follows the switch
+  // (TASK-3850): off takes the access-token-only copy away, on puts it back.
+  // The Coding Agent's connected providers are not touched. Never throws.
+  if (result.provider === "openai") {
+    const on = fields.enabled;
+    await import("@/lib/coding-openai").then((m) => m.setSharedChatGPT(on)).catch((err: unknown) => {
+      console.error("[providers] could not bring the coding agent's ChatGPT sign-in in line:", err instanceof Error ? err.message : err);
+    });
+  }
 
   // DELIBERATELY no catalogue signal here, and the reason is worth writing
   // down because it looks like one is missing. This flip writes exactly one

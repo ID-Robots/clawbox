@@ -5,7 +5,7 @@
  * (src/lib/coding-codex.ts), so everything here is about what Codex will
  * authenticate with.
  *
- * TWO WAYS IN, AND BOTH ARE THE BOX'S OWN
+ * THREE WAYS IN, IN THIS ORDER
  *
  *  - an API KEY, saved here. Into the device secret store under its own scope
  *    (`OPENAI_SECRET_SCOPE`), the same encrypted file and the same discipline
@@ -13,14 +13,26 @@
  *    a route's answer, never a log line. A run is handed it as `CODEX_API_KEY`,
  *    the variable `codex exec` authenticates with, and its commands are spawned
  *    with that one variable excluded (coding-codex.ts).
- *  - a CHATGPT SIGN-IN, made through Codex's own device flow
- *    (`codex login --device-auth`) into the coding agent's CODEX_HOME under the
- *    box's data folder. Codex stores and refreshes that login itself. It is
- *    NOT the gateway's ChatGPT sign-in and never touches `~/.codex`: that one is
- *    mirrored there by scripts/codex-auth-mirror.js, and one refresh token must
- *    have exactly one holder. A device-flow sign-in here is a separate grant.
+ *  - the coding agent's OWN CHATGPT SIGN-IN, made through Codex's own device
+ *    flow (`codex login --device-auth`) into the coding agent's CODEX_HOME under
+ *    the box's data folder. Codex stores and refreshes that login itself: a
+ *    separate grant with its own token family.
+ *  - the GATEWAY'S CHATGPT SIGN-IN from Settings → Providers, SHARED (TASK-3850).
+ *    One refresh token must have exactly one holder, and the gateway stays it:
+ *    scripts/codex-auth-mirror.js — the one reader of the gateway's credential
+ *    store, on its own timer — puts an ACCESS TOKEN ONLY into the same
+ *    CODEX_HOME's auth.json, in the mode Codex never refreshes
+ *    (`auth_mode: "chatgptAuthTokens"`, an empty `refresh_token`). It writes
+ *    only where no own login is, and that mode is how the shared copy is told
+ *    apart from one: `hasLogin`, "Sign out of ChatGPT" and `codex logout` never
+ *    act on it. It is there while `OPENAI_SHARED_SIGNIN_CONFIG_KEY` is on: a
+ *    ChatGPT sign-in in Providers switches it on, signing out there (or
+ *    switching that provider off) switches it off, and the mirror takes the copy
+ *    away. A run gets the freshest token at spawn and resume
+ *    (`refreshSharedChatGPT`); a token that runs out mid-run ends the run on
+ *    Codex's own 401, with no refresh attempt.
  *
- * The key wins when both are there, as an Anthropic key wins over a `claude`
+ * The key wins over both sign-ins, as an Anthropic key wins over a `claude`
  * login: it is the one the owner pasted for this purpose.
  */
 
@@ -29,11 +41,12 @@ import { randomBytes } from "crypto";
 import fs from "fs";
 import os from "os";
 import path, { untraced } from "@/lib/runtime-path";
-import { DATA_DIR, get as configGet, set as configSet } from "@/lib/config-store";
+import { CONFIG_ROOT, DATA_DIR, get as configGet, set as configSet } from "@/lib/config-store";
 import { CODEX_BINARY_PATH, CODEX_HOME_DIR } from "@/lib/coding-codex";
 import { OPENAI_API_KEY_SECRET_NAME, OPENAI_SECRET_SCOPE } from "@/lib/coding-provider";
 import { deleteDeviceSecret, readDeviceSecret, setDeviceSecret } from "@/lib/project-secrets";
 import { findSignInLink, scrubReason } from "@/lib/hermes-cli-login";
+import { getActiveHarness } from "@/lib/harness";
 
 /** An API key's shape, before it is ever stored or sent anywhere. */
 const KEY_PREFIX = "sk-";
@@ -51,7 +64,18 @@ const VERIFY_URL = "https://api.openai.com/v1/models";
  */
 export const OPENAI_LIMITED_UNTIL_CONFIG_KEY = "coding_agent_openai_limited_until";
 
-export type OpenAISource = "key" | "chatgpt";
+/**
+ * May coding runs use the gateway's ChatGPT sign-in (TASK-3850)? `true` on,
+ * `false` off, absent: not decided yet (`adoptSharedChatGPTSignIn` decides it
+ * once). scripts/codex-auth-mirror.js reads it from data/config.json too.
+ */
+export const OPENAI_SHARED_SIGNIN_CONFIG_KEY = "coding_agent_openai_shared_signin";
+
+/** Codex's `auth_mode` for tokens a host application supplies: it never refreshes them. */
+export const SHARED_AUTH_MODE = "chatgptAuthTokens";
+
+/** `shared`: the gateway's ChatGPT sign-in from Settings → Providers. */
+export type OpenAISource = "key" | "chatgpt" | "shared";
 export type OpenAIStatus = "connected" | "disconnected" | "limited";
 
 export interface OpenAIConnection {
@@ -59,7 +83,7 @@ export interface OpenAIConnection {
   connected: boolean;
   /** An API key is saved on the box. */
   hasKey: boolean;
-  /** A ChatGPT sign-in is in the coding agent's CODEX_HOME. */
+  /** The coding agent's OWN ChatGPT sign-in is in its CODEX_HOME (never the shared copy). */
   hasLogin: boolean;
   /** What a run would use now. Never the credential. */
   source: OpenAISource | null;
@@ -143,20 +167,90 @@ async function hasOpenAIKey(): Promise<boolean> {
   return (await readOpenAIKey()) !== null;
 }
 
+function readCodexAuth(): Record<string, unknown> | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(codexHome(), "auth.json"), "utf8")) as unknown;
+    return raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function tokensOf(raw: Record<string, unknown> | null): Record<string, unknown> | null {
+  return raw?.tokens && typeof raw.tokens === "object" ? (raw.tokens as Record<string, unknown>) : null;
+}
+
+/** The access-token-only copy of the gateway's sign-in (scripts/codex-auth-mirror.js), whatever it holds. */
+function isSharedCopy(raw: Record<string, unknown> | null): boolean {
+  return raw?.auth_mode === SHARED_AUTH_MODE;
+}
+
 /**
- * Is there a sign-in in the coding agent's CODEX_HOME? Codex writes `auth.json`
- * there on a successful `codex login`, with its tokens (ChatGPT) or a key.
+ * Is there an OWN sign-in in the coding agent's CODEX_HOME? Codex writes
+ * `auth.json` there on a successful `codex login`, with its tokens (ChatGPT) or
+ * a key. The shared copy of the gateway's sign-in is not one.
  */
 export function hasCodexLogin(): boolean {
+  const raw = readCodexAuth();
+  if (!raw || isSharedCopy(raw)) return false;
+  const tokens = tokensOf(raw);
+  const hasTokens = Boolean(tokens && (typeof tokens.refresh_token === "string" || typeof tokens.access_token === "string"));
+  const hasKey = typeof raw.OPENAI_API_KEY === "string" && raw.OPENAI_API_KEY !== "";
+  return hasTokens || hasKey;
+}
+
+/** Is CODEX_HOME's auth.json the shared copy of the gateway's sign-in, with an access token in it? */
+export function hasSharedChatGPTLogin(): boolean {
+  const raw = readCodexAuth();
+  const access = tokensOf(raw)?.access_token;
+  return isSharedCopy(raw) && typeof access === "string" && access !== "";
+}
+
+/**
+ * Run scripts/codex-auth-mirror.js once: the shared copy follows the gateway's
+ * sign-in and the share switch (written, refreshed or taken away). One pass at a
+ * time in this process, each one starting after the call. Never throws.
+ */
+let mirrorPass: Promise<void> = Promise.resolve();
+export function syncSharedChatGPT(): Promise<void> {
+  mirrorPass = mirrorPass.then(() => new Promise<void>((resolve) => {
+    const said = (text: string) => {
+      if (text) console.warn("[coding-openai] the Codex credential mirror:", scrubReason(text));
+      resolve();
+    };
+    try {
+      execFile(
+        process.execPath,
+        [path.join(CONFIG_ROOT, "scripts", "codex-auth-mirror.js")],
+        { timeout: 20_000, env: { ...process.env, CODEX_AUTH_MIRROR_QUIET: "1" } },
+        (err, _stdout, stderr) => said(String(stderr || "").trim().split("\n").pop() || (err ? err.message : "")),
+      );
+    } catch (err) {
+      said(err instanceof Error ? err.message : String(err));
+    }
+  }));
+  return mirrorPass;
+}
+
+/** Switch the shared use of the gateway's ChatGPT sign-in on or off, and bring the copy in line. Never throws. */
+export async function setSharedChatGPT(on: boolean): Promise<void> {
   try {
-    const raw = JSON.parse(fs.readFileSync(path.join(codexHome(), "auth.json"), "utf8")) as Record<string, unknown>;
-    const tokens = raw.tokens && typeof raw.tokens === "object" ? (raw.tokens as Record<string, unknown>) : null;
-    const hasTokens = Boolean(tokens && (typeof tokens.refresh_token === "string" || typeof tokens.access_token === "string"));
-    const hasKey = typeof raw.OPENAI_API_KEY === "string" && raw.OPENAI_API_KEY !== "";
-    return hasTokens || hasKey;
-  } catch {
-    return false;
+    await configSet(OPENAI_SHARED_SIGNIN_CONFIG_KEY, on);
+    if (on) ensureCodexHome();
+  } catch (err) {
+    console.warn("[coding-openai] could not switch the shared ChatGPT sign-in:", err instanceof Error ? err.message : err);
   }
+  await syncSharedChatGPT();
+}
+
+/**
+ * Before a run's spawn or resume on no key: the freshest access token the
+ * gateway holds, into the shared copy. Nothing when an own login answers.
+ */
+export async function refreshSharedChatGPT(): Promise<void> {
+  if (hasCodexLogin()) return;
+  if ((await configGet(OPENAI_SHARED_SIGNIN_CONFIG_KEY).catch(() => undefined)) !== true) return;
+  await syncSharedChatGPT();
 }
 
 /** The limit's end, when it is still ahead; null otherwise. */
@@ -194,12 +288,18 @@ export async function getOpenAIConnection(now = Date.now()): Promise<OpenAIConne
     openAILimitedUntil(now),
   ]);
   const hasLogin = hasCodexLogin();
-  const connected = hasKey || hasLogin;
+  // Last in line, and only while the share is on and the gateway that renews
+  // it is the box's runtime: a copy left from before a swap to Hermes, or one a
+  // late pass wrote after sign-out, is not a sign-in.
+  const shared = !hasLogin && hasSharedChatGPTLogin()
+    && (await configGet(OPENAI_SHARED_SIGNIN_CONFIG_KEY).catch(() => undefined)) === true
+    && (await getActiveHarness().catch(() => null)) === "openclaw";
+  const connected = hasKey || hasLogin || shared;
   return {
     connected,
     hasKey,
     hasLogin,
-    source: hasKey ? "key" : hasLogin ? "chatgpt" : null,
+    source: hasKey ? "key" : hasLogin ? "chatgpt" : shared ? "shared" : null,
     status: !connected ? "disconnected" : until !== null ? "limited" : "connected",
     limitedUntil: connected ? until : null,
     codexInstalled: isCodexInstalled(),
@@ -439,6 +539,9 @@ export function cancelCodexLogin(id: string): boolean {
 export async function signOutCodex(): Promise<void> {
   const session = loginStore.session;
   if (session) finishLogin(session, "cancelled", null);
+  // The shared copy is the gateway's sign-in, not this card's: Settings →
+  // Providers ends it, and `codex logout` must never delete it.
+  if (isSharedCopy(readCodexAuth())) return;
   if (isCodexInstalled()) {
     await new Promise<void>((resolve) => {
       execFile(codexBinary(), ["logout"], { env: codexCliEnv(), timeout: 15_000 }, () => resolve());
@@ -449,4 +552,6 @@ export async function signOutCodex(): Promise<void> {
   } catch {
     // nothing to remove
   }
+  // The shared sign-in, when it is on, answers from now.
+  await refreshSharedChatGPT();
 }

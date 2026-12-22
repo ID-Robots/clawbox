@@ -26,8 +26,13 @@
  * rotators (core + the Codex app-server binary, which rotates whatever sits in
  * its CODEX_HOME). Boxes worked for a few hours and then died. See #278.
  *
+ * A third, for the Coding Agent (TASK-3850): when the owner lets coding runs
+ * use this sign-in, data/coding-agent-codex/auth.json gets an ACCESS TOKEN
+ * ONLY, in the mode Codex never refreshes — see syncCodingCopy.
+ *
  * Access tokens live about an hour, so this runs at boot from
- * gateway-pre-start.sh and periodically from clawbox-codex-auth-sync.timer.
+ * gateway-pre-start.sh and periodically from clawbox-codex-auth-sync.timer
+ * (and the web server runs it before a coding run on the shared sign-in).
  *
  * Exit code is always 0: a missing credential is a normal pre-login state, and
  * this must never be able to block the gateway from starting.
@@ -592,6 +597,131 @@ function dedupePaths(files) {
 }
 
 /**
+ * THE CODING AGENT'S SHARED COPY (TASK-3850).
+ *
+ * <root>/data/coding-agent-codex/auth.json is the login file of the Coding
+ * Agent's own CODEX_HOME (src/lib/coding-openai.ts). While the owner lets
+ * coding runs use this ChatGPT sign-in — `coding_agent_openai_shared_signin`
+ * in data/config.json, which only the web server sets — every pass keeps an
+ * ACCESS-TOKEN-ONLY copy there:
+ *
+ *   auth_mode "chatgptAuthTokens" — Codex's mode for tokens a host application
+ *     supplies. Codex never refreshes them: no refresh before expiry, and on a
+ *     401 only a re-read of this file. `codex logout` revokes nothing in this
+ *     mode either. Measured on codex-cli 0.177.3 and 0.179.0 (PR TASK-3850).
+ *   refresh_token "" — the field Codex's parser requires. Never a token.
+ *
+ * So the gateway stays the one holder of the refresh token. The copy goes only
+ * where nothing else is: an auth.json of any other shape is the owner's own
+ * `codex login` and is never written, changed or removed. A switched-off share
+ * takes the copy away; an unreadable config.json changes nothing either way.
+ * Writes are atomic (a 0600 temp file, then link or rename) because a timer
+ * pass, the boot pass and a coding run's spawn-time pass can overlap.
+ */
+const clawboxRoot = process.env.CLAWBOX_ROOT || path.resolve(__dirname, "..");
+const codingAuthPath = path.join(clawboxRoot, "data", "coding-agent-codex", "auth.json");
+const SHARED_AUTH_MODE = "chatgptAuthTokens";
+const CODING_SHARED_KEY = "coding_agent_openai_shared_signin";
+
+function isSharedCopy(data) {
+  return Boolean(data && data.auth_mode === SHARED_AUTH_MODE);
+}
+
+/** The access token's JWT `exp`, in seconds; null when it has none. */
+function accessExpiry(accessToken) {
+  try {
+    const exp = JSON.parse(Buffer.from(accessToken.split(".")[1], "base64url").toString()).exp;
+    return typeof exp === "number" && Number.isFinite(exp) ? exp : null;
+  } catch {
+    return null;
+  }
+}
+
+function tempBeside(file, suffix) {
+  return `${file}.${process.pid}.${require("node:crypto").randomBytes(4).toString("hex")}.${suffix}`;
+}
+
+function removeSharedCopy() {
+  // Moved aside first and only then judged, so an own login that landed after
+  // the caller's read is put back instead of deleted.
+  const aside = tempBeside(codingAuthPath, "gone");
+  try {
+    fs.renameSync(codingAuthPath, aside);
+  } catch {
+    return; // already gone
+  }
+  if (isSharedCopy(readJson(aside))) {
+    fs.rmSync(aside, { force: true });
+    log(`Codex auth.json: removed the coding agent's shared copy (${codingAuthPath})`);
+    return;
+  }
+  try {
+    fs.linkSync(aside, codingAuthPath);
+    fs.rmSync(aside, { force: true });
+  } catch (error) {
+    console.error(`  Codex auth.json: could not put ${codingAuthPath} back (${error.code || error.message}); it is at ${aside}.`);
+  }
+}
+
+/**
+ * `accessToken` is the freshest one the gateway holds for this account — see
+ * main(): core's, or a Codex app-server home that rotated ahead of a store
+ * this script cannot write back to.
+ */
+function syncCodingCopy(credential, accessToken) {
+  const config = readJson(path.join(clawboxRoot, "data", "config.json"));
+  // No config, or no coding home yet (the web server makes it when the share
+  // is switched on): nothing to decide here.
+  if (!config || !fs.existsSync(path.dirname(codingAuthPath))) return;
+  const exists = fs.existsSync(codingAuthPath);
+  const existing = exists ? readJson(codingAuthPath) : null;
+  if (exists && !isSharedCopy(existing)) return; // the owner's own login
+  if (config[CODING_SHARED_KEY] !== true) {
+    if (exists) removeSharedCopy();
+    return;
+  }
+  if (!credential) return; // the share stays switched on; sign-out switches it off
+  if (existing && existing.tokens && existing.tokens.access_token === accessToken) {
+    enforceMode(codingAuthPath, 0o600);
+    return;
+  }
+  const temp = tempBeside(codingAuthPath, "tmp");
+  try {
+    fs.writeFileSync(
+      temp,
+      JSON.stringify(
+        {
+          auth_mode: SHARED_AUTH_MODE,
+          OPENAI_API_KEY: null,
+          tokens: {
+            id_token: accessToken === credential.accessToken ? credential.idToken : accessToken,
+            access_token: accessToken,
+            refresh_token: "",
+            account_id: credential.accountId,
+          },
+          last_refresh: new Date().toISOString(),
+        },
+        null,
+        2,
+      ),
+      { mode: 0o600, flag: "wx" },
+    );
+    // Replacing our own copy is a rename, so a run re-reading it on a 401 sees
+    // the old file or the new one, never half of one. Creating is a link,
+    // which fails rather than overwrite an own login that landed meanwhile.
+    if (exists) fs.renameSync(temp, codingAuthPath);
+    else fs.linkSync(temp, codingAuthPath);
+    log(`Codex auth.json ${exists ? "refreshed" : "created"} (access token only): ${codingAuthPath}`);
+  } catch (error) {
+    if (error.code !== "EEXIST") {
+      console.error(`  Codex auth.json: could not write ${codingAuthPath} (${error.code || error.message}).`);
+    }
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
+
+/**
  * Does this agent's own `auth_profile_store` hold `profileId`?
  *
  * Asked before the write-back takes core's write lock, and asked the way both
@@ -785,6 +915,7 @@ function main() {
 
   if (!credential) {
     log("Codex auth.json: no codex OAuth profile yet, skipping");
+    syncCodingCopy(null, null);
     return;
   }
 
@@ -942,6 +1073,18 @@ function main() {
         (skip.size > 0 ? " on the files this pass owns" : ""),
     );
   }
+
+  // The coding agent's copy carries the freshest access token of this account:
+  // core's, unless an app-server home rotated ahead of a store this pass could
+  // not record that in (left alone above). Judged by the tokens' own expiry.
+  let codingAccess = credential.accessToken;
+  for (const { data } of divergedAppServerHomes) {
+    const access = data.tokens.access_token;
+    if (typeof access !== "string" || !access) continue;
+    if (accountIdFromAccessToken(access) !== credential.accountId) continue;
+    if ((accessExpiry(access) ?? -Infinity) > (accessExpiry(codingAccess) ?? Infinity)) codingAccess = access;
+  }
+  syncCodingCopy(credential, codingAccess);
 }
 
 try {
