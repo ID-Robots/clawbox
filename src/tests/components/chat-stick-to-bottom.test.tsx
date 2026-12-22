@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import {
   AT_BOTTOM_PX,
+  GLIDE_AFTER_MS,
   HANDS_ON_MS,
   isNearBottom,
   STICK_THRESHOLD_PX,
@@ -391,6 +392,110 @@ describe("useStickToBottom: frames", () => {
   });
 });
 
+describe("useStickToBottom: gliding on a phone", () => {
+  let frames: FrameRequestCallback[] = [];
+  const state = { height: 900, room: CLIENT };
+
+  function Phone() {
+    const ref = useRef<HTMLDivElement>(null);
+    useStickToBottom(ref, true, undefined, true);
+    return <div ref={ref} data-testid="transcript"><div>hello</div></div>;
+  }
+  /** Paint `n` frames, 16 ms apart; the position after each. */
+  function paint(el: HTMLElement, n: number): number[] {
+    return Array.from({ length: n }, () => {
+      clock += 16;
+      for (const frame of frames.splice(0)) frame(clock);
+      return el.scrollTop;
+    });
+  }
+  function onPhone({ reduced = false } = {}) {
+    frames = [];
+    Object.assign(state, { height: 900, room: CLIENT });
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+    vi.stubGlobal("cancelAnimationFrame", () => { frames = []; });
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: reduced && query.includes("reduce"), addEventListener() {}, removeEventListener() {} }));
+    const measured = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => state.room);
+    render(<Phone />);
+    measured.mockRestore();
+    const el = screen.getByTestId("transcript");
+    let top = 0;
+    Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => state.height });
+    Object.defineProperty(el, "clientHeight", { configurable: true, get: () => state.room });
+    Object.defineProperty(el, "scrollTop", { configurable: true, get: () => Math.min(top, state.height - state.room), set: (v: number) => { top = Math.max(0, Math.min(v, state.height - state.room)); } });
+    paint(el, 1);
+    expect(el.scrollTop).toBe(600);
+    clock += GLIDE_AFTER_MS;
+    return el;
+  }
+
+  it("moves to a new line over several frames, never back, and ends exactly on it", () => {
+    const el = onPhone();
+    grow(state, 26);
+    const seen = [600, ...paint(el, 30)];
+    const steps = seen.slice(1).map((top, i) => top - seen[i]);
+    expect(Math.max(...steps)).toBeLessThan(10);
+    expect(Math.min(...steps)).toBeGreaterThanOrEqual(0);
+    expect(seen.at(-1)).toBe(626);
+    expect(frames).toEqual([]);
+  });
+
+  it("stays within a line of a reply that keeps streaming", () => {
+    const el = onPhone();
+    for (let line = 0; line < 12; line++) {
+      grow(state, 26);
+      paint(el, 6);
+      expect(bottomOf(state) - el.scrollTop).toBeLessThan(26);
+    }
+  });
+
+  it("stops under a finger and goes on from there", () => {
+    const el = onPhone();
+    grow(state, 200);
+    paint(el, 2);
+    el.dispatchEvent(new Event("touchstart"));
+    const held = el.scrollTop;
+    expect(paint(el, 5)).toEqual(Array(5).fill(held));
+    window.dispatchEvent(Object.assign(new Event("touchend"), { touches: [] }));
+    expect(paint(el, 40).at(-1)).toBe(800);
+  });
+
+  it("keeps the newest line in view the moment the keyboard takes the room, and gives it back", () => {
+    const el = onPhone();
+    state.room = 120;
+    grow(state, 0);
+    expect(el.scrollTop).toBe(780);
+    state.room = CLIENT;
+    grow(state, 0);
+    expect(el.scrollTop).toBe(600);
+  });
+
+  it("keeps the browser from moving the text by itself, but not for a reader who scrolled up", () => {
+    const set = vi.spyOn(CSSStyleDeclaration.prototype, "setProperty");
+    const anchor = () => set.mock.calls.filter(([name]) => name === "overflow-anchor").at(-1)?.[1];
+    const el = onPhone();
+    expect(anchor()).toBe("none");
+    scrolled(el, 500);
+    expect(anchor()).toBe("auto");
+    scrolled(el, 600);
+    expect(anchor()).toBe("none");
+  });
+
+  it("jumps with reduced motion", () => {
+    const el = onPhone({ reduced: true });
+    grow(state, 200);
+    expect(paint(el, 1)).toEqual([800]);
+  });
+
+  it("jumps to a conversation that took this one's place", async () => {
+    const el = onPhone();
+    state.height = 1100;
+    el.prepend(document.createElement("p"));
+    await waitFor(() => expect(frames.length).toBeGreaterThan(0));
+    expect(paint(el, 1)).toEqual([800]);
+  });
+});
+
 describe("useStickToBottom: observers", () => {
   it("observes the transcript and every child, so a late-loading picture counts", () => {
     render(<Transcript />);
@@ -449,7 +554,8 @@ describe("both chats", () => {
     // Not `visible` alone: it is set two frames after an open, and a close
     // inside them leaves it true over a transcript that is not rendered.
     expect(source).toContain("const transcriptShown = isOpen && visible");
-    expect(source).toContain("useStickToBottom(transcriptRef, transcriptShown)");
+    // Gliding on a phone, as it was everywhere else.
+    expect(source).toContain("useStickToBottom(transcriptRef, transcriptShown, undefined, mobile)");
     const transcript = source.slice(source.indexOf("ref={transcriptRef}"), source.indexOf('data-testid="chat-transcript"'));
     // The ref sits on the element that carries the transcript's test id.
     expect(transcript.length).toBeGreaterThan(0);

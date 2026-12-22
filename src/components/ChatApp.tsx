@@ -903,9 +903,17 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       if (idle && runAtCall && runIdRef.current === runAtCall) {
         // As a stopped turn keeps it: its `MEDIA:` lines are lifted here.
         const kept = splitAssistantMedia(dropUnfinishedDirective(streamingRef.current))
-        const keptShown = Boolean(kept.text.trim()) && !isSentinel(streamingEmailRefsText(kept.text))
+        // The abort path's question: a reply that is only a picture, a voice
+        // clip or a file is kept too, with all three.
+        const keptShown = (kept.text.trim() || kept.images.length > 0 || kept.audio.length > 0 || kept.files.length > 0)
+          && !isSentinel(streamingEmailRefsText(kept.text))
         setMessages(prev => withMissedTurnEnd<ChatMessage>(prev,
-          keptShown ? { role: 'assistant', text: prettifyAssistantText(kept.text), timestamp: Date.now(), images: kept.images, unconfirmed: true } : null,
+          keptShown ? {
+            role: 'assistant', text: prettifyAssistantText(kept.text), timestamp: Date.now(), images: kept.images,
+            audio: boundedAudio(kept.audio),
+            ...(kept.files.length ? { files: boundedFiles(kept.files) } : {}),
+            unconfirmed: true,
+          } : null,
           endedRunNote(runAtCall), restartedRunsRef.current.has(runAtCall)))
         applyStreaming('')
         clearToolCalls()

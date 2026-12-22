@@ -89,6 +89,13 @@ export class Director {
   /** From here the chat is free: whatever is typed gets a scripted answer. */
   private finish(): void {
     this.done = true;
+    // A Step that ran the last step leaves the pause on, and an improvised
+    // answer would wait in `gate()` with Play and Step gone.
+    this.paused = false;
+    this.stepping = false;
+    this.release();
+    // A taker whose `ask()` gave up would swallow the next message.
+    this.takers.length = 0;
     this.report(this.at, this.scene.steps.at(-1)?.label ?? "", "done");
     for (const turn of this.waiting.splice(0)) void this.improvise(this, turn).catch(() => undefined);
   }

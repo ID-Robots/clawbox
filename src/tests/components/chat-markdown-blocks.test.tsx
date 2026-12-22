@@ -455,3 +455,12 @@ describe("renderText on a whole device reply", () => {
     expect(container.textContent).toContain("1.");
   });
 });
+
+describe("nested quotes", () => {
+  it("draws eight levels as written, and thousands of markers without overflowing the stack", () => {
+    expect(draw(`${"> ".repeat(8)}eight`).container.querySelectorAll("blockquote")).toHaveLength(8);
+    const { container } = draw(`before\n\n${"> ".repeat(5000)}deep\n\nafter`);
+    expect(container.querySelectorAll("blockquote")).toHaveLength(9);
+    expect(container.textContent).toBe("beforedeepafter");
+  });
+});

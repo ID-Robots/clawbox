@@ -16,6 +16,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChatPopup from "@/components/ChatPopup";
+import SlashCommandMenu from "@/components/SlashCommandMenu";
 import { resetHarnessCache } from "@/lib/client-harness";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -490,5 +491,57 @@ describe("slash-command autocomplete (OpenClaw, mascot chat)", () => {
     expect(el.getAttribute("aria-expanded")).toBeNull();
     expect(menu()!.getAttribute("role")).toBe("listbox");
     expect(document.getElementById(activeId)?.getAttribute("aria-selected")).toBe("true");
+  });
+});
+
+describe("the slash menu with the phone keyboard up", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("opens above the composer when the space below it is under the keyboard", () => {
+    // 390 tall, the keyboard over 190-390, the composer at 150-180.
+    vi.stubGlobal("innerHeight", 390);
+    vi.stubGlobal("visualViewport", { offsetTop: 0, height: 190, scale: 1, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const anchor = document.createElement("textarea");
+    anchor.getBoundingClientRect = () => ({ top: 150, bottom: 180, left: 0, right: 300, width: 300, height: 30, x: 0, y: 150, toJSON: () => ({}) });
+    render(
+      <SlashCommandMenu
+        anchorRef={{ current: anchor }}
+        commands={[{ id: "/status", label: "/status", description: "" } as never]}
+        activeIndex={0}
+        listboxId="slash"
+        optionId={(i) => `slash-${i}`}
+        onPick={() => {}}
+        onHover={() => {}}
+        ariaLabel="Commands"
+        emptyLabel="None"
+      />,
+    );
+    const menu = screen.getByTestId("chat-slash-menu");
+    expect(menu.style.top).toBe("auto");
+    expect(menu.style.bottom).toBe(`${390 - 150 + 6}px`);
+  });
+
+  it("opens on the side with more room when neither side has much", () => {
+    // The same keyboard, the composer at 30-60: 16px above, 116px below.
+    vi.stubGlobal("innerHeight", 390);
+    vi.stubGlobal("visualViewport", { offsetTop: 0, height: 190, scale: 1, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const anchor = document.createElement("textarea");
+    anchor.getBoundingClientRect = () => ({ top: 30, bottom: 60, left: 0, right: 300, width: 300, height: 30, x: 0, y: 30, toJSON: () => ({}) });
+    render(
+      <SlashCommandMenu
+        anchorRef={{ current: anchor }}
+        commands={[{ id: "/status", label: "/status", description: "" } as never]}
+        activeIndex={0}
+        listboxId="slash"
+        optionId={(i) => `slash-${i}`}
+        onPick={() => {}}
+        onHover={() => {}}
+        ariaLabel="Commands"
+        emptyLabel="None"
+      />,
+    );
+    const menu = screen.getByTestId("chat-slash-menu");
+    expect(menu.style.top).toBe("66px");
+    expect(menu.style.bottom).toBe("auto");
   });
 });

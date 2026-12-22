@@ -19,6 +19,8 @@ export const DEFAULT_CHAT_THEME: ChatTheme = "dark";
 
 const LIGHT_QUERY = "(prefers-color-scheme: light)";
 const listeners = new Set<() => void>();
+/** The query the change listener was added to: `matchMedia` hands out a new one per call. */
+let watched: MediaQueryList | null = null;
 /** What this page chose when the browser would not keep it. */
 let held: ChatTheme | null = null;
 
@@ -74,14 +76,16 @@ function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   if (listeners.size === 1) {
     window.addEventListener("storage", onStorage);
-    lightQuery()?.addEventListener?.("change", announce);
+    watched = lightQuery();
+    watched?.addEventListener?.("change", announce);
     apply();
   }
   return () => {
     listeners.delete(listener);
     if (listeners.size > 0) return;
     window.removeEventListener("storage", onStorage);
-    lightQuery()?.removeEventListener?.("change", announce);
+    watched?.removeEventListener?.("change", announce);
+    watched = null;
   };
 }
 

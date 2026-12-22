@@ -321,6 +321,9 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+/** How many restarts or drops one call waits out before it is given back as failed. */
+const MAX_RESTARTS_PER_CALL = 5;
+
 export interface AgentStartingRetryOptions {
   /** Ends the wait (rejecting with an `AbortError`) — a newer call, a new socket, an unmount. */
   signal?: AbortSignal;
@@ -332,6 +335,7 @@ export interface AgentStartingRetryOptions {
    * For a `chat.send`: resolves on the next hello. Given, a call refused because
    * the gateway is going down waits for that and is asked once more, and so is
    * one whose socket closed before the answer when `resendLost` allows it.
+   * `resendLost: false` (a command) is not asked again either way.
    */
   reconnected?: (signal?: AbortSignal) => Promise<void>;
   resendLost?: boolean;
@@ -361,16 +365,22 @@ export async function retryWhileAgentStarting<T>(
   const delays = opts.delaysMs && opts.delaysMs.length > 0 ? opts.delaysMs : AGENT_STARTING_RETRY_DELAYS_MS;
   const deadlineMs = opts.deadlineMs ?? AGENT_STARTING_DEADLINE_MS;
   let started = now();
+  let restarts = 0;
   for (let attempts = 1; ; attempts++) {
     if (opts.signal?.aborted) throw abortError();
     try {
       return await attempt();
     } catch (err) {
       if (opts.signal?.aborted) throw abortError();
-      if (opts.reconnected && (isGatewayRestartingRefusal(err) || (opts.resendLost && isConnectionLost(err)))) {
+      // Nor a command after a restart refusal: on a shared box the relay may
+      // already have run the reset a typed `/new …` starts with.
+      // Bounded: a gateway that comes back only to drop the call again would
+      // hold this turn, and all that is queued behind it, for ever.
+      if (opts.reconnected && restarts < MAX_RESTARTS_PER_CALL && ((opts.resendLost !== false && isGatewayRestartingRefusal(err)) || (opts.resendLost && isConnectionLost(err)))) {
         opts.onWaiting?.({ attempt: attempts, delayMs: 0 });
         await opts.reconnected(opts.signal);
         started = now();
+        restarts++;
         continue;
       }
       if (!isAgentStartingRefusal(err) && !isSessionPreparationRefusal(err)

@@ -607,6 +607,7 @@ import {
 import { useChatFileDrop, useChatUploads } from '@/lib/use-chat-drop'
 import { ChatDropOverlay, ChatUploadChips } from './ChatDropUploads'
 import { useStickToBottom } from '@/lib/use-stick-to-bottom'
+import { useVisibleArea } from '@/lib/use-visible-area'
 import { usePortrait } from '@/lib/use-portrait'
 import { useChatFullscreen, useChatTextScale } from '@/lib/use-chat-phone-layout'
 import {
@@ -913,6 +914,10 @@ const VIEWPORT_MARGIN = 8
 // resized or snapped) rather than anchored above the mascot.
 const PLACED_MAX_HEIGHT = 'calc(100vh - 60px)'
 
+/** How long the full-screen phone chat takes to come, and to go. */
+export const PHONE_SLIDE_MS = 260
+const phoneSlides = () => !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+
 /**
  * Put the floating popup where a drag or a resize has got to, straight onto
  * the DOM — the styles the render gives a PLACED popup (`pos` set), so the
@@ -1164,6 +1169,19 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     setFullscreenPref(!fullscreenPref)
   }, [fullscreenPref, setFullscreenPref])
   const [visible, setVisible] = useState(false)
+  // A phone's chat slides away as it came, so it is drawn for that long after
+  // `isOpen` ends: inert, and closed to everything else in here.
+  const [leaving, setLeaving] = useState(false)
+  const [wasOpen, setWasOpen] = useState(isOpen)
+  if (wasOpen !== isOpen) {
+    setWasOpen(isOpen)
+    setLeaving(!isOpen && mobile && visible && phoneSlides())
+  }
+  useEffect(() => {
+    if (!leaving) return
+    const gone = setTimeout(() => setLeaving(false), PHONE_SLIDE_MS)
+    return () => clearTimeout(gone)
+  }, [leaving])
   const [status, setStatus] = useState<'connecting' | 'connected' | 'error'>('connecting')
   // Gateway is canonical; render an empty list until chat.history arrives.
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -1657,6 +1675,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // onDragStart); cleared when the chat closes, so the next open bursts.
   const burstTakenByDragRef = useRef(false)
   const popupRef = useRef<HTMLDivElement>(null)
+  useVisibleArea(popupRef, mobile && (isOpen || leaving))
 
   // Remembered size: read once on mount; written by the resize handler when
   // the pointer goes up (see handleResizeStart). Not by an effect on `size` —
@@ -2617,7 +2636,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // leaves it true over a transcript that is not rendered — and the hook,
   // attached to nothing, would never attach to the one the next open draws.
   const transcriptShown = isOpen && visible
-  const scrollToBottom = useStickToBottom(transcriptRef, transcriptShown)
+  const scrollToBottom = useStickToBottom(transcriptRef, transcriptShown, undefined, mobile)
   useEffect(() => { if (transcriptShown) scrollToBottom() }, [transcriptShown, scrollToBottom])
 
 
@@ -4395,7 +4414,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // back-off: asked here, because the updater runs at the next render.
       if (opts?.change) {
         const shown = messagesRef.current
-        opts.change.moved = mergeRestoredTranscript(shown, chatMsgs, { keepFailureNotes: true }) !== shown
+        opts.change.moved = mergeRestoredTranscript(shown, chatMsgs, { keepFailureNotes: true, keepUnconfirmedReplies: true }) !== shown
       }
       // Preserve any optimistic user turns appended after this load was
       // dispatched but before chat.history responded — they haven't reached
@@ -4406,7 +4425,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // A failed turn's line is kept across the read: the box's own record of
       // the failure restores it when the box stored one, and nothing else
       // would put it back when it did not.
-      setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, { keepFailureNotes: true }))
+      setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, { keepFailureNotes: true, keepUnconfirmedReplies: true }))
       // The turn ended while this chat was cut off, and the event that says so
       // went by unheard. Left alone the chat works on it for ever, and
       // everything sent after it waits in the queue.
@@ -4414,7 +4433,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         const kept = dropUnfinishedDirective(streamingRef.current)
         const keptShown = Boolean(kept.trim()) && !isSentinel(streamingEmailRefsText(kept))
         setMessages(prev => withMissedTurnEnd<ChatMessage>(prev,
-          keptShown ? { role: 'assistant', text: kept, timestamp: Date.now() } : null,
+          // Flagged as the full-page chat flags it: the box may not hold this
+          // partial, and the next read would take it off the screen.
+          keptShown ? { role: 'assistant', text: kept, timestamp: Date.now(), unconfirmed: true } : null,
           endedRunNote(runAtCall), restartedRunsRef.current.has(runAtCall)))
         applyStreaming('')
         clearToolCalls()
@@ -8323,7 +8344,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // The SAME element at the same place in both returns (the first child of a
   // fragment), so opening or closing the chat never remounts the planner and
   // never throws away what is being typed in it.
-  if (!isOpen) return <><NewAppCardSlot card={newApp} /></>
+  if (!isOpen && !leaving) return <><NewAppCardSlot card={newApp} /></>
 
   // Default position: centred above the mascot when there is room, clamped to
   // an 8px viewport gutter when the mascot is near an edge. This must follow
@@ -8351,8 +8372,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         bottom: `calc(${SHELF_HEIGHT_PX + DESKTOP_GAP + ins.bottom}px + env(safe-area-inset-bottom, 0px))`,
       }
     : mobile
-      // Full screen on a phone, under a trial box's banner (0 everywhere else).
-      ? { left: 0, top: barInset, right: 0, bottom: 0 }
+      // Full screen on a phone, under a trial box's banner (0 everywhere else)
+      // and over the keyboard: `useVisibleArea` sets the two properties while
+      // something covers the page, and without them this is the whole of it.
+      ? { left: 0, right: 0, top: `max(${barInset}px, var(--view-top, 0px))`, height: `calc(var(--view-bottom, 100%) - max(${barInset}px, var(--view-top, 0px)))` }
       : pos
         ? { left: pos.x, top: pos.y, bottom: 'auto' }
         : trayMode
@@ -8382,6 +8405,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       </button>
     )
   )
+  // A press that takes the focus off the composer closes a phone's keyboard, and
+  // the whole chat moved by its height in the moment the message went out.
+  const keepKeyboard = mobile ? (e: React.MouseEvent) => e.preventDefault() : undefined
   // While a turn runs: Stop, and Send beside it once there is something to put
   // in line — a phone has no other way to queue a message it has typed.
   const hasDraft = input.trim().length > 0 || attachments.length > 0
@@ -8396,6 +8422,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       )}
       {(!sending || hasDraft) && (
         <button
+          onMouseDown={keepKeyboard}
           onClick={sendMessage}
           disabled={!hasDraft || status === 'error'}
           title={t("chat.send")}
@@ -8946,6 +8973,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // Hook for the phone-sized touch targets in globals.css (.chat-mobile).
       data-chat-mobile={mobile || undefined}
       data-chat-portrait={portraitComposer || undefined}
+      inert={leaving}
       ref={popupRef}
       // On the CAPTURE phase: the header, the pills and the composer all stop
       // their own pointer events, and a click that raises no surface is a click
@@ -8961,14 +8989,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 18 }
           : mobile
             ? {
-                width: 'auto', height: 'auto', maxHeight: 'none', borderRadius: 0,
+                width: 'auto', maxHeight: 'none', borderRadius: 0,
                 // Full-screen on a phone, the installed app included: the header
                 // must clear the status bar / notch and the composer — with the
                 // big microphone in it — the gesture bar, or the one control a
                 // driver reaches for sits under the system's own. Under a
                 // trial box's banner (`barInset`) the banner already clears it.
                 paddingTop: barInset > 0 ? 0 : 'env(safe-area-inset-top, 0px)',
-                paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+                paddingBottom: 'var(--view-safe-bottom, env(safe-area-inset-bottom, 0px))',
                 boxSizing: 'border-box',
               }
             : {
@@ -9004,17 +9032,19 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         // a chat in the focus order would be opened and never seen.
         zIndex: panelMode || mobile ? DESKTOP_LAYERS.chat : floatingZIndex ?? DESKTOP_LAYERS.chat,
         overflow: 'hidden',
-        boxShadow: mobile ? 'none' : 'var(--chat-shadow)',
+        boxShadow: mobile ? 'var(--view-below, none)' : 'var(--chat-shadow)',
         background: 'var(--chat-ground)',
         display: 'flex',
         flexDirection: 'column',
         transformOrigin,
-        opacity: visible ? 1 : 0,
+        // A phone's comes over the screen whole: faded in as well, it showed the
+        // desktop through itself all the way up.
+        opacity: visible || mobile ? 1 : 0,
         // Resting transform. On desktop the entrance is driven by the
         // `clawChatBurstIn` keyframes below (a spring burst OUT of the mascot
         // with an overshoot, a tilt-wobble and an orange energy-glow flash),
         // which override this while playing and settle back onto scale(1).
-        // Mobile keeps its clean slide-up; a drag pins it to the resting state
+        // Mobile slides up, and down again; a drag pins it to the resting state
         // — and keeps it there until the chat is next opened, so the render
         // after a drop does not put the burst back and play it again.
         transform: visible ? 'scale(1) translateY(0)' : (mobile ? 'translateY(100%)' : 'scale(0.72) translateY(14px)'),
@@ -9027,7 +9057,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         transition: dragRef.current
           ? 'none'
           : mobile
-            ? 'opacity 0.2s ease, transform 0.42s cubic-bezier(0.22, 1.28, 0.36, 1)'
+            // No overshoot: springing past the edge showed a strip of the desktop.
+            ? (phoneSlides() ? `transform ${PHONE_SLIDE_MS}ms cubic-bezier(0.32, 0.72, 0, 1)` : 'none')
             : 'opacity 0.18s ease',
         pointerEvents: visible ? 'auto' : 'none',
         willChange: 'transform, opacity',

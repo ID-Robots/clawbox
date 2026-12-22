@@ -5,6 +5,7 @@ import type { RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { SlashCommand } from '@/lib/chat-slash-commands'
 import { SLASH_MENU_ATTRIBUTE } from '@/lib/use-slash-commands'
+import { visibleArea } from '@/lib/use-visible-area'
 
 /**
  * The composer's slash-command popover — one component, both chat surfaces.
@@ -63,8 +64,6 @@ const MARGIN = 8
 const GAP = 6
 /** Tall enough for the eight rows the source caps a filtered list at. */
 const MAX_DESIRED = 320
-/** Below this there is no room under the composer at all, whatever is above. */
-const MIN_SPACE_BELOW = 160
 
 export default function SlashCommandMenu({
   anchorRef,
@@ -90,8 +89,11 @@ export default function SlashCommandMenu({
       const rect = anchor.getBoundingClientRect()
       const width = Math.max(200, Math.min(rect.width, window.innerWidth - MARGIN * 2))
       const left = Math.max(MARGIN, Math.min(rect.left, window.innerWidth - width - MARGIN))
-      const spaceAbove = rect.top - MARGIN - GAP
-      const spaceBelow = window.innerHeight - rect.bottom - MARGIN - GAP
+      // Measured against what is seen: with the keyboard up, `innerHeight`
+      // still counts the part it covers, and the menu opened below, under it.
+      const seen = window.visualViewport ? visibleArea(window.visualViewport, window.innerHeight, 0) : null
+      const spaceAbove = rect.top - (seen?.top ?? 0) - MARGIN - GAP
+      const spaceBelow = (seen?.bottom ?? window.innerHeight) - rect.bottom - MARGIN - GAP
       // A composer sits at the BOTTOM of a chat, so the menu opens UPWARD —
       // over the transcript, which is the room there is — whenever there is
       // more of it above than below. Measured on the box first: the
@@ -104,7 +106,7 @@ export default function SlashCommandMenu({
       // Anchored by `bottom` rather than by a top derived from maxHeight: a
       // list that then renders shorter than its cap would otherwise float away
       // from the composer it belongs to.
-      const above = spaceAbove > spaceBelow || spaceBelow < MIN_SPACE_BELOW
+      const above = spaceAbove > spaceBelow
       return {
         left,
         width,
@@ -134,7 +136,17 @@ export default function SlashCommandMenu({
     window.addEventListener('resize', apply)
     // Capture: the transcript scrolls inside the chat, not on the window.
     window.addEventListener('scroll', apply, true)
+    // The keyboard moves the composer without either of the two: after the
+    // chat has taken its new place in this frame (useVisibleArea).
+    const view = window.visualViewport
+    let frame = 0
+    const afterView = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(apply) }
+    view?.addEventListener('resize', afterView)
+    view?.addEventListener('scroll', afterView)
     return () => {
+      cancelAnimationFrame(frame)
+      view?.removeEventListener('resize', afterView)
+      view?.removeEventListener('scroll', afterView)
       window.removeEventListener('resize', apply)
       window.removeEventListener('scroll', apply, true)
     }

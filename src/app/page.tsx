@@ -317,6 +317,7 @@ const PAIRING_NO_BOT_POLL_MS = 20_000;
 // `rowsPerColumn` without reaching into the component.
 const CELL_H = 110; // px — one icon cell, label included
 const TASKBAR_RESERVE = 72; // px kept clear at the bottom for the taskbar
+const HOME_SETTLE_MS = 450; // after the phone's home screen is uncovered: a keyboard on its way down has given the height back
 const PHONE_HOME_TOP_PX = 24; // px — the icon surface's top padding (`desktop-surface`)
 // The top-right notice column's distance from the screen's corner, on both
 // sides. Fixed: the column is never placed against the chat — it stands in the
@@ -1876,7 +1877,16 @@ function ChromeDesktopInner() {
   const [gridDims, setGridDims] = useState({ cols: 10, cellW: 100, mobile: false, rowsPerColumn: 6, portrait: false, pageRows: 6, tabletChat: 0 });
   // The kiosk bar's room above the icons, and a trial box's banner's (0 without either).
   const kioskIconReserve = kioskBarInset + trialBannerInset;
+  // While the phone's home screen is behind the full-screen chat or an app
+  // (`homeCovered`, below) a new height is the keyboard's or the address
+  // bar's, and must not lay the icons out again under them.
+  const homeCoveredRef = useRef(false);
+  const measureGridRef = useRef<() => void>(() => {});
+  // On a phone icons travel to their cells only once one has been picked up:
+  // a grid laid out anew (the page loading, the phone turned) is just there.
+  const [iconsTravel, setIconsTravel] = useState(false);
   useEffect(() => {
+    let laidOutFor = 0;
     // The pointer is half of the tablet's rule: a convertible that loses its
     // keyboard becomes one without a resize.
     const coarse = typeof window.matchMedia === "function" ? window.matchMedia("(pointer: coarse)") : null;
@@ -1884,6 +1894,8 @@ function ChromeDesktopInner() {
       // The icons live on the main monitor (the viewport with one screen).
       const area = mainScreen();
       const w = area.width;
+      if (homeCoveredRef.current && w === laidOutFor) return;
+      laidOutFor = w;
       const cellW = w < 500 ? 85 : 100;
       const cols = Math.max(3, Math.floor(w / cellW));
       // On the laptop's kiosk the rows fit under the kiosk bar.
@@ -1898,6 +1910,7 @@ function ChromeDesktopInner() {
       );
     };
     update();
+    measureGridRef.current = update;
     window.addEventListener("resize", update);
     coarse?.addEventListener?.("change", update);
     return () => {
@@ -2635,6 +2648,7 @@ function ChromeDesktopInner() {
   }, []);
 
   const handleIconDragStart = useCallback((appId: string, e: React.PointerEvent) => {
+    setIconsTravel(true);
     if (!isMobile) {
       e.preventDefault();
       e.stopPropagation();
@@ -4391,6 +4405,39 @@ function ChromeDesktopInner() {
   // other app unmounts off screen as before (a Vault back at its PIN gate, an
   // app frame's bridge gone). A window that closes is let go.
   const phoneKeepId = phoneWindow?.appId === "files" ? phoneWindow.id : null;
+  // The phone's home screen out of sight: its icons keep the layout they have
+  // (`homeCoveredRef`), and under the full-screen chat the whole desktop keeps
+  // its height, so a keyboard moves nothing back there. Both are given back a
+  // moment after, with the keyboard gone.
+  const chatCovers = isMobile && chatOpen;
+  const homeCovered = isMobile && (chatOpen || phoneWindow !== null);
+  const desktopRootRef = useRef<HTMLDivElement>(null);
+  const homeSettleRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const rootSettleRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!homeCovered) return;
+    clearTimeout(homeSettleRef.current);
+    homeCoveredRef.current = true;
+    return () => {
+      homeSettleRef.current = setTimeout(() => { homeCoveredRef.current = false; measureGridRef.current(); }, HOME_SETTLE_MS);
+    };
+  }, [homeCovered]);
+  useLayoutEffect(() => {
+    const root = desktopRootRef.current;
+    if (!chatCovers || !root) return;
+    clearTimeout(rootSettleRef.current);
+    const width = window.innerWidth;
+    const release = () => { root.style.height = "100dvh"; root.style.flexShrink = ""; };
+    const onResize = () => { if (window.innerWidth !== width) release(); };
+    root.style.height = `${root.clientHeight}px`;
+    root.style.flexShrink = "0"; // the body is a column as tall as the screen, and would squeeze it
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      rootSettleRef.current = setTimeout(release, HOME_SETTLE_MS);
+    };
+  }, [chatCovers, setupChecked, setupRequired]);
+  useEffect(() => () => { clearTimeout(homeSettleRef.current); clearTimeout(rootSettleRef.current); }, []);
   const openWindowIds = openWindows.map((w) => w.id).join("\n");
   const [phoneKept, setPhoneKept] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
@@ -4417,6 +4464,7 @@ function ChromeDesktopInner() {
 
   return (
     <div
+      ref={desktopRootRef}
       data-testid="desktop-root"
       className="relative overflow-hidden select-none"
       style={{ height: '100dvh' }}
@@ -4761,10 +4809,11 @@ function ChromeDesktopInner() {
       {/* Desktop wallpaper background (see `wallpaperLayers`). */}
       {wallpaperLayers}
       {/* The live wallpaper, over the picture and under everything else: gone
-          while maximized windows (on a phone: any window) cover the desktop. */}
+          while maximized windows (on a phone: any window, or the chat) cover
+          the desktop. */}
       <LiveWallpaper
         url={liveWallpaperApp?.url ?? null}
-        covered={isMobile ? phoneWindow !== null : coveredByMaximized(openWindows.filter((w) => allApps.some((a) => a.id === w.appId)), deskScreens)}
+        covered={isMobile ? homeCovered : coveredByMaximized(openWindows.filter((w) => allApps.some((a) => a.id === w.appId)), deskScreens)}
         opacity={paintedWpOpacity}
         bgColor={wpBgColor}
         title={t("settings.liveWallpaper")}
@@ -4807,7 +4856,7 @@ function ChromeDesktopInner() {
               } : {
                 position: "absolute",
                 ...cellBox(pos),
-                transition: "left 0.2s, top 0.2s",
+                transition: isMobile && !iconsTravel ? "none" : "left 0.2s, top 0.2s",
               }}
               className="flex items-center justify-center pointer-events-auto"
             >
@@ -4869,7 +4918,7 @@ function ChromeDesktopInner() {
               } : {
                 position: "absolute",
                 ...cellBox(pos),
-                transition: "left 0.2s, top 0.2s",
+                transition: isMobile && !iconsTravel ? "none" : "left 0.2s, top 0.2s",
               }}
               className="flex items-center justify-center pointer-events-auto"
             >
@@ -4904,7 +4953,7 @@ function ChromeDesktopInner() {
           return (
             <div
               data-testid="desktop-create-app-tile"
-              style={{ position: "absolute", ...cellBox(pos), transition: "left 0.2s, top 0.2s" }}
+              style={{ position: "absolute", ...cellBox(pos), transition: isMobile && !iconsTravel ? "none" : "left 0.2s, top 0.2s" }}
               className="flex items-center justify-center pointer-events-auto"
             >
               <button
