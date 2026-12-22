@@ -479,10 +479,10 @@ describe("the review loop's watcher", () => {
   });
 
   /** The loop's record with its last round's, whose output was passed over unread after a restart (settleLostRun). */
-  function writeWithUnreadRound(state: string): void {
+  function writeWithUnreadRound(state: string, autoMergeAt: number | null = null): void {
     const FIX_ID = "run-review0002";
     const loop = record({ state, round: 1 });
-    const origin = { ...loop, review: { ...loop.review, fixRunId: FIX_ID } };
+    const origin = { ...loop, pr: { ...loop.pr, autoMergeAt }, review: { ...loop.review, fixRunId: FIX_ID } };
     const fix = { ...record(), id: FIX_ID, status: "failed", pr: null, review: undefined, reviewLoopOf: RUN_ID, reviewRound: 1, outputUnread: true };
     fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([origin, fix]));
   }
@@ -500,10 +500,11 @@ describe("the review loop's watcher", () => {
     expect(github.mergePullRequest).not.toHaveBeenCalled();
   });
 
-  it("does not merge over a round whose output was passed over unread, though the loop is already polling", async () => {
+  it("does not merge over a round whose output was passed over unread, though the loop is already polling: GitHub's auto-merge it armed goes off too", async () => {
     review.readReviewSnapshot.mockResolvedValue(snap());
+    github.readAutoMergeFacts.mockResolvedValue({ state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true });
     await boot({ coding_agent_auto_merge: true });
-    writeWithUnreadRound("polling");
+    writeWithUnreadRound("polling", Date.now() - 10 * 60_000);
 
     lib.resumePullRequestWatches();
     await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); });
@@ -511,6 +512,8 @@ describe("the review loop's watcher", () => {
     expect(lib.getRun(RUN_ID)?.review?.detail).toMatch(/the rest of its output was not read/);
     expect(lib.getRun(RUN_ID)?.pr?.phase).toBe("blocked");
     expect(github.mergePullRequest).not.toHaveBeenCalled();
+    expect(github.disableAutoMerge).toHaveBeenCalledWith(home, PR_NUMBER);
+    expect(lib.getRun(RUN_ID)?.pr?.autoMergeAt ?? null).toBeNull();
   });
 
   it("readies its draft once the checks are green, and keeps watching for the review", async () => {

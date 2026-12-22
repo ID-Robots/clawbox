@@ -12522,9 +12522,13 @@ function watchReviewLoop(runId: string): void {
     let autoMergeState: AutoMergeReconciled | null = null;
     // …except for a loop an answer re-armed: an auto-merge the box armed before
     // goes off first, so a bound merge that is refused leaves nothing unbound on.
-    if ((verdict.action !== "merge" || review.rearmedByAnswer === true) && snapshot.state === "OPEN") {
+    // So too over a round passed over unread, which nothing merges, GitHub neither.
+    const unread = reviewOutputUnread(run);
+    if ((verdict.action !== "merge" || review.rearmedByAnswer === true || unread) && snapshot.state === "OPEN") {
       autoMergeState = await reconcileAutoMerge(runId, {
-        refusal: !autoMerge
+        refusal: unread
+          ? "the rest of a run's output was not read after a restart"
+          : !autoMerge
           ? "merging by itself is switched off"
           : run.pr?.reviewOk === false ? "the automatic review pass did not finish cleanly"
           // GitHub's auto-merge takes no head: a loop an answer re-armed merges
@@ -12583,7 +12587,7 @@ function watchReviewLoop(runId: string): void {
       return;
     }
     if (verdict.action === "merge") {
-      if (reviewOutputUnread(run)) {
+      if (unread) {
         settleReview(run, "needs_owner", REVIEW_OUTPUT_UNREAD);
         stop();
         return;
