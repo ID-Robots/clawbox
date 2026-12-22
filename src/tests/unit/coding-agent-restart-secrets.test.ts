@@ -741,6 +741,30 @@ describe("a web server restart under a live checker", () => {
     expect(await kept(started.id)).not.toContain(STORED);
   });
 
+  it("says why its answer was not taken when its output was passed over: the checker that ended failed for it carries the unread reason, not the generic one", async () => {
+    await withSecrets(false);
+    fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), result("Done.")]));
+    hold("checker", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    let checkerId = "";
+    const left = await leftOnDisk(started.id, (r) => {
+      const a = r.acceptance as { state?: string; checkerRunId?: string | null } | null;
+      if (a?.state !== "checking" || !a.checkerRunId || turns("checker") !== 1) return false;
+      checkerId = a.checkerRunId;
+      return onDisk().some((c) => c.id === checkerId && c.status === "running");
+    });
+
+    await restart({ runs: left.runs, secrets: "not json" }, checkerId);
+    await printsThenEnds(checkerId, [init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]);
+    const done = await settled(started.id);
+
+    expect(lib.getRun(checkerId)?.status).toBe("failed");
+    expect(done.acceptance?.state).toBe("unchecked");
+    expect(done.acceptance?.note).toMatch(/the rest of its output was not read/);
+    expect(done.acceptance?.note).not.toMatch(/the checker ended/);
+    expect(await kept(started.id)).not.toContain(STORED);
+  });
+
   it("keeps a builder-only value for the routes' copy of the module: the checker paused and resumed through it after the restart still has its answer masked", async () => {
     await withSecrets(false);
     fs.writeFileSync(path.join(base, "builder-1.jsonl"), stream([init("sess-builder"), result("Done.")]));

@@ -13914,11 +13914,12 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
     a.checkerRunId = checker.id;
     const answer = ended === "stop"
       ? { ok: false as const, reason: "the checker was stopped before it answered" }
-      : checker.status !== "completed"
-        ? { ok: false as const, reason: `the checker ended ${checker.status}` }
-        // Nor one whose output was passed over unread (reviewAndShip): no fix round follows it.
-        : checker.outputUnread
-          ? { ok: false as const, reason: ACCEPTANCE_OUTPUT_UNREAD }
+      // Nor one whose output was passed over unread (reviewAndShip): no fix round
+      // follows it, and the reason says so even when that also failed the checker.
+      : checker.outputUnread
+        ? { ok: false as const, reason: ACCEPTANCE_OUTPUT_UNREAD }
+        : checker.status !== "completed"
+          ? { ok: false as const, reason: `the checker ended ${checker.status}` }
           : parseCheckerAnswer(checker.resultText ?? checker.summary, a.checks, scrub);
     if (!answer.ok) {
       markAcceptanceUnchecked(origin, a, answer.reason);
