@@ -12996,14 +12996,22 @@ async function resumeReviewAfterFix(finished: CodingRun, ended: "stop" | "pause"
     settleReview(origin, "needs_owner", `The review round was ${ended === "pause" ? "paused" : "stopped"}, so the pull request is still open.`);
     return;
   }
-  if (finished.status !== "completed") {
-    settleReview(origin, "needs_owner", `A review round did not finish (${finished.status}), so the pull request is still open.`);
+  // Output passed over unread after a restart (passOverStream), this round's
+  // or the run's it fixes, a round that failed for it too: nothing of it is
+  // pushed, no round follows, and GitHub's auto-merge goes off first, as the
+  // loop's own unread merge verdict turns it off — said when it would not go
+  // off or could not be read.
+  if (finished.outputUnread === true || origin.outputUnread === true) {
+    const autoMerge = await reconcileAutoMerge(origin.id, { refusal: "the rest of a run's output was not read after a restart", outstanding: null, early: false });
+    const current = loadRuns().find((r) => r.id === origin.id);
+    if (!current?.review || current.review.state !== "working") return;
+    settleReview(current, "needs_owner", autoMerge.on === null
+      ? `${REVIEW_OUTPUT_UNREAD} GitHub's auto-merge could not be read: an auto-merge left on would merge it by itself. Check it on GitHub.`
+      : withAutoMergeNote(REVIEW_OUTPUT_UNREAD, autoMerge));
     return;
   }
-  // Output passed over unread after a restart (passOverStream), this round's
-  // or the run's it fixes: nothing of it is pushed, and no round follows.
-  if (finished.outputUnread === true || origin.outputUnread === true) {
-    settleReview(origin, "needs_owner", REVIEW_OUTPUT_UNREAD);
+  if (finished.status !== "completed") {
+    settleReview(origin, "needs_owner", `A review round did not finish (${finished.status}), so the pull request is still open.`);
     return;
   }
 

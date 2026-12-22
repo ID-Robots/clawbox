@@ -58,12 +58,19 @@ vi.mock("@/lib/project-mcp-servers", async (importOriginal) => {
     }),
   };
 });
+/** GitHub's auto-merge as a test sets it: not read unless `facts` says, a turn-off answered with `off` and counted. */
+const autoMerge = vi.hoisted(() => ({ facts: { error: "not read in this test" } as unknown, off: { ok: true } as unknown, offCalls: 0 }));
 vi.mock("@/lib/coding-pr", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-pr")>()),
   // Reached only with the auto-PR switch on: the run's own branch, its pull request opened at the settle, its checks not read here.
   openPullRequest: vi.fn(async () => ({ ok: true, number: 7, url: "https://github.com/o/r/pull/7" })),
   startRunBranch: vi.fn(async ({ runId }: { runId: string }) => ({ ok: true, branch: `clawbox/${runId}`, base: "beta" })),
   readPullRequest: vi.fn(async () => ({ error: "not read in this test" })),
+  readAutoMergeFacts: vi.fn(async () => autoMerge.facts),
+  disableAutoMerge: vi.fn(async () => {
+    autoMerge.offCalls += 1;
+    return autoMerge.off;
+  }),
 }));
 
 /**
@@ -317,6 +324,7 @@ afterEach(async () => {
   commit.hold = null;
   commit.sha = null;
   mcpPlan.hold = null;
+  Object.assign(autoMerge, { facts: { error: "not read in this test" }, off: { ok: true }, offCalls: 0 });
   restore();
   announceCodingAgent.mockClear();
   fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
@@ -795,6 +803,41 @@ describe("a web server restart under a builder's draft round", () => {
 
     expect(turns("checker")).toBe(0);
     expect(await kept(started.id)).not.toContain(STORED);
+  });
+});
+
+describe("a web server restart under a live review-loop round", () => {
+  it("takes GitHub's auto-merge back before the loop goes to the owner when the round ends failed for its unread output, and says it may still merge when it would not go off", async () => {
+    await withSecrets(false);
+    writeConfig({ coding_agent_inject_secrets: true, coding_agent_auto_merge: true });
+    hold("builder", 1);
+    const started = await lib.startRun({ task: "fix the review findings", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+    // The run is round 1 of a loop on an origin's pull request, whose GitHub auto-merge the box armed.
+    const ORIGIN = "run-origin00001";
+    const round = left.runs.find((r) => r.id === started.id)!;
+    const now = Date.now();
+    const url = "https://github.com/o/r/pull/12";
+    const origin = {
+      ...round, id: ORIGIN, status: "completed", completedAt: now - 60_000, unit: null, pgid: null, secretNames: [], secretScopes: {},
+      pr: { phase: "review", number: 12, url, branch: `clawbox/${ORIGIN}`, base: "beta", checks: { total: 0, passed: 0, failed: 0, pending: 0 }, detail: null, startedAt: now - 60_000, endedAt: null, reviewOk: true, autoMergeAt: now - 10 * 60_000 },
+      review: { prNumber: 12, url, base: "beta", round: 1, maxRounds: 3, state: "working", checks: [], unresolvedThreads: 0, reviewDecision: null, lastPolledAt: null, roundStartedAt: now - 60_000, detail: null, fixRunId: started.id },
+    };
+    autoMerge.facts = { state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true };
+    autoMerge.off = { ok: false, detail: "GitHub refused: not permitted." };
+
+    await restart({ runs: [origin, { ...round, reviewLoopOf: ORIGIN, reviewRound: 1 }], secrets: "not json" }, started.id);
+    expect(lib.getRun(started.id)?.progress).toContain("The web server restarted without every secret value this run holds, so the rest of its output is not read");
+    await printsThenEnds(started.id, [init("sess-builder"), said(`I put ${STORED} in token.txt`), result("Fixed.")]);
+    const done = await settled(started.id);
+    await vi.waitFor(() => expect(lib.getRun(ORIGIN)?.review?.state).toBe("needs_owner"), { timeout: 10_000, interval: 20 });
+
+    expect(done.status).toBe("failed");
+    expect(autoMerge.offCalls).toBe(1);
+    const detail = lib.getRun(ORIGIN)?.review?.detail;
+    expect(detail).toMatch(/the rest of its output was not read/);
+    expect(detail).toMatch(/could not turn GitHub's auto-merge off, so it may still merge by itself/);
+    expect(detail).toMatch(/GitHub refused: not permitted\./);
   });
 });
 
