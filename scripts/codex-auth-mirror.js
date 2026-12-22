@@ -622,6 +622,9 @@ const clawboxRoot = process.env.CLAWBOX_ROOT || path.resolve(__dirname, "..");
 const codingAuthPath = path.join(clawboxRoot, "data", "coding-agent-codex", "auth.json");
 const SHARED_AUTH_MODE = "chatgptAuthTokens";
 const CODING_SHARED_KEY = "coding_agent_openai_shared_signin";
+// The web server's OFF that config.json could not store (src/lib/coding-openai.ts):
+// this pass takes the copy away all the same.
+const codingShareOff = process.env.CODEX_AUTH_MIRROR_CODING_OFF === "1";
 // Core's refresh fence (src/lib/openclaw-auth-store.ts): the profile holds this
 // marker, not a token, while core renews the sign-in or once that has failed.
 const REFRESH_FENCE_ACCESS = /^openclaw-oauth-refresh-fence:v1:[a-f0-9]{32}:(failed:)?access:[a-f0-9]{64}$/;
@@ -717,7 +720,7 @@ function syncCodingCopy(credential, accessToken) {
   const exists = fs.existsSync(codingAuthPath);
   const existing = exists ? readJson(codingAuthPath) : null;
   if (exists && !isSharedCopy(existing)) return; // the owner's own login
-  if (config[CODING_SHARED_KEY] !== true) {
+  if (config[CODING_SHARED_KEY] !== true || codingShareOff) {
     if (exists) removeSharedCopy();
     return;
   }

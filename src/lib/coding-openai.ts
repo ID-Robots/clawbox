@@ -210,9 +210,10 @@ export function hasSharedChatGPTLogin(): boolean {
  * Run scripts/codex-auth-mirror.js once: the shared copy follows the gateway's
  * sign-in and the share switch (written, refreshed or taken away). One pass at a
  * time in this process, each one starting after the call. Never throws.
+ * `off`: the share counts as switched off for this pass, whatever config.json says.
  */
 let mirrorPass: Promise<void> = Promise.resolve();
-export function syncSharedChatGPT(): Promise<void> {
+export function syncSharedChatGPT({ off = false }: { off?: boolean } = {}): Promise<void> {
   mirrorPass = mirrorPass.then(() => new Promise<void>((resolve) => {
     const said = (text: string) => {
       if (text) console.warn("[coding-openai] the Codex credential mirror:", scrubReason(text));
@@ -222,7 +223,7 @@ export function syncSharedChatGPT(): Promise<void> {
       execFile(
         process.execPath,
         [path.join(CONFIG_ROOT, "scripts", "codex-auth-mirror.js")],
-        { timeout: 20_000, env: { ...process.env, CODEX_AUTH_MIRROR_QUIET: "1" } },
+        { timeout: 20_000, env: { ...process.env, CODEX_AUTH_MIRROR_QUIET: "1", ...(off ? { CODEX_AUTH_MIRROR_CODING_OFF: "1" } : {}) } },
         (err, _stdout, stderr) => said(String(stderr || "").trim().split("\n").pop() || (err ? err.message : "")),
       );
     } catch (err) {
@@ -236,7 +237,9 @@ export function syncSharedChatGPT(): Promise<void> {
  * Switch the shared use of the gateway's ChatGPT sign-in on or off, and bring
  * the copy in line. `onceDecided`: only when the question is no longer open —
  * the provider switch leaves an undecided box to its one-time adoption, which
- * asks the switch itself (adoptSharedChatGPTSignIn). Never throws.
+ * asks the switch itself (adoptSharedChatGPTSignIn). Throws only when an OFF
+ * could not be stored: the copy is taken away all the same, and the caller
+ * logs the failure.
  */
 export async function setSharedChatGPT(on: boolean, { onceDecided = false }: { onceDecided?: boolean } = {}): Promise<void> {
   try {
@@ -244,6 +247,10 @@ export async function setSharedChatGPT(on: boolean, { onceDecided = false }: { o
     await configSet(OPENAI_SHARED_SIGNIN_CONFIG_KEY, on);
     if (on) ensureCodexHome();
   } catch (err) {
+    if (!on) {
+      await syncSharedChatGPT({ off: true });
+      throw err;
+    }
     console.warn("[coding-openai] could not switch the shared ChatGPT sign-in:", err instanceof Error ? err.message : err);
   }
   await syncSharedChatGPT();

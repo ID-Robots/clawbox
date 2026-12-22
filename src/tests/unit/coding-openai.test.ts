@@ -250,6 +250,19 @@ describe("the gateway's ChatGPT sign-in, shared from Settings → Providers (TAS
       expect((await lib.getOpenAIConnection()).connected).toBe(false);
     });
 
+    it("removes the shared copy even when config.json cannot store the OFF, and hands the failure to the caller", async () => {
+      await share(true);
+      writeAuth(SHARED);
+      // A directory where the store writes its temp file: every config write fails (EISDIR).
+      fs.mkdirSync(path.join(root, "data", "config.json.tmp"));
+
+      await expect(lib.setSharedChatGPT(false)).rejects.toThrow(/EISDIR/);
+
+      expect(fs.existsSync(authFile())).toBe(false);
+      expect(readConfig()[lib.OPENAI_SHARED_SIGNIN_CONFIG_KEY]).toBe(true);
+      expect((await lib.getOpenAIConnection()).connected).toBe(false);
+    });
+
     it("leaves the Coding Agent's own auth.json exactly as it was", async () => {
       await share(true);
       writeAuth(OWN);
