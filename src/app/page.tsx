@@ -1729,6 +1729,9 @@ function ChromeDesktopInner() {
     chatWindowsRef.current = chatWindowsRef.current.filter((w) => w.session !== session);
     setChatWindows(chatWindowsRef.current);
   }, []);
+  // The tabs that have a window: the chat's strip marks them and takes the owner there.
+  const chatWindowKey = chatWindows.map((w) => w.session).join("\n");
+  const chatWindowSessions = useMemo(() => (chatWindowKey ? chatWindowKey.split("\n") : []), [chatWindowKey]);
 
   // ─── Where the top-right notice column stands among them ───
   //
@@ -5085,6 +5088,7 @@ function ChromeDesktopInner() {
           tabletPanelWidth={isTablet ? tabletChatWidth : undefined}
           onOpenInWindow={openChatWindow}
           onTabGone={closeChatWindow}
+          windowedSessions={chatWindowSessions}
         />
       )}
       {/* Chat tabs in windows of their own — a desktop's: a phone shows one screen at a time. */}

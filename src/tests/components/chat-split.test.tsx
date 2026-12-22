@@ -1,0 +1,620 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
+import ChatPopup from "@/components/ChatPopup";
+import { tabDropOutcome, type TabDragZones } from "@/components/ChatSplitParts";
+import { resetHarnessCache } from "@/lib/client-harness";
+import { translations } from "@/lib/translations";
+import { dispatchChatMessage, NEW_APP_EVENT } from "@/lib/ui-events";
+import type { ReactNode } from "react";
+
+// Mounts ChatPopup through the fake gateway handshake — see test-timeout-hygiene.test.ts.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
+vi.mock("@/lib/i18n", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/i18n")>();
+  return {
+    ...actual,
+    useT: () => ({
+      t: (key: string, params?: Record<string, string | number>) => {
+        let str = translations.en[key] ?? key;
+        for (const [k, v] of Object.entries(params ?? {})) str = str.replaceAll(`{${k}}`, String(v));
+        return str;
+      },
+    }),
+    I18nProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
+  };
+});
+
+/**
+ * Two chats in the docked panel (TASK-3880). A tab dragged out of the strip
+ * onto the upper or lower half of the panel becomes a second, live chat — the
+ * pinned popup a tab's own window uses — above or below the main one, with a
+ * divider between. Pinned here: the drag (a click or a small move is not one,
+ * Escape cancels), that nothing sent, streamed or stopped in one half reaches
+ * the other, that the hand-offs are the main chat's alone, and that the split,
+ * its tab and the divider survive a remount.
+ */
+
+const MAIN = "agent:main:main";
+const LISBON = "agent:main:clawbox-abcdefabcdef";
+const SINTRA = "agent:main:clawbox-fedcbafedcba";
+const MAIN_TEXT = "Main conversation reply";
+const LISBON_TEXT = "Lisbon itinerary reply";
+const SINTRA_TEXT = "Sintra itinerary reply";
+const TABS_KEY = "clawbox-chat-tabs";
+const SPLIT_KEY = "clawbox-chat-split";
+/** The docked panel, as the layout puts it: the whole column, header on top. */
+const PANEL = { left: 780, right: 1260, top: 6, bottom: 706 };
+const HEADER = { left: 780, right: 1260, top: 6, bottom: 52 };
+
+function assistantMessage(text: string, timestamp: number) {
+  return { role: "assistant", content: [{ type: "text", text }], timestamp };
+}
+
+let histories: Record<string, unknown[]> = {};
+const sent: Array<Record<string, unknown>> = [];
+const sockets: FakeGatewayWs[] = [];
+
+class FakeGatewayWs {
+  static readonly OPEN = 1;
+  readyState = FakeGatewayWs.OPEN;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  constructor(public url: string) {
+    sockets.push(this);
+    setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } }), 0);
+  }
+
+  send(raw: string) {
+    let frame: Record<string, unknown>;
+    try { frame = JSON.parse(raw) as Record<string, unknown>; } catch { return; }
+    if (frame.type !== "req") return;
+    sent.push(frame);
+    const id = frame.id as string;
+    const params = (frame.params ?? {}) as Record<string, unknown>;
+    switch (frame.method) {
+      case "connect":
+        this.respond(id, { snapshot: { sessionDefaults: { mainSessionKey: MAIN } } });
+        return;
+      case "chat.history":
+        this.respond(id, { messages: histories[String(params.sessionKey)] ?? [] });
+        return;
+      case "chat.send":
+        this.respond(id, { runId: params.idempotencyKey, status: "started" });
+        return;
+      default:
+        this.respond(id, {});
+    }
+  }
+
+  close() {}
+
+  private respond(id: string, payload: unknown) {
+    setTimeout(() => this.emit({ type: "res", id, ok: true, payload }), 0);
+  }
+
+  emit(data: unknown) {
+    this.onmessage?.({ data: JSON.stringify(data) } as MessageEvent);
+  }
+}
+
+/** What the box's tabs route answers; `{}` reads as a box too old to have it. */
+let tabsAnswer: unknown = {};
+
+function installFetch() {
+  vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+    const url = String(input);
+    if (url.includes("/setup-api/gateway/ws-config")) return { ok: true, json: async () => ({ token: "t", wsUrl: "ws://localhost/gw" }) };
+    if (url.includes("/setup-api/harness/active")) return { ok: true, json: async () => ({ active: "openclaw", edition: "openclaw" }) };
+    if (url.includes("/setup-api/chat/model")) return { ok: true, json: async () => ({ options: [], activeOptionId: "" }) };
+    if (url.includes("/setup-api/chat/spoken-history")) return { ok: true, json: async () => ({ items: [] }) };
+    if (url.includes("/setup-api/chat/tabs")) return { ok: true, json: async () => tabsAnswer };
+    return { ok: true, json: async () => ({}) };
+  }));
+}
+
+const frames = (method: string) => sent.filter((f) => f.method === method);
+const params = (f: Record<string, unknown>) => f.params as Record<string, unknown>;
+const sentTo = (method: string, session: string) => frames(method).filter((f) => params(f).sessionKey === session);
+async function settle() {
+  await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+}
+
+const popups = () => screen.queryAllByTestId("chat-popup");
+const mainRoot = () => popups().find((el) => !el.hasAttribute("data-chat-session"))!;
+const paneRoot = () => popups().find((el) => el.getAttribute("data-chat-session") !== null) ?? null;
+const tabEl = (session: string) => within(mainRoot()).getAllByTestId("chat-tab").find((el) => el.getAttribute("data-session-key") === session)!;
+const composer = (root: HTMLElement) => within(root).getByPlaceholderText("Type a message...") as HTMLTextAreaElement;
+const divider = () => screen.queryByTestId("chat-split-divider");
+const stored = () => JSON.parse(window.localStorage.getItem(SPLIT_KEY) ?? "null") as { session: string; side: string; ratio: number } | null;
+
+/** This browser's strip: main and two side tabs, main open. */
+const STRIP = JSON.stringify({
+  tabs: [
+    { key: LISBON, label: "Lisbon trip", createdAt: 1, autoLabel: false },
+    { key: SINTRA, label: "Sintra day", createdAt: 2, autoLabel: false },
+  ],
+  active: null,
+  closed: [],
+  seenActiveAt: 0,
+});
+const putSplit = (session: string, side: "above" | "below", ratio = 0.5) =>
+  window.localStorage.setItem(SPLIT_KEY, JSON.stringify({ session, side, ratio }));
+
+const pointer = (type: string, target: Element | Window, x: number, y: number) =>
+  act(() => { fireEvent(target, new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, pointerType: "mouse", pointerId: 1 })); });
+
+/** A real drag, the way a mouse makes one: down on the tab, moves, up. */
+function dragTab(session: string, through: Array<[number, number]>, release = true) {
+  pointer("pointerdown", tabEl(session), 900, 30);
+  for (const [x, y] of through) pointer("pointermove", window, x, y);
+  if (release) { const [x, y] = through[through.length - 1]; pointer("pointerup", window, x, y); }
+}
+
+function mount(props: Partial<Parameters<typeof ChatPopup>[0]> = {}) {
+  return render(<ChatPopup isOpen onClose={() => {}} initialPanelWidth={480} onOpenInWindow={vi.fn()} {...props} />);
+}
+
+describe("two chats in the docked panel", () => {
+  beforeEach(() => {
+    histories = { [MAIN]: [assistantMessage(MAIN_TEXT, 500)], [LISBON]: [assistantMessage(LISBON_TEXT, 600)], [SINTRA]: [assistantMessage(SINTRA_TEXT, 700)] };
+    sent.length = 0;
+    sockets.length = 0;
+    tabsAnswer = {};
+    window.localStorage.clear();
+    window.localStorage.setItem(TABS_KEY, STRIP);
+    resetHarnessCache();
+    installFetch();
+    vi.stubGlobal("WebSocket", FakeGatewayWs);
+    Element.prototype.scrollIntoView = vi.fn();
+    // jsdom lays nothing out: the docked column is where the layout puts it.
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const r = this.getAttribute("data-testid") === "chat-header" ? HEADER : this.getAttribute("data-chat-split-part") === "pane" ? { ...PANEL, top: 356 } : PANEL;
+      return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  describe("dragging a tab out of the strip", () => {
+    it("the lower half of the docked chat takes the tab below, as a second live chat", async () => {
+      mount();
+      await screen.findByText(MAIN_TEXT);
+      await waitFor(() => expect(tabEl(LISBON)).toBeTruthy());
+
+      dragTab(LISBON, [[900, 60], [1000, 500]]);
+      await screen.findByText(LISBON_TEXT);
+
+      expect(popups()).toHaveLength(2);
+      expect(paneRoot()!.getAttribute("data-chat-session")).toBe(LISBON);
+      // The main chat keeps its own conversation, and the tab stays on its strip, marked.
+      expect(within(mainRoot()).getByText(MAIN_TEXT)).toBeTruthy();
+      expect(within(paneRoot()!).getByText(LISBON_TEXT)).toBeTruthy();
+      expect(tabEl(LISBON).getAttribute("data-placed")).toBe("split");
+      expect(stored()).toEqual({ session: LISBON, side: "below", ratio: 0.5 });
+      // The drag's ghost and plate are gone, and the click that ended it did not switch tabs.
+      expect(screen.queryByTestId("chat-tab-drag")).toBeNull();
+      expect(tabEl(LISBON).getAttribute("aria-selected")).toBe("false");
+      // Below main: main is placed above the tab's chat.
+      expect(mainRoot().style.top).toBe("6px");
+      expect(paneRoot()!.style.top).toContain("calc(");
+    });
+
+    it("the upper half puts the tab above, and the plate shows where it will land while the pointer is down", async () => {
+      mount();
+      await screen.findByText(MAIN_TEXT);
+
+      dragTab(SINTRA, [[900, 60], [1000, 200]], false);
+      const plate = await screen.findByTestId("chat-drop-plate");
+      expect(plate.getAttribute("data-kind")).toBe("split");
+      expect(plate.style.top).toBe("6px");
+      expect(plate.style.height).toBe("350px");
+      // Lower half of the same chat: the plate follows the pointer down.
+      pointer("pointermove", window, 1000, 600);
+      expect(plate.style.top).toBe("356px");
+      pointer("pointermove", window, 1000, 200);
+      pointer("pointerup", window, 1000, 200);
+
+      await screen.findByText(SINTRA_TEXT);
+      expect(stored()).toEqual({ session: SINTRA, side: "above", ratio: 0.5 });
+      expect(paneRoot()!.style.top).toBe("6px");
+      expect(mainRoot().style.top).toContain("calc(");
+    });
+
+    it("a click, or a move too small to be a drag, only switches tabs", async () => {
+      mount();
+      await screen.findByText(MAIN_TEXT);
+
+      pointer("pointerdown", tabEl(LISBON), 900, 30);
+      pointer("pointermove", window, 902, 31);
+      pointer("pointerup", window, 902, 31);
+      fireEvent.click(tabEl(LISBON));
+
+      await screen.findByText(LISBON_TEXT);
+      expect(popups()).toHaveLength(1);
+      expect(stored()).toBeNull();
+      expect(tabEl(LISBON).getAttribute("aria-selected")).toBe("true");
+      expect(screen.queryByTestId("chat-tab-drag")).toBeNull();
+    });
+
+    it("Escape cancels the drag, and does not close the chat", async () => {
+      const onClose = vi.fn();
+      mount({ onClose });
+      await screen.findByText(MAIN_TEXT);
+
+      dragTab(LISBON, [[900, 60], [1000, 500]], false);
+      expect(await screen.findByTestId("chat-tab-drag")).toBeTruthy();
+      act(() => { fireEvent.keyDown(window, { key: "Escape" }); });
+      expect(screen.queryByTestId("chat-tab-drag")).toBeNull();
+
+      // Letting go afterwards drops nothing; the chat is still open.
+      pointer("pointerup", window, 1000, 500);
+      await settle();
+      expect(popups()).toHaveLength(1);
+      expect(stored()).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      // The next Escape is the chat's own again.
+      act(() => { fireEvent.keyDown(window, { key: "Escape" }); });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("a drop back on the strip cancels; a drop on the desktop opens the tab's own window at that point", async () => {
+      const onOpenInWindow = vi.fn();
+      mount({ onOpenInWindow });
+      await screen.findByText(MAIN_TEXT);
+
+      dragTab(LISBON, [[900, 60], [1000, 30]]);
+      await settle();
+      expect(popups()).toHaveLength(1);
+      expect(onOpenInWindow).not.toHaveBeenCalled();
+
+      dragTab(LISBON, [[700, 200], [400, 300]]);
+      await settle();
+      expect(onOpenInWindow).toHaveBeenCalledTimes(1);
+      const [session, title, at] = onOpenInWindow.mock.calls[0];
+      expect([session, title]).toEqual([LISBON, "Lisbon trip"]);
+      // Its header lands under the pointer, the window centred on it, and kept on the screen.
+      expect(at.y).toBe(Math.min(300 - 20, window.innerHeight - 680 - 8));
+      expect(Math.abs(at.x + 260 - 400)).toBeLessThan(2);
+      expect(popups()).toHaveLength(1);
+      expect(stored()).toBeNull();
+    });
+
+    it("the drop zones: the strip cancels, the chat splits, the desktop opens a window", () => {
+      const zones: TabDragZones = { chat: { ...PANEL, height: 700 }, header: HEADER, split: "ok", window: { w: 520, h: 680 } };
+      expect(tabDropOutcome(900, 30, zones)).toEqual({ kind: "cancel" });
+      expect(tabDropOutcome(900, 100, zones)).toEqual({ kind: "split", side: "above" });
+      expect(tabDropOutcome(900, 500, zones)).toEqual({ kind: "split", side: "below" });
+      expect(tabDropOutcome(300, 300, zones)).toMatchObject({ kind: "window" });
+      // Two chats at most, and a panel too short: the plate says so and a drop does nothing.
+      expect(tabDropOutcome(900, 500, { ...zones, split: "full" })).toEqual({ kind: "blocked", reason: "full" });
+      expect(tabDropOutcome(900, 500, { ...zones, split: "short" })).toEqual({ kind: "blocked", reason: "short" });
+      // Floating, or tablet-narrow: the chat takes no split, and the desktop has no window to give.
+      expect(tabDropOutcome(900, 500, { ...zones, split: null })).toEqual({ kind: "cancel" });
+      expect(tabDropOutcome(300, 300, { ...zones, window: null })).toEqual({ kind: "cancel" });
+    });
+
+    it("is not offered for main, for a tab already placed, or on a phone", async () => {
+      putSplit(LISBON, "below");
+      const { unmount } = mount();
+      await screen.findByText(LISBON_TEXT);
+      // The tab in the split is not dragged again; main never is.
+      pointer("pointerdown", tabEl(LISBON), 900, 30);
+      pointer("pointermove", window, 1000, 100);
+      expect(screen.queryByTestId("chat-tab-drag")).toBeNull();
+      const mainTab = within(mainRoot()).getAllByTestId("chat-tab").find((el) => el.getAttribute("data-session-key") === MAIN)!;
+      pointer("pointerdown", mainTab, 800, 30);
+      pointer("pointermove", window, 1000, 100);
+      expect(screen.queryByTestId("chat-tab-drag")).toBeNull();
+      pointer("pointerup", window, 1000, 100);
+      unmount();
+
+      render(<ChatPopup isOpen onClose={() => {}} mobile />);
+      await screen.findByText(MAIN_TEXT);
+      expect(popups()).toHaveLength(1);
+      expect(screen.queryByTestId("chat-split-below")).toBeNull();
+    });
+  });
+
+  describe("each half is a full chat", () => {
+    it("a message, a stream and a stop in one half never reach the other", async () => {
+      putSplit(LISBON, "below");
+      mount();
+      await screen.findByText(LISBON_TEXT);
+      await waitFor(() => expect(popups().every((root) => !composer(root).disabled)).toBe(true));
+      expect(sockets.length).toBeGreaterThanOrEqual(2);
+
+      // A message typed in the lower chat goes to its tab and to no other.
+      fireEvent.change(composer(paneRoot()!), { target: { value: "Add a day in Sintra" } });
+      fireEvent.keyDown(composer(paneRoot()!), { key: "Enter", code: "Enter" });
+      await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(1));
+      expect(sentTo("chat.send", MAIN)).toHaveLength(0);
+      // The main chat's draft is its own: nothing of it appeared there.
+      expect(composer(mainRoot()).value).toBe("");
+
+      // Both can answer at once: the main chat sends while the other is still running.
+      fireEvent.change(composer(mainRoot()), { target: { value: "What is on today?" } });
+      fireEvent.keyDown(composer(mainRoot()), { key: "Enter", code: "Enter" });
+      await waitFor(() => expect(sentTo("chat.send", MAIN)).toHaveLength(1));
+      expect(sentTo("chat.send", LISBON)).toHaveLength(1);
+
+      // The gateway tells every socket what every run says; each chat paints its own.
+      const say = (session: string, text: string) => act(() => {
+        for (const ws of sockets) ws.emit({ type: "event", event: "chat", payload: { runId: `run-${session}`, sessionKey: session, state: "delta", message: assistantMessage(text, 900) } });
+      });
+      say(LISBON, "Sintra streams in the lower chat");
+      say(MAIN, "Today streams in the main chat");
+      await within(paneRoot()!).findByText("Sintra streams in the lower chat");
+      await within(mainRoot()).findByText("Today streams in the main chat");
+      expect(within(mainRoot()).queryByText("Sintra streams in the lower chat")).toBeNull();
+      expect(within(paneRoot()!).queryByText("Today streams in the main chat")).toBeNull();
+
+      // Stop in the lower chat stops its tab's run, and the main chat goes on.
+      fireEvent.click(within(paneRoot()!).getByTitle(/stop/i));
+      await waitFor(() => expect(sentTo("chat.abort", LISBON)).toHaveLength(1));
+      expect(sentTo("chat.abort", MAIN)).toHaveLength(0);
+      expect(within(mainRoot()).getByTitle(/stop/i)).toBeTruthy();
+    });
+
+    it("a hand-off from another app is the main chat's alone: sent once, in its own conversation", async () => {
+      putSplit(LISBON, "above");
+      mount();
+      await screen.findByText(LISBON_TEXT);
+      await waitFor(() => expect(popups().every((root) => !composer(root).disabled)).toBe(true));
+
+      act(() => { dispatchChatMessage("Fix my build"); });
+      await waitFor(() => expect(frames("chat.send")).toHaveLength(1));
+      await settle();
+      expect(frames("chat.send")).toHaveLength(1);
+      expect(sentTo("chat.send", MAIN)).toHaveLength(1);
+
+      // The Create card opens once, in the main chat.
+      act(() => { window.dispatchEvent(new CustomEvent(NEW_APP_EVENT, { detail: {} })); });
+      await waitFor(() => expect(screen.getAllByTestId("chat-new-app")).toHaveLength(1));
+      await settle();
+      expect(screen.getAllByTestId("chat-new-app")).toHaveLength(1);
+      expect(within(paneRoot()!).queryByTestId("chat-new-app")).toBeNull();
+    });
+  });
+
+  describe("the divider", () => {
+    it("is a separator with values, and the arrow keys move it by a step, between each chat's floor", async () => {
+      putSplit(LISBON, "below", 0.5);
+      mount();
+      await screen.findByText(LISBON_TEXT);
+      const bar = divider()!;
+      expect(bar.getAttribute("role")).toBe("separator");
+      expect(bar.getAttribute("aria-orientation")).toBe("horizontal");
+      expect(bar.getAttribute("aria-valuenow")).toBe("50");
+      // 250 px of a 700 px panel is the floor of each chat.
+      expect(bar.getAttribute("aria-valuemin")).toBe("36");
+      expect(bar.getAttribute("aria-valuemax")).toBe("64");
+      expect(bar.getAttribute("aria-label")).toBe("Resize the two chats");
+      expect(bar.tabIndex).toBe(0);
+
+      fireEvent.keyDown(bar, { key: "ArrowDown" });
+      expect(stored()!.ratio).toBeCloseTo(0.5 + 16 / 700, 3);
+      fireEvent.keyDown(bar, { key: "ArrowUp" });
+      fireEvent.keyDown(bar, { key: "ArrowUp" });
+      expect(stored()!.ratio).toBeCloseTo(0.5 - 16 / 700, 3);
+      fireEvent.keyDown(bar, { key: "Home" });
+      expect(stored()!.ratio).toBeCloseTo(250 / 700, 3);
+      fireEvent.keyDown(bar, { key: "End" });
+      expect(stored()!.ratio).toBeCloseTo(1 - 250 / 700, 3);
+      expect(divider()!.getAttribute("aria-valuenow")).toBe("64");
+    });
+
+    it("is dragged with the mouse or a finger, kept to each chat's floor, and the chats follow it", async () => {
+      putSplit(LISBON, "below", 0.5);
+      mount();
+      await screen.findByText(LISBON_TEXT);
+      const bar = divider()!;
+      const before = mainRoot().style.bottom;
+
+      pointer("pointerdown", bar, 1000, 356);
+      pointer("pointermove", bar, 1000, 256);
+      // While it is dragged the boxes are written straight to the DOM; nothing is kept yet.
+      expect(mainRoot().style.bottom).not.toBe(before);
+      expect(bar.getAttribute("aria-valuenow")).toBe("36");
+      expect(stored()!.ratio).toBe(0.5);
+      pointer("pointerup", bar, 1000, 256);
+      expect(stored()!.ratio).toBeCloseTo(250 / 700, 3);
+
+      // Dragged past the floor, it stops at it.
+      pointer("pointerdown", bar, 1000, 256);
+      pointer("pointermove", bar, 1000, 20);
+      pointer("pointerup", bar, 1000, 20);
+      expect(stored()!.ratio).toBeCloseTo(250 / 700, 3);
+    });
+  });
+
+  describe("what survives", () => {
+    it("the split, its tab and the divider survive a remount, a dock side change, and closing and reopening the chat", async () => {
+      putSplit(LISBON, "above", 0.4);
+      const view = mount();
+      await screen.findByText(LISBON_TEXT);
+      expect(divider()!.getAttribute("aria-valuenow")).toBe("40");
+      view.unmount();
+
+      const again = mount();
+      await screen.findByText(LISBON_TEXT);
+      expect(paneRoot()!.getAttribute("data-chat-session")).toBe(LISBON);
+      expect(divider()!.getAttribute("aria-valuenow")).toBe("40");
+      // Docked on the other side: the same two chats, over the same column.
+      again.rerender(<ChatPopup isOpen onClose={() => {}} initialPanelWidth={480} dockSide="left" onOpenInWindow={vi.fn()} />);
+      await settle();
+      expect(popups()).toHaveLength(2);
+      expect(paneRoot()!.style.left).not.toBe("");
+      expect(divider()!.style.left).not.toBe("");
+      // Closed and opened again: the second chat stayed mounted, and so did what was typed in it.
+      fireEvent.change(composer(paneRoot()!), { target: { value: "still here" } });
+      again.rerender(<ChatPopup isOpen={false} onClose={() => {}} initialPanelWidth={480} dockSide="left" onOpenInWindow={vi.fn()} />);
+      await settle();
+      expect(stored()).toEqual({ session: LISBON, side: "above", ratio: 0.4 });
+      again.rerender(<ChatPopup isOpen onClose={() => {}} initialPanelWidth={480} dockSide="left" onOpenInWindow={vi.fn()} />);
+      await waitFor(() => expect(popups()).toHaveLength(2));
+      expect(composer(paneRoot()!).value).toBe("still here");
+      expect(divider()!.getAttribute("aria-valuenow")).toBe("40");
+    });
+
+    it("a stored session that no longer exists is dropped quietly", async () => {
+      putSplit("agent:main:clawbox-000000000000", "below");
+      mount();
+      await screen.findByText(MAIN_TEXT);
+      await settle();
+      expect(popups()).toHaveLength(1);
+      expect(divider()).toBeNull();
+      expect(window.localStorage.getItem(SPLIT_KEY)).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("closing a half only ends the split: the tab stays on the strip, and nothing is deleted", async () => {
+      putSplit(LISBON, "below");
+      mount();
+      await screen.findByText(LISBON_TEXT);
+      await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+
+      fireEvent.click(within(paneRoot()!).getByTestId("chat-popup-close"));
+      await waitFor(() => expect(popups()).toHaveLength(1));
+
+      expect(divider()).toBeNull();
+      expect(window.localStorage.getItem(SPLIT_KEY)).toBeNull();
+      expect(tabEl(LISBON).getAttribute("data-placed")).toBeNull();
+      expect(frames("sessions.delete")).toHaveLength(0);
+      expect(JSON.parse(window.localStorage.getItem(TABS_KEY)!).tabs.map((tb: { key: string }) => tb.key)).toEqual([LISBON, SINTRA]);
+      // The tab is a normal tab again: choosing it shows it here.
+      fireEvent.click(tabEl(LISBON));
+      await within(mainRoot()).findByText(LISBON_TEXT);
+    });
+
+    it("what was typed in a half comes back with its tab when the half is closed", async () => {
+      putSplit(LISBON, "below");
+      mount();
+      await screen.findByText(LISBON_TEXT);
+      fireEvent.change(composer(paneRoot()!), { target: { value: "draft for Lisbon" } });
+      await settle();
+
+      fireEvent.click(within(paneRoot()!).getByTestId("chat-popup-close"));
+      await waitFor(() => expect(popups()).toHaveLength(1));
+      fireEvent.click(tabEl(LISBON));
+      await within(mainRoot()).findByText(LISBON_TEXT);
+      await waitFor(() => expect(composer(mainRoot()).value).toBe("draft for Lisbon"));
+    });
+
+    it("a tab deleted on another device ends the split cleanly", async () => {
+      putSplit(LISBON, "below");
+      // The box no longer lists the tab this browser still holds.
+      tabsAnswer = { tabs: [{ key: SINTRA, label: "Sintra day", createdAt: 2, autoLabel: false }] };
+      mount();
+      await waitFor(() => expect(popups()).toHaveLength(1));
+      expect(divider()).toBeNull();
+      expect(window.localStorage.getItem(SPLIT_KEY)).toBeNull();
+      expect(within(mainRoot()).queryByText("Lisbon trip")).toBeNull();
+      expect(within(mainRoot()).getByText(MAIN_TEXT)).toBeTruthy();
+    });
+  });
+
+  describe("Split below, without dragging", () => {
+    it("splits the tab on screen below the main chat, which goes back to main", async () => {
+      window.localStorage.setItem(TABS_KEY, JSON.stringify({ ...JSON.parse(STRIP), active: LISBON }));
+      mount();
+      await screen.findByText(LISBON_TEXT);
+      const button = screen.getByRole("button", { name: "Split below" });
+      expect(button.getAttribute("data-testid")).toBe("chat-split-below");
+      // Beside the existing own-window button.
+      expect(button.previousElementSibling).toBe(screen.getByRole("button", { name: "Open in new window" }));
+      await waitFor(() => expect(button.getAttribute("aria-disabled")).toBeNull());
+
+      fireEvent.click(button);
+      await waitFor(() => expect(popups()).toHaveLength(2));
+      expect(stored()).toEqual({ session: LISBON, side: "below", ratio: 0.5 });
+      await within(mainRoot()).findByText(MAIN_TEXT);
+      await within(paneRoot()!).findByText(LISBON_TEXT);
+      expect(within(mainRoot()).queryByText(LISBON_TEXT)).toBeNull();
+    });
+
+    it("says why it is disabled: two chats at most, or a panel too short for two", async () => {
+      window.localStorage.setItem(TABS_KEY, JSON.stringify({ ...JSON.parse(STRIP), active: SINTRA }));
+      putSplit(LISBON, "below");
+      const { unmount } = mount();
+      await screen.findByText(SINTRA_TEXT);
+      const button = screen.getByRole("button", { name: /Split below/ });
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      expect(button.getAttribute("title")).toBe("Two chats at most. Close one first.");
+      expect(button.getAttribute("aria-label")).toBe("Split below. Two chats at most. Close one first.");
+      fireEvent.click(button);
+      await settle();
+      expect(stored()!.session).toBe(LISBON);
+      unmount();
+
+      window.localStorage.removeItem(SPLIT_KEY);
+      const height = window.innerHeight;
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 520 });
+      try {
+        mount();
+        await screen.findByText(SINTRA_TEXT);
+        const short = screen.getByRole("button", { name: /Split below/ });
+        expect(short.getAttribute("aria-disabled")).toBe("true");
+        expect(short.getAttribute("title")).toBe("Not enough height for two chats.");
+        fireEvent.click(short);
+        await settle();
+        expect(popups()).toHaveLength(1);
+        expect(stored()).toBeNull();
+      } finally {
+        Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
+      }
+    });
+
+    it("is not offered while the chat floats, or on the main conversation", async () => {
+      window.localStorage.setItem(TABS_KEY, JSON.stringify({ ...JSON.parse(STRIP), active: LISBON }));
+      const { unmount } = render(<ChatPopup isOpen onClose={() => {}} onOpenInWindow={vi.fn()} />);
+      await screen.findByText(LISBON_TEXT);
+      expect(screen.queryByTestId("chat-split-below")).toBeNull();
+      unmount();
+      window.localStorage.setItem(TABS_KEY, STRIP);
+      mount();
+      await screen.findByText(MAIN_TEXT);
+      expect(screen.queryByTestId("chat-split-below")).toBeNull();
+    });
+  });
+
+  describe("one session, one place", () => {
+    it("the tab in the split is marked, and choosing it goes to that chat instead of showing it twice", async () => {
+      putSplit(LISBON, "below");
+      mount();
+      await screen.findByText(LISBON_TEXT);
+      await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+
+      const tab = tabEl(LISBON);
+      expect(tab.getAttribute("data-placed")).toBe("split");
+      expect(tab.getAttribute("aria-label")).toBe("Lisbon trip, shown in the split");
+      fireEvent.click(tab);
+      await waitFor(() => expect(document.activeElement).toBe(composer(paneRoot()!)));
+      // Main stays on main; the Lisbon conversation is on screen once.
+      expect(tabEl(LISBON).getAttribute("aria-selected")).toBe("false");
+      expect(screen.getAllByText(LISBON_TEXT)).toHaveLength(1);
+    });
+
+    it("a tab in a window of its own is marked too, and choosing it raises that window", async () => {
+      const onOpenInWindow = vi.fn();
+      mount({ windowedSessions: [SINTRA], onOpenInWindow });
+      await screen.findByText(MAIN_TEXT);
+      await waitFor(() => expect(tabEl(SINTRA).getAttribute("data-placed")).toBe("window"));
+
+      fireEvent.click(tabEl(SINTRA));
+      expect(onOpenInWindow).toHaveBeenCalledWith(SINTRA, "", null);
+      expect(tabEl(SINTRA).getAttribute("aria-selected")).toBe("false");
+      expect(popups()).toHaveLength(1);
+      // Placed tabs are not dragged again.
+      pointer("pointerdown", tabEl(SINTRA), 900, 30);
+      pointer("pointermove", window, 1000, 300);
+      expect(screen.queryByTestId("chat-tab-drag")).toBeNull();
+      pointer("pointerup", window, 1000, 300);
+    });
+  });
+});

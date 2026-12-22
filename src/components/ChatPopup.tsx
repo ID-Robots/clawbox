@@ -425,6 +425,14 @@ interface ChatPopupProps {
   onOpenInWindow?: (session: string, title: string, at: { x: number; y: number } | null) => void
   /** A tab left the main chat's strip (closed here or on another device): its window, if any, closes with it. */
   onTabGone?: (session: string) => void
+  /** The sessions that have a window of their own: the strip marks them, and choosing one raises its window. */
+  windowedSessions?: readonly string[]
+  /**
+   * This popup is the SECOND chat of the main chat's split (TASK-3880): a
+   * pinned popup, drawn in the part of the docked panel the split gives it
+   * instead of floating. Its X ends the split, never the main chat.
+   */
+  paneBox?: { top: string; bottom: string }
 }
 
 /**
@@ -584,6 +592,8 @@ import { claimSpokenReply, releaseSpokenReply, spokenReplyInterruptions, stopSpo
 import { typedReplyAutoPlays } from '@/lib/spoken-reply-autoplay'
 import SnapPreviewOverlay from '@/components/SnapPreviewOverlay'
 import { DESKTOP_GAP, DESKTOP_LAYERS, clampFloatingRect, desktopTop, dockedChatMaxWidth, dockedChatWidth, getSnapRect, MIN_DOCKED_CHAT_WIDTH, getSnapZone, snapTargetAt, type SnapTarget } from '@/lib/window-snap'
+import { ChatSplitDivider, useChatTabDrag, type TabDragZones } from '@/components/ChatSplitParts'
+import { DEFAULT_SPLIT_RATIO, SPLIT_GAP_PX, clampSplitRatio, readStoredSplit, splitBoxes, splitFits, splitStorageKey, writeStoredSplit, type ChatSplit, type SplitSide } from '@/lib/chat-split'
 import { useKioskBarInset } from '@/lib/kiosk-bar-inset'
 import { useTrialBannerInset } from '@/lib/trial-banner'
 import { mainInsets, mainScreen } from '@/lib/desktop-screens'
@@ -756,6 +766,14 @@ const SIZE_STORAGE_KEY = 'clawbox-chat-size'
 // then replaced by the box's answer — plus two things that are this browser's
 // own: which tab it has open, and the closes the box has not confirmed yet.
 type ChatTab = ChatTabRecord
+/** What a tab was left with: its composer, its run and its transcript, put back when it is shown again. */
+interface TabStash { input: string; queuedSends: QueuedSend[]; attachments: ChatAttachment[]; runId: string | null; voiceTurnKey: string | null; askedTurnKey: string | null; turn?: TurnLine | null; messages?: ChatMessage[] }
+/**
+ * A tab's composer on its way from a window or the split's second chat back to
+ * the main chat (TASK-3880), which shows it again from its own stash: the
+ * unsent text and the staged files must not be lost to the move.
+ */
+const composerHandoffs = new Map<string, TabStash>()
 const TABS_STORAGE_KEY = 'clawbox-chat-tabs'
 /** Set once the owner dismisses the insecure-origin voice notice (TASK-2058). */
 const VOICE_SECURE_NOTICE_DISMISSED_KEY = 'clawbox-chat-voice-secure-notice-dismissed'
@@ -1060,7 +1078,7 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
   return Array.from(transcript.querySelectorAll(CODING_CARD_SELECTOR), el => el.getAttribute('data-run-id') ?? '')
 }
 
-function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone }: ChatPopupProps) {
+function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone: onTabGoneProp, windowedSessions, paneBox }: ChatPopupProps) {
   const { t, locale } = useT()
   // A tab opened in a window of its own (see `windowSession`). Fixed for the
   // popup's life: the desktop mounts one popup per window.
@@ -2027,6 +2045,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       lastW = newW
       // Direct DOM update during drag — no React re-renders
       if (popupRef.current) popupRef.current.style.width = newW + 'px'
+      // The split's second chat and its divider stand over the same column.
+      document.querySelectorAll<HTMLElement>('[data-chat-split-follower]').forEach(el => { el.style.width = newW + 'px' })
     }
     const detach = () => {
       window.removeEventListener('mousemove', onMove)
@@ -2240,9 +2260,50 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const tabsStorageKeyRef = useRef(tabsStorageKeyFor(chatUser))
   const storedTabs = useRef(readStoredTabs(tabsStorageKeyRef.current)).current
   const [tabs, setTabs] = useState<ChatTab[]>(storedTabs.tabs)
-  // A tab's own window shows its tab and no other.
-  const [activeTabKey, setActiveTabKey] = useState<string | null>(windowSession ?? storedTabs.active)
-  const activeTabKeyRef = useRef<string | null>(windowSession ?? storedTabs.active)
+  // ── The split (TASK-3880) ──
+  // The second chat of the docked panel: one tab, above or below the main
+  // chat. Read once; a session the strip no longer has is dropped quietly.
+  const splitStorageKeyRef = useRef(splitStorageKey(chatUser))
+  const [split, setSplit] = useState<ChatSplit | null>(() => {
+    if (pinned || mobile) return null
+    const stored = readStoredSplit(splitStorageKeyRef.current)
+    if (stored && !storedTabs.tabs.some(tb => tb.key === stored.session)) writeStoredSplit(splitStorageKeyRef.current, null)
+    return stored && storedTabs.tabs.some(tb => tb.key === stored.session) ? stored : null
+  })
+  const splitRef = useRef(split)
+  // Whether two chats still fit follows the window while a split is up.
+  const splitViewport = useViewportSize(isOpen && split !== null)
+  const commitSplit = useCallback((next: ChatSplit | null) => {
+    splitRef.current = next
+    setSplit(next)
+    writeStoredSplit(splitStorageKeyRef.current, next)
+  }, [])
+  // The tab left the strip — closed here, or on another device: a window or
+  // the split showing it goes with it.
+  const onTabGone = useCallback((key: string) => {
+    onTabGoneProp?.(key)
+    if (splitRef.current?.session === key) commitSplit(null)
+  }, [onTabGoneProp, commitSplit])
+  // Which place a tab is on screen in besides the main chat's: the split, or a
+  // window of its own. One session is never shown twice, so choosing such a tab
+  // takes the owner to that place instead (`switchSession`).
+  const windowedRef = useRef(windowedSessions)
+  useEffect(() => { windowedRef.current = windowedSessions }, [windowedSessions])
+  const placeOf = useCallback((key: string): 'split' | 'window' | null =>
+    splitRef.current?.session === key ? 'split' : windowedRef.current?.includes(key) ? 'window' : null, [])
+  const focusPlace = useCallback((key: string) => {
+    // A window is raised by the desktop; either way its composer takes the keys.
+    if (placeOf(key) === 'window') onOpenInWindow?.(key, '', null)
+    window.requestAnimationFrame(() => {
+      const root = [...document.querySelectorAll('[data-chat-session]')].find(el => el.getAttribute('data-chat-session') === key)
+      root?.querySelector<HTMLElement>('textarea')?.focus()
+    })
+  }, [placeOf, onOpenInWindow])
+  // A tab's own window shows its tab and no other. The tab the split shows is
+  // never ALSO on screen in the main chat (a reload mid-move can leave it so).
+  const restoredActive = storedTabs.active !== null && storedTabs.active === split?.session ? null : storedTabs.active
+  const [activeTabKey, setActiveTabKey] = useState<string | null>(windowSession ?? restoredActive)
+  const activeTabKeyRef = useRef<string | null>(windowSession ?? restoredActive)
   /** Is THIS conversation waiting on a composer picture? See `drawingTabs`. */
   const drawing = drawingTabs.has(activeTabKey)
   const [mainSessionKey, setMainSessionKey] = useState('')
@@ -2258,7 +2319,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // The composer a tab was left with: its draft and the turns queued behind
   // its running one. Restored when the tab is shown again, so text typed for
   // one conversation is never sent into another.
-  const tabStashRef = useRef<Map<string, { input: string; queuedSends: QueuedSend[]; attachments: ChatAttachment[]; runId: string | null; voiceTurnKey: string | null; askedTurnKey: string | null; turn?: TurnLine | null; messages?: ChatMessage[] }>>(new Map())
+  const tabStashRef = useRef<Map<string, TabStash>>(new Map())
   // Bumped when a closed tab's stash is dropped: the queued-thumbnail sweep
   // runs again on it, since the queue on screen need not change at all.
   const [droppedStashes, setDroppedStashes] = useState(0)
@@ -4235,7 +4296,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // sync has not landed yet is not closed, and an answer that outlives the
   // window closes nothing.
   useEffect(() => {
-    if (!pinned || !isChatTabKey(windowSession)) return
+    // The split's second chat is asked for by the main chat's own sync, which ends the split.
+    if (!pinned || paneBox || !isChatTabKey(windowSession)) return
     let live = true
     let listed = false
     let asked = 0
@@ -4265,7 +4327,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       window.removeEventListener('focus', onCheck)
       clearInterval(tick)
     }
-  }, [pinned, windowSession, onClose])
+  }, [pinned, paneBox, windowSession, onClose])
 
   // Ask the box where the owner was before the socket names main, so the
   // first bind can open that conversation straight away instead of painting
@@ -4632,6 +4694,18 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
    */
   const switchSession = useCallback(async (key: string, opts?: { auto?: boolean; fresh?: boolean }) => {
     if (!key || key === sessionKeyRef.current) return
+    // On screen already, in the split or a window: go there, do not show it twice.
+    if (!pinned && placeOf(key)) {
+      if (!opts?.auto) focusPlace(key)
+      return
+    }
+    // A composer sent back from a window or the split's second chat is the
+    // tab's own again: its draft and files are shown with it.
+    const handed = composerHandoffs.get(key)
+    if (handed) {
+      composerHandoffs.delete(key)
+      tabStashRef.current.set(key, handed)
+    }
     // A tab picked here is the owner's own answer to "where am I": an arrival
     // still waiting on the box is settled by it, and the box's record as of
     // now — the one this browser holds, and whatever the next answer carries,
@@ -4791,7 +4865,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         setMessages(prev => [...prev, { role: 'system', text: storedError, timestamp: Date.now() }])
       }
     }
-  }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen])
+  }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen, pinned, placeOf, focusPlace])
   useEffect(() => { switchSessionRef.current = switchSession }, [switchSession])
 
   /**
@@ -8057,6 +8131,27 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     setTimeout(() => inputRef.current?.focus(), 100)
   }, [isOpen, visible, status])
 
+  // What this chat's composer holds, for the main chat to show again when the
+  // second chat of the split ends: the unsent text and the staged files go
+  // back to the tab's stash, and its run is still the box's to finish.
+  const composerRef = useRef<() => TabStash>(() => ({ input: '', queuedSends: [], attachments: [], runId: null, voiceTurnKey: null, askedTurnKey: null }))
+  useEffect(() => {
+    composerRef.current = () => ({
+      input,
+      queuedSends,
+      attachments,
+      runId: runIdRef.current,
+      voiceTurnKey: voiceTurnKeyRef.current,
+      askedTurnKey: askedTurnKeyRef.current,
+      turn: sendingRef.current && turnLineRef.current.startedAt > 0 ? { ...turnLineRef.current, verb: turnVerbRef.current } : null,
+      messages: messagesRef.current,
+    })
+  })
+  const leave = useCallback(() => {
+    if (paneBox && windowSession) composerHandoffs.set(windowSession, composerRef.current())
+    onClose()
+  }, [paneBox, windowSession, onClose])
+
   // Close on Escape — but only when nothing is open ON TOP of the chat, since
   // Escape closes the innermost thing first. Every surface that opens over the
   // chat stops the key before it reaches here: an image preview at the
@@ -8076,11 +8171,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // any other — never one pressed in another chat's window.
       const inChat = e.target instanceof Element ? e.target.closest('[data-testid="chat-popup"]') : null
       if (pinned ? inChat !== popupRef.current : inChat !== null && inChat !== popupRef.current) return
-      onClose()
+      leave()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [isOpen, onClose, pinned])
+  }, [isOpen, leave, pinned])
 
   // The composer grows with what is typed (the textarea's onInput) and only
   // onInput resized it, so a sent three-line message left an empty box three
@@ -8298,6 +8393,103 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     e.stopPropagation()
   }, [])
 
+  // ── The split's geometry and its second chat (TASK-3880) ──
+  // Placed the way the docked panel is, from the same two edges, so the two
+  // chats and the divider tile the panel exactly. Above this line because the
+  // second chat stays mounted while the main chat is closed: its draft, its
+  // answer and its socket are not the main chat's to throw away.
+  // A placeholder is spelled from its N at render time, in the language on
+  // screen: the list is shared, and a tab another device opened as "Chat 3"
+  // reads "Chat 3" in whatever this browser speaks. A tab found on the box
+  // with nothing said in it yet has no stored name at all.
+  const tabLabel = (tb: ChatTab) => tb.autoLabel && (tb.seq !== undefined || !tb.label)
+    ? t('chat.tabUntitled', { n: tb.seq ?? 2 })
+    : tb.label
+  const ins = deskScreens ? mainInsets() : { left: 0, top: 0, right: 0, bottom: 0 }
+  const panelTop = barInset + DESKTOP_GAP + ins.top
+  const panelBottom = `${SHELF_HEIGHT_PX + DESKTOP_GAP + ins.bottom}px + env(safe-area-inset-bottom, 0px)`
+  const panelH = (deskScreens ? mainScreen().height : splitViewport.h) - barInset - 2 * DESKTOP_GAP - SHELF_HEIGHT_PX
+  const splitShown = !!split && !mobile && !pinned && (panelMode || dockedBeforeCloseRef.current !== null) && splitFits(panelH)
+  const splitRatio = split ? clampSplitRatio(split.ratio, panelH) : DEFAULT_SPLIT_RATIO
+  const splitSide = split?.side ?? 'below'
+  const boxes = useMemo(
+    () => (splitShown ? splitBoxes({ side: splitSide, ratio: splitRatio }, panelTop, panelBottom) : null),
+    [splitShown, splitSide, splitRatio, panelTop, panelBottom],
+  )
+  const splitTab = split ? tabs.find(tb => tb.key === split.session) : undefined
+  const closeSplitPane = useCallback(() => commitSplit(null), [commitSplit])
+  // Why a second chat cannot be added now: two at most, and each needs its floor.
+  const splitBlocked: 'full' | 'short' | null = split ? 'full' : !splitFits(panelH) ? 'short' : null
+  const placeInSplit = (key: string, side: SplitSide) => {
+    composerHandoffs.delete(key)
+    // The split first: the switch to main below must not find the tab in two places.
+    commitSplit({ session: key, side, ratio: DEFAULT_SPLIT_RATIO })
+    if (activeTabKey === key) void switchSession(mainSessionKey)
+  }
+  const dropTab = (key: string, outcome: { kind: 'split'; side: SplitSide } | { kind: 'window'; at: { x: number; y: number } }) => {
+    if (outcome.kind === 'split') { placeInSplit(key, outcome.side); return }
+    const entry = tabs.find(tb => tb.key === key)
+    onOpenInWindow?.(key, entry ? tabLabel(entry) : '', outcome.at)
+    if (activeTabKey === key) void switchSession(mainSessionKey)
+  }
+  const tabDrag = useChatTabDrag({
+    zones: (): TabDragZones => {
+      const root = popupRef.current
+      const rect = root?.getBoundingClientRect()
+      const pane = document.querySelector('[data-chat-split-part="pane"]')?.getBoundingClientRect()
+      const head = root?.querySelector('[data-testid="chat-header"]')?.getBoundingClientRect()
+      // The split's two chats are ONE chat to a drop: over either, it is "on the chat".
+      const whole = rect && pane
+        ? { left: Math.min(rect.left, pane.left), right: Math.max(rect.right, pane.right), top: Math.min(rect.top, pane.top), bottom: Math.max(rect.bottom, pane.bottom) }
+        : rect
+      return {
+        chat: whole ? { left: whole.left, right: whole.right, top: whole.top, bottom: whole.bottom, height: whole.bottom - whole.top } : null,
+        header: head ? { left: head.left, right: head.right, top: head.top, bottom: head.bottom } : null,
+        split: mobile || pinned || !panelMode ? null : splitBlocked ?? 'ok',
+        window: onOpenInWindow && !mobile ? { w: size.w, h: size.h } : null,
+      }
+    },
+    onDrop: dropTab,
+    words: { full: t('chat.splitFull'), short: t('chat.splitShort') },
+  })
+  // While the divider is dragged the three boxes are written straight to the DOM.
+  const placeSplitLive = (ratio: number) => {
+    const b = splitBoxes({ side: splitSide, ratio }, panelTop, panelBottom)
+    const put = (el: HTMLElement | null | undefined, box: { top: string; bottom?: string }) => {
+      if (!el) return
+      el.style.top = box.top
+      if (box.bottom !== undefined) el.style.bottom = box.bottom
+    }
+    put(popupRef.current, b.main)
+    put(document.querySelector<HTMLElement>('[data-chat-split-part="pane"]'), b.pane)
+    put(document.querySelector<HTMLElement>('[data-chat-split-part="divider"]'), { top: b.dividerTop })
+  }
+  const splitPanelRect = () => {
+    const a = popupRef.current?.getBoundingClientRect()
+    const b = document.querySelector('[data-chat-split-part="pane"]')?.getBoundingClientRect()
+    if (!a || !b) return null
+    const top = Math.min(a.top, b.top)
+    return { top, height: Math.max(a.bottom, b.bottom) - top }
+  }
+  const keepRatio = (ratio: number) => { if (splitRef.current) commitSplit({ ...splitRef.current, ratio }) }
+  const paneWidth = tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? dockedBeforeCloseRef.current ?? DEFAULT_PANEL_WIDTH
+  const splitPane = splitShown && split && boxes ? (
+    <MemoChatPopup
+      isOpen={isOpen}
+      onClose={closeSplitPane}
+      chatUser={chatUser}
+      orgMember={orgMember}
+      terminal={terminal}
+      onOpenSettingsSection={onOpenSettingsSection}
+      onFocus={onFocus}
+      dockSide={dockSide}
+      tabletPanelWidth={paneWidth}
+      windowSession={split.session}
+      windowTitle={splitTab ? tabLabel(splitTab) : ''}
+      paneBox={boxes.pane}
+    />
+  ) : null
+
   // The Create planner is a window of its own (PopoutWindow, portalled to the
   // body), so it stays up with the conversation closed: the desktop's `+`
   // tile and the Coding Agent's Create open the planner, not the chat. The
@@ -8305,7 +8497,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // The SAME element at the same place in both returns (the first child of a
   // fragment), so opening or closing the chat never remounts the planner and
   // never throws away what is being typed in it.
-  if (!isOpen && !leaving) return <><NewAppCardSlot card={newApp} /></>
+  if (!isOpen && !leaving) return <><NewAppCardSlot card={newApp} />{splitPane}</>
 
   // Default position: centred above the mascot when there is room, clamped to
   // an 8px viewport gutter when the mascot is near an edge. This must follow
@@ -8317,7 +8509,6 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // mascot's place is a share of its width, and the panel and the default
   // spot keep to its edges (all insets are 0 with one screen).
   const main = deskScreens ? mainScreen() : { x: 0, y: 0, width: winW, height: viewport.h }
-  const ins = deskScreens ? mainInsets() : { left: 0, top: 0, right: 0, bottom: 0 }
   const mascotCenterPx = main.x + ((mascotX ?? 85) / 100) * main.width
   const defaultLeft = Math.max(main.x + 8, Math.min(mascotCenterPx - size.w / 2, main.x + main.width - size.w - 8))
   const posStyle: React.CSSProperties = panelMode
@@ -8708,13 +8899,6 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // What the fullscreen strip says in place of the header: the conversation on
   // screen, and whether another one is answering or holds an unread reply —
   // the per-tab dots it would otherwise hide.
-  // A placeholder is spelled from its N at render time, in the language on
-  // screen: the list is shared, and a tab another device opened as "Chat 3"
-  // reads "Chat 3" in whatever this browser speaks. A tab found on the box
-  // with nothing said in it yet has no stored name at all.
-  const tabLabel = (tb: ChatTab) => tb.autoLabel && (tb.seq !== undefined || !tb.label)
-    ? t('chat.tabUntitled', { n: tb.seq ?? 2 })
-    : tb.label
   const activeTabEntry = activeTabKey === null ? undefined : tabs.find(tb => tb.key === activeTabKey)
   const activeTabLabel = activeTabEntry ? tabLabel(activeTabEntry) : 'ClawBox'
   // The strip: main, then the popup's own sessions — or, in a tab's own
@@ -8925,9 +9109,15 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   return (
     <>
     <NewAppCardSlot card={newApp} />
+    {splitPane}
     <div
       data-testid="chat-popup"
       className="chat-surface"
+      // A tab's own window, or the split's second chat: named by its session,
+      // so "go to that tab" can find where it is on screen.
+      data-chat-session={windowSession}
+      data-chat-split-part={paneBox ? 'pane' : undefined}
+      data-chat-split-follower={paneBox ? '' : undefined}
       // A window the Screenshot overlay can pick, like an app window (TASK-3648)
       // — on the desktop: a phone's full-screen chat is the screen, not a window.
       data-chat-window={mobile ? undefined : ''}
@@ -8946,6 +9136,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       style={{
         position: 'fixed',
         ...posStyle,
+        // The split's share of the panel: this chat's top and bottom edge.
+        ...(paneBox ?? (panelMode ? boxes?.main : undefined)),
         ...(panelMode
           ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 18 }
           : mobile
@@ -9009,7 +9201,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         // — and keeps it there until the chat is next opened, so the render
         // after a drop does not put the burst back and play it again.
         transform: visible ? 'scale(1) translateY(0)' : (mobile ? 'translateY(100%)' : 'scale(0.72) translateY(14px)'),
-        animation: (visible && !mobile && !dragRef.current && !burstTakenByDragRef.current)
+        animation: (visible && !mobile && !paneBox && !dragRef.current && !burstTakenByDragRef.current)
           ? 'clawChatBurstIn 0.3s var(--ease-emphasis) both'
           : undefined,
         // Mobile / drag still use a transition; the desktop entrance is the
@@ -9129,9 +9321,16 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             {stripTabs.map(tab => {
               const active = tab.main ? activeTabKey === null : activeTabKey === tab.key
               const busy = !!tab.key && busyKeys.has(tab.key)
-              const unread = !!tab.key && !active && unreadKeys.has(tab.key)
+              // On screen in the split or in a window of its own: marked, and
+              // choosing it goes there (`switchSession`).
+              const place = tab.main || pinned ? null : placeOf(tab.key)
+              const unread = !!tab.key && !active && !place && unreadKeys.has(tab.key)
               const switchable = status === 'connected' && !active && !!tab.key
               const select = () => { if (switchable) void switchSession(tab.key) }
+              // A tab can be dragged out of the strip: into the split, or onto
+              // the desktop. Not main, not one already placed, and not the
+              // answer on screen mid-turn (the same rule as "Open in new window").
+              const draggable = !tab.main && !pinned && !mobile && !place && status === 'connected' && !(active && sending) && (panelMode || !!onOpenInWindow)
               return (
                 /* The plate is the WRAPPER, and the tab and its control are
                    siblings inside it. role="tab" makes its descendants
@@ -9180,11 +9379,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                     // conversation that is still answering, one holding a reply
                     // nobody has read, and an idle one all read alike: colour
                     // and shape were carrying the fact by themselves.
-                    aria-label={busy ? t('chat.tabBusy', { label: tab.label })
+                    aria-label={place ? t(place === 'split' ? 'chat.tabInSplit' : 'chat.tabInWindow', { label: tab.label })
+                      : busy ? t('chat.tabBusy', { label: tab.label })
                       : unread ? t('chat.tabUnread', { label: tab.label })
                       : tab.label}
-                    title={tab.label}
-                    onPointerDown={stopHeaderDrag}
+                    title={place ? t(place === 'split' ? 'chat.tabInSplit' : 'chat.tabInWindow', { label: tab.label }) : tab.label}
+                    data-placed={place ?? undefined}
+                    onPointerDown={draggable ? (e) => { stopHeaderDrag(e); tabDrag.begin(e, tab.key, tab.label) } : stopHeaderDrag}
                     onClick={select}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); return }
@@ -9203,11 +9404,16 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                     style={{
                       display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1,
                       cursor: switchable ? 'pointer' : 'default',
+                      // The finger scrolls the strip sideways; a vertical move is the drag's.
+                      touchAction: draggable ? 'pan-x' : undefined,
                       // The plate's padding is on the wrapper, so push the focus
                       // ring out to the plate's edge rather than hugging the text.
                       outlineOffset: 4,
                     }}
                   >
+                    {place && (
+                      <span data-testid="chat-tab-placed" aria-hidden="true" className="material-symbols-rounded" style={{ fontSize: 15, flexShrink: 0 }}>{place === 'split' ? 'splitscreen' : 'web_asset'}</span>
+                    )}
                     {busy && (
                       <span data-testid="chat-tab-busy" aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--chat-accent)', flexShrink: 0, animation: 'clawHeaderPulse 1.2s ease-in-out infinite' }} />
                     )}
@@ -9295,6 +9501,26 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             </svg>
           </button>
         )}
+        {/* The same tab, below the main chat in the docked panel (TASK-3880). Kept
+            focusable while it cannot act, so the reason is read, not guessed at. */}
+        {!mobile && !pinned && panelMode && activeTabKey !== null && (
+          <button
+            onPointerDown={stopHeaderDrag}
+            onClick={() => { if (!splitBlocked && status === 'connected' && !sending) placeInSplit(activeTabKey, 'below') }}
+            aria-disabled={splitBlocked !== null || status !== 'connected' || sending || undefined}
+            title={splitBlocked ? t(splitBlocked === 'full' ? 'chat.splitFull' : 'chat.splitShort') : t('chat.splitBelow')}
+            aria-label={splitBlocked ? `${t('chat.splitBelow')}. ${t(splitBlocked === 'full' ? 'chat.splitFull' : 'chat.splitShort')}` : t('chat.splitBelow')}
+            data-testid="chat-split-below"
+            className="chat-icon-button"
+            style={splitBlocked !== null || status !== 'connected' || sending ? { opacity: 0.4, cursor: 'default' } : undefined}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <line x1="3" y1="12" x2="21" y2="12" />
+              <line x1="9" y1="17" x2="15" y2="17" />
+            </svg>
+          </button>
+        )}
         {/* New tabs open on the main chat's strip; a tab's own window holds one. */}
         {!pinned && (
         <button
@@ -9371,7 +9597,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         <button
           data-testid="chat-popup-close"
           onPointerDown={stopHeaderDrag}
-          onClick={onClose}
+          onClick={leave}
           aria-label={t("window.close")}
           className="chat-icon-button"
         >
@@ -10383,8 +10609,25 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           popup instead of covering the screen. */}
       <ChatImagePreview preview={preview} onClose={closePreview} t={t} />
     </div>
+    {/* Between the two chats of the split: resizes them, by pointer or by keys. */}
+    {splitShown && split && boxes && (
+      <ChatSplitDivider
+        ratio={splitRatio}
+        panelHeight={panelH}
+        top={boxes.dividerTop}
+        horizontal={dockSide === 'left' ? { left: DESKTOP_GAP + ins.left } : { right: DESKTOP_GAP + ins.right }}
+        width={paneWidth}
+        label={t('chat.splitResize')}
+        getPanel={splitPanelRect}
+        onLive={placeSplitLive}
+        onCommit={keepRatio}
+      />
+    )}
+    {tabDrag.layer}
     </>
   )
 }
 
-export default memo(ChatPopup)
+// One memoised popup, for the page and for the split's second chat alike.
+const MemoChatPopup = memo(ChatPopup)
+export default MemoChatPopup
