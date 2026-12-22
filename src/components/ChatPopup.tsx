@@ -428,6 +428,14 @@ interface ChatPopupProps {
   /** The sessions that have a window of their own: the strip marks them, and choosing one raises its window. */
   windowedSessions?: readonly string[]
   /**
+   * A window's way back (TASK-3880): its "Back to main chat" button, or its
+   * header dropped on the main chat's strip. The desktop closes the window and
+   * hands the main chat the tab (`openTab`); the composer goes with it.
+   */
+  onBackToMain?: (session: string) => void
+  /** The desktop asking the main chat to show one tab; `seq` makes a repeat a new request. */
+  openTab?: { key: string; seq: number } | null
+  /**
    * This popup is the SECOND chat of the main chat's split (TASK-3880): a
    * pinned popup, drawn in the part of the docked panel the split gives it
    * instead of floating. Its X ends the split, never the main chat.
@@ -593,7 +601,7 @@ import { typedReplyAutoPlays } from '@/lib/spoken-reply-autoplay'
 import SnapPreviewOverlay from '@/components/SnapPreviewOverlay'
 import { DESKTOP_GAP, DESKTOP_LAYERS, clampFloatingRect, desktopTop, dockedChatMaxWidth, dockedChatWidth, getSnapRect, MIN_DOCKED_CHAT_WIDTH, getSnapZone, snapTargetAt, type SnapTarget } from '@/lib/window-snap'
 import { ChatSplitDivider, useChatTabDrag, type TabDragZones } from '@/components/ChatSplitParts'
-import { DEFAULT_SPLIT_RATIO, SPLIT_GAP_PX, clampSplitRatio, readStoredSplit, splitBoxes, splitFits, splitStorageKey, writeStoredSplit, type ChatSplit, type SplitSide } from '@/lib/chat-split'
+import { DEFAULT_SPLIT_RATIO, clampSplitRatio, readStoredSplit, splitBoxes, splitFits, splitStorageKey, writeStoredSplit, type ChatSplit, type SplitSide } from '@/lib/chat-split'
 import { useKioskBarInset } from '@/lib/kiosk-bar-inset'
 import { useTrialBannerInset } from '@/lib/trial-banner'
 import { mainInsets, mainScreen } from '@/lib/desktop-screens'
@@ -1078,7 +1086,21 @@ function shownCodingCardIds(transcript: HTMLElement | null): string[] {
   return Array.from(transcript.querySelectorAll(CODING_CARD_SELECTOR), el => el.getAttribute('data-run-id') ?? '')
 }
 
-function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone: onTabGoneProp, windowedSessions, paneBox }: ChatPopupProps) {
+/**
+ * The main chat's tab strip under a point, when the point is over its header
+ * row: where a tab's own window dropped by its header goes back to the chat
+ * (TASK-3880). A window's own header and the split's second chat are not it.
+ */
+function mainStripAt(x: number, y: number): HTMLElement | null {
+  for (const root of document.querySelectorAll<HTMLElement>('[data-testid="chat-popup"]:not([data-chat-session])')) {
+    const head = root.querySelector('[data-testid="chat-header"]')?.getBoundingClientRect()
+    const strip = root.querySelector<HTMLElement>('[data-testid="chat-tabs"]')
+    if (head && strip && x >= head.left && x <= head.right && y >= head.top && y <= head.bottom) return strip
+  }
+  return null
+}
+
+function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone: onTabGoneProp, windowedSessions, paneBox, onBackToMain, openTab }: ChatPopupProps) {
   const { t, locale } = useT()
   // A tab opened in a window of its own (see `windowSession`). Fixed for the
   // popup's life: the desktop mounts one popup per window.
@@ -1687,6 +1709,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // onDragStart); cleared when the chat closes, so the next open bursts.
   const burstTakenByDragRef = useRef(false)
   const popupRef = useRef<HTMLDivElement>(null)
+  // Snapped to an edge or filling the desktop (TASK-3880), and the size and
+  // place it had before: what dragging it away by its header, or Restore, gives back.
+  const [snapped, setSnapped] = useState(false)
+  const snappedRef = useRef(false)
+  const beforeSnapRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null)
   useVisibleArea(popupRef, mobile && (isOpen || leaving))
 
   // Remembered size: read once on mount; written by the resize handler when
@@ -2081,12 +2108,18 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     window.addEventListener('touchcancel', onCancel)
   }, [onPanelModeChange, dockSide])
 
+  // A window's way back to the main chat, for the header drag below (set once `composerRef` is).
+  const backToMainRef = useRef<(() => void) | null>(null)
   const onDragStart = useCallback((e: React.PointerEvent) => {
     e.preventDefault()
     const el = popupRef.current
     if (!el) return
     const rect = el.getBoundingClientRect()
     dragRef.current = { startX: e.clientX, startY: e.clientY, origX: rect.left, origY: rect.top }
+    // The size being dragged: a snapped window takes its old one back on the first move.
+    let box = { w: rect.width, h: rect.height }
+    // Where it stood before any snap: kept across a drag out and a snap back in.
+    const free = snappedRef.current ? beforeSnapRef.current : { x: rect.left, y: rect.top, w: rect.width, h: rect.height }
     // Where the last move put the popup, committed to state once on the drop.
     // The moves themselves write the DOM (`placeFloating`) the way the docked
     // panel's resize does: a `setPos` per pointer event re-rendered this whole
@@ -2097,9 +2130,29 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // not free: after a commit React may still run this whole component once
     // before it notices the state did not move.
     let shownTarget: SnapTarget | null = null
+    // The main chat's strip under the pointer, when this is a window that can go back to it.
+    let shownStrip: HTMLElement | null = null
     const onMove = (ev: PointerEvent) => {
       const d = dragRef.current
       if (!d) return
+      // A snapped or filled window dragged away by its header gets its old size
+      // back under the pointer, as an app window does (ChromeWindow). A press
+      // that barely moves — a click, half a double-click — leaves it as it is.
+      if (snappedRef.current) {
+        if (Math.hypot(ev.clientX - d.startX, ev.clientY - d.startY) < 4) return
+        snappedRef.current = false
+        setSnapped(false)
+        if (free) {
+          box = { w: free.w, h: free.h }
+          const at = clampFloatingRect({ x: ev.clientX - free.w / 2, y: ev.clientY - 18, width: free.w, height: free.h }, VIEWPORT_MARGIN)
+          d.origX = at.x
+          d.origY = at.y
+          d.startX = ev.clientX
+          d.startY = ev.clientY
+          placeFloating(el, at, box)
+          setSize(box)
+        }
+      }
       // Clamped to the screen the popup is being dragged on: dropped below the
       // bottom edge its composer is unreachable, and dropped past the right one
       // its close button is. A popup taller or wider than the viewport lands at
@@ -2109,7 +2162,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // The top gutter starts under the kiosk bar on the laptop (0 elsewhere):
       // a header dropped under it could not be grabbed again. Over a row of
       // monitors the bottom is the bottom of the monitor the chat is on.
-      const next = clampFloatingRect({ x, y, width: rect.width, height: rect.height }, VIEWPORT_MARGIN)
+      const next = clampFloatingRect({ x, y, width: box.w, height: box.h }, VIEWPORT_MARGIN)
       if (!moved) {
         // What the first move's render did to the entrance burst: a drag pins
         // the popup to its resting state (see `animation` on the popup), so a
@@ -2122,7 +2175,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       }
       moved = { x: next.x, y: next.y }
       placeFloating(el, moved)
-      const target = snapTargetAt(ev.clientX, ev.clientY, rightInset, shownTarget, leftInset)
+      const strip = backToMainRef.current ? mainStripAt(ev.clientX, ev.clientY) : null
+      if (strip !== shownStrip) {
+        shownStrip?.removeAttribute('data-drop-target')
+        strip?.setAttribute('data-drop-target', '')
+        shownStrip = strip
+      }
+      // Over the strip the drop is "back to the chat", not a snap.
+      const target = strip ? null : snapTargetAt(ev.clientX, ev.clientY, rightInset, shownTarget, leftInset)
       if (target !== shownTarget) {
         shownTarget = target
         setSnapPreview(target)
@@ -2135,10 +2195,16 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', onCancel)
+      shownStrip?.removeAttribute('data-drop-target')
       if (shownTarget) setSnapPreview(null)
     }
     const onUp = (ev: PointerEvent) => {
       detach()
+      // Let go over the main chat's strip: the tab goes back to it.
+      if (backToMainRef.current && mainStripAt(ev.clientX, ev.clientY)) {
+        backToMainRef.current()
+        return
+      }
       // Read the zone from the RELEASE point, not from the preview state: a
       // pointerup can arrive without a preceding pointermove (a click that
       // barely moved), and reusing a stale preview would snap on a drag that
@@ -2161,6 +2227,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       placeFloating(el, snappedPos, snappedSize)
       setPos(snappedPos)
       setSize(snappedSize)
+      beforeSnapRef.current = free
+      snappedRef.current = true
+      setSnapped(true)
     }
     // A pointer the system CANCELLED — the browser or the OS took the gesture
     // for itself — ends the drag where the chat stands, as a release there
@@ -2188,6 +2257,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     const el = popupRef.current
     if (!el) return
     const rect = el.getBoundingClientRect()
+    // A size the owner draws is the size now: nothing is left to go back to.
+    if (snappedRef.current) { snappedRef.current = false; setSnapped(false) }
     // Snap to absolute x/y positioning so all edges work correctly
     setPos({ x: rect.left, y: rect.top })
     const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX
@@ -2248,6 +2319,35 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     window.addEventListener('touchend', onUp)
     window.addEventListener('touchcancel', onUp)
   }, [pinned])
+
+  // A window's Maximize and Restore (and a double-click on its header): fill the
+  // desktop, or go back to the size and place from before.
+  const toggleMaximize = useCallback(() => {
+    const el = popupRef.current
+    if (!el) return
+    if (snappedRef.current) {
+      const back = beforeSnapRef.current
+      snappedRef.current = false
+      setSnapped(false)
+      if (!back) return
+      const at = clampFloatingRect({ x: back.x, y: back.y, width: back.w, height: back.h }, VIEWPORT_MARGIN)
+      placeFloating(el, at, { w: back.w, h: back.h })
+      setPos(at)
+      setSize({ w: back.w, h: back.h })
+      return
+    }
+    const rect = el.getBoundingClientRect()
+    const fill = getSnapRect('top', rightInset, { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }, leftInset)
+    if (!fill) return
+    const at = { x: fill.x, y: fill.y }
+    const to = { w: Math.max(MIN_CHAT_WIDTH, fill.width), h: Math.max(MIN_CHAT_HEIGHT, fill.height) }
+    beforeSnapRef.current = { x: rect.left, y: rect.top, w: rect.width, h: rect.height }
+    placeFloating(el, at, to)
+    setPos(at)
+    setSize(to)
+    snappedRef.current = true
+    setSnapped(true)
+  }, [rightInset, leftInset])
 
   const wsRef = useRef<WebSocket | null>(null)
   const pendingRef = useRef<Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>>(new Map())
@@ -4867,6 +4967,16 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
   }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen, pinned, placeOf, focusPlace])
   useEffect(() => { switchSessionRef.current = switchSession }, [switchSession])
+  // The desktop handing a tab back from its own window: shown here, with the
+  // composer the window had. Waits for an open, connected chat; a tab the strip
+  // no longer has is a request with nothing to show.
+  const openedTabRef = useRef(openTab?.seq ?? 0)
+  useEffect(() => {
+    if (pinned || !openTab || openTab.seq === openedTabRef.current) return
+    if (!isOpen || status !== 'connected') return
+    openedTabRef.current = openTab.seq
+    if (tabsRef.current.some(tb => tb.key === openTab.key)) void switchSession(openTab.key)
+  }, [openTab, isOpen, status, pinned, switchSession])
 
   /**
    * The + : a new tab, bound to a fresh session under the same agent. Resolves
@@ -8151,6 +8261,19 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     if (paneBox && windowSession) composerHandoffs.set(windowSession, composerRef.current())
     onClose()
   }, [paneBox, windowSession, onClose])
+  // Back to the main chat: the window closes and the chat shows this tab with
+  // the composer this window holds — unsent text, staged files, queued sends.
+  const backToMain = useCallback(() => {
+    if (!windowSession || !onBackToMain) return
+    composerHandoffs.set(windowSession, composerRef.current())
+    onBackToMain(windowSession)
+  }, [windowSession, onBackToMain])
+  const canGoBack = pinned && !paneBox && !!onBackToMain
+  // A tab's own window, floating on the desktop: the one place Maximize and Restore are.
+  const canMaximize = pinned && !paneBox && !mobile && !panelMode
+  useEffect(() => {
+    backToMainRef.current = canGoBack ? backToMain : null
+  }, [canGoBack, backToMain])
 
   // Close on Escape — but only when nothing is open ON TOP of the chat, since
   // Escape closes the innermost thing first. Every surface that opens over the
@@ -9118,6 +9241,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       data-chat-session={windowSession}
       data-chat-split-part={paneBox ? 'pane' : undefined}
       data-chat-split-follower={paneBox ? '' : undefined}
+      data-chat-resizable={!mobile && !panelMode ? '' : undefined}
       // A window the Screenshot overlay can pick, like an app window (TASK-3648)
       // — on the desktop: a phone's full-screen chat is the screen, not a window.
       data-chat-window={mobile ? undefined : ''}
@@ -9290,6 +9414,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         // transparent; the strip's toggle is how both get it back.
         hidden={headerHidden || undefined}
         onPointerDown={mobile || panelMode ? undefined : onDragStart}
+        // A tab's own window fills the desktop on a double-click of its header, and goes back on the next.
+        onDoubleClick={canMaximize ? (e) => { if (!(e.target as Element).closest('button, [role="tab"]')) toggleMaximize() } : undefined}
         style={{
           flexShrink: 0,
           minHeight: 46,
@@ -9518,6 +9644,38 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               <rect x="3" y="3" width="18" height="18" rx="2" />
               <line x1="3" y1="12" x2="21" y2="12" />
               <line x1="9" y1="17" x2="15" y2="17" />
+            </svg>
+          </button>
+        )}
+        {/* A tab's own window goes back to the main chat, composer and all. */}
+        {canGoBack && !mobile && (
+          <button
+            onPointerDown={stopHeaderDrag}
+            onClick={backToMain}
+            title={t('chat.backToMain')}
+            aria-label={t('chat.backToMain')}
+            data-testid="chat-window-back"
+            className="chat-icon-button"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9 14L4 9l5-5M4 9h10a6 6 0 016 6v5" />
+            </svg>
+          </button>
+        )}
+        {/* Maximize and Restore, as an app window's title bar has them. */}
+        {canMaximize && (
+          <button
+            onPointerDown={stopHeaderDrag}
+            onClick={toggleMaximize}
+            title={snapped ? t('window.restore') : t('window.maximize')}
+            aria-label={snapped ? t('window.restore') : t('window.maximize')}
+            data-testid="chat-window-maximize"
+            className="chat-icon-button"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              {snapped
+                ? <path d="M8 8V5a1 1 0 011-1h10a1 1 0 011 1v10a1 1 0 01-1 1h-3M4 9a1 1 0 011-1h10a1 1 0 011 1v10a1 1 0 01-1 1H5a1 1 0 01-1-1z" />
+                : <rect x="4" y="4" width="16" height="16" rx="2" />}
             </svg>
           </button>
         )}
@@ -10577,16 +10735,18 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         <div className={`absolute ${dockSide === 'left' ? 'right-0' : 'left-0'} top-0 bottom-0 w-1.5 cursor-ew-resize hover:bg-orange-500/30 transition-colors`} data-testid="chat-panel-resize" onMouseDown={handlePanelResizeStart} onTouchStart={handlePanelResizeStart} />
       )}
 
-      {/* Resize edges — desktop only, not in panel mode */}
+      {/* Resize edges — desktop only, not in panel mode. Eight pixels wide, and
+          sixteen at the corners — an L, so it stays off the header's buttons;
+          the transcript's scrollbar stands clear of them (`data-chat-resizable`). */}
       {!mobile && !panelMode && <>
-        <div className="absolute top-0 left-2 right-2 h-1 cursor-n-resize" onMouseDown={(e) => handleResizeStart("t", e)} onTouchStart={(e) => handleResizeStart("t", e)} />
-        <div className="absolute bottom-0 left-2 right-2 h-1 cursor-s-resize" onMouseDown={(e) => handleResizeStart("b", e)} onTouchStart={(e) => handleResizeStart("b", e)} />
-        <div className="absolute left-0 top-2 bottom-2 w-1 cursor-w-resize" onMouseDown={(e) => handleResizeStart("l", e)} onTouchStart={(e) => handleResizeStart("l", e)} />
-        <div className="absolute right-0 top-2 bottom-2 w-1 cursor-e-resize" onMouseDown={(e) => handleResizeStart("r", e)} onTouchStart={(e) => handleResizeStart("r", e)} />
-        <div className="absolute top-0 left-0 w-3 h-3 cursor-nw-resize" onMouseDown={(e) => handleResizeStart("tl", e)} onTouchStart={(e) => handleResizeStart("tl", e)} />
-        <div className="absolute top-0 right-0 w-3 h-3 cursor-ne-resize" onMouseDown={(e) => handleResizeStart("tr", e)} onTouchStart={(e) => handleResizeStart("tr", e)} />
-        <div className="absolute bottom-0 left-0 w-3 h-3 cursor-sw-resize" onMouseDown={(e) => handleResizeStart("bl", e)} onTouchStart={(e) => handleResizeStart("bl", e)} />
-        <div className="absolute bottom-0 right-0 w-3 h-3 cursor-se-resize" onMouseDown={(e) => handleResizeStart("br", e)} onTouchStart={(e) => handleResizeStart("br", e)} />
+        <div className="chat-resize-handle absolute top-0 left-4 right-4 h-2 cursor-n-resize" data-edge="t" onMouseDown={(e) => handleResizeStart("t", e)} onTouchStart={(e) => handleResizeStart("t", e)} />
+        <div className="chat-resize-handle absolute bottom-0 left-4 right-4 h-2 cursor-s-resize" data-edge="b" onMouseDown={(e) => handleResizeStart("b", e)} onTouchStart={(e) => handleResizeStart("b", e)} />
+        <div className="chat-resize-handle absolute left-0 top-4 bottom-4 w-2 cursor-w-resize" data-edge="l" onMouseDown={(e) => handleResizeStart("l", e)} onTouchStart={(e) => handleResizeStart("l", e)} />
+        <div className="chat-resize-handle absolute right-0 top-4 bottom-4 w-2 cursor-e-resize" data-edge="r" onMouseDown={(e) => handleResizeStart("r", e)} onTouchStart={(e) => handleResizeStart("r", e)} />
+        <div className="chat-resize-handle absolute top-0 left-0 w-4 h-4 cursor-nw-resize" data-edge="tl" onMouseDown={(e) => handleResizeStart("tl", e)} onTouchStart={(e) => handleResizeStart("tl", e)} />
+        <div className="chat-resize-handle absolute top-0 right-0 w-4 h-4 cursor-ne-resize" data-edge="tr" onMouseDown={(e) => handleResizeStart("tr", e)} onTouchStart={(e) => handleResizeStart("tr", e)} />
+        <div className="chat-resize-handle absolute bottom-0 left-0 w-4 h-4 cursor-sw-resize" data-edge="bl" onMouseDown={(e) => handleResizeStart("bl", e)} onTouchStart={(e) => handleResizeStart("bl", e)} />
+        <div className="chat-resize-handle absolute bottom-0 right-0 w-4 h-4 cursor-se-resize" data-edge="br" onMouseDown={(e) => handleResizeStart("br", e)} onTouchStart={(e) => handleResizeStart("br", e)} />
       </>}
 
       {/* Where the microphone DOES work, when this origin cannot record.

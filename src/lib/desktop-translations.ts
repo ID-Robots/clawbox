@@ -1230,6 +1230,7 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "chat.dockToLeft": "Dock to left",
     "chat.undockPanel": "Undock panel",
     "chat.openInWindow": "Open in new window",
+    "chat.backToMain": "Back to main chat",
     "chat.splitBelow": "Split below",
     "chat.splitFull": "Two chats at most. Close one first.",
     "chat.splitShort": "Not enough height for two chats.",

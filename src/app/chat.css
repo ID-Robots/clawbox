@@ -459,3 +459,21 @@
 .chat-drop-plate[data-kind="window"] { border-style: dashed; background: var(--chat-accent-wash); }
 .chat-drop-plate[data-kind="blocked"] { border-color: var(--chat-bad-edge); background: var(--chat-bad-wash); color: var(--chat-bad-ink); }
 .chat-tab-ghost { position: fixed; left: 0; top: 0; max-width: 220px; padding: 4px 12px; border-radius: var(--chat-r-control); border: 1px solid var(--chat-line-2); background: var(--chat-raised-2); color: var(--chat-ink); box-shadow: var(--chat-shadow-pop); font-size: 13px; font-weight: 600; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; will-change: transform; }
+
+/* A tab's own window dragged by its header over the chat's strip: the strip
+   is where it goes back to. */
+.chat-surface [data-testid="chat-tabs"][data-drop-target] { outline: 2px solid var(--chat-accent-edge); outline-offset: 2px; background: var(--chat-accent-wash); border-radius: var(--chat-r-control); }
+
+/* ── A floating chat's resize edges (TASK-3880) ─────────────────────────────
+   Eight pixels along the sides, an L sixteen pixels long at each corner (so a
+   corner never reaches under the header's buttons), lit on hover. The
+   transcript keeps its own scrollbar eight pixels in from the right edge, out
+   from under the edge that sits there. */
+.chat-surface[data-chat-resizable] .chat-transcript { margin-inline-end: 8px; }
+.chat-resize-handle { touch-action: none; background: transparent; }
+.chat-resize-handle:is(:hover, :active) { background: var(--chat-accent-tint); }
+.chat-resize-handle[data-edge="tl"] { clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 50%, 50% 100%, 0 100%); border-top-left-radius: 18px; }
+.chat-resize-handle[data-edge="tr"] { clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 100%, 50% 50%, 0 50%); border-top-right-radius: 18px; }
+.chat-resize-handle[data-edge="bl"] { clip-path: polygon(0 0, 50% 0, 50% 50%, 100% 50%, 100% 100%, 0 100%); border-bottom-left-radius: 18px; }
+.chat-resize-handle[data-edge="br"] { clip-path: polygon(50% 0, 100% 0, 100% 100%, 0 100%, 0 50%, 50% 50%); border-bottom-right-radius: 18px; }
+@media (prefers-reduced-motion: no-preference) { .chat-resize-handle { transition: background-color var(--d-2, 150ms) ease; } }

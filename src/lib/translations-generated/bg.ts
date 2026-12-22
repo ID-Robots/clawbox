@@ -440,6 +440,7 @@ const table: Record<string, string> = {
   "chat.audioReply": "Аудио отговор",
   "chat.audioStop": "Спиране",
   "chat.audioUnavailable": "Този запис вече не е наличен.",
+  "chat.backToMain": "Обратно към основния чат",
   "chat.clarify.answered": "Отговорено: {answer}",
   "chat.clarify.chooseOption": "Напишете отговор",
   "chat.clarify.confirm": "Потвърди и продължи",

@@ -617,4 +617,275 @@ describe("two chats in the docked panel", () => {
       pointer("pointerup", window, 1000, 300);
     });
   });
+
+  describe("a tab's own window goes back to the main chat", () => {
+    const windowRoot = () => popups().find((el) => el.getAttribute("data-chat-session") !== null)!;
+    /** The desktop's two chats: the main one and one tab's own window. */
+    const desk = (o: { isOpen?: boolean; window?: boolean; windowed?: string[]; openTab?: { key: string; seq: number } | null; onBackToMain?: (s: string) => void; onClose?: () => void }) => (
+      <>
+        <ChatPopup isOpen={o.isOpen ?? true} onClose={() => {}} initialPanelWidth={480} onOpenInWindow={vi.fn()} windowedSessions={o.windowed ?? []} openTab={o.openTab ?? null} />
+        {o.window !== false && <ChatPopup isOpen onClose={o.onClose ?? (() => {})} windowSession={LISBON} windowTitle="Lisbon trip" onBackToMain={o.onBackToMain} />}
+      </>
+    );
+    const ready = async () => {
+      await waitFor(() => expect(popups()).toHaveLength(2));
+      await within(windowRoot()).findByText(LISBON_TEXT);
+      await waitFor(() => expect(popups().every((root) => !composer(root).disabled)).toBe(true));
+    };
+
+    it("has a labelled button for it in the window's header, and nowhere else", async () => {
+      const { unmount } = render(desk({ windowed: [LISBON], onBackToMain: vi.fn() }));
+      await ready();
+      const back = within(windowRoot()).getByRole("button", { name: "Back to main chat" });
+      expect(back.getAttribute("data-testid")).toBe("chat-window-back");
+      expect(within(mainRoot()).queryByTestId("chat-window-back")).toBeNull();
+      unmount();
+      // A desktop with no way back for it (the chat on its own) draws none.
+      render(desk({ windowed: [LISBON] }));
+      await ready();
+      expect(within(windowRoot()).queryByTestId("chat-window-back")).toBeNull();
+    });
+
+    it("closes the window and shows its tab in the main chat, with the unsent text that was in the window", async () => {
+      const onBackToMain = vi.fn();
+      const view = render(desk({ windowed: [LISBON], onBackToMain }));
+      await ready();
+      fireEvent.change(composer(windowRoot()), { target: { value: "draft for Lisbon" } });
+      await settle();
+
+      fireEvent.click(within(windowRoot()).getByTestId("chat-window-back"));
+      expect(onBackToMain).toHaveBeenCalledTimes(1);
+      expect(onBackToMain).toHaveBeenCalledWith(LISBON);
+
+      // What the desktop does with it: the window goes, and the main chat is asked for the tab.
+      view.rerender(desk({ window: false, windowed: [], openTab: { key: LISBON, seq: 1 } }));
+      await within(mainRoot()).findByText(LISBON_TEXT);
+      expect(tabEl(LISBON).getAttribute("aria-selected")).toBe("true");
+      await waitFor(() => expect(composer(mainRoot()).value).toBe("draft for Lisbon"));
+      expect(popups()).toHaveLength(1);
+      // Asked once: the same request again shows nothing new, a new one shows the tab again.
+      fireEvent.click(tabEl(SINTRA));
+      await within(mainRoot()).findByText(SINTRA_TEXT);
+      view.rerender(desk({ window: false, windowed: [], openTab: { key: LISBON, seq: 1 } }));
+      await settle();
+      expect(tabEl(SINTRA).getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("opens the main chat on the tab when the chat was closed", async () => {
+      const view = render(desk({ isOpen: false, windowed: [LISBON], onBackToMain: vi.fn() }));
+      await within(windowRoot()).findByText(LISBON_TEXT);
+      view.rerender(desk({ isOpen: true, window: false, windowed: [], openTab: { key: LISBON, seq: 1 } }));
+      await within(mainRoot()).findByText(LISBON_TEXT);
+      expect(tabEl(LISBON).getAttribute("aria-selected")).toBe("true");
+    });
+
+    it("the window's header dropped on the chat's strip does the same, and the strip is lit while it is over it", async () => {
+      const onBackToMain = vi.fn();
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        const own = this.closest("[data-chat-session]") !== null;
+        const r = this.getAttribute("data-testid") === "chat-header" ? (own ? { left: 100, right: 620, top: 80, bottom: 126 } : HEADER)
+          : own ? { left: 100, right: 620, top: 80, bottom: 760 } : PANEL;
+        return { ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => r } as DOMRect;
+      });
+      render(desk({ windowed: [LISBON], onBackToMain }));
+      await ready();
+      const strip = within(mainRoot()).getByTestId("chat-tabs");
+      const header = within(windowRoot()).getByTestId("chat-header");
+
+      // Over the strip's row: lit. Away again: not. Let go elsewhere: nothing goes back.
+      pointer("pointerdown", header, 300, 100);
+      pointer("pointermove", window, 900, 30);
+      expect(strip.hasAttribute("data-drop-target")).toBe(true);
+      pointer("pointermove", window, 900, 300);
+      expect(strip.hasAttribute("data-drop-target")).toBe(false);
+      pointer("pointerup", window, 900, 300);
+      expect(onBackToMain).not.toHaveBeenCalled();
+
+      pointer("pointerdown", header, 300, 100);
+      pointer("pointermove", window, 900, 30);
+      expect(strip.hasAttribute("data-drop-target")).toBe(true);
+      pointer("pointerup", window, 900, 30);
+      expect(onBackToMain).toHaveBeenCalledTimes(1);
+      expect(onBackToMain).toHaveBeenCalledWith(LISBON);
+      expect(strip.hasAttribute("data-drop-target")).toBe(false);
+    });
+
+    it("the plain X is unchanged: the window closes, and the tab stays on the strip", async () => {
+      const onClose = vi.fn();
+      const onBackToMain = vi.fn();
+      render(desk({ windowed: [LISBON], onClose, onBackToMain }));
+      await ready();
+      fireEvent.click(within(windowRoot()).getByTestId("chat-popup-close"));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(onBackToMain).not.toHaveBeenCalled();
+      expect(tabEl(LISBON)).toBeTruthy();
+    });
+  });
+
+  describe("a tab's own window: Maximize, Restore and its edges", () => {
+    /** The window stands where its style says, the way a layout would have it. */
+    const rectOf = (el: Element) => {
+      const st = (el as HTMLElement).style;
+      const left = parseFloat(st.left) || 0;
+      const top = parseFloat(st.top) || 0;
+      const width = parseFloat(st.width) || 520;
+      const height = parseFloat(st.height) || 680;
+      return { left, top, right: left + width, bottom: top + height, width, height };
+    };
+    const windowEl = () => screen.getByTestId("chat-popup");
+    const box = () => {
+      const st = windowEl().style;
+      return { left: parseFloat(st.left), top: parseFloat(st.top), w: parseFloat(st.width), h: parseFloat(st.height) };
+    };
+    const maximize = () => screen.getByTestId("chat-window-maximize");
+
+    beforeEach(() => {
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        const r = this.getAttribute("data-testid") === "chat-popup" ? rectOf(this) : { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+        return { ...r, x: r.left, y: r.top, toJSON: () => r } as DOMRect;
+      });
+    });
+
+    async function openWindow() {
+      render(<ChatPopup isOpen onClose={() => {}} windowSession={LISBON} windowTitle="Lisbon trip" windowAt={{ x: 100, y: 80 }} />);
+      await screen.findByText(LISBON_TEXT);
+      await waitFor(() => expect(box().left).toBe(100));
+      return box();
+    }
+
+    it("Maximize fills the desktop and Restore gives the size and place from before back; the label says which", async () => {
+      const before = await openWindow();
+      expect(maximize().getAttribute("aria-label")).toBe("Maximize");
+
+      fireEvent.click(maximize());
+      expect(maximize().getAttribute("aria-label")).toBe("Restore");
+      const filled = box();
+      expect(filled.w).toBeGreaterThan(before.w);
+      expect(filled.h).toBeGreaterThan(before.h);
+
+      fireEvent.click(maximize());
+      expect(maximize().getAttribute("aria-label")).toBe("Maximize");
+      expect(box()).toEqual(before);
+    });
+
+    it("a double-click on the header does the same; on a button or the tab it does not", async () => {
+      const before = await openWindow();
+      const header = screen.getByTestId("chat-header");
+
+      fireEvent.doubleClick(within(header).getByTestId("chat-tab"));
+      fireEvent.doubleClick(within(header).getByTestId("chat-popup-close"));
+      expect(box()).toEqual(before);
+
+      fireEvent.doubleClick(header);
+      expect(box().w).toBeGreaterThan(before.w);
+      expect(maximize().getAttribute("aria-label")).toBe("Restore");
+      fireEvent.doubleClick(header);
+      expect(box()).toEqual(before);
+    });
+
+    it("dragging a filled window away by its header gives its size back under the pointer; a click leaves it filled", async () => {
+      const before = await openWindow();
+      fireEvent.click(maximize());
+      const header = screen.getByTestId("chat-header");
+
+      // A press that barely moves is a click, or half a double-click.
+      pointer("pointerdown", header, 500, 40);
+      pointer("pointermove", window, 502, 41);
+      pointer("pointerup", window, 502, 41);
+      expect(maximize().getAttribute("aria-label")).toBe("Restore");
+      expect(box().w).toBeGreaterThan(before.w);
+
+      // A real drag takes the old size back, centred on the pointer.
+      pointer("pointerdown", header, 500, 40);
+      pointer("pointermove", window, 540, 60);
+      expect(maximize().getAttribute("aria-label")).toBe("Maximize");
+      expect(box().w).toBe(before.w);
+      expect(box().h).toBe(before.h);
+      expect(box().left).toBe(540 - before.w / 2);
+      pointer("pointermove", window, 600, 80);
+      pointer("pointerup", window, 600, 80);
+      // The pointer carried it on: 60 px right and 20 px down from where the size came back.
+      expect(box().left).toBe(540 - before.w / 2 + 60);
+      expect(box().top).toBe(60 - 18 + 20);
+    });
+
+    it("draws eight edges — eight pixels wide, the corners sixteen — each lit on hover and none over the header's buttons", async () => {
+      await openWindow();
+      const handles = [...windowEl().querySelectorAll<HTMLElement>(".chat-resize-handle")];
+      expect(handles.map((h) => h.getAttribute("data-edge")).sort()).toEqual(["b", "bl", "br", "l", "r", "t", "tl", "tr"]);
+      for (const h of handles) {
+        const corner = h.getAttribute("data-edge")!.length === 2;
+        // Tailwind's w-2 / h-2 are 8 px, w-4 / h-4 are 16 px.
+        expect(h.className).toContain(corner ? "w-4" : ["t", "b"].includes(h.getAttribute("data-edge")!) ? "h-2" : "w-2");
+        if (corner) expect(h.className).toContain("h-4");
+      }
+      // The sides stop where the corners begin: the corners' L reaches 16 px along each, no further.
+      expect(windowEl().querySelector('[data-edge="t"]')!.className).toContain("left-4");
+      expect(windowEl().querySelector('[data-edge="l"]')!.className).toContain("top-4");
+      expect(windowEl().hasAttribute("data-chat-resizable")).toBe(true);
+    });
+
+    const MOVES: Array<[string, number, number, (b: ReturnType<typeof box>) => ReturnType<typeof box>]> = [
+      ["r", 40, 0, (b) => ({ ...b, w: b.w + 40 })],
+      ["l", -40, 0, (b) => ({ ...b, left: b.left - 40, w: b.w + 40 })],
+      ["b", 0, -30, (b) => ({ ...b, h: b.h - 30 })],
+      ["t", 0, 30, (b) => ({ ...b, top: b.top + 30, h: b.h - 30 })],
+      ["br", 40, -30, (b) => ({ ...b, w: b.w + 40, h: b.h - 30 })],
+      ["bl", -40, -30, (b) => ({ ...b, left: b.left - 40, w: b.w + 40, h: b.h - 30 })],
+      ["tr", 40, 30, (b) => ({ ...b, w: b.w + 40, top: b.top + 30, h: b.h - 30 })],
+      ["tl", -40, 30, (b) => ({ ...b, left: b.left - 40, w: b.w + 40, top: b.top + 30, h: b.h - 30 })],
+    ];
+    const edge = (name: string) => windowEl().querySelector(`[data-edge="${name}"]`) as HTMLElement;
+    const byMouse = (name: string, dx: number, dy: number) => {
+      const b = box();
+      const x = b.left + 5;
+      const y = b.top + 5;
+      fireEvent.mouseDown(edge(name), { clientX: x, clientY: y });
+      fireEvent.mouseMove(window, { clientX: x + dx, clientY: y + dy });
+      fireEvent.mouseUp(window, { clientX: x + dx, clientY: y + dy });
+    };
+    const byTouch = (name: string, dx: number, dy: number) => {
+      const b = box();
+      const x = b.left + 5;
+      const y = b.top + 5;
+      fireEvent.touchStart(edge(name), { touches: [{ clientX: x, clientY: y }] });
+      fireEvent.touchMove(window, { touches: [{ clientX: x + dx, clientY: y + dy }] });
+      fireEvent.touchEnd(window, { changedTouches: [{ clientX: x + dx, clientY: y + dy }] });
+    };
+
+    it.each(MOVES)("resizes from the %s edge by mouse, and again after a Maximize and a Restore", async (name, dx, dy, expected) => {
+      await openWindow();
+      const opened = box();
+      byMouse(name, dx, dy);
+      const once = expected(opened);
+      expect(box()).toEqual(once);
+
+      // After a restore: the same edge resizes the window that came back.
+      fireEvent.click(maximize());
+      fireEvent.click(maximize());
+      expect(box()).toEqual(once);
+      byMouse(name, dx, dy);
+      expect(box()).toEqual(expected(once));
+
+      // After a snap: resizing from it is the owner's size now, and nothing is left to go back to.
+      fireEvent.click(maximize());
+      const filled = box();
+      byMouse("br", -60, -50);
+      expect(box().w).toBe(filled.w - 60);
+      expect(box().h).toBe(filled.h - 50);
+      expect(maximize().getAttribute("aria-label")).toBe("Maximize");
+    });
+
+    it.each([["br", 40, -30], ["l", -40, 0], ["tl", -40, 30]] as const)("resizes from the %s edge by touch too", async (name, dx, dy) => {
+      await openWindow();
+      const opened = box();
+      byTouch(name, dx, dy);
+      const moved = MOVES.find((m) => m[0] === name)![3](opened);
+      expect(box()).toEqual(moved);
+      // A snapped window resized by touch is free again.
+      fireEvent.click(maximize());
+      byTouch(name, dx, dy);
+      expect(maximize().getAttribute("aria-label")).toBe("Maximize");
+    });
+  });
 });

@@ -440,6 +440,7 @@ const table: Record<string, string> = {
   "chat.audioReply": "Respuesta de audio",
   "chat.audioStop": "Detener",
   "chat.audioUnavailable": "Esta grabación ya no está disponible.",
+  "chat.backToMain": "Volver al chat principal",
   "chat.clarify.answered": "Respondido: {answer}",
   "chat.clarify.chooseOption": "Escribe una respuesta",
   "chat.clarify.confirm": "Confirmar y continuar",
