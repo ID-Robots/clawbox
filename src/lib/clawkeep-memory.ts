@@ -3131,6 +3131,21 @@ export async function startMemoryIndex(
     return { accepted: false, declined: "gateway_indexes", run: await readMemoryRunState() };
   }
   const coreIndexRebuild = options.embedderChanged === true && !openclawIsAbsent();
+  // Nor does a new embedder over an index that holds NO chunks: the running
+  // gateway builds an index with no chunks under the embedder it is configured
+  // with before it answers a search (the rule the pre-start's online rebuild in
+  // scripts/openclaw-db-maintenance.py relies on), so there are no vectors to
+  // re-make and nothing to stop the chat for. Every new box meets this right
+  // after setup, when the cloud defaults move the embedder: the offline pass
+  // took the gateway down for ~45 s just as the owner sent the first message,
+  // which was lost (TASK-3710). An index that cannot be read (null) keeps the
+  // offline pass.
+  if (coreIndexRebuild && await openclawGatewayRuns()) {
+    const dbPath = openclawAgentDbPath(agentId, openclawEnv());
+    if (countIndexChunks(dbPath, 0, { preexisting: scratchIndexNames(dbPath) }) === 0) {
+      return { accepted: false, declined: "gateway_indexes", run: await readMemoryRunState() };
+    }
+  }
   let startedAtMs = Date.now();
   let state: PersistedMemoryRunState = {
     status: "running",

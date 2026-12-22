@@ -29,17 +29,17 @@ describe("provider-models", () => {
     // provider and that tag wins (catalog/route.ts) — but it is what
     // "Make default -> Anthropic" writes on a box whose Anthropic row has no
     // model of its own, and it was still the placeholder Sonnet id.
-    it("lands the Anthropic cold-start default on Claude Opus 5.5", () => {
+    it("lands the Anthropic cold-start default on Claude Opus 5.6", () => {
       const catalog = getProviderCatalog("anthropic");
-      expect(catalog?.defaultModelId).toBe("claude-opus-5-5");
+      expect(catalog?.defaultModelId).toBe("claude-opus-5-6");
       // A default the curated list does not carry is a default the picker
       // cannot render, so the two are asserted together.
-      expect(catalog?.models.map((m) => m.id)).toContain("claude-opus-5-5");
+      expect(catalog?.models.map((m) => m.id)).toContain("claude-opus-5-6");
       // Exactly one row may claim the "Default." hint, and it is that one: two
       // rows hinted Default is what a hand-edited list drifts into.
       expect(
         (catalog?.models ?? []).filter((m) => m.hint?.startsWith("Default")).map((m) => m.id),
-      ).toEqual(["claude-opus-5-5"]);
+      ).toEqual(["claude-opus-5-6"]);
       // Dashes, never `claude-opus-5.5` — the dot spelling is not a
       // provider-native id and resolves nowhere.
       expect(catalog?.models.map((m) => m.id)).not.toContain("claude-opus-5.5");
@@ -55,13 +55,13 @@ describe("provider-models", () => {
     });
 
     // Fable 5.1 joined the list beside the default, not in its place: the
-    // "Default." hint and `defaultModelId` above still name Opus 5.5.
+    // "Default." hint and `defaultModelId` above name the Opus default.
     it("offers Claude Fable 5.1 as a non-default row", () => {
       const catalog = getProviderCatalog("anthropic");
       const fable = catalog?.models.find((m) => m.id === "claude-fable-5-1");
       expect(fable).toMatchObject({ id: "claude-fable-5-1", label: "Claude Fable 5.1" });
       expect(fable?.hint?.startsWith("Default")).toBe(false);
-      expect(catalog?.defaultModelId).toBe("claude-opus-5-5");
+      expect(catalog?.defaultModelId).toBe("claude-opus-5-6");
     });
 
     // Fable 5.2 (2026-11-09) leads the Fable rows the same way: offered, never
@@ -73,7 +73,7 @@ describe("provider-models", () => {
       expect(fable).toMatchObject({ id: "claude-fable-5-2", label: "Claude Fable 5.2" });
       expect(fable?.hint?.startsWith("Default")).toBe(false);
       expect(ids.indexOf("claude-fable-5-2")).toBeLessThan(ids.indexOf("claude-fable-5-1"));
-      expect(catalog?.defaultModelId).toBe("claude-opus-5-5");
+      expect(catalog?.defaultModelId).toBe("claude-opus-5-6");
     });
 
     // xAI (Grok): the cold-start list is the three ids the core's bundled xai

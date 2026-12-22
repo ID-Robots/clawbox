@@ -75,7 +75,7 @@ import { randomBytes } from "crypto";
 import { CONFIG_ROOT, DATA_DIR, get as configGet, getAll as configGetAll, getKnownSync as configGetKnownSync, set as configSet, setMany as configSetMany } from "@/lib/config-store";
 import { ensureMcpRunTokenFile } from "@/lib/mcp-token";
 import { APP_STYLES, DEFAULT_APP_STYLE_ID } from "@/lib/app-styles";
-import { ARTIFACT_RUN_ID_RE, artifactsDir, ensureArtifactsDir, pruneArtifacts, removeArtifacts, writeRunReport, type PrunedArtifact } from "@/lib/coding-agent-artifacts";
+import { ARTIFACT_RUN_ID_RE, artifactsDir, ensureArtifactsDir, PROOF_PACKS_SUBTREE, pruneArtifacts, removeArtifacts, writeRunReport, type PrunedArtifact } from "@/lib/coding-agent-artifacts";
 import {
   type InputRefusalCode,
   type RunInputFile,
@@ -255,9 +255,9 @@ import {
 } from "@/lib/project-secrets";
 import { appendSecretAudit, SECRETS_AUDIT_FILE_NAME } from "@/lib/secrets-audit";
 import { MACHINES_FILE_NAME } from "@/lib/coding-machines-shape";
-import { forgetRunSecrets, redactForRun, redactSecrets, registerRunSecrets, type RunSecret } from "@/lib/secret-redact";
+import { forgetRunSecrets, redactForRun, redactSecrets, registerRunSecrets, runSecretsOf, type RunSecret } from "@/lib/secret-redact";
 import { CLAWBOX_READ_ONLY_TOOLS, RUN_READ_PROFILE } from "@/lib/clawbox-run-read-tools";
-import { CLAWBOX_READ_ONLY_ENTRY, resolveRunMcpPlan, type RunMcpPlan } from "@/lib/project-mcp-servers";
+import { CLAWBOX_READ_ONLY_ENTRY, isProjectScope, resolveRunMcpPlan, type RunMcpPlan } from "@/lib/project-mcp-servers";
 import { listProjectFolders as listMultiFolderProjects, readProjectFolders as readMultiFolderList, type ProjectFolder } from "@/lib/project-folders";
 import {
   anotherAccountLikely,
@@ -461,6 +461,9 @@ import {
 import { acceptanceDraftPath, addCheckCheckout, addCheckCopy, askAcceptanceRound, readAcceptanceDraft, removeCheckCheckout } from "@/lib/coding-acceptance-check";
 import { failedSteps, FINISH_STEP_PENDING_REASON, finishStepsRecord, parseFinishStepsRecord, type FinishStepOutcome, type FinishStepPlan, type FinishStepsRecord } from "@/lib/coding-finish-steps";
 import { FINISH_STEPS_CONFIG_KEY, MAX_FINISH_ROUNDS, projectFinishStepsPlan, readFinishStepsSwitch, runFinishSteps, takeFinishRound } from "@/lib/coding-finish-steps-run";
+import { withProofSection, type ProofAbsent } from "@/lib/coding-proof-pack";
+import { collectProofPack, publicProofSections, readProjectProofPack, readProofPack, writeProofPack, type CaptureScreens, type ProofPackHeavy, type ProofProject } from "@/lib/coding-proof-pack-run";
+import { captureProofScreens } from "@/lib/coding-proof-screens";
 import { commitRunWork, headCommitShort, lastCommit, type LastCommit, newestCommitSince } from "@/lib/coding-git";
 import { healWorktreePaths } from "@/lib/coding-worktree-heal";
 import {
@@ -1867,6 +1870,17 @@ export interface CodingRun {
   /** Absolute working folder. */
   directory: string;
   projectId: string | null;
+  /**
+   * The folder project the run started in: the path of the first folder under
+   * the owner's project folder its directory sat in THEN, for a run in a folder
+   * rather than in a code project (`projectId` names that one). The project its
+   * proof pack settings belong to (`proofProjectFor`) — never found again from
+   * the path, which leads into another project once the owner has moved the
+   * project folder. A run that continues another keeps that one's. Absent: a
+   * code project's run, a run outside every project, and a record from before
+   * it was kept.
+   */
+  folderProject?: string;
   source: CodingRunSource;
   /**
    * The owner's chat the assistant asked for this run from — a tab's session
@@ -2358,6 +2372,16 @@ export interface CodingRun {
    * pattern and a leak nobody can see.
    */
   leftover: boolean;
+  /**
+   * The run settled and the box still owes it a proof pack: set with the
+   * settled status, in the same write, and gone once a pack is written (a
+   * chain's complete one: once its pull request's refresh was tried). A
+   * restart in between finishes the pack (finishProofPacksAfterRestart); a run
+   * from before proof packs, with no pack and no mark, is left as it is.
+   */
+  proofPending?: true;
+  /** The run paused holding secret values, lost to a restart before its Resume: its pack is then built without the proof command and screenshots (reconcileAfterRestart). */
+  pausedWithSecrets?: true;
   /** Why the run's work could not be committed at settle — null when it was, or when there was nothing to commit. A team acts on it: a worker whose commit failed has no branch to merge. */
   commitError: string | null;
   /**
@@ -5791,6 +5815,9 @@ function normalizeRun(raw: CodingRun): CodingRun {
       return typeof at === "number" && Number.isFinite(at) && at > 0 ? Math.floor(at) : 0;
     })(),
     leftover: raw.leftover === true,
+    ...(typeof raw.folderProject === "string" && path.isAbsolute(raw.folderProject) ? { folderProject: raw.folderProject } : {}),
+    ...(raw.proofPending === true ? { proofPending: true as const } : {}),
+    ...(raw.pausedWithSecrets === true ? { pausedWithSecrets: true as const } : {}),
     commitError: typeof raw.commitError === "string" ? raw.commitError : null,
     // Only a worktree this code could have written: the path reaches
     // `git worktree remove` and `rm`, so a hand-edited record with half a
@@ -6420,6 +6447,12 @@ interface RunStore {
   checkerCleanup?: Map<string, Promise<boolean>>;
   /** Runs whose record says settled while their commit is still being made — see waitForRun. */
   unannounced: Set<string>;
+  /** Runs whose proof pack is being written, and how many writes — see heldOn. Optional: a store from an older module. */
+  proofPackWriting?: Map<string, number>;
+  /** The secret values each chain's pack is scrubbed with — see proofScrub. Optional: a store from an older module. */
+  proofScrub?: Map<string, readonly RunSecret[]>;
+  /** Runs the boot sweep settled as lost or reattached — see proofAfterRestart. Optional: a store from an older module. */
+  proofAfterRestart?: Set<string>;
   /** One lifecycle change at a time per run — see transitions. */
   transitions: Map<string, Promise<CodingRun>>;
   /** Starts past the gate and not yet visible to loadRuns() — see startingRuns. */
@@ -6557,6 +6590,10 @@ export async function reconcileAfterRestart(): Promise<number> {
   const tools: SpawnTools = await reattachTools();
   const cutFinishing: string[] = [];
   for (const run of list) {
+    // Paused holding secret values: they went with the last server, and its
+    // Resume is handed only what resolves now — so its pack is built without
+    // the proof command and screenshots, as a lost run's. One that held none keeps them.
+    if (run.status === "paused" && run.pausedWithSecrets) proofAfterRestart.add(run.id);
     // Its finish steps were running when the web server went (TASK-3760):
     // the run completed, the steps not run yet are not judged, and it is
     // parked the way a Stop parks it — nothing is pushed or merged on a
@@ -6599,6 +6636,10 @@ export async function reconcileAfterRestart(): Promise<number> {
     if (orphaned && (unitStillUp || (answer === null && run.unit !== null))) {
       // ALIVE. Its pgid and its unit are still the real handles on it, so
       // neither is forgotten below.
+      // Its secret values went with the last server, as a lost run's did: its
+      // settle's empty list is not "it had none", so its proof pack is built
+      // without the proof command and screenshots.
+      proofAfterRestart.add(run.id);
       reattach(run, tools);
       pushProgress(run, RUNNER_STEP.reattached);
       changed = true;
@@ -6644,6 +6685,8 @@ export async function reconcileAfterRestart(): Promise<number> {
       // handle to watch it by — but its worktree is left exactly as it is,
       // never merged or removed under a run that may still be working in it.
       if (scopeUnknown) store.keepTrees.add(run.id);
+      // Its proof pack is built from the record: nothing is run on a restart's word.
+      proofAfterRestart.add(run.id);
       settleLostRun(run, tools);
       repaired += 1;
       changed = true;
@@ -6658,6 +6701,8 @@ export async function reconcileAfterRestart(): Promise<number> {
   }
   reconcileAcceptanceChecks();
   for (const id of cutFinishing) trackSettleWork(resumeCutFinishing(id), id);
+  // The proof packs a restart left not complete, once the chains still going are known.
+  trackSettleWork(finishProofPacksAfterRestart(new Set(cutFinishing)));
   return repaired;
 }
 
@@ -6705,6 +6750,8 @@ async function resumeCutFinishing(id: string): Promise<void> {
     runsInFinishSteps.delete(id);
     return;
   }
+  // Its proof pack, complete from the record: nothing more is run for it.
+  await writeRunProofPack(run, { complete: true, ended: null, heavy: PROOF_RESTART_FINISHING, secrets: [] });
   const confirmed = await stopFinishStepScopes(run.id);
   // A Stop on disk, from before the restart or during this (stopRun).
   const why = run.progress.includes(RUNNER_STEP.stopRequested) ? STOPPED_UNMERGED : RESTART_UNMERGED;
@@ -6746,7 +6793,7 @@ function reconcileAcceptanceChecks(): void {
       // Not as the run's own settle: the fix round's resume waits for that.
       trackSettleWork((async () => {
         try {
-          await decideFailedChecks(origin, origin, failed);
+          await decideFailedChecks(origin, origin, failed, true);
         } catch (err) {
           console.error(`[coding-agent] ${origin.id}: acceptance decision after the restart failed:`, err instanceof Error ? err.message : err);
         } finally {
@@ -6780,7 +6827,7 @@ function reconcileAcceptanceChecks(): void {
       // No cleanup of this process watched it: its checkout goes only once
       // systemd confirms it held nothing that is still there.
       checkerCleanup.set(checker.id, cleanupConfirmedAtRecovery(checker));
-      trackSettleWork(settleAcceptanceChecker(checker, null), checker.id);
+      trackSettleWork(settleAcceptanceChecker(checker, null, true), checker.id);
       continue;
     }
     const finished = (a.chain ? loadRuns().find((r) => r.id === a.chain?.runId) : undefined) ?? origin;
@@ -7954,6 +8001,11 @@ const FILE_TOOLS = ["Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep"] as 
 // and which runs were handed them is the owner's to read, not a run's. Named
 // for the same reason: the first copy, tick or injection creates it.
 //
+// coding-agent-proof-packs/ is the box's own copy of each run's proof pack
+// (PROOF_PACKS_SUBTREE), the one it shows and publishes as written by the box:
+// a run that could write it, or plant it as a link before the first pack makes
+// it, could vouch for itself. Named for the stream logs' reason.
+//
 // coding-machines.json is the coding Machines list (src/lib/coding-machines.ts):
 // every host a run may be sent to, its user and its pinned host key. The keys
 // themselves are in secrets.json; named because the first machine creates it.
@@ -7966,7 +8018,7 @@ const FILE_TOOLS = ["Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep"] as 
 // .mcp-run-token is a run's own bearer (mcp-token.ts): its MCP server reads it,
 // its shell may not — the token opens every /setup-api route, not just the
 // tools the run was given. Named because the first spawn mints it.
-const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".mcp-run-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME, MACHINES_FILE_NAME, "coding-machines-ledger.json", "coding-machines-kept.json"];
+const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".mcp-run-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", PROOF_PACKS_SUBTREE, SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME, MACHINES_FILE_NAME, "coding-machines-ledger.json", "coding-machines-kept.json"];
 
 /**
  * Entries of the harness's state directories (`HARNESS_STATE_SUBTREES`) that
@@ -8668,20 +8720,90 @@ export function buildRunArgs(given: RunArgsOptions): string[] {
  * outside the project folder). Such a run gets the box-scoped entries
  * alone; it is not a project, so no project's secrets are its own.
  */
-async function projectScopeFor(run: Pick<CodingRun, "projectId" | "directory">): Promise<string | null> {
+export async function projectScopeFor(run: Pick<CodingRun, "projectId" | "directory">): Promise<string | null> {
   if (typeof run.projectId === "string" && run.projectId) return run.projectId;
   if (typeof run.directory !== "string" || !run.directory) return null;
+  const home = await folderProjectHome(run.directory);
+  return home ? path.basename(home) : null;
+}
+
+/** The folder project a directory sits in: the FIRST folder under the owner's project folder on its path, as that folder's path. Null when it sits in none. */
+async function folderProjectHome(directory: string): Promise<string | null> {
   const folders = await readProjectFolders();
   // Both spellings of the base, the way listProjects matches them: a run
   // records its folder symlink-resolved, and the owner's setting may not be.
   const realBase = await fs.promises.realpath(folders.base).catch(() => folders.base);
   for (const base of new Set([folders.base, realBase])) {
-    if (!run.directory.startsWith(base + path.sep)) continue;
-    const first = path.relative(base, run.directory).split(path.sep)[0];
+    if (!directory.startsWith(base + path.sep)) continue;
+    const first = path.relative(base, directory).split(path.sep)[0];
     // A dot-folder is state, not a project — the same cut listProjects makes.
-    if (first && !first.startsWith(".")) return first;
+    if (first && !first.startsWith(".")) return path.join(base, first);
   }
   return null;
+}
+
+/**
+ * The folder project to record on a run being made (CodingRun.folderProject):
+ * that of the run it continues, else the one `directory` sits in now — its
+ * folder's path, so that a project of the same NAME elsewhere is not it. A run
+ * that continues another is not placed again from its path, which may lead into
+ * another project by now. A code project is named by its `projectId`, and a
+ * folder in no project has none: nothing is recorded for either.
+ */
+export async function folderProjectFor(at: { projectId: string | null; directory: string }, continued: Pick<CodingRun, "folderProject"> | null): Promise<string | undefined> {
+  if (at.projectId) return undefined;
+  if (continued) return continued.folderProject;
+  const home = await folderProjectHome(at.directory).catch(() => null);
+  return home && isProjectScope(path.basename(home)) ? home : undefined;
+}
+
+/**
+ * WHICH project a run's proof pack settings are read under: the one it started
+ * in — its code project, else its recorded folder project — with the kind that
+ * names. A code project's id and a folder project's name can be the same word,
+ * and the two must never share a proof command or what their pull requests
+ * publish. `shared`: the other kind has that name too.
+ *
+ * Never found again from the run's path: with the owner's project folder moved
+ * to an ancestor, the first folder on that path can be ANOTHER project, whose
+ * command and publish choice are not the owner's choice for this run. A project
+ * is the run's own only while its name still leads, under the owner's project
+ * folder now, to the very folder it started in, and that folder holds the
+ * run's directory. A record from before the project was kept, a run in no
+ * project and a project folder moved since all answer null — the default
+ * settings: no proof command, the default publish — and the log says which.
+ */
+export async function proofProjectFor(run: Pick<CodingRun, "projectId" | "directory" | "folderProject"> & { id?: string }): Promise<ProofProject | null> {
+  const kind = typeof run.projectId === "string" && run.projectId ? "codeProject" : "folder";
+  const home = kind === "codeProject" ? projectPath(run.projectId as string) : run.folderProject;
+  const name = home ? path.basename(home) : "";
+  const who = run.id ?? "a run";
+  if (!home || !path.isAbsolute(home) || !isProjectScope(name)) {
+    console.error(`[coding-agent] ${who}: no project was recorded when it started (a record from before, or a folder outside every project), so its proof pack uses the default settings`);
+    return null;
+  }
+  if (!(await projectHolds(kind, name, home, run.directory))) {
+    console.error(`[coding-agent] ${who}: its project "${name}" no longer leads to the folder it started in (the project folder moved?), so its proof pack uses the default settings`);
+    return null;
+  }
+  return proofProjectNamed(kind, name);
+}
+
+/** Does the project's name still lead to its `home`, under the owner's project folder as it is now, and does that folder hold `directory`? Both spellings of each path, as projectScopeFor reads them. */
+async function projectHolds(kind: ProofProject["kind"], name: string, home: string, directory: string): Promise<boolean> {
+  if (typeof directory !== "string" || !directory) return false;
+  const there = kind === "codeProject" ? home : path.join(await getDefaultDirectory(), name);
+  const real = (p: string) => fs.promises.realpath(p).catch(() => path.resolve(p));
+  const [realHome, realThere] = [await real(home), await real(there)];
+  if (path.resolve(home) !== path.resolve(there) && realHome !== realThere) return false;
+  const dir = path.resolve(directory);
+  return [path.resolve(home), realHome].some((root) => dir === root || dir.startsWith(root + path.sep));
+}
+
+/** A project's proof pack identity by its kind and name: `shared` looks for a project of the other kind of that name. */
+export async function proofProjectNamed(kind: ProofProject["kind"], name: string): Promise<ProofProject> {
+  const other = kind === "codeProject" ? path.join(await getDefaultDirectory(), name) : projectPath(name);
+  return { kind, name, shared: await fs.promises.stat(other).then((s) => s.isDirectory(), () => false) };
 }
 
 /**
@@ -11253,6 +11375,255 @@ function startProjectIcon(run: CodingRun): void {
   });
 }
 
+// ─── The proof pack (src/lib/coding-proof-pack.ts) ───────────────────────────
+
+/**
+ * What takes a proof pack's screenshots: the box's own camera
+ * (src/lib/coding-proof-screens.ts), handed the run's preview script, the
+ * finish steps' sandbox and their low-priority launcher by collectProofPack,
+ * and only where the project's screens switch is on and a changed file shows
+ * on a screen. Bounded by its own deadline; never throws.
+ */
+const PROOF_SCREENS: CaptureScreens = (request) => captureProofScreens(request);
+
+/**
+ * The owner's secret values as a run's settle carried them, kept until the
+ * pack its chain ends with is written: the proof command's output is scrubbed
+ * with them (the run's own redaction table is dropped at its settle). Per
+ * PROCESS, as proofPackWriting below: the chain may end in another copy.
+ */
+const proofScrub: Map<string, readonly RunSecret[]> = store.proofScrub ?? (store.proofScrub = new Map<string, readonly RunSecret[]>());
+/**
+ * Runs the boot sweep settled as lost or reattached: their packs are built
+ * from the record, without the proof command and screenshots. Per PROCESS: the
+ * boot hook's copy marks them, a route's copy may settle them (its Resume).
+ */
+const proofAfterRestart: Set<string> = store.proofAfterRestart ?? (store.proofAfterRestart = new Set<string>());
+/**
+ * Runs whose pack is being gathered and written, and how many writes: Clear
+ * keeps them meanwhile (heldOn). Per PROCESS: the boot hook's copy of this
+ * module writes the packs a restart left (finishProofPacksAfterRestart) while
+ * a route's copy clears.
+ */
+const proofPackWriting: Map<string, number> = store.proofPackWriting ?? (store.proofPackWriting = new Map<string, number>());
+
+const PROOF_PENDING_REASON = "the run's chain (its review pass, acceptance checks and pull request) is still going; the box completes the pack once it is over";
+const PROOF_NOT_YET: ProofAbsent = { status: "missing", reason: "not taken yet: the box takes it once the run's chain is over" };
+const PROOF_RESTART: ProofAbsent = { status: "missing", reason: "not taken: the web server restarted while the run was working" };
+const PROOF_RESTART_FINISHING: ProofAbsent = { status: "missing", reason: "not taken: the web server restarted while the run's finish steps ran" };
+const PROOF_RESTART_CHAIN: ProofAbsent = { status: "missing", reason: "not taken: the web server restarted before the run's chain was over" };
+/** A Pause that raced the run's final message: the run settled as it ended, and nothing more is run for it. */
+const PROOF_PAUSED_AS_FINISHED = "the owner pressed Pause as the run finished";
+
+/** Does this run's chain end with a pack of its own (settleChainProofPack) — a single run, or a team's planner? */
+function proofChainOrigin(run: CodingRun): boolean {
+  return !(run.team && run.team.role !== "planner") && run.reviewOf === null && run.reviewLoopOf === null && run.acceptanceOf === null;
+}
+
+/** Why a run has no finish-step record; null when it has one. */
+async function proofFinishStepsAbsent(run: CodingRun, ended: "stop" | "pause" | null): Promise<ProofAbsent | null> {
+  if (run.finishSteps) return null;
+  const na = (reason: string): ProofAbsent => ({ status: "not_applicable", reason });
+  if (run.team) return na("a team's runs have no finish steps of their own: the team checks its merged work");
+  if (run.reviewOf !== null) return na(`a review pass is judged with the run it reviewed (${run.reviewOf})`);
+  if (run.reviewLoopOf !== null) return na("a review round on a pull request has no finish steps of its own");
+  if (run.acceptanceOf !== null) return na("an acceptance checker changes nothing");
+  if (run.readOnly) return na("a read-only run changes nothing");
+  if (run.multiFolder) return na("finish steps do not run for a multi-folder run");
+  if (ended === "stop") return na("the owner stopped the run");
+  if (run.status !== "completed") return na(`finish steps run only for a run that completed; this one ended ${run.status}`);
+  if (ended === "pause") return na(PROOF_PAUSED_AS_FINISHED);
+  if (run.filesTouched.length === 0 && run.commit === null) return na("the run changed nothing to check");
+  if (!(await readFinishStepsSwitch().catch(() => true))) return na("the owner switched finish steps off");
+  return na("the box found no finish steps for this project");
+}
+
+/** Why the proof command and the screenshots are not taken for this run; null when they are. */
+function proofHeavyAbsent(run: CodingRun, ended: "stop" | "pause" | null): ProofAbsent | null {
+  if (proofAfterRestart.has(run.id)) return PROOF_RESTART;
+  if (run.acceptanceOf !== null) return { status: "not_applicable", reason: "an acceptance checker changes nothing" };
+  if (run.readOnly) return { status: "not_applicable", reason: "a read-only run changes nothing" };
+  if (ended === "stop") return { status: "not_applicable", reason: "the owner stopped the run" };
+  if (run.status !== "completed") return { status: "not_applicable", reason: `taken only for a run that completed; this one ended ${run.status}` };
+  if (ended === "pause") return { status: "not_applicable", reason: PROOF_PAUSED_AS_FINISHED };
+  return null;
+}
+
+/**
+ * Gather one run's pack and write it to its evidence folder. `heavy`: why the
+ * proof command and the screenshots are not taken this time, or null to take
+ * them where the run allows. `keepMark`: the record's proofPending is left for
+ * the caller, which clears it once the pull request's refresh was tried.
+ * Whether all three files landed. Never throws: a pack that could not be
+ * written is logged, and the run settles as it would have without it.
+ */
+async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reason?: string | null; ended: "stop" | "pause" | null; heavy: ProofAbsent | null; secrets: readonly RunSecret[]; keepMark?: true }): Promise<boolean> {
+  // Held until written: a Clear meanwhile would delete the evidence folder the write then makes again.
+  proofPackWriting.set(run.id, (proofPackWriting.get(run.id) ?? 0) + 1);
+  try {
+    const heavy: ProofPackHeavy | ProofAbsent = opts.heavy ?? proofHeavyAbsent(run, opts.ended) ?? {
+      sandbox: () => finishStepsSandbox(run),
+      scrub: (text: string) => redactSecrets(redactForRun(run.id, text), opts.secrets),
+      previewScript: previewScriptPath(),
+      captureScreens: PROOF_SCREENS,
+    };
+    const checker = run.acceptanceOf !== null;
+    const pack = await collectProofPack(run, {
+      complete: opts.complete,
+      reason: opts.reason ?? null,
+      project: await proofProjectFor(run).catch(() => null),
+      finishSteps: await proofFinishStepsAbsent(run, opts.ended),
+      acceptance: checker ? { status: "not_applicable", reason: `an acceptance checker's answer is on the run it checked (${run.acceptanceOf})` } : null,
+      diff: checker || run.readOnly ? { status: "not_applicable", reason: checker ? "an acceptance checker changes nothing" : "a read-only run changes nothing" } : null,
+      heavy,
+    });
+    if (!writeProofPack(pack)) return false;
+    if (run.proofPending && !opts.keepMark) {
+      delete run.proofPending;
+      // At once: a mark left on disk has the next restart write a complete pack's exports again.
+      persist(true);
+    }
+    return true;
+  } catch (err) {
+    console.error(`[coding-agent] ${run.id}: the proof pack could not be written:`, err instanceof Error ? err.message : err);
+    return false;
+  } finally {
+    const left = (proofPackWriting.get(run.id) ?? 1) - 1;
+    if (left > 0) proofPackWriting.set(run.id, left);
+    else proofPackWriting.delete(run.id);
+  }
+}
+
+/**
+ * The pack a run's settle writes (finishRun), before anyone is told it
+ * finished. A team's run, a review pass, a review round and a checker are
+ * complete here — nothing of theirs comes back for it. A chain's origin gets
+ * what is known now; the proof command and the screenshots wait for the end
+ * of its chain (settleChainProofPack), which completes it.
+ */
+async function settleProofPack(run: CodingRun, ended: "stop" | "pause" | null, secrets: readonly RunSecret[]): Promise<void> {
+  if (proofChainOrigin(run)) {
+    proofScrub.set(run.id, secrets);
+    await writeRunProofPack(run, { complete: false, reason: PROOF_PENDING_REASON, ended, heavy: proofHeavyAbsent(run, ended) ?? PROOF_NOT_YET, secrets });
+    return;
+  }
+  if (run.reviewOf !== null) {
+    // Its origin's pack is scrubbed with these too: the pass worked in the same folder.
+    proofScrub.set(run.id, secrets);
+    await writeRunProofPack(run, { complete: true, ended, heavy: { status: "not_applicable", reason: `taken once, for the run this pass reviewed (${run.reviewOf}): see its proof pack` }, secrets });
+    return;
+  }
+  if (run.reviewLoopOf !== null) {
+    await writeRunProofPack(run, { complete: true, ended, heavy: { status: "not_applicable", reason: `taken for the run whose pull request this round works on (${run.reviewLoopOf}): see its proof pack` }, secrets });
+    return;
+  }
+  // A team's worker, reviewer or lead, or an acceptance checker: complete now.
+  await writeRunProofPack(run, { complete: true, ended, heavy: null, secrets });
+  proofAfterRestart.delete(run.id);
+}
+
+/**
+ * The chain is over: its origin's COMPLETE pack, then the public part of it on
+ * the pull request, when there is one (refreshPrProof). Before the copies are
+ * settled: the proof command and the screenshots run in the run's folder. Not
+ * while a review pass, a checker or another attempt still works on it — that
+ * one's settle comes back here — and not for a paused run. A Pause that raced
+ * the final message left a run that is over: its pack is completed, without
+ * the proof command and the screenshots (proofHeavyAbsent).
+ */
+async function settleChainProofPack(from: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
+  if (from.status === "paused" || from.reviewLoopOf !== null || from.acceptanceOf !== null || (from.team && from.team.role !== "planner")) return;
+  try {
+    const origin = loadRuns().find((r) => r.id === (from.reviewOf ?? from.id));
+    if (!origin || !isSettled(origin.status) || origin.acceptance?.state === "checking") return;
+    if (live.has(origin.id) || liveRunsIn(origin.directory).length > 0) return;
+    const secrets = [...(proofScrub.get(origin.id) ?? []), ...(from.id !== origin.id ? proofScrub.get(from.id) ?? [] : [])];
+    // A settle this process did not see (a restart) took its secret values with
+    // it: nothing whose output could not be scrubbed is run, the pack says why.
+    const scrubbable = proofScrub.has(origin.id) && (from.id === origin.id || proofScrub.has(from.id));
+    // …and a chain whose pack another end of it already completed (and dropped them) keeps that pack.
+    if (!scrubbable && readProofPack(origin.id)?.complete) return;
+    // Owed again until all three files land (finishProofPacksAfterRestart): the settle's not-complete pack cleared the mark.
+    origin.proofPending = true;
+    persist(true);
+    const written = await writeRunProofPack(origin, { complete: true, ended, heavy: scrubbable ? null : proofHeavyAbsent(origin, ended) ?? PROOF_RESTART_CHAIN, secrets, keepMark: true });
+    proofScrub.delete(origin.id);
+    proofScrub.delete(from.id);
+    proofAfterRestart.delete(origin.id);
+    await refreshPrProof(origin);
+    // Owed until the pull request's refresh was tried: a restart before it has the sweep refresh it.
+    if (written && origin.proofPending) {
+      delete origin.proofPending;
+      persist(true);
+    }
+  } catch (err) {
+    console.error(`[coding-agent] ${from.id}: the chain's proof pack could not be completed:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * Bring an open pull request's proof block up to date with the complete pack:
+ * the run's own, and each repository's of a multi-folder run. Only that block
+ * is touched; best effort — a body that could not be rewritten is logged, and
+ * the pull request is still a pull request. Never throws.
+ */
+async function refreshPrProof(origin: CodingRun): Promise<void> {
+  try {
+    const run = loadRuns().find((r) => r.id === origin.id) ?? origin;
+    const targets: { directory: string; number: number; repo: string }[] = [];
+    // The pull request on the record — its URL's repository and number — never the one the folder's repository has under that number now.
+    const add = (pr: { number: number | null; url: string | null } | null, directory: () => string): void => {
+      if (typeof pr?.number !== "number") return;
+      const at = /^https:\/\/([^/\s]+\/[^/\s]+\/[^/\s]+)\/pull\/(\d+)\/?$/.exec(pr.url ?? "");
+      if (at) targets.push({ directory: directory(), number: Number(at[2]), repo: at[1] });
+      else console.error(`[coding-agent] ${run.id} PR #${pr.number} proof pack not updated: its record has no pull request URL to bind the edit to`);
+    };
+    add(run.pr, () => (fs.existsSync(run.directory) ? run.directory : run.worktree?.project ?? run.directory));
+    for (const f of run.multiFolder?.folders ?? []) add(f.pr, () => (fs.existsSync(f.path) ? f.path : f.project));
+    if (targets.length === 0) return;
+    const section = await publicProofFor(run);
+    // No section is "take the block out" only under `none`: a pack or setting that
+    // could not be read this time leaves the block the pull request has.
+    if (section === null && (await readProjectProofPack(await proofProjectFor(run).catch(() => null))).publish !== "none") return;
+    for (const { directory, number, repo } of targets) {
+      try {
+        const updated = await updatePullRequestBody({ directory, number, repo, rewrite: (body) => withProofSection(body, section) });
+        if (!updated.ok) console.error(`[coding-agent] ${run.id} PR #${number} proof pack not updated: ${updated.detail}`);
+      } catch (err) {
+        console.error(`[coding-agent] ${run.id} PR #${number} proof pack not updated:`, err instanceof Error ? err.message : err);
+      }
+    }
+  } catch (err) {
+    console.error(`[coding-agent] ${origin.id}: the pull request's proof pack was not updated:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * The packs a restart left unfinished: a settled run whose chain is over (no
+ * review pass, checker or settle of its own still going) and whose pack still
+ * reads not complete — or that has none while its record says one is owed
+ * (proofPending) — is completed from its record, without the proof command
+ * and screenshots. One whose box copy is complete while its record still says
+ * a pack is owed gets its exports written from that copy. `skip`: the runs the
+ * sweep handles itself. Never throws.
+ */
+async function finishProofPacksAfterRestart(skip: ReadonlySet<string>): Promise<void> {
+  for (const run of loadRuns()) {
+    if (skip.has(run.id) || !isSettled(run.status) || live.has(run.id) || runChainOpen(run.id)) continue;
+    const pack = readProofPack(run.id);
+    // No mark, and no pack (a run from before proof packs, which gains none) or a complete one.
+    if (!run.proofPending && (!pack || pack.complete)) continue;
+    // Marked, its box copy complete: the restart came before the exports, or before its pull request's refresh. They are written from that copy, its proof kept.
+    const written = pack?.complete ? writeProofPack(pack) : await writeRunProofPack(run, { complete: true, ended: null, heavy: PROOF_RESTART_CHAIN, secrets: [], keepMark: true });
+    // Its pull request still carries the part marked not complete: the mark is held until its refresh was tried.
+    await refreshPrProof(run);
+    if (written && run.proofPending) {
+      delete run.proofPending;
+      persist(true);
+    }
+  }
+}
+
 /** After the commit and the wake: the project's assets, the review pass, the pull request. */
 async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
   // An acceptance checker ships nothing of its own: its settle is its answer,
@@ -11289,6 +11660,9 @@ async function reviewAndShip(run: CodingRun, ended: "stop" | "pause" | null): Pr
   // that finds the tree idle and decides what becomes of it. The owner's
   // Stop goes with it: a run stopped during its finish steps reads
   // `completed`, and its branch still stays unmerged (TASK-3760).
+  // The chain's complete proof pack first: its proof command and screenshots
+  // run in this very tree.
+  await settleChainProofPack(from, ended);
   await settleRunCopies(from, ended === "stop" ? STOPPED_UNMERGED : null);
 }
 
@@ -11547,7 +11921,7 @@ async function maybeOpenPullRequest(finished: CodingRun, ended: "stop" | "pause"
         branch: prBranch,
         base: prBase,
         title: pullRequestTitle(origin.task, { hostNames: boxHostNames() }),
-        body: prBody(origin, finished, taskMode),
+        body: prBody(origin, finished, taskMode, await publicProofFor(origin)),
         // A draft until its checks pass: the watcher readies it then, and that
         // is when CodeRabbit gives the one review it gives a pull request.
         draft: true,
@@ -11667,7 +12041,7 @@ async function openFolderPullRequests(origin: CodingRun, finished: CodingRun, en
     } else {
       // The body names THIS repository's commit, not the first one the run made anywhere.
       const commit = fs.existsSync(f.path) ? (await headCommitShort(f.path)) ?? f.commit : f.commit;
-      const body = prBody({ ...origin, commit }, finished, taskMode);
+      const body = prBody({ ...origin, commit }, finished, taskMode, await publicProofFor(origin));
       const created = await openPullRequest({ directory: where(f), branch: f.branch, base: f.base, title, body, draft: false });
       if (!created.ok) {
         pushProgress(origin, RUNNER_STEP.folderNoPullRequest(f.name, created.detail));
@@ -11837,7 +12211,7 @@ function firstLineOf(task: string): string {
  * owner's paths, addresses, names or tokens (TASK-1366). `origin.task` itself
  * is not touched — it is what the run was given and what its page shows.
  */
-function prBody(origin: CodingRun, last: CodingRun, taskMode: PrBodyTaskMode): string {
+function prBody(origin: CodingRun, last: CodingRun, taskMode: PrBodyTaskMode, proof: string | null = null): string {
   const hostNames = boxHostNames();
   const body = composePullRequestBody({
     task: origin.task,
@@ -11853,7 +12227,15 @@ function prBody(origin: CodingRun, last: CodingRun, taskMode: PrBodyTaskMode): s
   // descriptions are the run's own words about its pages, and a page served on
   // the LAN is described by its address — so they are redacted too.
   const evidence = visualEvidenceSection(last, origin);
-  return withEvidenceSection(body, evidence === null ? null : redactForGitHub(evidence));
+  // The public part of the run's proof pack as it stands (publicProofFor):
+  // refreshed once the chain is over (refreshPrProof).
+  return withProofSection(withEvidenceSection(body, evidence === null ? null : redactForGitHub(evidence)), proof);
+}
+
+/** The public part of a run's proof pack as its project publishes it, ready for GitHub; null for none. */
+async function publicProofFor(run: CodingRun): Promise<string | null> {
+  const [section] = await publicProofSections([run.id], await proofProjectFor(run).catch(() => null));
+  return section ?? null;
 }
 
 /**
@@ -13934,6 +14316,7 @@ function startDraftRound(origin: CodingRun, finished: CodingRun, review: "skippe
 async function continueAcceptanceChain(finished: CodingRun, review: "skipped" | "refused", judged: DeliverableVerdict | null = null): Promise<void> {
   await maybeOpenPullRequest(finished, null, review);
   await enforceDeliverable(finished, null, review, judged);
+  await settleChainProofPack(finished, null);
   await settleRunCopies(finished);
 }
 
@@ -13952,8 +14335,10 @@ async function continueAcceptanceChain(finished: CodingRun, review: "skipped" | 
  *   hook says stop: `gave_up` (`giveUpOnChecks`).
  *
  * Never throws: it is the settle path of the run it checked.
+ * `afterRestart`: the boot sweep replays it (reconcileAcceptanceChecks), so a
+ * fix round it hands back is one whose secret values went with the last server.
  */
-async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "pause" | null): Promise<void> {
+async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "pause" | null, afterRestart = false): Promise<void> {
   // Whether what it held is confirmed gone (cleanupRunResources, or the boot
   // sweep's cleanupConfirmedAtRecovery), taken whatever happens below. None is
   // no confirmation: the checkout stays.
@@ -14056,7 +14441,7 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
     a.state = "failed";
     pushProgress(origin, RUNNER_STEP.acceptanceFailed(failed.length, results.length));
     persist(true);
-    await decideFailedChecks(origin, finished, failed);
+    await decideFailedChecks(origin, finished, failed, afterRestart);
   } catch (err) {
     console.error(`[coding-agent] ${origin.id}: acceptance verdict failed:`, err instanceof Error ? err.message : err);
     // Never left "checking": the run is told nothing was decided, and the
@@ -14079,8 +14464,10 @@ async function settleAcceptanceChecker(checker: CodingRun, ended: "stop" | "paus
  * instead. A round the cap already counted for this verdict — a restart came
  * between the count and the hand-back — is handed back as counted, never
  * counted again (checkerRoundCounted). Held in `acceptanceDeciding` by the caller.
+ * `afterRestart`: the boot sweep applies it, so the secret values the run's
+ * settle carried went with the last server, as a reattached run's did.
  */
-async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed: ReturnType<typeof failedChecks>): Promise<void> {
+async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed: ReturnType<typeof failedChecks>, afterRestart = false): Promise<void> {
   const a = origin.acceptance!;
   const deliverable = origin.deliverable;
   const openPoint = acceptanceOpenPoint(failed);
@@ -14105,9 +14492,15 @@ async function decideFailedChecks(origin: CodingRun, finished: CodingRun, failed
       if (deliverable && deliverable.kind !== "pr" && origin.attempts.some((x) => x.endedAt === null)) {
         closeAttempt(origin, origin.deliverableCheck?.ok === false ? origin.deliverableCheck.missing : null);
       }
+      // Its fix round's settle then has only what the resume re-resolved: its
+      // pack is built without the proof command and screenshots.
+      if (afterRestart) proofAfterRestart.add(origin.id);
       await resumeRun(origin.id, { acceptanceFix: { nudge: acceptanceNudge(failed, round), round } });
       return;
     } catch (err) {
+      // Not handed back: it ends here, as it would have without the restart —
+      // unless a child of it is running all the same, whose settle stays lost.
+      if (afterRestart && !live.has(origin.id)) proofAfterRestart.delete(origin.id);
       // The round could not be handed back (no slot, the folder gone): the
       // run ends here, resumable, as when the rounds are spent — and the
       // cap's count goes back to what it was, its line off the timeline.
@@ -14173,6 +14566,7 @@ async function giveUpOnChecks(origin: CodingRun, finished: CodingRun, failed: Re
   if (!origin.team && !origin.reviewLoopOf && !origin.fixRounds?.stop && failed.some((f) => f.id === DELIVERABLE_CHECK_ID)) {
     openDecision(deliverableDecision({ runId: origin.id, projectId: origin.projectId, attempts: origin.attempts.length }));
   }
+  await settleChainProofPack(finished, null);
   await settleRunCopies(finished);
 }
 
@@ -15555,6 +15949,9 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   const carriedMcp = runMcpPlan.get(run.id);
   // …and an `openai` run's key, for the retry.
   const carriedOpenAIKey = runOpenAIKey.get(run.id);
+  // …and every value its redaction table held (the account's token, the
+  // OpenAI key, the MCP servers' credentials), for its proof pack's scrub.
+  const carriedScrub = runSecretsOf(run.id);
   // …and its process group, which the cleanup forgets once it has signalled
   // it: the prune below waits for that group to be gone.
   const settledGroup = run.pgid;
@@ -15589,6 +15986,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       : accountDecision === "auth"
         ? { kind: "auth", text: accountAuthText ?? "" }
         : { kind: "moved" };
+    // The next stretch's table holds the next account's token only: this stretch's values stay for the pack's scrub.
+    if (carriedScrub.length > 0) proofScrub.set(run.id, [...(proofScrub.get(run.id) ?? []), ...carriedScrub]);
     trackSettleWork(continueOnAnotherAccount(run, state, exitCode, why, carriedSecrets, carriedAccount, carriedMcp));
     return;
   }
@@ -15618,6 +16017,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     pushProgress(run, RUNNER_STEP.contextCompacted(attempt, MAX_CONTEXT_RECOVERIES, overflow.context, overflow.window));
     persist(true);
     console.error(`[coding-agent] ${run.id}: the provider refused a request past the context window (${overflow.context ?? "?"} of ${overflow.window ?? "?"} tokens); carrying on in session ${run.sessionId}, compacted, with replies of at most ${maxReplyTokens} tokens (attempt ${attempt} of ${MAX_CONTEXT_RECOVERIES})`);
+    // …and its values stay for the pack's scrub: a dated copy past its day is not carried on below.
+    if (carriedScrub.length > 0) proofScrub.set(run.id, [...(proofScrub.get(run.id) ?? []), ...carriedScrub]);
     // The same run's next stretch of the same work: the same credentials,
     // less a dated copy whose day ended meanwhile (see the retry below).
     if (carriedSecrets || carriedAccount || carriedMcp || carriedOpenAIKey) {
@@ -15850,6 +16251,12 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // Until the wake below, a wait that begins now waits too (waitForRun): the
   // status already says settled, the branch does not have the work yet.
   store.unannounced.add(run.id);
+  // Its pack is owed from here (settleProofPack): on the record before any
+  // write of the settled status, so a restart first still finishes it.
+  if (settled !== "paused") run.proofPending = true;
+  // …and a pause holding secret values — this stretch's, an earlier pause's, or ones a restart lost — says so until the run settles, for a restart before its Resume (reconcileAfterRestart).
+  if (settled !== "paused") delete run.pausedWithSecrets;
+  else if (carriedScrub.length > 0 || (proofScrub.get(run.id)?.length ?? 0) > 0 || proofAfterRestart.has(run.id)) run.pausedWithSecrets = true;
   trackSettleWork((async () => {
     try {
       await adoptRunBranchWork(run);
@@ -15892,6 +16299,18 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       if (!keep && (verdict === false || (await groupGone(settledGroup, STOP_GRACE_MS + 1_000)))) {
         const pruned = await pruneArtifacts(run.id);
         if (pruned.length > 0) pushProgress(run, RUNNER_STEP.evidencePruned(prunedPaths(pruned)));
+      }
+      // The proof pack, before anyone is told the run finished: a team's run
+      // is complete here (its copy goes the moment its team is woken); a
+      // chain's origin gets what is known now, and its complete pack once the
+      // chain is over (settleChainProofPack). Not for a pause: it is not over.
+      // A pause keeps its values for that pack: its Resume is handed only what resolves then.
+      const scrub = [...(proofScrub.get(run.id) ?? []), ...carriedScrub, ...Object.entries(carriedSecrets ?? {}).map(([name, value]) => ({ name, value }))];
+      if (settled === "paused") proofScrub.set(run.id, scrub);
+      else {
+        // Taken again by the chain's origin and a review pass (settleProofPack); no other run keeps it.
+        proofScrub.delete(run.id);
+        await settleProofPack(run, state.endRequested, scrub);
       }
       pushProgress(run, settled === "paused" ? RUNNER_STEP.paused : RUNNER_STEP.finished(settled));
       persist(true);
@@ -17555,6 +17974,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       task,
       directory,
       projectId,
+      folderProject: await folderProjectFor({ projectId, directory }, previous),
       source: input.source,
       status: "running",
       settings,
@@ -18054,6 +18474,8 @@ function newRunRecord(fields: {
   task: string;
   directory: string;
   projectId: string | null;
+  /** `folderProjectFor`'s answer for this start. */
+  folderProject?: string;
   source: CodingRunSource;
   status: "running" | "draft" | "queued";
   settings: RunSettings;
@@ -18082,6 +18504,7 @@ function newRunRecord(fields: {
     task: fields.task,
     directory: fields.directory,
     projectId: fields.projectId,
+    ...(fields.folderProject ? { folderProject: fields.folderProject } : {}),
     source: fields.source === "owner" ? "owner" : "agent",
     status: fields.status,
     startedAt: now,
@@ -18273,6 +18696,10 @@ function folderPresent(directory: string): boolean {
 function heldOn(r: CodingRun): boolean {
   // A run whose finish steps are running is not history either: its record reads `finishing` meanwhile.
   if (runsInFinishSteps.has(r.id)) return true;
+  // …nor one whose proof pack is still to be written at its settle (finishRun
+  // reads it settled before it wakes the waiters) or is being written: the
+  // write would make its evidence folder again.
+  if (store.unannounced.has(r.id) || proofPackWriting.has(r.id)) return true;
   // …nor one whose acceptance checker is still to answer: its verdict, and the
   // removal of the checker's checkout, are written onto this record — nor one
   // whose checker's verdict is being applied (acceptanceDeciding): its chain
@@ -18392,6 +18819,9 @@ export function stopRun(id: string): CodingRun {
     run.completedAt = run.completedAt ?? Date.now();
     // The book is closed on the pause, so its reason describes nothing now.
     run.pauseReason = null;
+    // Its pack is owed (settleProofPack below), across a restart too.
+    run.proofPending = true;
+    delete run.pausedWithSecrets;
     // A pause left the group alone (a paused run may be resumed into the same
     // folder, and anything it started is still wanted); closing the book on it
     // is where that stops being true.
@@ -18411,8 +18841,14 @@ export function stopRun(id: string): CodingRun {
     persist(true);
     wakeWaiters(id);
     // The pause kept the worktree for its Resume; the stop is where its work
-    // is parked on the branch, unmerged, like any stopped run's.
-    trackSettleWork(settleRunCopies(run), run.id);
+    // is parked on the branch, unmerged, like any stopped run's. First its
+    // proof pack, which finishRun skipped for the pause: written as a Stop's
+    // (no proof command, no screenshots), and its chain's origin completed.
+    trackSettleWork((async () => {
+      await settleProofPack(run, "stop", []);
+      await settleChainProofPack(run, "stop");
+      await settleRunCopies(run);
+    })(), run.id);
     // A paused REVIEW PASS is what its origin's finish notice was held back
     // for (deliverableGateApplies), and the gate that releases it skipped the
     // pause. A running pass's Stop reaches it through finishRun; this one is
@@ -18901,6 +19337,7 @@ export async function createDraftRun(input: StartRunInput): Promise<CodingRun> {
     task,
     directory,
     projectId,
+    folderProject: await folderProjectFor({ projectId, directory }, null),
     source: input.source,
     status: "draft",
     settings,
@@ -19167,7 +19604,7 @@ async function queueRun(input: StartRunInput): Promise<CodingRun> {
   const origin = startOrigin(input, seed);
   const settings = await applyProviderChoice(await readRunSettings(), input, inherited);
   const announcedId = announcedRunId(input);
-  const run = newRunRecord({ ...(announcedId ? { id: announcedId } : {}), task, directory, projectId, source: input.source, status: "queued", settings, deliverable: requireDeliverable(input), acceptance: runAcceptanceFor(settings, input) });
+  const run = newRunRecord({ ...(announcedId ? { id: announcedId } : {}), task, directory, projectId, folderProject: await folderProjectFor({ projectId, directory }, seed), source: input.source, status: "queued", settings, deliverable: requireDeliverable(input), acceptance: runAcceptanceFor(settings, input) });
   if (origin) run.originSessionKey = origin;
   if (resumeRunId) run.resumedFrom = resumeRunId;
   // Claimed now, so the failure is not offered a second Fix CI while this one waits.
@@ -19799,6 +20236,9 @@ function endEveryLiveRun(): ChildProcess[] {
   transitions.clear();
   runSecretEnv.clear();
   acceptanceScrub.clear();
+  proofScrub.clear();
+  proofAfterRestart.clear();
+  proofPackWriting.clear();
   fixRoundUnstarted.clear();
   draftRoundUnstarted.clear();
   runMcpPlan.clear();

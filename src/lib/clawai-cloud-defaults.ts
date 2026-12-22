@@ -516,8 +516,9 @@ async function promoteEmbeddings(): Promise<boolean> {
     // `disabled` is not worth a warning line: only the edition where ClawBox
     // indexes answers it, on a box whose owner has not switched Memory Shard
     // on, where there is no index to rebuild in the first place. `running` is
-    // the one worth saying out loud.
-    if (!started.accepted && started.declined !== "disabled") {
+    // the one worth saying out loud. `gateway_indexes` is the running gateway
+    // building an index that held nothing (a new box), not a refusal.
+    if (!started.accepted && started.declined !== "disabled" && started.declined !== "gateway_indexes") {
       console.warn(`[clawai-cloud-defaults] memory reindex declined after the switch: ${started.declined}`);
     }
   } catch (err) {
