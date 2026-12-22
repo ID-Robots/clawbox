@@ -475,8 +475,8 @@ export async function POST(request: Request) {
     }
     // What the setters below the machine write refuse from what is stored or on
     // disk, asked before it as well: the local-only AI lock's providers, and the
-    // folder's own rules — for a folder in the home not made yet, the credential
-    // rules on the folder it would be; its setter makes and checks it then
+    // folder's own rules — for a folder in the home not made yet, the home, checkout
+    // and credential rules on the folder it would be; its setter makes and checks it then
     // (setDefaultDirectory).
     if (hasProviders || hasProvider) {
       const allowed = providersUnderLock(await cloudAiLockOn());

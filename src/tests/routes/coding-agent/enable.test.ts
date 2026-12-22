@@ -847,6 +847,36 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
     }
   });
 
+  it("leaves Remote machines off for a missing home folder its setter would refuse as it would be made: through a link to a credential folder or out of the home, or in the checkout", async () => {
+    const restoreHome = saveEnv("HOME");
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "cbx-3655-home-"));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "cbx-3655-out-"));
+    const checkout = (await import("@/lib/config-store")).CONFIG_ROOT;
+    const inCheckout = path.join(checkout, `cbx-3655-new-${process.pid}`);
+    try {
+      process.env.HOME = home;
+      fs.mkdirSync(path.join(home, ".ssh"));
+      fs.symlinkSync(path.join(home, ".ssh"), path.join(home, "keys"));
+      fs.symlinkSync(outside, path.join(home, "out"));
+      vi.mocked(configGet).mockImplementation(async (key: string) => (key === "clawai_plan_tier" ? "flash" : undefined));
+      for (const folder of [path.join(home, "keys", "work"), path.join(home, "out", "work")]) {
+        const res = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, defaultDirectory: folder } }));
+        expect(res.status).toBe(400);
+      }
+      // The checkout, as a folder in the home: its parent stands in for the home.
+      process.env.HOME = path.dirname(checkout);
+      const res = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, defaultDirectory: inCheckout } }));
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toMatch(/checkout itself is off limits/);
+      expect(configSetMany).not.toHaveBeenCalled();
+      expect(configSet).not.toHaveBeenCalled();
+      for (const made of [path.join(home, ".ssh", "work"), path.join(outside, "work"), inCheckout]) expect(fs.existsSync(made)).toBe(false);
+    } finally {
+      restoreHome();
+      for (const dir of [home, outside, inCheckout]) fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("refuses a Remote machines switch that is not true or false, before any setting in the same body is written", async () => {
     for (const machinesEnabled of [null, "true", 1]) {
       const res = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled, effort: "high" } }));

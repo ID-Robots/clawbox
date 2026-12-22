@@ -3296,7 +3296,7 @@ async function existingAncestorInside(target: string, home: string): Promise<boo
 
 /**
  * A folder in the home that is not there yet, judged by resolveWorkingDirectory's
- * credential rules BEFORE anything is made: as the folder it would be once made
+ * home, checkout and credential rules BEFORE anything is made: as the folder it would be once made
  * (the real path of the nearest ancestor that exists, then the missing rest).
  * Throws the same refusal; a folder that exists, or one outside the home, is
  * left to resolveWorkingDirectory.
@@ -3320,6 +3320,12 @@ export async function refuseProtectedNewFolder(directory: string): Promise<void>
     }
   }
   const made = path.join(real, ...rest);
+  if (!isInside(made, realHome)) throw new CodingAgentError("invalid", "The working folder must be inside the ClawBox home directory.");
+  const checkout = await fs.promises.realpath(CONFIG_ROOT).catch(() => path.resolve(CONFIG_ROOT));
+  const realProjects = path.join(checkout, "data", "code-projects");
+  if (isInside(made, checkout) && !(isInside(made, realProjects) && made !== realProjects)) {
+    throw new CodingAgentError("invalid", "The ClawBox OS checkout itself is off limits. Use a code project or another folder in the home directory.");
+  }
   if (isProtectedFilePath(made) || DENIED_HOME_SUBTREES.some((sub) => isInside(made, path.join(realHome, sub)))) {
     throw new CodingAgentError("invalid", "That folder holds credentials or ClawBox's own state and cannot be a working folder.");
   }
