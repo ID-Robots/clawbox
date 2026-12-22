@@ -4833,7 +4833,7 @@ async function trialClawaiFailed(): Promise<boolean> {
 
 /** Why an `openai` run cannot start, in the owner's words. */
 const OPENAI_MISSING =
-  "Your OpenAI account is not connected. Sign in to ChatGPT in Settings → Providers, or open the Coding Agent app → Settings and save an OpenAI API key or sign in with ChatGPT there.";
+  "Your OpenAI account is not connected. Open the Coding Agent app → Settings and save an OpenAI API key, or sign in with ChatGPT there. On the OpenClaw edition, a ChatGPT sign-in in Settings → Providers counts too.";
 
 const CODEX_MISSING =
   "The Codex CLI that OpenAI runs use is not installed on this ClawBox. Run: sudo bash install.sh --step codex_cli";

@@ -289,7 +289,7 @@ describe("an OpenAI run", () => {
       fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
       fs.writeFileSync(path.join(root, "scripts", "codex-auth-mirror.js"), `require("fs").rmSync(${JSON.stringify(path.join(codexHome(), "auth.json"))}, { force: true });\n`);
 
-      await expect(lib.startRun({ task: "add hello.txt", directory: "site", source: "owner" })).rejects.toThrow(/Sign in to ChatGPT in Settings → Providers/);
+      await expect(lib.startRun({ task: "add hello.txt", directory: "site", source: "owner" })).rejects.toThrow(/OpenAI account is not connected.*a ChatGPT sign-in in Settings → Providers counts too/);
       expect(fs.existsSync(path.join(codexHome(), "auth.json"))).toBe(false);
     });
   });
