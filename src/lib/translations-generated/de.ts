@@ -1997,7 +1997,7 @@ const table: Record<string, string> = {
   "codingAgent.openaiLimited": "am Nutzungslimit bis {time}",
   "codingAgent.openaiNoCodex": "Die Codex-CLI ist auf dieser ClawBox nicht installiert, daher können Läufe auf OpenAI nicht starten. Führen Sie aus: sudo bash install.sh --step codex_cli",
   "codingAgent.openaiOff": "nicht verbunden",
-  "codingAgent.openaiProvidersNote": "Läufe nutzen die ChatGPT-Anmeldung aus Einstellungen → Anbieter, eine zweite Anmeldung ist nicht nötig. Melde dich dort von ChatGPT ab, um das zu beenden. Ein hier gespeicherter Schlüssel oder eine hier vorgenommene ChatGPT-Anmeldung hat Vorrang.",
+  "codingAgent.openaiProvidersNote": "Läufe nutzen die ChatGPT-Anmeldung aus Einstellungen → Anbieter, eine zweite Anmeldung ist nicht nötig. Melden Sie sich dort von ChatGPT ab, um das zu beenden. Ein hier gespeicherter Schlüssel oder eine hier vorgenommene ChatGPT-Anmeldung hat Vorrang.",
   "codingAgent.openaiRemove": "Schlüssel entfernen",
   "codingAgent.openaiRemoveConfirm": "Entfernen — nochmal tippen",
   "codingAgent.openaiRemoveFailed": "Der OpenAI-API-Schlüssel konnte nicht entfernt werden.",
