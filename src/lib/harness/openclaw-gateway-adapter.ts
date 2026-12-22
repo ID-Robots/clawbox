@@ -1,6 +1,7 @@
 import { uuid } from "@/lib/chat-history-cache";
 import { chatFailureNote, type ChatFailureWords } from "@/lib/chat-error-text";
 import { userTabKeyFor } from "@/lib/chat-scope";
+import { isChatTabKey } from "@/lib/chat-tabs";
 import { isSentinel, isInterSessionEnvelope } from "@/lib/chat-sentinels";
 import { commandsFromOpenClawList, type SlashCommand } from "@/lib/chat-slash-commands";
 import { openclawSessionTokens, type ConversationSize } from "@/lib/chat-local-fit";
@@ -84,6 +85,16 @@ export const SPOKEN_HISTORY_TIMEOUT_MS = 10_000;
  * exactly the full read it always was, and no caller has to know which box it
  * is talking to.
  */
+/**
+ * Does this `chat.history` answer say the session is at rest? `hasActiveRun` is
+ * true from the ack of a `chat.send` to its final frame; a turn queued behind
+ * another shows in `pendingInputs`. A gateway that says neither says nothing.
+ */
+function sessionAtRest(result: Record<string, unknown>): boolean {
+  const info = result.sessionInfo as { hasActiveRun?: unknown } | null | undefined;
+  return info?.hasActiveRun === false && !(Array.isArray(result.pendingInputs) && result.pendingInputs.length > 0);
+}
+
 /** The cursor that continues a delta, when the gateway offered one. */
 function asDeltaCursor(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
@@ -710,13 +721,16 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     const readSeq = ++this.historyReadSeq;
     let rows: unknown[];
     let cursor: string | null;
+    let idle: boolean;
     let spokenPayload: unknown;
     try {
       // Both halves at once: the transcript's rows and the durable spoken-reply
       // supplement are independent, and the supplement is a local route.
-      [{ rows, cursor }, spokenPayload] = await Promise.all([
+      [{ rows, cursor, idle }, spokenPayload] = await Promise.all([
         this.readHistoryRows(sessionKey, limit),
-        this.fetchImpl("/setup-api/chat/spoken-history", {
+        // The route answers for the MAIN conversation only, so a side tab has
+        // nothing to wait for there: the transcript paints on its own read.
+        isChatTabKey(sessionKey) ? Promise.resolve({ items: [] }) : this.fetchImpl("/setup-api/chat/spoken-history", {
           cache: "no-store",
           // `.catch` covers a REJECTED request; it does nothing for one that
           // never settles, and this sits inside a `Promise.all` the transcript
@@ -744,7 +758,8 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
       this.historyCommittedSeq = readSeq;
       this.historyDelta = cursor ? { sessionKey, rows, cursor } : null;
     }
-    return projectGatewayHistory(rows, spokenPayload, { imageWaitFrom: options?.imageWaitFrom, failureWords: options?.failureWords });
+    const page = projectGatewayHistory(rows, spokenPayload, { imageWaitFrom: options?.imageWaitFrom, failureWords: options?.failureWords });
+    return idle ? { ...page, idle } : page;
   }
 
   /**
@@ -760,7 +775,7 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
   private async readHistoryRows(
     sessionKey: string,
     limit: number,
-  ): Promise<{ rows: unknown[]; cursor: string | null }> {
+  ): Promise<{ rows: unknown[]; cursor: string | null; idle: boolean }> {
     const base = this.historyDelta?.sessionKey === sessionKey ? this.historyDelta : null;
     let result = await this.requestHistory(sessionKey, limit, base?.cursor ?? null);
     // "I cannot describe what changed" — the session was cleared, the gateway
@@ -774,11 +789,13 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
       return {
         rows: [...base.rows, ...appended].slice(-limit),
         cursor: asDeltaCursor(result.deltaCursor),
+        idle: sessionAtRest(result),
       };
     }
     return {
       rows: Array.isArray(result.messages) ? result.messages : [],
       cursor: asDeltaCursor(result.deltaCursor),
+      idle: sessionAtRest(result),
     };
   }
 

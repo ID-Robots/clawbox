@@ -34,7 +34,7 @@ import { ChatProgressCard } from '@/components/ChatProgressCard'
 // One message row, one preview and one set of states for both chats.
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
 import { ChatImagePreview } from '@/components/ChatImagePreview'
-import { ChatMark, ChatConnectingState, ChatEmptyState, ChatErrorState, ChatRestoreRunsChip, ChatStatusLine, ChatThemeButton } from '@/components/ChatStates'
+import { ChatMark, ChatConnectingState, ChatEmptyState, ChatErrorState, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine, ChatThemeButton } from '@/components/ChatStates'
 import { OwnTurnClock } from '@/components/ChatStatusClocks'
 import { stopSpokenReply } from '@/lib/spoken-reply-playback'
 import { extractImageFilesFromClipboard } from '@/lib/clipboard'
@@ -88,6 +88,7 @@ import {
   sessionMessagePush,
   withAssistantReply,
   withEmptyRunNote,
+  withMissedTurnEnd,
   withPushedSpokenReply,
   type HistoryReadOrder,
   type ReconcileTimer,
@@ -168,6 +169,7 @@ import {
   HISTORY_ATTEMPT_TIMEOUT_MS,
   HISTORY_RESTORE_DEADLINE_MS,
   HISTORY_RETRY_DELAYS_MS,
+  reconnectDelayMs,
   RESTORE_HANDSHAKE_TIMEOUT_MS,
   TRANSCRIPT_REFRESH_MS,
   nextTranscriptRefreshMs,
@@ -455,6 +457,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     if (input && el.scrollHeight > 0) el.style.height = Math.min(el.scrollHeight, 160) + 'px'
   }, [input])
   const connectedOnceRef = useRef(false)
+  const hasEverConnectedRef = useRef(false)
+  const connectedAtRef = useRef<number | null>(null)
   // The provider's own refusal rides on the lifecycle frames; see lib/chat-run-failure.ts.
   const runFailureRef = useRef(new RunFailureLedger())
   // The turns sent, by idempotency key, for the Anthropic account swap
@@ -797,6 +801,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // nothing new hands back the same array (mergeRestoredTranscript).
   const messagesRef = useRef(messages)
   useEffect(() => { messagesRef.current = messages }, [messages])
+  // Until the conversation has been read, an empty list is not an empty
+  // conversation — see ChatPopup's.
+  const [transcriptRead, setTranscriptRead] = useState(false)
   const loadHistory = useCallback(async (opts?: { restore?: boolean; change?: { moved: boolean } }) => {
     const transport = adapterRef.current
     // A harness with no replay has nothing to read, and asking would be a call
@@ -805,6 +812,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // This read's place in line (see `claimHistoryRead` below).
     const seq = beginHistoryRead(historyReadOrderRef.current)
     const overtaken = () => historyReadOrderRef.current.applied > seq
+    // The turn this page believes is running, for a restore to check against the
+    // box. Not one the box has yet to take (ChatPopup has the reasons).
+    const runAtCall = opts?.restore === true && !startingWaitRef.current
+      && !pendingSendsRef.current.some(q => q.idempotencyKey === runIdRef.current)
+      ? runIdRef.current : null
     // A RESTORE — the read on the hello, the replay, Try again — is bounded and
     // retried only while the gateway says "not yet" or does not answer; the
     // ack-only refetch stays the single best-effort read it always was
@@ -830,7 +842,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // conversation the gateway was still rebuilding came back empty, looking
       // exactly like a new one, with nothing to press.
       const read = () => transport.loadHistory({ failureWords: failureWordsRef.current })
-      const { messages: chatMsgs, liveTurn } = restoreCtl
+      const { messages: chatMsgs, liveTurn, idle } = restoreCtl
         ? await restoreWithRetry(read, {
           signal: restoreCtl.signal,
           attemptTimeoutMs: HISTORY_ATTEMPT_TIMEOUT_MS,
@@ -840,6 +852,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           onRetry: () => { if (!overtaken()) setRestoreState({ phase: 'retrying' }) },
         })
         : await read()
+      setTranscriptRead(true)
       // Any read that answers ends a restore's wait or failure.
       setRestoreState(null)
       // Three things read now — the restore, the re-read each pushed append
@@ -865,6 +878,20 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         opts.change.moved = mergeRestoredTranscript(shown, chatMsgs, keep) !== shown
       }
       setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, keep))
+      // It ended while this page was cut off, and its final went by unheard.
+      if (idle && runAtCall && runIdRef.current === runAtCall) {
+        // As a stopped turn keeps it: its `MEDIA:` lines are lifted here.
+        const kept = splitAssistantMedia(dropUnfinishedDirective(streamingRef.current))
+        const keptShown = Boolean(kept.text.trim()) && !isSentinel(streamingEmailRefsText(kept.text))
+        setMessages(prev => withMissedTurnEnd<ChatMessage>(prev,
+          keptShown ? { role: 'assistant', text: prettifyAssistantText(kept.text), timestamp: Date.now(), images: kept.images, unconfirmed: true } : null,
+          { role: 'system', text: EMPTY_RUN_TEXT, timestamp: Date.now(), failedRun: runAtCall, variant: 'notice' }))
+        applyStreaming('')
+        clearToolCalls()
+        setClarifies([])
+        runIdRef.current = null
+        setSending(false)
+      }
       // Hermes is still answering here: the page was reloaded or opened while a
       // turn ran, perhaps parked on a question (TASK-2117, as ChatPopup). Follow
       // it, so its text, Stop and its question card come back.
@@ -881,10 +908,10 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     } finally {
       if (restoreCtl && restoreAbortRef.current === restoreCtl) restoreAbortRef.current = null
     }
-    // No dependencies on purpose: the socket's hello handler closes over this
-    // callback for the life of the connection, so it has to keep one identity
-    // and read the adapter through the ref above.
-  }, [])
+    // Only stable dependencies, on purpose: the socket's hello handler closes
+    // over this callback for the life of the connection, so it has to keep one
+    // identity and read the adapter through the ref above.
+  }, [applyStreaming, clearToolCalls])
 
   // The session is over: end the socket and the timer that would open a new
   // one. Same reasons and same three triggers as ChatPopup's.
@@ -920,14 +947,32 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // a live one gets a new socket after a pause. On the starting-retry timer,
   // which unmount and sign-out already cancel.
   const reconnectIfStillSignedIn = useCallback(() => {
+    const delay = reconnectDelayMs(connectedAtRef.current, Date.now(), DROP_RECONNECT_DELAY_MS)
+    connectedAtRef.current = null
     void confirmSessionStillValid().then((live) => {
       if (!live || signedOutRef.current || unmountedRef.current) return
       if (startingRetryTimerRef.current) clearTimeout(startingRetryTimerRef.current)
       startingRetryTimerRef.current = setTimeout(() => {
         startingRetryTimerRef.current = null
         if (!signedOutRef.current && !unmountedRef.current) void connectRef.current()
-      }, DROP_RECONNECT_DELAY_MS)
+      }, delay)
     })
+  }, [])
+
+  // A chat that HAS been connected keeps trying: a gateway restart refuses
+  // every attempt for ten to twenty seconds, and the first refusal used to end
+  // in the error panel until somebody pressed Retry. Bounded by the
+  // starting-gateway ladder, on its timer. False: out of tries, or never
+  // connected at all, and the panel is the answer.
+  const retryAfterDrop = useCallback((): boolean => {
+    if (!hasEverConnectedRef.current || startingRetriesRef.current >= STARTING_MAX_RETRIES) return false
+    startingRetriesRef.current++
+    if (startingRetryTimerRef.current) clearTimeout(startingRetryTimerRef.current)
+    startingRetryTimerRef.current = setTimeout(() => {
+      startingRetryTimerRef.current = null
+      if (!signedOutRef.current && !unmountedRef.current && !wsRef.current) void connectRef.current()
+    }, STARTING_RETRY_DELAY_MS)
+    return true
   }, [])
 
   const connect = useCallback(async () => {
@@ -990,6 +1035,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       token = config.token
       wsUrl = config.wsUrl
     } catch {
+      if (retryAfterDrop()) return
       setStatus('error')
       setErrorMsg('Failed to get gateway config')
       return
@@ -1016,6 +1062,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           clearHandshakeTimer()
           setStatus('connected')
           connectedOnceRef.current = true
+          hasEverConnectedRef.current = true
+          connectedAtRef.current = Date.now()
           startingRetriesRef.current = 0
           const h = hello as Record<string, unknown>
           const snapshot = h.snapshot as Record<string, unknown> | undefined
@@ -1468,11 +1516,18 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       if (!connectedOnceRef.current && !isSessionExpiredClose(event)) {
         void confirmSessionStillValid().then((live) => {
           if (!live || signedOutRef.current || unmountedRef.current || wsRef.current) return
+          // Not a gateway that turned this client down: asking again at once is
+          // what keeps its limiter locked.
+          const turnedDown = event?.code === 1008 || /unauthor|rate.?limit|too many/i.test(event?.reason ?? '')
+          if (!turnedDown && retryAfterDrop()) return
           setStatus('error')
           setErrorMsg('Could not connect to gateway')
         })
         return
       }
+      // Connecting from now, not from when the retry fires: a message sent in
+      // between is held for the hello instead of lost to the closed socket.
+      setStatus('connecting')
       // A live chat dropped: with 4401, or over plain HTTP — where the box cuts
       // a lapsed session's socket — with no code at all. This page has no poll
       // of its own to hear the 401s the desktop hears, so it asks.
@@ -1981,6 +2036,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         text: `Could not deliver ${dropped} queued message${dropped === 1 ? '' : 's'} — gateway is unreachable.`,
         timestamp: Date.now(),
       }])
+      // Never sent, so nothing will end this run but this.
+      setSending(false)
+      runIdRef.current = null
     }
   }, [status, dispatchSend])
 
@@ -2145,6 +2203,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
 
 
   // Notify parent of thinking state
+  const composerOpen = status === 'connected' || (status === 'connecting' && hasEverConnectedRef.current)
   useEffect(() => { onThinkingChange?.(sending) }, [sending, onThinkingChange])
 
   // A picture IS a message: the bubble draws it and no caption is invented for
@@ -2228,7 +2287,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     <button
       type="button"
       onClick={sendMessage}
-      disabled={!sendable || status !== 'connected'}
+      disabled={!sendable || !composerOpen}
       title={t("chat.send")}
       aria-label={t("chat.send")}
       className="chat-send"
@@ -2385,7 +2444,11 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           <ChatErrorState message={errorMsg || t("chat.connectionFailed")} retryLabel={t("chat.retry")} onRetry={signedOut ? undefined : connect} />
         )}
 
-        {status === 'connected' && messages.length === 0 && !streaming && !restoreState && (
+        {status === 'connected' && messages.length === 0 && !streaming && !restoreState && !transcriptRead && caps.canListHistory && (
+          <ChatReadingState testId="chatapp-transcript-loading" label={t("chat.connectingPlaceholder")} />
+        )}
+
+        {status === 'connected' && messages.length === 0 && !streaming && !restoreState && (transcriptRead || !caps.canListHistory) && (
           <ChatEmptyState
             hermes={harnessId === 'hermes'}
             owner={chatUser === null}
@@ -2444,7 +2507,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             moving second is the cheapest proof a long turn is alive. */}
         {sending && (
           <ChatStatusLine testId="chatapp-turn-status" clock={<OwnTurnClock />}>
-            {t(clawaiGettingReady ? 'chat.clawaiGettingReady' : startingUp ? 'chat.startingUp' : 'chat.working')}
+            {t(status === 'connecting' ? 'chat.connectingPlaceholder' : clawaiGettingReady ? 'chat.clawaiGettingReady' : startingUp ? 'chat.startingUp' : 'chat.working')}
           </ChatStatusLine>
         )}
 
@@ -2620,7 +2683,9 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           aria-activedescendant={slash.activeOptionId}
           aria-autocomplete="list"
           placeholder={status === 'connected' ? t("chat.messagePlaceholder") : status === 'error' ? t("chat.connectionFailed") : t("chat.connectingPlaceholder")}
-          disabled={status !== 'connected'}
+          // Usable through a dropped connection (what is sent is held for the
+          // hello), as in ChatPopup; not before the first one.
+          disabled={!composerOpen}
           rows={1}
           style={{
             ...(phone

@@ -323,6 +323,8 @@
 
 /* The state that takes the whole transcript: connecting, failed, empty. */
 .chat-state { flex: 1 !important; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px 12px; text-align: center; color: var(--chat-ink-2); font-size: 14px; line-height: 1.5; }
+.chat-reading { opacity: 0; animation: chat-reading-in 0.15s ease-out 0.3s forwards; }
+@keyframes chat-reading-in { to { opacity: 1; } }
 .chat-state-title { margin: 0; font-size: 19px; font-weight: 650; line-height: 1.25; letter-spacing: -0.01em; color: var(--chat-ink); text-wrap: balance; }
 .chat-state-icon { width: 44px; height: 44px; border-radius: 13px; display: flex; align-items: center; justify-content: center; background: var(--chat-bad-wash); color: var(--chat-bad-ink); }
 .chat-suggestions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; max-width: 460px; margin-top: 8px; }

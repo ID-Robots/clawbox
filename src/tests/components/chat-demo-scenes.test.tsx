@@ -8,7 +8,7 @@ const EVENTS = [
   "approval", "approval-allowed", "approval-batch", "approval-denied", "approval-expired", "ask-user", "ask-user-answered", "ask-user-multi", "clarify", "clarify-answered", "clarify-expired", "mail-draft", "mail-draft-sent", "mail-draft-uncertain", "mail-batch", "mail-batch-sent", "mail-card", "mail-full",
   "image", "image-wait", "image-preview", "file-card", "attachment", "upload", "attachment-failure", "drag-drop", "voice-recording", "voice-transcribing", "voice-error", "voice-insecure", "speaking", "spoken-reply", "spoken-cloud", "autoplay-refused", "speech-failed",
   "model-switch", "notice-success", "model-kept", "fallback", "model-unavailable", "notice-info", "notice-actions", "usage-limit", "user-limit", "error", "retry", "sign-in-failure", "local-banner", "local-lean", "local-loading", "local-long-chat", "compaction",
-  "connecting", "gateway-starting", "reconnecting", "restart", "connection-failed", "session-expired", "restore", "restore-failed",
+  "connecting", "gateway-starting", "transcript-loading", "dropped", "held-message", "missed-end", "reconnecting", "restart", "connection-failed", "session-expired", "restore", "restore-failed",
   "tab-new", "tab-busy", "tab-unread", "tab-close", "other-device", "hand-off", "phone-model-sheet", "phone-plus-sheet", "pickers",
 ];
 

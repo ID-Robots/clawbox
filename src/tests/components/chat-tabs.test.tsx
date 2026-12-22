@@ -209,6 +209,23 @@ describe("chat tabs", () => {
     expect(params(frames("sessions.messages.subscribe")[0])).toEqual({ key: MAIN, includeApprovals: true });
   });
 
+  it("never calls a conversation empty while it is still being read — but a tab the + just made is", async () => {
+    const empty = translations.en["chat.saySomething"];
+    historyDelayMs[MAIN] = 300;
+    render(<ChatPopup isOpen onClose={() => {}} />);
+    await waitFor(() => expect(frames("chat.history")).toHaveLength(1));
+    await settle();
+    expect(screen.queryByText(empty)).toBeNull();
+    expect(screen.getByTestId("chat-transcript-loading")).toBeInTheDocument();
+    await screen.findByText(SEED_TEXT);
+    expect(screen.queryByTestId("chat-transcript-loading")).toBeNull();
+
+    const plus = await screen.findByRole("button", { name: "New chat" });
+    fireEvent.click(plus);
+    await screen.findByText(empty);
+    expect(screen.queryByTestId("chat-transcript-loading")).toBeNull();
+  });
+
   it("the + opens a tab on a fresh session under the same agent: history read, subscribed, no reset, no greet", async () => {
     await mountReady();
     const key = await openNewTab();
@@ -248,6 +265,23 @@ describe("chat tabs", () => {
     await screen.findByText(SEED_TEXT);
     expect(frames("sessions.messages.unsubscribe").map((f) => params(f).key)).toEqual([MAIN, key]);
     expect(frames("sessions.messages.subscribe").map((f) => params(f).key)).toEqual([MAIN, key, MAIN]);
+  });
+
+  it("shows a returned-to tab at once from what it held, then what the box gained, each message once", async () => {
+    await mountReady();
+    await openNewTab();
+    expect(screen.queryByText(SEED_TEXT)).toBeNull();
+    histories[MAIN] = [...histories[MAIN], assistantMessage("Written while you were away", 900)];
+    historyDelayMs[MAIN] = 300;
+
+    fireEvent.click(tabs()[0].querySelector("button") ?? tabs()[0]);
+    await settle();
+    // The read is still out: the conversation is already there.
+    expect(screen.getByText(SEED_TEXT)).toBeInTheDocument();
+    expect(screen.queryByText("Written while you were away")).toBeNull();
+
+    await screen.findByText("Written while you were away");
+    expect(screen.getAllByText(SEED_TEXT)).toHaveLength(1);
   });
 
   it("closing the tab takes ONE tap, then deletes its session and returns to its neighbour", async () => {

@@ -117,7 +117,7 @@ import { splitMediaDirectives, mediaFileName, mediaUrl, isImageMedia, boundedAud
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
 import { samePlainData } from '@/lib/same-plain-data'
 import { RecordingClock, SpeakingReplyLabel, TurnClock } from '@/components/ChatStatusClocks'
-import { ChatMark, ChatConnectingState, ChatEmptyState, ChatErrorState, ChatRestoreRunsChip, ChatStatusLine, ChatThemeButton } from '@/components/ChatStates'
+import { ChatMark, ChatConnectingState, ChatEmptyState, ChatErrorState, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine, ChatThemeButton } from '@/components/ChatStates'
 import { ChatImagePreview } from '@/components/ChatImagePreview'
 // The live final, the pushed append and the history merge, written once for
 // this chat and the full-page one (TASK-1372).
@@ -134,6 +134,7 @@ import {
   sessionMessagePush,
   withAssistantReply,
   withEmptyRunNote,
+  withMissedTurnEnd,
   withPushedSpokenReply,
   type ReconcileTimer,
 } from '@/lib/chat-transcript-reconcile'
@@ -180,6 +181,8 @@ import {
   HISTORY_ATTEMPT_TIMEOUT_MS,
   HISTORY_RESTORE_DEADLINE_MS,
   HISTORY_RETRY_DELAYS_MS,
+  RESTART_OVERLAY_DELAY_MS,
+  reconnectDelayMs,
   TRANSCRIPT_REFRESH_MS,
   nextTranscriptRefreshMs,
   RECONNECT_DEADLINE_MS,
@@ -2230,7 +2233,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // The composer a tab was left with: its draft and the turns queued behind
   // its running one. Restored when the tab is shown again, so text typed for
   // one conversation is never sent into another.
-  const tabStashRef = useRef<Map<string, { input: string; queuedSends: QueuedSend[]; attachments: ChatAttachment[]; runId: string | null; voiceTurnKey: string | null; askedTurnKey: string | null; turn?: TurnLine | null }>>(new Map())
+  const tabStashRef = useRef<Map<string, { input: string; queuedSends: QueuedSend[]; attachments: ChatAttachment[]; runId: string | null; voiceTurnKey: string | null; askedTurnKey: string | null; turn?: TurnLine | null; messages?: ChatMessage[] }>>(new Map())
   // Bumped when a closed tab's stash is dropped: the queued-thumbnail sweep
   // runs again on it, since the queue on screen need not change at all.
   const [droppedStashes, setDroppedStashes] = useState(0)
@@ -2567,6 +2570,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const connectedOnceRef = useRef(false)
   const hasEverConnectedRef = useRef(false)
+  // When the socket now open said hello; spent by its close (reconnectDelayMs).
+  const connectedAtRef = useRef<number | null>(null)
   const pendingModelSwitchResetRef = useRef<{ model: string; label: string; automatic?: boolean } | null>(null)
   // Sends queued while the WS handshake hasn't completed yet. Drained by
   // a useEffect when status flips to 'connected' so the user can type and
@@ -3229,6 +3234,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           // first handshake is not a reconnect; the open effect already read it.
           if (hasEverConnectedRef.current) refreshChatModelState()
           connectedOnceRef.current = true
+          connectedAtRef.current = Date.now()
           hasEverConnectedRef.current = true
 
           retryCountRef.current = 0
@@ -3289,8 +3295,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             // Load the existing transcript just as a normal first hello does.
             // …and a restore the restart cut off is still owed: run it again,
             // bounded, so it ends in the conversation or in the panel.
-            if (restoreOwedRef.current) void loadHistory({ restore: true })
-            else if (wasProviderChange && pendingModelSwitchResetRef.current?.automatic) loadHistory()
+            // After a drop too: whatever landed while the socket was down is
+            // on the box and nowhere else, the running turn's reply included.
+            if (restoreOwedRef.current || !wasProviderChange) void loadHistory({ restore: true })
+            else if (pendingModelSwitchResetRef.current?.automatic || messagesRef.current.length === 0) loadHistory()
             skillInstalledRef.current = false
             reloadReasonRef.current = 'skill' // reset for next reload
             skillEventRef.current = null
@@ -4007,9 +4015,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         skillInstalledRef.current = true
         reloadReasonRef.current = 'restart'
         setReloadReason('restart')
-        setReloadingSkill(true)
         setReloadProgress(0)
         startReloadProgressTimer()
+        // The overlay takes the conversation off the screen, so it waits for a
+        // drop that lasts: one the first attempt mends shows nothing at all.
+        setTimeout(() => {
+          if (skillInstalledRef.current && reloadReasonRef.current === 'restart') setReloadingSkill(true)
+        }, RESTART_OVERLAY_DELAY_MS)
       }
 
       // While a reload is in-flight the gateway is restarting — use the
@@ -4025,8 +4037,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // schedules starts one.
       if (retryCountRef.current < maxRetries && Date.now() + RETRY_DELAY < (connectionDeadlineRef.current ?? Number.POSITIVE_INFINITY)) {
         retryCountRef.current++
+        // Said now, not when the retry fires: until then a message sent went
+        // to the closed socket and was lost to "Not connected". Connecting, it
+        // is held (`pendingSendsRef`) and sent on the hello.
+        setStatus('connecting')
         if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
-        retryTimerRef.current = setTimeout(() => { if (isCurrent()) void connect() }, RETRY_DELAY)
+        retryTimerRef.current = setTimeout(() => { if (isCurrent()) void connect() }, reconnectDelayMs(connectedAtRef.current, Date.now(), RETRY_DELAY))
+        connectedAtRef.current = null
         return
       }
       // Retries exhausted — the gateway isn't coming back on its own. Tear the
@@ -4247,6 +4264,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     | { key: string; phase: 'failed'; kind: RestoreFailureKind }
     | null
   >(null)
+  // Has the conversation on screen been read yet? Until it has, an empty list
+  // is not an empty conversation, and the greeting must not say it is.
+  const [transcriptRead, setTranscriptRead] = useState(false)
   const loadHistory = useCallback(async (opts?: { restore?: boolean; change?: { moved: boolean } }) => {
     // A harness with no durable transcript has nothing to replay. Returning
     // before the bootstrap bookkeeping rather than calling and catching keeps
@@ -4275,6 +4295,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // re-entry guard, and onThinkingChange aren't tripped before any
     // generation actually starts.
     const keyAtCall = sessionKeyRef.current
+    // The turn this chat believes is running, for a restore to check against
+    // the box (below). Not one the box has yet to take: held for the hello,
+    // or its send still unanswered.
+    const runAtCall = restore && sendingRef.current && !startingWaitsRef.current.has(keyAtCall)
+      && !pendingSendsRef.current.some(q => q.idempotencyKey === runIdRef.current)
+      ? runIdRef.current : null
     // Gated on the same fact as the greet itself: the bubble is a preview of a
     // turn that is about to start, so on a box that will never greet it would be
     // a typing indicator for nothing — a phantom the owner sees on every open.
@@ -4299,7 +4325,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // past its deadline. It used to be this single read with its failure
       // sent to the console: a conversation the gateway was still rebuilding
       // simply came back empty, with nothing to press.
-      const { messages: chatMsgs, imageGenerationFailed, liveTurn } = restoreCtl
+      const { messages: chatMsgs, imageGenerationFailed, liveTurn, idle } = restoreCtl
         ? await restoreWithRetry(read, {
           signal: restoreCtl.signal,
           attemptTimeoutMs: HISTORY_ATTEMPT_TIMEOUT_MS,
@@ -4320,6 +4346,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         if (mightAutoGreet) setIsBootstrappingHistory(false)
         return
       }
+      setTranscriptRead(true)
       // Any read of this conversation that answers ends a restore's wait or
       // failure — including a later ordinary one, once the gateway is free.
       setRestoreState(prev => (prev && prev.key === keyAtCall ? null : prev))
@@ -4340,6 +4367,25 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // the failure restores it when the box stored one, and nothing else
       // would put it back when it did not.
       setMessages(prev => mergeRestoredTranscript(prev, chatMsgs, { keepFailureNotes: true }))
+      // The turn ended while this chat was cut off, and the event that says so
+      // went by unheard. Left alone the chat works on it for ever, and
+      // everything sent after it waits in the queue.
+      if (idle && runAtCall && runIdRef.current === runAtCall) {
+        const kept = dropUnfinishedDirective(streamingRef.current)
+        const keptShown = Boolean(kept.trim()) && !isSentinel(streamingEmailRefsText(kept))
+        setMessages(prev => withMissedTurnEnd<ChatMessage>(prev,
+          keptShown ? { role: 'assistant', text: kept, timestamp: Date.now() } : null,
+          { role: 'system', text: EMPTY_RUN_TEXT, timestamp: Date.now(), failedRun: runAtCall, variant: 'notice' }))
+        applyStreaming('')
+        clearToolCalls()
+        clearClarifies()
+        endStreamedSpeechRef.current(runAtCall, null)
+        settleRun(keyAtCall)
+        runIdRef.current = null
+        sendingRef.current = false
+        setSending(false)
+        void settleEmailDraftsRef.current()
+      }
       // The box is still answering this conversation: the page was reloaded,
       // or opened here, while a turn ran (TASK-2117). Follow it — thinking,
       // the text so far, Stop — rather than draw its question as unanswered.
@@ -4404,7 +4450,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     } finally {
       if (restoreCtl && restoreAbortRef.current === restoreCtl) restoreAbortRef.current = null
     }
-  }, [adapter, caps, applyStreaming])
+  }, [adapter, caps, applyStreaming, clearToolCalls, clearClarifies, settleRun])
 
   useEffect(() => { messagesRef.current = messages }, [messages])
 
@@ -4527,7 +4573,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
    * cancelled here: the two history-refetch timers, the picture wait, the
    * queued turns (stashed with the tab, not dropped).
    */
-  const switchSession = useCallback(async (key: string, opts?: { auto?: boolean }) => {
+  const switchSession = useCallback(async (key: string, opts?: { auto?: boolean; fresh?: boolean }) => {
     if (!key || key === sessionKeyRef.current) return
     // A tab picked here is the owner's own answer to "where am I": an arrival
     // still waiting on the box is settled by it, and the box's record as of
@@ -4549,7 +4595,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // The status line of a run left going rides with it too: its clock counts
     // from when the turn started, not from when the owner came back (TASK-2494).
     const turn = sendingRef.current && turnLineRef.current.startedAt > 0 ? { ...turnLineRef.current, verb: turnVerbRef.current } : null
-    if (oldKey) tabStashRef.current.set(oldKey, { input, queuedSends, attachments, runId: runIdRef.current, voiceTurnKey: voiceTurnKeyRef.current, askedTurnKey: askedTurnKeyRef.current, turn })
+    if (oldKey) tabStashRef.current.set(oldKey, { input, queuedSends, attachments, runId: runIdRef.current, voiceTurnKey: voiceTurnKeyRef.current, askedTurnKey: askedTurnKeyRef.current, turn, messages: messagesRef.current })
     voiceTurnKeyRef.current = null
     // Rides with the tab for the same reason: a question typed in THIS tab and
     // still running is owed its clip when the owner comes back, and a single
@@ -4594,6 +4640,17 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // Blanks the view and marks the greet done, so an empty new tab does not
     // greet itself with an unasked-for "hi".
     clearTranscript()
+    // A tab the + has just made is empty by construction; any other one is
+    // empty only once its read says so.
+    setTranscriptRead(opts?.fresh === true)
+    // A tab the owner comes back to shows what it held when they left, at
+    // once; the read below then adds what the box has gained since. Without
+    // the clips this chat made: clearTranscript has just released them.
+    const held = tabStashRef.current.get(key)?.messages
+    if (held?.length) {
+      messagesRef.current = held.map(m => m.audio?.some(src => src.startsWith('blob:')) ? { ...m, audio: m.audio.filter(src => !src.startsWith('blob:')) } : m)
+      setMessages(messagesRef.current)
+    }
     const connectionSignal = connectionAbortRef.current?.signal
     void subscribeSessionApprovals(wsRequest, key, (replay, forKey) => {
       if (forKey !== sessionKeyRef.current) return
@@ -4701,7 +4758,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         seq: nextSeq,
       }]
     })
-    await switchSession(key)
+    await switchSession(key, { fresh: true })
     return sessionKeyRef.current === key ? key : null
   }, [adapter, switchSession, t, markTabsDirty, pinned])
   useEffect(() => { newTabRef.current = newTab }, [newTab])
@@ -7272,6 +7329,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         text: `Could not deliver ${dropped} queued message${dropped === 1 ? '' : 's'} — gateway is unreachable.`,
         timestamp: Date.now(),
       }])
+      // Never sent, so nothing will end this run but this.
+      sendingRef.current = false
+      setSending(false)
+      runIdRef.current = null
     }
   }, [status, dispatchTurn])
 
@@ -7956,7 +8017,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // behind it takes the level (the push waiting in the sticky-effort effect).
   // Disabled meanwhile, because a level picked now could not be applied yet.
   const effortStarting = caps.canPatchSessionDefaults
-    && (effortWaitingForAgent || (reloadingSkill && reloadReason === 'restart'))
+    && (effortWaitingForAgent || (reloadReason === 'restart' && (reloadingSkill || status === 'connecting')))
   const reloadTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   // Drives the reload overlay's progress bar from 0 toward 90% (it parks at
   // 90 until the gateway answers, then the resolve callback completes it to
@@ -9281,13 +9342,17 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           />
         )}
 
-        {status === 'connected' && !reloadingSkill && messages.length === 0 && !streaming && !sending && !isBootstrappingHistory && !restoreState && (
+        {status === 'connected' && !reloadingSkill && messages.length === 0 && !streaming && !sending && !isBootstrappingHistory && !restoreState && (!transcriptRead && caps.canListHistory ? (
+          // Still being read. Held back for a moment, so a read that answers at
+          // once goes straight from nothing to the conversation.
+          <ChatReadingState testId="chat-transcript-loading" label={t("chat.connectingPlaceholder")} />
+        ) : (
           <ChatEmptyState
             hermes={harnessId === 'hermes'}
             owner={chatUser === null && !orgMember}
             onSuggest={(text) => { setInput(text); inputRef.current?.focus() }}
           />
-        )}
+        ))}
 
         {/* One memoised row per message (ChatMessageRow.tsx): a render of the
             popup — a keystroke, a streamed chunk, a clock — no longer parses
@@ -9376,7 +9441,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               ? <TurnClock startedAt={turnStartedAt} />
               : longChat.shorteningSince > 0 && <TurnClock startedAt={longChat.shorteningSince} />}
           >
-            {(!sending && longChat.shorteningSince > 0) || longChat.phase === 'shortening'
+            {/* The line is down: nothing here is working on the message yet. */}
+            {sending && status === 'connecting' ? t("chat.connectingPlaceholder")
+              : (!sending && longChat.shorteningSince > 0) || longChat.phase === 'shortening'
               ? tr('localModels.chatCompacting', localModelsEn['localModels.chatCompacting'])
               // Ahead of the harness's own words: Hermes says "Thinking…" from
               // the moment it is asked, over a llama-server still loading.
@@ -9795,8 +9862,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           // Block input while the WS handshake is still in flight. Allowing
           // sends during 'connecting' caused them to queue behind a busy
           // gateway loop and feel broken to users — better to clearly gate
-          // the input until the connection is ready.
-          disabled={status !== 'connected' || greetingPending}
+          // the input until the connection is ready. Not for a chat that was
+          // connected and has just dropped: the owner may be mid-sentence, and
+          // a disabled field takes the focus and the keys with it. What they
+          // send is held for the hello; the restart overlay, once up, gates it.
+          disabled={(status !== 'connected' && !(status === 'connecting' && hasEverConnectedRef.current && !reloadingSkill)) || greetingPending}
           rows={1}
           style={{
             width: '100%',

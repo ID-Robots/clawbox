@@ -26,7 +26,7 @@ const assistant = (text: string, timestamp: number) => ({ role: "assistant", con
 
 type Answer = Record<string, unknown> | Error;
 
-function adapterWith(answers: Answer[]) {
+function adapterWith(answers: Answer[], sessionKey = MAIN) {
   const calls: Array<Record<string, unknown>> = [];
   const request = vi.fn(async (_method: string, params: unknown) => {
     const p = (params ?? {}) as Record<string, unknown>;
@@ -38,7 +38,7 @@ function adapterWith(answers: Answer[]) {
   });
   const link = {
     request,
-    sessionKey: () => MAIN,
+    sessionKey: () => sessionKey,
     open: async () => {},
     close: () => {},
     onStatus: () => () => {},
@@ -48,10 +48,37 @@ function adapterWith(answers: Answer[]) {
   // takes the DOM shape and this double answers with the two fields it reads.
   const fetchImpl = (vi.fn(async () => ({ ok: true, json: async () => ({ items: [] }) })) as unknown) as FetchLike;
   const adapter = new OpenClawGatewayAdapter({} as HarnessCapabilities, link, fetchImpl);
-  return { adapter, calls, request };
+  return { adapter, calls, request, fetchImpl };
 }
 
 const texts = (page: { messages: Array<{ text: string }> }) => page.messages.map((m) => m.text);
+
+describe("OpenClawGatewayAdapter spoken-history side read", () => {
+  it("is asked for the main conversation, and not for a side tab the route cannot answer for", async () => {
+    const main = adapterWith([{ messages: [assistant("one", 1)] }]);
+    await main.adapter.loadHistory();
+    expect(main.fetchImpl).toHaveBeenCalledTimes(1);
+
+    const tab = adapterWith([{ messages: [assistant("two", 2)] }], "agent:main:clawbox-0a1b2c3d4e5f");
+    expect(texts(await tab.adapter.loadHistory())).toEqual(["two"]);
+    expect(tab.fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("OpenClawGatewayAdapter: is the conversation at rest", () => {
+  const rows = [assistant("one", 1)];
+  it.each([
+    ["nothing running, nothing waiting", { sessionInfo: { hasActiveRun: false }, pendingInputs: [] }, true],
+    ["a run going", { sessionInfo: { hasActiveRun: true }, pendingInputs: [] }, undefined],
+    ["a turn waiting behind another", { sessionInfo: { hasActiveRun: false }, pendingInputs: [{ runId: "r1" }] }, undefined],
+    ["a gateway that does not say", {}, undefined],
+  ])("%s", async (_name, says, idle) => {
+    const { adapter } = adapterWith([{ messages: rows, deltaCursor: "d1", ...says }, { kind: "delta", messages: [], deltaCursor: "d2", ...says }]);
+    expect((await adapter.loadHistory()).idle).toBe(idle);
+    // The same fact off a delta.
+    expect((await adapter.loadHistory()).idle).toBe(idle);
+  });
+});
 
 describe("OpenClawGatewayAdapter chat.history deltas", () => {
   it("spends the cursor a page handed back, and merges the delta into those rows", async () => {

@@ -166,6 +166,9 @@ export class DemoBox {
   tabs: ChatTabRecord[] = [];
   /** `down`: nothing answers. `starting`: the gateway accepts and refuses. `refused`: it closes the door. */
   door: "open" | "down" | "starting" | "refused" = "open";
+  /** How long the gateway takes to pick up, and to hand a conversation over. */
+  openDelay = 120;
+  historyDelay = 0;
   /** The next sends are refused as a gateway still starting. */
   sendRefusals = 0;
   /** The next transcript reads are refused as a box still busy; `Infinity` never answers. */
@@ -274,7 +277,7 @@ export class DemoBox {
     setTimeout(() => {
       socket.open();
       setTimeout(() => socket.deliver({ type: "event", event: "connect.challenge", payload: { nonce: "demo", ts: Date.now() } }), 30);
-    }, 120);
+    }, this.openDelay);
   }
 
   async rpc(socket: DemoSocket, id: string, method: string, params: Json): Promise<void> {
@@ -287,7 +290,9 @@ export class DemoBox {
         return this.door === "starting" ? no(starting) : ok({ snapshot: { sessionDefaults: { mainSessionKey: this.mainKey } } });
       case "chat.history": {
         if (this.historyRefusals > 0) { this.historyRefusals -= 1; await wait(250); return no(this.historyRefusals > 0 ? { code: "UNAVAILABLE", retryable: true, message: "chat history is rebuilding; retry shortly" } : { code: "INTERNAL", retryable: false, message: "chat history could not be read" }); }
-        return ok({ messages: this.gatewayRows(String(params.sessionKey ?? this.mainKey)) });
+        if (this.historyDelay > 0) await wait(this.historyDelay);
+        const key = String(params.sessionKey ?? this.mainKey);
+        return ok({ messages: this.gatewayRows(key), sessionInfo: { hasActiveRun: this.turns.some((t) => t.key === key && !t.ended) }, pendingInputs: [] });
       }
       case "chat.send": {
         if (this.sendRefusals > 0) { this.sendRefusals -= 1; return no(starting); }

@@ -54,6 +54,15 @@ export function ChatConnectingState({ children }: { children: React.ReactNode })
   )
 }
 
+/** The conversation is being read. Faded in late (chat.css), so a read that answers at once shows nothing. */
+export function ChatReadingState({ testId, label }: { testId: string; label: string }) {
+  return (
+    <div className="chat-state chat-reading" data-testid={testId} role="status" aria-label={label}>
+      <ChatMark working size={24} />
+    </div>
+  )
+}
+
 export function ChatErrorState({ message, retryLabel, onRetry }: { message: string; retryLabel: string; onRetry?: () => void }) {
   return (
     <div className="chat-state" role="alert">

@@ -333,6 +333,18 @@ describe("restoring a conversation on the full-page chat (TASK-1158)", () => {
     await waitFor(() => expect(sockets.length).toBeGreaterThan(0));
   }
 
+  it("never calls a conversation empty while it is still being read", async () => {
+    historyAnswer = "hang";
+    await mountPage();
+    await screen.findByTestId("chatapp-transcript-loading");
+    expect(screen.queryByText("chat.saySomething")).toBeNull();
+    historyAnswer = "ok";
+    history = [];
+    // Read, and found empty: now it may say so.
+    await screen.findByText("chat.saySomething", {}, { timeout: 3_000 });
+    expect(screen.queryByTestId("chatapp-transcript-loading")).toBeNull();
+  });
+
   it("normal: the conversation comes back and no panel is shown", async () => {
     await mountPage();
     await screen.findByText("Welcome back — here is where we left off.");

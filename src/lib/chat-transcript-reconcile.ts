@@ -111,6 +111,17 @@ export function withEmptyRunNote<T extends ChatMessage>(transcript: T[], note: T
 }
 
 /**
+ * The transcript once a turn is known to have ended while the chat was cut
+ * off. The box's reply, when it stored one, is already here from the read; if
+ * the turn has nothing under it, what had streamed before the cut is kept, and
+ * a turn with nothing at all says so.
+ */
+export function withMissedTurnEnd<T extends ChatMessage>(transcript: T[], partial: T | null, note: T & { failedRun: string }): T[] {
+  const noted = withEmptyRunNote(transcript, note);
+  return partial && noted !== transcript ? [...transcript, partial] : noted;
+}
+
+/**
  * Has the transcript re-read already put this reply on screen, WITH the media
  * the live frame is missing?
  *
