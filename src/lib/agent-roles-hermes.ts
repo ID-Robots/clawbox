@@ -207,7 +207,10 @@ export async function installRoleOnHermes(
   if (!paths) throw new Error(`Not an agent role id: ${JSON.stringify(role.id)}`);
   if (fs.existsSync(paths.home)) {
     const marker = await readMarker(paths.home);
-    if (!marker || marker.roleId !== role.id) throw new RoleProfileConflictError(paths.profile);
+    // Empty, or a marker write that never finished: an install cut short before its marker, claimed again.
+    const names = marker ? null : await fsp.readdir(paths.home).catch(() => null);
+    const unclaimed = names?.every((name) => name.startsWith(`${ROLE_MARKER_FILE}.tmp-`)) ?? false;
+    if (!unclaimed && marker?.roleId !== role.id) throw new RoleProfileConflictError(paths.profile);
   }
   await fsp.mkdir(paths.home, { recursive: true, mode: 0o700 });
   await fsp.chmod(paths.home, 0o700).catch(() => undefined);

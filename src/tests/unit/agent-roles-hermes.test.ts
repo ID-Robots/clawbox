@@ -147,6 +147,18 @@ describe("installRoleOnHermes", () => {
     await expect(installRoleOnHermes(role(), NEEDS, [], root)).rejects.toThrow(/not made for this role/);
     expect(fs.readFileSync(path.join(home(), "config.yaml"), "utf-8")).toBe("mine: true\n");
   });
+
+  it("claims a folder an install cut short before its marker left: empty, or only a marker write that never finished", async () => {
+    fs.mkdirSync(home(), { recursive: true });
+    await installRoleOnHermes(role(), NEEDS, [], root);
+    expect(await installedRoleHermesProfile("inbox-triage", root)).not.toBeNull();
+
+    fs.rmSync(home(), { recursive: true });
+    fs.mkdirSync(home(), { recursive: true });
+    fs.writeFileSync(path.join(home(), `${ROLE_MARKER_FILE}.tmp-123-abc`), "{");
+    await installRoleOnHermes(role(), NEEDS, [], root);
+    expect(await installedRoleHermesProfile("inbox-triage", root)).not.toBeNull();
+  });
 });
 
 describe("uninstallRoleFromHermes", () => {
