@@ -1716,6 +1716,33 @@ describe("the coding agent's shared copy of the ChatGPT sign-in (TASK-3850)", ()
     expect(readFileSync(codingAuth, "utf-8")).toBe(before);
   });
 
+  it("never hands on core's refresh fence: keeps the last token while core renews it, and goes once renewing failed", () => {
+    // What core leaves in the profile in place of the tokens (openclaw-auth-store.ts).
+    // Only the store speaks here: no app-server home left whose token could be adopted.
+    const fence = (state: "" | "failed:") => {
+      const claim = "0123456789abcdef0123456789abcdef";
+      const mark = (half: string) => `openclaw-oauth-refresh-fence:v1:${claim}:${state}${half}:${"e".repeat(64)}`;
+      seedProfile(mark("access"), mark("refresh"));
+      rmSync(path.dirname(codexHomeAuthPath), { recursive: true, force: true });
+    };
+    seedProfile(accessToken("acct-1", "good"));
+    runWithRoot();
+    const before = readFileSync(codingAuth, "utf-8");
+
+    fence("");
+    runWithRoot();
+    expect(readFileSync(codingAuth, "utf-8")).toBe(before);
+
+    fence("failed:");
+    runWithRoot();
+    expect(readdirSync(codingDir)).toEqual([]);
+
+    // An own login is not this pass's either way.
+    writeFileSync(codingAuth, OWN_LOGIN, { mode: 0o600 });
+    runWithRoot();
+    expect(readFileSync(codingAuth, "utf-8")).toBe(OWN_LOGIN);
+  });
+
   it("takes a live access token from an app-server rotation core could not record over core's expired one — never another account's, never a refresh token", () => {
     const rotatedHome = (access: string) => {
       mkdirSync(path.dirname(codexHomeAuthPath), { recursive: true });

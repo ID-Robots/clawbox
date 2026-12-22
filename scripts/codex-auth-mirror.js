@@ -622,6 +622,9 @@ const clawboxRoot = process.env.CLAWBOX_ROOT || path.resolve(__dirname, "..");
 const codingAuthPath = path.join(clawboxRoot, "data", "coding-agent-codex", "auth.json");
 const SHARED_AUTH_MODE = "chatgptAuthTokens";
 const CODING_SHARED_KEY = "coding_agent_openai_shared_signin";
+// Core's refresh fence (src/lib/openclaw-auth-store.ts): the profile holds this
+// marker, not a token, while core renews the sign-in or once that has failed.
+const REFRESH_FENCE_ACCESS = /^openclaw-oauth-refresh-fence:v1:[a-f0-9]{32}:(failed:)?access:[a-f0-9]{64}$/;
 
 function isSharedCopy(data) {
   return Boolean(data && data.auth_mode === SHARED_AUTH_MODE);
@@ -681,6 +684,14 @@ function syncCodingCopy(credential, accessToken) {
     return;
   }
   if (!credential) return; // the share stays switched on; sign-out switches it off
+  // No token to hand on: while core renews it the copy keeps the last one (the
+  // next pass brings the new one); once renewing has failed the sign-in has to
+  // be made again in Providers, so the copy goes and the status says so.
+  const fence = REFRESH_FENCE_ACCESS.exec(accessToken || "");
+  if (fence) {
+    if (fence[1] && exists) removeSharedCopy();
+    return;
+  }
   if (existing && existing.tokens && existing.tokens.access_token === accessToken) {
     enforceMode(codingAuthPath, 0o600);
     return;
