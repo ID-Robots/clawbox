@@ -533,6 +533,24 @@ describe("the review loop's watcher", () => {
     expect(github.mergePullRequest).not.toHaveBeenCalled();
   });
 
+  it("turns GitHub's auto-merge it armed off when a restart finds a round passed over unread, and never tells the owner the pull request is safely held", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    github.readAutoMergeFacts.mockResolvedValue({ state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true });
+    await boot({ coding_agent_auto_merge: true });
+    writeWithUnreadRound("working", Date.now() - 10 * 60_000);
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(github.disableAutoMerge).toHaveBeenCalledWith(home, PR_NUMBER); });
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.pr?.autoMergeAt ?? null).toBeNull(); });
+
+    const run = lib.getRun(RUN_ID);
+    expect(run?.review?.state).toBe("needs_owner");
+    expect(run?.review?.detail).toMatch(/the rest of its output was not read/);
+    expect(run?.review?.detail).toMatch(/auto-merge .*may still merge by itself: check it on GitHub/);
+    expect(review.readReviewSnapshot).not.toHaveBeenCalled();
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+  });
+
   it("readies its draft once the checks are green, and keeps watching for the review", async () => {
     // Readying is what starts CodeRabbit's one review, so it is neither a merge
     // nor an ending: the loop goes on polling, and the record says when.
