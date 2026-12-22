@@ -160,12 +160,17 @@ export async function readInstalledRoles(): Promise<InstalledRoles> {
   return out;
 }
 
+/** Which install of `id` is on `runtime` (its record's `installedAt`) while it is installed and not being removed, else null. */
+export async function roleInstallToken(id: string, runtime: AgentRoleRuntime): Promise<number | null> {
+  const safe = safeRoleId(id);
+  if (!safe) return null;
+  const record = (await readInstalledRoles())[safe]?.[runtime];
+  return record && !record.removing ? record.installedAt : null;
+}
+
 /** Is `id` installed on `runtime` by the record, and not being removed? */
 export async function roleInstalledOn(id: string, runtime: AgentRoleRuntime): Promise<boolean> {
-  const safe = safeRoleId(id);
-  if (!safe) return false;
-  const record = (await readInstalledRoles())[safe]?.[runtime];
-  return Boolean(record && !record.removing);
+  return (await roleInstallToken(id, runtime)) !== null;
 }
 
 /** Record `id` installed on `record.runtime`; its record on the other runtime stays. */

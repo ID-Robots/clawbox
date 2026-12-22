@@ -20,7 +20,7 @@ const appendMock = vi.hoisted(() => vi.fn());
 const slashMock = vi.hoisted(() => vi.fn());
 const stateHomes = vi.hoisted(() => [] as Array<string | null | undefined>);
 const who = vi.hoisted(() => ({ owner: true }));
-const recorded = vi.hoisted(() => ({ ids: new Set<string>() }));
+const recorded = vi.hoisted(() => ({ ids: new Set<string>(), installedAt: 1 }));
 
 vi.mock("@/lib/hermes-dashboard-turn", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/hermes-dashboard-turn")>()),
@@ -78,6 +78,7 @@ vi.mock("@/lib/chat-scope-server", () => ({
 vi.mock("@/lib/agent-roles-server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/agent-roles-server")>()),
   roleInstalledOn: vi.fn(async (id: string, runtime: string) => runtime === "hermes" && recorded.ids.has(id)),
+  roleInstallToken: vi.fn(async (id: string, runtime: string) => (runtime === "hermes" && recorded.ids.has(id) ? recorded.installedAt : null)),
 }));
 
 import { POST } from "@/app/setup-api/hermes/chat/route";
@@ -121,6 +122,7 @@ beforeEach(() => {
   savedHome = process.env.HERMES_HOME;
   process.env.HERMES_HOME = hermesRoot;
   recorded.ids.clear();
+  recorded.installedAt = 1;
   who.owner = true;
   stateHomes.length = 0;
   for (const m of [openTurnMock, spawnMock, appendMock, slashMock]) m.mockReset();
@@ -280,6 +282,19 @@ describe("refused before anything is recorded or run", () => {
     fs.mkdirSync(roleHome(), { recursive: true });
     fs.writeFileSync(path.join(roleHome(), ROLE_MARKER_FILE), JSON.stringify({ roleId: "other", agentId: "clawbox-role-other" }));
     expect((await POST(post({ message: "hello", agent: "clawbox-role-research" }))).status).toBe(404);
+    expectNothingRan();
+  });
+
+  it("409 role_changed when the role was removed and installed again while the turn was prepared", async () => {
+    installResearch();
+    vi.mocked(getModelOptions).mockImplementationOnce(async () => {
+      // The owner removes the role and installs it again: the same profile name, another install.
+      recorded.installedAt += 1000;
+      return null as never;
+    });
+    const res = await POST(post({ message: "Find three sources.", agent: "clawbox-role-research", sessionKey: "clawbox-role-research", model: "deepseek-v4-flash" }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).code).toBe("role_changed");
     expectNothingRan();
   });
 

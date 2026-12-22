@@ -1368,6 +1368,8 @@ export async function POST(request: Request) {
   // may name one; a role that is not installed is refused before anything is
   // recorded or run.
   let role: RoleHermesProfile | null = null;
+  // Is the role's install this turn was admitted for still the one installed?
+  let sameRoleInstall = async () => true;
   if (body.agent !== undefined && body.agent !== null && body.agent !== "") {
     const roleId = roleIdFromAgentId(body.agent);
     if (!roleId) {
@@ -1376,11 +1378,13 @@ export async function POST(request: Request) {
     if (!(await personSession(request))?.isOwner) {
       return NextResponse.json({ error: "Only the owner of this ClawBox can chat with an agent role.", code: "owner_only" }, { status: 403 });
     }
-    const { roleInstalledOn } = await import("@/lib/agent-roles-server");
-    role = (await roleInstalledOn(roleId, "hermes")) ? await installedRoleHermesProfile(roleId) : null;
+    const { roleInstallToken } = await import("@/lib/agent-roles-server");
+    const installedAt = await roleInstallToken(roleId, "hermes");
+    role = installedAt !== null ? await installedRoleHermesProfile(roleId) : null;
     if (!role) {
       return NextResponse.json({ error: "That agent role is not installed on this ClawBox.", code: "role_not_installed" }, { status: 404 });
     }
+    sameRoleInstall = async () => (await roleInstallToken(roleId, "hermes")) === installedAt;
   }
 
   // ── A member of staff on an organisation box (TASK-2444, TASK-2445) ──────
@@ -1769,6 +1773,15 @@ export async function POST(request: Request) {
   const shownText = typeof body.displayText === "string" && body.displayText.trim()
     ? body.displayText.trim()
     : message;
+  // An agent role removed and installed again while this request was prepared
+  // is another install, under the same profile name: nothing of this turn is
+  // recorded or handed to it (TASK-3711).
+  if (!(await sameRoleInstall())) {
+    return NextResponse.json(
+      { error: "That agent role was removed or installed again in the meantime, so the message was not sent. Open its chat again.", code: "role_changed" },
+      { status: 409 },
+    );
+  }
   await appendTranscript({
     role: "user",
     // A document is shown as the composer labels it (`📎 name`), the way the
