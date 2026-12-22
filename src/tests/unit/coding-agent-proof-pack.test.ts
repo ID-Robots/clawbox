@@ -731,6 +731,52 @@ describe("a run the server restarted under after its pack's box copy was written
   });
 });
 
+describe("a run the server restarted under before its pull request's proof refresh", () => {
+  it("keeps its mark until that refresh was tried, and the sweep after the restart refreshes the pull request (CodeRabbit 5010298812)", async () => {
+    const projectDir = path.join(root, "data", "code-projects", "site");
+    fs.writeFileSync(path.join(projectDir, "index.html"), "<p>hi</p>\n");
+    for (const args of [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "T"], ["add", "-A"], ["commit", "-qm", "first"]]) execFileSync("git", args, { cwd: projectDir });
+    writeConfig({ coding_agent_auto_pr: true, coding_agent_project_proof_pack: { site: { command: PROOF_COMMAND } } });
+    openPullRequest.mockResolvedValueOnce({ ok: true, number: 7, url: "https://github.com/o/site/pull/7" } as never);
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    // What the disk holds as the complete pack's refresh starts: the server may go right then.
+    let atRefresh: string | null = null;
+    const plain = updatePullRequestBody.getMockImplementation()!;
+    updatePullRequestBody.mockImplementation(async (input) => {
+      const body = input.rewrite(prBodies.get(input.number) ?? "Body.");
+      if (body.includes("Proof pack**") && !body.includes("still being completed")) atRefresh ??= fs.readFileSync(runsFile, "utf-8");
+      prBodies.set(input.number, body);
+      return { ok: true as const };
+    });
+    installHarness("echo hi > \"$PWD/page.html\"; git add -A && git -c user.name=t -c user.email=t@example.com commit -qm work");
+    const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
+    try {
+      expect((await completePack(started.id)).custom).toMatchObject({ status: "present", output: "proved here" });
+      await vi.waitFor(() => expect(atRefresh).not.toBeNull(), { timeout: 30_000, interval: 50 });
+      await vi.waitFor(() => expect(lib.runChainOpen(started.id)).toBe(false), { timeout: 30_000, interval: 50 });
+    } finally {
+      updatePullRequestBody.mockImplementation(plain);
+    }
+    expect((JSON.parse(atRefresh!) as Array<Record<string, unknown>>).find((r) => r.id === started.id)).toMatchObject({ proofPending: true, pr: expect.objectContaining({ number: 7 }) });
+    // Tried: the mark is gone.
+    expect(lib.getRun(started.id)?.proofPending).toBeUndefined();
+    // The restart came then: the pull request still has the part marked not complete.
+    await lib._resetCodingAgentStateForTests();
+    fs.writeFileSync(runsFile, atRefresh!);
+    prBodies.set(7, "Body.\n\n<!-- clawbox:proof-pack -->\nstill being completed\n<!-- /clawbox:proof-pack -->");
+    updatePullRequestBody.mockClear();
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(lib.getRun(started.id)?.proofPending).toBe(true);
+    await lib.reconcileAfterRestart();
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.proofPending).toBeUndefined(), { timeout: 10_000, interval: 50 });
+    expect(updatePullRequestBody.mock.calls.map(([input]) => input.number)).toEqual([7]);
+    expect(prBodies.get(7)).toContain(`Proof pack** of coding run \`${started.id}\`, written by the box`);
+    expect(prBodies.get(7)).not.toContain("still being completed");
+  });
+});
+
 describe("a folder project and a code project of the same name", () => {
   it("never runs the code project's proof command in the folder project's runs (CodeRabbit 5008677408)", async () => {
     installHarness("echo hi > \"$PWD/page.html\"");

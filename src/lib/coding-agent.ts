@@ -2322,7 +2322,8 @@ export interface CodingRun {
   leftover: boolean;
   /**
    * The run settled and the box still owes it a proof pack: set with the
-   * settled status, in the same write, and gone once a pack is written. A
+   * settled status, in the same write, and gone once a pack is written (a
+   * chain's complete one: once its pull request's refresh was tried). A
    * restart in between finishes the pack (finishProofPacksAfterRestart); a run
    * from before proof packs, with no pack and no mark, is left as it is.
    */
@@ -11163,10 +11164,12 @@ function proofHeavyAbsent(run: CodingRun, ended: "stop" | "pause" | null): Proof
 /**
  * Gather one run's pack and write it to its evidence folder. `heavy`: why the
  * proof command and the screenshots are not taken this time, or null to take
- * them where the run allows. Never throws: a pack that could not be written
- * is logged, and the run settles as it would have without it.
+ * them where the run allows. `keepMark`: the record's proofPending is left for
+ * the caller, which clears it once the pull request's refresh was tried.
+ * Whether all three files landed. Never throws: a pack that could not be
+ * written is logged, and the run settles as it would have without it.
  */
-async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reason?: string | null; ended: "stop" | "pause" | null; heavy: ProofAbsent | null; secrets: readonly RunSecret[] }): Promise<void> {
+async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reason?: string | null; ended: "stop" | "pause" | null; heavy: ProofAbsent | null; secrets: readonly RunSecret[]; keepMark?: true }): Promise<boolean> {
   // Held until written: a Clear meanwhile would delete the evidence folder the write then makes again.
   proofPackWriting.set(run.id, (proofPackWriting.get(run.id) ?? 0) + 1);
   try {
@@ -11186,13 +11189,16 @@ async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reas
       diff: checker || run.readOnly ? { status: "not_applicable", reason: checker ? "an acceptance checker changes nothing" : "a read-only run changes nothing" } : null,
       heavy,
     });
-    if (writeProofPack(pack) && run.proofPending) {
+    if (!writeProofPack(pack)) return false;
+    if (run.proofPending && !opts.keepMark) {
       delete run.proofPending;
       // At once: a mark left on disk has the next restart write a complete pack's exports again.
       persist(true);
     }
+    return true;
   } catch (err) {
     console.error(`[coding-agent] ${run.id}: the proof pack could not be written:`, err instanceof Error ? err.message : err);
+    return false;
   } finally {
     const left = (proofPackWriting.get(run.id) ?? 1) - 1;
     if (left > 0) proofPackWriting.set(run.id, left);
@@ -11252,11 +11258,16 @@ async function settleChainProofPack(from: CodingRun, ended: "stop" | "pause" | n
     // Owed again until all three files land (finishProofPacksAfterRestart): the settle's not-complete pack cleared the mark.
     origin.proofPending = true;
     persist(true);
-    await writeRunProofPack(origin, { complete: true, ended, heavy: scrubbable ? null : proofHeavyAbsent(origin, ended) ?? PROOF_RESTART_CHAIN, secrets });
+    const written = await writeRunProofPack(origin, { complete: true, ended, heavy: scrubbable ? null : proofHeavyAbsent(origin, ended) ?? PROOF_RESTART_CHAIN, secrets, keepMark: true });
     proofScrub.delete(origin.id);
     proofScrub.delete(from.id);
     proofAfterRestart.delete(origin.id);
     await refreshPrProof(origin);
+    // Owed until the pull request's refresh was tried: a restart before it has the sweep refresh it.
+    if (written && origin.proofPending) {
+      delete origin.proofPending;
+      persist(true);
+    }
   } catch (err) {
     console.error(`[coding-agent] ${from.id}: the chain's proof pack could not be completed:`, err instanceof Error ? err.message : err);
   }
@@ -11311,17 +11322,14 @@ async function finishProofPacksAfterRestart(skip: ReadonlySet<string>): Promise<
     const pack = readProofPack(run.id);
     // No mark, and no pack (a run from before proof packs, which gains none) or a complete one.
     if (!run.proofPending && (!pack || pack.complete)) continue;
-    if (pack?.complete) {
-      // Marked, its box copy complete: the restart came before the exports. They are written from that copy, its proof kept.
-      if (writeProofPack(pack)) {
-        delete run.proofPending;
-        persist(true);
-      }
-    } else {
-      await writeRunProofPack(run, { complete: true, ended: null, heavy: PROOF_RESTART_CHAIN, secrets: [] });
-    }
-    // Its pull request still carries the part marked not complete.
+    // Marked, its box copy complete: the restart came before the exports, or before its pull request's refresh. They are written from that copy, its proof kept.
+    const written = pack?.complete ? writeProofPack(pack) : await writeRunProofPack(run, { complete: true, ended: null, heavy: PROOF_RESTART_CHAIN, secrets: [], keepMark: true });
+    // Its pull request still carries the part marked not complete: the mark is held until its refresh was tried.
     await refreshPrProof(run);
+    if (written && run.proofPending) {
+      delete run.proofPending;
+      persist(true);
+    }
   }
 }
 
