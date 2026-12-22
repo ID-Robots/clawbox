@@ -156,7 +156,6 @@ import {
   gatewayFrameError,
   isGatewayStartingRefusal,
   canResendUnacknowledged,
-  isConnectionLost,
   isInputCancelledRefusal,
   isRestartTwin,
   isSessionPreparationRefusal,
@@ -1314,6 +1313,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             if (state === 'aborted' && typeof payload.runId === 'string') restartedRunsRef.current.add(payload.runId)
             if (startingWaitRef.current && payload.runId === runIdRef.current) return
           }
+          // Nor does the error of a turn that already ended here with the restart's line.
+          if (state === 'error' && payload.runId !== runIdRef.current && restartedRunsRef.current.has(String(payload.runId))) return
           const msg = payload.message
           // The gateway reports a failed run TWICE (lib/chat-run-failure.ts):
           // the ledger settles it once, and says when this frame is the repeat.
@@ -1859,7 +1860,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // The box took it and the restart cancelled it, or it is a command whose
       // answer the restart cut off: it may have run, so it is not sent again.
       if (isInputCancelledRefusal(err)) restartedRunsRef.current.add(idempotencyKey)
-      const interrupted = restartedRunsRef.current.has(idempotencyKey) && (isInputCancelledRefusal(err) || isConnectionLost(err))
+      // Nor is any other answer to a send a restart is known to have cut.
+      const interrupted = restartedRunsRef.current.has(idempotencyKey) && !(err instanceof UndeliveredSendError)
       const failure = err instanceof HarnessError && err.code === 'aborted'
         ? undefined
         : err instanceof TrialClawaiNotReadyError
@@ -1912,6 +1914,8 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
       // Sent again after a restart, and the box already had it: it runs nothing
       // new, so the transcript says how the turn stands.
       if (result.alreadyTaken) void loadHistory({ restore: true })
+      // It runs now: whatever the restart cut was an earlier try.
+      else restartedRunsRef.current.delete(idempotencyKey)
       return
     }
     const images = [...(result.media ?? [])]

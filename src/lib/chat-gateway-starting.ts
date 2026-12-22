@@ -175,9 +175,11 @@ export function isSessionPreparationRefusal(err: unknown): boolean {
  * `server-methods`, `respondChatSendAdmissionError` in `chat-send-handler`).
  * Said before the turn is taken, and the same for every try on this socket: the
  * next hello is what changes it. Code first, then the reason or the wording.
+ * A send cut while it was being prepared carries the core's own error instead:
+ * its `GatewayDrainingError`, or its restart abort.
  */
 const GATEWAY_RESTARTING_REASON = "gateway-restarting";
-const GATEWAY_RESTARTING_TEXT = /\bunavailable during gateway restart\b|\bGateway is restarting; retry after reconnecting\b/i;
+const GATEWAY_RESTARTING_TEXT = /\bunavailable during gateway restart\b|\bGateway is restarting; retry after reconnecting\b|\bGateway is restarting\. Please try again shortly\b|\bGateway is shutting down\. Please try again once it is back online\b|\bagent run aborted for restart\b/i;
 
 export function isGatewayRestartingRefusal(err: unknown): boolean {
   return refusalLinks(err).some((link) => link.code === "UNAVAILABLE"
@@ -189,11 +191,15 @@ export function isGatewayRestartingRefusal(err: unknown): boolean {
  * The same moment one step later: the send was let in and its admission closed
  * under it. It does not name the restart, so it is asked again on the ordinary
  * waits, and the next answer (the refusal above, or the closed socket) says.
+ * All are checks the core makes before it dispatches the turn; one that had
+ * already stored the message answers the same key with how that stands. The
+ * core's code for them is the step's (INVALID_REQUEST while it reads the
+ * attachments, UNAVAILABLE after), so either counts.
  */
-const ADMISSION_ENDED_TEXT = /\bChat input actor admission ended\b/i;
+const ADMISSION_ENDED_TEXT = /\bChat input actor admission ended\b|\bChat admission ended or was cancelled; submit a new turn\b|\bChat source preparation custody ended\b|\bPending input ownership ended; submit a new turn to continue\b|\bgateway root work continuation is no longer active\b|\bChat input is being admitted; retry the same request\b/i;
 
 function isAdmissionEndedRefusal(err: unknown): boolean {
-  return refusalLinks(err).some((link) => link.code === "UNAVAILABLE" && ADMISSION_ENDED_TEXT.test(link.message ?? ""));
+  return refusalLinks(err).some((link) => (link.code === "UNAVAILABLE" || link.code === "INVALID_REQUEST") && ADMISSION_ENDED_TEXT.test(link.message ?? ""));
 }
 
 /**

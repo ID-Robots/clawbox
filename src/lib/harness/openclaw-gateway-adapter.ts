@@ -1,5 +1,6 @@
 import { uuid } from "@/lib/chat-history-cache";
 import { chatFailureNote, type ChatFailureWords } from "@/lib/chat-error-text";
+import { gatewayFrameError } from "@/lib/chat-gateway-starting";
 import { userTabKeyFor } from "@/lib/chat-scope";
 import { isChatTabKey } from "@/lib/chat-tabs";
 import { isSentinel, isInterSessionEnvelope } from "@/lib/chat-sentinels";
@@ -571,7 +572,11 @@ export class OpenClawGatewayAdapter implements HarnessAdapter {
     // the turn is on the gateway, and `abortTurn` is what calls it back.
     if (req.signal?.aborted) throw new HarnessError("aborted", "Stopped.");
     // A new turn is "started"; a key the gateway has seen answers with how it stands.
-    const status = (ack as { status?: unknown } | null | undefined)?.status;
+    const { status, summary, stopReason } = (ack ?? {}) as { status?: unknown; summary?: unknown; stopReason?: unknown };
+    // Cancelled by a restart before it started, which the core answers as a success.
+    if (summary === "aborted" && stopReason === "restart") {
+      throw gatewayError(gatewayFrameError({ code: "UNAVAILABLE", message: "chat.send unavailable during gateway restart" }));
+    }
     return { text: "", acknowledgedOnly: true, ...(typeof status === "string" && status !== "started" ? { alreadyTaken: true } : {}) };
   }
 

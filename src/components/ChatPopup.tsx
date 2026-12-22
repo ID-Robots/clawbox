@@ -3634,6 +3634,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             if (state === 'aborted' && typeof payload.runId === 'string') restartedRunsRef.current.add(payload.runId)
             if (startingWaitsRef.current.has(sk) && (payload.runId === runIdRef.current || payload.runId === tabStashRef.current.get(sk)?.runId)) return
           }
+          // Nor does the error of a turn that already ended here with the restart's line.
+          if (state === 'error' && sk === sessionKeyRef.current && payload.runId !== runIdRef.current && restartedRunsRef.current.has(String(payload.runId))) return
           // Every run's frames, shown or not: the gateway sends this socket only
           // what it added since the last frame, so one skipped while another
           // tab was open would leave a gap once this one is back.
@@ -6807,7 +6809,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // The box took it and the restart cancelled it, or it is a command whose
       // answer the restart cut off: it may have run, so it is not sent again.
       if (isInputCancelledRefusal(err)) restartedRunsRef.current.add(idempotencyKey)
-      const interrupted = restartedRunsRef.current.has(idempotencyKey) && (isInputCancelledRefusal(err) || isConnectionLost(err))
+      // Nor is any other answer to a send a restart is known to have cut.
+      const interrupted = restartedRunsRef.current.has(idempotencyKey) && !(err instanceof UndeliveredSendError)
       const failure = err instanceof HarnessError && err.code === 'aborted'
         ? undefined
         : unacknowledged
@@ -6923,7 +6926,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     if (result.acknowledgedOnly) {
       // Sent again after a restart, and the box already had it: it runs nothing
       // new, so the transcript says how the turn stands.
-      if (result.alreadyTaken && sessionKeyRef.current === keyAtSend) void loadHistory({ restore: true })
+      // It runs now: whatever the restart cut was an earlier try.
+      if (!result.alreadyTaken) restartedRunsRef.current.delete(idempotencyKey)
+      else if (sessionKeyRef.current === keyAtSend) void loadHistory({ restore: true })
       return
     }
     // What the conversation this turn belongs to is held to now. Noted for the

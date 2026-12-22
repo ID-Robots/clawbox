@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { OpenClawGatewayAdapter, type GatewayLink } from "@/lib/harness/openclaw-gateway-adapter";
+import { isGatewayRestartingRefusal } from "@/lib/chat-gateway-starting";
 import type { HarnessCapabilities } from "@/lib/harness/transport";
 
 /**
@@ -40,6 +41,17 @@ describe("OpenClawGatewayAdapter.sendTurn session", () => {
     const turn = { text: "hello", attachments: [], idempotencyKey: "k3" };
     expect((await adapter.sendTurn(turn)).alreadyTaken).toBeUndefined();
     l.request.mockResolvedValue({ runId: "k3", status: "ok" });
+    expect((await adapter.sendTurn(turn)).alreadyTaken).toBe(true);
+  });
+
+  it("takes a success the restart aborted for the refusal it is (TASK-3836)", async () => {
+    const l = link("agent:main:main");
+    const adapter = new OpenClawGatewayAdapter({} as HarnessCapabilities, l);
+    const turn = { text: "hello", attachments: [], idempotencyKey: "k4" };
+    l.request.mockResolvedValue({ runId: "k4", status: "timeout", summary: "aborted", stopReason: "restart", endedAt: 1 });
+    await expect(adapter.sendTurn(turn)).rejects.toSatisfy(isGatewayRestartingRefusal);
+    // Stopped by a person: not a restart's to send again.
+    l.request.mockResolvedValue({ runId: "k4", status: "timeout", summary: "aborted", stopReason: "stop", endedAt: 1 });
     expect((await adapter.sendTurn(turn)).alreadyTaken).toBe(true);
   });
 });

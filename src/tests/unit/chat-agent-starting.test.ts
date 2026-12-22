@@ -276,6 +276,25 @@ describe("retryWhileAgentStarting, a send refused by a gateway going down", () =
     expect(sleep).not.toHaveBeenCalled();
   });
 
+  // Every sentence the pinned core can answer a chat.send with once its admission is closing.
+  it.each([
+    ["GatewayDrainingError: Gateway is restarting. Please try again shortly.", true],
+    ["GatewayDrainingError: Gateway is shutting down. Please try again once it is back online.", true],
+    ["AbortError: agent run aborted for restart", true],
+    ["Error: Chat admission ended or was cancelled; submit a new turn.", false],
+    ["Error: Chat source preparation custody ended", false],
+    ["Error: Pending input ownership ended; submit a new turn to continue", false],
+    ["GatewayDrainingError: gateway root work continuation is no longer active", false],
+    ["Chat input is being admitted; retry the same request.", false],
+  ])("%s: asked again", async (message, namesRestart) => {
+    const reconnected = vi.fn(async () => {});
+    const sleep = vi.fn(async () => {});
+    const attempt = vi.fn().mockRejectedValueOnce(wrapped(gatewayFrameError({ code: "UNAVAILABLE", message }))).mockResolvedValue("ok");
+    await expect(retryWhileAgentStarting(attempt, { sleep, reconnected })).resolves.toBe("ok");
+    expect(reconnected).toHaveBeenCalledTimes(namesRestart ? 1 : 0);
+    expect(sleep).toHaveBeenCalledTimes(namesRestart ? 0 : 1);
+  });
+
   it("asks a send whose socket closed again only where that is safe", async () => {
     const reconnected = vi.fn(async () => {});
     const attempt = vi.fn().mockRejectedValueOnce(lost()).mockResolvedValue("ok");
