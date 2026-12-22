@@ -33,4 +33,13 @@ describe("OpenClawGatewayAdapter.sendTurn session", () => {
     await adapter.sendTurn({ text: "hello", attachments: [], idempotencyKey: "k2" });
     expect(l.request).toHaveBeenCalledWith("chat.send", expect.objectContaining({ sessionKey: "agent:main:main" }));
   });
+
+  it("says when the gateway already held the turn and started none (TASK-3836)", async () => {
+    const l = link("agent:main:main");
+    const adapter = new OpenClawGatewayAdapter({} as HarnessCapabilities, l);
+    const turn = { text: "hello", attachments: [], idempotencyKey: "k3" };
+    expect((await adapter.sendTurn(turn)).alreadyTaken).toBeUndefined();
+    l.request.mockResolvedValue({ runId: "k3", status: "ok" });
+    expect((await adapter.sendTurn(turn)).alreadyTaken).toBe(true);
+  });
 });

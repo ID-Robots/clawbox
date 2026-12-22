@@ -2598,8 +2598,6 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     text: string
     attachments: ChatAttachment[]
     idempotencyKey: string
-    /** The conversation it was typed in; '' before the first hello has named one. */
-    sessionKey: string
   }>>([])
   // Everything that grows the transcript — the streaming reply, a new
   // message, a queued send, pills, cards, pictures that load late — followed
@@ -3279,8 +3277,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               return next
             })
             // Not a tab whose message waits for this very hello: its turn is still to come.
-            busyKeysRef.current = new Set([...busyKeysRef.current].filter(k => k !== boundKey
-              && (startingWaitsRef.current.has(k) || pendingSendsRef.current.some(q => q.sessionKey === k))))
+            busyKeysRef.current = new Set([...busyKeysRef.current].filter(k => k !== boundKey && startingWaitsRef.current.has(k)))
             setBusyKeys(new Set(busyKeysRef.current))
           }
           // Ask the gateway to push every append to this session's transcript.
@@ -4564,7 +4561,6 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // A send still waiting for a starting gateway belongs to the conversation
     // being cleared: it must not land in the fresh one.
     startingWaitsRef.current.get(key)?.abort()
-    pendingSendsRef.current = pendingSendsRef.current.filter(q => q.sessionKey !== key)
     await adapter.resetSession()
     // The next turn opens a fresh session on whatever the header names.
     noteConversationModel(key)
@@ -4842,7 +4838,6 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // Likewise a send of THIS tab still waiting for a starting gateway: it
     // must not reach the conversation this close is about to delete.
     startingWaitsRef.current.get(key)?.abort()
-    pendingSendsRef.current = pendingSendsRef.current.filter(q => q.sessionKey !== key)
     const dispose = async () => {
       // switchSession marks the key busy on the way out when its run is
       // live; the tab is gone now, so the mark must go too.
@@ -6659,13 +6654,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
      * painting, the same Stop, the same endings.
      */
     attach = false,
+  ) => {
     // The conversation this turn belongs to. A harness that answers on this
     // promise rather than on a keyed event stream needs it remembered: the
     // owner may be in another tab by the time the reply lands, and painting
-    // it there would put one conversation inside another. Given for a message
-    // held for the hello: the owner may have changed tabs since typing it.
-    keyAtSend = sessionKeyRef.current,
-  ) => {
+    // it there would put one conversation inside another.
+    const keyAtSend = sessionKeyRef.current
     if (!attach) {
       // Tell the box this is where the owner is now, so the phone (or the
       // desktop) they pick up next opens this conversation (TASK-1364). Best
@@ -7084,7 +7078,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // no socket is never "not connected yet", so parking its turns would hold
     // them forever waiting for a status change that has already happened.
     if (caps.hasLiveConnection && status !== 'connected') {
-      pendingSendsRef.current.push({ text, attachments: sendAttachments, idempotencyKey, sessionKey: sessionKeyRef.current })
+      pendingSendsRef.current.push({ text, attachments: sendAttachments, idempotencyKey })
       return
     }
     void dispatchTurn(text, sendAttachments, idempotencyKey)
@@ -7386,7 +7380,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       pendingSendsRef.current = []
       void (async () => {
         for (const q of queue) {
-          await dispatchTurn(q.text, q.attachments, q.idempotencyKey, false, q.sessionKey || undefined)
+          await dispatchTurn(q.text, q.attachments, q.idempotencyKey)
         }
       })()
     } else if (status === 'error') {
@@ -9518,8 +9512,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               ? <TurnClock startedAt={turnStartedAt} />
               : longChat.shorteningSince > 0 && <TurnClock startedAt={longChat.shorteningSince} />}
           >
-            {/* The line is down: nothing here is working on the message yet. */}
-            {sending && status === 'connecting' ? t("chat.connectingPlaceholder")
+            {/* The line is down: nothing here is working on the message yet.
+                One a restart refused keeps the words it is waiting under. */}
+            {sending && status === 'connecting' && turnStatus !== t('chat.startingUp') ? t("chat.connectingPlaceholder")
               : (!sending && longChat.shorteningSince > 0) || longChat.phase === 'shortening'
               ? tr('localModels.chatCompacting', localModelsEn['localModels.chatCompacting'])
               // Ahead of the harness's own words: Hermes says "Thinking…" from

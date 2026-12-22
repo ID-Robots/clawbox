@@ -247,11 +247,14 @@ const RECONNECT_WAIT_MS = 10 * 60_000;
 /** The sends waiting for the next hello, in either chat. */
 export class ReconnectWaits {
   private readonly waiting = new Set<(err?: Error) => void>();
+  /** Given up since the last hello: a send that only now learns its socket went must not wait for nothing. */
+  private lost: Error | undefined;
 
   /** Resolves on the next hello; rejects when `signal` fires or the chat gives the gateway up. */
   next(signal?: AbortSignal): Promise<void> {
     return new Promise((resolve, reject) => {
       if (signal?.aborted) { reject(abortError()); return; }
+      if (this.lost) { reject(this.lost); return; }
       const settle = (err?: Error) => {
         clearTimeout(timer);
         this.waiting.delete(settle);
@@ -266,6 +269,7 @@ export class ReconnectWaits {
   }
 
   settle(err?: Error): void {
+    this.lost = err;
     for (const settle of [...this.waiting]) settle(err);
   }
 }
