@@ -23,7 +23,7 @@ export interface SuggestionTurn {
   text: string;
 }
 
-/** The preference that switches the feature off (`0`, `false`); absent is on. */
+/** The one switch of the feature, for the whole box: `1`, `true` or `on`. Anything else, and no value, is off. */
 export const REPLY_SUGGESTIONS_PREF = "ui_chat_suggestions";
 
 export const MAX_SUGGESTIONS = 3;

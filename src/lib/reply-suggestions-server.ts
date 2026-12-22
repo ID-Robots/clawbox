@@ -10,7 +10,10 @@
  *             scripts/openclaw-plugins/clawbox-reply-suggestions
  *   Hermes    the dashboard's `llm.oneshot`
  *
- * — on the account that harness already uses. Every failure is an empty list:
+ * — on the account that harness already uses. On Hermes that call runs on
+ * ClawBox AI, so it is made only for a chat ClawBox AI answers: with the
+ * owner's own key the conversation would go to a service they did not choose
+ * for it. Every failure is an empty list:
  * a chat without suggestions is an ordinary chat. Nothing is asked of a model
  * on the box: it serves the owner's chat from the same slots, and the next
  * answer would wait for this one.
@@ -24,9 +27,9 @@ import type { Harness } from "@/lib/harness";
 import { extractText } from "@/lib/harness/openclaw-gateway-adapter";
 import { hasLiveTurn } from "@/lib/harness/hermes-live-turn";
 import { readTranscript } from "@/lib/harness/transcript-store";
+import { CLAWAI_PROVIDER } from "@/lib/hermes-clawai";
 import { hermesConfigGet } from "@/lib/hermes-config-cache";
 import { dashboardRpc } from "@/lib/hermes-dashboard-rpc";
-import { HERMES_LOCAL_PROVIDER } from "@/lib/hermes-local-ai";
 import { readConfig } from "@/lib/openclaw-config";
 import { openclawDefaultAgentId } from "@/lib/openclaw-default-agent";
 import { gatewayWsCall, gatewayWsSessionCall } from "@/lib/openclaw-gateway-ws";
@@ -64,10 +67,29 @@ interface FinishedAnswer {
 
 export async function replySuggestionsEnabled(): Promise<boolean> {
   const stored = await config.get(`pref:${REPLY_SUGGESTIONS_PREF}`);
-  return !["0", "false", "off"].includes(String(stored ?? "").toLowerCase());
+  return ["1", "true", "on"].includes(String(stored ?? "").toLowerCase());
 }
 
-const isLocalProvider = (provider: string) => provider === HERMES_LOCAL_PROVIDER || isLocalAiModelRef(`${provider}/model`);
+/** Whether the box's chat is on an account the call may use: any cloud one on OpenClaw, ClawBox AI on Hermes. */
+async function accountMaySuggest(harness: Harness): Promise<boolean> {
+  if (harness === "hermes") return (await hermesConfigGet("model.provider")) === CLAWAI_PROVIDER;
+  const model = (await readConfig()).agents?.defaults?.model;
+  const primary = typeof model === "string" ? model : model?.primary;
+  return !!primary && !isLocalAiModelRef(primary);
+}
+
+/** The same for one answer, by the provider that wrote it. One Hermes did not name could be the owner's own key: no. */
+const answerMaySuggest = (harness: Harness, provider: string) =>
+  (harness === "hermes" ? provider === CLAWAI_PROVIDER : !isLocalAiModelRef(`${provider}/model`));
+
+/** Whether a chat on this box can have suggestions at all: what the page asks before it keeps room for them. */
+export async function replySuggestionsOffered(harness: Harness): Promise<boolean> {
+  try {
+    return (await replySuggestionsEnabled()) && !(await cloudAiLockOn()) && (await accountMaySuggest(harness));
+  } catch {
+    return false;
+  }
+}
 
 async function newestOpenClawAnswer(sessionKey: string | null): Promise<FinishedAnswer | null> {
   const read = await gatewayWsSessionCall("chat.history", sessionKey, { limit: READ_MESSAGES, toolResultMaxChars: 1 }, { timeoutMs: READ_TIMEOUT_MS });
@@ -102,11 +124,9 @@ async function newestHermesAnswer(key: string): Promise<FinishedAnswer | null> {
   };
 }
 
-/** One model call, or null: there is no cloud model this chat may use, or the harness did not answer. */
+/** One model call, or null: the harness did not answer. */
 async function askModel(harness: Harness, input: string, signal: AbortSignal): Promise<string | null> {
   if (harness === "hermes") {
-    const provider = await hermesConfigGet("model.provider");
-    if (!provider || isLocalProvider(provider)) return null;
     const answer = await dashboardRpc(
       "llm.oneshot",
       { instructions: SUGGESTION_INSTRUCTIONS, input, max_tokens: 1_000 },
@@ -115,9 +135,6 @@ async function askModel(harness: Harness, input: string, signal: AbortSignal): P
     const text = (answer as { text?: unknown } | null)?.text;
     return typeof text === "string" ? text : null;
   }
-  const model = (await readConfig()).agents?.defaults?.model;
-  const primary = typeof model === "string" ? model : model?.primary;
-  if (!primary || isLocalAiModelRef(primary)) return null;
   const answer = await gatewayWsCall(
     "clawbox.replySuggestions",
     { instructions: SUGGESTION_INSTRUCTIONS, input, timeoutMs: SUGGESTION_TIMEOUT_MS },
@@ -153,7 +170,7 @@ export async function replySuggestionsFor(
   signal: AbortSignal,
 ): Promise<ReplySuggestion[]> {
   try {
-    if (!(await replySuggestionsEnabled()) || (await cloudAiLockOn())) return [];
+    if (!(await replySuggestionsOffered(harness))) return [];
     const key = sessionKey ?? (principal.isOwner && harness === "openclaw" ? null : mainChatKeyFor(principal, harness === "hermes" ? "desktop" : "main"));
     // The gateway call runs on the default agent's account, so it answers for that agent's chats only.
     if (harness === "openclaw" && key !== null && agentIdOfKey(key) !== (await openclawDefaultAgentId())) return [];
@@ -164,7 +181,7 @@ export async function replySuggestionsFor(
       await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
       answer = await newest();
     }
-    if (!answer?.id || isLocalProvider(answer.provider) || signal.aborted) return [];
+    if (!answer?.id || !answerMaySuggest(harness, answer.provider) || signal.aborted) return [];
     const input = suggestionInput(answer.turns);
     if (!input) return [];
 

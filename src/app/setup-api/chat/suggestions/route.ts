@@ -3,10 +3,21 @@ import { getActiveHarness } from "@/lib/harness";
 import { mayUseChatKey } from "@/lib/chat-scope";
 import { transcriptKeyIsSafe } from "@/lib/harness/transcript-key";
 import { personSession } from "@/lib/owner-session";
-import { replySuggestionsFor } from "@/lib/reply-suggestions-server";
+import { replySuggestionsFor, replySuggestionsOffered } from "@/lib/reply-suggestions-server";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
 export const dynamic = "force-dynamic";
+
+const NO_STORE = { "Cache-Control": "private, no-store" };
+
+// GET /setup-api/chat/suggestions → { enabled: boolean }
+//
+// Whether a chat on this box can have suggestions: switched on, and on an
+// account the call may use. With `false` the page asks nothing and keeps no room.
+export async function GET(request: Request) {
+  if (!(await personSession(request))) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  return NextResponse.json({ enabled: await replySuggestionsOffered(await getActiveHarness()) }, { headers: NO_STORE });
+}
 
 // POST /setup-api/chat/suggestions { sessionKey?: string } → { suggestions: ReplySuggestion[] }
 //
@@ -33,5 +44,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "That conversation belongs to someone else on this ClawBox.", code: "not_your_chat" }, { status: 403 });
   }
   const suggestions = await replySuggestionsFor(harness, principal, sessionKey, request.signal);
-  return NextResponse.json({ suggestions }, { headers: { "Cache-Control": "private, no-store" } });
+  return NextResponse.json({ suggestions }, { headers: NO_STORE });
 }

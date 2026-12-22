@@ -1,7 +1,7 @@
 'use client'
 
 import { useTr } from '@/lib/i18n-floor'
-import type { ReplySuggestion } from '@/lib/chat-reply-suggestions'
+import { saysMoreThanLabel, type ReplySuggestion } from '@/lib/chat-reply-suggestions'
 
 /**
  * The end of a conversation that is offered replies (TASK-3847).
@@ -12,7 +12,8 @@ import type { ReplySuggestion } from '@/lib/chat-reply-suggestions'
  *
  * A reply has the owner's own shape, unfilled, on the owner's side: words not
  * said yet. The bubble says them at once; the pencil puts them in the composer
- * to be changed first. Neither does anything but write to the assistant.
+ * to be changed first. Neither does anything but write to the assistant. What
+ * is sent is always there to be read: under the label, when it says more.
  */
 export function ChatNextReplies({ enabled, suggestions, onSend, onEdit, children }: {
   /** The chat has a source. Without one this adds nothing to the page. */
@@ -34,7 +35,10 @@ export function ChatNextReplies({ enabled, suggestions, onSend, onEdit, children
         <div className="chat-replies" role="group" aria-label={label} data-testid="chat-replies">
           {suggestions.map((s) => (
             <div key={s.send} className="chat-reply">
-              <button type="button" className="chat-reply-send" data-testid="chat-reply-send" title={s.send} onClick={(e) => onSend(s, e.detail === 0)}>{s.label}</button>
+              <button type="button" className="chat-reply-send" data-testid="chat-reply-send" onClick={(e) => onSend(s, e.detail === 0)}>
+                <span className="chat-reply-label">{s.label}</span>
+                {saysMoreThanLabel(s) && <> <span className="chat-reply-full">{s.send}</span></>}
+              </button>
               <button
                 type="button"
                 className="chat-reply-edit"

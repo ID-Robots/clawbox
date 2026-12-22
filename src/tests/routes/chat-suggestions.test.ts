@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const box = vi.hoisted(() => ({
   person: null as { username: string; isOwner: boolean } | null,
   harness: "openclaw" as "openclaw" | "hermes",
-  pref: undefined as unknown,
+  pref: 1 as unknown,
   locked: false,
   primary: "deepseek/deepseek-v4-flash",
   hermesProvider: "clawai",
@@ -28,7 +28,7 @@ vi.mock("@/lib/feature-engine", () => ({ cloudAiLockOn: async () => box.locked }
 vi.mock("@/lib/harness/hermes-live-turn", () => ({ hasLiveTurn: () => box.live }));
 vi.mock("@/lib/harness/transcript-store", () => ({ readTranscript: async (_n: number, key: string) => { box.read(key); return box.transcript; } }));
 vi.mock("@/lib/hermes-config-cache", () => ({ hermesConfigGet: async () => box.hermesProvider }));
-vi.mock("@/lib/hermes-local-ai", () => ({ HERMES_LOCAL_PROVIDER: "clawlocal" }));
+vi.mock("@/lib/hermes-clawai", () => ({ CLAWAI_PROVIDER: "clawai" }));
 vi.mock("@/lib/hermes-dashboard-rpc", () => ({ dashboardRpc: box.hermes }));
 vi.mock("@/lib/openclaw-config", () => ({ readConfig: async () => ({ agents: { defaults: { model: { primary: box.primary } } } }) }));
 vi.mock("@/lib/openclaw-default-agent", () => ({ openclawDefaultAgentId: async () => "main" }));
@@ -54,10 +54,16 @@ async function ask(body: unknown = {}, signal?: AbortSignal) {
   return { status: res.status, body: await res.json() };
 }
 
+/** What the page is told before it asks anything. */
+async function offered(): Promise<unknown> {
+  const { GET } = await import("@/app/setup-api/chat/suggestions/route");
+  return ((await (await GET(new Request("http://localhost/setup-api/chat/suggestions"))).json()) as { enabled?: unknown }).enabled;
+}
+
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
-  Object.assign(box, { person: OWNER, harness: "openclaw", pref: undefined, locked: false, primary: "deepseek/deepseek-v4-flash", hermesProvider: "clawai", history: answer(), live: false });
+  Object.assign(box, { person: OWNER, harness: "openclaw", pref: 1, locked: false, primary: "deepseek/deepseek-v4-flash", hermesProvider: "clawai", history: answer(), live: false });
   box.transcript = [
     { role: "user", text: "Plan my launch", timestamp: 1 },
     { role: "assistant", text: "Here is the plan. Shall I draft it?", timestamp: 2, provider: "clawai", turnId: "t1" },
@@ -70,6 +76,7 @@ describe("who may ask, and about which chat", () => {
   it("needs a signed-in person, not the agent's bearer", async () => {
     box.person = null;
     expect((await ask()).status).toBe(401);
+    expect(await offered()).toBeUndefined();
     expect(box.model).not.toHaveBeenCalled();
   });
 
@@ -133,8 +140,9 @@ describe("no call at all", () => {
     expect(box.hermes).not.toHaveBeenCalled();
   };
 
-  it("when switched off, or under the local-only lock", async () => {
-    for (const off of [0, "0", false]) { box.pref = off; await none(); }
+  it("unless it is switched on, and never under the local-only lock", async () => {
+    for (const off of [undefined, null, "", 0, "0", false, "off", "maybe"]) { box.pref = off; await none(); }
+    for (const on of [1, "1", true, "true", "on"]) { box.pref = on; expect(await offered(), String(on)).toBe(true); }
     box.pref = 1;
     box.locked = true;
     await none();
@@ -150,6 +158,21 @@ describe("no call at all", () => {
     box.hermesProvider = "clawlocal";
     await none();
     box.hermesProvider = ""; // could not be read
+    await none();
+  });
+
+  it("on Hermes with the owner's own key: the conversation would go through ClawBox AI", async () => {
+    box.harness = "hermes";
+    for (const own of ["anthropic", "openrouter", "deepseek", "custom"]) {
+      box.hermesProvider = own;
+      expect(await offered()).toBe(false);
+      await none();
+    }
+    // Set to ClawBox AI since, but this answer came from the own key, or Hermes did not say from where.
+    box.hermesProvider = "clawai";
+    box.transcript[1] = { ...box.transcript[1], provider: "anthropic" };
+    await none();
+    box.transcript[1] = { ...box.transcript[1], provider: undefined };
     await none();
   });
 

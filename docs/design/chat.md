@@ -43,7 +43,7 @@ Long work has cards of its own: task progress is pinned over the composer with o
 
 ## Suggested replies
 
-Up to three things the owner may well say next, under the newest finished answer (TASK-3847). They have the owner's own shape on the owner's side, outlined and not filled: words not said yet. A press says the whole message at once and it stands in the conversation like any other. The pencil beside it puts the same message in the composer to be changed first; it is a button and not a long press, so it is there on a phone and for a keyboard.
+Up to three things the owner may well say next, under the newest finished answer (TASK-3847). They have the owner's own shape on the owner's side, outlined and not filled: words not said yet. When the message says more than its label, all of it stands under the label, so nothing is sent that was not there to be read. A press says the whole message at once and it stands in the conversation like any other. The pencil beside it puts the same message in the composer to be changed first; it is a button and not a long press, so it is there on a phone and for a keyboard.
 
 They only ever write to the assistant. They run, approve, buy, send and delete nothing, a message that begins with "/" is not offered at all, and every approval stays where it was. Whatever waits for a decision comes first: while an approval, a question, a mail draft or a failure is on screen they are put aside, as they are while a turn runs or the composer holds words. After the owner's next message, from any device, they are gone.
 

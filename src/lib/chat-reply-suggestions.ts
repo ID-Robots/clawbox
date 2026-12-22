@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { ChatMessage } from "@/lib/chat-history-cache";
 
 /**
@@ -23,10 +23,15 @@ export interface ReplySuggestionEvent {
   suggestions: unknown;
 }
 
-/** Where they come from. MUST keep one identity for the chat's life, like the harness wiring. */
+/** Where they come from: handed over, asked for, or both. MUST keep one identity for the chat's life, like the harness wiring. */
 export interface ReplySuggestionSource {
-  subscribe: (listener: (event: ReplySuggestionEvent) => void) => () => void;
+  subscribe?: (listener: (event: ReplySuggestionEvent) => void) => () => void;
+  /** Asked once per finished answer. `signal` aborts as soon as nobody wants them any more. */
+  ask?: (sessionKey: string, signal: AbortSignal) => Promise<unknown>;
 }
+
+/** A turn of `sessionKey` that has just ended in an answer. A new object for each one. */
+export interface FinishedTurn { sessionKey: string }
 
 export const MAX_REPLY_SUGGESTIONS = 3;
 export const MAX_REPLY_LABEL_CHARS = 80;
@@ -74,6 +79,18 @@ export function newestAnswer(messages: readonly Line[]): string | null {
   return `${messages[asked]?.text ?? ""}\u0000${answer.text}`;
 }
 
+/** Does the message say more than its label? Then the owner is shown all of it before it is theirs. */
+export function saysMoreThanLabel({ label, send }: ReplySuggestion): boolean {
+  const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? text;
+  return words(label) !== words(send);
+}
+
+const pageVisible = () => document.visibilityState === "visible";
+function onPageVisibility(changed: () => void): () => void {
+  document.addEventListener("visibilitychange", changed);
+  return () => document.removeEventListener("visibilitychange", changed);
+}
+
 interface Offer { answer: string; suggestions: ReplySuggestion[] }
 const NONE: ReplySuggestion[] = [];
 
@@ -84,13 +101,17 @@ const NONE: ReplySuggestion[] = [];
  * it, sent here or on another device, ends them for good; `aside` only hides
  * them (a decision waits, the composer has words) and they come back after it.
  */
-export function useReplySuggestions({ source, chat, sessionKey, messages, busy, aside }: {
+export function useReplySuggestions({ source, chat, sessionKey, messages, finished, open = true, busy, aside }: {
   source: ReplySuggestionSource | undefined;
   /** The conversation on screen, as rendered: each keeps its own replies through a tab switch. */
   chat: string;
   /** The same conversation's session key, as the source names it. */
   sessionKey: RefObject<string>;
   messages: readonly Line[];
+  /** The turn that ended last, when it ended in an answer: what a source is asked about. */
+  finished: FinishedTurn | null;
+  /** The chat is open. Closing it takes back what was asked. */
+  open?: boolean;
   /** A turn runs, or waits its go: replies that arrive now are for an answer already behind. */
   busy: boolean;
   aside: boolean;
@@ -107,12 +128,44 @@ export function useReplySuggestions({ source, chat, sessionKey, messages, busy, 
 
   const now = useRef({ chat, answer, busy });
   useEffect(() => { now.current = { chat, answer, busy }; }, [chat, answer, busy]);
-  useEffect(() => source?.subscribe((event) => {
+  useEffect(() => source?.subscribe?.((event) => {
     const { chat: shown, answer: newest, busy: working } = now.current;
     if (event.sessionKey !== sessionKey.current || newest === null || working) return;
     const suggestions = readReplySuggestions(event.suggestions);
     setOffers((prev) => (suggestions.length ? new Map(prev).set(shown, { answer: newest, suggestions }) : without(prev, shown)));
   }), [source, sessionKey]);
+
+  // What is being asked for. Anything that ends the answer it is about, or
+  // takes that answer off the screen, ends the request too.
+  const request = useRef<{ chat: string; answer: string; cancel: AbortController } | null>(null);
+  useEffect(() => {
+    const asked = request.current;
+    if (!asked || (source && open && !busy && asked.chat === chat && asked.answer === answer)) return;
+    asked.cancel.abort();
+    request.current = null;
+  }, [source, open, busy, chat, answer]);
+  useEffect(() => () => request.current?.cancel.abort(), []);
+
+  const visible = useSyncExternalStore(onPageVisibility, pageVisible, () => false);
+  const answered = useRef<{ turn: FinishedTurn | null; answer: string | null }>({ turn: null, answer: null });
+  // The answer to a command is the harness's own output, not a conversation.
+  const command = !!source?.ask && messages.findLast((m) => m.role === "user")?.text.startsWith("/");
+  useEffect(() => {
+    // A new turn: the same words again are a new answer.
+    if (busy) answered.current.answer = null;
+    // Not seen yet, or the next message is already on its way: later, or never.
+    if (!source?.ask || !finished || finished === answered.current.turn || busy || !open || !visible) return;
+    answered.current.turn = finished;
+    // One answer can end twice: its spoken half is a message of its own.
+    if (answer === null || answer === answered.current.answer || command || finished.sessionKey !== sessionKey.current) return;
+    answered.current.answer = answer;
+    const cancel = new AbortController();
+    request.current = { chat, answer, cancel };
+    source.ask(finished.sessionKey, cancel.signal).then((value) => {
+      const suggestions = readReplySuggestions(value);
+      if (!cancel.signal.aborted && suggestions.length > 0) setOffers((prev) => new Map(prev).set(chat, { answer, suggestions }));
+    }).catch(() => { /* none, then: a chat without suggestions is an ordinary chat */ });
+  }, [source, finished, chat, sessionKey, answer, command, busy, open, visible]);
 
   const shown = offer && !stale && !busy && !aside && offer.answer === answer ? offer.suggestions : NONE;
   const taken = useRef<ReplySuggestion[] | null>(null);

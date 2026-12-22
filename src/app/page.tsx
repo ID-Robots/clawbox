@@ -23,6 +23,8 @@ import { commandRunnable } from "@/lib/chat-markdown";
 import { createDesktopStateSaver, loadDesktopState, type DesktopStateSaver } from "@/lib/desktop-state-client";
 import { endTerminalSession } from "@/lib/terminal-sessions";
 import { purgeLegacyChatCaches } from "@/lib/chat-history-cache";
+import type { ReplySuggestionSource } from "@/lib/chat-reply-suggestions";
+import { useBoxReplySuggestions } from "@/lib/box-reply-suggestions";
 import ChromeShelf from "@/components/ChromeShelf";
 import ChromeLauncher from "@/components/ChromeLauncher";
 import ChromeWindow, { type WindowMode, type WindowRect } from "@/components/ChromeWindow";
@@ -814,11 +816,12 @@ interface ChatTabWindowEntry {
  * the session once, the way DesktopWindow is, so a desktop render does not
  * re-render every conversation on screen.
  */
-const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, terminal, onOpenSettingsSection, onRaise, onClose, rightInset, leftInset }: {
+const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, terminal, replySuggestions, onOpenSettingsSection, onRaise, onClose, rightInset, leftInset }: {
   entry: ChatTabWindowEntry;
   chatUser: string | null;
   orgMember: boolean;
   terminal: boolean;
+  replySuggestions: ReplySuggestionSource | undefined;
   onOpenSettingsSection: (section: "ai" | "localAi") => void;
   onRaise: (session: string) => void;
   onClose: (session: string) => void;
@@ -837,6 +840,7 @@ const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, 
       chatUser={chatUser}
       orgMember={orgMember}
       terminal={terminal}
+      replySuggestions={replySuggestions}
       onOpenSettingsSection={onOpenSettingsSection}
       floatingZIndex={entry.zIndex}
       windowSession={session}
@@ -1697,6 +1701,7 @@ function ChromeDesktopInner() {
   // is, so a press inside a window that is already on top does not spin the
   // counter and re-render the desktop.
   const [chatWindows, setChatWindows] = useState<ChatTabWindowEntry[]>([]);
+  const replySuggestions = useBoxReplySuggestions(chatOpen || chatWindows.length > 0);
   const chatWindowsRef = useRef<ChatTabWindowEntry[]>([]);
   const raiseChatWindow = useCallback((session: string) => {
     const next = nextZIndexRef.current;
@@ -5023,6 +5028,7 @@ function ChromeDesktopInner() {
           chatUser={chatUser}
           orgMember={orgMember}
           terminal={terminalAvailable}
+          replySuggestions={replySuggestions}
           onOpenSettingsSection={openSettingsSection}
           onPanelModeChange={handleChatPanelModeChange}
           initialPanelWidth={chatPanelWidth}
@@ -5046,6 +5052,7 @@ function ChromeDesktopInner() {
           chatUser={chatUser}
           orgMember={orgMember}
           terminal={terminalAvailable}
+          replySuggestions={replySuggestions}
           onOpenSettingsSection={openSettingsSection}
           onRaise={raiseChatWindow}
           onClose={closeChatWindow}

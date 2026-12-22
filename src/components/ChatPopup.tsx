@@ -122,7 +122,7 @@ import { HarnessError, type HarnessStatus, type TurnEvent, type TurnResult, type
 import { splitMediaDirectives, mediaUrl, isImageMedia, boundedAudio } from '@/lib/chat-media'
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
 import { ChatNextReplies } from '@/components/ChatReplySuggestions'
-import { useReplySuggestions, type ReplySuggestion, type ReplySuggestionSource } from '@/lib/chat-reply-suggestions'
+import { useReplySuggestions, type FinishedTurn, type ReplySuggestion, type ReplySuggestionSource } from '@/lib/chat-reply-suggestions'
 import { useDraftWaiting } from '@/lib/chat-email-draft'
 import { samePlainData } from '@/lib/same-plain-data'
 import { RecordingClock, SpeakingReplyLabel, TurnClock } from '@/components/ChatStatusClocks'
@@ -1268,6 +1268,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // frame of a run it sends only the characters added (lib/chat-stream-message).
   const liveStreamRef = useRef(createChatStreamCursor())
   const [sending, setSending] = useState(false)
+  const [finishedTurn, setFinishedTurn] = useState<FinishedTurn | null>(null)
   // Queued while a run is in flight; drained one at a time on `final`.
   const [queuedSends, setQueuedSends] = useState<QueuedSend[]>([])
   // Synchronous mirrors of `sending` and the queue. A send handler can run in
@@ -3785,6 +3786,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             clearToolCalls()
             runIdRef.current = null
             sendingRef.current = false; setSending(false)
+            if (!isAckOnly && !isInterSessionEnvelope(raw, msg)) setFinishedTurn({ sessionKey: sk })
             // The turn is over on this harness too, so mail it queued is now
             // waiting and gets its one card.
             void settleEmailDraftsRef.current()
@@ -7006,6 +7008,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // where the batch card appears.
     void settleEmailDrafts()
     runIdRef.current = null
+    if (result.text && !isSentinel(result.text)) setFinishedTurn({ sessionKey: keyAtSend })
   }, [adapter, applyToolEvent, nudgeCodingAgent, refreshCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel, caps, loadHistory, endedRunNote])
   useEffect(() => { dispatchTurnRef.current = dispatchTurn }, [dispatchTurn])
 
@@ -8290,6 +8293,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     chat: activeTabKey ?? mainSessionKey,
     sessionKey: sessionKeyRef,
     messages,
+    finished: finishedTurn,
+    open: isOpen,
     busy: sending || !!streaming || queuedSends.length > 0,
     aside: isBootstrappingHistory || status === 'error' || reloadingSkill || restoreState !== null
       || clarifies.length > 0 || questions.some(card => card.status === 'pending' && card.expiresAtMs > questionNow) || actionableApprovals.length > 0

@@ -94,7 +94,7 @@ import {
 import { subscribeSessionMessages } from '@/lib/gateway-approvals'
 import { AskUserPrompt } from '@/lib/chat-ask-user'
 import { ChatNextReplies } from '@/components/ChatReplySuggestions'
-import { useReplySuggestions, type ReplySuggestion, type ReplySuggestionSource } from '@/lib/chat-reply-suggestions'
+import { useReplySuggestions, type FinishedTurn, type ReplySuggestion, type ReplySuggestionSource } from '@/lib/chat-reply-suggestions'
 import { useDraftWaiting } from '@/lib/chat-email-draft'
 import { ClarifyPrompt, expireClarifyCard, upsertClarifyCard, type ClarifyCardState } from '@/lib/chat-clarify'
 import {
@@ -338,6 +338,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   // frame of a run it sends only the characters added (lib/chat-stream-message).
   const liveStreamRef = useRef(createChatStreamCursor())
   const [sending, setSending] = useState(false)
+  const [finishedTurn, setFinishedTurn] = useState<FinishedTurn | null>(null)
   // The agent's own questions, drawn with the mascot chat's cards (TASK-2943):
   // OpenClaw's `ask_user` from the gateway socket (the gateway owns the queue,
   // and `question.list` replays what is still open), Hermes' clarify from the
@@ -1389,6 +1390,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             clearToolCalls()
             runIdRef.current = null
             setSending(false)
+            if (!isAckOnly && !isInterSessionEnvelope(raw, msg)) setFinishedTurn({ sessionKey: sk })
             // Mirror the ChatPopup fallback: OpenClaw can ack a turn with
             // "Sent." while the real reply is generated server-side a
             // moment later (delivery-mirror persona pipeline). That reply
@@ -1941,6 +1943,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         ...(result.model ? { model: result.model } : {}),
         ...(result.provider ? { provider: result.provider } : {}),
       })
+      if (result.text) setFinishedTurn({ sessionKey: sessionKeyRef.current })
     }
     applyStreaming('')
     clearToolCalls()
@@ -2375,6 +2378,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     chat: MAIN_CHAT_ORIGIN,
     sessionKey: sessionKeyRef,
     messages,
+    finished: finishedTurn,
     busy: sending || !!streaming,
     aside: status === 'error' || restoreState !== null || clarifies.length > 0 || questions.some(card => card.status === 'pending' && card.expiresAtMs > questionNow)
       || draftWaiting || input.trim() !== '' || pendingAttachments.length > 0,

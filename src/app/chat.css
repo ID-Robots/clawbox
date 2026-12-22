@@ -337,8 +337,10 @@
 
 /* Suggested replies: the owner's own shape, not filled yet. The room they come
    into is there from the send on (the working line stands in it), three lines
-   high, so an answer does not move when they arrive. */
-.chat-next { --chat-reply-h: 38px; display: flex; flex-direction: column; min-height: calc(3 * var(--chat-reply-h) + 16px); }
+   high, so an answer does not move when they arrive. `relative` keeps the line
+   for screen readers in here: hung from the chat itself, it stretched the frame
+   by the transcript's height, and a jump to a bubble slid the whole chat up. */
+.chat-next { --chat-reply-h: 38px; position: relative; display: flex; flex-direction: column; min-height: calc(3 * var(--chat-reply-h) + 16px); }
 .chat-replies { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .chat-reply { display: flex; align-items: stretch; max-width: 100%; min-width: 0; min-height: var(--chat-reply-h); box-sizing: border-box; border: 1px solid var(--chat-accent-edge); border-radius: 16px 16px 5px 16px; color: var(--chat-ink); overflow: hidden; }
 .chat-reply button { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; transition: background-color var(--d-2) var(--ease-standard), color var(--d-2) var(--ease-standard); }
@@ -346,6 +348,8 @@
 .chat-reply button:active { background: var(--chat-accent-tint); }
 .chat-surface .chat-reply button:focus-visible { outline-offset: -2px; border-radius: 14px; }
 .chat-reply-send { flex: 0 1 auto; min-width: 0; padding: 7px 6px 7px 14px; font-size: 14px !important; line-height: 1.4; text-align: left; overflow-wrap: anywhere; }
+.chat-reply-label, .chat-reply-full { display: block; }
+.chat-reply-full { color: var(--chat-ink-2); font-size: 13px; }
 .chat-reply .chat-reply-edit { flex: 0 0 34px; display: inline-flex; align-items: center; justify-content: center; padding: 0; color: var(--chat-ink-3); }
 .chat-reply .chat-reply-edit:hover { color: var(--chat-ink); }
 .chat-reply-edit .material-symbols-rounded { font-size: 16px; }

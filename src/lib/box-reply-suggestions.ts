@@ -1,0 +1,42 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { ReplySuggestionSource } from "@/lib/chat-reply-suggestions";
+
+const ROUTE = "/setup-api/chat/suggestions";
+/** Later than this nobody waits for them any more, whatever the box is doing. */
+const ASK_TIMEOUT_MS = 15_000;
+
+const boxSource: ReplySuggestionSource = {
+  ask: async (sessionKey, signal) => {
+    const res = await fetch(ROUTE, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionKey }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(ASK_TIMEOUT_MS)]),
+    });
+    return res.ok ? ((await res.json()) as { suggestions?: unknown }).suggestions : [];
+  },
+};
+
+/**
+ * This box's suggested replies (TASK-3847), or undefined while the box has none
+ * to offer: switched off, or a chat on an account they may not use. Read each
+ * time the chat opens; until the box says yes the chat is what it was.
+ */
+export function useBoxReplySuggestions(open: boolean): ReplySuggestionSource | undefined {
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const left = new AbortController();
+    void (async () => {
+      try {
+        const res = await fetch(ROUTE, { signal: left.signal });
+        const answer = res.ok ? ((await res.json()) as { enabled?: unknown }) : null;
+        if (!left.signal.aborted) setEnabled(answer?.enabled === true);
+      } catch { /* not answered: as it was */ }
+    })();
+    return () => left.abort();
+  }, [open]);
+  return enabled ? boxSource : undefined;
+}
