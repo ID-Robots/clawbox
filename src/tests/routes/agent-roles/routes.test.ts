@@ -445,6 +445,42 @@ describe("the identity of a Hermes install: what a role tab's reset and Stop nam
   });
 });
 
+describe("OpenClaw: a restart the gateway did not confirm is not a success", () => {
+  const notLive = () => Object.assign(new Error("clawbox-role-customer-support is saved, but the gateway did not confirm the restart"), { name: "RoleNotLiveError" });
+
+  beforeEach(() => {
+    box.harness = "openclaw";
+  });
+
+  it("an install answers saved-but-not-live, records nothing, and installs once asking again restarts it", async () => {
+    installOpenclaw.mockRejectedValueOnce(notLive());
+    const res = await install({ id: "customer-support" });
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body).toMatchObject({ ok: false, code: "not_live", retryable: true });
+    expect(body.error).toContain("saved");
+    expect(box.store.agent_roles).toBeUndefined();
+    expect((await (await GET(req("/setup-api/agent-roles"))).json()).roles[0].installed).toBe(false);
+    const again = await install({ id: "customer-support" });
+    expect(again.status).toBe(200);
+    expect(installOpenclaw).toHaveBeenCalledTimes(2);
+    expect(box.store.agent_roles).toMatchObject({ "customer-support": { openclaw: { runtime: "openclaw" } } });
+  });
+
+  it("an uninstall answers withdrawn-but-not-live, keeps the record, and removes it once asking again restarts it", async () => {
+    await install({ id: "customer-support" });
+    uninstallOpenclaw.mockRejectedValueOnce(notLive());
+    const res = await uninstall({ id: "customer-support" });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ ok: false, code: "not_live", retryable: true });
+    expect(box.store.agent_roles).toMatchObject({ "customer-support": { openclaw: { runtime: "openclaw" } } });
+    const again = await uninstall({ id: "customer-support" });
+    expect(await again.json()).toEqual({ ok: true, id: "customer-support", removed: true });
+    expect(uninstallOpenclaw).toHaveBeenCalledTimes(2);
+    expect(box.store.agent_roles).toEqual({});
+  });
+});
+
 describe("a role on both runtimes of one box", () => {
   const listedInstalled = async () => (await (await GET(req("/setup-api/agent-roles"))).json()).roles[0].installed;
 

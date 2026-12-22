@@ -20,7 +20,9 @@ import {
  * the ACTIVE runtime with its persona and the skills the box has, and record
  * it (TASK-3711): `{ ok, id, agentId, needs }`. Installing again refreshes it.
  * The owner's own browser only. Failures `{ ok: false, code, error, retryable }`;
- * on Hermes, while a turn of the role's chat runs, 409 `role_busy`.
+ * on Hermes, while a turn of the role's chat runs, 409 `role_busy`; on OpenClaw,
+ * when the gateway restart that applies the saved role is refused or does not
+ * come back, 503 `not_live` (saved, not live: asking again restarts again).
  */
 export async function POST(req: Request) {
   const refused = await roleOwnerRefusal(req, true);
@@ -78,6 +80,10 @@ export async function POST(req: Request) {
       console.error(`[agent-roles] could not install ${role.id}:`, err instanceof Error ? err.message : err);
       if (name === "RoleRuntimeUnavailableError") {
         return roleFailure(503, "runtime_unavailable", "The assistant is not installed on this ClawBox yet.", true);
+      }
+      if (name === "RoleNotLiveError") {
+        // Saved in the roster, but the restart that applies it did not come back: not installed yet.
+        return roleFailure(503, "not_live", "The role is saved, but the assistant did not confirm the restart that makes it available yet. Try again in a minute: the assistant is restarted again.", true);
       }
       if (name === "RoleProfileConflictError") {
         return roleFailure(409, "profile_conflict", "A Hermes profile with this role's name already exists and was not made by ClawBox; it was left as it is.", false);

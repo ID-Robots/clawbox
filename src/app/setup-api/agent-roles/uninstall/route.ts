@@ -22,7 +22,9 @@ import {
  * recorded. The owner's own browser only. A Hermes profile whose marker does
  * not name the role is left, recorded: 409 `profile_conflict`. A record that
  * changed while the request waited for the lock is left: 409 `role_changed`.
- * On Hermes, while a turn of the role's chat runs: 409 `role_busy`.
+ * On Hermes, while a turn of the role's chat runs: 409 `role_busy`. On OpenClaw,
+ * when the gateway restart that applies the withdrawal is refused or does not
+ * come back: 503 `not_live`, the role's files kept, asking again restarts again.
  */
 export async function POST(req: Request) {
   const refused = await roleOwnerRefusal(req, true);
@@ -82,6 +84,10 @@ export async function POST(req: Request) {
       console.error(`[agent-roles] could not uninstall ${id}:`, err instanceof Error ? err.message : err);
       if (err instanceof Error && err.name === "RoleRuntimeUnavailableError") {
         return roleFailure(503, "runtime_unavailable", "The assistant is not installed on this ClawBox yet.", true);
+      }
+      if (err instanceof Error && err.name === "RoleNotLiveError") {
+        // Withdrawn from the roster, but the restart that applies it did not come back: the files are kept.
+        return roleFailure(503, "not_live", "The role is withdrawn, but the assistant did not confirm the restart that applies it yet, so its files were kept. Try again in a minute: the assistant is restarted again.", true);
       }
       return roleFailure(500, "uninstall_failed", "The role could not be removed. Try again in a moment.", true);
     }

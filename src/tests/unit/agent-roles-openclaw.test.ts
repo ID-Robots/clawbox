@@ -26,6 +26,11 @@ const state = vi.hoisted(() => ({
   /** ...and when false here, they answer UNAVAILABLE without saving anything. */
   restartRequiredSaves: true,
   restarts: 0,
+  /** The restart is refused (a masked unit), or the gateway does not answer again after it. */
+  restartRefused: false,
+  gatewayStaysDown: false,
+  /** The device store. */
+  store: {} as Record<string, unknown>,
   /** What the restart found done: the config batches written, the role's folders still there. */
   atRestart: null as { batches: number; workspace: boolean; agentDir: boolean } | null,
   /** runOpenclawConfigSetBatch fails. */
@@ -37,13 +42,22 @@ const state = vi.hoisted(() => ({
 vi.mock("@/lib/gateway-hot-apply", () => ({
   restartGatewayAnsweringEarly: async () => {
     state.restarts += 1;
-    state.restartRequired = false;
     state.atRestart = {
       batches: state.batches.length,
       workspace: fs.existsSync(path.join(state.home, "roles", "research")),
       agentDir: fs.existsSync(path.join(state.home, "agents", "clawbox-role-research")),
     };
-    return { back: Promise.resolve(true) };
+    if (state.restartRefused) throw new Error("systemctl: the unit is masked");
+    // A restart that came back applied the saved roster: the core answers as usual again.
+    if (!state.gatewayStaysDown) state.restartRequired = false;
+    return { back: Promise.resolve(!state.gatewayStaysDown) };
+  },
+}));
+vi.mock("@/lib/config-store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/config-store")>()),
+  get: async (key: string) => structuredClone(state.store[key]),
+  set: async (key: string, value: unknown) => {
+    state.store[key] = structuredClone(value);
   },
 }));
 
@@ -328,6 +342,9 @@ describe("install and uninstall on OpenClaw", () => {
     state.restartRequired = false;
     state.restartRequiredSaves = true;
     state.restarts = 0;
+    state.restartRefused = false;
+    state.gatewayStaysDown = false;
+    state.store = {};
     state.atRestart = null;
     state.failBatch = false;
     state.createAppendsToList = false;
@@ -508,8 +525,8 @@ describe("install and uninstall on OpenClaw", () => {
       expect(fs.existsSync(ws)).toBe(false);
       expect(fs.existsSync(path.join(state.home, "agents", "clawbox-role-research"))).toBe(false);
       expect(state.restarts).toBe(1);
-      // The restart came after the role's folders were removed.
-      expect(state.atRestart).toMatchObject({ workspace: false, agentDir: false });
+      // The restart came BEFORE the role's folders were removed: the withdrawal is live first.
+      expect(state.atRestart).toMatchObject({ workspace: true, agentDir: true });
       // ...and the role installs again.
       await installRoleOnOpenclaw(role(), NEEDS, ["summarize"]);
       expect(fs.readFileSync(path.join(ws, "SOUL.md"), "utf-8")).toContain("You are Rae");
@@ -537,6 +554,67 @@ describe("install and uninstall on OpenClaw", () => {
       state.failBatch = true;
       await expect(installRoleOnOpenclaw(role(), NEEDS, ["summarize"])).rejects.toThrow(/config write failed/);
       expect(state.restarts).toBe(1);
+    });
+
+    describe.each([
+      ["refused", () => { state.restartRefused = true; }],
+      ["not confirmed (the gateway does not answer again)", () => { state.gatewayStaysDown = true; }],
+    ])("a gateway restart that is %s", (_how, breakRestart) => {
+      const mend = () => {
+        state.restartRefused = false;
+        state.gatewayStaysDown = false;
+      };
+
+      it("is no install: saved, not live — and asking again restarts again although the roster is already right", async () => {
+        state.config = { agents: { defaults: { model: { primary: "clawai/flash" } }, entries: { main: {} } } };
+        state.restartRequired = true;
+        breakRestart();
+        await expect(installRoleOnOpenclaw(role(), NEEDS, ["summarize"])).rejects.toMatchObject({ name: "RoleNotLiveError" });
+        expect(state.restarts).toBe(1);
+        // The roster holds the agent: the disk already looks right.
+        expect(Object.keys((state.config.agents as { entries: Record<string, unknown> }).entries)).toContain("clawbox-role-research");
+        mend();
+        await expect(installRoleOnOpenclaw(role(), NEEDS, ["summarize"])).resolves.toEqual({ agentId: "clawbox-role-research" });
+        expect(state.restarts).toBe(2);
+        // The core was not asked to create the agent a second time: the restart came from what was owed.
+        expect(state.rpc.map(([method]) => method)).toEqual(["agents.create"]);
+        // Confirmed once: nothing is owed any more.
+        await installRoleOnOpenclaw(role(), NEEDS, ["summarize"]);
+        expect(state.restarts).toBe(2);
+      });
+
+      it("is no uninstall: the roster is withdrawn, the role's files stay, and asking again restarts again, then removes them", async () => {
+        await installRoleOnOpenclaw(role(), NEEDS, ["summarize"]);
+        const ws = roleWorkspaceDir(state.home, "research");
+        fs.mkdirSync(path.join(state.home, "agents", "clawbox-role-research", "sessions"), { recursive: true });
+        state.rpc = [];
+        state.restartRequired = true;
+        breakRestart();
+        await expect(uninstallRoleFromOpenclaw("research")).rejects.toMatchObject({ name: "RoleNotLiveError" });
+        expect(state.restarts).toBe(1);
+        expect(Object.keys((state.config.agents as { entries: Record<string, unknown> }).entries)).not.toContain("clawbox-role-research");
+        expect(fs.existsSync(ws)).toBe(true);
+        expect(fs.existsSync(path.join(state.home, "agents", "clawbox-role-research"))).toBe(true);
+        mend();
+        await expect(uninstallRoleFromOpenclaw("research")).resolves.toBeUndefined();
+        expect(state.restarts).toBe(2);
+        // The retry did not ask the core to delete the agent again.
+        expect(state.rpc.map(([method]) => method)).toEqual(["agents.delete"]);
+        expect(fs.existsSync(ws)).toBe(false);
+        expect(fs.existsSync(path.join(state.home, "agents", "clawbox-role-research"))).toBe(false);
+      });
+    });
+
+    it("a run cut short after the core saved the agent leaves the restart owed for the next one", async () => {
+      state.restartRequired = true;
+      state.failBatch = true;
+      state.restartRefused = true;
+      await expect(installRoleOnOpenclaw(role(), NEEDS, ["summarize"])).rejects.toThrow(/config write failed/);
+      expect(state.restarts).toBe(1);
+      state.failBatch = false;
+      state.restartRefused = false;
+      await expect(installRoleOnOpenclaw(role(), NEEDS, ["summarize"])).resolves.toEqual({ agentId: "clawbox-role-research" });
+      expect(state.restarts).toBe(2);
     });
   });
 });

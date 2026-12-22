@@ -30,11 +30,17 @@
  *     cannot be asked, are written hot with runOpenclawConfigSetBatch
  *     (`agents.*` is hot in the core's reload table): no restart. When
  *     `agents.create`/`agents.delete` answers UNAVAILABLE with the change saved
- *     (`applied-restart-required`, seen on a box's first role), the install or
- *     uninstall finishes and the gateway is restarted to apply it.
+ *     (`applied-restart-required`, seen on a box's first role), the gateway is
+ *     restarted to apply it, and the install or uninstall is done only once it
+ *     answers again: a restart that was refused, or not confirmed, is
+ *     {@link RoleNotLiveError} (saved, not live). The restart stays owed
+ *     (the device store's `agent_roles_restart_pending`) until one is
+ *     confirmed, so asking again restarts again although the roster is
+ *     already right.
  *   * Uninstall goes through the core's own `agents.delete` (files kept, then
  *     removed here), a config edit only when the gateway cannot be asked,
- *     then the role workspace and `<OpenClaw home>/agents/<agentId>` go.
+ *     then the role workspace and `<OpenClaw home>/agents/<agentId>` go —
+ *     after the restart a withdrawal needed has been confirmed, never before.
  *     Nothing else is touched: the
  *     owner's agent, skills, staff agents and other roles stay as they are.
  */
@@ -43,6 +49,7 @@ import fs from "fs";
 import { promises as fsp } from "fs";
 import { isDeepStrictEqual } from "node:util";
 import path from "@/lib/runtime-path";
+import { get, set } from "@/lib/config-store";
 import { roleAgentId, isRoleAgentId, safeRoleId, type AgentRole, type AgentRoleNeeds } from "@/lib/agent-roles";
 import { roleSoulMarkdown } from "@/lib/agent-roles-server";
 import { resolveDefaultAgentId, rosterWorkspace } from "@/lib/openclaw-default-agent";
@@ -295,13 +302,34 @@ async function savedButNotApplied(err: unknown, saved: (config: unknown) => bool
   return saved(await readConfigStrict().catch(() => null));
 }
 
-/** Out of "restart required": only a restart applies the saved roster. A refusal is logged, the role stays saved. */
-async function restartForSavedRoster(agentId: string): Promise<void> {
+/** The device-store key that says a saved roster change still waits for a gateway restart that came back. */
+const RESTART_PENDING_KEY = "agent_roles_restart_pending";
+
+/** The roster change is saved, but the gateway restart that applies it was refused or did not come back: not live (TASK-3711). */
+export class RoleNotLiveError extends Error {
+  constructor(agentId: string) {
+    super(`${agentId} is saved in the roster, but the gateway did not confirm the restart that applies it.`);
+    this.name = "RoleNotLiveError";
+  }
+}
+
+/**
+ * Out of "restart required": only a restart applies the saved roster. True
+ * once the gateway answers again, and the restart no longer owed; a refusal or
+ * an answer that does not come is logged and false, and the restart stays owed.
+ */
+async function restartForSavedRoster(agentId: string): Promise<boolean> {
   console.log(`[agent-roles] the gateway saved ${agentId} but needs a restart to apply it; restarting it`);
-  const { restartGatewayAnsweringEarly } = await import("@/lib/gateway-hot-apply");
-  await restartGatewayAnsweringEarly().catch((err) => {
+  let live = false;
+  try {
+    const { restartGatewayAnsweringEarly } = await import("@/lib/gateway-hot-apply");
+    live = await (await restartGatewayAnsweringEarly()).back;
+  } catch (err) {
     console.error("[agent-roles] gateway restart after the roster change failed:", err instanceof Error ? err.message : err);
-  });
+  }
+  if (live) await set(RESTART_PENDING_KEY, false);
+  else console.error(`[agent-roles] the gateway did not confirm the restart that applies ${agentId}; asking again restarts it again`);
+  return live;
 }
 
 /**
@@ -358,6 +386,11 @@ export async function installRoleOnOpenclaw(role: AgentRole, needs: AgentRoleNee
     writes = plan.writes.filter(isRoleWrite);
     created = await createAgentThroughGateway(agentId, role.persona.name, workspace);
   }
+  // The core saved the agent but only a restart applies it: owed from now on,
+  // also when this run is cut short — a retry meets a roster that is already right.
+  if (created === "restart-required") await set(RESTART_PENDING_KEY, true);
+  const restart = (await get(RESTART_PENDING_KEY)) === true;
+  let live = true;
   try {
     if (created) {
       // The core wrote an IDENTITY.md of its own: the role's again. Then the
@@ -367,9 +400,10 @@ export async function installRoleOnOpenclaw(role: AgentRole, needs: AgentRoleNee
     }
     await setBatch(writes);
   } finally {
-    // Also when the rest failed: a retry no longer meets the core's answer.
-    if (created === "restart-required") await restartForSavedRoster(agentId);
+    // Also when the rest failed.
+    if (restart) live = await restartForSavedRoster(agentId);
   }
+  if (!live) throw new RoleNotLiveError(agentId);
   const pins = [
     plan.pinned.ownerEntry ? `the owner's agent ${plan.pinned.ownerEntry}` : "",
     plan.pinned.ownership ? "agents.ownership" : "",
@@ -410,17 +444,17 @@ export async function uninstallRoleFromOpenclaw(id: string): Promise<void> {
   const agentId = roleAgentId(safe);
   const config: unknown = await readConfigStrict();
   const deleted = rosterHolds(config, agentId) ? await deleteAgentThroughGateway(agentId) : true;
+  if (deleted === "restart-required") await set(RESTART_PENDING_KEY, true);
   if (!deleted) {
     for (const write of planRoleUninstall(config, agentId)) {
       if (write.value === undefined) await runOpenclawConfigUnset(write.path);
       else await runOpenclawConfigSetBatch([[write.path, JSON.stringify(write.value), "--json"]]);
     }
   }
-  try {
-    await fsp.rm(roleWorkspaceDir(OPENCLAW_HOME, safe), { recursive: true, force: true });
-    await fsp.rm(path.join(OPENCLAW_HOME, "agents", agentId), { recursive: true, force: true });
-  } finally {
-    if (deleted === "restart-required") await restartForSavedRoster(agentId);
-  }
+  // A withdrawal the running gateway has not applied is not live yet: the role's
+  // files stay until a restart that came back says it is.
+  if ((await get(RESTART_PENDING_KEY)) === true && !(await restartForSavedRoster(agentId))) throw new RoleNotLiveError(agentId);
+  await fsp.rm(roleWorkspaceDir(OPENCLAW_HOME, safe), { recursive: true, force: true });
+  await fsp.rm(path.join(OPENCLAW_HOME, "agents", agentId), { recursive: true, force: true });
   console.log(`[agent-roles] removed ${agentId} from OpenClaw`);
 }
