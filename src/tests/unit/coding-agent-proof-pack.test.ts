@@ -41,7 +41,7 @@ vi.mock("@/lib/coding-git", async (importOriginal) => ({
 const openPullRequest = vi.hoisted(() => vi.fn(async () => ({ ok: false, detail: "no remote" })));
 // A pull request body as GitHub holds it: what the box rewrites, per number.
 const prBodies = vi.hoisted(() => new Map<number, string>());
-const updatePullRequestBody = vi.hoisted(() => vi.fn(async (input: { directory: string; number: number; rewrite: (body: string) => string }) => {
+const updatePullRequestBody = vi.hoisted(() => vi.fn(async (input: { directory: string; number: number; repo?: string; rewrite: (body: string) => string }) => {
   prBodies.set(input.number, input.rewrite(prBodies.get(input.number) ?? "Body."));
   return { ok: true as const };
 }));
@@ -693,7 +693,7 @@ describe("a run a restart cut short in its finish steps", () => {
   });
 
   /** A run with a pull request and a multi-folder run's two, its pack left not complete by a restart; then the restart. */
-  async function restartWithPullRequests(cfg: Record<string, unknown> = {}, opts: { publicReadFails?: boolean } = {}): Promise<string> {
+  async function restartWithPullRequests(cfg: Record<string, unknown> = {}, opts: { publicReadFails?: boolean; ownUrl?: string | null } = {}): Promise<string> {
     installHarness();
     const started = await lib.startRun({ task: "build it", projectId: "site", source: "owner" });
     const done = await completePack(started.id);
@@ -704,7 +704,7 @@ describe("a run a restart cut short in its finish steps", () => {
     const folder = (name: string, number: number) => ({ name, path: path.join(gone, name), branch: `clawbox/${name}`, base: "main", project: path.join(base, name), removed: true, pr: { number, url: `https://github.com/o/${name}/pull/${number}` } });
     fs.writeFileSync(runsFile, JSON.stringify(runs.map((r) => (r.id === started.id ? {
       ...r,
-      pr: { phase: "merged", number: 7, url: "https://github.com/o/site/pull/7", branch: "clawbox/site", base: "main", startedAt: 1, endedAt: 2 },
+      pr: { phase: "merged", number: 7, url: opts.ownUrl === undefined ? "https://github.com/o/site/pull/7" : opts.ownUrl, branch: "clawbox/site", base: "main", startedAt: 1, endedAt: 2 },
       multiFolder: { project: path.join(base, "home"), folders: [folder("api", 11), folder("web", 12)] },
     } : r))));
     fs.writeFileSync(boxPackFile(started.id), JSON.stringify({ ...done, complete: false, reason: "the run's chain is still going" }));
@@ -739,6 +739,19 @@ describe("a run a restart cut short in its finish steps", () => {
       expect(prBodies.get(n), `PR #${n}`).toContain(`Proof pack** of coding run \`${id}\`, written by the box`);
       expect(prBodies.get(n)).not.toContain("still being completed");
     }
+  });
+
+  it("edits each pull request in the repository and under the number its record's URL names, and none whose record has no URL (CodeRabbit review 6453025852)", async () => {
+    await restartWithPullRequests();
+    await vi.waitFor(() => expect(updatePullRequestBody).toHaveBeenCalledTimes(3), { timeout: 10_000, interval: 50 });
+    expect(updatePullRequestBody.mock.calls.map((c) => [c[0].number, c[0].repo]).sort()).toEqual([[11, "github.com/o/api"], [12, "github.com/o/web"], [7, "github.com/o/site"]]);
+    await lib._resetCodingAgentStateForTests();
+    updatePullRequestBody.mockClear();
+    await restartWithPullRequests({}, { ownUrl: null });
+    await vi.waitFor(() => expect(updatePullRequestBody).toHaveBeenCalledTimes(2), { timeout: 10_000, interval: 50 });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(updatePullRequestBody.mock.calls.map((c) => c[0].number).sort()).toEqual([11, 12]);
+    expect(prBodies.get(7)).toContain("still being completed");
   });
 
   it("takes the block out only under none: a public part that could not be read leaves the one the pull requests have", async () => {

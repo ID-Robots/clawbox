@@ -11289,21 +11289,24 @@ async function settleChainProofPack(from: CodingRun, ended: "stop" | "pause" | n
 async function refreshPrProof(origin: CodingRun): Promise<void> {
   try {
     const run = loadRuns().find((r) => r.id === origin.id) ?? origin;
-    const targets: { directory: string; number: number }[] = [];
-    if (typeof run.pr?.number === "number") {
-      targets.push({ directory: fs.existsSync(run.directory) ? run.directory : run.worktree?.project ?? run.directory, number: run.pr.number });
-    }
-    for (const f of run.multiFolder?.folders ?? []) {
-      if (typeof f.pr?.number === "number") targets.push({ directory: fs.existsSync(f.path) ? f.path : f.project, number: f.pr.number });
-    }
+    const targets: { directory: string; number: number; repo: string }[] = [];
+    // The pull request on the record — its URL's repository and number — never the one the folder's repository has under that number now.
+    const add = (pr: { number: number | null; url: string | null } | null, directory: () => string): void => {
+      if (typeof pr?.number !== "number") return;
+      const at = /^https:\/\/([^/\s]+\/[^/\s]+\/[^/\s]+)\/pull\/(\d+)\/?$/.exec(pr.url ?? "");
+      if (at) targets.push({ directory: directory(), number: Number(at[2]), repo: at[1] });
+      else console.error(`[coding-agent] ${run.id} PR #${pr.number} proof pack not updated: its record has no pull request URL to bind the edit to`);
+    };
+    add(run.pr, () => (fs.existsSync(run.directory) ? run.directory : run.worktree?.project ?? run.directory));
+    for (const f of run.multiFolder?.folders ?? []) add(f.pr, () => (fs.existsSync(f.path) ? f.path : f.project));
     if (targets.length === 0) return;
     const section = await publicProofFor(run);
     // No section is "take the block out" only under `none`: a pack or setting that
     // could not be read this time leaves the block the pull request has.
     if (section === null && (await readProjectProofPack(await proofProjectFor(run).catch(() => null))).publish !== "none") return;
-    for (const { directory, number } of targets) {
+    for (const { directory, number, repo } of targets) {
       try {
-        const updated = await updatePullRequestBody({ directory, number, rewrite: (body) => withProofSection(body, section) });
+        const updated = await updatePullRequestBody({ directory, number, repo, rewrite: (body) => withProofSection(body, section) });
         if (!updated.ok) console.error(`[coding-agent] ${run.id} PR #${number} proof pack not updated: ${updated.detail}`);
       } catch (err) {
         console.error(`[coding-agent] ${run.id} PR #${number} proof pack not updated:`, err instanceof Error ? err.message : err);
