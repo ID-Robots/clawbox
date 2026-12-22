@@ -172,8 +172,12 @@ export async function checkForUpdate(fresh: boolean): Promise<UpdateAvailability
           highlights = notes.highlights.slice(0, MAX_HIGHLIGHTS).map((h) => h.title.trim()).filter(Boolean);
           // More than one release behind: the releases it skips are news too (TASK-3817).
           const skipped = notes.version ? await readHighlightTitlesSince(current, notes.version, MAX_HIGHLIGHTS) : null;
-          // Target titles stay first; the older releases' titles fill what is left.
-          if (skipped?.length) highlights = [...new Set([...highlights, ...skipped])].slice(0, MAX_HIGHLIGHTS);
+          // Target titles stay first; the older releases' titles fill what is left, a title once whatever its capitals.
+          if (skipped?.length) {
+            highlights = [...highlights, ...skipped]
+              .filter((h, i, all) => all.findIndex((o) => o.toLowerCase() === h.toLowerCase()) === i)
+              .slice(0, MAX_HIGHLIGHTS);
+          }
         }
       } catch {
         // The notice still says which version; the news is a bonus.

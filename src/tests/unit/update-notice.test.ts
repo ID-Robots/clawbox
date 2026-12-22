@@ -361,6 +361,16 @@ describe("the weekly run", () => {
       expect(text).not.toContain("Make me an app");
     });
 
+    it("says a title once when the older notes only capitalize it differently", async () => {
+      gitFiles.delete("RELEASE-NOTES-4.5.1.md");
+      readUpdateWhatsNew.mockResolvedValue({ ...NOTES, version: "4.5.1", highlights: [{ title: "clawbox on your PHONE", body: "…" }] });
+      await writeState({ lastCheckedWeek: "2026-11-02" });
+      await notice.runWeeklyUpdateCheck(monday(10, 30));
+      expect(sendOwnerTelegramButtons.mock.calls[0][1]).toContain(
+        "What's new:\n• clawbox on your PHONE\n• One Claude sign-in for the whole box\n• Make me an app\n",
+      );
+    });
+
     it("one release behind: the target's own Highlights, as before", async () => {
       versionInfo.mockResolvedValue({ ...AVAILABLE, clawbox: { current: "v4.5.0", target: "v4.5.1", updateAvailable: true } });
       await writeState({ lastCheckedWeek: "2026-11-02" });
