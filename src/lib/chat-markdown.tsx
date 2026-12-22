@@ -586,6 +586,8 @@ function splitDetails(inner: string, fallbackSummary: string): { summary: string
 }
 /** A quoted line. The marker needs a space or nothing after it, so `>5 kB` and `>>> code` stay as written. */
 const QUOTE_RE = /^\s{0,3}>(?:\s(.*))?$/;
+/** Each level is drawn by another `renderText`, so a line of thousands of markers would overflow the stack: past eight, further ones are dropped. */
+const QUOTE_EXCESS_RE = /^((?:\s{0,3}>\s){8})(?:\s{0,3}>\s)+/;
 const HEADING_RE = /^\s{0,3}(#{1,6})\s+(.*)$/;
 const TABLE_ROW_RE = /^\s*\|.*\|\s*$/;
 // A divider needs at least one dash, so a real row of short cells such as
@@ -754,7 +756,7 @@ function parseBlocks(text: string, detailsLabel: string, embeds: boolean, stream
     if (QUOTE_RE.test(line)) {
       flushPara();
       const body: string[] = [];
-      while (i < lines.length && QUOTE_RE.test(lines[i])) body.push(QUOTE_RE.exec(lines[i++])?.[1] ?? "");
+      while (i < lines.length && QUOTE_RE.test(lines[i])) body.push((QUOTE_RE.exec(lines[i++])?.[1] ?? "").replace(QUOTE_EXCESS_RE, "$1"));
       i--;
       blocks.push({ kind: "quote", body: body.join("\n") });
       continue;
