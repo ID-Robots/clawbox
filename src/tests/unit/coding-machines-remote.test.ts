@@ -755,6 +755,36 @@ describe("the spawn of a team's run placed on a machine", () => {
     expect(JSON.stringify(paused).includes(`Its processes on ${MACHINE.name} could not be stopped there`)).toBe(warned);
   });
 
+  it("says a paused run's processes on its machine are not confirmed stopped when its ssh ends on its own while the stop there is pending", async () => {
+    await readyBox();
+    let stopChild: (EventEmitter & { stdout: EventEmitter }) | null = null;
+    let runChild: EventEmitter | null = null;
+    answer = () => ({ code: 0, never: true });
+    spawnMock.mockImplementation((bin: string, argv: string[], opts: { env?: Record<string, string>; stdio?: unknown[] }) => {
+      const child = fakeSpawn(bin, argv, opts) as EventEmitter & { stdout: EventEmitter };
+      if ((argv[argv.length - 1] ?? "").includes("clawbox-stop")) stopChild = child;
+      else if (argv.includes("ssh")) runChild = child;
+      return child;
+    });
+    const run = await lib.startRun({ task: "Scaffold index.html", projectId: "site", source: "owner", team, machine: MACHINE });
+    lib.pauseRun(run.id);
+    for (let i = 0; i < 500 && !stopChild; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(stopChild).not.toBeNull();
+    // The harness there was ended by the stop: the run's ssh exits on its own, the stop has not answered yet.
+    runChild!.emit("exit", 143, null);
+    runChild!.emit("close", 143, null);
+    for (let i = 0; i < 500 && lib.getRun(run.id)?.status === "running"; i++) await new Promise((r) => setTimeout(r, 10));
+    const paused = lib.getRun(run.id)!;
+    expect(paused.status).toBe("paused");
+    expect(paused.progress.at(-1)).toBe(`Paused, but its processes on ${MACHINE.name} are not confirmed stopped yet: they may still be working there until the stop answers.`);
+    // Then the stop answers: the feed says how it ended.
+    stopChild!.stdout.emit("data", Buffer.from("CBM:stopped\n"));
+    stopChild!.emit("exit", 0, null);
+    stopChild!.emit("close", 0, null);
+    for (let i = 0; i < 500 && lib.getRun(run.id)!.progress.at(-1)?.startsWith("Paused, but"); i++) await new Promise((r) => setTimeout(r, 10));
+    expect(lib.getRun(run.id)!.progress.at(-1)).toBe(`Its processes on ${MACHINE.name} are stopped there now.`);
+  });
+
   it("never starts on the box when its machine cannot be reached", async () => {
     await readyBox();
     machines.acquireMachine.mockResolvedValue({ ok: false, reason: "unreachable" });

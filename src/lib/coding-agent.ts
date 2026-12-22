@@ -6171,6 +6171,8 @@ interface LiveRun {
    * Null until a pause is requested; see requestEnd and finishRun.
    */
   pauseReason: CodingPauseReason | null;
+  /** A pause's stop of the run's processes on its machine, not answered yet (requestEnd, TASK-3655). */
+  remoteStopPending?: boolean;
   timedOut: boolean;
   sawResult: boolean;
   /** The first init has been seen; any later one is the CLI continuing. */
@@ -15321,6 +15323,11 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // Why, recorded at the gesture — see requestEnd. `?? owner` covers a
       // pause signalled by a path that never went through requestEnd.
       run.pauseReason = state.pauseReason ?? { kind: "owner" };
+      // Its ssh ended before the stop on its machine answered (requestEnd).
+      if (state.remoteStopPending && run.machine) {
+        state.remoteStopPending = false;
+        pushProgress(run, `Paused, but its processes on ${run.machine.name} are not confirmed stopped yet: they may still be working there until the stop answers.`);
+      }
     } else if (state.endRequested === "stop") {
       run.status = "stopped";
       run.error = run.error ?? "Stopped before it finished.";
@@ -18294,9 +18301,16 @@ function requestEnd(run: CodingRun, state: LiveRun, kind: "stop" | "pause"): voi
     // next start, harvest or wipe there ends it — and its ssh is ended anyway:
     // a pause (the local-only AI lock's too) never leaves the run's process on
     // the box going.
+    // Its ssh may end on its own before the stop answers: the pause then lands
+    // saying the processes there are not confirmed stopped (finishRun), and
+    // this says how it ended.
     const where = run.machine.name;
+    state.remoteStopPending = true;
     trackSettleWork(stopRemoteRun(run).then((stopped) => {
+      const landed = state.remoteStopPending === false;
+      state.remoteStopPending = undefined;
       if (!stopped) pushProgress(run, `Its processes on ${where} could not be stopped there: they may still be working until the run is resumed, closed or wiped there.`);
+      else if (landed) pushProgress(run, `Its processes on ${where} are stopped there now.`);
       if (live.get(run.id) === state) endProcess(state);
       persist();
     }));
