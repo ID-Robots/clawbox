@@ -927,7 +927,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     // Only stable dependencies, on purpose: the socket's hello handler closes
     // over this callback for the life of the connection, so it has to keep one
     // identity and read the adapter through the ref above.
-  }, [applyStreaming, clearToolCalls])
+  }, [applyStreaming, clearToolCalls, endedRunNote])
 
   // The session is over: end the socket and the timer that would open a new
   // one. Same reasons and same three triggers as ChatPopup's.

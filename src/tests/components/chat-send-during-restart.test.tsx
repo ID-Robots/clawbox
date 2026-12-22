@@ -244,6 +244,18 @@ describe.each(SURFACES)("a message sent while OpenClaw goes down for a restart, 
     expect(working()).toBeNull();
   });
 
+  it("a command cut where the close says nothing of a restart keeps its line across the reconnect", async () => {
+    await connected();
+    onSend = ["silent", "take"];
+    await say("/compact now");
+    if (sends().length === 0) { fireEvent.keyDown(composer(), { key: "Enter" }); await wait(40); }
+    act(() => { live().drop(); });
+    await hellos(2);
+    await wait(200);
+    expect(screen.getByText(/Not connected/)).toBeInTheDocument();
+    expect(sends()).toHaveLength(1);
+  });
+
   it("accepted and then cancelled by the restart: never sent again, and the line outlives the history reads", async () => {
     await connected();
     await say("Water the plants");

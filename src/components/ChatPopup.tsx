@@ -4484,7 +4484,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     } finally {
       if (restoreCtl && restoreAbortRef.current === restoreCtl) restoreAbortRef.current = null
     }
-  }, [adapter, caps, applyStreaming, clearToolCalls, clearClarifies, settleRun])
+  }, [adapter, caps, applyStreaming, clearToolCalls, clearClarifies, settleRun, endedRunNote])
 
   useEffect(() => { messagesRef.current = messages }, [messages])
 
@@ -6887,7 +6887,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // on Hermes took the notice off screen at once (TASK-2826). The trial's
       // "ClawBox AI is not ready, the message was not sent" is never recorded
       // either (the turn was held, never sent): tagged the same way.
-      const neverSent = userChatLimitSentence(failure) || err instanceof TrialClawaiNotReadyError || err instanceof UndeliveredSendError
+      const neverSent = userChatLimitSentence(failure) || err instanceof TrialClawaiNotReadyError || err instanceof UndeliveredSendError || isConnectionLost(err)
       setMessages(prev => [...prev, {
         role: 'system',
         text: failure,
