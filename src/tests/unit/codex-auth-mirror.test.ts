@@ -1714,6 +1714,21 @@ describe("the coding agent's shared copy of the ChatGPT sign-in (TASK-3850)", ()
     expect(readdirSync(codingDir)).toEqual([]);
   });
 
+  it("keeps the copy away while OpenAI is switched off in Providers, although the share's own OFF was not stored", () => {
+    seedProfile(accessToken("acct-1"));
+    runWithRoot();
+    const config = { coding_agent_openai_shared_signin: true };
+    writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ ...config, ai_disabled_providers: ["openai"] }));
+
+    runWithRoot();
+    runWithRoot();
+    expect(readdirSync(codingDir)).toEqual([]);
+
+    writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ ...config, ai_disabled_providers: ["google"] }));
+    runWithRoot();
+    expect(readdirSync(codingDir)).toEqual(["auth.json"]);
+  });
+
   it("takes only its own copy away when the share is switched off (sign-out in Providers)", () => {
     seedProfile(accessToken("acct-1"));
     runWithRoot();

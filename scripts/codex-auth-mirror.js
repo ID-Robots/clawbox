@@ -630,6 +630,13 @@ const codingShareOff = process.env.CODEX_AUTH_MIRROR_CODING_OFF === "1";
 // marker, not a token, while core renews the sign-in or once that has failed.
 const REFRESH_FENCE_ACCESS = /^openclaw-oauth-refresh-fence:v1:[a-f0-9]{32}:(failed:)?access:[a-f0-9]{64}$/;
 
+// Also off while the owner has OpenAI switched off in Providers: that is stored
+// first (src/lib/provider-enablement.ts), and holds when the share's OFF was not.
+function shareIsOn(config) {
+  const disabled = config.ai_disabled_providers;
+  return config[CODING_SHARED_KEY] === true && !(Array.isArray(disabled) && disabled.includes("openai"));
+}
+
 function isSharedCopy(data) {
   return Boolean(data && data.auth_mode === SHARED_AUTH_MODE);
 }
@@ -721,7 +728,7 @@ function syncCodingCopy(credential, accessToken) {
   const exists = fs.existsSync(codingAuthPath);
   const existing = exists ? readJson(codingAuthPath) : null;
   if (exists && !isSharedCopy(existing)) return; // the owner's own login
-  if (codingShareOff || config[CODING_SHARED_KEY] !== true) {
+  if (codingShareOff || !shareIsOn(config)) {
     if (exists) removeSharedCopy();
     return;
   }
@@ -762,7 +769,7 @@ function syncCodingCopy(credential, accessToken) {
     // Asked again at the last moment: a sign-out in Providers, or the owner's
     // own `codex login`, may have landed while this pass read the stores.
     const intent = readJson(configPath);
-    if (!intent || intent[CODING_SHARED_KEY] !== true) return;
+    if (!intent || !shareIsOn(intent)) return;
     // Replacing our own copy is a rename, so a run re-reading it on a 401 sees
     // the old file or the new one, never half of one. Creating is a link,
     // which fails rather than overwrite an own login that landed meanwhile.
