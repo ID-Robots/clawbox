@@ -43,6 +43,8 @@ function raise(ask: DemoAsk) {
     document.documentElement.dataset.demoState = state;
     tell.progress({ at, total: scene.steps.length, label, state });
   }, talker(locale === "bg" ? "bg" : "en"));
+  // For the check runs, as on the chat's own demo.
+  director.speed = Math.max(0.25, Number(new URLSearchParams(window.location.search).get("speed")) || 1);
   (window as unknown as { __demoBox: DemoBox }).__demoBox = box;
   raised = { box, director, tell };
   return raised;

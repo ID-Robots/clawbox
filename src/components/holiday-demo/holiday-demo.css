@@ -22,8 +22,9 @@
 .hd-now button:hover { background: #eef1f4; }
 
 /* On a phone the desktop has the whole screen: one small button, and a sheet behind it. */
-.hd-tab { position: fixed; z-index: 2147483000; left: 50%; top: env(safe-area-inset-top, 0px); transform: translateX(-50%); min-width: 64px; height: 22px; padding: 0 12px; border: 0; border-radius: 0 0 9px 9px; background: #1c2127; color: #fff; font: 600 12px/22px system-ui, sans-serif; cursor: pointer; touch-action: manipulation; }
-.hd-tab::after { content: ""; position: absolute; inset: 0 -10px -8px; }
+/* In the margin at the right edge, over no title and no control of the desktop or the chat. */
+.hd-tab { position: fixed; z-index: 2147483000; right: 0; top: 22%; width: 15px; height: 76px; padding: 0; border: 0; border-radius: 7px 0 0 7px; background: #1c2127; color: #fff; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28); font: 600 11.5px/15px system-ui, sans-serif; writing-mode: vertical-rl; text-align: center; cursor: pointer; touch-action: manipulation; }
+.hd-tab::after { content: ""; position: absolute; inset: -8px 0 -8px -8px; }
 .hd-sheet { position: fixed; z-index: 2147483001; inset: 0; overflow: auto; overscroll-behavior: contain; padding: calc(12px + env(safe-area-inset-top, 0px)) 14px calc(24px + env(safe-area-inset-bottom, 0px)); background: #fff; color: #1c2127; font: 500 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; gap: 12px; }
 .hd-sheet-head { display: flex; align-items: center; gap: 12px; }
 .hd-sheet-head p { flex: 1; margin: 0; }

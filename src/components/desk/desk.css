@@ -330,7 +330,7 @@ html[data-desk][data-desk-theme="dark"]:not([data-chat-theme="light"]) .chat-sur
 html[data-desk][data-desk-theme="light"][data-chat-theme="light"] .chat-surface {
   --chat-ground: var(--dk-plate); --chat-bar: var(--dk-plate); --chat-well: var(--dk-plate-2);
   --chat-raised: color-mix(in srgb, var(--dk-ink) 5%, var(--dk-plate)); --chat-raised-2: color-mix(in srgb, var(--dk-ink) 8%, var(--dk-plate));
-  --chat-ink: var(--dk-ink); --chat-ink-2: var(--dk-ink-2); --chat-ink-3: var(--dk-ink-3);
+  --chat-ink: var(--dk-ink); --chat-ink-2: color-mix(in srgb, var(--dk-ink) 45%, var(--dk-ink-2)); --chat-ink-3: var(--dk-ink-3);
 }
 html[data-desk][data-desk-theme="dark"]:not([data-chat-theme="light"]) .chat-surface { --chat-user: color-mix(in srgb, var(--dk-accent) 17%, var(--dk-plate)); }
 html[data-desk] .chat-header { font-family: var(--dk-font); }

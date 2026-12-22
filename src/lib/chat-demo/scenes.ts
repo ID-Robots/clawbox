@@ -567,7 +567,8 @@ const files = async (names: [string, string][]) => Promise.all(names.map(async (
 
 /** The file picker's answer. */
 async function pick(s: Director, names: [string, string][]): Promise<void> {
-  const input = (await s.find('input[type="file"]')) as HTMLInputElement;
+  // The chat's own: a desktop around it has a field for wallpapers.
+  const input = (await s.find(':is([data-testid="chat-popup"], [data-testid="chatapp"]) input[type="file"]')) as HTMLInputElement;
   const list = new DataTransfer();
   for (const file of await files(names)) list.items.add(file);
   input.files = list.files;

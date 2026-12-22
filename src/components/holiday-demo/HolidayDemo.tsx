@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { DemoTheme } from "@/lib/chat-demo/protocol";
 import { DEMO_SCENES, askQuery, demoScene, fitsScreen, isDemoWord, readAsk, type DemoAsk, type DemoDress, type DemoLook, type DemoProgress, type DemoScreen, type DemoWord } from "@/lib/holiday-demo/protocol";
+import { mockToast } from "@/components/desk-mockup/mock-box";
 import DemoDesktop from "./DemoDesktop";
 import "@/components/desk-mockup/mockup.css";
 import "./holiday-demo.css";
@@ -151,6 +152,9 @@ function OnPhone() {
   const [menu, setMenu] = useState(false);
   const { look, theme, scene } = ask;
   const change = useCallback((more: Partial<DemoDress>) => setAsk((was) => { const next = { ...was, ...more }; keep(next); return next; }), []);
+  // The phone has no bar to say it on, so the desktop says it once, as it comes up.
+  const up = progress?.state === "done" && !scene;
+  useEffect(() => { if (up) mockToast(SCRIPTED); }, [up]);
   const pick = (id: string | null) => window.location.replace(`/holiday-demo?${askQuery(again(ask, id))}`);
   return (
     <>
