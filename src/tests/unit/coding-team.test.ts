@@ -193,7 +193,7 @@ function fakeRun(input: Record<string, unknown>): Record<string, unknown> {
  * way. Deliberately not called `then` — an object with a `then` field is a
  * thenable, and the fake runner returns these records from an async function.
  */
-let outcomes: Array<Partial<{ acceptance: unknown; status: string; summary: string; resultText: string; error: string; filesTouched: string[]; permissionDenials: number; deniedActions: string[]; denials: Array<{ text: string; rule: string | null; refusal: null; worktreePath?: string; fullText?: string }>; worktreeHints: number; commitError: string | null; tokensUsed: number; tokenBreakdown: TokenBreakdown; model: string; modelsUsed: string[]; resumesAs: Record<string, unknown>; writes: Record<string, string>; worktree: Record<string, unknown> }>>;
+let outcomes: Array<Partial<{ acceptance: unknown; status: string; summary: string; resultText: string; error: string; filesTouched: string[]; permissionDenials: number; deniedActions: string[]; denials: Array<{ text: string; rule: string | null; refusal: null; worktreePath?: string; fullText?: string }>; worktreeHints: number; commitError: string | null; outputUnread: boolean; tokensUsed: number; tokenBreakdown: TokenBreakdown; model: string; modelsUsed: string[]; resumesAs: Record<string, unknown>; writes: Record<string, string>; worktree: Record<string, unknown> }>>;
 
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "coding-team-"));
@@ -1071,6 +1071,24 @@ describe("many agents at once", () => {
     // Worktree 2 for the second attempt; the reviewer ran only for the merged attempt.
     expect(plumbing.addWorkerWorktree).toHaveBeenCalledWith("/home/clawbox/Projects/site", board.id, "t1", 2);
     expect(starts.filter((s) => (s.team as { role: string }).role === "reviewer")).toHaveLength(2);
+  });
+
+  it("never merges a worker whose output was passed over unread after a restart: the task is rejected, its branch left alone, and offered once more", async () => {
+    outcomes = [
+      { summary: PLAN },
+      { summary: "first try", filesTouched: ["index.html"], outputUnread: true },
+      { summary: "second try", filesTouched: ["index.html"] },
+      { summary: "app", filesTouched: ["app.js"] },
+    ];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.tasks[0].attempts).toBe(2);
+    expect(done.log.filter((e) => e.type === "alert").map((e) => e.message)[0]).toMatch(/t1 \(run-00000002\) was not merged: its output could not be read after a restart/);
+    expect(done.log.filter((e) => e.type === "review").map((e) => e.message)[0]).toMatch(/rejected.*NOT MERGED/);
+    // Only the fully read attempts' branches were merged: t1's second, then t2's.
+    expect(plumbing.mergeWorkerBranch).toHaveBeenCalledTimes(2);
+    expect(plumbing.mergeWorkerBranch.mock.calls.map((c) => String(c[1]).replace(/^.*-t/, "t"))).toEqual(["t1-2", "t2-1"]);
   });
 });
 
@@ -2406,6 +2424,22 @@ describe("the closing sweep at boot (closeOrphanedTeams)", () => {
       expect.stringMatching(/^Merge conflict for clawbox\/team-[a-z0-9]{8}-t1-1, left unmerged: CONFLICT/),
     ]));
     expect(notify.announceCodingTeam).toHaveBeenCalledTimes(1);
+  });
+
+  it("never merges the finished branch of a worker whose output was passed over unread: it is kept with a note, and named as unmerged", async () => {
+    const board = await interrupted();
+    team._setSweepWaitForTests(50);
+    waitsBeforeSettle = Number.POSITIVE_INFINITY;
+    runs.get("run-00000002")!.outputUnread = true;
+    expect(await team.closeOrphanedTeams()).toBe(1);
+    const done = team.getTeam(board.id)!;
+    expect(plumbing.mergeWorkerBranch).not.toHaveBeenCalled();
+    expect(done.error).toBe(`The web server restarted while the team was working. Unmerged work is on clawbox/${board.id}-t1-1. Left in place: clawbox/${board.id}-t2-1 (run-00000003, still running).`);
+    expect(done.log.filter((e) => e.type === "note").map((e) => e.message)).toEqual(expect.arrayContaining([
+      `run-00000002's output could not be read after a restart, so clawbox/${board.id}-t1-1 was not merged into clawbox/${board.id}.`,
+    ]));
+    // The worktree goes, the branch stays.
+    expect(plumbing.removeWorktree.mock.calls[0][1]).toBe(path.join(root, "site/.clawbox/worktrees/t1-1"));
   });
 
   it("is stopped by the owner while it waits: the workers are stopped, their work harvested, and the team settles stopped", async () => {

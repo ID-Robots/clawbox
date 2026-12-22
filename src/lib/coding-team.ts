@@ -1492,7 +1492,12 @@ async function closeOrphanedTeam(board: TeamBoard, sweep: { stopRequested: boole
         bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `Committed ${n} uncommitted file(s) ${runId ?? "the worker"} left behind on ${task.branch}: ${harvested.files.slice(0, 5).join(", ")}${n > 5 ? ", …" : ""}` });
       }
       const ahead = await changedFiles(board.directory, task.branch);
-      if (run?.status === "completed" && harvested.ok && ahead.length) {
+      if (run?.status === "completed" && run.outputUnread === true && ahead.length) {
+        // Finished, but the rest of its output was passed over unread after a
+        // restart (CodingRun.outputUnread): its work is not merged on trust.
+        kept.push(task.branch);
+        bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `${runId}'s output could not be read after a restart, so ${task.branch} was not merged into ${board.branch}.` });
+      } else if (run?.status === "completed" && harvested.ok && ahead.length) {
         const result = await mergeWorkerBranch(board.directory, task.branch, `Coding team ${board.id}: ${task.task_id} — ${firstLine(task.task_description, 72)}`);
         if (result.ok) {
           if (result.merged) merged.push(task.branch);
@@ -3083,6 +3088,14 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
     mergeRefusal = `NOT COMMITTED: ${firstLine(settled.commitError, 300)}`;
     result = `${result}\n\n${mergeRefusal}`;
     bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `Commit failed for ${task.task_id} (${run.id}): ${firstLine(settled.commitError, 200)}` });
+  }
+  if (ok && !mergeRefusal && settled?.outputUnread === true) {
+    // Finished, but the rest of its output was passed over unread after a
+    // restart (CodingRun.outputUnread): never merged or accepted on trust,
+    // rejected and offered once more, its work left on its branch.
+    mergeRefusal = `NOT MERGED: the rest of the worker's output could not be read after a restart, so its work was left on ${worktree?.branch ?? "its branch"}.`;
+    result = `${result}\n\n${mergeRefusal}`;
+    bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `${task.task_id} (${run.id}) was not merged: its output could not be read after a restart.` });
   }
   if (worktree) {
     if (mergeRefusal) {
