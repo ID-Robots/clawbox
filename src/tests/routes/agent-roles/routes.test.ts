@@ -352,6 +352,35 @@ it("a Hermes Update or Uninstall while a turn of the role runs answers 409 role_
   expect(await (await uninstall({ id: "customer-support" })).json()).toEqual({ ok: true, id: "customer-support", removed: true });
 });
 
+it("a Hermes refresh that fails midway leaves the role refused until Update is asked again", async () => {
+  box.harness = "hermes";
+  await install({ id: "customer-support" });
+  const before = structuredClone(box.store);
+  // A refresh that fails before it changes anything leaves the role as it was:
+  // skills that cannot be listed, and a profile its marker does not prove.
+  box.skillsFail = true;
+  expect((await install({ id: "customer-support" })).status).toBe(500);
+  box.skillsFail = false;
+  markedHermes.mockResolvedValueOnce(null);
+  installHermes.mockRejectedValueOnce(Object.assign(new Error("not made by ClawBox"), { name: "RoleProfileConflictError" }));
+  expect((await install({ id: "customer-support" })).status).toBe(409);
+  expect(box.store).toEqual(before);
+  expect(await roleInstalledOn("customer-support", "hermes")).toBe(true);
+  // One that throws while it changes the profile leaves it withdrawn.
+  let duringRefresh: boolean | undefined;
+  installHermes.mockImplementationOnce(async () => {
+    duringRefresh = await roleInstalledOn("customer-support", "hermes");
+    throw new Error("EIO: i/o error, write 'config.yaml'");
+  });
+  expect((await install({ id: "customer-support" })).status).toBe(500);
+  expect(duringRefresh).toBe(false);
+  expect(await roleInstalledOn("customer-support", "hermes")).toBe(false);
+  // Still recorded, so the store offers Update again, which makes it whole.
+  expect((await (await GET(req("/setup-api/agent-roles"))).json()).roles[0].installed).toBe(true);
+  expect((await install({ id: "customer-support" })).status).toBe(200);
+  expect(await roleInstalledOn("customer-support", "hermes")).toBe(true);
+});
+
 it("an install over a Hermes role whose removal was cut short makes it installed again", async () => {
   box.harness = "hermes";
   await install({ id: "customer-support" });

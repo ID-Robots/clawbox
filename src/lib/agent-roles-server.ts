@@ -49,7 +49,7 @@ export interface InstalledRoleRecord {
   agentId: string;
   version: number;
   installedAt: number;
-  /** An uninstall has started taking it apart: no longer installed for its consumers; a retry finishes it. */
+  /** An uninstall has started taking it apart, or a Hermes refresh changing it: no longer installed for its consumers; a retry finishes it. */
   removing?: true;
 }
 

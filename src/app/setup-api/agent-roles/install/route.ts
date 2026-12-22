@@ -4,6 +4,7 @@ import { roleAgentId, type AgentRole, type AgentRoleRuntime } from "@/lib/agent-
 import {
   availableRoleRuntime,
   findAgentRole,
+  readInstalledRoles,
   readRoleState,
   recordRoleInstalled,
   roleAnswer,
@@ -51,7 +52,13 @@ export async function POST(req: Request) {
         const { installRoleOnOpenclaw } = await import("@/lib/agent-roles-openclaw");
         await installRoleOnOpenclaw(role, needs, skills);
       } else {
-        const { installRoleOnHermes } = await import("@/lib/agent-roles-hermes");
+        // A refresh withdraws the role before it changes a profile its marker
+        // proves, the way an uninstall does: one cut short leaves it refused by
+        // chat, compress and session size until Update or Uninstall is asked
+        // again. A profile left as it is leaves the record as it is.
+        const { installedRoleHermesProfile, installRoleOnHermes } = await import("@/lib/agent-roles-hermes");
+        const record = (await readInstalledRoles())[role.id]?.hermes;
+        if (record && (await installedRoleHermesProfile(role.id))) await recordRoleInstalled(role.id, { ...record, removing: true });
         await installRoleOnHermes(role, needs, skills);
       }
       const agentId = roleAgentId(role.id);
