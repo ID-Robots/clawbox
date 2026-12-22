@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ChatEmptyState } from "@/components/ChatStates";
+import { ChatEmptyState, ChatErrorStrip } from "@/components/ChatStates";
 import { ChatMessageRow, NO_AUDIO_NOTES } from "@/components/ChatMessageRow";
 import { ApprovalPrompt } from "@/lib/chat-approvals";
 import { renderText } from "@/lib/chat-markdown";
@@ -62,6 +62,18 @@ describe("what is said, by weight", () => {
     expect(screen.getByText("list.csv")).toHaveClass("chat-chip-name");
     expect(document.querySelector(".chat-user")?.textContent).not.toContain("📎");
     expect(document.querySelector(".chat-user")?.textContent).toContain("Will it fit?");
+  });
+});
+
+describe("a connection that failed under a conversation", () => {
+  it("is an alert with its way back, and none when the box signed this browser out", () => {
+    const onRetry = vi.fn();
+    const { rerender } = render(<ChatErrorStrip message="Could not connect" retryLabel="Retry" onRetry={onRetry} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not connect");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledOnce();
+    rerender(<ChatErrorStrip message="Could not connect" retryLabel="Retry" />);
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });
 
