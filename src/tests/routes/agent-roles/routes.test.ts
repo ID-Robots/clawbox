@@ -391,6 +391,60 @@ it("an install over a Hermes role whose removal was cut short makes it installed
   expect(await roleInstalledOn("customer-support", "hermes")).toBe(true);
 });
 
+describe("the identity of a Hermes install: what a role tab's reset and Stop name", () => {
+  const record = () => (box.store.agent_roles as Record<string, Record<string, { installedAt: number; removing?: true }>>)["customer-support"].hermes;
+  const listed = async () => (await (await GET(req("/setup-api/agent-roles"))).json()).roles[0] as { installed: boolean; install?: number };
+  let now = 0;
+
+  beforeEach(() => {
+    box.harness = "hermes";
+    now = 1_700_000_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => (now += 1000));
+  });
+
+  it("is listed for an installed role, and only then", async () => {
+    expect(await listed()).not.toHaveProperty("install");
+    await install({ id: "customer-support" });
+    expect(await listed()).toMatchObject({ installed: true, install: record().installedAt });
+  });
+
+  it("is kept by an Update of the same profile, so a tab open on it keeps working", async () => {
+    await install({ id: "customer-support" });
+    const first = record().installedAt;
+    expect((await install({ id: "customer-support" })).status).toBe(200);
+    expect(record().installedAt).toBe(first);
+    expect((await listed()).install).toBe(first);
+  });
+
+  it("is new for an install after an uninstall", async () => {
+    await install({ id: "customer-support" });
+    const first = record().installedAt;
+    await uninstall({ id: "customer-support" });
+    await install({ id: "customer-support" });
+    expect(record().installedAt).toBeGreaterThan(first);
+  });
+
+  it("is new when the profile is made again, although a record was there", async () => {
+    await install({ id: "customer-support" });
+    const first = record().installedAt;
+    // The record outlived its profile: the marker no longer proves one.
+    markedHermes.mockResolvedValue(null);
+    await install({ id: "customer-support" });
+    expect(record().installedAt).toBeGreaterThan(first);
+  });
+
+  it("is new for an Update asked again after one cut short, which may have lost the sessions", async () => {
+    await install({ id: "customer-support" });
+    const first = record().installedAt;
+    installHermes.mockRejectedValueOnce(new Error("EIO: i/o error, write 'config.yaml'"));
+    expect((await install({ id: "customer-support" })).status).toBe(500);
+    expect(record().removing).toBe(true);
+    expect(record().installedAt).toBe(first);
+    expect((await install({ id: "customer-support" })).status).toBe(200);
+    expect(record().installedAt).toBeGreaterThan(first);
+  });
+});
+
 describe("a role on both runtimes of one box", () => {
   const listedInstalled = async () => (await (await GET(req("/setup-api/agent-roles"))).json()).roles[0].installed;
 

@@ -30,12 +30,17 @@ export async function GET(req: Request) {
       readPresentSkills(runtime),
       readConnectedConnections(runtime, roles.flatMap((role) => role.connections.map((c) => c.id))),
     ]);
-    const listing: AgentRoleListing[] = roles.map((role) => ({
-      ...role,
-      agentId: roleAgentId(role.id),
-      installed: Boolean(installed[role.id]?.[runtime]),
-      needs: computeRoleNeeds(role, runtime, present, connected),
-    }));
+    const listing: AgentRoleListing[] = roles.map((role) => {
+      const record = installed[role.id]?.[runtime];
+      return {
+        ...role,
+        agentId: roleAgentId(role.id),
+        installed: Boolean(record),
+        // The install's identity: what a Hermes role tab names in its reset and Stop.
+        ...(record ? { install: record.installedAt } : {}),
+        needs: computeRoleNeeds(role, runtime, present, connected),
+      };
+    });
     return roleAnswer({ runtime, roles: listing });
   } catch (err) {
     console.error("[agent-roles] could not list the roles:", err instanceof Error ? err.message : err);

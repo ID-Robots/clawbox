@@ -68,6 +68,19 @@ export interface HermesTurnContext {
    * route runs it on the role's own profile. Absent for every other chat.
    */
   agent?: string;
+  /**
+   * The install of that role this page last read (`install` in the roles
+   * listing, src/lib/agent-roles.ts). Sent with the role's turns and its Stop,
+   * so the box refuses a typed reset or a Stop from a page that was open before
+   * the role was installed again, instead of acting on the replacement.
+   */
+  install?: number;
+  /**
+   * Reads the roles listing again and answers the install of that role, for a
+   * Stop pressed before the first read has come back (a page reloaded mid-turn):
+   * a Stop that names no install is refused, and nothing on the page says so.
+   */
+  readInstall?: () => Promise<number | undefined>;
 }
 
 const CHAT_ROUTE = "/setup-api/hermes/chat";
@@ -585,7 +598,7 @@ export class HermesAdapter implements HarnessAdapter {
           // An agent role's tab: the turn runs on that role's profile. Read
           // from the context captured above, like the key, so a reply never
           // lands on the role of a tab the owner has since moved to.
-          ...(ctx.agent ? { agent: ctx.agent } : {}),
+          ...(ctx.agent ? { agent: ctx.agent, ...(ctx.install !== undefined ? { install: ctx.install } : {}) } : {}),
         }),
         signal: controller.signal,
       });
@@ -752,7 +765,15 @@ export class HermesAdapter implements HarnessAdapter {
    * stop that this page could act on.
    */
   private async stopOnBox(key: string, turnId?: string): Promise<void> {
-    const query = `sessionKey=${encodeURIComponent(key)}${turnId ? `&turnId=${encodeURIComponent(turnId)}` : ""}`;
+    // A role's tab names its agent and the install it was opened on (TASK-3711).
+    const ctx = this.context();
+    const install = ctx.sessionKey === key && ctx.agent && ctx.install === undefined
+      ? await ctx.readInstall?.().catch(() => undefined)
+      : ctx.install;
+    const role = ctx.sessionKey === key && ctx.agent
+      ? `&agent=${encodeURIComponent(ctx.agent)}${install !== undefined ? `&install=${install}` : ""}`
+      : "";
+    const query = `sessionKey=${encodeURIComponent(key)}${turnId ? `&turnId=${encodeURIComponent(turnId)}` : ""}${role}`;
     try {
       const res = await this.fetchImpl(`${CHAT_ROUTE}?${query}`, {
         method: "DELETE",

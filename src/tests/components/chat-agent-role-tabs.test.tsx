@@ -60,12 +60,15 @@ const listing = (installed: boolean) => ({
     firstTask: ROLE.firstTask,
     agentId: ROLE.agentId,
     installed,
+    ...(installed ? { install: roleInstall } : {}),
     needs: { skills: [], connections: [] },
   }],
 });
 
 /** Whether the box lists the role as installed right now. */
 let roleInstalled = true;
+/** The identity of the install the box lists (src/lib/agent-roles.ts `install`). */
+let roleInstall = 1_700_000_000_000;
 /** Bodies POSTed to /setup-api/chat/tabs, so what the box is told about a tab can be read. */
 let tabPosts: Array<{ upsert?: Array<Record<string, unknown>> }> = [];
 /** While true /setup-api/chat/tabs answers 503: the strip comes from the browser's cache alone. */
@@ -163,6 +166,7 @@ beforeEach(() => {
   window.localStorage.clear();
   Element.prototype.scrollIntoView = vi.fn();
   roleInstalled = true;
+  roleInstall = 1_700_000_000_000;
   tabPosts = [];
   tabsDown = false;
   sent.length = 0;
@@ -373,7 +377,8 @@ describe("a role chat on Hermes", () => {
 
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
     await waitFor(() => expect(box.chatPosts).toHaveLength(1));
-    expect(box.chatPosts[0]).toMatchObject({ message: ROLE.firstTask, sessionKey: key, agent: ROLE.agentId });
+    // …and names the install the page read from the box's list (what a typed reset and a Stop are held to).
+    expect(box.chatPosts[0]).toMatchObject({ message: ROLE.firstTask, sessionKey: key, agent: ROLE.agentId, install: roleInstall });
     await screen.findAllByText("hello back");
 
     // The main conversation sends no agent.
@@ -384,7 +389,30 @@ describe("a role chat on Hermes", () => {
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
     await waitFor(() => expect(box.chatPosts).toHaveLength(2));
     expect(box.chatPosts[1]).not.toHaveProperty("agent");
+    expect(box.chatPosts[1]).not.toHaveProperty("install");
     expect(box.chatPosts[1].sessionKey).toBe("desktop");
+  });
+
+  it("takes the install the box lists now once the roles changed, and names no other", async () => {
+    installRoles();
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toBe(ROLE.firstTask));
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(1));
+    expect(box.chatPosts[0].install).toBe(1_700_000_000_000);
+    await screen.findAllByText("hello back");
+
+    // The role is removed and installed again from the store, in this page: the change reaches the chat.
+    roleInstall = 1_700_000_900_000;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await settle(50);
+    fireEvent.change(textarea, { target: { value: "and now?" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(2));
+    expect(box.chatPosts[1]).toMatchObject({ agent: ROLE.agentId, install: 1_700_000_900_000 });
   });
 
   it("keeps sending the agent after a reload before the box has answered, and from the tab's own window", async () => {

@@ -61,7 +61,7 @@ import { orgMemberStrictOf, readOrgMode } from "@/lib/org-mode-server";
 import { staffCommandRefusal, staffMessageVerdict } from "@/lib/org-staff-policy";
 import { ensureStaffHermesProfile, staffGuardLoaded, staffHermesProfilePaths, type StaffHermesProfile } from "@/lib/hermes-staff-profile";
 import { roleIdFromAgentId } from "@/lib/agent-roles";
-import { installedRoleHermesProfile, type RoleHermesProfile } from "@/lib/agent-roles-hermes";
+import { admitRoleOnHermes, type RoleHermesProfile } from "@/lib/agent-roles-hermes";
 import { recordMemberReplyMedia } from "@/lib/chat-reply-media";
 import { personSession } from "@/lib/owner-session";
 import { sessionExpiredHeaders } from "@/lib/session-expiry";
@@ -1299,8 +1299,65 @@ export async function DELETE(request: Request) {
   }
   const rawTurnId = params.get("turnId") || "";
   const turnId = TURN_ID_RE.test(rawTurnId) ? rawTurnId : undefined;
-  const stopped = await stopLiveTurns(which.key, { turnId });
-  return NextResponse.json({ stopped });
+  // An agent role's tab names its agent and the install it was opened on
+  // (TASK-3711): the key it stops turns under is shared by every install of the
+  // role, so a Stop from a page older than the install is refused, not guessed
+  // at. The install is held while the turns settle, as a reset holds it.
+  let release = () => {};
+  const agent = params.get("agent");
+  if (agent) {
+    const admitted = await admitRoleRequest(request, agent, params.get("install"));
+    if ("refusal" in admitted) return admitted.refusal;
+    release = admitted.release;
+  }
+  try {
+    const stopped = await stopLiveTurns(which.key, { turnId });
+    return NextResponse.json({ stopped });
+  } finally {
+    release();
+  }
+}
+
+/** The install a role tab's request names (`install`, a number in the body, text in a query), or null. */
+function namedInstall(raw: unknown): number | null {
+  const named = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
+  return typeof named === "number" && Number.isSafeInteger(named) && named >= 0 ? named : null;
+}
+
+/**
+ * Admit one request of an agent role's tab (TASK-3711): the owner's alone, for
+ * a role installed on Hermes, whose install is then HELD (`admitRoleOnHermes`).
+ * A typed reset or a Stop also names the install the tab was opened on
+ * (`mustNameInstall`), and is refused 409 `role_changed` — before anything is
+ * stopped or cleared — when that is not the install now recorded.
+ */
+async function admitRoleRequest(
+  request: Request,
+  agent: unknown,
+  install: unknown,
+  mustNameInstall = true,
+): Promise<{ role: RoleHermesProfile; release: () => void } | { refusal: NextResponse }> {
+  const roleId = roleIdFromAgentId(agent);
+  if (!roleId) {
+    return { refusal: NextResponse.json({ error: "That is not an agent role.", code: "invalid_agent" }, { status: 400 }) };
+  }
+  if (!(await personSession(request))?.isOwner) {
+    return { refusal: NextResponse.json({ error: "Only the owner of this ClawBox can chat with an agent role.", code: "owner_only" }, { status: 403 }) };
+  }
+  const admitted = await admitRoleOnHermes(roleId);
+  if (!admitted) {
+    return { refusal: NextResponse.json({ error: "That agent role is not installed on this ClawBox.", code: "role_not_installed" }, { status: 404 }) };
+  }
+  if (mustNameInstall && namedInstall(install) !== admitted.install) {
+    admitted.release();
+    return {
+      refusal: NextResponse.json(
+        { error: "This agent role was installed again after this chat was opened, so nothing was stopped or cleared. Reload the page and try again.", code: "role_changed" },
+        { status: 409 },
+      ),
+    };
+  }
+  return { role: admitted, release: admitted.release };
 }
 
 /**
@@ -1367,6 +1424,8 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
      * src/lib/agent-roles.ts): the owner's turn runs on that role's profile.
      */
     agent?: unknown;
+    /** The install of that role the tab was opened on (TASK-3711): a typed reset must name the one now recorded. */
+    install?: unknown;
   };
   try {
     body = await request.json();
@@ -1389,25 +1448,13 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
   // recorded or run.
   let role: RoleHermesProfile | null = null;
   if (body.agent !== undefined && body.agent !== null && body.agent !== "") {
-    const roleId = roleIdFromAgentId(body.agent);
-    if (!roleId) {
-      return NextResponse.json({ error: "That is not an agent role.", code: "invalid_agent" }, { status: 400 });
-    }
-    if (!(await personSession(request))?.isOwner) {
-      return NextResponse.json({ error: "Only the owner of this ClawBox can chat with an agent role.", code: "owner_only" }, { status: 403 });
-    }
     // Read, proven and held in one section of the role lock, so no install or
     // uninstall falls between them; held until this turn ends (see POST), so
-    // none runs while it does: they answer 409 role_busy.
-    const { holdRoleTurn, roleInstalledOn, withRoleLock } = await import("@/lib/agent-roles-server");
-    role = await withRoleLock(async () => {
-      const proven = (await roleInstalledOn(roleId, "hermes")) ? await installedRoleHermesProfile(roleId) : null;
-      if (proven) roleTurn.release = holdRoleTurn(roleId);
-      return proven;
-    });
-    if (!role) {
-      return NextResponse.json({ error: "That agent role is not installed on this ClawBox.", code: "role_not_installed" }, { status: 404 });
-    }
+    // none runs while it does: they answer 409 role_busy. A typed /new or
+    // /reset must name the install its tab was opened on.
+    const admitted = await admitRoleRequest(request, body.agent, body.install, typedResetCommand(message) !== null);
+    if ("refusal" in admitted) return admitted.refusal;
+    ({ role, release: roleTurn.release } = admitted);
   }
 
   // ── A member of staff on an organisation box (TASK-2444, TASK-2445) ──────

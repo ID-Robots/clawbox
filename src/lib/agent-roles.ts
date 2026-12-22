@@ -77,6 +77,13 @@
  *     and resumed there. A role that is not
  *     installed is answered 404 `role_not_installed`; `agent` from anyone but
  *     the owner 403 `owner_only`; an `agent` that is no role id 400 `invalid_agent`.
+ *     The tab reads the identity of the install it talks to from the listing
+ *     (`install`, the record's `installedAt`: kept by an Update, new for an
+ *     install after an uninstall) and sends it as `install` with every turn and
+ *     with its Stop (DELETE …/hermes/chat?agent=…&install=…). A typed /new or
+ *     /reset and a Stop that name another install, or none, are answered 409
+ *     `role_changed` before anything is stopped or cleared: a page that was
+ *     open before the role was installed again never acts on its replacement.
  */
 
 /** A connection a role can suggest. The first five the box can check; the rest it has no integration for, so they always read missing. */
@@ -170,6 +177,8 @@ export interface AgentRoleNeeds {
 export interface AgentRoleListing extends AgentRole {
   agentId: string;
   installed: boolean;
+  /** The identity of the install recorded on the active runtime (TASK-3711), while `installed`: what a role tab names in its reset and Stop. */
+  install?: number;
   needs: AgentRoleNeeds;
 }
 

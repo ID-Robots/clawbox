@@ -20,7 +20,7 @@ const appendMock = vi.hoisted(() => vi.fn());
 const slashMock = vi.hoisted(() => vi.fn());
 const stateHomes = vi.hoisted(() => [] as Array<string | null | undefined>);
 const who = vi.hoisted(() => ({ owner: true }));
-const recorded = vi.hoisted(() => ({ ids: new Set<string>() }));
+const recorded = vi.hoisted(() => ({ ids: new Set<string>(), install: 1_700_000_000_000 }));
 
 vi.mock("@/lib/hermes-dashboard-turn", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/hermes-dashboard-turn")>()),
@@ -31,6 +31,10 @@ vi.mock("@/lib/hermes-slash-exec", async (importOriginal) => ({
   runHermesSlashCommand: slashMock,
 }));
 vi.mock("child_process", () => ({ spawn: spawnMock }));
+vi.mock("@/lib/harness/hermes-live-turn", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/harness/hermes-live-turn")>();
+  return { ...actual, stopLiveTurns: vi.fn(actual.stopLiveTurns) };
+});
 vi.mock("@/lib/harness/transcript-store", () => ({ appendTranscript: appendMock, clearTranscript: vi.fn() }));
 vi.mock("@/lib/harness/hermes-turn-record", () => ({
   withHermesStateHome: (home: string | null | undefined, fn: () => unknown) => {
@@ -78,6 +82,11 @@ vi.mock("@/lib/chat-scope-server", () => ({
 vi.mock("@/lib/agent-roles-server", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/agent-roles-server")>()),
   roleInstalledOn: vi.fn(async (id: string, runtime: string) => runtime === "hermes" && recorded.ids.has(id)),
+  installedRoleRecord: vi.fn(async (id: string, runtime: string) => (
+    runtime === "hermes" && recorded.ids.has(id)
+      ? { runtime, agentId: `clawbox-role-${id}`, version: 1, installedAt: recorded.install }
+      : null
+  )),
 }));
 
 import { DELETE, POST } from "@/app/setup-api/hermes/chat/route";
@@ -86,6 +95,7 @@ import { roleTurnRunning } from "@/lib/agent-roles-server";
 import { transcriptKeyFor } from "@/lib/chat-scope-server";
 import { readHermesTurn } from "@/lib/harness/hermes-turn-record";
 import { clearTranscript } from "@/lib/harness/transcript-store";
+import { stopLiveTurns } from "@/lib/harness/hermes-live-turn";
 import { getModelOptions, isPairAllowed, readCurrentFromCli, shouldEnforcePairing } from "@/lib/hermes-model-options";
 
 let hermesRoot: string;
@@ -124,6 +134,7 @@ beforeEach(() => {
   savedHome = process.env.HERMES_HOME;
   process.env.HERMES_HOME = hermesRoot;
   recorded.ids.clear();
+  recorded.install = 1_700_000_000_000;
   who.owner = true;
   stateHomes.length = 0;
   for (const m of [openTurnMock, spawnMock, appendMock, slashMock]) m.mockReset();
@@ -259,7 +270,7 @@ describe("an owner turn with agent=clawbox-role-<id>", () => {
 });
 
 describe("a role turn holds the role's install until the turn ends", () => {
-  const TURN = { message: "Find three sources.", agent: "clawbox-role-research", sessionKey: "clawbox-role-research" };
+  const TURN = { message: "Find three sources.", agent: "clawbox-role-research", sessionKey: "clawbox-role-research", install: 1_700_000_000_000 };
   const held = () => roleTurnRunning("research");
   const during: boolean[] = [];
   const note = () => during.push(held());
@@ -366,6 +377,171 @@ describe("a role turn holds the role's install until the turn ends", () => {
     expect(answered).toBe(status);
     expect(during).toEqual([true]);
     expect(held()).toBe(false);
+  });
+});
+
+describe("a role tab's typed reset and Stop name the install the tab was opened on", () => {
+  const AGENT = "clawbox-role-research";
+  const OLD = 1_700_000_000_000;
+  const NEW = 1_700_000_900_000;
+  const held = () => roleTurnRunning("research");
+  const stopUrl = (query = "") => `http://localhost/setup-api/hermes/chat?sessionKey=${AGENT}${query}`;
+  const stop = (query = "") => DELETE(new Request(stopUrl(query), { method: "DELETE" }));
+  const code = async (res: Response) => (await res.json()).code;
+
+  /** A streamed role turn that runs until it is aborted; resolves to its abort signal. */
+  async function runningTurn(install: number) {
+    let signal: AbortSignal | undefined;
+    openTurnMock.mockImplementation(async (req: { signal: AbortSignal }) => ({
+      ...fakeTurn(),
+      run: () => new Promise((_resolve, reject) => {
+        signal = req.signal;
+        req.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+      }),
+    }));
+    const res = await POST(new Request("http://localhost/setup-api/hermes/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "text/event-stream" },
+      body: JSON.stringify({ message: "Find three sources.", agent: AGENT, sessionKey: AGENT, install }),
+    }));
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    return { res, signal: () => signal! };
+  }
+
+  /** The role is removed and installed again: the record now names another install. */
+  const reinstalled = () => {
+    recorded.install = NEW;
+  };
+
+  describe("a typed /new or /reset", () => {
+    it.each(["/new", "/reset", "/new Start over on batteries"])("%s from a tab opened on the install now recorded starts the fresh session", async (message) => {
+      installResearch();
+      const res = await POST(post({ message, agent: AGENT, sessionKey: AGENT, install: OLD }));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ freshSession: true });
+      expect(clearTranscript).toHaveBeenCalledWith(AGENT);
+      expect(held()).toBe(false);
+    });
+
+    it.each(["/new", "/reset", "/new Start over on batteries"])("%s from a tab opened before the role was installed again is refused: nothing stopped, cleared or recorded", async (message) => {
+      installResearch();
+      const running = await runningTurn(NEW);
+      reinstalled();
+      const res = await POST(post({ message, agent: AGENT, sessionKey: AGENT, install: OLD }));
+      expect(res.status).toBe(409);
+      expect(await code(res)).toBe("role_changed");
+      // The replacement's turn was not stopped, its transcript not cleared, nothing written for the reset.
+      expect(running.signal().aborted).toBe(false);
+      expect(clearTranscript).not.toHaveBeenCalled();
+      expect(appendMock).toHaveBeenCalledTimes(1);
+      // Only the running turn holds the install: the refused request gave its own back.
+      expect(held()).toBe(true);
+      // The new tab's own reset goes through, and stops that turn.
+      const mine = await POST(post({ message, agent: AGENT, sessionKey: AGENT, install: NEW }));
+      expect(mine.status).toBe(200);
+      expect(running.signal().aborted).toBe(true);
+      expect(clearTranscript).toHaveBeenCalledWith(AGENT);
+      await running.res.text();
+      expect(held()).toBe(false);
+    });
+
+    it.each([undefined, null, "", "abc", -1, 1.5, "1700000000000.5"])("is refused for a tab that names no install the box can read (%j), not guessed", async (install) => {
+      installResearch();
+      const res = await POST(post({ message: "/new", agent: AGENT, sessionKey: AGENT, ...(install === undefined ? {} : { install }) }));
+      expect(res.status).toBe(409);
+      expect(await code(res)).toBe("role_changed");
+      expect(clearTranscript).not.toHaveBeenCalled();
+      expect(held()).toBe(false);
+    });
+
+    it("a role that is not installed is still 404 role_not_installed, whatever install it names", async () => {
+      const res = await POST(post({ message: "/new", agent: AGENT, sessionKey: AGENT, install: OLD }));
+      expect(res.status).toBe(404);
+      expect(await code(res)).toBe("role_not_installed");
+    });
+
+    it("an ordinary turn and a slash command are not held to the install: they run as before", async () => {
+      installResearch();
+      reinstalled();
+      expect((await POST(post({ message: "hello", agent: AGENT, sessionKey: AGENT }))).status).toBe(200);
+      expect((await POST(post({ message: "/reasoning high", agent: AGENT, sessionKey: AGENT, install: OLD }))).status).toBe(200);
+      expect(clearTranscript).not.toHaveBeenCalled();
+    });
+
+    it("a chat without an agent resets with no install to name", async () => {
+      installResearch();
+      reinstalled();
+      const res = await POST(post({ message: "/new", sessionKey: "desktop" }));
+      expect(res.status).toBe(200);
+      expect(clearTranscript).toHaveBeenCalledWith("desktop");
+    });
+  });
+
+  describe("a Stop", () => {
+    it("from a tab opened on the install now recorded stops the turn", async () => {
+      installResearch();
+      const running = await runningTurn(OLD);
+      const res = await stop(`&agent=${AGENT}&install=${OLD}`);
+      expect(await res.json()).toEqual({ stopped: 1 });
+      expect(running.signal().aborted).toBe(true);
+      await running.res.text();
+      expect(held()).toBe(false);
+    });
+
+    it("from a tab opened before the role was installed again is refused, and the replacement's turn goes on", async () => {
+      installResearch();
+      const running = await runningTurn(NEW);
+      reinstalled();
+      // The replacement's turn carries the new identity; this Stop is the old tab's, delayed — even with the old turn's own id.
+      const res = await stop(`&turnId=turn-of-the-old-install&agent=${AGENT}&install=${OLD}`);
+      expect(res.status).toBe(409);
+      expect(await code(res)).toBe("role_changed");
+      expect(running.signal().aborted).toBe(false);
+      expect(held()).toBe(true);
+      // The new tab's Stop works.
+      expect(await (await stop(`&agent=${AGENT}&install=${NEW}`)).json()).toEqual({ stopped: 1 });
+      expect(running.signal().aborted).toBe(true);
+      await running.res.text();
+      expect(held()).toBe(false);
+    });
+
+    it.each(["", "&install=", "&install=abc", "&install=-5"])("from a role tab that names no readable install (%j) is refused, not guessed", async (install) => {
+      installResearch();
+      const running = await runningTurn(OLD);
+      const res = await stop(`&agent=${AGENT}${install}`);
+      expect(res.status).toBe(409);
+      expect(await code(res)).toBe("role_changed");
+      expect(running.signal().aborted).toBe(false);
+      await stop(`&agent=${AGENT}&install=${OLD}`);
+      await running.res.text();
+    });
+
+    it("holds the role's install while the turns settle, and gives it back", async () => {
+      installResearch();
+      const during: boolean[] = [];
+      vi.mocked(stopLiveTurns).mockImplementationOnce(async () => {
+        during.push(held());
+        return 0;
+      });
+      expect(await (await stop(`&agent=${AGENT}&install=${OLD}`)).json()).toEqual({ stopped: 0 });
+      expect(during).toEqual([true]);
+      expect(held()).toBe(false);
+    });
+
+    it("of a role that is not installed is 404, of anyone but the owner 403, naming no role id 400", async () => {
+      expect((await stop(`&agent=${AGENT}&install=${OLD}`)).status).toBe(404);
+      installResearch();
+      who.owner = false;
+      expect((await stop(`&agent=${AGENT}&install=${OLD}`)).status).toBe(403);
+      who.owner = true;
+      expect((await stop("&agent=main&install=1")).status).toBe(400);
+    });
+
+    it("a chat with no agent stops as before, with no install to name", async () => {
+      installResearch();
+      reinstalled();
+      expect(await (await stop()).json()).toEqual({ stopped: 0 });
+    });
   });
 });
 

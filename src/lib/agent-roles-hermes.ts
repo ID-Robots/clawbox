@@ -34,7 +34,7 @@ import yaml from "js-yaml";
 import path from "@/lib/runtime-path";
 import { hermesHome } from "@/lib/hermes-env";
 import { roleAgentId, safeRoleId, safeRoleSkillName, type AgentRole, type AgentRoleNeeds } from "@/lib/agent-roles";
-import { roleSoulMarkdown } from "@/lib/agent-roles-server";
+import { holdRoleTurn, installedRoleRecord, roleSoulMarkdown, withRoleLock } from "@/lib/agent-roles-server";
 
 type Json = Record<string, unknown>;
 
@@ -261,6 +261,29 @@ export async function installedRoleHermesProfile(id: string, root: string = herm
   if (!paths) return null;
   const marker = await readMarker(paths.home);
   return marker && marker.roleId === safeRoleId(id) && marker.agentId === paths.profile ? paths : null;
+}
+
+/** A role's Hermes install, read, proven and held for one request (TASK-3711). */
+export interface AdmittedRole extends RoleHermesProfile {
+  /** The install's identity (its record's `installedAt`): what a role tab's reset and Stop must name. */
+  install: number;
+  /** Gives the hold back, once however often it is called. */
+  release: () => void;
+}
+
+/**
+ * Admit one request of a role's chat on Hermes: the role's record and profile
+ * are read and proven, and its install held (`holdRoleTurn`), in one section of
+ * the role lock — so no install or uninstall falls between them, and none runs
+ * until the caller `release`s: they answer 409 `role_busy`. Null when the role
+ * is not installed on Hermes (or is being removed).
+ */
+export async function admitRoleOnHermes(id: string): Promise<AdmittedRole | null> {
+  return withRoleLock(async () => {
+    const record = await installedRoleRecord(id, "hermes");
+    const paths = record ? await installedRoleHermesProfile(id) : null;
+    return record && paths ? { ...paths, install: record.installedAt, release: holdRoleTurn(id) } : null;
+  });
 }
 
 /**

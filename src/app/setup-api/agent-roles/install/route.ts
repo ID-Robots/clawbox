@@ -48,6 +48,9 @@ export async function POST(req: Request) {
     }
     try {
       const { needs, skills } = await readRoleState(role, runtime);
+      // The identity of the install the record names: made now, unless this is
+      // the same Hermes profile refreshed in place (below).
+      let installedAt = Date.now();
       if (runtime === "openclaw") {
         const { installRoleOnOpenclaw } = await import("@/lib/agent-roles-openclaw");
         await installRoleOnOpenclaw(role, needs, skills);
@@ -58,11 +61,17 @@ export async function POST(req: Request) {
         // again. A profile left as it is leaves the record as it is.
         const { installedRoleHermesProfile, installRoleOnHermes } = await import("@/lib/agent-roles-hermes");
         const record = (await readInstalledRoles())[role.id]?.hermes;
-        if (record && (await installedRoleHermesProfile(role.id))) await recordRoleInstalled(role.id, { ...record, removing: true });
+        if (record && (await installedRoleHermesProfile(role.id))) {
+          await recordRoleInstalled(role.id, { ...record, removing: true });
+          // A refresh of an installed role keeps its sessions, so its open role tabs
+          // keep their identity. One asked again after being cut short may have lost
+          // them (an uninstall's removal begins the same way): a new install.
+          if (!record.removing) installedAt = record.installedAt;
+        }
         await installRoleOnHermes(role, needs, skills);
       }
       const agentId = roleAgentId(role.id);
-      await recordRoleInstalled(role.id, { runtime, agentId, version: role.version, installedAt: Date.now() });
+      await recordRoleInstalled(role.id, { runtime, agentId, version: role.version, installedAt });
       return roleAnswer({ ok: true, id: role.id, agentId, needs });
     } catch (err) {
       const name = err instanceof Error ? err.name : "";

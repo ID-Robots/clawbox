@@ -2266,12 +2266,21 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // answered (or when it cannot: not the owner, an older build) — and then no
   // tab is ever said to have lost its role.
   const [installedRoles, setInstalledRoles] = useState<Array<{ id: string; agentId: string; name: string; firstTask: string; icon: string }> | null>(null)
+  // The install of each role this page last read, by agent: what a Hermes role
+  // tab names in its reset and Stop, so the box refuses them from a page that
+  // was open before the role was installed again. Read at send time, like the
+  // tab's agent (see hermesContext).
+  const roleInstallsRef = useRef<ReadonlyMap<string, number>>(new Map())
   // Reads overlap (mount, the change event, a role chat, the menu): only the newest one's answer is kept.
   const rolesReadSeqRef = useRef(0)
   const loadRoles = useCallback(async () => {
     const seq = ++rolesReadSeqRef.current
     const listed = await readAgentRoles()
-    if (listed && seq === rolesReadSeqRef.current) setInstalledRoles(listed.filter(r => r.installed).map(r => ({ id: r.id, agentId: r.agentId, name: r.name, firstTask: r.firstTask, icon: r.icon })))
+    if (listed && seq === rolesReadSeqRef.current) {
+      const installed = listed.filter(r => r.installed)
+      roleInstallsRef.current = new Map(installed.flatMap(r => typeof r.install === 'number' ? [[r.agentId, r.install] as const] : []))
+      setInstalledRoles(installed.map(r => ({ id: r.id, agentId: r.agentId, name: r.name, firstTask: r.firstTask, icon: r.icon })))
+    }
   }, [])
   useEffect(() => {
     void loadRoles()
@@ -2696,13 +2705,18 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const hermesContext = useCallback(() => {
     // A Hermes key names no agent: a role's tab carries its own (TASK-3711).
     const agent = tabsRef.current.find(tb => tb.key === sessionKeyRef.current)?.agent
+    const install = agent ? roleInstallsRef.current.get(agent) : undefined
     return {
       devicePairing: hermesDeviceRef.current,
       modelsReady: hermesScopeReadyRef.current,
       sessionKey: sessionKeyRef.current,
       ...(agent ? { agent } : {}),
+      ...(install !== undefined ? { install } : {}),
+      ...(agent && install === undefined
+        ? { readInstall: async () => { await loadRoles(); return roleInstallsRef.current.get(agent) } }
+        : {}),
     }
-  }, [])
+  }, [loadRoles])
   // Stable by construction — see HarnessWiring. Everything that moves is read
   // through a ref inside these callbacks, so the object itself never changes
   // and the adapter keeps one identity for the life of the resolved harness.

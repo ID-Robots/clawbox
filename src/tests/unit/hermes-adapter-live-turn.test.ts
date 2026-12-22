@@ -68,7 +68,7 @@ function held(init?: RequestInit): Promise<Response> {
 
 type Call = { url: string; method: string; body?: Record<string, unknown>; accept?: string };
 
-function makeAdapter(route: (call: Call, init?: RequestInit) => Response | Promise<Response>) {
+function makeAdapter(route: (call: Call, init?: RequestInit) => Response | Promise<Response>, role: { agent?: string; install?: number; readInstall?: () => Promise<number | undefined> } = {}) {
   const calls: Call[] = [];
   const fetchImpl = vi.fn(async (input: unknown, init?: RequestInit) => {
     const call: Call = {
@@ -85,7 +85,7 @@ function makeAdapter(route: (call: Call, init?: RequestInit) => Response | Promi
   let sessionKey = "desktop";
   const adapter = new HermesAdapter(
     CAPS,
-    () => ({ devicePairing: { provider: "clawai", model: "deepseek-v4-flash" }, modelsReady: true, sessionKey }),
+    () => ({ devicePairing: { provider: "clawai", model: "deepseek-v4-flash" }, modelsReady: true, sessionKey, ...role }),
     fetchImpl as unknown as typeof fetch,
   );
   return { adapter, calls, setKey: (key: string) => { sessionKey = key; } };
@@ -183,6 +183,47 @@ describe("stopping a turn", () => {
     const { adapter, calls } = makeAdapter(() => json({ text: "ok", sessionId: SESSION }));
     await adapter.sendTurn({ text: "hi", attachments: [], idempotencyKey: "../../etc/passwd" });
     expect(calls.find((c) => c.method === "POST")?.body).not.toHaveProperty("turnId");
+  });
+
+  it("an agent role's tab names its agent and the install it was opened on, in its turns and in its Stop (TASK-3711)", async () => {
+    const { adapter, calls, setKey } = makeAdapter((call, init) => (isStop(call) ? json({ stopped: 1 }) : held(init)), { agent: "clawbox-role-research", install: 1700000000000 });
+    setKey("desktop-abc123def456");
+    const turn = adapter.sendTurn({ text: "Write me a story", attachments: [], idempotencyKey: "turn-r1" }).catch((e) => e);
+    await vi.waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({ agent: "clawbox-role-research", install: 1700000000000 });
+    await adapter.abortTurn();
+    await turn;
+    expect(calls.filter(isStop).map((c) => c.url)).toEqual([
+      "/setup-api/hermes/chat?sessionKey=desktop-abc123def456&turnId=turn-r1&agent=clawbox-role-research&install=1700000000000",
+    ]);
+  });
+
+  it("a role tab that was never told its install names none, and the box refuses the Stop rather than guessing", async () => {
+    const { adapter, calls, setKey } = makeAdapter(() => json({ stopped: 0 }), { agent: "clawbox-role-research" });
+    setKey("desktop-abc123def456");
+    await adapter.abortTurn();
+    await vi.waitFor(() => expect(calls.some(isStop)).toBe(true));
+    expect(calls.filter(isStop).map((c) => c.url)).toEqual(["/setup-api/hermes/chat?sessionKey=desktop-abc123def456&agent=clawbox-role-research"]);
+  });
+
+  it("a Stop pressed before the roles listing came back reads it first, and names the install it finds", async () => {
+    let read = 0;
+    const { adapter, calls, setKey } = makeAdapter(() => json({ stopped: 0 }), {
+      agent: "clawbox-role-research",
+      readInstall: async () => { read += 1; return 1766; },
+    });
+    setKey("desktop-abc123def456");
+    await adapter.abortTurn();
+    await vi.waitFor(() => expect(calls.some(isStop)).toBe(true));
+    expect(read).toBe(1);
+    expect(calls.filter(isStop).map((c) => c.url)).toEqual(["/setup-api/hermes/chat?sessionKey=desktop-abc123def456&agent=clawbox-role-research&install=1766"]);
+  });
+
+  it("closing another tab's session names no agent: the key is not the one this page's role tab holds", async () => {
+    const { adapter, calls, setKey } = makeAdapter(() => json({ ok: true, stopped: 0 }), { agent: "clawbox-role-research", install: 5 });
+    setKey("desktop-abc123def456");
+    await adapter.deleteSession("desktop-other0000000", { running: false });
+    expect(calls.filter((c) => c.method === "DELETE").map((c) => c.url)[0]).toBe("/setup-api/hermes/chat?sessionKey=desktop-other0000000");
   });
 
   it("stops on the box before the transcript of a closed tab is deleted", async () => {

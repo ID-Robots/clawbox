@@ -48,6 +48,11 @@ export interface InstalledRoleRecord {
   runtime: AgentRoleRuntime;
   agentId: string;
   version: number;
+  /**
+   * When the install was made, and so ITS identity (TASK-3711): kept by an
+   * Update of the same Hermes profile, new for every install after an uninstall.
+   * A role tab names it in its reset and Stop; the uninstall's re-read names it too.
+   */
   installedAt: number;
   /** An uninstall has started taking it apart, or a Hermes refresh changing it: no longer installed for its consumers; a retry finishes it. */
   removing?: true;
@@ -161,12 +166,17 @@ export async function readInstalledRoles(): Promise<InstalledRoles> {
   return out;
 }
 
+/** `id`'s record on `runtime` while it is installed there, and not being removed; else null. */
+export async function installedRoleRecord(id: string, runtime: AgentRoleRuntime): Promise<InstalledRoleRecord | null> {
+  const safe = safeRoleId(id);
+  if (!safe) return null;
+  const record = (await readInstalledRoles())[safe]?.[runtime];
+  return record && !record.removing ? record : null;
+}
+
 /** Is `id` installed on `runtime` by the record, and not being removed? */
 export async function roleInstalledOn(id: string, runtime: AgentRoleRuntime): Promise<boolean> {
-  const safe = safeRoleId(id);
-  if (!safe) return false;
-  const record = (await readInstalledRoles())[safe]?.[runtime];
-  return Boolean(record && !record.removing);
+  return (await installedRoleRecord(id, runtime)) !== null;
 }
 
 /** Record `id` installed on `record.runtime`; its record on the other runtime stays. */
