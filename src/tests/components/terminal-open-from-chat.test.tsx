@@ -3,6 +3,7 @@ import { act, render, waitFor } from "@/tests/helpers/test-utils";
 import ChromeDesktop from "@/app/page";
 import { resetHarnessCache } from "@/lib/client-harness";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
+import { OPEN_AGENT_ROLE_CHAT_EVENT } from "@/lib/agent-roles";
 
 // The desktop's half of a chat command card (TASK-3218): `clawbox:open-terminal`
 // with `paste` opens a NEW Terminal window whose first tab is handed the
@@ -160,5 +161,37 @@ describe("the desktop opening a Terminal for a chat command card", () => {
     render(<ChromeDesktop />);
     await waitFor(() => expect(popupProps.length).toBeGreaterThan(0));
     await waitFor(() => expect(popupProps[popupProps.length - 1].terminal).toBe(false));
+  });
+});
+
+// An agent role's Chat in the store (TASK-3711) is taken by the desktop only
+// while ChatPopup is mounted to open the role's tab; untaken, the store says
+// where to chat instead.
+describe("the desktop taking an agent role's Chat from the store", () => {
+  /** Dispatch it as the store does: true when nothing took it. */
+  function roleChat(): boolean {
+    let untaken = true;
+    act(() => {
+      untaken = window.dispatchEvent(new CustomEvent(OPEN_AGENT_ROLE_CHAT_EVENT, { detail: { agentId: "clawbox-role-research" }, cancelable: true }));
+    });
+    return untaken;
+  }
+
+  it("leaves it untaken until the chat is mounted, then takes it", async () => {
+    let answerMe = () => {};
+    const gate = new Promise<void>((resolve) => { answerMe = resolve; });
+    const plain = fetchStub.getMockImplementation();
+    fetchStub.mockImplementation(async (input, init) => {
+      if (String(input).includes("/setup-api/users/me")) await gate;
+      return plain?.(input, init);
+    });
+    render(<ChromeDesktop />);
+    await waitFor(() => expect(fetchStub.mock.calls.some(([url]) => String(url).includes("/setup-api/users/me"))).toBe(true));
+    expect(popupProps).toHaveLength(0);
+    expect(roleChat()).toBe(true);
+
+    await act(async () => { answerMe(); });
+    await waitFor(() => expect(popupProps.length).toBeGreaterThan(0));
+    expect(roleChat()).toBe(false);
   });
 });

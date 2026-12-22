@@ -1814,12 +1814,16 @@ function ChromeDesktopInner() {
   // An agent role's "Chat with" in the store (TASK-3711): the chat opens on top
   // of the store, and ChatPopup opens the role's tab with its first task in
   // the composer, unsent. Taken (preventDefault), so the store knows a chat
-  // answered — the standalone store page has none.
+  // answered — the standalone store page has none. Only while ChatPopup is
+  // mounted (the condition it is drawn under below): before that nothing
+  // takes the request, and the store shows its hint instead.
+  const roleChatMounted = ownerApis && settledSessionUser !== undefined;
   useEffect(() => {
+    if (!roleChatMounted) return;
     const handler = (event: Event) => { event.preventDefault(); setChatOpen(true); raiseChat(); };
     window.addEventListener(OPEN_AGENT_ROLE_CHAT_EVENT, handler);
     return () => window.removeEventListener(OPEN_AGENT_ROLE_CHAT_EVENT, handler);
-  }, [raiseChat]);
+  }, [raiseChat, roleChatMounted]);
 
   // Chat-first on a phone and in the installed home-screen app: the page lands
   // in the chat, with the desktop one tap behind it (the chat's Desktop button,
