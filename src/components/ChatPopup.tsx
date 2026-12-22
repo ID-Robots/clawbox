@@ -2611,7 +2611,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // leaves it true over a transcript that is not rendered — and the hook,
   // attached to nothing, would never attach to the one the next open draws.
   const transcriptShown = isOpen && visible
-  const scrollToBottom = useStickToBottom(transcriptRef, transcriptShown)
+  const scrollToBottom = useStickToBottom(transcriptRef, transcriptShown, undefined, mobile)
   useEffect(() => { if (transcriptShown) scrollToBottom() }, [transcriptShown, scrollToBottom])
 
 
