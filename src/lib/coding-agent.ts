@@ -12108,7 +12108,10 @@ function watchPullRequest(runId: string): void {
       // the evening) left the pull request "waiting" for good: pending in the
       // history, and polled again after every restart by the boot sweep.
       if (Date.now() - run.pr.startedAt >= PR_MAX_WAIT_MS) {
-        settlePr(run, "blocked", `Gave up waiting: the pull request could not be read from GitHub. It may still be open. ${snapshot.error}`);
+        // No snapshot, so no reconciling either: over unread output the owner is
+        // told to look at GitHub's auto-merge, which may have been left on.
+        const unreadNote = reviewOutputUnread(run) ? ` ${REVIEW_OUTPUT_UNREAD} If GitHub's auto-merge is on for it, it may still merge by itself: check it on GitHub.` : "";
+        settlePr(run, "blocked", `Gave up waiting: the pull request could not be read from GitHub. It may still be open.${unreadNote} ${snapshot.error}`);
         prWatchers.delete(runId);
         return;
       }

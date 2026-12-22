@@ -643,6 +643,29 @@ describe("the review loop's watcher", () => {
     }
   });
 
+  it("tells the owner to check GitHub's auto-merge when the checks-only watcher never read the pull request and its builder's output was passed over unread", async () => {
+    vi.useFakeTimers();
+    try {
+      github.readPullRequest.mockResolvedValue({ error: "gh: could not resolve host" });
+      await boot({ coding_agent_review_rounds: 0 });
+      const rec = record();
+      const pr = { ...rec.pr, phase: "waiting", startedAt: Date.now() - 24 * 60 * 60_000, reviewOk: true };
+      fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([{ ...rec, review: null, pr, outputUnread: true }]));
+
+      lib.resumePullRequestWatches();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+      const run = lib.getRun(RUN_ID);
+      expect(run?.pr?.phase).toBe("blocked");
+      expect(run?.pr?.detail).toMatch(/could not be read from GitHub/);
+      expect(run?.pr?.detail).toMatch(/the rest of its output was not read/);
+      expect(run?.pr?.detail).toMatch(/auto-merge is on for it, it may still merge by itself: check it on GitHub/);
+      expect(github.mergePullRequest).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // ── GitHub's auto-merge (reconcileAutoMerge) ────────────────────────────
   //
   // Measured: green pull requests sat open for ten to sixteen hours because
