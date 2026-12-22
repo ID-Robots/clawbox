@@ -1100,6 +1100,26 @@ describe("the cloud budget's cap", () => {
   });
 });
 
+describe("the cloud budget's cap, at a new instance's handoff", () => {
+  it("is asked again once a new instance is up: a cap reached meanwhile hands it to no one, and leaves it to the sweep", async () => {
+    // Reached while the box waits for the new instance's ssh.
+    host.ssh.mockImplementation(async () => {
+      await budget.setCloudBudgetConfig({ capEur: 0 });
+      return null;
+    });
+    expect(await ec2.ec2Acquire(MACHINE, "run-a")).toEqual({ ok: false, reason: "budget_capped" });
+    expect(ops("RunInstances")).toHaveLength(1);
+    const id = aws.state.instances[0].InstanceId;
+    expect(stateOf(id)).toBe("running");
+    // No holder has it: another holder is not refused busy, only capped.
+    host.ssh.mockResolvedValue(null);
+    expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "budget_capped" });
+    // The sweep stops it: no holder has it, and the budget is capped.
+    await ec2.sweepEc2Machines();
+    expect(stateOf(id)).toBe("stopped");
+  });
+});
+
 describe("only this box's tagged instances", () => {
   it("filters every Describe on the box's tag and re-checks it before each Start, Stop and Terminate", async () => {
     const launchedLongAgo = new Date(Date.now() - 12 * HOUR).toISOString();

@@ -1162,6 +1162,8 @@ async function acquireNow(machine: Ec2Machine, holder: string): Promise<{ ok: tr
     if (!chosen) {
       const launched = await launch(s, machine);
       if (!launched.ok) return launched;
+      // As for a warm one: a cap reached while it came up hands it to no one (it idles to the sweep's stop).
+      if ((await cloudBudgetStatus(Date.now())).level === "capped") return refuse("budget_capped");
       chosen = { target: launched.target, instanceId: launched.instanceId };
     }
     st.held.set(machine.id, { holder, instanceId: chosen.instanceId });
