@@ -403,7 +403,9 @@ describe("the wipe on the machine", () => {
     const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home } as unknown as NodeJS.ProcessEnv;
     // A process of the run that, told to end, starts one more writer first.
     const late = path.join(home, "late.pid");
-    const parent = real.spawn("sh", ["-c", `trap 'sleep 60 </dev/null >/dev/null 2>&1 & echo $! > "${late}"; exit 0' TERM; while :; do sleep 1; done`], { cwd: "/", detached: true, stdio: "ignore", env: { ...env, CBM_RUN: "team-abcdefgh-t1-1" } });
+    // It says when its trap is set: a TERM before that would end it with no writer started.
+    const ready = path.join(home, "trap.ready");
+    const parent = real.spawn("sh", ["-c", `trap 'sleep 60 </dev/null >/dev/null 2>&1 & echo $! > "${late}"; exit 0' TERM; : > "${ready}"; while :; do sleep 1; done`], { cwd: "/", detached: true, stdio: "ignore", env: { ...env, CBM_RUN: "team-abcdefgh-t1-1" } });
     const gone = (pid: number) => {
       try {
         return / Z /.test(fs.readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^.*\)/, ")"));
@@ -413,7 +415,7 @@ describe("the wipe on the machine", () => {
     };
     let child = 0;
     try {
-      await vi.waitFor(() => expect(gone(parent.pid!)).toBe(false));
+      await vi.waitFor(() => expect(fs.existsSync(ready)).toBe(true));
       const out = real.spawnSync("sh", ["-c", remote.WIPE_SCRIPT, "clawbox-wipe", "team-abcdefgh-t1-1"], { env, encoding: "utf8" });
       expect(out.stdout).toContain("CBM:wiped");
       child = Number(fs.readFileSync(late, "utf8").trim());
