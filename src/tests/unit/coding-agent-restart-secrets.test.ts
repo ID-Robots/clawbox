@@ -395,6 +395,32 @@ describe("a web server restart under a live builder", () => {
     expect(await kept(started.id)).not.toContain(STORED);
   });
 
+  it("keeps the mark on its record when it ended before a restart that cannot read its values back: its log is not read", async () => {
+    await withSecrets(false);
+    hold("builder", 1);
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner" });
+    const left = await leftOnDisk(started.id, (r) => r.status === "running" && Array.isArray(r.secretNames) && (r.secretNames as string[]).includes("DEPLOY_TOKEN") && turns("builder") === 1);
+
+    // The run ends while no server watches; the next one cannot read the store, and the run's scope is gone.
+    await lib._resetCodingAgentStateForTests();
+    scopes.active.clear();
+    fs.writeFileSync(runsFile(), JSON.stringify(left.runs.map((r) => (r.id === started.id ? { ...r, status: "running", unit: unitOf(started.id), pgid: null, streamOffset: 0 } : r))));
+    fs.writeFileSync(secretsFile(), "not json");
+    fs.mkdirSync(path.dirname(streamLog(started.id)), { recursive: true });
+    fs.writeFileSync(streamLog(started.id), stream([init("sess-builder"), said(`I put ${STORED} in token.txt`), result(`Done. The deploy token is ${STORED}.`)]));
+    await lib._resetCodingAgentStateForTests();
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+    expect(await lib.reconcileAfterRestart()).toBe(1);
+    const done = await settled(started.id);
+
+    expect(done.status).toBe("failed");
+    expect(done.error).toMatch(/the rest of its output was not read/);
+    expect(await kept(started.id)).not.toContain(STORED);
+    // The same mark the live reattach leaves (passOverStream), where the steps after the settle read it.
+    expect(onDisk().find((r) => r.id === started.id)?.outputUnread).toBe(true);
+  });
+
   it("is never retried automatically once its output was passed over: a later server that reads a transient failure after the gap leaves it failed", async () => {
     await withSecrets(false);
     hold("builder", 1);

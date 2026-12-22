@@ -6853,7 +6853,9 @@ function settleLostRun(run: CodingRun, tools: SpawnTools, readable: boolean): vo
     state.stream = { path: streamLogPath(run.id), offset: run.streamOffset, buffer: "", decoder: new StringDecoder("utf8") };
     state.stderrPath = stderrLogPath(run.id);
   } else {
+    // On the record too, as passOverStream has it: reviewAndShip reads it there.
     state.outputUnread = true;
+    run.outputUnread = true;
   }
   drainForSettle(run, state);
   finishRun(run, state, null);
