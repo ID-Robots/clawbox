@@ -74,6 +74,7 @@ function signInWithChatGPT(): void {
  *   limit   OpenAI's usage limit
  *   echo    closing words that quote the API key it was handed
  *   auth    OpenAI refusing the access token (401), as Codex reports it
+ *   gone    the same, after the shared copy was taken away during the run
  */
 function installCodex(): void {
   fs.writeFileSync(path.join(binDir, "codex"), [
@@ -91,6 +92,10 @@ function installCodex(): void {
     "  limit)",
     "    ev '{\"type\":\"error\",\"message\":\"Reconnecting... 1/5 (429 Too Many Requests)\"}'",
     "    ev '{\"type\":\"turn.failed\",\"error\":{\"message\":\"You'\"'\"'ve hit your usage limit. Try again in 2 hours.\"}}'",
+    "    exit 1 ;;",
+    "  gone)",
+    '    rm -f "$CODEX_HOME/auth.json"',
+    "    ev '{\"type\":\"turn.failed\",\"error\":{\"message\":\"unexpected status 401 Unauthorized: token expired\"}}'",
     "    exit 1 ;;",
     "  auth)",
     "    ev '{\"type\":\"turn.failed\",\"error\":{\"message\":\"unexpected status 401 Unauthorized: token expired\"}}'",
@@ -248,25 +253,45 @@ describe("an OpenAI run", () => {
     expect(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf8")).not.toContain(KEY);
   });
 
-  it("runs on the ChatGPT sign-in shared from Settings → Providers, and when OpenAI refuses it, ends saying where to sign in again (TASK-3850)", async () => {
+  describe("on the ChatGPT sign-in shared from Settings → Providers (TASK-3850)", () => {
     // The gateway's copy (scripts/codex-auth-mirror.js): an access token alone.
     // Codex does not renew it, so an expired one ends the run on the 401.
-    writeConfig({ coding_agent_provider: "openai", coding_agent_providers: ["openai"], coding_agent_openai_shared_signin: true });
-    const codexHome = path.join(root, "data", "coding-agent-codex");
-    fs.mkdirSync(codexHome, { recursive: true });
     const shared = JSON.stringify({ auth_mode: "chatgptAuthTokens", OPENAI_API_KEY: null, tokens: { id_token: "fixture-access", access_token: "fixture-access", refresh_token: "", account_id: "acct-fixture" } });
-    fs.writeFileSync(path.join(codexHome, "auth.json"), shared, { mode: 0o600 });
-    setMode("auth");
-    makeGitProject("site");
+    const codexHome = () => path.join(root, "data", "coding-agent-codex");
+    beforeEach(() => {
+      writeConfig({ coding_agent_provider: "openai", coding_agent_providers: ["openai"], coding_agent_openai_shared_signin: true });
+      fs.mkdirSync(codexHome(), { recursive: true });
+      fs.writeFileSync(path.join(codexHome(), "auth.json"), shared, { mode: 0o600 });
+      makeGitProject("site");
+    });
 
-    const run = await finished((await lib.startRun({ task: "add hello.txt", directory: "site", source: "owner" })).id);
+    it("runs on it, and when OpenAI refuses the token, ends saying where to sign in again", async () => {
+      setMode("auth");
+      const run = await finished((await lib.startRun({ task: "add hello.txt", directory: "site", source: "owner" })).id);
 
-    expect(run.status).toBe("failed");
-    expect(run.error).toMatch(/sign in to ChatGPT again in Settings → Providers/);
-    const env = handed(run.id, "env");
-    expect(env).toContain(`CODEX_HOME=${codexHome}`);
-    expect(env).not.toMatch(/^CODEX_API_KEY=/m);
-    expect(fs.readFileSync(path.join(codexHome, "auth.json"), "utf8")).toBe(shared);
+      expect(run.status).toBe("failed");
+      expect(run.error).toMatch(/sign in to ChatGPT again in Settings → Providers/);
+      const env = handed(run.id, "env");
+      expect(env).toContain(`CODEX_HOME=${codexHome()}`);
+      expect(env).not.toMatch(/^CODEX_API_KEY=/m);
+      expect(fs.readFileSync(path.join(codexHome(), "auth.json"), "utf8")).toBe(shared);
+    });
+
+    it("says the same when the copy was taken away while the run went on", async () => {
+      setMode("gone");
+      const run = await finished((await lib.startRun({ task: "add hello.txt", directory: "site", source: "owner" })).id);
+      expect(run.status).toBe("failed");
+      expect(run.error).toMatch(/sign in to ChatGPT again in Settings → Providers/);
+    });
+
+    it("is refused before anything spawns when the gateway could not renew the sign-in", async () => {
+      // The spawn-time pass, as the mirror runs it when core's renewal failed: the copy goes.
+      fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
+      fs.writeFileSync(path.join(root, "scripts", "codex-auth-mirror.js"), `require("fs").rmSync(${JSON.stringify(path.join(codexHome(), "auth.json"))}, { force: true });\n`);
+
+      await expect(lib.startRun({ task: "add hello.txt", directory: "site", source: "owner" })).rejects.toThrow(/Sign in to ChatGPT in Settings → Providers/);
+      expect(fs.existsSync(path.join(codexHome(), "auth.json"))).toBe(false);
+    });
   });
 
   it("remembers OpenAI's usage limit as the provider's, and holds the next run until it is over", async () => {

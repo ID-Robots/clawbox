@@ -206,7 +206,6 @@ import {
   ensureCodexHome,
   getOpenAIConnection,
   hasCodexLogin,
-  hasSharedChatGPTLogin,
   noteOpenAILimit,
   OPENAI_SHARED_SIGNIN_CONFIG_KEY,
   openAILimitedUntil,
@@ -8835,9 +8834,7 @@ async function prepareRunAccount(run: CodingRun): Promise<void> {
 /**
  * The OpenAI key for an `openai` run's next spawn, when the owner saved one.
  * Never throws: a store that cannot be read leaves the run on the ChatGPT
- * sign-in, and Codex says so if there is none. Without a key, the shared copy
- * of the gateway's ChatGPT sign-in gets the freshest access token first, so a
- * start and a resume never begin on a token the gateway has already replaced.
+ * sign-in, and Codex says so if there is none.
  */
 async function prepareRunOpenAIKey(run: CodingRun): Promise<void> {
   runOpenAIKey.delete(run.id);
@@ -8848,7 +8845,6 @@ async function prepareRunOpenAIKey(run: CodingRun): Promise<void> {
   } catch (err) {
     console.error(`[coding-agent] ${run.id}: the OpenAI key could not be read:`, err instanceof Error ? err.message : err);
   }
-  if (!runOpenAIKey.has(run.id)) await refreshSharedChatGPT();
 }
 
 /**
@@ -15225,8 +15221,10 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
         if (run.sessionId) run.resumable = true;
       } else if (run.status === "failed" && state.codexAuth) {
         // On the shared sign-in only the gateway may renew the token: Codex
-        // got an access token alone and does not try (coding-openai.ts).
-        const fix = !runOpenAIKey.has(run.id) && !hasCodexLogin() && hasSharedChatGPTLogin()
+        // got an access token alone and does not try (coding-openai.ts). The
+        // copy may be gone by now — taken away at the spawn-time pass because
+        // the gateway's renewal failed — so no key and no own login says it.
+        const fix = !runOpenAIKey.has(run.id) && !hasCodexLogin()
           ? "The ChatGPT sign-in from Settings → Providers was refused or has run out: sign in to ChatGPT again in Settings → Providers, or save an OpenAI API key in the Coding Agent app → Settings."
           : "Reconnect OpenAI in the Coding Agent app → Settings.";
         run.error = `OpenAI did not accept this ClawBox's credential (${state.codexAuth}). ${fix}`.slice(0, MAX_ERROR_CHARS);
@@ -19098,6 +19096,11 @@ async function assertCanSpawn(team: RunTeam | null = null, provider?: CodingProv
   // sentence: a resume or a draft's start on a cloud provider keeps the lock's
   // code (TASK-2501); a run on the box's own engine goes on (PR-E).
   await assertCodingAgentUnlocked(provider);
+  // The shared ChatGPT sign-in (TASK-3850) first takes the gateway's freshest
+  // access token, or goes when the gateway's renewal failed: a start, a resume
+  // and a draft's start never begin on a token the gateway has replaced, and a
+  // sign-in that has to be made again is refused here in words.
+  if (provider === "openai") await refreshSharedChatGPT();
   const readiness = await checkReadiness();
   // The provider THIS run will use, when the caller knows it — not the owner's
   // default. `readiness.ready` is the default provider's verdict, and
