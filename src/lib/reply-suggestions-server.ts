@@ -26,13 +26,16 @@ import { agentIdOfKey, mainChatKeyFor, type ChatPrincipal } from "@/lib/chat-sco
 import type { Harness } from "@/lib/harness";
 import { extractText } from "@/lib/harness/openclaw-gateway-adapter";
 import { hasLiveTurn } from "@/lib/harness/hermes-live-turn";
+import { hermesServedByClawboxAi, withHermesStateHome } from "@/lib/harness/hermes-turn-record";
 import { readTranscript } from "@/lib/harness/transcript-store";
 import { CLAWAI_PROVIDER } from "@/lib/hermes-clawai";
 import { hermesConfigGet } from "@/lib/hermes-config-cache";
 import { dashboardRpc } from "@/lib/hermes-dashboard-rpc";
+import { staffHermesProfilePaths } from "@/lib/hermes-staff-profile";
 import { readConfig } from "@/lib/openclaw-config";
 import { openclawDefaultAgentId } from "@/lib/openclaw-default-agent";
 import { gatewayWsCall, gatewayWsSessionCall } from "@/lib/openclaw-gateway-ws";
+import { readOrgModeStrict } from "@/lib/org-mode-server";
 import {
   REPLY_SUGGESTIONS_PREF,
   SUGGESTION_INSTRUCTIONS,
@@ -61,7 +64,7 @@ interface FinishedAnswer {
   /** Names this one answer: asked once, and still the newest when the call is back. */
   id: string;
   turns: SuggestionTurn[];
-  /** The provider that wrote it, as the harness recorded it. */
+  /** The provider that wrote it, by the harness's own record; empty when that does not say. */
   provider: string;
 }
 
@@ -78,7 +81,7 @@ async function accountMaySuggest(harness: Harness): Promise<boolean> {
   return !!primary && !isLocalAiModelRef(primary);
 }
 
-/** The same for one answer, by the provider that wrote it. One Hermes did not name could be the owner's own key: no. */
+/** The same for one answer, by the provider that wrote it. One not proven to be ClawBox AI on Hermes could be the owner's own key: no. */
 const answerMaySuggest = (harness: Harness, provider: string) =>
   (harness === "hermes" ? provider === CLAWAI_PROVIDER : !isLocalAiModelRef(`${provider}/model`));
 
@@ -112,14 +115,20 @@ async function newestOpenClawAnswer(sessionKey: string | null): Promise<Finished
   };
 }
 
-async function newestHermesAnswer(key: string): Promise<FinishedAnswer | null> {
+async function newestHermesAnswer(key: string, principal: ChatPrincipal): Promise<FinishedAnswer | null> {
   if (hasLiveTurn(key)) return null;
   const rows = await readTranscript(READ_MESSAGES, key);
   const last = rows.at(-1);
   if (last?.role !== "assistant" || last.variant) return null;
+  // The transcript names no provider for ClawBox AI: Hermes calls it "custom",
+  // as it does the owner's own endpoint. What it BILLED for this answer tells.
+  const askedAt = rows.findLast((row) => row.role === "user")?.timestamp ?? Infinity;
+  // A member of staff's sessions are in their own profile's store.
+  const staff = !principal.isOwner && (await readOrgModeStrict()) ? staffHermesProfilePaths(principal.username)?.home : null;
+  const ours = await withHermesStateHome(staff, () => hermesServedByClawboxAi(last.sessionId ?? "", last.model ?? "", askedAt));
   return {
     id: `${last.turnId ?? ""}:${last.timestamp}`,
-    provider: last.provider ?? "",
+    provider: ours ? CLAWAI_PROVIDER : "",
     turns: rows.flatMap((row) => (row.role === "system" || row.variant ? [] : [{ role: row.role, text: row.text }])),
   };
 }
@@ -174,7 +183,7 @@ export async function replySuggestionsFor(
     const key = sessionKey ?? (principal.isOwner && harness === "openclaw" ? null : mainChatKeyFor(principal, harness === "hermes" ? "desktop" : "main"));
     // The gateway call runs on the default agent's account, so it answers for that agent's chats only.
     if (harness === "openclaw" && key !== null && agentIdOfKey(key) !== (await openclawDefaultAgentId())) return [];
-    const newest = () => (harness === "hermes" ? newestHermesAnswer(key ?? "desktop") : newestOpenClawAnswer(key));
+    const newest = () => (harness === "hermes" ? newestHermesAnswer(key ?? "desktop", principal) : newestOpenClawAnswer(key));
 
     let answer = await newest();
     for (let i = 0; !answer && i < SETTLE_POLLS && !signal.aborted; i++) {

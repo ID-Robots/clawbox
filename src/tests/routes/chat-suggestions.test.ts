@@ -1,4 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * POST /setup-api/chat/suggestions and the server half behind it (TASK-3847):
@@ -19,6 +23,7 @@ const box = vi.hoisted(() => ({
   model: vi.fn(),
   hermes: vi.fn(),
   read: vi.fn(),
+  staff: false,
 }));
 
 vi.mock("@/lib/owner-session", () => ({ personSession: async () => box.person }));
@@ -29,6 +34,7 @@ vi.mock("@/lib/harness/hermes-live-turn", () => ({ hasLiveTurn: () => box.live }
 vi.mock("@/lib/harness/transcript-store", () => ({ readTranscript: async (_n: number, key: string) => { box.read(key); return box.transcript; } }));
 vi.mock("@/lib/hermes-config-cache", () => ({ hermesConfigGet: async () => box.hermesProvider }));
 vi.mock("@/lib/hermes-clawai", () => ({ CLAWAI_PROVIDER: "clawai" }));
+vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: async () => box.staff }));
 vi.mock("@/lib/hermes-dashboard-rpc", () => ({ dashboardRpc: box.hermes }));
 vi.mock("@/lib/openclaw-config", () => ({ readConfig: async () => ({ agents: { defaults: { model: { primary: box.primary } } } }) }));
 vi.mock("@/lib/openclaw-default-agent", () => ({ openclawDefaultAgentId: async () => "main" }));
@@ -48,6 +54,22 @@ const answer = (over: Record<string, unknown> = {}) => [
   { role: "assistant", content: [{ type: "text", text: "Here is the plan. Shall I draft it?" }], provider: "deepseek", stopReason: "stop", __openclaw: { id: "a1" }, ...over },
 ];
 
+/** What Hermes files about a chat on ClawBox AI: the kind "custom", and the address it billed. */
+const PROXY = "https://clawbox.com/api/ai";
+type Billed = { provider?: string; url?: string; model?: string; session?: string; task?: string; seen?: number };
+let home = "";
+function bill(rows: Billed[], at = home) {
+  fs.mkdirSync(at, { recursive: true });
+  const db = new DatabaseSync(path.join(at, "state.db"));
+  db.exec(`DROP TABLE IF EXISTS session_model_usage; CREATE TABLE session_model_usage (session_id TEXT, model TEXT, billing_provider TEXT,
+    billing_base_url TEXT NOT NULL DEFAULT '', task TEXT NOT NULL DEFAULT '', last_seen REAL)`);
+  for (const r of rows) {
+    db.prepare("INSERT INTO session_model_usage VALUES (?,?,?,?,?,?)")
+      .run(r.session ?? "s1", r.model ?? "deepseek-v4-flash", r.provider ?? "custom", r.url ?? PROXY, r.task ?? "", r.seen ?? 1_800_000_001);
+  }
+  db.close();
+}
+
 async function ask(body: unknown = {}, signal?: AbortSignal) {
   const { POST } = await import("@/app/setup-api/chat/suggestions/route");
   const res = await POST(new Request("http://localhost/setup-api/chat/suggestions", { method: "POST", body: JSON.stringify(body), signal }));
@@ -63,13 +85,21 @@ async function offered(): Promise<unknown> {
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
-  Object.assign(box, { person: OWNER, harness: "openclaw", pref: 1, locked: false, primary: "deepseek/deepseek-v4-flash", hermesProvider: "clawai", history: answer(), live: false });
+  Object.assign(box, { person: OWNER, harness: "openclaw", pref: 1, locked: false, primary: "deepseek/deepseek-v4-flash", hermesProvider: "clawai", history: answer(), live: false, staff: false });
   box.transcript = [
-    { role: "user", text: "Plan my launch", timestamp: 1 },
-    { role: "assistant", text: "Here is the plan. Shall I draft it?", timestamp: 2, provider: "clawai", turnId: "t1" },
+    { role: "user", text: "Plan my launch", timestamp: 1_800_000_000_000 },
+    { role: "assistant", text: "Here is the plan. Shall I draft it?", timestamp: 1_800_000_002_000, model: "deepseek-v4-flash", sessionId: "s1" },
   ];
+  home = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-suggest-"));
+  process.env.HERMES_HOME = home;
+  bill([{}]);
   box.model.mockResolvedValue({ text: JSON.stringify(GOOD) });
   box.hermes.mockResolvedValue({ text: JSON.stringify(GOOD) });
+});
+
+afterEach(() => {
+  delete process.env.HERMES_HOME;
+  fs.rmSync(home, { recursive: true, force: true });
 });
 
 describe("who may ask, and about which chat", () => {
@@ -168,11 +198,23 @@ describe("no call at all", () => {
       expect(await offered()).toBe(false);
       await none();
     }
-    // Set to ClawBox AI since, but this answer came from the own key, or Hermes did not say from where.
+    // Set to ClawBox AI since, but this answer was billed elsewhere, or there too, or nothing says where.
     box.hermesProvider = "clawai";
-    box.transcript[1] = { ...box.transcript[1], provider: "anthropic" };
-    await none();
-    box.transcript[1] = { ...box.transcript[1], provider: undefined };
+    const own = { url: "https://api.example.com/v1" };
+    const unproven: Billed[][] = [
+      [own], [{}, own], [{ url: "" }], [{ url: `${PROXY}.example.com` }], [],
+      [{ session: "s2" }], [{ model: "other" }], [{ task: "title_generation" }],
+      [{ seen: 1_799_999_999 }], // an earlier answer's row only
+    ];
+    for (const rows of unproven) { bill(rows); await none(); }
+    bill([{}]);
+    for (const missing of ["sessionId", "model"]) {
+      const whole = box.transcript[1];
+      box.transcript[1] = { ...whole, [missing]: undefined };
+      await none();
+      box.transcript[1] = whole;
+    }
+    fs.rmSync(path.join(home, "state.db"));
     await none();
   });
 
@@ -195,6 +237,18 @@ it("asks Hermes through its one-shot call, instructions apart from the conversat
   expect(params.instructions).not.toContain("Plan my launch");
   expect(JSON.parse(params.input).at(-1)).toEqual({ role: "assistant", text: "Here is the plan. Shall I draft it?" });
   expect(params).not.toHaveProperty("session_id");
+});
+
+it("counts only the chat's own calls on Hermes, and reads a member of staff's from their profile", async () => {
+  box.harness = "hermes";
+  bill([{}, { provider: "", url: "", task: "title_generation" }]);
+  expect((await ask()).body).toEqual({ suggestions: GOOD });
+  Object.assign(box, { person: ALICE, staff: true });
+  bill([]);
+  expect((await ask()).body).toEqual({ suggestions: [] });
+  const { staffHermesProfilePaths } = await import("@/lib/hermes-staff-profile");
+  bill([{}], staffHermesProfilePaths("alice")!.home);
+  expect((await ask()).body).toEqual({ suggestions: GOOD });
 });
 
 it("is silent when the harness fails, and does not ask twice for that answer", async () => {

@@ -10,13 +10,47 @@
 // and no session, on whatever account the default agent uses — ClawBox AI, an
 // own key or a sign-in.
 //
+// EXCEPT ON DEEPSEEK, the provider ClawBox AI is filed under. Its thinking is on
+// unless the request says `thinking: disabled`, and that sentence is written by
+// the provider plugin's stream wrapper, which the core runs for a chat and not
+// for `llm.complete` (2026.12.6). There the level "off" goes out as
+// `reasoning_effort: "off"`, which the service refuses (422), and no level at
+// all means full thinking. So for that provider the same call is made through
+// the SDK's prepared completion, which lets the caller finish the request.
+//
 // It takes the two texts and answers the model's. What may be asked, on which
 // model, and what of the answer may be shown is the box's to decide.
 
 const PLUGIN_ID = "clawbox-reply-suggestions";
 const MAX_CHARS = 24_000;
+const MAX_TOKENS = 1_000;
 
 const text = (value) => (typeof value === "string" && value.length <= MAX_CHARS ? value.trim() : "");
+
+/** The prepared model of the config it was made from: preparing holds resources until the gateway stops, so it is done once. */
+let prepared = null;
+
+async function completeOnDeepSeek({ cfg, agentId, instructions, input, signal }) {
+  const sdk = await import("openclaw/plugin-sdk/simple-completion-runtime");
+  if (prepared?.cfg !== cfg) prepared = { cfg, model: sdk.prepareSimpleCompletionModelForAgent({ cfg, agentId }) };
+  try {
+    const { model, auth, error } = await prepared.model;
+    if (error) throw new Error(error);
+    const answer = await sdk.completeWithPreparedSimpleCompletionModel({
+      model,
+      auth,
+      cfg,
+      context: { systemPrompt: instructions, messages: [{ role: "user", content: input, timestamp: Date.now() }] },
+      options: { maxTokens: MAX_TOKENS, signal, onPayload: (body) => { body.thinking = { type: "disabled" }; } },
+    });
+    if (answer.stopReason !== "stop" && answer.stopReason !== "length") throw new Error(answer.errorMessage);
+    const said = answer.content.filter((part) => part.type === "text").map((part) => part.text).join("");
+    return { text: said, provider: answer.provider, model: answer.model, usage: answer.usage };
+  } catch (err) {
+    if (!signal.aborted) prepared = null;
+    throw err;
+  }
+}
 
 const plugin = {
   id: PLUGIN_ID,
@@ -35,18 +69,24 @@ const plugin = {
         systemPrompt: instructions,
         messages: [{ role: "user", content: input }],
         purpose: PLUGIN_ID,
-        maxTokens: 1_000,
+        maxTokens: MAX_TOKENS,
         ...reasoning,
         // The box hangs up when the owner sends first: that stops the model too.
         ...(client?.connectionSignal ? { signal: client.connectionSignal } : {}),
         execution: { mode: "isolated-agent-runtime", timeoutMs },
       });
       try {
-        // A model that cannot switch its thinking off refuses the level before any call is made.
-        const result = await ask({ reasoning: "off" }).catch((err) => {
-          if (err?.code === "LLM_ISOLATED_INPUT_REJECTED") return ask({});
-          throw err;
-        });
+        const { resolveDefaultAgentId, resolveDefaultModelForAgent } = await import("openclaw/plugin-sdk/agent-runtime");
+        const cfg = api.runtime.config.current();
+        const agentId = resolveDefaultAgentId(cfg);
+        const deadline = AbortSignal.timeout(timeoutMs);
+        const result = resolveDefaultModelForAgent({ cfg, agentId }).provider === "deepseek"
+          ? await completeOnDeepSeek({ cfg, agentId, instructions, input, signal: client?.connectionSignal ? AbortSignal.any([client.connectionSignal, deadline]) : deadline })
+          // A model that cannot switch its thinking off refuses the level before any call is made.
+          : await ask({ reasoning: "off" }).catch((err) => {
+            if (err?.code === "LLM_ISOLATED_INPUT_REJECTED") return ask({});
+            throw err;
+          });
         respond(true, { text: result.text, provider: result.provider, model: result.model, usage: result.usage });
       } catch (err) {
         respond(false, undefined, { code: "UNAVAILABLE", message: String(err?.code ?? "LLM_COMPLETION_FAILED") });
