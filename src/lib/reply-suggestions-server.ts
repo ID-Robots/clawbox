@@ -1,0 +1,199 @@
+/**
+ * Where the suggested replies come from (TASK-3847): ONE separate model call
+ * after the newest answer of a chat is finished, on either harness. SERVER ONLY.
+ *
+ * The answer itself is never touched: the call starts after it, reads the
+ * conversation, and goes through the harness's own one-shot door, which has no
+ * tools, no session and no transcript —
+ *
+ *   OpenClaw  `clawbox.replySuggestions`, the gateway method of
+ *             scripts/openclaw-plugins/clawbox-reply-suggestions
+ *   Hermes    the dashboard's `llm.oneshot`
+ *
+ * — on the account that harness already uses. Every failure is an empty list:
+ * a chat without suggestions is an ordinary chat. Nothing is asked of a model
+ * on the box: it serves the owner's chat from the same slots, and the next
+ * answer would wait for this one.
+ */
+
+import * as config from "@/lib/config-store";
+import { cloudAiLockOn } from "@/lib/feature-engine";
+import { isLocalAiModelRef } from "@/lib/ai-cloud-lock-shared";
+import { agentIdOfKey, mainChatKeyFor, type ChatPrincipal } from "@/lib/chat-scope";
+import type { Harness } from "@/lib/harness";
+import { extractText } from "@/lib/harness/openclaw-gateway-adapter";
+import { hasLiveTurn } from "@/lib/harness/hermes-live-turn";
+import { readTranscript } from "@/lib/harness/transcript-store";
+import { hermesConfigGet } from "@/lib/hermes-config-cache";
+import { dashboardRpc } from "@/lib/hermes-dashboard-rpc";
+import { HERMES_LOCAL_PROVIDER } from "@/lib/hermes-local-ai";
+import { readConfig } from "@/lib/openclaw-config";
+import { openclawDefaultAgentId } from "@/lib/openclaw-default-agent";
+import { gatewayWsCall, gatewayWsSessionCall } from "@/lib/openclaw-gateway-ws";
+import {
+  REPLY_SUGGESTIONS_PREF,
+  SUGGESTION_INSTRUCTIONS,
+  parseReplySuggestions,
+  suggestionInput,
+  type ReplySuggestion,
+  type SuggestionTurn,
+} from "@/lib/reply-suggestions";
+
+/** The model's whole budget: suggestions that come later than this are no longer wanted. */
+export const SUGGESTION_TIMEOUT_MS = 10_000;
+const READ_TIMEOUT_MS = 3_000;
+/**
+ * The page asks on the answer's last frame, and the gateway may file the answer
+ * and call the chat idle a moment later (9 of 40 asks were too early on
+ * 2026.12.6). So a chat that is not settled is looked at again, this often and
+ * this many times.
+ */
+const SETTLE_POLL_MS = 150;
+const SETTLE_POLLS = 14;
+/** Enough rows to reach the owner's question behind an answer that used many tools. */
+const READ_MESSAGES = 60;
+
+/** The newest finished answer of a chat, and what was said before it. */
+interface FinishedAnswer {
+  /** Names this one answer: asked once, and still the newest when the call is back. */
+  id: string;
+  turns: SuggestionTurn[];
+  /** The provider that wrote it, as the harness recorded it. */
+  provider: string;
+}
+
+export async function replySuggestionsEnabled(): Promise<boolean> {
+  const stored = await config.get(`pref:${REPLY_SUGGESTIONS_PREF}`);
+  return !["0", "false", "off"].includes(String(stored ?? "").toLowerCase());
+}
+
+const isLocalProvider = (provider: string) => provider === HERMES_LOCAL_PROVIDER || isLocalAiModelRef(`${provider}/model`);
+
+async function newestOpenClawAnswer(sessionKey: string | null): Promise<FinishedAnswer | null> {
+  const read = await gatewayWsSessionCall("chat.history", sessionKey, { limit: READ_MESSAGES, toolResultMaxChars: 1 }, { timeoutMs: READ_TIMEOUT_MS });
+  const info = read.sessionInfo as { hasActiveRun?: unknown } | undefined;
+  const pending = read.pendingInputs as { items?: unknown } | unknown[] | undefined;
+  const waiting = Array.isArray(pending) ? pending : pending?.items;
+  if (info?.hasActiveRun !== false || (Array.isArray(waiting) && waiting.length > 0)) return null;
+  const rows = (Array.isArray(read.messages) ? read.messages : []) as Array<Record<string, unknown>>;
+  const last = rows.at(-1);
+  // "stop" is an answer that ended by itself; an error, a stop press and a cut-off are not.
+  if (last?.role !== "assistant" || last.stopReason !== "stop") return null;
+  const meta = last.__openclaw as { id?: unknown } | undefined;
+  return {
+    id: String(meta?.id ?? last.timestamp ?? ""),
+    provider: typeof last.provider === "string" ? last.provider : "",
+    // "toolUse" is the assistant's word on the way to an answer, not an answer.
+    turns: rows.flatMap((row) => ((row.role === "user" || row.role === "assistant") && row.stopReason !== "toolUse"
+      ? [{ role: row.role, text: extractText(row) }]
+      : [])),
+  };
+}
+
+async function newestHermesAnswer(key: string): Promise<FinishedAnswer | null> {
+  if (hasLiveTurn(key)) return null;
+  const rows = await readTranscript(READ_MESSAGES, key);
+  const last = rows.at(-1);
+  if (last?.role !== "assistant" || last.variant) return null;
+  return {
+    id: `${last.turnId ?? ""}:${last.timestamp}`,
+    provider: last.provider ?? "",
+    turns: rows.flatMap((row) => (row.role === "system" || row.variant ? [] : [{ role: row.role, text: row.text }])),
+  };
+}
+
+/** One model call, or null: there is no cloud model this chat may use, or the harness did not answer. */
+async function askModel(harness: Harness, input: string, signal: AbortSignal): Promise<string | null> {
+  if (harness === "hermes") {
+    const provider = await hermesConfigGet("model.provider");
+    if (!provider || isLocalProvider(provider)) return null;
+    const answer = await dashboardRpc(
+      "llm.oneshot",
+      { instructions: SUGGESTION_INSTRUCTIONS, input, max_tokens: 1_000 },
+      { timeoutMs: SUGGESTION_TIMEOUT_MS, signal },
+    );
+    const text = (answer as { text?: unknown } | null)?.text;
+    return typeof text === "string" ? text : null;
+  }
+  const model = (await readConfig()).agents?.defaults?.model;
+  const primary = typeof model === "string" ? model : model?.primary;
+  if (!primary || isLocalAiModelRef(primary)) return null;
+  const answer = await gatewayWsCall(
+    "clawbox.replySuggestions",
+    { instructions: SUGGESTION_INSTRUCTIONS, input, timeoutMs: SUGGESTION_TIMEOUT_MS },
+    { timeoutMs: SUGGESTION_TIMEOUT_MS + 1_000, signal },
+  );
+  return typeof answer.text === "string" ? answer.text : null;
+}
+
+interface Ask {
+  answerId: string;
+  result: Promise<ReplySuggestion[]>;
+  /** Pages waiting for it; when the last one leaves, the call is dropped. */
+  waiting: number;
+  cancel: AbortController;
+}
+
+/** The last ask of each chat: a second page showing the same answer shares it instead of paying again. */
+const asks = new Map<string, Ask>();
+const MAX_ASKS = 100;
+
+/**
+ * The suggestions for the newest finished answer of `sessionKey` (null: this
+ * person's main chat). Empty when there is nothing to offer, whatever the
+ * reason. `signal` is the page's own: it aborts when the owner sends first or
+ * leaves the chat.
+ *
+ * The caller has checked that the key is this person's (chat-scope.ts).
+ */
+export async function replySuggestionsFor(
+  harness: Harness,
+  principal: ChatPrincipal,
+  sessionKey: string | null,
+  signal: AbortSignal,
+): Promise<ReplySuggestion[]> {
+  try {
+    if (!(await replySuggestionsEnabled()) || (await cloudAiLockOn())) return [];
+    const key = sessionKey ?? (principal.isOwner && harness === "openclaw" ? null : mainChatKeyFor(principal, harness === "hermes" ? "desktop" : "main"));
+    // The gateway call runs on the default agent's account, so it answers for that agent's chats only.
+    if (harness === "openclaw" && key !== null && agentIdOfKey(key) !== (await openclawDefaultAgentId())) return [];
+    const newest = () => (harness === "hermes" ? newestHermesAnswer(key ?? "desktop") : newestOpenClawAnswer(key));
+
+    let answer = await newest();
+    for (let i = 0; !answer && i < SETTLE_POLLS && !signal.aborted; i++) {
+      await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
+      answer = await newest();
+    }
+    if (!answer?.id || isLocalProvider(answer.provider) || signal.aborted) return [];
+    const input = suggestionInput(answer.turns);
+    if (!input) return [];
+
+    const chat = `${harness}:${key ?? ""}`;
+    let ask = asks.get(chat);
+    if (ask?.answerId !== answer.id || ask.cancel.signal.aborted) {
+      ask?.cancel.abort();
+      const cancel = new AbortController();
+      ask = {
+        answerId: answer.id,
+        waiting: 0,
+        cancel,
+        result: askModel(harness, input, cancel.signal).then((text) => (text ? parseReplySuggestions(text) : []), () => []),
+      };
+      asks.delete(chat);
+      asks.set(chat, ask);
+      if (asks.size > MAX_ASKS) asks.delete(asks.keys().next().value!);
+    }
+
+    const mine = ask;
+    mine.waiting += 1;
+    const leave = () => { if (--mine.waiting === 0) mine.cancel.abort(); };
+    signal.addEventListener("abort", leave, { once: true });
+    const suggestions = await mine.result;
+    signal.removeEventListener("abort", leave);
+    if (signal.aborted || suggestions.length === 0) return [];
+    // The conversation may have moved on while the model wrote: only the newest answer has suggestions.
+    return (await newest())?.id === answer.id ? suggestions : [];
+  } catch {
+    return [];
+  }
+}

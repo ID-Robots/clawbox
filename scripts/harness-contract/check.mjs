@@ -80,6 +80,13 @@ if (need(oc.configPaths, "the config schema (`openclaw config schema --json`)"))
 }
 if (need(oc.rpcMethods, "the gateway RPC method table (CORE_GATEWAY_METHOD_SPECS)")) {
   const methods = new Set(oc.rpcMethods);
+  // A method one of ClawBox's own gateway plugins registers is served by the gateway too.
+  const plugins = path.join(repo, "scripts/openclaw-plugins");
+  for (const id of fs.existsSync(plugins) ? fs.readdirSync(plugins) : []) {
+    const entry = path.join(plugins, id, "index.mjs");
+    if (!fs.existsSync(entry)) continue;
+    for (const m of fs.readFileSync(entry, "utf-8").matchAll(/registerGatewayMethod\("([^"]+)"/g)) methods.add(m[1]);
+  }
   for (const u of uses("openclaw", "rpc")) if (!methods.has(u.name)) fail("openclaw", "rpc", u.name, "not a method of the pinned gateway", u.site);
 }
 if (need(oc.events, "the gateway event list (GATEWAY_EVENTS)")) {

@@ -44,6 +44,7 @@ const ROUTES: Array<[string, string[], () => Promise<Record<string, unknown>>]> 
   ["chat/history", ["DELETE"], () => import("@/app/setup-api/chat/history/route")],
   ["chat/images", ["POST"], () => import("@/app/setup-api/chat/images/route")],
   ["chat/model", ["POST"], () => import("@/app/setup-api/chat/model/route")],
+  ["chat/suggestions", ["POST"], () => import("@/app/setup-api/chat/suggestions/route")],
   ["clawkeep/memory/enable", ["POST"], () => import("@/app/setup-api/clawkeep/memory/enable/route")],
   ["clawkeep/memory/index", ["POST", "DELETE"], () => import("@/app/setup-api/clawkeep/memory/index/route")],
   ["clawkeep/memory/reset", ["POST"], () => import("@/app/setup-api/clawkeep/memory/reset/route")],
