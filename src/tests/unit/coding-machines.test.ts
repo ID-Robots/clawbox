@@ -79,6 +79,7 @@ const ec2 = vi.hoisted(() => ({
   ec2Forget: vi.fn(),
   ec2ForgetKept: vi.fn(),
   ec2TestMessage: vi.fn(() => "ec2 test message"),
+  runOnMachine: vi.fn<(machineId: string) => Promise<boolean>>(async () => false),
 }));
 vi.mock("@/lib/coding-machines-ec2", () => ec2);
 
@@ -807,6 +808,24 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     ec2.ec2Test.mockResolvedValueOnce({ ok: true, test, message: "dry run passed" });
     expect(await lib.testMachine("cloud")).toEqual({ test, message: "dry run passed" });
     expect((await lib.machineView(view.id))?.healthy).toBe(true);
+  });
+
+  it("does not remove a machine a live or paused run was placed on, though a restart forgot who holds it: its instances and keys stay until that run is over", async () => {
+    const cloud = await addCloud();
+    const host = await addHost();
+    ec2.ec2Forget.mockClear();
+    ec2.runOnMachine.mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+    await expect(lib.removeMachine(cloud.id)).rejects.toMatchObject({ kind: "busy" });
+    await expect(lib.removeMachine(host.id)).rejects.toMatchObject({ kind: "busy" });
+    expect(ec2.runOnMachine.mock.calls.slice(-2)).toEqual([[cloud.id], [host.id]]);
+    expect(ec2.ec2Forget).not.toHaveBeenCalled();
+    expect((await lib.machineViews()).map((m) => m.name).sort()).toEqual(["build-pc", "cloud"]);
+    expect(await secrets.listDeviceSecretNames("@coding-machines")).toHaveLength(3);
+    // The run over: removed as ever.
+    ec2.ec2Forget.mockResolvedValueOnce({ ok: true });
+    await lib.removeMachine(cloud.id);
+    await lib.removeMachine(host.id);
+    expect(await lib.machineViews()).toEqual([]);
   });
 
   it("terminates the machine's instances before its keys go, and keeps it when AWS could not be asked", async () => {

@@ -35,7 +35,7 @@ import { DATA_DIR } from "@/lib/config-store";
 import { processStore } from "@/lib/process-store";
 import { deleteDeviceSecret, listDeviceSecretNames, readDeviceSecret, setDeviceSecret } from "@/lib/project-secrets";
 import { SecretStoreError } from "@/lib/project-secrets-shape";
-import { ec2Acquire, ec2Forget, ec2ForgetKept, ec2Release, ec2Test, ec2TestMessage } from "@/lib/coding-machines-ec2";
+import { ec2Acquire, ec2Forget, ec2ForgetKept, ec2Release, ec2Test, ec2TestMessage, runOnMachine } from "@/lib/coding-machines-ec2";
 import {
   AWS_ACCESS_KEY_ID_RE,
   AWS_SECRET_ACCESS_KEY_RE,
@@ -784,7 +784,7 @@ export async function addEc2Machine(input: Record<string, unknown> & { accessKey
 }
 
 /**
- * Forget a machine and its secrets. Refused while a run holds it. `warning`:
+ * Forget a machine and its secrets. Refused while a run holds it or is placed on it. `warning`:
  * an EC2 machine removed with keys AWS refused (or none), whose instances
  * nothing could end — the owner ends them in the AWS console, and the cloud
  * budget goes on counting them meanwhile (sweepEc2Machines).
@@ -793,7 +793,8 @@ export async function removeMachine(idOrName: unknown): Promise<Machine & { warn
   const machine = await getMachine(idOrName);
   if (!machine) throw new MachineError("not_found", "There is no such machine.");
   return serialised(async () => {
-    if (state.holders.has(machine.id) || state.removing.has(machine.id)) {
+    // A restart forgets the holders, not the run (it is reattached): a live or paused run placed here counts as in use too.
+    if (state.holders.has(machine.id) || state.removing.has(machine.id) || (await runOnMachine(machine.id))) {
       throw new MachineError("busy", `"${machine.name}" is in use by a run; remove it once that run is over.`);
     }
     state.removing.add(machine.id);

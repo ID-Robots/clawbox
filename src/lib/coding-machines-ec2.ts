@@ -292,7 +292,7 @@ function dropHold(machineId: string): void {
 }
 
 /** Whether a run placed on the machine is live or paused; true when that cannot be read (coding-agent.ts imports this module, so it is loaded here). */
-async function runOnMachine(machineId: string): Promise<boolean> {
+export async function runOnMachine(machineId: string): Promise<boolean> {
   try {
     return (await import("@/lib/coding-agent")).liveRunMachineIds().has(machineId);
   } catch {
