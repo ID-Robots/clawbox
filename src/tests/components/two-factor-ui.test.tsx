@@ -1,0 +1,146 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
+import LoginPage from "@/app/login/page";
+import TwoFactorCard from "@/components/TwoFactorCard";
+
+// Two-factor sign-in (TASK-3114) in the browser: /login's second step, and
+// the Settings card's turn-on and turn-off.
+
+vi.mock("next/image", () => ({ default: () => null }));
+
+type Answer = { body: unknown; status?: number };
+
+function answer({ body, status = 200 }: Answer) {
+  return Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("/login second step", () => {
+  function stub(logins: Answer[]) {
+    const posts: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url === "/setup-api/setup/status") return answer({ body: { setup_complete: true, password_configured: true } });
+      if (url === "/login-api/users") return answer({ body: { multiUser: false } });
+      if (url === "/login-api" && init?.method === "POST") {
+        posts.push(JSON.parse(String(init.body)));
+        return answer(logins.shift() ?? { body: { code: "bad_credentials" }, status: 401 });
+      }
+      return answer({ body: {} });
+    }));
+    return posts;
+  }
+
+  /** The element once it is drawn (waitFor retries only on a throw). */
+  function drawn(container: HTMLElement, selector: string): Promise<HTMLInputElement> {
+    return waitFor(() => {
+      const el = container.querySelector<HTMLInputElement>(selector);
+      if (!el) throw new Error(`${selector} not drawn yet`);
+      return el;
+    });
+  }
+
+  async function submitPassword(container: HTMLElement) {
+    const input = await drawn(container, "#login-password");
+    fireEvent.change(input, { target: { value: "right" } });
+    fireEvent.submit(input.closest("form")!);
+  }
+
+  it("asks for the code after the password and sends both", async () => {
+    const posts = stub([{ body: { code: "code_required" }, status: 401 }, { body: { code: "bad_code" }, status: 401 }]);
+    const { container } = render(<LoginPage />);
+    expect(container.querySelector("#login-code")).toBeNull();
+    await submitPassword(container);
+    const code = await drawn(container, "#login-code");
+    expect(posts[0]).toEqual({ password: "right", duration: 43200 });
+
+    fireEvent.change(code, { target: { value: "123456" } });
+    fireEvent.submit(code.closest("form")!);
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toEqual({ password: "right", duration: 43200, code: "123456" });
+    expect(await screen.findByText("login.incorrectCode")).toBeTruthy();
+
+    // A new password starts over at step one.
+    fireEvent.change(container.querySelector("#login-password")!, { target: { value: "other" } });
+    expect(container.querySelector("#login-code")).toBeNull();
+  });
+
+  it("shows the on-box command when the box cannot read its two-factor state", async () => {
+    stub([{ body: { code: "two_factor_unreadable", command: "sudo rm -f /data/two-factor.json" }, status: 503 }]);
+    const { container } = render(<LoginPage />);
+    await submitPassword(container);
+    expect(await screen.findByText(/login\.twoFactorUnreadable/)).toBeTruthy();
+  });
+});
+
+describe("TwoFactorCard", () => {
+  function stub(routes: { get: Answer[]; post: Answer[] }) {
+    const posts: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url !== "/setup-api/system/two-factor") return answer({ body: {} });
+      if (init?.method === "POST") {
+        posts.push(JSON.parse(String(init.body)));
+        return answer(routes.post.shift()!);
+      }
+      return answer(routes.get.shift()!);
+    }));
+    return posts;
+  }
+
+  it("is hidden from anyone the route refuses", async () => {
+    stub({ get: [{ body: { error: "Only the box owner" }, status: 403 }], post: [] });
+    const { container } = render(<TwoFactorCard />);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(container.querySelector("[data-testid=two-factor-card]")).toBeNull();
+  });
+
+  it("turns on: password, QR code and key, one code, then the recovery codes once", async () => {
+    const posts = stub({
+      get: [{ body: { enabled: false, unreadable: false } }, { body: { enabled: true, unreadable: false, recoveryLeft: 10 } }],
+      post: [
+        { body: { secret: "ABCDEFGHIJKLMNOP", uri: "otpauth://totp/ClawBox%3Aowner?secret=ABCDEFGHIJKLMNOP&issuer=ClawBox" } },
+        { body: { success: true, recoveryCodes: ["aaaaa-bbbbb", "ccccc-ddddd"] } },
+      ],
+    });
+    const { container } = render(<TwoFactorCard />);
+    fireEvent.click(await screen.findByTestId("two-factor-turn-on"));
+    fireEvent.change(container.querySelector("#two-factor-password")!, { target: { value: "right" } });
+    fireEvent.click(screen.getByText("settings.twoFactor.continue"));
+    expect(await screen.findByTestId("two-factor-qr")).toBeTruthy();
+    expect(screen.getByTestId("two-factor-key").textContent).toBe("ABCD EFGH IJKL MNOP");
+    fireEvent.change(container.querySelector("#two-factor-code")!, { target: { value: "123456" } });
+    fireEvent.click(screen.getByTestId("two-factor-confirm"));
+    expect(await screen.findByText("aaaaa-bbbbb")).toBeTruthy();
+    expect(posts).toEqual([{ action: "begin", password: "right" }, { action: "enable", code: "123456" }]);
+    fireEvent.click(screen.getByTestId("two-factor-done"));
+    expect(await screen.findByTestId("two-factor-recovery-left")).toBeTruthy();
+    expect(screen.queryByText("aaaaa-bbbbb")).toBeNull();
+    expect(screen.queryByTestId("two-factor-key")).toBeNull();
+  });
+
+  it("turns off with the password and a code, and says why a code was refused", async () => {
+    const posts = stub({
+      get: [{ body: { enabled: true, unreadable: false, recoveryLeft: 9 } }, { body: { enabled: false, unreadable: false } }],
+      post: [{ body: { code: "bad_code" }, status: 400 }, { body: { success: true, enabled: false } }],
+    });
+    const { container } = render(<TwoFactorCard />);
+    fireEvent.click(await screen.findByTestId("two-factor-turn-off"));
+    fireEvent.change(container.querySelector("#two-factor-password")!, { target: { value: "right" } });
+    fireEvent.change(container.querySelector("#two-factor-code")!, { target: { value: "000000" } });
+    fireEvent.click(screen.getByTestId("two-factor-confirm-off"));
+    expect(await screen.findByText("settings.twoFactor.badCode")).toBeTruthy();
+    fireEvent.change(container.querySelector("#two-factor-code")!, { target: { value: "qwert-67890" } });
+    fireEvent.click(screen.getByTestId("two-factor-confirm-off"));
+    expect(await screen.findByText("settings.twoFactor.turnedOff")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("two-factor-turn-on")).toBeTruthy());
+    expect(posts[1]).toEqual({ action: "disable", password: "right", code: "qwert-67890" });
+  });
+
+  it("names the on-box command when its state cannot be read", async () => {
+    stub({ get: [{ body: { enabled: true, unreadable: true, command: "sudo rm -f /data/two-factor.json" } }], post: [] });
+    render(<TwoFactorCard />);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+  });
+});

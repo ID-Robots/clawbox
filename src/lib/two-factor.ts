@@ -1,0 +1,298 @@
+/**
+ * Two-factor sign-in for the box OWNER's login (TASK-3114). SERVER ONLY.
+ *
+ * TOTP as RFC 6238 says it (HMAC-SHA1, 6 digits, 30 s steps, the key shown as
+ * an `otpauth://` QR code and as base32 text), so Google Authenticator, Authy
+ * and 1Password all read it. Node's crypto is all it needs.
+ *
+ * THE FILE IS THE STATE. `data/two-factor.json` (0600) holds the key, the last
+ * step a code was accepted for, and the SHA-256 of each unused recovery code.
+ * No file: two-factor sign-in is off, and the login is exactly the password
+ * login it always was. A file that cannot be read or parsed is NOT "off": the
+ * login refuses and names the on-box command (`twoFactorOffCommand`), which is
+ * deleting this one file as root, and changes nothing else. There is no HTTP
+ * way to do that. The key never leaves this module after setup: nothing
+ * returns it, logs it or puts it in the audit log.
+ *
+ * A code is accepted for the current step and one either side, and only for a
+ * step later than the last one accepted, so the same code (or an older one)
+ * never signs in twice. Checks are serialised in this process, so two requests
+ * carrying the same code cannot both pass.
+ */
+
+import crypto from "crypto";
+import fs from "fs/promises";
+import os from "os";
+import path, { untraced } from "./runtime-path";
+import { DATA_DIR } from "./config-store";
+import { processStore } from "./process-store";
+import { createSerialLock } from "./serial-lock";
+
+export const TOTP_STEP_SECONDS = 30;
+export const TOTP_DIGITS = 6;
+/** How many recovery codes setup hands out. */
+export const RECOVERY_CODE_COUNT = 10;
+/** How long a started setup waits for its first code. */
+const SETUP_TTL_MS = 10 * 60 * 1000;
+
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+export function twoFactorPath(): string {
+  return path.join(DATA_DIR, "two-factor.json");
+}
+
+/** What the owner runs on the box itself (SSH or a local console) when the phone and the codes are both gone. */
+export function twoFactorOffCommand(): string {
+  return `sudo rm -f ${twoFactorPath()}`;
+}
+
+export function base32Encode(buf: Buffer): string {
+  let bits = 0;
+  let value = 0;
+  let out = "";
+  for (const byte of buf) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += BASE32[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += BASE32[(value << (5 - bits)) & 31];
+  return out;
+}
+
+export function base32Decode(text: string): Buffer {
+  const clean = text.toUpperCase().replace(/[\s=-]/g, "");
+  let bits = 0;
+  let value = 0;
+  const out: number[] = [];
+  for (const ch of clean) {
+    const idx = BASE32.indexOf(ch);
+    if (idx < 0) throw new Error("not base32");
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+
+/** RFC 4226 HOTP. `algorithm` and `digits` exist for the RFC 6238 vectors; the box itself uses SHA-1 and 6. */
+export function hotp(key: Buffer, counter: number, digits = TOTP_DIGITS, algorithm: "sha1" | "sha256" | "sha512" = "sha1"): string {
+  const msg = Buffer.alloc(8);
+  msg.writeBigUInt64BE(BigInt(counter));
+  const mac = crypto.createHmac(algorithm, key).update(msg).digest();
+  const offset = mac[mac.length - 1] & 0x0f;
+  const binary = ((mac[offset] & 0x7f) << 24) | (mac[offset + 1] << 16) | (mac[offset + 2] << 8) | mac[offset + 3];
+  return String(binary % 10 ** digits).padStart(digits, "0");
+}
+
+/** The 30 s step a moment falls in. */
+export function totpStep(nowMs: number): number {
+  return Math.floor(nowMs / 1000 / TOTP_STEP_SECONDS);
+}
+
+/** RFC 6238 TOTP at `nowMs`. */
+export function totp(key: Buffer, nowMs: number, digits = TOTP_DIGITS, algorithm: "sha1" | "sha256" | "sha512" = "sha1"): string {
+  return hotp(key, totpStep(nowMs), digits, algorithm);
+}
+
+function sameText(a: string, b: string): boolean {
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
+}
+
+/** The step `code` belongs to among now-1, now, now+1 and later than `after`, or null. */
+function matchingStep(key: Buffer, code: string, nowMs: number, after: number): number | null {
+  const now = totpStep(nowMs);
+  for (const step of [now - 1, now, now + 1]) {
+    if (step > after && sameText(hotp(key, step), code)) return step;
+  }
+  return null;
+}
+
+/** Spaces and dashes out, lower case: how a recovery code is compared. */
+function normalizeRecovery(code: string): string {
+  return code.toLowerCase().replace(/[\s-]/g, "");
+}
+
+function hashRecovery(code: string): string {
+  return crypto.createHash("sha256").update(normalizeRecovery(code)).digest("hex");
+}
+
+/** Ten fresh codes like `k3j9q-2mx7p`, 50 random bits each. */
+function makeRecoveryCodes(): string[] {
+  return Array.from({ length: RECOVERY_CODE_COUNT }, () => {
+    const text = base32Encode(crypto.randomBytes(7)).slice(0, 10).toLowerCase();
+    return `${text.slice(0, 5)}-${text.slice(5)}`;
+  });
+}
+
+interface TwoFactorState {
+  v: 1;
+  /** base32 TOTP key. */
+  secret: string;
+  /** The last step a code was accepted for; never accepted again, nor any before it. */
+  lastStep: number;
+  /** SHA-256 of each recovery code not used yet. */
+  recovery: string[];
+  enabledAt: string;
+}
+
+export type TwoFactorRead =
+  | { state: "off" }
+  | { state: "on"; data: TwoFactorState }
+  | { state: "unreadable" };
+
+function parseState(raw: string): TwoFactorState | null {
+  try {
+    const data = JSON.parse(raw) as Partial<TwoFactorState> | null;
+    if (typeof data !== "object" || data === null) return null;
+    if (typeof data.secret !== "string" || base32Decode(data.secret).length < 10) return null;
+    if (typeof data.lastStep !== "number" || !Number.isFinite(data.lastStep)) return null;
+    if (!Array.isArray(data.recovery) || !data.recovery.every((h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h))) return null;
+    return {
+      v: 1,
+      secret: data.secret,
+      lastStep: data.lastStep,
+      recovery: data.recovery,
+      enabledAt: typeof data.enabledAt === "string" ? data.enabledAt : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** On, off, or on-but-unreadable. Only a file that is not there is "off". Never throws. */
+export async function readTwoFactor(): Promise<TwoFactorRead> {
+  let raw: string;
+  try {
+    raw = await fs.readFile(twoFactorPath(), "utf-8");
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === "ENOENT" ? { state: "off" } : { state: "unreadable" };
+  }
+  const data = parseState(raw);
+  return data ? { state: "on", data } : { state: "unreadable" };
+}
+
+async function writeState(data: TwoFactorState): Promise<void> {
+  const file = twoFactorPath();
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const tmp = untraced(`${file}.tmp`);
+  await fs.writeFile(tmp, JSON.stringify(data), { mode: 0o600 });
+  await fs.chmod(tmp, 0o600);
+  await fs.rename(tmp, file);
+}
+
+/** One check or change of the file at a time in this process: a code is spent once. */
+function serialized<T>(task: () => Promise<T>): Promise<T> {
+  return processStore("two-factor-lock", () => ({ run: createSerialLock() })).run(task);
+}
+
+export type SecondFactorResult = "totp" | "recovery" | "bad" | "off" | "unreadable";
+
+/**
+ * Check a 6-digit code or a recovery code and spend it. "unreadable" also
+ * when the spend could not be written: a code that cannot be marked used is
+ * not accepted.
+ */
+export function checkSecondFactor(code: string, nowMs = Date.now()): Promise<SecondFactorResult> {
+  return serialized(async () => {
+    const read = await readTwoFactor();
+    if (read.state !== "on") return read.state;
+    const { data } = read;
+    const typed = code.replace(/\s/g, "");
+    let next: TwoFactorState | null = null;
+    let result: SecondFactorResult = "bad";
+    if (/^\d{6}$/.test(typed)) {
+      const step = matchingStep(base32Decode(data.secret), typed, nowMs, data.lastStep);
+      if (step !== null) {
+        next = { ...data, lastStep: step };
+        result = "totp";
+      }
+    } else if (normalizeRecovery(typed).length > 0) {
+      const hash = hashRecovery(typed);
+      const idx = data.recovery.findIndex((h) => sameText(h, hash));
+      if (idx >= 0) {
+        next = { ...data, recovery: data.recovery.filter((_, i) => i !== idx) };
+        result = "recovery";
+      }
+    }
+    if (!next) return "bad";
+    try {
+      await writeState(next);
+    } catch {
+      return "unreadable";
+    }
+    return result;
+  });
+}
+
+interface PendingSetup {
+  secret: string;
+  expiresAt: number;
+}
+
+function pending(): { current: PendingSetup | null } {
+  return processStore("two-factor-setup", () => ({ current: null as PendingSetup | null }));
+}
+
+/** The otpauth URI an authenticator app reads from the QR code. */
+export function otpauthUri(secret: string, account: string): string {
+  const label = encodeURIComponent(`ClawBox:${account}`);
+  return `otpauth://totp/${label}?secret=${secret}&issuer=ClawBox&algorithm=SHA1&digits=${TOTP_DIGITS}&period=${TOTP_STEP_SECONDS}`;
+}
+
+/** Start a setup: a new key, kept in this process until one correct code turns it on. */
+export function beginSetup(owner: string, nowMs = Date.now()): { secret: string; uri: string } {
+  const secret = base32Encode(crypto.randomBytes(20));
+  pending().current = { secret, expiresAt: nowMs + SETUP_TTL_MS };
+  return { secret, uri: otpauthUri(secret, `${owner}@${os.hostname()}`) };
+}
+
+export type ConfirmResult =
+  | { ok: true; recoveryCodes: string[] }
+  | { ok: false; code: "no_setup" | "bad_code" | "already_on" | "unreadable" | "write_failed" };
+
+/** Turn it on with the started setup's key once `code` is right for it. Returns the recovery codes, shown once. */
+export function confirmSetup(code: string, nowMs = Date.now()): Promise<ConfirmResult> {
+  return serialized(async () => {
+    const read = await readTwoFactor();
+    if (read.state === "on") return { ok: false, code: "already_on" };
+    if (read.state === "unreadable") return { ok: false, code: "unreadable" };
+    const setup = pending().current;
+    if (!setup || setup.expiresAt <= nowMs) {
+      pending().current = null;
+      return { ok: false, code: "no_setup" };
+    }
+    const typed = code.replace(/\s/g, "");
+    const step = /^\d{6}$/.test(typed) ? matchingStep(base32Decode(setup.secret), typed, nowMs, -1) : null;
+    if (step === null) return { ok: false, code: "bad_code" };
+    const recoveryCodes = makeRecoveryCodes();
+    try {
+      await writeState({
+        v: 1,
+        secret: setup.secret,
+        lastStep: step,
+        recovery: recoveryCodes.map(hashRecovery),
+        enabledAt: new Date(nowMs).toISOString(),
+      });
+    } catch {
+      return { ok: false, code: "write_failed" };
+    }
+    pending().current = null;
+    return { ok: true, recoveryCodes };
+  });
+}
+
+/** Turn it off: the file goes. The caller has checked the password and a code. */
+export function disableTwoFactor(): Promise<void> {
+  return serialized(async () => {
+    pending().current = null;
+    await fs.rm(twoFactorPath(), { force: true });
+  });
+}

@@ -1,0 +1,193 @@
+import { NextResponse } from "next/server";
+import { recordAudit } from "@/lib/audit-log";
+import { bumpSessionGeneration, createSessionCookie, getSessionSigningSecret, getSystemUsername, verifyPassword } from "@/lib/auth";
+import { isTunnelRequest } from "@/lib/host-allowlist";
+import { padResponseTime, recordFailure, recordSuccess } from "@/lib/login-rate-limit";
+import { cookieClaims, hasOwnerSession } from "@/lib/owner-session";
+import { checkReproveLockout, lockoutBuckets, lockoutResponse, reproveOwnerPassword } from "@/lib/password-reprove";
+import { clearPairingTokens, forgetPairedDevices } from "@/lib/phone-pairing";
+import { isSameOriginRequest } from "@/lib/same-origin";
+import { beginSetup, checkSecondFactor, confirmSetup, disableTwoFactor, readTwoFactor, twoFactorOffCommand } from "@/lib/two-factor";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * Settings → System → two-factor sign-in for the OWNER's login (TASK-3114,
+ * src/lib/two-factor.ts). The owner's session cookie and this box's own page
+ * only: never the agent's bearer, never another ClawBox user.
+ *
+ * GET                              → { enabled, unreadable, recoveryLeft? }
+ * POST { action: "begin", password } → { secret, uri } for the QR code; the key
+ *                                    is shown here once and never again
+ * POST { action: "enable", code }  → { recoveryCodes } once the code is right;
+ *                                    every other session ends, this one stays
+ * POST { action: "disable", password, code } (a 6-digit or a recovery code)
+ *
+ * Wrong passwords and wrong codes are charged to the login's own buckets, and
+ * those clear only when everything asked for was right.
+ */
+
+const NO_STORE = { "Cache-Control": "no-store" };
+
+function json(body: unknown, status = 200): NextResponse {
+  return NextResponse.json(body, { status, headers: NO_STORE });
+}
+
+/** Same as /login's: Secure only over HTTPS (the tunnel), or the cookie never comes back. */
+function requestIsHttps(req: Request): boolean {
+  const xfp = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  if (xfp) return xfp === "https";
+  try {
+    return new URL(req.url).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function unreadableResponse(): NextResponse {
+  return json(
+    {
+      error: `Two-factor sign-in is on, but its settings cannot be read. On the box itself, run: ${twoFactorOffCommand()}`,
+      code: "two_factor_unreadable",
+      command: twoFactorOffCommand(),
+    },
+    503,
+  );
+}
+
+async function ownerOnly(request: Request): Promise<NextResponse | null> {
+  if (!isSameOriginRequest(request)) {
+    return json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, 403);
+  }
+  if (!(await hasOwnerSession(request))) {
+    return json({ error: "Only the box owner can change two-factor sign-in.", code: "owner_only" }, 403);
+  }
+  return null;
+}
+
+export async function GET(request: Request) {
+  const refused = await ownerOnly(request);
+  if (refused) return refused;
+  const read = await readTwoFactor();
+  if (read.state === "unreadable") {
+    return json({ enabled: true, unreadable: true, command: twoFactorOffCommand() });
+  }
+  return read.state === "on"
+    ? json({ enabled: true, unreadable: false, recoveryLeft: read.data.recovery.length })
+    : json({ enabled: false, unreadable: false });
+}
+
+export async function POST(request: Request) {
+  const refused = await ownerOnly(request);
+  if (refused) return refused;
+
+  const startedAt = Date.now();
+  const buckets = lockoutBuckets(request);
+  const locked = await checkReproveLockout(buckets, startedAt);
+  if (locked) return locked;
+
+  let body: { action?: unknown; password?: unknown; code?: unknown };
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "Invalid JSON" }, 400);
+  }
+  const password = typeof body.password === "string" ? body.password : "";
+  const code = typeof body.code === "string" ? body.code.trim() : "";
+  const owner = getSystemUsername();
+
+  if (body.action === "begin") {
+    const read = await readTwoFactor();
+    if (read.state === "unreadable") return unreadableResponse();
+    if (read.state === "on") return json({ error: "Two-factor sign-in is already on.", code: "already_on" }, 409);
+    const wrong = await reproveOwnerPassword(password, buckets, startedAt);
+    if (wrong) return wrong;
+    await padResponseTime(startedAt);
+    return json(beginSetup(owner));
+  }
+
+  if (body.action === "enable") {
+    // The caller's own claims, read while they still verify (before the bump
+    // below): the re-issued cookie keeps a paired phone's device and the
+    // expiry this session already had.
+    const claims = await cookieClaims(request);
+    if (!claims) return json({ error: "Authentication required" }, 401);
+    const result = await confirmSetup(code);
+    if (!result.ok) {
+      if (result.code === "unreadable") return unreadableResponse();
+      if (result.code === "already_on") return json({ error: "Two-factor sign-in is already on.", code: "already_on" }, 409);
+      if (result.code === "no_setup") return json({ error: "This setup has expired. Start again.", code: "no_setup" }, 409);
+      if (result.code === "write_failed") return json({ error: "The box could not save two-factor sign-in.", code: "write_failed" }, 500);
+      return json({ error: "That code is not right. Check the time on your phone and try again.", code: "bad_code" }, 400);
+    }
+    await recordAudit({ event: "two_factor", actor: owner, detail: { on: true, remote: isTunnelRequest(request.headers) } }, request);
+
+    // Every other session ends and this one stays, as an owner's password
+    // change does (system/credentials): unspent pairing codes go first, then
+    // the generation moves and this browser is signed again under it. The
+    // codes are shown whatever happens here: two-factor sign-in is on now.
+    const res = json({ success: true, recoveryCodes: result.recoveryCodes });
+    try {
+      await clearPairingTokens();
+      const pd = typeof claims.pd === "string" ? claims.pd : undefined;
+      const gen = await bumpSessionGeneration();
+      await forgetPairedDevices(null, pd).catch(() => undefined);
+      const now = Math.floor(Date.now() / 1000);
+      const exp = typeof claims.exp === "number" ? claims.exp : now;
+      const seconds = Math.max(1, exp - now);
+      const cookie = createSessionCookie(seconds, await getSessionSigningSecret(), gen, { u: owner, ...(pd ? { pd } : {}) }, now + seconds);
+      res.cookies.set("clawbox_session", cookie, {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        maxAge: seconds,
+        secure: requestIsHttps(request),
+      });
+    } catch (err) {
+      console.error("[two-factor] could not end the other sessions:", err instanceof Error ? err.message : err);
+    }
+    return res;
+  }
+
+  if (body.action === "disable") {
+    if (!password || !code) {
+      await padResponseTime(startedAt);
+      return json({ error: "Password and code are required", code: "missing" }, 400);
+    }
+    const charge = async (): Promise<number> => {
+      let worst = 0;
+      for (const bucket of buckets) {
+        const after = await recordFailure(bucket.key, { maxLockMs: bucket.maxLockMs });
+        if (after.locked) worst = Math.max(worst, after.retryAfterSeconds);
+      }
+      return worst;
+    };
+    // Not reproveOwnerPassword: it clears the buckets on a right password,
+    // and here they may clear only once the code is right too.
+    if (!(await verifyPassword(password))) {
+      const worst = await charge();
+      await padResponseTime(startedAt);
+      return worst > 0 ? lockoutResponse(worst) : json({ error: "Incorrect password", code: "bad_password" }, 401);
+    }
+    const second = await checkSecondFactor(code);
+    if (second === "unreadable") return unreadableResponse();
+    if (second === "bad") {
+      const worst = await charge();
+      await recordAudit({ event: "two_factor", actor: owner, detail: { code: true, locked: worst > 0, remote: isTunnelRequest(request.headers) } }, request);
+      await padResponseTime(startedAt);
+      return worst > 0 ? lockoutResponse(worst) : json({ error: "Incorrect or already used code", code: "bad_code" }, 400);
+    }
+    for (const bucket of buckets) await recordSuccess(bucket.key);
+    if (second !== "off") {
+      await disableTwoFactor();
+      await recordAudit(
+        { event: "two_factor", actor: owner, detail: { on: false, remote: isTunnelRequest(request.headers), ...(second === "recovery" ? { recovery: true } : {}) } },
+        request,
+      );
+    }
+    await padResponseTime(startedAt);
+    return json({ success: true, enabled: false });
+  }
+
+  return json({ error: "Unknown action" }, 400);
+}

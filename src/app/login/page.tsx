@@ -59,7 +59,7 @@ const followSignInElsewhere: SessionSwitchDestination = (change) =>
  * the raw key ("login.incorrectPassword") on screen for good, while every
  * other line re-rendered in English around it.
  */
-type LoginError = { key: string } | { text: string } | null;
+type LoginError = { key: string; params?: Record<string, string> } | { text: string } | null;
 
 /** The server's render, and the hydrating one, know no monitors: one screen. */
 const noLayout = () => null;
@@ -78,6 +78,10 @@ function LoginForm() {
   // The picked (or typed) user. Empty means the owner, which is also what a
   // single-user box sends by sending no name at all.
   const [username, setUsername] = useState("");
+  // Two-factor sign-in (TASK-3114): the password was right and the box asks
+  // for the 6-digit code (or a recovery code) as a second step.
+  const [needCode, setNeedCode] = useState(false);
+  const [code, setCode] = useState("");
 
   // A Ctrl+Shift+<n> switch from another ClawBox lands here first when this
   // box is not signed in yet: keep the numbering it carried (the address's
@@ -142,11 +146,12 @@ function LoginForm() {
       const res = await fetch("/login-api", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          loginUsers.multiUser && username.trim()
-            ? { username: username.trim(), password, duration }
-            : { password, duration },
-        ),
+        body: JSON.stringify({
+          ...(loginUsers.multiUser && username.trim() ? { username: username.trim() } : {}),
+          password,
+          duration,
+          ...(needCode && code.trim() ? { code: code.trim() } : {}),
+        }),
       });
 
       if (!res.ok) {
@@ -155,6 +160,15 @@ function LoginForm() {
           const data = await res.json();
           if (data?.code === "bad_credentials") {
             message = { key: loginUsers.multiUser ? "login.incorrectCredentials" : "login.incorrectPassword" };
+          } else if (data?.code === "code_required") {
+            setNeedCode(true);
+            setLoading(false);
+            return;
+          } else if (data?.code === "bad_code") {
+            message = { key: "login.incorrectCode" };
+            setCode("");
+          } else if (data?.code === "two_factor_unreadable" && typeof data?.command === "string") {
+            message = { key: "login.twoFactorUnreadable", params: { command: data.command } };
           } else if (data?.code === "locked") {
             message = { key: "login.tooManyAttempts" };
           } else if (data?.code === "signin_unavailable") {
@@ -256,6 +270,8 @@ function LoginForm() {
                       onClick={() => {
                         setUsername(u.username);
                         setError(null);
+                        setNeedCode(false);
+                        setCode("");
                       }}
                       className={`flex items-center gap-2 h-11 pl-1.5 pr-3.5 rounded-full text-sm transition-colors cursor-pointer border ${
                         active
@@ -287,7 +303,11 @@ function LoginForm() {
                 id="login-username"
                 type="text"
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
+                onChange={(e) => {
+                  setUsername(e.target.value);
+                  setNeedCode(false);
+                  setCode("");
+                }}
                 placeholder={t("login.usernamePlaceholder")}
                 autoComplete="username"
                 autoCapitalize="none"
@@ -303,7 +323,11 @@ function LoginForm() {
                 id="login-password"
                 type={showPassword ? "text" : "password"}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setNeedCode(false);
+                  setCode("");
+                }}
                 // "System password" is the owner's word for a single-user box;
                 // where several people sign in, each types their own password.
                 placeholder={t(loginUsers.multiUser ? "login.password" : "login.passwordPlaceholder")}
@@ -323,6 +347,27 @@ function LoginForm() {
               </button>
             </div>
           </div>
+
+          {needCode && (
+            <div data-testid="login-code-step">
+              <label htmlFor="login-code" className="block text-xs text-white/60 mb-2 leading-relaxed">
+                {t("login.codeHint")}
+              </label>
+              <input
+                id="login-code"
+                type="text"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                placeholder={t("login.codePlaceholder")}
+                autoFocus
+                autoComplete="one-time-code"
+                autoCapitalize="none"
+                spellCheck={false}
+                maxLength={32}
+                className="w-full h-12 px-4 bg-white/[0.06] border border-white/10 rounded-xl text-base text-white tracking-widest outline-none focus:border-[var(--coral-bright)] focus:bg-white/[0.08] transition-colors placeholder-white/30 placeholder:tracking-normal"
+              />
+            </div>
+          )}
 
           <div>
             <span className="block text-[11px] font-semibold text-white/40 uppercase tracking-widest mb-2">
@@ -353,13 +398,13 @@ function LoginForm() {
 
           {error && (
             <div className="px-3.5 py-2.5 rounded-lg text-xs bg-red-500/10 text-red-400 border border-red-500/20">
-              {"key" in error ? t(error.key) : error.text}
+              {"key" in error ? t(error.key, error.params) : error.text}
             </div>
           )}
 
           <button
             type="submit"
-            disabled={loading || !password.trim()}
+            disabled={loading || !password.trim() || (needCode && !code.trim())}
             className="w-full h-12 btn-gradient text-white rounded-xl text-base font-semibold transition transform active:scale-[0.98] hover:scale-[1.02] shadow-lg shadow-[rgba(249,115,22,0.25)] disabled:opacity-50 disabled:hover:scale-100 cursor-pointer flex items-center justify-center gap-2"
           >
             {loading && (

@@ -19,6 +19,7 @@ import {
   padResponseTime,
   SHARED_BUCKET_MAX_LOCK_MS,
 } from "@/lib/login-rate-limit";
+import { checkSecondFactor, readTwoFactor, twoFactorOffCommand } from "@/lib/two-factor";
 
 export const dynamic = "force-dynamic";
 
@@ -149,7 +150,7 @@ export async function POST(request: Request) {
     }
   }
 
-  let body: { username?: unknown; password?: string; duration?: number };
+  let body: { username?: unknown; password?: string; duration?: number; code?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -236,7 +237,50 @@ export async function POST(request: Request) {
       : NextResponse.json({ error: "Incorrect password", code: "bad_credentials" }, { status: 401 });
   }
 
-  // A correct password clears every bucket it was charged against, so the owner
+  // Two-factor sign-in (TASK-3114, src/lib/two-factor.ts), the owner's login
+  // only. With it on, the right password is not a sign-in yet: no code, a
+  // wrong one or a state the box cannot read mints no cookie and clears no
+  // bucket, and a wrong code is charged like a wrong password. Never the
+  // password alone as a fallback: an unreadable state refuses and names the
+  // on-box command that turns it off.
+  let viaRecoveryCode = false;
+  if (target.kind === "owner") {
+    const code = typeof body.code === "string" ? body.code.trim() : "";
+    const second = code ? await checkSecondFactor(code) : (await readTwoFactor()).state;
+    if (second === "unreadable") {
+      await padResponseTime(startedAt);
+      return NextResponse.json(
+        {
+          error: `Two-factor sign-in is on, but its settings cannot be read, so this box does not sign in with the password alone. On the box itself, run: ${twoFactorOffCommand()}`,
+          code: "two_factor_unreadable",
+          command: twoFactorOffCommand(),
+        },
+        { status: 503 },
+      );
+    }
+    if (second === "on") {
+      await padResponseTime(startedAt);
+      return NextResponse.json({ error: "Enter the code from your authenticator app.", code: "code_required" }, { status: 401 });
+    }
+    if (second === "bad") {
+      let worstRetryAfter = 0;
+      for (const bucket of buckets) {
+        const after = await recordFailure(bucket.key, { maxLockMs: bucket.maxLockMs });
+        if (after.locked) worstRetryAfter = Math.max(worstRetryAfter, after.retryAfterSeconds);
+      }
+      await recordAudit(
+        { event: "login_failed", actor: target.username, detail: { code: true, locked: worstRetryAfter > 0, remote: isTunnelRequest(request.headers) } },
+        request,
+      );
+      await padResponseTime(startedAt);
+      if (worstRetryAfter > 0) return lockoutResponse(worstRetryAfter);
+      return NextResponse.json({ error: "Incorrect or already used code", code: "bad_code" }, { status: 401 });
+    }
+    viaRecoveryCode = second === "recovery";
+  }
+
+  // A correct password (and, with two-factor sign-in on, a correct code)
+  // clears every bucket it was charged against, so the owner
   // who fat-fingers it a few times and then gets it right is not left sitting
   // behind the shared cap.
   for (const bucket of buckets) await recordSuccess(bucket.key);
@@ -258,7 +302,11 @@ export async function POST(request: Request) {
     : createSessionCookie(duration, secret, gen, { u: target.username });
 
   await recordAudit(
-    { event: "login", actor: target.username, detail: { remote: isTunnelRequest(request.headers), hours: Math.round(duration / 360) / 10 } },
+    {
+      event: "login",
+      actor: target.username,
+      detail: { remote: isTunnelRequest(request.headers), hours: Math.round(duration / 360) / 10, ...(viaRecoveryCode ? { recovery: true } : {}) },
+    },
     request,
   );
   await padResponseTime(startedAt);

@@ -43,6 +43,7 @@ const MAX = 1000;
 const EVENTS = new Set([
   "login", "login_failed", "logout", "user_create", "user_remove", "user_password_reset", "password_change",
   "owner_password_change", "org_mode", "openclaw_sharing", "user_limits", "factory_reset", "update_start", "harness_swap",
+  "two_factor",
 ]);
 
 /** `login_failed` → `loginFailed`: catalogue keys are camelCase. */
@@ -104,7 +105,7 @@ export default function AuditLogCard() {
   const detail = (e: Entry): string => {
     const d = e.detail ?? {};
     const parts: string[] = [];
-    if (kindOf(e) === "org_mode" || kindOf(e) === "openclaw_sharing") {
+    if (kindOf(e) === "org_mode" || kindOf(e) === "openclaw_sharing" || kindOf(e) === "two_factor") {
       if (typeof d.on === "boolean") parts.push(t(d.on ? "users.audit.on" : "users.audit.off"));
     } else if (kindOf(e) === "user_limits") {
       const n = (k: string) => (typeof d[k] === "number" ? (d[k] as number) : null);
@@ -114,6 +115,8 @@ export default function AuditLogCard() {
     } else if (kindOf(e) === "harness_swap") {
       if (typeof d.from === "string" && typeof d.to === "string") parts.push(`${d.from} → ${d.to}`);
     }
+    if (d.code === true) parts.push(t("users.audit.badCode"));
+    if (d.recovery === true) parts.push(t("users.audit.recoveryCode"));
     if (d.remote === true) parts.push(t("users.audit.remote"));
     if (d.locked === true) parts.push(t("users.audit.locked"));
     return parts.join(" · ");

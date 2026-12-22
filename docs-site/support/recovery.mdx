@@ -33,6 +33,16 @@ sudo passwd clawbox
 
 Type your current password once (for `sudo`), then the **new** password twice. Both SSH and the browser login use the new password immediately — no restart needed. Use a simple ASCII password (letters/digits/simple symbols) to avoid keyboard-encoding mismatches between the terminal and the browser.
 
+### Turn off two-factor sign-in (lost phone and recovery codes)
+
+If two-factor sign-in is on and both the authenticator phone and the recovery codes are lost, turn it off here — there is no web page for it:
+
+```bash
+sudo rm -f /home/clawbox/clawbox/data/two-factor.json
+```
+
+That file is all of the two-factor state: the browser login asks for the password alone again at once, with no restart, and nothing else changes. Turn it on again from Settings afterwards to get a new key and new recovery codes. More in [Forgot the Password](/support/password-recovery#lost-the-phone-for-two-factor-sign-in).
+
 ## B — Restart the services (30 seconds, no data loss)
 
 For a box that's reachable over SSH but the web page or assistant is unresponsive.
