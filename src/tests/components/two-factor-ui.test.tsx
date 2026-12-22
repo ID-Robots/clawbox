@@ -7,6 +7,10 @@ import TwoFactorCard from "@/components/TwoFactorCard";
 // the Settings card's turn-on and turn-off.
 
 vi.mock("next/image", () => ({ default: () => null }));
+// /login mounts its own I18nProvider, whose catalogue is a lazy chunk: whether
+// it landed before an assertion depended on how warm the module cache was. An
+// empty table keeps every line its key, whatever files ran before this one.
+vi.mock("@/lib/translation-chunks", () => ({ loadLocaleTable: async () => ({}) }));
 
 type Answer = { body: unknown; status?: number };
 
