@@ -65,9 +65,11 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "A Hermes session id is required." }, { status: 400 });
   }
   // An agent role's conversation (TASK-3711) is in the role's own profile's
-  // store: the owner's only, of a role installed on Hermes, as the chat route has it.
+  // store: the owner's only, of a role installed on Hermes, as the chat route has
+  // it — and, as a turn does, it holds the role's install while it is read.
   const agent = new URL(request.url).searchParams.get("agent");
   let roleHome: string | undefined;
+  let release = () => {};
   if (agent) {
     const roleId = roleIdFromAgentId(agent);
     if (!roleId) return NextResponse.json({ error: "That is not an agent role.", code: "invalid_agent" }, { status: 400 });
@@ -75,11 +77,19 @@ export async function GET(request: Request) {
     if (!(await personSession(request))?.isOwner) {
       return NextResponse.json({ error: "Only the owner of this ClawBox can chat with an agent role.", code: "owner_only" }, { status: 403 });
     }
-    const { roleInstalledOn } = await import("@/lib/agent-roles-server");
-    const { installedRoleHermesProfile } = await import("@/lib/agent-roles-hermes");
-    roleHome = (await roleInstalledOn(roleId, "hermes")) ? (await installedRoleHermesProfile(roleId))?.home : undefined;
-    if (!roleHome) return NextResponse.json({ error: "That agent role is not installed on this ClawBox.", code: "role_not_installed" }, { status: 404 });
+    const { admitRoleOnHermes } = await import("@/lib/agent-roles-hermes");
+    const admitted = await admitRoleOnHermes(roleId);
+    if (!admitted) return NextResponse.json({ error: "That agent role is not installed on this ClawBox.", code: "role_not_installed" }, { status: 404 });
+    ({ home: roleHome, release } = admitted);
   }
+  try {
+    return await measure(request, sessionId, roleHome);
+  } finally {
+    release();
+  }
+}
+
+async function measure(request: Request, sessionId: string, roleHome: string | undefined) {
   // A member of staff's conversations are in their own profile's store
   // (src/lib/hermes-staff-profile.ts), and only those are measured for them;
   // a box whose switch cannot be read measures nothing for a non-owner.

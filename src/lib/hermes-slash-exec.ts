@@ -83,6 +83,12 @@ export interface HermesSlashResult {
   readonly sessionProvider: string;
   /** The RPC's own result, when the request named one (`rpc`) and it answered. */
   readonly result?: Record<string, unknown>;
+  /**
+   * ClawBox stopped waiting while the command was still running on the box:
+   * `output` is ClawBox's own sentence, not Hermes', and the command may go on
+   * working (in an agent role's profile, for one) after this returns.
+   */
+  readonly stillRunning?: true;
 }
 
 export interface HermesSlashRequest {
@@ -418,7 +424,7 @@ export async function runHermesSlashCommand(
 
     if (req.rpc) {
       const answered = await call(req.rpc, { session_id: transportSid, ...(req.profile ? { profile: req.profile } : {}) }, COMMAND_TIMEOUT_MS);
-      if (answered === TIMED_OUT) return { output: STILL_RUNNING, sessionId, ...announcedFields(announced) };
+      if (answered === TIMED_OUT) return { output: STILL_RUNNING, sessionId, ...announcedFields(announced), stillRunning: true };
       if (!answered) return null;
       if (answered.error) return { output: errorText(answered) || NO_OUTPUT, sessionId, ...announcedFields(announced) };
       return { output: readOutput(answered.result) || NO_OUTPUT, sessionId, ...announcedFields(announced), result: answered.result ?? {} };
@@ -454,7 +460,7 @@ export async function runHermesSlashCommand(
     // is still going: a false failure over an operation that succeeded, and the
     // command run twice. So it comes back as a reply instead.
     if (frame === TIMED_OUT) {
-      return { output: STILL_RUNNING, sessionId, ...announcedFields(announced) };
+      return { output: STILL_RUNNING, sessionId, ...announcedFields(announced), stillRunning: true };
     }
     // No frame at all is the ONLY thing that means "this transport did not
     // carry the command" past this point. Everything below RAN.

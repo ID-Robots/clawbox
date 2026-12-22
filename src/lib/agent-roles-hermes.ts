@@ -337,6 +337,10 @@ async function unlinkLinksIn(dir: string): Promise<void> {
  * whether the role's profile is gone: true once it is removed or when nothing
  * is at its path, false when something is there that its marker (missing,
  * unreadable or another role's) does not prove is that role's — left as it is.
+ * The one exception is an EMPTY folder: this removal takes the marker last, and
+ * one cut short between the marker and the folder leaves exactly that, which
+ * holds nothing of anyone's and is finished here. A folder that holds anything
+ * is never removed without its marker.
  *
  * A dashboard that served the role keeps its profile's state.db open after the
  * folder is gone, and refuses that profile for good once a reinstall puts a new
@@ -350,13 +354,22 @@ export async function uninstallRoleFromHermes(id: string, root: string = hermesH
   if (!paths) {
     const at = roleHermesProfilePaths(id, root);
     if (!at) return false;
+    // The dashboard may still hold what a removal cut short already deleted:
+    // asked again, it is let go of here, as it would have been there.
+    let held = false;
     try {
-      await fsp.lstat(at.home);
-      return false;
+      const found = await fsp.lstat(at.home);
+      if (!found.isDirectory() || (await fsp.readdir(at.home)).length > 0) return false;
+      held = await dashboardHoldsProfile(at.home).catch(() => false);
+      await fsp.rmdir(at.home);
+      console.log(`[agent-roles] finished the removal of ${at.profile} from Hermes that was cut short`);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
-      return code === "ENOENT" || code === "ENOTDIR";
+      if (code !== "ENOENT" && code !== "ENOTDIR") return false;
+      held = await dashboardHoldsProfile(at.home).catch(() => false);
     }
+    await letGoOfProfile(at.profile, held);
+    return true;
   }
   const held = await dashboardHoldsProfile(paths.home).catch(() => false);
   await unlinkLinksIn(path.join(paths.home, "skills"));
@@ -368,10 +381,14 @@ export async function uninstallRoleFromHermes(id: string, root: string = hermesH
   }
   await fsp.rm(paths.home, { recursive: true, force: true });
   console.log(`[agent-roles] removed ${paths.profile} from Hermes`);
-  if (held) {
-    const { bounceHermesDashboardShared } = await import("@/lib/hermes-bounce-claim");
-    const outcome = await bounceHermesDashboardShared(`agent role ${paths.profile} uninstalled while the dashboard held its files`);
-    console.log(`[agent-roles] restarted the Hermes dashboard to let go of ${paths.profile}: ${outcome}`);
-  }
+  await letGoOfProfile(paths.profile, held);
   return true;
+}
+
+/** Restart the dashboard (the shared bounce) when it held a file in the profile that is gone now. */
+async function letGoOfProfile(profile: string, held: boolean): Promise<void> {
+  if (!held) return;
+  const { bounceHermesDashboardShared } = await import("@/lib/hermes-bounce-claim");
+  const outcome = await bounceHermesDashboardShared(`agent role ${profile} uninstalled while the dashboard held its files`);
+  console.log(`[agent-roles] restarted the Hermes dashboard to let go of ${profile}: ${outcome}`);
 }

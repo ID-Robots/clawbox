@@ -194,6 +194,47 @@ describe("uninstallRoleFromHermes", () => {
     expect(fs.existsSync(home())).toBe(false);
   });
 
+  it("finishes its own removal cut short between the marker and the folder: the empty folder left is removed", async () => {
+    await installRoleOnHermes(role(), NEEDS, ["himalaya"], root);
+    const realRm = fs.promises.rm.bind(fs.promises);
+    const rm = vi.spyOn(fs.promises, "rm").mockImplementation(async (target, options) => {
+      // The last removal takes the marker, and the process is gone before it takes the folder.
+      if (target === home()) {
+        await realRm(path.join(home(), ROLE_MARKER_FILE));
+        throw Object.assign(new Error("killed"), { code: "EIO" });
+      }
+      return realRm(target, options);
+    });
+    await expect(uninstallRoleFromHermes("inbox-triage", root)).rejects.toThrow("killed");
+    rm.mockRestore();
+    // Unmarked now, and empty: nothing the marker's absence could be hiding.
+    expect(fs.readdirSync(home())).toEqual([]);
+    expect(await installedRoleHermesProfile("inbox-triage", root)).toBeNull();
+    expect(await uninstallRoleFromHermes("inbox-triage", root)).toBe(true);
+    expect(fs.existsSync(home())).toBe(false);
+    // …and the role installs again afterwards.
+    await installRoleOnHermes(role(), NEEDS, [], root);
+    expect(await installedRoleHermesProfile("inbox-triage", root)).not.toBeNull();
+  });
+
+  it("never removes an unmarked folder that holds anything, or a link, or a file at the profile's path", async () => {
+    fs.mkdirSync(home(), { recursive: true });
+    fs.writeFileSync(path.join(home(), "state.db"), "someone's sessions");
+    expect(await uninstallRoleFromHermes("inbox-triage", root)).toBe(false);
+    expect(fs.readFileSync(path.join(home(), "state.db"), "utf-8")).toBe("someone's sessions");
+    fs.rmSync(home(), { recursive: true });
+    // An empty folder somewhere else, linked from the profile's path: the link is not followed.
+    const elsewhere = path.join(root, "elsewhere");
+    fs.mkdirSync(elsewhere);
+    fs.symlinkSync(elsewhere, home());
+    expect(await uninstallRoleFromHermes("inbox-triage", root)).toBe(false);
+    expect(fs.existsSync(elsewhere)).toBe(true);
+    fs.rmSync(home());
+    fs.writeFileSync(home(), "not a folder");
+    expect(await uninstallRoleFromHermes("inbox-triage", root)).toBe(false);
+    expect(fs.readFileSync(home(), "utf-8")).toBe("not a folder");
+  });
+
   it("leaves every other profile alone: a staff profile, another role, a folder without a marker", async () => {
     await installRoleOnHermes(role(), NEEDS, [], root);
     await installRoleOnHermes(role("travel-planner"), NEEDS, [], root);
@@ -245,6 +286,42 @@ describe("uninstallRoleFromHermes", () => {
     }
     expect(bounceDashboard).toHaveBeenCalledTimes(1);
     expect(folderAtBounce).toBe(false);
+  });
+
+  // The run that was cut short never reached its own restart: the next one makes it.
+  it.skipIf(!fs.existsSync("/proc/self/fd"))("restarts the dashboard when it holds what a cut-short removal already deleted, finishing it or finding nothing left", async () => {
+    await installRoleOnHermes(role(), NEEDS, [], root);
+    fs.writeFileSync(path.join(home(), "state.db"), "");
+    const fd = fs.openSync(path.join(home(), "state.db"), "r");
+    dashboardMainPid.mockResolvedValue({ read: true, pid: process.pid });
+    bounceDashboard.mockResolvedValue("restarted");
+    try {
+      // Killed between the marker and the folder: the empty folder is what is left.
+      const realRm = fs.promises.rm.bind(fs.promises);
+      const rm = vi.spyOn(fs.promises, "rm").mockImplementation(async (target, options) => {
+        if (target === home()) {
+          await realRm(path.join(home(), ROLE_MARKER_FILE));
+          throw Object.assign(new Error("killed"), { code: "EIO" });
+        }
+        return realRm(target, options);
+      });
+      await expect(uninstallRoleFromHermes("inbox-triage", root)).rejects.toThrow("killed");
+      rm.mockRestore();
+      expect(bounceDashboard).not.toHaveBeenCalled();
+      expect(await uninstallRoleFromHermes("inbox-triage", root)).toBe(true);
+      expect(bounceDashboard).toHaveBeenCalledTimes(1);
+      expect(fs.existsSync(home())).toBe(false);
+      // Killed after the folder went, before the restart: nothing is at the path, the dashboard still holds the file.
+      bounceDashboard.mockClear();
+      expect(await uninstallRoleFromHermes("inbox-triage", root)).toBe(true);
+      expect(bounceDashboard).toHaveBeenCalledTimes(1);
+    } finally {
+      fs.closeSync(fd);
+    }
+    // Nothing held any more: nothing to restart.
+    bounceDashboard.mockClear();
+    expect(await uninstallRoleFromHermes("inbox-triage", root)).toBe(true);
+    expect(bounceDashboard).not.toHaveBeenCalled();
   });
 
   it("does not restart the dashboard when it holds nothing of the role, or there is none", async () => {

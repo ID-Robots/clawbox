@@ -91,7 +91,7 @@ vi.mock("@/lib/agent-roles-server", async (importOriginal) => ({
 
 import { DELETE, POST } from "@/app/setup-api/hermes/chat/route";
 import { ROLE_MARKER_FILE } from "@/lib/agent-roles-hermes";
-import { roleTurnRunning } from "@/lib/agent-roles-server";
+import { roleTurnRunning, TIMED_OUT_COMMAND_HOLD_MS } from "@/lib/agent-roles-server";
 import { transcriptKeyFor } from "@/lib/chat-scope-server";
 import { readHermesTurn } from "@/lib/harness/hermes-turn-record";
 import { clearTranscript } from "@/lib/harness/transcript-store";
@@ -377,6 +377,54 @@ describe("a role turn holds the role's install until the turn ends", () => {
     expect(answered).toBe(status);
     expect(during).toEqual([true]);
     expect(held()).toBe(false);
+  });
+});
+
+describe("a slash command ClawBox stopped waiting for keeps the role's install held a bounded while (TASK-3711)", () => {
+  const TIMED_OUT = { output: "That command is still running on the box.", sessionId: "20261221_100000_abcdef", sessionModel: "", sessionProvider: "", stillRunning: true };
+
+  async function withTimers(run: (timers: Array<() => void>) => Promise<void>) {
+    const timers: Array<() => void> = [];
+    const real = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if (ms === TIMED_OUT_COMMAND_HOLD_MS) {
+        timers.push(fn);
+        return { unref() {} } as never;
+      }
+      return real(fn, ms, ...(rest as []));
+    }) as never);
+    try {
+      await run(timers);
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it("holds it after the reply, and gives it back when the bounded time is over", async () => {
+    installResearch();
+    slashMock.mockResolvedValue(TIMED_OUT);
+    await withTimers(async (timers) => {
+      const res = await POST(post({ message: "/compress", agent: "clawbox-role-research" }));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ text: expect.stringContaining("still running") });
+      // The turn is over, and the command may still be running in the role's profile.
+      expect(roleTurnRunning("research")).toBe(true);
+      expect(timers).toHaveLength(1);
+      timers[0]();
+      expect(roleTurnRunning("research")).toBe(false);
+    });
+  });
+
+  it("a command that finished in time, or a chat with no role, holds nothing past its reply", async () => {
+    installResearch();
+    await withTimers(async (timers) => {
+      expect((await POST(post({ message: "/reasoning high", agent: "clawbox-role-research" }))).status).toBe(200);
+      expect(roleTurnRunning("research")).toBe(false);
+      slashMock.mockResolvedValue(TIMED_OUT);
+      expect((await POST(post({ message: "/compress" }))).status).toBe(200);
+      expect(roleTurnRunning("research")).toBe(false);
+      expect(timers).toHaveLength(0);
+    });
   });
 });
 

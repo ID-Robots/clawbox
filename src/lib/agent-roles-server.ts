@@ -225,6 +225,23 @@ export function holdRoleTurn(id: string): () => void {
   };
 }
 
+/**
+ * How long a role's install stays held after a command it dispatched outlived
+ * ClawBox's wait (`HermesSlashResult.stillRunning`). ClawBox waited 120 s
+ * (`COMMAND_TIMEOUT_MS`, already far past Hermes' own 45 s worker limit), so
+ * the command is a long one still working in the role's profile and nothing says
+ * when it ends: the install is held as long again, then given back — an Update
+ * or Uninstall answers 409 `role_busy`, retryable, for that long and never longer.
+ */
+export const TIMED_OUT_COMMAND_HOLD_MS = 120_000;
+
+/** `release`, given back only after {@link TIMED_OUT_COMMAND_HOLD_MS}: for a command ClawBox stopped waiting for while it ran. */
+export function releaseAfterTimedOutCommand(release: () => void): () => void {
+  return () => {
+    setTimeout(release, TIMED_OUT_COMMAND_HOLD_MS).unref?.();
+  };
+}
+
 /** Is a chat turn of `id` running? */
 export function roleTurnRunning(id: string): boolean {
   return roleTurns().has(id);

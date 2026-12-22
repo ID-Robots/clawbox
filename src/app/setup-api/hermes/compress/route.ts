@@ -57,8 +57,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "That conversation belongs to someone else on this ClawBox.", code: "not_your_chat" }, { status: 403 });
   }
   // An agent role's conversation (TASK-3711) lives in the role's own profile:
-  // the owner's only, of a role installed on Hermes, as the chat route has it.
+  // the owner's only, of a role installed on Hermes, as the chat route has it —
+  // and, as a turn does, it holds the role's install until the command is over.
   let roleProfile: string | undefined;
+  let release = () => {};
   if (body.agent !== undefined && body.agent !== null && body.agent !== "") {
     const roleId = roleIdFromAgentId(body.agent);
     if (!roleId) return NextResponse.json({ error: "That is not an agent role.", code: "invalid_agent" }, { status: 400 });
@@ -66,17 +68,24 @@ export async function POST(request: Request) {
     if (!(await personSession(request))?.isOwner) {
       return NextResponse.json({ error: "Only the owner of this ClawBox can chat with an agent role.", code: "owner_only" }, { status: 403 });
     }
-    const { roleInstalledOn } = await import("@/lib/agent-roles-server");
-    const { installedRoleHermesProfile } = await import("@/lib/agent-roles-hermes");
-    roleProfile = (await roleInstalledOn(roleId, "hermes")) ? (await installedRoleHermesProfile(roleId))?.profile : undefined;
-    if (!roleProfile) return NextResponse.json({ error: "That agent role is not installed on this ClawBox.", code: "role_not_installed" }, { status: 404 });
+    const { admitRoleOnHermes } = await import("@/lib/agent-roles-hermes");
+    const admitted = await admitRoleOnHermes(roleId);
+    if (!admitted) return NextResponse.json({ error: "That agent role is not installed on this ClawBox.", code: "role_not_installed" }, { status: 404 });
+    ({ profile: roleProfile, release } = admitted);
   }
-  // A member of staff's conversation lives in their own Hermes profile on an
-  // organisation box (src/lib/hermes-staff-profile.ts).
-  const member = await orgMemberStrictOf(request);
-  const profile = roleProfile ?? (member && member !== "unknown" ? staffHermesProfilePaths(member.username)?.profile : undefined);
-  if (member && !profile) return NextResponse.json({ error: "Hermes could not be reached." }, { status: 503 });
-  const ran = await runHermesSlashCommand({ command: "/compress", sessionId, rpc: "session.compress", signal: request.signal, ...(profile ? { profile } : {}) });
+  let ran: Awaited<ReturnType<typeof runHermesSlashCommand>>;
+  try {
+    // A member of staff's conversation lives in their own Hermes profile on an
+    // organisation box (src/lib/hermes-staff-profile.ts).
+    const member = await orgMemberStrictOf(request);
+    const profile = roleProfile ?? (member && member !== "unknown" ? staffHermesProfilePaths(member.username)?.profile : undefined);
+    if (member && !profile) return NextResponse.json({ error: "Hermes could not be reached." }, { status: 503 });
+    ran = await runHermesSlashCommand({ command: "/compress", sessionId, rpc: "session.compress", signal: request.signal, ...(profile ? { profile } : {}) });
+    // A compression ClawBox stopped waiting for may still be running in the role's profile.
+    if (ran?.stillRunning) release = (await import("@/lib/agent-roles-server")).releaseAfterTimedOutCommand(release);
+  } finally {
+    release();
+  }
   if (!ran) return NextResponse.json({ error: "Hermes could not be reached." }, { status: 503 });
   const result = ran.result;
   const summary = result?.summary && typeof result.summary === "object" ? result.summary as Record<string, unknown> : null;

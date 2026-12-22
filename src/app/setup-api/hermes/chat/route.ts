@@ -62,6 +62,7 @@ import { staffCommandRefusal, staffMessageVerdict } from "@/lib/org-staff-policy
 import { ensureStaffHermesProfile, staffGuardLoaded, staffHermesProfilePaths, type StaffHermesProfile } from "@/lib/hermes-staff-profile";
 import { roleIdFromAgentId } from "@/lib/agent-roles";
 import { admitRoleOnHermes, type RoleHermesProfile } from "@/lib/agent-roles-hermes";
+import { releaseAfterTimedOutCommand } from "@/lib/agent-roles-server";
 import { recordMemberReplyMedia } from "@/lib/chat-reply-media";
 import { personSession } from "@/lib/owner-session";
 import { sessionExpiredHeaders } from "@/lib/session-expiry";
@@ -1919,6 +1920,11 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
         signal: live.signal,
       });
       if (ran) {
+        // A command ClawBox stopped waiting for may still be running in the
+        // role's profile: its install stays held a while after this turn ends
+        // (TASK-3711), so an Update or Uninstall does not take the profile
+        // apart under it.
+        if (role && ran.stillRunning) roleTurn.release = releaseAfterTimedOutCommand(roleTurn.release);
         // A command that changed THIS CONVERSATION's model is a change this
         // surface cannot keep, and the owner is told so rather than left to find
         // out: the next ordinary turn re-points a resumed session at the model
