@@ -154,7 +154,7 @@ function OnPhone() {
   const change = useCallback((more: Partial<DemoDress>) => setAsk((was) => { const next = { ...was, ...more }; keep(next); return next; }), []);
   // The phone has no bar to say it on, so the desktop says it once, as it comes up.
   const up = progress?.state === "done" && !scene;
-  useEffect(() => { if (up) mockToast(SCRIPTED); }, [up]);
+  useEffect(() => { if (!up) return; const say = setTimeout(() => mockToast(SCRIPTED), 1200); return () => clearTimeout(say); }, [up]);
   const pick = (id: string | null) => window.location.replace(`/holiday-demo?${askQuery(again(ask, id))}`);
   return (
     <>

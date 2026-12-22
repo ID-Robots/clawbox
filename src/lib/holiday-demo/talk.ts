@@ -75,7 +75,8 @@ export function reply(state: TalkState, text: string): TalkAnswer {
   if (!id && THANKS.test(low)) return { language, id: null, page: { label: "", send: words, reply: WORDS[language].thanks, next: [] } };
   if (!id && YES.test(low)) id = open[0];
   if (!id && NO.test(low)) id = open.find((key) => key.endsWith(".noThanks"));
-  if (!id) id = nearest(book, [...open, ...ids.filter((key) => state.theme !== null && key.startsWith(`${state.theme}.`) && !key.endsWith(".start"))], words);
+  // What is on screen first, then the rest of the theme.
+  if (!id) id = nearest(book, open, words) ?? nearest(book, ids.filter((key) => state.theme !== null && key.startsWith(`${state.theme}.`) && !key.endsWith(".start")), words);
   if (!id) {
     const theme = THEMES.find((entry) => entry.start in book && entry.when.test(low));
     // Asked what the app should do, whatever is said is an answer; the demo has one app to show.

@@ -67,6 +67,9 @@ describe("the free conversation", () => {
     reply(state, "Help me with marketing");
     expect(reply(state, "write the post for friday").id).toBe("launch.friday");
     expect(reply(state, "make it shorter please").id).toBe("launch.shorter");
+    const launch = newTalk("bg");
+    reply(launch, "помогни ми с маркетинга");
+    expect(reply(launch, "петък").id).toBe("launch.friday");
     const table = newTalk("bg");
     reply(table, "Намери маса за събота");
     expect(reply(table, "20:00").id).toBe("table.late");
