@@ -219,6 +219,14 @@ vi.mock("@/lib/project-secrets", () => ({
 vi.mock("@/lib/portal-heartbeat", () => ({ getOrCreateDeviceId: async () => BOX }));
 const notify = vi.hoisted(() => ({ announceCloudBudget: vi.fn(async (): Promise<boolean | undefined> => undefined) }));
 vi.mock("@/lib/coding-agent-notify", () => notify);
+/** The machines a run still at work or paused was placed on (coding-agent.ts liveRunMachineIds, which the sweep asks). */
+const runs = vi.hoisted(() => ({ machines: new Set<string>(), unreadable: false }));
+vi.mock("@/lib/coding-agent", () => ({
+  liveRunMachineIds: () => {
+    if (runs.unreadable) throw new Error("the run records could not be read");
+    return new Set(runs.machines);
+  },
+}));
 
 // Assembled, so no source line has the shape of a real key.
 const KEY_ID = `${"AK"}IA${"EXAMPLE".padEnd(16, "0")}`;
@@ -273,6 +281,8 @@ beforeEach(async () => {
   Object.assign(aws.state, { instances: [], calls: [], configs: [], lie: false, runFails: {}, describeFails: "", next: 0, hiddenFor: {}, endlessPages: false, imagesFail: "", imageMappings: null, template: null, hook: null });
   host.machines = [MACHINE];
   host.onList = null;
+  runs.machines.clear();
+  runs.unreadable = false;
   host.ssh.mockReset();
   host.ssh.mockResolvedValue(null);
   host.secrets.clear();
@@ -576,6 +586,133 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(stateOf(id)).toBe("terminated");
     const [entry] = await budget.readCloudLedger();
     expect(entry.terminatedAt).not.toBeNull();
+  });
+
+  it("keeps the instance of a run that goes on after a restart: not idle-stopped, not stopped while the budget is capped, ended at its lifetime", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    const id = aws.state.instances[0].InstanceId;
+    // The server goes away; the run does not (it is reattached), and nobody this server knows holds its instance.
+    await restart();
+    runs.machines.add(MACHINE.id);
+    aws.state.calls = [];
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    expect(stateOf(id)).toBe("running");
+    await budget.setCloudBudgetConfig({ capEur: 0 });
+    await ec2.sweepEc2Machines(Date.now() + 3 * HOUR);
+    expect(stateOf(id)).toBe("running");
+    expect(ops("StopInstances")).toEqual([]);
+    // The lifetime rule is the held one's: ended even with the run still there.
+    await ec2.sweepEc2Machines(Date.now() + 8 * HOUR + MIN);
+    expect(stateOf(id)).toBe("terminated");
+  });
+
+  it("stops the instance a dead server held once no run is on its machine, and stops nothing while the runs cannot be read", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    const id = aws.state.instances[0].InstanceId;
+    await restart();
+    runs.unreadable = true;
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    expect(stateOf(id)).toBe("running");
+    // Another machine's run is not this one's.
+    runs.unreadable = false;
+    runs.machines.add("m-other001");
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    expect(stateOf(id)).toBe("stopped");
+  });
+
+  it("hands a holder the same instance again after a restart, never another, and forgets the hold once it lets go", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    const first = await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    const file = path.join(root, "data", "coding-machines-holds.json");
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).holds).toEqual([{ holder, machineId: MACHINE.id, instanceId: id }]);
+    await restart();
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(true);
+    expect(ec2.ec2Holds(MACHINE.id, "run-b")).toBe(false);
+    // Its idle clock is long over, and its run still on: the sweep leaves it, and the close reaches that very instance.
+    runs.machines.add(MACHINE.id);
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    aws.state.calls = [];
+    expect(await ec2.ec2Acquire(MACHINE, holder)).toEqual(first);
+    expect(ops("RunInstances")).toEqual([]);
+    expect(ops("StartInstances")).toEqual([]);
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("running");
+    // Work home, instance let go: nothing is held for it, here or on disk.
+    await ec2.ec2Release(MACHINE, holder);
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).holds).toEqual([]);
+    await restart();
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
+  });
+
+  it("starts the same stopped instance again for a holder a dead server left it, and launches nothing when that instance is gone", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    await restart();
+    // No run is on the machine: the sweep stops it, and the hold stands for a later harvest.
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    expect(stateOf(id)).toBe("stopped");
+    aws.state.calls = [];
+    expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
+    expect(ops("StartInstances").map((c) => (c.input.InstanceIds as string[])[0])).toEqual([id]);
+    expect(ops("RunInstances")).toEqual([]);
+    // Ended in AWS meanwhile (a restart later): refused, and no instance launched in its place.
+    await restart();
+    aws.state.instances[0].State.Name = "terminated";
+    aws.state.calls = [];
+    expect(await ec2.ec2Acquire(MACHINE, holder)).toEqual({ ok: false, reason: "aws_failed" });
+    expect(ops("RunInstances")).toEqual([]);
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
+  });
+
+  it("hands a holder its own running instance back while the budget is capped — its run's work is there — and starts nothing; a stopped one is not started", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    const first = await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    await restart();
+    runs.machines.add(MACHINE.id);
+    await budget.setCloudBudgetConfig({ capEur: 0 });
+    // Every other holder is refused as ever.
+    expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "budget_capped" });
+    aws.state.calls = [];
+    expect(await ec2.ec2Acquire(MACHINE, holder)).toEqual(first);
+    expect(ops("RunInstances")).toEqual([]);
+    expect(ops("StartInstances")).toEqual([]);
+    // Its run over and the instance stopped for the cap: a start is a new spend, and refused.
+    await restart();
+    runs.machines.clear();
+    await ec2.sweepEc2Machines();
+    expect(stateOf(id)).toBe("stopped");
+    aws.state.calls = [];
+    expect(await ec2.ec2Acquire(MACHINE, holder)).toEqual({ ok: false, reason: "budget_capped" });
+    expect(ops("StartInstances")).toEqual([]);
+    expect(ops("RunInstances")).toEqual([]);
+  });
+
+  it("forgets the hold on an instance AWS no longer lists once AWS says it is ended, so its holder is not refused for good", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    await restart();
+    // Gone from AWS altogether: NotFound by name, past the time a new id takes to show.
+    aws.state.instances = [];
+    await ec2.sweepEc2Machines(Date.now() + 11 * MIN);
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
+  });
+
+  it("keeps the hold of a machine whose removal was refused, and forgets it once the removal is done", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    await restart();
+    // Not confirmed ended: "nothing was removed", and the run's instance is still its own.
+    aws.state.hiddenFor[id] = 1;
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "aws_failed" });
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(true);
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: true });
+    ec2.ec2ForgetKept(MACHINE.id);
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
   });
 
   it("terminates at its lifetime even while held", async () => {

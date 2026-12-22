@@ -36,7 +36,7 @@ import path, { untraced } from "@/lib/runtime-path";
 import { get as configGet } from "@/lib/config-store";
 import { processStore } from "@/lib/process-store";
 import { acquireMachine, getMachine, releaseMachine, sshCommand, shellQuote, type SshCommand } from "@/lib/coding-machines";
-import { ec2KeepWork } from "@/lib/coding-machines-ec2";
+import { ec2Holds, ec2KeepWork } from "@/lib/coding-machines-ec2";
 import { placedMachineFrom, type PlacedMachine, type PlacementNote } from "@/lib/coding-machines-placement";
 import type { SshTarget } from "@/lib/coding-machines-shape";
 import { GENERATED_ARTIFACT_EXCLUDES, gitIn } from "@/lib/coding-team-worktree";
@@ -544,14 +544,15 @@ export async function sendCheckout(input: { machine: PlacedMachine; teamId: stri
  * How a workspace's machine is reached now: as it was when the checkout was
  * sent, or — after a restart of the web server — an SSH host asked again under
  * the same holder. An EC2 machine is re-acquired only for a workspace whose
- * instance was kept with its work (closeCheckout): its holder is handed that
+ * instance was kept with its work (closeCheckout) or is still held for it, as
+ * the box wrote it before a restart (ec2Holds): its holder is handed that
  * instance or nothing. Any other could start one that never held the workspace.
  */
 async function targetFor(machineId: string, name: string): Promise<SshTarget | null> {
   const known = state.targets.get(name);
   if (known && known.machineId === machineId && !known.kept) return known.target;
   const machine = await getMachine(machineId).catch(() => null);
-  if (!machine || (machine.kind !== "ssh" && !(known?.kept && known.machineId === machine.id))) return null;
+  if (!machine || (machine.kind !== "ssh" && !(known?.kept && known.machineId === machine.id) && !ec2Holds(machine.id, remoteHolder(name)))) return null;
   const acquired = await acquireMachine(machine.id, remoteHolder(name));
   if (!acquired.ok) return null;
   state.targets.set(name, { machineId: machine.id, holder: remoteHolder(name), target: acquired.target });

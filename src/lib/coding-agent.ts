@@ -8014,11 +8014,12 @@ const FILE_TOOLS = ["Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep"] as 
 // the EC2 instances the box started, so no run may write it before it exists.
 // coding-machines-kept.json names the instances that keep work not brought
 // back (coding-machines-ec2.ts): a run that emptied it would let the sweep end one.
+// coding-machines-holds.json names who holds which instance (same file): one a run changed would let the sweep stop the instance of a live run.
 //
 // .mcp-run-token is a run's own bearer (mcp-token.ts): its MCP server reads it,
 // its shell may not — the token opens every /setup-api route, not just the
 // tools the run was given. Named because the first spawn mints it.
-const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".mcp-run-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", PROOF_PACKS_SUBTREE, SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME, MACHINES_FILE_NAME, "coding-machines-ledger.json", "coding-machines-kept.json"];
+const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".mcp-run-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", PROOF_PACKS_SUBTREE, SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME, MACHINES_FILE_NAME, "coding-machines-ledger.json", "coding-machines-kept.json", "coding-machines-holds.json"];
 
 /**
  * Entries of the harness's state directories (`HARNESS_STATE_SUBTREES`) that
