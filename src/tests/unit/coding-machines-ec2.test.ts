@@ -998,6 +998,11 @@ describe("the cloud budget's cap", () => {
   });
 
   it("never waits for the owner's notice: a sweep ends while it is still being sent, and the next one runs", async () => {
+    // Mid-month for the ledger and every sweep alike (a sweep already under way
+    // reads the clock itself): in a month's first minutes the ten hours below
+    // would fall mostly in the month before, under the warning.
+    const real = new Date();
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(real.getUTCFullYear(), real.getUTCMonth(), 15, 12), shouldAdvanceTime: true });
     // Spent this month (an instance that ran for ten hours) and over the cap: the notice is due.
     await budget.ledgerStarted({ instanceId: "i-0bbbbbbbbbbbbbbb1", machineId: MACHINE.id, type: "t3.large", volumeGb: 30, at: Date.now() - 10 * HOUR });
     await budget.setCloudBudgetConfig({ capEur: 0.01 });
@@ -1026,6 +1031,7 @@ describe("the cloud budget's cap", () => {
     } finally {
       deliver(true);
       notify.announceCloudBudget.mockImplementation(async () => undefined);
+      vi.useRealTimers();
     }
   });
 
