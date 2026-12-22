@@ -3,12 +3,12 @@ import { ALL_SCENES, sceneById, sceneFits } from "@/lib/chat-demo/scenes";
 
 /** Every event the chat can show (docs/design/chat.md, "Every event"). A new one gets a scene, and a line here. */
 const EVENTS = [
-  "empty", "suggestions", "sending", "working", "streaming", "final", "markdown", "code", "details", "table", "command-card", "embed", "long-message", "queued", "steering", "stop", "aborted", "scroll-up", "slash", "empty-run", "free",
+  "empty", "suggestions", "sending", "working", "streaming", "final", "markdown", "code", "details", "table", "command-card", "embed", "long-message", "queued", "steering", "stop", "aborted", "scroll-up", "slash", "empty-run", "free", "portal-welcome", "new-conversation", "new-conversation-failed",
   "tool-start", "tool-progress", "tool-success", "tool-failure", "tool-chain", "reasoning", "status", "progress-card", "progress-waiting", "progress-stale", "coding-start", "coding-run", "coding-done", "coding-paused", "coding-failed", "team", "coding-restore", "clawdle",
-  "approval", "approval-allowed", "approval-batch", "approval-denied", "approval-expired", "ask-user", "ask-user-answered", "ask-user-multi", "clarify", "clarify-answered", "clarify-expired", "mail-draft", "mail-draft-sent", "mail-draft-uncertain", "mail-batch", "mail-batch-sent", "mail-card", "mail-full",
-  "image", "image-wait", "image-preview", "file-card", "attachment", "upload", "attachment-failure", "drag-drop", "voice-recording", "voice-transcribing", "voice-error", "voice-insecure", "voice-tunnel", "speaking", "spoken-reply", "spoken-cloud", "autoplay-refused", "speech-failed",
-  "model-switch", "notice-success", "model-kept", "fallback", "model-unavailable", "account-swap", "notice-info", "notice-actions", "usage-limit", "user-limit", "error", "retry", "sign-in-failure", "local-banner", "local-lean", "local-loading", "local-long-chat", "compaction",
-  "connecting", "gateway-starting", "transcript-loading", "dropped", "held-message", "missed-end", "reconnecting", "restart", "connection-failed", "session-expired", "restore", "restore-failed",
+  "approval", "approval-allowed", "approval-batch", "approval-denied", "approval-expired", "approval-error", "ask-user", "ask-user-answered", "ask-user-multi", "ask-user-lapsed", "clarify", "clarify-answered", "clarify-expired", "mail-draft", "mail-draft-sent", "mail-draft-uncertain", "mail-draft-gone", "mail-batch", "mail-batch-sent", "mail-card", "mail-full",
+  "image", "image-wait", "image-preview", "file-card", "attachment", "upload", "attachment-failure", "drag-drop", "voice-recording", "voice-transcribing", "voice-error", "voice-failed", "draw-composer", "draw-failed", "voice-insecure", "voice-tunnel", "speaking", "spoken-reply", "spoken-cloud", "autoplay-refused", "speech-failed",
+  "model-switch", "notice-success", "model-kept", "model-refused", "model-moved", "effort", "effort-unavailable", "trial-preparing", "fallback", "model-unavailable", "account-swap", "notice-info", "notice-actions", "usage-limit", "user-limit", "error", "retry", "sign-in-failure", "local-banner", "local-lean", "local-loading", "local-long-chat", "compaction",
+  "connecting", "gateway-starting", "transcript-loading", "dropped", "held-message", "missed-end", "reconnecting", "restart", "connection-failed", "undelivered", "session-expired", "restore", "restore-failed",
   "tab-new", "tab-busy", "tab-unread", "tab-close", "other-device", "hand-off", "phone-model-sheet", "phone-plus-sheet", "pickers",
 ];
 

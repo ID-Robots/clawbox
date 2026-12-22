@@ -54,7 +54,7 @@ The kitchen warms up every evening between 18:00 and 21:00, so this looks like c
   commands: `The disk is fine, but the log folder has grown. Look first:
 
 \`\`\`bash
-du -sh /var/log/* | sort -h | tail -5
+du -h --max-depth 1 /var/log | sort -h | tail -5
 \`\`\`
 
 If the old journals are the big ones, this keeps the last two weeks:
@@ -104,6 +104,7 @@ export const SCENES: { group: string; scenes: DemoScene[] }[] = [
           { label: "The owner picks an idea", run: async (s) => { await s.press('[data-testid="chat-suggestion"]', 0); await s.sleep(900); } },
         ],
       },
+      { id: "welcome", title: "Before ClawBox AI is linked", note: "On the full page, one card under the ideas says what signing in adds. It can be closed for good.", events: ["portal-welcome"], surfaces: ["page"], prepare: (box) => { box.linked = false; }, steps: [{ label: "An empty chat on a box nobody signed in", run: async (s) => { await s.composer(); await s.sleep(1100); } }] },
       {
         id: "answer", title: "Question and answer", note: "Sending, the working mark with its clock, the text arriving, the finished answer in the same place.", events: ["sending", "working", "streaming", "final"],
         steps: [
@@ -154,6 +155,13 @@ export const SCENES: { group: string; scenes: DemoScene[] }[] = [
         ],
       },
       { id: "empty-reply", title: "A turn with no answer", note: "The model finished and said nothing: the chat says so, with what to do.", events: ["empty-run"], harness: "openclaw", steps: [{ label: "Nothing comes back", run: async (s) => { const turn = await s.ask("Compare the two quotes for me."); await s.sleep(900); turn.finish({ text: "" }); await s.real(3800); } }] },
+      {
+        id: "start-over", title: "A fresh conversation", note: "The round arrow empties this chat. If the box cannot do it, the conversation stays and the chat says so.", events: ["new-conversation", "new-conversation-failed"], harness: "openclaw", surfaces: ["popup"], prepare: (box) => { withPast(box); box.refuse.reset = "the session is busy"; },
+        steps: [
+          { label: "The box cannot do it now", run: async (s) => { await s.composer(); await s.sleep(500); await s.press('[data-testid="chat-tab-restart"]'); await s.real(1300); await s.shot("failed"); } },
+          { label: "The second time it can", run: async (s) => { await s.press('[data-testid="chat-tab-restart"]'); await s.real(1300); } },
+        ],
+      },
       { id: "free", title: "Free chat", note: "Type anything. The answer is scripted, and no model, account or network is behind it.", events: ["free"], prepare: withPast, steps: [{ label: "Your turn", run: async (s) => { (await s.composer()).focus(); } }] },
     ],
   },
@@ -229,6 +237,7 @@ export const SCENES: { group: string; scenes: DemoScene[] }[] = [
           { label: "One refused, the rest allowed", run: async (s) => { await s.press('[data-testid="chat-approval"] [data-decision="deny"]', 1); await s.real(800); await s.press('[data-testid="chat-approval-allow-all"]', 0); await s.real(900); heldTurn(s).finish(say("The photos are sorted and the family knows. I left the trash as it was.")); await s.sleep(400); } },
         ],
       },
+      { id: "approval-lost", title: "An answer the box did not take", note: "The card stays open and says why, in the box's own words.", events: ["approval-error"], harness: "openclaw", surfaces: POPUP_ONLY, prepare: (box) => { withPast(box); box.refuse.approval = "This request was already withdrawn by the assistant."; }, steps: [{ label: "The owner allows it", run: async (s) => { await s.composer(); s.box.raiseApproval({ kind: "exec", commandText: "journalctl --vacuum-time=14d", host: "this box" }); await s.sleep(1000); await s.press('[data-testid="chat-approval-decision"][data-decision="allow-once"]'); await s.real(900); } }] },
       { id: "approval-expired", title: "An approval nobody answered", note: "It keeps its card and says it did not go ahead.", events: ["approval-expired"], harness: "openclaw", surfaces: POPUP_ONLY, prepare: withPast, steps: [{ label: "The window closes", run: async (s) => { await s.composer(); s.box.raiseApproval({ kind: "system-agent", title: "Restart the assistant", description: "To load the new calendar skill." }, { expiresAtMs: Date.now() + 1400 }); await s.sleep(400); await s.real(1500); await s.sleep(300); } }] },
       {
         id: "ask-user", title: "The assistant asks you", note: "Options with what each one means, and room for your own answer.", events: ["ask-user", "ask-user-answered"], harness: "openclaw",
@@ -241,6 +250,7 @@ export const SCENES: { group: string; scenes: DemoScene[] }[] = [
         id: "ask-user-many", title: "Several questions at once", note: "One request, one Send. It waits until every question has an answer.", events: ["ask-user-multi"], harness: "openclaw",
         steps: [{ label: "The owner fills it in", run: async (s) => { await s.ask("Set up the evening routine."); await s.sleep(400); s.box.ask([{ questionId: "when", header: "Time", question: "When should it start?", options: [{ label: "At sunset" }, { label: "At 20:00" }], isOther: true }, { questionId: "what", header: "Lights", question: "Which lights are part of it?", multiSelect: true, options: [{ label: "Living room" }, { label: "Hallway" }, { label: "Porch" }] }]); await s.sleep(900); await s.press('[data-testid="chat-ask-user-option"]', 0); await s.press('[data-testid="chat-ask-user-option"]', 2); await s.press('[data-testid="chat-ask-user-option"]', 4); await s.sleep(700); } }],
       },
+      { id: "ask-user-lapsed", title: "A question nobody answered", note: "It keeps its words, says that its time ran out, and cannot be answered any more.", events: ["ask-user-lapsed"], harness: "openclaw", steps: [{ label: "The time runs out", run: async (s) => { await s.ask("Book the room for the workshop."); await s.sleep(400); const id = s.box.ask([{ questionId: "room", header: "Room", question: "Which room should I hold?", options: [{ label: "River room" }, { label: "Loft" }] }]); await s.sleep(1200); s.box.closeQuestion(id, "expired"); await s.sleep(800); } }] },
       {
         id: "clarify", title: "Hermes asks you", note: "The same card for Hermes' own question, in the turn that waits for it.", events: ["clarify", "clarify-answered"], harness: "hermes",
         steps: [
@@ -262,6 +272,7 @@ export const SCENES: { group: string; scenes: DemoScene[] }[] = [
         prepare: (box) => { box.drafts.set("Lost01", { state: "open", answers: { send: { status: 502, body: {} } }, draft: { id: "Lost01", from: "owner@studio.example", to: ["print@corner.example"], cc: ["office@studio.example"], bcc: [], subject: "Two posters, A2", body: "Hello,\n\nplease print two copies of the attached poster in A2, matt paper. I will pick them up on Thursday.", bodyTruncated: false, attachments: [] } }); },
         steps: [{ label: "The answer to Send is lost", run: async (s) => { await s.answer(await s.ask("Order the posters."), say("The order is ready to send.\n\nEMAIL_DRAFT:Lost01")); await s.find('[data-testid="chat-email-draft-send"]'); await s.sleep(800); const entry = s.box.drafts.get("Lost01"); if (entry) entry.state = "uncertain"; await s.press('[data-testid="chat-email-draft-send"]'); await s.real(1700); } }],
       },
+      { id: "mail-draft-gone", title: "A draft that is no longer there", note: "The card says so in one sentence instead of showing an empty letter.", events: ["mail-draft-gone"], steps: [{ label: "An old draft", run: async (s) => { await s.answer(await s.ask("Show me the draft for the printer again."), say("This is the last one I wrote.\n\nEMAIL_DRAFT:Gone01")); await s.real(1200); } }] },
       {
         id: "mail-batch", title: "Several e-mails to approve", note: "One consent for all of them, each readable in full, each can be left out.", events: ["mail-batch", "mail-batch-sent"], surfaces: POPUP_ONLY,
         steps: [
@@ -283,6 +294,13 @@ export const SCENES: { group: string; scenes: DemoScene[] }[] = [
         steps: [
           { label: "The assistant draws", run: async (s) => { const turn = await s.ask("Draw the harbour from the story."); await s.sleep(400); await s.tool(turn, "image_generate", undefined, 900); if (s.harness === "openclaw") { turn.finish(say("I am drawing it now.")); await s.sleep(1600); await s.shot("drawing"); s.box.arrive({ role: "assistant", text: `The third light is the low one, out past the breakwater.\nMEDIA:${DEMO_MEDIA}/harbour.png` }); } else { turn.status("Drawing…"); await s.sleep(1600); await s.shot("drawing"); turn.finish(say("The third light is the low one, out past the breakwater.", { media: [`${DEMO_MEDIA}/harbour.png`] })); } await s.sleep(2200); await s.shot("picture"); } },
           { label: "The owner opens it", run: async (s) => { (await s.find('.chat-answer button:has(> img)')).click(); await s.sleep(900); } },
+        ],
+      },
+      {
+        id: "draw", title: "Drawing from the composer", note: "Where the assistant cannot draw by itself, the picture button sends the words to the box. A refusal says why.", events: ["draw-composer", "draw-failed"], harness: "hermes", surfaces: ["popup"], prepare: withPast,
+        steps: [
+          { label: "The words become a picture", run: async (s) => { await s.type("A harbour at dawn with three lights"); await s.press('[data-testid="generate-image"]'); await s.real(1500); await s.shot("drawing"); await s.real(3000); await s.shot("picture"); } },
+          { label: "The next one is refused", run: async (s) => { s.box.refuse.picture = "The picture service did not accept this description. Try other words."; await s.type("The same harbour, as a famous painter would do it"); await s.press('[data-testid="generate-image"]'); await s.real(4300); } },
         ],
       },
       { id: "files", title: "Files", note: "A file that cannot be shown is a card with its name, size and a download.", events: ["file-card"], steps: [{ label: "Two files come back", run: async (s) => { await s.answer(await s.ask("Send me the packing list and the route."), say("Both are ready. The list is one page, so it prints on a single sheet.", { media: [`${DEMO_MEDIA}/packing-list.pdf`, `${DEMO_MEDIA}/lake-route.gpx`] })); await s.sleep(1200); } }] },
@@ -308,6 +326,13 @@ export const SCENES: { group: string; scenes: DemoScene[] }[] = [
           { label: "The words come out", run: async (s) => { const turn = s.next(); await s.press('[data-testid="voice-stop"]'); await s.sleep(500); await s.shot("transcribing"); await s.answer(await turn, say("Set for tomorrow at 08:00: water the basil. I will only remind you if the soil sensor still reads dry.")); } },
         ],
       },
+      {
+        id: "voice-lost", title: "A recording that was not understood", note: "The recording is kept, so Retry sends the same words again.", events: ["voice-failed"], surfaces: POPUP_ONLY, prepare: (box) => { withPast(box); box.heard = { text: "Remind me to water the basil tomorrow morning.", delay: 700, status: 502 }; },
+        steps: [
+          { label: "The transcription fails", run: async (s) => { await s.composer(); await s.press('[data-testid="voice-record"]'); await s.real(1900); await s.press('[data-testid="voice-stop"]'); await s.real(1300); await s.shot("failed"); } },
+          { label: "The owner tries again", run: async (s) => { s.box.heard = { ...s.box.heard, status: 200 }; const turn = s.next(); await s.press('[data-testid="voice-retry"]'); await s.answer(await turn, say("Set for tomorrow at 08:00: water the basil.")); } },
+        ],
+      },
       { id: "voice-refused", title: "No microphone", note: "Why it did not work, and where to allow it.", events: ["voice-error"], surfaces: POPUP_ONLY, prepare: (box) => { withPast(box); demoBrowser.microphone = "denied"; }, steps: [{ label: "The browser says no", run: async (s) => { await s.composer(); await s.press('[data-testid="voice-record"]'); await s.real(900); await s.sleep(300); } }] },
       { id: "voice-insecure", title: "An address without HTTPS", note: "Said calmly before anyone presses the microphone, with the way to fix it, and again when somebody does.", events: ["voice-insecure", "voice-tunnel"], surfaces: POPUP_ONLY, prepare: (box) => { withPast(box); demoBrowser.microphone = "absent"; }, steps: [{ label: "A quiet line over the composer", run: async (s) => { await s.composer(); await s.sleep(1200); await s.shot("line"); } }, { label: "The owner presses the microphone anyway", run: async (s) => { await s.press('[data-testid="voice-record"]'); await s.real(700); await s.sleep(400); } }] },
       {
@@ -322,14 +347,24 @@ export const SCENES: { group: string; scenes: DemoScene[] }[] = [
     group: "Models, limits and errors",
     scenes: [
       { id: "model-switch", title: "Changing the model", note: "The chat reconnects on the new one and keeps the conversation.", events: ["model-switch", "notice-success"], harness: "openclaw", surfaces: POPUP_ONLY, prepare: withPast, steps: [{ label: "The owner picks another provider", run: async (s) => { await s.composer(); await pickProvider(s, "Anthropic"); await s.sleep(500); await s.shot("switching"); await s.real(2600); await s.sleep(400); } }] },
+      { id: "model-refused", title: "A model the box could not switch to", note: "Which one, and why. The chat stays on the model it had.", events: ["model-refused"], harness: "openclaw", surfaces: POPUP_ONLY, prepare: (box) => { withPast(box); box.refuse.model = "Its sign-in on this box has stopped working. Sign in again under Settings, Providers."; }, steps: [{ label: "The owner picks another provider", run: async (s) => { await s.composer(); await pickProvider(s, "Anthropic"); await s.real(1500); } }] },
+      {
+        id: "effort", title: "How hard it thinks", note: "A quiet line when it changes, and the same quiet line when the model has no such setting.", events: ["effort", "effort-unavailable"], harness: "openclaw", surfaces: ["popup"], prepare: withPast,
+        steps: [
+          { label: "The owner picks High", run: async (s) => { await s.composer(); await s.sleep(600); await pickEffort(s, "High"); await s.real(700); await s.shot("changed"); } },
+          { label: "A level this model does not have", run: async (s) => { s.box.refuse.effort = 'thinkingLevel "low" is not supported for this model (use off)'; await pickEffort(s, "Low"); await s.real(1100); } },
+        ],
+      },
       { id: "model-kept", title: "A chat that keeps its model", note: "The new model is for the next chat, and the line over the composer says so.", events: ["model-kept"], harness: "hermes", surfaces: POPUP_ONLY, steps: [{ label: "A pick in the middle of a chat", run: async (s) => { await s.answer(await s.ask("Which lamp uses the least?"), say("The hallway lamp, at 4 watts. It could stay on all year for about 10.", { model: "deepseek-v4-flash", provider: "clawai" })); await s.sleep(300); await pickProvider(s, "Anthropic"); await s.sleep(900); } }] },
       { id: "fallback", title: "Another model answered", note: "One line under the reply: which one, and why not the one that was picked.", events: ["fallback"], harness: "openclaw", steps: failing("Plan the garden for spring.", async (s, turn) => { turn.lifecycle({ phase: "fallback", selectedProvider: "anthropic", selectedModel: "claude-opus-5-5", activeProvider: "deepseek", activeModel: "deepseek-v4-flash", reasonSummary: "rate_limit", attempts: [{ provider: "anthropic", model: "claude-opus-5-5", error: "429" }] }); await s.answer(turn, say("Start with the beds that get sun before noon: peas and spinach in March, then beans where the spinach was.", { think: 200 })); }) },
       { id: "no-quota", title: "No quota on this account", note: "A fact about the account, said calmly, with the two ways on.", events: ["model-unavailable", "notice-info", "notice-actions"], harness: "openclaw", prepare: (box) => { box.fallback = { handled: true, accountExhausted: true, provider: "xai", model: "grok-4.6", alternative: { model: "deepseek/deepseek-v4-flash", label: "ClawBox AI", provider: "clawai" } }; }, steps: failing("Plan the garden for spring.", async (s, turn) => { turn.lifecycle({ phase: "finishing", error: "429 rate limit 0", errorObservation: { provider: "xai", model: "xai/grok-4.6", failoverReason: "rate_limit" } }); await s.real(900); turn.stop(); await s.sleep(600); }) },
+      { id: "model-moved", title: "A model this account cannot use", note: "The box moves the chat to the next one that works, sends the question again and says so.", events: ["model-moved"], harness: "openclaw", prepare: (box) => { box.fallback = { handled: true, kind: "not_found", provider: "anthropic", model: "claude-opus-5-5", modelLabel: "Opus 5.5", fallbackModel: "claude-sonnet-5-5", fallbackLabel: "Sonnet 5.5", switched: true, resent: true }; }, steps: failing("Plan the garden for spring.", async (s, turn) => { turn.lifecycle({ phase: "finishing", error: "404 model not found", errorObservation: { provider: "anthropic", model: "anthropic/claude-opus-5-5", failoverReason: "model_not_found" } }); await s.real(900); turn.stop(); await s.real(600); s.box.arrive({ role: "assistant", text: "Start with the beds that get sun before noon: peas and spinach in March, then beans where the spinach was." }); await s.real(900); }) },
       { id: "account-swap", title: "The next Claude account takes over", note: "The first account is at its limit. The box moves to the next one and sends the question again.", events: ["account-swap"], harness: "openclaw", prepare: (box) => { box.swap = { handled: true, kind: "limit", activeLabel: "Studio", retry: "sent" }; }, steps: failing("Plan the garden for spring.", async (s, turn) => { turn.fail({ message: "429 rate_limit_error: This request would exceed your account's rate limit.", detail: { provider: "anthropic", model: "claude-opus-5-5", failoverReason: "rate_limit" } }); await s.real(1300); s.box.arrive({ role: "assistant", text: "Start with the beds that get sun before noon: peas and spinach in March, then beans where the spinach was." }); await s.real(900); }) },
       { id: "allowance", title: "Weekly allowance used up", note: "When it comes back, and where to see the usage.", events: ["usage-limit"], steps: failing("Summarise the meeting notes.", (_s, turn) => turn.fail({ message: `429 {"error":{"code":"weekly_limit_exceeded","message":"Weekly token allowance used up.","resetAt":"${new Date(Date.now() + 2 * 86_400_000).toISOString()}"}}` })) },
       { id: "chat-limit", title: "This user's own chat limit", note: "Set by the owner for people who share the box.", events: ["user-limit"], steps: failing("One more question.", (_s, turn) => turn.fail({ message: "You have reached your chat limit on this ClawBox: 20 messages an hour. Try again in 12 minutes." })) },
       { id: "provider-trouble", title: "The provider has trouble", note: "Whose fault it is, and that waiting helps.", events: ["error", "retry"], harness: "openclaw", steps: failing("Translate this for me.", (_s, turn) => turn.fail({ message: "The agent run failed before producing a reply.", detail: { provider: "anthropic", model: "claude-sonnet-5-5", failoverReason: "overloaded" } })) },
       { id: "sign-in", title: "Signed out of ClawBox AI", note: "The sentence, and the button that fixes it.", events: ["sign-in-failure"], steps: failing("Translate this for me.", (_s, turn) => turn.fail({ message: "No API key found for provider \"deepseek\". You can use /login to authenticate.", detail: { provider: "deepseek", model: "deepseek-v4-flash", failoverReason: "auth" } })) },
+      { id: "trial", title: "A trial box still setting up", note: "The first message is held until ClawBox AI is ready, and the line says what it waits for.", events: ["trial-preparing"], prepare: (box) => { box.trial = true; box.trialClawai = "starting"; }, steps: [{ label: "It waits, then goes", run: async (s) => { const turn = s.next(); await s.type("What can you do on this box?"); await s.send(); await s.real(1500); await s.shot("preparing"); s.box.trialClawai = "ready"; await s.answer(await turn, say("Quite a lot: your mail and files, small apps built to order, reminders, and anything you would type into a terminal.")); } }] },
       { id: "local-model", title: "On the box's own model", note: "What to expect of it, once, and the note that stays while it answers.", events: ["local-banner", "local-lean", "local-loading"], surfaces: POPUP_ONLY, prepare: (box) => { onLocal(box); box.llamaReady = false; }, steps: [{ label: "The first answer loads the model", run: async (s) => { const turn = await s.ask("What is 18 percent of 240?"); await s.real(900); await s.sleep(400); await s.shot("loading"); s.box.llamaReady = true; await s.answer(turn, say("43.2", { think: 900 })); await s.sleep(300); } }] },
       {
         id: "local-long", title: "Too long for the local model", note: "The message waits on the card, so nothing is lost while the owner chooses.", events: ["local-long-chat", "compaction"], harness: "openclaw", surfaces: POPUP_ONLY, prepare: (box) => { withPast(box); onLocal(box); box.sessionTokens = 98_000; box.compact = { delay: 3200, ok: true }; },
@@ -357,6 +392,7 @@ export const SCENES: { group: string; scenes: DemoScene[] }[] = [
       ] },
       { id: "reconnecting", title: "The assistant restarts", note: "What is happening and how long it takes. The conversation is there again after.", events: ["reconnecting", "restart"], harness: "openclaw", prepare: withPast, steps: [{ label: "The connection drops", run: async (s) => { await s.composer(); await s.sleep(700); s.box.door = "starting"; s.box.drop(); await s.real(1800); await s.shot("restarting"); s.box.door = "open"; await s.real(4200); await s.composer(); await s.real(900); } }] },
       { id: "unreachable", title: "No connection", note: "The reason, and one button.", events: ["connection-failed"], harness: "openclaw", prepare: (box) => { box.door = "refused"; }, steps: [{ label: "The box refuses", run: async (s) => { await s.find(".chat-state-icon", 12_000); await s.sleep(700); } }] },
+      { id: "undelivered", title: "A message that could not go out", note: "Held while the line was down, then the box closed the door: the chat says it was not delivered.", events: ["undelivered"], harness: "openclaw", prepare: withPast, steps: [{ label: "The line drops and stays down", run: async (s) => { await s.composer(); await s.real(5_200); await s.type("And how much for the basil?"); s.box.door = "refused"; s.box.drop(1006, ""); await s.real(80); await s.send(); await s.real(2_400); } }] },
       { id: "signed-out", title: "The session ended", note: "Said before the page leaves for the sign-in screen. On the demo it stays.", events: ["session-expired"], harness: "openclaw", prepare: (box) => { box.remember([], box.mainKey); }, steps: [{ label: "The box signs this browser out", run: async (s) => { await s.composer(); await s.sleep(600); window.dispatchEvent(new Event("clawbox:session-expired")); await s.sleep(800); } }] },
       { id: "restoring", title: "Bringing the conversation back", note: "Waiting, then the choice when it cannot be done, then the conversation.", events: ["restore", "restore-failed"], harness: "openclaw", prepare: (box) => { withPast(box); box.historyRefusals = 2; }, steps: [
         { label: "The box is busy", run: async (s) => { await s.find('[data-testid="chat-restore-status"], [data-testid="chatapp-restore-status"]', 12_000); await s.real(300); await s.shot("restoring"); await s.find('[data-testid="chat-restore-failed"], [data-testid="chatapp-restore-failed"]', 45_000); await s.sleep(500); await s.shot("failed"); } },
@@ -418,6 +454,12 @@ async function pickProvider(s: Director, name: string): Promise<void> {
     return s.pressText('[data-testid="chat-model-sheet-provider"]', name);
   }
   await s.press(".chat-header-pills .header-dropdown-trigger", 0);
+  await s.sleep(500);
+  await s.pressText(".header-dropdown-popover", name);
+}
+
+async function pickEffort(s: Director, name: string): Promise<void> {
+  await s.press(".chat-header-pills .header-dropdown-trigger", 1);
   await s.sleep(500);
   await s.pressText(".header-dropdown-popover", name);
 }

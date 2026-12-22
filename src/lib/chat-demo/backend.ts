@@ -170,6 +170,12 @@ export class DemoBox {
   openDelay = 120;
   /** The box's answer to a turn an Anthropic account refused. */
   swap: Json | null = null;
+  /** The gateway's refusals, each to the next request of its kind. */
+  refuse: { effort?: string; approval?: string; reset?: string; model?: string; picture?: string } = {};
+  /** ClawBox AI signed in on this box. */
+  linked = true;
+  /** How far a trial box's own setup is. */
+  trialClawai: "starting" | "ready" = "ready";
   historyDelay = 0;
   /** The next sends are refused as a gateway still starting. */
   sendRefusals = 0;
@@ -244,6 +250,14 @@ export class DemoBox {
     return record.id;
   }
 
+  /** The question is closed from somewhere else: withdrawn, or out of time. */
+  closeQuestion(id: string, status: "cancelled" | "expired"): void {
+    const question = this.questions.find((q) => q.id === id);
+    if (!question) return;
+    question.status = status;
+    this.event("question.resolved", { ...question });
+  }
+
   setProgress(card: { markdown?: string; steps: { step: string; status: string }[]; minutesOld?: number } | null): void {
     const revision = ((this.progress?.revision as number | undefined) ?? 0) + 1;
     this.progress = card && { sessionKey: this.mainKey, revision, updatedAt: Date.now() - (card.minutesOld ?? 0) * 60_000, markdown: card.markdown ?? "", steps: card.steps };
@@ -310,6 +324,7 @@ export class DemoBox {
       case "question.list": return ok({ questions: this.questions.filter((q) => q.status === "pending") });
       case "approval.resolve": {
         await wait(450);
+        if (this.refuse.approval) return no({ code: "NOT_FOUND", message: this.takeRefusal("approval") });
         const approval = this.approvals.find((a) => a.id === params.id);
         if (!approval) return no({ code: "NOT_FOUND", message: "unknown or expired approval id" });
         approval.status = params.decision === "deny" ? "denied" : "allowed";
@@ -339,7 +354,8 @@ export class DemoBox {
         if (this.compact.ok) this.sessionTokens = 6_000;
         return ok(this.compact.ok ? { ok: true, compacted: true, result: { tokensBefore: before, tokensAfter: 6_000 } } : { ok: true, compacted: false });
       }
-      case "sessions.reset": case "sessions.delete": this.transcripts.delete(String(params.key)); return ok({});
+      case "sessions.patch": return this.refuse.effort && params.thinkingLevel ? no({ code: "INVALID_REQUEST", message: this.takeRefusal("effort") }) : ok({});
+      case "sessions.reset": case "sessions.delete": if (this.refuse.reset) { await wait(400); return no({ code: "UNAVAILABLE", message: this.takeRefusal("reset") }); } this.transcripts.delete(String(params.key)); return ok({});
       case "commands.list": return ok({ commands: DEMO_COMMANDS });
       default: return ok({});
     }
@@ -390,6 +406,7 @@ export class DemoBox {
         return json({ tabs: this.tabs, active: null });
       }
       case "/setup-api/chat/model": {
+        if (method === "POST" && this.refuse.model) { await wait(500); return json({ error: this.takeRefusal("model") }, { status: 409, headers: { "content-type": "application/json" } }); }
         if (method === "POST") {
           const option = (this.model.options as (typeof CLAWAI)[]).find((o) => o.model === body.model || o.provider === body.provider);
           if (option) this.model = { ...this.model, activeOptionId: option.id, activeModel: body.model ?? option.model, activeSource: option.isLocal ? "local" : "primary", activeLabel: option.label };
@@ -404,7 +421,7 @@ export class DemoBox {
       case "/setup-api/ai-models/catalog": return json({ provider: url.searchParams.get("provider"), models: [{ id: "claude-opus-5-5", label: "Opus 5.5", hint: "Most capable" }, { id: "claude-sonnet-5-5", label: "Sonnet 5.5", hint: "Fast and strong" }, { id: "claude-haiku-5", label: "Haiku 5", hint: "Quickest" }], allowCustom: true, fallback: false });
       case "/setup-api/anthropic/failure": await wait(600); return json(this.swap ?? { handled: false });
       case "/setup-api/ai-models/model-fallback": await wait(700); return json(this.fallback ?? { handled: false });
-      case "/setup-api/ai-models/status": return json({ connected: true, provider: "clawai", clawaiLoggedIn: true });
+      case "/setup-api/ai-models/status": return json({ connected: this.linked, provider: this.linked ? "clawai" : null, clawaiConfigured: this.linked });
       case "/setup-api/ai-models/usage": return json({ usage: null });
       case "/setup-api/portal/status": return json({ tunnel: { running: false } });
       case "/setup-api/tts": return json(this.voice);
@@ -427,7 +444,7 @@ export class DemoBox {
       case "/setup-api/hermes/commands": return json({ available: true, commands: DEMO_COMMANDS.map((c) => ({ id: `/${c.name}`, usage: `/${c.name}`, description: c.description, acceptsArgs: c.acceptsArgs, source: "harness" })) });
       case "/setup-api/hermes/session-size": return json({ tokens: this.sessionTokens, window: 32_768, limit: 24_576 });
       case "/setup-api/hermes/compress": await wait(this.compact.delay); this.sessionTokens = 6_000; return json({ compressed: true, tokensBefore: 98_000, tokensAfter: 6_000 });
-      case "/setup-api/chat/images": await wait(3500); return json({ media: [`/setup-api/chat/media?path=${encodeURIComponent(`${DEMO_MEDIA}/harbour.png`)}`] });
+      case "/setup-api/chat/images": await wait(3500); if (this.refuse.picture) return json({ error: this.takeRefusal("picture") }, { status: 422, headers: { "content-type": "application/json" } }); return json({ media: [`/setup-api/chat/media?path=${encodeURIComponent(`${DEMO_MEDIA}/harbour.png`)}`] });
       case "/setup-api/llamacpp/status": return json({ running: this.llamaReady });
       case "/setup-api/coding-agent/runs": return json({ runs: this.runs, starting: this.starting });
       case "/setup-api/coding-agent/team": return json({ teams: this.teams });
@@ -444,12 +461,14 @@ export class DemoBox {
       case "/setup-api/email/draft-approval/decide": return this.draftDecision(body);
       case "/setup-api/clawdle": return json({ canvases: this.canvas ? [{ id: this.canvas.id, title: this.canvas.title, presented: { surface: "chat", ts: this.canvasSince } }] : [] });
       case "/setup-api/chat/media": return new Response(null, { headers: { "content-length": "248311" } });
-      case "/setup-api/trial": return json({ trial: this.trial, clawai: "ready" });
+      case "/setup-api/trial": return json({ trial: this.trial, clawai: this.trialClawai });
     }
     if (this.canvas && path.startsWith(`/setup-api/clawdle/${this.canvas.id}`)) return json({ doc: this.canvas, canUndo: false, canRedo: false });
     this.unanswered.push(`${method} ${path}`);
     return json({ error: "not on the demo" }, { status: 404, headers: { "content-type": "application/json" } });
   }
+
+  private takeRefusal(kind: keyof DemoBox["refuse"]): string { const said = this.refuse[kind] ?? ""; delete this.refuse[kind]; return said; }
 
   onClarify: ((questionId: string, answer: string) => void) | null = null;
   canvasSince = Date.now();

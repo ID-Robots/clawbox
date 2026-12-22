@@ -634,6 +634,7 @@ function CodingAgentActivityPill(
         <div
           ref={toggleRef}
           data-testid="coding-agent-activity-toggle"
+          className="chat-run-head"
           role="button"
           tabIndex={0}
           aria-expanded={expanded}
@@ -648,7 +649,7 @@ function CodingAgentActivityPill(
           <span aria-hidden="true" data-testid="coding-agent-activity-glyph" style={{ color: tone.color, flexShrink: 0, display: "inline-flex" }}>
             {live ? <ChatMark working size={18} /> : <span className="material-symbols-rounded" style={{ fontSize: 18 }}>{tone.icon}</span>}
           </span>
-          <span style={{
+          <span className="chat-run-title" style={{
             fontWeight: 600,
             fontSize: 14,
             color: "var(--chat-ink)",
@@ -665,6 +666,7 @@ function CodingAgentActivityPill(
           {compact ? (
             <span
               data-testid="coding-agent-activity-summary"
+              className="chat-run-outcome"
               style={{ display: "flex", alignItems: "center", gap: 6, flex: resultLine ? "1 1 0" : "1 0 auto", minWidth: 0, overflow: "hidden", fontSize: 12.5, color: "var(--chat-ink-3)", whiteSpace: "nowrap" }}
             >
               {/* The glyph and its colour already say how it ended; the words are

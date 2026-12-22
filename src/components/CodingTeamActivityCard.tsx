@@ -211,6 +211,7 @@ function CodingTeamActivityCard(
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <div
           data-testid="coding-team-activity-toggle"
+          className="chat-run-head"
           role="button"
           tabIndex={0}
           aria-expanded={expanded}
@@ -229,7 +230,7 @@ function CodingTeamActivityCard(
           >
             groups
           </span>
-          <span style={{ fontWeight: 600, fontSize: 14, color: "var(--chat-ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
+          <span className="chat-run-title" style={{ fontWeight: 600, fontSize: 14, color: "var(--chat-ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
             {title}
           </span>
           <span
