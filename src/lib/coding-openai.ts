@@ -28,9 +28,9 @@
  *    act on it. It is there while `OPENAI_SHARED_SIGNIN_CONFIG_KEY` is on: a
  *    ChatGPT sign-in in Providers switches it on, signing out there (or
  *    switching that provider off) switches it off, and the mirror takes the copy
- *    away. A run gets the freshest token at spawn and resume
- *    (`refreshSharedChatGPT`); a token that runs out mid-run ends the run on
- *    Codex's own 401, with no refresh attempt.
+ *    away. A run gets the freshest token at its spawn gate, start and resume
+ *    alike (`refreshSharedChatGPT`); a token that runs out mid-run ends the run
+ *    on Codex's own 401, with no refresh attempt.
  *
  * The key wins over both sign-ins, as an Anthropic key wins over a `claude`
  * login: it is the one the owner pasted for this purpose.
@@ -244,8 +244,9 @@ export async function setSharedChatGPT(on: boolean): Promise<void> {
 }
 
 /**
- * Before a run's spawn or resume on no key: the freshest access token the
- * gateway holds, into the shared copy. Nothing when an own login answers.
+ * At the spawn gate of an `openai` run (start, resume, a draft's start): the
+ * freshest access token the gateway holds into the shared copy, or the copy
+ * away when the gateway's renewal failed. Nothing when an own login answers.
  */
 export async function refreshSharedChatGPT(): Promise<void> {
   if (hasCodexLogin()) return;
