@@ -127,28 +127,33 @@ export async function ownerSkillDirs(root: string): Promise<Map<string, string>>
   return found;
 }
 
-/** Point `link` at `target`, replacing a link that is there (never followed); removed when the target is gone. */
+/**
+ * Point `link` at `target`, replacing what is there (a link is never followed).
+ * Also when the target is not there yet: the owner's first sign-in makes
+ * auth.json, and a role installed before it reads it from then on.
+ */
 async function linkTo(link: string, target: string): Promise<void> {
-  const exists = fs.existsSync(target);
   let current: string | null = null;
   try {
     current = await fsp.readlink(link);
   } catch {
     current = null;
   }
-  if (exists && current === target) return;
+  if (current === target) return;
   if (current !== null) await fsp.unlink(link);
   else await fsp.rm(link, { force: true, recursive: true });
-  if (exists) await fsp.symlink(target, link);
+  await fsp.symlink(target, link);
 }
 
 /** Make `dir`'s links exactly `wanted` (name → target): stale links go, real files and folders stay. */
 async function syncLinks(dir: string, wanted: ReadonlyMap<string, string>): Promise<void> {
   await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
+  const real = new Set<string>();
   for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
-    if (entry.isSymbolicLink() && !wanted.has(entry.name)) await fsp.unlink(path.join(dir, entry.name));
+    if (!entry.isSymbolicLink()) real.add(entry.name);
+    else if (!wanted.has(entry.name)) await fsp.unlink(path.join(dir, entry.name));
   }
-  for (const [name, target] of wanted) await linkTo(path.join(dir, name), target);
+  for (const [name, target] of wanted) if (!real.has(name)) await linkTo(path.join(dir, name), target);
 }
 
 async function writeIfChanged(file: string, content: string): Promise<void> {
@@ -347,7 +352,7 @@ async function unlinkLinksIn(dir: string): Promise<void> {
  * state.db at the same path ("state.db was replaced underneath the gateway",
  * measured on a board): the role could not answer again until the dashboard
  * restarted. So when the dashboard held a file in the profile, it is restarted
- * (the shared bounce) once the folder is gone.
+ * (the shared bounce) once the profile's files are gone, before its marker goes.
  */
 export async function uninstallRoleFromHermes(id: string, root: string = hermesHome()): Promise<boolean> {
   const paths = await installedRoleHermesProfile(id, root);
@@ -376,16 +381,18 @@ export async function uninstallRoleFromHermes(id: string, root: string = hermesH
   await unlinkLinksIn(path.join(paths.home, "plugins"));
   await unlinkLinksIn(paths.home);
   // The marker last: a removal cut short keeps it, so the uninstall can be asked again.
+  // After the restart: a dashboard that stops while it holds a stopped turn's
+  // session writes that back into the folder, and it has to go too.
   for (const name of await fsp.readdir(paths.home)) {
     if (name !== ROLE_MARKER_FILE) await fsp.rm(path.join(paths.home, name), { recursive: true, force: true });
   }
+  await letGoOfProfile(paths.profile, held);
   await fsp.rm(paths.home, { recursive: true, force: true });
   console.log(`[agent-roles] removed ${paths.profile} from Hermes`);
-  await letGoOfProfile(paths.profile, held);
   return true;
 }
 
-/** Restart the dashboard (the shared bounce) when it held a file in the profile that is gone now. */
+/** Restart the dashboard (the shared bounce) when it held a file in the profile whose files are gone now. */
 async function letGoOfProfile(profile: string, held: boolean): Promise<void> {
   if (!held) return;
   const { bounceHermesDashboardShared } = await import("@/lib/hermes-bounce-claim");

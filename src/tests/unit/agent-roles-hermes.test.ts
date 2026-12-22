@@ -141,6 +141,28 @@ describe("installRoleOnHermes", () => {
     expect(fs.existsSync(path.join(root, "skills", "email", "himalaya", "SKILL.md"))).toBe(true);
   });
 
+  it("links the owner's .env and auth.json also before they exist: a first sign-in made later reaches the role", async () => {
+    for (const file of [".env", "auth.json"]) fs.rmSync(path.join(root, file));
+    await installRoleOnHermes(role(), NEEDS, [], root);
+    for (const file of [".env", "auth.json"]) {
+      fs.writeFileSync(path.join(root, file), "made later");
+      expect(fs.readFileSync(path.join(home(), file), "utf-8")).toBe("made later");
+    }
+  });
+
+  it("re-installing keeps a real skill or plugin folder of the role's own, also where the owner has one of that name", async () => {
+    await installRoleOnHermes(role(), NEEDS, [], root);
+    fs.unlinkSync(path.join(home(), "plugins", "clawbox_tools"));
+    for (const own of ["skills/himalaya", "plugins/clawbox_tools"]) {
+      fs.mkdirSync(path.join(home(), own));
+      fs.writeFileSync(path.join(home(), own, "own.md"), "the role's own");
+    }
+    await installRoleOnHermes(role(), NEEDS, ["himalaya"], root);
+    for (const own of ["skills/himalaya", "plugins/clawbox_tools"]) {
+      expect(fs.readFileSync(path.join(home(), own, "own.md"), "utf-8")).toBe("the role's own");
+    }
+  });
+
   it("says so in the log when a skill it was given has no folder to link", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await installRoleOnHermes(role(), NEEDS, ["himalaya", "no-such-skill"], root);
@@ -269,14 +291,17 @@ describe("uninstallRoleFromHermes", () => {
 
   // A dashboard that served the role keeps its state.db open; a reinstall's new
   // state.db is then refused ("replaced underneath") until it restarts.
-  it.skipIf(!fs.existsSync("/proc/self/fd"))("restarts the dashboard once the folder is gone when the dashboard held a file in it", async () => {
+  it.skipIf(!fs.existsSync("/proc/self/fd"))("restarts the dashboard once the files are gone when it held one, and removes what it writes back as it stops", async () => {
     await installRoleOnHermes(role(), NEEDS, [], root);
     fs.writeFileSync(path.join(home(), "state.db"), "");
     const fd = fs.openSync(path.join(home(), "state.db"), "r");
     dashboardMainPid.mockResolvedValue({ read: true, pid: process.pid });
-    let folderAtBounce: boolean | null = null;
+    let atBounce: string[] | null = null;
     bounceDashboard.mockImplementation(async () => {
-      folderAtBounce = fs.existsSync(home());
+      atBounce = fs.readdirSync(home());
+      // A turn stopped just before the uninstall: its session is saved as the dashboard goes down.
+      fs.mkdirSync(path.join(home(), "sessions"));
+      fs.writeFileSync(path.join(home(), "sessions", "interrupted.json"), "{}");
       return "restarted";
     });
     try {
@@ -285,10 +310,13 @@ describe("uninstallRoleFromHermes", () => {
       fs.closeSync(fd);
     }
     expect(bounceDashboard).toHaveBeenCalledTimes(1);
-    expect(folderAtBounce).toBe(false);
+    expect(atBounce).toEqual([ROLE_MARKER_FILE]);
+    expect(fs.existsSync(home())).toBe(false);
+    // …so the role installs again.
+    await installRoleOnHermes(role(), NEEDS, [], root);
   });
 
-  // The run that was cut short never reached its own restart: the next one makes it.
+  // A run cut short may have left the dashboard holding the files: the next one restarts it.
   it.skipIf(!fs.existsSync("/proc/self/fd"))("restarts the dashboard when it holds what a cut-short removal already deleted, finishing it or finding nothing left", async () => {
     await installRoleOnHermes(role(), NEEDS, [], root);
     fs.writeFileSync(path.join(home(), "state.db"), "");
@@ -307,7 +335,7 @@ describe("uninstallRoleFromHermes", () => {
       });
       await expect(uninstallRoleFromHermes("inbox-triage", root)).rejects.toThrow("killed");
       rm.mockRestore();
-      expect(bounceDashboard).not.toHaveBeenCalled();
+      bounceDashboard.mockClear();
       expect(await uninstallRoleFromHermes("inbox-triage", root)).toBe(true);
       expect(bounceDashboard).toHaveBeenCalledTimes(1);
       expect(fs.existsSync(home())).toBe(false);
