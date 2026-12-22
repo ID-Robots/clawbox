@@ -27,7 +27,7 @@
  * WHAT IS NEVER TRUSTED: a path the remote printed. Every path this module
  * deletes is one it built — `$HOME/clawbox-work/<name>` with `<name>` checked
  * on both ends — and the one process it kills is the PID its own bootstrap
- * saved, checked (where /proc exists) to be working in that workspace.
+ * saved, checked through /proc to be the run's (never signalled without /proc).
  */
 import crypto from "crypto";
 import { spawn, type ChildProcess } from "child_process";
@@ -198,7 +198,8 @@ const NAME_CHECK = "case \"$1\" in ''|-*|*[!a-z0-9-]*) exit 2 ;; esac";
  *
  * Returns non-zero, and keeps the saved PID for the next try, when a process is
  * still there after the KILL — or when the saved one is still there and /proc
- * will not say whose it is: it may be the run's, so nothing goes on.
+ * will not say whose it is (or there is no /proc): it may be the run's, so
+ * nothing goes on — and it may be another's, so it is never signalled.
  */
 const STOP_RUN = [
   "stop_run() {",
@@ -213,6 +214,9 @@ const STOP_RUN = [
   "    else",
   "      p=",
   "    fi",
+  // No /proc (a BSD or macOS host): whose the saved PID is cannot be told, so it is never signalled.
+  "  elif [ -n \"$p\" ]; then",
+  "    run_alive \"$p\" && return 1; p=",
   "  fi",
   "  if [ -n \"$p\" ]; then",
   "    kill -TERM -- \"-$p\" 2>/dev/null || kill -TERM \"$p\" 2>/dev/null",

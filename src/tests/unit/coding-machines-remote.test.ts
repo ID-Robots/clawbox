@@ -487,6 +487,48 @@ describe("the wipe on the machine", () => {
     }
   });
 
+  it("never signals the saved PID on a host without /proc, where whose it is cannot be told: goes no further while it is there, and goes on once it is gone", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    const real = await vi.importActual<typeof import("child_process")>("child_process");
+    const home = path.join(base, "noproc-home");
+    const ws = path.join(home, remote.REMOTE_WORK_DIR, "team-abcdefgh-t1-1");
+    fs.mkdirSync(path.join(ws, "repo"), { recursive: true });
+    fs.mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".local", "bin", "claude"), "#!/bin/sh\necho started\n", { mode: 0o755 });
+    // The scripts as a host without /proc (a BSD or macOS machine) runs them.
+    const noProc = (script: string) => script.replaceAll("/proc/", "/nonexistent-proc-3655/");
+    // Another user process the PID file could name (its PID reused): not this test's child, so it is reaped as soon as it ends.
+    const bystander = Number(real.spawnSync("sh", ["-c", "sleep 60 >/dev/null 2>&1 & echo $!"], { encoding: "utf8" }).stdout.trim());
+    const alive = () => {
+      try {
+        process.kill(bystander, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    try {
+      fs.writeFileSync(path.join(ws, "pid"), `${bystander}\n`);
+      const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home } as unknown as NodeJS.ProcessEnv;
+      const sh = (script: string, ...args: string[]) => real.spawnSync("sh", ["-c", noProc(script), ...args], { env, input: "\n", encoding: "utf8" });
+      const run = sh(remote.RUN_SCRIPT, "clawbox-run", "team-abcdefgh-t1-1", "claude", "-p");
+      expect(alive()).toBe(true);
+      expect(run.status).toBe(255);
+      expect(run.stdout).not.toContain("started");
+      expect(sh(remote.STOP_SCRIPT, "clawbox-stop", "team-abcdefgh-t1-1").status).toBe(6);
+      expect(alive()).toBe(true);
+      expect(fs.readFileSync(path.join(ws, "pid"), "utf8").trim()).toBe(String(bystander));
+      // Gone: nothing is left to tell, and the run starts.
+      process.kill(bystander, "SIGKILL");
+      for (let i = 0; i < 200 && alive(); i++) await new Promise((r) => setTimeout(r, 10));
+      const again = sh(remote.RUN_SCRIPT, "clawbox-run", "team-abcdefgh-t1-1", "claude", "-p");
+      expect(again.status).toBe(0);
+      expect(again.stdout).toContain("started");
+    } finally {
+      if (alive()) process.kill(bystander, "SIGKILL");
+    }
+  });
+
   it.skipIf(!fs.existsSync("/proc/self"))("goes no further, and keeps the saved PID, while the saved process is there and /proc will not say whose it is", async () => {
     const remote = await import("@/lib/coding-machines-remote");
     const real = await vi.importActual<typeof import("child_process")>("child_process");
