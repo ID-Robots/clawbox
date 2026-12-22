@@ -8692,9 +8692,10 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
     console.error("[coding-agent] could not clear spent one-run secrets:", err instanceof Error ? err.message : err);
   });
   const project = await projectScopeFor(run);
-  // Taken before the store is read: an entry saved from here on may be newer
-  // than what this resolve hands the run (secretsResolvedAt).
-  const resolvedAt = Date.now();
+  // Taken before the store is read, a millisecond early: an entry saved from
+  // here on, in this same millisecond too, may be newer than what this resolve
+  // hands the run (secretsResolvedAt).
+  const resolvedAt = Date.now() - 1;
   const resolved = await resolveSecretsForRun({ project, runId: run.id });
   runSecretEnv.set(run.id, resolved.env);
   runSecretScopes.set(run.id, resolved.scopes);
