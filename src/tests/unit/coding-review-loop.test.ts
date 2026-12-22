@@ -1264,6 +1264,26 @@ describe("a round whose run can no longer be resumed", () => {
     expect(fs.existsSync(path.join(base, "last-task.txt"))).toBe(false);
   });
 
+  it("says GitHub's auto-merge may still merge it when a round is due over unread output and the auto-merge would not go off: the owner is told, not only that the pull request stays open", async () => {
+    const stored = JSON.parse(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8"));
+    stored[0].outputUnread = true;
+    stored[0].pr = { ...stored[0].pr, autoMergeAt: Date.now() - 10 * 60_000 };
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify(stored));
+    github.readAutoMergeFacts.mockResolvedValue({ state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true });
+    github.disableAutoMerge.mockResolvedValue({ ok: false, detail: "GitHub refused: not permitted." });
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); }, { timeout: 20_000 });
+
+    const detail = lib.getRun(RUN_ID)?.review?.detail;
+    expect(detail).toMatch(/the rest of its output was not read/);
+    expect(detail).toMatch(/could not turn GitHub's auto-merge off, so it may still merge by itself/);
+    expect(detail).toMatch(/GitHub refused: not permitted\./);
+    expect(lib.listRuns().some((r) => r.reviewLoopOf === RUN_ID)).toBe(false);
+  });
+
   it("does the round even when the run never opened a session at all", async () => {
     // The case that was not merely un-oriented but REFUSED: `startRun` throws
     // `invalid` for a resume target with no session id, `startFixRun` read that

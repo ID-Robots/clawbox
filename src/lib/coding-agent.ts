@@ -12630,7 +12630,7 @@ function watchReviewLoop(runId: string): void {
     }
 
     // Something to fix. The round is spent here, not on the poll that found it.
-    const spawned = await startFixRun(runId, snapshot);
+    const spawned = await startFixRun(runId, snapshot, autoMergeState);
     if (spawned === "started") { stop(); return; }
     if (spawned === "retry") {
       // The box was busy with another run, or the harness is not ready this
@@ -12684,7 +12684,7 @@ function watchReviewLoop(runId: string): void {
  * budget. There is deliberately no setting for the choice: the box knows
  * whether the session is there, and the owner cannot.
  */
-async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"started" | "retry" | "failed"> {
+async function startFixRun(runId: string, snapshot: ReviewSnapshot, autoMergeRead: AutoMergeReconciled | null = null): Promise<"started" | "retry" | "failed"> {
   const run = loadRuns().find((r) => r.id === runId);
   if (!run?.review) return "failed";
   const review = run.review;
@@ -12720,7 +12720,15 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"st
   // Output passed over unread after a restart (passOverStream), the run's own
   // or its last round's: no round carries it on.
   if (live.outputUnread === true || previousRound?.outputUnread === true) {
-    settleReview(live, "needs_owner", REVIEW_OUTPUT_UNREAD);
+    // The tick's own reading of GitHub's auto-merge, or one taken now when the
+    // output was passed over after that tick read it: said as the loop's other
+    // unread settlements say it, with what could not be turned off or read.
+    const autoMerge = autoMergeRead ?? await reconcileAutoMerge(runId, { refusal: "the rest of a run's output was not read after a restart", outstanding: null, early: false });
+    const current = loadRuns().find((r) => r.id === runId);
+    if (!current?.review || current.review.state !== "polling") return "failed";
+    settleReview(current, "needs_owner", autoMerge.on === null
+      ? `${REVIEW_OUTPUT_UNREAD} GitHub's auto-merge could not be read: an auto-merge left on would merge it by itself. Check it on GitHub.`
+      : withAutoMergeNote(REVIEW_OUTPUT_UNREAD, autoMerge));
     return "failed";
   }
   const seed = previousRound ?? live;
