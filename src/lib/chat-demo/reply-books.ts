@@ -24,7 +24,7 @@ export const LAUNCH: ReplyBook = {
   start: page("Plan the launch", "Help me plan the launch of the new harbour mugs. There are 40 of them and they go on sale on Friday.",
     "Forty is the story here, so say the number and let nobody think it is a sale. Three posts are enough:\n\n1. **Wednesday**, a teaser: the glaze up close, no price.\n2. **Friday at 10:00**, the launch: the number, the price, the link.\n3. **Saturday**, a mug in use, and how many are left.\n\nThe Friday post carries the most weight.", ["friday", "teaser", "photos"]),
   friday: page("Write the Friday post", "Write the Friday launch post. Friendly, short, and say that there are only 40.",
-    "> Forty mugs, glazed in the colours of the harbour at six in the morning. No two are quite the same.\n>\n> They go on sale today at 10:00, 28 each. When they are gone, they are gone.\n>\n> The link is in our profile.\n\nIt is 41 words, so it shows in full without “read more”.", ["shorter", "newsletter", "remind"]),
+    "> Forty mugs, glazed in the colours of the harbour at six in the morning. No two are quite the same.\n>\n> They go on sale today at 10:00, 28 each. When they are gone, they are gone.\n>\n> The link is in our profile.\n\nIt is short enough to show in full, without “read more”.", ["shorter", "newsletter", "remind"]),
   teaser: page("Start with Wednesday's teaser", "Write the teaser for Wednesday first. Do not give the price away.",
     "> Six in the morning, just before the ferry. We spent all winter trying to put that colour on a mug.\n>\n> Friday, 10:00.\n\nPost it with one close photo of the glaze and nothing else in the frame.", ["friday", "photos"]),
   photos: page("Which photos do I need?", "Which photos do I need for the three posts?",
@@ -43,10 +43,10 @@ export const LAUNCH: ReplyBook = {
 
 export const LAUNCH_BG: ReplyBook = {
   start: page("Планирай пускането", "Помогни ми да планирам пускането на новите чаши „Пристанище“. Общо 40 броя, пускаме ги в петък.",
-    "Силното тук е числото 40. Кажи го направо, без да звучи като намаление. Стигат три публикации:\n\n1. **Сряда**, загатване: глазурата отблизо, без цена.\n2. **Петък в 10:00**, пускането: броят, цената, линкът.\n3. **Събота**, чаша в употреба и колко са останали.\n\nНай-важна е тази в петък.", ["friday", "teaser", "photos"]),
+    "Най-силното тук е числото 40. Кажи го направо, без да звучи като намаление. Стигат три публикации:\n\n1. **Сряда**, анонс: глазурата отблизо, без цена.\n2. **Петък в 10:00**, пускането: броят, цената, линкът.\n3. **Събота**, чаша в употреба и колко са останали.\n\nНай-важна е тази в петък.", ["friday", "teaser", "photos"]),
   friday: page("Напиши поста за петък", "Напиши поста за петък. Приятелски, кратък, и да се разбере, че са само 40.",
     "> Четирийсет чаши с цветовете на пристанището в шест сутринта. Няма две напълно еднакви.\n>\n> От днес в 10:00, по 28 € едната. Свършат ли, няма повече.\n>\n> Линкът е в профила ни.\n\nКратък е и се вижда целият, без „виж още“.", ["shorter", "newsletter", "remind"]),
-  teaser: page("Започни с поста за сряда", "Напиши първо загатването за сряда. Не издавай цената.",
+  teaser: page("Започни с анонса за сряда", "Напиши първо анонса за сряда. Не издавай цената.",
     "> Шест сутринта, малко преди ферибота. Цяла зима се опитвахме да сложим този цвят върху чаша.\n>\n> Петък, 10:00.\n\nСложи една снимка на глазурата отблизо и нищо друго в кадъра.", ["friday", "photos"]),
   photos: page("Какви снимки ми трябват?", "Какви снимки ми трябват за трите поста?",
     "Четири. Ще ги направиш за една сутрин до прозореца:\n\n- **Сряда:** глазурата от 10 см\n- **Петък:** всичките 40 на една маса, отгоре\n- **Петък, втора снимка:** чаша в ръка, за да личи размерът\n- **Събота:** чаша с кафе, наполовина изпита", ["friday", "teaser"]),
