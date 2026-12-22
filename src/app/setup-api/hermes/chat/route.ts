@@ -1514,8 +1514,11 @@ export async function POST(request: Request) {
     // The provider this turn will ACTUALLY run on: the override when one is
     // given, otherwise config.yaml's model.provider — because that is exactly
     // what hermes falls back to. `current` comes from `hermes config get`, so
-    // it is accurate even when the model lists themselves are stale.
-    const effectiveProvider = wantsProvider ? rawProvider : payload.current.provider;
+    // it is accurate even when the model lists themselves are stale. An agent
+    // role's turn falls back to ITS profile's config.yaml (TASK-3711), a copy
+    // of the owner's taken at install that the main model can since have left.
+    const current = role ? await profileModelPair(role.home) : payload.current;
+    const effectiveProvider = wantsProvider ? rawProvider : current.provider;
     // Which runtime hosts the on-device model, when that is what this turn runs
     // on. It decides WHICH pair the two-state switch has: llama.cpp's off is
     // `minimal`, Ollama's is `none`, and Ollama answers `minimal` with HTTP 400
@@ -1577,7 +1580,7 @@ export async function POST(request: Request) {
       !staff
       && effectiveProvider === HERMES_LOCAL_REASONING_PROVIDER
       && slimLocalProfileEnabled()
-      && isSmallLocalModel({ modelId: rawModel || payload.current.model })
+      && isSmallLocalModel({ modelId: rawModel || current.model })
     ) {
       // `-t` bypasses the platform selection `hermes tools disable` wrote, so
       // an operator's CLAWBOX_SMALL_MODEL_TOOLSETS naming computer_use must not
@@ -1613,8 +1616,8 @@ export async function POST(request: Request) {
     if (
       wantsProvider
       && !rawModel
-      && payload.current.provider
-      && payload.current.provider !== rawProvider
+      && current.provider
+      && current.provider !== rawProvider
     ) {
       return NextResponse.json(
         { error: `No model is available for provider "${rawProvider}"` },

@@ -83,7 +83,7 @@ vi.mock("@/lib/agent-roles-server", async (importOriginal) => ({
 import { POST } from "@/app/setup-api/hermes/chat/route";
 import { ROLE_MARKER_FILE } from "@/lib/agent-roles-hermes";
 import { readHermesTurn } from "@/lib/harness/hermes-turn-record";
-import { readCurrentFromCli } from "@/lib/hermes-model-options";
+import { getModelOptions, isPairAllowed, readCurrentFromCli, shouldEnforcePairing } from "@/lib/hermes-model-options";
 
 let hermesRoot: string;
 let savedHome: string | undefined;
@@ -219,6 +219,29 @@ describe("an owner turn with agent=clawbox-role-<id>", () => {
       expect(await res.json()).toMatchObject({ model: "gpt-5.6-sol", provider: "openai" });
     } finally {
       vi.mocked(readCurrentFromCli).mockResolvedValue({ provider: "", model: "", reasoning: "" });
+    }
+  });
+
+  it.each([
+    [{ model: "gpt-5.6-sol" }, 400],
+    [{ provider: "openai" }, 409],
+  ])("checks %j named alone against the role's own config.yaml, not the main profile's", async (named, mainStatus) => {
+    installResearch();
+    fs.writeFileSync(path.join(roleHome(), "config.yaml"), "model:\n  default: gpt-5.6-sol\n  provider: openai\n");
+    const pairs = new Set(["openai/gpt-5.6-sol", "clawai/deepseek-v4-flash"]);
+    vi.mocked(getModelOptions).mockResolvedValue({ current: { provider: "clawai", model: "deepseek-v4-flash" } } as never);
+    vi.mocked(shouldEnforcePairing).mockReturnValue(true);
+    vi.mocked(isPairAllowed).mockImplementation((_payload, provider, model) => pairs.has(`${provider}/${model}`));
+    try {
+      expect((await POST(post({ message: "hello", agent: "clawbox-role-research", ...named }))).status).toBe(200);
+      expect(openTurnMock).toHaveBeenCalledTimes(1);
+      // Without an agent the main profile's provider still decides.
+      expect((await POST(post({ message: "hello", ...named }))).status).toBe(mainStatus);
+      expect(openTurnMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.mocked(getModelOptions).mockResolvedValue(null as never);
+      vi.mocked(shouldEnforcePairing).mockReturnValue(false);
+      vi.mocked(isPairAllowed).mockReturnValue(true);
     }
   });
 
