@@ -5122,9 +5122,13 @@ export async function connectOpenAIForCoding(): Promise<void> {
     if (await cloudAiLockOn()) return;
     // OpenClaw's sign-in only: Hermes holds its ChatGPT sign-in itself. A dual
     // box signing in for its OpenClaw while on Hermes is adopted on its first
-    // boot on OpenClaw (adoptSharedChatGPTSignIn), the question still open.
+    // boot on OpenClaw (adoptSharedChatGPTSignIn): an earlier answer is
+    // cleared, so that boot asks again.
     const { getActiveHarness } = await import("@/lib/harness");
-    if ((await getActiveHarness()) !== "openclaw") return;
+    if ((await getActiveHarness()) !== "openclaw") {
+      await configSet(OPENAI_SHARED_SIGNIN_CONFIG_KEY, undefined);
+      return;
+    }
     await connectedProvidersLock(async () => {
       const config = await configGetAll();
       const stored = connectedProvidersFrom(config[CODING_AGENT_CONNECTED_PROVIDERS_CONFIG_KEY], codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]));

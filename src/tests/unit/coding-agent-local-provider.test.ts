@@ -303,7 +303,8 @@ describe("a ChatGPT sign-in in Settings → Providers connects OpenAI for coding
     const box: Record<string, unknown> = structuredClone(initial);
     configGet.mockImplementation(async (key: string) => box[key]);
     configGetAll.mockImplementation(async () => structuredClone(box));
-    configSet.mockImplementation(async (key: string, value: unknown) => { box[key] = value; });
+    // As the real store does: `undefined` deletes the key.
+    configSet.mockImplementation(async (key: string, value: unknown) => { if (value === undefined) delete box[key]; else box[key] = value; });
     setSharedChatGPT.mockImplementation(async (on: boolean) => { box[OPENAI_SHARED_SIGNIN_CONFIG_KEY] = on; });
     return box;
   }
@@ -381,6 +382,20 @@ describe("a ChatGPT sign-in in Settings → Providers connects OpenAI for coding
     expect(setSharedChatGPT).not.toHaveBeenCalled();
     expect(box).not.toHaveProperty(OPENAI_SHARED_SIGNIN_CONFIG_KEY);
     expect(box.coding_agent_providers).toEqual(["clawbox-ai"]);
+  });
+
+  it("a sign-in on Hermes reopens an earlier 'no', and the next boot on OpenClaw adopts it", async () => {
+    getActiveHarness.mockResolvedValue("hermes");
+    const box = storedBox({ ...FRESH_BOX, [OPENAI_SHARED_SIGNIN_CONFIG_KEY]: false });
+    await connectOpenAIForCoding();
+    expect(box).not.toHaveProperty(OPENAI_SHARED_SIGNIN_CONFIG_KEY);
+    expect(box.coding_agent_providers).toEqual(["clawbox-ai"]);
+
+    getActiveHarness.mockResolvedValue("openclaw");
+    readConfigStrict.mockResolvedValue(CHATGPT_SIGNED_IN);
+    await adoptSharedChatGPTSignIn();
+    expect(box[OPENAI_SHARED_SIGNIN_CONFIG_KEY]).toBe(true);
+    expect(box.coding_agent_providers).toEqual(["clawbox-ai", "openai"]);
   });
 
   it("does not answer 'no' over a sign-in in Providers that landed while it read", async () => {
