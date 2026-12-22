@@ -909,6 +909,10 @@ const VIEWPORT_MARGIN = 8
 // resized or snapped) rather than anchored above the mascot.
 const PLACED_MAX_HEIGHT = 'calc(100vh - 60px)'
 
+/** How long the full-screen phone chat takes to come, and to go. */
+export const PHONE_SLIDE_MS = 260
+const phoneSlides = () => !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+
 /**
  * Put the floating popup where a drag or a resize has got to, straight onto
  * the DOM — the styles the render gives a PLACED popup (`pos` set), so the
@@ -1160,6 +1164,19 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     setFullscreenPref(!fullscreenPref)
   }, [fullscreenPref, setFullscreenPref])
   const [visible, setVisible] = useState(false)
+  // A phone's chat slides away as it came, so it is drawn for that long after
+  // `isOpen` ends: inert, and closed to everything else in here.
+  const [leaving, setLeaving] = useState(false)
+  const [wasOpen, setWasOpen] = useState(isOpen)
+  if (wasOpen !== isOpen) {
+    setWasOpen(isOpen)
+    setLeaving(!isOpen && mobile && visible && phoneSlides())
+  }
+  useEffect(() => {
+    if (!leaving) return
+    const gone = setTimeout(() => setLeaving(false), PHONE_SLIDE_MS)
+    return () => clearTimeout(gone)
+  }, [leaving])
   const [status, setStatus] = useState<'connecting' | 'connected' | 'error'>('connecting')
   // Gateway is canonical; render an empty list until chat.history arrives.
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -1652,7 +1669,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // onDragStart); cleared when the chat closes, so the next open bursts.
   const burstTakenByDragRef = useRef(false)
   const popupRef = useRef<HTMLDivElement>(null)
-  useVisibleArea(popupRef, mobile && isOpen)
+  useVisibleArea(popupRef, mobile && (isOpen || leaving))
 
   // Remembered size: read once on mount; written by the resize handler when
   // the pointer goes up (see handleResizeStart). Not by an effect on `size` —
@@ -8286,7 +8303,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // The SAME element at the same place in both returns (the first child of a
   // fragment), so opening or closing the chat never remounts the planner and
   // never throws away what is being typed in it.
-  if (!isOpen) return <><NewAppCardSlot card={newApp} /></>
+  if (!isOpen && !leaving) return <><NewAppCardSlot card={newApp} /></>
 
   // Default position: centred above the mascot when there is room, clamped to
   // an 8px viewport gutter when the mascot is near an edge. This must follow
@@ -8915,6 +8932,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // Hook for the phone-sized touch targets in globals.css (.chat-mobile).
       data-chat-mobile={mobile || undefined}
       data-chat-portrait={portraitComposer || undefined}
+      inert={leaving}
       ref={popupRef}
       // On the CAPTURE phase: the header, the pills and the composer all stop
       // their own pointer events, and a click that raises no surface is a click
@@ -8978,12 +8996,14 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         display: 'flex',
         flexDirection: 'column',
         transformOrigin,
-        opacity: visible ? 1 : 0,
+        // A phone's comes over the screen whole: faded in as well, it showed the
+        // desktop through itself all the way up.
+        opacity: visible || mobile ? 1 : 0,
         // Resting transform. On desktop the entrance is driven by the
         // `clawChatBurstIn` keyframes below (a spring burst OUT of the mascot
         // with an overshoot, a tilt-wobble and an orange energy-glow flash),
         // which override this while playing and settle back onto scale(1).
-        // Mobile keeps its clean slide-up; a drag pins it to the resting state
+        // Mobile slides up, and down again; a drag pins it to the resting state
         // — and keeps it there until the chat is next opened, so the render
         // after a drop does not put the burst back and play it again.
         transform: visible ? 'scale(1) translateY(0)' : (mobile ? 'translateY(100%)' : 'scale(0.72) translateY(14px)'),
@@ -8996,7 +9016,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         transition: dragRef.current
           ? 'none'
           : mobile
-            ? 'opacity 0.2s ease, transform 0.42s cubic-bezier(0.22, 1.28, 0.36, 1)'
+            // No overshoot: springing past the edge showed a strip of the desktop.
+            ? (phoneSlides() ? `transform ${PHONE_SLIDE_MS}ms cubic-bezier(0.32, 0.72, 0, 1)` : 'none')
             : 'opacity 0.18s ease',
         pointerEvents: visible ? 'auto' : 'none',
         willChange: 'transform, opacity',
