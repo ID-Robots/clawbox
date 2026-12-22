@@ -18,7 +18,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
-import { isPrPending, runBranchName } from "@/lib/coding-pr-state";
+import { isPrPending, POLL_INTERVAL_MS, runBranchName } from "@/lib/coding-pr-state";
 import type { ReviewSnapshot } from "@/lib/coding-review-state";
 import {
   MAX_FEEDBACK_CHECKS,
@@ -617,6 +617,30 @@ describe("the review loop's watcher", () => {
     expect(review.readReviewSnapshot).not.toHaveBeenCalled();
     expect(lib.getRun(RUN_ID)?.pr?.phase).toBe("waiting");
     expect(lib.getRun(RUN_ID)?.review).toBeNull();
+  });
+
+  it("never lets the checks-only watcher merge a builder whose output was passed over unread, though no review pass was due: green, it goes to the owner and GitHub's auto-merge it armed goes off", async () => {
+    vi.useFakeTimers();
+    try {
+      github.readPullRequest.mockResolvedValue({ state: "OPEN", mergeable: "MERGEABLE", checks: { total: 1, passed: 1, failed: 0, pending: 0 }, noChecks: false });
+      github.readAutoMergeFacts.mockResolvedValue({ state: "OPEN", draft: false, base: "beta", labels: [], mergeState: "BLOCKED", enabled: true });
+      await boot({ coding_agent_review_rounds: 0 });
+      const rec = record();
+      // The opening path's verdict: no pass was due, so the record reads reviewed.
+      const pr = { ...rec.pr, phase: "waiting", startedAt: Date.now() - 5 * 60_000, reviewOk: true, autoMergeAt: Date.now() - 60_000 };
+      fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify([{ ...rec, review: null, pr, outputUnread: true }]));
+
+      lib.resumePullRequestWatches();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+      expect(github.mergePullRequest).not.toHaveBeenCalled();
+      expect(github.disableAutoMerge).toHaveBeenCalledWith(home, PR_NUMBER);
+      const run = lib.getRun(RUN_ID);
+      expect(run?.pr?.phase).toBe("blocked");
+      expect(run?.pr?.detail).toMatch(/the rest of its output was not read/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // ── GitHub's auto-merge (reconcileAutoMerge) ────────────────────────────

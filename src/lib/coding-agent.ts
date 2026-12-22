@@ -12119,12 +12119,16 @@ function watchPullRequest(runId: string): void {
     persist(true);
 
     const readyAt = typeof run.pr.readyAt === "number" ? run.pr.readyAt : null;
+    // Output passed over unread after a restart (reviewOutputUnread) is no
+    // review verdict, whatever the record's says — one where no pass was due
+    // too: nothing merges it, GitHub's auto-merge neither.
+    const unread = reviewOutputUnread(run);
     const verdict = decideMerge({
       snapshot,
       // From the moment it was readied, once it was: the review that starts
       // then gets the whole wait, not what the suite left of it.
       waitedMs: Date.now() - (readyAt ?? run.pr.startedAt),
-      reviewOk: run.pr.reviewOk,
+      reviewOk: run.pr.reviewOk && !unread,
       sinceReadyMs: readyAt === null ? null : Date.now() - readyAt,
     });
 
@@ -12138,7 +12142,7 @@ function watchPullRequest(runId: string): void {
       && (verdict.action === "block" || Date.now() - autoMergeLookedAt >= AUTO_MERGE_LOOK_MS)) {
       autoMergeLookedAt = Date.now();
       autoMergeState = await reconcileAutoMerge(runId, {
-        refusal: run.pr.reviewOk ? null : "the automatic review pass did not finish cleanly",
+        refusal: unread ? "the rest of a run's output was not read after a restart" : run.pr.reviewOk ? null : "the automatic review pass did not finish cleanly",
         outstanding: snapshot.checks.failed > 0
           ? "a check failed"
           : snapshot.mergeable === "CONFLICTING" ? "the branch conflicts with its base" : null,
@@ -12170,7 +12174,11 @@ function watchPullRequest(runId: string): void {
       if (snapshot.checks.failed > 0) await noteCiFailure(runId, prNumber);
       // Re-read: reconcileAutoMerge may have waited on `gh`.
       const current = loadRuns().find((r) => r.id === runId);
-      if (current?.pr?.phase === "waiting") settlePr(current, "blocked", withAutoMergeNote(verdict.detail, autoMergeState));
+      // Said as the loop says it over unread output, with the auto-merge it could not turn off or read.
+      const said = unread && snapshot.state === "OPEN"
+        ? autoMergeState?.on === null ? `${REVIEW_OUTPUT_UNREAD} GitHub's auto-merge could not be read: an auto-merge left on would merge it by itself. Check it on GitHub.` : withAutoMergeNote(REVIEW_OUTPUT_UNREAD, autoMergeState)
+        : withAutoMergeNote(verdict.detail, autoMergeState);
+      if (current?.pr?.phase === "waiting") settlePr(current, "blocked", said);
       prWatchers.delete(runId);
       return;
     }
