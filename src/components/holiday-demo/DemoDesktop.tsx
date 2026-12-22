@@ -1,0 +1,104 @@
+"use client";
+
+import { useEffect, useRef, useState, type ComponentType } from "react";
+import { DemoBox, demoBrowser } from "@/lib/chat-demo/backend";
+import { Director } from "@/lib/chat-demo/director";
+import { mockWindowFor } from "@/components/desk-mockup/MockWindow";
+import { setPageReplySource } from "@/lib/chat-reply-suggestions";
+import { resolveChatTheme, useChatTheme, writeChatTheme } from "@/lib/chat-theme";
+import { setMockWindowContent } from "@/lib/desktop-style";
+import { demoScene, type DemoAsk, type DemoDress, type DemoProgress } from "@/lib/holiday-demo/protocol";
+import { FREE, layOut, talker } from "@/lib/holiday-demo/talk";
+import { dispatchOpenChat } from "@/lib/ui-events";
+import { installOneBox } from "./one-box";
+import "@/components/desk-mockup/mockup.css";
+
+interface DemoDesktopProps {
+  ask: DemoAsk;
+  dress: DemoDress;
+  onProgress: (progress: DemoProgress) => void;
+  /** The chat's own appearance menu moved the theme: the desktop goes with it. */
+  onTheme: (theme: DemoDress["theme"]) => void;
+}
+
+let raised: { box: DemoBox; director: Director; tell: { progress: (p: DemoProgress) => void } } | null = null;
+
+/** The pretend box and the scene on it: once per document, before one line of the desktop's code runs. */
+function raise(ask: DemoAsk) {
+  if (raised) return raised;
+  const scene = demoScene(ask.scene) ?? FREE;
+  const locale = scene.locale ?? "en";
+  const box = new DemoBox(scene.harness ?? "openclaw");
+  demoBrowser.microphone = "granted";
+  demoBrowser.autoplay = true;
+  installOneBox(box, locale);
+  document.documentElement.dataset.demoLocale = locale;
+  writeChatTheme(ask.theme);
+  setMockWindowContent(mockWindowFor);
+  setPageReplySource(box.replies);
+  layOut(box);
+  scene.prepare?.(box);
+  const tell = { progress: (progress: DemoProgress) => void progress };
+  const director = new Director(box, scene, (at, label, state) => {
+    document.documentElement.dataset.demoState = state;
+    tell.progress({ at, total: scene.steps.length, label, state });
+  }, talker(locale === "bg" ? "bg" : "en"));
+  (window as unknown as { __demoBox: DemoBox }).__demoBox = box;
+  raised = { box, director, tell };
+  return raised;
+}
+
+const chatIsOpen = () => { const chat = document.querySelector<HTMLElement>('[data-testid="chat-popup"]'); return !!chat && getComputedStyle(chat).opacity !== "0"; };
+
+/** A scene is about the chat, so the desktop opens it, the way another app on it would. */
+async function openChat(): Promise<void> {
+  for (let i = 0; i < 100 && !chatIsOpen(); i++) {
+    if (document.querySelector('[data-testid="desktop-surface"]')) dispatchOpenChat();
+    await new Promise((go) => setTimeout(go, 150));
+  }
+}
+
+/**
+ * The REAL desktop (src/app/page.tsx) with the REAL chat in it, over one
+ * pretend box. The box is up first and the desktop's code is loaded after it.
+ */
+export default function DemoDesktop({ ask, dress, onProgress, onTheme }: DemoDesktopProps) {
+  const [Desktop, setDesktop] = useState<ComponentType | null>(null);
+  const [dressUp, setDressUp] = useState<((dress: DemoDress) => void) | null>(null);
+  const first = useRef(ask);
+  const tell = useRef(onProgress);
+  useEffect(() => { tell.current = onProgress; }, [onProgress]);
+
+  useEffect(() => {
+    let live = true;
+    const { director, tell: teller } = raise(first.current);
+    teller.progress = (progress) => tell.current(progress);
+    void (async () => {
+      const pack = await import("@/components/desk/pack");
+      const apply = ({ look, theme }: DemoDress) => {
+        pack.activateDesktopStyle(look === "current" ? null : { style: look, theme });
+        writeChatTheme(theme);
+      };
+      apply(first.current);
+      const { default: Page } = await import("@/app/page");
+      if (!live) return;
+      setDressUp(() => apply);
+      setDesktop(() => Page);
+      if (first.current.scene) await openChat();
+      if (live) void director.play();
+    })();
+    return () => { live = false; };
+  }, []);
+
+  const { look, theme } = dress;
+  useEffect(() => { dressUp?.({ look, theme }); }, [dressUp, look, theme]);
+  const [chosen] = useChatTheme();
+  const shown = Desktop ? resolveChatTheme(chosen) : null;
+  const wanted = useRef(theme);
+  useEffect(() => { wanted.current = theme; }, [theme]);
+  const report = useRef(onTheme);
+  useEffect(() => { report.current = onTheme; }, [onTheme]);
+  useEffect(() => { if (shown && shown !== wanted.current) report.current(shown); }, [shown]);
+
+  return Desktop ? <Desktop /> : <div style={{ height: "100dvh", background: "#111827" }} />;
+}

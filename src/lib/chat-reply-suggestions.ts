@@ -28,6 +28,11 @@ export interface ReplySuggestionSource {
   subscribe: (listener: (event: ReplySuggestionEvent) => void) => () => void;
 }
 
+let pageSource: ReplySuggestionSource | undefined;
+/** The source the demo page (src/components/holiday-demo) puts behind every chat of the desktop. Never set on a box. */
+export function setPageReplySource(source: ReplySuggestionSource): void { pageSource = source; }
+export function pageReplySource(): ReplySuggestionSource | undefined { return pageSource; }
+
 export const MAX_REPLY_SUGGESTIONS = 3;
 export const MAX_REPLY_LABEL_CHARS = 80;
 export const MAX_REPLY_SEND_CHARS = 1000;

@@ -55,6 +55,7 @@ import { APP_GLYPHS, apps, type AppDef } from "@/lib/desktop-apps";
 import { hiddenAppIdsForHarness, isInstalledAppVisible } from "@/lib/desktop-app-editions";
 import DeskGlyph, { DeskStyleLoader, useDeskMenu } from "@/components/DeskGlyph";
 import { mockWindowContent, useDesktopStylePack } from "@/lib/desktop-style";
+import { pageReplySource } from "@/lib/chat-reply-suggestions";
 import { fetchSessionUser, mayUseOwnerApis, useMayUseOwnerApis, useSettledSessionUser } from "@/lib/use-session-user";
 import { useFollowSessionSwitch } from "@/lib/session-switch";
 import { KIOSK_PAGES_APP_ID, kioskPageTabs, openInKiosk, useKioskTabs } from "@/lib/kiosk-tabs-client";
@@ -843,6 +844,7 @@ const ChatTabWindow = memo(function ChatTabWindow({ entry, chatUser, orgMember, 
       chatUser={chatUser}
       orgMember={orgMember}
       terminal={terminal}
+      replySuggestions={pageReplySource()}
       onOpenSettingsSection={onOpenSettingsSection}
       floatingZIndex={entry.zIndex}
       windowSession={session}
@@ -5033,6 +5035,7 @@ function ChromeDesktopInner() {
           chatUser={chatUser}
           orgMember={orgMember}
           terminal={terminalAvailable}
+          replySuggestions={pageReplySource()}
           onOpenSettingsSection={openSettingsSection}
           onPanelModeChange={handleChatPanelModeChange}
           initialPanelWidth={chatPanelWidth}

@@ -95,7 +95,7 @@ const failing = (question: string, fail: (stage: Director, turn: DemoTurn) => Pr
 const POPUP_ONLY: DemoScene["surfaces"] = ["popup", "phone"];
 
 /** The answer of one page of a book, then the replies it leads to. */
-async function turnPage(s: Director, turn: DemoTurn, book: ReplyBook, page: ReplyPage): Promise<void> {
+export async function turnPage(s: Director, turn: DemoTurn, book: ReplyBook, page: ReplyPage): Promise<void> {
   turn.status("Thinking…");
   await s.sleep(500);
   for (const [name, detail] of page.tools ?? []) await s.tool(turn, name, detail, 700);

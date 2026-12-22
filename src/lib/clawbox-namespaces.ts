@@ -63,6 +63,8 @@ export const CLAWBOX_PAGE_ROOTS = [
   "/chat-demo",
   // The desktop style mockups (TASK-3837), a 404 unless the server was started for them.
   "/desktop-mockups",
+  // Both of the above in one page (TASK-3849), a 404 unless CLAWBOX_HOLIDAY_DEMO=1.
+  "/holiday-demo",
 ] as const;
 
 /**

@@ -208,7 +208,8 @@ export class DemoBox {
   onTurn: ((turn: DemoTurn) => void) | null = null;
   /** Told what the desktop around the chat would do. */
   onHost: ((text: string) => void) | null = null;
-  private socket: DemoSocket | null = null;
+  /** Every chat on the page has a line of its own (a tab in its own window does), and hears every event. */
+  private sockets = new Set<DemoSocket>();
   private canvasStreams = new Set<DemoEventSource>();
 
   constructor(readonly harness: DemoHarness) {
@@ -235,7 +236,7 @@ export class DemoBox {
 
   suggest(suggestions: ReplySuggestion[], key: string = this.mainKey): void { for (const listener of this.replyListeners) listener({ sessionKey: key, suggestions }); }
 
-  event(name: string, payload: unknown): void { this.socket?.deliver({ type: "event", event: name, payload }); }
+  event(name: string, payload: unknown): void { for (const socket of this.sockets) socket.deliver({ type: "event", event: name, payload }); }
 
   /** A line that landed from somewhere else: the phone, Telegram, an automation. */
   arrive(row: Omit<DemoRow, "timestamp">, key: string = this.mainKey): void {
@@ -289,12 +290,13 @@ export class DemoBox {
   }
 
   /** The gateway goes away under an open chat. */
-  drop(code = 1012, reason = "service restart"): void { this.socket?.drop(code, reason); }
+  drop(code = 1012, reason = "service restart"): void { for (const socket of [...this.sockets]) socket.drop(code, reason); }
+  hungUp(socket: DemoSocket): void { this.sockets.delete(socket); }
 
   // ── The gateway's socket ──────────────────────────────────────────────────
 
   attach(socket: DemoSocket): void {
-    this.socket = socket;
+    this.sockets.add(socket);
     if (this.door === "refused") { setTimeout(() => socket.drop(1008, "Unauthorized: too many attempts, try again shortly"), 300); return; }
     if (this.door === "down") { setTimeout(() => socket.drop(1006, ""), 200); return; }
     setTimeout(() => {
@@ -600,7 +602,7 @@ export class DemoSocket {
     const frame = safeParse(raw);
     if (frame.type === "req") void box?.rpc(this, String(frame.id), String(frame.method), (frame.params as Json | undefined) ?? {});
   }
-  drop(code: number, reason: string): void { if (this.readyState === DemoSocket.CLOSED) return; this.readyState = DemoSocket.CLOSED; this.onclose?.(new CloseEvent("close", { code, reason })); }
+  drop(code: number, reason: string): void { if (this.readyState === DemoSocket.CLOSED) return; this.readyState = DemoSocket.CLOSED; box?.hungUp(this); this.onclose?.(new CloseEvent("close", { code, reason })); }
   close(): void { this.drop(1000, ""); }
 }
 

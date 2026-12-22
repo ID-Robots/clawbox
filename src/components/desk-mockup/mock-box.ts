@@ -266,7 +266,7 @@ function mockFileAddresses(): void {
   const sample = (el: Element, value: string) => (!value.startsWith("/setup-api/files/") ? value : el instanceof HTMLImageElement ? PICTURE : page);
   const set = Element.prototype.setAttribute;
   Element.prototype.setAttribute = function (name: string, value: string) {
-    if (name === "src" && this instanceof HTMLMediaElement) return; // an empty player
+    if (name === "src" && this instanceof HTMLMediaElement && String(value).startsWith("/setup-api/files/")) return; // an empty player
     set.call(this, name, name === "src" ? sample(this, String(value)) : value);
   };
   // React sets a picture's address a second time, as a property, once it is on the page.
