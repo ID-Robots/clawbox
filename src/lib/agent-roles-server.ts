@@ -243,8 +243,12 @@ export function roleSoulMarkdown(role: AgentRole, needs: AgentRoleNeeds): string
   return `${lines.join("\n")}\n`;
 }
 
-/** The skills the active runtime has and can run. A listing that fails is none (every skill then reads missing). */
-export async function readPresentSkills(runtime: AgentRoleRuntime): Promise<Set<string>> {
+/**
+ * The skills the active runtime has and can run. A listing that fails is none
+ * (every skill then reads missing) — or, `strict` (an install), throws: a role
+ * is never written with no skills because the listing failed.
+ */
+export async function readPresentSkills(runtime: AgentRoleRuntime, strict = false): Promise<Set<string>> {
   try {
     if (runtime === "openclaw") {
       const { listSkills } = await import("@/lib/openclaw-skill-info");
@@ -259,6 +263,7 @@ export async function readPresentSkills(runtime: AgentRoleRuntime): Promise<Set<
     }
     return names;
   } catch (err) {
+    if (strict) throw err;
     console.error(`[agent-roles] could not list the ${runtime} skills; every skill reads missing:`, err instanceof Error ? err.message : err);
     return new Set();
   }
@@ -326,10 +331,10 @@ export async function readConnectedConnections(runtime: AgentRoleRuntime, ids: I
   return new Set(wanted.filter((_, i) => answers[i]));
 }
 
-/** A role's needs on `runtime`, read from the box now, and the skills its agent is given. */
+/** A role's needs on `runtime`, read from the box now, and the skills its agent is given; throws when the skills could not be listed. */
 export async function readRoleState(role: AgentRole, runtime: AgentRoleRuntime): Promise<{ needs: AgentRoleNeeds; skills: string[] }> {
   const [present, connected] = await Promise.all([
-    readPresentSkills(runtime),
+    readPresentSkills(runtime, true),
     readConnectedConnections(runtime, role.connections.map((c) => c.id)),
   ]);
   return { needs: computeRoleNeeds(role, runtime, present, connected), skills: presentRoleSkills(role, runtime, present) };

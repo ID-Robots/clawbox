@@ -22,6 +22,7 @@ const box = vi.hoisted(() => ({
   emailConfigured: true,
   harnessFails: false,
   reads: 0,
+  skillsFail: false,
 }));
 const installOpenclaw = vi.hoisted(() => vi.fn());
 const uninstallOpenclaw = vi.hoisted(() => vi.fn());
@@ -53,10 +54,13 @@ vi.mock("@/lib/openclaw-config", () => ({
 }));
 vi.mock("@/lib/hermes-env", () => ({ hermesHome: () => box.hermesHome }));
 vi.mock("@/lib/openclaw-skill-info", () => ({
-  listSkills: async () => [
-    { name: "summarize", eligible: true },
-    { name: "himalaya", eligible: false },
-  ],
+  listSkills: async () => {
+    if (box.skillsFail) throw new Error("openclaw skills list timed out");
+    return [
+      { name: "summarize", eligible: true },
+      { name: "himalaya", eligible: false },
+    ];
+  },
 }));
 const HERMES_SKILLS = [
   { id: "himalaya", name: "himalaya", enabled: true, incompatible: false },
@@ -64,7 +68,10 @@ const HERMES_SKILLS = [
 ];
 const hermesSkills = vi.hoisted(() => ({ rows: null as Array<Record<string, unknown>> | null }));
 vi.mock("@/lib/hermes-skills-server", () => ({
-  enumerateInstalledSkills: async () => hermesSkills.rows ?? HERMES_SKILLS,
+  enumerateInstalledSkills: async () => {
+    if (box.skillsFail) throw new Error("the skills folder could not be read");
+    return hermesSkills.rows ?? HERMES_SKILLS;
+  },
 }));
 vi.mock("@/lib/email-config", () => ({ getEmailCredentials: async () => (box.emailConfigured ? { address: "a@b.c" } : null) }));
 vi.mock("@/lib/agent-roles-openclaw", () => ({ installRoleOnOpenclaw: installOpenclaw, uninstallRoleFromOpenclaw: uninstallOpenclaw }));
@@ -119,6 +126,7 @@ beforeEach(() => {
   box.emailConfigured = true;
   box.harnessFails = false;
   box.reads = 0;
+  box.skillsFail = false;
   hermesSkills.rows = null;
   for (const m of [installOpenclaw, uninstallOpenclaw, installHermes, uninstallHermes]) m.mockReset();
   installOpenclaw.mockResolvedValue({ agentId: "clawbox-role-customer-support" });
@@ -236,6 +244,18 @@ describe.each(["openclaw", "hermes"] as const)("install and uninstall on %s", (r
     expect(res.status).toBe(500);
     expect(await res.json()).toMatchObject({ ok: false, code: "install_failed", retryable: true });
     expect(box.store.agent_roles).toBeUndefined();
+  });
+
+  it("installs nothing and says it can be retried when the skills cannot be listed", async () => {
+    box.skillsFail = true;
+    const res = await install({ id: "customer-support" });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ ok: false, code: "install_failed", retryable: true });
+    expect(installer()).not.toHaveBeenCalled();
+    expect(box.store.agent_roles).toBeUndefined();
+    // The store's list still answers, every skill missing.
+    const listed = await (await GET(req("/setup-api/agent-roles"))).json();
+    expect(listed.roles[0].needs.skills.every((skill: { present: boolean }) => !skill.present)).toBe(true);
   });
 
   it("keeps the record when the removal fails, so it can be retried", async () => {
