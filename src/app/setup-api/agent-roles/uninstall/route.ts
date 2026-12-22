@@ -86,8 +86,8 @@ export async function POST(req: Request) {
         return roleFailure(503, "runtime_unavailable", "The assistant is not installed on this ClawBox yet.", true);
       }
       if (err instanceof Error && err.name === "RoleNotLiveError") {
-        // Withdrawn from the roster, but the restart that applies it did not come back: the files are kept.
-        return roleFailure(503, "not_live", "The role is withdrawn, but the assistant did not confirm the restart that applies it yet, so its files were kept. Try again in a minute: the assistant is restarted again.", true);
+        // Withdrawn, but the restart that applies it did not come back: the removal is not finished.
+        return roleFailure(503, "not_live", "The role is withdrawn, but the assistant did not confirm the restart that applies it yet, so the removal is not finished. Try again in a minute: the assistant is restarted again.", true);
       }
       return roleFailure(500, "uninstall_failed", "The role could not be removed. Try again in a moment.", true);
     }

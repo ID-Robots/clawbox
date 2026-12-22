@@ -352,6 +352,23 @@ describe("uninstallRoleFromHermes", () => {
     expect(bounceDashboard).not.toHaveBeenCalled();
   });
 
+  it.skipIf(!fs.existsSync("/proc/self/fd")).each(["failed", "pending", "in_flight"])("is not finished while the restart is not confirmed (%s): the marker stays, and asked again it finishes", async (outcome) => {
+    await installRoleOnHermes(role(), NEEDS, [], root);
+    fs.writeFileSync(path.join(home(), "state.db"), "");
+    const fd = fs.openSync(path.join(home(), "state.db"), "r");
+    dashboardMainPid.mockResolvedValue({ read: true, pid: process.pid });
+    bounceDashboard.mockReset().mockResolvedValueOnce(outcome).mockResolvedValue("restarted");
+    try {
+      await expect(uninstallRoleFromHermes("inbox-triage", root)).rejects.toMatchObject({ name: "RoleNotLiveError" });
+      expect(fs.readdirSync(home())).toEqual([ROLE_MARKER_FILE]);
+      expect(await uninstallRoleFromHermes("inbox-triage", root)).toBe(true);
+    } finally {
+      fs.closeSync(fd);
+    }
+    expect(bounceDashboard).toHaveBeenCalledTimes(2);
+    expect(fs.existsSync(home())).toBe(false);
+  });
+
   it("does not restart the dashboard when it holds nothing of the role, or there is none", async () => {
     await installRoleOnHermes(role(), NEEDS, [], root);
     dashboardMainPid.mockResolvedValue({ read: true, pid: process.pid });

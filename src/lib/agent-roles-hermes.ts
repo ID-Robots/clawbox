@@ -392,10 +392,18 @@ export async function uninstallRoleFromHermes(id: string, root: string = hermesH
   return true;
 }
 
-/** Restart the dashboard (the shared bounce) when it held a file in the profile whose files are gone now. */
+/**
+ * Restart the dashboard (the shared bounce) when it held a file in the profile
+ * whose files are gone now. The bounce never throws, so its answer is read: one
+ * that is not confirmed is `RoleNotLiveError`, as on OpenClaw. The role stays
+ * recorded as being removed, and asked again the removal looks at the dashboard anew.
+ */
 async function letGoOfProfile(profile: string, held: boolean): Promise<void> {
   if (!held) return;
   const { bounceHermesDashboardShared } = await import("@/lib/hermes-bounce-claim");
   const outcome = await bounceHermesDashboardShared(`agent role ${profile} uninstalled while the dashboard held its files`);
-  console.log(`[agent-roles] restarted the Hermes dashboard to let go of ${profile}: ${outcome}`);
+  if (outcome !== "restarted") {
+    throw Object.assign(new Error(`${profile} is not removed yet: the Hermes dashboard held its files and did not confirm the restart (${outcome}).`), { name: "RoleNotLiveError" });
+  }
+  console.log(`[agent-roles] restarted the Hermes dashboard to let go of ${profile}`);
 }
