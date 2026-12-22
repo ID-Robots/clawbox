@@ -557,7 +557,7 @@ describe("the env block on the machine", () => {
     fs.mkdirSync(path.join(ws, "repo"), { recursive: true });
     fs.mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
     fs.writeFileSync(path.join(home, ".local", "bin", "claude"), "#!/bin/sh\nprintf '[%s][%s]' \"$DEPLOY_KEY\" \"$PLAIN\"\n", { mode: 0o755 });
-    const pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\\nEXAMPLE\r\nONLY-not-a-key\n-----END OPENSSH PRIVATE KEY-----\n";
+    const pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\\nEXAMPLE\r\nONLY-not-a-key\n-----END OPENSSH PRIVATE KEY-----\n"; // public-hygiene: allow a made-up PEM shape with line ends, not a key
     const block = remote.envBlock(remote.remoteRunEnv({ credential: { kind: "api_key", secret: "sk-ant-api03-EXAMPLE-ONLY-0123456789" }, model: "claude-sonnet-5-5", effort: "high", pass: { DEPLOY_KEY: pem, PLAIN: "a\\nb c" } }));
     // A single-line value goes as it always did.
     expect(block).toContain("PLAIN=a\\nb c\n");
