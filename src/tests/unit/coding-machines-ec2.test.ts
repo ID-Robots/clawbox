@@ -944,6 +944,29 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(rows.map((r) => r.holder).sort()).toEqual([during, before].sort());
   });
 
+  it.skipIf(process.getuid?.() === 0)("never brings back a hold cleared while the kept-work list could not be read, once it can be: the other holds stay", async () => {
+    const cleared = "coding-team:team-abcdefgh-t9-9";
+    const other = "coding-team:team-abcdefgh-t1-1";
+    for (const holder of [cleared, other]) {
+      expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
+      expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+      await ec2.ec2Release(MACHINE, holder);
+    }
+    const file = path.join(root, "data", ec2.KEPT_WORK_FILE_NAME);
+    fs.chmodSync(file, 0o000);
+    try {
+      await restart();
+      // Its work came home while the list could not be read: the hold is cleared.
+      expect(ec2.ec2KeepWork(MACHINE.id, cleared, false)).toBe(false);
+      await ec2.sweepEc2Machines();
+    } finally {
+      fs.chmodSync(file, 0o600);
+    }
+    // Readable again: the next sweep reads it and writes it without the cleared hold.
+    await ec2.sweepEc2Machines();
+    expect((JSON.parse(fs.readFileSync(file, "utf8")).kept as { holder: string }[]).map((r) => r.holder)).toEqual([other]);
+  });
+
   it("forgets kept work on an instance AWS no longer lists, so its holder is not refused for good", async () => {
     const holder = "coding-team:team-abcdefgh-t1-1";
     await ec2.ec2Acquire(MACHINE, holder);

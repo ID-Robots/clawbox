@@ -144,6 +144,8 @@ interface Ec2State {
   keptRead: boolean;
   /** KEPT_PATH is there but could not be read: never written over, and every instance is treated as keeping work (stopped, never terminated, at its lifetime's end). */
   keptUnreadable: boolean;
+  /** Holders whose hold was cleared while KEPT_PATH could not be read: the file's rows for them are not brought back (readKeptWork). */
+  keptCleared: Set<string>;
   /** The last write of KEPT_PATH failed: written again by every sweep until it is (sweepEc2Machines), so a restart finds what memory holds. */
   keptUnsaved: boolean;
 }
@@ -158,6 +160,7 @@ const st = processStore<Ec2State>("coding-machines-ec2", () => ({
   kept: new Map(),
   keptRead: false,
   keptUnreadable: false,
+  keptCleared: new Set(),
   keptUnsaved: false,
 }));
 
@@ -192,9 +195,10 @@ function readKeptWork(): void {
       const r = row as { holder?: unknown; machineId?: unknown; instanceId?: unknown };
       if (typeof r.holder !== "string" || !HOLDER_TEXT_RE.test(r.holder) || typeof r.machineId !== "string" || !MACHINE_ID_RE.test(r.machineId)) continue;
       if (typeof r.instanceId !== "string" || !INSTANCE_ID_RE.test(r.instanceId)) continue;
-      if (!st.kept.has(r.holder)) st.kept.set(r.holder, { machineId: r.machineId, instanceId: r.instanceId });
+      if (!st.kept.has(r.holder) && !st.keptCleared.has(r.holder)) st.kept.set(r.holder, { machineId: r.machineId, instanceId: r.instanceId });
     }
     st.keptUnreadable = false;
+    st.keptCleared.clear();
   } catch (err) {
     if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
       st.keptUnreadable = false;
@@ -1240,6 +1244,8 @@ export function ec2KeepWork(machineId: string, holder: string, keep: boolean): b
   const held = st.held.get(machineId);
   const kept = keptWork();
   if (!keep || !held || held.holder !== holder) {
+    // Cleared while the list cannot be read: its row there must not come back once it can.
+    if (st.keptUnreadable) st.keptCleared.add(holder);
     if (kept.delete(holder)) saveKeptWork();
     return false;
   }
