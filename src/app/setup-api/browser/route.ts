@@ -8,12 +8,29 @@ import { promisify } from "util";
 import { describePortOwner, findPlaywrightChromium, portOwnerPid, probeCdp } from "@/lib/cdp-probe";
 import net from "net";
 import fs from "fs";
+import os from "os";
 import { fileURLToPath, pathToFileURL } from "url";
 import { activeRunDirectory, activeRunId, getRun, getRealBrowser } from "@/lib/coding-agent";
 import type { BrowserKind } from "@/lib/browser-sessions";
-import { closeSession, dropSession, getSession, openSession, sessionCount, sweepIdle, touchSession } from "@/lib/browser-sessions";
+import {
+  acquireRunBrowser,
+  closeRunBrowser,
+  closeRunBrowserIfIdle,
+  closeSession,
+  dropSession,
+  forgetRunBrowser,
+  getSession,
+  makeRunBrowserProfileDir,
+  openSession,
+  removeRunBrowserProfileDir,
+  RunEndedError,
+  sessionCount,
+  sweepIdle,
+  touchSession,
+  type RunBrowser,
+} from "@/lib/browser-sessions";
 import { getBrowserStartUrl, writeBrowserLaunchEnv } from "@/lib/browser-setup";
-import { cdpEndpoint, readDesktopBrowserConfig, type DesktopBrowserConfig } from "@/lib/desktop-browser-config";
+import { cdpEndpoint, parseBrowserEnv, readDesktopBrowserConfig, type DesktopBrowserConfig } from "@/lib/desktop-browser-config";
 import { findBrowserOnPortPids, findClawboxBrowserPids } from "@/lib/process-match";
 import { isInside } from "@/lib/file-guard";
 import { isPrivateIp, lookupWithTimeout } from "@/lib/private-address";
@@ -540,6 +557,86 @@ async function acquireBrowser(): Promise<{ browser: import("playwright").Browser
   return { browser: await getOwnBrowser(), kind: "headless" };
 }
 
+/** A run's own browser: the process, and the way to open one more page in it. */
+interface RunBrowserHandle extends RunBrowser {
+  context: import("playwright").BrowserContext;
+  newPage(): Promise<import("playwright").Page>;
+}
+
+/**
+ * The display and X authority the window on the box's screen uses: the same
+ * answer scripts/launch-browser.sh gives — the state file the VNC unit writes
+ * outranks the environment, and :99 is the default.
+ */
+function screenEnv(): Record<string, string> {
+  let file: Record<string, string> = {};
+  try {
+    file = parseBrowserEnv(fs.readFileSync(path.join(os.homedir(), ".cache", "clawbox", "vnc-display.env"), "utf-8"));
+  } catch { /* no state file yet: the environment, then :99 */ }
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  env.DISPLAY = file.CLAWBOX_VNC_DISPLAY || process.env.CLAWBOX_VNC_DISPLAY || ":99";
+  const auth = file.CLAWBOX_VNC_XAUTHORITY || process.env.CLAWBOX_VNC_XAUTHORITY;
+  if (auth) env.XAUTHORITY = auth;
+  env.DBUS_SESSION_BUS_ADDRESS = "disabled:";
+  return env;
+}
+
+/**
+ * Start a browser process for one run, on an empty temporary profile. The
+ * owner's switch decides what it is, as it does for the shared browser: ON a
+ * visible window on the box's screen (the owner's configured browser, else the
+ * full Chromium), OFF the headless one. Playwright talks to it over a pipe, so
+ * no port is taken, and the pipe closing is what ends it if the server dies.
+ */
+async function startRunBrowser(runId: string): Promise<RunBrowserHandle> {
+  const pw = await getPlaywright();
+  const visible = await getRealBrowser();
+  const executablePath = visible
+    ? (await readDesktopBrowserConfig()).executable ?? findPlaywrightChromium(undefined, { preferHeadless: false })
+    : findPlaywrightChromium();
+  if (!executablePath) {
+    throw new BrowserUnavailableError("chromium_not_installed", "Chromium is not installed on this box, so there is no browser to verify anything in.");
+  }
+  const profileDir = await makeRunBrowserProfileDir();
+  let context: import("playwright").BrowserContext;
+  try {
+    context = await pw.chromium.launchPersistentContext(profileDir, {
+      headless: !visible,
+      executablePath,
+      args: chromiumSandboxArgs(),
+      // A window fills what it is given, as the desktop browser's tabs do.
+      ...(visible ? { viewport: null, env: screenEnv() } : {}),
+    });
+  } catch (err) {
+    await removeRunBrowserProfileDir(profileDir);
+    throw err;
+  }
+  // The blank page the browser opens with is the run's first page.
+  let spare: import("playwright").Page | undefined = context.pages()[0];
+  const handle: RunBrowserHandle = {
+    kind: visible ? "desktop" : "headless",
+    context,
+    pageCount: () => context.pages().length,
+    newPage: async () => {
+      const page = spare && !spare.isClosed() ? spare : await context.newPage();
+      spare = undefined;
+      return page;
+    },
+    close: async () => {
+      await context.close().catch(() => {});
+      await removeRunBrowserProfileDir(profileDir);
+    },
+  };
+  // The window closed by hand, or the process died: nothing is left to close.
+  context.on("close", () => {
+    forgetRunBrowser(runId, handle);
+    void removeRunBrowserProfileDir(profileDir);
+  });
+  console.log(`[Browser] a run's own ${visible ? "visible" : "headless"} browser started`);
+  return handle;
+}
+
 interface DownloadablePage {
   on?: (event: "download", handler: (d: { suggestedFilename(): string; saveAs(path: string): Promise<void> }) => void) => void;
 }
@@ -592,8 +689,19 @@ export async function POST(req: Request) {
     }
 
     if (action === "launch") {
-      const { browser, kind } = await acquireBrowser();
-      const context = browser.contexts()[0] ?? await browser.newContext();
+      // A launch that names its run gets a browser of that run only; over the
+      // cap, or when it cannot start, it is the shared browser as before. One
+      // that names none — the assistant, the owner — is always the shared one.
+      const runBrowser = requestedRunId ? await acquireRunBrowser(requestedRunId, () => startRunBrowser(requestedRunId)) : null;
+      // The run may have settled while its browser was starting up, after the
+      // runner's own close found nothing to close yet.
+      if (runBrowser && !liveBrowserRun(requestedRunId!)) {
+        await closeRunBrowser(requestedRunId!);
+        return NextResponse.json({ error: "Coding run is not active" }, { status: 400 });
+      }
+      const shared = runBrowser ? null : await acquireBrowser();
+      const kind: BrowserKind = runBrowser?.kind ?? shared!.kind;
+      const context = runBrowser?.context ?? shared!.browser.contexts()[0] ?? await shared!.browser.newContext();
       if (!context) {
         throw new Error("Desktop Chromium did not expose a browser context");
       }
@@ -612,7 +720,7 @@ export async function POST(req: Request) {
       // that. Our own headless browser has no owner to step on, and reusing
       // its one page keeps it from collecting blank tabs.
       const ownPage = Boolean(runId) || kind === "desktop";
-      const page = ownPage ? await context.newPage() : (context.pages().at(-1) ?? await context.newPage());
+      const page = runBrowser ? await runBrowser.newPage() : ownPage ? await context.newPage() : (context.pages().at(-1) ?? await context.newPage());
       await installNavGuard(page as unknown as GuardablePage, runId);
       installDownloadCapture(page as unknown as DownloadablePage, runId);
       await page.bringToFront().catch(() => {});
@@ -624,6 +732,7 @@ export async function POST(req: Request) {
           // A page opened for this run and never registered is a tab nothing
           // would ever close — the sweep only knows sessions.
           if (ownPage) await page.close().catch(() => {});
+          if (runBrowser) await closeRunBrowserIfIdle(requestedRunId!);
           return NextResponse.json({ error: nav.error }, { status: 400 });
         }
         await page.goto(nav.url, { waitUntil: "domcontentloaded", timeout: 15000 }).catch(() => {});
@@ -631,7 +740,7 @@ export async function POST(req: Request) {
 
       // `requestedRunId`, not `runId`: a launch tagged with the active run
       // because it named none is not the run's own — see BrowserSession.
-      const id = openSession(page, runId, kind, requestedRunId ?? null);
+      const id = openSession(page, runId, kind, requestedRunId ?? null, Boolean(runBrowser));
 
       await frontSessionTab(page, id, kind);
       const screenshot = await page.screenshot({ type: "png", timeout: SCREENSHOT_TIMEOUT_MS }).catch(() => null);
@@ -836,6 +945,10 @@ export async function POST(req: Request) {
     // can fix, and the code is the one every other surface already words.
     if (err instanceof BrowserUnavailableError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: 400 });
+    }
+    // The run ended while its browser was starting; the browser is already closed.
+    if (err instanceof RunEndedError) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
     }
     // Gone, not failed: the caller's next step is a new tab, not a retry.
     if (err instanceof BrowserTabClosedError) {

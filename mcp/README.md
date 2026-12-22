@@ -773,6 +773,17 @@ an HTML file from the run's working folder (`CLAWBOX_RUN_DIR`): the ONLY
 `file://` the browser route accepts, and only while that run is the active
 one, realpath-checked on both sides.
 
+A run has a browser of its own (TASK-3884): a launch carrying its `codingRunId`
+starts a separate browser process on an empty temporary profile, so the run has
+none of the box browser's sign-ins, cookies or tabs and never shares its window
+or focus with the owner or another run. The real-browser switch keeps its meaning:
+on, it is a visible window on the box's own screen (`browser: "desktop"`); off,
+headless (`"headless"`). It is closed, and its profile folder removed, when the
+run settles, is stopped or paused, or closes its last page. How many run browsers
+may be open at once follows the box's memory (one on an 8 GB board, up to six);
+over that, or if it cannot start, the run uses the shared browser as before. A
+launch without `codingRunId` — the assistant's own browser tools — is unchanged.
+
 A run's captures come only from the tab the run itself opened. With no live
 session `browser_view_local` launches straight into a new tab at the file;
 otherwise it navigates the run's own tab. A reply for any page but the

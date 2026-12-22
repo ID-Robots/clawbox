@@ -1,0 +1,227 @@
+/**
+ * POST /setup-api/browser — a launch that names its run gets a browser process
+ * of that run only, on an empty temporary profile, closed when the run ends.
+ * One that names none is the shared browser as before.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "fs";
+import os from "os";
+
+const RUN = "run-aaaaaaaa";
+const OTHER_RUN = "run-bbbbbbbb";
+const THIRD_RUN = "run-cccccccc";
+const GIB = 2 ** 30;
+
+const mocks = vi.hoisted(() => {
+  const makePage = () => ({
+    goto: vi.fn(async () => undefined),
+    route: vi.fn(async () => undefined),
+    url: vi.fn(() => "about:blank"),
+    title: vi.fn(async () => "title"),
+    screenshot: vi.fn(async () => Buffer.from("png")),
+    bringToFront: vi.fn(async () => undefined),
+    isClosed: vi.fn(() => false),
+    evaluate: vi.fn(async () => false),
+    close: vi.fn(async () => undefined),
+  });
+  /** One launched browser: its pages, and whether it was closed. */
+  const makeContext = (profileDir: string) => {
+    const pages = [makePage()];
+    const context = {
+      profileDir,
+      pages: vi.fn(() => pages.filter((p) => !p.isClosed())),
+      newPage: vi.fn(async () => {
+        const page = makePage();
+        pages.push(page);
+        return page;
+      }),
+      on: vi.fn(),
+      close: vi.fn(async () => undefined),
+    };
+    return context;
+  };
+  const sharedPage = makePage();
+  return {
+    makeContext,
+    makePage,
+    launched: [] as Array<ReturnType<typeof makeContext> & { options: Record<string, unknown> }>,
+    gate: null as null | Promise<void>,
+    failLaunch: false,
+    realBrowser: true,
+    sharedPage,
+    sharedContext: { pages: vi.fn(() => [sharedPage]), newPage: vi.fn(async () => sharedPage) },
+    launchPersistentContext: vi.fn(),
+    connectOverCDP: vi.fn(),
+    getRun: vi.fn(),
+    activeRunId: vi.fn<() => string | null>(() => null),
+  };
+});
+
+vi.mock("@/lib/coding-local-preview", () => ({ ownsLocalPreview: async () => true }));
+vi.mock("@/lib/coding-agent", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-agent")>()),
+  getRun: mocks.getRun,
+  activeRunId: mocks.activeRunId,
+  activeRunDirectory: () => null,
+  getRealBrowser: async () => mocks.realBrowser,
+}));
+vi.mock("@/lib/vision-describe", () => ({ describeImage: async () => ({ text: "", error: null }) }));
+vi.mock("@/lib/cdp-probe", () => ({
+  probeCdp: async () => "ours",
+  describePortOwner: async () => "",
+  portOwnerPid: async () => null,
+  findPlaywrightChromium: (_root?: string, opts?: { preferHeadless?: boolean }) =>
+    opts?.preferHeadless === false ? "/fake/full-chromium" : "/fake/headless-shell",
+}));
+vi.mock("child_process", () => ({
+  execFile: vi.fn((_f: unknown, _a: unknown, _o: unknown, cb?: (err: null, out: string, errOut: string) => void) => cb?.(null, "", "")),
+}));
+vi.mock("playwright", () => ({
+  chromium: { launchPersistentContext: mocks.launchPersistentContext, connectOverCDP: mocks.connectOverCDP },
+}));
+
+let POST: (req: Request) => Promise<Response>;
+let sessions: typeof import("@/lib/browser-sessions");
+
+async function call(body: Record<string, unknown>) {
+  const res = await POST(new Request("http://localhost/setup-api/browser", { method: "POST", body: JSON.stringify(body) }));
+  return { status: res.status, body: await res.json() };
+}
+
+beforeEach(async () => {
+  vi.resetModules();
+  vi.clearAllMocks();
+  mocks.launched.length = 0;
+  mocks.gate = null;
+  mocks.failLaunch = false;
+  mocks.realBrowser = true;
+  vi.spyOn(os, "totalmem").mockReturnValue(32 * GIB);
+  mocks.launchPersistentContext.mockImplementation(async (profileDir: string, options: Record<string, unknown>) => {
+    if (mocks.gate) await mocks.gate;
+    if (mocks.failLaunch) throw new Error("no display");
+    const context = Object.assign(mocks.makeContext(profileDir), { options });
+    mocks.launched.push(context);
+    return context;
+  });
+  mocks.connectOverCDP.mockImplementation(async () => ({
+    contexts: () => [mocks.sharedContext],
+    isConnected: () => true,
+    on: vi.fn(),
+  }));
+  mocks.getRun.mockImplementation((id: string) =>
+    [RUN, OTHER_RUN, THIRD_RUN].includes(id) ? { id, status: "running", directory: os.tmpdir() } : null,
+  );
+  mocks.activeRunId.mockReturnValue(RUN);
+  POST = (await import("@/app/setup-api/browser/route")).POST;
+  sessions = await import("@/lib/browser-sessions");
+});
+
+afterEach(async () => {
+  for (const run of [RUN, OTHER_RUN, THIRD_RUN]) await sessions.closeSessionsForRun(run);
+  vi.restoreAllMocks();
+});
+
+describe("a run's own browser", () => {
+  it("gives two runs two browsers on empty temporary profiles, and one run one", async () => {
+    const a1 = await call({ action: "launch", codingRunId: RUN });
+    const a2 = await call({ action: "launch", codingRunId: RUN });
+    const b = await call({ action: "launch", codingRunId: OTHER_RUN });
+    expect([a1.status, a2.status, b.status]).toEqual([200, 200, 200]);
+    expect(mocks.launchPersistentContext).toHaveBeenCalledTimes(2);
+    const [first, second] = mocks.launched;
+    expect(first.profileDir).not.toBe(second.profileDir);
+    expect(first.profileDir.startsWith(os.tmpdir())).toBe(true);
+    expect(fs.readdirSync(first.profileDir)).toEqual([]);
+    // The first page of a browser is the run's first tab; the second launch opens one more.
+    expect(first.newPage).toHaveBeenCalledTimes(1);
+    expect(mocks.connectOverCDP).not.toHaveBeenCalled();
+    expect(a1.body.browser).toBe("desktop");
+  });
+
+  it("starts one browser when two first launches of a run race", async () => {
+    let release!: () => void;
+    mocks.gate = new Promise<void>((resolve) => { release = resolve; });
+    const both = Promise.all([call({ action: "launch", codingRunId: RUN }), call({ action: "launch", codingRunId: RUN })]);
+    await vi.waitFor(() => expect(mocks.launchPersistentContext).toHaveBeenCalled());
+    release();
+    const results = await both;
+    expect(results.map((r) => r.status)).toEqual([200, 200]);
+    expect(mocks.launchPersistentContext).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a launch without codingRunId on the shared browser, also while a run is live", async () => {
+    const res = await call({ action: "launch" });
+    expect(res.status).toBe(200);
+    expect(mocks.launchPersistentContext).not.toHaveBeenCalled();
+    expect(mocks.connectOverCDP).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the browser and removes its profile when the run settles", async () => {
+    await call({ action: "launch", codingRunId: RUN });
+    const [ctx] = mocks.launched;
+    expect(fs.existsSync(ctx.profileDir)).toBe(true);
+    await sessions.closeSessionsForRun(RUN);
+    expect(ctx.close).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(ctx.profileDir)).toBe(false);
+  });
+
+  it("closes a browser that was still starting when the run settled", async () => {
+    let release!: () => void;
+    mocks.gate = new Promise<void>((resolve) => { release = resolve; });
+    const launching = call({ action: "launch", codingRunId: RUN });
+    await vi.waitFor(() => expect(mocks.launchPersistentContext).toHaveBeenCalled());
+    await sessions.closeSessionsForRun(RUN);
+    release();
+    const res = await launching;
+    expect(res.status).toBe(400);
+    expect(mocks.launched[0].close).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(mocks.launched[0].profileDir)).toBe(false);
+  });
+
+  it("closes the browser with the run's last session, not before", async () => {
+    const one = await call({ action: "launch", codingRunId: RUN });
+    const two = await call({ action: "launch", codingRunId: RUN });
+    const [ctx] = mocks.launched;
+    const pages = [...ctx.pages()];
+    await call({ action: "close", sessionId: one.body.sessionId, codingRunId: RUN });
+    expect(ctx.close).not.toHaveBeenCalled();
+    pages[0].isClosed.mockReturnValue(true);
+    pages[1].isClosed.mockReturnValue(true);
+    await call({ action: "close", sessionId: two.body.sessionId, codingRunId: RUN });
+    expect(ctx.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to the shared browser over the memory cap, and still works", async () => {
+    vi.mocked(os.totalmem).mockReturnValue(7.4 * GIB);
+    expect(sessions.runBrowserCap(7.4 * GIB)).toBe(1);
+    expect(sessions.runBrowserCap(32 * GIB)).toBe(6);
+    const first = await call({ action: "launch", codingRunId: RUN });
+    const second = await call({ action: "launch", codingRunId: OTHER_RUN });
+    expect([first.status, second.status]).toEqual([200, 200]);
+    expect(mocks.launchPersistentContext).toHaveBeenCalledTimes(1);
+    expect(mocks.connectOverCDP).toHaveBeenCalledTimes(1);
+    // The second run's page drives fine: its own session, 403 for the other run.
+    const shot = await call({ action: "screenshot", sessionId: second.body.sessionId, codingRunId: OTHER_RUN });
+    expect(shot.status).toBe(200);
+    const foreign = await call({ action: "screenshot", sessionId: second.body.sessionId, codingRunId: RUN });
+    expect(foreign.status).toBe(403);
+  });
+
+  it("falls back to the shared browser when its own cannot start", async () => {
+    mocks.failLaunch = true;
+    const res = await call({ action: "launch", codingRunId: RUN });
+    expect(res.status).toBe(200);
+    expect(mocks.connectOverCDP).toHaveBeenCalledTimes(1);
+  });
+
+  it("is a visible window on the box's screen when the switch is on, headless when off", async () => {
+    await call({ action: "launch", codingRunId: RUN });
+    expect(mocks.launched[0].options).toMatchObject({ headless: false, executablePath: "/fake/full-chromium" });
+    expect((mocks.launched[0].options.env as Record<string, string>).DISPLAY).toMatch(/^:\d+$/);
+
+    mocks.realBrowser = false;
+    const off = await call({ action: "launch", codingRunId: OTHER_RUN });
+    expect(mocks.launched[1].options).toMatchObject({ headless: true, executablePath: "/fake/headless-shell" });
+    expect(off.body.browser).toBe("headless");
+  });
+});

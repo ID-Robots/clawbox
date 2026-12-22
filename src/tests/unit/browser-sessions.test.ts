@@ -119,3 +119,22 @@ describe("browser sessions", () => {
     expect(sessionCount()).toBe(1);
   });
 });
+
+describe("run browser profile folders", () => {
+  it("removes the folders a dead server left and keeps a live server's", async () => {
+    const fs = await import("fs");
+    const os = await import("os");
+    const path = await import("path");
+    const { sweepStaleRunBrowserProfiles } = await import("@/lib/browser-sessions");
+    const dead = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-run-browser-2147483646-"));
+    const live = fs.mkdtempSync(path.join(os.tmpdir(), `clawbox-run-browser-${process.pid}-`));
+    try {
+      expect(sweepStaleRunBrowserProfiles()).toBeGreaterThanOrEqual(1);
+      expect(fs.existsSync(dead)).toBe(false);
+      expect(fs.existsSync(live)).toBe(true);
+    } finally {
+      fs.rmSync(dead, { recursive: true, force: true });
+      fs.rmSync(live, { recursive: true, force: true });
+    }
+  });
+});
