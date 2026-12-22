@@ -1898,6 +1898,7 @@ const table: Record<string, string> = {
   "codingAgent.machines.failure.lowDisk": "ディスクの空き容量が足りません",
   "codingAgent.machines.failure.missingTools": "接続できますが、次がありません: {tools}",
   "codingAgent.machines.failure.noKey": "秘密鍵が保存されていません",
+  "codingAgent.machines.failure.noProc": "/proc がありません。コーディング実行には /proc のある Linux マシンが必要です",
   "codingAgent.machines.failure.timeout": "時間内に応答しませんでした",
   "codingAgent.machines.failure.unreachable": "SSH の応答がありません",
   "codingAgent.machines.full": "このボックスで管理できるマシンは最大 {max} 台です。",

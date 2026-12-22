@@ -123,12 +123,13 @@ let privateKey: string;
 let scanned: string[] = [];
 
 /** The remote facts the probe script reports. */
-let remote = { claude: "2.1.0 (Claude Code)" as string | null, installWorks: true, disk: "52428800" };
+let remote = { claude: "2.1.0 (Claude Code)" as string | null, installWorks: true, disk: "52428800", proc: true };
 
 function probeOutput(): string {
   return [
     "Welcome to the machine",
     "CBM:reach",
+    ...(remote.proc ? ["CBM:proc"] : []),
     `CBM:disk ${remote.disk}`,
     "CBM:git git version 2.43.0",
     "CBM:node v22.11.0",
@@ -166,7 +167,7 @@ beforeEach(async () => {
   rsaBlob = Buffer.concat([sshString(Buffer.from("ssh-rsa")), sshString(crypto.randomBytes(64))]).toString("base64");
   privateKey = privateKeyText();
   scanned = [`${HOST} ssh-rsa ${rsaBlob}`, `${HOST} ssh-ed25519 ${hostBlob}`];
-  remote = { claude: "2.1.0 (Claude Code)", installWorks: true, disk: "52428800" };
+  remote = { claude: "2.1.0 (Claude Code)", installWorks: true, disk: "52428800", proc: true };
   proc.calls = [];
   proc.answer = defaultAnswer;
   vi.resetModules();
@@ -345,7 +346,7 @@ describe("the machine test", () => {
   });
 
   it("reports an installer that failed", async () => {
-    remote = { claude: null, installWorks: false, disk: "52428800" };
+    remote = { claude: null, installWorks: false, disk: "52428800", proc: true };
     await addHost();
     const outcome = await lib.testMachine("build-pc");
     expect(outcome.test).toMatchObject({ ok: false, reachable: true, installedClaude: false, failure: "install_failed" });
@@ -437,6 +438,22 @@ describe("the machine test", () => {
     } finally {
       fs.chmodSync(path.join(root, "data"), 0o700);
     }
+  });
+
+  it("refuses a host without /proc: never ready, nothing installed there", async () => {
+    remote.claude = null;
+    remote.proc = false;
+    const view = await addHost();
+    const outcome = await lib.testMachine("build-pc");
+    expect(outcome.test).toMatchObject({ ok: false, reachable: true, installedClaude: false, failure: "no_proc" });
+    expect(outcome.message).toBe('"build-pc" is reachable but has no /proc: coding runs need a Linux machine with /proc.');
+    expect(proc.calls.filter((c) => c.bin === "ssh")).toHaveLength(1);
+    expect((await lib.machineViews())[0]).toMatchObject({ id: view.id, healthy: false });
+    // The probe as a Linux host runs it, here: /proc is there and said.
+    const probe = proc.calls.find((c) => c.bin === "ssh" && c.argv[c.argv.length - 1].includes("CBM:reach"))!;
+    const script = probe.argv[probe.argv.length - 1].replace(/^bash -lc /, "bash --noprofile --norc -c ");
+    const { spawnSync } = await vi.importActual<typeof import("child_process")>("child_process");
+    expect(spawnSync("bash", ["--noprofile", "--norc", "-c", script], { env: { NODE_ENV: "test", PATH: "/usr/bin:/bin", HOME: root }, encoding: "utf8" }).stdout).toContain("CBM:proc");
   });
 
   it("fails, never ready, when the free disk space could not be measured", async () => {

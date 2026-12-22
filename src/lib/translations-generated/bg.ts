@@ -1898,6 +1898,7 @@ const table: Record<string, string> = {
   "codingAgent.machines.failure.lowDisk": "твърде малко свободно място на диска",
   "codingAgent.machines.failure.missingTools": "достъпна е, но липсва: {tools}",
   "codingAgent.machines.failure.noKey": "за нея няма запазен частен ключ",
+  "codingAgent.machines.failure.noProc": "няма /proc: кодовите задачи изискват Linux машина с /proc",
   "codingAgent.machines.failure.timeout": "не отговори навреме",
   "codingAgent.machines.failure.unreachable": "няма отговор по SSH",
   "codingAgent.machines.full": "Тази кутия пази най-много {max} машини.",

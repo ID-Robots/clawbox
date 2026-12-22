@@ -2267,6 +2267,7 @@ export const it: Record<string, string> = {
   "codingAgent.machines.failure.lowDisk": "troppo poco spazio libero su disco",
   "codingAgent.machines.failure.installFailed": "Claude Code manca e il suo programma di installazione non è riuscito",
   "codingAgent.machines.failure.ec2NotReady": "le macchine EC2 non possono ancora lavorare su questa ClawBox",
+  "codingAgent.machines.failure.noProc": "non ha /proc: le esecuzioni di codice richiedono una macchina Linux con /proc",
   "codingAgent.machines.failure.failed": "la prova non si è conclusa",
   "codingAgent.machines.testReadyEc2": "Pronta: le sue chiavi AWS funzionano e le impostazioni di avvio superano una prova a vuoto. Non è stato avviato nulla.",
   "codingAgent.machines.failure.ec2Auth": "AWS ha rifiutato le sue chiavi, oppure non possono avviare istanze nella sua regione",

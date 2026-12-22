@@ -62,6 +62,7 @@ const FAILURE_KEY: Record<MachineTestFailure, string> = {
   low_disk: "codingAgent.machines.failure.lowDisk",
   install_failed: "codingAgent.machines.failure.installFailed",
   ec2_not_ready: "codingAgent.machines.failure.ec2NotReady",
+  no_proc: "codingAgent.machines.failure.noProc",
   failed: "codingAgent.machines.failure.failed",
 };
 

@@ -2256,6 +2256,7 @@ export const ja: Record<string, string> = {
   "codingAgent.machines.failure.lowDisk": "ディスクの空き容量が足りません",
   "codingAgent.machines.failure.installFailed": "Claude Code がなく、インストーラーも失敗しました",
   "codingAgent.machines.failure.ec2NotReady": "この ClawBox ではまだ EC2 マシンで実行できません",
+  "codingAgent.machines.failure.noProc": "/proc がありません。コーディング実行には /proc のある Linux マシンが必要です",
   "codingAgent.machines.failure.failed": "テストが完了しませんでした",
   "codingAgent.machines.testReadyEc2": "準備完了: AWS キーが有効で、起動設定はドライランに合格しました。何も起動していません。",
   "codingAgent.machines.failure.ec2Auth": "AWS がキーを拒否したか、そのリージョンでインスタンスを起動する権限がありません",

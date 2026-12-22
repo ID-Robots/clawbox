@@ -1898,6 +1898,7 @@ const table: Record<string, string> = {
   "codingAgent.machines.failure.lowDisk": "可用磁盘空间太少",
   "codingAgent.machines.failure.missingTools": "可以连接，但缺少：{tools}",
   "codingAgent.machines.failure.noKey": "没有为它保存私钥",
+  "codingAgent.machines.failure.noProc": "它没有 /proc：编码运行需要带有 /proc 的 Linux 机器",
   "codingAgent.machines.failure.timeout": "未能及时响应",
   "codingAgent.machines.failure.unreachable": "没有 SSH 响应",
   "codingAgent.machines.full": "本设备最多保存 {max} 台机器。",

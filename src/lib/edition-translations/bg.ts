@@ -2242,6 +2242,7 @@ export const bg: Record<string, string> = {
   "codingAgent.machines.failure.lowDisk": "твърде малко свободно място на диска",
   "codingAgent.machines.failure.installFailed": "Claude Code липсва и инсталаторът му не успя",
   "codingAgent.machines.failure.ec2NotReady": "EC2 машините все още не могат да работят на тази ClawBox",
+  "codingAgent.machines.failure.noProc": "няма /proc: кодовите задачи изискват Linux машина с /proc",
   "codingAgent.machines.failure.failed": "тестът не завърши",
   "codingAgent.machines.testReadyEc2": "Готова: AWS ключовете ѝ работят и настройките ѝ за стартиране минават пробно пускане. Нищо не е стартирано.",
   "codingAgent.machines.failure.ec2Auth": "AWS отказа ключовете ѝ или те нямат право да стартират инстанции в нейния регион",

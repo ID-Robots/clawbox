@@ -1355,6 +1355,7 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.machines.failure.lowDisk": "too little free disk space",
   "codingAgent.machines.failure.installFailed": "Claude Code is missing and its installer failed",
   "codingAgent.machines.failure.ec2NotReady": "EC2 machines cannot run on this ClawBox yet",
+  "codingAgent.machines.failure.noProc": "it has no /proc: coding runs need a Linux machine with /proc",
   "codingAgent.machines.failure.failed": "the test did not complete",
   // An EC2 machine's test checks its AWS keys and dry-runs its launch settings
   // (coding-machines-ec2.ts ec2Test): no SSH session, so its own words.

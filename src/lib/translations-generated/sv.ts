@@ -1898,6 +1898,7 @@ const table: Record<string, string> = {
   "codingAgent.machines.failure.lowDisk": "för lite ledigt diskutrymme",
   "codingAgent.machines.failure.missingTools": "nåbar, men saknar: {tools}",
   "codingAgent.machines.failure.noKey": "ingen privat nyckel är sparad för den",
+  "codingAgent.machines.failure.noProc": "den saknar /proc: kodkörningar kräver en Linux-maskin med /proc",
   "codingAgent.machines.failure.timeout": "den svarade inte i tid",
   "codingAgent.machines.failure.unreachable": "inget SSH-svar",
   "codingAgent.machines.full": "Den här boxen håller högst {max} maskiner.",

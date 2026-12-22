@@ -2264,6 +2264,7 @@ export const zh: Record<string, string> = {
   "codingAgent.machines.failure.lowDisk": "可用磁盘空间太少",
   "codingAgent.machines.failure.installFailed": "缺少 Claude Code，且其安装程序失败",
   "codingAgent.machines.failure.ec2NotReady": "这台 ClawBox 暂时还不能在 EC2 机器上运行",
+  "codingAgent.machines.failure.noProc": "它没有 /proc：编码运行需要带有 /proc 的 Linux 机器",
   "codingAgent.machines.failure.failed": "测试没有完成",
   "codingAgent.machines.testReadyEc2": "已就绪：它的 AWS 密钥有效，启动设置通过了试运行。没有启动任何实例。",
   "codingAgent.machines.failure.ec2Auth": "AWS 拒绝了它的密钥，或这些密钥无权在其区域启动实例",

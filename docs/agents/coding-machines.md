@@ -18,7 +18,7 @@ Routes (`src/app/setup-api/coding-agent/machines/`): `GET` the list and the budg
 
 ## Machine kinds
 
-- **ssh** — a host the owner already has: `name`, `host`, `port` (22), `user`, a private key (no passphrase, at most 8,000 characters) and the pinned host key. Costs nothing; no ledger entry.
+- **ssh** — a host the owner already has: `name`, `host`, `port` (22), `user`, a private key (no passphrase, at most 8,000 characters) and the pinned host key. Linux only (with `/proc`): a run's processes there are told and ended through it, so the test fails a host without it as `no_proc`. Costs nothing; no ledger entry.
 - **ec2** — instances started when a task needs one: `region`, 1–8 `instanceTypes` (tried in order at launch), `ami` or `launchTemplate`, optional `subnetId` / `securityGroupId`, `volumeGb` (8–2,000, default 30), `idleMinutes` (5–1,440, default 20), `ttlHours` (1–72, default 8), `user` (default `ubuntu`: the image's cloud-init default user — `ubuntu`, `ec2-user`, … — the only user the login key is installed for) and the owner's long-term AWS access key pair (`AKIA…`; a temporary `ASIA…` key is refused, as it needs a session token a machine does not keep). The image must already carry cloud-init, git, node and Claude Code (`claude` on the PATH or in `~/.local/bin`): the EC2 test is a dry run and never logs in, so nothing installs Claude Code on an instance, and a run on one without it is a lost machine (below).
 
 A name is 1–32 lowercase letters, digits and dashes, unique, never `local`, `auto` or anything that reads as a machine id (`m-` + 8). Placement names machines; the store keys them by id.

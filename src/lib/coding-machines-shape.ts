@@ -60,6 +60,7 @@ export const MACHINE_TEST_FAILURES = [
   "low_disk",
   "install_failed",
   "ec2_not_ready",
+  "no_proc",
   "failed",
 ] as const;
 export type MachineTestFailure = (typeof MACHINE_TEST_FAILURES)[number];

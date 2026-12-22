@@ -1898,6 +1898,7 @@ const table: Record<string, string> = {
   "codingAgent.machines.failure.lowDisk": "zu wenig freier Speicherplatz",
   "codingAgent.machines.failure.missingTools": "erreichbar, aber es fehlt: {tools}",
   "codingAgent.machines.failure.noKey": "für sie ist kein privater Schlüssel gespeichert",
+  "codingAgent.machines.failure.noProc": "es gibt kein /proc: Coding-Läufe brauchen eine Linux-Maschine mit /proc",
   "codingAgent.machines.failure.timeout": "sie hat nicht rechtzeitig geantwortet",
   "codingAgent.machines.failure.unreachable": "keine SSH-Antwort",
   "codingAgent.machines.full": "Diese Box verwaltet höchstens {max} Maschinen.",

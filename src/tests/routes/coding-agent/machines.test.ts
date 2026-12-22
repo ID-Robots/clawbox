@@ -102,7 +102,7 @@ beforeEach(async () => {
   privateKey = crypto.generateKeyPairSync("ed25519").privateKey.export({ format: "pem", type: "pkcs8" }).toString();
   proc.calls = [];
   proc.scan = `${HOST} ssh-ed25519 ${blob}\n`;
-  proc.probe = ["CBM:reach", "CBM:disk 10485760", "CBM:git git version 2.43.0", "CBM:node v22.11.0", "CBM:claude 2.1.0 (Claude Code)", "CBM:end"].join("\n");
+  proc.probe = ["CBM:reach", "CBM:proc", "CBM:disk 10485760", "CBM:git git version 2.43.0", "CBM:node v22.11.0", "CBM:claude 2.1.0 (Claude Code)", "CBM:end"].join("\n");
   vi.resetModules();
   (await import("@/lib/project-secrets"))._resetSecretKeyCacheForTests();
   routes = {

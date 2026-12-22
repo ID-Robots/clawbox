@@ -2252,6 +2252,7 @@ export const sv: Record<string, string> = {
   "codingAgent.machines.failure.lowDisk": "för lite ledigt diskutrymme",
   "codingAgent.machines.failure.installFailed": "Claude Code saknas och installationsprogrammet misslyckades",
   "codingAgent.machines.failure.ec2NotReady": "EC2-maskiner kan inte köra på denna ClawBox ännu",
+  "codingAgent.machines.failure.noProc": "den saknar /proc: kodkörningar kräver en Linux-maskin med /proc",
   "codingAgent.machines.failure.failed": "testet slutfördes inte",
   "codingAgent.machines.testReadyEc2": "Klar: dess AWS-nycklar fungerar och startinställningarna klarar en testkörning. Inget startades.",
   "codingAgent.machines.failure.ec2Auth": "AWS avvisade dess nycklar, eller så får de inte starta instanser i dess region",

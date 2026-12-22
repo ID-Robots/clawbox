@@ -844,6 +844,8 @@ const CLAUDE_FIRST_PATH = "PATH=\"$HOME/.local/bin:$PATH\"; export PATH";
 
 const PROBE_SCRIPT = [
   "echo 'CBM:reach'",
+  // A run's processes are told and ended through /proc (coding-machines-remote.ts STOP_RUN): no /proc, no runs there.
+  "if [ -d /proc/self ]; then echo 'CBM:proc'; fi",
   CLAUDE_FIRST_PATH,
   "d=$(df -Pk \"$HOME\" 2>/dev/null | tail -n 1 | awk '{print $4}')",
   "echo \"CBM:disk ${d:-}\"",
@@ -890,7 +892,7 @@ interface Facts {
   claude: string | null;
 }
 
-type ProbeOutcome = { ok: true; facts: Facts } | { ok: false; failure: MachineTestFailure };
+type ProbeOutcome = { ok: true; facts: Facts; proc: boolean } | { ok: false; failure: MachineTestFailure };
 
 async function readFacts(target: SshTarget): Promise<ProbeOutcome> {
   let result: RunResult;
@@ -911,6 +913,7 @@ async function readFacts(target: SshTarget): Promise<ProbeOutcome> {
   const kb = Number.parseInt(said.get("disk") ?? "", 10);
   return {
     ok: true,
+    proc: said.has("proc"),
     facts: {
       diskFreeMb: Number.isFinite(kb) && kb >= 0 ? Math.floor(kb / 1024) : null,
       git: said.has("git") ? cleanVersionText(said.get("git")) ?? "installed" : null,
@@ -928,6 +931,8 @@ async function testSshMachine(machine: SshMachine): Promise<MachineTest> {
   const target = sshTargetOf(machine);
   const first = await readFacts(target);
   if (!first.ok) return failedTest(first.failure);
+  // No /proc (a BSD or macOS host): a Pause could not end the run's harness there, nor the sweep its leftovers.
+  if (!first.proc) return { ...failedTest("no_proc"), reachable: true };
   let facts = first.facts;
   let installedClaude = false;
   if (!facts.claude) {
@@ -988,6 +993,8 @@ export function machineTestMessage(machine: Machine, test: MachineTest): string 
       return `"${machine.name}" has only ${gb(test.diskFreeMb ?? 0)} GB free in its home folder; a coding run needs at least ${gb(MIN_FREE_DISK_MB)} GB.`;
     case "ec2_not_ready":
       return `EC2 machines cannot run yet on this ClawBox; "${machine.name}" is saved.`;
+    case "no_proc":
+      return `"${machine.name}" is reachable but has no /proc: coding runs need a Linux machine with /proc.`;
     case "failed":
       if (test.reachable && test.diskFreeMb === null) {
         return `"${machine.name}" is reachable, but the free disk space in its home folder could not be measured; a coding run needs at least ${gb(MIN_FREE_DISK_MB)} GB.`;

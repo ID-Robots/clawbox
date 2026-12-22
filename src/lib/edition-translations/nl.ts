@@ -2256,6 +2256,7 @@ export const nl: Record<string, string> = {
   "codingAgent.machines.failure.lowDisk": "te weinig vrije schijfruimte",
   "codingAgent.machines.failure.installFailed": "Claude Code ontbreekt en het installatieprogramma is mislukt",
   "codingAgent.machines.failure.ec2NotReady": "EC2-machines kunnen nog niet draaien op deze ClawBox",
+  "codingAgent.machines.failure.noProc": "er is geen /proc: codeerruns hebben een Linux-machine met /proc nodig",
   "codingAgent.machines.failure.failed": "de test is niet afgerond",
   "codingAgent.machines.testReadyEc2": "Klaar: de AWS-sleutels werken en de startinstellingen doorstaan een proefrun. Er is niets gestart.",
   "codingAgent.machines.failure.ec2Auth": "AWS weigerde de sleutels, of ze mogen in die regio geen instances starten",

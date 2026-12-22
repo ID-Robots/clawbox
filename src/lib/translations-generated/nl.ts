@@ -1898,6 +1898,7 @@ const table: Record<string, string> = {
   "codingAgent.machines.failure.lowDisk": "te weinig vrije schijfruimte",
   "codingAgent.machines.failure.missingTools": "bereikbaar, maar ontbreekt: {tools}",
   "codingAgent.machines.failure.noKey": "er is geen privésleutel voor opgeslagen",
+  "codingAgent.machines.failure.noProc": "er is geen /proc: codeerruns hebben een Linux-machine met /proc nodig",
   "codingAgent.machines.failure.timeout": "hij antwoordde niet op tijd",
   "codingAgent.machines.failure.unreachable": "geen SSH-antwoord",
   "codingAgent.machines.full": "Deze box bewaart maximaal {max} machines.",
