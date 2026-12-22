@@ -155,10 +155,12 @@ describe("who may call", () => {
     expect(proc.calls).toEqual([]);
     expect(fs.existsSync(path.join(session.root, "data", "coding-machines.json"))).toBe(false);
     // The owner adds it; the agent may still list, test and remove it.
-    expect((await routes.main.POST(request("POST", "", owner(), { kind: "ssh", name: "build-pc", host: HOST, port: 22, user: "dev", privateKey, hostKey: fingerprint }))).status).toBe(200);
+    const added = await routes.main.POST(request("POST", "", owner(), { kind: "ssh", name: "build-pc", host: HOST, port: 22, user: "dev", privateKey, hostKey: fingerprint }));
+    expect(added.status).toBe(200);
+    const { id } = ((await added.json()) as { machine: { id: string } }).machine;
     expect(((await (await routes.main.GET(request("GET", "", agent()))).json()) as { machines: unknown[] }).machines).toHaveLength(1);
     expect((await routes.test.POST(request("POST", "/test", agent(), { id: "build-pc" }))).status).toBe(200);
-    expect((await routes.main.DELETE(request("DELETE", "?id=build-pc", agent()))).status).toBe(200);
+    expect((await routes.main.DELETE(request("DELETE", `?id=${id}`, agent()))).status).toBe(200);
   });
 
   it("refuses no credential, a wrong bearer and another site's page", async () => {
@@ -199,7 +201,7 @@ describe("probe, add, list, test, remove", () => {
     expect(tested.body.machine).toMatchObject({ healthy: true });
     expect(tested.body.message).toMatch(/ready/);
 
-    const removed = await read(await routes.main.DELETE(request("DELETE", "?id=build-pc", agent())));
+    const removed = await read(await routes.main.DELETE(request("DELETE", `?id=${(added.body.machine as { id: string }).id}`, agent())));
     expect(removed).toMatchObject({ status: 200, body: { removed: { name: "build-pc" } } });
 
     for (const text of answers) {
@@ -239,6 +241,19 @@ describe("Remote machines off (the owner's switch)", () => {
 });
 
 describe("refusals", () => {
+  it("removes a machine by its id only: a name is refused 400 and removes nothing, so a repeated DELETE never takes a same-name machine added since", async () => {
+    const added = await routes.main.POST(request("POST", "", owner(), { kind: "ssh", name: "build-pc", host: HOST, port: 22, user: "dev", privateKey, hostKey: fingerprint }));
+    const { id } = ((await added.json()) as { machine: { id: string } }).machine;
+    for (const auth of [owner(), agent()]) {
+      const byName = await routes.main.DELETE(request("DELETE", "?id=build-pc", auth));
+      expect(byName.status).toBe(400);
+      expect(await byName.json()).toMatchObject({ kind: "invalid", field: "id" });
+    }
+    const listed = await (await routes.main.GET(request("GET", "", owner()))).json() as { machines: { id: string }[] };
+    expect(listed.machines.map((m) => m.id)).toEqual([id]);
+    expect((await routes.main.DELETE(request("DELETE", `?id=${id}`, owner()))).status).toBe(200);
+  });
+
   it("are { error, kind } and save nothing", async () => {
     const badKind = await routes.main.POST(request("POST", "", owner(), { kind: "vm", name: "x" }));
     expect(badKind.status).toBe(400);
@@ -256,7 +271,7 @@ describe("refusals", () => {
     expect(JSON.parse(refusal)).toMatchObject({ kind: "host_key_mismatch" });
     expect(refusal).not.toContain(keyBody());
 
-    const missing = await routes.main.DELETE(request("DELETE", "?id=nothing-here", owner()));
+    const missing = await routes.main.DELETE(request("DELETE", "?id=m-zzzzzzzz", owner()));
     expect(missing.status).toBe(404);
     expect(await missing.json()).toMatchObject({ kind: "not_found" });
 

@@ -1,6 +1,7 @@
 import { addEc2Machine, addSshMachine, machineViews, removeMachine } from "@/lib/coding-machines";
 import { cloudBudgetStatus } from "@/lib/coding-machines-budget";
 import { admitMachines, machineAnswer, machineBody, machineFailure, machineRefusal } from "@/lib/coding-machines-route";
+import { MACHINE_ID_RE } from "@/lib/coding-machines-shape";
 import { personSession } from "@/lib/owner-session";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +20,9 @@ export const dynamic = "force-dynamic";
  *        subnetId?, securityGroupId?, volumeGb?, idleMinutes?, ttlHours?, user?,
  *        accessKeyId, secretAccessKey }
  *        → { machine: MachineView }.
- * DELETE ?id=<id or name> → { removed: { id, name } }; 409 `busy` while a run holds it.
+ * DELETE ?id=<id> → { removed: { id, name } }; 409 `busy` while a run holds it.
+ *        The id only, never a name: a name resolved on each request would let a
+ *        repeated DELETE remove a same-name machine added after the first.
  *
  * WHO: the owner's browser session or the MCP bearer (`admitMachines`); a POST
  * (adding a machine) is the owner's session alone, the agent gets 403
@@ -70,7 +73,7 @@ export async function DELETE(request: Request) {
   const refused = await admitMachines(request);
   if (refused) return refused;
   const id = new URL(request.url).searchParams.get("id");
-  if (!id) return machineRefusal("Name the machine to remove (?id=).", "invalid", 400, { field: "id" });
+  if (!id || !MACHINE_ID_RE.test(id)) return machineRefusal("Name the machine to remove by its id (?id=m-…), as the list shows it.", "invalid", 400, { field: "id" });
   try {
     const removed = await removeMachine(id);
     return machineAnswer({ removed: { id: removed.id, name: removed.name } });
