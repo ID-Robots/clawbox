@@ -1700,6 +1700,16 @@ describe("signOutOfProvider — Hermes", () => {
     expect(readAuth().providers).not.toHaveProperty("anthropic");
   });
 
+  it("OpenAI on a dual box running Hermes: the OpenClaw ChatGPT sign-in's share decision is left untouched", async () => {
+    box.edition = "dual";
+    const auth = readAuth();
+    auth.credential_pool.openai = [{ id: "o1p2q3", label: "api-key-1", source: "manual", access_token: "sk-hermes-openai-placeholder-0123" }];
+    writeAuth(auth);
+    expect(await signOutOfProvider("openai")).toMatchObject({ ok: true });
+    expect(removed()).toEqual(["auth remove openai o1p2q3"]);
+    expect(codingOpenAI.setSharedChatGPT).not.toHaveBeenCalled();
+  });
+
   it("Google Gemini, by Hermes' own slug", async () => {
     expect(await signOutOfProvider("gemini")).toMatchObject({ ok: true });
     expect(removed()).toEqual(["auth remove gemini g1h2i3"]);
