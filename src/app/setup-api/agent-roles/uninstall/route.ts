@@ -18,7 +18,8 @@ import {
  * from the ACTIVE runtime and nothing else (TASK-3711): `{ ok, id, removed:
  * true }`. A role whose file is gone can still be removed while it is
  * recorded. The owner's own browser only. A Hermes profile whose marker does
- * not name the role is left, recorded: 409 `profile_conflict`.
+ * not name the role is left, recorded: 409 `profile_conflict`. A record that
+ * changed while the request waited for the lock is left: 409 `role_changed`.
  */
 export async function POST(req: Request) {
   const refused = await roleOwnerRefusal(req, true);
@@ -27,16 +28,18 @@ export async function POST(req: Request) {
   if (!id) return roleFailure(400, "invalid_role_id", "That is not an agent role id.", false);
 
   let runtime: AgentRoleRuntime;
+  let installedAt: number;
   try {
     const { getActiveHarness } = await import("@/lib/harness");
     const active = await getActiveHarness();
-    if (!(await readInstalledRoles())[id]?.[active]) {
+    const record = (await readInstalledRoles())[id]?.[active];
+    if (!record) {
       if (!(await findAgentRole(id))) return roleFailure(404, "unknown_role", "There is no agent role with that id on this ClawBox.", false);
       return roleFailure(409, "not_installed", "That agent role is not installed.", false);
     }
     const available = await availableRoleRuntime(active);
     if (!available) return roleFailure(503, "runtime_unavailable", "The assistant is not installed on this ClawBox yet.", true);
-    runtime = available;
+    [runtime, installedAt] = [available, record.installedAt];
   } catch (err) {
     console.error(`[agent-roles] could not uninstall ${id}:`, err instanceof Error ? err.message : err);
     return roleFailure(500, "uninstall_failed", "The role could not be removed. Try again in a moment.", true);
@@ -44,6 +47,11 @@ export async function POST(req: Request) {
 
   return withRoleLock(async () => {
     try {
+      // Read again under the lock: a removal and a new install that finished
+      // while this request waited made another install, which is not removed.
+      if ((await readInstalledRoles())[id]?.[runtime]?.installedAt !== installedAt) {
+        return roleFailure(409, "role_changed", "The role was removed or installed again in the meantime, so nothing was removed. Look at the store again.", false);
+      }
       if (runtime === "openclaw") {
         const { uninstallRoleFromOpenclaw } = await import("@/lib/agent-roles-openclaw");
         await uninstallRoleFromOpenclaw(id);

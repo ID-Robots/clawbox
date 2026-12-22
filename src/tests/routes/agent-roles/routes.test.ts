@@ -21,6 +21,7 @@ const box = vi.hoisted(() => ({
   hermesHome: "",
   emailConfigured: true,
   harnessFails: false,
+  reads: 0,
 }));
 const installOpenclaw = vi.hoisted(() => vi.fn());
 const uninstallOpenclaw = vi.hoisted(() => vi.fn());
@@ -28,7 +29,10 @@ const installHermes = vi.hoisted(() => vi.fn());
 const uninstallHermes = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/config-store", () => ({
-  get: async (key: string) => structuredClone(box.store[key]),
+  get: async (key: string) => {
+    box.reads += 1;
+    return structuredClone(box.store[key]);
+  },
   set: async (key: string, value: unknown) => {
     box.store[key] = structuredClone(value);
   },
@@ -67,6 +71,7 @@ vi.mock("@/lib/agent-roles-hermes", () => ({ installRoleOnHermes: installHermes,
 import { GET } from "@/app/setup-api/agent-roles/route";
 import { POST as INSTALL } from "@/app/setup-api/agent-roles/install/route";
 import { POST as UNINSTALL } from "@/app/setup-api/agent-roles/uninstall/route";
+import { withRoleLock } from "@/lib/agent-roles-server";
 
 const ROLE = {
   id: "customer-support",
@@ -111,6 +116,7 @@ beforeEach(() => {
   box.openclawAbsent = false;
   box.emailConfigured = true;
   box.harnessFails = false;
+  box.reads = 0;
   for (const m of [installOpenclaw, uninstallOpenclaw, installHermes, uninstallHermes]) m.mockReset();
   installOpenclaw.mockResolvedValue({ agentId: "clawbox-role-customer-support" });
   installHermes.mockResolvedValue({ profile: "clawbox-role-customer-support", home: "/h" });
@@ -226,6 +232,27 @@ describe.each(["openclaw", "hermes"] as const)("install and uninstall on %s", (r
     expect(res.status).toBe(500);
     expect(await res.json()).toMatchObject({ ok: false, code: "uninstall_failed", retryable: true });
     expect(box.store.agent_roles).toMatchObject({ "customer-support": { [runtime]: { runtime } } });
+  });
+
+  it("removes nothing when the role was removed and installed again while the request waited for the lock", async () => {
+    await install({ id: "customer-support" });
+    const checked = (box.store.agent_roles as Record<string, Record<string, { installedAt: number }>>)["customer-support"][runtime];
+    let release = () => {};
+    const held = withRoleLock(() => new Promise<void>((resolve) => { release = resolve; }));
+    const readsBefore = box.reads;
+    const pending = uninstall({ id: "customer-support" });
+    // The request has read the record it checks, and waits for the lock.
+    await vi.waitFor(() => expect(box.reads).toBeGreaterThan(readsBefore));
+    // Meanwhile another removal and a new install of the same role finish.
+    const replacement = { ...checked, installedAt: checked.installedAt + 1000 };
+    box.store.agent_roles = { "customer-support": { [runtime]: replacement } };
+    release();
+    await held;
+    const res = await pending;
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ ok: false, code: "role_changed", retryable: false });
+    expect(remover()).not.toHaveBeenCalled();
+    expect(box.store.agent_roles).toEqual({ "customer-support": { [runtime]: replacement } });
   });
 });
 
