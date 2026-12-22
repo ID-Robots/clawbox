@@ -1822,10 +1822,12 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
   const live = beginLiveTurn(sessionKey, { turnId });
   // An agent role's hold is the live turn's from here: given back when the turn
   // ends, which for a streamed or settled turn is after this handler returns.
-  roleTurn.byLiveTurn = true;
-  live.attach((frame) => {
-    if (frame === null) roleTurn.release();
-  });
+  if (role) {
+    roleTurn.byLiveTurn = true;
+    live.attach((frame) => {
+      if (frame === null) roleTurn.release();
+    });
+  }
   let handedOff = false;
   try {
     // ── A slash command ─────────────────────────────────────────────────────
