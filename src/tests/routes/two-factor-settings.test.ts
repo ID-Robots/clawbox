@@ -100,8 +100,10 @@ describe("/setup-api/system/two-factor", () => {
     expect(uri).toContain(`secret=${secret}`);
     expect(fs.existsSync(FILE)).toBe(false);
 
+    vi.mocked(recordFailure).mockClear();
     const bad = await route.POST(req("POST", { action: "enable", code: "12345" }));
     expect(bad.status).toBe(400);
+    expect(recordFailure).toHaveBeenCalledWith("user:clawbox", { maxLockMs: 300000 });
     expect(fs.existsSync(FILE)).toBe(false);
 
     const on = await route.POST(req("POST", { action: "enable", code: totp(base32Decode(secret), Date.now()) }));
@@ -142,7 +144,9 @@ describe("/setup-api/system/two-factor", () => {
     const badCode = await route.POST(req("POST", { action: "disable", password: "right", code: "zzzzz-zzzzz" }));
     expect(badCode.status).toBe(400);
     expect((await badCode.json()).code).toBe("bad_code");
-    expect(recordFailure).toHaveBeenCalledTimes(2); // the one bucket (no CF header), twice
+    // global and the owner's user: bucket (no CF header here), twice
+    expect(recordFailure).toHaveBeenCalledTimes(4);
+    expect(recordFailure).toHaveBeenCalledWith("user:clawbox", { maxLockMs: 300000 });
     expect(recordSuccess).not.toHaveBeenCalled();
     expect(fs.existsSync(FILE)).toBe(true);
 
@@ -151,6 +155,16 @@ describe("/setup-api/system/two-factor", () => {
     expect(recordSuccess).toHaveBeenCalledWith("global");
     expect(fs.existsSync(FILE)).toBe(false);
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ event: "two_factor", detail: expect.objectContaining({ on: false }) }), expect.anything());
+  });
+
+  it("stays off when the other sessions could not be ended", async () => {
+    const { secret } = await (await route.POST(req("POST", { action: "begin", password: "right" }))).json();
+    vi.mocked(bumpSessionGeneration).mockRejectedValue(new Error("config.json is read-only"));
+    const res = await route.POST(req("POST", { action: "enable", code: totp(base32Decode(secret), Date.now()) }));
+    expect(res.status).toBe(500);
+    expect((await res.json()).code).toBe("sessions_not_ended");
+    expect(fs.existsSync(FILE)).toBe(false);
+    expect(res.headers.get("set-cookie")).toBeNull();
   });
 
   it("names the on-box command when the state cannot be read", async () => {

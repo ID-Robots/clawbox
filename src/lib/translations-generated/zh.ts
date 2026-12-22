@@ -3240,6 +3240,7 @@ const table: Record<string, string> = {
   "login.subtitle": "请输入密码以继续",
   "login.tooManyAttempts": "失败次数过多，请几分钟后再试。",
   "login.twoFactorUnreadable": "两步登录已开启，但无法读取其设置，因此这台设备不允许仅凭密码登录。请在设备本机（SSH 或本地控制台）上运行：{command}",
+  "login.twoFactorWriteFailed": "设备无法记录该验证码。请稍后重试。",
   "login.username": "用户名",
   "login.usernamePlaceholder": "用户名（所有者请留空）",
   "mascot.menuHide": "隐藏吉祥物",

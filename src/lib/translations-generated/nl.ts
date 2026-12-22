@@ -3240,6 +3240,7 @@ const table: Record<string, string> = {
   "login.subtitle": "Voer je wachtwoord in om door te gaan",
   "login.tooManyAttempts": "Te veel mislukte pogingen. Probeer het over een paar minuten opnieuw.",
   "login.twoFactorUnreadable": "Inloggen in twee stappen staat aan, maar de instellingen ervan zijn niet leesbaar, dus deze box laat niemand inloggen met alleen het wachtwoord. Voer op de box zelf (SSH of een lokale console) uit: {command}",
+  "login.twoFactorWriteFailed": "De box kon de code niet vastleggen. Probeer het zo meteen opnieuw.",
   "login.username": "Gebruikersnaam",
   "login.usernamePlaceholder": "Gebruikersnaam (leeg laten voor de eigenaar)",
   "mascot.menuHide": "Mascotte verbergen",

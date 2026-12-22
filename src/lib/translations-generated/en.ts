@@ -3240,6 +3240,7 @@ const table: Record<string, string> = {
   "login.subtitle": "Enter your password to continue",
   "login.tooManyAttempts": "Too many failed attempts. Try again in a few minutes.",
   "login.twoFactorUnreadable": "Two-factor sign-in is on, but its settings cannot be read, so this box does not sign in with the password alone. On the box itself (SSH or a local console), run: {command}",
+  "login.twoFactorWriteFailed": "The box could not record the code. Try again in a moment.",
   "login.username": "Username",
   "login.usernamePlaceholder": "Username (leave empty for the owner)",
   "mascot.menuHide": "Hide mascot",

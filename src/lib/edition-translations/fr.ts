@@ -2025,6 +2025,7 @@ export const fr: Record<string, string> = {
   "login.codePlaceholder": "Code à 6 chiffres ou code de récupération",
   "login.incorrectCode": "Code incorrect ou déjà utilisé",
   "login.twoFactorUnreadable": "La connexion à deux facteurs est activée, mais ses réglages sont illisibles : cette box ne connecte donc personne avec le mot de passe seul. Sur la box elle-même (SSH ou console locale), exécutez : {command}",
+  "login.twoFactorWriteFailed": "La box n’a pas pu enregistrer le code. Réessayez dans un instant.",
   "tray.signedInAs": "Connecté en tant que",
   "tray.signedInAsName": "Connecté en tant que {name}",
   "tray.switchUser": "Changer d’utilisateur",

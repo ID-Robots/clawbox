@@ -2011,6 +2011,7 @@ export const bg: Record<string, string> = {
   "login.codePlaceholder": "6-цифрен код или код за възстановяване",
   "login.incorrectCode": "Грешен или вече използван код",
   "login.twoFactorUnreadable": "Двуфакторното влизане е включено, но настройките му не могат да бъдат прочетени, затова това устройство не допуска влизане само с парола. На самото устройство (SSH или локална конзола) изпълнете: {command}",
+  "login.twoFactorWriteFailed": "Устройството не можа да запише кода. Опитайте отново след малко.",
   "tray.signedInAs": "Влезли сте като",
   "tray.signedInAsName": "Влезли сте като {name}",
   "tray.switchUser": "Смяна на потребител",

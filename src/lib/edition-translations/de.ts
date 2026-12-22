@@ -2024,6 +2024,7 @@ export const de: Record<string, string> = {
   "login.codePlaceholder": "6-stelliger Code oder Wiederherstellungscode",
   "login.incorrectCode": "Falscher oder bereits verwendeter Code",
   "login.twoFactorUnreadable": "Die Zwei-Faktor-Anmeldung ist aktiv, aber ihre Einstellungen können nicht gelesen werden. Daher meldet diese Box niemanden nur mit dem Passwort an. Führen Sie auf der Box selbst (SSH oder lokale Konsole) aus: {command}",
+  "login.twoFactorWriteFailed": "Die Box konnte den Code nicht speichern. Versuchen Sie es gleich noch einmal.",
   "tray.signedInAs": "Angemeldet als",
   "tray.signedInAsName": "Angemeldet als {name}",
   "tray.switchUser": "Benutzer wechseln",

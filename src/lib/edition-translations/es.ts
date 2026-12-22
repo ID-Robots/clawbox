@@ -2020,6 +2020,7 @@ export const es: Record<string, string> = {
   "login.codePlaceholder": "Código de 6 dígitos o código de recuperación",
   "login.incorrectCode": "Código incorrecto o ya usado",
   "login.twoFactorUnreadable": "El inicio de sesión en dos pasos está activado, pero no se puede leer su configuración, así que esta caja no permite entrar solo con la contraseña. En la propia caja (SSH o una consola local), ejecuta: {command}",
+  "login.twoFactorWriteFailed": "La caja no pudo registrar el código. Vuelve a intentarlo en un momento.",
   "tray.signedInAs": "Sesión iniciada como",
   "tray.signedInAsName": "Sesión iniciada como {name}",
   "tray.switchUser": "Cambiar de usuario",

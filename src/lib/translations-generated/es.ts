@@ -3240,6 +3240,7 @@ const table: Record<string, string> = {
   "login.subtitle": "Introduzca su contraseña para continuar",
   "login.tooManyAttempts": "Demasiados intentos fallidos. Vuelve a intentarlo en unos minutos.",
   "login.twoFactorUnreadable": "El inicio de sesión en dos pasos está activado, pero no se puede leer su configuración, así que esta caja no permite entrar solo con la contraseña. En la propia caja (SSH o una consola local), ejecuta: {command}",
+  "login.twoFactorWriteFailed": "La caja no pudo registrar el código. Vuelve a intentarlo en un momento.",
   "login.username": "Nombre de usuario",
   "login.usernamePlaceholder": "Nombre de usuario (vacío para el propietario)",
   "mascot.menuHide": "Ocultar la mascota",

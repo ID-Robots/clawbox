@@ -2033,6 +2033,7 @@ export const zh: Record<string, string> = {
   "login.codePlaceholder": "6 位验证码或恢复码",
   "login.incorrectCode": "验证码错误或已被使用",
   "login.twoFactorUnreadable": "两步登录已开启，但无法读取其设置，因此这台设备不允许仅凭密码登录。请在设备本机（SSH 或本地控制台）上运行：{command}",
+  "login.twoFactorWriteFailed": "设备无法记录该验证码。请稍后重试。",
   "tray.signedInAs": "当前登录",
   "tray.signedInAsName": "已以 {name} 身份登录",
   "tray.switchUser": "切换用户",

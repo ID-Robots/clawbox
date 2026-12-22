@@ -167,6 +167,8 @@ function LoginForm() {
           } else if (data?.code === "bad_code") {
             message = { key: "login.incorrectCode" };
             setCode("");
+          } else if (data?.code === "two_factor_write_failed") {
+            message = { key: "login.twoFactorWriteFailed" };
           } else if (data?.code === "two_factor_unreadable" && typeof data?.command === "string") {
             message = { key: "login.twoFactorUnreadable", params: { command: data.command } };
           } else if (data?.code === "locked") {

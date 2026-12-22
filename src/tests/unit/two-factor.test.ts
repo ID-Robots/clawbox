@@ -131,6 +131,19 @@ describe("checkSecondFactor", () => {
     }
   });
 
+  // Root writes through any mode: the read-only directory is the test's only lever.
+  it.skipIf(process.getuid?.() === 0)("accepts no code it cannot mark used", async () => {
+    writeOn();
+    const before = fs.readFileSync(FILE, "utf-8");
+    fs.chmodSync(dataDir, 0o500);
+    try {
+      expect(await checkSecondFactor(totp(KEY, T0), T0)).toBe("write_failed");
+    } finally {
+      fs.chmodSync(dataDir, 0o700);
+    }
+    expect(fs.readFileSync(FILE, "utf-8")).toBe(before);
+  });
+
   it("calls a file it cannot open unreadable", async () => {
     fs.mkdirSync(FILE);
     try {

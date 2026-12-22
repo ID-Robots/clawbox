@@ -193,12 +193,12 @@ function serialized<T>(task: () => Promise<T>): Promise<T> {
   return processStore("two-factor-lock", () => ({ run: createSerialLock() })).run(task);
 }
 
-export type SecondFactorResult = "totp" | "recovery" | "bad" | "off" | "unreadable";
+export type SecondFactorResult = "totp" | "recovery" | "bad" | "off" | "unreadable" | "write_failed";
 
 /**
- * Check a 6-digit code or a recovery code and spend it. "unreadable" also
- * when the spend could not be written: a code that cannot be marked used is
- * not accepted.
+ * Check a 6-digit code or a recovery code and spend it. "write_failed" when
+ * the spend could not be written: a code that cannot be marked used is not
+ * accepted.
  */
 export function checkSecondFactor(code: string, nowMs = Date.now()): Promise<SecondFactorResult> {
   return serialized(async () => {
@@ -226,7 +226,7 @@ export function checkSecondFactor(code: string, nowMs = Date.now()): Promise<Sec
     try {
       await writeState(next);
     } catch {
-      return "unreadable";
+      return "write_failed";
     }
     return result;
   });

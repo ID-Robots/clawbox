@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { recordAudit } from "@/lib/audit-log";
 import { bumpSessionGeneration, createSessionCookie, getSessionSigningSecret, getSystemUsername, verifyPassword } from "@/lib/auth";
 import { isTunnelRequest } from "@/lib/host-allowlist";
-import { padResponseTime, recordFailure, recordSuccess } from "@/lib/login-rate-limit";
+import { padResponseTime, recordFailure, recordSuccess, SHARED_BUCKET_MAX_LOCK_MS } from "@/lib/login-rate-limit";
 import { cookieClaims, hasOwnerSession } from "@/lib/owner-session";
 import { checkReproveLockout, lockoutBuckets, lockoutResponse, reproveOwnerPassword } from "@/lib/password-reprove";
 import { clearPairingTokens, forgetPairedDevices } from "@/lib/phone-pairing";
@@ -23,8 +23,12 @@ export const dynamic = "force-dynamic";
  *                                    every other session ends, this one stays
  * POST { action: "disable", password, code } (a 6-digit or a recovery code)
  *
- * Wrong passwords and wrong codes are charged to the login's own buckets, and
- * those clear only when everything asked for was right.
+ * Wrong passwords and wrong codes are charged to the login's own buckets, the
+ * owner's `user:` one included, and those clear only when everything asked
+ * for was right. The `user:` bucket is one a right password alone never
+ * clears while two-factor sign-in is on (/login-api and this route are the
+ * only places that clear it), so a password cannot reset a code guesser's
+ * throttle.
  */
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -82,7 +86,16 @@ export async function POST(request: Request) {
   if (refused) return refused;
 
   const startedAt = Date.now();
-  const buckets = lockoutBuckets(request);
+  const owner = getSystemUsername();
+  const buckets = [...lockoutBuckets(request), { key: `user:${owner}`, maxLockMs: SHARED_BUCKET_MAX_LOCK_MS }];
+  const charge = async (): Promise<number> => {
+    let worst = 0;
+    for (const bucket of buckets) {
+      const after = await recordFailure(bucket.key, { maxLockMs: bucket.maxLockMs });
+      if (after.locked) worst = Math.max(worst, after.retryAfterSeconds);
+    }
+    return worst;
+  };
   const locked = await checkReproveLockout(buckets, startedAt);
   if (locked) return locked;
 
@@ -94,7 +107,6 @@ export async function POST(request: Request) {
   }
   const password = typeof body.password === "string" ? body.password : "";
   const code = typeof body.code === "string" ? body.code.trim() : "";
-  const owner = getSystemUsername();
 
   if (body.action === "begin") {
     const read = await readTwoFactor();
@@ -118,20 +130,34 @@ export async function POST(request: Request) {
       if (result.code === "already_on") return json({ error: "Two-factor sign-in is already on.", code: "already_on" }, 409);
       if (result.code === "no_setup") return json({ error: "This setup has expired. Start again.", code: "no_setup" }, 409);
       if (result.code === "write_failed") return json({ error: "The box could not save two-factor sign-in.", code: "write_failed" }, 500);
-      return json({ error: "That code is not right. Check the time on your phone and try again.", code: "bad_code" }, 400);
+      const worst = await charge();
+      return worst > 0
+        ? lockoutResponse(worst)
+        : json({ error: "That code is not right. Check the time on your phone and try again.", code: "bad_code" }, 400);
     }
-    await recordAudit({ event: "two_factor", actor: owner, detail: { on: true, remote: isTunnelRequest(request.headers) } }, request);
 
     // Every other session ends and this one stays, as an owner's password
-    // change does (system/credentials): unspent pairing codes go first, then
-    // the generation moves and this browser is signed again under it. The
-    // codes are shown whatever happens here: two-factor sign-in is on now.
-    const res = json({ success: true, recoveryCodes: result.recoveryCodes });
+    // change does (system/credentials): unspent pairing codes go, then the
+    // generation moves. On only if that worked: otherwise it is turned off
+    // again and the owner is told, so no session from before stays signed in
+    // behind a second factor the owner believes is guarding it.
+    const pd = typeof claims.pd === "string" ? claims.pd : undefined;
+    let gen: number;
     try {
       await clearPairingTokens();
-      const pd = typeof claims.pd === "string" ? claims.pd : undefined;
-      const gen = await bumpSessionGeneration();
-      await forgetPairedDevices(null, pd).catch(() => undefined);
+      gen = await bumpSessionGeneration();
+    } catch (err) {
+      console.error("[two-factor] could not end the other sessions:", err instanceof Error ? err.message : err);
+      await disableTwoFactor().catch(() => undefined);
+      return json({ error: "The box could not sign the other sessions out, so two-factor sign-in stays off. Try again.", code: "sessions_not_ended" }, 500);
+    }
+    await recordAudit({ event: "two_factor", actor: owner, detail: { on: true, remote: isTunnelRequest(request.headers) } }, request);
+    for (const bucket of buckets) await recordSuccess(bucket.key);
+    await forgetPairedDevices(null, pd).catch(() => undefined);
+    // Re-signing this browser is best effort, as in system/credentials: the
+    // codes are shown whatever happens, two-factor sign-in is on now.
+    const res = json({ success: true, recoveryCodes: result.recoveryCodes });
+    try {
       const now = Math.floor(Date.now() / 1000);
       const exp = typeof claims.exp === "number" ? claims.exp : now;
       const seconds = Math.max(1, exp - now);
@@ -144,7 +170,7 @@ export async function POST(request: Request) {
         secure: requestIsHttps(request),
       });
     } catch (err) {
-      console.error("[two-factor] could not end the other sessions:", err instanceof Error ? err.message : err);
+      console.error("[two-factor] could not re-sign this session:", err instanceof Error ? err.message : err);
     }
     return res;
   }
@@ -154,14 +180,6 @@ export async function POST(request: Request) {
       await padResponseTime(startedAt);
       return json({ error: "Password and code are required", code: "missing" }, 400);
     }
-    const charge = async (): Promise<number> => {
-      let worst = 0;
-      for (const bucket of buckets) {
-        const after = await recordFailure(bucket.key, { maxLockMs: bucket.maxLockMs });
-        if (after.locked) worst = Math.max(worst, after.retryAfterSeconds);
-      }
-      return worst;
-    };
     // Not reproveOwnerPassword: it clears the buckets on a right password,
     // and here they may clear only once the code is right too.
     if (!(await verifyPassword(password))) {
@@ -171,6 +189,7 @@ export async function POST(request: Request) {
     }
     const second = await checkSecondFactor(code);
     if (second === "unreadable") return unreadableResponse();
+    if (second === "write_failed") return json({ error: "The box could not record the code. Try again.", code: "write_failed" }, 500);
     if (second === "bad") {
       const worst = await charge();
       await recordAudit({ event: "two_factor", actor: owner, detail: { code: true, locked: worst > 0, remote: isTunnelRequest(request.headers) } }, request);
@@ -179,7 +198,11 @@ export async function POST(request: Request) {
     }
     for (const bucket of buckets) await recordSuccess(bucket.key);
     if (second !== "off") {
-      await disableTwoFactor();
+      try {
+        await disableTwoFactor();
+      } catch {
+        return json({ error: "The box could not turn two-factor sign-in off.", code: "write_failed" }, 500);
+      }
       await recordAudit(
         { event: "two_factor", actor: owner, detail: { on: false, remote: isTunnelRequest(request.headers), ...(second === "recovery" ? { recovery: true } : {}) } },
         request,

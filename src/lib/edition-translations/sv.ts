@@ -2021,6 +2021,7 @@ export const sv: Record<string, string> = {
   "login.codePlaceholder": "Sexsiffrig kod eller återställningskod",
   "login.incorrectCode": "Fel eller redan använd kod",
   "login.twoFactorUnreadable": "Tvåstegsinloggning är på, men dess inställningar kan inte läsas, så den här boxen loggar inte in med enbart lösenordet. Kör på själva boxen (SSH eller en lokal konsol): {command}",
+  "login.twoFactorWriteFailed": "Boxen kunde inte registrera koden. Försök igen om en stund.",
   "tray.signedInAs": "Inloggad som",
   "tray.signedInAsName": "Inloggad som {name}",
   "tray.switchUser": "Byt användare",

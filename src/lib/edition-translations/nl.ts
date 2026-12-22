@@ -2025,6 +2025,7 @@ export const nl: Record<string, string> = {
   "login.codePlaceholder": "6-cijferige code of herstelcode",
   "login.incorrectCode": "Onjuiste of al gebruikte code",
   "login.twoFactorUnreadable": "Inloggen in twee stappen staat aan, maar de instellingen ervan zijn niet leesbaar, dus deze box laat niemand inloggen met alleen het wachtwoord. Voer op de box zelf (SSH of een lokale console) uit: {command}",
+  "login.twoFactorWriteFailed": "De box kon de code niet vastleggen. Probeer het zo meteen opnieuw.",
   "tray.signedInAs": "Aangemeld als",
   "tray.signedInAsName": "Aangemeld als {name}",
   "tray.switchUser": "Andere gebruiker",

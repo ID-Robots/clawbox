@@ -3240,6 +3240,7 @@ const table: Record<string, string> = {
   "login.subtitle": "Geben Sie Ihr Passwort ein, um fortzufahren",
   "login.tooManyAttempts": "Zu viele Fehlversuche. Versuchen Sie es in ein paar Minuten erneut.",
   "login.twoFactorUnreadable": "Die Zwei-Faktor-Anmeldung ist aktiv, aber ihre Einstellungen können nicht gelesen werden. Daher meldet diese Box niemanden nur mit dem Passwort an. Führen Sie auf der Box selbst (SSH oder lokale Konsole) aus: {command}",
+  "login.twoFactorWriteFailed": "Die Box konnte den Code nicht speichern. Versuchen Sie es gleich noch einmal.",
   "login.username": "Benutzername",
   "login.usernamePlaceholder": "Benutzername (leer lassen für den Eigentümer)",
   "mascot.menuHide": "Maskottchen ausblenden",

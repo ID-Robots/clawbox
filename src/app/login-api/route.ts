@@ -243,6 +243,9 @@ export async function POST(request: Request) {
   // bucket, and a wrong code is charged like a wrong password. Never the
   // password alone as a fallback: an unreadable state refuses and names the
   // on-box command that turns it off.
+  // Read before the second factor is: a cookie signed after turning it on
+  // ended the other sessions must not carry the generation that ended them.
+  const gen = await getSessionGeneration();
   let viaRecoveryCode = false;
   if (target.kind === "owner") {
     const code = typeof body.code === "string" ? body.code.trim() : "";
@@ -257,6 +260,10 @@ export async function POST(request: Request) {
         },
         { status: 503 },
       );
+    }
+    if (second === "write_failed") {
+      await padResponseTime(startedAt);
+      return NextResponse.json({ error: "The box could not record the code. Try again in a moment.", code: "two_factor_write_failed" }, { status: 503 });
     }
     if (second === "on") {
       await padResponseTime(startedAt);
@@ -293,7 +300,6 @@ export async function POST(request: Request) {
   }
 
   const secret = await getSessionSigningSecret();
-  const gen = await getSessionGeneration();
   // The cookie names who signed in (src/lib/session-identity.ts): `u` always,
   // and for a user other than the owner the registry's session version, which
   // removing or re-creating that user changes.

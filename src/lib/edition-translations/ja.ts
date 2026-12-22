@@ -2025,6 +2025,7 @@ export const ja: Record<string, string> = {
   "login.codePlaceholder": "6 桁のコードまたはリカバリーコード",
   "login.incorrectCode": "コードが正しくないか、すでに使用されています",
   "login.twoFactorUnreadable": "2 段階サインインはオンですが、その設定を読み取れないため、このボックスはパスワードだけではサインインさせません。ボックス本体で (SSH またはローカルコンソール) 次を実行してください: {command}",
+  "login.twoFactorWriteFailed": "ボックスがコードを記録できませんでした。少ししてからもう一度お試しください。",
   "tray.signedInAs": "サインイン中のユーザー",
   "tray.signedInAsName": "{name} としてサインイン中",
   "tray.switchUser": "ユーザーを切り替え",
