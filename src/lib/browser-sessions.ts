@@ -26,7 +26,7 @@
  */
 import fs from "fs";
 import os from "os";
-import path from "path";
+import path from "./runtime-path";
 
 /** The little of a Playwright Page this module needs — see the route for the rest. */
 export interface SessionPage {
