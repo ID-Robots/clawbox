@@ -660,6 +660,7 @@ describe("the spawn of a team's run placed on a machine", () => {
       team,
       machine: MACHINE,
       extraBrief: `Repo map:\n- ${project}/src/app.js: the app\n- ${path.join(project, ".clawbox", "worktrees", "t2-1")}/styles.css: the styles`,
+      acceptance: [{ text: `${own}/index.html links ${own}/src/app.js`, evidence: "file" }],
     });
     const [s] = harness();
     const word = s.argv[s.argv.length - 1];
@@ -668,6 +669,8 @@ describe("the spawn of a team's run placed on a machine", () => {
     expect(turn).toContain("Your folder: ./ — the ONLY folder you work in. Edit ./index.html and ./src/app.js.");
     expect(word).toContain("./src/app.js: the app");
     expect(word).toContain("./styles.css: the styles");
+    // The task's acceptance checks, in the brief.
+    expect(word).toContain("./index.html links ./src/app.js");
   });
 
   it("is not retried by the run's transient retry when its machine dropped it, and records no harness fault for the box", async () => {

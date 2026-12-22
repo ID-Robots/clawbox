@@ -16275,10 +16275,10 @@ function spawnRun(
   // On a machine: the run's own argv as it makes sense there, behind ssh.
   // Its copy of the project there is the folder it starts in (REMOTE_RUN_BRIEF),
   // at a path the box does not know: the box's paths of the project — and of a
-  // worktree of it, the run's own — in its brief and its task are said relative
-  // to that folder.
+  // worktree of it, the run's own — in its argv (the brief, its acceptance
+  // checks) and its task are said relative to that folder.
   const onMachine = (text: string): string => (remote ? toFolderPaths(text, worktreeProject(run.directory) ?? run.directory, ".") : text);
-  const remoteSsh = remote ? remoteSpawnCommand(run.id, remoteRunArgs({ ...runArgs, extraBrief: runArgs.extraBrief ? onMachine(runArgs.extraBrief) : runArgs.extraBrief })) : null;
+  const remoteSsh = remote ? remoteSpawnCommand(run.id, remoteRunArgs(runArgs).map(onMachine)) : null;
   if (remote && !remoteSsh) throw new Error(`The run was placed on ${run.machine?.name}, but ${REMOTE_NOT_READY}.`);
   const dropped = codex
     ? buildCodexSpawnArgv(tools.setprivPath, buildCodexRunArgs({ ...runArgs, model: run.requestedModel ?? defaultModelForProvider(run.provider) ?? DEFAULT_OPENAI_MODEL, readOnlyTools: mcpPlan?.readOnlyTools === true }))
