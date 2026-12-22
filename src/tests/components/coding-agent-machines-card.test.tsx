@@ -392,6 +392,36 @@ describe("the monthly cloud budget", () => {
     expect((within(box).getByTestId("coding-agent-machines-budget-cap") as HTMLInputElement).value).toBe("300");
   });
 
+  it("drops a minute's read that began before a cap save answered: the saved figures stand", async () => {
+    const timers = vi.spyOn(globalThis, "setInterval");
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    render(<CodingAgentMachinesCard />);
+    const box = await screen.findByTestId("coding-agent-machines-budget");
+    // The minute's read takes the EUR 200 figures, and its answer is held back.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const stale = await answer("/setup-api/coding-agent/machines/budget", undefined);
+    vi.mocked(fetch).mockImplementation(async (input: string | URL | Request, init?: RequestInit) => {
+      if (input.toString() === "/setup-api/coding-agent/machines/budget" && (init?.method ?? "GET") === "GET") {
+        await held;
+        return stale;
+      }
+      return answer(input, init);
+    });
+    await waitFor(() => expect(timers.mock.calls.some((c) => c[1] === 60_000)).toBe(true));
+    (timers.mock.calls.find((c) => c[1] === 60_000)![0] as () => void)();
+    // The owner saves EUR 300 while that read is out.
+    fireEvent.change(within(box).getByTestId("coding-agent-machines-budget-cap"), { target: { value: "300" } });
+    fireEvent.click(within(box).getByTestId("coding-agent-machines-budget-cap-save"));
+    await waitFor(() => expect(within(box).getByTestId("coding-agent-machines-budget-left")).toHaveTextContent("€287.70"));
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(within(box).getByTestId("coding-agent-machines-budget-left")).toHaveTextContent("€287.70");
+    expect((within(box).getByTestId("coding-agent-machines-budget-cap") as HTMLInputElement).value).toBe("300");
+  });
+
   it("takes the price table from a later read when the first could not get it, and keeps the cap the owner is editing", async () => {
     const timers = vi.spyOn(globalThis, "setInterval");
     const answer = vi.mocked(fetch).getMockImplementation()!;

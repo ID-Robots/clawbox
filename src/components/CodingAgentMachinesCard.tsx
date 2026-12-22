@@ -193,6 +193,8 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
   const [pricesLoaded, setPricesLoaded] = useState(false);
   // The same, for applyBudget's stable callback.
   const pricesLoadedRef = useRef(false);
+  // Counted up by every budget save: a read that began before one answers with figures the save replaced.
+  const budgetSaves = useRef(0);
 
   /**
    * The figures, and the drafts the owner edits: both on the first read
@@ -214,6 +216,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
   }, []);
 
   const load = useCallback(async (drafts: boolean) => {
+    const saves = budgetSaves.current;
     try {
       const [list, money] = await Promise.all([call(BASE), call(`${BASE}/budget`).catch(() => null)]);
       if (list.status === 404 || list.status === 403) {
@@ -222,8 +225,11 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
       }
       if (!list.ok || !list.data) throw new Error(`HTTP ${list.status}`);
       setMachines(viewsOf(list.data.machines));
-      if (money?.ok && money.data) applyBudget(money.data.budget, money.data.prices, drafts ? "all" : "none");
-      else applyBudget(list.data.budget, null, drafts ? "all" : "none");
+      // A budget save answered meanwhile: its figures stand.
+      if (saves === budgetSaves.current) {
+        if (money?.ok && money.data) applyBudget(money.data.budget, money.data.prices, drafts ? "all" : "none");
+        else applyBudget(list.data.budget, null, drafts ? "all" : "none");
+      }
       setLoaded(true);
     } catch {
       // What the card last knew stays: an empty list would invite the owner to
@@ -250,7 +256,8 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
     if (!enabled || !loaded) return;
     let live = true;
     const timer = setInterval(() => {
-      void call(`${BASE}/budget`).then((r) => { if (live && r.ok && r.data) applyBudget(r.data.budget, r.data.prices, "none"); }, () => {});
+      const saves = budgetSaves.current;
+      void call(`${BASE}/budget`).then((r) => { if (live && saves === budgetSaves.current && r.ok && r.data) applyBudget(r.data.budget, r.data.prices, "none"); }, () => {});
     }, BUDGET_REFRESH_MS);
     return () => { live = false; clearInterval(timer); };
   }, [enabled, loaded, applyBudget]);
@@ -383,6 +390,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
   const saveCap = async () => {
     const data = await run("cap", `${BASE}/budget`, post({ capEur: Number(capDraft.trim()) }));
     if (!data) return;
+    budgetSaves.current += 1;
     applyBudget(data.budget, data.prices, "cap");
     setNotice(t("codingAgent.machines.budget.saved"));
   };
@@ -392,6 +400,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
     for (const row of priceRows) if (row.type.trim()) instanceHourEur[row.type.trim()] = Number(row.price.trim());
     const data = await run("prices", `${BASE}/budget`, post({ prices: { instanceHourEur, ebsGbMonthEur: Number(ebsDraft.trim()) } }));
     if (!data) return;
+    budgetSaves.current += 1;
     applyBudget(data.budget, data.prices, "prices");
     setNotice(t("codingAgent.machines.budget.saved"));
   };
