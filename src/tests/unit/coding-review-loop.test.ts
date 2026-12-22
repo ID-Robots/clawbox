@@ -1149,6 +1149,24 @@ describe("a round whose run can no longer be resumed", () => {
     expect(fix?.reviewRound).toBe(2);
   });
 
+  it("starts no round from a run whose output was passed over unread after a restart: the loop goes to the owner, the pull request still open", async () => {
+    const stored = JSON.parse(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8"));
+    stored[0].outputUnread = true;
+    fs.writeFileSync(path.join(root, "data", "coding-agent-runs.json"), JSON.stringify(stored));
+    vi.resetModules();
+    lib = await import("@/lib/coding-agent");
+
+    lib.resumePullRequestWatches();
+    await vi.waitFor(() => { expect(lib.getRun(RUN_ID)?.review?.state).toBe("needs_owner"); }, { timeout: 20_000 });
+
+    const origin = lib.getRun(RUN_ID);
+    expect(origin?.review?.detail).toMatch(/the rest of its output was not read/);
+    expect(origin?.review?.round).toBe(0);
+    expect(origin?.pr?.phase).toBe("blocked");
+    expect(lib.listRuns().some((r) => r.reviewLoopOf === RUN_ID)).toBe(false);
+    expect(fs.existsSync(path.join(base, "last-task.txt"))).toBe(false);
+  });
+
   it("does the round even when the run never opened a session at all", async () => {
     // The case that was not merely un-oriented but REFUSED: `startRun` throws
     // `invalid` for a resume target with no session id, `startFixRun` read that

@@ -6374,6 +6374,8 @@ const LOST_TO_RESTART = "The box restarted while the run was live, so it did not
 const OUTPUT_UNREAD_AFTER_RESTART = "The web server restarted without every secret value this run held (a one-run secret is never read back), so the rest of its output was not read and how it ended is not known. Look at its work before you start it again.";
 /** Why the acceptance checks of such a run are not run, nor a checker's answer taken (reviewAndShip, settleAcceptanceChecker). */
 const ACCEPTANCE_OUTPUT_UNREAD = "the web server restarted without every secret value the run held, so the rest of its output was not read";
+/** Why the review loop of such a run, or of one whose round was, hands the pull request back (startFixRun, resumeReviewAfterFix). */
+const REVIEW_OUTPUT_UNREAD = "The web server restarted without every secret value the run held, so the rest of its output was not read: no review round starts from it, and the pull request is still open.";
 
 /**
  * What the previous web server left behind, from the boot hook
@@ -12663,6 +12665,12 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"st
   const previousRound = live.review.fixRunId
     ? loadRuns().find((r) => r.id === live.review?.fixRunId) ?? null
     : null;
+  // Output passed over unread after a restart (passOverStream), the run's own
+  // or its last round's: no round carries it on.
+  if (live.outputUnread === true || previousRound?.outputUnread === true) {
+    settleReview(live, "needs_owner", REVIEW_OUTPUT_UNREAD);
+    return "failed";
+  }
   const seed = previousRound ?? live;
   const fixPath = decideReviewFixPath({
     id: seed.id,
@@ -12946,6 +12954,12 @@ async function resumeReviewAfterFix(finished: CodingRun, ended: "stop" | "pause"
   }
   if (finished.status !== "completed") {
     settleReview(origin, "needs_owner", `A review round did not finish (${finished.status}), so the pull request is still open.`);
+    return;
+  }
+  // Output passed over unread after a restart (passOverStream), this round's
+  // or the run's it fixes: nothing of it is pushed, and no round follows.
+  if (finished.outputUnread === true || origin.outputUnread === true) {
+    settleReview(origin, "needs_owner", REVIEW_OUTPUT_UNREAD);
     return;
   }
 
