@@ -72,7 +72,7 @@ import os from "os";
 import path, { untraced } from "@/lib/runtime-path";
 import { CAPABILITY_DROP_ARGS, CAPABILITY_DROP_COMMAND, SETPRIV_PATH } from "@/lib/capability-drop";
 import { randomBytes } from "crypto";
-import { CONFIG_ROOT, DATA_DIR, get as configGet, getAll as configGetAll, set as configSet, setMany as configSetMany } from "@/lib/config-store";
+import { CONFIG_ROOT, DATA_DIR, get as configGet, getAll as configGetAll, getKnownSync as configGetKnownSync, set as configSet, setMany as configSetMany } from "@/lib/config-store";
 import { ensureMcpRunTokenFile } from "@/lib/mcp-token";
 import { APP_STYLES, DEFAULT_APP_STYLE_ID } from "@/lib/app-styles";
 import { ARTIFACT_RUN_ID_RE, artifactsDir, ensureArtifactsDir, pruneArtifacts, removeArtifacts, writeRunReport, type PrunedArtifact } from "@/lib/coding-agent-artifacts";
@@ -16215,6 +16215,12 @@ function spawnRun(
   // where its work is.
   const remote = run.machine ? remoteSpawnOf(run.id) : null;
   if (run.machine && (!remote || codex)) throw new Error(`The run was placed on ${run.machine.name}, but ${REMOTE_NOT_READY}.`);
+  // Remote machines switched off since the team's check (the secrets and the
+  // history policy were read in between): nothing starts there — the team
+  // gives the checkout back and starts the run on the box.
+  if (run.machine && configGetKnownSync(CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY).value !== true) {
+    throw new Error(`Remote machines were switched off before the run started on ${run.machine.name}: handled as if ${REMOTE_NOT_READY}.`);
+  }
   // Streaming input unless this box's harness has been caught refusing the
   // flag (coding-run-messages.ts). It is what keeps the harness's stdin open
   // for the life of the run, so a message the owner sends at minute three can

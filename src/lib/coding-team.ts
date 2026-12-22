@@ -3136,7 +3136,8 @@ async function workTask(team: LiveTeam, task: TeamTask, source: CodingRunSource,
       // the run, with the note — anything else is the start's own failure.
       if (!(err instanceof Error && err.message.includes(REMOTE_NOT_READY))) throw err;
       placed.release();
-      placed = { machine: null, note: "machine_lost", release: () => {} };
+      // Remote machines switched off just before the spawn: the box, with no note, as when that happens while the checkout travels.
+      placed = { machine: null, note: (await getMachinesEnabled().catch(() => false)) ? "machine_lost" : null, release: () => {} };
       if (!stillWanted()) {
         await giveBack();
         return false;
@@ -3777,7 +3778,8 @@ async function reviewIn(
         await closeOnMachine(board, placed.machine, checkout, { bringBack: false });
         sentTo = null;
         if (reason.includes(REMOTE_NOT_READY)) {
-          lostOnce = true;
+          // Switched off instead: the next ask's placement is the box anyway, with no note.
+          if (await getMachinesEnabled().catch(() => false)) lostOnce = true;
           return { reason, wait: true };
         }
       }

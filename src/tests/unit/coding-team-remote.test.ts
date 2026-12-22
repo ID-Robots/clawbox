@@ -473,6 +473,27 @@ describe("Remote machines switched off while a checkout travels", () => {
       expect(ref).not.toHaveProperty("placementNote");
     }
   });
+
+  it("starts the run on the box with no note when the switch went off just before the spawn refused the machine", async () => {
+    outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];
+    const { CodingAgentError, REMOTE_NOT_READY } = { ...(await import("@/lib/coding-agent")), ...(await import("@/lib/coding-machines-remote")) };
+    runner.startRun.mockImplementation(async (input: Record<string, unknown>) => {
+      if (input.machine) {
+        // The owner's switch went off while the run's start was being prepared: its spawn refuses the machine.
+        runner.getMachinesEnabled.mockResolvedValue(false);
+        throw new CodingAgentError("not_ready", `Could not start claude-ds: Remote machines were switched off before the run started on build-pc: handled as if ${REMOTE_NOT_READY}.`);
+      }
+      return fakeRun(input);
+    });
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(remote.closeCheckout).toHaveBeenCalledWith(expect.objectContaining({ machine: BUILD, bringBack: false }));
+    for (const ref of done.runs.filter((r) => r.role === "worker")) {
+      expect(ref).not.toHaveProperty("machine");
+      expect(ref).not.toHaveProperty("placementNote");
+    }
+  });
 });
 
 describe("a run that cannot be sent", () => {

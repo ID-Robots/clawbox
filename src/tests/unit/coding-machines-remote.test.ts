@@ -592,12 +592,12 @@ describe("the spawn of a team's run placed on a machine", () => {
   const TOKEN = "cbx-token-0123456789abcdef";
   let lib: typeof import("@/lib/coding-agent");
 
-  async function readyBox(): Promise<void> {
+  async function readyBox(machinesOn = true): Promise<void> {
     const home = process.env.HOME!;
     const root = process.env.CLAWBOX_ROOT!;
     fs.mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
     for (const bin of ["claude", "claude-ds"]) fs.writeFileSync(path.join(home, ".local", "bin", bin), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
-    fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ clawai_token: TOKEN, coding_agent_enabled: true }));
+    fs.writeFileSync(path.join(root, "data", "config.json"), JSON.stringify({ clawai_token: TOKEN, coding_agent_enabled: true, coding_agent_machines_enabled: machinesOn }));
     const project = path.join(root, "data", "code-projects", "site");
     fs.mkdirSync(project, { recursive: true });
     fs.writeFileSync(path.join(project, "project.json"), JSON.stringify({ projectId: "site", name: "site" }));
@@ -665,6 +665,12 @@ describe("the spawn of a team's run placed on a machine", () => {
     await readyBox();
     machines.acquireMachine.mockResolvedValue({ ok: false, reason: "unreachable" });
     await expect(lib.startRun({ task: "Scaffold index.html", projectId: "site", source: "owner", team, machine: MACHINE })).rejects.toThrow(/could not be reached/);
+    expect(harness()).toEqual([]);
+  });
+
+  it("never starts on its machine once the owner switched Remote machines off after the placement: it is refused as a machine not ready", async () => {
+    await readyBox(false);
+    await expect(lib.startRun({ task: "Scaffold index.html", projectId: "site", source: "owner", team, machine: MACHINE })).rejects.toThrow(/switched off.*could not be reached/);
     expect(harness()).toEqual([]);
   });
 

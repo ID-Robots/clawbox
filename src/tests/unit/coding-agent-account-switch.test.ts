@@ -757,6 +757,8 @@ describe("a run on a coding machine (TASK-3655)", () => {
   beforeEach(() => {
     // A fresh remote state per case (it lives in the process store, like the live runs).
     (globalThis as unknown as Record<symbol, Map<string, unknown> | undefined>)[Symbol.for("clawbox.process-store")]?.delete("coding-machines-remote");
+    // The owner's Remote machines switch is on: a run is placed on a machine only then.
+    writeConfig({ clawai_token: "claw_test_token", clawai_tier: "pro", coding_agent_enabled: true, coding_agent_provider: "anthropic", coding_agent_machines_enabled: true });
   });
 
   it("goes on after a limit on the next account whose credential can travel, never the box's sign-in", async () => {
