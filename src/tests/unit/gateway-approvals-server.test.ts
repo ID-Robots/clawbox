@@ -273,6 +273,20 @@ describe("answerOpenclawExecApproval", () => {
     expect(approvals[0]).toMatchObject({ status: "denied", decision: "deny" });
   });
 
+  it.each([
+    ["approval.resolve", { status: 504, code: "unconfirmed" }],
+    ["approval.get", { status: 503, code: "gateway_unavailable" }],
+  ])("a gateway that drops the line on %s: %o", async (dropOn, expected) => {
+    server!.on("connection", (ws: WebSocket) => {
+      ws.prependListener("message", (raw) => {
+        if (JSON.parse(raw.toString()).method === dropOn) ws.terminate();
+      });
+    });
+    expect(await lib.answerOpenclawExecApproval("exec-1", "approve")).toMatchObject({ ok: false, ...expected });
+    // The gateway took the resolve before the line went: "nothing was decided" would be false.
+    expect(approvals[0].status).toBe(dropOn === "approval.resolve" ? "allowed" : "pending");
+  });
+
   it("answers already:true for an id the gateway no longer holds, and for one past its expiry", async () => {
     expect(await lib.answerOpenclawExecApproval("exec-gone", "approve")).toEqual({ ok: true, already: true });
     approvals[0].expiresAtMs = Date.now() - 1;

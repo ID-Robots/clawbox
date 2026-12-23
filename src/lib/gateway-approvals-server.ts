@@ -272,13 +272,14 @@ function isNotFound(err: unknown): boolean {
 }
 
 function gatewayRefusal(err: unknown, afterResolve: boolean): ApprovalAnswer {
-  if (err instanceof GatewayWsUnavailableError) {
+  const lineLost = err instanceof GatewayWsUnavailableError && err.requestSent;
+  if (err instanceof GatewayWsUnavailableError && !(afterResolve && lineLost)) {
     return refused(503, "gateway_unavailable", "The OpenClaw gateway is not answering right now. Nothing was decided.");
   }
-  if (err instanceof GatewayWsCallTimeoutError && afterResolve) {
+  if (afterResolve && (lineLost || err instanceof GatewayWsCallTimeoutError)) {
     // The resolve was sent; whether it landed is the gateway's to say, and the
     // next list will.
-    return refused(504, "unconfirmed", "The OpenClaw gateway did not confirm the answer in time. Check the list again.");
+    return refused(504, "unconfirmed", "The OpenClaw gateway did not confirm the answer. Check the list again.");
   }
   if (err instanceof GatewayRpcError) return refused(502, "gateway_refused", err.message);
   return refused(502, "gateway_failed", err instanceof Error ? err.message : "The OpenClaw gateway could not be asked.");

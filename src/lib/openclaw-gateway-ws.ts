@@ -33,7 +33,8 @@ const GATEWAY_PORT = envPort(process.env.GATEWAY_PORT, 18789);
 /** The gateway is not there to talk to: connect refused, timed out, or the
  *  handshake itself failed. The CLI path is the answer for these. */
 export class GatewayWsUnavailableError extends Error {
-  constructor(message: string) {
+  /** `requestSent`: the line was lost after the request went out, so the gateway may have carried it out. */
+  constructor(message: string, readonly requestSent = false) {
     super(message);
     this.name = "GatewayWsUnavailableError";
   }
@@ -323,8 +324,8 @@ async function callAfterHelloPayload(
       });
     };
 
-    ws.on("error", (err: Error) => finish(() => reject(new GatewayWsUnavailableError(err.message))));
-    ws.on("close", () => finish(() => reject(new GatewayWsUnavailableError(`gateway closed during ${stage}`))));
+    ws.on("error", (err: Error) => finish(() => reject(new GatewayWsUnavailableError(err.message, stage === "call"))));
+    ws.on("close", () => finish(() => reject(new GatewayWsUnavailableError(`gateway closed during ${stage}`, stage === "call"))));
     ws.on("message", (raw: Buffer | string) => {
       let frame: Frame;
       try {
