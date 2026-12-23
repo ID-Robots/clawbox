@@ -86,11 +86,15 @@ html[data-desk="shell"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .
 html[data-desk="shell"] [data-testid="shelf-launcher-button"] > div { background: url("/desk-styles/shell/launcher-s.webp") center / 42px no-repeat; }
 html[data-desk="shell"] [data-testid="shelf-launcher-button"] > div > * { visibility: hidden; }
 
+/* In a menu's row an app's icon is as big as the row's glyphs, from the small file. */
+html[data-desk="shell"] [data-desk-part="menu"] > button > span:has(> .shl) { width: 21px; height: 21px; flex-shrink: 0; margin: 0 -1px; }
+html[data-desk="shell"] [data-desk-part="menu"] .shl img.shl-art { display: none; }
+html[data-desk="shell"] [data-desk-part="menu"] .shl img.shl-art-s { display: block; }
+
 /* ── Windows and the chat ───────────────────────────────────────────────── */
-html[data-desk="shell"] [data-desk-part="window"]:not([data-maximized]):not([data-snapped]), html[data-desk="shell"] .chat-surface[data-chat-window] {
-  border: 1px solid transparent !important; border-image: url("/desk-styles/shell/rim.webp") 60 / 30px / 12px round !important; border-radius: 13px !important; box-shadow: 0 26px 44px -4px rgba(0, 0, 0, 0.7) !important;
-}
-html[data-desk="shell"] [data-desk-part="window"][data-active="false"]:not([data-maximized]):not([data-snapped]) { border-image: none !important; box-shadow: 0 0 0 1px #2a0503, 0 0 0 4px #6d1a0e, 0 0 0 5px #2a0503 !important; }
+html[data-desk="shell"] [data-desk-part="window"]:not([data-maximized]):not([data-snapped]), html[data-desk="shell"] .chat-surface[data-chat-window] { border-radius: 14px !important; box-shadow: 0 0 0 1px #2a0503, 0 0 0 6px #b02810, 0 -1.5px 0 6px #f08a5c, 0 1.5px 0 6px #6d1a0e, 0 0 0 8px #2a0503, 0 26px 44px -6px rgba(0, 0, 0, 0.7) !important; }
+html[data-desk="shell"] [data-desk-part="window"][data-active="false"]:not([data-maximized]):not([data-snapped]) { box-shadow: 0 0 0 1px #2a0503, 0 0 0 5px #6d1a0e, 0 0 0 6px #2a0503 !important; }
+html[data-desk="shell"] .chat-surface[data-chat-window] .chat-header { --chat-bar: #a02410; --chat-ink: #fff9f0; --chat-ink-2: #fff9f0; --chat-ink-3: #ffe3d2; color: #fff9f0; background: var(--shl-lacquer) !important; border-bottom: 1px solid #2a0503 !important; box-shadow: 0 1px 0 rgba(255, 214, 186, 0.75) inset, 0 9px 9px -7px rgba(255, 190, 150, 0.6) inset; }
 html[data-desk="shell"] [data-desk-part="titlebar"] { height: 40px; }
 html[data-desk="shell"] [data-active="true"] > [data-desk-part="titlebar"] { background: var(--shl-lacquer) !important; border-bottom: 1px solid #2a0503 !important; box-shadow: 0 1px 0 rgba(255, 214, 186, 0.75) inset, 0 9px 9px -7px rgba(255, 190, 150, 0.6) inset; }
 html[data-desk="shell"] [data-desk-part="titlebar"] > div:first-child > span { font-size: 15px; font-weight: 500; }
@@ -104,4 +108,4 @@ html[data-desk="shell"] [data-desk-part="ghost"] { border-radius: 14px; }
 @media (prefers-reduced-motion: no-preference) {
   html[data-desk="shell"] [data-desk-part="menu"] { animation: shl-open 150ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 }
-@keyframes shl-open { from { opacity: 0; scale: 0.96; translate: 0 -5px; } }
+@keyframes shl-open { from { opacity: 0; scale: 0.96; } }

@@ -110,6 +110,14 @@ html[data-desk="comic"] [data-desk-part="launcher"] .sticky [data-glyph] { color
 html[data-desk="comic"] [data-desk-part="launcher"] .text-xs { font-size: 13px; font-weight: 700; color: var(--dk-ink); }
 html[data-desk="comic"] [data-desk-part="launcher"] button:hover { background: transparent; }
 
+/* In a menu's row an app's icon is as big as the row's glyphs, from the small file. */
+html[data-desk="comic"] [data-desk-part="menu"] > button > span:has(> .cm) { width: 20px; height: 20px; flex-shrink: 0; margin: 0 -1px; }
+html[data-desk="comic"] [data-desk-part="menu"] .cm img.cm-art { display: none; }
+html[data-desk="comic"] [data-desk-part="menu"] .cm img.cm-art-s { display: block; }
+html[data-desk="comic"] [data-desk-part="menu"] .cm-burst { display: none; }
+/* On a plain light ground the shared rule letters the names in ink: no second line round that. */
+html[data-desk="comic"][data-desk-plain][data-desk-theme="light"] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button > span:last-child { -webkit-text-stroke-width: 0; }
+
 /* ── Windows and the chat ───────────────────────────────────────────────── */
 html[data-desk="comic"] [data-desk-part="window"]:not([data-maximized]):not([data-snapped]), html[data-desk="comic"] .chat-surface[data-chat-window] { border-radius: 5px 10px 6px 11px / 10px 5px 11px 6px !important; box-shadow: 0 0 0 3px var(--cm-ink), 0 0 0 6px var(--cm-gutter), 12px 13px 0 5px var(--cm-drop) !important; }
 html[data-desk="comic"] [data-desk-part="window"][data-active="false"]:not([data-maximized]):not([data-snapped]) { box-shadow: 0 0 0 3px var(--cm-ink), 0 0 0 6px var(--cm-gutter) !important; }
@@ -129,6 +137,7 @@ html[data-desk="comic"] [data-testid="uninstall-dialog"] button { border-radius:
 html[data-desk="comic"] [data-desk-part="ghost"] { border-radius: 10px; border-width: 3px; }
 
 @media (prefers-reduced-motion: no-preference) {
-  html[data-desk="comic"] [data-desk-part="menu"] { animation: cm-pop 150ms cubic-bezier(0.2, 1.5, 0.4, 1); }
+  html[data-desk="comic"] [data-desk-part="menu"] { animation: cm-pop 140ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 }
-@keyframes cm-pop { from { opacity: 0; scale: 0.92; rotate: -1.5deg; } }
+/* Never larger than it ends: after a long press the finger's own click would land on the menu and close it. */
+@keyframes cm-pop { from { opacity: 0; scale: 0.92; } }
