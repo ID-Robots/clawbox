@@ -222,7 +222,7 @@ describe("the desktop's decision card", () => {
     expect(within(card).queryByTestId("coding-decision-notice-owner-answers")).toBeNull();
     answer = { status: 403, body: { error: "Only the box owner can do this.", code: "owner_only" } };
     fireEvent.click(merge);
-    expect(await within(card).findByTestId("coding-decision-notice-failed")).toHaveTextContent("Only the box's owner can answer this decision.");
+    expect(await within(card).findByTestId("coding-decision-notice-failed")).toHaveTextContent("the box's owner has not let you answer decisions");
     expect(within(card).getByTestId("coding-decision-notice-owner-answers")).toBeInTheDocument();
     expect(within(card).queryByTestId("coding-decision-notice-choice-mergeNow")).toBeNull();
   });
