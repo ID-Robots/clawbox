@@ -2335,7 +2335,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     if (!main) return null
     if (!binding && statusRef.current !== 'connected') return null
     followPendingRef.current = false
-    if (!binding && sendingRef.current) return null
+    // Nor while a message typed here waits for the gateway: it would be sent wherever the chat had moved to.
+    if ((!binding && sendingRef.current) || pendingSendsRef.current.length > 0) return null
     const owns = (key: string) => adapterRef.current?.ownsSessionKey(key) ?? false
     const listed = (key: string) => tabsRef.current.some(tb => tb.key === key) || boxListedRef.current.some(tb => tb.key === key)
     const { follow, seenAt } = conversationToFollow({
