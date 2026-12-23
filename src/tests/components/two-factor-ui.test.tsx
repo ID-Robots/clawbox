@@ -171,6 +171,19 @@ describe("TwoFactorCard", () => {
     expect(posts[1]).toEqual({ action: "disable", password: "right", code: "qwert-67890" });
   });
 
+  it("offers Turn on right after turning off, before its state is read again", async () => {
+    stub({ get: [{ body: { enabled: true, unreadable: false, recoveryLeft: 9 } }], post: [{ body: { success: true, enabled: false } }] });
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    const { container } = render(<TwoFactorCard />);
+    fireEvent.click(await screen.findByTestId("two-factor-turn-off"));
+    vi.mocked(fetch).mockImplementation((url, init) => (init?.method === "POST" ? answered(url, init) : new Promise(() => {})));
+    fireEvent.change(container.querySelector("#two-factor-password")!, { target: { value: "right" } });
+    fireEvent.change(container.querySelector("#two-factor-code")!, { target: { value: "123456" } });
+    fireEvent.click(screen.getByTestId("two-factor-confirm-off"));
+    expect(await screen.findByTestId("two-factor-turn-on")).toBeTruthy();
+    expect(screen.queryByTestId("two-factor-turn-off")).toBeNull();
+  });
+
   it("names the on-box command when its state cannot be read", async () => {
     stub({ get: [{ body: { enabled: true, unreadable: true, command: "sudo rm -f /data/two-factor.json" } }], post: [] });
     render(<TwoFactorCard />);

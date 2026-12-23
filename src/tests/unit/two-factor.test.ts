@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
@@ -16,6 +16,18 @@ const dataDir = vi.hoisted(() => {
 });
 
 vi.mock("@/lib/config-store", () => ({ DATA_DIR: dataDir }));
+const sync = vi.hoisted(() => ({ calls: [] as string[], fail: false }));
+vi.mock("@/lib/voice-output-store", async (original) => {
+  const real = await original<typeof import("@/lib/voice-output-store")>();
+  return {
+    ...real,
+    syncDirectory: async (dir: string) => {
+      sync.calls.push(dir);
+      if (sync.fail) throw Object.assign(new Error("EIO"), { code: "EIO" });
+      await real.syncDirectory(dir);
+    },
+  };
+});
 
 import {
   base32Decode,
@@ -23,7 +35,6 @@ import {
   beginSetup,
   checkSecondFactor,
   confirmSetup,
-  disableTwoFactor,
   hotp,
   readTwoFactor,
   totp,
@@ -197,12 +208,68 @@ describe("setup", () => {
     expect(await confirmSetup(totp(base32Decode(secret), later), later)).toEqual({ ok: false, code: "no_setup" });
   });
 
-  it("turns off by removing the one file the on-box command names", async () => {
-    writeOn();
+  it("names the one file that is the state in the on-box command", () => {
     expect(twoFactorOffCommand()).toBe(`sudo rm -f ${twoFactorPath()}`);
     expect(twoFactorPath()).toBe(FILE);
-    await disableTwoFactor();
+  });
+
+  async function turnOn(at: number) {
+    const { secret } = beginSetup("clawbox", at);
+    const done = await confirmSetup(totp(base32Decode(secret), at), at);
+    if (!done.ok) throw new Error(done.code);
+    return { secret, ...done };
+  }
+
+  it("undoes only the setup it turned on, also after a code of it was spent", async () => {
+    const first = await turnOn(T0);
+    expect(await checkSecondFactor(first.recoveryCodes[0], T0)).toBe("recovery");
+    expect(await first.undo()).toBe("off");
     expect(fs.existsSync(FILE)).toBe(false);
+
+    const second = await turnOn(T0);
+    expect(await checkSecondFactor(second.recoveryCodes[0], T0, true)).toBe("recovery");
+    const third = await turnOn(T0);
+    const before = fs.readFileSync(FILE, "utf-8");
+    expect(await second.undo()).toBe("replaced");
+    expect(fs.readFileSync(FILE, "utf-8")).toBe(before);
+    expect(await checkSecondFactor(third.recoveryCodes[0], T0)).toBe("recovery");
+  });
+
+  it("does not undo what it cannot read, nor a setup started since", async () => {
+    const first = await turnOn(T0);
+    fs.writeFileSync(FILE, "garbage");
+    await expect(first.undo()).rejects.toThrow();
+    expect(fs.existsSync(FILE)).toBe(true);
+    fs.rmSync(FILE);
+    const { secret } = beginSetup("clawbox", T0);
+    expect(await first.undo()).toBe("off");
+    expect((await confirmSetup(totp(base32Decode(secret), T0), T0)).ok).toBe(true);
+  });
+});
+
+describe("a power cut", () => {
+  afterEach(() => {
+    sync.fail = false;
+  });
+
+  it("syncs the directory after each write and removal, and reports none that could not be", async () => {
+    writeOn();
+    sync.calls.length = 0;
+    expect(await checkSecondFactor(totp(KEY, T0), T0)).toBe("totp");
+    expect(await checkSecondFactor("abcde12345", T0, true)).toBe("recovery");
+    expect(sync.calls).toEqual([dataDir, dataDir]);
+
+    sync.fail = true;
+    writeOn();
+    expect(await checkSecondFactor(totp(KEY, T0), T0)).toBe("write_failed");
+    writeOn();
+    expect(await checkSecondFactor(totp(KEY, T0), T0, true)).toBe("write_failed");
+  });
+
+  it("stays off when a turn-on landed but could not be synced", async () => {
+    sync.fail = true;
+    const { secret } = beginSetup("clawbox", T0);
+    expect(await confirmSetup(totp(base32Decode(secret), T0), T0)).toEqual({ ok: false, code: "write_failed" });
     expect(await readTwoFactor()).toEqual({ state: "off" });
   });
 });

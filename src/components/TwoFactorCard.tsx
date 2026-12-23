@@ -134,6 +134,9 @@ export default function TwoFactorCard() {
       return;
     }
     reset();
+    // Off now, not when the read below lands: a second click on Turn off in
+    // between would leave the card with no buttons.
+    setStatus((s) => (s ? { ...s, enabled: false } : s));
     setMessage({ type: "success", key: "settings.twoFactor.turnedOff" });
     setReads((n) => n + 1);
   };

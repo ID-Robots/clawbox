@@ -41,7 +41,7 @@ If two-factor sign-in is on and both the authenticator phone and the recovery co
 sudo rm -f /home/clawbox/clawbox/data/two-factor.json
 ```
 
-That file is all of the two-factor state: the browser login asks for the password alone again at once, with no restart, and nothing else changes. Turn it on again from Settings afterwards to get a new key and new recovery codes. More in [Forgot the Password](/support/password-recovery#lost-the-phone-for-two-factor-sign-in).
+That file is all of the two-factor state: the browser login asks for the password alone again at once, with no restart, and nothing else changes. If the login still asks for a code, someone was signing in at that very moment: run the command once more. Turn it on again from Settings afterwards to get a new key and new recovery codes. More in [Forgot the Password](/support/password-recovery#lost-the-phone-for-two-factor-sign-in).
 
 ## B — Restart the services (30 seconds, no data loss)
 

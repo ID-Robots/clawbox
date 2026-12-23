@@ -177,6 +177,25 @@ describe("/setup-api/system/two-factor", () => {
     expect(res.headers.get("set-cookie")).toBeNull();
   });
 
+  it("a turn-on that failed late leaves the setup another session turned on meanwhile", async () => {
+    const first = (await (await route.POST(req("POST", { action: "begin", password: "right" }))).json()).secret as string;
+    let failBump!: (err: Error) => void;
+    vi.mocked(bumpSessionGeneration).mockImplementationOnce(() => new Promise((_, reject) => { failBump = reject; }));
+    const late = route.POST(req("POST", { action: "enable", code: totp(base32Decode(first), Date.now()) }));
+    await vi.waitFor(() => expect(bumpSessionGeneration).toHaveBeenCalled());
+
+    const off = await route.POST(req("POST", { action: "disable", password: "right", code: totp(base32Decode(first), Date.now() + 30_000) }));
+    expect(off.status).toBe(200);
+    const second = (await (await route.POST(req("POST", { action: "begin", password: "right" }))).json()).secret as string;
+    expect((await route.POST(req("POST", { action: "enable", code: totp(base32Decode(second), Date.now()) }))).status).toBe(200);
+
+    failBump(new Error("config.json is read-only"));
+    const res = await late;
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: expect.any(String), code: "already_on" });
+    expect(JSON.parse(fs.readFileSync(FILE, "utf-8")).secret).toBe(second);
+  });
+
   // Root removes through any mode: the read-only directory is the test's only lever.
   it.skipIf(process.getuid?.() === 0)("says it is on and hands out the codes when it could not be turned off again either", async () => {
     const { secret } = await (await route.POST(req("POST", { action: "begin", password: "right" }))).json();

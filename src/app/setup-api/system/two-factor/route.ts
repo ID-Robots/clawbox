@@ -7,7 +7,7 @@ import { cookieClaims, hasOwnerSession } from "@/lib/owner-session";
 import { checkReproveLockout, lockoutBuckets, lockoutResponse, reproveOwnerPassword } from "@/lib/password-reprove";
 import { clearPairingTokens, forgetPairedDevices } from "@/lib/phone-pairing";
 import { isSameOriginRequest } from "@/lib/same-origin";
-import { beginSetup, checkSecondFactor, confirmSetup, disableTwoFactor, readTwoFactor, twoFactorOffCommand } from "@/lib/two-factor";
+import { beginSetup, checkSecondFactor, confirmSetup, readTwoFactor, twoFactorOffCommand } from "@/lib/two-factor";
 
 export const dynamic = "force-dynamic";
 
@@ -157,7 +157,10 @@ export async function POST(request: Request) {
     } catch (err) {
       console.error("[two-factor] could not end the other sessions:", err instanceof Error ? err.message : err);
       try {
-        await disableTwoFactor();
+        // Only this request's own setup: one turned on since then stays.
+        if ((await result.undo()) === "replaced") {
+          return json({ error: "Two-factor sign-in was set up again from another session, and that setup is on.", code: "already_on" }, 409);
+        }
       } catch (undo) {
         // It is on, so the owner gets the recovery codes and is told the rest.
         console.error("[two-factor] could not turn it off again:", undo instanceof Error ? undo.message : undo);

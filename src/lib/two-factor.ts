@@ -27,6 +27,7 @@ import path, { untraced } from "./runtime-path";
 import { DATA_DIR } from "./config-store";
 import { processStore } from "./process-store";
 import { createSerialLock } from "./serial-lock";
+import { syncDirectory } from "./voice-output-store";
 
 export const TOTP_STEP_SECONDS = 30;
 export const TOTP_DIGITS = 6;
@@ -194,6 +195,15 @@ async function writeState(data: TwoFactorState): Promise<void> {
     await handle.close();
   }
   await fs.rename(tmp, file);
+  // And the rename itself: until the directory is synced, a power cut can
+  // bring the previous state back, a spent code usable again in it.
+  await syncDirectory(path.dirname(file));
+}
+
+/** Turn it off for good: the file goes, and the removal survives a power cut. */
+async function removeState(): Promise<void> {
+  await fs.rm(twoFactorPath(), { force: true });
+  await syncDirectory(path.dirname(twoFactorPath()));
 }
 
 /** One check or change of the file at a time in this process: a code is spent once. */
@@ -234,7 +244,7 @@ export function checkSecondFactor(code: string, nowMs = Date.now(), turnOff = fa
     }
     if (!next) return "bad";
     try {
-      if (turnOff) await fs.rm(twoFactorPath(), { force: true });
+      if (turnOff) await removeState();
       else await writeState(next);
     } catch {
       return "write_failed";
@@ -266,7 +276,16 @@ export function beginSetup(owner: string, nowMs = Date.now()): { secret: string;
 }
 
 export type ConfirmResult =
-  | { ok: true; recoveryCodes: string[] }
+  | {
+      ok: true;
+      recoveryCodes: string[];
+      /**
+       * Undo this turn-on: remove the file only while it still holds the setup
+       * this call wrote. "replaced" when another setup has been turned on
+       * since: that one stays. Throws when the file cannot be read or removed.
+       */
+      undo: () => Promise<"off" | "replaced">;
+    }
   | { ok: false; code: "no_setup" | "bad_code" | "already_on" | "unreadable" | "write_failed" };
 
 /** Turn it on with the started setup's key once `code` is right for it. Returns the recovery codes, shown once. */
@@ -293,17 +312,20 @@ export function confirmSetup(code: string, nowMs = Date.now()): Promise<ConfirmR
         enabledAt: new Date(nowMs).toISOString(),
       });
     } catch {
+      // It was off when this turn began, so a file here is this write's own,
+      // landed but not synced: it goes, or it would be on with no codes shown.
+      await fs.rm(twoFactorPath(), { force: true }).catch(() => undefined);
       return { ok: false, code: "write_failed" };
     }
     pending().current = null;
-    return { ok: true, recoveryCodes };
-  });
-}
-
-/** Undo a turn-on that could not be finished: the file goes. */
-export function disableTwoFactor(): Promise<void> {
-  return serialized(async () => {
-    pending().current = null;
-    await fs.rm(twoFactorPath(), { force: true });
+    const undo = () =>
+      serialized(async () => {
+        const now = await readTwoFactor();
+        if (now.state === "unreadable") throw new Error("the two-factor state cannot be read");
+        if (now.state === "on" && now.data.secret !== setup.secret) return "replaced" as const;
+        await removeState();
+        return "off" as const;
+      });
+    return { ok: true, recoveryCodes, undo };
   });
 }
