@@ -69,7 +69,7 @@ html[data-desk="chrome"]:root {
 html[data-desk="chrome"][data-desk-theme="light"]:root {
   --dk-plate: #eef1f5; --dk-plate-2: #dde2e9; --dk-edge: #8d96a5; --dk-top: #ffffff; --dk-under: #8d96a5; --dk-lip: #8d96a5; --dk-on: #ffffff;
   --dk-ink: #12151b; --dk-ink-2: #3d4552; --dk-ink-3: #4e5765; --dk-line: rgba(20, 28, 42, 0.17);
-  --dk-inlay: #12151b; --dk-accent: #2b313c; --dk-danger: #a8161b; --dk-sheet: #ffffff; --dk-fold: #8b93a1;
+  --dk-inlay: #12151b; --dk-accent: #2b313c; --dk-danger: #a8161b; --dk-sheet: #c3cad5; --dk-fold: #8b93a1;
   --ch-steel: linear-gradient(174deg, #ffffff, #e9edf2 30%, #ccd3dd 50%, #dfe4eb 58%, #f8fafc);
   --dk-shadow: inset 0 0 0 1px rgba(20, 28, 42, 0.55), 0 0 0 1px rgba(20, 28, 42, 0.6), 0 26px 46px -16px rgba(14, 20, 32, 0.7);
   /* On light steel the bar is the dark side of the mirror. */

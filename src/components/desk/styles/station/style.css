@@ -78,7 +78,7 @@ html[data-desk="station"]:root {
 html[data-desk="station"][data-desk-theme="light"]:root {
   --dk-plate: #e4efee; --dk-plate-2: #d2e1e0; --dk-edge: #7e979b; --dk-top: #ffffff; --dk-under: #7e979b; --dk-key: #c3dbd8; --dk-key-lo: #b3cfcb; --dk-lip: #8aa3a5; --dk-on: #ffffff;
   --dk-ink: #0b2629; --dk-ink-2: #235055; --dk-ink-3: #355e62; --dk-line: rgba(10, 84, 84, 0.24);
-  --dk-inlay: #b84a00; --dk-accent: #b84a00; --dk-danger: #a81f12; --dk-sheet: #ffffff; --dk-fold: #7e979b;
+  --dk-inlay: #b84a00; --dk-accent: #b84a00; --dk-danger: #a81f12; --dk-sheet: #b4cccd; --dk-fold: #7e979b;
   --st-glass: repeating-linear-gradient(rgba(10, 84, 84, 0.045) 0 1px, transparent 1px 3px), radial-gradient(120% 90% at 50% 0, #f6fdfb, #dcebe9 60%, #cbdedc);
   [data-desk-part="menu"] > button:not(.text-red-400) > [data-glyph] { color: #0b7468 !important; }
   [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { color: #3a1700; background: linear-gradient(90deg, #d65f00 0 5px, transparent 5px), linear-gradient(90deg, rgba(255, 150, 46, 0.62), rgba(255, 150, 46, 0.26)); box-shadow: inset 0 0 0 1px rgba(184, 74, 0, 0.6); }

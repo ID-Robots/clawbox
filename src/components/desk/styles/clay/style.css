@@ -81,10 +81,11 @@ html[data-desk="clay"]:root {
 html[data-desk="clay"][data-desk-theme="light"]:root {
   --dk-plate: #f3e3c6; --dk-plate-2: #e8d3b0; --dk-under: #b8976a; --dk-lip: #c4a478; --dk-top: #ffffff;
   --dk-ink: #41261a; --dk-ink-2: #634332; --dk-ink-3: #74523f; --dk-line: rgba(120, 78, 42, 0.26);
-  --dk-inlay: #b9480f; --dk-accent: #a03a08; --dk-danger: #ab2714; --dk-sheet: #fffaf0; --dk-fold: #c9a678;
+  --dk-inlay: #b9480f; --dk-accent: #a03a08; --dk-danger: #ab2714; --dk-sheet: #d9bd90; --dk-fold: #b08c5c;
   --cl-puff: inset 5px 6px 9px -3px rgba(255, 255, 255, 0.95), inset -6px -8px 12px -3px rgba(150, 100, 56, 0.42);
   --dk-shadow: var(--cl-puff), 0 5px 7px -3px rgba(60, 30, 14, 0.45), 0 24px 40px -14px rgba(40, 18, 8, 0.6);
   --cl-well: #dfc69d;
+  [data-desk-part="files"] { --coral-bright: #742800; }
   [data-desk-part="menu"] > div.border-t { box-shadow: 0 1px 0 rgba(255, 255, 255, 0.8); }
   [data-desk-part="launcher"], [data-desk-part="launcher"] > .sticky { box-shadow: inset 5px 7px 9px -3px rgba(255, 255, 255, 0.95), inset -6px 0 12px -5px rgba(150, 100, 56, 0.42); }
   [data-desk-part="launcher"] input { box-shadow: inset 3px 5px 8px -2px rgba(130, 84, 42, 0.5), inset -2px -2px 3px -1px rgba(255, 255, 255, 0.8); }
