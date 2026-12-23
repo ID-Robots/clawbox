@@ -1,7 +1,136 @@
-/* Sticker (TASK-3837). Every rule starts with html[data-desk="sticker"]. */
+/*
+ * Sticker (TASK-3837). Every rule starts with html[data-desk="sticker"].
+ *
+ * Die-cut vinyl on a cutting mat. Dark, the surfaces are the green mat with its
+ * grid; light, the pale backing sheet the stickers come on. Every panel is a
+ * big sticker itself: white edge, plum line, the lower right corner lifting
+ * (frame.svg, a border image). In a menu each glyph is a dot sticker, and the
+ * row under the pointer is stuck on.
+ */
+@font-face { font-family: "Fredoka"; src: url("/fonts/app-styles/fredoka/Fredoka-wdth-wght.woff2") format("woff2"); font-weight: 300 700; font-stretch: 75% 125%; font-display: swap; }
+@font-face { font-family: "Nunito"; src: url("/fonts/app-styles/nunito/Nunito-wght.woff2") format("woff2"); font-weight: 200 1000; font-display: swap; }
+
 html[data-desk="sticker"] {
-  --dk-plate: #22262c; --dk-plate-2: #1b1f24; --dk-edge: #3a414a; --dk-top: transparent; --dk-under: #0e1114;
-  --dk-key: #353c45; --dk-key-lo: #2a3038; --dk-lip: #101418; --dk-on: #0c0e11;
-  --dk-ink: #eef1f4; --dk-ink-2: #b3bbc5; --dk-ink-3: #97a1ad; --dk-line: rgba(255, 255, 255, 0.08);
-  --dk-inlay: #ff7d26; --dk-radius: 14px; --dk-row: 36px; --dk-sheet: #dfe4ea; --dk-fold: #aab3be; --dk-shadow: none;
+  --stk-plum: #3d1236; --stk-coral: #ff7a6b; --stk-sun: #ffcf33; --stk-mint: #5fe0a8; --stk-sky: #6cc0ff; --stk-lilac: #c7a2ff;
+  --stk-ground: linear-gradient(rgba(255, 255, 255, 0.075) 1px, transparent 1px) 0 0 / 16px 16px, linear-gradient(90deg, rgba(255, 255, 255, 0.075) 1px, transparent 1px) 0 0 / 16px 16px;
+  --dk-font: "Fredoka", "Nunito", system-ui, sans-serif;
+  --dk-plate: #0f5648; --dk-plate-2: #0b463b; --dk-edge: #ffffff; --dk-top: transparent; --dk-under: #06281f;
+  --dk-key: #ffffff; --dk-key-lo: #ffffff; --dk-lip: #06281f; --dk-on: #3d1236;
+  --dk-ink: #f6fffb; --dk-ink-2: #cdebe0; --dk-ink-3: #aed6c8; --dk-line: rgba(255, 255, 255, 0.2);
+  --dk-accent: #ffcf33; --dk-danger: #ffc0b6; --dk-inlay: currentColor; --dk-radius: 20px 20px 34px 20px; --dk-row: 40px; --dk-sheet: #ffffff; --dk-fold: #c9bfd2;
+  --dk-shadow: 0 14px 26px -10px rgba(0, 0, 0, 0.6);
 }
+html[data-desk="sticker"][data-desk-theme="light"] {
+  --stk-ground: repeating-linear-gradient(-45deg, rgba(150, 110, 190, 0.09) 0 7px, transparent 7px 20px);
+  --dk-plate: #fbf7ff; --dk-plate-2: #efe6fa; --dk-ink: #3d1236; --dk-ink-2: #5f3a5a; --dk-ink-3: #75506f; --dk-line: rgba(61, 18, 54, 0.15);
+  --dk-accent: #b02a5b; --dk-danger: #b3211b; --dk-shadow: 0 14px 26px -10px rgba(61, 18, 54, 0.5); --dk-sheet: #ffffff; --dk-fold: #b3a5bd; --dk-under: #d8cbe4;
+}
+
+/* ── Icons ──────────────────────────────────────────────────────────────── */
+html[data-desk="sticker"] [data-desk-part="tile"] { background: none !important; box-shadow: none !important; border-radius: 0 !important; overflow: visible; }
+html[data-desk="sticker"] .stk { position: relative; display: block; width: 100%; height: 100%; --stk-turn: -3deg; rotate: var(--stk-turn); transition: rotate 130ms ease-out, scale 130ms ease-out; scale: 1.14; filter: drop-shadow(0 2px 2px rgba(10, 4, 16, 0.42)); }
+html[data-desk="sticker"] .stk img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; max-width: none; user-select: none; -webkit-user-drag: none; }
+html[data-desk="sticker"] .stk img.stk-art-s { display: none; }
+html[data-desk="sticker"] .stk-mark { position: absolute; inset: 0; width: 100%; height: 100%; translate: 0 -2%; }
+html[data-desk="sticker"] .stk:is([data-app="clawbox"], [data-app="files"], [data-app="vault"], [data-app="vnc"], [data-app="openclaw"], [data-app="coding"]) { --stk-turn: 3deg; }
+html[data-desk="sticker"] .stk:is([data-app="hermes-skills"], [data-app="clawkeep"], [data-app="live-activity"], [data-app="store"]) { --stk-turn: 5deg; }
+html[data-desk="sticker"] .stk:is([data-app="web"], [data-app="terminal"], [data-app="screenshot"]) { --stk-turn: -5deg; }
+html[data-desk="sticker"] :is(.w-10, .w-6)[data-desk-part="tile"] .stk { rotate: 0deg; scale: 1.1; filter: none; }
+html[data-desk="sticker"] :is(.w-10, .w-6)[data-desk-part="tile"] .stk img.stk-art { display: none; }
+html[data-desk="sticker"] :is(.w-10, .w-6)[data-desk-part="tile"] .stk img.stk-art-s { display: block; }
+
+html[data-desk="sticker"] [data-desk-part="tile-own"] { border: 3.5px solid #ffffff !important; border-radius: 17px !important; box-shadow: 0 2px 3px rgba(10, 4, 16, 0.42) !important; rotate: 3deg; }
+html[data-desk="sticker"] [data-desk-part="tile-own"] > img { border-radius: 13px; box-shadow: 0 0 0 2px var(--stk-plum); }
+html[data-desk="sticker"] .w-10[data-desk-part="tile-own"] { border-width: 3px !important; border-radius: 12px !important; box-shadow: none !important; rotate: 0deg; }
+html[data-desk="sticker"] .w-10[data-desk-part="tile-own"] > img { border-radius: 8px; box-shadow: 0 0 0 1.5px var(--stk-plum); }
+html[data-desk="sticker"] [data-desk-part="tile-add"] { background: url("/desk-styles/sticker/add.webp") center / 112% no-repeat !important; border: 0 !important; box-shadow: none !important; filter: drop-shadow(0 2px 2px rgba(10, 4, 16, 0.42)); rotate: -4deg; }
+html[data-desk="sticker"] [data-desk-part="tile-add"] > * { visibility: hidden; }
+
+/* Lifted off by a finger, pressed back flat. */
+html[data-desk="sticker"] button:is(:hover, :focus-visible) > [data-desk-part="tile"] .stk { rotate: calc(var(--stk-turn) * -1); scale: 1.24; filter: drop-shadow(0 7px 6px rgba(10, 4, 16, 0.45)); }
+html[data-desk="sticker"] button:is(:hover, :focus-visible) > :is([data-desk-part="tile-own"], [data-desk-part="tile-add"]) { rotate: -2deg; translate: 0 -2px; }
+html[data-desk="sticker"] button:active > [data-desk-part="tile"] .stk { scale: 1.08; filter: drop-shadow(0 1px 1px rgba(10, 4, 16, 0.42)); }
+
+/* White lettering with the drawings' own plum line round it. */
+html[data-desk="sticker"] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button > span:last-child { color: #ffffff; font-size: 14.5px; font-weight: 600; line-height: 1.16; letter-spacing: 0.01em; text-shadow: none !important; -webkit-text-stroke: 4px var(--stk-plum); paint-order: stroke fill; stroke-linejoin: round; }
+
+/* ── Menus ──────────────────────────────────────────────────────────────── */
+html[data-desk="sticker"] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-testid="uninstall-dialog"], .desktop-notice-stack [role="status"]) {
+  border: 7px solid transparent !important; border-image: url("/desk-styles/sticker/frame.svg") 60 / 26px / 0 stretch !important;
+  background: var(--stk-ground), var(--dk-plate) !important; background-clip: border-box !important;
+}
+html[data-desk="sticker"] :is([data-desk-part="menu"], [data-desk-part="tray"]) { border-radius: 22px 22px 38px 22px; }
+html[data-desk="sticker"] [data-desk-part="menu"] { padding: 5px 5px 9px; font-size: 15px; font-weight: 500; min-width: 246px; }
+html[data-desk="sticker"] [data-desk-part="menu"] > button { border-radius: 13px; padding: 0 14px 0 7px; gap: 11px; }
+html[data-desk="sticker"] [data-desk-part="menu"] > button > [data-glyph][data-glyph] { box-sizing: border-box; width: 27px !important; height: 27px !important; padding: 5px; border-radius: 50%; background: var(--stk-dot, var(--stk-sun)); box-shadow: 0 0 0 2px #ffffff, 0 2px 2px 1px rgba(10, 4, 16, 0.3); color: var(--stk-plum) !important; }
+html[data-desk="sticker"] [data-desk-part="menu"] > button > [data-glyph] svg { width: 17px; height: 17px; }
+html[data-desk="sticker"] [data-desk-part="menu"] > button:nth-of-type(5n + 2) { --stk-dot: var(--stk-sky); }
+html[data-desk="sticker"] [data-desk-part="menu"] > button:nth-of-type(5n + 3) { --stk-dot: var(--stk-mint); }
+html[data-desk="sticker"] [data-desk-part="menu"] > button:nth-of-type(5n + 4) { --stk-dot: var(--stk-lilac); }
+html[data-desk="sticker"] [data-desk-part="menu"] > button:nth-of-type(5n) { --stk-dot: #ffa566; }
+html[data-desk="sticker"] [data-desk-part="menu"] > button.text-red-400 { --stk-dot: var(--stk-coral); }
+html[data-desk="sticker"] [data-desk-part="menu"] > button:is(.text-red-400, :not(.text-red-400)) > [data-glyph] { color: var(--stk-plum) !important; }
+html[data-desk="sticker"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { background: #ffffff; color: var(--stk-plum); box-shadow: 0 0 0 2px var(--stk-plum) inset, 0 0 0 2.5px #ffffff, 0 5px 7px 1px rgba(10, 4, 16, 0.38); rotate: -0.8deg; }
+html[data-desk="sticker"] [data-desk-part="menu"] > button.text-red-400:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { color: #a81c17; }
+html[data-desk="sticker"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) .ml-auto { color: #5f3a5a !important; }
+html[data-desk="sticker"] [data-desk-part="menu"] > button:not(:disabled):active { rotate: 0deg; box-shadow: 0 0 0 2px var(--stk-plum) inset, 0 0 0 2.5px #ffffff, 0 1px 2px 1px rgba(10, 4, 16, 0.38); }
+html[data-desk="sticker"] [data-desk-part="menu"] > div.border-t { margin: 6px 6px; border-top: 2px dashed var(--dk-line); }
+html[data-desk="sticker"] [data-desk-part="menu"] > div:not(.border-t) { padding: 4px 10px 6px; font-size: 13px; color: var(--dk-ink-2); }
+
+/* ── Power menu, launcher ───────────────────────────────────────────────── */
+html[data-desk="sticker"] [data-desk-part="tray"] button { border-radius: 14px; background: var(--stk-sun); box-shadow: 0 0 0 2px var(--stk-plum) inset, 0 0 0 3px #ffffff, 0 4px 5px 1px rgba(10, 4, 16, 0.3); }
+html[data-desk="sticker"] [data-desk-part="tray"] button:hover { background: #ffdc66; rotate: -1.5deg; }
+html[data-desk="sticker"] [data-desk-part="tray"] button:active { rotate: 0deg; box-shadow: 0 0 0 2px var(--stk-plum) inset, 0 0 0 3px #ffffff, 0 1px 1px 1px rgba(10, 4, 16, 0.3); }
+html[data-desk="sticker"] [data-desk-part="tray"] button span { color: var(--stk-plum) !important; }
+html[data-desk="sticker"] [data-desk-part="tray"] button[class*="bg-red-500"] span { color: #ffffff !important; }
+html[data-desk="sticker"][data-desk][data-desk-theme] [data-desk-part="launcher"][data-desk-part] { border-width: 9px !important; border-radius: 22px 22px 38px 22px; }
+html[data-desk="sticker"] [data-desk-part="launcher"] > .sticky { background: var(--stk-ground), var(--dk-plate) !important; border-radius: 14px 14px 0 0; }
+html[data-desk="sticker"] [data-desk-part="launcher"] input { height: 42px; background: #ffffff; color: var(--stk-plum); border: 2.5px solid var(--stk-plum); border-radius: 21px; box-shadow: 0 0 0 3px #ffffff, 0 3px 5px 2px rgba(10, 4, 16, 0.3); font-size: 15px; }
+html[data-desk="sticker"] [data-desk-part="launcher"] input::placeholder { color: #75506f; opacity: 1; }
+html[data-desk="sticker"] [data-desk-part="launcher"] input:focus { border-color: #b02a5b; }
+html[data-desk="sticker"] [data-desk-part="launcher"] .sticky [data-glyph] { color: var(--stk-plum); }
+html[data-desk="sticker"] [data-desk-part="launcher"] .text-xs { font-size: 13.5px; font-weight: 500; color: var(--dk-ink); }
+html[data-desk="sticker"] [data-desk-part="launcher"] button:hover { background: transparent; }
+html[data-desk="sticker"] [data-testid="shelf-tooltip"] { color: var(--stk-plum); background: #ffffff; border: 2px solid var(--stk-plum); border-radius: 11px; box-shadow: 0 0 0 2.5px #ffffff; font-size: 13.5px; }
+
+/* ── Shelf: the mat's edge, a white cut line above it ───────────────────── */
+html[data-desk="sticker"] [data-desk-part="shelf"]:not(:has([data-compact])) { background: var(--stk-ground), var(--dk-plate) !important; border-top: 4px solid #ffffff !important; box-shadow: 0 -4px 12px rgba(10, 4, 16, 0.3); }
+html[data-desk="sticker"][data-desk-theme="light"] [data-desk-part="shelf"]:not(:has([data-compact])) { box-shadow: 0 2px 0 var(--stk-plum) inset, 0 -4px 12px rgba(61, 18, 54, 0.25); }
+html[data-desk="sticker"] [data-desk-part="shelf"] button { border-radius: 14px; }
+html[data-desk="sticker"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > div { height: 5px; border-radius: 3px; background: var(--dk-ink-3); }
+html[data-desk="sticker"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > .bg-white { background: var(--dk-accent); }
+html[data-desk="sticker"] [data-testid="shelf-launcher-button"] > div { background: url("/desk-styles/sticker/launcher-s.webp") center / 42px no-repeat; }
+html[data-desk="sticker"] [data-testid="shelf-launcher-button"] > div > * { visibility: hidden; }
+
+/* In a menu's row an app's icon is as big as the row's glyphs, from the small file. */
+html[data-desk="sticker"] [data-desk-part="menu"] > button > span:has(> .stk) { width: 27px; height: 27px; flex-shrink: 0; margin: 0 0; }
+html[data-desk="sticker"] [data-desk-part="menu"] .stk img.stk-art { display: none; }
+html[data-desk="sticker"] [data-desk-part="menu"] .stk img.stk-art-s { display: block; }
+/* On a plain light ground the shared rule letters the names in ink: no second line round that. */
+html[data-desk="sticker"][data-desk-plain][data-desk-theme="light"] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button > span:last-child { -webkit-text-stroke-width: 0; }
+
+/* ── Windows and the chat ───────────────────────────────────────────────── */
+html[data-desk="sticker"] [data-desk-part="window"]:not([data-maximized]):not([data-snapped]), html[data-desk="sticker"] .chat-surface[data-chat-window] { border-radius: 16px !important; box-shadow: 0 0 0 2.5px var(--stk-plum), 0 0 0 8px #ffffff, 0 22px 34px 2px rgba(10, 4, 16, 0.5) !important; }
+html[data-desk="sticker"] [data-desk-part="window"][data-active="false"]:not([data-maximized]):not([data-snapped]) { box-shadow: 0 0 0 2.5px var(--stk-plum), 0 0 0 7px #ffffff, 0 8px 14px rgba(10, 4, 16, 0.35) !important; }
+html[data-desk="sticker"] [data-desk-part="titlebar"] { height: 42px; background: var(--stk-ground), var(--dk-plate) !important; border-bottom: 2.5px solid var(--stk-plum) !important; }
+html[data-desk="sticker"] [data-desk-part="titlebar"] > div:first-child > span { font-size: 15.5px; font-weight: 600; }
+html[data-desk="sticker"] .chat-surface[data-chat-window] .chat-header { border-bottom: 2.5px solid var(--stk-plum) !important; }
+html[data-desk="sticker"] .chat-surface .chat-user { box-shadow: 0 0 0 2px #ffffff, 0 3px 5px 1px rgba(10, 4, 16, 0.3); }
+html[data-desk="sticker"] [data-window-controls] { gap: 8px; margin-right: 2px; }
+html[data-desk="sticker"] [data-window-controls] button { width: 26px; height: 26px; border-radius: 50%; background: var(--stk-sun); box-shadow: 0 0 0 2px var(--stk-plum), 0 0 0 4px #ffffff; }
+html[data-desk="sticker"] [data-window-controls] button:nth-child(2) { background: var(--stk-mint); }
+html[data-desk="sticker"] [data-window-controls] button:last-child { background: var(--stk-coral); }
+html[data-desk="sticker"] [data-window-controls] [data-glyph] { color: var(--stk-plum); }
+html[data-desk="sticker"] [data-window-controls] button:hover { rotate: -8deg; }
+html[data-desk="sticker"] .desktop-notice-stack [role="status"] { border-radius: 22px 22px 38px 22px; }
+/* A white page keeps its line on white vinyl; the small app stickers in a menu are as big as its dots. */
+html[data-desk="sticker"] .dg-sheet { stroke: var(--stk-plum); stroke-width: 1.2; }
+html[data-desk="sticker"] [data-testid="uninstall-dialog"] { border-radius: 22px 22px 38px 22px; }
+html[data-desk="sticker"] [data-testid="uninstall-dialog"] button { border-radius: 14px; }
+html[data-desk="sticker"] [data-desk-part="ghost"] { border: 2.5px dashed #ffffff; }
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-desk="sticker"] [data-desk-part="menu"] { animation: stk-press 150ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+}
+/* Never larger than it ends: after a long press the finger's own click would land on the menu and close it. */
+@keyframes stk-press { from { opacity: 0; scale: 0.94; } }

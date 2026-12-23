@@ -1,7 +1,145 @@
-/* Comic (TASK-3837). Every rule starts with html[data-desk="comic"]. */
+/*
+ * Comic (TASK-3837). Every rule starts with html[data-desk="comic"].
+ *
+ * A printed page: inked objects on a burst of dots, panels with a black frame
+ * and a paper gutter, a yellow caption box, and a speech balloon for whatever
+ * the box itself says (the power menu, a notice, a shelf name). The colours
+ * are the print's own six: ink, paper, yellow, red, cyan, cobalt.
+ */
+@font-face { font-family: "Shantell Sans"; src: url("./ShantellSans-680.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
+
 html[data-desk="comic"] {
-  --dk-plate: #22262c; --dk-plate-2: #1b1f24; --dk-edge: #3a414a; --dk-top: transparent; --dk-under: #0e1114;
-  --dk-key: #353c45; --dk-key-lo: #2a3038; --dk-lip: #101418; --dk-on: #0c0e11;
-  --dk-ink: #eef1f4; --dk-ink-2: #b3bbc5; --dk-ink-3: #97a1ad; --dk-line: rgba(255, 255, 255, 0.08);
-  --dk-inlay: #ff7d26; --dk-radius: 14px; --dk-row: 36px; --dk-sheet: #dfe4ea; --dk-fold: #aab3be; --dk-shadow: none;
+  --cm-ink: #0b0a14; --cm-paper: #fff4d8; --cm-yellow: #ffd21f; --cm-red: #e3241b; --cm-gutter: var(--cm-paper); --cm-drop: var(--cm-red); --cm-halo: var(--cm-ink); --cm-dots: url("/desk-styles/comic/dots-dark.svg"); --cm-bar: url("/desk-styles/comic/bar-dark.svg");
+  --dk-font: "Shantell Sans", "Hanken Grotesk", system-ui, sans-serif;
+  --dk-plate: #1b2c86; --dk-plate-2: #14205f; --dk-edge: #0b0a14; --dk-top: transparent; --dk-under: #0b0a14;
+  --dk-key: #ffd21f; --dk-key-lo: #ffd21f; --dk-lip: #0b0a14; --dk-on: #0b0a14;
+  --dk-ink: #fff7e3; --dk-ink-2: #d5defd; --dk-ink-3: #b3c1f5; --dk-line: #0b0a14;
+  --dk-accent: #ffd21f; --dk-danger: #ffb0a4; --dk-inlay: #ffd21f; --dk-radius: 5px 12px 6px 14px / 12px 5px 14px 6px; --dk-row: 37px; --dk-sheet: #fff4d8; --dk-fold: #d9c795;
+  --dk-shadow: 0 0 0 3px var(--cm-gutter), 9px 10px 0 2px var(--cm-drop);
 }
+html[data-desk="comic"][data-desk-theme="light"] {
+  --cm-gutter: #ffffff; --cm-drop: var(--cm-ink); --cm-dots: url("/desk-styles/comic/dots-light.svg"); --cm-bar: url("/desk-styles/comic/bar-light.svg");
+  --dk-plate: #fff4d8; --dk-plate-2: #ffe9b0; --dk-ink: #0b0a14; --dk-ink-2: #3b3347; --dk-ink-3: #574c60;
+  --dk-accent: #c3140c; --dk-danger: #b8140d; --dk-inlay: #e3241b; --dk-sheet: #ffffff; --dk-fold: #b9ab86;
+}
+
+/* ── Icons: the drawing on its burst ────────────────────────────────────── */
+html[data-desk="comic"] [data-desk-part="tile"] { background: none !important; box-shadow: none !important; border-radius: 0 !important; overflow: visible; }
+html[data-desk="comic"] .cm { position: relative; display: block; width: 100%; height: 100%; --cm-c: #ffd21f; --cm-turn: -2deg; }
+html[data-desk="comic"] .cm img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; max-width: none; user-select: none; -webkit-user-drag: none; }
+html[data-desk="comic"] .cm-art { scale: 1.14; rotate: var(--cm-turn); transition: rotate 110ms ease-out, scale 110ms ease-out; }
+html[data-desk="comic"] .cm img.cm-art-s { display: none; }
+html[data-desk="comic"] .cm-burst { position: absolute; inset: -9%; width: 118%; height: 118%; overflow: visible; stroke: var(--cm-c); stroke-linecap: round; rotate: 15deg; }
+html[data-desk="comic"] .cm-mark { position: absolute; inset: 0; width: 100%; height: 100%; scale: 1.14; rotate: var(--cm-turn); translate: -2% -2%; }
+/* The burst is the print colour furthest from the drawing's own. */
+html[data-desk="comic"] .cm:is([data-app="terminal"], [data-app="files"], [data-app="web"]) { --cm-c: #18c5f0; }
+html[data-desk="comic"] .cm:is([data-app="coding"], [data-app="memory-shard"], [data-app="browser"], [data-app="vnc"], [data-app="vault"], [data-app="clawdle"]) { --cm-c: #ff5a3c; }
+html[data-desk="comic"] .cm:is([data-app="store"], [data-app="hermes-skills"], [data-app="screenshot"], [data-app="setup"], [data-app="chrome"]) { --cm-c: #18c5f0; }
+html[data-desk="comic"] .cm:is([data-app="settings"], [data-app="live-activity"], [data-app="hermes"]) { --cm-c: #ff8a1c; }
+/* A tilt here and there, on top of the drawing's own. */
+html[data-desk="comic"] .cm:is([data-app="clawbox"], [data-app="web"], [data-app="live-activity"]) { --cm-turn: 0deg; }
+html[data-desk="comic"] .cm:is([data-app="coding"], [data-app="clawkeep"], [data-app="vault"], [data-app="openclaw"]) { --cm-turn: 5deg; }
+html[data-desk="comic"] .cm:is([data-app="store"], [data-app="vnc"], [data-app="chrome"]) { --cm-turn: -5deg; }
+/* Small: the drawing alone, from the small file. */
+html[data-desk="comic"] :is(.w-10, .w-6)[data-desk-part="tile"] .cm-burst { display: none; }
+html[data-desk="comic"] :is(.w-10, .w-6)[data-desk-part="tile"] .cm img.cm-art { display: none; }
+html[data-desk="comic"] :is(.w-10, .w-6)[data-desk-part="tile"] .cm img.cm-art-s { display: block; }
+html[data-desk="comic"] .w-10[data-desk-part="tile"] .cm-art-s, html[data-desk="comic"] .w-10[data-desk-part="tile"] .cm-mark { scale: 1.12; }
+
+html[data-desk="comic"] [data-desk-part="tile-own"] { border: 3px solid var(--cm-ink) !important; border-radius: 9px 14px 10px 13px / 13px 9px 14px 10px !important; box-shadow: 3px 4px 0 var(--cm-yellow) !important; rotate: 2deg; }
+html[data-desk="comic"] .w-10[data-desk-part="tile-own"] { border-width: 2.5px !important; box-shadow: none !important; rotate: 0deg; }
+html[data-desk="comic"] [data-desk-part="tile-own"] > img { border-radius: 6px 10px 7px 9px; }
+html[data-desk="comic"] [data-desk-part="tile-add"] { background: url("/desk-styles/comic/add.webp") center / 118% no-repeat !important; border: 0 !important; box-shadow: none !important; }
+html[data-desk="comic"] [data-desk-part="tile-add"] > * { visibility: hidden; }
+
+html[data-desk="comic"] button:is(:hover, :focus-visible) > [data-desk-part="tile"] .cm-art { rotate: calc(var(--cm-turn) - 7deg); scale: 1.24; }
+html[data-desk="comic"] button:is(:hover, :focus-visible) > :is([data-desk-part="tile-own"], [data-desk-part="tile-add"]) { rotate: -5deg; }
+html[data-desk="comic"] button:active > [data-desk-part^="tile"] { translate: 2px 3px; }
+
+/* Lettering: filled, with an ink line round it, so it reads on any page. */
+html[data-desk="comic"] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button > span:last-child { color: #ffffff; font-size: 13.5px; font-weight: 700; line-height: 1.2; text-shadow: none !important; -webkit-text-stroke: 4px var(--cm-ink); paint-order: stroke fill; stroke-linejoin: round; }
+
+/* ── Menus: a panel ─────────────────────────────────────────────────────── */
+html[data-desk="comic"] [data-desk-part="menu"] { padding: 6px; border: 3px solid var(--cm-ink); background: var(--cm-dots) right bottom / 190px 150px no-repeat, var(--dk-plate) !important; font-size: 14.5px; font-weight: 700; min-width: 240px; }
+html[data-desk="comic"] [data-desk-part="menu"] > button { border-radius: 5px 9px 6px 10px / 9px 5px 10px 6px; }
+html[data-desk="comic"] [data-desk-part="menu"] [data-glyph] { --dk-inlay: var(--cm-yellow); color: var(--dk-ink) !important; }
+html[data-desk="comic"][data-desk-theme="light"] [data-desk-part="menu"] [data-glyph] { --dk-inlay: var(--cm-red); }
+html[data-desk="comic"] [data-desk-part="menu"] > button.text-red-400 [data-glyph] { --dk-inlay: currentColor; }
+html[data-desk="comic"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { background: var(--cm-yellow); color: var(--cm-ink); box-shadow: 0 0 0 2.5px var(--cm-ink); rotate: -0.7deg; }
+html[data-desk="comic"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) :is([data-glyph], .ml-auto) { --dk-inlay: var(--cm-red); color: var(--cm-ink) !important; }
+html[data-desk="comic"] [data-desk-part="menu"] > button.text-red-400:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { background: var(--cm-red); color: #ffffff; }
+html[data-desk="comic"] [data-desk-part="menu"] > button.text-red-400:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) [data-glyph] { --dk-inlay: currentColor; color: #ffffff !important; }
+html[data-desk="comic"] [data-desk-part="menu"] > button:not(:disabled):active { translate: 1px 2px; box-shadow: 0 0 0 2.5px var(--cm-ink) !important; }
+html[data-desk="comic"] [data-desk-part="menu"] > div.border-t { margin: 6px -6px; border-top: 3px solid var(--cm-ink); }
+/* The caption box. */
+html[data-desk="comic"] [data-desk-part="menu"] > div:not(.border-t) { width: fit-content; max-width: 100%; margin: -2px 0 6px -2px; padding: 3px 11px 3px 9px; color: var(--cm-ink); background: var(--cm-yellow); border: 2.5px solid var(--cm-ink); rotate: -1deg; font-weight: 700; }
+html[data-desk="comic"] [data-desk-part="menu"] > div:not(.border-t) :is(span, [data-glyph]) { color: var(--cm-ink) !important; }
+html[data-desk="comic"] [data-desk-part="menu"] .ml-auto { font-family: var(--dk-font); }
+
+/* ── Speech balloons: the power menu, a shelf name, a notice ────────────── */
+html[data-desk="comic"] :is([data-desk-part="tray"], [data-testid="shelf-tooltip"], .desktop-notice-stack [role="status"]) {
+  --dk-plate: #fffaf0; --dk-plate-2: #ffefc4; --dk-ink: #0b0a14; --dk-ink-2: #3b3347; --dk-ink-3: #574c60; --dk-inlay: #e3241b; --dk-line: #0b0a14; --dk-danger: #b8140d; --dk-accent: #c3140c;
+}
+html[data-desk="comic"] [data-desk-part="tray"] { border: 3px solid var(--cm-ink) !important; border-radius: 30px 26px 32px 24px / 26px 32px 24px 30px; box-shadow: none; font-weight: 600; }
+html[data-desk="comic"] [data-desk-part="tray"] :is(.border-b, .border-t) { border-color: rgba(11, 10, 20, 0.2); }
+html[data-desk="comic"] [data-testid="system-tray"]::after { content: ""; position: absolute; right: 12px; bottom: -13px; width: 34px; height: 19px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 19'%3E%3Cpath d='M3 0C9 8 18 14 30 17 25 11 24 6 25 0z' fill='%23fffaf0'/%3E%3Cpath d='M3 2.500C9 9 18 14.500 30 17 25.500 11 24.500 6 25 2.500' fill='none' stroke='%230b0a14' stroke-width='3' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat; pointer-events: none; }
+html[data-desk="comic"] [data-desk-part="tray"] button { background: var(--cm-yellow); border-radius: 8px 14px 9px 13px / 13px 9px 14px 8px; box-shadow: 0 0 0 2.5px var(--cm-ink), 3px 4px 0 1.5px var(--cm-ink); }
+html[data-desk="comic"] [data-desk-part="tray"] button:hover { background: #ffe56e; }
+html[data-desk="comic"] [data-desk-part="tray"] button:active { translate: 3px 4px; box-shadow: 0 0 0 2.5px var(--cm-ink); }
+html[data-desk="comic"] [data-desk-part="tray"] button[class*="bg-red-500"], html[data-desk="comic"] [data-desk-part="tray"] button[class*="bg-yellow-500"] { box-shadow: 0 0 0 2.5px var(--cm-ink), 3px 4px 0 1.5px var(--cm-ink); }
+html[data-desk="comic"] [data-testid="shelf-tooltip"] { border: 2.5px solid var(--cm-ink); border-radius: 13px 11px 14px 10px / 11px 14px 10px 13px; font-size: 13px; font-weight: 700; }
+html[data-desk="comic"] .desktop-notice-stack [role="status"] { border: 3px solid var(--cm-ink); border-radius: 26px 22px 6px 24px / 24px 26px 6px 22px; box-shadow: 6px 7px 0 var(--cm-ink); }
+
+/* ── Shelf ──────────────────────────────────────────────────────────────── */
+html[data-desk="comic"] [data-desk-part="shelf"]:not(:has([data-compact])) { background: var(--cm-bar) 0 100% repeat-x, var(--dk-plate) !important; border-top: 3px solid var(--cm-ink) !important; box-shadow: 0 -3px 0 var(--cm-gutter); }
+html[data-desk="comic"] [data-desk-part="shelf"] button { border-radius: 9px 13px 10px 12px / 12px 9px 13px 10px; font-weight: 700; }
+html[data-desk="comic"] [data-desk-part="shelf"] .bg-white\/10:not(button) { background: var(--cm-ink); }
+html[data-desk="comic"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > div { height: 5px; border-radius: 4px; border: 1.5px solid var(--cm-ink); background: var(--cm-paper); }
+html[data-desk="comic"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > .bg-white { background: var(--cm-yellow); }
+html[data-desk="comic"] [data-testid="shelf-launcher-button"] > div { background: url("/desk-styles/comic/launcher-s.webp") center / 38px no-repeat; }
+html[data-desk="comic"] [data-testid="shelf-launcher-button"] > div > * { visibility: hidden; }
+html[data-desk="comic"] [data-testid="shelf-launcher-button"]:hover > div { rotate: -6deg; }
+
+/* ── Launcher ───────────────────────────────────────────────────────────── */
+html[data-desk="comic"] [data-desk-part="launcher"] { border: 3px solid var(--cm-ink) !important; border-bottom: 0 !important; border-radius: 6px 16px 0 0 / 16px 6px 0 0; box-shadow: 0 0 0 3px var(--cm-gutter); background: var(--cm-dots) right bottom / 190px 150px no-repeat, var(--dk-plate) !important; }
+html[data-desk="comic"] [data-desk-part="launcher"] > .sticky { background: var(--dk-plate) !important; }
+html[data-desk="comic"] [data-desk-part="launcher"] input { background: #fffaf0; color: #0b0a14; border: 3px solid var(--cm-ink); border-radius: 22px 18px 24px 17px / 18px 24px 17px 22px; font-size: 15px; font-weight: 700; }
+html[data-desk="comic"] [data-desk-part="launcher"] input::placeholder { color: #574c60; opacity: 1; }
+html[data-desk="comic"] [data-desk-part="launcher"] input:focus { border-color: var(--cm-ink); box-shadow: 0 0 0 3px var(--dk-accent); }
+html[data-desk="comic"] [data-desk-part="launcher"] .sticky [data-glyph] { color: #0b0a14; --dk-inlay: #e3241b; }
+html[data-desk="comic"] [data-desk-part="launcher"] .text-xs { font-size: 13px; font-weight: 700; color: var(--dk-ink); }
+html[data-desk="comic"] [data-desk-part="launcher"] button:hover { background: transparent; }
+
+/* In a menu's row an app's icon is as big as the row's glyphs, from the small file. */
+html[data-desk="comic"] [data-desk-part="menu"] > button > span:has(> .cm) { width: 20px; height: 20px; flex-shrink: 0; margin: 0 -1px; }
+html[data-desk="comic"] [data-desk-part="menu"] .cm img.cm-art { display: none; }
+html[data-desk="comic"] [data-desk-part="menu"] .cm img.cm-art-s { display: block; }
+html[data-desk="comic"] [data-desk-part="menu"] .cm-burst { display: none; }
+/* On a plain light ground the shared rule letters the names in ink: no second line round that. */
+html[data-desk="comic"][data-desk-plain][data-desk-theme="light"] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button > span:last-child { -webkit-text-stroke-width: 0; }
+
+/* ── Windows and the chat ───────────────────────────────────────────────── */
+html[data-desk="comic"] [data-desk-part="window"]:not([data-maximized]):not([data-snapped]), html[data-desk="comic"] .chat-surface[data-chat-window] { border-radius: 5px 10px 6px 11px / 10px 5px 11px 6px !important; box-shadow: 0 0 0 3px var(--cm-ink), 0 0 0 6px var(--cm-gutter), 12px 13px 0 5px var(--cm-drop) !important; }
+html[data-desk="comic"] [data-desk-part="window"][data-active="false"]:not([data-maximized]):not([data-snapped]) { box-shadow: 0 0 0 3px var(--cm-ink), 0 0 0 6px var(--cm-gutter) !important; }
+html[data-desk="comic"] [data-desk-part="titlebar"] { background: var(--cm-yellow) !important; border-bottom: 3px solid var(--cm-ink) !important; height: 41px; }
+html[data-desk="comic"] [data-desk-part="titlebar"] > div:first-child > span { color: var(--cm-ink); font-size: 15px; font-weight: 700; }
+html[data-desk="comic"] [data-active="true"] > [data-desk-part="titlebar"] :is([data-window-controls], [data-window-titlebar-actions]) [data-glyph] { color: var(--cm-ink); --dk-inlay: currentColor; }
+html[data-desk="comic"] [data-window-controls] button { border-radius: 6px 9px 7px 8px; background: #fffaf0; box-shadow: 0 0 0 2px var(--cm-ink); height: 24px; }
+html[data-desk="comic"] [data-window-controls] [data-glyph] { color: var(--cm-ink); --dk-inlay: currentColor; }
+html[data-desk="comic"] [data-window-controls] button:hover { background: #18c5f0; }
+/* The chat wears the same title bar, in either theme of its own. */
+html[data-desk="comic"] .chat-surface[data-chat-window] .chat-header { --chat-ink: #0b0a14; --chat-ink-2: #0b0a14; --chat-ink-3: #3b3347; --chat-bar: #ffd21f; color: #0b0a14; background: var(--cm-yellow) !important; border-bottom: 3px solid var(--cm-ink) !important; }
+html[data-desk="comic"] .chat-surface .chat-user { box-shadow: 0 0 0 2px var(--cm-ink); }
+/* The lettering is too wide for a file's name in its cell. */
+html[data-desk="comic"] [data-desk-part="files"] [role="option"] .text-xs { font-family: "Hanken Grotesk", system-ui, sans-serif; font-weight: 500; letter-spacing: -0.025em; }
+/* A white page needs its ink line on paper. */
+html[data-desk="comic"] .dg-sheet { stroke: var(--cm-ink); stroke-width: 1.2; }
+html[data-desk="comic"] [data-testid="uninstall-dialog"] { border: 3px solid var(--cm-ink); border-radius: 8px 18px 9px 20px / 18px 8px 20px 9px; }
+html[data-desk="comic"] [data-testid="uninstall-dialog"] button { border-radius: 8px 14px 9px 13px; box-shadow: 0 0 0 2.5px var(--cm-ink); }
+html[data-desk="comic"] [data-desk-part="ghost"] { border-radius: 10px; border-width: 3px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-desk="comic"] [data-desk-part="menu"] { animation: cm-pop 140ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+}
+/* Never larger than it ends: after a long press the finger's own click would land on the menu and close it. */
+@keyframes cm-pop { from { opacity: 0; scale: 0.92; } }
