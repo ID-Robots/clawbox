@@ -230,31 +230,43 @@ const HERMES_STATE = new Set([
   "spawn-trees", "moa-traces", "helper-invocations", "bot_relay", "bot-desktop", "browser-profile", "browser-profiles", "browser_profiles",
   "browser_auth", "chrome-debug", "vault", "pairing", "platforms", "mcp-tokens", "whatsapp", "whatsapp_cloud", "matrix", "weixin",
   "photon", "proxy", "backend_migration", "backend_migration.json", "serve_restart_pending",
+  "hook_outputs", "exec_spill", "a2a_audit.jsonl", "worker-outboxes", "disk-cleanup", "bootstrap-cache", "bundled-plugins", "desktop-ssh",
+  "desktop-build-stamp.json", "desktop-installed-apps.json", "slack-manifest.json", "gateway.parked", "gateway.sock.path",
+  "google_chat_user_tokens", "google_chat_user_oauth_pending",
 ]);
 const HERMES_STATE_RES = [
   // Its databases with their sidecars, the copies it leaves of its stores, its caches, its locks.
-  /^(state|hermes_state|response_store|runs_idempotency|kanban|projects|verification_evidence)\.db/,
+  /^(state|shared-state|hermes_state|response_store|runs_idempotency|kanban|projects|verification_evidence)\.db/,
   /^(auth\.json|config\.yaml)/,
   /^google_(token|client_secret|oauth|oauth_pending|chat_\w+)\.json/,
   /^gateway[._-].*\.(json|pid|log|sock|lock)$/,
+  /^telegram_flood_cooldown_.*\.json$/,
   /_cache(\.enc)?(\.(json|yaml))?$/,
-  /\.(lock|pid|sock)$/,
 ];
+/**
+ * What it leaves beside any file of its own, at every depth: a process's id or
+ * socket, and the lock of a file, named after the whole file
+ * (`interrupted_turns.json.lock`) or hidden. A project's `yarn.lock` is none.
+ */
+const HERMES_LOCK_RE = /\.(pid|sock)$|^\..+\.lock$|\.[a-z]+\.lock$/i;
+/** The locks it has at the top of a profile under a name of their own. */
+const HERMES_TOP_LOCK_RE = /^(auth|gateway|active_sessions|vault|wake-word|clarify|pm|start|install|run|owner|prepare|port-claim)\.lock$/;
 
 /** Is `rel`, a path in a role's profile, Hermes' own rather than a file the role or the owner made? */
 function isHermesState(rel: string): boolean {
   const [top, second] = rel.split("/");
   const name = path.basename(rel);
-  if (name === "__pycache__" || top.startsWith(".") || HERMES_STATE.has(top) || HERMES_STATE_RES.some((re) => re.test(top))) return true;
-  if (second === undefined) return false;
+  if (name === "__pycache__" || HERMES_LOCK_RE.test(name) || top.startsWith(".") || HERMES_STATE.has(top) || HERMES_STATE_RES.some((re) => re.test(top))) return true;
+  if (second === undefined) return HERMES_TOP_LOCK_RE.test(top);
   switch (top) {
+    // The turns its dashboard has open (tui_gateway/turn_marker.py), written by every chat; a folder of that name may be the role's too.
+    case "desktop": return /^\.?interrupted_turns[._]/.test(second);
     // The pictures and videos it made stay; the rest of the cache is made again on use.
     case "cache": return second !== "images" && second !== "videos";
     // What its scheduled jobs wrote, not the scheduler's state.
     case "cron": return second !== "output";
     // The home its commands run in, when there is one: dot entries are the tools' own settings and sign-ins.
     case "home": return second.startsWith(".");
-    case "memories": return name.endsWith(".lock");
     // Archives of the profile, sign-ins and sessions in them; and its web app's sign-in.
     case "backups": return /^(hermes-|pre-).*\.zip/.test(second);
     case "webapp": return second === "session-token";

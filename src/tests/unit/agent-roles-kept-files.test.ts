@@ -520,6 +520,18 @@ it("OpenClaw: a file the role made while an Update ran is the role's, and is kep
   expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv"]);
 });
 
+it("Hermes: a role that only chatted leaves no folder: the turns its dashboard had open are Hermes' own", async () => {
+  const hermes = path.join(root, "home", ".hermes");
+  await installRoleOnHermes(ROLE, NEEDS, [], hermes);
+  const desktop = path.join(hermes, "profiles", ROLE_AGENT, "desktop");
+  fs.mkdirSync(desktop);
+  fs.writeFileSync(path.join(desktop, "interrupted_turns.json"), "{}");
+  fs.writeFileSync(path.join(desktop, "interrupted_turns.json.lock"), "");
+  // `true`: removed, with no folder to name.
+  expect(await uninstallRoleFromHermes(ROLE.id, hermes)).toBe(true);
+  expect(fs.existsSync(kept())).toBe(false);
+});
+
 it("Hermes: keeps the role's memory, its jobs' output, its pictures and its own skill; never Hermes' state or a skill Hermes shipped", async () => {
   const hermes = path.join(root, "home", ".hermes");
   await installRoleOnHermes(ROLE, NEEDS, [], hermes);
@@ -531,12 +543,14 @@ it("Hermes: keeps the role's memory, its jobs' output, its pictures and its own 
   const theirs = [
     // Its folder is where the role works, so names like Hermes' own are the role's unless they are exactly that.
     "google_ads.csv", "gateway-notes.md", "expenses.log", "backups/books.csv", "tools/convert.py", "webapp/index.html",
+    "desktop/plan.md", "yarn.lock", "work/Cargo.lock", "work/package-lock.json",
     "memories/MEMORY.md", "memories/USER.md", "cron/output/job1/2026-12-23.md", "cache/images/chart.png", "skills/my-skill/SKILL.md", "skills/office/edited/SKILL.md", "workspace/plan.md", "home/draft.txt",
   ];
   theirs.forEach((rel) => write(rel));
   for (const rel of [
     "state.db", "state.db-wal", "sessions/a.json", "logs/agent.log", "cron/jobs.json", "cache/model_catalog.json", "gateway_state.json", "google_token.json", "auth.json.bak",
-    "backups/hermes-backup-2026-12-23.zip", "webapp/session-token", "gateway-connection-tokens.json", "google_chat_user_token.json",
+    "backups/hermes-backup-2026-12-23.zip", "webapp/session-token", "desktop/interrupted_turns.json", "desktop/interrupted_turns.json.lock",
+    "auth.lock", "config.yaml.lock", "cache/images/index.json.lock", "work/.sync.lock", "work/serve.pid", "hook_outputs/a.txt", "shared-state.db", "gateway.parked", "gateway-connection-tokens.json", "google_chat_user_token.json",
     "mcp-tokens/docs.json", "memories/MEMORY.md.lock", "skills/.usage.json", "skills/office/DESCRIPTION.md", "home/.gitconfig", ".hermes_history", "models_dev_cache.json", "platforms/pairing/a.json",
   ]) write(rel);
   // Shipped by Hermes and unchanged (tools/skills_sync.py dir_hash: md5 over each path and its bytes), and one that was changed since.
