@@ -278,9 +278,11 @@ describe("the decision inbox", () => {
     answers.push(() => json({ error: "Only the box owner can do this.", code: "owner_only" }, 403));
     answers.push(() => json({ error: "There is no such decision in the inbox.", code: "not_found" }, 404));
     answers.push(() => json({ error: "boom" }, 500));
-    render(<CodingDecisionInbox decisions={[entry()]} />);
+    const onRefused = vi.fn();
+    render(<CodingDecisionInbox decisions={[entry()]} onRefused={onRefused} />);
     fireEvent.click(screen.getByTestId("coding-decision-choice-mergeNow"));
     expect(await screen.findByTestId("coding-decision-failed")).toHaveTextContent(translations.en["codingAgent.decisions.answerOwnerOnly"]);
+    expect(onRefused).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByTestId("coding-decision-choice-mergeNow"));
     await waitFor(() => expect(screen.getByTestId("coding-decision-failed")).toHaveTextContent(translations.en["codingAgent.decisions.answerNotOpen"]));
     fireEvent.click(screen.getByTestId("coding-decision-choice-mergeNow"));
@@ -300,6 +302,12 @@ describe("the decision inbox", () => {
     render(<CodingDecisionNotice notice={view} onAnswered={() => {}} onOpen={() => {}} onDismiss={() => {}} />);
     fireEvent.click(screen.getByTestId("coding-decision-notice-choice-mergeNow"));
     expect(await screen.findByTestId("coding-decision-notice-failed")).toHaveTextContent(translations.en["codingAgent.decisions.answerOwnerOnly"]);
+  });
+
+  it("a closed entry names the picked user who answered it (TASK-3892)", () => {
+    render(<CodingDecisionInbox decisions={[entry({ status: "closed", closedAt: NOW, closedReason: "answered", answer: { choiceId: "mergeNow", text: null, by: "user", via: "app", name: "alice", at: NOW } })]} />);
+    expect(screen.getByTestId("coding-decision-answered-by")).toHaveTextContent("alice");
+    expect(screen.getByTestId("coding-decision-answered-by")).not.toHaveTextContent("owner");
   });
 
   it("the desktop card of an entry the box closed meanwhile goes, and says why (TASK-3886)", async () => {

@@ -183,6 +183,7 @@ export const usersEn: Record<string, string> = {
   "users.audit.event.orgMode": "Organisation mode",
   "users.audit.event.openclawSharing": "Sharing OpenClaw with all users",
   "users.audit.event.userLimits": "Changed the limits for other users",
+  "users.audit.event.decisionAnswerers": "Changed who may answer Coding Agent decisions",
   "users.audit.event.factoryReset": "Factory reset",
   "users.audit.event.updateStart": "Started an update",
   "users.audit.event.harnessSwap": "Changed the assistant's runtime",

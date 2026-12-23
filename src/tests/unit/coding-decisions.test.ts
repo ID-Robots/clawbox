@@ -249,7 +249,7 @@ describe("answering an entry", () => {
 
     expect([a.already, b.already].sort()).toEqual([false, true]);
     expect(engine.resumeRun).toHaveBeenCalledTimes(1);
-    expect(engine.resumeRun).toHaveBeenCalledWith(RUN);
+    expect(engine.resumeRun).toHaveBeenCalledWith(RUN, { answerer: "the owner" });
     const final = store.getDecision(entry.id)!;
     expect(final).toMatchObject({ status: "closed", closedReason: "answered", outcome: { ok: true } });
     expect(final.answer).toMatchObject({ choiceId: "tryAgain", by: "owner", via: "app", name: "owner" });
@@ -445,7 +445,7 @@ describe("what an answer does to a single run", () => {
       const entry = store.openDecision(state.runQuestionDecision({ runId: RUN, projectId: null, text: `Which port, ${status}?` }))!;
       await store.answerDecision(entry.id, { choiceId: "reply", text: "8080" }, { by: "assistant", via: "assistant" });
       expect(engine.queueRunMessage).toHaveBeenCalledWith(RUN, "Answer to your question, from the owner, through the assistant:\n\n8080", { answersDecision: true });
-      expect(engine.resumeRun).toHaveBeenCalledWith(RUN);
+      expect(engine.resumeRun).toHaveBeenCalledWith(RUN, { answerer: "the owner" });
     }
   });
 
@@ -540,7 +540,7 @@ describe("what an answer does to a single run", () => {
     engine.answerReviewDecision.mockResolvedValue({ ok: true, detail: "Pull request #7 is merged." });
     const entry = store.openDecision(state.reviewDecision({ runId: RUN, projectId: null, prNumber: 7, base: "beta", round: 0, maxRounds: 3, reason: "reviewClean" }))!;
     const { entry: done } = await store.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER);
-    expect(engine.answerReviewDecision).toHaveBeenCalledWith(RUN, "mergeNow");
+    expect(engine.answerReviewDecision).toHaveBeenCalledWith(RUN, "mergeNow", "the owner");
     expect(done).toMatchObject({ status: "closed", outcome: { ok: true, detail: "Pull request #7 is merged." } });
   });
 });

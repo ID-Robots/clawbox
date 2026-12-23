@@ -364,14 +364,19 @@ describe("a review loop that ends waiting on the owner", () => {
     expect(first).toMatchObject({ kind: "capped", reason: "reviewRoundsOut", params: { round: 2, maxRounds: 2 } });
     expect(first.choices.map((c) => c.id)).toEqual(["anotherRound", "leave"]);
 
-    const { entry: done } = await store.answerDecision(first.id, { choiceId: "anotherRound" }, OWNER);
+    // By a user the owner picked: the round's run is told their name (TASK-3892).
+    const { entry: done } = await store.answerDecision(first.id, { choiceId: "anotherRound" }, { by: "user", via: "app", name: "alice" });
     expect(done.outcome?.ok).toBe(true);
     // The next finding goes back once — one review round — and the one after stops again, with a fresh entry.
     await vi.waitFor(() => { expect(open().map((e) => e.params)).toEqual([{ prNumber: PR_NUMBER, round: 3, maxRounds: 3, base: "beta" }]); }, { timeout: 25_000, interval: 50 });
     const run = lib.getRun(RUN_ID)!;
     expect(run.review?.maxRounds).toBe(3);
     expect(run.fixRounds).toMatchObject({ used: 3, max: 3, bySource: { finish_step: 1, review_loop: 2 }, stop: { source: "review_loop", rounds: 3, max: 3 } });
-    expect(lib.listRuns().filter((r) => r.reviewLoopOf === RUN_ID)).toHaveLength(1);
+    const rounds = lib.listRuns().filter((r) => r.reviewLoopOf === RUN_ID);
+    expect(rounds).toHaveLength(1);
+    expect(rounds[0].task).toContain("alice, whom the owner lets answer, gave it this round.");
+    // That round's alone: the next one is not hers.
+    expect(run.review?.anotherRoundBy ?? null).toBeNull();
     expect(open()[0].id).not.toBe(first.id);
     expect(store.getDecision(first.id)).toMatchObject({ status: "closed", closedReason: "answered" });
   });
@@ -754,6 +759,7 @@ describe("a run that gives up, and what then", () => {
       "#!/usr/bin/env bash",
       'STDIN="$(head -n 1)"',
       `printf '%s\\n' "$*" >> "${path.join(base, "argv.log")}"`,
+      `printf '%s\\n' "$STDIN" >> "${path.join(base, "stdin.log")}"`,
       `echo x >> "${counter}"`,
       `COUNT=$(wc -l < "${counter}")`,
       `if [ "$COUNT" -ge ${n} ]; then printf 'content\\n' > "${path.join(projectDir, "app.js")}"; fi`,
@@ -764,6 +770,9 @@ describe("a run that gives up, and what then", () => {
 
   /** The harness's arguments, one line per launch. */
   const argvLog = (): string[] => fs.readFileSync(path.join(base, "argv.log"), "utf-8").split("\n").filter(Boolean);
+
+  /** What each launch was told, one line per launch. */
+  const stdinLog = (): string[] => fs.readFileSync(path.join(base, "stdin.log"), "utf-8").split("\n").filter(Boolean);
 
   async function settledForGood(id: string, calls: number) {
     await vi.waitFor(() => {
@@ -825,6 +834,17 @@ describe("a run that gives up, and what then", () => {
     expect(argvLog()).toHaveLength(2);
     expect(argvLog()[0]).not.toContain("--resume");
     expect(argvLog()[1]).toContain("--resume sess-wiring-1");
+    expect(stdinLog()[1]).toContain("The owner resumed this run themselves.");
+  });
+
+  it("tryAgain by a user the owner picked: the run is told who resumed it, and never that the owner did (TASK-3892)", async () => {
+    const run = await gaveUp(2);
+    const { entry: done } = await store.answerDecision(open()[0].id, { choiceId: "tryAgain" }, { by: "user", via: "app", name: "alice" });
+    expect(done.outcome?.ok).toBe(true);
+    await settledForGood(run.id, 2);
+    expect(stdinLog()[1]).toContain("alice resumed this run themselves.");
+    expect(stdinLog()[1]).not.toMatch(/the owner resumed|resumed by the owner/i);
+    expect(JSON.stringify(lib.getRun(run.id)?.progress)).toContain("Resumed by alice");
   });
 
   it("the owner's own Resume answers it too: the entry is superseded", async () => {
@@ -884,6 +904,7 @@ describe("a run that gives up, and what then", () => {
     expect(done).toMatchObject({ status: "closed", outcome: { ok: true, detail: `Run ${run.id} has one more fix round (3 in all) and was resumed.` } });
     // The resume is the one more round: the cap is used + 1, spent, the stop gone.
     expect(lib.getRun(run.id)?.fixRounds).toMatchObject({ used: 3, max: 3, bySource: { finish_step: 3 }, stop: null });
+    expect(lib.getRun(run.id)?.messages[0].text).toMatch(/^The owner gave this change one more fix round\./);
     const after = await settledForGood(run.id, 2);
     expect(after.status).toBe("completed");
     expect(open()).toEqual([]);
@@ -896,9 +917,10 @@ describe("a run that gives up, and what then", () => {
     const run = await gaveUp(2);
     const entry = await capStopped(run.id);
     const q = store.openDecision(state.runQuestionDecision({ runId: run.id, projectId: "site", text: "Which port?" }))!;
-    const { entry: done } = await store.answerDecision(entry.id, { choiceId: "anotherRound" }, OWNER);
+    // By a user the owner picked: the run is told their name, not "the owner" (TASK-3892).
+    const { entry: done } = await store.answerDecision(entry.id, { choiceId: "anotherRound" }, { by: "user", via: "app", name: "alice" });
     expect(done.outcome?.ok).toBe(true);
-    expect(lib.getRun(run.id)?.messages.map((m) => m.text)).toEqual(["The owner gave this change one more fix round. Still open: Finish steps failed: build."]);
+    expect(lib.getRun(run.id)?.messages.map((m) => m.text)).toEqual(["alice gave this change one more fix round. Still open: Finish steps failed: build."]);
     expect(store.getDecision(q.id)).toMatchObject({ status: "open" });
     await settledForGood(run.id, 2);
   });
@@ -1169,6 +1191,26 @@ describe("a run that gives up, and what then", () => {
       });
       await lib.closeStaleDecisions();
       expect(entryOf(forked.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    });
+
+    it("1c: a run forked from the branch of a pull request that is still open leaves that pull request's own entry open", async () => {
+      const { run } = await cappedRun();
+      await editRuns((runs) => {
+        const origin = runs.find((r) => r.id === run.id)!;
+        origin.worktree = { path: String(origin.directory), branch: "clawbox/run-capped", base: "beta", project: String(origin.directory), removed: false, branchRemoved: false, result: null };
+        origin.review = { prNumber: 7, url: "https://github.com/o/r/pull/7", base: "beta", round: 0, maxRounds: 3, state: "clean", checks: [], unresolvedThreads: 0, reviewDecision: null, lastPolledAt: Date.now(), roundStartedAt: Date.now(), detail: "x", fixRunId: null };
+      });
+      const merge = store.openDecision(state.reviewDecision({ runId: run.id, projectId: null, prNumber: 7, base: "beta", round: 0, maxRounds: 3, reason: "reviewClean" }))!;
+      await editRuns((runs) => {
+        const origin = runs.find((r) => r.id === run.id)!;
+        runs.push(later(origin, { worktree: { ...(origin.worktree as object), branch: "clawbox/run-later", base: "clawbox/run-capped" } }));
+      });
+      await lib.closeStaleDecisions();
+      expect(entryOf(merge.id).status).toBe("open");
+      // The pull request itself is what ends that wait.
+      await editRuns((runs) => { (runs.find((r) => r.id === run.id)!.review as { state: string }).state = "merged"; });
+      await lib.closeStaleDecisions();
+      expect(entryOf(merge.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
     });
 
     it("1c: a follow-up run closes the entry only once it really started: a launch that fails, at once or after the spawn returned, leaves it open", async () => {

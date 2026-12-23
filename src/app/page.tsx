@@ -11,7 +11,7 @@ import { attachWebappAiBridge } from "@/lib/webapp-ai-bridge";
 import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
-import { CodingDecisionNotice, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
+import { CodingDecisionNotice, DECISIONS_ROUTE, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
 // Not split off: the desktop reads its count for the icon's badge from the
 // same module, which draws with the decision inbox the desktop already loads.
 import ApprovalsApp, { ApprovalsBadge, useApprovalsCount } from "@/components/ApprovalsApp";
@@ -3450,6 +3450,28 @@ function ChromeDesktopInner() {
     [decisionNotices, noticesHeld],
   );
   useAutoHide(decisionNoticeKeys, dismissDecisionNotice);
+  // Whether this person may answer them: the decisions route's word, asked anew
+  // for each new card, and again if it could not be read; null until it answers
+  // (the card then has only Open).
+  const [canAnswerDecisions, setCanAnswerDecisions] = useState<boolean | null>(null);
+  // A read that left before a refusal says nothing after it.
+  const answerRefusals = useRef(0);
+  const newestDecision = decisionNotices[0]?.decisionId ?? null;
+  useEffect(() => {
+    if (!newestDecision) return;
+    let live = true;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      const refusals = answerRefusals.current;
+      const r = await fetch(`${DECISIONS_ROUTE}?limit=1`, { cache: "no-store" }).catch(() => null);
+      const data = r?.ok ? await r.json().catch(() => null) as { canAnswer?: unknown } | null : null;
+      if (!live || refusals !== answerRefusals.current) return;
+      if (typeof data?.canAnswer === "boolean") setCanAnswerDecisions(data.canAnswer);
+      else retry = setTimeout(() => void ask(), 3_000);
+    };
+    void ask();
+    return () => { live = false; clearTimeout(retry); };
+  }, [newestDecision]);
 
 
   // The owner-notice ring: `ui:pending-actions` holds an array of
@@ -4702,7 +4724,8 @@ function ChromeDesktopInner() {
               onAnswered={(id) => { dismissDecisionNotice(id); notifyCodingDecisionChanged(); }}
               onOpen={(id) => { handoffCodingDecision(id); openApp("coding"); dismissDecisionNotice(id); }}
               onDismiss={dismissDecisionNotice}
-              canAnswer={isOwner}
+              canAnswer={canAnswerDecisions}
+              onRefused={() => { answerRefusals.current += 1; setCanAnswerDecisions(false); }}
             />
           ))}
 

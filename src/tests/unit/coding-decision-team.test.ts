@@ -329,8 +329,10 @@ describe("tasks rejected after their two tries", () => {
     const id = await start("Build the site");
     await finished(id, 1);
     const [first] = openEntries();
-    await inbox.answerDecision(first.id, { choiceId: "tryAgain" }, OWNER);
+    // By a user the owner picked: the board names them (TASK-3892).
+    await inbox.answerDecision(first.id, { choiceId: "tryAgain" }, { by: "user", via: "app", name: "alice" });
     const failed = await finished(id, 1);
+    expect(failed.log.map((l) => l.message)).toContain("Task t1 offered once more by alice after its tries");
     expect(failed.status).toBe("failed");
     expect(failed.tasks[0]).toMatchObject({ status: "rejected", attempts: 3, ownerReoffers: 1 });
     expect(workersOf("t1")).toHaveLength(3);
@@ -549,6 +551,26 @@ describe("the team's pull request", () => {
 
     expect((await inbox.answerDecision(entry.id, { choiceId: "mergeNow" }, OWNER)).already).toBe(true);
     expect(github.mergePullRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("green: a merge answered by a user the owner picked is recorded under their name, not the owner's (TASK-3892)", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue(GREEN);
+    const id = await start("Build it and open a PR");
+    await finished(id, 1);
+    await inbox.answerDecision(openEntries()[0].id, { choiceId: "mergeNow" }, { by: "user", via: "app", name: "alice" });
+    expect(team.getTeam(id)!.log.at(-1)?.message).toBe("Merged pull request #41 on alice's answer: every check green.");
+  });
+
+  it("green, but merged on GitHub before the answer: the board says so, and credits nobody with the merge (TASK-3892)", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue(GREEN);
+    const id = await start("Build it and open a PR");
+    await finished(id, 1);
+    github.readPullRequest.mockResolvedValue({ ...GREEN, state: "MERGED" });
+    await inbox.answerDecision(openEntries()[0].id, { choiceId: "mergeNow" }, { by: "user", via: "app", name: "alice" });
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+    expect(team.getTeam(id)!.log.at(-1)?.message).toBe("Pull request #41 was already merged on GitHub.");
   });
 
   it("green: stays open while its board still shows the wait; closes when the board shows the pull request merged by hand, or the team is gone (TASK-3886)", async () => {
