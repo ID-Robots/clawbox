@@ -783,6 +783,33 @@ interface TabStash { input: string; queuedSends: QueuedSend[]; attachments: Chat
  * unsent text and the staged files must not be lost to the move.
  */
 const composerHandoffs = new Map<string, TabStash>()
+/**
+ * Which chat releases a thumbnail that moved with a composer: the one that took
+ * it over, nobody while it is on its way. One that never moved has no entry.
+ */
+const previewOwners = new Map<string, object | null>()
+const previewsOf = (stash: TabStash) => [...stash.attachments, ...stash.queuedSends.flatMap(q => q.attachments)]
+const ownPreviews = (stash: TabStash, owner: object | null) => {
+  for (const { previewUrl } of previewsOf(stash)) if (previewUrl) previewOwners.set(previewUrl, owner)
+}
+const releaseOwnPreviews = (items: readonly { previewUrl?: string }[], owner: object) =>
+  revokePreviews(items.filter(({ previewUrl }) => !previewUrl || !previewOwners.has(previewUrl) || previewOwners.get(previewUrl) === owner))
+const handOverComposer = (key: string, stash: TabStash) => {
+  ownPreviews(stash, null)
+  composerHandoffs.set(key, stash)
+}
+/** The chats on the page, for a file that lands after its tab has moved. */
+interface ComposerHost { session: () => string; add: (file: ChatAttachment) => void; stash: (key: string) => TabStash | undefined }
+const composerHosts = new Set<ComposerHost>()
+/** An uploaded file goes to the tab it was added in, wherever that tab is now; a tab that is gone takes none. */
+function deliverAttachment(key: string, file: ChatAttachment): void {
+  const hosts = [...composerHosts]
+  const host = hosts.find(h => h.session() === key)
+  if (host) { host.add(file); return }
+  const kept = composerHandoffs.get(key) ?? hosts.map(h => h.stash(key)).find(Boolean)
+  if (kept) kept.attachments = [...kept.attachments, file]
+  else revokePreviews([file])
+}
 /** Tabs deleted while the split or a window showed them: that chat leaves nothing behind. */
 const endedSplitTabs = new Set<string>()
 const TABS_STORAGE_KEY = 'clawbox-chat-tabs'
@@ -1617,20 +1644,34 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   }, [])
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [attachments, setAttachments] = useState<ChatAttachment[]>([])
+  // This chat, as the holder of its thumbnails (`previewOwners`).
+  const [previewOwner] = useState(() => ({}))
+  // Queued sends that came with a turn still running wait for the first read
+  // of the conversation, which says whether it still is. `handedRunRef` is that
+  // turn, for a chat that has not followed it itself.
+  const [queueHeld, setQueueHeld] = useState(false)
+  const handedRunRef = useRef<TabStash | null>(null)
   // A window or the split's second chat opens with the composer its tab had in
   // the main chat (TASK-3880): the draft is not left behind the move.
   useLayoutEffect(() => {
     const handed = windowSession ? composerHandoffs.get(windowSession) : undefined
     if (!windowSession || !handed) return
     composerHandoffs.delete(windowSession)
+    ownPreviews(handed, previewOwner)
+    if (handed.turn) {
+      handedRunRef.current = handed
+      setQueueHeld(true)
+    }
     setInput(handed.input)
     setQueuedSends(handed.queuedSends)
     setAttachments(handed.attachments)
-  }, [windowSession])
+  }, [windowSession, previewOwner])
   // Bumped whenever the composer's attachments are abandoned (currently: on
   // close). An upload captures it at start and checks it before touching
   // state, so a slow request cannot repopulate a strip the user has left.
   const uploadGenerationRef = useRef(0)
+  // This half or window went away and its tab did not: a late upload still has a composer to go to.
+  const handedOverRef = useRef(false)
   // Why a staged upload failed, or null. Rendered next to the attachment
   // strip: the previous behaviour was to return early on a non-OK response,
   // which is indistinguishable to the user from a paste that never fired.
@@ -2423,6 +2464,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const splitShownRef = useRef(false)
   const placeOf = useCallback((key: string): 'split' | 'window' | null =>
     splitRef.current?.session === key && splitShownRef.current ? 'split' : windowedRef.current?.includes(key) ? 'window' : null, [])
+  // Not for the main chat to move to by itself: on screen elsewhere, or in a
+  // split that only waits for room.
+  const placedElsewhere = useCallback((key: string) => placeOf(key) !== null || splitRef.current?.session === key, [placeOf])
   const focusPlace = useCallback((key: string) => {
     // A window is raised by the desktop; either way its composer takes the keys.
     if (placeOf(key) === 'window') onOpenInWindow?.(key, '', null)
@@ -2530,7 +2574,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       seenAt: seenActiveAtRef.current,
       current,
       main,
-      canOpen: (key) => owns(key) && listed(key),
+      canOpen: (key) => owns(key) && listed(key) && !placedElsewhere(key),
     })
     markActiveSeen(seenAt)
     if (follow && follow !== main && !tabsRef.current.some(tb => tb.key === follow)) {
@@ -2545,7 +2589,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       }
     }
     return follow
-  }, [markActiveSeen, pinned])
+  }, [markActiveSeen, pinned, placedElsewhere])
   /** A change made here that the box has not been sent yet: the +, a close, a naming. */
   const tabsDirtyRef = useRef(false)
   const markTabsDirty = useCallback(() => {
@@ -2693,6 +2737,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
    * since closed; nothing to mark either way.
    */
   const settleRun = useCallback((key: string, error?: string) => {
+    // Put away with its split or window meanwhile: it comes back without the turn.
+    const away = composerHandoffs.get(key)
+    if (away) away.turn = null
     if (!busyKeysRef.current.delete(key)) return
     setBusyKeys(new Set(busyKeysRef.current))
     if (key === sessionKeyRef.current) return
@@ -4515,6 +4562,24 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // Has the conversation on screen been read yet? Until it has, an empty list
   // is not an empty conversation, and the greeting must not say it is.
   const [transcriptRead, setTranscriptRead] = useState(false)
+  // A conversation shown again while its turn still runs: the run state `startRun` sets, as it was left.
+  const resumeRun = useCallback((stash: TabStash | undefined) => {
+    sendingRef.current = true
+    setSending(true)
+    runIdRef.current = stash?.runId ?? null
+    voiceTurnKeyRef.current = stash?.voiceTurnKey ?? null
+    askedTurnKeyRef.current = stash?.askedTurnKey ?? null
+    // Its status line as it was left — the same start, the harness's own
+    // words, the same verb — set here rather than by the `sending` effect,
+    // which does not run at all when the tab left was busy too.
+    // A run whose start this popup never saw counts from now, as before.
+    const turn = stash?.turn
+    resumedTurnRef.current = true
+    turnVerbRef.current = turn?.verb ?? pickSpinnerVerb(turnVerbRef.current)
+    setTurnStartedAt(turn?.startedAt || Date.now())
+    setTurnStatus(turn?.status ?? null)
+    setTurnHeardFrom(turn?.heardFrom ?? false)
+  }, [])
   const loadHistory = useCallback(async (opts?: { restore?: boolean; change?: { moved: boolean } }) => {
     // A harness with no durable transcript has nothing to replay. Returning
     // before the bootstrap bookkeeping rather than calling and catching keeps
@@ -4645,6 +4710,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // Every read may find one, the 5-second refresh included, and
       // `attachTurn` ignores it while this page already has a run going.
       if (liveTurn) attachTurnRef.current(keyAtCall)
+      // The turn that came with a composer handed over: still running unless
+      // this read says otherwise, and only now may what is queued behind it go.
+      const handedRun = handedRunRef.current
+      handedRunRef.current = null
+      if (handedRun && !idle && !adapter.attachLiveTurn && !sendingRef.current) resumeRun(handedRun)
+      setQueueHeld(false)
 
       // Open the FIRST conversation, but only on a box that actually has an
       // introduction waiting.
@@ -4693,6 +4764,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // conversation now and runs its own read. Nothing to report.
       if (restoreCtl && isRestoreAborted(err)) return
       settleRestore()
+      handedRunRef.current = null
+      setQueueHeld(false)
       console.error('Failed to load history:', err)
       // Only a restore, and only on the conversation still on screen, ends in
       // the choice: an ordinary refetch failing leaves the transcript that is
@@ -4703,7 +4776,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     } finally {
       if (restoreCtl && restoreAbortRef.current === restoreCtl) restoreAbortRef.current = null
     }
-  }, [adapter, caps, applyStreaming, clearToolCalls, clearClarifies, settleRun, endedRunNote])
+  }, [adapter, caps, applyStreaming, clearToolCalls, clearClarifies, settleRun, endedRunNote, resumeRun])
 
   useEffect(() => { messagesRef.current = messages }, [messages])
 
@@ -4852,6 +4925,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     if (handed) {
       composerHandoffs.delete(key)
       tabStashRef.current.set(key, handed)
+      ownPreviews(handed, previewOwner)
     }
     // A tab picked here is the owner's own answer to "where am I": an arrival
     // still waiting on the box is settled by it, and the box's record as of
@@ -4950,22 +5024,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // Its run is still going: Stop stays available and the composer queues,
     // exactly as if the owner had never left.
     const stillRunning = busyKeysRef.current.has(key)
+    // One this chat does not follow (Hermes says so in the read below) is asked about first.
+    setQueueHeld(!stillRunning && Boolean(handed?.turn))
     if (stillRunning) {
-      sendingRef.current = true
-      setSending(true)
-      runIdRef.current = stash?.runId ?? null
-      voiceTurnKeyRef.current = stash?.voiceTurnKey ?? null
-      askedTurnKeyRef.current = stash?.askedTurnKey ?? null
-      // Its status line as it was left — the same start, the harness's own
-      // words, the same verb — set here rather than by the `sending` effect,
-      // which does not run at all when the tab left was busy too.
-      // A run whose start this popup never saw counts from now, as before.
-      const turn = stash?.turn
-      resumedTurnRef.current = true
-      turnVerbRef.current = turn?.verb ?? pickSpinnerVerb(turnVerbRef.current)
-      setTurnStartedAt(turn?.startedAt || Date.now())
-      setTurnStatus(turn?.status ?? null)
-      setTurnHeardFrom(turn?.heardFrom ?? false)
+      resumeRun(stash)
     }
     // A spoken question whose run finished while the owner was elsewhere:
     // the reply is in the history about to load, and it is still owed aloud.
@@ -5012,7 +5074,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         setMessages(prev => [...prev, { role: 'system', text: storedError, timestamp: Date.now() }])
       }
     }
-  }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen, pinned, placeOf, focusPlace, commitSplit, mobile, onTabGoneProp])
+  }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen, pinned, placeOf, focusPlace, commitSplit, mobile, onTabGoneProp, resumeRun, previewOwner])
   useEffect(() => { switchSessionRef.current = switchSession }, [switchSession])
   // A tab handed back while it answers goes on being busy here, as one this chat
   // left mid-run is: Stop, and a composer that queues. Marked as it arrives, so
@@ -5118,7 +5180,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
     if (sessionKeyRef.current === key) {
       // The neighbour on the left, else the one that slid into its place, else main.
-      const next = remaining[idx - 1]?.key ?? remaining[idx]?.key ?? mainSessionKeyRef.current
+      // Not one on screen in the split or a window: that would only be focused,
+      // and the deleted conversation would stay up here.
+      const free = (tb: ChatTab) => !placedElsewhere(tb.key)
+      const next = (remaining.slice(0, idx).reverse().find(free) ?? remaining.slice(idx).find(free))?.key ?? mainSessionKeyRef.current
       void switchSession(next).then(dispose)
       // On its way out switchSession has just stashed this tab again, queued
       // turns and all; nothing would ever take that copy back out.
@@ -5127,7 +5192,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       void dispose()
     }
     setDroppedStashes(n => n + 1)
-  }, [tabs, switchSession, adapter, markTabsDirty, noteConversationModel, onTabGone])
+  }, [tabs, switchSession, adapter, markTabsDirty, noteConversationModel, onTabGone, placedElsewhere])
 
   // A new tab is named after the first thing the owner says in it, once —
   // and everywhere: the name goes to the box with the next sync, and a tab
@@ -5202,6 +5267,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // user has already dismissed.
     const generation = uploadGenerationRef.current
     const isCurrent = () => uploadGenerationRef.current === generation
+    const session = sessionKeyRef.current
     const tasks = accepted.map(async (rawFile, idx) => {
       // Clipboard images come in as the generic "image.png"; stamp them so
       // a burst of pastes in the same millisecond doesn't collide on disk.
@@ -5247,14 +5313,15 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           fail(500, json)
           return
         }
-        if (!isCurrent()) {
+        if (!isCurrent() && !handedOverRef.current) {
           // Landed after the chat closed: keep the staged copy on the box (a
           // later turn may still name it) but do not resurrect the strip, and
           // never leak the Blob this thumbnail pins.
           releasePreview()
           return
         }
-        setAttachments(prev => [...prev, { name, path: absPath, type: rawFile.type, previewUrl }])
+        // To its own tab: the owner may be in another one by now, or this half or window gone.
+        deliverAttachment(session, { name, path: absPath, type: rawFile.type, previewUrl })
       } catch (err) {
         console.error('[chat] upload failed:', err)
         // No status: the request never completed. classifyStagingFailure maps
@@ -5270,9 +5337,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
 
   // Files and whole folders dragged onto the chat. Loose files take the path
   // above; a folder is staged as a folder and comes back as one attachment.
+  // Bound to the tab on screen at the drop, as a file's upload is.
   const addFolderAttachment = useCallback((folder: ChatAttachment) => {
-    setAttachments(prev => [...prev, folder])
-  }, [])
+    deliverAttachment(activeTabKey ?? mainSessionKey, folder)
+  }, [activeTabKey, mainSessionKey])
   const drop = useChatFileDrop({
     enabled: status === 'connected' && (caps.canAttachImages || caps.canAttachDocuments),
     caps,
@@ -5335,8 +5403,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // let the late completion keep its object URL — and hand it to a
     // `setAttachments` on a component that no longer exists.
     uploadGenerationRef.current += 1
-    revokePreviews(attachmentsRef.current)
-  }, [])
+    releaseOwnPreviews(attachmentsRef.current, previewOwner)
+  }, [previewOwner])
   useEffect(() => {
     if (isOpen) return
     // Bump first: an upload still in flight must see a stale generation the
@@ -7033,7 +7101,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       }
       result = attach
         ? await (adapter.attachLiveTurn?.(onEvent) ?? Promise.resolve(null))
-        : await retryWhileAgentStarting(() => { waitingSendRef.current = null; return adapter.sendTurn({
+        : await retryWhileAgentStarting(() => {
+          // Until the gateway answers it is still this chat's to deliver: gone
+          // before that, the message goes back with the tab under this key.
+          waitingSendRef.current = caps.hasLiveConnection && canResendUnacknowledged(text) ? { text, attachments: sendAttachments, idempotencyKey } : null
+          return adapter.sendTurn({
           text,
           attachments: sendAttachments,
           idempotencyKey,
@@ -7067,6 +7139,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           // Stop during the wait: the turn was never taken, and must not be sent later.
           throw err instanceof Error && err.name === 'AbortError' ? new HarnessError('aborted', 'Stopped.') : err
         }).finally(() => {
+          if (waitingSendRef.current?.idempotencyKey === idempotencyKey) waitingSendRef.current = null
           if (startingWaitsRef.current.get(keyAtSend) === startingWait) startingWaitsRef.current.delete(keyAtSend)
         })
     } catch (err) {
@@ -7531,11 +7604,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // sendingRef guards the commit-lag case: a send that started between this
     // commit and now (stale-window Enter) is invisible to the `sending` state
     // this effect closed over, and draining on top of it would double-start.
-    if (sending || sendingRef.current || queuedSends.length === 0) return
+    if ((queueHeld && caps.canListHistory) || sending || sendingRef.current || queuedSends.length === 0) return
     const [next, ...rest] = queuedSends
     setQueuedSends(rest)
     startRun(next.text, next.attachments, { voice: next.voice === true, asked: next.asked === true, runKey: next.runKey })
-  }, [sending, queuedSends, startRun])
+  }, [queueHeld, caps.canListHistory, sending, queuedSends, startRun])
 
   const cancelQueuedSend = useCallback((id: string) => {
     setQueuedSends(prev => prev.filter(q => q.id !== id))
@@ -7553,12 +7626,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     hold(queuedSends)
     // The tab on screen's own stash entry is a stale copy of `queuedSends`.
     for (const [key, stash] of tabStashRef.current) if (key !== sessionKeyRef.current) hold(stash.queuedSends)
-    revokePreviews([...queuedPreviewUrlsRef.current].filter(url => !live.has(url)).map(previewUrl => ({ previewUrl })))
+    releaseOwnPreviews([...queuedPreviewUrlsRef.current].filter(url => !live.has(url)).map(previewUrl => ({ previewUrl })), previewOwner)
     queuedPreviewUrlsRef.current = live
-  }, [queuedSends, droppedStashes])
+  }, [queuedSends, droppedStashes, previewOwner])
   useEffect(() => () => {
-    revokePreviews([...queuedPreviewUrlsRef.current].map(previewUrl => ({ previewUrl })))
-  }, [])
+    releaseOwnPreviews([...queuedPreviewUrlsRef.current].map(previewUrl => ({ previewUrl })), previewOwner)
+  }, [previewOwner])
 
   // Fix-My-Error: queue an investigation prompt for the agent. Mark the
   // auto-greet as already done so loadHistory doesn't race the user's
@@ -8350,14 +8423,25 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   useLayoutEffect(() => () => {
     if (!windowSession) return
     if (endedSplitTabs.delete(windowSession)) return
-    composerHandoffs.set(windowSession, composerRef.current())
+    handedOverRef.current = true
+    handOverComposer(windowSession, composerRef.current())
+  }, [windowSession])
+  useLayoutEffect(() => {
+    handedOverRef.current = false
+    const host: ComposerHost = {
+      session: () => windowSession ?? sessionKeyRef.current,
+      add: file => setAttachments(prev => [...prev, file]),
+      stash: key => tabStashRef.current.get(key),
+    }
+    composerHosts.add(host)
+    return () => { composerHosts.delete(host) }
   }, [windowSession])
   const leave = onClose
   // Back to the main chat: the window closes and the chat shows this tab with
   // the composer this window holds — unsent text, staged files, queued sends.
   const backToMain = useCallback(() => {
     if (!windowSession || !onBackToMain) return
-    composerHandoffs.set(windowSession, composerRef.current())
+    handOverComposer(windowSession, composerRef.current())
     onBackToMain(windowSession)
   }, [windowSession, onBackToMain])
   const canGoBack = pinned && !paneBox && !!onBackToMain
@@ -8685,7 +8769,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // One handed back by a half or a window and not opened here since is the newest there is.
     const own = activeTabKeyRef.current === key ? composerRef.current() : composerHandoffs.get(key) ?? tabStashRef.current.get(key)
     tabStashRef.current.delete(key)
-    if (own && (own.input || own.attachments.length > 0 || own.queuedSends.length > 0)) composerHandoffs.set(key, own)
+    if (own && (own.input || own.attachments.length > 0 || own.queuedSends.length > 0)) handOverComposer(key, own)
     else composerHandoffs.delete(key)
   }
   // The main chat leaves the tab it just gave away, without keeping a second copy of its composer.

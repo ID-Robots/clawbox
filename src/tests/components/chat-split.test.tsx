@@ -55,6 +55,12 @@ function assistantMessage(text: string, timestamp: number) {
 let histories: Record<string, unknown[]> = {};
 /** The gateway refuses every send as one that is still starting. */
 let starting = false;
+/** The gateway takes a send and does not say so yet. */
+let unanswered = false;
+/** What the gateway says of a session's running turn (`sessionInfo.hasActiveRun`); unsaid otherwise. */
+let running: Record<string, boolean> = {};
+/** The box's answer to an upload, held back until a test gives it. */
+let upload: Promise<unknown> | null = null;
 /** The gateway answers no new socket. */
 let down = false;
 const sent: Array<Record<string, unknown>> = [];
@@ -85,13 +91,14 @@ class FakeGatewayWs {
         this.respond(id, { snapshot: { sessionDefaults: { mainSessionKey: MAIN } } });
         return;
       case "chat.history":
-        this.respond(id, { messages: histories[String(params.sessionKey)] ?? [] });
+        this.respond(id, { messages: histories[String(params.sessionKey)] ?? [], ...(String(params.sessionKey) in running ? { sessionInfo: { hasActiveRun: running[String(params.sessionKey)] } } : {}) });
         return;
       case "chat.send":
         if (starting) {
           setTimeout(() => this.emit({ type: "res", id, ok: false, error: { code: "UNAVAILABLE", retryable: true, message: "gateway starting; retry shortly", details: { reason: "startup-sidecars" } } }), 0);
           return;
         }
+        if (unanswered) return;
         this.respond(id, { runId: params.idempotencyKey, status: "started" });
         return;
       default:
@@ -120,6 +127,7 @@ function installFetch() {
     if (url.includes("/setup-api/harness/active")) return { ok: true, json: async () => ({ active: "openclaw", edition: "openclaw" }) };
     if (url.includes("/setup-api/chat/model")) return { ok: true, json: async () => ({ options: [], activeOptionId: "" }) };
     if (url.includes("/setup-api/chat/spoken-history")) return { ok: true, json: async () => ({ items: [] }) };
+    if (upload && url.includes("/setup-api/chat/attachments")) { await upload; return { ok: true, json: async () => ({ name: "lisbon.png", path: "/data/uploads/lisbon.png" }) }; }
     if (url.includes("/setup-api/chat/tabs")) return { ok: true, json: async () => tabsAnswer };
     return { ok: true, json: async () => ({}) };
   }));
@@ -174,6 +182,9 @@ describe("two chats in the docked panel", () => {
     sockets.length = 0;
     tabsAnswer = {};
     starting = false;
+    unanswered = false;
+    running = {};
+    upload = null;
     down = false;
     window.localStorage.clear();
     window.localStorage.setItem(TABS_KEY, STRIP);
@@ -453,6 +464,21 @@ describe("two chats in the docked panel", () => {
       pointer("pointerup", bar, 1000, 256);
       expect(stored()!.ratio).toBeCloseTo(254 / 700, 3);
 
+      // A second finger on it neither starts the drag over nor ends it.
+      const second = (type: string) => act(() => { fireEvent(bar, new PointerEvent(type, { bubbles: true, cancelable: true, clientX: 1000, clientY: 500, button: 0, pointerType: "touch", pointerId: 2 })); });
+      pointer("pointerdown", bar, 1000, 256);
+      pointer("pointermove", bar, 1000, 356);
+      second("pointerdown");
+      second("pointermove");
+      second("pointerup");
+      expect(bar.getAttribute("aria-valuenow")).toBe("50");
+      expect(stored()!.ratio).toBeCloseTo(254 / 700, 3);
+      pointer("pointerup", bar, 1000, 356);
+      expect(stored()!.ratio).toBeCloseTo(0.5, 2);
+      pointer("pointerdown", bar, 1000, 356);
+      pointer("pointermove", bar, 1000, 256);
+      pointer("pointerup", bar, 1000, 256);
+
       // Dragged past the floor, it stops at it.
       pointer("pointerdown", bar, 1000, 256);
       pointer("pointermove", bar, 1000, 20);
@@ -694,6 +720,93 @@ describe("two chats in the docked panel", () => {
       await waitFor(() => expect(composer(paneRoot()!).value).toBe("draft for Lisbon"));
     });
 
+    it("a half closed before the gateway said it took the message: it goes out again under its key when the tab is opened", async () => {
+      putSplit(LISBON, "below");
+      mount();
+      await screen.findByText(LISBON_TEXT);
+      await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+      unanswered = true;
+      fireEvent.change(composer(paneRoot()!), { target: { value: "no word yet" } });
+      fireEvent.keyDown(composer(paneRoot()!), { key: "Enter" });
+      await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(1));
+      fireEvent.click(within(paneRoot()!).getByTestId("chat-popup-close"));
+      await waitFor(() => expect(paneRoot()).toBeNull());
+      unanswered = false;
+      fireEvent.click(tabEl(LISBON));
+      await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(2));
+      expect(params(sentTo("chat.send", LISBON)[1])).toMatchObject({ message: "no word yet", idempotencyKey: params(sentTo("chat.send", LISBON)[0]).idempotencyKey });
+    });
+
+    describe("files", () => {
+      let revoked: string[] = [];
+      let answer: () => void = () => {};
+      beforeEach(() => {
+        revoked = [];
+        upload = new Promise<void>((resolve) => { answer = resolve; });
+        vi.stubGlobal("URL", class extends URL {
+          static createObjectURL = () => "blob:lisbon";
+          static revokeObjectURL = (url: string) => { revoked.push(url); };
+        });
+      });
+      const attach = (root: HTMLElement) =>
+        fireEvent.change(root.querySelector('input[type="file"]')!, { target: { files: [new File(["x"], "lisbon.png", { type: "image/png" })] } });
+      const strip = (root: HTMLElement) => within(root).queryByTestId("chat-attachments");
+
+      it("one still uploading when its half is closed lands in its tab", async () => {
+        putSplit(LISBON, "below");
+        mount();
+        await screen.findByText(LISBON_TEXT);
+        await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+        attach(paneRoot()!);
+        await settle();
+        fireEvent.click(within(paneRoot()!).getByTestId("chat-popup-close"));
+        await waitFor(() => expect(paneRoot()).toBeNull());
+        await act(async () => { answer(); });
+        await settle();
+        expect(strip(mainRoot())).toBeNull();
+        fireEvent.click(tabEl(LISBON));
+        await waitFor(() => expect(strip(mainRoot())?.textContent).toContain("lisbon.png"));
+      });
+
+      it("one still uploading when the owner opens another tab stays with the tab it was added in", async () => {
+        mount();
+        await screen.findByText(MAIN_TEXT);
+        await waitFor(() => expect(composer(mainRoot()).disabled).toBe(false));
+        fireEvent.click(tabEl(LISBON));
+        await screen.findByText(LISBON_TEXT);
+        attach(mainRoot());
+        await settle();
+        fireEvent.click(tabEl(SINTRA));
+        await screen.findByText(SINTRA_TEXT);
+        await act(async () => { answer(); });
+        await settle();
+        expect(strip(mainRoot())).toBeNull();
+        fireEvent.click(tabEl(LISBON));
+        await waitFor(() => expect(strip(mainRoot())?.textContent).toContain("lisbon.png"));
+      });
+
+      it("a staged one keeps its thumbnail through the move, both ways, and lets it go when it is sent", async () => {
+        putSplit(LISBON, "below");
+        mount();
+        await screen.findByText(LISBON_TEXT);
+        await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+        answer();
+        attach(paneRoot()!);
+        await waitFor(() => expect(strip(paneRoot()!)?.querySelector("img")?.getAttribute("src")).toBe("blob:lisbon"));
+        fireEvent.click(within(paneRoot()!).getByTestId("chat-popup-close"));
+        await waitFor(() => expect(paneRoot()).toBeNull());
+        fireEvent.click(tabEl(LISBON));
+        await waitFor(() => expect(strip(mainRoot())?.querySelector("img")?.getAttribute("src")).toBe("blob:lisbon"));
+        fireEvent.click(within(mainRoot()).getByTestId("chat-split-below"));
+        await waitFor(() => expect(strip(paneRoot()!)?.querySelector("img")).toBeTruthy());
+        await settle();
+        expect(revoked).toEqual([]);
+        await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+        fireEvent.keyDown(composer(paneRoot()!), { key: "Enter" });
+        await waitFor(() => expect(revoked).toEqual(["blob:lisbon"]));
+      });
+    });
+
     describe("when the split has no room", () => {
       const resizeTo = (height: number) => {
         Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
@@ -717,6 +830,43 @@ describe("two chats in the docked panel", () => {
         resizeTo(height);
         await waitFor(() => expect(popups()).toHaveLength(2));
         await waitFor(() => expect(composer(paneRoot()!).value).toBe("half a thought"));
+      });
+
+      it("a message queued behind an answer still waits for it when the chat comes back", async () => {
+        // An answer an earlier test left running is over.
+        running = { [LISBON]: false };
+        putSplit(LISBON, "below");
+        mount();
+        await screen.findByText(LISBON_TEXT);
+        await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+        const say = (text: string) => {
+          fireEvent.change(composer(paneRoot()!), { target: { value: text } });
+          fireEvent.keyDown(composer(paneRoot()!), { key: "Enter" });
+        };
+        say("first question");
+        await waitFor(() => expect(within(paneRoot()!).getByTestId("chat-stop")).toBeTruthy());
+        await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(1));
+        await settle();
+        const runId = params(sentTo("chat.send", LISBON)[0]).idempotencyKey;
+        // Its placeholder is another one while the answer runs.
+        const box = paneRoot()!.querySelector("textarea")!;
+        fireEvent.change(box, { target: { value: "and then" } });
+        fireEvent.keyDown(box, { key: "Enter" });
+        await waitFor(() => expect(within(paneRoot()!).getByTestId("chat-queued-send")).toBeTruthy());
+        running = { [LISBON]: true };
+
+        resizeTo(520);
+        await waitFor(() => expect(popups()).toHaveLength(1));
+        resizeTo(height);
+        await waitFor(() => expect(popups()).toHaveLength(2));
+        await waitFor(() => expect(within(paneRoot()!).getByTestId("chat-stop")).toBeTruthy());
+        await settle();
+        expect(sentTo("chat.send", LISBON)).toHaveLength(1);
+        await act(async () => {
+          for (const ws of sockets) ws.emit({ type: "event", event: "chat", payload: { sessionKey: LISBON, runId, state: "final", message: assistantMessage("first answer", 900) } });
+        });
+        await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(2));
+        expect(params(sentTo("chat.send", LISBON)[1]).message).toBe("and then");
       });
 
       it("its tab is an ordinary one meanwhile: choosing it opens it here and ends the split", async () => {
@@ -849,6 +999,29 @@ describe("two chats in the docked panel", () => {
       // Main stays on main; the Lisbon conversation is on screen once.
       expect(tabEl(LISBON).getAttribute("aria-selected")).toBe("false");
       expect(screen.getAllByText(LISBON_TEXT)).toHaveLength(1);
+    });
+
+    it("closing the tab beside it opens one that is not on screen elsewhere, not the closed one again", async () => {
+      putSplit(LISBON, "below");
+      mount();
+      await screen.findByText(LISBON_TEXT);
+      await waitFor(() => expect(composer(mainRoot()).disabled).toBe(false));
+      fireEvent.click(tabEl(SINTRA));
+      await within(mainRoot()).findByText(SINTRA_TEXT);
+      fireEvent.click(within(tabEl(SINTRA).parentElement!).getAllByTestId("chat-tab-close").at(-1)!);
+      await within(mainRoot()).findByText(MAIN_TEXT);
+      expect(within(mainRoot()).queryByText(SINTRA_TEXT)).toBeNull();
+      expect(within(paneRoot()!).getByText(LISBON_TEXT)).toBeTruthy();
+    });
+
+    it("the conversation last used on another device is not opened here a second time when the split shows it", async () => {
+      putSplit(LISBON, "below");
+      tabsAnswer = { tabs: JSON.parse(STRIP).tabs, active: { key: LISBON, at: Date.now() } };
+      mount();
+      await within(await waitFor(() => paneRoot()!)).findByText(LISBON_TEXT);
+      await within(mainRoot()).findByText(MAIN_TEXT);
+      await settle();
+      expect(within(mainRoot()).queryByText(LISBON_TEXT)).toBeNull();
     });
 
     it("a tab in a window of its own is marked too, and choosing it raises that window", async () => {

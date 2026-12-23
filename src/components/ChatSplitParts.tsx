@@ -50,35 +50,37 @@ export function ChatSplitDivider({ ratio, panelHeight, top, horizontal, width, l
   onEnd: () => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
-  const dragging = useRef<{ ratio: number } | null>(null)
+  const dragging = useRef<{ ratio: number; pointerId: number } | null>(null)
   const shown = Math.round(ratio * 100)
   const { min, max } = splitRatioBounds(panelHeight)
 
-  const move = (clientY: number) => {
+  const move = (clientY: number, pointerId: number) => {
     const p = getPanel()
     if (!p || p.height <= 0) return
     const next = clampSplitRatio((clientY - p.top) / p.height, p.height)
-    dragging.current = { ratio: next }
+    dragging.current = { ratio: next, pointerId }
     ref.current?.setAttribute('aria-valuenow', String(Math.round(next * 100)))
     onLive(next)
   }
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return
+    // One pointer owns the drag: another finger neither restarts nor ends it.
+    if (e.button !== 0 || dragging.current) return
     e.preventDefault()
     e.stopPropagation()
     e.currentTarget.setPointerCapture?.(e.pointerId)
-    dragging.current = { ratio }
+    dragging.current = { ratio, pointerId: e.pointerId }
     ref.current?.focus({ preventScroll: true })
   }
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!dragging.current) return
-    move(e.clientY)
+    if (dragging.current?.pointerId !== e.pointerId) return
+    move(e.clientY, e.pointerId)
   }
   const end = (e: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragging.current
+    if (drag?.pointerId !== e.pointerId) return
     dragging.current = null
     if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
-    if (drag) onCommit(drag.ratio)
+    onCommit(drag.ratio)
   }
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Escape') {
