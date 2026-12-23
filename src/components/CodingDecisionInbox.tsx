@@ -271,6 +271,8 @@ interface ApprovalDone {
   row: ApprovalRow;
   choice: ApprovalChoice;
   already: boolean;
+  /** A read without the row has landed since, so one that lists it again means it is waiting again. */
+  left: boolean;
 }
 
 export default function CodingDecisionInbox({ decisions, readState = "ok", onRetry, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject, approvals, approvalsFailed, onApprovalAnswered }: CodingDecisionInboxProps) {
@@ -282,6 +284,12 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
   const doneKeys = new Set(approvalDone.map((d) => d.key));
   // A row answered here is not drawn again by a read that left before the answer.
   const liveApprovals = (approvals ?? []).filter((row) => !doneKeys.has(approvalKey(row))).sort((a, b) => b.createdAt - a.createdAt);
+  // Back in its queue (an e-mail another view approved, refused by the mail server): drawn again, its line goes.
+  useEffect(() => {
+    const listed = new Set((approvals ?? []).map(approvalKey));
+    if (!approvalDone.some((d) => d.left === listed.has(d.key))) return;
+    setApprovalDone((ds) => ds.filter((d) => !(d.left && listed.has(d.key))).map((d) => ({ ...d, left: !listed.has(d.key) })));
+  }, [approvals, approvalDone]);
   const failedSources = approvalsFailed ?? [];
 
   const answerApproval = async (row: ApprovalRow, choice: ApprovalChoice) => {
@@ -298,7 +306,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
       setApprovalFailed((f) => ({ ...f, [key]: { error: result.error, code: result.code } }));
       return;
     }
-    setApprovalDone((d) => [{ key, row, choice, already: result.already }, ...d.filter((x) => x.key !== key)]);
+    setApprovalDone((d) => [{ key, row, choice, already: result.already, left: false }, ...d.filter((x) => x.key !== key)]);
     onApprovalAnswered?.(row, { choice, already: result.already });
   };
   // An answer's reply, while the list the caller holds may still be a read

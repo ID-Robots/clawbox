@@ -416,6 +416,20 @@ describe("the inbox's approval rows", () => {
     expect(screen.queryByTestId("approval-row")).toBeNull();
   });
 
+  it("draws a row again that was put back in its queue: gone from a read after the answer, then listed once more", async () => {
+    answers.push(() => json({ answered: true, already: true }));
+    const { rerender } = render(<CodingDecisionInbox decisions={[]} approvals={[MAIL]} approvalsFailed={[]} />);
+    fireEvent.click(screen.getByTestId("approval-approve"));
+    await waitFor(() => expect(screen.getByTestId("approval-already")).toBeInTheDocument());
+    // The send another view started holds it off the queue: a read without it, its line stays.
+    rerender(<CodingDecisionInbox decisions={[]} approvals={[]} approvalsFailed={[]} />);
+    expect(screen.getByTestId("approval-already")).toBeInTheDocument();
+    // The mail server refused that send: the same draft is waiting again, and can be answered here.
+    rerender(<CodingDecisionInbox decisions={[]} approvals={[MAIL]} approvalsFailed={[]} />);
+    expect(screen.getByTestId("approval-approve")).not.toBeDisabled();
+    expect(screen.queryByTestId("approval-already")).toBeNull();
+  });
+
   it("says when an answer did not go through, with the route's reason, and lets it be tried again", async () => {
     answers.push(() => json({ error: "Only the box owner can do this.", code: "owner_only" }, 403));
     answers.push(() => json({ answered: true, already: false }));
