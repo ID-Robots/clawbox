@@ -290,7 +290,7 @@ interface ApprovalDone {
   already: boolean;
   /** When the answer came back (`readClock`). */
   at: number;
-  /** A read without the row has landed since, so one that lists it again means it is waiting again. */
+  /** A read issued since, which reached its source, came without the row: one that lists it again means it is waiting again. */
   left: boolean;
 }
 
@@ -312,9 +312,11 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
   useEffect(() => {
     const listed = new Set((approvals ?? []).map(approvalKey));
     const back = (d: ApprovalDone) => listed.has(d.key) && (d.left || (d.row.source === "email-send" && approvalsReadAt >= d.at));
-    if (!approvalDone.some((d) => back(d) || d.left === listed.has(d.key))) return;
-    setApprovalDone((ds) => ds.filter((d) => !back(d)).map((d) => ({ ...d, left: !listed.has(d.key) })));
-  }, [approvals, approvalDone, approvalsReadAt]);
+    // Gone from its queue only by a read issued after the answer that did reach the row's source.
+    const missed = (d: ApprovalDone) => !d.left && !listed.has(d.key) && approvalsReadAt >= d.at && !approvalsFailed?.includes(d.row.source);
+    if (!approvalDone.some((d) => back(d) || missed(d))) return;
+    setApprovalDone((ds) => ds.filter((d) => !back(d)).map((d) => (missed(d) ? { ...d, left: true } : d)));
+  }, [approvals, approvalsFailed, approvalDone, approvalsReadAt]);
   const failedSources = approvalsFailed ?? [];
   const keptKeys = new Set(approvalKept.map(approvalKey));
 
@@ -553,7 +555,8 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", canAn
       <div key={key} data-testid="approval-row" data-source={row.source} data-approval-id={row.id} className={`${CARD_SURFACE} p-4`}>
         <div className="flex items-start gap-3">
           <span className="material-symbols-rounded shrink-0 text-[var(--coral-bright)]" style={{ fontSize: 20 }} aria-hidden="true">{exec || !isExecSource(row.source) ? APPROVAL_GLYPH[row.source] : KIND_GLYPH.approval}</span>
-          <div className="min-w-0 flex-1">
+          {/* Selectable, as the desktop around its windows is not: a kept e-mail is there to be copied. */}
+          <div className="min-w-0 flex-1 select-text">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)]">
               <span data-testid="approval-source" className="rounded-full bg-white/[0.08] px-2 py-px font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                 {approvalSourceLabel(t, row.source)}

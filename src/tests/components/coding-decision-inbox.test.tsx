@@ -10,7 +10,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers
 import { translations } from "@/lib/translations";
 import ApprovalsApp from "@/components/ApprovalsApp";
 import { notifyCodingDecisionChanged } from "@/lib/ui-events";
-import CodingDecisionInbox, { CodingDecisionNotice, readApprovalList, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
+import CodingDecisionInbox, { CodingDecisionNotice, readApprovalList, readClock, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
 import type { ApprovalRow, DecisionEntry } from "@/lib/coding-decision-state";
 
 const t = (key: string, params?: Record<string, string | number>) => {
@@ -497,10 +497,10 @@ describe("the inbox's approval rows", () => {
     fireEvent.click(screen.getByTestId("approval-approve"));
     await waitFor(() => expect(screen.getByTestId("approval-already")).toBeInTheDocument());
     // The send another view started holds it off the queue: a read without it, its line stays.
-    rerender(<CodingDecisionInbox decisions={[]} approvals={[]} approvalsFailed={[]} />);
+    rerender(<CodingDecisionInbox decisions={[]} approvals={[]} approvalsFailed={[]} approvalsReadAt={readClock()} />);
     expect(screen.getByTestId("approval-already")).toBeInTheDocument();
     // The mail server refused that send: the same draft is waiting again, and can be answered here.
-    rerender(<CodingDecisionInbox decisions={[]} approvals={[MAIL]} approvalsFailed={[]} />);
+    rerender(<CodingDecisionInbox decisions={[]} approvals={[MAIL]} approvalsFailed={[]} approvalsReadAt={readClock()} />);
     expect(screen.getByTestId("approval-approve")).not.toBeDisabled();
     expect(screen.queryByTestId("approval-already")).toBeNull();
   });
@@ -527,6 +527,21 @@ describe("the inbox's approval rows", () => {
     await act(async () => { reads[2](listed()); });
     expect(screen.getByTestId("approval-approve")).not.toBeDisabled();
     expect(screen.queryByTestId("approval-already")).toBeNull();
+  });
+
+  it.each([
+    ["issued before the answer", false],
+    ["that could not reach its source", true],
+  ])("does not take a row as gone from its queue by a read %s: listed again, it stays answered", async (_what, afterAnswer) => {
+    answers.push(() => json({ answered: true, already: false }));
+    const before = readClock();
+    const { rerender } = render(<CodingDecisionInbox decisions={[]} approvals={[approval()]} approvalsFailed={[]} approvalsReadAt={before} />);
+    fireEvent.click(screen.getByTestId("approval-approve"));
+    await waitFor(() => expect(screen.getByTestId("approval-done")).toBeInTheDocument());
+    rerender(<CodingDecisionInbox decisions={[]} approvals={[]} approvalsFailed={afterAnswer ? ["openclaw-exec"] : []} approvalsReadAt={afterAnswer ? readClock() : before} />);
+    rerender(<CodingDecisionInbox decisions={[]} approvals={[approval()]} approvalsFailed={[]} approvalsReadAt={afterAnswer ? readClock() : before} />);
+    expect(screen.queryByTestId("approval-row")).toBeNull();
+    expect(screen.getByTestId("approval-done")).toBeInTheDocument();
   });
 
   it("says when an answer did not go through, with the route's reason, and lets it be tried again", async () => {
@@ -556,6 +571,8 @@ describe("the inbox's approval rows", () => {
     const kept = screen.getByTestId("approval-row");
     expect(within(kept).getByTestId("approval-detail")).toHaveAttribute("open");
     expect(kept).toHaveTextContent("Shall we leave at nine?");
+    // The desktop turns text selection off around its windows; this text is there to be copied.
+    expect(within(kept).getByTestId("approval-detail").closest(".select-text")).not.toBeNull();
     expect(within(kept).getByTestId("approval-failed")).toHaveTextContent(error);
     expect(within(kept).queryByTestId("approval-approve")).toBeNull();
     expect(within(kept).queryByTestId("approval-reject")).toBeNull();
