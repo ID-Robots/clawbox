@@ -98,11 +98,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("Settings → System → Device: a trial's password state that could not be read", () => {
+describe("Settings → Your password: a trial's password state that could not be read", () => {
   it("says so on the password card and asks again on Retry", async () => {
-    handoffSettingsSection("system");
+    handoffSettingsSection("password");
     render(<SettingsApp ui={ui} />);
-    const panel = await screen.findByRole("tabpanel", { name: "Device" });
+    const panel = await screen.findByRole("region", { name: "Your password" });
     const unread = await within(panel).findByTestId("trial-password-unread");
     expect(unread).toHaveTextContent("ClawBox could not check whether this trial still needs a password of yours.");
     expect(within(panel).queryByTestId("trial-password-hint")).toBeNull();

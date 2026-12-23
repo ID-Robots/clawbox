@@ -9,6 +9,8 @@ export interface SettingsContext {
   reads: boolean;
   /** The page on screen. The phone's list of pages counts as Home: it says the same things. */
   page: PageId;
+  /** The phone's list of pages is up: it draws none of the box's figures, so nobody asks for them. */
+  list: boolean;
   /** On a trial box: opens "only on the real ClawBox" and answers true; elsewhere false. */
   gate: (what: "network") => boolean;
 }

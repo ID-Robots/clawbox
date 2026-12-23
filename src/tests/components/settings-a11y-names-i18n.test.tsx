@@ -77,7 +77,7 @@ describe("Settings names every control in the UI language", () => {
 
   it("names an uploaded wallpaper and its delete button in German", () => {
     render(<SettingsApp ui={defaultUi} />);
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.de["settings.appearance"]) }));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.de["set.look"]) }));
 
     expect(screen.getByRole("button", { name: "Eigenes 1" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("button", { name: "Eigenes 1 entfernen" })).toBeInTheDocument();
@@ -86,7 +86,7 @@ describe("Settings names every control in the UI language", () => {
 
   it("keeps the Material ligature out of the upload tile's name", () => {
     render(<SettingsApp ui={defaultUi} />);
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.de["settings.appearance"]) }));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.de["set.look"]) }));
 
     expect(screen.getByRole("button", { name: translations.de["settings.upload"] })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /add_photo_alternate/ })).toBeNull();
@@ -94,14 +94,14 @@ describe("Settings names every control in the UI language", () => {
 
   it("names the background-colour swatch, which had no label of its own", () => {
     render(<SettingsApp ui={defaultUi} />);
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.de["settings.appearance"]) }));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.de["set.look"]) }));
 
     expect(screen.getByLabelText(translations.de["settings.bgColor"])).toHaveAttribute("type", "color");
   });
 
   it("names the saved-network buttons in German, each after its network", async () => {
     render(<SettingsApp ui={defaultUi} />);
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.de["settings.network"]) }));
+    fireEvent.click(screen.getByTestId("settings-nav-wifi"));
 
     const edit = await screen.findByRole("button", { name: "Passwort für Heimnetz ändern" });
     expect(edit).toHaveAttribute("title", "Passwort ändern");

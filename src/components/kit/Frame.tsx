@@ -61,9 +61,12 @@ export default function Frame({ label, groups, current, onPick, search, found, n
       {narrow && <Icon name="chevron_right" />}
     </button>
   );
+  // On a phone the list is a screen of its own: it is the landmark then, and its title the page's.
+  const Side = narrow ? Region : "div";
+  const ListTitle = asPage ? "h1" : "h2";
   const list = (
-    <div className="k-side">
-      {search && <div className="k-side-top">{narrow && <h2 className="k-title" style={{ marginBottom: 14 }}>{label}</h2>}{search}</div>}
+    <Side className="k-side" aria-labelledby={narrow && !asPage ? titleId : undefined}>
+      {search && <div className="k-side-top">{narrow && <ListTitle id={titleId} className="k-title" style={{ marginBottom: 14 }}>{label}</ListTitle>}{search}</div>}
       <nav className="k-nav" aria-label={label} ref={nav}>
         {found ?? groups.map((group) => {
           const open = !group.folded || unfolded.has(group.id) || group.items.some((one) => one.id === current && !narrow);
@@ -86,7 +89,7 @@ export default function Frame({ label, groups, current, onPick, search, found, n
           );
         })}
       </nav>
-    </div>
+    </Side>
   );
   return (
     <div ref={frameRef} className="k k-frame" data-narrow={narrow ? "" : undefined} data-testid={testId}>

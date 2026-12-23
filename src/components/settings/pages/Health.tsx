@@ -16,7 +16,8 @@ export default function Health({ titleId, state, go, canGo }: PageProps) {
   const { stats, statsFailed } = figures;
   const [details, setDetails] = useState(false);
   const top = <PageHeader id={titleId} title={t("set.health")} about={t("set.health.about")} />;
-  if (!stats) return <>{top}{statsFailed ? <State icon="cloud_off" alert title={t("set.noAnswer")}>{t("set.noAnswerHint")}</State> : <Loading label={t(reads ? "settings.loadingStats" : "set.loading")} rows={5} />}</>;
+  // Half a reading (an older box) is not one: every dial needs its figure.
+  if (!stats?.cpu || !stats.memory || !Array.isArray(stats.storage)) return <>{top}{statsFailed ? <State icon="cloud_off" alert title={t("set.noAnswer")}>{t("set.noAnswerHint")}</State> : <Loading label={t(reads ? "settings.loadingStats" : "set.loading")} rows={5} />}</>;
 
   const disks = stats.storage.filter((one) => one.mountpoint !== "/boot/efi");
   const disk = disks.find((one) => one.mountpoint === "/") ?? disks[0];

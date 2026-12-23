@@ -1,5 +1,7 @@
+import { readFileSync } from "fs";
+import { resolve } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@/tests/helpers/test-utils";
+import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import SettingsApp, { type UISettings } from "@/components/SettingsApp";
 
 // The whole settings app mounts here — every panel and every status fetch —
@@ -102,8 +104,9 @@ describe("Settings copy comes from the locale pack", () => {
 
   it("localises the Connect AI Provider card's heading and subtitle", async () => {
     render(<SettingsApp ui={defaultUi} />);
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(GERMAN["settings.providers"]) }));
+    fireEvent.click(screen.getByTestId("settings-nav-ai"));
 
+    // Nothing is connected on this box, so the way to connect stands open.
     const panel = await screen.findByTestId("ai-models-step");
     expect(panel).toHaveTextContent(GERMAN["settings.aiConnectTitle"]);
     expect(panel).toHaveTextContent(GERMAN["settings.aiConnectDesc"]);
@@ -112,32 +115,26 @@ describe("Settings copy comes from the locale pack", () => {
 
   it("localises the network card's status, address label, copy button and mDNS note", async () => {
     render(<SettingsApp ui={defaultUi} />);
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(GERMAN["settings.network"]) }));
+    fireEvent.click(screen.getByTestId("settings-nav-wifi"));
 
-    expect(await screen.findByText(`${GERMAN["settings.wired"]} · ${GERMAN["settings.connected"]}`)).toBeInTheDocument();
-    expect(screen.getByText(GERMAN["settings.accessDeviceAt"])).toBeInTheDocument();
+    expect(await screen.findByText(GERMAN["settings.wired"])).toBeInTheDocument();
+    expect(screen.getByText(GERMAN["settings.connected"])).toBeInTheDocument();
 
-    const copy = screen.getByRole("button", { name: GERMAN["settings.copyUrl"] });
-    expect(copy).toHaveTextContent(GERMAN["copy"]);
-
-    // The address keeps its own monospace element: the sentence is split at the
-    // slot rather than flattened into one translated string.
-    const hint = screen.getByText(/funktioniert auch in Netzwerken/);
-    expect(hint).toHaveTextContent("clawbox.local funktioniert auch in Netzwerken mit mDNS. Die IP kann sich ändern.");
-    expect(hint.querySelector(".font-mono")).toHaveTextContent("clawbox.local");
+    // The name and the number, each with its own Copy.
+    await waitFor(() => expect(screen.getAllByRole("button", { name: GERMAN["copy"] })).toHaveLength(2));
+    expect(screen.getByRole("link", { name: "clawbox.local" })).toHaveClass("k-mono");
+    expect(screen.getByRole("link", { name: "192.168.1.50" })).toHaveClass("k-mono");
+    expect(screen.getByText(/funktioniert auch in Netzwerken/)).toHaveTextContent("clawbox.local funktioniert auch in Netzwerken mit mDNS. Die IP kann sich ändern.");
   });
 
   it("keeps the section label readable rather than clipping it to an ellipsis", async () => {
     render(<SettingsApp ui={defaultUi} />);
-    const nav = await screen.findByRole("navigation");
-    const update = Array.from(nav.querySelectorAll("button"))
-      .find((button) => button.textContent?.includes(GERMAN["settings.systemUpdate"]));
-    const label = update?.querySelector("span.flex-1");
-
-    // jsdom has no layout, so the class is the assertion: `truncate` is what cut
-    // "Systemaktualisierung" to "Systemaktualisier…" in the 240px rail.
-    expect(label?.className).not.toContain("truncate");
-    expect(label?.className).toContain("break-words");
+    await screen.findByRole("navigation");
+    const label = screen.getByTestId("settings-nav-update").querySelector("span:nth-child(2)");
+    expect(label).not.toHaveClass("truncate");
+    // jsdom has no layout, so the rule is the assertion: a long word breaks, it is never cut.
+    const css = readFileSync(resolve(process.cwd(), "src/components/kit/kit.css"), "utf8");
+    expect(css).toMatch(/\.k-nav-item > span:nth-child\(2\) \{[^}]*overflow-wrap: anywhere/);
   });
 
   it("falls back to English, never to the raw key, for a string the pack has not caught up with", async () => {
@@ -145,8 +142,9 @@ describe("Settings copy comes from the locale pack", () => {
     // looks like: `t` answers with the key itself.
     pack.strings = {};
     render(<SettingsApp ui={defaultUi} />);
-    fireEvent.click(screen.getByRole("button", { name: /settings\.providers/ }));
+    fireEvent.click(screen.getByTestId("settings-nav-ai"));
 
+    // Nothing is connected on this box, so the way to connect stands open.
     const panel = await screen.findByTestId("ai-models-step");
     expect(panel).toHaveTextContent("Connect AI Provider");
     expect(panel).not.toHaveTextContent("settings.aiConnectTitle");

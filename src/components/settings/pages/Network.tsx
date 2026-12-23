@@ -73,7 +73,7 @@ export default function Network({ titleId, state }: PageProps) {
               <div key={one.name}>
                 <Row icon={one.device ? "wifi" : "wifi_password"} label={one.name} help={one.device ? t("settings.connected") : undefined}>
                   <Button kind="quiet" small only icon={editing ? "close" : "edit"} disabled={net.savedBusy === one.name} title={t("settings.editPassword")} aria-label={t("settings.editPasswordFor", { name: one.name })} onClick={() => { net.setSavedEditing(editing ? null : one.name); net.setSavedNewPassword(""); net.setSavedStatus(null); }} />
-                  <Button kind="quiet" small only tone="bad" icon="delete" disabled={net.savedBusy === one.name} title={t("settings.forgetNetwork")} aria-label={t("settings.forgetNetworkFor", { name: one.name })} onClick={() => setForgetting(one.name)} />
+                  <Button kind="quiet" small only tone="bad" icon="delete" disabled={net.savedBusy === one.name} title={t("settings.forgetNetwork")} aria-label={t("settings.forgetNetworkFor", { name: one.name })} onClick={() => { if (!state.gate("network")) setForgetting(one.name); }} />
                 </Row>
                 {editing && (
                   <div style={{ padding: "0 18px 14px" }} className="k-join">

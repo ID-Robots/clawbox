@@ -97,7 +97,7 @@ const NOTE_ICON: Record<Exclude<Tone, "busy"> | "info", string> = { info: "info"
 /** A message on the page: what happened, and the one thing to do about it. An error is read out at once. */
 export function Note({ tone, title, children, action, icon, testId, live = true }: { tone?: Exclude<Tone, "busy">; title?: ReactNode; children?: ReactNode; action?: ReactNode; icon?: string; testId?: string; /** False for a note that was there when the page opened. */ live?: boolean }) {
   return (
-    <div className="k-note" data-tone={tone} data-testid={testId} role={live ? (tone === "bad" ? "alert" : "status") : undefined}>
+    <div className="k-note" data-tone={tone} data-testid={testId} role={live ? (tone === "bad" ? "alert" : "status") : undefined} aria-live={live ? (tone === "bad" ? "assertive" : "polite") : undefined} aria-atomic={live || undefined}>
       <Icon name={icon ?? NOTE_ICON[tone ?? "info"]} />
       <div>
         {title && <p><strong>{title}</strong></p>}

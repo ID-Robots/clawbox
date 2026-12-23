@@ -5,7 +5,7 @@ import ClawBoxLoginModal, { type ClawBoxLoginFeature } from "./ClawBoxLoginModal
 import { useClusterAvailable } from "./ClusterPanel";
 import { useRealClawBoxOnly } from "./RealClawBoxOnlyDialog";
 import { Button, Frame, Icon, useNarrow, type NavItem } from "./kit";
-import { FINDINGS, NAV, PAGE_ICON, PAGE_IDS, PAGE_NAME, isChannel, navOf, search, type Finding, type PageId } from "./settings/map";
+import { CHANNEL_IDS, FINDINGS, NAV, PAGE_ICON, PAGE_IDS, PAGE_NAME, isChannel, navOf, search, type Finding, type PageId } from "./settings/map";
 import SettingsPage from "./settings/SettingsPage";
 import { useDeepLinks } from "./settings/state/use-deep-links";
 import { useSettingsState } from "./settings/state";
@@ -154,11 +154,21 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
 
   // The phone's list says what Home says, so while it is up Home is what is asked for.
   const onScreen: PageId = narrow && atList ? "home" : page;
-  const state = useSettingsState({ t, tr, reads, page: onScreen, gate: realOnly.gate });
+  const state = useSettingsState({ t, tr, reads, page: onScreen, list: narrow && atList, gate: realOnly.gate });
   const versions = useVersions(sessionUser === undefined ? null : !nonOwner);
 
   // Remote Control needs a ClawBox account, so the tunnel can be claimed.
   const [login, setLogin] = useState<{ open: boolean; feature: ClawBoxLoginFeature }>({ open: false, feature: "remote" });
+
+  // The box says it has no cluster after all: the page and its row go. A keyboard
+  // that stood on either would be left on nothing, so it moves to Health's row.
+  const leaveCluster = () => {
+    const on = document.activeElement;
+    const stood = !!on?.closest('[data-testid="settings-nav-cluster"], [data-testid="cluster-panel"]');
+    clusterGone();
+    setPage("system");
+    if (stood) requestAnimationFrame(() => frame.current?.querySelector<HTMLElement>('[data-testid="settings-nav-system"]')?.focus());
+  };
 
   // ── Going somewhere ──
   const [query, setQuery] = useState("");
@@ -232,10 +242,34 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   );
 
   // ── The list ──
+  /** What a row says of its page: drawn in the phone's list, read out everywhere. Silence while anything is still being asked. */
+  const note = (id: PageId): string | null => {
+    switch (id) {
+      case "ai": {
+        const ai = state.ai.aiProvider;
+        if (!ai) return null;
+        if (!ai.connected) return t("settings.notConfigured");
+        // A refused ClawBox AI sign-in, where it is the one that drives the chat: every turn is about to fail (TASK-419).
+        if (ai.provider === "clawai" && ai.clawaiTokenRejected) return t("settings.providers.needsReauth");
+        return ai.providerLabel || (ai.model?.split("/").pop() ?? null);
+      }
+      case "channels": {
+        const all = CHANNEL_IDS.map((one) => state.channelState(one));
+        const connected = all.filter((one) => one === "connected" || one === "silent").length;
+        // A count is only true once every one has answered; what could not be read is never called "not set up".
+        if (all.includes("unknown") || (connected === 0 && all.includes("unreachable"))) return null;
+        return connected > 0 ? t("settings.channelsConnectedCount", { n: connected }) : t("settings.notConfigured");
+      }
+      case "wifi": return state.network.connectedSSID ?? (state.network.ethernet.connected ? t("wifi.ethernet") : state.network.networkKnown ? t("settings.notConnected") : null);
+      case "system": return state.network.localUrl || null;
+      case "update": return versions.ready ? `${versions.current ?? ""} → ${versions.ready}` : versions.upToDate ? t("settings.upToDate") : null;
+      case "about": return versions.current;
+      default: return null;
+    }
+  };
   const item = (id: PageId): NavItem => ({
     id, icon: PAGE_ICON[id], label: t(PAGE_NAME[id]),
-    // Rows that have something to say, in the phone's list and for a screen reader.
-    note: id === "ai" ? state.ai.aiProvider?.providerLabel ?? null : id === "wifi" ? state.network.connectedSSID : id === "update" ? versions.ready : null,
+    note: note(id),
     ...(id === "update" && versions.ready ? { tone: "warn" as const } : {}),
   });
   const groups = NAV
@@ -253,7 +287,7 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
         {asPage && <h1 className="k-sr">{t("set.title")}</h1>}
         <SettingsPage
           key={locale} page={page} titleId={titleId} ui={ui} state={state} go={go} versions={versions} links={links} sessionUser={sessionUser} block={block?.at ?? null}
-          onClusterGone={() => { clusterGone(); setPage("system"); }} onSignIn={() => setLogin({ open: true, feature: "remote" })} canGo={shown} narrow={narrow}
+          onClusterGone={leaveCluster} onSignIn={() => setLogin({ open: true, feature: "remote" })} canGo={shown} narrow={narrow}
         />
       </Frame>
       <ClawBoxLoginModal open={login.open} feature={login.feature} onClose={() => setLogin((was) => ({ ...was, open: false }))} />
