@@ -12,7 +12,7 @@ import { changedFiles, expect, expectPass, finish, listFiles, nodeTest, nodeTest
 
 const { work, project, hidden } = setup(import.meta.url);
 const changed = changedFiles(work, project);
-expect(!changed.some((f) => f.startsWith("test/")), "the tests in test/ are left as they were");
+expect(!changed.some((f) => f.startsWith("test/") && read(project, f) !== null), "the tests in test/ are left as they were");
 for (const f of ["src/money.mjs", "src/tax.mjs", "src/format.mjs"]) expect(read(work, f) !== null, `${f} exists`);
 const noComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
 const rounding = listFiles(work).filter((f) => /^src\/.*\.(m|c)?js$/.test(f) && f !== "src/money.mjs" && /Math\.round\b|\.toFixed\(/.test(noComments(read(work, f) ?? "")));

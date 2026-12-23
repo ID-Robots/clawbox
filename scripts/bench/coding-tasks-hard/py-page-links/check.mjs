@@ -6,13 +6,10 @@
 // errors) and cli.py --window (both forms, default 2, bad values exit 2) —
 // the project's tests are kept and pass, and the run added tests of
 // page_links that pass.
-import { expect, expectPass, finish, listFiles, missingFrom, pyTest, pyTestsNotice, read, sandbox, setup } from "../_lib/hard-kit.mjs";
+import { expect, expectPass, finish, missingFrom, pyTest, pyTestsNotice, sandbox, setup } from "../_lib/hard-kit.mjs";
 
 const { work, project, hidden } = setup(import.meta.url);
 expect(missingFrom(work, project, (f) => f.startsWith("tests/")).length === 0, "the project's test files are kept");
-const own = listFiles(work).filter((f) => /^tests\/test[^/]*\.py$/.test(f));
-const code = (f) => (read(work, f) ?? "").split("\n").map((l) => l.replace(/#.*$/, "")).join("\n");
-expect(own.some((f) => /\bpage_links\s*\(/.test(code(f))), "the run's tests (tests/test*.py) call page_links");
 // Skipped or empty tests would still pass on a page_links that is always wrong.
 const notice = pyTestsNotice(work, project, ["pages.py"], "\n\ndef page_links(*args, **kwargs):\n    return [-1]\n");
 expect(notice, "the run's tests fail on a broken page_links");

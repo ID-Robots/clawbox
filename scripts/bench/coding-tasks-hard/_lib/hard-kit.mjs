@@ -2,7 +2,7 @@
 // (re-exported, so a check imports one module).
 import fs from "node:fs";
 import path from "node:path";
-import { listFiles, read, run, sandbox } from "../../coding-tasks/_lib/check-kit.mjs";
+import { listFiles, pyTest, read, sandbox } from "../../coding-tasks/_lib/check-kit.mjs";
 
 export * from "../../coding-tasks/_lib/check-kit.mjs";
 
@@ -20,18 +20,24 @@ export function withOriginal(work, project, pick) {
 }
 
 /**
- * Whether the run's own Python tests (new or changed files under tests/) notice
- * a broken project: `code` is appended to each of `files` in a copy. Skipped or
- * empty tests do not, and neither does a test file that cannot be loaded.
+ * Whether the run added a Python test that notices a broken project: `code` is
+ * appended to each of `files`, and a test must fail that does not fail when
+ * tests/ holds the starting project's files only. Skipped or empty tests, a
+ * file that cannot be loaded and an edited comment do not count. Read from
+ * stderr, where unittest reports; what a test prints goes to stdout.
  */
 export function pyTestsNotice(work, project, files, code) {
-  const dir = sandbox(work);
-  for (const f of files) fs.appendFileSync(path.join(dir, f), code);
-  const own = listFiles(work).filter((f) => /^tests\/(?:[^/]+\/)*test[^/]*\.py$/.test(f) && read(work, f) !== read(project, f));
-  return own.some((f) => {
-    const r = run("python3", ["-m", "unittest", "discover", "-s", "tests", "-p", path.basename(f)], { cwd: dir, timeoutMs: 90_000 });
-    return /^(FAIL|ERROR): (?!.*_FailedTest)/m.test(r.stdout + r.stderr);
-  });
+  const failing = (dir) => {
+    for (const f of files) if (read(dir, f) !== null) fs.appendFileSync(path.join(dir, f), code);
+    const r = pyTest(dir, "tests");
+    if (r.code === 0 || r.timedOut || r.error) return [];
+    return [...r.stderr.matchAll(/^(?:FAIL|ERROR): (.+)$/gm)].map((m) => m[1]).filter((t) => !t.includes("_FailedTest"));
+  };
+  const start = sandbox(work);
+  fs.rmSync(path.join(start, "tests"), { recursive: true, force: true });
+  fs.cpSync(path.join(project, "tests"), path.join(start, "tests"), { recursive: true });
+  const known = new Set(failing(start));
+  return failing(sandbox(work)).some((t) => !known.has(t));
 }
 
 /** The files of the starting project that `work` no longer has. */

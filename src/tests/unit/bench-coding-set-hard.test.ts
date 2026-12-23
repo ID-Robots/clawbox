@@ -146,6 +146,8 @@ describe("a solution whose own tests show nothing is not accepted", () => {
     ["py-ledger-dedupe", "tests/test_reimport.py", "import unittest\nfrom model import NOT_THERE_BEFORE\n\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        pass\n", { "model.py": "\nNOT_THERE_BEFORE = 1\n" }, "the run's regression test fails on the original code"],
     ["py-page-links", "tests/test_page_links.py", 'import unittest\nfrom pages import page_links\n\n\nclass T(unittest.TestCase):\n    @unittest.skip("later")\n    def test_x(self):\n        page_links(1, 1)\n', {}, "the run's tests fail on a broken page_links"],
     ["py-conf-roundtrip", "tests/test_round_trip.py", "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.assertTrue('loads(')\n", {}, "the run added tests of loads/dumps that fail when both are broken"],
+    ["py-conf-roundtrip", "tests/test_round_trip.py", "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        print('FAIL: loads(x)')\n", { "tests/test_conf.py": "\n# a comment\n" }, "the run added tests of loads/dumps that fail when both are broken"],
+    ["py-page-links", "tests/test_page_links.py", "import unittest\nfrom pages import page_links\n\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        page_links(1, 1)\n        print('FAIL: page_links(')\n", {}, "the run's tests fail on a broken page_links"],
   ])("%s", async (id, file, text, extra, reason) => {
     const t = tasks.find((x) => x.id === id) as Task;
     const work = path.join(tmp, "weak");
