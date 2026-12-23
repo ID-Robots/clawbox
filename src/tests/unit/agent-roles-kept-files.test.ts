@@ -297,6 +297,23 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv", "notes/receipts.md", `work/${name}`]);
   });
 
+  it.each([["dashes", "-"], ["underscores", "_"], ["digits and letters", "f0"]])("reads a work file with a very long line of %s in no time", async (_what, part) => {
+    await madeFiles();
+    // Nothing here ends such a scan: a slow one holds up the whole server. 400 dashes took seconds.
+    write("work/table.txt", `${part.repeat(400)}\n`);
+    write("work/wide.txt", `${part.repeat(10_000)}\n`);
+    const { holdsSecret } = await import("@/lib/agent-role-secrets");
+    const slowest = async (name: string) => {
+      const from = performance.now();
+      expect(await holdsSecret(home(), `work/${name}`)).toBe(false);
+      return performance.now() - from;
+    };
+    expect(await slowest("table.txt")).toBeLessThan(500);
+    expect(await slowest("wide.txt")).toBeLessThan(500);
+    await uninstall();
+    expect(filesIn(path.join(kept(), NAME()))).toContain("work/wide.txt");
+  });
+
   it("refuses to delete work files for a line in them until exactly those are confirmed; a changed list is refused again", async () => {
     await madeFiles();
     write("notes/meeting.md", "# The bank\nA decision.\n- Password: placeholder1\n");

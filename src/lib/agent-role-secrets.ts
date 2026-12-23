@@ -40,7 +40,7 @@ const PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----(\\[rn]|\s
 /** Keys and tokens whose shape says what they are: Anthropic/OpenAI, Stripe, GitHub, GitLab, Slack, AWS, Google, a signed web token. */
 const KNOWN_KEY_RE = /(?<![A-Za-z0-9_-])(sk-(ant|proj|or|svcacct)-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|[rs]k_live_[A-Za-z0-9]{16,}|gh[opsur]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|glpat-[\w-]{20,}|xox[abeoprs]-[\w-]{10,}|AKIA[A-Z0-9]{16}|AIza[\w-]{35}|ya29\.[\w-]{20,}|eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,})/;
 /** `https://name:password@host`. */
-const ADDRESS_SIGN_IN_RE = /[a-z][a-z0-9+.-]*:\/\/[^\s/:@"'<>{}$]+:(?!(password|pass|pwd)@)[^\s/@"'<>{}$]+@/i;
+const ADDRESS_SIGN_IN_RE = /[a-z][a-z0-9+.-]{0,20}:\/\/[^\s/:@"'<>{}$]+:(?!(password|pass|pwd)@)[^\s/@"'<>{}$]+@/i;
 /** `Authorization: Bearer x`, in a request, a script or settings. */
 const AUTH_HEADER_RE = /\bauthorization["']?\s*[:=]\s*["'`]?(?:bearer|basic|token)\s+(?=[^\s"'`<>{}$]*[\d=])([^\s"'`<>{}$]{8,})/gi;
 const SETTINGS_FILE_RE = /\.(json|jsonl|ya?ml|toml|ini|cfg|conf|config|properties|plist|xml)$/i;
@@ -51,8 +51,8 @@ const SETTING_RE = new RegExp(`(?<![A-Za-z0-9])(${SECRET_FIELD})["']?(?:\\s*[:=]
 const SPACED_SETTING_RE = /^[^\S\r\n]*(?:[\w.-]*[_.-])?(requirepass|passwd|password|passphrase|api[_-]?key|token|secret)[^\S\r\n]+["']?([^\s"'#;=:]+)["']?[^\S\r\n]*$/gim;
 /** Fewer in a text: "Secret: garlic" is a recipe. */
 const TEXT_FIELD = "(?:access|refresh|auth|bearer|session|bot|api)[ _-]?token|client[ _-]?secret|(?:secret[ _-]?)?(?:api|access|private|secret)[ _-]?key|passwd|password|passphrase|passcode|pwd";
-/** The same in a text: a line of its own, `- Password: x`, `export API_KEY=x`. */
-const TEXT_SETTING_RE = new RegExp(`^[\\s>*_-]*(?:[\\w.-]+[ _-]){0,3}(${TEXT_FIELD})[*_]*\\s*[:=][*_]*[^\\S\\r\\n]*[\`"']?([^\\s\`"']+)[\`"']?[^\\S\\r\\n]*$`, "gim");
+/** The same in a text: a line of its own, `- Password: x`, `export API_KEY=x`. What stands before the field reads in one way only: a long line of dashes would hold the server up. */
+const TEXT_SETTING_RE = new RegExp(`^[ \\t>*_-]*(?![>*_-])(?:[\\w.-]+ ){0,3}(?:[\\w.-]*[_-])?(${TEXT_FIELD})[*_]*\\s*[:=][*_]*[^\\S\\r\\n]*[\`"']?([^\\s\`"']+)[\`"']?[^\\S\\r\\n]*$`, "gim");
 /** The same in program text: a quoted value with a digit in it. */
 const PROGRAM_SETTING_RE = new RegExp(`(?<![A-Za-z0-9])(${SECRET_FIELD})["']?\\s*[:=]\\s*(?:"([^"\\s]*\\d[^"\\s]*)"|'([^'\\s]*\\d[^'\\s]*)')`, "gi");
 /** `smtp_password = "words"` there too; with a colon it may be a form's label. */
