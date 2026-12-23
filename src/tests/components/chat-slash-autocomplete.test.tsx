@@ -544,4 +544,26 @@ describe("the slash menu with the phone keyboard up", () => {
     expect(menu.style.top).toBe("66px");
     expect(menu.style.bottom).toBe("auto");
   });
+
+  it("is never taller than the room it opens into", () => {
+    // The composer at 80-110: 66px on either side of it.
+    vi.stubGlobal("innerHeight", 390);
+    vi.stubGlobal("visualViewport", { offsetTop: 0, height: 190, scale: 1, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const anchor = document.createElement("textarea");
+    anchor.getBoundingClientRect = () => ({ top: 80, bottom: 110, left: 0, right: 300, width: 300, height: 30, x: 0, y: 80, toJSON: () => ({}) });
+    render(
+      <SlashCommandMenu
+        anchorRef={{ current: anchor }}
+        commands={[{ id: "/status", label: "/status", description: "" } as never]}
+        activeIndex={0}
+        listboxId="slash"
+        optionId={(i) => `slash-${i}`}
+        onPick={() => {}}
+        onHover={() => {}}
+        ariaLabel="Commands"
+        emptyLabel="None"
+      />,
+    );
+    expect(screen.getByTestId("chat-slash-menu").style.maxHeight).toBe("66px");
+  });
 });

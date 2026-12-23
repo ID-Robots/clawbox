@@ -35,6 +35,7 @@ import {
   DEFAULT_SOURCES,
   GITHUB_MISS_RETRY_MS,
   prefetchUpdateWhatsNew,
+  readHighlightTitlesSince,
   readUpdateWhatsNew,
   resetUpdateWhatsNewMemo,
   updateWhatsNewCachePath,
@@ -480,5 +481,61 @@ describe("the real sources", () => {
     // Not a git checkout, so there is no version to read: a plain `none`.
     expect(await first).toMatchObject({ source: "none", version: null });
     expect(readUpdateWhatsNew()).not.toBe(first);
+  });
+});
+
+describe("readHighlightTitlesSince — every release a box skips (TASK-3817)", () => {
+  const notesWith = (version: string, titles: string[]) =>
+    [`# ClawBox ${version}`, "", "## Highlights", "", ...titles.map((x) => `- **${x}.** About ${x}.`), "", "## Fixes"].join("\n");
+  beforeEach(() => {
+    fakes.refs = {
+      "origin/main:": ["tree origin/main:", "", "RELEASE-NOTES-4.4.1.md", "RELEASE-NOTES-4.4.2.md", "RELEASE-NOTES-4.5.0.md",
+        "RELEASE-NOTES-4.5.0-rc1.md", "RELEASE-NOTES-4.5.1.md", "RELEASE-NOTES-4.6.0.md", "docs/"].join("\n"),
+      "origin/main:RELEASE-NOTES-4.4.2.md": notesWith("4.4.2", ["Record the screen"]),
+      "origin/main:RELEASE-NOTES-4.5.0.md": notesWith("4.5.0", ["Phone", "One sign-in", "Make me an app"]),
+      "origin/main:RELEASE-NOTES-4.5.1.md": notesWith("4.5.1", ["Clean checkout"]),
+      "origin/main:RELEASE-NOTES-4.6.0.md": notesWith("4.6.0", ["Not yet"]),
+    };
+  });
+
+  it("reads current < v <= target from the ref, newest release first, at most max", async () => {
+    expect(await readHighlightTitlesSince("v4.4.2", "4.5.1", 3, sources())).toEqual(["Clean checkout", "Phone", "One sign-in"]);
+    expect(await readHighlightTitlesSince("4.4.1", "4.5.1", 10, sources()))
+      .toEqual(["Clean checkout", "Phone", "One sign-in", "Make me an app", "Record the screen"]);
+    // A describe-style version is read by its release; pre-release notes are not releases.
+    expect(await readHighlightTitlesSince("v4.4.2-3-gabcdef0", "4.5.1", 10, sources()))
+      .toEqual(["Clean checkout", "Phone", "One sign-in", "Make me an app"]);
+    expect(gitShow).not.toHaveBeenCalledWith("origin/main", "RELEASE-NOTES-4.5.0-rc1.md");
+  });
+
+  it("says a title once", async () => {
+    fakes.refs["origin/main:RELEASE-NOTES-4.5.1.md"] = notesWith("4.5.1", ["Phone", "Clean checkout"]);
+    expect(await readHighlightTitlesSince("4.4.2", "4.5.1", 10, sources())).toEqual(["Phone", "Clean checkout", "One sign-in", "Make me an app"]);
+  });
+
+  it("reads the releases it skips when the target's own notes are not written yet", async () => {
+    expect(await readHighlightTitlesSince("4.5.0", "4.5.2", 3, sources())).toEqual(["Clean checkout"]);
+  });
+
+  it("is null one release behind, or without a ref git can read", async () => {
+    expect(await readHighlightTitlesSince("4.5.0", "4.5.1", 3, sources())).toBeNull();
+    expect(await readHighlightTitlesSince("4.5.1", "4.5.2", 3, sources())).toBeNull();
+    delete fakes.refs["origin/main:"];
+    expect(await readHighlightTitlesSince("4.4.2", "4.5.1", 3, sources())).toBeNull();
+    fakes.upstream = null;
+    expect(await readHighlightTitlesSince("4.4.2", "4.5.1", 3, sources())).toBeNull();
+    expect(await readHighlightTitlesSince("beta@1a2b3c4", "4.5.1", 3, sources())).toBeNull();
+  });
+
+  it("lists the notes with the real git show of the ref's tree", async () => {
+    const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { stdio: "pipe" });
+    git("init", "-q");
+    for (const [v, titles] of [["4.4.2", ["Old"]], ["4.5.0", ["Phone"]], ["4.5.1", ["Clean checkout"]]] as const) {
+      fs.writeFileSync(path.join(root, `RELEASE-NOTES-${v}.md`), notesWith(v, [...titles]));
+    }
+    git("add", ".");
+    git("-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "-m", "init");
+    const real = sources({ upstream: async () => "origin/main", gitShow: (_ref, file) => DEFAULT_SOURCES.gitShow("HEAD", file) });
+    expect(await readHighlightTitlesSince("4.4.2", "4.5.1", 3, real)).toEqual(["Clean checkout", "Phone"]);
   });
 });
