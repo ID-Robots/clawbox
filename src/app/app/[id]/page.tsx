@@ -30,6 +30,8 @@ import type { InstalledMeta } from "@/lib/store-categories";
 import { HARNESS_ONLY_APP_IDS, hiddenAppIdsForHarness } from "@/lib/desktop-app-editions";
 import type { StoreApp } from "@/components/AppStore";
 import InstalledAppIcon from "@/components/InstalledAppIcon";
+import { loadCustomIcons, useCustomIcon, useLoadCustomIcons } from "@/lib/custom-icon-client";
+import { isOrgMember } from "@/lib/org-mode";
 import CrabWaitMark from "@/components/CrabWaitMark";
 import WebappFrame from "@/components/WebappFrame";
 
@@ -416,6 +418,9 @@ export default function StandaloneAppPage() {
   // The chat is the signed-in person's own (src/lib/chat-scope.ts): drawn
   // once /users/me has said whose.
   const chatUserState = useSettledSessionUser();
+  // The picture the owner chose for this app ("Change icon") stands in the title bar.
+  useLoadCustomIcons(chatUserState !== undefined && !isOrgMember(chatUserState));
+  const customIcon = useCustomIcon(id);
 
   useEffect(() => {
     const probe = new AbortController();
@@ -691,7 +696,10 @@ export default function StandaloneAppPage() {
           data-testid="standalone-title-bar"
           className={`${id === "clawbox" && chatChromeHidden ? "hidden" : "flex"} items-center gap-2 px-3 py-1.5 bg-[#111827] border-b border-white/10 shrink-0`}
         >
-          <Image src="/clawbox-logo.png" alt="" width={20} height={20} className="w-5 h-5 rounded" />
+          {customIcon
+            // eslint-disable-next-line @next/next/no-img-element
+            ? <img src={customIcon} alt="" className="w-5 h-5 rounded object-cover" onError={() => { void loadCustomIcons(); }} />
+            : <Image src="/clawbox-logo.png" alt="" width={20} height={20} className="w-5 h-5 rounded" />}
           <StandaloneTitle nameKey={titleKey} literal={titleLiteral} />
           <Link href="/" className="ml-auto text-xs text-white/30 hover:text-white/60 no-underline">
             <BackToDesktopLabel />

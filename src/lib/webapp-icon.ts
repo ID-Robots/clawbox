@@ -4,6 +4,7 @@ import { randomUUID } from "crypto";
 import { DATA_DIR } from "@/lib/config-store";
 import { pushPendingAction } from "@/lib/pending-actions";
 import { appProxyPath, isProxyablePort } from "@/lib/clawbox-manifest";
+import { MAX_ICON_PROMPT_CHARS } from "@/lib/desktop-apps";
 import { hasClawaiToken } from "@/lib/harness/credentials";
 import { generateClawaiImage } from "@/lib/harness/clawai-images";
 
@@ -159,6 +160,8 @@ export interface WebappIconHints {
   color?: string;
   /** What the app does, when known: a project description or an HTML title. */
   description?: string;
+  /** The owner's own words for what the icon shows ("Change icon"), bounded by the route that took them. */
+  subject?: string;
 }
 
 /** Generations in progress, by app id: a repeat caller joins, never re-posts. */
@@ -221,9 +224,10 @@ export function buildIconPrompt(hints: WebappIconHints): string {
   const description = oneLine(hints.description ?? "", MAX_DESCRIPTION_CHARS);
   const color = hints.color && HEX_COLOR_RE.test(hints.color) ? hints.color : DEFAULT_COLOR;
   const about = description ? ` The app: ${description}.` : "";
+  const subject = oneLine(hints.subject ?? "", MAX_ICON_PROMPT_CHARS);
   return (
     `A desktop app icon for an app called "${name}".${about} ` +
-    "Flat, minimal design: one single centred glyph that represents the app, " +
+    `Flat, minimal design: one single centred glyph that ${subject ? `shows this: ${subject}` : "represents the app"}, ` +
     `on a solid ${color} background filling the whole image, ` +
     "soft rounded-square framing, high contrast, clean vector look. " +
     "No text, no letters, no words, no numbers, no watermark, no border, no drop shadow, " +

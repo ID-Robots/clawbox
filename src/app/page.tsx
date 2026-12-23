@@ -46,6 +46,8 @@ import ToastHost from "@/components/ToastHost";
 import BackgroundTaskCards, { useBackgroundTasks } from "@/components/BackgroundTaskCards";
 import PowerApprovalPrompt, { POWER_APPROVAL_EVENT } from "@/components/PowerApprovalPrompt";
 import InstalledAppIcon from "@/components/InstalledAppIcon";
+import { ChangeIconDialog, ChangeIconMenuItems } from "@/components/ChangeIcon";
+import { loadCustomIcons, useCustomIcon, useLoadCustomIcons } from "@/lib/custom-icon-client";
 import GoogleChromeIcon from "@/components/GoogleChromeIcon";
 import PrimeRadiantIcon from "@/components/PrimeRadiantIcon";
 import { I18nProvider, useT } from "@/lib/i18n";
@@ -416,6 +418,14 @@ function MIcon({ name, className = "", size = 24 }: { name: string; className?: 
 
 function AppIcon({ id, size = "w-6 h-6" }: { id: string; size?: string }) {
   const px = size.includes("w-6") ? 24 : size.includes("w-5") ? 20 : size.includes("w-4") ? 16 : 24;
+
+  // The owner's own picture ("Change icon") fills the tile, as an installed
+  // app's does. One that is gone was restored elsewhere: ask for the list.
+  const custom = useCustomIcon(id);
+  if (custom) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={custom} alt="" draggable={false} className="w-full h-full object-cover rounded-[inherit]" onError={() => { void loadCustomIcons(); }} />;
+  }
 
   // The two pictures below are never drag sources, for the reason
   // InstalledAppIcon's is not: a held touch on a draggable image is where iOS
@@ -885,6 +895,7 @@ function ChromeDesktopInner() {
   // is signed in.
   const orgMember = isOrgMember(settledSessionUser);
   const boxApis = ownerApis && viewerKnown && !orgMember;
+  useLoadCustomIcons(boxApis);
   // Which notice cards this person may be shown: "Update available" and
   // What's new are the owner's on every box; the ClawBox AI offer is nobody's
   // on an organisation box. Held (`noticesHeld`) until it is known who this is.
@@ -2213,6 +2224,8 @@ function ChromeDesktopInner() {
   // for a route that answers them 403, nor be offered a link it cannot make.
   const publicAppLinks = usePublicAppLinks(boxApis);
   const [publicLinkDialogApp, setPublicLinkDialogApp] = useState<string | null>(null);
+  // The app "Change icon" is open for, by its desktop id.
+  const [changeIconFor, setChangeIconFor] = useState<string | null>(null);
   const refreshPublicAppLinks = publicAppLinks.refresh;
   const ctxMenuAppId = ctxMenu?.appId;
   // The menu shows a link's state, so it asks again each time it opens on an icon.
@@ -3045,6 +3058,7 @@ function ChromeDesktopInner() {
       clearTimeout(timer);
     }
     setInstalledApps((prev) => prev.filter((id) => id !== appId));
+    void loadCustomIcons();
     // Meta and the shelf-pin override go with the app: both used to outlive
     // it, and the meta the desktop kept undid the route's own delete.
     setInstalledMeta((prev) => {
@@ -5324,7 +5338,7 @@ function ChromeDesktopInner() {
             left: Math.min(ctxMenu.x, window.innerWidth - 220),
             // Never above the desktop's top (the kiosk bar and a trial box's
             // banner sit there), and as much shorter as that top is low.
-            top: Math.max(kioskBarInset + trialBannerInset, Math.min(ctxMenu.y, window.innerHeight - 400)),
+            top: Math.max(kioskBarInset + trialBannerInset, Math.min(ctxMenu.y, window.innerHeight - 480)),
             maxHeight: `calc(100vh - ${80 + kioskBarInset + trialBannerInset}px)`,
           }}
           onClick={() => setCtxMenu(null)}
@@ -5411,6 +5425,13 @@ function ChromeDesktopInner() {
                 </button>
               )}
               <div className="border-t border-white/10 my-1" />
+              {/* The owner alone: a picture spends the box's daily allowance. */}
+              {sessionUser?.isOwner && (
+                <>
+                  <ChangeIconMenuItems appId={resolvedAppId} onChange={() => setChangeIconFor(resolvedAppId)} />
+                  <div className="border-t border-white/10 my-1" />
+                </>
+              )}
               {ownerApis && !ctxMenu.appId!.startsWith("desktop-") && !!installedMeta[ctxMenu.appId!]?.webappUrl && (
                 <>
                   <PublicLinkMenuItems
@@ -5512,6 +5533,21 @@ function ChromeDesktopInner() {
           )}
         </div>
       )}
+
+      {changeIconFor && (() => {
+        const app = allApps.find((a) => a.id === changeIconFor);
+        return app && (
+          <ChangeIconDialog
+            appId={app.id}
+            appName={resolveAppName(app)}
+            color={app.color}
+            icon={app.storeApp
+              ? <InstalledAppIcon appId={app.storeApp.id} iconUrl={app.storeApp.iconUrl} name={app.storeApp.name} size="w-7 h-7" />
+              : <AppIcon id={app.id} size="w-7 h-7" />}
+            onClose={() => setChangeIconFor(null)}
+          />
+        );
+      })()}
 
       {/* Uninstall confirmation modal. The drop overlay's scrim, for its
           reason: no full-screen blur, one step darker. */}
