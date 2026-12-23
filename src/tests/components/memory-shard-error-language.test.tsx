@@ -69,7 +69,7 @@ describe("Memory Shard errors speak the UI language", () => {
     vi.clearAllMocks();
   });
 
-  it("words the banner and the last-run line from the route's error codes", async () => {
+  it("words the state and a failed look from the route's error codes", async () => {
     render(<I18nProvider><MemoryShardApp /></I18nProvider>);
 
     await waitFor(() => {
@@ -77,14 +77,26 @@ describe("Memory Shard errors speak the UI language", () => {
         "Der Index passt nicht zum eingestellten Einbettungsmodell. Indexiere alles neu.",
       );
     });
-    expect(
-      screen.getByText(/Die Indexierung ist fehlgeschlagen\. Prüf, ob das Einbettungsmodell verfügbar ist/),
-    ).toBeInTheDocument();
+    // One trouble at a time: the state of what it knows comes before how the last look went.
+    expect(screen.queryByTestId("memory-shard-run-error")).toBeNull();
 
     // The English the server sent, which is what used to be drawn.
     expect(screen.queryByText(/The index does not match the configured embedding model/)).toBeNull();
     expect(screen.queryByText(/Indexing failed\. Check that the embedding model/)).toBeNull();
     // And never the raw key a snake_case code would have produced.
     expect(screen.queryByText(/clawkeep\.memory\./)).toBeNull();
+  });
+
+  it("words a failed look when nothing else is wrong", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+      const url = String(input);
+      const ok = (json: unknown) => ({ ok: true, status: 200, json: async () => json });
+      if (url.startsWith("/setup-api/preferences")) return ok({ ui_language: "de" });
+      return ok(url.includes("/setup-api/clawkeep/memory") ? { ...STATUS, health: "healthy", indexIdentity: "valid", error: "", errorCode: "" } : {});
+    }));
+    render(<I18nProvider><MemoryShardApp /></I18nProvider>);
+    await waitFor(() => {
+      expect(screen.getByTestId("memory-shard-run-error")).toHaveTextContent(/Die Indexierung ist fehlgeschlagen\. Prüf, ob das Einbettungsmodell verfügbar ist/);
+    });
   });
 });

@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import fs from "fs";
 import path from "path";
+import { fireEvent, render, screen } from "@/tests/helpers/test-utils";
+import { Switch } from "@/components/kit";
 
 /**
  * The desktop's on/off switches must be clickable AT THE SWITCH.
@@ -22,9 +24,14 @@ import path from "path";
  * the property is about layout that jsdom does not compute.
  */
 
-const FILES = {
-  "Memory Shard automatic indexing": "src/components/MemoryShardApp.tsx",
-} as const;
+/** Every component that still draws a switch over a hidden checkbox. The apps' own switches are the kit's (below). */
+const ROOT = path.join(process.cwd(), "src/components");
+const FILES = Object.fromEntries(
+  (fs.readdirSync(ROOT, { recursive: true }) as string[])
+    .filter((file) => file.endsWith(".tsx") && !file.startsWith("holiday-demo"))
+    .map((file) => [file, path.join("src/components", file)] as const)
+    .filter(([, file]) => switchInputs(fs.readFileSync(path.join(process.cwd(), file), "utf8")).length > 0),
+);
 
 /**
  * The `<input type="checkbox">` tags that use the `peer` switch pattern.
@@ -53,10 +60,6 @@ describe("desktop switches are hit-testable at the switch", () => {
     const source = fs.readFileSync(path.join(process.cwd(), file), "utf8");
     const inputs = switchInputs(source);
 
-    it(`${name}: has a peer switch to check`, () => {
-      expect(inputs.length).toBeGreaterThan(0);
-    });
-
     it(`${name}: the input covers the switch instead of hiding in a corner`, () => {
       for (const tag of inputs) {
         // `sr-only` is the 1x1 clip that made the control unhittable.
@@ -73,10 +76,23 @@ describe("desktop switches are hit-testable at the switch", () => {
 
     it(`${name}: is named for assistive tech`, () => {
       // ClawKeep's auto-backup (now the kit's `Switch`, a real button) once shipped with no accessible name at all, so a
-      // screen reader announced an unlabelled checkbox next to prose.
+      // screen reader announced an unlabelled checkbox next to prose. A <label> around the words names it as well.
+      const source = fs.readFileSync(path.join(process.cwd(), file), "utf8");
       for (const tag of inputs) {
-        expect(tag, `${file}: switch input has no aria-label`).toMatch(/aria-label=\{/);
+        const before = source.slice(0, source.indexOf(tag));
+        const inLabel = before.lastIndexOf("<label") > before.lastIndexOf("</label>");
+        expect(inLabel || /aria-label=\{/.test(tag), `${file}: switch input has no name`).toBe(true);
       }
     });
   }
+
+  it("the kit's switch is a real button with a name and a state", () => {
+    const onChange = vi.fn();
+    render(<Switch on label="Look by itself" onChange={onChange} />);
+    const control = screen.getByRole("switch", { name: "Look by itself" });
+    expect(control.tagName).toBe("BUTTON");
+    expect(control.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(control);
+    expect(onChange).toHaveBeenCalledWith(false);
+  });
 });

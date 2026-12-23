@@ -10,7 +10,3 @@
 .ck-when > .ck-stamp { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ck-num { width: 92px; }
 .ck-time { width: 150px; }
-.ck-intro { display: grid; gap: 20px; justify-items: start; max-width: 480px; margin: 0 auto; padding: 8px 0 24px; }
-.ck-intro > .k-art { width: 100%; max-width: 340px; }
-.ck-steps > * + * { margin-top: 22px; }
-.ck-steps header .k-small { margin-bottom: 4px; }

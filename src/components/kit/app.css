@@ -35,6 +35,13 @@
 .k-bar-piece { border-radius: 999px; background: var(--k-fill); }
 .k-bar[data-tone="good"] .k-bar-piece { background: var(--k-fill-good); } .k-bar[data-tone="warn"] .k-bar-piece { background: var(--k-fill-warn); }
 
+/* The one main button keeps its colour under the pointer: the plain button's hover used to take it, white words on white in the light theme. */
+.k-btn[data-kind="main"]:hover:not(:disabled) { background: var(--k-main); }
+.k-btn[data-kind="danger"]:hover:not(:disabled) { background: var(--k-ruby); }
+/* A short action stays beside the page's name on a phone too. */
+.k-app .k-head > div:first-child { flex-basis: 180px; }
+.k-app :is(.k-head, .k-sec-head) .k-btn { white-space: nowrap; }
+
 /* What a page is searched and narrowed with. */
 /* Two or three words side by side stay on their line; the row under them wraps instead. */
 .k-app .k-row-side .k-seg > button { white-space: nowrap; }
@@ -56,6 +63,16 @@
 .k-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .k-center { display: grid; min-height: 100%; align-content: center; }
 .k-page > .k-center { min-height: 60cqh; }
+/* An app's first run: what it is, then a step a page. */
+.k-intro { display: grid; gap: 20px; justify-items: start; max-width: 480px; margin: 0 auto; padding: 8px 0 24px; }
+.k-intro > .k-art { width: 100%; max-width: 340px; }
+.k-wizard > * + * { margin-top: 22px; }
+.k-wizard header .k-small { margin-bottom: 4px; }
+.k-gate { width: 100%; }
+/* The code a box is linked with, drawn by the same card as in Settings. */
+.k-app .set-stack > * + * { margin-top: 14px; }
+.k-app .set-code { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; padding: 8px 8px 8px 18px; border-radius: 12px; background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-well-edge), var(--k-well-in); }
+.k-app .set-code > .k-mono { font-size: 22px; font-weight: 640; letter-spacing: 0.08em; user-select: all; }
 
 @container k-main (max-width: 560px) {
   .k-told.k-told { grid-template-columns: repeat(2, 1fr); }

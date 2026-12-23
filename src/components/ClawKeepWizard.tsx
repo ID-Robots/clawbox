@@ -165,7 +165,7 @@ export default function ClawKeepWizard({
   if (step === "intro") {
     return (
       <div className="k-center" data-testid="clawkeep-wizard">
-        <div className="ck-intro">
+        <div className="k-intro">
           <div className="k-art"><ClawKeepArt /></div>
           <PageHeader title={t("clawkeep.setup.introTitle")} about={t("clawkeep.setup.introBody", { agent })} />
           <Buttons>
@@ -187,7 +187,7 @@ export default function ClawKeepWizard({
   const back = (to_: Step) => <Button kind="quiet" icon="chevron_left" disabled={busy !== null} onClick={() => to(to_)}>{t("clawkeep.setup.back")}</Button>;
 
   return (
-    <div className="k-form ck-steps" data-testid="clawkeep-wizard">
+    <div className="k-form k-wizard" data-testid="clawkeep-wizard">
       {step === "pair" && (
         <>
           {top(t("clawkeep.setup.pairTitle"), t("clawkeep.pair.description", { agent }))}

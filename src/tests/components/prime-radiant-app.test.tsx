@@ -1709,7 +1709,7 @@ describe("PrimeRadiantShardSource", () => {
     const { default: PrimeRadiantShardSource } = await import("@/components/PrimeRadiantShardSource");
     render(<I18nProvider><PrimeRadiantShardSource /></I18nProvider>);
     const line = await screen.findByTestId("memory-shard-prime-radiant-source");
-    await waitFor(() => expect(line).toHaveTextContent("Prime Radiant wiki (pages: 2)"));
+    await waitFor(() => expect(line).toHaveTextContent(/Prime Radiant.*Pages: 2/));
   });
 
   it("reads again when a Prime Radiant window makes the wiki", async () => {
@@ -1720,7 +1720,7 @@ describe("PrimeRadiantShardSource", () => {
     expect(screen.queryByTestId("memory-shard-prime-radiant-source")).toBeNull();
     status = { ...STATUS };
     act(() => { window.dispatchEvent(new Event(PRIME_RADIANT_CHANGED_EVENT)); });
-    expect(await screen.findByTestId("memory-shard-prime-radiant-source")).toHaveTextContent("pages: 2");
+    expect(await screen.findByTestId("memory-shard-prime-radiant-source")).toHaveTextContent("Pages: 2");
   });
 
   it("opens the wiki as a window on the desktop and navigates on the standalone page", async () => {

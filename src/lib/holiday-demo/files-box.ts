@@ -134,6 +134,11 @@ export function filesBox({ state, person, ...rest }: AppAsk): AppBox {
         files[dir] = [...files[dir].filter((e) => e.name !== name), { name, type: "file", size, modified: stamp(), text }];
         return json({ ok: true, name });
       }
+      // A place named by its full path (a found document, a setting) as Files names it.
+      if (body.action === "resolve") {
+        const rel = String(body.filePath ?? "").replace(/^\/home\/clawbox\/?/, "");
+        return files[rel] || find(rel) ? json({ relPath: rel }) : json({ error: "Not found" }, 404);
+      }
       if (body.action === "mkdir") {
         const name = String(body.name ?? "");
         if (files[dir].some((e) => e.name === name)) return json({ error: "Already exists" }, 409);

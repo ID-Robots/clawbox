@@ -288,7 +288,7 @@ export function useStore(installedAppIds: string[], /** The grid is off the scre
   // ("ai" on thousands of them), so an unlisted id gets a readable label
   // instead of the raw slug. Used by the cards and the detail view alike.
   // The Store names its kinds in English; the ones known here are said in the owner's language.
-  const named = (id: string, name: string) => tr(`st.of.${id}`, name);
+  const named = (id: string, name: string) => tr(`st.of.${id.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())}`, name);
   const categoryLabel = (id: string) => named(id, categories.find(c => c.id === id)?.name || categoryLabelFromKey(id));
 
   // An explicit sort pick is the one place a full reshuffle of the loaded set

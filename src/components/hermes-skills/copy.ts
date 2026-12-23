@@ -61,8 +61,9 @@ export function useCopy() {
         const known = normalizeCategory(key);
         const id = known?.key ?? '';
         const label = known?.label ?? '';
-        const said = t(`st.of.${id}`);
-        return id === '' || id === 'other' ? '' : said === `st.of.${id}` ? label : said;
+        const word = `st.of.${id.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())}`;
+        const said = t(word);
+        return id === '' || id === 'other' ? '' : said === word ? label : said;
       },
       /** Fixed vocabularies, so an id a newer index invents falls back to itself. */
       trustBucket: (id: string) => trustLabel(t, id),

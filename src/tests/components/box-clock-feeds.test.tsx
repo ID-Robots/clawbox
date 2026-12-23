@@ -78,8 +78,8 @@ describe("Memory Shard on its own page", () => {
       return answer({});
     }));
     render(<I18nProvider><MemoryShardApp /></I18nProvider>);
-    expect(await screen.findByText(/finished 3m ago/, undefined, { timeout: 10_000 })).toBeInTheDocument();
-    expect(screen.queryByText(/finished 13m ago/)).toBeNull();
+    expect(await screen.findByText(/^3m ago$/, undefined, { timeout: 10_000 })).toBeInTheDocument();
+    expect(screen.queryByText(/13m ago/)).toBeNull();
     expect(boxClockOffsetMs()).toBeLessThan(-9 * MINUTE);
   });
 });

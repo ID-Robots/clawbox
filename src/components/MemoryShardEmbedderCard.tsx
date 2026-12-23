@@ -15,8 +15,7 @@ import type { LocalEmbeddingModelId } from "@/lib/embed-runtime-ids";
 import { unavailableReasonKey } from "@/lib/local-embedding-client";
 import { localEmbeddingOffered } from "@/lib/local-embedding-gating";
 import { formatBytes } from "@/lib/format-bytes";
-import StatusMessage from "./StatusMessage";
-import { CARD, SEGMENT_OFF, SEGMENT_ON, SEGMENTED_TRACK } from "./coding-agent-ui";
+import { Choices, Note, Row, Section, Select, Working } from "./kit";
 
 /**
  * Where Memory Shard's index is embedded: the ClawBox AI cloud, or the model on
@@ -47,9 +46,11 @@ import { CARD, SEGMENT_OFF, SEGMENT_ON, SEGMENTED_TRACK } from "./coding-agent-u
 
 type Phase = "idle" | "downloading" | "switching" | "switched";
 
-async function refusal(res: Response): Promise<string> {
+/** The route's own sentence, or nothing. */
+class Refused extends Error {}
+async function refusal(res: Response): Promise<Refused> {
   const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
-  return typeof body?.error === "string" ? body.error : "";
+  return new Refused(typeof body?.error === "string" ? body.error : "");
 }
 
 export default function MemoryShardEmbedderCard() {
@@ -109,11 +110,11 @@ export default function MemoryShardEmbedderCard() {
           method: "POST",
           ...(modelChange ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model }) } : {}),
         });
-        if (!pull.ok) throw new Error(await refusal(pull));
+        if (!pull.ok) throw await refusal(pull);
         const outcome = await readInstallStream(pull, (progress) => {
           if (progress.status && live.current) setDetail(progress.status);
         });
-        if (!outcome.ok) throw new Error(outcome.error || t("clawkeep.memory.setup.pullFailed"));
+        if (!outcome.ok) throw new Refused(outcome.error || t("clawkeep.memory.setup.pullFailed"));
       }
       setPhase("switching");
       setDetail(null);
@@ -122,7 +123,7 @@ export default function MemoryShardEmbedderCard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(modelChange ? { source: next, localModel: model } : { source: next }),
       });
-      if (!res.ok) throw new Error(await refusal(res));
+      if (!res.ok) throw await refusal(res);
       // A FULL pass: the index belongs to the embedder that wrote it, and the
       // core pauses vector search over one built for another until it is
       // rebuilt. A 409 is a pass already running, or a switched-off feature —
@@ -132,7 +133,7 @@ export default function MemoryShardEmbedderCard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ mode: "full" }),
       });
-      if (!index.ok && index.status !== 409) throw new Error(t("clawkeep.memory.startFailed"));
+      if (!index.ok && index.status !== 409) throw new Refused(t("clawkeep.memory.startFailed"));
       notifyMemoryShardChanged();
       if (live.current) {
         setPhase("switched");
@@ -141,23 +142,23 @@ export default function MemoryShardEmbedderCard() {
     } catch (err) {
       if (live.current) {
         setPhase("idle");
-        setError(err instanceof Error && err.message ? err.message : t("clawkeep.memory.embedder.failed"));
+        // Anything the box did not say itself (no answer at all) gets our own words.
+        setError(err instanceof Refused && err.message ? err.message : t("clawkeep.memory.embedder.failed"));
       }
     } finally {
       await load();
     }
   };
 
-  // On this box the picker sits under the switch it drives; on the cloud it
-  // is a choice for "On this box", read after the line about the cloud.
-  const picker = showPicker ? (
-    <div className="mt-3" data-testid="memory-shard-embedder-model">
-      <label className="block text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest" htmlFor="memory-shard-embedder-model-select">
-        {t("clawkeep.memory.embedder.localModel")}
-      </label>
-      <select
-        id="memory-shard-embedder-model-select"
-        className="mt-1 w-full rounded-lg border border-white/10 bg-[var(--surface-card)] px-2 py-1.5 text-base sm:text-xs text-[var(--text-secondary)] disabled:opacity-50"
+  // On this box the picker is the switch itself; on the cloud it is a choice
+  // made ahead for "On this box", and says so.
+  const cannot = status.localModels.filter((m) => !m.available && !m.active);
+  const picker = showPicker && (
+    <>
+    <Row label={t("clawkeep.memory.embedder.localModel")} stack testId="memory-shard-embedder-model"
+      help={<span data-testid="memory-shard-embedder-model-hint">{t(pickAhead ? "clawkeep.memory.embedder.pickBeforeSwitch" : "localModels.embed.switchHint")}</span>}>
+      <Select
+        aria-label={t("clawkeep.memory.embedder.localModel")}
         value={pickAhead ? picked : status.localModel}
         disabled={busy}
         onChange={(e) => {
@@ -166,7 +167,7 @@ export default function MemoryShardEmbedderCard() {
           if (pickAhead) setPick(id);
           else void choose("local", id);
         }}
-        data-testid="memory-shard-embedder-model-select"
+        testId="memory-shard-embedder-model-select"
       >
         {status.localModels.map((m) => (
           <option key={m.id} value={m.id} disabled={!m.available && !m.active}>
@@ -176,96 +177,50 @@ export default function MemoryShardEmbedderCard() {
             {!m.installed && m.available && m.bytes ? ` · ${t("localModels.install.download")} ${formatBytes(m.bytes, locale) ?? ""}` : ""}
           </option>
         ))}
-      </select>
-      <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="memory-shard-embedder-model-hint">
-        {t(pickAhead ? "clawkeep.memory.embedder.pickBeforeSwitch" : "localModels.embed.switchHint")}
-      </p>
-      {status.localModels.filter((m) => !m.available && !m.active).map((m) => (
-        <p key={m.id} className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid={`memory-shard-embedder-model-${m.id}-unavailable`}>
-          {m.label}: {t(unavailableReasonKey(m.reason))}
-        </p>
-      ))}
-    </div>
-  ) : null;
+      </Select>
+    </Row>
+    {cannot.length > 0 && <div className="k-pad k-small">{cannot.map((m) => <div key={m.id} data-testid={`memory-shard-embedder-model-${m.id}-unavailable`}>{m.label}: {t(unavailableReasonKey(m.reason))}</div>)}</div>}
+    </>
+  );
+  // Moving ONTO the cloud needs it to be on offer here; a box already
+  // on it can always be taken back to the model on this box. The rule
+  // itself is shared with the wizard's step 3, which had its own copy.
+  //
+  // `cloudSupported: false` is unreachable against any server on this branch — the
+  // route hard-codes `true` since 2026-09-18 — and is kept
+  // for the two cases that can still produce it: an OLDER server this
+  // page is talking to across an update, and the build-time kill switch
+  // `CloudDefaultsFacts.embeddingsSupported` documents.
+  const cloudBlocked = !cloudEmbedderPickable(status);
+  const cloudHelp = !status.cloudSupported ? <span data-testid="memory-shard-embedder-cloud-unsupported">{t("clawkeep.memory.embedder.cloudUnsupported")}</span>
+    : cloudBlocked ? <span data-testid="memory-shard-embedder-cloud-unavailable">{t(cloudUnavailableNoteKey(status.cloudReason))}</span>
+      : t("clawkeep.memory.embedder.cloudHint");
 
   return (
-    <div className={CARD} data-testid="memory-shard-embedder-card">
-      <div className="flex items-center gap-2">
-        <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }} aria-hidden="true">hub</span>
-        <span className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">
-          {t("clawkeep.memory.embedder.title")}
-        </span>
-      </div>
-      <p className="text-[11px] text-[var(--text-muted)] mt-1 leading-relaxed">{t("clawkeep.memory.embedder.hint")}</p>
-
-      <div className={`${SEGMENTED_TRACK} mt-3`} role="radiogroup" aria-label={t("clawkeep.memory.embedder.title")}>
-        {(localOffered ? (["cloud", "local"] as const) : (["cloud"] as const)).map((option) => {
-          // Moving ONTO the cloud needs it to be on offer here; a box already
-          // on it can always be taken back to the model on this box. The rule
-          // itself is shared with the wizard's step 3, which had its own copy.
-          const blocked = option === "cloud" && !cloudEmbedderPickable(status);
-          return (
-            <button
-              key={option}
-              type="button"
-              role="radio"
-              aria-checked={status.source === option}
-              disabled={busy || blocked}
-              onClick={() => void choose(option, option === "local" && pickAhead ? picked : undefined)}
-              data-testid={`memory-shard-embedder-${option}`}
-              className={`${status.source === option ? SEGMENT_ON : SEGMENT_OFF} disabled:opacity-50 disabled:cursor-not-allowed`}
-            >
-              {t(`clawkeep.memory.embedder.${option}`)}
-            </button>
-          );
-        })}
-      </div>
-
-      {!pickAhead && picker}
-
-      {(localOffered || status.source === "cloud") && (
-        <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="memory-shard-embedder-hint">
-          {t(status.source === "cloud" ? "clawkeep.memory.embedder.cloudHint" : "clawkeep.memory.embedder.localHint")}
-        </p>
-      )}
-      {!localOffered && (
-        <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="memory-shard-embedder-local-not-offered">
-          {t("localModels.embed.unavailable.cloudVm")}
-        </p>
-      )}
-      {pickAhead && picker}
-      {/* This branch is unreachable against any server on this branch — the
-          route hard-codes `cloudSupported: true` since 2026-09-18 — and is kept
-          for the two cases that can still produce a false: an OLDER server this
-          page is talking to across an update, and the build-time kill switch
-          `CloudDefaultsFacts.embeddingsSupported` documents. Its string is in
-          all ten locales; deleting the branch would mean writing it back under
-          whichever of those happened first. */}
-      {!status.cloudSupported ? (
-        <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="memory-shard-embedder-cloud-unsupported">
-          {t("clawkeep.memory.embedder.cloudUnsupported")}
-        </p>
-      ) : !cloudEmbedderPickable(status) ? (
-        <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-muted)]" data-testid="memory-shard-embedder-cloud-unavailable">
-          {t(cloudUnavailableNoteKey(status.cloudReason))}
-        </p>
-      ) : null}
-
-      {busy && (
-        <div className="mt-3 flex items-center gap-2" role="status" data-testid="memory-shard-embedder-progress">
-          <span aria-hidden="true" className="inline-block w-3 h-3 rounded-full border-2 border-[var(--coral-bright)] border-t-transparent motion-safe:animate-spin" />
-          <span className="text-xs text-[var(--text-secondary)]">
-            {t(phase === "downloading" ? "clawkeep.memory.embedder.downloading" : "clawkeep.memory.embedder.switching")}
-          </span>
+    <Section title={t("clawkeep.memory.embedder.title")} about={t("clawkeep.memory.embedder.hint")} testId="memory-shard-embedder-card">
+      <Choices<EmbeddingSource>
+        label={t("clawkeep.memory.embedder.title")} name="memory-shard-embedder" value={status.source} disabled={busy}
+        onPick={(option) => void choose(option, option === "local" && pickAhead ? picked : undefined)}
+        options={[
+          ...(localOffered ? [{ id: "local" as const, label: t("clawkeep.memory.embedder.local"), help: t("clawkeep.memory.embedder.localHint"), testId: "memory-shard-embedder-local" }] : []),
+          { id: "cloud" as const, label: t("clawkeep.memory.embedder.cloud"), help: cloudHelp, disabled: cloudBlocked, testId: "memory-shard-embedder-cloud" },
+        ]}
+      />
+      {!localOffered && <div className="k-pad k-small" data-testid="memory-shard-embedder-local-not-offered">{t("localModels.embed.unavailable.cloudVm")}</div>}
+      {picker}
+      {(busy || phase === "switched" || error) && (
+        <div className="k-pad ms-notes">
+          {busy && (
+            <div role="status" data-testid="memory-shard-embedder-progress">
+              <Working label={t(phase === "downloading" ? "clawkeep.memory.embedder.downloading" : "clawkeep.memory.embedder.switching")} />
+              <p className="k-small ms-under">{t(phase === "downloading" ? "clawkeep.memory.embedder.downloading" : "clawkeep.memory.embedder.switching")}</p>
+              {detail && <p className="ms-from">{detail}</p>}
+            </div>
+          )}
+          {phase === "switched" && <Note tone="good" testId="memory-shard-embedder-switched">{t("clawkeep.memory.embedder.switched")}</Note>}
+          {error && <Note tone="bad">{error}</Note>}
         </div>
       )}
-      {busy && detail && <p className="mt-1.5 font-mono text-[10px] text-[var(--text-muted)] truncate">{detail}</p>}
-      {phase === "switched" && (
-        <p className="mt-3 text-[11px] text-emerald-400" role="status" data-testid="memory-shard-embedder-switched">
-          {t("clawkeep.memory.embedder.switched")}
-        </p>
-      )}
-      {error && <StatusMessage type="error" message={error} />}
-    </div>
+    </Section>
   );
 }
