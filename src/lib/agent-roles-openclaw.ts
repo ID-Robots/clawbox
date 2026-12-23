@@ -495,8 +495,9 @@ async function deleteAgentThroughGateway(agentId: string): Promise<boolean | "re
  * when it cannot be asked), then its workspace and agent directory. Throws
  * when the roster could not be changed; nothing else is touched. Answers the
  * folder the files made in the workspace were put in, when there were any:
- * tried before the roster is changed, so a failure leaves the role as it was,
- * and done once nothing writes there any more.
+ * before the roster is changed, so a failure leaves the role as it was. Looked
+ * at once more when nothing writes there any more: a file made or changed since
+ * gets a folder with everything; otherwise it is the same one.
  */
 export async function uninstallRoleFromOpenclaw(id: string): Promise<string | undefined> {
   const safe = safeRoleId(id);
@@ -506,7 +507,7 @@ export async function uninstallRoleFromOpenclaw(id: string): Promise<string | un
   const agentId = roleAgentId(safe);
   const config: unknown = await readConfigStrict();
   const name = (await findAgentRole(safe))?.name ?? safe;
-  const keep = async (rehearse: boolean) => {
+  const keep = async () => {
     const { files, kept } = await readSeedRecord(OPENCLAW_HOME, safe);
     return keepRoleFiles({
       id: safe,
@@ -517,10 +518,10 @@ export async function uninstallRoleFromOpenclaw(id: string): Promise<string | un
       skip: (rel) => rel === ".openclaw" || rel === "openclaw-workspace-state.json",
       kept,
       note: (folder) => writeFile0600(seedRecordFile(OPENCLAW_HOME, safe), JSON.stringify({ files, kept: folder })),
-    }, rehearse);
+    });
   };
   const listed = rosterHolds(config, agentId);
-  if (listed) await keep(true);
+  if (listed) await keep();
   const deleted = listed ? await deleteAgentThroughGateway(agentId) : true;
   if (deleted === "restart-required") await set(RESTART_PENDING_KEY, true);
   if (!deleted) {
@@ -532,7 +533,7 @@ export async function uninstallRoleFromOpenclaw(id: string): Promise<string | un
   // A withdrawal the running gateway has not applied is not live yet: the role's
   // files stay until a restart that came back says it is.
   if ((await get(RESTART_PENDING_KEY)) === true && !(await restartForSavedRoster(agentId))) throw new RoleNotLiveError(agentId);
-  const kept = await keep(false);
+  const kept = await keep();
   await fsp.rm(roleWorkspaceDir(OPENCLAW_HOME, safe), { recursive: true, force: true });
   await fsp.rm(path.join(OPENCLAW_HOME, "agents", agentId), { recursive: true, force: true });
   // Last: what an uninstall asked again after a cut goes by.

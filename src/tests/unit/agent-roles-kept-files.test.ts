@@ -9,7 +9,7 @@ import { parseAgentRole, type AgentRoleNeeds } from "@/lib/agent-roles";
 // on both runtimes: the files the role or the owner made, and the templates one
 // of them changed, are put in Documents/Agent roles before anything is removed.
 
-const box = vi.hoisted(() => ({ root: "", openclaw: "", config: {} as { agents: { entries: Record<string, unknown> } } }));
+const box = vi.hoisted(() => ({ root: "", openclaw: "", config: {} as { agents: { entries: Record<string, unknown> } }, onWithdraw: () => {} }));
 vi.mock("@/lib/openclaw-config", () => ({
   get OPENCLAW_HOME() {
     return box.openclaw;
@@ -24,6 +24,7 @@ vi.mock("@/lib/openclaw-config", () => ({
     }
   },
   runOpenclawConfigUnset: async (p: string) => {
+    box.onWithdraw();
     delete box.config.agents.entries[/\["([^"]+)"\]/.exec(p)![1]];
   },
 }));
@@ -102,6 +103,7 @@ const ROLE_AGENT = `clawbox-role-${ROLE.id}`;
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-roles-kept-"));
   box.root = root;
+  box.onWithdraw = () => {};
   fs.mkdirSync(path.join(root, "config", "agent-roles"), { recursive: true });
   fs.writeFileSync(path.join(root, "config", "agent-roles", `${ROLE.id}.json`), JSON.stringify(ROLE_FILE));
   vi.stubEnv("FILES_ROOT", path.join(root, "home"));
@@ -199,6 +201,48 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     ]);
   });
 
+  it.each([
+    "credentials.csv", "tokens.json.bak", "tokens.json~", "credentials (1).json", "google_credentials-backup.json", "passwords.xlsx", "my passwords.txt",
+    "passwords.md", "api_key", "prod.env.bak", ".env~", "auth.json.old", "id_rsa.bak", "secrets.yaml", "aws_credentials", "server.p12.bak", ".npmrc", "cookies.sqlite",
+    "token-2026-12-23.json", "access-token.txt", "credentials/google.csv", "oauth/google.txt", "tokens/google.txt", "storage_state.json",
+  ])("does not keep a credential under the name %s, nor a copy of one", async (name) => {
+    await madeFiles();
+    write(`work/${name}`, "placeholder");
+    await uninstall();
+    expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv", "notes/receipts.md"]);
+  });
+
+  it.each<[string, string]>([
+    ["config.json", JSON.stringify({ api: { access_token: "placeholder-value" } })],
+    ["shop.yaml", "shop: acme\npassword: placeholder-value\n"],
+    ["settings.ini.bak", "client_secret = placeholder-value\n"],
+    ["wifi-password.md", "Password: placeholder-value\n"],
+  ])("does not keep a settings file with a sign-in filled in: %s", async (name, text) => {
+    await madeFiles();
+    write(`work/${name}`, text);
+    await uninstall();
+    expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv", "notes/receipts.md"]);
+  });
+
+  it.each<[string, string]>([
+    ["how-to-rotate-an-api-key.md", "Open the console first.\n"],
+    ["How to reset a password.md", "Ask the owner.\n"],
+    ["token-usage.csv", "day,tokens\n"],
+    ["auth.py", "password = getpass.getpass()\n"],
+    ["config.json", JSON.stringify({ api_key: "SHOP_API_KEY", token: "", tokens: 1200 })],
+    [".env.example", "API_KEY=your-key-here\n"],
+    ["tokens/colors.json", "{}"],
+    ["cookies-sales.xlsx", "x"],
+    ["secretary-tasks.csv", "x"],
+    ["receipts (1).csv", "x"],
+    ["notes.bak", "x"],
+  ])("keeps the owner's file %s, which only sounds like one", async (name, text) => {
+    await madeFiles();
+    write(`work/${name}`, text);
+    await uninstall();
+    expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv", "notes/receipts.md", `work/${name}`]);
+  });
+
   it("never overwrites: a folder of that name stays, the files go to a new one", async () => {
     fs.mkdirSync(path.join(kept(), NAME()), { recursive: true });
     fs.writeFileSync(path.join(kept(), NAME(), "ledger.csv"), "last time's");
@@ -226,7 +270,19 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     fs.symlinkSync(path.join(root, "elsewhere"), path.join(root, "home", "Documents"));
     await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesNotKeptError" });
     expect(fs.existsSync(path.join(home(), "ledger.csv"))).toBe(true);
-    expect(filesIn(path.join(root, "elsewhere"))).toEqual([]);
+    expect(fs.readdirSync(path.join(root, "elsewhere"))).toEqual([]);
+  });
+
+  it.each([["with files to keep", true], ["with none", false]])("touches nothing in a folder Documents is linked to outside the home, %s", async (_what, made) => {
+    await (made ? madeFiles() : install());
+    const theirs = path.join(root, "elsewhere", "Agent roles", `.${ROLE.id}.partial`, "theirs.txt");
+    fs.mkdirSync(path.dirname(theirs), { recursive: true });
+    fs.writeFileSync(theirs, "not the role's");
+    fs.symlinkSync(path.join(root, "elsewhere"), path.join(root, "home", "Documents"));
+    if (made) await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesNotKeptError" });
+    else await uninstall();
+    expect(installed()).toBe(made);
+    expect(fs.readFileSync(theirs, "utf-8")).toBe("not the role's");
   });
 
   it.each(["link", "rename"] as const)("fails and removes nothing when the move breaks half-way (%s): no half folder is left, and asked again it works", async (step) => {
@@ -244,6 +300,7 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     });
     await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesNotKeptError" });
     expect(broke).toBe(true);
+    expect(installed()).toBe(true);
     expect(filesIn(home())).toEqual(before);
     expect(filesIn(kept())).toEqual([]);
     spy.mockRestore();
@@ -302,6 +359,35 @@ it("OpenClaw: an uninstall that cannot keep the files leaves the role in the ros
   const before = structuredClone(box.config);
   await expect(uninstallRoleFromOpenclaw(ROLE.id)).rejects.toMatchObject({ name: "RoleFilesNotKeptError" });
   expect(box.config).toEqual(before);
+});
+
+it("OpenClaw: a file the role made while it was withdrawn is kept too", async () => {
+  await installRoleOnOpenclaw(ROLE, NEEDS, []);
+  const workspace = path.join(box.openclaw, "roles", ROLE.id);
+  fs.writeFileSync(path.join(workspace, "ledger.csv"), "x");
+  box.onWithdraw = () => fs.writeFileSync(path.join(workspace, "late.csv"), "y");
+  const answer = await uninstallRoleFromOpenclaw(ROLE.id);
+  expect(filesIn(path.join(root, "home", answer!))).toEqual(["late.csv", "ledger.csv"]);
+});
+
+it.each(["skills", "plugins"])("Hermes: a %s folder that is a link is unlinked; the links in what it points at stay, on an Update too", async (name) => {
+  const hermes = path.join(root, "home", ".hermes");
+  const outside = path.join(root, "outside");
+  fs.mkdirSync(outside);
+  fs.symlinkSync("/dev/null", path.join(outside, "theirs"));
+  const linked = path.join(hermes, "profiles", ROLE_AGENT, name);
+  const linkIt = () => {
+    fs.rmSync(linked, { recursive: true });
+    fs.symlinkSync(outside, linked);
+  };
+  await installRoleOnHermes(ROLE, NEEDS, [], hermes);
+  linkIt();
+  await installRoleOnHermes(ROLE, NEEDS, [], hermes);
+  expect(fs.readdirSync(outside)).toEqual(["theirs"]);
+  linkIt();
+  await uninstallRoleFromHermes(ROLE.id, hermes);
+  expect(fs.existsSync(path.dirname(linked))).toBe(false);
+  expect(fs.readdirSync(outside)).toEqual(["theirs"]);
 });
 
 it("OpenClaw: a file the role made while an Update ran is the role's, and is kept", async () => {

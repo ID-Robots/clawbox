@@ -154,8 +154,9 @@ async function linkTo(link: string, target: string): Promise<void> {
   await fsp.symlink(target, link);
 }
 
-/** Make `dir`'s links exactly `wanted` (name → target): stale links go, real files and folders stay. */
+/** Make `dir`'s links exactly `wanted` (name → target): stale links go, real files and folders stay. A `dir` that is a link is made a folder: what it points at is not the role's. */
 async function syncLinks(dir: string, wanted: ReadonlyMap<string, string>): Promise<void> {
+  if ((await fsp.lstat(dir).catch(() => null))?.isSymbolicLink()) await fsp.unlink(dir);
   await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
   const real = new Set<string>();
   for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
@@ -440,10 +441,11 @@ export async function dashboardHoldsProfile(home: string): Promise<boolean> {
   return false;
 }
 
-/** Unlink every link directly in `dir` (never what it points at). */
+/** Unlink every link directly in `dir` (never what it points at; a `dir` that is a link itself is not looked into). */
 async function unlinkLinksIn(dir: string): Promise<void> {
   let entries: fs.Dirent[];
   try {
+    if (!(await fsp.lstat(dir)).isDirectory()) return;
     entries = await fsp.readdir(dir, { withFileTypes: true });
   } catch {
     return;

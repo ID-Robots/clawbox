@@ -21,7 +21,7 @@ import { promises as fsp, constants } from "fs";
 import { createHash } from "crypto";
 import path from "@/lib/runtime-path";
 import { KEPT_ROLE_FILES_DIR } from "@/lib/agent-roles";
-import { filesBrowseRoot, isInside, isProtectedFilePath, isProtectedResolvedPath } from "@/lib/file-guard";
+import { canonicalPath, filesBrowseRoot, isInside, isProtectedFilePath, isProtectedResolvedPath } from "@/lib/file-guard";
 
 /** The role's files could not be put aside: none of them was removed, and the uninstall can be asked again. */
 export class RoleFilesNotKeptError extends Error {
@@ -45,27 +45,56 @@ export async function fileHash(file: string): Promise<string> {
   }
 }
 
-/** Names that hold a key, a token or a sign-in: `.env`, `google_token.json`, `credentials`, `id_ed25519`, … */
+/** Names that hold a key, a token or a sign-in, without their ending: `google_token`, `credentials`, `id_ed25519`, … */
 const SECRET_NAME_RES = [
-  /\.env(\.[^/]*)?$|^\.envrc$/i,
+  /\.env([._-].*)?$|^\.envrc$/i,
   /^client_secret/i,
-  /(^|[._-])(tokens?|secrets?|credentials?|passwords?|oauth|cookies|api[._-]?keys?|auth(-profiles)?)(\.(json|ya?ml|toml|ini|conf|txt))?$/i,
-  /^id_(rsa|dsa|ecdsa|ed25519)$|\.(p12|pfx|ppk|jks|kdbx)$/i,
+  /(^|[\s._-])(tokens?|secrets?|credentials?|creds|passwords?|passwd|passphrases?|oauth2?|(api|private|access|secret)[\s._-]?keys?|auth(-profiles)?)$/i,
+  /^id_(rsa|dsa|ecdsa|ed25519)(_sk)?$/i,
+  /^[._]?(netrc|npmrc|pypirc|pgpass|htpasswd|dockercfg|git-credentials)$/i,
 ];
-
-/** Names of that shape that hold none. */
-const NOT_SECRET_NAME_RE = /^\.env\.(example|sample|template)$|^design[._-]tokens\./i;
+/** A browser's or a tool's saved sign-in, a key store: by the whole name. */
+const SECRET_FILE_RE = /(^|[\s._-])(cookies|storage[._-]?state)(\.(json|txt|sqlite\d?|db|jar|ya?ml))?$|\.(p12|pfx|ppk|jks|keystore|kdbx?|session)$/i;
+/** Names of that shape that hold none: a template to fill in, a design system's values, program text. */
+const NOT_SECRET_NAME_RE = /^\.env\.(example|sample|template)$|^design[._-]tokens\.|\.(tsx?|jsx?|mjs|cjs|py|rb|go|rs|java|kt|php|cs?|cc|cpp|h|swift|sh|css|scss|sass|less|html?|vue|svelte|svg)$/i;
+/** Written texts: a brief may be titled after a password or a token, so more is asked of them. */
+const PROSE_RE = /\.(md|docx?|pdf|odt|rtf|pptx?)$/i;
+/** What a copy of a file has after its name: `~`, `.bak`, ` (1)`, `-backup`, `-2026-12-23`, … */
+const COPY_MARK_RE = /(~|\.(bak|backup|old|orig|save|swp|tmp|copy|gz|zip|gpg|asc|enc|\d+)|[\s._-]*\(\d+\)|[\s._-]+(copy|backup|bak|old|orig|\d[\d\s._-]*))$/i;
 /** Folders whose whole content is taken for credentials. */
-const SECRET_FOLDER_RE = /^(secrets?|credentials?|passwords?)$/i;
+const SECRET_FOLDER_RE = /^\.?(secrets?|credentials?|creds|passwords?|private[._-]?keys?|oauth2?|(mcp|access|api|auth)[._-]tokens?)$/i;
+/** A bare text in a folder of tokens; a design system's `tokens/` holds JSON and program text. */
+const IN_TOKENS_RE = /(^|\/)\.?tokens?\/(.*\/)?[^/.]+(\.(txt|csv|bin|pickle))?$/i;
 /** A private key itself, wherever it stands (a key file, a service account's JSON), not a text that names its header. */
 const PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----(\\[rn]|\s)*(Proc-Type|Version|[A-Za-z0-9+/=]{8})/;
+/** Files of settings, whose text is looked through for a filled-in key, token or password. */
+const SETTINGS_FILE_RE = /\.(json|jsonl|ya?ml|toml|ini|cfg|conf|config|properties|plist|xml)$/i;
+const SETTING_RE = /(?<![A-Za-z0-9])(?:(?:access|refresh|id|auth|bearer|session|bot|api)[_-]?token|token|client[_-]?secret|(?:secret[_-]?)?(?:api|access|private|secret)[_-]?key|passw(?:or)?d)["']?\s*[:=]\s*["']?([^\s"',;<>{}[\]$]{8,})/gi;
 /** How much of a file is read for one: far more than a file that holds a key has. */
 const KEY_SCAN_BYTES = 1024 * 1024;
 
-/** Does `rel` hold a credential, by its name, its folder (`.ssh`, `.config/gh`, …) or its text: a private key, a git config's sign-in? */
+/** `name` without the marks of a copy, and that without its ending(s): `tokens.json.bak` is `tokens`, `credentials (1).csv` is `credentials`. */
+function namesOf(name: string): string[] {
+  const names = [name];
+  for (let at = name; ; ) {
+    const next = at.replace(COPY_MARK_RE, "") || at;
+    const shorter = next !== at ? next : at.replace(/(?<=.)\.[a-z0-9]{1,10}$/i, "");
+    if (shorter === at) return names;
+    names.push((at = shorter));
+  }
+}
+
+function secretName(name: string): boolean {
+  const names = namesOf(name);
+  if (names.some((n) => NOT_SECRET_NAME_RE.test(n))) return false;
+  if (names.some((n) => PROSE_RE.test(n))) return /^(my[\s._-])?[a-z0-9]+$/i.test(names.at(-1)!.replace(/(api|private|access|secret)[\s._-]key/i, "$1key")) && names.some((n) => SECRET_NAME_RES.some((re) => re.test(n)));
+  return names.some((n) => SECRET_FILE_RE.test(n) || SECRET_NAME_RES.some((re) => re.test(n)) || isProtectedResolvedPath(`/${n}`));
+}
+
+/** Does `rel` hold a credential, by its name, its folder (`.ssh`, `.config/gh`, …) or its text: a private key, a git config's sign-in, a filled-in setting? */
 async function holdsSecret(home: string, rel: string): Promise<boolean> {
   const name = path.basename(rel);
-  if ((SECRET_NAME_RES.some((re) => re.test(name)) && !NOT_SECRET_NAME_RE.test(name)) || isProtectedResolvedPath(`/${rel}`)) return true;
+  if (secretName(name) || isProtectedResolvedPath(`/${rel}`) || IN_TOKENS_RE.test(rel)) return true;
   const handle = await fsp.open(path.join(home, rel), constants.O_RDONLY | constants.O_NOFOLLOW);
   let text: string;
   try {
@@ -74,7 +103,12 @@ async function holdsSecret(home: string, rel: string): Promise<boolean> {
   } finally {
     await handle.close();
   }
-  return PRIVATE_KEY_RE.test(text) || (/(^|\/)\.git\/(.*\/)?config$/i.test(rel) && /extraheader|https?:\/\/[^\s/]+@/i.test(text));
+  if (PRIVATE_KEY_RE.test(text)) return true;
+  const names = namesOf(name);
+  if (names.some((n) => NOT_SECRET_NAME_RE.test(n))) return false;
+  if (/(^|\/)\.git\/(.*\/)?config$/i.test(rel) && /extraheader|https?:\/\/[^\s/]+@/i.test(text)) return true;
+  // A settings file, or a text named after a secret. The name of an environment variable in a value's place holds none.
+  return names.some((n) => SETTINGS_FILE_RE.test(n) || SECRET_NAME_RES.some((re) => re.test(n))) && [...text.matchAll(SETTING_RE)].some(([, value]) => !/^[A-Z][A-Z0-9_]*$/.test(value));
 }
 
 export interface RoleFiles {
@@ -144,37 +178,41 @@ function dayOf(date: Date): string {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
 
+/** Does the Files app show what is put at `root`? Not when a link leads out of the home, or into a protected folder. */
+function isShown(root: string): boolean {
+  const [real, home] = [canonicalPath(root), canonicalPath(filesBrowseRoot())];
+  return real !== null && home !== null && isInside(real, home) && !isProtectedFilePath(root);
+}
+
 /**
  * Put the role's own files into their folder and answer its path in the Files
- * app, or undefined when there is nothing to keep. `rehearse`: make the copy
- * and take it away again, so a caller knows it can before it changes anything.
- * Throws {@link RoleFilesNotKeptError}; the originals are never touched.
+ * app, or undefined when there is nothing to keep. Asked again, it answers the
+ * folder it made while that still holds everything.
+ * Throws {@link RoleFilesNotKeptError}; the originals are never touched, and
+ * nothing is made or removed where the Files app does not show it.
  */
-export async function keepRoleFiles(files: RoleFiles, rehearse = false): Promise<string | undefined> {
+export async function keepRoleFiles(files: RoleFiles): Promise<string | undefined> {
   const root = path.join(filesBrowseRoot(), KEPT_ROLE_FILES_DIR);
   const shown = (name: string) => `${KEPT_ROLE_FILES_DIR}/${name}`;
   const staging = path.join(root, `.${files.id}.partial`);
+  const shownThere = isShown(root);
   try {
     const own = await filesToKeep(files);
-    if (files.kept && path.basename(files.kept) === files.kept) {
+    if (shownThere && files.kept && path.basename(files.kept) === files.kept) {
       const there = path.join(root, files.kept);
       let holds = (await fsp.lstat(there).catch(() => null))?.isDirectory() === true;
       for (const rel of own) holds = holds && (await sameFile(path.join(files.home, rel), path.join(there, rel)));
       if (holds) return shown(files.kept);
     }
     if (own.length === 0) return undefined;
+    if (!shownThere) throw new Error(`${KEPT_ROLE_FILES_DIR} is not a folder the Files app shows`);
     await fsp.mkdir(root, { recursive: true });
-    // Where the owner cannot see them they are not kept: a folder linked out of the home, or into a protected one.
-    if (!isInside(await fsp.realpath(root), await fsp.realpath(filesBrowseRoot())) || isProtectedFilePath(root)) {
-      throw new Error(`${KEPT_ROLE_FILES_DIR} is not a folder the Files app shows`);
-    }
     await fsp.rm(staging, { recursive: true, force: true });
     for (const rel of own) {
       const to = path.join(staging, rel);
       await fsp.mkdir(path.dirname(to), { recursive: true, mode: 0o700 });
       await place(path.join(files.home, rel), to);
     }
-    if (rehearse) return undefined;
     const base = `${files.name.replace(/[/\\:*?"<>|\p{Cc}]/gu, " ").replace(/^[\s.]+|\s+$/g, "") || files.id} ${dayOf(new Date())}`;
     let name = base;
     for (let n = 2; await fsp.lstat(path.join(root, name)).then(() => true, () => false); n += 1) name = `${base} (${n})`;
@@ -185,8 +223,10 @@ export async function keepRoleFiles(files: RoleFiles, rehearse = false): Promise
   } catch (err) {
     throw new RoleFilesNotKeptError(err);
   } finally {
-    await fsp.rm(staging, { recursive: true, force: true }).catch(() => undefined);
-    // Only an empty one goes: a rehearsal or a failure leaves no folder behind.
-    await fsp.rmdir(root).catch(() => undefined);
+    if (shownThere) {
+      await fsp.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+      // Only an empty one goes: a failure leaves no folder behind.
+      await fsp.rmdir(root).catch(() => undefined);
+    }
   }
 }
