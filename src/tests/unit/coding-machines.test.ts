@@ -78,7 +78,11 @@ const ec2 = vi.hoisted(() => ({
   ec2Test: vi.fn(),
   ec2Forget: vi.fn(),
   ec2ForgetKept: vi.fn(),
+  ec2KeepsWork: vi.fn<(machineId: string) => boolean>(() => false),
+  ec2KeptDigest: vi.fn<(machineId: string) => string>(() => "kept-one"),
+  ec2LeftHeld: vi.fn<(machineId: string) => boolean>(() => false),
   ec2TestMessage: vi.fn(() => "ec2 test message"),
+  runOnMachine: vi.fn<(machineId: string) => Promise<boolean>>(async () => false),
 }));
 vi.mock("@/lib/coding-machines-ec2", () => ec2);
 
@@ -563,12 +567,20 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     expect(lib.isMachineFree(view.id)).toBe(true);
     ec2.ec2Acquire.mockResolvedValueOnce({ ok: true, target: { ...TARGET, machineId: view.id } });
     expect(await lib.acquireMachine(view.id, "run-a")).toEqual({ ok: true, target: { ...TARGET, machineId: view.id } });
-    expect(ec2.ec2Acquire).toHaveBeenLastCalledWith(expect.objectContaining({ id: view.id, kind: "ec2" }), "run-a");
+    expect(ec2.ec2Acquire).toHaveBeenLastCalledWith(expect.objectContaining({ id: view.id, kind: "ec2" }), "run-a", false);
     expect(lib.isMachineFree(view.id)).toBe(false);
     expect(await lib.acquireMachine(view.id, "run-b")).toEqual({ ok: false, reason: "busy" });
     expect(await lib.releaseMachine(view.id, "run-a")).toBe(true);
     expect(ec2.ec2Release).toHaveBeenCalledWith(expect.objectContaining({ id: view.id }), "run-a");
     expect(lib.isMachineFree(view.id)).toBe(true);
+    // Held by a server that died: not free, so a placement takes another machine.
+    ec2.ec2LeftHeld.mockReturnValueOnce(true);
+    expect(lib.isMachineFree(view.id)).toBe(false);
+    // An SSH host's place never depends on what the EC2 driver could read.
+    ec2.ec2LeftHeld.mockReturnValue(true);
+    expect(lib.isMachineFree(view.id, "ec2")).toBe(false);
+    expect(lib.isMachineFree(view.id, "ssh")).toBe(true);
+    ec2.ec2LeftHeld.mockReturnValue(false);
   });
 
   it("releases an EC2 machine to its driver even when the machines file cannot be read then", async () => {
@@ -809,6 +821,35 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     expect((await lib.machineView(view.id))?.healthy).toBe(true);
   });
 
+  it("does not remove a machine a live or paused run was placed on, though a restart forgot who holds it: its instances and keys stay until that run is over", async () => {
+    const cloud = await addCloud();
+    const host = await addHost();
+    ec2.ec2Forget.mockClear();
+    ec2.runOnMachine.mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+    await expect(lib.removeMachine(cloud.id)).rejects.toMatchObject({ kind: "busy" });
+    await expect(lib.removeMachine(host.id)).rejects.toMatchObject({ kind: "busy" });
+    expect(ec2.runOnMachine.mock.calls.slice(-2)).toEqual([[cloud.id], [host.id]]);
+    // An acquire while the removal still looks for a run: refused, never claimed under the removal.
+    let answer!: (live: boolean) => void;
+    ec2.runOnMachine.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const removal = lib.removeMachine(host.id);
+    await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+    expect(await lib.acquireMachine(host.id, "run-late")).toEqual({ ok: false, reason: "not_found" });
+    answer(true);
+    await expect(removal).rejects.toMatchObject({ kind: "busy" });
+    // Refused: the machine is free to use again.
+    expect(await lib.acquireMachine(host.id, "run-late")).toMatchObject({ ok: true });
+    expect(await lib.releaseMachine(host.id, "run-late")).toBe(true);
+    expect(ec2.ec2Forget).not.toHaveBeenCalled();
+    expect((await lib.machineViews()).map((m) => m.name).sort()).toEqual(["build-pc", "cloud"]);
+    expect(await secrets.listDeviceSecretNames("@coding-machines")).toHaveLength(3);
+    // The run over: removed as ever.
+    ec2.ec2Forget.mockResolvedValueOnce({ ok: true });
+    await lib.removeMachine(cloud.id);
+    await lib.removeMachine(host.id);
+    expect(await lib.machineViews()).toEqual([]);
+  });
+
   it("terminates the machine's instances before its keys go, and keeps it when AWS could not be asked", async () => {
     const view = await addCloud();
     ec2.ec2Forget.mockResolvedValueOnce({ ok: false, reason: "aws_unreachable" });
@@ -821,11 +862,90 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     expect(await lib.machineViews()).toEqual([]);
   });
 
+  it("keeps a machine whose instance still holds work not brought back, and says it is in use", async () => {
+    await addCloud();
+    ec2.ec2Forget.mockResolvedValueOnce({ ok: false, reason: "busy" });
+    await expect(lib.removeMachine("cloud")).rejects.toMatchObject({ kind: "busy", message: expect.stringContaining("not brought back") });
+    expect(await secrets.listDeviceSecretNames("@coding-machines")).toHaveLength(2);
+    expect((await lib.machineViews()).map((m) => m.name)).toEqual(["cloud"]);
+  });
+
+  it("ends no instance that keeps work not brought back until its discard is asked for by itself: kept_work, keys and row left", async () => {
+    const view = await addCloud();
+    ec2.ec2KeepsWork.mockReturnValue(true);
+    try {
+      await expect(lib.removeMachine(view.id)).rejects.toMatchObject({ kind: "kept_work", status: 409, kept: "kept-one", message: expect.stringContaining("not brought back") });
+      // Other work is kept by the time the owner confirms: asked again, about that.
+      ec2.ec2KeptDigest.mockReturnValue("kept-two");
+      await expect(lib.removeMachine(view.id, { discardKept: "kept-one" })).rejects.toMatchObject({ kind: "kept_work", kept: "kept-two", message: expect.stringContaining("has changed") });
+      expect(ec2.ec2Forget).not.toHaveBeenCalled();
+      expect(await secrets.listDeviceSecretNames("@coding-machines")).toHaveLength(2);
+      expect((await lib.machineViews()).map((m) => m.name)).toEqual(["cloud"]);
+      await lib.removeMachine(view.id, { discardKept: "kept-two" });
+      expect(ec2.ec2Forget).toHaveBeenCalledTimes(1);
+      expect(await lib.machineViews()).toEqual([]);
+    } finally {
+      ec2.ec2KeptDigest.mockReturnValue("kept-one");
+      ec2.ec2KeepsWork.mockReturnValue(false);
+    }
+  });
+
+  it.each(["kept_work", "aws_auth", "no_key"])("asks the owner when a close marked its work kept while the machine was being removed (%s): keys and row left", async (reason) => {
+    const view = await addCloud();
+    ec2.ec2Forget.mockClear();
+    ec2.ec2Forget.mockImplementationOnce(async () => {
+      ec2.ec2KeepsWork.mockReturnValue(true);
+      return { ok: false, reason };
+    });
+    try {
+      await expect(lib.removeMachine(view.id)).rejects.toMatchObject({ kind: "kept_work", status: 409, kept: "kept-one", message: expect.stringContaining("not brought back") });
+      expect(await secrets.listDeviceSecretNames("@coding-machines")).toHaveLength(2);
+      expect((await lib.machineViews()).map((m) => m.name)).toEqual(["cloud"]);
+      // The driver is told which work the owner discarded.
+      await lib.removeMachine(view.id, { discardKept: "kept-one" });
+      expect(ec2.ec2Forget).toHaveBeenLastCalledWith(expect.objectContaining({ id: view.id }), "kept-one");
+      expect(await lib.machineViews()).toEqual([]);
+    } finally {
+      ec2.ec2KeepsWork.mockReturnValue(false);
+    }
+  });
+
+  it("answers a removal that waited behind another one of the same machine that it is gone, with no warning about its instances", async () => {
+    const view = await addCloud();
+    ec2.ec2Forget.mockClear();
+    ec2.ec2Forget.mockResolvedValueOnce({ ok: true });
+    const both = await Promise.allSettled([lib.removeMachine(view.id), lib.removeMachine(view.id)]);
+    // Either one may get its turn first.
+    expect(both.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(both.find((r) => r.status === "rejected")).toMatchObject({ reason: { kind: "not_found" } });
+    expect(ec2.ec2Forget).toHaveBeenCalledTimes(1);
+  });
+
   it("removes a machine whose AWS keys AWS refuses: nothing could end its instances anyway", async () => {
     await addCloud();
     ec2.ec2Forget.mockResolvedValueOnce({ ok: false, reason: "aws_auth" });
     await lib.removeMachine("cloud");
     expect(await lib.machineViews()).toEqual([]);
+  });
+
+  it.each(["aws_auth", "no_key"] as const)("asks the owner before it forgets a dead server's hold on a machine whose keys no longer work (%s): kept_work, keys, row and hold left", async (reason) => {
+    const view = await addCloud();
+    ec2.ec2Forget.mockResolvedValue({ ok: false, reason });
+    ec2.ec2ForgetKept.mockClear();
+    ec2.ec2LeftHeld.mockReturnValue(true);
+    try {
+      await expect(lib.removeMachine(view.id)).rejects.toMatchObject({ kind: "kept_work", status: 409, kept: "kept-one", message: expect.stringContaining("not brought back") });
+      // A confirm about something else discards nothing.
+      await expect(lib.removeMachine(view.id, { discardKept: "kept-zero" })).rejects.toMatchObject({ kind: "kept_work", message: expect.stringContaining("has changed") });
+      expect(ec2.ec2ForgetKept).not.toHaveBeenCalled();
+      expect(await secrets.listDeviceSecretNames("@coding-machines")).toHaveLength(2);
+      expect((await lib.machineViews()).map((m) => m.name)).toEqual(["cloud"]);
+      expect((await lib.removeMachine(view.id, { discardKept: "kept-one" })).warning).toContain("in the AWS console");
+      expect(await lib.machineViews()).toEqual([]);
+    } finally {
+      ec2.ec2LeftHeld.mockReturnValue(false);
+      ec2.ec2Forget.mockResolvedValue({ ok: true });
+    }
   });
 
   it.each(["aws_auth", "no_key"] as const)("tells the owner to end in the AWS console the instances of an EC2 machine removed with %s, which nothing here could end", async (reason) => {

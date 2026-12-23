@@ -23,6 +23,7 @@ import os from "os";
 import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
 import { decodeHarnessStdin, readFirstTurn } from "@/tests/helpers/fake-harness";
+import { HARNESS_FAULT_CONFIG_KEY } from "@/lib/coding-harness-fault";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -728,8 +729,8 @@ describe("a run on a coding machine (TASK-3655)", () => {
    * env block the run sends first — logging the key it carried — and the first
    * turn, then does what line N of the plan says, as installWrapper's does.
    */
-  function installRemote(plan: readonly ("limit" | "ok" | "hang" | "lostlimit")[]): void {
-    installWrapper(plan);
+  function installRemote(plan: readonly ("limit" | "ok" | "slow" | "hang" | "lostlimit")[]): void {
+    installWrapper(plan as Parameters<typeof installWrapper>[0]);
     const ssh = path.join(binDir, "fake-ssh");
     fs.writeFileSync(ssh, [
       "#!/usr/bin/env bash",
@@ -747,6 +748,7 @@ describe("a run on a coding machine (TASK-3655)", () => {
       // The harness said it was limited, and then the ssh itself was lost (exit 255).
       `  lostlimit) printf '%s\\n' ${sq(INIT)} ${sq(SYNTHETIC_LIMIT)} ${sq(LIMIT_RESULT)}; exit 255 ;;`,
       `  hang) printf '%s\\n' ${sq(INIT)}; sleep 30; exit 0 ;;`,
+      `  slow) printf '%s\\n' ${sq(INIT)}; while [ ! -e ${sq(path.join(base, "go"))} ]; do sleep 0.05; done; printf '%s\\n' ${sq(OK_RESULT)}; exit 0 ;;`,
       `  *) printf '%s\\n' ${sq(INIT)} ${sq(OK_RESULT)}; exit 0 ;;`,
       "esac",
     ].join("\n"), { mode: 0o755 });
@@ -779,6 +781,21 @@ describe("a run on a coding machine (TASK-3655)", () => {
     expect(run.status).toBe("completed");
     expect(run.anthropicAccount).toBe(personal.id);
     expect(calls().map((c) => c.cred)).toEqual([`api_key:${KEY_A}:`, `api_key:${KEY_B}:`]);
+  });
+
+  it("leaves a fault of the box's own harness recorded when it completes: it proves the machine's harness, not this one", async () => {
+    installRemote(["slow"]);
+    makeProject("site");
+    await pool.addApiKeyAccount({ label: "Work", key: KEY_A });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic", team, machine: MACHINE });
+    // A run on the box dies of its harness meanwhile.
+    const config = await import("@/lib/config-store");
+    await config.set(HARNESS_FAULT_CONFIG_KEY, { at: Date.now() });
+    fs.writeFileSync(path.join(base, "go"), "");
+    expect((await settled(started.id)).status).toBe("completed");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await config.get(HARNESS_FAULT_CONFIG_KEY)).toBeTruthy();
+    expect((await lib.checkReadiness()).harnessHealthy).toBe(false);
   });
 
   it("is never told the box's app styles brief: the kit is served by the box, not on the machine", async () => {
@@ -845,5 +862,58 @@ describe("a run on a coding machine (TASK-3655)", () => {
     expect(remoteRunLost(run)).toBe(true);
     // No second harness in that workspace while the first may still run there.
     expect(calls()).toHaveLength(1);
+  });
+
+  it("says in its proof pack that the work was not on the box yet, instead of reading the checkout at its starting revision", async () => {
+    installRemote(["ok"]);
+    makeProject("site");
+    writeConfig({ ...JSON.parse(fs.readFileSync(path.join(root, "data", "config.json"), "utf-8")), coding_agent_project_proof_pack: { site: { command: "echo proved here" } } });
+    await pool.addApiKeyAccount({ label: "Work", key: KEY_A });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic", team, machine: MACHINE });
+    expect((await settled(started.id)).status).toBe("completed");
+    const pack = (await import("@/lib/coding-proof-pack-run")).readProofPack(started.id)!;
+    expect(pack.complete).toBe(true);
+    expect(pack.screens.status).not.toBe("present");
+    for (const part of [pack.diff, pack.custom]) expect(part).toMatchObject({ status: "not_applicable", reason: expect.stringContaining("build-pc") });
+  });
+
+  it("gives its one-run secrets back when it never started there: the run on the box in its place is handed them", async () => {
+    installRemote(["ok"]);
+    makeProject("site");
+    await pool.addApiKeyAccount({ label: "Work", key: KEY_A });
+    writeConfig({ ...JSON.parse(fs.readFileSync(path.join(root, "data", "config.json"), "utf-8")), coding_agent_inject_secrets: true });
+    const secrets = await import("@/lib/project-secrets");
+    await secrets.importSecret({ name: "ONE_RUN_TOKEN", value: "one-run-value-000000", scope: "@box", source: "hermes", expiresAt: "run" });
+    await secrets.setSecretInject({ name: "ONE_RUN_TOKEN", scope: "@box", inject: true });
+    machineStore.acquireMachine.mockResolvedValue({ ok: false, reason: "unreachable" });
+    await expect(lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic", team, machine: MACHINE })).rejects.toThrow(/could not be reached|not ready|connection/i);
+    const local = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic", team });
+    expect((await settled(local.id)).secretNames).toEqual(["ONE_RUN_TOKEN"]);
+    // Spent by the run that was handed it, as ever.
+    const next = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic", team });
+    expect((await settled(next.id)).secretNames).toEqual([]);
+  });
+
+  it("keeps no prepared connection when the local-only lock refuses its resume", async () => {
+    installRemote(["hang", "ok"]);
+    makeProject("site");
+    await pool.addApiKeyAccount({ label: "Work", key: KEY_A });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic", team, machine: MACHINE });
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.sessionId).toBe(SESSION), { timeout: 10_000 });
+    lib.pauseRun(started.id);
+    expect((await lib.waitForRun(started.id, 20_000))?.status).toBe("paused");
+    const { remoteSpawnOf } = await import("@/lib/coding-machines-remote");
+    // The owner turns the lock on while the connection is being prepared.
+    const cleanup = vi.fn();
+    const connect = machineStore.sshCommand.getMockImplementation()!;
+    machineStore.sshCommand.mockImplementation(async (...args: unknown[]) => {
+      const file = path.join(root, "data", "config.json");
+      fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf-8")), ai_cloud_lock: true }));
+      return { ...(await connect(...args)), cleanup };
+    });
+    await expect(lib.resumeRun(started.id)).rejects.toThrow(/local-only AI/i);
+    expect(lib.getRun(started.id)?.status).toBe("paused");
+    expect(remoteSpawnOf(started.id)).toBeNull();
+    expect(cleanup).toHaveBeenCalled();
   });
 });

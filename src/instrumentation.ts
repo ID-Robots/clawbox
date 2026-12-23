@@ -558,6 +558,14 @@ export async function register() {
         } catch (err) {
           console.error('[instrumentation] Could not resume the pull request watches:', err instanceof Error ? err.message : err)
         }
+        // Inbox entries nobody can act on any more close now (what the
+        // previous version left open too), and a slow look at pull requests
+        // merged by hand keeps them closing.
+        try {
+          codingAgent.watchStaleDecisions()
+        } catch (err) {
+          console.error('[instrumentation] Could not start the stale inbox entry sweep:', err instanceof Error ? err.message : err)
+        }
         // The Anthropic account pool (TASK-902): its first read migrates a
         // legacy key into the secret store and arms the limit-reset wake, and
         // a run left waiting for a reset that passed while the box was down is
@@ -566,6 +574,11 @@ export async function register() {
         codingAgent.armAnthropicAccounts().catch((err: unknown) => {
           console.error('[instrumentation] Could not arm the Anthropic account pool:', err instanceof Error ? err.message : err)
         })
+        // A ChatGPT sign-in made in Settings → Providers before TASK-3850
+        // serves coding runs too, decided once (adoptSharedChatGPTSignIn).
+        // The device's own account only, like the repairs above: it runs the
+        // credential mirror, which writes ~/.codex. Never rejects.
+        if (onDeviceAccount) void codingAgent.adoptSharedChatGPTSignIn()
         // The run queue and the team queue are on disk: what waited when the
         // last server went starts now, in its turn, once the reconciliation
         // has said which runs still hold a slot. Own catches, like the rest.
@@ -886,6 +899,17 @@ export async function register() {
     jobAlertsScheduler.start()
   } catch (err) {
     console.error('[instrumentation] Could not arm the scheduled-job alerts:', err instanceof Error ? err.message : err)
+  }
+  try {
+    // The per-agent spending caps' 80% notice (src/lib/agent-spend-caps-server.ts):
+    // every five minutes, and only while the owner has set a cap, the capped
+    // agents' spend is read and the owner told once per period. The 100% stop
+    // itself is the runtimes' spend-cap plugins, at each model call.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const spendCaps = require('./lib/agent-spend-caps-server')
+    spendCaps.startSpendCapSweep()
+  } catch (err) {
+    console.error('[instrumentation] Could not arm the spending-cap notices:', err instanceof Error ? err.message : err)
   }
   try {
     // The weekly update check (src/lib/update-notice.ts): Monday ~10:00 on the

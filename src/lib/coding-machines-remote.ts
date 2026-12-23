@@ -36,7 +36,7 @@ import path, { untraced } from "@/lib/runtime-path";
 import { get as configGet } from "@/lib/config-store";
 import { processStore } from "@/lib/process-store";
 import { acquireMachine, getMachine, releaseMachine, sshCommand, shellQuote, type SshCommand } from "@/lib/coding-machines";
-import { ec2KeepWork } from "@/lib/coding-machines-ec2";
+import { ec2Holds, ec2KeepWork } from "@/lib/coding-machines-ec2";
 import { placedMachineFrom, type PlacedMachine, type PlacementNote } from "@/lib/coding-machines-placement";
 import type { SshTarget } from "@/lib/coding-machines-shape";
 import { GENERATED_ARTIFACT_EXCLUDES, gitIn } from "@/lib/coding-team-worktree";
@@ -509,9 +509,11 @@ export type SendResult = { ok: true; name: string } | { ok: false; note: Placeme
 /**
  * Acquire the machine and put the checkout's branch on it, cloned into a fresh
  * workspace. Nothing is left behind on a refusal: the workspace is wiped and
- * the machine released.
+ * the machine released. `mayLeave` is asked last, right before the branch
+ * leaves the box: acquiring can take minutes (an EC2 start), and what the
+ * caller decided on may have changed meanwhile.
  */
-export async function sendCheckout(input: { machine: PlacedMachine; teamId: string; checkout: { path: string; branch: string } }): Promise<SendResult> {
+export async function sendCheckout(input: { machine: PlacedMachine; teamId: string; checkout: { path: string; branch: string } }, mayLeave: () => Promise<boolean> = async () => true): Promise<SendResult> {
   const machine = placedMachineFrom(input.machine);
   const name = remoteWorkspaceName(input.teamId, input.checkout.path);
   if (!machine || !name || !BRANCH_RE.test(input.checkout.branch)) return { ok: false, note: "not_remote_capable", detail: "this checkout cannot be named on a machine" };
@@ -523,6 +525,7 @@ export async function sendCheckout(input: { machine: PlacedMachine; teamId: stri
   try {
     const bundled = await gitIn(input.checkout.path, ["bundle", "create", file, `refs/heads/${input.checkout.branch}`]);
     if (bundled.code !== 0) return { ok: false, note: "machine_lost", detail: "the branch could not be bundled" };
+    if (!(await mayLeave())) return { ok: false, note: "not_remote_capable", detail: "this run may no longer leave the box" };
     const result = await overSsh(acquired.target, ["sh", "-c", CLONE_SCRIPT, "clawbox-clone", name, input.checkout.branch, "/.clawbox/", ...GENERATED_ARTIFACT_EXCLUDES], { stdinFile: file, timeoutMs: SEND_TIMEOUT_MS });
     if (result.code !== 0 || !result.stdout.includes("CBM:sent")) {
       return { ok: false, note: "machine_lost", detail: result.timedOut ? "sending the branch timed out" : "the machine did not take the branch" };
@@ -544,15 +547,16 @@ export async function sendCheckout(input: { machine: PlacedMachine; teamId: stri
  * How a workspace's machine is reached now: as it was when the checkout was
  * sent, or — after a restart of the web server — an SSH host asked again under
  * the same holder. An EC2 machine is re-acquired only for a workspace whose
- * instance was kept with its work (closeCheckout): its holder is handed that
+ * instance was kept with its work (closeCheckout) or is still held for it, as
+ * the box wrote it before a restart (ec2Holds): its holder is handed that
  * instance or nothing. Any other could start one that never held the workspace.
  */
 async function targetFor(machineId: string, name: string): Promise<SshTarget | null> {
   const known = state.targets.get(name);
   if (known && known.machineId === machineId && !known.kept) return known.target;
   const machine = await getMachine(machineId).catch(() => null);
-  if (!machine || (machine.kind !== "ssh" && !(known?.kept && known.machineId === machine.id))) return null;
-  const acquired = await acquireMachine(machine.id, remoteHolder(name));
+  if (!machine || (machine.kind !== "ssh" && !(known?.kept && known.machineId === machine.id) && !ec2Holds(machine.id, remoteHolder(name)))) return null;
+  const acquired = await acquireMachine(machine.id, remoteHolder(name), machine.kind === "ec2");
   if (!acquired.ok) return null;
   state.targets.set(name, { machineId: machine.id, holder: remoteHolder(name), target: acquired.target });
   return acquired.target;
@@ -786,8 +790,10 @@ export async function closeCheckout(input: {
   const target = await targetFor(machine.id, name).catch(() => null);
   if (!target) {
     if (!state.targets.get(name)?.kept) state.targets.delete(name);
+    // An EC2 instance still held for it (a restart since) may have the only copy of its work: kept, as after a failed bring-back.
+    const kept = input.bringBack && ec2Holds(machine.id, holder) && ec2KeepWork(machine.id, holder, true);
     await releaseMachine(machine.id, holder).catch(() => false);
-    return { reached: false, commits: 0, detail: `${machine.name} could not be reached` };
+    return { reached: false, commits: 0, detail: `${machine.name} could not be reached${kept ? "; kept: work not brought back" : ""}` };
   }
   let result: CloseResult = { reached: true, commits: 0, detail: null };
   let harvested = !input.bringBack;

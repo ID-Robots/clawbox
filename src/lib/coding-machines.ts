@@ -35,7 +35,7 @@ import { DATA_DIR } from "@/lib/config-store";
 import { processStore } from "@/lib/process-store";
 import { deleteDeviceSecret, listDeviceSecretNames, readDeviceSecret, setDeviceSecret } from "@/lib/project-secrets";
 import { SecretStoreError } from "@/lib/project-secrets-shape";
-import { ec2Acquire, ec2Forget, ec2ForgetKept, ec2Release, ec2Test, ec2TestMessage } from "@/lib/coding-machines-ec2";
+import { ec2Acquire, ec2Forget, ec2ForgetKept, ec2KeepsWork, ec2KeptDigest, ec2LeftHeld, ec2Release, ec2Test, ec2TestMessage, runOnMachine } from "@/lib/coding-machines-ec2";
 import {
   AWS_ACCESS_KEY_ID_RE,
   AWS_SECRET_ACCESS_KEY_RE,
@@ -89,6 +89,7 @@ export type MachineErrorKind =
   | "name_taken"
   | "full"
   | "busy"
+  | "kept_work"
   | "unreachable"
   | "host_key_mismatch"
   | "no_key"
@@ -103,6 +104,7 @@ const STATUS: Record<MachineErrorKind, number> = {
   name_taken: 409,
   full: 409,
   busy: 409,
+  kept_work: 409,
   unreachable: 502,
   host_key_mismatch: 409,
   no_key: 409,
@@ -116,11 +118,14 @@ const STATUS: Record<MachineErrorKind, number> = {
 export class MachineError extends Error {
   readonly kind: MachineErrorKind;
   readonly field: string | null;
-  constructor(kind: MachineErrorKind, message: string, field: string | null = null) {
+  /** Of a `kept_work`: names the kept work it was refused for (ec2KeptDigest), for the confirm that discards it. */
+  readonly kept: string | null;
+  constructor(kind: MachineErrorKind, message: string, field: string | null = null, kept: string | null = null) {
     super(message);
     this.name = "MachineError";
     this.kind = kind;
     this.field = field;
+    this.kept = kept;
   }
   get status(): number {
     return STATUS[this.kind];
@@ -784,29 +789,48 @@ export async function addEc2Machine(input: Record<string, unknown> & { accessKey
 }
 
 /**
- * Forget a machine and its secrets. Refused while a run holds it. `warning`:
+ * Forget a machine and its secrets. Refused while a run holds it or is placed on it. `warning`:
  * an EC2 machine removed with keys AWS refused (or none), whose instances
  * nothing could end — the owner ends them in the AWS console, and the cloud
- * budget goes on counting them meanwhile (sweepEc2Machines).
+ * budget goes on counting them meanwhile (sweepEc2Machines). An EC2 machine
+ * whose instance keeps work that was not brought back (or may, by a hold a dead server
+ * left, once its keys no longer work) is refused `kept_work`
+ * unless `discardKept` is that refusal's `kept`: ending it is a decision of its own, the owner's
+ * (the route's), and for the work the owner was told of — work kept since is refused again.
  */
-export async function removeMachine(idOrName: unknown): Promise<Machine & { warning?: string }> {
+export async function removeMachine(idOrName: unknown, opts: { discardKept?: string | null } = {}): Promise<Machine & { warning?: string }> {
   const machine = await getMachine(idOrName);
   if (!machine) throw new MachineError("not_found", "There is no such machine.");
   return serialised(async () => {
-    if (state.holders.has(machine.id) || state.removing.has(machine.id)) {
-      throw new MachineError("busy", `"${machine.name}" is in use by a run; remove it once that run is over.`);
-    }
+    const inUse = () => new MachineError("busy", `"${machine.name}" is in use by a run; remove it once that run is over.`);
+    if (state.holders.has(machine.id) || state.removing.has(machine.id)) throw inUse();
+    // Before the first await: an acquire during the look below is refused, never claimed under the removal.
     state.removing.add(machine.id);
     try {
+      // A restart forgets the holders, not the run (it is reattached): a live or paused run placed here counts as in use too.
+      if (await runOnMachine(machine.id)) throw inUse();
+      const keepsWork = () =>
+        new MachineError("kept_work", `${opts.discardKept ? "The work it keeps has changed since you were asked. " : ""}"${machine.name}" keeps, or may keep, work of a run that was not brought back, and it is only on its EC2 instance: removing the machine ends that instance and the work is gone. Copy it off first, or the box owner confirms the removal again in Settings -> Coding Agent -> Machines to discard it.`, null, ec2KeptDigest(machine.id));
+      if (machine.kind === "ec2" && ec2KeepsWork(machine.id) && opts.discardKept !== ec2KeptDigest(machine.id)) throw keepsWork();
       // A list with a row it cannot read refuses BEFORE anything is ended or deleted.
-      await readMachines(true);
+      // Gone from it: another removal had its turn before this one.
+      if (!(await readMachines(true)).some((m) => m.id === machine.id)) throw new MachineError("not_found", "There is no such machine.");
       let warning: string | undefined;
       if (machine.kind === "ec2") {
         // Its instances go before its AWS keys do: afterwards nothing could end them.
         // Keys AWS refuses (or that are gone) could not end them either: the owner is told to.
-        const forgot = await ec2Forget(machine);
+        const forgot = await ec2Forget(machine, opts.discardKept ?? null);
+        // A close that ran meanwhile marked its work kept: the owner is asked about that first.
+        if (!forgot.ok && forgot.reason === "kept_work") throw keepsWork();
+        if (!forgot.ok && forgot.reason === "busy") {
+          throw new MachineError("busy", `"${machine.name}" still holds work of a run that was not brought back; remove it once that is done, or once its instance has reached its lifetime (${machine.ttlHours} h).`);
+        }
         if (!forgot.ok && forgot.reason !== "no_key" && forgot.reason !== "aws_auth") {
           throw new MachineError("unreachable", `This ClawBox could not terminate the EC2 instances of "${machine.name}" (${forgot.reason}); nothing was removed. Try again.`);
+        }
+        // Nothing here could ask what a dead server's holder left there: its work goes out of reach with the keys, so the owner says so first.
+        if (!forgot.ok && (ec2LeftHeld(machine.id) || ec2KeepsWork(machine.id)) && opts.discardKept !== ec2KeptDigest(machine.id)) {
+          throw new MachineError("kept_work", `${opts.discardKept ? "What it holds has changed since you were asked. " : ""}"${machine.name}" may hold work of a run that was not brought back, and ${forgot.reason === "aws_auth" ? "AWS refuses its keys" : "its AWS keys are gone"}, so this ClawBox cannot reach it: removing the machine forgets that work. Copy it off its EC2 instance first, or the box owner confirms the removal again in Settings -> Coding Agent -> Machines to discard it.`, null, ec2KeptDigest(machine.id));
         }
         if (!forgot.ok) {
           warning = `"${machine.name}" was removed, but ${forgot.reason === "aws_auth" ? "AWS refused its keys" : "its AWS keys were gone"}, so this ClawBox could not end its EC2 instances. Any still running or stopped keep costing money: end the instances tagged clawbox-machine=${machine.id} in the AWS console. This ClawBox cannot see them end, so its cloud budget goes on counting them.`;
@@ -1059,8 +1083,9 @@ export type AcquireResult = { ok: true; target: SshTarget } | { ok: false; reaso
 /**
  * Hand a machine to one holder (a run, a task). A second holder is refused
  * `busy` until the first releases it; the same holder asking again gets it again.
+ * `heldOnly`: of an EC2 machine, the instance held or kept for this holder, or nothing.
  */
-export async function acquireMachine(id: string, holder: string): Promise<AcquireResult> {
+export async function acquireMachine(id: string, holder: string, heldOnly = false): Promise<AcquireResult> {
   const clean = machineIdFrom(id);
   if (!clean) return { ok: false, reason: "not_found" };
   if (typeof holder !== "string" || !holder.trim() || holder.length > MAX_HOLDER_CHARS) return { ok: false, reason: "invalid_holder" };
@@ -1084,7 +1109,7 @@ export async function acquireMachine(id: string, holder: string): Promise<Acquir
   const claim: Claim = current ?? { holder, ec2: machine.kind === "ec2" ? machine : null };
   state.holders.set(machine.id, claim);
   if (machine.kind === "ssh") return { ok: true, target: sshTargetOf(machine) };
-  const started = await ec2Acquire(machine, holder);
+  const started = await ec2Acquire(machine, holder, heldOnly);
   if (!started.ok) {
     // Its own new claim only, and only while no acquire answered ok on it: a
     // holder asking again keeps the machine it held.
@@ -1132,8 +1157,8 @@ export async function releaseMachine(id: string, holder: string): Promise<boolea
   return true;
 }
 
-/** No one holds the machine (it may still be untested or unhealthy). */
-export function isMachineFree(id: string): boolean {
+/** No one holds the machine (it may still be untested or unhealthy). `kind`: an SSH host is never held by what the EC2 driver knows. */
+export function isMachineFree(id: string, kind?: Machine["kind"]): boolean {
   const clean = machineIdFrom(id);
-  return clean !== null && !state.holders.has(clean) && !state.removing.has(clean);
+  return clean !== null && !state.holders.has(clean) && !state.removing.has(clean) && (kind === "ssh" || !ec2LeftHeld(clean));
 }

@@ -153,9 +153,10 @@ const literalAfter = (file, marker, closer) => {
 const declared = (name) => new RegExp(`\\bconst ${name}\\s*=\\s*(?=[[{])`);
 const holdingTable = (name) => distFiles.filter((f) => declared(name).test(fs.readFileSync(f, "utf-8")));
 /**
- * The `[…]` or `{…}` literal assigned to `name` in `file` as text, and the
- * keys at its top level when it is an object; null when it does not close or
- * holds an interpolated string (not a plain table).
+ * The `[…]` or `{…}` literal assigned to `name` in `file` as text, the keys at
+ * its top level when it is an object, and the tables it spreads in at its top
+ * level (`...OTHER`); null when it does not close or holds an interpolated
+ * string (not a plain table).
  */
 const tableOf = (file, name) => {
   const src = fs.readFileSync(file, "utf-8");
@@ -164,6 +165,7 @@ const tableOf = (file, name) => {
   const start = found.index + found[0].length;
   const isObject = src[start] === "{";
   const keys = [];
+  const spreads = [];
   let depth = 0;
   let keyNext = false;
   for (let i = start; i < src.length; i++) {
@@ -182,13 +184,15 @@ const tableOf = (file, name) => {
       depth++;
       keyNext = isObject && depth === 1;
     } else if (c === "]" || c === "}" || c === ")") {
-      if (--depth === 0) return { text: src.slice(start, i + 1), keys };
+      if (--depth === 0) return { text: src.slice(start, i + 1), keys, spreads };
       keyNext = false;
     } else if (c === ",") {
       keyNext = isObject && depth === 1;
     } else if (keyNext && !/\s/.test(c)) {
       const key = /^([A-Za-z_$][\w$]*)\s*:/.exec(src.slice(i, i + 200));
+      const spread = /^\.\.\.([A-Za-z_$][\w$]*)\s*[,}]/.exec(src.slice(i, i + 200));
       if (key) keys.push(key[1]);
+      else if (spread) spreads.push(spread[1]);
       keyNext = false;
     }
   }
@@ -228,9 +232,30 @@ if (hookSetFiles.length === 1 && hookTableFiles.length === 0) {
   // installed with --ignore-scripts precisely so that nothing in it runs. The
   // table's own keys are the names at its top level (a hook's settings sit one
   // level deeper); a table that yields none means the check cannot vouch for
-  // the hooks.
-  const names = tableOf(hookTableFiles[0], "PLUGIN_HOOK_METADATA")?.keys ?? [];
-  hooks = names.length > 0 ? names : null;
+  // the hooks. From 2026.12 part of it is spread in from a table beside it
+  // (`...MODEL_HOOK_METADATA`: before_model_request, llm_input, …), whose keys
+  // are hooks as well; a spread that is not a plain table in the same file
+  // means the check cannot vouch for the hooks either.
+  const names = [];
+  let vouched = true;
+  const seen = new Set();
+  const collect = (name, depth) => {
+    if (seen.has(name)) return;
+    if (depth > 4) {
+      vouched = false;
+      return;
+    }
+    seen.add(name);
+    const table = tableOf(hookTableFiles[0], name);
+    if (!table) {
+      vouched = false;
+      return;
+    }
+    names.push(...table.keys);
+    for (const spread of table.spreads) collect(spread, depth + 1);
+  };
+  collect("PLUGIN_HOOK_METADATA", 0);
+  hooks = vouched && names.length > 0 ? [...new Set(names)] : null;
 }
 
 const version = await cli(["--version"]);

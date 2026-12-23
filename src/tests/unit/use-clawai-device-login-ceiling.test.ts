@@ -143,6 +143,35 @@ describe("the ClawBox AI device login never spins forever", () => {
     expect(onError.mock.calls[0][0]).toMatch(/^Failed: /);
   });
 
+  it("ticks every second while the box finishes the save, and at the portal's interval before (TASK-3710)", async () => {
+    const asked: string[] = [];
+    let finished = false;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes("/clawai/start")) {
+        return jsonResponse({ user_code: "ABCD-1234", verification_url: "https://example.test", interval: 5 });
+      }
+      asked.push("poll");
+      if (asked.length === 1) return jsonResponse({ status: "pending" });
+      return jsonResponse({ status: finished ? "complete" : "configuring" });
+    }) as unknown as typeof fetch;
+    const { hook, onComplete } = mount();
+
+    await act(async () => { await hook.result.current.start(); });
+    // Pending: the portal's 5 s apart.
+    await advance(5000);
+    expect(asked).toHaveLength(1);
+    await advance(4000);
+    expect(asked).toHaveLength(1);
+    await advance(1000);
+    expect(asked).toHaveLength(2);
+    // Configuring: once a second, and the save's end is seen within one.
+    await advance(1000);
+    expect(asked).toHaveLength(3);
+    finished = true;
+    await advance(1000);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
   it("still relays the finaliser's own error at once", async () => {
     const sentence = "ClawBox AI could not replace an older sign-in stored in its credential slot (deepseek:default).";
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => (String(input).includes("/clawai/start")

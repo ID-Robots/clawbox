@@ -222,6 +222,14 @@ const notify = vi.hoisted(() => ({
   buildCloudBudgetNotice: vi.fn(() => "the cloud budget notice"),
 }));
 vi.mock("@/lib/coding-agent-notify", () => notify);
+/** The machines a run still at work or paused was placed on (coding-agent.ts liveRunMachineIds, which the sweep asks). */
+const runs = vi.hoisted(() => ({ machines: new Set<string>(), unreadable: false }));
+vi.mock("@/lib/coding-agent", () => ({
+  liveRunMachineIds: () => {
+    if (runs.unreadable) throw new Error("the run records could not be read");
+    return new Set(runs.machines);
+  },
+}));
 
 // Assembled, so no source line has the shape of a real key.
 const KEY_ID = `${"AK"}IA${"EXAMPLE".padEnd(16, "0")}`;
@@ -276,6 +284,8 @@ beforeEach(async () => {
   Object.assign(aws.state, { instances: [], calls: [], configs: [], lie: false, runFails: {}, describeFails: "", next: 0, hiddenFor: {}, endlessPages: false, imagesFail: "", imageMappings: null, template: null, hook: null });
   host.machines = [MACHINE];
   host.onList = null;
+  runs.machines.clear();
+  runs.unreadable = false;
   host.ssh.mockReset();
   host.ssh.mockResolvedValue(null);
   host.secrets.clear();
@@ -513,6 +523,7 @@ describe("a launch", () => {
     await budget.setCloudBudgetConfig({ prices: { instanceHourEur: { "m7i.xlarge": 0.22 }, ebsGbMonthEur: 0.09 } });
     expect((await ec2.ec2Acquire(MACHINE, "run-a")).ok).toBe(true);
     expect(ops("RunInstances").map((c) => c.input.InstanceType)).toEqual(["m7i.xlarge"]);
+    await ec2.ec2Release(MACHINE, "run-a");
 
     aws.state.instances = [];
     aws.state.calls = [];
@@ -581,6 +592,335 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(entry.terminatedAt).not.toBeNull();
   });
 
+  it("keeps the instance of a run that goes on after a restart: not idle-stopped, not stopped while the budget is capped, ended at its lifetime", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    const id = aws.state.instances[0].InstanceId;
+    // The server goes away; the run does not (it is reattached), and nobody this server knows holds its instance.
+    await restart();
+    runs.machines.add(MACHINE.id);
+    aws.state.calls = [];
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    expect(stateOf(id)).toBe("running");
+    await budget.setCloudBudgetConfig({ capEur: 0 });
+    await ec2.sweepEc2Machines(Date.now() + 3 * HOUR);
+    expect(stateOf(id)).toBe("running");
+    expect(ops("StopInstances")).toEqual([]);
+    // The lifetime rule is the held one's: ended even with the run still there.
+    await ec2.sweepEc2Machines(Date.now() + 8 * HOUR + MIN);
+    expect(stateOf(id)).toBe("terminated");
+  });
+
+  it("stops the instance a dead server held once no run is on its machine, and stops nothing while the runs cannot be read", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    const id = aws.state.instances[0].InstanceId;
+    await restart();
+    runs.unreadable = true;
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    expect(stateOf(id)).toBe("running");
+    // Another machine's run is not this one's.
+    runs.unreadable = false;
+    runs.machines.add("m-other001");
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    expect(stateOf(id)).toBe("stopped");
+  });
+
+  it("hands a holder the same instance again after a restart, never another, and forgets the hold once it lets go", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    const first = await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    const file = path.join(root, "data", "coding-machines-holds.json");
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).holds).toEqual([{ holder, machineId: MACHINE.id, instanceId: id }]);
+    await restart();
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(true);
+    expect(ec2.ec2Holds(MACHINE.id, "run-b")).toBe(false);
+    // Its idle clock is long over, and its run still on: the sweep leaves it, and the close reaches that very instance.
+    runs.machines.add(MACHINE.id);
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    aws.state.calls = [];
+    expect(await ec2.ec2Acquire(MACHINE, holder)).toEqual(first);
+    expect(ops("RunInstances")).toEqual([]);
+    expect(ops("StartInstances")).toEqual([]);
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("running");
+    // Work home, instance let go: nothing is held for it, here or on disk.
+    await ec2.ec2Release(MACHINE, holder);
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).holds).toEqual([]);
+    await restart();
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
+  });
+
+  it("hands no other holder an instance a dead server left held: its work may be only there, until its holder lets go or its lifetime ends it", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    const first = await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    // Its run ended while the server was away: no run is on the machine, and its workspace is not closed yet.
+    await restart();
+    aws.state.calls = [];
+    expect(ec2.ec2LeftHeld(MACHINE.id)).toBe(true);
+    expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "busy" });
+    // Near its lifetime's end too: not terminated to make room for another holder.
+    aws.state.instances[0].Tags.find((t) => t.Key === "clawbox-launched-at")!.Value = new Date(Date.now() - 7.5 * HOUR).toISOString();
+    expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "busy" });
+    expect(stateOf(id)).toBe("running");
+    expect(ops("RunInstances")).toEqual([]);
+    // The close reaches its instance; let go, the machine is free for the next one.
+    expect(await ec2.ec2Acquire(MACHINE, holder)).toEqual(first);
+    await ec2.ec2Release(MACHINE, holder);
+    expect(ec2.ec2LeftHeld(MACHINE.id)).toBe(false);
+    expect((await ec2.ec2Acquire(MACHINE, "run-b")).ok).toBe(true);
+    // Never closed: the hold ends with its instance's lifetime, in the acquire's own sweep.
+    await restart();
+    const last = aws.state.instances.at(-1)!;
+    last.Tags.find((t) => t.Key === "clawbox-launched-at")!.Value = new Date(Date.now() - 9 * HOUR).toISOString();
+    expect((await ec2.ec2Acquire(MACHINE, "run-c")).ok).toBe(true);
+    expect(stateOf(last.InstanceId)).toBe("terminated");
+  });
+
+  it("starts the same stopped instance again for a holder a dead server left it, and launches nothing when that instance is gone", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    await restart();
+    // No run is on the machine: the sweep stops it, and the hold stands for a later harvest.
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    expect(stateOf(id)).toBe("stopped");
+    aws.state.calls = [];
+    expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
+    expect(ops("StartInstances").map((c) => (c.input.InstanceIds as string[])[0])).toEqual([id]);
+    expect(ops("RunInstances")).toEqual([]);
+    // Ended in AWS meanwhile (a restart later): refused, and no instance launched in its place.
+    await restart();
+    aws.state.instances[0].State.Name = "terminated";
+    aws.state.calls = [];
+    expect(await ec2.ec2Acquire(MACHINE, holder)).toEqual({ ok: false, reason: "aws_failed" });
+    expect(ops("RunInstances")).toEqual([]);
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
+  });
+
+  it("hands a holder its own running instance back while the budget is capped — its run's work is there — and starts nothing; a stopped one is not started", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    const first = await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    await restart();
+    runs.machines.add(MACHINE.id);
+    await budget.setCloudBudgetConfig({ capEur: 0 });
+    // Every other holder is refused as ever.
+    expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "budget_capped" });
+    aws.state.calls = [];
+    expect(await ec2.ec2Acquire(MACHINE, holder)).toEqual(first);
+    expect(ops("RunInstances")).toEqual([]);
+    expect(ops("StartInstances")).toEqual([]);
+    // Its run over and the instance stopped for the cap: a start is a new spend, and refused.
+    await restart();
+    runs.machines.clear();
+    await ec2.sweepEc2Machines();
+    expect(stateOf(id)).toBe("stopped");
+    aws.state.calls = [];
+    expect(await ec2.ec2Acquire(MACHINE, holder)).toEqual({ ok: false, reason: "budget_capped" });
+    expect(ops("StartInstances")).toEqual([]);
+    expect(ops("RunInstances")).toEqual([]);
+  });
+
+  it("does not take a holds file it cannot read for an empty one: no other holder and no removal gets the machine, the file is not written over, and it is read again once it can be", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    const first = await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    const file = path.join(root, "data", "coding-machines-holds.json");
+    const good = fs.readFileSync(file, "utf8");
+    fs.writeFileSync(file, "{ not json");
+    await restart();
+    aws.state.calls = [];
+    expect(ec2.ec2LeftHeld(MACHINE.id)).toBe(true);
+    expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "busy" });
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "busy" });
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(ops("RunInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("running");
+    expect(fs.readFileSync(file, "utf8")).toBe("{ not json");
+    // Readable again, in the same server: the holder is known, and handed its own instance.
+    fs.writeFileSync(file, good);
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(true);
+    expect(await ec2.ec2Acquire(MACHINE, holder)).toEqual(first);
+    expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "busy" });
+  });
+
+  it("stops no instance under a live run while the holds file cannot be read — not idle, not for the capped budget — and does once no run is on its machine", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    const id = aws.state.instances[0].InstanceId;
+    fs.writeFileSync(path.join(root, "data", "coding-machines-holds.json"), "{ not json");
+    await restart();
+    runs.machines.add(MACHINE.id);
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    expect(stateOf(id)).toBe("running");
+    await budget.setCloudBudgetConfig({ capEur: 0 });
+    await ec2.sweepEc2Machines(Date.now() + 22 * MIN);
+    expect(stateOf(id)).toBe("running");
+    expect(ops("StopInstances")).toEqual([]);
+    runs.machines.clear();
+    await ec2.sweepEc2Machines(Date.now() + 23 * MIN);
+    expect(stateOf(id)).toBe("stopped");
+  });
+
+  it("stops no instance under a live run when the holds file can be read again in the middle of the sweep", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    const id = aws.state.instances[0].InstanceId;
+    const file = path.join(root, "data", "coding-machines-holds.json");
+    const good = fs.readFileSync(file, "utf8");
+    fs.writeFileSync(file, "{ not json");
+    // Running and not counted: the sweep records its run between its two reads of the holds.
+    await budget.ledgerStopped(id, Date.now());
+    await restart();
+    runs.machines.add(MACHINE.id);
+    const rename = fs.promises.rename;
+    vi.spyOn(fs.promises, "rename").mockImplementation(async (from, to) => {
+      await rename(from, to);
+      if (String(to).endsWith("coding-machines-ledger.json")) fs.writeFileSync(file, good);
+    });
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    expect(fs.readFileSync(file, "utf8")).toBe(good);
+    expect(stateOf(id)).toBe("running");
+    expect(ops("StopInstances")).toEqual([]);
+  });
+
+  it("stops no instance under a live run when only the sweep's first read of the holds file fails", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    const id = aws.state.instances[0].InstanceId;
+    await restart();
+    runs.machines.add(MACHINE.id);
+    const read = fs.readFileSync;
+    let failed = 0;
+    vi.spyOn(fs, "readFileSync").mockImplementation(((file: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+      if (String(file).endsWith("coding-machines-holds.json") && !failed++) throw Object.assign(new Error("EIO"), { code: "EIO" });
+      return (read as (...a: unknown[]) => unknown)(file, ...rest);
+    }) as typeof fs.readFileSync);
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    expect(failed).toBeGreaterThan(1);
+    expect(stateOf(id)).toBe("running");
+    expect(ops("StopInstances")).toEqual([]);
+  });
+
+  it("frees a machine whose holds file stays unreadable once it has no instance left, and brings no ended hold back when the file can be read again", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const old = aws.state.instances[0];
+    const file = path.join(root, "data", "coding-machines-holds.json");
+    const good = fs.readFileSync(file, "utf8");
+    fs.writeFileSync(file, "{ not json");
+    await restart();
+    old.Tags.find((t) => t.Key === "clawbox-launched-at")!.Value = new Date(Date.now() - 9 * HOUR).toISOString();
+    expect((await ec2.ec2Acquire(MACHINE, "run-b")).ok).toBe(true);
+    expect(stateOf(old.InstanceId)).toBe("terminated");
+    expect(fs.readFileSync(file, "utf8")).toBe("{ not json");
+    fs.writeFileSync(file, good);
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).holds).toEqual([{ holder: "run-b", machineId: MACHINE.id, instanceId: aws.state.instances[1].InstanceId }]);
+  });
+
+  it("hands a holder that asks twice at once its one instance both times, in its last hour too, and never terminates it", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    const first = await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    await restart();
+    aws.state.instances[0].Tags.find((t) => t.Key === "clawbox-launched-at")!.Value = new Date(Date.now() - 7.5 * HOUR).toISOString();
+    aws.state.calls = [];
+    // A pause's stop and the team's close, both right after a restart.
+    expect(await Promise.all([ec2.ec2Acquire(MACHINE, holder, true), ec2.ec2Acquire(MACHINE, holder, true)])).toEqual([first, first]);
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(ops("RunInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("running");
+  });
+
+  it("launches nothing for a harvest whose instance a sweep just before it found ended", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    await restart();
+    aws.state.instances[0].State.Name = "terminated";
+    aws.state.calls = [];
+    // Asked while the hold stood; the sweep queued before it forgets the hold first.
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(true);
+    await ec2.sweepEc2Machines();
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
+    expect(await ec2.ec2Acquire(MACHINE, holder, true)).toEqual({ ok: false, reason: "aws_failed" });
+    expect(ops("RunInstances")).toEqual([]);
+  });
+
+  it("forgets the hold on an instance AWS no longer lists once AWS says it is ended, so its holder is not refused for good", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    await restart();
+    // Gone from AWS altogether: NotFound by name, past the time a new id takes to show.
+    aws.state.instances = [];
+    await ec2.sweepEc2Machines(Date.now() + 11 * MIN);
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
+  });
+
+  it("does not end a machine being removed while a dead server's holder has not brought its work back: until it lets go, its instance ends, or AWS refuses the keys", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    // Its run ended while the server was away: no run is on the machine, and its workspace is not closed yet.
+    await restart();
+    aws.state.calls = [];
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "busy" });
+    // Not listed by AWS for a moment: not known to be ended, so still its own.
+    aws.state.hiddenFor[id] = 1;
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "busy" });
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("running");
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(true);
+    // Keys AWS refuses could neither end it nor bring the work back: said so, the hold still there for the removal to ask the owner about.
+    aws.state.describeFails = "AuthFailure";
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "aws_auth" });
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(true);
+    expect(ec2.ec2LeftHeld(MACHINE.id)).toBe(true);
+    // The owner's discard names that hold: the same when asked again, another without it.
+    const asked = ec2.ec2KeptDigest(MACHINE.id);
+    expect(ec2.ec2KeptDigest(MACHINE.id)).toBe(asked);
+    ec2.ec2ForgetKept(MACHINE.id);
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
+    expect(ec2.ec2KeptDigest(MACHINE.id)).not.toBe(asked);
+  });
+
+  it("ends a machine being removed once a dead server's holder let go, or its instance is past its lifetime", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    await restart();
+    // The close reaches its instance and lets it go.
+    expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
+    await ec2.ec2Release(MACHINE, holder);
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: true });
+    expect(stateOf(aws.state.instances[0].InstanceId)).toBe("terminated");
+    // Never closed: past its lifetime the removal's own sweep ends the hold with the instance.
+    await ec2.ec2Acquire(MACHINE, holder);
+    await restart();
+    const last = aws.state.instances.at(-1)!;
+    last.Tags.find((t) => t.Key === "clawbox-launched-at")!.Value = new Date(Date.now() - 9 * HOUR).toISOString();
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: true });
+    expect(stateOf(last.InstanceId)).toBe("terminated");
+  });
+
+  it("ends no instance whose work a close marked kept while its machine was being removed, until the owner discards that work", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    await restart();
+    aws.state.calls = [];
+    // The close cannot acquire a machine being removed: it keeps the work, in the removal's own sweep.
+    aws.state.hook = (op) => {
+      if (op !== "DescribeInstances") return;
+      aws.state.hook = null;
+      expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+    };
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "kept_work" });
+    // Kept before the removal's turn came: the same, and a discard of other work changes nothing.
+    expect(await ec2.ec2Forget(MACHINE, "0123456789abcdef")).toEqual({ ok: false, reason: "kept_work" });
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("running");
+    expect(await ec2.ec2Forget(MACHINE, ec2.ec2KeptDigest(MACHINE.id))).toEqual({ ok: true });
+    expect(stateOf(id)).toBe("terminated");
+  });
+
   it("terminates at its lifetime even while held", async () => {
     await ec2.ec2Acquire(MACHINE, "run-a");
     const id = aws.state.instances[0].InstanceId;
@@ -602,6 +942,66 @@ describe("warm instances, idle stop and lifetime", () => {
     await ec2.sweepEc2Machines();
     expect(stateOf("i-0aaaaaaaaaaaaaaa1")).toBe("terminated");
     expect(stateOf("i-0aaaaaaaaaaaaaaa2")).toBe("terminated");
+  });
+
+  it("ends no held instance, and none that keeps work, because the ledger with its host key is gone: stopped once let go", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    // The owner deletes a corrupt ledger: every instance is without a known host key.
+    fs.rmSync(path.join(root, "data", "coding-machines-ledger.json"));
+    await ec2.sweepEc2Machines();
+    expect(stateOf(id)).toBe("running");
+    expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+    await ec2.ec2Release(MACHINE, holder);
+    await ec2.sweepEc2Machines();
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("stopped");
+    // The work came back: ended like any other without a known host key.
+    ec2.ec2KeepWork(MACHINE.id, holder, false);
+    await ec2.sweepEc2Machines();
+    expect(stateOf(id)).toBe("terminated");
+  });
+
+  it("never ends an instance whose work a close marks kept while the sweep describes it again before the terminate", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const instance = aws.state.instances[0];
+    instance.Tags = instance.Tags.map((t) => (t.Key === "clawbox-launched-at" ? { ...t, Value: new Date(Date.now() - 9 * HOUR).toISOString() } : t));
+    aws.state.hook = (op, input) => {
+      if (op !== "DescribeInstances" || !input.InstanceIds) return;
+      aws.state.hook = null;
+      expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+    };
+    await ec2.sweepEc2Machines();
+    expect(aws.state.hook).toBeNull();
+    expect(ops("TerminateInstances")).toEqual([]);
+    await ec2.ec2Release(MACHINE, holder);
+    await ec2.sweepEc2Machines();
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(instance.InstanceId)).toBe("stopped");
+  });
+
+  it("goes on with the other instances when AWS refuses one its terminate or its stop", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    const first = aws.state.instances[0].InstanceId;
+    expect(ec2.ec2KeepWork(MACHINE.id, "run-a", true)).toBe(true);
+    await ec2.ec2Release(MACHINE, "run-a");
+    await ec2.ec2Acquire(MACHINE, "run-b");
+    const second = aws.state.instances[1].InstanceId;
+    await ec2.ec2Release(MACHINE, "run-b");
+    ec2.ec2KeepWork(MACHINE.id, "run-a", false);
+    // Protected in the AWS console, say.
+    aws.state.hook = (op, input) => {
+      if ((op === "StopInstances" || op === "TerminateInstances") && input.InstanceIds![0] === first) throw Object.assign(new Error("no"), { name: "OperationNotPermitted", $metadata: { httpStatusCode: 400 } });
+    };
+    await ec2.sweepEc2Machines(Date.now() + HOUR);
+    expect([stateOf(first), stateOf(second)]).toEqual(["running", "stopped"]);
+    await ec2.sweepEc2Machines(Date.now() + 9 * HOUR);
+    expect([stateOf(first), stateOf(second)]).toEqual(["running", "terminated"]);
+    // Still counted: it still costs.
+    expect([...budget.liveLedgerInstances(await budget.readCloudLedger()).keys()]).toEqual([first]);
+    expect(logs.some((l) => l.includes(`terminate of ${first} failed: OperationNotPermitted`))).toBe(true);
   });
 
   it("never takes the instance of a machine added while the sweep ran for an orphan", async () => {
@@ -668,6 +1068,7 @@ describe("warm instances, idle stop and lifetime", () => {
 
   it("refuses the removal while an instance is not confirmed ended, or the list was cut short", async () => {
     await ec2.ec2Acquire(MACHINE, "run-a");
+    await ec2.ec2Release(MACHINE, "run-a");
     const id = aws.state.instances[0].InstanceId;
     aws.state.hiddenFor[id] = 1;
     expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "aws_failed" });
@@ -892,6 +1293,9 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
     await ec2.ec2Release(MACHINE, holder);
     await restart();
+    // What a removal asks before it ends anything: this machine's instance keeps work, no other's.
+    expect(ec2.ec2KeepsWork(MACHINE.id)).toBe(true);
+    expect(ec2.ec2KeepsWork("m-other001")).toBe(false);
     instance.Tags = instance.Tags.map((t) => (t.Key === "clawbox-launched-at" ? { ...t, Value: new Date(Date.now() - 9 * HOUR).toISOString() } : t));
     aws.state.calls = [];
     await ec2.sweepEc2Machines();
@@ -902,9 +1306,41 @@ describe("warm instances, idle stop and lifetime", () => {
     expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
     expect(ops("StartInstances").map((c) => (c.input.InstanceIds as string[])[0])).toEqual([instance.InstanceId]);
     // Removed with its machine (coding-machines.ts calls this once the removal is written): nothing of it is kept for a later server.
-    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: true });
+    expect(await ec2.ec2Forget(MACHINE, ec2.ec2KeptDigest(MACHINE.id))).toEqual({ ok: true });
     ec2.ec2ForgetKept(MACHINE.id);
     expect(JSON.parse(fs.readFileSync(path.join(root, "data", ec2.KEPT_WORK_FILE_NAME), "utf8")).kept).toEqual([]);
+  });
+
+  it("keeps the instance a dead server left held when its holder could not be handed it again: stopped, never terminated, at its lifetime's end, and still kept after a second failed close", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const instance = aws.state.instances[0];
+    const id = instance.InstanceId;
+    await restart();
+    // The sweep stopped it for the cap, so the close's acquire is refused a start.
+    await budget.setCloudBudgetConfig({ capEur: 0 });
+    await ec2.sweepEc2Machines();
+    expect(stateOf(id)).toBe("stopped");
+    expect(await ec2.ec2Acquire(MACHINE, holder)).toEqual({ ok: false, reason: "budget_capped" });
+    // Only its holder's work is there to keep.
+    expect(ec2.ec2KeepWork(MACHINE.id, "run-b", true)).toBe(false);
+    expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+    expect(ec2.ec2LeftHeld(MACHINE.id)).toBe(false);
+    await budget.setCloudBudgetConfig({ capEur: 200 });
+    // Another task meanwhile gets a new instance, and the machine's hold with it; a second failed close keeps the first one's.
+    expect((await ec2.ec2Acquire(MACHINE, "run-b")).ok).toBe(true);
+    expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+    await ec2.ec2Release(MACHINE, "run-b");
+    await restart();
+    instance.Tags = instance.Tags.map((t) => (t.Key === "clawbox-launched-at" ? { ...t, Value: new Date(Date.now() - 9 * HOUR).toISOString() } : t));
+    aws.state.calls = [];
+    await ec2.sweepEc2Machines();
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("stopped");
+    // The later harvest is handed that same instance.
+    expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
+    expect(ops("StartInstances").map((c) => (c.input.InstanceIds as string[])[0])).toEqual([id]);
+    expect(ops("RunInstances")).toEqual([]);
   });
 
   it("never writes over a kept-work list it could not read, and terminates nothing at its lifetime's end meanwhile", async () => {
@@ -921,6 +1357,17 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(ops("TerminateInstances")).toEqual([]);
     expect(stateOf(instance.InstanceId)).toBe("stopped");
     expect(fs.readFileSync(file, "utf8")).toBe("{ not json");
+  });
+
+  it("hands no warm instance to another holder while the kept-work list cannot be read: it may keep someone's work", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    await ec2.ec2Release(MACHINE, "run-a");
+    fs.writeFileSync(path.join(root, "data", ec2.KEPT_WORK_FILE_NAME), "{ not json");
+    await restart();
+    aws.state.calls = [];
+    expect((await ec2.ec2Acquire(MACHINE, "run-b")).ok).toBe(true);
+    expect(ops("RunInstances")).toHaveLength(1);
+    expect(ops("TerminateInstances")).toEqual([]);
   });
 
   it.skipIf(process.getuid?.() === 0)("reads a kept-work list again at a sweep once it can be read, keeping the holds kept in memory meanwhile", async () => {
@@ -1000,6 +1447,143 @@ describe("warm instances, idle stop and lifetime", () => {
     await ec2.sweepEc2Machines();
     expect(ops("TerminateInstances")).toEqual([]);
     expect(stateOf(instance.InstanceId)).toBe("stopped");
+  });
+
+  /** Only the kept list cannot be written, the holds file next to it can. Answers what ends it. */
+  function keptListUnwritable(): () => void {
+    const file = path.join(root, "data", ec2.KEPT_WORK_FILE_NAME);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const rename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (to === file) throw Object.assign(new Error("EIO"), { code: "EIO" });
+      rename(from, to);
+    });
+    return () => {
+      spy.mockRestore();
+      warn.mockRestore();
+    };
+  }
+
+  it("keeps an instance whose kept work could not be written to its list, released and then restarted before any sweep: stopped, never terminated, at its lifetime's end", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const instance = aws.state.instances[0];
+    const id = instance.InstanceId;
+    const file = path.join(root, "data", ec2.KEPT_WORK_FILE_NAME);
+    const writable = keptListUnwritable();
+    try {
+      expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+      await ec2.ec2Release(MACHINE, holder);
+      // Nor does another task's acquire replace the hold that alone tells of it.
+      expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "busy" });
+      await restart();
+    } finally {
+      writable();
+    }
+    expect(fs.existsSync(file)).toBe(false);
+    // What a removal asks first, before anything else was read.
+    expect(ec2.ec2KeepsWork(MACHINE.id)).toBe(true);
+    instance.Tags = instance.Tags.map((t) => (t.Key === "clawbox-launched-at" ? { ...t, Value: new Date(Date.now() - 9 * HOUR).toISOString() } : t));
+    aws.state.calls = [];
+    await ec2.sweepEc2Machines();
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("stopped");
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).kept).toEqual([{ holder, machineId: MACHINE.id, instanceId: id }]);
+    // Harvested later: under the usual rules again, after another restart too.
+    expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
+    expect(ec2.ec2KeepWork(MACHINE.id, holder, false)).toBe(false);
+    await ec2.ec2Release(MACHINE, holder);
+    await restart();
+    expect(ec2.ec2KeepsWork(MACHINE.id)).toBe(false);
+    await ec2.sweepEc2Machines();
+    expect(stateOf(id)).toBe("terminated");
+  });
+
+  it("keeps the instance a dead server left held when its list cannot be written, through a restart before any sweep and a harvest that a server dies in", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    const holdRows = () => JSON.parse(fs.readFileSync(path.join(root, "data", "coding-machines-holds.json"), "utf8")).holds;
+    await ec2.ec2Acquire(MACHINE, holder);
+    const instance = aws.state.instances[0];
+    const id = instance.InstanceId;
+    await restart();
+    const writable = keptListUnwritable();
+    try {
+      // The close could not reach the machine again: this server never claimed it, so its release writes nothing.
+      expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+      await ec2.ec2Release(MACHINE, holder);
+      expect(holdRows()).toEqual([{ holder, machineId: MACHINE.id, instanceId: id, kept: true }]);
+      await restart();
+      expect(ec2.ec2KeepsWork(MACHINE.id)).toBe(true);
+      // Handed to its holder again, the hold goes on saying it until the list does.
+      expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
+      expect(holdRows()).toEqual([{ holder, machineId: MACHINE.id, instanceId: id, kept: true }]);
+      await restart();
+    } finally {
+      writable();
+    }
+    instance.Tags = instance.Tags.map((t) => (t.Key === "clawbox-launched-at" ? { ...t, Value: new Date(Date.now() - 9 * HOUR).toISOString() } : t));
+    aws.state.calls = [];
+    await ec2.sweepEc2Machines();
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("stopped");
+  });
+
+  it("stops saying on its hold that an instance keeps work once that work came back, before the release: a restart in between does not keep it again", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    const holdRows = () => JSON.parse(fs.readFileSync(path.join(root, "data", "coding-machines-holds.json"), "utf8")).holds;
+    await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    const writable = keptListUnwritable();
+    try {
+      expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+      expect(holdRows()).toEqual([{ holder, machineId: MACHINE.id, instanceId: id, kept: true }]);
+    } finally {
+      writable();
+    }
+    expect(ec2.ec2KeepWork(MACHINE.id, holder, false)).toBe(false);
+    // Still held, by the same instance, and nothing more.
+    expect(holdRows()).toEqual([{ holder, machineId: MACHINE.id, instanceId: id }]);
+    await restart();
+    expect(ec2.ec2KeepsWork(MACHINE.id)).toBe(false);
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(true);
+  });
+
+  it("names the kept work a discard is for: the same after a restart, another once more work is kept, or the list cannot be read", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    ec2.ec2KeepWork(MACHINE.id, holder, true);
+    await ec2.ec2Release(MACHINE, holder);
+    const asked = ec2.ec2KeptDigest(MACHINE.id);
+    await restart();
+    expect(ec2.ec2KeptDigest(MACHINE.id)).toBe(asked);
+    // Another task on the same machine, on an instance of its own, keeps work too.
+    const later = "coding-team:team-abcdefgh-t2-1";
+    expect((await ec2.ec2Acquire(MACHINE, later)).ok).toBe(true);
+    expect(ec2.ec2KeptDigest(MACHINE.id)).toBe(asked);
+    ec2.ec2KeepWork(MACHINE.id, later, true);
+    await ec2.ec2Release(MACHINE, later);
+    const both = ec2.ec2KeptDigest(MACHINE.id);
+    expect(both).not.toBe(asked);
+    fs.writeFileSync(path.join(root, "data", ec2.KEPT_WORK_FILE_NAME), "{ not json");
+    await restart();
+    expect(ec2.ec2KeptDigest(MACHINE.id)).not.toBe(both);
+  });
+
+  it("hands the machine to another task again once the kept list could be written", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    const writable = keptListUnwritable();
+    try {
+      expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+      await ec2.ec2Release(MACHINE, holder);
+    } finally {
+      writable();
+    }
+    // The acquire writes the list first: the kept instance stays its holder's, this task gets a new one.
+    expect((await ec2.ec2Acquire(MACHINE, "run-b")).ok).toBe(true);
+    expect(JSON.parse(fs.readFileSync(path.join(root, "data", ec2.KEPT_WORK_FILE_NAME), "utf8")).kept).toEqual([{ holder, machineId: MACHINE.id, instanceId: id }]);
+    expect(aws.state.instances).toHaveLength(2);
   });
 
   it.skipIf(process.getuid?.() === 0)("writes a kept-work list whose write failed again at the next sweep, so a restart still keeps the instance", async () => {

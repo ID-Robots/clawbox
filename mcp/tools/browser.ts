@@ -555,11 +555,16 @@ export function registerBrowserTools(reg: Registrar): void {
         );
       }
       // Close any stale session so "open the browser" always gives a live one.
-      if (sessionId) {
+      // A run's old page is closed only once the new one is open: it may be the last
+      // in the run's own browser, which ends with it, sign-ins and all.
+      const replaced = runContext() ? sessionId : null;
+      if (sessionId && !replaced) {
         await browserCall("close", { sessionId }).catch(() => { /* already gone */ });
         sessionId = null;
       }
-      const id = await ensureSession(url, true);
+      const id = replaced ? await launchSession(url, true) : await ensureSession(url, true);
+      // The same id again is the new page: a restarted server counts from the start.
+      if (replaced && replaced !== id) await browserCall("close", { sessionId: replaced }).catch(() => { /* already gone */ });
       const reply = await browserCall("screenshot", { sessionId: id, ...describeParam() });
       // Backend-neutral: `browserLine(reply)` on the next line is the one
       // place that says WHICH browser took the page, and a sentence here

@@ -833,6 +833,10 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
       const refused = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, defaultDirectory: path.join(home, ".ssh", "work") } }));
       expect(refused.status).toBe(400);
       expect((await refused.json()).kind).toBe("invalid");
+      // A name no folder can have (over 255 bytes): its mkdir would fail after the machine write.
+      const long = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, defaultDirectory: path.join(home, "Projects", "я".repeat(128)) } }));
+      expect(long.status).toBe(400);
+      expect((await long.json()).kind).toBe("invalid");
       expect(configSetMany).not.toHaveBeenCalled();
       expect(configSet).not.toHaveBeenCalled();
       expect(fs.existsSync(path.join(home, ".ssh", "work"))).toBe(false);
@@ -931,22 +935,42 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
     expect(config.coding_agent_role_placement).toEqual({ worker: "auto", reviewer: "build-pc" });
   });
 
-  it("journals who placed the roles: the owner, or a signed-in member who is not", async () => {
+  it("leaves the placement to the owner: a signed-in member's is 403 owner_only and nothing in the body is written; the owner's is journalled without the name", async () => {
     const ALICE = { username: "alice", createdAt: "2026-09-27T10:00:00.000Z", sv: "a1b2c3d4e5f60718" };
     vi.mocked(configGet).mockImplementation(async (key: string) =>
       key === "clawbox_users" ? [ALICE] : key === "coding_agent_machines_enabled" ? true : key === "clawai_plan_tier" ? "flash" : undefined);
     const memberCookie = `clawbox_session=${createSessionCookie(3600, SESSION_SECRET, 0, { u: ALICE.username, sv: ALICE.sv })}`;
+    for (const body of [{ rolePlacement: { worker: "auto" } }, { effort: "low", rolePlacement: { reviewer: "build-pc" } }]) {
+      const res = await POST(request({ cookie: memberCookie, body }));
+      expect(res.status, JSON.stringify(body)).toBe(403);
+      expect(await res.json()).toMatchObject({ kind: "owner_only" });
+    }
+    expect(configSetMany).not.toHaveBeenCalled();
+    expect(setEffort).not.toHaveBeenCalled();
     const said = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       expect((await POST(request({ cookie: ownerCookie(), body: { rolePlacement: { worker: "build-pc" } } }))).status).toBe(200);
-      expect(said.mock.calls.flat().join("\n")).toMatch(/run was changed by the owner/);
-      said.mockClear();
-      expect((await POST(request({ cookie: memberCookie, body: { rolePlacement: { worker: "auto" } } }))).status).toBe(200);
       const line = said.mock.calls.flat().join("\n");
-      expect(line).toMatch(/run was changed by a signed-in member who is not the owner/);
+      expect(line).toMatch(/run was changed by the owner/);
       expect(line).not.toMatch(/build-pc/);
     } finally {
       said.mockRestore();
+    }
+  });
+
+  it("says a list of machines it cannot read as that, never as an unknown name; local and auto are still saved", async () => {
+    const { listMachines } = await import("@/lib/coding-machines");
+    vi.mocked(listMachines).mockRejectedValue(new Error("unreadable"));
+    try {
+      const named = await POST(request({ cookie: ownerCookie(), body: { effort: "low", rolePlacement: { worker: "build-pc" } } }));
+      expect(named.status).toBe(409);
+      expect(await named.json()).toEqual({ kind: "not_ready", error: expect.stringMatching(/could not read its list of machines/) });
+      expect(setEffort).not.toHaveBeenCalled();
+      expect(configSetMany).not.toHaveBeenCalled();
+      expect((await POST(request({ cookie: ownerCookie(), body: { rolePlacement: { worker: "auto", reviewer: "local" } } }))).status).toBe(200);
+      expect(configSetMany).toHaveBeenCalledWith({ coding_agent_role_placement: { worker: "auto", reviewer: "local" } });
+    } finally {
+      vi.mocked(listMachines).mockResolvedValue([{ id: "m-build001", name: "build-pc" }] as never);
     }
   });
 

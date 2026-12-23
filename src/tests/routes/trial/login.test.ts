@@ -126,6 +126,39 @@ describe("GET /trial-login", () => {
     expect((await visit(`?t=${TOKEN}`)).headers.get("location")).toBe("/");
   });
 
+  it("is no sign-in once two-factor sign-in is on or unreadable (TASK-3114): /login, nothing spent", async () => {
+    const readFile = fsp.readFile;
+    for (const state of [JSON.stringify({ v: 1, secret: "MFRGGZDFMZTWQ2LKNNWG23TPOA", lastStep: 0, recovery: [] }), "{"]) {
+      vi.spyOn(fsp, "readFile").mockImplementation((async (p: Parameters<typeof readFile>[0], ...rest: unknown[]) =>
+        String(p).endsWith("/two-factor.json") ? state : (readFile as (...a: unknown[]) => Promise<unknown>)(p, ...rest)) as typeof readFile);
+      const res = await visit(`?t=${TOKEN}`);
+      expect(res.headers.get("location")).toBe("/login");
+      expect(res.headers.getSetCookie()).toEqual([]);
+      vi.mocked(fsp.readFile).mockRestore();
+    }
+    expect(store.get("trial_login_used_at")).toBeUndefined();
+    expect((await visit(`?t=${TOKEN}`)).headers.get("location")).toBe("/");
+  });
+
+  it("is no sign-in when two-factor sign-in is turned on while the link is being answered", async () => {
+    const readFile = fsp.readFile;
+    const config = await import("@/lib/config-store");
+    let on = false;
+    vi.spyOn(fsp, "readFile").mockImplementation((async (p: Parameters<typeof readFile>[0], ...rest: unknown[]) =>
+      on && String(p).endsWith("/two-factor.json") ? "{" : (readFile as (...a: unknown[]) => Promise<unknown>)(p, ...rest)) as typeof readFile);
+    // The turn-on lands just before the session generation is read.
+    vi.mocked(config.get).mockImplementation(async (key: string) => {
+      if (key === "session_generation") on = true;
+      return store.get(key);
+    });
+    const res = await visit(`?t=${TOKEN}`);
+    vi.mocked(config.get).mockImplementation(async (key: string) => store.get(key));
+    expect(on).toBe(true);
+    expect(res.headers.get("location")).toBe("/login");
+    expect(res.headers.getSetCookie()).toEqual([]);
+    expect(store.get("trial_login_used_at")).toBeUndefined();
+  });
+
   it("spends nothing when the session cannot be minted", async () => {
     // No SESSION_SECRET and a data directory that cannot be created: no secret.
     delete process.env.SESSION_SECRET;

@@ -159,12 +159,12 @@ export function useClawaiDeviceLogin(options: ClawaiDeviceLoginOptions): ClawaiD
       setVerificationUrl(null);
       cbRef.current.onError(message);
     };
-    const again = () => {
+    const again = (waitSeconds = interval) => {
       if (Date.now() >= pollDeadlineRef.current) {
         fail(POLL_TIMED_OUT);
         return;
       }
-      pollTimerRef.current = setTimeout(() => { void tick(interval); }, Math.max(interval, 1) * 1000);
+      pollTimerRef.current = setTimeout(() => { void tick(interval); }, Math.max(waitSeconds, 1) * 1000);
     };
     try {
       const { response, data } = await settleWithin((async () => {
@@ -196,7 +196,11 @@ export function useClawaiDeviceLogin(options: ClawaiDeviceLoginOptions): ClawaiD
           cbRef.current.onBusyChange?.(false);
           cbRef.current.onConfiguring?.(typeof data.taskId === "string" && data.taskId ? data.taskId : undefined);
         }
-        again();
+        // The portal's interval paces the ticks that ask the PORTAL; once the
+        // box is finishing the save a tick only reads its own session file, so
+        // it is asked every second and the wizard moves on when the save ends,
+        // not up to an interval later (TASK-3710).
+        again(1);
         return;
       }
       if (data.status === "error" || (!response.ok && response.status === 410)) {

@@ -5608,6 +5608,22 @@ describe("placement of a team's runs", () => {
     expect(done.runs.filter((r) => r.taskId === "t2").map((r) => r.machine)).toEqual(["build-pc", "build-pc"]);
   });
 
+  it("does not use a planner's pin on a team a coding run asked for: the owner's setting alone decides", async () => {
+    runner.getRolePlacement.mockResolvedValue({ worker: "local", reviewer: "local" });
+    machineStore.machineViews.mockResolvedValue([view({ id: "m-build001", name: "build-pc" })]);
+    const pinned = JSON.stringify([
+      { task_description: "Scaffold index.html", files_hint: ["index.html"], machine: "build-pc" },
+      { task_description: "Wire app.js", depends_on: ["t1"], files_hint: ["app.js"] },
+    ]);
+    outcomes = [{ summary: pinned }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];
+    const board = await team.startTeam({ goal: "Build it on build-pc", directory: "site", source: "agent", ownerPlacement: true });
+    const done = await finished(board.id);
+    expect(done.tasks[0].machine).toBe("build-pc");
+    expect(machinesOf("worker")).toEqual([null, null]);
+    expect(machinesOf("reviewer")).toEqual([null, null]);
+    expect(done.status).toBe("done");
+  });
+
   it("keeps the team's own machines on its board, over the owner's setting, and refuses a name the box has no machine of", async () => {
     machineStore.listMachines.mockResolvedValue([view({ id: "m-build001", name: "build-pc" })]);
     machineStore.machineViews.mockResolvedValue([view({ id: "m-build001", name: "build-pc", busy: true })]);

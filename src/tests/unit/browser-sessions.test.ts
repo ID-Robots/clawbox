@@ -14,6 +14,7 @@ import {
   closeSessionsForRun,
   getSession,
   openSession,
+  runWindowPages,
   SESSION_TIMEOUT_MS,
   sessionCount,
   sweepIdle,
@@ -108,6 +109,20 @@ describe("browser sessions", () => {
     expect(getSession(headless)?.browser).toBe("headless");
   });
 
+  it("names only the pages of runs' own visible browsers, and looking keeps none of them alive", () => {
+    const visible = page();
+    const id = openSession(visible, "run-abc12345", "desktop", "run-abc12345", true);
+    openSession(page(), "run-abc12345", "headless", "run-abc12345", true);
+    openSession(page(), "run-abc12345", "desktop", "run-abc12345", false);
+    openSession(page(), null, "desktop", null, true);
+    const before = getSession(id)!.lastActivity;
+    vi.spyOn(Date, "now").mockReturnValue(before + 60_000);
+    const listed = runWindowPages();
+    vi.mocked(Date.now).mockRestore();
+    expect(listed).toEqual([{ id, runId: "run-abc12345", page: visible }]);
+    expect(getSession(id)!.lastActivity).toBe(before);
+  });
+
   it("hands out an id per page and takes it back on close", async () => {
     const first = openSession(page(), null, "desktop");
     const second = openSession(page(), null, "desktop");
@@ -117,5 +132,42 @@ describe("browser sessions", () => {
     expect(await closeSession(first)).toBe(false);
     expect(getSession(first)).toBeNull();
     expect(sessionCount()).toBe(1);
+  });
+});
+
+describe("run browser profile folders", () => {
+  it("keeps a folder it could not remove on the list the server's exit clears", async () => {
+    const fs = await import("fs");
+    const { makeRunBrowserProfileDir, removeRunBrowserProfileDir } = await import("@/lib/browser-sessions");
+    const live = (globalThis as { __clawboxRunBrowserProfiles?: Set<string> }).__clawboxRunBrowserProfiles!;
+    const dir = await makeRunBrowserProfileDir();
+    const rm = vi.spyOn(fs.promises, "rm").mockRejectedValueOnce(new Error("EBUSY"));
+    vi.spyOn(console, "warn").mockImplementationOnce(() => {});
+    try {
+      await removeRunBrowserProfileDir(dir);
+      expect(live.has(dir)).toBe(true);
+    } finally {
+      rm.mockRestore();
+      await removeRunBrowserProfileDir(dir);
+    }
+    expect(live.has(dir)).toBe(false);
+    expect(fs.existsSync(dir)).toBe(false);
+  });
+
+  it("removes the folders a dead server left and keeps a live server's", async () => {
+    const fs = await import("fs");
+    const os = await import("os");
+    const path = await import("path");
+    const { sweepStaleRunBrowserProfiles } = await import("@/lib/browser-sessions");
+    const dead = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-run-browser-2147483646-"));
+    const live = fs.mkdtempSync(path.join(os.tmpdir(), `clawbox-run-browser-${process.pid}-`));
+    try {
+      expect(sweepStaleRunBrowserProfiles()).toBeGreaterThanOrEqual(1);
+      expect(fs.existsSync(dead)).toBe(false);
+      expect(fs.existsSync(live)).toBe(true);
+    } finally {
+      fs.rmSync(dead, { recursive: true, force: true });
+      fs.rmSync(live, { recursive: true, force: true });
+    }
   });
 });

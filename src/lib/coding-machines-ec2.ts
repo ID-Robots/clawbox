@@ -101,6 +101,8 @@ export const EC2_REFUSALS = [
   "ledger_unwritable",
   // Held for another holder: coding-machines.ts says the same for its claims.
   "busy",
+  // Its instance keeps work not brought back that the owner did not discard (ec2Forget).
+  "kept_work",
 ] as const;
 export type Ec2Reason = (typeof EC2_REFUSALS)[number];
 
@@ -148,6 +150,12 @@ interface Ec2State {
   keptCleared: Set<string>;
   /** The last write of KEPT_PATH failed: written again by every sweep until it is (sweepEc2Machines), so a restart finds what memory holds. */
   keptUnsaved: boolean;
+  /** machine id → who holds which instance, as last written to HOLDS_PATH (this server's, and one a server that died left); read once (holds). */
+  holds: Map<string, Hold> | null;
+  /** HOLDS_PATH is there but could not be read: read again at each look, never written over, and a machine nothing is known of counts as held (unknownHold). */
+  holdsUnreadable: boolean;
+  /** Machines whose hold ended while HOLDS_PATH could not be read: the file's rows for them are not brought back. */
+  holdsCleared: Set<string>;
 }
 
 const st = processStore<Ec2State>("coding-machines-ec2", () => ({
@@ -162,6 +170,9 @@ const st = processStore<Ec2State>("coding-machines-ec2", () => ({
   keptUnreadable: false,
   keptCleared: new Set(),
   keptUnsaved: false,
+  holds: null,
+  holdsUnreadable: false,
+  holdsCleared: new Set(),
 }));
 
 /**
@@ -180,6 +191,8 @@ function keptWork(): Map<string, { machineId: string; instanceId: string }> {
   if (st.keptRead) return st.kept;
   st.keptRead = true;
   readKeptWork();
+  // With what only a hold tells of (Hold.kept).
+  holds();
   return st.kept;
 }
 
@@ -240,6 +253,108 @@ function forgetKept(match: (k: { machineId: string; instanceId: string }, holder
     changed = true;
   }
   if (changed) saveKeptWork();
+}
+
+/** Who holds which instance, written at each acquire and release: a restart does not end a run (it is reattached), so what `st.held` forgets is not lost with it. */
+const HOLDS_PATH = path.join(DATA_DIR, "coding-machines-holds.json");
+/** `kept`: KEPT_PATH cannot say that the instance keeps this holder's work (setHold, ec2Release): this row says it. */
+type Hold = { holder: string; instanceId: string; kept?: true };
+
+function holds(): Map<string, Hold> {
+  if (st.holds && !st.holdsUnreadable) return st.holds;
+  const again = st.holdsUnreadable;
+  const all = (st.holds ??= new Map());
+  try {
+    const raw = JSON.parse(fs.readFileSync(HOLDS_PATH, "utf8")) as { holds?: unknown };
+    for (const row of Array.isArray(raw.holds) ? (raw.holds as Record<string, unknown>[]) : []) {
+      const { holder, machineId, instanceId } = row;
+      if (typeof holder === "string" && HOLDER_TEXT_RE.test(holder) && typeof machineId === "string" && MACHINE_ID_RE.test(machineId) && typeof instanceId === "string" && INSTANCE_ID_RE.test(instanceId)) {
+        // What this server wrote meanwhile is newer than the file.
+        if (all.has(machineId) || st.holdsCleared.has(machineId)) continue;
+        all.set(machineId, { holder, instanceId, ...(row.kept === true ? { kept: true as const } : {}) });
+        if (row.kept === true && !st.kept.has(holder)) {
+          st.kept.set(holder, { machineId, instanceId });
+          st.keptUnsaved = true;
+        }
+      }
+    }
+    st.holdsUnreadable = false;
+  } catch (err) {
+    // Only a file that is not there is an empty one.
+    st.holdsUnreadable = (err as NodeJS.ErrnoException)?.code !== "ENOENT";
+    if (st.holdsUnreadable && !again) console.warn(`[coding-machines] ${HOLDS_PATH} could not be read: who holds an EC2 instance is not known, so none is handed out until it can be, or its instances have ended`);
+  }
+  if (again && !st.holdsUnreadable) {
+    st.holdsCleared.clear();
+    writeHolds(all);
+  }
+  return all;
+}
+
+/** Whether a hold on the machine may stand in a holds file that cannot be read. */
+const unknownHold = (machineId: string): boolean => !holds().has(machineId) && st.holdsUnreadable && !st.holdsCleared.has(machineId);
+
+/** The hold on a machine a server that died left — this server holds nothing there. */
+const leftHold = (machineId: string) => (st.held.has(machineId) ? undefined : holds().get(machineId));
+
+/** A machine's hold is `hold` (null: none), written back (0600, temp file + rename): logged, never thrown. */
+function setHold(machineId: string, hold: Hold | null): void {
+  const all = holds();
+  if (!hold && st.holdsUnreadable) st.holdsCleared.add(machineId);
+  // While the kept list does not have it on disk, every write of the hold says that it keeps work.
+  const unlisted = hold !== null && (st.keptUnsaved || st.keptUnreadable) && st.kept.get(hold.holder)?.instanceId === hold.instanceId;
+  if (hold) all.set(machineId, unlisted ? { ...hold, kept: true } : hold);
+  else if (!all.delete(machineId)) return;
+  // What could not be read is never written over: its rows would be lost.
+  if (!st.holdsUnreadable) writeHolds(all);
+}
+
+function writeHolds(all: ReadonlyMap<string, Hold>): void {
+  const tmp = untraced(`${HOLDS_PATH}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`);
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const rows = [...all].map(([machineId, h]) => ({ holder: h.holder, machineId, instanceId: h.instanceId, ...(h.kept ? { kept: true } : {}) }));
+    fs.writeFileSync(tmp, `${JSON.stringify({ version: 1, holds: rows }, null, 2)}\n`, { mode: 0o600 });
+    fs.renameSync(tmp, HOLDS_PATH);
+  } catch {
+    fs.rmSync(tmp, { force: true });
+    console.warn("[coding-machines] the EC2 holds could not be written: a restart would not know who holds an instance");
+  }
+}
+
+/** A hold is over (released, its instance ended, its machine removed): forgotten in memory and on disk. */
+function dropHold(machineId: string): void {
+  st.held.delete(machineId);
+  setHold(machineId, null);
+}
+
+/** Whether a run placed on the machine is live or paused; true when that cannot be read (coding-agent.ts imports this module, so it is loaded here). */
+export async function runOnMachine(machineId: string): Promise<boolean> {
+  try {
+    return (await import("@/lib/coding-agent")).liveRunMachineIds().has(machineId);
+  } catch {
+    return true;
+  }
+}
+
+/** Whether a server that died left the machine held, or may have (unknownHold): that holder's work may be only on its instance (one marked kept is protected by that). Ends with its release, or its instance. */
+export function ec2LeftHeld(machineId: string): boolean {
+  if (unknownHold(machineId)) return true;
+  const left = leftHold(machineId);
+  return left !== undefined && !isKept(left.instanceId);
+}
+
+/** Whether the work an instance keeps is on disk only as its machine's hold: the kept list could not be written (tried once more here), or cannot be read. */
+function keptOnlyByHold(machineId: string): boolean {
+  const hold = holds().get(machineId);
+  if (!hold || !isKept(hold.instanceId)) return false;
+  if (st.keptUnsaved) saveKeptWork();
+  return st.keptUnsaved || st.keptUnreadable;
+}
+
+/** Whether an instance is held or kept for this holder (by this server or one that died): a later acquire hands it that one, never another. */
+export function ec2Holds(machineId: string, holder: string): boolean {
+  return holds().get(machineId)?.holder === holder || keptWork().get(holder)?.machineId === machineId;
 }
 
 /** One AWS conversation per machine at a time: a sweep never stops what an acquire is starting. */
@@ -479,6 +594,32 @@ async function mutate(
   const Command = action === "start" ? s.sdk.StartInstancesCommand : action === "stop" ? s.sdk.StopInstancesCommand : s.sdk.TerminateInstancesCommand;
   await send(s, new Command({ InstanceIds: [instanceId] }));
   return true;
+}
+
+/**
+ * Terminate an instance that keeps no work: `kept` when it does, or may, asked
+ * after the describe too, right before the call — a close can mark it kept
+ * during that wait (ec2KeepWork does not take the machine's turn).
+ */
+async function endUnkept(s: Session, id: string, machineId: string): Promise<"ended" | "kept" | "skipped"> {
+  try {
+    return (await mutate(s, "terminate", id, machineId, async () => (mayKeep(id) ? "kept_work" : null))) ? "ended" : "skipped";
+  } catch (err) {
+    if (err instanceof Ec2Failure && err.reason === "kept_work") return "kept";
+    throw err;
+  }
+}
+
+/** One instance's stop or terminate in a sweep: AWS's no to it is logged and answers `refused`, so the other instances still get theirs. Keys AWS refuses, or no AWS at all, end the sweep. */
+async function onItsOwn<T>(id: string, action: "stop" | "terminate", work: Promise<T>, refused: T): Promise<T> {
+  try {
+    return await work;
+  } catch (err) {
+    const failure = classify(err);
+    if (failure.reason === "aws_auth" || failure.reason === "aws_unreachable") throw failure;
+    console.warn(`[coding-machines] EC2 ${action} of ${id} failed: ${failure.awsName}`);
+    return refused;
+  }
 }
 
 // ── keys ───────────────────────────────────────────────────────────────────
@@ -775,8 +916,8 @@ async function endedByName(s: Session, id: string, entries: readonly CloudLedger
 
 /**
  * Bring ONE machine's instances in line with its rules, from what AWS says now:
- * terminated past their lifetime (stopped instead while one keeps work not
- * brought back) or with no pinned host key, stopped when idle (or at once
+ * terminated past their lifetime or with no pinned host key (stopped instead
+ * while one keeps work not brought back), stopped when idle (or at once
  * while the cloud budget is capped) — never one a holder has.
  * `known` names every machine on the box: an instance of a machine that is not
  * among them is an orphan and is terminated (null: an acquire, which judges its
@@ -789,6 +930,9 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
   const entries = await readLedgerOrNull();
   const capped = (await cloudBudgetStatus(now)).level === "capped";
   const held = st.held.get(machine.id);
+  // Asked BEFORE `hold` is read: a file that can be read again between the two is then a loaded hold, never neither.
+  const holdUnknown = unknownHold(machine.id);
+  const hold = held ?? holds().get(machine.id);
   const left: Instance[] = [];
   const seen = new Set<string>();
   // The machines on the box as they are AFTER the list above: one added since
@@ -808,29 +952,33 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
       if (owner !== undefined && (await stillRegistered(owner))) continue;
       // This box's tag, a machine the box no longer has: nothing else would ever end it.
       // Its count closes on evidence only: AWS says it is gone, or took the terminate.
-      const ended = isGone(instance) || (await mutate(s, "terminate", id, null));
+      const ended = isGone(instance) || (await onItsOwn(id, "terminate", mutate(s, "terminate", id, null), false));
       if (ended && !isGone(instance)) console.info(`[coding-machines] terminated ${id}: its machine was removed`);
       if (ended) await noted(ledgerTerminated([id], Date.now()));
       continue;
     }
     if (isGone(instance)) {
       // Gone (the owner's own terminate, say): no holder has it, and the work it kept is gone with it.
-      if (held?.instanceId === id) st.held.delete(machine.id);
+      if (hold?.instanceId === id) dropHold(machine.id);
       await noted(ledgerTerminated([id], Date.now()));
       forgetKept((k) => k.instanceId === id);
       continue;
     }
     const expired = !Number.isFinite(launchedAtOf(instance)) || now >= expiresAt(instance, machine);
-    const unpinned = entries !== null && !ledgerHostKey(entries, id);
-    // Its disk keeps work that was not brought back (ec2KeepWork): past its lifetime it is STOPPED below, never terminated.
-    const keeping = expired && !unpinned && mayKeep(id);
+    // Not while it is held: a ledger lost under a live run ends nothing of that run.
+    const unpinned = entries !== null && !ledgerHostKey(entries, id) && hold?.instanceId !== id;
+    const over = expired ? "its lifetime is over" : "its host key is not known";
+    // Its disk keeps work that was not brought back (ec2KeepWork): it is STOPPED below, never terminated.
+    let keeping = (expired || unpinned) && mayKeep(id);
     if ((expired || unpinned) && !keeping) {
-      if (await mutate(s, "terminate", id, machine.id)) {
-        console.info(`[coding-machines] terminated ${id}: ${expired ? "its lifetime is over" : "its host key is not known"}`);
+      const end = await onItsOwn(id, "terminate", endUnkept(s, id, machine.id), "skipped");
+      if (end === "ended") {
+        console.info(`[coding-machines] terminated ${id}: ${over}`);
         await noted(ledgerTerminated([id], Date.now()));
-        if (held?.instanceId === id) st.held.delete(machine.id);
+        if (hold?.instanceId === id) dropHold(machine.id);
       }
-      continue;
+      if (end !== "kept") continue;
+      keeping = true;
     }
     const state = stateOf(instance);
     if (state === "running" || state === "pending") {
@@ -853,10 +1001,12 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
           done();
         }
       }
-      if (stopIdle && held?.instanceId !== id) {
+      // A hold a server that died left — or may have, on any of them — stands while a run on the machine is live or paused: it was reattached.
+      const inUse = held?.instanceId === id || (stopIdle && (hold?.instanceId === id || holdUnknown || unknownHold(machine.id)) && (await runOnMachine(machine.id)));
+      if (stopIdle && !inUse) {
         if (uncounted || capped || keeping || now - idleSince >= machine.idleMinutes * MINUTE_MS) {
-          if (await mutate(s, "stop", id, machine.id)) {
-            console.info(`[coding-machines] stopped ${id}: ${uncounted ? "it is not counted" : capped ? "the cloud budget is capped" : keeping ? "its lifetime is over, kept: work not brought back" : "idle"}`);
+          if (await onItsOwn(id, "stop", mutate(s, "stop", id, machine.id), false)) {
+            console.info(`[coding-machines] stopped ${id}: ${uncounted ? "it is not counted" : capped ? "the cloud budget is capped" : keeping ? `${over}, kept: work not brought back` : "idle"}`);
             await noted(ledgerStopped(id, Date.now()));
             instance.State = { ...instance.State, Name: "stopping" };
             uncounted = false;
@@ -883,6 +1033,12 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
     for (const id of new Set([...missing, ...keptMissing])) if (await endedByName(s, id, entries ?? [], now)) gone.add(id);
     if (entries) await noted(ledgerTerminated(missing.filter((id) => gone.has(id)), Date.now()));
     forgetKept((k) => k.machineId === machine.id && gone.has(k.instanceId));
+    if (hold && gone.has(hold.instanceId)) dropHold(machine.id);
+    // The holds file cannot be read, and the machine has no instance left: whatever hold it names is over.
+    if (!left.length && unknownHold(machine.id)) {
+      const counted = await readLedgerOrNull();
+      if (counted && ![...liveLedgerInstances(counted)].some(([, owner]) => owner === machine.id)) dropHold(machine.id);
+    }
   }
   return left;
 }
@@ -1002,8 +1158,8 @@ async function bringUp(s: Session, machine: Ec2Machine, instanceId: string, host
   const target = running ? targetOf(machine, running, hostKey) : null;
   const failure: Ec2Reason | null = thrown ?? (target ? await waitForSsh(target) : "boot_timeout");
   if (failure === null && target) return { ok: true, target };
-  // One that keeps work not brought back (ec2KeepWork) is stopped instead: its disk holds that work.
-  const keep = mayKeep(instanceId);
+  // One that keeps work not brought back (ec2KeepWork), or is held already, is stopped instead: its disk holds that work.
+  const keep = mayKeep(instanceId) || holds().get(machine.id)?.instanceId === instanceId;
   if (await mutate(s, keep ? "stop" : "terminate", instanceId, machine.id).catch(() => false)) {
     await noted(keep ? ledgerStopped(instanceId, Date.now()) : ledgerTerminated([instanceId], Date.now()));
   }
@@ -1083,25 +1239,36 @@ async function launch(s: Session, machine: Ec2Machine): Promise<{ ok: true; targ
 
 const REUSE_ORDER: Record<string, number> = { running: 0, pending: 1, stopped: 2, stopping: 3 };
 
-async function acquireNow(machine: Ec2Machine, holder: string): Promise<{ ok: true; target: SshTarget } | Ec2Refusal> {
+async function acquireNow(machine: Ec2Machine, holder: string, heldOnly: boolean): Promise<{ ok: true; target: SshTarget } | Ec2Refusal> {
   // Held for another holder (its release not through yet): never handed to this one too.
   const held = st.held.get(machine.id);
   if (held && held.holder !== holder) return refuse("busy");
+  // Read before the sweep below, which forgets a hold whose instance is gone: then nothing is handed, never a new one.
+  const left = leftHold(machine.id);
+  // Held by this server for this same holder: an acquire of its own just before this one, on the same instance.
+  const own = held?.instanceId ?? (left?.holder === holder ? left.instanceId : null);
   const now = Date.now();
-  if ((await cloudBudgetStatus(now)).level === "capped") return refuse("budget_capped");
+  // A capped budget refuses every acquire but this one: its run's work comes home from an instance that is already counted (a start is still refused).
+  if (!own && (await cloudBudgetStatus(now)).level === "capped") return refuse("budget_capped");
   const opened = await openSession(machine);
   if (!opened.ok) return opened;
   const s = opened.session;
   try {
     const instances = await reconcile(s, machine, now, null);
+    // Asked after the sweep, which forgets a hold whose instance has ended.
+    // Nor is a hold replaced that alone tells a restart of the work its instance keeps.
+    if (!own && (ec2LeftHeld(machine.id) || keptOnlyByHold(machine.id))) return refuse("busy");
     const entries = (await readLedgerOrNull()) ?? [];
     // The instance that keeps this holder's work not brought back (ec2KeepWork): the only one it is handed, whatever its life left.
+    // Likewise the one a server that died left this holder holding: a new instance would not have its run's work.
     const kept = keptWork().get(holder);
-    const mine = kept?.machineId === machine.id ? kept.instanceId : null;
+    const mine = kept?.machineId === machine.id ? kept.instanceId : own;
+    // Asked for the instance it holds or keeps, and a sweep before this forgot it (it ended): never another one, nor a launch.
+    if (heldOnly && mine === null) return refuse("aws_failed");
     // coding-machines.ts lets one holder at a time ask: any instance of the machine is free for this one —
     // but one that keeps another holder's work not brought back, which stays that holder's for its harvest.
     const usable = instances
-      .filter((i) => ledgerHostKey(entries, i.InstanceId!) !== null && REUSE_ORDER[stateOf(i)] !== undefined && (mine === null ? !isKept(i.InstanceId!) : i.InstanceId === mine))
+      .filter((i) => ledgerHostKey(entries, i.InstanceId!) !== null && REUSE_ORDER[stateOf(i)] !== undefined && (mine === null ? !mayKeep(i.InstanceId!) : i.InstanceId === mine))
       .sort((a, b) => REUSE_ORDER[stateOf(a)] - REUSE_ORDER[stateOf(b)]);
     let chosen: { target: SshTarget; instanceId: string } | null = null;
     for (const instance of usable) {
@@ -1109,7 +1276,7 @@ async function acquireNow(machine: Ec2Machine, holder: string): Promise<{ ok: tr
       const hostKey = ledgerHostKey(entries, id)!;
       if (id !== mine && expiresAt(instance, machine) - now < minLifeMs(machine)) {
         // Too close to its end to take a task, and nothing else will use it (one that keeps work is left for that work).
-        if (!mayKeep(id) && (await mutate(s, "terminate", id, machine.id))) await noted(ledgerTerminated([id], Date.now()));
+        if (!mayKeep(id) && (await endUnkept(s, id, machine.id)) === "ended") await noted(ledgerTerminated([id], Date.now()));
         continue;
       }
       // A warm instance that does not come up is terminated by bringUp; the next one, or a launch, follows.
@@ -1146,10 +1313,10 @@ async function acquireNow(machine: Ec2Machine, holder: string): Promise<{ ok: tr
       if (!up.ok) continue;
       // The cap may have been reached while it came up: no new holder then (it
       // stays running, for the sweep's stop) — asked once more before it is handed out.
-      if ((await cloudBudgetStatus(Date.now())).level === "capped") return refuse("budget_capped");
+      if (id !== own && (await cloudBudgetStatus(Date.now())).level === "capped") return refuse("budget_capped");
       if (id !== mine && expiresAt(instance, machine) - Date.now() < minLifeMs(machine)) {
         // The wait for it used up its life: ended, never handed out short (one that keeps work is left to the sweep, which stops it).
-        if (!mayKeep(id) && (await mutate(s, "terminate", id, machine.id).catch(() => false))) await noted(ledgerTerminated([id], Date.now()));
+        if (!mayKeep(id) && (await endUnkept(s, id, machine.id).catch(() => null)) === "ended") await noted(ledgerTerminated([id], Date.now()));
         continue;
       }
       chosen = { target: up.target, instanceId: id };
@@ -1165,6 +1332,7 @@ async function acquireNow(machine: Ec2Machine, holder: string): Promise<{ ok: tr
       chosen = { target: launched.target, instanceId: launched.instanceId };
     }
     st.held.set(machine.id, { holder, instanceId: chosen.instanceId });
+    setHold(machine.id, { holder, instanceId: chosen.instanceId });
     disarmIdleStop(machine.id);
     await noted(ledgerFreed(chosen.instanceId, null));
     return { ok: true, target: chosen.target };
@@ -1182,9 +1350,10 @@ async function acquireNow(machine: Ec2Machine, holder: string): Promise<{ ok: tr
  * Hand `holder` a running instance of this machine: a warm one (started again
  * when stopped), else a new one — the first of its instance types that
  * launches. Refused `budget_capped` while the cloud budget is capped.
+ * `heldOnly`: the instance held or kept for this holder, or nothing.
  */
-export async function ec2Acquire(machine: Ec2Machine, holder: string): Promise<{ ok: true; target: SshTarget } | Ec2Refusal> {
-  return onMachine(machine.id, () => acquireNow(machine, holder));
+export async function ec2Acquire(machine: Ec2Machine, holder: string, heldOnly = false): Promise<{ ok: true; target: SshTarget } | Ec2Refusal> {
+  return onMachine(machine.id, () => acquireNow(machine, holder, heldOnly));
 }
 
 /**
@@ -1196,7 +1365,13 @@ export async function ec2Release(machine: Ec2Machine, holder: string): Promise<{
   return onMachine(machine.id, async () => {
     const held = st.held.get(machine.id);
     if (!held || held.holder !== holder) return { ok: true as const };
-    st.held.delete(machine.id);
+    if (keptOnlyByHold(machine.id)) {
+      // Let go here, but its hold stays on disk and says that it keeps work: a restart keeps it by that.
+      st.held.delete(machine.id);
+      setHold(machine.id, { ...held, kept: true });
+    } else {
+      dropHold(machine.id);
+    }
     const now = Date.now();
     await noted(ledgerFreed(held.instanceId, now, now));
     if ((await cloudBudgetStatus(now)).level === "capped") {
@@ -1227,7 +1402,7 @@ export async function ec2Release(machine: Ec2Machine, holder: string): Promise<{
 /**
  * A workspace's work could not be brought back (coding-machines-remote.ts
  * closeCheckout), before its holder releases the machine: `keep` marks the
- * instance it holds — past its lifetime the sweep STOPS it instead of
+ * instance it holds, or held when a server died — past its lifetime the sweep STOPS it instead of
  * terminating it (its disk, still counted, keeps the work), and `holder` is
  * handed that instance again, or nothing, for a later harvest. Removing the
  * machine, or the owner terminating it, still ends it. `keep` false: the work
@@ -1235,34 +1410,63 @@ export async function ec2Release(machine: Ec2Machine, holder: string): Promise<{
  * (KEPT_PATH) before the release, so a restart keeps it.
  * Answers whether an EC2 instance now keeps the work.
  */
-/** A removed machine's kept work, forgotten — once its removal is done (coding-machines.ts removeMachine). */
+/** Whether an instance of this machine keeps work not brought back, or may (the kept list cannot be read): removing the machine ends it. */
+export function ec2KeepsWork(machineId: string): boolean {
+  return [...keptWork().values()].some((k) => k.machineId === machineId) || st.keptUnreadable;
+}
+
+/** Names exactly what ec2KeepsWork, or a hold a dead server left, is true for now: the owner's discard is good for the work it was asked about, never for work kept since. */
+export function ec2KeptDigest(machineId: string): string {
+  const rows = [...keptWork()].filter(([, k]) => k.machineId === machineId).map(([holder, k]) => [holder, k.instanceId]).sort();
+  const left = ec2LeftHeld(machineId) ? (leftHold(machineId) ?? "unknown") : null;
+  return crypto.createHash("sha256").update(JSON.stringify([rows, st.keptUnreadable, left])).digest("hex").slice(0, 16);
+}
+
+/** A removed machine's kept work and hold, forgotten — once its removal is done (coding-machines.ts removeMachine). */
 export function ec2ForgetKept(machineId: string): void {
   forgetKept((k) => k.machineId === machineId);
+  setHold(machineId, null);
 }
 
 export function ec2KeepWork(machineId: string, holder: string, keep: boolean): boolean {
-  const held = st.held.get(machineId);
+  // Held by this server, or by one that died (a close that could not acquire it again); else what it keeps already.
+  const held = st.held.get(machineId) ?? holds().get(machineId);
   const kept = keptWork();
-  if (!keep || !held || held.holder !== holder) {
+  const already = kept.get(holder);
+  const instanceId = held?.holder === holder ? held.instanceId : already?.machineId === machineId ? already.instanceId : null;
+  if (!keep || !instanceId) {
     // Cleared while the list cannot be read: its row there must not come back once it can.
     if (st.keptUnreadable) st.keptCleared.add(holder);
     if (kept.delete(holder)) saveKeptWork();
+    // The hold this server still has says it no longer either: a restart before its release would bring the row back.
+    const active = st.held.get(machineId);
+    if (active?.holder === holder && holds().get(machineId)?.kept) setHold(machineId, active);
+    // Nor does a hold that said it for the list (ec2Release) bring it back.
+    const left = leftHold(machineId);
+    if (left?.kept && left.holder === holder) dropHold(machineId);
     return false;
   }
   // On disk before the holder lets the instance go: a restart keeps it kept.
-  kept.set(holder, { machineId, instanceId: held.instanceId });
+  kept.set(holder, { machineId, instanceId });
   saveKeptWork();
-  console.warn(`[coding-machines] ${held.instanceId} is kept: work not brought back`);
+  // Not on disk there: its hold says it now — a release by a server that never claimed it (the claim died with another one) writes none.
+  if (held?.holder === holder && (st.keptUnsaved || st.keptUnreadable)) setHold(machineId, { holder, instanceId });
+  console.warn(`[coding-machines] ${instanceId} is kept: work not brought back`);
   return true;
 }
 
 /**
  * Terminate every instance of a machine that is being removed. Its AWS keys
  * leave with it, so this is the last chance; refused (and the removal with it)
- * when AWS could not be asked.
+ * when AWS could not be asked, or while a hold a dead server left stands (`busy`).
+ * `discardKept`: the kept work the owner discarded (ec2KeptDigest). A close that
+ * runs during the removal can mark other work kept: `kept_work`, asked right
+ * before each terminate.
  */
-export function ec2Forget(machine: Ec2Machine): Promise<{ ok: true } | Ec2Refusal> {
+export function ec2Forget(machine: Ec2Machine, discardKept: string | null = null): Promise<{ ok: true } | Ec2Refusal> {
   return onMachine(machine.id, async () => {
+    const keptSince = (): Ec2Reason | null => (ec2KeepsWork(machine.id) && discardKept !== ec2KeptDigest(machine.id) ? "kept_work" : null);
+    const left = ec2LeftHeld(machine.id);
     disarmIdleStop(machine.id);
     st.held.delete(machine.id);
     const opened = await openSession(machine);
@@ -1270,12 +1474,18 @@ export function ec2Forget(machine: Ec2Machine): Promise<{ ok: true } | Ec2Refusa
     const s = opened.session;
     try {
       const now = Date.now();
+      // Work not brought back may be only on the instance a dead server left held: asked after a sweep, which forgets a hold whose instance has ended.
+      if (left) {
+        await reconcile(s, machine, now, null);
+        if (ec2LeftHeld(machine.id)) return refuse("busy");
+      }
+      if (keptSince()) return refuse("kept_work");
       const ended: string[] = [];
       let unconfirmed = 0;
       const instances = await describeOurs(s);
       for (const instance of instances) {
         if (tagOf(instance, EC2_MACHINE_TAG) !== machine.id) continue;
-        if (isGone(instance) || (await mutate(s, "terminate", instance.InstanceId!, machine.id))) ended.push(instance.InstanceId!);
+        if (isGone(instance) || (await mutate(s, "terminate", instance.InstanceId!, machine.id, async () => keptSince()))) ended.push(instance.InstanceId!);
         else unconfirmed++;
       }
       // Counted by the ledger and not in the list (a new instance AWS does not list yet): ended by name, or not confirmed.
@@ -1285,7 +1495,7 @@ export function ec2Forget(machine: Ec2Machine): Promise<{ ok: true } | Ec2Refusa
       const listed = new Set(instances.map((i) => i.InstanceId));
       for (const [id, owner] of liveLedgerInstances(entries)) {
         if (owner !== machine.id || listed.has(id)) continue;
-        if ((await mutate(s, "terminate", id, machine.id)) || (await endedByName(s, id, entries, now))) ended.push(id);
+        if ((await mutate(s, "terminate", id, machine.id, async () => keptSince())) || (await endedByName(s, id, entries, now))) ended.push(id);
         else unconfirmed++;
       }
       // Counted ended now, or the removal is refused: once the machine is gone, nothing would close its rows.

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getRun } from "@/lib/coding-agent";
+import { closeStaleDecisions, getRun } from "@/lib/coding-agent";
 import { DecisionError, answerDecision, getDecision, listDecisions } from "@/lib/coding-decisions";
 import type { DecisionEntry } from "@/lib/coding-decision-state";
 import { loadBoard } from "@/lib/coding-team-board";
@@ -40,8 +40,11 @@ export async function GET(request: Request) {
   // Closed entries — the owner's answers — are the owner's to read; a signed-in
   // user who is not the owner reads what is open, as the bearer does.
   const owner = (await personSession(request))?.isOwner === true;
+  // What nobody can act on any more is closed first — from the box's own records, no network.
+  await closeStaleDecisions();
   const decisions = listDecisions({ status: owner ? raw : "open", limit });
-  return NextResponse.json({ decisions: owner ? decisions : decisions.map(withoutTypedText) });
+  // Who may answer is the server's word: only the owner's own session does (POST).
+  return NextResponse.json({ decisions: owner ? decisions : decisions.map(withoutTypedText), canAnswer: owner });
 }
 
 /**

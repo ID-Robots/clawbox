@@ -98,6 +98,11 @@ const BOX_WIDE: [string, string][] = [
   ["GET", "/setup-api/webapps"],
   ["GET", "/setup-api/vnc"],
   ["POST", "/setup-api/vnc/resolution"],
+  // The Agent Browser's screens and tabs (TASK-3885): the owner's, as the Remote Desktop is.
+  ["GET", "/setup-api/vnc/screens"],
+  ["GET", "/setup-api/vnc/screens/tabs"],
+  ["POST", "/setup-api/vnc/screens/activate"],
+  ["POST", "/setup-api/vnc/screens/password"],
   ["GET", "/setup-api/kiosk/tabs"],
   ["GET", "/setup-api/monitors"],
   ["POST", "/setup-api/monitors"],

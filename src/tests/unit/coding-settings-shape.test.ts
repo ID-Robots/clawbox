@@ -9,6 +9,8 @@ import { HISTORY_RETENTION_MODES, MAX_TEAMS_AT_ONCE, OFFERED_EFFORT_LEVELS, TEAM
 import { MAX_FIX_ROUNDS } from "@/lib/coding-fix-rounds";
 import { MAX_REVIEW_BOTS } from "@/lib/coding-review-state";
 import { ROLE_AUTO } from "@/lib/coding-role-models";
+import { PROOF_PUBLISH_MODES } from "@/lib/coding-proof-pack";
+import * as shape from "@/lib/coding-settings-shape";
 import {
   AGENT_EFFORT_LEVELS,
   AGENT_HISTORY_RETENTION_MODES,
@@ -40,6 +42,11 @@ describe("the restated lists", () => {
     expect(AGENT_MAX_FIX_ROUNDS).toBe(MAX_FIX_ROUNDS);
     expect(AGENT_MAX_REVIEW_BOTS).toBe(MAX_REVIEW_BOTS);
     for (const field of ["fixRounds", "fixRoundsByProject", "reviewBots"]) expect(AGENT_SETTABLE_FIELDS, field).toContain(field);
+  });
+
+  it("offers exactly the proof pack's publish modes, and lets the assistant read and set a project's proof pack", () => {
+    expect(shape.AGENT_PROOF_PUBLISH_MODES).toEqual(PROOF_PUBLISH_MODES);
+    expect(AGENT_SETTABLE_FIELDS).toContain("projectProofPack");
   });
 
   it("lets the assistant set where a team's runs go, as a field of its own beside the role models (TASK-3655)", () => {

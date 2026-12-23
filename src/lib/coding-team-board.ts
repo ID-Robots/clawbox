@@ -525,6 +525,8 @@ export interface TeamBoard {
   goal: string;
   projectId: string | null;
   directory: string;
+  /** The folder project the team started in, as CodingRun.folderProject says it for a run (its folder's path): what its pull request's proof blocks are published under. Absent for a code project, a folder in no project, and a board from before. */
+  folderProject?: string;
   /**
    * The project folder, on a team that works in a copy of its own: started
    * while another team worked in that folder, with teams per project set to
@@ -606,6 +608,8 @@ export interface TeamBoard {
    * decides, as on every board from before machines.
    */
   placement?: Partial<RolePlacement>;
+  /** Asked for by a coding run, or a signed-in user who is not the owner: only the owner's placement decides, a planner's pin does not — whoever asked wrote the goal the planner reads. */
+  ownerPlacement?: true;
   /**
    * The files the team was GIVEN (TASK-3483): absolute paths as the caller
    * named them, read by `readInputPaths`. The orchestrator hands them to every
@@ -724,6 +728,17 @@ export function saveBoard(board: TeamBoard): void {
   fs.renameSync(tmp, file);
 }
 
+/** True only when the board's file is certainly not there (an unreadable one is not "gone"). */
+export function boardFileGone(id: string): boolean {
+  if (!TEAM_ID_RE.test(id)) return false;
+  try {
+    fs.statSync(boardPath(id));
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === "ENOENT";
+  }
+}
+
 export function loadBoard(id: string): TeamBoard | null {
   if (!TEAM_ID_RE.test(id)) return null;
   try {
@@ -800,6 +815,7 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     goal: b.goal,
     projectId: typeof b.projectId === "string" ? b.projectId : null,
     directory: b.directory,
+    ...(typeof b.folderProject === "string" && path.isAbsolute(b.folderProject) ? { folderProject: b.folderProject } : {}),
     ...(typeof b.copyOf === "string" ? { copyOf: b.copyOf } : {}),
     source: b.source === "agent" ? "agent" : "owner",
     ...(isChatOriginKey(b.originSessionKey) ? { originSessionKey: b.originSessionKey } : {}),
@@ -850,6 +866,7 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     ...(isOfferedEffort(b.effort) ? { effort: b.effort } : {}),
     // Re-read the same way: the halves that are placements, or none.
     ...(placementOverrideFrom(b.placement) ? { placement: placementOverrideFrom(b.placement)! } : {}),
+    ...(b.ownerPlacement === true ? { ownerPlacement: true as const } : {}),
     // Re-read through the same reader as the caller's list: bounded, absolute paths only.
     ...(readInputPaths(b.inputs).length ? { inputs: readInputPaths(b.inputs) } : {}),
     lastLeadAt: typeof b.lastLeadAt === "number" && Number.isFinite(b.lastLeadAt) && b.lastLeadAt > 0 ? b.lastLeadAt : 0,
@@ -1067,7 +1084,7 @@ export const MAX_HOLD_REASON_CHARS = 600;
 
 // ─── Mutations (every one role-checked and logged) ───────────────────────────
 
-export function createBoard(input: { goal: string; projectId: string | null; directory: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null; placement?: Partial<RolePlacement> | null; fixRoundCap?: number; inputs?: readonly string[] }, actor: Actor): TeamBoard {
+export function createBoard(input: { goal: string; projectId: string | null; directory: string; folderProject?: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null; placement?: Partial<RolePlacement> | null; ownerPlacement?: boolean; fixRoundCap?: number; inputs?: readonly string[] }, actor: Actor): TeamBoard {
   if (actor.kind !== "owner" && actor.kind !== "system") {
     throw new BoardAccessError(actor, "create", `Only the owner starts a team; ${describeActor(actor)} may not.`);
   }
@@ -1080,6 +1097,7 @@ export function createBoard(input: { goal: string; projectId: string | null; dir
     goal,
     projectId: input.projectId,
     directory: input.directory,
+    ...(input.folderProject ? { folderProject: input.folderProject } : {}),
     source: input.source,
     ...(isChatOriginKey(input.originSessionKey) ? { originSessionKey: input.originSessionKey } : {}),
     status: "planning",
@@ -1097,6 +1115,7 @@ export function createBoard(input: { goal: string; projectId: string | null; dir
     dynamic: input.dynamic === true,
     ...(input.effort ? { effort: input.effort } : {}),
     ...(placementOverrideFrom(input.placement) ? { placement: placementOverrideFrom(input.placement)! } : {}),
+    ...(input.ownerPlacement ? { ownerPlacement: true as const } : {}),
     ...(input.inputs?.length ? { inputs: [...input.inputs] } : {}),
     lastLeadAt: 0,
     finalReview: null,

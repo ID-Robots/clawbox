@@ -85,12 +85,23 @@ export function telegramApiRoot(): string {
   return `http://${matched[1]}:${matched[2]}`;
 }
 
-/** One inline button. Callback buttons only — never a URL the box would be vouching for. */
+/** One inline button that sends its data back to whoever polls the bot. */
 export interface TelegramCallbackButton {
   text: string;
   /** Telegram's limit is 64 bytes; the callers' values are fixed and short. */
   callback_data: string;
 }
+
+/**
+ * One inline button that opens a page: the update notice's "Open ClawBox"
+ * (TASK-3817), the box's own permanent https address. `https:` only.
+ */
+export interface TelegramUrlButton {
+  text: string;
+  url: string;
+}
+
+export type TelegramButton = TelegramCallbackButton | TelegramUrlButton;
 
 /**
  * Is this the shape Telegram issues?
@@ -125,7 +136,8 @@ export async function sendTelegramBotMessage(
   timeoutMs?: number,
   /**
    * One row of callback buttons under the text (the weekly update notice's
-   * "Update", a decision-inbox entry's choices). A tap goes to whoever polls
+   * "Update", a decision-inbox entry's choices), and the notice's https
+   * "Open ClawBox" link, which sends nothing back. A tap goes to whoever polls
    * this bot — the HARNESS — and comes back to ClawBox only through the plugin
    * hooks. The Update button only ever ASKS for something the owner still
    * confirms elsewhere. A decision button ANSWERS: the tap is the owner's
@@ -134,7 +146,7 @@ export async function sendTelegramBotMessage(
    * (/setup-api/coding-agent/decisions/chat-answer). Nothing else a button
    * sent here may do without a confirmation.
    */
-  buttons?: TelegramCallbackButton[],
+  buttons?: TelegramButton[],
 ): Promise<boolean> {
   const matched = BOT_TOKEN_RE.exec(token.trim());
   if (!matched) return false;
@@ -155,9 +167,16 @@ export async function sendTelegramBotMessage(
     // Interpolated raw, not encoded: Telegram wants the literal
     // "<bot id>:<secret>", and encodeURIComponent turns the colon into %3A,
     // which the API rejects.
-    const row = (buttons ?? [])
-      .filter((b) => typeof b?.text === "string" && b.text && typeof b.callback_data === "string" && b.callback_data)
-      .map((b) => ({ text: b.text.slice(0, 64), callback_data: b.callback_data }));
+    const row = (buttons ?? []).flatMap((b): TelegramButton[] => {
+      if (typeof b?.text !== "string" || !b.text) return [];
+      if ("callback_data" in b && typeof b.callback_data === "string" && b.callback_data) {
+        return [{ text: b.text.slice(0, 64), callback_data: b.callback_data }];
+      }
+      if ("url" in b && typeof b.url === "string" && /^https:\/\/[^\s]+$/.test(b.url)) {
+        return [{ text: b.text.slice(0, 64), url: b.url }];
+      }
+      return [];
+    });
     const res = await fetch(`${telegramApiRoot()}/bot${safeToken}/sendMessage`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -240,7 +259,7 @@ export async function sendOwnerTelegramText(
 export async function sendOwnerTelegramButtons(
   chatId: string,
   text: string,
-  buttons: TelegramCallbackButton[],
+  buttons: TelegramButton[],
   opts: { harness?: "openclaw" | "hermes"; timeoutMs?: number } = {},
 ): Promise<boolean> {
   if (!TELEGRAM_CHAT_ID_RE.test(chatId)) return false;

@@ -96,7 +96,7 @@ export async function machineBody(request: Request): Promise<Record<string, unkn
 /** A thrown error as the answer. A MachineError says what the owner can do; anything else is said without detail. */
 export function machineFailure(err: unknown, what: string): NextResponse {
   if (err instanceof MachineError) {
-    return machineRefusal(err.message, err.kind, err.status, err.field ? { field: err.field } : {});
+    return machineRefusal(err.message, err.kind, err.status, { ...(err.field ? { field: err.field } : {}), ...(err.kept ? { kept: err.kept } : {}) });
   }
   console.error(`[coding-machines] ${what} failed`);
   return machineRefusal(`This ClawBox could not ${what}.`, "failed", 500);

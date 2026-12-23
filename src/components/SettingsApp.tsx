@@ -9,6 +9,7 @@ import StatusMessage from "./StatusMessage";
 import SignalBars from "./SignalBars";
 import AIProviderIcon from "./AIProviderIcon";
 import AiProviderList from "./AiProviderList";
+import AgentSpendCard from "./AgentSpendCard";
 import { CloudProvidersSettings } from "./CloudProvidersPanel";
 import HarnessPicker from "./HarnessPicker";
 import MailDraftApprovalPanel from "./MailDraftApprovalPanel";
@@ -50,6 +51,7 @@ import { DISCORD_INVITE_URL } from "@/lib/community";
 import BackgroundJobsPanel from "./BackgroundJobsPanel";
 import JobAlertsPanel from "./JobAlertsPanel";
 import DbMaintenancePanel from "./DbMaintenancePanel";
+import TwoFactorCard from "./TwoFactorCard";
 import ClawboxMcpPanel from "./ClawboxMcpPanel";
 import PathGuardPanel from "./PathGuardPanel";
 import GoogleConnectPanel from "./GoogleConnectPanel";
@@ -4758,6 +4760,11 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
             /></I18nProvider>
             </CloudProvidersSettings>
 
+            {/* What each agent spent (TASK-3707): the owner's alone, and
+                outside the cloud wrapper, which "Hide cloud AI providers"
+                empties: local models and caps are not cloud settings. */}
+            {sessionUser?.isOwner === true && <AgentSpendCard />}
+
             {/* The ClawBox AI allowances are no longer a card of their own down
                 here. They now hang off the ClawBox AI row in the list above,
                 behind a button, collapsed by default — the owner's ask: the
@@ -7148,6 +7155,8 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
               {sysPasswordStatus && <div className="mt-3"><StatusMessage type={sysPasswordStatus.type} message={sysPasswordStatus.message} /></div>}
             </div>
             )}
+            {/* Two-factor sign-in for the owner's login, beside the owner's password (TASK-3114). */}
+            {!nonOwner && <TwoFactorCard />}
           </div>
         )}
 

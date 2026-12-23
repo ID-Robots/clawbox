@@ -311,7 +311,7 @@ describe("GET", () => {
       connectedProviders: ["clawbox-ai", "anthropic"],
       providerModels: {
         "clawbox-ai": ["deepseek-v4-flash"],
-        anthropic: ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1", "claude-opus-5", "claude-sonnet-5"],
+        anthropic: ["claude-opus-5-6", "claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1", "claude-opus-5", "claude-sonnet-5"],
       },
       reviewPass: false,
       // Acceptance checks: the switch, the size, and the size's range.
@@ -530,6 +530,20 @@ describe("each settable field round-trips through the enable route's own setter"
     expect(res.status).toBe(200);
     // The provider reset took the Anthropic-only model with it; nothing is left.
     expect(stored.roles).toEqual({});
+  });
+
+  it("refuses a coding run's own bearer a placement (403 owner_only, nothing written): later teams would run there; the rest of the set stays open to it", async () => {
+    const { ensureMcpRunTokenFile } = await import("@/lib/mcp-token");
+    const run = { bearer: fs.readFileSync(ensureMcpRunTokenFile(), "utf8").trim() };
+    expect(run.bearer).not.toBe(MCP_TOKEN);
+    for (const body of [{ rolePlacement: { worker: "build-pc" } }, { effort: "low", rolePlacement: { reviewer: "auto" } }]) {
+      const res = await POST(post(body, run));
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ kind: "owner_only" });
+    }
+    for (const setter of everySetter()) expect(setter).not.toHaveBeenCalled();
+    expect(stored.placement).toEqual({ worker: "local", reviewer: "local" });
+    expect((await POST(post({ effort: "low" }, run))).status).toBe(200);
   });
 
   it("sets where a team's workers and reviewers run, either half alone, and refuses a machine the box has not got (TASK-3655)", async () => {
@@ -765,14 +779,19 @@ describe("finish steps", () => {
 
   it("reads a folder project's steps: a name that is no code project is the folder of that name in the project folder", async () => {
     const { CodingAgentError, resolveWorkingDirectory } = await import("@/lib/coding-agent");
-    vi.mocked(resolveWorkingDirectory)
-      .mockRejectedValueOnce(new CodingAgentError("not_found", "There is no code project with that id on this ClawBox."))
-      .mockResolvedValueOnce({ directory: "/srv/owner-projects/site", projectId: null });
+    // Asked twice: by the finish steps' read, then by the proof pack's.
+    for (let i = 0; i < 2; i += 1) {
+      vi.mocked(resolveWorkingDirectory)
+        .mockRejectedValueOnce(new CodingAgentError("not_found", "There is no code project with that id on this ClawBox."))
+        .mockResolvedValueOnce({ directory: "/srv/owner-projects/site", projectId: null });
+    }
     const res = await GET(get(agent(), "?project=site"));
     expect(res.status).toBe(200);
-    expect(vi.mocked(resolveWorkingDirectory).mock.calls.slice(-2)).toEqual([[{ projectId: "site" }], [{ directory: "site" }]]);
+    expect(vi.mocked(resolveWorkingDirectory).mock.calls.slice(-4)).toEqual([[{ projectId: "site" }], [{ directory: "site" }], [{ projectId: "site" }], [{ directory: "site" }]]);
     expect(finish.projectFinishStepsPlan).toHaveBeenCalledWith("/srv/owner-projects/site", "site");
-    expect((await res.json()).projectFinishSteps).toMatchObject({ project: "site" });
+    const body = await res.json();
+    expect(body.projectFinishSteps).toMatchObject({ project: "site" });
+    expect(body.projectProofPack).toMatchObject({ project: "site", kind: "folder" });
   });
 
   it("refuses a change for a project this box does not have, before anything is written", async () => {
@@ -827,5 +846,148 @@ describe("finish steps", () => {
     expect((await POST(post({ projectFinishSteps: { project: "site", steps: { "node-test": { command: "killall node" } } } }, owner()))).status).toBe(400);
     expect((await POST(post({ projectFinishSteps: { steps: { "node-build": { off: true } } } }, owner()))).status).toBe(400);
     expect(finish.setProjectFinishSteps).not.toHaveBeenCalled();
+  });
+});
+
+// The real store (config.json in the fixture's data folder): what a POST
+// writes is what the next GET, and the next run, reads.
+describe("a project's proof pack", () => {
+  const proofOf = async (auth: Auth) => (await (await GET(get(auth, "?project=site"))).json()).projectProofPack;
+  /** "site" as these tests' resolver answers it: a code project, and no folder project of that name. */
+  const SITE = { kind: "codeProject", name: "site", shared: false } as const;
+
+  it("reads beside the project's finish steps with its defaults: the safe summary published, screenshots on, no command", async () => {
+    expect(await proofOf(agent())).toEqual({
+      project: "site", kind: "codeProject", publish: "summary", screens: true, command: null, timeoutSec: 300,
+      publishModes: ["summary", "detailed", "none"], minTimeoutSec: 10, maxTimeoutSec: 900, maxCommandChars: 300,
+    });
+    expect((await (await GET(get(agent()))).json())).not.toHaveProperty("projectProofPack");
+    expect((await GET(get(agent(), "?project=..%2Fetc"))).status).toBe(400);
+  });
+
+  it("refuses the MCP bearer a proof command, its time limit and the detailed part as the owner's setting, nothing written", async () => {
+    for (const change of [{ command: "./prove.sh" }, { timeoutSec: 60 }, { publish: "detailed" }]) {
+      const res = await POST(post({ projectProofPack: { project: "site", ...change } }, agent()));
+      expect(res.status, JSON.stringify(change)).toBe(400);
+      const json = await res.json();
+      expect(json.kind).toBe("owner_setting");
+      expect(json.error).toMatch(/^Only the owner can .*Settings page\.$/);
+    }
+    expect(await proofOf(owner())).toMatchObject({ publish: "summary", screens: true, command: null, timeoutSec: 300 });
+  });
+
+  it("lets the owner set a proof command, its time limit and the detailed part, and answers the project's pack", async () => {
+    const res = await POST(post({ projectProofPack: { project: "site", command: "./prove.sh --quick", timeoutSec: 120, publish: "detailed" } }, owner()));
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.changed).toEqual(["projectProofPack"]);
+    expect(json.settings.projectProofPack).toMatchObject({ project: "site", publish: "detailed", screens: true, command: "./prove.sh --quick", timeoutSec: 120 });
+    expect(await proofOf(agent())).toMatchObject({ publish: "detailed", command: "./prove.sh --quick", timeoutSec: 120 });
+  });
+
+  it("lets the assistant switch screenshots off, publish less and clear the command", async () => {
+    expect((await POST(post({ projectProofPack: { project: "site", command: "./prove.sh", publish: "detailed" } }, owner()))).status).toBe(200);
+    const res = await POST(post({ projectProofPack: { project: "site", screens: false, publish: "none", command: null } }, agent()));
+    expect(res.status).toBe(200);
+    expect((await res.json()).settings.projectProofPack).toMatchObject({ publish: "none", screens: false, command: null, timeoutSec: 300 });
+  });
+
+  it("refuses the MCP bearer publishing more than the project does now: none stays none until the owner raises it", async () => {
+    expect((await POST(post({ projectProofPack: { project: "site", publish: "none" } }, owner()))).status).toBe(200);
+    const res = await POST(post({ projectProofPack: { project: "site", publish: "summary" } }, agent()));
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.kind).toBe("owner_setting");
+    expect(json.error).toMatch(/^Only the owner can publish more of the proof pack .*Settings page\.$/);
+    expect(await proofOf(owner())).toMatchObject({ publish: "none" });
+    // Keeping it, or lowering it, is still the assistant's.
+    expect((await POST(post({ projectProofPack: { project: "site", publish: "none", screens: false } }, agent()))).status).toBe(200);
+    expect((await POST(post({ projectProofPack: { project: "site", publish: "summary" } }, owner()))).status).toBe(200);
+    expect(await proofOf(agent())).toMatchObject({ publish: "summary", screens: false });
+  });
+
+  it("lets the MCP bearer keep the detailed part the owner set, and refuses it raising summary or none to detailed (CodeRabbit 4990274491)", async () => {
+    expect((await POST(post({ projectProofPack: { project: "site", publish: "detailed" } }, owner()))).status).toBe(200);
+    const kept = await POST(post({ projectProofPack: { project: "site", publish: "detailed", screens: false } }, agent()));
+    expect(kept.status).toBe(200);
+    expect((await kept.json()).settings.projectProofPack).toMatchObject({ publish: "detailed", screens: false });
+    for (const stored of ["summary", "none"] as const) {
+      expect((await POST(post({ projectProofPack: { project: "site", publish: stored } }, owner()))).status).toBe(200);
+      const raised = await POST(post({ projectProofPack: { project: "site", publish: "detailed" } }, agent()));
+      expect(raised.status, stored).toBe(400);
+      const json = await raised.json();
+      expect(json.kind).toBe("owner_setting");
+      expect(json.error).toMatch(/^Only the owner can publish more of the proof pack .*Settings page\.$/);
+      expect(await proofOf(owner())).toMatchObject({ publish: stored });
+    }
+    // Kept as checked, a raise as written: an owner who lowered it meanwhile keeps theirs.
+    const seam = await import("@/lib/coding-settings-patch");
+    const store = await import("@/lib/coding-proof-pack-run");
+    await store.setProjectProofPack(SITE, { publish: "detailed" });
+    const checked = await seam.checkCodingSettingsPatch({ projectProofPack: { project: "site", publish: "detailed" } }, []);
+    expect(checked.ok).toBe(true);
+    if (!checked.ok) return;
+    await store.setProjectProofPack(SITE, { publish: "summary" });
+    expect(await seam.applyCodingSettingsPatch(checked.patch, "assistant").then(() => null, (err: unknown) => err)).toMatchObject({ kind: "owner_setting" });
+    expect(await proofOf(owner())).toMatchObject({ publish: "summary" });
+  });
+
+  it("re-checks the assistant's mode inside the write: an owner who turned publishing off meanwhile keeps none", async () => {
+    const seam = await import("@/lib/coding-settings-patch");
+    const store = await import("@/lib/coding-proof-pack-run");
+    // Checked while the project still published the summary: not a raise then.
+    const checked = await seam.checkCodingSettingsPatch({ projectProofPack: { project: "site", publish: "summary" } }, []);
+    expect(checked.ok).toBe(true);
+    if (!checked.ok) return;
+    const ownerOff = store.setProjectProofPack(SITE, { publish: "none" });
+    const assistant = seam.applyCodingSettingsPatch(checked.patch, "assistant").then(() => null, (err: unknown) => err);
+    await ownerOff;
+    expect(await assistant).toMatchObject({ kind: "owner_setting", message: expect.stringMatching(/^Only the owner can publish more of the proof pack/) });
+    expect(await proofOf(owner())).toMatchObject({ publish: "none" });
+    // Through the route: the owner's write lands between the check and the
+    // write (during the switch applied first), and the answer is the check's own.
+    await store.setProjectProofPack(SITE, { publish: "summary" });
+    finish.setFinishStepsSwitch.mockImplementationOnce(async (on: boolean) => {
+      await store.setProjectProofPack(SITE, { publish: "none" });
+      return on;
+    });
+    const res = await POST(post({ finishSteps: true, projectProofPack: { project: "site", publish: "summary" } }, agent()));
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.kind).toBe("owner_setting");
+    expect(json.error).toMatch(/^Only the owner can publish more of the proof pack .*Settings page\.$/);
+    expect(await proofOf(owner())).toMatchObject({ publish: "none" });
+  });
+
+  it("keeps a code project's proof pack and a folder project's of the same name apart: each reads and writes its own (CodeRabbit 5008677408)", async () => {
+    const { resolveWorkingDirectory } = await import("@/lib/coding-agent");
+    // A folder is the one of that name in the project folder; an id, the code project.
+    vi.mocked(resolveWorkingDirectory).mockImplementation(async (input: { projectId?: string | null; directory?: string | null }) => (input.directory
+      ? { directory: `/srv/owner-projects/${input.directory}`, projectId: null }
+      : { directory: `/srv/projects/${input.projectId}`, projectId: input.projectId ?? null }));
+    const proof = async (kind: string) => (await (await GET(get(owner(), `?project=site&kind=${kind}`))).json()).projectProofPack;
+    expect((await POST(post({ projectProofPack: { project: "site", kind: "codeProject", command: "./prove.sh", publish: "detailed" } }, owner()))).status).toBe(200);
+    expect((await POST(post({ projectProofPack: { project: "site", kind: "folder", screens: false } }, owner()))).status).toBe(200);
+    expect(await proof("codeProject")).toMatchObject({ project: "site", kind: "codeProject", publish: "detailed", screens: true, command: "./prove.sh" });
+    expect(await proof("folder")).toMatchObject({ project: "site", kind: "folder", publish: "summary", screens: false, command: null });
+    // The rows a run of each reads (coding-agent.ts proofProjectFor).
+    const store = await import("@/lib/coding-proof-pack-run");
+    expect((await store.readProjectProofPack({ kind: "codeProject", name: "site", shared: true })).command).toBe("./prove.sh");
+    expect((await store.readProjectProofPack({ kind: "folder", name: "site", shared: true })).command).toBeNull();
+    expect((await POST(post({ projectProofPack: { project: "site", kind: "both", screens: false } }, owner()))).status).toBe(400);
+  });
+
+  it("refuses a command that kills by name, an unknown field, a time limit out of range, no project and two projects at once, before anything is written", async () => {
+    for (const body of [
+      { projectProofPack: { project: "site", command: "killall node" } },
+      { projectProofPack: { project: "site", colour: "red" } },
+      { projectProofPack: { project: "site", timeoutSec: 5 } },
+      { projectProofPack: { screens: false } },
+      { projectProofPack: { project: "shop", screens: false }, projectFinishSteps: { project: "site", steps: { "node-build": { off: true } } } },
+    ]) {
+      expect((await POST(post(body, owner()))).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(finish.setProjectFinishSteps).not.toHaveBeenCalled();
+    expect(await proofOf(owner())).toMatchObject({ publish: "summary", screens: true, command: null, timeoutSec: 300 });
   });
 });

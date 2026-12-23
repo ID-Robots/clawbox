@@ -131,7 +131,7 @@ const MACHINE_LIST_MAX_CHARS = (() => {
     installedClaude: true,
     failure: longest(MACHINE_TEST_FAILURES) as MachineTest["failure"],
   };
-  const base = { id: "m-00000000", name: "n".repeat(32), user: "u".repeat(32), createdAt: 0, lastTest: test, hasKey: true, busy: true, healthy: false };
+  const base = { id: "m-00000000", name: "n".repeat(32), user: "u".repeat(32), createdAt: 0, lastTest: test, hasKey: false, busy: false, healthy: false };
   const ssh: MachineView = { ...base, kind: "ssh", host: "h".repeat(253), port: 65_535, hostKey: "", fingerprint: `SHA256:${"f".repeat(43)}` };
   const ec2: MachineView = {
     ...base,
@@ -190,7 +190,7 @@ export function registerCodingMachineTools(reg: Registrar, ctx: Pick<McpContext,
 
   reg.tool(
     "coding_machine_remove",
-    "Remove a coding machine and its stored keys, when the user asks to. Refused while a run is using it.",
+    "Remove a coding machine and its stored keys, when the user asks to. Refused while a run is using it, or while its EC2 instance keeps work that was not brought back (the owner's to discard, in Settings).",
     { machine: zText(40, "The machine's name or id, as coding_machine_list shows it.") },
     { editions: ["openclaw", "hermes"], readOnly: false, destructive: true },
     async ({ machine }: { machine: string }) => {

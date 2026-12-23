@@ -774,6 +774,21 @@ an HTML file from the run's working folder (`CLAWBOX_RUN_DIR`): the ONLY
 `file://` the browser route accepts, and only while that run is the active
 one, realpath-checked on both sides.
 
+A run has a browser of its own (TASK-3884): a launch carrying its `codingRunId`
+starts a separate browser process on an empty temporary profile, so the run has
+none of the box browser's sign-ins, cookies or tabs and never shares a window
+with the owner or another run. The real-browser switch keeps its meaning: on, it
+is a visible window on the box's own screen, which opens on top of the owner's
+(`browser: "desktop"`); off, headless (`"headless"`). It is closed, and its profile folder removed, when the
+run settles, is stopped or paused, or closes its last page. How many run browsers
+may be open at once follows the box's memory (one on an 8 GB board, up to six);
+over that, or if it cannot start, the run uses the shared browser as before. A
+launch without `codingRunId` — the assistant's own browser tools — is unchanged.
+The two do not share sign-ins: what a run signed in to in one is not signed in to
+in the other. A page in a run's own browser takes actions only from calls that
+name that run. This keeps runs out of each other's way; it is not a security
+boundary between them: every run has the same API token and the same Linux user.
+
 A run's captures come only from the tab the run itself opened. With no live
 session `browser_view_local` launches straight into a new tab at the file;
 otherwise it navigates the run's own tab. A reply for any page but the
@@ -1359,7 +1374,7 @@ the box. Turning it off deletes no machine.
 |---|---|
 | `coding_machine_list` | Every machine: id, name, kind, where (SSH: host, port, user, pinned fingerprint; EC2: region, instance types, AMI or launch template, user, idle minutes, lifetime hours), `has_key`, `busy`, `healthy` and its last test, as compact JSON — after one line of this month's cloud budget (spent, cap, left, forecast; EC2 only, SSH hosts cost nothing; CAPPED or over 80% said, and a cap of EUR 0 said as such: no new month lifts it, only a cap above zero). With none: every run works on the box. Its output cap is measured from ten machines with every field at its longest, so no machine is ever cut off. |
 | `coding_machine_add` | Adds nothing: adding a machine (an SSH host or an EC2 configuration) is the owner's alone, in Settings → Coding Agent → Machines. Answers CONFLICT with that next step; `POST machines` and `POST machines/probe` refuse the bearer (403 `owner_only`). |
-| `coding_machine_remove` | Remove a machine (name or id) and its stored keys, when the user asks; refused while a run holds it. The name is read as its machine's id from the list first and the `DELETE` names that id; a removal that timed out tells the assistant to retry only while that same id is listed — a machine that took the name since is another one and is left alone. An EC2 machine's instances are terminated first, and the removal is refused when AWS cannot be reached or the cost ledger cannot be read (with keys AWS refuses, or none, it goes ahead: end such an instance in AWS). |
+| `coding_machine_remove` | Remove a machine (name or id) and its stored keys, when the user asks; refused while a run holds it. The name is read as its machine's id from the list first and the `DELETE` names that id; a removal that timed out tells the assistant to retry only while that same id is listed — a machine that took the name since is another one and is left alone. An EC2 machine's instances are terminated first, and the removal is refused when AWS cannot be reached or the cost ledger cannot be read (with keys AWS refuses, or none, it goes ahead unless the machine may hold work not brought back, which only the owner discards in Settings: end such an instance in AWS). |
 | `coding_machine_test` | SSH: reachable with the pinned key, free disk (≥ 2 GiB), git, node, Claude Code — installed there when missing or when the one there does not start. EC2: starts nothing — DryRun calls check the keys and the launch settings, and the image (or the launch template's) is read for its root disk. PASSED means at least ONE instance type has a price and passes its dry run; a type with no price is never started and is named in a note, as is a type AWS refused. A dry run is AWS's permission and parameter check: it does not prove an instance boots, takes the login key or answers SSH — only a real launch (a team's first run there) shows that. A launch template whose image AWS resolves at launch, or an image or template that adds EBS volumes besides the root disk, FAILS: the cloud budget could not count those disks. Answers PASSED or FAILED with the reason; a timeout (installing can take minutes) says to read `coding_machine_list` later rather than start it again. |
 
 `coding_team_run` takes an optional `machines` (≤ 120 characters): `local`,
@@ -1374,8 +1389,8 @@ CONFLICT `machines_off` (above). The planner may also pin one task to a
 machine. `coding_team_status` says where each run went — `on <name>`, or `on
 this box: <why>` (no free machine, busy, unhealthy, gone, cloud budget spent,
 a run that cannot be sent, a lost connection) — and the team's own placement;
-a fallback never fails a task. Adding a machine and its keys stays the user's
-choice: the assistant adds one only with the details the user gave.
+a fallback never fails a task. Adding a machine and its keys is the user's
+alone, in Settings → Coding Agent → Machines: the assistant adds none.
 
 ### Memory Shard
 

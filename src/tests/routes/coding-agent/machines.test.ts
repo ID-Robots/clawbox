@@ -189,6 +189,16 @@ describe("who may call", () => {
     expect((await routes.main.DELETE(request("DELETE", `?id=${id}`, agent()))).status).toBe(200);
   });
 
+  it("leaves discarding work a machine keeps to the owner's own session: the assistant's is 403 owner_only and the machine stays", async () => {
+    const added = await routes.main.POST(request("POST", "", owner(), { kind: "ssh", name: "build-pc", host: HOST, port: 22, user: "dev", privateKey, hostKey: fingerprint }));
+    const { id } = ((await added.json()) as { machine: { id: string } }).machine;
+    const refused = await routes.main.DELETE(request("DELETE", `?id=${id}&discardKept=1`, agent()));
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ kind: "owner_only" });
+    expect(((await (await routes.main.GET(request("GET", "", owner()))).json()) as { machines: unknown[] }).machines).toHaveLength(1);
+    expect((await routes.main.DELETE(request("DELETE", `?id=${id}&discardKept=1`, owner()))).status).toBe(200);
+  });
+
   it("refuses no credential, a wrong bearer and another site's page", async () => {
     expect((await routes.main.GET(request("GET", "", {}))).status).toBe(403);
     expect((await routes.main.GET(request("GET", "", { bearer: "not-the-token-of-this-box-000000" }))).status).toBe(403);

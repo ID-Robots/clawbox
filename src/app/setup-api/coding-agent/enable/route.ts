@@ -141,6 +141,7 @@ function forbidden() {
  * (this box), "auto" (a free healthy machine) or the name of one of the
  * owner's machines. Either half alone; the planner always runs on the box. A
  * name that is not a machine of this box is refused before anything is saved.
+ * The owner's alone, like the switch: it is where the code and the credentials go.
  * POST { autoPr: boolean } → branch, open a pull request into the repo's
  * default branch, wait for GitHub Actions, and merge when at least one real
  * check has passed. See @/lib/coding-pr for the guardrails.
@@ -329,7 +330,7 @@ export async function POST(request: Request) {
   // STORED one, which the local-only lock hides from a run but keeps. The
   // acceptance switch and its size with the finish steps: both are the check
   // on the agent's own work.
-  if (!who.isOwner && (hasFinishSteps || hasAcceptanceChecks || hasAcceptanceMinFiles || hasReviewPass || hasProvider || hasAutoPr || hasMachinesEnabled
+  if (!who.isOwner && (hasFinishSteps || hasAcceptanceChecks || hasAcceptanceMinFiles || hasReviewPass || hasProvider || hasAutoPr || hasMachinesEnabled || hasRolePlacement
     || (hasProviders && !(fields.providers as unknown[]).includes(codingProviderFrom(await configGet(CODING_AGENT_PROVIDER_CONFIG_KEY)))))) {
     return NextResponse.json({ error: "Only the box owner can change the coding team's settings.", kind: "owner_only" }, { status: 403 });
   }
@@ -523,9 +524,8 @@ export async function POST(request: Request) {
         ...(hasRolePlacement ? { placement: fields.rolePlacement } : {}),
       });
       if (hasMachinesEnabled) console.error(`[coding-agent] remote machines switched ${saved.enabled ? "on" : "off"} by the owner`);
-      // Not the names: a machine's name is the owner's. Who it was, though:
-      // a signed-in member may place the roles while Remote machines are on.
-      if (hasRolePlacement) console.error(`[coding-agent] where the team's workers and reviewers run was changed by ${who.isOwner ? "the owner" : "a signed-in member who is not the owner"}`);
+      // Not the names: a machine's name is the owner's.
+      if (hasRolePlacement) console.error("[coding-agent] where the team's workers and reviewers run was changed by the owner");
     }
     if (hasDirectory) {
       const saved = await setDefaultDirectory(fields.defaultDirectory as string | null);

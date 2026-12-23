@@ -20,6 +20,7 @@ import { modelAvailabilityEn } from "@/lib/edition-translations/en-model-availab
 import { jobAlertsEn } from "@/lib/edition-translations/en-job-alerts";
 import { updateNoticeEn } from "@/lib/edition-translations/en-update-notice";
 import { clusterEn } from "@/lib/edition-translations/en-cluster";
+import { agentSpendEn } from "@/lib/edition-translations/en-agent-spend";
 import { bg } from "@/lib/edition-translations/bg";
 import { de } from "@/lib/edition-translations/de";
 import { es } from "@/lib/edition-translations/es";
@@ -103,6 +104,9 @@ const NAMESPACES: { name: string; matches: (key: string) => boolean }[] = [
   // notice itself — the Telegram message, its button and the replies to
   // /update — which the server words in the box's language.
   { name: "Weekly update check", matches: (k) => k.startsWith("updateNotice.") },
+  // Settings → AI Providers → Spend per agent and its caps (TASK-3707, TASK-3706),
+  // and the notice and refusal the server words in the box's language.
+  { name: "Spend per agent", matches: (k) => k.startsWith("agentSpend.") },
 ];
 
 /**
@@ -194,6 +198,8 @@ describe("edition-translations (TASK-458)", () => {
       ["cloudProvidersEn", cloudProvidersEn, (k) => k.startsWith("cloudProviders.")],
       // Settings → System → Cluster, the owner's view of a Workstation's Sparks (TASK-2670).
       ["clusterEn", clusterEn, (k) => k.startsWith("cluster.")],
+      // Settings → AI Providers → Spend per agent, its caps and their notices (TASK-3707, TASK-3706).
+      ["agentSpendEn", agentSpendEn, (k) => k.startsWith("agentSpend.")],
     ];
 
     for (const [name, table, prefixed] of surfaces) {
