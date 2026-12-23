@@ -145,7 +145,7 @@ export async function POST(request: Request) {
   const entry = getDecision(id);
   if (!entry || (picked && entry.status !== "open")) return noSuchDecision();
   // "Merge it anyway" waives the automatic review pass: an exception only the
-  // owner makes, whoever started the work. So is a clean loop's "Merge now":
+  // owner makes, or a user they picked, whoever started the work. So is a clean loop's "Merge now":
   // it is asked only because the owner's merge switch is off, which kept that
   // merge for the owner.
   if (!person && entry.status === "open" && (entry.reason === "reviewUnvouched" || entry.reason === "reviewClean") && body.choice === "mergeNow") {

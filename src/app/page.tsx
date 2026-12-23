@@ -3443,19 +3443,23 @@ function ChromeDesktopInner() {
   );
   useAutoHide(decisionNoticeKeys, dismissDecisionNotice);
   // Whether this person may answer them: the decisions route's word, asked anew
-  // for each new card; null until it answers (the card then has only Open).
+  // for each new card, and again if it could not be read; null until it answers
+  // (the card then has only Open).
   const [canAnswerDecisions, setCanAnswerDecisions] = useState<boolean | null>(null);
   const newestDecision = decisionNotices[0]?.decisionId ?? null;
   useEffect(() => {
     if (!newestDecision) return;
     let live = true;
-    void fetch(`${DECISIONS_ROUTE}?limit=1`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { canAnswer?: unknown } | null) => {
-        if (live && typeof data?.canAnswer === "boolean") setCanAnswerDecisions(data.canAnswer);
-      })
-      .catch(() => {});
-    return () => { live = false; };
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      const r = await fetch(`${DECISIONS_ROUTE}?limit=1`, { cache: "no-store" }).catch(() => null);
+      const data = r?.ok ? await r.json().catch(() => null) as { canAnswer?: unknown } | null : null;
+      if (!live) return;
+      if (typeof data?.canAnswer === "boolean") setCanAnswerDecisions(data.canAnswer);
+      else retry = setTimeout(() => void ask(), 3_000);
+    };
+    void ask();
+    return () => { live = false; clearTimeout(retry); };
   }, [newestDecision]);
 
 

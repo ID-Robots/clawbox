@@ -1281,7 +1281,7 @@ export async function answerTeamDecision(entry: DecisionEntry, revision: number 
         for (const taskId of offered) {
           const task = board.tasks.find((t) => t.task_id === taskId);
           if (task) grantFixRound(board, task, task.rejections);
-          bus.send(OWNER, { type: "owner_reopen", task_id: taskId });
+          bus.send(OWNER, { type: "owner_reopen", task_id: taskId, by: answerer });
         }
       });
       return { ok: true, detail: `Team ${id} is back at work on ${offered.join(", ")}.` };
@@ -1304,7 +1304,7 @@ export async function answerTeamDecision(entry: DecisionEntry, revision: number 
         // Offered again the way it was refused: a rejected task by the owner's
         // reopen, a final review's findings by their re-offer. A failing check
         // needs nothing here — the team reads its pull request again.
-        if (task.status === "rejected") bus.send(OWNER, { type: "owner_reopen", task_id: taskId });
+        if (task.status === "rejected") bus.send(OWNER, { type: "owner_reopen", task_id: taskId, by: answerer });
         else if (task.status === "complete" && board.finalReview?.verdict === "rejected") {
           bus.send(SYSTEM, { type: "final_reopen", task_id: taskId, notes: finalFixNotes(board.finalReview.notes) });
         }

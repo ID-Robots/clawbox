@@ -329,8 +329,10 @@ describe("tasks rejected after their two tries", () => {
     const id = await start("Build the site");
     await finished(id, 1);
     const [first] = openEntries();
-    await inbox.answerDecision(first.id, { choiceId: "tryAgain" }, OWNER);
+    // By a user the owner picked: the board names them (TASK-3892).
+    await inbox.answerDecision(first.id, { choiceId: "tryAgain" }, { by: "user", via: "app", name: "alice" });
     const failed = await finished(id, 1);
+    expect(failed.log.map((l) => l.message)).toContain("Task t1 offered once more by alice after its tries");
     expect(failed.status).toBe("failed");
     expect(failed.tasks[0]).toMatchObject({ status: "rejected", attempts: 3, ownerReoffers: 1 });
     expect(workersOf("t1")).toHaveLength(3);

@@ -884,6 +884,7 @@ describe("a run that gives up, and what then", () => {
     expect(done).toMatchObject({ status: "closed", outcome: { ok: true, detail: `Run ${run.id} has one more fix round (3 in all) and was resumed.` } });
     // The resume is the one more round: the cap is used + 1, spent, the stop gone.
     expect(lib.getRun(run.id)?.fixRounds).toMatchObject({ used: 3, max: 3, bySource: { finish_step: 3 }, stop: null });
+    expect(lib.getRun(run.id)?.messages[0].text).toMatch(/^The owner gave this change one more fix round\./);
     const after = await settledForGood(run.id, 2);
     expect(after.status).toBe("completed");
     expect(open()).toEqual([]);
@@ -896,9 +897,10 @@ describe("a run that gives up, and what then", () => {
     const run = await gaveUp(2);
     const entry = await capStopped(run.id);
     const q = store.openDecision(state.runQuestionDecision({ runId: run.id, projectId: "site", text: "Which port?" }))!;
-    const { entry: done } = await store.answerDecision(entry.id, { choiceId: "anotherRound" }, OWNER);
+    // By a user the owner picked: the run is told their name, not "the owner" (TASK-3892).
+    const { entry: done } = await store.answerDecision(entry.id, { choiceId: "anotherRound" }, { by: "user", via: "app", name: "alice" });
     expect(done.outcome?.ok).toBe(true);
-    expect(lib.getRun(run.id)?.messages.map((m) => m.text)).toEqual(["The owner gave this change one more fix round. Still open: Finish steps failed: build."]);
+    expect(lib.getRun(run.id)?.messages.map((m) => m.text)).toEqual(["alice gave this change one more fix round. Still open: Finish steps failed: build."]);
     expect(store.getDecision(q.id)).toMatchObject({ status: "open" });
     await settledForGood(run.id, 2);
   });

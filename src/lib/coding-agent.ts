@@ -13244,7 +13244,7 @@ function fixCapRefusal(run: CodingRun | null | undefined, runId: string): string
  * checker judges it again when it settles, and the next finding stops it again. A resume that does not go
  * through gives the round back, so the stop and its entry stay as they were.
  */
-export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean; detail: string | null }> {
+export async function answerFixCapDecision(runId: string, answerer = "the owner"): Promise<{ ok: boolean; detail: string | null }> {
   const run = loadRuns().find((r) => r.id === runId);
   const refused = fixCapRefusal(run, runId);
   if (refused || !run?.fixRounds?.stop) return { ok: false, detail: refused };
@@ -13294,7 +13294,7 @@ export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean
   }
   // What is still open goes as a message: a resume carries no checker's output.
   // Part of this answer (`answersDecision`): the run's own questions stay open, unanswered.
-  try { queueRunMessage(runId, `The owner gave this change one more fix round. Still open: ${stop.openPoint}`, { answersDecision: true }); } catch { /* the resume already carries the run on */ }
+  try { queueRunMessage(runId, `${answerer === "the owner" ? "The owner" : answerer} gave this change one more fix round. Still open: ${stop.openPoint}`, { answersDecision: true }); } catch { /* the resume already carries the run on */ }
   const resumed = loadRuns().find((r) => r.id === runId);
   if (resumed) {
     pushProgress(resumed, RUNNER_STEP.fixRound(max, max, stop.source));
