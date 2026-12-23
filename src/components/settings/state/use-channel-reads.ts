@@ -140,10 +140,8 @@ export function useChannelReads() {
   const whatsappPaneRef = useRef<HTMLDivElement | null>(null);
 
   return {
-    channelReqRef,
     claimChannelRead,
     settledChannels,
-    setSettledChannels,
     markChannelSettled,
     unsettleChannel,
     pluginRepairs,

@@ -26,7 +26,7 @@ export function useAiStatus({ reads, page }: SettingsContext) {
   // its own inventory. Read once when the section opens and again when the
   // providers change — the subtitle names the configured model, which changes
   // through actions, not on its own.
-  const [localAiStatus, setLocalAiStatus] = useState<{ configured: boolean; provider: string | null; model: string | null; externalName?: string | null } | null>(null);
+  const [, setLocalAiStatus] = useState<{ configured: boolean; provider: string | null; model: string | null; externalName?: string | null } | null>(null);
   useEffect(() => {
     if (page !== "localAi") return;
     const load = () => {
@@ -49,7 +49,5 @@ export function useAiStatus({ reads, page }: SettingsContext) {
   return {
     aiProvider,
     setAiProvider,
-    localAiStatus,
-    setLocalAiStatus,
   };
 }

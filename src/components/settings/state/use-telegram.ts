@@ -12,7 +12,6 @@ export function useTelegram({ t, reads, page, channels }: SettingsContext & { ch
   const { claimChannelRead, markChannelSettled, unsettleChannel } = channels;
   /* ── Telegram ── */
   const [tgToken, setTgToken] = useState("");
-  const [tgShowToken, setTgShowToken] = useState(false);
   const [tgSaving, setTgSaving] = useState(false);
   const [tgConfiguring, setTgConfiguring] = useState(false);
   const [tgStatus, setTgStatus] = useState<{ type: "success" | "error"; message: string } | null>(null);
@@ -338,41 +337,27 @@ export function useTelegram({ t, reads, page, channels }: SettingsContext & { ch
   return {
     tgToken,
     setTgToken,
-    tgShowToken,
-    setTgShowToken,
     tgSaving,
-    setTgSaving,
     tgConfiguring,
     setTgConfiguring,
     tgStatus,
     setTgStatus,
     tgConfigured,
-    setTgConfigured,
     tgReceiving,
-    setTgReceiving,
     tgBotInfo,
-    setTgBotInfo,
     tgReconfigure,
     setTgReconfigure,
     tgConfigurePromise,
     setTgConfigurePromise,
-    tgSaveControllerRef,
     tgStreaming,
-    setTgStreaming,
     tgStreamingPending,
-    setTgStreamingPending,
     tgStreamingNotice,
-    setTgStreamingNotice,
     tgApproved,
-    setTgApproved,
     tgPending,
-    setTgPending,
     tgPendingLoading,
-    setTgPendingLoading,
     tgPairingCode,
     setTgPairingCode,
     tgApproving,
-    setTgApproving,
     tgPairingStatus,
     setTgPairingStatus,
     refreshTelegramStatus,

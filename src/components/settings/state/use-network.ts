@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useReconnect } from "@/hooks/useReconnect";
 import { wifiConnectStatusText, type WifiConnectStatus } from "@/components/WifiConnectedDialog";
-import { copyToClipboard } from "@/lib/clipboard";
 import type { WifiNetwork } from "@/lib/wifi-utils";
 import type { SettingsContext } from "./context";
 
@@ -87,14 +86,12 @@ export function useNetwork({ t, reads, gate }: SettingsContext) {
   const [hotspotActive, setHotspotActive] = useState<boolean | null>(null);
   const [hotspotBlockedBy, setHotspotBlockedBy] = useState<string | null>(null);
   const [hotspotPassword, setHotspotPassword] = useState("");
-  const [hotspotPasswordShow, setHotspotPasswordShow] = useState(false);
   const [hotspotPasswordSaving, setHotspotPasswordSaving] = useState(false);
   const [hotspotPasswordStatus, setHotspotPasswordStatus] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [hotspotConfirmEnable, setHotspotConfirmEnable] = useState(false);
   const [savedNetworks, setSavedNetworks] = useState<{ name: string; priority: number; device: string | null }[]>([]);
   const [savedEditing, setSavedEditing] = useState<string | null>(null);
   const [savedNewPassword, setSavedNewPassword] = useState("");
-  const [savedShowPassword, setSavedShowPassword] = useState(false);
   const [savedBusy, setSavedBusy] = useState<string | null>(null);
   const [savedStatus, setSavedStatus] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const refreshSavedNetworks = async () => {
@@ -194,19 +191,6 @@ export function useNetwork({ t, reads, gate }: SettingsContext) {
   // mDNS multicast, so `<hostname>.local` resolution is unreliable. The IP is
   // the dependable address; `.local` is shown as a best-effort fallback.
   const ipUrl = ipv4 ? `${proto}//${ipv4}${port}` : "";
-  const primaryUrl = ipUrl || fullLocalUrl;
-  const primaryLabel = ipv4 || localUrl;
-  const [copiedLocalUrl, setCopiedLocalUrl] = useState(false);
-  const copyLocalUrl = async () => {
-    if (!primaryUrl) return;
-    // Shared helper — falls back to the textarea + execCommand path on
-    // plain http origins (clawbox.local etc.) where the modern Clipboard
-    // API is blocked by the secure-context requirement.
-    if (await copyToClipboard(primaryUrl)) {
-      setCopiedLocalUrl(true);
-      setTimeout(() => setCopiedLocalUrl(false), 1500);
-    }
-  };
 
   // The switch and the radio, read together. `enabled` is the switch the AP
   // scripts obey; `active` is whether the AP is really up. They can disagree
@@ -512,100 +496,64 @@ export function useNetwork({ t, reads, gate }: SettingsContext) {
     wifiPass,
     setWifiPass,
     wifiConnecting,
-    setWifiConnecting,
     wifiStatus,
     setWifiStatus,
     wifiJoined,
     setWifiJoined,
-    wifiPollAliveRef,
     networkKnown,
     connectedSSID,
-    setConnectedSSID,
     wifiQuality,
-    setWifiQuality,
     ethernet,
-    setEthernet,
     wifiNetworks,
-    setWifiNetworks,
     wifiScanning,
-    setWifiScanning,
     showManualWifi,
     setShowManualWifi,
     scanWifiNetworks,
     selectNetwork,
     hotspotEnabled,
-    setHotspotEnabled,
     hotspotSSID,
-    setHotspotSSID,
     hotspotToggling,
-    setHotspotToggling,
     hotspotApWarning,
-    setHotspotApWarning,
     hotspotSSIDInput,
     setHotspotSSIDInput,
     hotspotSSIDSaving,
-    setHotspotSSIDSaving,
     hotspotSSIDStatus,
     setHotspotSSIDStatus,
     hotspotHasPassword,
-    setHotspotHasPassword,
     hotspotActive,
-    setHotspotActive,
     hotspotBlockedBy,
-    setHotspotBlockedBy,
     hotspotPassword,
     setHotspotPassword,
-    hotspotPasswordShow,
-    setHotspotPasswordShow,
     hotspotPasswordSaving,
-    setHotspotPasswordSaving,
     hotspotPasswordStatus,
     setHotspotPasswordStatus,
     hotspotConfirmEnable,
     setHotspotConfirmEnable,
     savedNetworks,
-    setSavedNetworks,
     savedEditing,
     setSavedEditing,
     savedNewPassword,
     setSavedNewPassword,
-    savedShowPassword,
-    setSavedShowPassword,
     savedBusy,
-    setSavedBusy,
     savedStatus,
     setSavedStatus,
-    refreshSavedNetworks,
     updateSavedPassword,
     forgetSavedNetwork,
     hostname,
-    setHostname,
     ipv4,
-    setIpv4,
     hostnameInput,
     setHostnameInput,
     hostnameStatus,
     setHostnameStatus,
     hostnameSaving,
-    setHostnameSaving,
     hostnameConfirm,
     setHostnameConfirm,
     hostnameRebootTo,
-    setHostnameRebootTo,
     localUrl,
-    proto,
     port,
     fullLocalUrl,
     ipUrl,
-    primaryUrl,
-    primaryLabel,
-    copiedLocalUrl,
-    setCopiedLocalUrl,
-    copyLocalUrl,
-    hotspotStatusGen,
-    loadHotspotStatus,
     saveHostname,
-    readHotspotVerdict,
     performHotspotToggle,
     toggleHotspot,
     saveHotspotSSID,

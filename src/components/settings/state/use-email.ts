@@ -130,7 +130,6 @@ export function useEmail({ t, reads, page, channels }: SettingsContext & { chann
   const [emailStatus, setEmailStatus] = useState<EmailStatus | null>(null);
   const [emailAddress, setEmailAddress] = useState("");
   const [emailPassword, setEmailPassword] = useState("");
-  const [emailShowPassword, setEmailShowPassword] = useState(false);
   const [emailHost, setEmailHost] = useState(GMAIL_SMTP_HOST);
   const [emailPort, setEmailPort] = useState("587");
   const [emailMode, setEmailMode] = useState<EmailMode>("send");
@@ -599,13 +598,10 @@ export function useEmail({ t, reads, page, channels }: SettingsContext & { chann
 
   return {
     emailStatus,
-    setEmailStatus,
     emailAddress,
     setEmailAddress,
     emailPassword,
     setEmailPassword,
-    emailShowPassword,
-    setEmailShowPassword,
     emailHost,
     setEmailHost,
     emailPort,
@@ -619,32 +615,20 @@ export function useEmail({ t, reads, page, channels }: SettingsContext & { chann
     emailAskBeforeSend,
     setEmailAskBeforeSend,
     emailPending,
-    setEmailPending,
     emailHandled,
-    setEmailHandled,
     emailPendingBusy,
-    setEmailPendingBusy,
     emailLostDraft,
-    setEmailLostDraft,
     emailSaving,
-    setEmailSaving,
     emailTesting,
-    setEmailTesting,
     emailReconfigure,
     setEmailReconfigure,
     emailMsg,
     setEmailMsg,
-    emailSaveControllerRef,
     chatApproval,
-    setChatApproval,
     chatApprovalToken,
     setChatApprovalToken,
     chatApprovalBusy,
-    setChatApprovalBusy,
     refreshEmailStatus,
-    refreshEmailPending,
-    refreshChatApproval,
-    emailPanelVisible,
     submitChatApproval,
     openEmailReconfigure,
     decidePending,

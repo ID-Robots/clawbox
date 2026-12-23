@@ -177,7 +177,6 @@ export function useWhatsapp({ t, reads, page, channels }: SettingsContext & { ch
    * during the seconds between a bridge restart and the next QR. */
   const [waPair, setWaPair] = useState<WhatsappPairSnapshot | null>(null);
   const [waPairBusy, setWaPairBusy] = useState(false);
-  const [waAdvanced, setWaAdvanced] = useState(false);
   const [waUnpairConfirm, setWaUnpairConfirm] = useState(false);
 
   const readPairSnapshot = useCallback((d: unknown): WhatsappPairSnapshot => {
@@ -348,32 +347,21 @@ export function useWhatsapp({ t, reads, page, channels }: SettingsContext & { ch
 
   return {
     waStatus,
-    setWaStatus,
     waNumber,
     setWaNumber,
     waSaving,
-    setWaSaving,
     waMsg,
-    setWaMsg,
     refreshWhatsapp,
     saveWhatsapp,
     addWhatsappNumber,
     removeWhatsappNumber,
     waPair,
-    setWaPair,
     waPairBusy,
-    setWaPairBusy,
-    waAdvanced,
-    setWaAdvanced,
     waUnpairConfirm,
     setWaUnpairConfirm,
-    readPairSnapshot,
     startWhatsappPairing,
     cancelWhatsappPairing,
     unpairWhatsappPhone,
     waPairedNumber,
-    waPairPhase,
-    waPairActive,
-    whatsappVisible,
   };
 }
