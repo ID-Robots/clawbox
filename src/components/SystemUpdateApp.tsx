@@ -27,6 +27,7 @@ import {
   readHarnessDowngradeDetail,
   type HarnessDowngradeDetail,
 } from "@/lib/harness-downgrade";
+import { Gem } from "@/components/kit";
 
 // The run view and its types moved to UpdateRunView.tsx, which /updating
 // draws too; these stay importable from here.
@@ -502,8 +503,9 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
           ) : (
           <>
           {/* HERO */}
-          <div className={`${CARD} relative overflow-hidden flex flex-col items-center text-center px-6 pt-10 pb-8 bg-gradient-to-br ${heroBgClass} to-transparent`}>
-            <div className="relative w-32 h-32 flex items-center justify-center mb-3">
+          <div className={embedded ? "set-hero" : `${CARD} relative overflow-hidden flex flex-col items-center text-center px-6 pt-10 pb-8 bg-gradient-to-br ${heroBgClass} to-transparent`}>
+            {/* In Settings the state is the same cut stone Home shows it with. */}
+            {embedded ? <Gem size={92} tone={status === "loading" ? "busy" : status === "up-to-date" ? "good" : "warn"} /> : <div className="relative w-32 h-32 flex items-center justify-center mb-3">
               {(status === "available" || status === "up-to-date") && (
                 <>
                   <div
@@ -522,8 +524,9 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
                   {hero.icon}
                 </span>
               </div>
-            </div>
-            <HeroHeading className="font-display text-3xl font-bold">{hero.headline}</HeroHeading>
+            </div>}
+            <div className={embedded ? undefined : "contents"}>
+            <HeroHeading className={embedded ? "k-title" : "font-display text-3xl font-bold"}>{hero.headline}</HeroHeading>
             <p className="mt-1.5 max-w-md text-sm text-[var(--text-muted)] leading-relaxed">
               {hero.subhead}
             </p>
@@ -562,11 +565,12 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
                 </div>
               </div>
             ) : (status === "available" || status === "up-to-date" || status === "drift") && (
-              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <div className={`flex flex-wrap items-center gap-3 ${embedded ? "mt-4" : "mt-6 justify-center"}`}>
                 {(status === "available" || status === "drift") && (
                   <button
                     type="button"
                     onClick={() => void startUpdate()}
+                    data-k="main"
                     className="px-6 py-2.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-black text-sm font-semibold shadow-lg cursor-pointer"
                   >
                     {tr("update.updateEverything", "Update everything")}
@@ -595,6 +599,7 @@ export default function SystemUpdateApp({ embedded = false }: { embedded?: boole
                 {refreshing ? tr("update.retrying", "Retrying…") : tr("update.tryAgain", "Try again")}
               </button>
             )}
+            </div>
           </div>
 
           {/* COMPONENTS

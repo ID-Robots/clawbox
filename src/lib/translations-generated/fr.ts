@@ -4071,6 +4071,7 @@ const table: Record<string, string> = {
   "set.advanced": "Advanced",
   "set.ai": "AI",
   "set.ai.about": "Which AI answers you, and the accounts it uses.",
+  "set.ai.answers": "Answers you now",
   "set.ai.connect": "Connect another AI, or change your plan",
   "set.ai.connectAbout": "ChatGPT, Claude, Gemini and others, with your own account.",
   "set.ai.now": "The AI that answers you",

@@ -66,3 +66,7 @@
 .k-host [class*="border-orange"], .k-host [class*="border-[#fe6e00]"] { border-color: color-mix(in srgb, var(--k-blue) 60%, transparent); }
 .k-host :is([class*="bg-orange-5"][class*="/"], [class*="bg-[#fe6e00]/"], [class*="bg-[var(--coral-bright)]/"]):not(button, a) { background-color: var(--k-blue-wash); }
 .k-host .accent-orange-500 { accent-color: #4a75f5; }
+
+/* What stands in a fold is already on a plate: the panel's own outer box goes. */
+.k-host .k-fold-body > :is(div, section).border:is(.rounded-2xl, .rounded-xl), .k-host .k-fold-body > :is(div, section) > :is(div, section).border.rounded-2xl { background: none; box-shadow: none; border-radius: 0; }
+.k-host .k-title { color: var(--k-ink); }

@@ -2,12 +2,13 @@
 
 import { useId } from "react";
 import AgentSpendCard from "@/components/AgentSpendCard";
+import AIProviderIcon from "@/components/AIProviderIcon";
 import AIModelsStep from "@/components/AIModelsStep";
 import AiProviderList from "@/components/AiProviderList";
 import ClawboxAiPitchCard from "@/components/ClawboxAiPitchCard";
 import { CloudProvidersSettings } from "@/components/CloudProvidersPanel";
 import LocalAiPanel from "@/components/LocalAiPanel";
-import { Fold, PageHeader, Tabs, tabPanel } from "@/components/kit";
+import { Fold, PageHeader, Row, Section, Status, Tabs, tabPanel } from "@/components/kit";
 import { I18nProvider } from "@/lib/i18n";
 import { CHAT_MODEL_STATE_EVENT, notifyProvidersChanged } from "@/lib/ui-events";
 import type { PageProps } from "../SettingsPage";
@@ -18,6 +19,7 @@ export default function Ai({ page, titleId, state, go, links, sessionUser, block
   const base = useId();
   const onBox = page === "localAi";
   const asked = links.offerRequest + links.providerRequest;
+  const refused = aiProvider?.provider === "clawai" && aiProvider.clawaiTokenRejected === true;
   // Nothing is connected, or somebody asked for one: the way to connect is open.
   const connect = block === "set-ai-connect" || asked > 0 || aiProvider?.connected === false;
   return (
@@ -35,6 +37,13 @@ export default function Ai({ page, titleId, state, go, links, sessionUser, block
               On a box whose AI is the owner's own (an external engine, local-only
               mode) the local choice leads and the cloud cards fold away or, with
               "Hide cloud AI providers" on, are not drawn (TASK-2497). */}
+          {aiProvider?.connected && (
+            <Section testId="settings-ai-now">
+              <Row wrap label={<span style={{ fontSize: 16 }}>{aiProvider.providerLabel ?? aiProvider.provider}</span>} help={aiProvider.model ? <span className="k-mono">{aiProvider.model.split("/").pop()}</span> : undefined} mark={<AIProviderIcon provider={aiProvider.provider ?? "clawai"} size={34} />}>
+                <Status tone={refused ? "bad" : "good"}>{t(refused ? "settings.providers.needsReauth" : "set.ai.answers")}</Status>
+              </Row>
+            </Section>
+          )}
           <CloudProvidersSettings
             onOpenLocalAi={() => go("localAi")} openRequest={asked} openRequestSeen={links.requestSeen} onOpenRequestSeen={links.setRequestSeen}
             pitch={aiProvider?.clawaiConfigured === false && !sessionUser?.orgMode && <ClawboxAiPitchCard onConnect={links.offerClawai} onLocalAi={() => go("localAi")} />}
@@ -42,7 +51,7 @@ export default function Ai({ page, titleId, state, go, links, sessionUser, block
             <AiProviderList showAnthropicAccounts={links.showAccounts} onAnthropicAccountsShown={links.accountsShown} />
             <div id="set-ai-connect">
               <Fold key={connect ? "asked" : "shut"} open={connect} icon="add_link" title={t("set.ai.connect")} about={t("set.ai.connectAbout")} buttonTestId="settings-ai-connect">
-                <I18nProvider>
+                <div data-testid="settings-ai-connect-panel"><I18nProvider>
                   <AIModelsStep
                     embedded
                     startExpanded={asked === 0 && aiProvider?.connected !== false}
@@ -65,7 +74,7 @@ export default function Ai({ page, titleId, state, go, links, sessionUser, block
                       window.dispatchEvent(new Event("clawbox:primary-ai-configured"));
                     }}
                   />
-                </I18nProvider>
+                </I18nProvider></div>
               </Fold>
             </div>
           </CloudProvidersSettings>

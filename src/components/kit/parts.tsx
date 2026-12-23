@@ -59,6 +59,8 @@ export interface RowProps {
   stack?: boolean;
   wrap?: boolean;
   icon?: string;
+  /** A picture in place of the icon: a brand's own mark. */
+  mark?: ReactNode;
   /** The whole row is the way to somewhere else. */
   onPress?: () => void;
   href?: string;
@@ -68,10 +70,10 @@ export interface RowProps {
   pressRef?: (el: HTMLButtonElement | null) => void;
   data?: Record<`data-${string}`, string | undefined>;
 }
-export function Row({ label, help, value, children, stack, wrap, icon, onPress, href, testId, labelId, disabled, pressRef, data }: RowProps) {
+export function Row({ label, help, value, children, stack, wrap, icon, mark, onPress, href, testId, labelId, disabled, pressRef, data }: RowProps) {
   const inside = (
     <>
-      {icon && <Icon name={icon} />}
+      {mark ?? (icon && <Icon name={icon} />)}
       <span className="k-row-text">
         <span className="k-row-label" id={labelId}>{label}</span>
         {help && <span className="k-row-help">{help}</span>}
