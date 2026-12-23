@@ -901,18 +901,31 @@ const screenWss = new WebSocket.Server({ noServer: true, maxPayload: 4 * 1024 * 
 function bridgeScreenSocket(req, socket, head, gate, auth) {
   screenWss.handleUpgrade(req, socket, head, (clientWs) => {
     const vnc = net.connect(auth.screen.vncPort, "127.0.0.1");
-    endWsWithSession(clientWs, req, auth.identity, () => vnc.destroy(), sessionWatchFor(gate, auth.identity));
+    // A VNC server speaks first, with "RFB ": until it has, nothing from the
+    // browser goes through, so a registry port that is some other service (the
+    // browser's DevTools port, say) is never reached. Ten seconds of silence
+    // end the picture too.
+    let spoken = false;
+    const silent = setTimeout(() => vnc.destroy(), 10_000);
+    const end = () => { clearTimeout(silent); vnc.destroy(); };
+    endWsWithSession(clientWs, req, auth.identity, end, sessionWatchFor(gate, auth.identity));
     vnc.on("data", (chunk) => {
+      if (!spoken) {
+        if (chunk.length < 4 || chunk.toString("latin1", 0, 4) !== "RFB ") return clientWs.terminate();
+        spoken = true;
+        clearTimeout(silent);
+      }
       if (clientWs.readyState === WebSocket.OPEN) clientWs.send(chunk, { binary: true });
     });
     vnc.on("close", () => {
+      clearTimeout(silent);
       if (clientWs.readyState === WebSocket.OPEN) clientWs.close();
     });
     // The VNC server went away or never answered: the picture ends, the app says so.
     vnc.on("error", () => clientWs.terminate());
-    clientWs.on("message", (data) => vnc.write(data));
-    clientWs.on("close", () => vnc.destroy());
-    clientWs.on("error", () => vnc.destroy());
+    clientWs.on("message", (data) => { if (spoken) vnc.write(data); });
+    clientWs.on("close", end);
+    clientWs.on("error", end);
   });
 }
 

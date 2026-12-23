@@ -41,6 +41,8 @@ let novnc: WebSocketServer;
 /** Stands in for an extra screen's VNC server (TASK-3885): speaks first, then echoes. */
 let vncScreen: net.Server;
 let vncScreenPort = 0;
+let chatty: net.Server;
+const chattyHeard: string[] = [];
 const VNC_BANNER = "RFB 003.008\n";
 /** Upstream sockets the stand-ins accepted, to see the proxy tear them down too. */
 const upstreams: WebSocket[] = [];
@@ -249,6 +251,14 @@ beforeAll(async () => {
   const closedPort = (closed.address() as net.AddressInfo).port;
   await new Promise((r) => closed.close(r));
   registerScreen("dead", closedPort);
+  // A screen whose port is some other service: it answers, but not as a VNC server does.
+  chatty = net.createServer((socket) => {
+    socket.write("HTTP/1.1 400 Bad Request\r\n\r\n");
+    socket.on("data", () => chattyHeard.push("heard"));
+    socket.on("error", () => {});
+  });
+  await new Promise<void>((resolve) => chatty.listen(0, "127.0.0.1", resolve));
+  registerScreen("chatty", (chatty.address() as net.AddressInfo).port);
   port = await freePort();
   if (makeCertificate(path.join(root, "data", "certs"))) tlsPort = await freePort();
   server = spawn(process.execPath, [path.join(root, "production-server.js")], {
@@ -287,6 +297,7 @@ afterAll(async () => {
   await new Promise((r) => terminal?.close(r));
   await new Promise((r) => novnc?.close(r));
   await new Promise((r) => vncScreen?.close(r));
+  await new Promise((r) => chatty?.close(r));
   if (root) fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -552,6 +563,14 @@ describe("an extra screen's picture", () => {
     const result = await dial("/novnc-ws?screen=dead", owner());
     expect(result.ws, "the upgrade itself is admitted").toBeDefined();
     expect(await closedWithin(result.ws!, 5_000)).not.toBeNull();
+  });
+
+  it("ends the picture of a port that is not a VNC server, and says nothing to it", async () => {
+    const result = await dial("/novnc-ws?screen=chatty", owner());
+    expect(result.ws, "the upgrade itself is admitted").toBeDefined();
+    result.ws!.send("GET /json/list HTTP/1.1\r\n\r\n");
+    expect(await closedWithin(result.ws!, 5_000)).not.toBeNull();
+    expect(chattyHeard).toEqual([]);
   });
 
   it("does the same over HTTPS, where the proxy relays frames itself", async ({ skip }) => {
