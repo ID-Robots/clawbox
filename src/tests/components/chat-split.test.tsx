@@ -1530,6 +1530,29 @@ describe("two chats in the docked panel", () => {
       expect(tabEl(LISBON).getAttribute("aria-selected")).toBe("true");
     });
 
+    for (const how of ["Back to main chat", "the window's X"]) {
+      it(`a draft handed back while the main chat reconnects is kept when the box says its tab was used last (${how})`, async () => {
+        const view = render(desk({ windowed: [LISBON], onBackToMain: vi.fn() }));
+        await ready();
+        fireEvent.change(composer(windowRoot()), { target: { value: "draft for Lisbon" } });
+        down = true;
+        await act(async () => { for (const ws of [...sockets]) ws.onclose?.(); });
+        // Meanwhile the phone wrote in that tab, and the owner comes back to this screen.
+        tabsAnswer = { tabs: JSON.parse(STRIP).tabs, active: { key: LISBON, at: Date.now() } };
+        await act(async () => { window.dispatchEvent(new Event("focus")); });
+        await settle();
+        view.rerender(desk({ window: false, windowed: [], openTab: how === "Back to main chat" ? { key: LISBON, seq: 1 } : null }));
+        await settle();
+        down = false;
+        await waitFor(() => expect(composer(mainRoot()).disabled).toBe(false), { timeout: 15_000 });
+        await settle();
+        // Closed by its X, the tab waits on the strip with its draft; handed back, it is opened by itself.
+        if (how === "the window's X") fireEvent.click(tabEl(LISBON));
+        await waitFor(() => expect(tabEl(LISBON).getAttribute("aria-selected")).toBe("true"));
+        await waitFor(() => expect(composer(mainRoot()).value).toBe("draft for Lisbon"));
+      });
+    }
+
     it("the window's header dropped on the chat's strip does the same, and the strip is lit while it is over it", async () => {
       const onBackToMain = vi.fn();
       vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {

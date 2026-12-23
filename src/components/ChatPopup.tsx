@@ -2603,7 +2603,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       seenAt: seenActiveAtRef.current,
       current,
       main,
-      canOpen: (key) => owns(key) && listed(key) && !placedElsewhere(key),
+      // Nor does a bind go to a tab whose composer is on its way back: only a switch takes that along.
+      canOpen: (key) => owns(key) && listed(key) && !placedElsewhere(key) && !(binding && composerHandoffs.has(key)),
     })
     markActiveSeen(seenAt)
     if (follow && follow !== main && !tabsRef.current.some(tb => tb.key === follow)) {
