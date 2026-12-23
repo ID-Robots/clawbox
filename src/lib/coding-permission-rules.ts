@@ -205,6 +205,8 @@ const HARD_SEGMENTS: readonly string[] = [
   // The box's own stores.
   "config.json", "kv.json", "coding-agent-runs.json",
   "email-pending.json", "email-outcomes.json", "email-approval-prompts.json",
+  // The key of the owner's two-factor sign-in (src/lib/two-factor.ts), and its copy while it is written.
+  "two-factor.json", "two-factor.json.tmp",
   // The owner's secret store. A run is HANDED the entries the owner ticked for
   // it as environment variables; the file holds every other project's too, and
   // the key it is sealed with is `.session-secret` two lines up.

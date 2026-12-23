@@ -44,11 +44,13 @@ export const CODEX_COMMAND = "codex";
  * The folder under DATA_DIR that is the coding agent's CODEX_HOME.
  *
  * The box's OWN, never `~/.codex`: that one belongs to the gateway's ChatGPT
- * runtime, which mirrors an access token into it (scripts/codex-auth-mirror.js)
- * and must stay the only holder of that sign-in's refresh token. A coding run's
- * Codex keeps its login, its sessions and its rules here, and a ChatGPT
- * sign-in made for coding runs is a separate grant with its own token family —
- * so neither side can ever rotate the other's token out from under it.
+ * runtime (scripts/codex-auth-mirror.js), and the gateway must stay the only
+ * holder of that sign-in's refresh token. A coding run's Codex keeps its login,
+ * its sessions and its rules here. Its login is either a ChatGPT sign-in made
+ * for coding runs — a separate grant with its own token family — or, where
+ * there is none, the mirror's ACCESS-TOKEN-ONLY copy of the gateway's sign-in
+ * in the mode Codex never refreshes (TASK-3850, coding-openai.ts). Either way
+ * neither side can rotate the other's token out from under it.
  */
 export const CODEX_HOME_DIR = "coding-agent-codex";
 
