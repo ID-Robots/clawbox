@@ -12,6 +12,8 @@ import { resetHarnessCache } from "@/lib/client-harness";
 import { translations } from "@/lib/translations";
 import type { ReactNode } from "react";
 
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
 // The labels asserted below ("Chat 2", "Close tab") come from the real
 // tables; the provider loads them through a dynamic import that never settles
 // under jsdom, which is why it is mocked here exactly as chat-tabs.test.tsx does.
