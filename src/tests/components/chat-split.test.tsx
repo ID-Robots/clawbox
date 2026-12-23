@@ -1106,6 +1106,41 @@ describe("two chats in the docked panel", () => {
         expect(params(sentTo("chat.send", LISBON)[1]).message).toBe("and then");
       });
 
+      it("a read refused in the tab the owner has left does not let another tab's queued message go", async () => {
+        window.localStorage.setItem(TABS_KEY, JSON.stringify({ ...JSON.parse(STRIP), active: SINTRA }));
+        running = { [LISBON]: false };
+        putSplit(LISBON, "below");
+        mount();
+        await screen.findByText(LISBON_TEXT);
+        await within(mainRoot()).findByText(SINTRA_TEXT);
+        await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+        for (const text of ["first question", "and then"]) {
+          const box = paneRoot()!.querySelector("textarea")!;
+          fireEvent.change(box, { target: { value: text } });
+          fireEvent.keyDown(box, { key: "Enter" });
+          await settle();
+        }
+        await waitFor(() => expect(within(paneRoot()!).getByTestId("chat-queued-send")).toBeTruthy());
+        // Its half is closed mid-answer, then the line drops: after that nothing here says the tab is answering.
+        fireEvent.click(within(paneRoot()!).getByTestId("chat-popup-close"));
+        await waitFor(() => expect(within(tabEl(LISBON)).getByTestId("chat-tab-busy")).toBeTruthy());
+        running = { [LISBON]: true };
+        await act(async () => { for (const ws of [...sockets]) ws.onclose?.(); });
+        await waitFor(() => expect(within(tabEl(LISBON)).queryByTestId("chat-tab-busy")).toBeNull(), { timeout: 5000 });
+        await waitFor(() => expect(composer(mainRoot()).disabled).toBe(false));
+        await settle();
+        // An ordinary read of the tab on screen is on its way when the owner goes to the other one.
+        reads = "held";
+        await act(async () => { for (const ws of sockets) ws.emit({ type: "event", event: "session.message", payload: { sessionKey: SINTRA } }); });
+        await waitFor(() => expect(heldReads.length).toBeGreaterThan(0));
+        const left = [...heldReads];
+        fireEvent.click(tabEl(LISBON));
+        await waitFor(() => expect(within(mainRoot()).getByTestId("chat-queued-send")).toBeTruthy());
+        await act(async () => { for (const refuse of left) refuse(); });
+        await settle();
+        expect(sentTo("chat.send", LISBON)).toHaveLength(1);
+      });
+
       it("a read that comes back after a later one does not take the finished answer off the screen", async () => {
         running = { [LISBON]: false };
         putSplit(LISBON, "below");
@@ -1374,6 +1409,16 @@ describe("two chats in the docked panel", () => {
       pointer("pointermove", window, 1000, 300);
       expect(screen.queryByTestId("chat-tab-drag")).toBeNull();
       pointer("pointerup", window, 1000, 300);
+    });
+
+    it("the mark goes with the window, in the same render", async () => {
+      const props = { isOpen: true, onClose: () => {}, initialPanelWidth: 480, onOpenInWindow: vi.fn() };
+      const view = render(<ChatPopup {...props} windowedSessions={[SINTRA]} />);
+      await screen.findByText(MAIN_TEXT);
+      await waitFor(() => expect(tabEl(SINTRA).getAttribute("data-placed")).toBe("window"));
+      await settle();
+      view.rerender(<ChatPopup {...props} windowedSessions={[]} />);
+      expect(tabEl(SINTRA).getAttribute("data-placed")).toBeNull();
     });
   });
 

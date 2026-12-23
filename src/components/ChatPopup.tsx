@@ -2484,7 +2484,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // window of its own. One session is never shown twice, so choosing such a tab
   // takes the owner to that place instead (`switchSession`).
   const windowedRef = useRef(windowedSessions)
-  useEffect(() => { windowedRef.current = windowedSessions }, [windowedSessions])
+  // By the render too: the strip it draws marks the tabs from this.
+  windowedRef.current = windowedSessions
   // Written by the render, once the split's room is known (`splitShown`): a split
   // that does not fit, or a chat that is not docked, shows no second chat, and its
   // tab is then an ordinary one.
@@ -4815,7 +4816,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // Unread, a turn handed over is taken as still running: its end, Stop or
       // the next read lets the queue go. A harness that attaches to its live
       // turn goes on holding it until a read answers.
-      if (!adapter.attachLiveTurn) {
+      // A read of a tab the owner has left since says nothing about this one's.
+      if (!adapter.attachLiveTurn && sessionKeyRef.current === keyAtCall) {
         const handedRun = handedRunRef.current
         handedRunRef.current = null
         if (handedRun && !sendingRef.current) {
@@ -8882,7 +8884,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // the tab, the line may have dropped, a message may have gone out in it, or it
   // may have been placed already (from the keyboard).
   const canPlace = (key: string) => status === 'connected' && !placeOf(key) && tabsRef.current.some(tb => tb.key === key)
-    && !busyKeysRef.current.has(key) && !(activeTabKeyRef.current === key && sendingRef.current)
+    && !busyKeysRef.current.has(key) && !drawingRef.current.has(key) && !(activeTabKeyRef.current === key && sendingRef.current)
   const placeInSplit = (key: string, side: SplitSide) => {
     if (!canPlace(key)) return
     carryComposer(key)
@@ -9802,8 +9804,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               const select = () => { if (switchable) void switchSession(tab.key) }
               // A tab can be dragged out of the strip: into the split, or onto
               // the desktop. Not main, not one already placed, and not one
-              // that is answering (the same rule as "Open in new window").
-              const draggable = !tab.main && !pinned && !mobile && !place && status === 'connected' && !busy && !(active && sending) && (panelMode || !!onOpenInWindow)
+              // that is answering or waiting for its picture (the same rule as "Open in new window").
+              const draggable = !tab.main && !pinned && !mobile && !place && status === 'connected' && !busy && !drawingTabs.has(tab.key) && !(active && sending) && (panelMode || !!onOpenInWindow)
               return (
                 /* The plate is the WRAPPER, and the tab and its control are
                    siblings inside it. role="tab" makes its descendants
@@ -9962,8 +9964,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           <button
             onPointerDown={stopHeaderDrag}
             onClick={openTabInWindow}
-            // Not mid-turn: the run on screen is this chat's to finish painting.
-            disabled={status !== 'connected' || sending}
+            // Not mid-turn: the run on screen is this chat's to finish painting, a picture it waits for too.
+            disabled={status !== 'connected' || sending || drawing}
             title={t('chat.openInWindow')}
             aria-label={t('chat.openInWindow')}
             data-testid="chat-open-in-window"
@@ -9979,13 +9981,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         {!mobile && !pinned && panelMode && activeTabKey !== null && (
           <button
             onPointerDown={stopHeaderDrag}
-            onClick={() => { if (!splitBlocked && status === 'connected' && !sending) placeInSplit(activeTabKey, 'below') }}
-            aria-disabled={splitBlocked !== null || status !== 'connected' || sending || undefined}
+            onClick={() => { if (!splitBlocked && status === 'connected' && !sending && !drawing) placeInSplit(activeTabKey, 'below') }}
+            aria-disabled={splitBlocked !== null || status !== 'connected' || sending || drawing || undefined}
             title={splitBlocked ? t(splitBlocked === 'full' ? 'chat.splitFull' : 'chat.splitShort') : t('chat.splitBelow')}
             aria-label={splitBlocked ? `${t('chat.splitBelow')}. ${t(splitBlocked === 'full' ? 'chat.splitFull' : 'chat.splitShort')}` : t('chat.splitBelow')}
             data-testid="chat-split-below"
             className="chat-icon-button"
-            style={splitBlocked !== null || status !== 'connected' || sending ? { opacity: 0.4, cursor: 'default' } : undefined}
+            style={splitBlocked !== null || status !== 'connected' || sending || drawing ? { opacity: 0.4, cursor: 'default' } : undefined}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
               <rect x="3" y="3" width="18" height="18" rx="2" />

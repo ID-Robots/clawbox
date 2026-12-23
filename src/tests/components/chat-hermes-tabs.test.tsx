@@ -496,6 +496,45 @@ describe("what a screen reader is told about a tab", () => {
   });
 });
 
+describe("a tab waiting for a picture", () => {
+  it("stays in the chat that asked for it until the picture is there, as one that is answering does", async () => {
+    const TAB = "desktop-abcdefabcdef";
+    window.localStorage.setItem("clawbox-chat-tabs", JSON.stringify({ tabs: [{ key: TAB, label: "Lisbon trip", createdAt: 1, autoLabel: false }], active: TAB, closed: [], seenActiveAt: 0 }));
+    box.facts.hasClawaiToken = true;
+    box.facts.hasClawaiImageRoute = true;
+    let release!: (answer: unknown) => void;
+    const held = new Promise<unknown>((resolve) => { release = resolve; });
+    box.imageReply = () => ({ ok: true, status: 200, payload: held });
+    const onOpenInWindow = vi.fn();
+    render(<ChatPopup isOpen onClose={() => {}} initialPanelWidth={480} onOpenInWindow={onOpenInWindow} />);
+    await waitFor(() => expect(box.historyReads).toContain(TAB));
+    await waitFor(() => expect(screen.getByRole("textbox")).not.toBeDisabled());
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "a red maple leaf" } });
+    const draw = await screen.findByTestId("generate-image");
+    await waitFor(() => expect(draw).not.toBeDisabled());
+    fireEvent.click(draw);
+    await screen.findByText(translations.en["chat.generatingImage"]);
+
+    const below = screen.getByTestId("chat-split-below");
+    expect(below).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(below);
+    expect(screen.getAllByTestId("chat-popup")).toHaveLength(1);
+    expect(screen.getByTestId("chat-open-in-window")).toBeDisabled();
+    const pointer = (type: string, target: Element | Window, x: number, y: number) =>
+      fireEvent(target, new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, pointerType: "mouse", pointerId: 1 }));
+    pointer("pointerdown", tabs()[1], 900, 30);
+    pointer("pointermove", window, 700, 400);
+    expect(screen.queryByTestId("chat-tab-drag")).toBeNull();
+    pointer("pointerup", window, 700, 400);
+    expect(onOpenInWindow).not.toHaveBeenCalled();
+
+    release({ ok: true, media: [] });
+    await waitFor(() => expect(below).not.toHaveAttribute("aria-disabled"));
+    fireEvent.click(below);
+    await waitFor(() => expect(screen.getAllByTestId("chat-popup")).toHaveLength(2));
+  });
+});
+
 describe("a tab back from the split's second chat, its answer not yet known to be over", () => {
   const TAB = "desktop-abcdefabcdef";
   const popups = () => screen.getAllByTestId("chat-popup");
