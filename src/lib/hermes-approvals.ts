@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "@/lib/runtime-path";
-import type { ApprovalAnswer, ApprovalChoice, ApprovalRow } from "@/lib/coding-decision-state";
+import { MAX_APPROVAL_ACTION_CHARS, MAX_APPROVAL_DETAIL_CHARS, shownWhole, type ApprovalAnswer, type ApprovalChoice, type ApprovalRow } from "@/lib/coding-decision-state";
 import { getActiveHarness } from "@/lib/harness";
 
 /**
@@ -128,7 +128,7 @@ interface ReportedRow {
   platform: string;
   profile: string;
   command: string;
-  /** False when the command is longer than this view shows: it may only be rejected here. */
+  /** False when this view cannot show the command (or its reason) whole: it may only be rejected here. */
   complete: boolean;
   description: string;
   createdAt: number;
@@ -202,13 +202,17 @@ function parseRow(value: unknown): ReportedRow | null {
   const command = full.slice(0, MAX_COMMAND);
   if (!REQUEST_ID_RE.test(id) || createdAt === null || !command.trim()) return null;
   const platform = text(row.platform, 40).toLowerCase();
+  const description = text(row.description).trim();
   return {
     id,
     platform: PLATFORM_RE.test(platform) ? platform : "",
     profile: text(row.profile, 64).trim(),
     command,
-    complete: row.complete !== false && full.length <= MAX_COMMAND,
-    description: text(row.description).trim(),
+    // Measured as the view draws it: hidden characters are spelled out there, and take more room.
+    complete: row.complete !== false && full.length <= MAX_COMMAND
+      && shownWhole(full, MAX_APPROVAL_ACTION_CHARS)
+      && shownWhole(`Reason: ${description}\n\n${full}`, MAX_APPROVAL_DETAIL_CHARS),
+    description,
     createdAt,
     expiresAt: time(row.expiresAt),
   };

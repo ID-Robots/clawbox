@@ -189,6 +189,16 @@ describe("answerHermesExecApproval", () => {
     expect(await answer).toEqual({ ok: true, already: false });
   });
 
+  it("a command, or its reason, too long only once its hidden characters are spelled out may be rejected, never approved", async () => {
+    for (const long of [{ command: `echo ${"\u200b".repeat(1_500)}` }, { description: "\u200b".repeat(3_000) }]) {
+      reportHermesExecApprovals({ origin: GATEWAY, rows: [row(long)] });
+      const [listed] = await listHermesExecApprovals();
+      expect(listed.approvable).toBe(false);
+      expect(listed.detail).toContain("too long to show here in full");
+      expect(await answerHermesExecApproval(REQ, "approve")).toMatchObject({ ok: false, status: 409, code: "hermes_command_incomplete" });
+    }
+  });
+
   it("an approval answered elsewhere before the plugin took the answer is already:true, and the answer is never carried out", async () => {
     reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
     const answer = answerHermesExecApproval(REQ, "approve");
