@@ -1,7 +1,99 @@
-/* Station (TASK-3837). Every rule starts with html[data-desk="station"]. */
-html[data-desk="station"] {
-  --dk-plate: #22262c; --dk-plate-2: #1b1f24; --dk-edge: #3a414a; --dk-top: transparent; --dk-under: #0e1114;
-  --dk-key: #353c45; --dk-key-lo: #2a3038; --dk-lip: #101418; --dk-on: #0c0e11;
-  --dk-ink: #eef1f4; --dk-ink-2: #b3bbc5; --dk-ink-3: #97a1ad; --dk-line: rgba(255, 255, 255, 0.08);
-  --dk-inlay: #ff7d26; --dk-radius: 14px; --dk-row: 36px; --dk-sheet: #dfe4ea; --dk-fold: #aab3be; --dk-shadow: none;
+/* Station (TASK-3837): control panels off the wallpaper's own wall. The frame is one worn armour plate cut in nine; what it holds is a dark display. */
+@font-face { font-family: "Chakra Petch"; src: url("/fonts/app-styles/chakrapetch/ChakraPetch-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Chakra Petch"; src: url("/fonts/app-styles/chakrapetch/ChakraPetch-SemiBold.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+html[data-desk="station"]:root {
+  --dk-font: "Chakra Petch", system-ui, sans-serif;
+  --dk-plate: #0b171b; --dk-plate-2: #071013; --dk-edge: #3a5058; --dk-top: rgba(170, 214, 222, 0.28); --dk-under: #020506;
+  --dk-key: #123c3b; --dk-key-lo: #0d2b2b; --dk-lip: #020506; --dk-on: #041012;
+  --dk-ink: #d8fbf2; --dk-ink-2: #8fdccd; --dk-ink-3: #7fb9b0; --dk-line: rgba(58, 230, 198, 0.24);
+  --dk-inlay: #ff9a2e; --dk-accent: #ff9a2e; --dk-danger: #ff8d7e; --dk-radius: 0px; --dk-row: 36px; --dk-sheet: #cfe9e4; --dk-fold: #6fa39b;
+  --st-frame: url("/desk-styles/station/frame.webp");
+  /* A display: scan lines that stand still, a little light at the top. */
+  --st-glass: repeating-linear-gradient(rgba(58, 230, 198, 0.05) 0 1px, transparent 1px 3px), radial-gradient(120% 90% at 50% 0, #14393c, #0a1a1e 60%, #071215);
+  --st-steel: linear-gradient(#53666f, #37464e 12%, #2a373e 70%, #1b252a);
+  --dk-shadow: 0 24px 44px -12px rgba(0, 0, 0, 0.85);
+  --st-cut: polygon(9px 0, 100% 0, 100% calc(100% - 9px), calc(100% - 9px) 100%, 0 100%, 0 9px);
+
+  /* Icons */
+  :is([data-desk-part="tile"], [data-desk-part="tile-add"]) { background: none !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
+  .desk-app-station { position: relative; }
+  .desk-app-station::before { content: ""; position: absolute; inset: -9%; background: var(--dk-art) center / contain no-repeat; }
+  :is(.w-10, .w-6) .desk-app-station::before { inset: -3%; background-image: var(--dk-art-s); }
+  .desk-app-station > svg { position: absolute; inset: 9%; width: 82%; height: 82%; }
+  [data-desk-part="tile-add"] { position: relative; }
+  [data-desk-part="tile-add"]::before { content: ""; position: absolute; inset: -9%; background: url("/desk-styles/station/plus.webp") center / contain no-repeat; }
+  [data-desk-part="tile-add"] [data-glyph] { opacity: 0; }
+  /* An app of one's own: its colour is what the display shows. */
+  [data-desk-part="tile-own"] { position: relative; border: 0 !important; border-radius: 12px !important; background-clip: content-box; padding: 8px; box-shadow: none !important; isolation: isolate; background-image: repeating-linear-gradient(rgba(0, 0, 0, 0.16) 0 1px, transparent 1px 3px), linear-gradient(rgba(255, 255, 255, 0.24), transparent 50%); }
+  [data-desk-part="tile-own"]::before { content: ""; position: absolute; inset: -9%; background: url("/desk-styles/station/plate.webp") center / contain no-repeat; z-index: -1; }
+  button:is(:hover, :focus-visible) > [data-desk-part^="tile"] { filter: brightness(1.32) saturate(1.1); }
+  button:active > [data-desk-part^="tile"] { translate: 0 2px; filter: brightness(0.9); }
+
+  /* Panels */
+  :is([data-desk-part="menu"], [data-desk-part="tray"], [data-testid="uninstall-dialog"]) { border: 17px solid transparent !important; border-image: var(--st-frame) 46 / 17px stretch !important; border-radius: 0; background: var(--st-glass) padding-box !important; box-shadow: none; filter: drop-shadow(0 16px 16px rgba(0, 0, 0, 0.6)); }
+  [data-desk-part="menu"] { padding: 4px; font-size: 14px; font-weight: 600; min-width: 252px; }
+  [data-desk-part="menu"] > button { border-radius: 0; padding: 0 12px 0 13px; font-weight: 600; letter-spacing: 0.01em; }
+  [data-desk-part="menu"] > button:not(.text-red-400) > [data-glyph] { color: #3ae6c6 !important; }
+  /* Selected: the lamp at its left comes on and the row lights up. */
+  [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { color: #fff3e0; background: linear-gradient(90deg, #ffb14d 0 5px, transparent 5px), linear-gradient(90deg, rgba(255, 140, 32, 0.5), rgba(255, 140, 32, 0.13)); box-shadow: inset 0 0 0 1px rgba(255, 160, 60, 0.6); }
+  [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) :is([data-glyph], .ml-auto) { color: #ffd9a3 !important; }
+  [data-desk-part="menu"] > button:not(:disabled):active { background: rgba(255, 140, 32, 0.6); }
+  [data-desk-part="menu"] > div.border-t { margin: 4px 0; border-color: rgba(58, 230, 198, 0.34); }
+  [data-desk-part="menu"] > div:not(.border-t) { color: #ffb14d; }
+  [data-desk-part="menu"] .ml-auto { font-family: inherit; font-size: 12px; }
+  /* Real push buttons, each with its lamp. */
+  [data-desk-part="tray"] button { border-radius: 0; clip-path: var(--st-cut); background: linear-gradient(#ff9a2e 0 0) 50% 100% / 26px 3px no-repeat, var(--st-steel); }
+  [data-desk-part="tray"] button:hover { background: linear-gradient(#ffc070 0 0) 50% 100% / 100% 3px no-repeat, linear-gradient(#6b818b, #45575f 12%, #37464e 70%, #263238); }
+  [data-desk-part="tray"] button:active { translate: 0 1px; filter: brightness(0.85); }
+  [data-desk-part="tray"] button span { color: #f0fbf8; font-weight: 600; }
+  [data-desk-part="tray"] .text-2xl { font-weight: 600; color: #ffb14d; }
+
+  [data-desk-part="launcher"] { border: 20px solid transparent !important; border-bottom: 0 !important; border-image: var(--st-frame) 46 / 20px 20px 0 stretch !important; border-radius: 0; background: var(--st-glass) padding-box !important; filter: drop-shadow(0 -8px 18px rgba(0, 0, 0, 0.6)); }
+  [data-desk-part="launcher"] > .sticky { background: #12343a !important; box-shadow: 0 1px 0 rgba(58, 230, 198, 0.34); }
+  [data-desk-part="launcher"] input { border: 1px solid #2f8d80; border-radius: 0; background: #041012; font-weight: 600; box-shadow: inset 0 0 12px rgba(58, 230, 198, 0.2); }
+  [data-desk-part="launcher"] input:focus { border-color: var(--dk-accent); box-shadow: inset 0 0 12px rgba(255, 150, 46, 0.26); }
+  [data-desk-part="launcher"] .text-xs { font-size: 12.5px; font-weight: 600; }
+  [data-desk-part="launcher"] button { border-radius: 0; }
+  [data-desk-part="launcher"] button:has(> [data-desk-part="tile"]):hover { background: rgba(58, 230, 198, 0.1); box-shadow: inset 0 0 0 1px rgba(58, 230, 198, 0.45); }
+
+  [data-desk-part="shelf"]:not(:has([data-compact])) { border-top: 0 !important; background: linear-gradient(#0a1114 0 0) 0 3px / 100% 1px no-repeat, radial-gradient(circle at 50% 50%, #8b9ca3 0 1.5px, #141c20 2px 3px, transparent 3.5px) 0 6px / 92px 12px repeat-x, linear-gradient(#8ea1a9, #4a5c65 3px, #3a4a52 8px, #2b383f 60%, #1b2529) !important; box-shadow: 0 -10px 26px -10px rgba(0, 0, 0, 0.8); }
+  [data-desk-part="shelf"] button { border-radius: 0; }
+  [data-desk-part="shelf"] { --dk-ink-2: #c6ede5; }
+  [data-testid="shelf-launcher-button"] > div { background: url("/desk-styles/station/launcher-s.webp") center / 38px no-repeat; }
+  [data-testid="shelf-launcher-button"] [data-glyph] { opacity: 0; }
+  [data-testid^="shelf-app-"] > .absolute > div { border-radius: 0; height: 3px; }
+  [data-testid="shelf-tooltip"] { border-radius: 0; background: #071215; border-color: #2f8d80; color: #d8fbf2; font-weight: 600; }
+
+  /* Windows */
+  [data-desk-part="window"]:not([data-maximized]):not([data-snapped]), .chat-surface[data-chat-window] { border-radius: 4px !important; box-shadow: 0 0 0 1px #05090b, 0 0 0 2px #8296a0, 0 0 0 6px #3a4a52, 0 0 0 7px #1b2529, 0 0 0 8px #05090b, 0 28px 54px -10px rgba(0, 0, 0, 0.9) !important; }
+  [data-desk-part="titlebar"] { background: linear-gradient(90deg, #ff9a2e 0 5px, transparent 5px), var(--st-steel) !important; border-bottom: 1px solid #05090b; }
+  [data-desk-part="titlebar"] > div:first-child > span { padding-left: 12px; font-size: 14px; }
+  [data-active="false"] > [data-desk-part="titlebar"] { background: linear-gradient(90deg, #40525a 0 5px, transparent 5px), linear-gradient(#2a373e, #1b252a) !important; }
+  [data-window-controls] button { border-radius: 0; height: 24px; background: #0a1a1e; box-shadow: inset 0 0 0 1px #6b818b; }
+  [data-window-controls] button [data-glyph] { color: #7ff0da; }
+  .desktop-notice-stack [role="status"] { border: 14px solid transparent; border-image: var(--st-frame) 46 / 14px stretch; border-radius: 0; background: var(--st-glass) padding-box; }
+  [data-desk-part="ghost"] { border-radius: 0; }
 }
+/* By day the plates are the same and the displays are backlit. */
+html[data-desk="station"][data-desk-theme="light"]:root {
+  --dk-plate: #e4efee; --dk-plate-2: #d2e1e0; --dk-edge: #7e979b; --dk-top: #ffffff; --dk-under: #7e979b; --dk-key: #c3dbd8; --dk-key-lo: #b3cfcb; --dk-lip: #8aa3a5; --dk-on: #ffffff;
+  --dk-ink: #0b2629; --dk-ink-2: #235055; --dk-ink-3: #355e62; --dk-line: rgba(10, 84, 84, 0.24);
+  --dk-inlay: #b84a00; --dk-accent: #b84a00; --dk-danger: #a81f12; --dk-sheet: #ffffff; --dk-fold: #7e979b;
+  --st-glass: repeating-linear-gradient(rgba(10, 84, 84, 0.045) 0 1px, transparent 1px 3px), radial-gradient(120% 90% at 50% 0, #f6fdfb, #dcebe9 60%, #cbdedc);
+  [data-desk-part="menu"] > button:not(.text-red-400) > [data-glyph] { color: #0b7468 !important; }
+  [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { color: #3a1700; background: linear-gradient(90deg, #d65f00 0 5px, transparent 5px), linear-gradient(90deg, rgba(255, 150, 46, 0.62), rgba(255, 150, 46, 0.26)); box-shadow: inset 0 0 0 1px rgba(184, 74, 0, 0.6); }
+  [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) :is([data-glyph], .ml-auto) { color: #6e2c00 !important; }
+  [data-desk-part="menu"] > div:not(.border-t) { color: #8f3a00; }
+  [data-desk-part="tray"] .text-2xl { color: #8f3a00; }
+  [data-desk-part="launcher"] > .sticky { background: #edf7f5 !important; box-shadow: 0 1px 0 rgba(10, 84, 84, 0.34); }
+  [data-desk-part="launcher"] input { background: #ffffff; border-color: #4b8f88; box-shadow: inset 0 1px 4px rgba(10, 84, 84, 0.3); }
+  [data-desk-part="shelf"]:not(:has([data-compact])) { background: linear-gradient(#5d7076 0 0) 0 3px / 100% 1px no-repeat, radial-gradient(circle at 50% 50%, #ffffff 0 1.5px, #6b7e84 2px 3px, transparent 3.5px) 0 6px / 92px 12px repeat-x, linear-gradient(#ffffff, #d5e0e2 3px, #c6d3d6 8px, #b5c4c8 60%, #a2b3b8) !important; }
+  [data-desk-part="shelf"] { --dk-ink-2: #1b4146; --dk-ink-3: #2a4d52; }
+  [data-testid="shelf-tooltip"] { background: #f6fdfb; color: #0b2629; }
+  [data-desk-part="titlebar"] { background: linear-gradient(90deg, #d65f00 0 5px, transparent 5px), linear-gradient(#ffffff, #cddadd 12%, #bfced2 70%, #aebfc4) !important; }
+  [data-active="false"] > [data-desk-part="titlebar"] { background: linear-gradient(90deg, #8aa0a6 0 5px, transparent 5px), linear-gradient(#dfe8ea, #ccd8db) !important; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-desk="station"]:root [data-desk-part="menu"] { animation: st-on 170ms steps(4, end); }
+}
+@keyframes st-on { from { opacity: 0.2; clip-path: inset(46% 0 46% 0); } to { clip-path: inset(0 0 0 0); } }
