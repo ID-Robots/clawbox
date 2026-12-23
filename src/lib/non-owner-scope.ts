@@ -123,10 +123,11 @@ const UPDATE_API_PATHS: ReadonlySet<string> = new Set(["/setup-api/system/update
 /** The one update read left to a user: the lock screen's progress poll. */
 const UPDATE_STATUS_API = "/setup-api/update/status";
 
-/** The owner's account: its password, and the factory reset that wipes it. */
+/** The owner's account: its password, its two-factor sign-in, and the factory reset that wipes it. */
 const OWNER_ACCOUNT_API: ReadonlySet<string> = new Set([
   "/setup-api/system/credentials",
   "/setup-api/system/credentials/verify",
+  "/setup-api/system/two-factor",
   "/setup-api/setup/reset",
 ]);
 

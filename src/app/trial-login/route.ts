@@ -6,6 +6,7 @@ import { isTunnelRequest } from "@/lib/host-allowlist";
 import { ownerUsername } from "@/lib/owner-username";
 import { consumeTrialLoginToken, isTrialBox } from "@/lib/trial";
 import { TRIAL_COOKIE, TRIAL_JOURNEY_COOKIE } from "@/lib/trial-client";
+import { readTwoFactor } from "@/lib/two-factor";
 
 export const dynamic = "force-dynamic";
 
@@ -65,6 +66,12 @@ export async function GET(request: NextRequest) {
   } catch {
     return redirect("/login");
   }
+  // The link is a password-free sign-in: once the owner has turned two-factor
+  // sign-in on (TASK-3114), or its state cannot be read, it is not one any
+  // more. /login asks for the password and the code; the token is not spent.
+  // Read after the session generation above: turning it on writes its state
+  // before it ends the other sessions, so a cookie that outlives that sees it on.
+  if ((await readTwoFactor()).state !== "off") return redirect("/login");
   const use = await consumeTrialLoginToken(token);
   if (!use) return redirect("/login");
   await recordAudit(
