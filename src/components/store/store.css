@@ -1,0 +1,64 @@
+/* The App Store and Hermes Skills (TASK-3907): cards, one app's head. Only --k-* colours. */
+.st-goals { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.st-goals > button { display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 10px 14px; border: 0; border-radius: 13px; background: var(--k-plate); box-shadow: var(--k-lift); color: var(--k-ink); font-weight: 560; line-height: 1.3; text-align: start; cursor: pointer; }
+.st-goals > button:hover { background: linear-gradient(var(--k-over), var(--k-over)), var(--k-plate); }
+.st-goals .k-i { color: var(--k-blue); font-size: 22px; }
+
+.st-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.st-grid[data-list] { grid-template-columns: 1fr; }
+.st-card { position: relative; display: flex; gap: 13px; min-width: 0; padding: 14px; border-radius: 15px; background: var(--k-plate); box-shadow: var(--k-lift); content-visibility: auto; contain-intrinsic-size: auto 134px; }
+.st-card:hover { background: linear-gradient(var(--k-over), var(--k-over)), var(--k-plate); }
+.st-card[data-bad] { box-shadow: var(--k-lift), inset 0 0 0 1px color-mix(in srgb, var(--k-bad) 45%, transparent); }
+.st-card > div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.st-name { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 14.5px; font-weight: 620; }
+.st-name > button { min-width: 0; padding: 0; overflow: hidden; border: 0; background: none; color: inherit; font: inherit; text-align: start; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.st-name > button::after { content: ""; position: absolute; inset: 0; border-radius: 15px; }
+.st-name > button:focus-visible { outline: none; }
+.st-name > button:focus-visible::after { outline: 2px solid var(--k-ring); outline-offset: 2px; }
+.st-name .k-i { flex: none; color: var(--k-blue); font-size: 16px; }
+.st-about { display: -webkit-box; margin: 4px 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--k-ink-2); font-size: 13px; line-height: 1.45; }
+.st-meta { color: var(--k-ink-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-do { position: relative; z-index: 1; display: flex; align-items: center; gap: 8px; min-height: 32px; margin-top: auto; padding-top: 10px; flex-wrap: wrap; }
+.st-do > .st-meta { margin-inline-start: auto; }
+.st-do .st-wait { flex: 1; min-width: 110px; }
+.st-says { flex: 1 1 100%; min-width: 0; color: var(--k-ink-2); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; user-select: text; }
+.st-says[data-tone="bad"] { color: var(--k-bad); } .st-says[data-tone="warn"] { color: var(--k-warn); }
+
+.st-flags { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; }
+.st-do > .st-meta .k-i { font-size: 15px; vertical-align: -2px; }
+.st-icon { flex: none; display: grid; place-items: center; width: 46px; height: 46px; overflow: hidden; border-radius: 12px; color: #fff; font-size: 19px; font-weight: 700; }
+.st-icon[data-big] { width: 76px; height: 76px; border-radius: 19px; font-size: 30px; }
+.st-icon > * { max-width: 100%; } .st-icon > .k-i { color: inherit; font-size: 24px; } .st-icon[data-big] > .k-i { font-size: 36px; }
+.st-icon { position: relative; } .st-icon > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.st-head { display: flex; align-items: flex-start; gap: 20px; }
+.st-head > div:last-child { flex: 1; min-width: 0; }
+.st-head h2 { outline: none; }
+.st-head .st-do { margin-top: 4px; }
+.st-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.st-more { display: grid; place-items: center; min-height: 52px; padding-top: 14px; }
+/* What Hermes Skills can be narrowed by: one column a question. */
+.hs-facets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 18px 14px; }
+.hs-facets fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.hs-facets legend { padding: 0 8px 4px; color: var(--k-ink-2); font-size: 13px; font-weight: 600; }
+.hs-facets .k-pick { align-items: center; gap: 10px; padding: 7px 8px; border-radius: 9px; }
+.hs-facets .k-pick .k-row-label { display: flex; gap: 8px; font-size: 13.5px; }
+.hs-facets .k-pick .k-row-label > :first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hs-facets .k-pick .k-row-label > :last-child { color: var(--k-ink-3); font-variant-numeric: tabular-nums; font-weight: 450; }
+.hs-facets :is(.k-small, .k-btn) { margin: 4px 8px 0; }
+.hs-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px !important; }
+.hs-chips .k-btn { max-width: 100%; }
+.hs-chips .k-btn > span:not(.k-i) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hs-doc { position: relative; color: var(--k-ink); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.hs-doc[data-short] { max-height: 260px; overflow: hidden; }
+.hs-doc[data-short]::after { content: ""; position: absolute; inset: auto 0 0; height: 70px; background: linear-gradient(transparent, var(--k-solid)); }
+.hs-doc a { color: var(--k-blue); text-decoration: underline; }
+.hs-can, .hs-finds { display: grid; gap: 9px; margin: 8px 0 0; padding: 0; list-style: none; }
+.hs-can > li { display: flex; gap: 10px; }
+.hs-can .k-i { color: var(--k-warn); font-size: 20px; }
+.hs-finds { gap: 12px; }
+.hs-url { display: inline-flex; min-width: 0; max-width: 100%; }
+.hs-url > :first-child:not(:last-child) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hs-url > :last-child { flex: none; }
+@container k-main (max-width: 460px) { .st-head { gap: 14px; } .st-icon[data-big] { width: 58px; height: 58px; border-radius: 15px; } .st-goals { grid-template-columns: 1fr 1fr; } }
+@container k-main (max-width: 330px) { .st-goals { grid-template-columns: 1fr; } }
+@media (pointer: coarse) { .st-name > button { min-height: 0 !important; } }

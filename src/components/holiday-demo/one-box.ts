@@ -6,6 +6,7 @@ import { installDemoBox, type DemoBox } from "@/lib/chat-demo/backend";
 import { installMockBox, mockToast } from "@/components/desk-mockup/mock-box";
 import type { settingsBox } from "@/lib/holiday-demo/settings-box";
 import type { AppBox } from "@/lib/holiday-demo/app-boxes";
+import { ON_THE_BOX } from "@/lib/holiday-demo/store-box";
 
 /**
  * One pretend box for the whole desktop (TASK-3849). The desktop mockup and the
@@ -53,7 +54,11 @@ export function installOneBox(box: DemoBox, locale: string, settings?: ReturnTyp
       "/setup-api/harness/active": { active: box.harness, edition: box.harness },
       "/setup-api/users/me": { trial: box.trial },
     }[url.pathname];
-    return more && (init?.method ?? "GET") === "GET" ? Response.json({ ...await said.json() as object, ...more }) : said;
+    if (!more || (init?.method ?? "GET") !== "GET") return said;
+    const was = await said.json() as { installed_apps?: string[]; installed_meta?: object };
+    // The Store's skills are icons on the desktop too, beside the two apps that were built here.
+    const skills = apps && url.pathname === "/setup-api/preferences" && box.harness !== "hermes" ? { installed_apps: [...was.installed_apps ?? [], ...ON_THE_BOX.installed_apps], installed_meta: { ...was.installed_meta, ...ON_THE_BOX.installed_meta } } : {};
+    return Response.json({ ...was, ...more, ...skills });
   });
   const terminal = (url: string) => url.includes("terminal-ws") || url.includes(":3006");
   put("WebSocket", Object.assign(function DemoLine(url: string) { return new (terminal(String(url)) ? desk : chat).Socket(url); }, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }));
@@ -63,7 +68,8 @@ export function installOneBox(box: DemoBox, locale: string, settings?: ReturnTyp
 
 /** Pictures, frames and links are asked for by the browser itself, past `fetch`. */
 function keepAddressesHere(): void {
-  const appPicture = (value: string) => value.startsWith("/setup-api/pets/thumb") ? "/clawbox-crab.png" : APP_PICTURES[/^\/setup-api\/apps\/icon\/([\w-]+)/.exec(value)?.[1] ?? ""];
+  // A picture on somebody else's server is not asked for: it fails here, and the page draws what it draws then.
+  const appPicture = (value: string): string | undefined => /^https?:/.test(value) && new URL(value).origin !== location.origin ? "data:," : value.startsWith("/setup-api/pets/thumb") ? "/clawbox-crab.png" : APP_PICTURES[/^\/setup-api\/apps\/icon\/([\w-]+)/.exec(value)?.[1] ?? ""];
   const away = (value: string) => /^https?:/.test(value) && new URL(value).origin !== location.origin;
   const still = URL.createObjectURL(new Blob(["<!doctype html><meta charset=utf-8><body style='margin:0;height:100vh;display:grid;place-items:center;background:#1c2530;color:#dbe3ec;font:15px system-ui'>Demo: the page or video would show here."], { type: "text/html" }));
   const set = Element.prototype.setAttribute;

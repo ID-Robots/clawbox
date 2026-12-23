@@ -2,6 +2,7 @@
 
 import { useMemo } from 'react';
 import { useT } from '@/lib/i18n';
+import { normalizeCategory } from '@/lib/hermes-skill-facets';
 import { boxNowMs, FUTURE_SKEW_TOLERANCE_MS, formatBoxTime } from '@/lib/box-clock';
 
 // Every user-facing string of the Hermes Skills store, resolved through `t()`.
@@ -25,12 +26,9 @@ export function useCopy() {
         t('skills.subtitleWithCount', { n: n.toLocaleString() }),
       subtitleFallback: t('skills.subtitleFallback'),
 
-      tablistLabel: t('skills.tablistLabel'),
-      tabInstalled: (n: number) =>
-        n > 0 ? t('skills.tabInstalled.withCount', { n }) : t('skills.tabInstalled.empty'),
+      tabInstalled: t('skills.tabInstalled.empty'),
       tabBrowse: t('skills.tabBrowse'),
 
-      searchPlaceholder: t('skills.searchPlaceholder'),
       searchLabel: t('skills.searchLabel'),
       searchBusy: t('skills.searchBusy'),
       clearSearch: t('skills.clearSearch'),
@@ -51,7 +49,6 @@ export function useCopy() {
       filtersButtonWithCount: (n: number) => t('skills.filtersButtonWithCount', { n }),
       filtersClearAll: t('skills.filtersClearAll'),
       facetLimit: (n: number) => t('skills.facetLimit', { n }),
-      filtersClose: t('skills.filtersClose'),
       filtersShowAll: (n: number) => t('skills.filtersShowAll', { n }),
       filtersShowFewer: t('skills.filtersShowFewer'),
       filtersNone: t('skills.filtersNone'),
@@ -59,8 +56,19 @@ export function useCopy() {
         t('skills.filterChipRemove', { group, value }),
       facetTrust: t('skills.facetTrust'),
       facetSafety: t('skills.facetSafety'),
+      /** What it is for, by the registry's own key; `other` says nothing, so nothing is said. A key without words of its own is shown as it is written. */
+      category: (key: string): string => {
+        const known = normalizeCategory(key);
+        const id = known?.key ?? '';
+        const label = known?.label ?? '';
+        const said = t(`st.of.${id}`);
+        return id === '' || id === 'other' ? '' : said === `st.of.${id}` ? label : said;
+      },
       /** Fixed vocabularies, so an id a newer index invents falls back to itself. */
       trustBucket: (id: string) => trustLabel(t, id),
+      /** The registry's word for how far a skill can be believed, as one of the four the store has words for. */
+      trustKey,
+      trustHelp: (id: string) => t(`sk.trust.${id}`),
       safetyBucket: (id: string) => safetyLabel(t, id),
       facetCategoryCoverage: (n: number, total: number) =>
         t('skills.facetCategoryCoverage', { n: n.toLocaleString(), total: total.toLocaleString() }),
@@ -160,7 +168,6 @@ export function useCopy() {
       docsSections: (n: number) => t('skills.docsSections', { n }),
       readMore: t('skills.readMore'),
       showLess: t('skills.showLess'),
-      docsFull: t('skills.docsFull'),
       docsPreview: t('skills.docsPreview'),
       docsLoading: t('skills.docsLoading'),
       docsLoadingElapsed: (s: number) => t('skills.docsLoadingElapsed', { s }),
@@ -174,7 +181,12 @@ export function useCopy() {
       reqCredentials: t('skills.reqCredentials'),
       reqCompatibility: t('skills.reqCompatibility'),
       reqSetup: t('skills.reqSetup'),
-      reqSecrets: t('skills.reqSecrets'),
+      reqMissing: t('sk.missing'),
+      technical: t('sk.technical'),
+      moreFacts: t('sk.moreFacts'),
+      origin: t('sk.origin'),
+      identifier: t('sk.identifier'),
+      scanner: t('sk.scanner'),
       reqGetKey: t('skills.reqGetKey'),
       reqSetupGuide: t('skills.reqSetupGuide'),
 
@@ -237,7 +249,7 @@ export function useCopy() {
       // === HERMES-04: refusals the routes name by code ===
       // The routes' own `error` sentences are English composed on the server;
       // the card reads the `code` (installRefusalCopy / uninstallRefusalCopy in
-      // HermesSkillsStore) and says it from here.
+      // useSkillChanges.ts) and says it from here.
       installTimeout: (name: string) => t('skills.installTimeout', { name }),
       ambiguousId: t('skills.ambiguousId'),
       alreadyInstalled: t('skills.alreadyInstalled'),
@@ -310,10 +322,6 @@ export function useCopy() {
       secretFailed: t('skills.secretFailed'),
       secretHelp: t('skills.secretHelp'),
 
-      back: t('skills.back'),
-      breadcrumbLabel: t('skills.breadcrumbLabel'),
-      breadcrumbBrowse: t('skills.breadcrumbBrowse'),
-      breadcrumbInstalled: t('skills.breadcrumbInstalled'),
 
       /** "3 days ago" / "just now" — dates come from the hub lock (ISO-8601),
        *  written on the box's clock, so held to it (src/lib/box-clock.ts). One
@@ -354,6 +362,13 @@ export function useCopy() {
 // back to its own id rather than render a raw translation key at the customer.
 const TRUST_KEYS = new Set(['official', 'trusted', 'community', 'unknown']);
 const SAFETY_KEYS = new Set(['safe', 'caution', 'dangerous', 'unscanned']);
+
+/** `builtin` is Hermes' own, the same as `official`; a word this build does not know says nothing about trust. */
+function trustKey(trust?: string): 'official' | 'trusted' | 'community' | 'unknown' {
+  const key = (trust || '').toLowerCase();
+  if (key === 'builtin') return 'official';
+  return key === 'official' || key === 'trusted' || key === 'community' ? key : 'unknown';
+}
 
 type Translate = ReturnType<typeof useT>['t'];
 

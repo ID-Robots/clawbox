@@ -72,7 +72,9 @@ async function openChat(): Promise<void> {
 async function openAsked({ open, app }: DemoAsk): Promise<void> {
   for (let i = 0; i < 100 && !document.querySelector('[data-testid="desktop-surface"]'); i++) await new Promise((go) => setTimeout(go, 100));
   if (open) dispatchOpenSettingsSection(open);
-  if (app) dispatchOpenApp(app);
+  // An app from the Store is known only once the box has said what is on it: asked again until its window is there.
+  const up = () => document.querySelector('[data-desk-part="window"], [data-testid="mobile-app-window"]');
+  for (let i = 0; app && i < 60 && !up(); i++) { dispatchOpenApp(app); await new Promise((go) => setTimeout(go, app.startsWith("installed-") ? 250 : 1500)); }
 }
 
 /**

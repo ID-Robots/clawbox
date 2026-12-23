@@ -26,7 +26,7 @@ test("store supports searching, viewing details, and installing an app", async (
   await storeWindow.getByText("Weather Deck").click();
 
   await expect(storeWindow.getByText("Forecast cards and travel alerts tuned for the desktop shell.")).toBeVisible();
-  await storeWindow.getByRole("button", { name: "Install" }).click();
+  await storeWindow.getByRole("button", { name: "Install", exact: true }).click();
   await page.getByRole("button", { name: "Install skill" }).click();
 
   await expect(storeWindow.getByText("Installed").first()).toBeVisible();

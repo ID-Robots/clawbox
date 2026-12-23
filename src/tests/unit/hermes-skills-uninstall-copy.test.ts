@@ -8,7 +8,7 @@ import { skillsEn } from "@/lib/edition-translations/en-skills";
  *
  * The uninstall route names every refusal with a machine `code` AND composes an
  * English sentence for it. The store paints the sentence whenever the code has
- * no entry in `uninstallRefusalCopy` (HermesSkillsStore.tsx) — `refusalLine`
+ * no entry in `uninstallRefusalCopy` (hermes-skills/useSkillChanges.ts) — `refusalLine`
  * falls through to `data.error` on purpose, so a newer device's words beat
  * "HTTP 502". That fallback is right for a code this BUILD has never heard of
  * and wrong for one shipped in the same commit as the route: a Bulgarian owner
@@ -23,7 +23,7 @@ import { skillsEn } from "@/lib/edition-translations/en-skills";
 
 const ROOT = path.join(__dirname, "..", "..", "..");
 const ROUTE = path.join(ROOT, "src/app/setup-api/hermes/skills/uninstall/route.ts");
-const STORE = path.join(ROOT, "src/components/HermesSkillsStore.tsx");
+const STORE = path.join(ROOT, "src/components/hermes-skills/useSkillChanges.ts");
 const COPY = path.join(ROOT, "src/components/hermes-skills/copy.ts");
 
 /**
@@ -37,7 +37,7 @@ const UNMAPPED: Record<string, string> = {
   not_hermes: "the edition gate — the Skills page does not exist off Hermes",
   // Its sentence is composed from device state (which half of the removal was
   // left behind), and the store keeps the route's words until it can describe
-  // that state itself. HermesSkillsStore.tsx says so at its own branch.
+  // that state itself. useSkillChanges.ts says so at its own branch.
   removal_incomplete: "sentence composed from device state; handled by its own branch",
 };
 

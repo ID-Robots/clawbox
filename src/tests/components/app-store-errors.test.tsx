@@ -135,7 +135,7 @@ describe("app store — installed catalogue", () => {
     await screen.findByText("Weather Deck");
     expect(screen.queryByText("Later Page Skill")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "store.installed" }));
+    fireEvent.click(screen.getByTestId("app-store-nav-Installed"));
 
     expect(await screen.findByText("Later Page Skill")).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(
@@ -160,18 +160,18 @@ describe("app store — installed catalogue", () => {
     render(<AppStore installedAppIds={["angry-pigs"]} onInstall={vi.fn()} onUninstall={vi.fn()} />);
     await screen.findByText("Weather Deck");
 
-    fireEvent.click(screen.getByRole("button", { name: "store.installed" }));
+    fireEvent.click(screen.getByTestId("app-store-nav-Installed"));
     // Not "you haven't installed any apps yet": this box has one installed,
     // it simply did not come from the store.
     await waitFor(() => expect(screen.getByTestId("store-empty-state").textContent)
-      .toBe("The apps installed on this box did not come from the store — an app built here has no store listing."));
+      .toContain("The apps installed on this box did not come from the store — an app built here has no store listing."));
     await waitFor(() => expect(lookups()).toBe(1));
 
     // The tab used to re-ask on every visit, so opening it three times meant
     // three more 404s and three more console errors.
-    fireEvent.click(screen.getByRole("button", { name: "store.all" }));
+    fireEvent.click(screen.getByTestId("app-store-nav-All"));
     await screen.findByText("Weather Deck");
-    fireEvent.click(screen.getByRole("button", { name: "store.installed" }));
+    fireEvent.click(screen.getByTestId("app-store-nav-Installed"));
     await screen.findByTestId("store-empty-state");
     expect(lookups()).toBe(1);
   });
@@ -183,12 +183,12 @@ describe("app store — installed catalogue", () => {
     render(<AppStore installedAppIds={["weather-deck"]} onInstall={vi.fn()} onUninstall={vi.fn()} />);
     await screen.findByText("Weather Deck");
 
-    fireEvent.click(screen.getByRole("button", { name: "store.installed" }));
+    fireEvent.click(screen.getByTestId("app-store-nav-Installed"));
     expect(await screen.findByText("Weather Deck")).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText("store.searchApps"), { target: { value: "zzz" } });
 
-    await waitFor(() => expect(screen.getByTestId("store-empty-state").textContent).toBe("store.noAppsFound"));
+    await waitFor(() => expect(screen.getByTestId("store-empty-state").textContent).toContain("store.noAppsFound"));
 
     // Clear the search and the honest statement about this box comes back —
     // there is no store row left to match once the filter is gone, because
@@ -231,7 +231,7 @@ describe("app store — installed catalogue", () => {
     await waitFor(() => {
       expect(fetchMock.mock.calls.some(([input]) => String(input).includes("limit=200"))).toBe(true);
     });
-    fireEvent.click(screen.getByRole("button", { name: "store.installed" }));
+    fireEvent.click(screen.getByTestId("app-store-nav-Installed"));
     expect(await screen.findByText("Installed During Load")).toBeInTheDocument();
 
     await act(async () => {

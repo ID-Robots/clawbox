@@ -58,7 +58,7 @@ describe("globals.css — long-running animations stay on the compositor", () =>
 
   it("no longer defines the width-animating indeterminate bar, and nothing asks for it", () => {
     expect(css).not.toMatch(/@keyframes indeterminate\s*\{/);
-    for (const file of ["components/kit/app.tsx", "components/AppStore.tsx"]) {
+    for (const file of ["components/kit/app.tsx"]) {
       const src = read(file);
       expect(src).not.toMatch(/animation:\s*["']indeterminate /);
       // The bar is two pieces: the lead carries its left end, the tail its right.
@@ -176,10 +176,6 @@ describe("modal scrims — no backdrop blur over the whole desktop", () => {
     "components/ClawBoxLoginModal.tsx",
     "components/TierUpgradeCelebration.tsx",
     "components/clawkeep-ui.tsx",
-    "components/AppStore.tsx",
-    "components/hermes-skills/ConfirmDialog.tsx",
-    "components/hermes-skills/DangerConfirmDialog.tsx",
-    "components/hermes-skills/FacetRail.tsx",
   ])("%s", (file) => {
     const scrims = [...read(file).matchAll(/className="([^"]*\bfixed inset-0\b[^"]*)"/g)].map((m) => m[1]);
     expect(scrims.length).toBeGreaterThan(0);

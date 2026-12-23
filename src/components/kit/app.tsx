@@ -1,10 +1,11 @@
 "use client";
 
-import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useId, useRef, useState, type InputHTMLAttributes, type ReactNode, type RefObject } from "react";
 import { useMobileBack } from "@/lib/mobile-back";
+import { Button } from "./controls";
 import Frame, { useNarrow, type NavGroup } from "./Frame";
 import Gem, { type GemTone } from "./Gem";
-import { Status, type Tone } from "./parts";
+import { Icon, Status, type Tone } from "./parts";
 
 /**
  * What the apps beside Settings share (TASK-3907): the frame that opens on the
@@ -25,7 +26,7 @@ export interface AppFrameProps<P extends string> {
   /** The page needs the whole width: a map, a table, a canvas. */
   wide?: boolean;
   /** A page inside a page (one run, one app): what Back goes to instead of the list. */
-  back?: { label: string; onBack: () => void } | null;
+  back?: { label: string; onBack: () => void; /** Which one: another starts at its top. */ id?: string } | null;
   frameRef?: RefObject<HTMLDivElement | null>;
   /** Told by the frame, for a page that draws itself differently when it is small. */
   narrowUnder?: number;
@@ -44,13 +45,14 @@ export function AppFrame<P extends string>({ label, groups, page, onPage, testId
   return (
     <div className="k-app" data-wide={wide ? "" : undefined} data-one={one ? "" : undefined} data-deep={back ? "" : undefined}>
       <Frame
-        frameRef={box} label={label} groups={groups} current={page} narrow={narrow} showList={listed} testId={testId} pageKey={page} titleId={title}
+        frameRef={box} label={label} groups={groups} current={page} narrow={narrow} showList={listed} testId={testId} pageKey={back ? `${page}/${back.id ?? "in"}` : page} titleId={title}
         search={search ?? <strong className="k-app-name" aria-hidden="true">{label}</strong>} found={found}
         onPick={(id) => { setAtList(false); onPage(id as P); }}
         onBack={() => (back ? back.onBack() : setAtList(true))} backLabel={back?.label ?? label}
       >
         {/* One name for the app in every one of its pages; the page's own title is the h2 under it. */}
         <h1 className="k-sr" id={title}>{label}</h1>
+        {back && !narrow && <button type="button" className="k-back k-back-in" onClick={back.onBack} data-testid={`${testId}-back`}><Icon name="chevron_left" />{back.label}</button>}
         {children}
       </Frame>
     </div>
@@ -64,6 +66,21 @@ export function OnePage({ label, children, wide, testId, frameRef }: { label: st
     <div className="k-app" data-wide={wide ? "" : undefined}>
       <div className="k k-frame" data-testid={testId} ref={frameRef}>
         <div className="k-main"><section className="k-page" aria-labelledby={id}><h1 className="k-sr" id={id}>{label}</h1>{children}</section></div>
+      </div>
+    </div>
+  );
+}
+
+/** What the page is searched with. The cross empties it and keeps the cursor in it. */
+export function SearchBox({ value, onChange, label, clear, busy, testId, inputRef, ...rest }: { value: string; onChange: (value: string) => void; label: string; /** What the cross is called. */ clear: string; /** What is said while it looks. */ busy?: string | null; testId?: string; inputRef?: RefObject<HTMLInputElement | null> } & Pick<InputHTMLAttributes<HTMLInputElement>, "onKeyDown" | "autoFocus" | "placeholder">) {
+  const own = useRef<HTMLInputElement>(null);
+  const input = inputRef ?? own;
+  return (
+    <div className="k-search">
+      <div className="k-box">
+        {busy ? <span role="status" aria-label={busy} className="k-search-busy"><Icon name="" spin /></span> : <Icon name="search" />}
+        <input ref={input} type="search" className="k-input" placeholder={label} aria-label={label} autoComplete="off" value={value} onChange={(e) => onChange(e.target.value)} data-testid={testId} {...rest} />
+        {value && <Button kind="quiet" small only icon="close" aria-label={clear} onClick={() => { onChange(""); input.current?.focus(); }} />}
       </div>
     </div>
   );
