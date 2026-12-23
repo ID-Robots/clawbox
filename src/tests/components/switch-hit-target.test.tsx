@@ -23,7 +23,6 @@ import path from "path";
  */
 
 const FILES = {
-  "ClawKeep auto-backup": "src/components/ClawKeepApp.tsx",
   "Memory Shard automatic indexing": "src/components/MemoryShardApp.tsx",
 } as const;
 
@@ -73,7 +72,7 @@ describe("desktop switches are hit-testable at the switch", () => {
     });
 
     it(`${name}: is named for assistive tech`, () => {
-      // ClawKeep's auto-backup shipped with no accessible name at all, so a
+      // ClawKeep's auto-backup (now the kit's `Switch`, a real button) once shipped with no accessible name at all, so a
       // screen reader announced an unlabelled checkbox next to prose.
       for (const tag of inputs) {
         expect(tag, `${file}: switch input has no aria-label`).toMatch(/aria-label=\{/);

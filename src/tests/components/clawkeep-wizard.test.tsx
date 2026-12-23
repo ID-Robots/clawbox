@@ -78,7 +78,7 @@ describe("the ClawKeep front door", () => {
     app();
     const pill = await screen.findByTestId("clawkeep-state", {}, { timeout: 5000 });
     // The pill is on screen before the locale has loaded; wait for the word.
-    await waitFor(() => expect(pill).toHaveTextContent("Paired"), { timeout: 5000 });
+    await waitFor(() => expect(pill).toHaveTextContent("Linked"), { timeout: 5000 });
     expect(screen.queryByTestId("clawkeep-wizard")).toBeNull();
   });
 
@@ -96,7 +96,7 @@ describe("the ClawKeep front door", () => {
     // door re-derived `!paired` on every status poll, so the wizard's own step 1
     // falsified the condition keeping it on screen. The owner was dropped onto
     // the dashboard mid-run — before the passphrase and schedule steps — and the
-    // box sat in "Protection Lapsed" with setupComplete still false, a first run
+    // box sat in "Protection lapsed" with setupComplete still false, a first run
     // that ends in a scary state nobody was walked past.
     //
     // Through ClawKeepApp deliberately: the wizard's own steps are exercised
@@ -109,7 +109,7 @@ describe("the ClawKeep front door", () => {
     // app's status — the exact moment the old condition went false.
     await waitFor(() => expect(calls.some((c) => c.url === "/setup-api/clawkeep/pair/poll")).toBe(true), { timeout: 5000 });
     await waitFor(() => expect(status.paired).toBe(true), { timeout: 5000 });
-    // Still the wizard. Not the dashboard, and not "Protection Lapsed".
+    // Still the wizard. Not the dashboard, and not "Protection lapsed".
     expect(screen.getByTestId("clawkeep-wizard")).toBeInTheDocument();
   });
 

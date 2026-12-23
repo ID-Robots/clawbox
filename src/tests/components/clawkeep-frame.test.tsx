@@ -4,13 +4,16 @@ import ClawKeepApp from "@/components/ClawKeepApp";
 import { I18nProvider } from "@/lib/i18n";
 
 /**
- * ClawKeep's window frame — the Coding Agent's: one header row that names the
- * app and says whether the box is paired, with Portal and Unpair beside it
- * once it is, and the cards below. The memory index moved out to the Memory
+ * ClawKeep's window: a list of pages, the state of the box on the first, and
+ * the copies, the hour, what is saved and the account each on one of their own
+ * (TASK-3907; it was one long page of cards). The memory index moved out to the Memory
  * Shard app, and the pointer card that used to say so is gone too: the app
  * has its own icon on the desktop, and a card whose only job was to open a
  * different window was the one thing in ClawKeep that was not about backups.
  */
+
+/** To one of the app's pages, by its row in the list. */
+const goTo = async (page: string) => fireEvent.click(await screen.findByTestId(`clawkeep-nav-${page}`, {}, { timeout: 5000 }));
 
 const BASE_STATUS = {
   paired: false,
@@ -31,6 +34,12 @@ let scanFlag: boolean | undefined;
 // What GET /setup-api/clawkeep/security-scan answers (repair availability, progress, last report).
 let scanStatus: Record<string, unknown> | null = null;
 let posts: Array<{ url: string; body: string }> = [];
+let snapshots: unknown[] = [];
+let refuseBackup: Record<string, unknown> | null = null;
+let refuseSchedule = false;
+let codes = 0;
+/** Answers the polls of a pairing code, in the order they were asked. */
+let polls: Array<(answer: Record<string, unknown>) => void> = [];
 
 function installFetch() {
   vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
@@ -39,7 +48,11 @@ function installFetch() {
     if (init?.method === "POST") posts.push({ url, body: String(init.body) });
     const ok = (json: unknown) => ({ ok: true, status: 200, json: async () => json });
     if (url.startsWith("/setup-api/preferences")) return ok(scanFlag === undefined ? {} : { ui_clawkeep_security_scan: scanFlag });
-    if (url.endsWith("/setup-api/clawkeep/snapshots")) return ok({ snapshots: [] });
+    if (url.endsWith("/setup-api/clawkeep/snapshots")) return ok({ snapshots });
+    if (refuseBackup && url.endsWith("/setup-api/clawkeep/backup")) return { ok: false, status: 409, statusText: "Conflict", json: async () => refuseBackup };
+    if (refuseSchedule && url.endsWith("/setup-api/clawkeep/schedule")) return { ok: false, status: 500, statusText: "Server error", json: async () => ({}) };
+    if (url.endsWith("/pair/start")) return ok({ user_code: `CODE-${++codes}`, verification_url: "https://portal.example/pair", interval: 5, code_length: 8 });
+    if (url.endsWith("/pair/poll")) return new Promise((resolve) => { polls.push((answer) => resolve(ok(answer))); });
     if (scanStatus && url.endsWith("/setup-api/clawkeep/security-scan")) return ok(scanStatus);
     if (url.includes("/setup-api/clawkeep")) return ok({ ...status, schedule: { ...(status.schedule as object) } });
     return ok({});
@@ -53,6 +66,11 @@ describe("ClawKeep's frame", () => {
     scanFlag = undefined;
     scanStatus = null;
     posts = [];
+    snapshots = [];
+    refuseBackup = null;
+    refuseSchedule = false;
+    codes = 0;
+    polls = [];
     installFetch();
   });
 
@@ -61,13 +79,14 @@ describe("ClawKeep's frame", () => {
     vi.clearAllMocks();
   });
 
-  it("leads with the app's name and an unpaired pill, and one Pair button below", async () => {
+  it("leads with the app's name, says the box is not paired, and offers one Pair button", async () => {
     render(<I18nProvider><ClawKeepApp /></I18nProvider>);
     expect(await screen.findByRole("button", { name: "Pair with portal" }, { timeout: 5000 })).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1, name: "ClawKeep" })).toBeTruthy();
-    expect(screen.getByTestId("clawkeep-state").textContent).toBe("Not paired");
+    expect(screen.getByTestId("clawkeep-state").textContent).toBe("Not linked");
     // Nothing to leave or open until the box is paired.
-    expect(screen.queryByRole("link", { name: /Portal/ })).toBeNull();
+    expect(screen.queryByTestId("clawkeep-nav-account")).toBeNull();
+    expect(screen.queryByTestId("clawkeep-nav-copies")).toBeNull();
     expect(screen.queryByRole("button", { name: "Unpair" })).toBeNull();
   });
 
@@ -76,9 +95,9 @@ describe("ClawKeep's frame", () => {
     expect(await screen.findByRole("button", { name: "Pair with portal" }, { timeout: 5000 })).toBeTruthy();
     await act(async () => { await Promise.resolve(); });
     expect(urls).toContain("/setup-api/preferences?keys=ui_clawkeep_security_scan");
+    // Nothing to repair here (Hermes, or no answer yet): no such page at all.
+    expect(screen.queryByTestId("clawkeep-nav-care")).toBeNull();
     expect(screen.queryByTestId("clawkeep-security-scan")).toBeNull();
-    // Nothing to repair here (Hermes, or no answer yet): no card at all.
-    expect(screen.queryByTestId("clawkeep-repair-card")).toBeNull();
   });
 
   it("keeps Repair now, its progress and its last report with the switch off, and nothing of the scan", async () => {
@@ -88,12 +107,13 @@ describe("ClawKeep's frame", () => {
       lastRepair: { atMs: Date.now() - 60_000, trigger: "owner", healthyBefore: false, healthyAfter: true, steps: [{ id: "doctor", status: "ok" }] },
     };
     render(<I18nProvider><ClawKeepApp /></I18nProvider>);
+    await goTo("care");
     const card = await screen.findByTestId("clawkeep-repair-card", {}, { timeout: 5000 });
     expect(screen.queryByTestId("clawkeep-security-scan")).toBeNull();
     expect(screen.queryByTestId("clawkeep-security-scan-now")).toBeNull();
     // In progress: said so, and not pressable twice.
     const button = within(card).getByTestId("clawkeep-repair-now");
-    expect(button.textContent).toBe("Repairing…");
+    expect(button.textContent).toContain("Repairing…");
     expect(button).toBeDisabled();
     // The last attempt's outcome.
     expect(within(card).getByTestId("clawkeep-repair-report").textContent).toContain("Health before: not answering · after: answering");
@@ -103,6 +123,7 @@ describe("ClawKeep's frame", () => {
   it("starts a repair from Repair now with the switch off", async () => {
     scanStatus = { running: false, startedAtMs: null, autoFix: false, aiReview: false, last: null, repairAvailable: true, repairRunning: false, lastRepair: null };
     render(<I18nProvider><ClawKeepApp /></I18nProvider>);
+    await goTo("care");
     const button = await screen.findByTestId("clawkeep-repair-now", {}, { timeout: 5000 });
     expect(button.textContent).toBe("Repair now");
     fireEvent.click(button);
@@ -113,21 +134,28 @@ describe("ClawKeep's frame", () => {
   it("draws the security scan card with the switch on, and drops it the moment it is switched off", async () => {
     scanFlag = true;
     render(<I18nProvider><ClawKeepApp /></I18nProvider>);
+    await goTo("care");
     expect(await screen.findByTestId("clawkeep-security-scan", {}, { timeout: 5000 })).toBeTruthy();
     act(() => { window.dispatchEvent(new CustomEvent("clawbox:clawkeep-security-scan-flag", { detail: false })); });
     expect(screen.queryByTestId("clawkeep-security-scan")).toBeNull();
   });
 
-  it("puts Portal and Unpair in the header once paired, not as full-width buttons between the cards", async () => {
+  it("puts the portal and Unpair on the account's page once paired", async () => {
     status = { ...BASE_STATUS, paired: true, configured: true, lastBackupAtMs: Date.now() - 3_600_000, cloudBytes: 1024, snapshotCount: 2 };
     render(<I18nProvider><ClawKeepApp /></I18nProvider>);
     expect(await screen.findByRole("button", { name: "Back up now" }, { timeout: 5000 })).toBeTruthy();
-    expect(screen.getByTestId("clawkeep-state").textContent).toBe("Paired");
-    const header = screen.getByRole("heading", { level: 1, name: "ClawKeep" }).parentElement!.parentElement!;
-    const portal = within(header).getByRole("link", { name: /Portal/ });
+    expect(screen.getByTestId("clawkeep-state").textContent).toBe("Linked");
+    expect(screen.queryByRole("button", { name: "Unpair" })).toBeNull();
+    await goTo("account");
+    const portal = screen.getByTestId("clawkeep-portal");
     expect(portal.getAttribute("href")).toBe("https://portal.example/portal/clawkeep");
     expect(portal.getAttribute("target")).toBe("_blank");
-    expect(within(header).getByRole("button", { name: "Unpair" })).toBeTruthy();
+    // Leaving is asked first: the press alone sends nothing.
+    fireEvent.click(screen.getByRole("button", { name: "Unpair" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(posts.some((p) => p.url.endsWith("/unpair"))).toBe(false);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Unpair" }));
+    await waitFor(() => expect(posts.some((p) => p.url.endsWith("/unpair"))).toBe(true));
   });
 
   it("keeps unsaved schedule input when a background status poll arrives", async () => {
@@ -138,13 +166,18 @@ describe("ClawKeep's frame", () => {
       await act(async () => {
         ({ unmount } = render(<I18nProvider><ClawKeepApp /></I18nProvider>));
       });
-      const input = screen.getByRole("spinbutton");
-      fireEvent.change(input, { target: { value: "7" } });
+      fireEvent.click(screen.getByTestId("clawkeep-nav-when"));
+      fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "7" } });
       const pollsBefore = urls.length;
       await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
       expect(urls.length).toBeGreaterThan(pollsBefore);
-      expect((input as HTMLInputElement).value).toBe("7");
+      expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("7");
       expect(screen.getByRole("button", { name: "Save schedule" })).toBeTruthy();
+      // Nor does a look at another page.
+      fireEvent.click(screen.getByTestId("clawkeep-nav-now"));
+      expect(screen.queryByRole("spinbutton")).toBeNull();
+      fireEvent.click(screen.getByTestId("clawkeep-nav-when"));
+      expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("7");
     } finally { unmount?.(); vi.useRealTimers(); }
   });
 
@@ -160,16 +193,18 @@ describe("ClawKeep's frame", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("contains restore-picker focus and Escape without closing the background chat", async () => {
+  it("opens the copies from the first page, and holds focus and Escape in the question before a restore", async () => {
     status = { ...BASE_STATUS, paired: true, configured: true, encryptionConfigured: true, snapshotCount: 1 };
+    snapshots = [{ name: "2026-09-04T10-35-23.004+00-00-openclaw-backup.tar.gz.enc", size_bytes: 4096, last_modified_ms: Date.now() }];
     const backgroundEscape = vi.fn();
     window.addEventListener("keydown", backgroundEscape);
     try {
       render(<I18nProvider><ClawKeepApp /></I18nProvider>);
-      const trigger = await screen.findByRole("button", { name: "Restore from snapshot" });
+      fireEvent.click(await screen.findByRole("button", { name: "Go back to a copy" }, { timeout: 5000 }));
+      const trigger = await screen.findByRole("button", { name: "Restore" });
       trigger.focus();
       fireEvent.click(trigger);
-      const dialog = screen.getByRole("dialog", { name: "Restore from cloud snapshot" });
+      const dialog = screen.getByRole("dialog", { name: /^Restore "/ });
       expect(dialog.contains(document.activeElement)).toBe(true);
       expect(trigger.closest("[inert]")).not.toBeNull();
       fireEvent.keyDown(document.activeElement!, { key: "Escape" });
@@ -177,9 +212,54 @@ describe("ClawKeep's frame", () => {
       expect(backgroundEscape).not.toHaveBeenCalled();
       expect(document.activeElement).toBe(trigger);
       expect(trigger.closest("[inert]")).toBeNull();
+      expect(posts.some((p) => p.url.endsWith("/restore"))).toBe(false);
     } finally {
       window.removeEventListener("keydown", backgroundEscape);
     }
+  });
+
+  it("keeps what went wrong on screen through the next looks, until it is closed", async () => {
+    // Every good status answer used to wipe the sentence: a refused backup was on screen for up to ten seconds.
+    vi.useFakeTimers();
+    let unmount: (() => void) | undefined;
+    try {
+      status = { ...BASE_STATUS, paired: true, configured: true, encryptionConfigured: true, lastBackupAtMs: Date.now(), snapshotCount: 2 };
+      refuseBackup = { error: "x", code: "tier_limit" };
+      await act(async () => { ({ unmount } = render(<I18nProvider><ClawKeepApp /></I18nProvider>)); });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Back up now" })); });
+      expect(screen.getByTestId("clawkeep-error").textContent).toContain("does not allow that backup");
+      const looks = urls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(25_000); });
+      expect(urls.length).toBeGreaterThan(looks);
+      expect(screen.getByTestId("clawkeep-error").textContent).toContain("does not allow that backup");
+      fireEvent.click(screen.getByRole("button", { name: "Close this message" }));
+      expect(screen.queryByTestId("clawkeep-error")).toBeNull();
+    } finally { unmount?.(); vi.useRealTimers(); }
+  });
+
+  it("turns the switch back when the box would not save it", async () => {
+    status = { ...BASE_STATUS, paired: true, configured: true, lastBackupAtMs: Date.now(), snapshotCount: 2 };
+    refuseSchedule = true;
+    render(<I18nProvider><ClawKeepApp /></I18nProvider>);
+    await goTo("when");
+    fireEvent.click(screen.getByRole("switch", { name: "Back up by itself" }));
+    expect(await screen.findByTestId("clawkeep-error")).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Back up by itself" }).getAttribute("aria-checked")).toBe("false"));
+  });
+
+  it("is not ended by the late answer to a code that was cancelled", async () => {
+    // The poll of the cancelled code is still out when the new code is up; its "error" used to take the new one down.
+    status = { ...BASE_STATUS };
+    render(<I18nProvider><ClawKeepApp /></I18nProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Pair with portal" }, { timeout: 5000 }));
+    expect(await screen.findByText("CODE-1")).toBeTruthy();
+    await waitFor(() => expect(polls.length).toBe(1));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Pair with portal" }));
+    expect(await screen.findByText("CODE-2")).toBeTruthy();
+    await act(async () => { polls[0]({ status: "error", error: "that code was cancelled" }); await Promise.resolve(); });
+    expect(screen.getByText("CODE-2")).toBeTruthy();
+    expect(screen.queryByText("that code was cancelled")).toBeNull();
   });
 
   it("no longer points at Memory Shard, nor probes the memory index", async () => {

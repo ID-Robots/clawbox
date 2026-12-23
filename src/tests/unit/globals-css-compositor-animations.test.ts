@@ -47,7 +47,7 @@ describe("globals.css — long-running animations stay on the compositor", () =>
     "clawbox-notification-shield-ring",
     // The phone microphone while recording.
     "chat-voice-ring",
-    // ClawKeep's backup/restore and the App Store's install.
+    // The kit's bar of work whose end is not known (ClawKeep's backup among them) and the App Store's install.
     "indeterminate-lead",
     "indeterminate-tail",
   ])("%s animates transform and opacity only", (name) => {
@@ -58,7 +58,7 @@ describe("globals.css — long-running animations stay on the compositor", () =>
 
   it("no longer defines the width-animating indeterminate bar, and nothing asks for it", () => {
     expect(css).not.toMatch(/@keyframes indeterminate\s*\{/);
-    for (const file of ["components/ClawKeepApp.tsx", "components/AppStore.tsx"]) {
+    for (const file of ["components/kit/app.tsx", "components/AppStore.tsx"]) {
       const src = read(file);
       expect(src).not.toMatch(/animation:\s*["']indeterminate /);
       // The bar is two pieces: the lead carries its left end, the tail its right.
@@ -173,7 +173,6 @@ describe("modal scrims — no backdrop blur over the whole desktop", () => {
     "components/HarnessPicker.tsx",
     "components/SystemUpdateApp.tsx",
     "components/UpdateHandover.tsx",
-    "components/ClawKeepApp.tsx",
     "components/ClawBoxLoginModal.tsx",
     "components/TierUpgradeCelebration.tsx",
     "components/clawkeep-ui.tsx",

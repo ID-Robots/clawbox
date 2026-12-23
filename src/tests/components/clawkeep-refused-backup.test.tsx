@@ -58,7 +58,7 @@ const NO_ROOM = {
 const LARGER_THAN_PLAN = { ...NO_ROOM, neededBytes: 6 * GB, usedBytes: 2 * GB };
 const UNVERIFIED = { kind: "usage_unverified", atMs: Date.now(), neededBytes: 3 * GB, usedBytes: 0, quotaBytes: 5 * GB };
 
-const GENERIC_LAPSED = "Your last backup didn't complete. One retry and we'll lock it back down.";
+const GENERIC_LAPSED = "Your last backup did not finish. Try it once more.";
 /** Stands in for the route's English sentence: the window has its own words
  *  for every case here and must not fall back to this one. */
 const SERVER_SENTENCE = "SERVER ENGLISH SENTENCE";
@@ -136,24 +136,23 @@ describe("the ClawKeep card, after a run nobody was watching was refused", () =>
     mount({ status: refusedStatus(NO_ROOM) });
 
     expect(await shownReason()).toBe(
-      "This backup needs 1.2 GB, but only 307 MB of your 5.0 GB of ClawKeep storage is free. "
-      + "Nothing was uploaded. Older snapshots beyond your “Keep last” setting may have been removed to make "
-      + "room; the newest ones it keeps are not, and locked snapshots are skipped. "
-      + "Delete snapshots you no longer need or upgrade the plan, then back up again.",
+      "This backup needs 1.2 GB, but only 307 MB of your 5.0 GB is free, so nothing was sent. "
+      + "Copies beyond the number you keep may have been removed to make room; the newest ones and protected copies stay. "
+      + "Delete copies you no longer need or take a bigger plan, then try again.",
     );
     // No raw byte count anywhere on the page, and not the line that tells the
     // owner of a full account that one retry will fix it.
     expect(document.body.textContent).not.toMatch(/\d{7,}/);
     expect(document.body.textContent).not.toContain(GENERIC_LAPSED);
-    expect(screen.getByText("Protection Lapsed")).toBeTruthy();
+    expect(screen.getByText("Protection lapsed")).toBeTruthy();
   }, 15_000);
 
   it("does not suggest deleting snapshots for a backup larger than the whole plan", async () => {
     mount({ status: refusedStatus(LARGER_THAN_PLAN) });
 
     const reason = await shownReason();
-    expect(reason).toContain("This backup is 6.0 GB — more than your whole ClawKeep plan holds (5.0 GB).");
-    expect(reason).toContain("Deleting snapshots won't make room for it; upgrade the plan");
+    expect(reason).toContain("This backup is 6.0 GB, more than your whole plan holds (5.0 GB).");
+    expect(reason).toContain("Deleting copies does not help here: take a bigger plan");
     expect(reason).not.toContain("you no longer need");
   }, 15_000);
 
@@ -161,7 +160,7 @@ describe("the ClawKeep card, after a run nobody was watching was refused", () =>
     mount({ status: refusedStatus({ ...NO_ROOM, neededBytes: 5 * GB + 40 * 1024 ** 2, usedBytes: 0 }) });
 
     expect(await shownReason()).toContain(
-      "This backup is 5.04 GB — more than your whole ClawKeep plan holds (5.00 GB).",
+      "This backup is 5.04 GB, more than your whole plan holds (5.00 GB).",
     );
   }, 15_000);
 
@@ -169,7 +168,7 @@ describe("the ClawKeep card, after a run nobody was watching was refused", () =>
     mount({ status: refusedStatus({ ...NO_ROOM, neededBytes: 2048, usedBytes: 0, quotaBytes: 0 }) });
 
     expect(await shownReason()).toContain(
-      "This backup is 2.0 KB — more than your whole ClawKeep plan holds (0 B).",
+      "This backup is 2.0 KB, more than your whole plan holds (0 B).",
     );
   }, 15_000);
 
@@ -177,9 +176,9 @@ describe("the ClawKeep card, after a run nobody was watching was refused", () =>
     mount({ status: refusedStatus(UNVERIFIED) });
 
     expect(await shownReason()).toBe(
-      "ClawKeep couldn't check how much cloud storage is in use, so this backup wasn't uploaded. "
-      + "Older snapshots beyond your “Keep last” setting may have been removed to make room; the newest ones "
-      + "it keeps are not, and locked snapshots are skipped. Check the internet connection and try again.",
+      "The box could not check how much space is used, so nothing was sent. "
+      + "Copies beyond the number you keep may have been removed to make room; the newest ones and protected "
+      + "copies stay. Check the internet connection and try again.",
     );
   }, 15_000);
 
@@ -195,7 +194,7 @@ describe("the ClawKeep card, after a run nobody was watching was refused", () =>
     // (an idle ping). It is the reason beside "error", not a verdict.
     mount({ status: { ...BASE, lastHeartbeatStatus: "ok", lastRefusal: NO_ROOM } });
 
-    expect(await screen.findByText("You're Protected", {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByText("You're protected", {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByTestId("clawkeep-refusal")).toBeNull();
     expect(document.body.textContent).not.toContain("This backup needs");
   }, 15_000);
@@ -245,7 +244,7 @@ describe("the shelf's shield, for the same refused run", () => {
       );
     }, { timeout: 5000 });
     expect(await shownReason()).toContain(
-      "This backup needs 1.24 GB, but only 1.21 GB of your 5.0 GB of ClawKeep storage is free.",
+      "This backup needs 1.24 GB, but only 1.21 GB of your 5.0 GB is free",
     );
   }, 15_000);
 
@@ -293,7 +292,7 @@ describe("\"Back up now\", when the daemon turns the run away", () => {
 
     await waitFor(() => {
       expect(document.body.textContent).toContain(
-        "⚠️ This backup needs 1.2 GB, but only 307 MB of your 5.0 GB of ClawKeep storage is free.",
+        "This backup needs 1.2 GB, but only 307 MB of your 5.0 GB is free",
       );
     }, { timeout: 5000 });
     // The card caught up with the same run, so the reason does not leave the
@@ -312,7 +311,7 @@ describe("\"Back up now\", when the daemon turns the run away", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Back up now" }, { timeout: 5000 }));
 
     expect(await screen.findByText(
-      /The ClawKeep account is out of space — free some snapshots or upgrade the plan\./, {}, { timeout: 5000 },
+      /Your ClawKeep space is full\. Delete some copies or take a bigger plan\./, {}, { timeout: 5000 },
     )).toBeTruthy();
     expect(document.body.textContent).not.toContain(SERVER_SENTENCE);
   }, 15_000);
@@ -329,7 +328,7 @@ describe("\"Back up now\", when the daemon turns the run away", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Back up now" }, { timeout: 5000 }));
 
     expect(await screen.findByText(
-      /ClawKeep couldn't check how much cloud storage is in use, so this backup wasn't uploaded\./,
+      /The box could not check how much space is used/,
       {}, { timeout: 5000 },
     )).toBeTruthy();
     expect(document.body.textContent).not.toContain("Could not reach ClawKeep");
