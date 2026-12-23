@@ -28,7 +28,7 @@ const box = vi.hoisted(() => ({
 
 vi.mock("@/lib/owner-session", () => ({ personSession: async () => box.person }));
 vi.mock("@/lib/harness", () => ({ getActiveHarness: async () => box.harness }));
-vi.mock("@/lib/config-store", () => ({ get: async () => box.pref, DATA_DIR: "/nonexistent" }));
+vi.mock("@/lib/config-store", () => ({ get: async () => box.pref, set: async () => {}, DATA_DIR: "/nonexistent" }));
 vi.mock("@/lib/feature-engine", () => ({ cloudAiLockOn: async () => box.locked }));
 vi.mock("@/lib/harness/hermes-live-turn", () => ({ hasLiveTurn: () => box.live }));
 vi.mock("@/lib/harness/transcript-store", () => ({ readTranscript: async (_n: number, key: string) => { box.read(key); return box.transcript; } }));
