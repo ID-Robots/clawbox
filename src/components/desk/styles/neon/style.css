@@ -1,7 +1,129 @@
-/* Neon (TASK-3837). Every rule starts with html[data-desk="neon"]. */
+/*
+ * Neon (TASK-3837). Every rule starts with html[data-desk="neon"].
+ * Menus are signs: a dark board with one glass tube round it. A tube is a pale
+ * core (the border), its colour close by, then its light on the board and on
+ * the wall. All of it is still: box-shadows, no filter and no animation that runs on.
+ */
+@font-face { font-family: "Jost"; src: url("/fonts/app-styles/jost/Jost-wght.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+
 html[data-desk="neon"] {
-  --dk-plate: #22262c; --dk-plate-2: #1b1f24; --dk-edge: #3a414a; --dk-top: transparent; --dk-under: #0e1114;
-  --dk-key: #353c45; --dk-key-lo: #2a3038; --dk-lip: #101418; --dk-on: #0c0e11;
-  --dk-ink: #eef1f4; --dk-ink-2: #b3bbc5; --dk-ink-3: #97a1ad; --dk-line: rgba(255, 255, 255, 0.08);
-  --dk-inlay: #ff7d26; --dk-radius: 14px; --dk-row: 36px; --dk-sheet: #dfe4ea; --dk-fold: #aab3be; --dk-shadow: none;
+  --ne-pink: #ff2f8e; --ne-cyan: #12dcff; --ne-violet: #a259ff; --ne-amber: #ff9a1a; --ne-green: #2dff86;
+  --ne-board: #10111f; --ne-board-edge: #2b2f4c;
+  --dk-font: "Jost", system-ui, sans-serif;
+  --dk-plate: #10111f; --dk-plate-2: #0a0b15; --dk-edge: #343a5c; --dk-top: transparent; --dk-under: #05060c;
+  --dk-key: #20243f; --dk-key-lo: #20243f; --dk-lip: transparent; --dk-on: #0a0b15;
+  --dk-ink: #f5f3ff; --dk-ink-2: #b9f1ff; --dk-ink-3: #a3a8cc; --dk-line: rgba(162, 170, 230, 0.17);
+  --dk-inlay: #ff62ab; --dk-accent: #ff62ab; --dk-danger: #ff8a80; --dk-radius: 20px; --dk-row: 37px; --dk-sheet: #e6ebff; --dk-fold: #97a3d0;
+  --ne-tube: var(--ne-pink); --ne-core: #ffd3e7;
 }
+/* The same signs by day: a white board, the glass in its own colour, little light to see. */
+html[data-desk="neon"][data-desk-theme="light"] {
+  --ne-board: #ffffff; --ne-board-edge: #cfd2ea;
+  --dk-plate: #ffffff; --dk-plate-2: #f1f0fb; --dk-edge: #c5c8e4; --dk-under: #d6d8ec; --dk-key: #e8e6fb; --dk-key-lo: #e8e6fb;
+  --dk-ink: #1b1838; --dk-ink-2: #5a1fb8; --dk-ink-3: #5d5a80; --dk-line: rgba(60, 50, 130, 0.15);
+  --dk-inlay: #e0006c; --dk-accent: #cf0063; --dk-danger: #c3211f; --dk-sheet: #d5d2f0; --dk-fold: #9894c4;
+  --ne-core: #ff5ea6;
+}
+
+/* Worked out on each sign, so its light is its own tube's. */
+html[data-desk="neon"] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-testid="uninstall-dialog"], .desktop-notice-stack [role="status"]) {
+  --ne-sign: 0 0 3px 1px var(--ne-tube), inset 0 0 3px 1px var(--ne-tube), 0 0 11px 1px color-mix(in srgb, var(--ne-tube) 75%, transparent), inset 0 0 26px color-mix(in srgb, var(--ne-tube) 30%, transparent),
+    0 0 0 7px var(--ne-board), 0 0 0 8px color-mix(in srgb, var(--ne-tube) 62%, #ffffff 8%), 0 0 54px 6px color-mix(in srgb, var(--ne-tube) 42%, transparent), 0 20px 46px 4px rgba(0, 0, 0, 0.55);
+  --dk-shadow: var(--ne-sign);
+}
+html[data-desk="neon"][data-desk-theme="light"] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-testid="uninstall-dialog"], .desktop-notice-stack [role="status"]) {
+  --ne-sign: 0 0 2px 0 var(--ne-tube), inset 0 0 2px 0 var(--ne-tube), 0 0 12px color-mix(in srgb, var(--ne-tube) 45%, transparent), inset 0 0 22px color-mix(in srgb, var(--ne-tube) 14%, transparent),
+    0 0 0 7px var(--ne-board), 0 0 0 8px color-mix(in srgb, var(--ne-tube) 45%, #ffffff), 0 0 44px 4px color-mix(in srgb, var(--ne-tube) 30%, transparent), 0 18px 40px rgba(40, 20, 90, 0.28);
+}
+
+/* ── Icons: the picture is larger than its cell by the light around it ── */
+html[data-desk="neon"] .desk-app-neon { position: relative; }
+html[data-desk="neon"] .desk-app-neon > img { position: absolute; left: -14%; top: -14%; width: 128%; height: 128%; max-width: none; pointer-events: none; }
+html[data-desk="neon"] .desk-app-neon > .small { display: none; }
+html[data-desk="neon"] :is(.w-10[data-desk-part="tile"], .w-6[data-desk-part="tile"], .w-5, .w-4) .desk-app-neon > .big { display: none; }
+html[data-desk="neon"] :is(.w-10[data-desk-part="tile"], .w-6[data-desk-part="tile"], .w-5, .w-4) .desk-app-neon > .small { display: block; }
+html[data-desk="neon"] .desk-app-neon > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+html[data-desk="neon"] :is([data-desk-part="tile"], [data-desk-part="tile-add"]) { background: none !important; border: 0 !important; box-shadow: none !important; border-radius: 0 !important; }
+html[data-desk="neon"] [data-desk-part="tile-own"] {
+  border-radius: 24% !important; background-clip: padding-box;
+  box-shadow: 0 0 0 1.5px var(--ne-board), 0 0 0 3.5px #ffd9a8, 0 0 4px 3.5px var(--ne-amber), 0 0 0 7px #10111f, 0 0 0 7.8px color-mix(in srgb, var(--ne-amber) 60%, transparent), 0 0 18px 8px color-mix(in srgb, var(--ne-amber) 34%, transparent) !important;
+}
+html[data-desk="neon"] .w-14[data-desk-part="tile-own"] { scale: 0.86 !important; }
+html[data-desk="neon"] .w-10[data-desk-part="tile-own"] { box-shadow: 0 0 0 2px #ffc27a, 0 0 6px 2.5px var(--ne-amber) !important; }
+html[data-desk="neon"] [data-desk-part="tile-add"] { position: relative; }
+html[data-desk="neon"] [data-desk-part="tile-add"]::before { content: ""; position: absolute; inset: -14%; background: url("/desk-styles/neon/add.webp") center / 100% 100% no-repeat; }
+html[data-desk="neon"] [data-desk-part="tile-add"] [data-glyph] { visibility: hidden; }
+html[data-desk="neon"] [data-desk-part="menu"] > button > .w-4 { width: 22px; height: 22px; margin: 0 -2px; }
+/* Under the pointer the sign comes up to full; pressed, it dips. */
+html[data-desk="neon"] button:is(:hover, :focus-visible) > [data-desk-part^="tile"] { translate: 0 -2px; }
+html[data-desk="neon"] button:active > [data-desk-part^="tile"] { translate: 0 0; opacity: 0.72; }
+html[data-desk="neon"] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button > span:last-child { font-size: 13.5px; font-weight: 500; letter-spacing: 0.01em; }
+html[data-desk="neon"] [data-desktop-icon-id] button.ring-2 { border-radius: 16px; }
+
+/* ── Signs ──────────────────────────────────────────────────────────── */
+html[data-desk="neon"] [data-desk-part="menu"] { min-width: 240px; padding: 9px; border: 2.5px solid var(--ne-core); font-size: 15px; font-weight: 450; }
+html[data-desk="neon"] [data-desk-part="menu"] > button { border-radius: 11px; }
+html[data-desk="neon"] [data-desk-part="menu"] > div:not(.border-t) { font-size: 13px; letter-spacing: 0.03em; color: var(--dk-accent); }
+html[data-desk="neon"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) {
+  background: color-mix(in srgb, var(--ne-cyan) 13%, transparent); color: #ffffff; text-shadow: 0 0 9px var(--ne-cyan);
+  box-shadow: inset 0 0 0 1.5px #a6f3ff, inset 0 0 9px 1px var(--ne-cyan), 0 0 12px color-mix(in srgb, var(--ne-cyan) 45%, transparent);
+}
+html[data-desk="neon"][data-desk-theme="light"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) {
+  color: #140f33; text-shadow: none; background: #e2f8fd; box-shadow: inset 0 0 0 2px #00b4d8, 0 0 10px rgba(0, 200, 240, 0.4);
+}
+html[data-desk="neon"] [data-desk-part="menu"] > button.text-red-400.text-red-400.text-red-400:not(:disabled):is(:hover, :focus) { color: #ffd9d5; background: color-mix(in srgb, #ff3a2c 18%, transparent); text-shadow: 0 0 9px #ff3a2c; box-shadow: inset 0 0 0 1.5px #ffc2bc, inset 0 0 9px 1px #ff3a2c; }
+html[data-desk="neon"][data-desk-theme="light"] [data-desk-part="menu"] > button.text-red-400.text-red-400.text-red-400:not(:disabled):is(:hover, :focus) { color: #a01210; background: #ffecea; text-shadow: none; box-shadow: inset 0 0 0 2px #ff5b4f; }
+html[data-desk="neon"] [data-desk-part="menu"] > button:not(:disabled):active { opacity: 0.75; }
+html[data-desk="neon"] [data-desk-part="menu"] .ml-auto { font-family: inherit; font-size: 12.5px; }
+
+html[data-desk="neon"] [data-desk-part="tray"] { --ne-tube: var(--ne-violet); --ne-core: #e6d2ff; border: 2.5px solid var(--ne-core) !important; border-radius: 20px; box-shadow: var(--ne-sign); }
+html[data-desk="neon"] [data-desk-part="tray"] button { border-radius: 12px; background: transparent; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ne-cyan) 70%, var(--ne-board)), inset 0 0 8px color-mix(in srgb, var(--ne-cyan) 35%, transparent); }
+html[data-desk="neon"] [data-desk-part="tray"] button:hover { background: color-mix(in srgb, var(--ne-cyan) 16%, transparent); }
+
+/* The launcher stands on the shelf, so its board runs down behind it. */
+html[data-desk="neon"] [data-desk-part="launcher"] {
+  --ne-tube: var(--ne-cyan); --ne-core: #d0f8ff; border: 2.5px solid var(--ne-core) !important; border-bottom: 0 !important; border-radius: 26px 26px 0 0;
+  background: radial-gradient(120% 70% at 50% 0, color-mix(in srgb, var(--ne-cyan) 13%, var(--dk-plate)), var(--dk-plate) 70%) !important; box-shadow: var(--ne-sign);
+}
+html[data-desk="neon"] [data-desk-part="launcher"] > .sticky { background: linear-gradient(color-mix(in srgb, var(--ne-cyan) 12%, var(--dk-plate)), var(--dk-plate)) !important; }
+html[data-desk="neon"] [data-desk-part="launcher"] input { border: 2px solid color-mix(in srgb, var(--ne-pink) 72%, #ffffff); border-radius: 22px; font-size: 15px; box-shadow: 0 0 9px color-mix(in srgb, var(--ne-pink) 60%, transparent), inset 0 0 12px color-mix(in srgb, var(--ne-pink) 24%, transparent); }
+html[data-desk="neon"] [data-desk-part="launcher"] input:focus { border-color: #ffb3d5; box-shadow: 0 0 14px var(--ne-pink), inset 0 0 12px color-mix(in srgb, var(--ne-pink) 34%, transparent); }
+html[data-desk="neon"][data-desk-theme="light"] [data-desk-part="launcher"] input:focus { border-color: var(--ne-pink); }
+html[data-desk="neon"] [data-desk-part="launcher"] .text-xs { font-size: 13.5px; }
+html[data-desk="neon"] [data-desk-part="launcher"] button { border-radius: 16px; }
+html[data-desk="neon"][data-desk-theme="light"] [data-desk-part="launcher"] { --ne-core: #35c4e6; }
+html[data-desk="neon"][data-desk-theme="light"] [data-desk-part="tray"] { --ne-core: #a566f5; }
+
+/* ── The shelf: one tube along its edge ─────────────────────────────── */
+html[data-desk="neon"] [data-desk-part="shelf"]:not(:has([data-compact])) {
+  background: linear-gradient(color-mix(in srgb, var(--ne-pink) 17%, var(--dk-plate-2)), var(--dk-plate-2) 46%) !important;
+  border-top: 2.5px solid var(--ne-core) !important; box-shadow: 0 0 4px 1px var(--ne-pink), 0 -3px 26px 1px color-mix(in srgb, var(--ne-pink) 50%, transparent), inset 0 3px 7px color-mix(in srgb, var(--ne-pink) 45%, transparent);
+}
+html[data-desk="neon"] [data-desk-part="shelf"] button { border-radius: 13px; }
+html[data-desk="neon"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > div { background: #8f96bd; }
+html[data-desk="neon"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > .bg-white { background: #c9f7ff; box-shadow: 0 0 5px 1px var(--ne-cyan); }
+html[data-desk="neon"] [data-testid="shelf-launcher-button"] [data-glyph] { color: #4fe5ff; }
+html[data-desk="neon"][data-desk-theme="light"] [data-testid="shelf-launcher-button"] [data-glyph] { color: #6a21d4; }
+html[data-desk="neon"][data-desk-theme="light"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > .bg-white { background: #0095b6; box-shadow: none; }
+
+/* ── Windows and the chat ───────────────────────────────────────────── */
+html[data-desk="neon"] [data-desk-part="window"]:not([data-maximized]):not([data-snapped]), html[data-desk="neon"] .chat-surface[data-chat-window] { border-radius: 16px !important; }
+html[data-desk="neon"] [data-desk-part="window"] { box-shadow: 0 0 0 1.5px var(--ne-board-edge), 0 18px 40px rgba(0, 0, 0, 0.5) !important; }
+html[data-desk="neon"] [data-desk-part="window"][data-active="true"]:not([data-maximized]), html[data-desk="neon"] .chat-surface[data-chat-window] {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ne-violet) 45%, #ffffff), 0 0 5px 2.5px var(--ne-violet), 0 0 34px 4px color-mix(in srgb, var(--ne-violet) 45%, transparent), 0 20px 46px rgba(0, 0, 0, 0.5) !important;
+}
+html[data-desk="neon"][data-desk-theme="light"] :is([data-desk-part="window"][data-active="true"]:not([data-maximized]), .chat-surface[data-chat-window]) { box-shadow: 0 0 0 2px #a566f5, 0 0 24px 2px rgba(162, 89, 255, 0.4), 0 18px 40px rgba(40, 20, 90, 0.25) !important; }
+html[data-desk="neon"] [data-desk-part="titlebar"] > div:first-child > span { font-size: 14.5px; font-weight: 500; }
+html[data-desk="neon"] .desktop-notice-stack [role="status"], html[data-desk="neon"] [data-testid="uninstall-dialog"] { border: 2.5px solid var(--ne-core); border-radius: 20px; }
+html[data-desk="neon"] [data-testid="shelf-tooltip"] { border: 1.5px solid #ffb3d5; border-radius: 10px; box-shadow: 0 0 10px color-mix(in srgb, var(--ne-pink) 60%, transparent); font-size: 13.5px; }
+html[data-desk="neon"] [data-desk-part="files"] [role="option"] { border-radius: 14px; }
+
+/* A sign coming on: two short flickers, once. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-desk="neon"] [data-desk-part="menu"] { animation: ne-strike 170ms linear; }
+}
+@keyframes ne-strike { 0% { opacity: 0; } 22% { opacity: 0.85; } 38% { opacity: 0.3; } 60% { opacity: 1; } 74% { opacity: 0.65; } 100% { opacity: 1; } }
+
+/* The launcher calls the owner's own apps plain tiles too: they get the same frame there. */
+html[data-desk="neon"] [data-desk-part="launcher"] [data-desk-part="tile"]:not(:has(.desk-app)) { width: 40px; height: 40px; margin: 4px; border-radius: 24% !important; box-shadow: 0 0 0 1.5px var(--ne-board), 0 0 0 3.5px #ffd9a8, 0 0 4px 3.5px var(--ne-amber), 0 0 16px 5px color-mix(in srgb, var(--ne-amber) 38%, transparent) !important; }
+html[data-desk="neon"] [data-desk-part="launcher"] button[aria-current="true"]:is(:hover, :focus-visible, *) { background: var(--dk-accent); }

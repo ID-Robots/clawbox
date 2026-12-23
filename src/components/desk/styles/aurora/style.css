@@ -1,7 +1,111 @@
-/* Aurora (TASK-3837). Every rule starts with html[data-desk="aurora"]. */
+/*
+ * Aurora (TASK-3837). Every rule starts with html[data-desk="aurora"].
+ * The menus are pale and luminous in BOTH themes: a white sheet with colour
+ * drifting in from its corners. The theme decides the windows, the chat and
+ * the shelf: deep violet night, or the same white.
+ */
+@font-face { font-family: "Manrope"; src: url("/fonts/app-styles/manrope/Manrope-wght.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+
 html[data-desk="aurora"] {
-  --dk-plate: #22262c; --dk-plate-2: #1b1f24; --dk-edge: #3a414a; --dk-top: transparent; --dk-under: #0e1114;
-  --dk-key: #353c45; --dk-key-lo: #2a3038; --dk-lip: #101418; --dk-on: #0c0e11;
-  --dk-ink: #eef1f4; --dk-ink-2: #b3bbc5; --dk-ink-3: #97a1ad; --dk-line: rgba(255, 255, 255, 0.08);
-  --dk-inlay: #ff7d26; --dk-radius: 14px; --dk-row: 36px; --dk-sheet: #dfe4ea; --dk-fold: #aab3be; --dk-shadow: none;
+  --au-pill: linear-gradient(100deg, #5b3df0, #8f2fe0 55%, #c3269f);
+  --au-sheet: radial-gradient(90% 60% at 0 0, rgba(255, 158, 214, 0.55), transparent 70%), radial-gradient(80% 60% at 100% 6%, rgba(120, 214, 255, 0.6), transparent 72%), radial-gradient(90% 60% at 96% 100%, rgba(178, 148, 255, 0.55), transparent 70%), radial-gradient(80% 50% at 0 100%, rgba(150, 255, 214, 0.5), transparent 70%), #fbfaff;
+  --dk-font: "Manrope", system-ui, sans-serif;
+  --dk-plate: #17123a; --dk-plate-2: #100c2b; --dk-edge: rgba(190, 170, 255, 0.24); --dk-top: transparent; --dk-under: #0a0720;
+  --dk-key: #2c2360; --dk-key-lo: #2c2360; --dk-lip: transparent; --dk-on: #ffffff;
+  --dk-ink: #f6f3ff; --dk-ink-2: #c8beef; --dk-ink-3: #a79dd3; --dk-line: rgba(190, 170, 255, 0.16);
+  --dk-inlay: #ff8ad8; --dk-accent: #b48cff; --dk-danger: #ff9a9a; --dk-radius: 24px; --dk-row: 40px; --dk-sheet: #e9e4ff; --dk-fold: #a99ce0;
+  --dk-shadow: 0 0 0 1px rgba(255, 255, 255, 0.75) inset, 0 0 46px rgba(150, 120, 255, 0.42), 0 24px 54px -10px rgba(10, 4, 50, 0.7);
 }
+html[data-desk="aurora"][data-desk-theme="light"], html[data-desk="aurora"] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-testid="shelf-tooltip"], [data-testid="uninstall-dialog"], .desktop-notice-stack [role="status"]) {
+  --dk-plate: #fbfaff; --dk-plate-2: #f0edfd; --dk-edge: rgba(255, 255, 255, 0.95); --dk-key: #e7e0ff; --dk-key-lo: #e7e0ff;
+  --dk-ink: #1d1740; --dk-ink-2: #4b4377; --dk-ink-3: #514877; --dk-line: rgba(72, 48, 170, 0.14);
+  --dk-inlay: #a01fc4; --dk-accent: #5427d4; --dk-danger: #a30c2c; --dk-sheet: #cfc8f3; --dk-fold: #9186cc;
+}
+html[data-desk="aurora"][data-desk-theme="light"] { --dk-edge: #d5cdf3; --dk-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9) inset, 0 0 40px rgba(150, 120, 255, 0.35), 0 22px 48px -12px rgba(50, 26, 130, 0.45); }
+
+/* ── Icons: the picture is larger than its cell by the light under the tile ── */
+html[data-desk="aurora"] .desk-app-aurora { position: relative; }
+html[data-desk="aurora"] .desk-app-aurora > img { position: absolute; left: -15%; top: -15%; width: 130%; height: 130%; max-width: none; pointer-events: none; }
+html[data-desk="aurora"] .desk-app-aurora > .small { display: none; }
+html[data-desk="aurora"] :is(.w-10[data-desk-part="tile"], .w-6[data-desk-part="tile"], .w-5, .w-4) .desk-app-aurora > .big { display: none; }
+html[data-desk="aurora"] :is(.w-10[data-desk-part="tile"], .w-6[data-desk-part="tile"], .w-5, .w-4) .desk-app-aurora > .small { display: block; }
+html[data-desk="aurora"] .desk-app-aurora > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+html[data-desk="aurora"] [data-desk-part="tile"] { background: none !important; box-shadow: none !important; border-radius: 0 !important; }
+html[data-desk="aurora"] [data-desk-part="tile-own"] { border-radius: 30% !important; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45), inset 0 10px 18px -8px rgba(255, 255, 255, 0.55), 0 5px 14px -2px color-mix(in srgb, #000000 35%, transparent), 0 6px 20px -4px rgba(120, 200, 255, 0.5) !important; }
+html[data-desk="aurora"] [data-desk-part="tile-own"]::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(160deg, rgba(255, 255, 255, 0.38), transparent 42%); pointer-events: none; }
+html[data-desk="aurora"] .w-10[data-desk-part="tile-own"] { position: relative; }
+html[data-desk="aurora"] [data-desk-part="tile-add"] {
+  border: 1.5px solid rgba(255, 255, 255, 0.85) !important; border-radius: 30% !important;
+  background: linear-gradient(150deg, rgba(255, 178, 232, 0.55), rgba(150, 140, 255, 0.4) 45%, rgba(110, 226, 255, 0.5)) !important; box-shadow: 0 6px 22px -4px rgba(170, 130, 255, 0.7) !important;
+}
+html[data-desk="aurora"] [data-desk-part="tile-add"] [data-glyph] { color: #ffffff !important; }
+html[data-desk="aurora"] button:is(:hover, :focus-visible) > [data-desk-part^="tile"] { translate: 0 -3px; scale: 1.05 !important; }
+html[data-desk="aurora"] button:active > [data-desk-part^="tile"] { translate: 0 0; scale: 0.94 !important; }
+html[data-desk="aurora"] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button { border-radius: 18px; }
+html[data-desk="aurora"] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button > span:last-child { font-size: 12.5px; font-weight: 700; letter-spacing: -0.01em; }
+
+/* ── Menus ──────────────────────────────────────────────────────────── */
+html[data-desk="aurora"] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-testid="uninstall-dialog"], .desktop-notice-stack [role="status"]) { background: var(--au-sheet) !important; }
+html[data-desk="aurora"] [data-desk-part="menu"] { min-width: 246px; padding: 8px; font-size: 14px; font-weight: 600; }
+html[data-desk="aurora"] [data-desk-part="menu"] > button { border-radius: 16px; padding: 0 14px 0 8px; gap: 12px; }
+/* Each row's mark on a small tile of its own colour, white as on the big ones. */
+html[data-desk="aurora"] [data-desk-part="menu"] > button { --au-chip: linear-gradient(145deg, #5b93ff, #3a4be8); }
+html[data-desk="aurora"] [data-desk-part="menu"] > button:nth-of-type(5n + 2) { --au-chip: linear-gradient(145deg, #b06cff, #7429e6); }
+html[data-desk="aurora"] [data-desk-part="menu"] > button:nth-of-type(5n + 3) { --au-chip: linear-gradient(145deg, #fb5da5, #d0136e); }
+html[data-desk="aurora"] [data-desk-part="menu"] > button:nth-of-type(5n + 4) { --au-chip: linear-gradient(145deg, #fb7e22, #d23f06); }
+html[data-desk="aurora"] [data-desk-part="menu"] > button:nth-of-type(5n + 5) { --au-chip: linear-gradient(145deg, #12a883, #04705f); }
+html[data-desk="aurora"] [data-desk-part="menu"] > button.text-red-400 { --au-chip: linear-gradient(145deg, #ff6a7d, #c70f36); }
+html[data-desk="aurora"] [data-desk-part="menu"] > button:is(.text-red-400, :not(.text-red-400)) > [data-glyph] { --dk-inlay: #ffffff; width: 27px !important; height: 27px !important; color: #ffffff !important; background: var(--au-chip); border-radius: 9px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 2px 5px -1px rgba(40, 20, 110, 0.4); }
+html[data-desk="aurora"] [data-desk-part="menu"] > button.text-red-400 > [data-glyph] { color: #ffffff !important; }
+html[data-desk="aurora"] [data-desk-part="menu"] > button > .w-4 { width: 27px; height: 27px; }
+html[data-desk="aurora"] [data-desk-part="menu"] > button > [data-glyph] svg { width: 16px; height: 16px; }
+html[data-desk="aurora"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { background: var(--au-pill); color: #ffffff; box-shadow: 0 6px 16px -4px rgba(125, 50, 225, 0.6); }
+html[data-desk="aurora"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) > [data-glyph] { background: rgba(255, 255, 255, 0.24); box-shadow: none; }
+html[data-desk="aurora"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, :focus) .ml-auto { color: #ffffff; }
+html[data-desk="aurora"] [data-desk-part="menu"] > button.text-red-400.text-red-400.text-red-400:not(:disabled):is(:hover, :focus) { background: linear-gradient(100deg, #c70f36, #d3205f); }
+html[data-desk="aurora"] [data-desk-part="menu"] > button:not(:disabled):active { scale: 0.98; }
+html[data-desk="aurora"] [data-desk-part="menu"] .ml-auto { font-family: inherit; }
+
+html[data-desk="aurora"] [data-desk-part="tray"] { border-radius: 26px; }
+html[data-desk="aurora"] [data-desk-part="tray"] button { border-radius: 16px; height: 44px; background: rgba(255, 255, 255, 0.72); box-shadow: 0 2px 8px -2px rgba(70, 40, 170, 0.28), inset 0 0 0 1px #ffffff; }
+html[data-desk="aurora"] [data-desk-part="tray"] button:hover { background: #ffffff; }
+
+html[data-desk="aurora"] [data-desk-part="launcher"] { border-radius: 34px 34px 0 0; box-shadow: var(--dk-shadow); }
+html[data-desk="aurora"] [data-desk-part="launcher"] > .sticky { background: linear-gradient(90deg, #fdd8ef, #f1e8fd 45%, #d0eeff) !important; }
+html[data-desk="aurora"] [data-desk-part="launcher"] input { background: rgba(255, 255, 255, 0.86); border: 1px solid #ffffff; border-radius: 22px; box-shadow: 0 3px 12px -3px rgba(80, 50, 180, 0.35); }
+html[data-desk="aurora"] [data-desk-part="launcher"] input:focus { border-color: #8d63ff; box-shadow: 0 0 0 3px rgba(141, 99, 255, 0.28); }
+html[data-desk="aurora"] [data-desk-part="launcher"] .text-xs { font-size: 12.5px; font-weight: 600; color: var(--dk-ink); }
+html[data-desk="aurora"] [data-desk-part="launcher"] button { border-radius: 20px; }
+html[data-desk="aurora"] [data-desk-part="launcher"] button:hover { background: rgba(255, 255, 255, 0.65); }
+
+/* ── Shelf ──────────────────────────────────────────────────────────── */
+html[data-desk="aurora"] [data-desk-part="shelf"]:not(:has([data-compact])) {
+  background: linear-gradient(90deg, #ff8fd6, #a98bff 30%, #63d3ff 62%, #7affc9) 0 0 / 100% 2px no-repeat, linear-gradient(90deg, #35134f, #1d1650 32%, #102a5c 66%, #0c3a49) !important;
+  border-top: 0 !important; box-shadow: 0 -6px 34px rgba(140, 120, 255, 0.35);
+}
+html[data-desk="aurora"][data-desk-theme="light"] [data-desk-part="shelf"]:not(:has([data-compact])) { background: linear-gradient(90deg, #ff8fd6, #a98bff 30%, #63d3ff 62%, #5fe8b4) 0 0 / 100% 2px no-repeat, linear-gradient(90deg, #ffe6f5, #f3edff 32%, #e4f3ff 66%, #e2fbf1) !important; }
+html[data-desk="aurora"] [data-desk-part="shelf"] button { border-radius: 15px; }
+html[data-desk="aurora"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > [class*="w-10"] { transform: scale(0.9) translateY(-2px); }
+html[data-desk="aurora"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > .bg-white { width: 18px; background: linear-gradient(90deg, #ff9ddb, #a98bff, #63d3ff); }
+
+/* ── Windows, the chat and the rest ─────────────────────────────────── */
+html[data-desk="aurora"] [data-desk-part="window"]:not([data-maximized]):not([data-snapped]), html[data-desk="aurora"] .chat-surface[data-chat-window] { border-radius: 22px !important; }
+html[data-desk="aurora"] [data-desk-part="window"] { box-shadow: 0 0 0 1px var(--dk-edge), 0 18px 44px -12px rgba(10, 4, 50, 0.65) !important; }
+html[data-desk="aurora"] :is([data-desk-part="window"][data-active="true"], .chat-surface[data-chat-window]) { box-shadow: 0 0 0 1px var(--dk-edge), 0 0 50px rgba(150, 120, 255, 0.35), 0 26px 60px -12px rgba(10, 4, 50, 0.75) !important; }
+html[data-desk="aurora"] [data-active="true"] > [data-desk-part="titlebar"] { background: linear-gradient(90deg, #4a1c63, #2c2170 45%, #173a70) !important; }
+html[data-desk="aurora"][data-desk-theme="light"] [data-active="true"] > [data-desk-part="titlebar"] { background: linear-gradient(90deg, #ffdff2, #eee6ff 45%, #d9f0ff) !important; }
+html[data-desk="aurora"] [data-window-controls] button { border-radius: 50%; width: 26px; }
+html[data-desk="aurora"] :is([data-testid="uninstall-dialog"], .desktop-notice-stack [role="status"]) { border-radius: 26px; }
+html[data-desk="aurora"] [data-testid="uninstall-dialog"] button { border-radius: 16px; }
+html[data-desk="aurora"] [data-testid="shelf-tooltip"] { border-radius: 12px; font-weight: 600; }
+html[data-desk="aurora"] [data-desk-part="files"] [role="option"] { border-radius: 18px; }
+html[data-desk="aurora"] [data-desk-part="files"] [role="option"] .text-xs { font-size: 11.5px; letter-spacing: -0.02em; }
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-desk="aurora"] :is([data-desk-part="menu"], [data-desk-part="tray"]) { animation: au-rise 200ms cubic-bezier(0.2, 0.9, 0.25, 1.15); }
+}
+@keyframes au-rise { from { opacity: 0; scale: 0.92; } }
+
+/* The launcher calls the owner's own apps plain tiles too: they get the same frame there. */
+html[data-desk="aurora"] [data-desk-part="launcher"] [data-desk-part="tile"]:not(:has(.desk-app)) { border-radius: 30% !important; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45), 0 5px 12px -3px rgba(40, 20, 110, 0.5) !important; }
+html[data-desk="aurora"] [data-desk-part="launcher"] button[aria-current="true"]:is(:hover, :focus-visible, *) { background: var(--dk-accent); }

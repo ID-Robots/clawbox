@@ -1,7 +1,165 @@
-/* Pixel (TASK-3837). Every rule starts with html[data-desk="pixel"]. */
+/*
+ * Pixel (TASK-3837). Every rule starts with html[data-desk="pixel"].
+ * One art pixel is two CSS pixels, everywhere: sprites, frames, the ground the
+ * shelf is. No radius, no blur, no slope: corners are steps, shades are bands.
+ * The letters are ClawBox Pixel, drawn for this style on the same grid (Latin
+ * and Cyrillic); they are sharp at 16px and its multiples only.
+ */
+@font-face { font-family: "ClawBox Pixel"; src: url("/desk-styles/pixel/clawbox-pixel.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("/fonts/app-styles/jetbrainsmono/JetBrainsMono-wght.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
+
 html[data-desk="pixel"] {
-  --dk-plate: #22262c; --dk-plate-2: #1b1f24; --dk-edge: #3a414a; --dk-top: transparent; --dk-under: #0e1114;
-  --dk-key: #353c45; --dk-key-lo: #2a3038; --dk-lip: #101418; --dk-on: #0c0e11;
-  --dk-ink: #eef1f4; --dk-ink-2: #b3bbc5; --dk-ink-3: #97a1ad; --dk-line: rgba(255, 255, 255, 0.08);
-  --dk-inlay: #ff7d26; --dk-radius: 14px; --dk-row: 36px; --dk-sheet: #dfe4ea; --dk-fold: #aab3be; --dk-shadow: none;
+  --px-font: "ClawBox Pixel", "JetBrains Mono", ui-monospace, monospace;
+  --px-frame: url("/desk-styles/pixel/frame.png");
+  --px-k: #0b0722; --px-hi: #fff6dc; --px-lo: #ffc24a;
+  /* Six bands, as a console paints a sky. */
+  --px-fill: linear-gradient(#4334ad 0 14%, #3b2d9b 0 30%, #332689 0 47%, #2b1f77 0 65%, #241966 0 83%, #1d1355 0);
+  --dk-font: "JetBrains Mono", ui-monospace, monospace;
+  --dk-plate: #1d1355; --dk-plate-2: #140c40; --dk-edge: #6f5fd6; --dk-top: transparent; --dk-under: #0b0722;
+  --dk-key: #ffc24a; --dk-key-lo: #ffc24a; --dk-lip: transparent; --dk-on: #2b1550;
+  --dk-ink: #ffffff; --dk-ink-2: #d5ccff; --dk-ink-3: #c9c0fa; --dk-line: #4a3cad;
+  --dk-inlay: #ffc24a; --dk-accent: #ffc24a; --dk-danger: #ffb3aa; --dk-radius: 0px; --dk-row: 36px; --dk-sheet: #e6e4ff; --dk-fold: #a9a0ea; --dk-shadow: 8px 8px 0 0 rgba(6, 2, 24, 0.5);
 }
+html[data-desk="pixel"][data-desk-theme="light"] {
+  --px-frame: url("/desk-styles/pixel/frame-day.png"); --px-k: #2b1550; --px-hi: #ffffff; --px-lo: #7cb0ff;
+  --px-fill: linear-gradient(#ffffff 0 14%, #fffaec 0 30%, #fff5dc 0 47%, #ffefcb 0 65%, #ffe9ba 0 83%, #ffe2a8 0);
+  --dk-plate: #fff8e6; --dk-plate-2: #ffeec6; --dk-edge: #2b1550; --dk-key: #2f58d8; --dk-key-lo: #2f58d8; --dk-on: #ffffff;
+  --dk-ink: #2b1550; --dk-ink-2: #5a3b86; --dk-ink-3: #5f4384; --dk-line: #e2c78c;
+  --dk-inlay: #c93a12; --dk-accent: #2f58d8; --dk-danger: #b01236; --dk-sheet: #d3c8f3; --dk-fold: #b9a4dc;
+}
+
+/* ── Sprites ────────────────────────────────────────────────────────── */
+html[data-desk="pixel"] .desk-app-pixel { position: relative; }
+html[data-desk="pixel"] .desk-app-pixel > img { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px; max-width: none; image-rendering: pixelated; pointer-events: none; }
+html[data-desk="pixel"] .desk-app-pixel > .small { display: none; width: 40px; height: 40px; margin: -20px; }
+html[data-desk="pixel"] .w-10[data-desk-part="tile"] .desk-app-pixel > .big { display: none; }
+html[data-desk="pixel"] .w-10[data-desk-part="tile"] .desk-app-pixel > .small { display: block; }
+html[data-desk="pixel"] :is(.w-6[data-desk-part="tile"], .w-4, .w-5) .desk-app-pixel > .big { display: none; }
+html[data-desk="pixel"] :is(.w-6[data-desk-part="tile"], .w-4, .w-5) .desk-app-pixel > .small { display: block; width: 20px; height: 20px; margin: -10px; }
+html[data-desk="pixel"] .desk-app-pixel > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+html[data-desk="pixel"] :is([data-desk-part="tile"], [data-desk-part="tile-add"]) { background: none !important; border: 0 !important; box-shadow: none !important; border-radius: 0 !important; }
+/* An app of the owner's own: its picture in a frame with stepped corners. */
+html[data-desk="pixel"] [data-desk-part="tile-own"] {
+  border-radius: 0 !important; --o: var(--px-lo);
+  box-shadow: 0 -2px 0 #fff6dc, -2px 0 0 #fff6dc, 0 2px 0 var(--o), 2px 0 0 var(--o), 0 -4px 0 #0b0722, -4px 0 0 #0b0722, 0 4px 0 #0b0722, 4px 0 0 #0b0722, -2px -2px 0 #0b0722, 2px -2px 0 #0b0722, -2px 2px 0 #0b0722, 2px 2px 0 #0b0722 !important;
+}
+html[data-desk="pixel"] .w-14[data-desk-part="tile-own"] { width: 48px; height: 48px; margin: 4px; }
+html[data-desk="pixel"] [data-desk-part="tile-own"] img { border-radius: 0; }
+html[data-desk="pixel"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .w-10[data-desk-part="tile-own"] { width: 32px; height: 32px; margin: 4px; }
+html[data-desk="pixel"] [data-desk-part="tile-add"] { position: relative; background: url("/desk-styles/pixel/add.png") center / 56px 56px no-repeat !important; image-rendering: pixelated; }
+html[data-desk="pixel"] [data-desk-part="tile-add"] [data-glyph] { visibility: hidden; }
+html[data-desk="pixel"] :is([data-desk-part="tile"], [data-desk-part="tile-own"], [data-desk-part="tile-add"]) { transition: none; }
+html[data-desk="pixel"] button:is(:hover, :focus-visible) > [data-desk-part^="tile"] { translate: 0 -4px; }
+html[data-desk="pixel"] button:active > [data-desk-part^="tile"] { translate: 0 2px; }
+
+html[data-desk="pixel"] .px-mark { fill: var(--dk-inlay); }
+html[data-desk="pixel"] .desk-glyph > .px-glyph { flex: none; }
+
+/* ── Letters, where the grid holds ──────────────────────────────────── */
+html[data-desk="pixel"] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-desk-part="shelf"], [data-desk-part="titlebar"], [data-testid="shelf-tooltip"], [data-testid="uninstall-dialog"], .desktop-notice-stack [role="status"], .chat-header) { font-family: var(--px-font); }
+html[data-desk="pixel"] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-desk-part="shelf"], .desktop-notice-stack [role="status"], [data-testid="uninstall-dialog"]) :is(button, span, p, div, input, h3):not(.desk-glyph) { font-family: inherit; font-size: 16px; font-weight: 400; letter-spacing: 0; line-height: 18px; }
+html[data-desk="pixel"] [data-desk-part="tray"] div.text-2xl:not(.desk-glyph):not(button) { font-size: 32px; line-height: 40px; }
+html[data-desk="pixel"] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button { border-radius: 0; gap: 7px; }
+html[data-desk="pixel"] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button > span:last-child {
+  font-family: var(--px-font); font-size: 16px; font-weight: 400; line-height: 15px; letter-spacing: 0; color: #ffffff; hyphens: none;
+  text-shadow: 1px 0 0 #0b0722, -1px 0 0 #0b0722, 0 1px 0 #0b0722, 0 -1px 0 #0b0722, 1px 1px 0 #0b0722, -1px 1px 0 #0b0722, 1px -1px 0 #0b0722, -1px -1px 0 #0b0722, 2px 2px 0 #0b0722, 0 2px 0 #0b0722 !important;
+}
+
+/* ── Menus: the game's own ──────────────────────────────────────────── */
+html[data-desk="pixel"] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-testid="uninstall-dialog"], .desktop-notice-stack [role="status"]) {
+  border: 8px solid transparent !important; border-image: var(--px-frame) 4 / 8px stretch !important; border-radius: 0; image-rendering: pixelated; background: var(--px-fill) padding-box !important; box-shadow: var(--dk-shadow);
+}
+html[data-desk="pixel"] [data-desk-part="menu"] { min-width: 252px; padding: 6px 0; font-size: 16px; font-weight: 400; }
+html[data-desk="pixel"] [data-desk-part="menu"] > button { position: relative; border-radius: 0; padding: 0 16px 0 32px; gap: 10px; font-family: inherit; }
+html[data-desk="pixel"] [data-desk-part="menu"] > button > [data-glyph] { width: 16px !important; height: 16px !important; }
+html[data-desk="pixel"] [data-desk-part="menu"] > button > [data-glyph] svg { width: 16px; height: 16px; }
+html[data-desk="pixel"] [data-desk-part="menu"] > button:not(.text-red-400) > [data-glyph] { color: var(--dk-ink) !important; }
+html[data-desk="pixel"] [data-desk-part="menu"] > button > .w-4 { width: 20px; height: 20px; margin: 0 -2px; }
+html[data-desk="pixel"] [data-desk-part="menu"] > div:not(.border-t) { padding: 4px 14px 6px; font-size: 16px; color: var(--dk-accent); }
+html[data-desk="pixel"] [data-desk-part="menu"] > div.border-t { margin: 6px 8px; border-top: 2px dotted var(--dk-edge); }
+html[data-desk="pixel"][data-desk-theme="light"] [data-desk-part="menu"] > div.border-t { border-color: #c59a52; }
+html[data-desk="pixel"] [data-desk-part="menu"] > div.border-b { border-bottom: 2px dotted var(--dk-edge); }
+html[data-desk="pixel"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { background: var(--dk-key); color: var(--dk-on); box-shadow: inset 0 2px 0 var(--px-hi), inset 0 -2px 0 color-mix(in srgb, var(--dk-key) 62%, #7a1d00); }
+html[data-desk="pixel"][data-desk-theme="light"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { box-shadow: inset 0 2px 0 #7cb0ff, inset 0 -2px 0 #1d2f9c; }
+html[data-desk="pixel"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) :is([data-glyph], .ml-auto) { --dk-inlay: currentColor; color: var(--dk-on) !important; }
+/* The red hand of the cursor. */
+html[data-desk="pixel"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"]))::before { content: ""; position: absolute; left: 8px; top: 50%; width: 16px; height: 18px; margin-top: -9px; background: url("/desk-styles/pixel/pointer.png") 0 0 / 16px 18px no-repeat; image-rendering: pixelated; }
+html[data-desk="pixel"] [data-desk-part="menu"] > button.text-red-400.text-red-400.text-red-400:not(:disabled):is(:hover, :focus) { background: #b5173a; color: #ffffff; box-shadow: inset 0 2px 0 #ff7b6a, inset 0 -2px 0 #6d0a26; }
+html[data-desk="pixel"] [data-desk-part="menu"] > button.text-red-400.text-red-400.text-red-400:not(:disabled):is(:hover, :focus) [data-glyph] { color: #ffffff !important; }
+html[data-desk="pixel"] [data-desk-part="menu"] > button:not(:disabled):active { translate: 0 2px; }
+html[data-desk="pixel"] [data-desk-part="menu"] .ml-auto { font-family: inherit; }
+
+/* Buttons that are buttons: a lit edge above, a dark one below, stepped corners. */
+html[data-desk="pixel"] :is([data-desk-part="tray"] button, [data-testid="uninstall-dialog"] button) {
+  --b: #5a49cf; height: 40px; border-radius: 0; background: var(--b); color: #ffffff;
+  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--b) 55%, #ffffff), inset 0 -4px 0 color-mix(in srgb, var(--b) 60%, #0b0722), 0 -2px 0 var(--px-k), 0 2px 0 var(--px-k), -2px 0 0 var(--px-k), 2px 0 0 var(--px-k);
+}
+html[data-desk="pixel"] [data-desk-part="tray"] button :is(span, [data-glyph]) { color: #ffffff; --dk-inlay: #ffc24a; }
+html[data-desk="pixel"][data-desk-theme="light"] :is([data-desk-part="tray"] button, [data-testid="uninstall-dialog"] button) { --b: #2f58d8; }
+html[data-desk="pixel"][data-desk-theme="light"] [data-desk-part="tray"] button:hover { --b: #2448ba; background: var(--b); }
+html[data-desk="pixel"][data-desk-theme="light"] [data-testid="uninstall-dialog"] button:last-child { --b: #c21f3c; }
+html[data-desk="pixel"] [data-desk-part="tray"] button:hover { --b: #6a59de; background: var(--b); }
+html[data-desk="pixel"] [data-desk-part="tray"] button:active { translate: 0 2px; }
+html[data-desk="pixel"] [data-desk-part="tray"] button[class*="bg-yellow-500"] { --b: #ffc24a; }
+html[data-desk="pixel"] [data-desk-part="tray"] button[class*="bg-red-500"], html[data-desk="pixel"] [data-testid="uninstall-dialog"] button:last-child { --b: #c21f3c; }
+html[data-desk="pixel"] [data-desk-part="tray"] .rounded-full { border-radius: 0; }
+
+html[data-desk="pixel"] [data-desk-part="launcher"] {
+  border: 8px solid transparent !important; border-bottom-width: 0 !important; border-image: var(--px-frame) 4 / 8px 8px 0 stretch !important; border-radius: 0; image-rendering: pixelated; background: var(--px-fill) padding-box !important;
+}
+html[data-desk="pixel"] [data-desk-part="launcher"] > .sticky { background: linear-gradient(#4334ad 0 60%, #3b2d9b 0) !important; }
+html[data-desk="pixel"][data-desk-theme="light"] [data-desk-part="launcher"] > .sticky { background: linear-gradient(#ffffff 0 60%, #fffaec 0) !important; }
+html[data-desk="pixel"] [data-desk-part="launcher"] input { height: 44px; border: 0; border-radius: 0; background: var(--px-k); color: #ffffff; box-shadow: 0 -2px 0 #6f5fd6, -2px 0 0 #6f5fd6, 0 2px 0 #9b8cf2, 2px 0 0 #9b8cf2; }
+html[data-desk="pixel"] [data-desk-part="launcher"] input:focus { box-shadow: 0 -2px 0 #ffc24a, -2px 0 0 #ffc24a, 0 2px 0 #ffc24a, 2px 0 0 #ffc24a; }
+html[data-desk="pixel"][data-desk-theme="light"] [data-desk-part="launcher"] input { background: #ffffff; color: var(--dk-ink); }
+html[data-desk="pixel"][data-desk-theme="light"] [data-desk-part="launcher"] input:focus { box-shadow: 0 -2px 0 #2f58d8, -2px 0 0 #2f58d8, 0 2px 0 #2f58d8, 2px 0 0 #2f58d8; }
+html[data-desk="pixel"] [data-desk-part="launcher"] .text-xs { font-size: 16px; line-height: 15px; }
+html[data-desk="pixel"] [data-desk-part="launcher"] button { border-radius: 0; padding-left: 2px; padding-right: 2px; }
+html[data-desk="pixel"] [data-desk-part="launcher"] .rounded-full:not(input):not([data-desk-part]) { border-radius: 0; }
+
+/* ── The shelf is the ground ────────────────────────────────────────── */
+html[data-desk="pixel"] [data-desk-part="shelf"]:not(:has([data-compact])) {
+  border-top: 0 !important; image-rendering: pixelated;
+  background: url("/desk-styles/pixel/ground.png") 0 0 / 32px 10px repeat-x, repeating-linear-gradient(90deg, transparent 0 62px, rgba(11, 7, 34, 0.55) 0 64px) 0 0, linear-gradient(#2b2470 0 24px, #241d61 0 40px, #1d1652 0) !important;
+}
+html[data-desk="pixel"][data-desk-theme="light"] [data-desk-part="shelf"]:not(:has([data-compact])) { background: url("/desk-styles/pixel/ground-day.png") 0 0 / 32px 10px repeat-x, repeating-linear-gradient(90deg, transparent 0 62px, rgba(160, 110, 50, 0.35) 0 64px) 0 0, linear-gradient(#f3d79b 0 24px, #ebca86 0 40px, #e2bd73 0) !important; }
+html[data-desk="pixel"] [data-desk-part="shelf"] button { border-radius: 0; }
+html[data-desk="pixel"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > [class*="w-10"] { transform: translateY(2px); }
+html[data-desk="pixel"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > div { border-radius: 0; height: 4px; width: 8px; }
+html[data-desk="pixel"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > .bg-white { width: 24px; background: #ffc24a; box-shadow: 0 -2px 0 #0b0722; }
+html[data-desk="pixel"][data-desk-theme="light"] [data-desk-part="shelf"] [data-testid^="shelf-app-"] > .absolute > .bg-white { background: #c21f3c; }
+html[data-desk="pixel"] [data-testid="shelf-launcher-button"] > div { translate: 0 2px; }
+html[data-desk="pixel"] [data-testid="shelf-tooltip"] { border: 2px solid var(--px-k); border-radius: 0; font-size: 16px; line-height: 18px; background: var(--dk-key); color: var(--dk-on); }
+
+/* ── Windows, the chat and the rest ─────────────────────────────────── */
+html[data-desk="pixel"] :is([data-desk-part="window"], .chat-surface[data-chat-window]) { border-radius: 0 !important; box-shadow: 0 0 0 2px var(--px-k) !important; }
+html[data-desk="pixel"] :is([data-desk-part="window"], .chat-surface[data-chat-window]):not([data-maximized]):not([data-snapped]) {
+  box-shadow: 0 -2px 0 var(--px-k), -2px 0 0 var(--px-k), 0 2px 0 var(--px-k), 2px 0 0 var(--px-k), 0 -4px 0 var(--px-hi), -4px 0 0 var(--px-hi), 0 4px 0 var(--px-lo), 4px 0 0 var(--px-lo), -2px -2px 0 var(--px-hi), 2px 2px 0 var(--px-lo), 2px -2px 0 var(--px-hi), -2px 2px 0 var(--px-lo),
+    0 -6px 0 var(--px-k), -6px 0 0 var(--px-k), 0 6px 0 var(--px-k), 6px 0 0 var(--px-k), -4px -4px 0 var(--px-k), 4px 4px 0 var(--px-k), 4px -4px 0 var(--px-k), -4px 4px 0 var(--px-k), 14px 14px 0 rgba(6, 2, 24, 0.45) !important;
+}
+html[data-desk="pixel"] [data-desk-part="window"][data-active="false"] { --px-hi: #9a8fd8; --px-lo: #6f5fb0; }
+html[data-desk="pixel"] [data-desk-part="titlebar"] { border-bottom: 2px solid var(--px-k) !important; }
+html[data-desk="pixel"] [data-active="true"] > [data-desk-part="titlebar"] { background: linear-gradient(#5a49cf 0 22%, #4a3bb8 0 60%, #3b2d9b 0) !important; }
+html[data-desk="pixel"][data-desk-theme="light"] [data-active="true"] > [data-desk-part="titlebar"] { background: linear-gradient(#bcd8ff 0 22%, #9cc4ff 0 60%, #7cb0ff 0) !important; }
+html[data-desk="pixel"] [data-desk-part="titlebar"] > div:first-child > span { font-family: var(--px-font); font-size: 16px; font-weight: 400; }
+html[data-desk="pixel"] [data-window-controls] { gap: 8px; }
+html[data-desk="pixel"] [data-window-controls] button { width: 24px; height: 22px; border-radius: 0; background: var(--dk-plate); box-shadow: 0 -2px 0 var(--px-k), 0 2px 0 var(--px-k), -2px 0 0 var(--px-k), 2px 0 0 var(--px-k), inset 0 2px 0 color-mix(in srgb, var(--dk-edge) 80%, #ffffff); }
+html[data-desk="pixel"] [data-window-controls] [data-glyph] { color: var(--dk-ink); }
+html[data-desk="pixel"] [data-window-controls] button:hover { background: var(--dk-key); }
+html[data-desk="pixel"] [data-window-controls] button:hover [data-glyph] { color: var(--dk-on); }
+html[data-desk="pixel"] [data-window-controls] button:last-child:hover { background: #c21f3c; }
+html[data-desk="pixel"] .chat-header :is(span, div, h1, h2):not(.desk-glyph):not(.material-symbols-rounded) { font-weight: 400; }
+html[data-desk="pixel"] [data-desk-part="files"] :is(button, [role="option"], input) { border-radius: 0; }
+html[data-desk="pixel"] [data-desk-part="files"] [role="option"] .text-xs { font-size: 11px; letter-spacing: -0.05em; }
+html[data-desk="pixel"] :is([data-desk-part="ghost"], [data-testid="desktop-marquee"]) { border-radius: 0; border-width: 2px; }
+html[data-desk="pixel"] [data-desk-part="recents"] .rounded-2xl { border-radius: 0; }
+
+/* A menu opens in four frames, like everything here moves. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-desk="pixel"] :is([data-desk-part="menu"], [data-desk-part="tray"]) { animation: px-open 120ms steps(4, end); }
+}
+@keyframes px-open { from { clip-path: inset(50% 0 50% 0); } to { clip-path: inset(-20px -20px -20px -20px); } }
+
+/* The launcher calls the owner's own apps plain tiles too: they get the same frame there. */
+html[data-desk="pixel"] [data-desk-part="launcher"] [data-desk-part="tile"]:not(:has(.desk-app)) { width: 40px; height: 40px; margin: 4px; box-shadow: 0 -2px 0 #fff6dc, -2px 0 0 #fff6dc, 0 2px 0 #ffc24a, 2px 0 0 #ffc24a, 0 -4px 0 #0b0722, -4px 0 0 #0b0722, 0 4px 0 #0b0722, 4px 0 0 #0b0722, -2px -2px 0 #0b0722, 2px -2px 0 #0b0722, -2px 2px 0 #0b0722, 2px 2px 0 #0b0722 !important; }
+html[data-desk="pixel"] [data-desk-part="launcher"] button[aria-current="true"]:is(:hover, :focus-visible, *) { background: var(--dk-accent); }
