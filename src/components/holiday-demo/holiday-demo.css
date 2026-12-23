@@ -34,8 +34,8 @@ body:has([aria-modal="true"]) .hd-tab { display: none; }
 .hd-sheet-head { display: flex; align-items: center; gap: 12px; }
 .hd-sheet-head p { flex: 1; margin: 0; }
 .hd-sheet-head button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 8px; background: #1c2127; color: #fff; font: inherit; }
-.hd-sheet .desk-studio-group { flex-shrink: 0; }
-.hd-sheet .desk-studio-group button { flex: 1; min-height: 44px; padding: 0 4px; font: 500 13px/1.2 system-ui, sans-serif; }
+.hd-sheet .desk-studio-group { flex-shrink: 0; flex-wrap: wrap; }
+.hd-sheet .desk-studio-group button { flex: 1 0 25%; min-height: 44px; padding: 0 4px; font: 500 13px/1.2 system-ui, sans-serif; }
 .hd-sheet .desk-studio-group button[aria-pressed="true"] { background: #1c2127; color: #fff; }
 .hd-sheet .hd-scenes h2 { padding: 0; font-size: 14px; }
 .hd-sheet .hd-scenes li button { min-height: 44px; align-items: center; padding: 6px 8px; font-size: 15px; }

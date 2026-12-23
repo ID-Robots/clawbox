@@ -18,7 +18,7 @@ export const isDemoWord = (value: unknown): value is DemoWord => typeof (value a
 export function readAsk(params: URLSearchParams): DemoAsk {
   const look = params.get("look");
   return {
-    look: look === "current" ? "current" : DESKTOP_STYLE_IDS.find((id) => id === look) ?? "keycap",
+    look: look === "current" ? "current" : DESKTOP_STYLE_IDS.find((id) => id === look) ?? "glass",
     theme: params.get("theme") === "light" ? "light" : "dark",
     scene: params.get("scene"),
     run: params.get("run") ?? "0",
