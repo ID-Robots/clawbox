@@ -369,6 +369,22 @@ describe("two chats in the docked panel", () => {
       expect(params(frames("chat.send")[0])).toMatchObject({ sessionKey: LISBON, message: "typed while offline" });
     });
 
+    it("a tab put in the split from the keyboard in the middle of its drag gets no window as well", async () => {
+      window.localStorage.setItem(TABS_KEY, JSON.stringify({ ...JSON.parse(STRIP), active: LISBON }));
+      const onOpenInWindow = vi.fn();
+      mount({ onOpenInWindow });
+      await screen.findByText(LISBON_TEXT);
+      await waitFor(() => expect(composer(mainRoot()).disabled).toBe(false));
+      dragTab(LISBON, [[900, 60], [300, 300]], false);
+      await screen.findByTestId("chat-drop-plate");
+      fireEvent.click(within(mainRoot()).getByTestId("chat-split-below"));
+      await waitFor(() => expect(paneRoot()?.getAttribute("data-chat-session")).toBe(LISBON));
+      pointer("pointerup", window, 300, 300);
+      await settle();
+      expect(onOpenInWindow).not.toHaveBeenCalled();
+      expect(stored()?.session).toBe(LISBON);
+    });
+
     it("a drop back on the strip cancels; a drop on the desktop opens the tab's own window at that point", async () => {
       const onOpenInWindow = vi.fn();
       mount({ onOpenInWindow });
@@ -862,6 +878,21 @@ describe("two chats in the docked panel", () => {
         await waitFor(() => expect(strip(mainRoot())?.textContent).toContain("lisbon.png"));
       });
 
+      it("one still uploading when its tab is deleted on another device is let go", async () => {
+        window.localStorage.setItem(TABS_KEY, JSON.stringify({ ...JSON.parse(STRIP), active: LISBON }));
+        mount();
+        await screen.findByText(LISBON_TEXT);
+        await waitFor(() => expect(composer(mainRoot()).disabled).toBe(false));
+        attach(mainRoot());
+        await settle();
+        tabsAnswer = { tabs: [{ key: SINTRA, label: "Sintra day", createdAt: 2, autoLabel: false }] };
+        act(() => { window.dispatchEvent(new Event("focus")); });
+        await screen.findByText(MAIN_TEXT);
+        await act(async () => { answer(); });
+        await waitFor(() => expect(revoked).toEqual(["blob:lisbon"]));
+        expect(strip(mainRoot())).toBeNull();
+      });
+
       it("one still uploading when the owner opens another tab stays with the tab it was added in", async () => {
         mount();
         await screen.findByText(MAIN_TEXT);
@@ -1040,6 +1071,41 @@ describe("two chats in the docked panel", () => {
         expect(params(sentTo("chat.send", LISBON)[1]).message).toBe("and then");
       });
 
+      it("a turn that ended while the chat was away, its read refused: the next read that answers lets the queued message go", async () => {
+        running = { [LISBON]: false };
+        putSplit(LISBON, "below");
+        mount();
+        await screen.findByText(LISBON_TEXT);
+        await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+        for (const text of ["first question", "and then"]) {
+          const box = paneRoot()!.querySelector("textarea")!;
+          fireEvent.change(box, { target: { value: text } });
+          fireEvent.keyDown(box, { key: "Enter" });
+          await settle();
+        }
+        await waitFor(() => expect(within(paneRoot()!).getByTestId("chat-queued-send")).toBeTruthy());
+        resizeTo(520);
+        await waitFor(() => expect(popups()).toHaveLength(1));
+        reads = "refused";
+        resizeTo(height);
+        await waitFor(() => expect(popups()).toHaveLength(2));
+        await waitFor(() => expect(within(paneRoot()!).getByTestId("chat-stop")).toBeTruthy());
+        await settle();
+        // Still answering, says the box: the queue goes on waiting.
+        reads = null;
+        running = { [LISBON]: true };
+        const push = () => act(async () => { for (const ws of sockets) ws.emit({ type: "event", event: "session.message", payload: { sessionKey: LISBON } }); });
+        const before = sentTo("chat.history", LISBON).length;
+        await push();
+        await waitFor(() => expect(sentTo("chat.history", LISBON).length).toBeGreaterThan(before));
+        await settle();
+        expect(sentTo("chat.send", LISBON)).toHaveLength(1);
+        running = { [LISBON]: false };
+        await push();
+        await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(2));
+        expect(params(sentTo("chat.send", LISBON)[1]).message).toBe("and then");
+      });
+
       it("a read that comes back after a later one does not take the finished answer off the screen", async () => {
         running = { [LISBON]: false };
         putSplit(LISBON, "below");
@@ -1132,6 +1198,31 @@ describe("two chats in the docked panel", () => {
         await settle();
         expect(popups()).toHaveLength(1);
       });
+    });
+
+    it("its tab dragged into a window while the split waits for room ends the split, so it is not in two places afterwards", async () => {
+      const height = window.innerHeight;
+      const resizeTo = (to: number) => {
+        Object.defineProperty(window, "innerHeight", { configurable: true, value: to });
+        act(() => { window.dispatchEvent(new Event("resize")); });
+      };
+      try {
+        putSplit(LISBON, "below");
+        const onOpenInWindow = vi.fn();
+        mount({ onOpenInWindow });
+        await screen.findByText(LISBON_TEXT);
+        resizeTo(520);
+        await waitFor(() => expect(popups()).toHaveLength(1));
+        dragTab(LISBON, [[700, 200], [400, 300]]);
+        await settle();
+        expect(onOpenInWindow).toHaveBeenCalledTimes(1);
+        resizeTo(height);
+        await settle();
+        expect(popups()).toHaveLength(1);
+        expect(stored()).toBeNull();
+      } finally {
+        resizeTo(height);
+      }
     });
 
     it("a tab deleted on another device ends the split cleanly", async () => {

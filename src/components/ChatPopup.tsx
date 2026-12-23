@@ -1671,6 +1671,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // turn, for a chat that has not followed it itself.
   const [queueHeld, setQueueHeld] = useState(false)
   const handedRunRef = useRef<TabStash | null>(null)
+  // One taken up as running because its read failed: the next read of any kind may say it has ended.
+  const unreadRunRef = useRef<string | null>(null)
   // A window or the split's second chat opens with the composer its tab had in
   // the main chat (TASK-3880): the draft is not left behind the move.
   useLayoutEffect(() => {
@@ -2700,6 +2702,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     const follow = pickFollowTarget(shownGone ? mainSessionKeyRef.current : sessionKeyRef.current)
     if (follow !== null) void switchSessionRef.current(follow, { auto: true })
     else if (shownGone) void switchSessionRef.current(mainSessionKeyRef.current, { auto: true })
+    // The switch has just stashed the deleted tab again, as in `closeTab`.
+    if (shown !== null && shownGone) tabStashRef.current.delete(shown)
   }, [markActiveSeen, pickFollowTarget, pinned, onTabGone])
   const syncTabsRef = useRef(syncTabs)
   // An answer still in flight when the popup goes away belongs to nothing: it
@@ -2744,6 +2748,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       activeTabKeyRef.current = null
       setActiveTabKey(null)
     }
+    if (splitRef.current && !owns(splitRef.current.session)) commitSplit(null)
     const followed = pickFollowTarget(activeTabKeyRef.current ?? main, true)
     if (followed !== null) {
       const nextActive = followed === main ? null : followed
@@ -2754,7 +2759,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     sessionKeyRef.current = bound
     void syncTabsRef.current()
     return bound
-  }, [pickFollowTarget])
+  }, [pickFollowTarget, commitSplit])
   /**
    * A run on `key` has ended. Its busy mark goes — a tab the owner left
    * mid-run and came back to carries one too — and a tab they are NOT looking
@@ -4648,7 +4653,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // The turn this chat believes is running, for a restore to check against
     // the box (below). Not one the box has yet to take: held for the hello,
     // or its send still unanswered.
-    const runAtCall = restore && sendingRef.current && !startingWaitsRef.current.has(keyAtCall)
+    const runAtCall = (restore || unreadRunRef.current === runIdRef.current) && sendingRef.current && !startingWaitsRef.current.has(keyAtCall)
       && !pendingSendsRef.current.some(q => q.idempotencyKey === runIdRef.current)
       ? runIdRef.current : null
     // Gated on the same fact as the greet itself: the bubble is a preview of a
@@ -4813,7 +4818,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       if (!adapter.attachLiveTurn) {
         const handedRun = handedRunRef.current
         handedRunRef.current = null
-        if (handedRun && !sendingRef.current) resumeRun(handedRun)
+        if (handedRun && !sendingRef.current) {
+          resumeRun(handedRun)
+          unreadRunRef.current = handedRun.runId
+        }
         setQueueHeld(false)
       }
       console.error('Failed to load history:', err)
@@ -8871,8 +8879,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     tabStashRef.current.delete(key)
   }
   // Asked again at the drop: while the drag was on its way the strip may have lost
-  // the tab, the line may have dropped, or a message may have gone out in it.
-  const canPlace = (key: string) => status === 'connected' && tabsRef.current.some(tb => tb.key === key)
+  // the tab, the line may have dropped, a message may have gone out in it, or it
+  // may have been placed already (from the keyboard).
+  const canPlace = (key: string) => status === 'connected' && !placeOf(key) && tabsRef.current.some(tb => tb.key === key)
     && !busyKeysRef.current.has(key) && !(activeTabKeyRef.current === key && sendingRef.current)
   const placeInSplit = (key: string, side: SplitSide) => {
     if (!canPlace(key)) return
@@ -8884,6 +8893,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const dropTab = (key: string, outcome: { kind: 'split'; side: SplitSide } | { kind: 'window'; at: { x: number; y: number } }) => {
     if (outcome.kind === 'split') { placeInSplit(key, outcome.side); return }
     if (!canPlace(key)) return
+    // Its split only waits for room: that ends with the move, or it would come back beside the window.
+    if (splitRef.current?.session === key) commitSplit(null)
     carryComposer(key)
     const entry = tabs.find(tb => tb.key === key)
     onOpenInWindow?.(key, entry ? tabLabel(entry) : '', outcome.at)

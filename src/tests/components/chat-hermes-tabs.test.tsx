@@ -122,6 +122,16 @@ describe("the + on the Hermes edition", () => {
     expect(tabs()[1].textContent).toBe("Chat 2");
   });
 
+  it("a split saved with an OpenClaw conversation is dropped with its tab", async () => {
+    const session = "agent:main:clawbox-abcdefabcdef";
+    window.localStorage.setItem("clawbox-chat-tabs", JSON.stringify({ tabs: [{ key: session, label: "Lisbon trip", createdAt: 1, autoLabel: false }], active: null, closed: [], seenActiveAt: 0 }));
+    window.localStorage.setItem("clawbox-chat-split", JSON.stringify({ session, side: "below", ratio: 0.5 }));
+    render(<ChatPopup isOpen onClose={() => {}} initialPanelWidth={480} />);
+    await waitFor(() => expect(box.historyReads).toContain(DESKTOP));
+    await waitFor(() => expect(screen.getAllByTestId("chat-popup")).toHaveLength(1));
+    expect(window.localStorage.getItem("clawbox-chat-split")).toBeNull();
+  });
+
   it("threads the tab's turns on their own session and transcript, apart from main's", async () => {
     await mountHermesChat(box);
     await sendTurn("remember the number 41");
