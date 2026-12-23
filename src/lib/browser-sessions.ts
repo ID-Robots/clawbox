@@ -157,6 +157,23 @@ export function sweepIdle(now = Date.now()): string[] {
 }
 
 /**
+ * The pages open in a coding run's OWN VISIBLE browser, each with the run that
+ * owns it — what the Browser app lists beside the owner's tabs (TASK-3885). A
+ * run's headless browser has no window to bring forward, and the shared
+ * browser's pages are the owner's. Read only: nothing here stamps the idle
+ * clock, so looking at a run's tab never keeps its session alive.
+ */
+export function runWindowPages(): Array<{ id: string; runId: string; page: SessionPage }> {
+  const pages: Array<{ id: string; runId: string; page: SessionPage }> = [];
+  for (const [id, session] of sessions) {
+    if (session.inRunBrowser && session.browser === "desktop" && session.runId) {
+      pages.push({ id, runId: session.runId, page: session.page });
+    }
+  }
+  return pages;
+}
+
+/**
  * How many pages are open, all of them or only those in one browser. The
  * headless Chromium of our own is closed when ITS count reaches zero — a page
  * on the desktop browser says nothing about whether ours is still needed, and
