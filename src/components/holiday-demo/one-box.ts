@@ -6,6 +6,7 @@ import { installDemoBox, type DemoBox } from "@/lib/chat-demo/backend";
 import { installMockBox, mockToast } from "@/components/desk-mockup/mock-box";
 import type { settingsBox } from "@/lib/holiday-demo/settings-box";
 import type { AppBox } from "@/lib/holiday-demo/app-boxes";
+import { AppStream } from "@/lib/holiday-demo/app-stream";
 import { ON_THE_BOX } from "@/lib/holiday-demo/store-box";
 import { heldAddress } from "@/lib/holiday-demo/screenshot-box";
 
@@ -65,7 +66,7 @@ export function installOneBox(box: DemoBox, locale: string, settings?: ReturnTyp
   });
   const terminal = (url: string) => url.includes("terminal-ws") || url.includes(":3006");
   put("WebSocket", Object.assign(function DemoLine(url: string) { return new (terminal(String(url)) ? desk : chat).Socket(url); }, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }));
-  put("EventSource", Object.assign(function DemoStream(url: string) { return new (String(url).includes("/setup-api/clawdle/") ? chat : desk).Events(url); }, { CONNECTING: 0, OPEN: 1, CLOSED: 2 }));
+  put("EventSource", Object.assign(function DemoStream(url: string) { return apps && String(url).includes("/setup-api/prime-radiant/") ? new AppStream(String(url), apps) : new (String(url).includes("/setup-api/clawdle/") ? chat : desk).Events(url); }, { CONNECTING: 0, OPEN: 1, CLOSED: 2 }));
   recordTheScreen(screen.Recorder, screen.devices);
   keepAddressesHere(locale === "bg", nativeClick);
 }

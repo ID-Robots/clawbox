@@ -245,7 +245,7 @@ describe("MemoryShardFolders", () => {
   it("does not call a list it could not read an empty one, and reads it again when asked", async () => {
     const box = vi.mocked(fetch).getMockImplementation()!;
     let broken = true;
-    vi.mocked(fetch).mockImplementation(async (input, init) => (broken && String(input).endsWith("/memory/sources") ? json({ error: "no" }, 500) : box(input, init)));
+    vi.mocked(fetch).mockImplementation(async (input, init) => (broken && String(input).endsWith("/memory/sources") ? Response.json({ error: "no" }, { status: 500 }) : box(input, init)));
     render(<MemoryShardFolders />);
     const note = await screen.findByTestId("memory-shard-folders-unread");
     expect(screen.queryByText("mem.folders.none")).not.toBeInTheDocument();

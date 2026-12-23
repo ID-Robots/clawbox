@@ -4,8 +4,9 @@ import { storeWords } from "./store";
 import { filesWords } from "./files";
 import { screenshotWords } from "./screenshot";
 import { memoryWords } from "./memory";
+import { primeRadiantWords } from "./prime-radiant";
 import { screensWords } from "./screens";
 import { codingWords } from "./coding";
 
-export const APP_WORDS = [clawkeepWords, storeWords, filesWords, screenshotWords, memoryWords, screensWords, codingWords] as const;
+export const APP_WORDS = [clawkeepWords, storeWords, filesWords, screenshotWords, memoryWords, primeRadiantWords, screensWords, codingWords] as const;
 export const appTranslations = tables(APP_WORDS);

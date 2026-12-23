@@ -11,12 +11,12 @@ export interface BrowseAnswer {
 }
 
 /** Choosing a folder on the box: go in and out, then "use this one". */
-export default function FolderPicker({ at, locked, adding, error, onGo, onPick, onClose }: { at: BrowseAnswer; locked: boolean; adding: boolean; error: string | null; onGo: (dir: string) => void; onPick: (dir: string) => void; onClose: () => void }) {
+export default function FolderPicker({ at, locked, adding, error, testId = "memory-shard-picker", pickId = "memory-shard-pick", onGo, onPick, onClose }: { testId?: string; pickId?: string; at: BrowseAnswer; locked: boolean; adding: boolean; error: string | null; onGo: (dir: string) => void; onPick: (dir: string) => void; onClose: () => void }) {
   const { t } = useT();
   const name = at.path.slice(at.path.lastIndexOf("/") + 1) || at.path;
   return (
-    <Dialog open onClose={onClose} locked={locked} title={t("mem.folders.choose")} testId="memory-shard-picker"
-      actions={<><Button kind="quiet" onClick={onClose} disabled={locked}>{t("cancel")}</Button><Button kind="main" busy={adding} disabled={locked} onClick={() => onPick(at.path)} testId="memory-shard-pick">{adding ? t("clawkeep.memory.folders.adding") : t("clawkeep.memory.setup.useFolder")}</Button></>}>
+    <Dialog open onClose={onClose} locked={locked} title={t("mem.folders.choose")} testId={testId}
+      actions={<><Button kind="quiet" onClick={onClose} disabled={locked}>{t("cancel")}</Button><Button kind="main" busy={adding} disabled={locked} onClick={() => onPick(at.path)} testId={pickId}>{adding ? t("clawkeep.memory.folders.adding") : t("clawkeep.memory.setup.useFolder")}</Button></>}>
       <div className="ms-pick">
         <p className="ms-pick-at"><Icon name="folder_open" /><span><strong>{name}</strong><span className="ms-from">{at.path}</span></span></p>
         <ul className="k-plate ms-pick-list" aria-label={t("mem.folders.inside", { name })}>

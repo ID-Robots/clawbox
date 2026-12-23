@@ -5,6 +5,7 @@ import { clawkeepBox } from "./clawkeep-box";
 import { storeBox } from "./store-box";
 import { filesBox } from "./files-box";
 import { memoryBox } from "./memory-box";
+import { primeRadiantBox } from "./prime-radiant-box";
 import { screensBox } from "./screens-box";
 import { codingBox } from "./coding-box";
 
@@ -24,7 +25,7 @@ export type AppBox = (call: AppCall) => Promise<Response | null> | Response | nu
 export const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", date: new Date().toUTCString() } });
 
-const MAKERS: readonly ((ask: AppAsk) => AppBox)[] = [clawkeepBox, storeBox, filesBox, memoryBox, screensBox, codingBox];
+const MAKERS: readonly ((ask: AppAsk) => AppBox)[] = [clawkeepBox, storeBox, filesBox, memoryBox, primeRadiantBox, screensBox, codingBox];
 
 export function appBoxes(ask: AppAsk): AppBox {
   const boxes = MAKERS.map((make) => make(ask));
