@@ -384,7 +384,7 @@ export async function retryWhileAgentStarting<T>(
         continue;
       }
       if (!isAgentStartingRefusal(err) && !isSessionPreparationRefusal(err)
-        && !(opts.reconnected && isAdmissionEndedRefusal(err))) throw err;
+        && !(opts.reconnected && opts.resendLost !== false && isAdmissionEndedRefusal(err))) throw err;
       const delayMs = delays[Math.min(attempts - 1, delays.length - 1)];
       if (now() - started + delayMs > deadlineMs) throw new AgentStartingTimeoutError(attempts, err);
       opts.onWaiting?.({ attempt: attempts, delayMs });

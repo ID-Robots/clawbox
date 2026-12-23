@@ -112,7 +112,7 @@ export default function SlashCommandMenu({
         width,
         top: above ? null : Math.round(rect.bottom + GAP),
         bottom: above ? Math.round(window.innerHeight - rect.top + GAP) : null,
-        maxHeight: Math.max(96, Math.min(MAX_DESIRED, above ? spaceAbove : spaceBelow)),
+        maxHeight: Math.max(0, Math.min(MAX_DESIRED, above ? spaceAbove : spaceBelow)),
       }
     }
     // The same identity-preserving update `HeaderDropdown` makes, for the same
