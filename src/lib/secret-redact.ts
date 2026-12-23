@@ -118,6 +118,11 @@ export function registerRunSecrets(runId: string, secrets: readonly RunSecret[])
   else byRun.set(runId, secrets.map((s) => ({ name: s.name, value: s.value })));
 }
 
+/** A copy of what this run's table holds now, for a scrub that outlives its cleanup (its proof pack). */
+export function runSecretsOf(runId: string): RunSecret[] {
+  return (byRun.get(runId) ?? []).map((s) => ({ name: s.name, value: s.value }));
+}
+
 /** Drop a settled run's values. Called from the one cleanup path. */
 export function forgetRunSecrets(runId: string): void {
   byRun.delete(runId);

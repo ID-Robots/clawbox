@@ -224,19 +224,15 @@ describe("Settings → System Update", () => {
     });
   });
 
-  // ClawKeep's daily security scan is an experiment too (TASK-3477).
-  it("has a ClawKeep security scan switch in Advanced options, off by default, saved as its own preference", async () => {
+  // ClawKeep's daily security scan was an experiment with a switch here; it is retired (TASK-3879).
+  it("has no ClawKeep security scan switch in Advanced options any more", async () => {
     render(<SettingsApp ui={defaultUi} />);
     await screen.findByRole("navigation");
     fireEvent.click(screen.getByRole("button", { name: new RegExp(translations.en["settings.systemUpdate"]) }));
     fireEvent.click(await screen.findByRole("button", { name: translations.en["update.advancedOptions"] }));
-    const toggle = await screen.findByRole("switch", { name: translations.en["update.securityScanExperimental"] });
-    expect(toggle).toHaveAttribute("aria-checked", "false");
-    fireEvent.click(toggle);
-    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
-    expect(prefs).toEqual({ ui_clawkeep_security_scan: true });
-    fireEvent.click(toggle);
-    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
-    expect(prefs).toEqual({ ui_clawkeep_security_scan: false });
+    // The two experiments that remain are still there.
+    await screen.findByRole("switch", { name: translations.en["update.linkedBoxesExperimental"] });
+    expect(screen.queryByRole("switch", { name: /security scan/i })).toBeNull();
+    expect(screen.queryByText(/security scan/i)).toBeNull();
   });
 });

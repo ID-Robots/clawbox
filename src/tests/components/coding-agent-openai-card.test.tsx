@@ -24,6 +24,7 @@ const BASE = { limitedUntil: null, codexInstalled: true, models: ["gpt-6-astra"]
 const NOTHING = { ...BASE, connected: false, hasKey: false, hasLogin: false, source: null, status: "disconnected" };
 const VIA_KEY = { ...BASE, connected: true, hasKey: true, hasLogin: false, source: "key", status: "connected" };
 const VIA_CHATGPT = { ...BASE, connected: true, hasKey: false, hasLogin: true, source: "chatgpt", status: "connected" };
+const VIA_PROVIDERS = { ...BASE, connected: true, hasKey: false, hasLogin: false, source: "shared", status: "connected" };
 const PENDING = { id: "login-1", status: "pending", verificationUrl: "https://auth.openai.com/codex/device", userCode: "AB1C-DEFGH", error: null, expiresAt: Date.now() + 900_000 };
 
 function json(body: unknown, status = 200) {
@@ -132,6 +133,17 @@ describe("the key", () => {
 });
 
 describe("the ChatGPT sign-in", () => {
+  it("says when runs use the ChatGPT sign-in from Settings → Providers, and still offers its own, which goes first (TASK-3850)", async () => {
+    stub({ get: VIA_PROVIDERS });
+    render(<CodingAgentOpenAICard />);
+    await waitFor(() => expect(screen.getByTestId("coding-agent-openai-state")).toHaveTextContent(t("codingAgent.openaiViaProviders")));
+    expect(screen.getByTestId("coding-agent-openai-providers-note")).toHaveTextContent(t("codingAgent.openaiProvidersNote"));
+    expect(t("codingAgent.openaiProvidersNote")).toMatch(/Settings → Providers/);
+    // The card's sign-out is for its own sign-in only; the shared one ends in Providers.
+    expect(screen.queryByTestId("coding-agent-openai-signout")).toBeNull();
+    expect(screen.getByTestId("coding-agent-openai-signin")).toBeInTheDocument();
+  });
+
   it("shows OpenAI's page and the code, polls, and lands connected once the owner approves", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const onChanged = vi.fn();
