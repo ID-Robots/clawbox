@@ -332,6 +332,26 @@ describe.each(HOSTS)("Agent roles in $name", ({ open }) => {
     expect(within(el).getByTestId("agent-role-uninstall-research")).toBeInTheDocument();
   });
 
+  it("says before the click that the role's files are kept, where, and that its chats are not; then names the folder", async () => {
+    actionReply = (kind, id) => {
+      if (kind !== "uninstall") return null;
+      roles = roles.map((r) => (r.id === id ? { ...r, installed: false } : r));
+      return reply(200, { ok: true, id, removed: true, kept: "Documents/Agent roles/Research 2026-12-23" });
+    };
+    await open();
+    const el = await section();
+    fireEvent.click(within(el).getByTestId("agent-role-card-research"));
+    fireEvent.click(await within(el).findByTestId("agent-role-uninstall-research"));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("moved to “Documents/Agent roles” in the Files app first");
+    expect(dialog).toHaveTextContent("Your chats with it are not kept");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Uninstall" }));
+    expect(await within(el).findByTestId("agent-role-kept-research")).toHaveTextContent("The files Research made for you are in “Documents/Agent roles/Research 2026-12-23” in the Files app.");
+    // The next action's answer replaces it.
+    fireEvent.click(within(el).getByTestId("agent-role-install-research"));
+    await waitFor(() => expect(within(el).queryByTestId("agent-role-kept-research")).toBeNull());
+  });
+
   it("shows the route's error when an uninstall fails", async () => {
     actionReply = (kind) => kind === "uninstall"
       ? reply(500, { ok: false, code: "uninstall_failed", error: "The agent could not be removed. Try again.", retryable: true })

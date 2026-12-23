@@ -41,14 +41,17 @@
  *   POST /setup-api/agent-roles/install   { id }
  *     → { ok: true, id, agentId, needs: AgentRoleNeeds }
  *   POST /setup-api/agent-roles/uninstall { id }
- *     → { ok: true, id, removed: true }
+ *     → { ok: true, id, removed: true, kept? } — `kept` names the folder (as the
+ *     Files app shows it, under {@link KEPT_ROLE_FILES_DIR}) the files the role
+ *     or the owner made in the role's folder were put in; absent when there were none
  *   Failure: { ok: false, code, error, retryable } — 400 invalid_role_id,
  *   404 unknown_role, 409 not_installed, 503 runtime_unavailable; also
  *   403 owner_only / cross_origin, 409 profile_conflict (Hermes: a profile of
  *   that name exists that ClawBox did not make — on uninstall, one whose
  *   marker no longer names the role: nothing removed, the record kept),
  *   409 role_busy (Hermes: a turn of the role's chat is running; retryable),
- *   500 install_failed /
+ *   500 files_not_kept (those files could not be put aside: none was removed;
+ *   retryable), 500 install_failed /
  *   uninstall_failed / list_failed (retryable).
  *   `installed` is true when the role is recorded as installed on the ACTIVE
  *   runtime; a role installed on the other runtime of a dual box reads false
@@ -117,6 +120,9 @@ export const CHECKABLE_CONNECTION_IDS: readonly ConnectionId[] = ["email", "goog
 
 /** The prefix of every agent (OpenClaw) and profile (Hermes) a role becomes. */
 export const ROLE_AGENT_PREFIX = "clawbox-role-";
+
+/** Where an uninstall puts the files a role made for the owner, as the Files app shows it (src/lib/agent-role-files.ts). */
+export const KEPT_ROLE_FILES_DIR = "Documents/Agent roles";
 
 /** The window event that opens a role's chat. */
 export const OPEN_AGENT_ROLE_CHAT_EVENT = "clawbox:open-agent-role-chat";

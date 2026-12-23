@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useT } from '@/lib/i18n';
 import {
+  KEPT_ROLE_FILES_DIR,
   OPEN_AGENT_ROLE_CHAT_EVENT,
   type AgentRoleListing,
   type ConnectionId,
@@ -123,6 +124,8 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState<Record<string, Busy>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  /** Per role, the folder its last uninstall put its files in (src/lib/agent-role-files.ts). */
+  const [kept, setKept] = useState<Record<string, string | undefined>>({});
   const [confirmUninstall, setConfirmUninstall] = useState<string | null>(null);
   /** A role whose Chat found no chat on this page to open (the standalone store page). */
   const [chatHint, setChatHint] = useState<string | null>(null);
@@ -174,13 +177,15 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
     });
     setChatHint(null);
     let failure: string | null = null;
+    let folder: string | undefined;
     try {
       const res = await fetch(`${ROLES_ROUTE}/${kind}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: role.id }),
       });
-      const data = (await res.json().catch(() => null)) as { ok?: unknown; error?: unknown } | null;
+      const data = (await res.json().catch(() => null)) as { ok?: unknown; error?: unknown; kept?: unknown } | null;
+      if (typeof data?.kept === 'string') folder = data.kept;
       if (!res.ok || data?.ok !== true) {
         failure = typeof data?.error === 'string' && data.error ? data.error : t('agentRoles.actionFailed');
       }
@@ -197,6 +202,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
       delete next[role.id];
       return next;
     });
+    setKept(prev => ({ ...prev, [role.id]: folder }));
     if (failure) setErrors(prev => ({ ...prev, [role.id]: failure as string }));
   }, [load, t]);
 
@@ -265,6 +271,8 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
       onCancel={() => setConfirmUninstall(null)}
     >
       <p>{t('agentRoles.confirmBody', { name: confirmRole.name })}</p>
+      <p className="mt-2">{t('agentRoles.confirmFiles', { folder: KEPT_ROLE_FILES_DIR })}</p>
+      <p className="mt-2">{t('agentRoles.confirmChats')}</p>
     </ConfirmDialog>
   );
 
@@ -310,6 +318,12 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
     </p>
   ) : null;
 
+  const keptLine = (role: AgentRoleListing) => kept[role.id] ? (
+    <p role="status" data-testid={`agent-role-kept-${role.id}`} className="relative z-10 mt-2 text-xs text-[var(--text-secondary)] break-words">
+      {t('agentRoles.filesKept', { name: role.name, folder: kept[role.id] as string })}
+    </p>
+  ) : null;
+
   const hintLine = (role: AgentRoleListing) => chatHint === role.id ? (
     <p role="status" className="relative z-10 mt-2 text-xs text-[var(--text-secondary)]">
       {t('agentRoles.chatElsewhere', { name: role.name })}
@@ -347,6 +361,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
           {role.installed && !role.removing ? chatButton(role) : installButton(role)}
         </div>
         {errorLine(role)}
+        {keptLine(role)}
         {hintLine(role)}
       </div>
     </li>
@@ -405,6 +420,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
               ) : installButton(role, true)}
             </div>
             {errorLine(role)}
+            {keptLine(role)}
             {hintLine(role)}
           </div>
         </div>

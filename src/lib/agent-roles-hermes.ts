@@ -19,6 +19,13 @@
  *   * `.clawbox-role.json` is the marker: the uninstall removes the folder only
  *     when the marker names that role, and removes every link without touching
  *     what it points at.
+ *   * The profile is also where the role WRITES: Hermes opens a named profile's
+ *     session in the profile's own folder unless the owner's config names a
+ *     `terminal.cwd` (tui_gateway/session_workdir.py `_profile_default_cwd`), so
+ *     a relative path in a file tool, `memories/` and `cron/output/` all land
+ *     here, beside Hermes' own state. The uninstall puts those files, and a
+ *     SOUL.md that was changed, in the owner's Documents before it removes
+ *     anything (src/lib/agent-role-files.ts); {@link isHermesState} is what is not theirs.
  *
  * The dashboard hosts a named profile per session (`profile` on
  * session.create / session.resume / slash.exec, `--profile` on the CLI), which
@@ -29,12 +36,12 @@
 
 import fs from "fs";
 import { promises as fsp } from "fs";
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import yaml from "js-yaml";
 import path from "@/lib/runtime-path";
 import { hermesHome } from "@/lib/hermes-env";
 import { roleAgentId, safeRoleId, safeRoleSkillName, type AgentRole, type AgentRoleNeeds } from "@/lib/agent-roles";
-import { holdRoleTurn, installedRoleRecord, roleSoulMarkdown, withRoleLock } from "@/lib/agent-roles-server";
+import { findAgentRole, holdRoleTurn, installedRoleRecord, roleSoulMarkdown, withRoleLock } from "@/lib/agent-roles-server";
 
 type Json = Record<string, unknown>;
 
@@ -179,6 +186,10 @@ interface RoleMarker {
   roleId: string;
   agentId: string;
   version: number;
+  /** The files the install wrote that the role or the owner may change, with their sha256. */
+  files?: Record<string, string>;
+  /** The folder an uninstall is putting the role's own files in: for one that was cut short. */
+  kept?: string;
 }
 
 /** The marker in `home`, or null (none, unreadable, or not a role's). */
@@ -186,10 +197,95 @@ async function readMarker(home: string): Promise<RoleMarker | null> {
   try {
     const raw = JSON.parse(await fsp.readFile(path.join(home, ROLE_MARKER_FILE), "utf-8")) as unknown;
     if (!isRecord(raw) || typeof raw.roleId !== "string" || typeof raw.agentId !== "string") return null;
-    return { roleId: raw.roleId, agentId: raw.agentId, version: typeof raw.version === "number" ? raw.version : 1 };
+    return {
+      roleId: raw.roleId,
+      agentId: raw.agentId,
+      version: typeof raw.version === "number" ? raw.version : 1,
+      ...(isRecord(raw.files) ? { files: raw.files as Record<string, string> } : {}),
+      ...(typeof raw.kept === "string" ? { kept: raw.kept } : {}),
+    };
   } catch {
     return null;
   }
+}
+
+async function writeMarker(home: string, marker: RoleMarker): Promise<void> {
+  await writeIfChanged(path.join(home, ROLE_MARKER_FILE), `${JSON.stringify(marker, null, 2)}\n`);
+}
+
+/**
+ * What Hermes keeps for itself at the top of a profile, credentials and
+ * sessions among it: the pinned version's own lists (hermes_cli/profiles.py
+ * `PROFILE_CREDENTIAL_PATHS` and `DEFAULT_EXPORT_EXCLUDE_ROOT`,
+ * hermes_cli/home_data_layout.py) and the state files its modules name.
+ */
+const HERMES_STATE = new Set([
+  "config.yaml", "auth", "npmrc", "profile.yaml", "desktop.json", "prefill.json", "relay-plugins.toml", "honcho.json", "mem0.json",
+  "webhook_subscriptions.json", "teams_pipeline_store.json", "feishu_comment_pairing.json", "photon-sidecar.json", "slack_tokens.json",
+  "sessions", "session-exports", "a2a_conversations", "logs", "state", "state-snapshots", "checkpoints", "sandboxes", "runtime",
+  "bin", "node_modules", "lsp", "pycache", "telemetry", "source-checks", "plugin-data", "kanban", "gateway", "gateway-service",
+  "processes.json", "channel_directory.json", "channel_aliases.json", "telephony_state.json", "modal_snapshots.json",
+  "vercel_sandbox_snapshots.json", "import-sync.json", "active_profile", "ESTOP", "pending", "pending_messages", "pastes", "terminal-sessions",
+  "spawn-trees", "moa-traces", "helper-invocations", "bot_relay", "bot-desktop", "browser-profile", "browser-profiles", "browser_profiles",
+  "browser_auth", "chrome-debug", "vault", "pairing", "platforms", "mcp-tokens", "whatsapp", "whatsapp_cloud", "matrix", "weixin",
+  "photon", "proxy", "backend_migration", "backend_migration.json", "serve_restart_pending",
+]);
+const HERMES_STATE_RES = [
+  // Its databases with their sidecars, the copies it leaves of its stores, its caches, its locks.
+  /^(state|hermes_state|response_store|runs_idempotency|kanban|projects|verification_evidence)\.db/,
+  /^(auth\.json|config\.yaml)/,
+  /^google_(token|client_secret|oauth|oauth_pending|chat_\w+)\.json/,
+  /^gateway[._-].*\.(json|pid|log|sock|lock)$/,
+  /_cache(\.enc)?(\.(json|yaml))?$/,
+  /\.(lock|pid|sock)$/,
+];
+
+/** Is `rel`, a path in a role's profile, Hermes' own rather than a file the role or the owner made? */
+function isHermesState(rel: string): boolean {
+  const [top, second] = rel.split("/");
+  const name = path.basename(rel);
+  if (name === "__pycache__" || top.startsWith(".") || HERMES_STATE.has(top) || HERMES_STATE_RES.some((re) => re.test(top))) return true;
+  if (second === undefined) return false;
+  switch (top) {
+    // The pictures and videos it made stay; the rest of the cache is made again on use.
+    case "cache": return second !== "images" && second !== "videos";
+    // What its scheduled jobs wrote, not the scheduler's state.
+    case "cron": return second !== "output";
+    // The home its commands run in, when there is one: dot entries are the tools' own settings and sign-ins.
+    case "home": return second.startsWith(".");
+    case "memories": return name.endsWith(".lock");
+    // Archives of the profile, sign-ins and sessions in them; and its web app's sign-in.
+    case "backups": return /^(hermes-|pre-).*\.zip/.test(second);
+    case "webapp": return second === "session-token";
+    // Hermes' bookkeeping, and the texts it ships for each category.
+    case "skills": return second.startsWith(".") || /^skills\/[^/]+\/DESCRIPTION\.md$/.test(rel);
+    default: return false;
+  }
+}
+
+/**
+ * Whether a folder under `skills/` is a skill Hermes itself put there, unchanged:
+ * its hash is one `skills/.bundled_manifest` records (`<name>:<md5>`, computed as
+ * the pinned tools/skills_sync.py `dir_hash` does). A changed one is the role's.
+ */
+async function bundledSkills(home: string): Promise<(rel: string) => Promise<boolean>> {
+  const manifest = await fsp.readFile(path.join(home, "skills", ".bundled_manifest"), "utf-8").catch(() => "");
+  const hashes = new Set(manifest.split("\n").map((l) => l.slice(l.indexOf(":") + 1).trim()).filter((h) => /^[0-9a-f]{32}$/.test(h)));
+  return async (rel) => {
+    const dir = path.join(home, rel);
+    if (hashes.size === 0 || !rel.startsWith("skills/") || !fs.existsSync(path.join(dir, "SKILL.md"))) return false;
+    const files = (await fsp.readdir(dir, { recursive: true, withFileTypes: true }))
+      .filter((e) => e.isFile())
+      .map((e) => path.relative(dir, path.join(e.parentPath, e.name)).split(path.sep))
+      .filter((parts) => !parts.includes("__pycache__"))
+      .sort((a, b) => {
+        const at = a.findIndex((part, i) => part !== b[i]);
+        return b[at] === undefined || a[at] > b[at] ? 1 : -1;
+      });
+    const hash = createHash("md5");
+    for (const parts of files) hash.update(parts.join("/")).update(await fsp.readFile(path.join(dir, ...parts)));
+    return hashes.has(hash.digest("hex"));
+  };
 }
 
 /** Thrown when the profile folder is there and is not this role's: nothing is written into it. */
@@ -236,10 +332,13 @@ export async function installRoleOnHermes(
   await fsp.mkdir(paths.home, { recursive: true, mode: 0o700 });
   await fsp.chmod(paths.home, 0o700).catch(() => undefined);
   // The marker first: an install cut short is still one the uninstall can take back.
-  await writeIfChanged(
-    path.join(paths.home, ROLE_MARKER_FILE),
-    `${JSON.stringify({ roleId: role.id, agentId: paths.profile, version: role.version }, null, 2)}\n`,
-  );
+  const soul = roleHermesSoul(role, needs);
+  await writeMarker(paths.home, {
+    roleId: role.id,
+    agentId: paths.profile,
+    version: role.version,
+    files: { "SOUL.md": createHash("sha256").update(soul).digest("hex") },
+  });
   await fsp.mkdir(path.join(paths.home, "memories"), { recursive: true, mode: 0o700 });
 
   let owner: unknown = {};
@@ -254,7 +353,7 @@ export async function installRoleOnHermes(
   );
   await linkTo(path.join(paths.home, ".env"), path.join(root, ".env"));
   await linkTo(path.join(paths.home, "auth.json"), path.join(root, "auth.json"));
-  await writeIfChanged(path.join(paths.home, "SOUL.md"), roleHermesSoul(role, needs));
+  await writeIfChanged(path.join(paths.home, "SOUL.md"), soul);
 
   const dirs = await ownerSkillDirs(root);
   const wantedSkills = new Map<string, string>();
@@ -353,10 +452,13 @@ async function unlinkLinksIn(dir: string): Promise<void> {
 }
 
 /**
- * Remove a role's profile: only when its marker names that role. The links
- * go first, each as a link, so nothing they point at is touched. Answers
- * whether the role's profile is gone: true once it is removed or when nothing
- * is at its path, false when something is there that its marker (missing,
+ * Remove a role's profile: only when its marker names that role. The files the
+ * role or the owner made in it are put aside first (`keepRoleFiles`; when they
+ * cannot be, it throws and nothing is removed). The links
+ * go next, each as a link, so nothing they point at is touched. Answers
+ * whether the role's profile is gone: the folder its files are kept in, or true
+ * when it had none, once it is removed or when nothing
+ * is at its path; false when something is there that its marker (missing,
  * unreadable or another role's) does not prove is that role's — left as it is.
  * The one exception is an EMPTY folder: this removal takes the marker last, and
  * one cut short between the marker and the folder leaves exactly that, which
@@ -370,7 +472,7 @@ async function unlinkLinksIn(dir: string): Promise<void> {
  * restarted. So when the dashboard held a file in the profile, it is restarted
  * (the shared bounce) once the profile's files are gone, before its marker goes.
  */
-export async function uninstallRoleFromHermes(id: string, root: string = hermesHome()): Promise<boolean> {
+export async function uninstallRoleFromHermes(id: string, root: string = hermesHome()): Promise<boolean | string> {
   const paths = await installedRoleHermesProfile(id, root);
   if (!paths) {
     const at = roleHermesProfilePaths(id, root);
@@ -393,6 +495,18 @@ export async function uninstallRoleFromHermes(id: string, root: string = hermesH
     return true;
   }
   const held = await dashboardHoldsProfile(paths.home).catch(() => false);
+  const marker = (await readMarker(paths.home))!;
+  const bundled = await bundledSkills(paths.home);
+  const { keepRoleFiles } = await import("@/lib/agent-role-files");
+  const kept = await keepRoleFiles({
+    id: marker.roleId,
+    name: (await findAgentRole(marker.roleId))?.name ?? marker.roleId,
+    home: paths.home,
+    installed: marker.files ?? {},
+    skip: async (rel) => isHermesState(rel) || (await bundled(rel)),
+    kept: marker.kept,
+    note: (folder) => writeMarker(paths.home, { ...marker, kept: folder }),
+  });
   await unlinkLinksIn(path.join(paths.home, "skills"));
   await unlinkLinksIn(path.join(paths.home, "plugins"));
   await unlinkLinksIn(paths.home);
@@ -405,7 +519,7 @@ export async function uninstallRoleFromHermes(id: string, root: string = hermesH
   await letGoOfProfile(paths.profile, held);
   await fsp.rm(paths.home, { recursive: true, force: true });
   console.log(`[agent-roles] removed ${paths.profile} from Hermes`);
-  return true;
+  return kept ?? true;
 }
 
 /**

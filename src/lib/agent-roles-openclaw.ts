@@ -40,7 +40,10 @@
  *   * Uninstall goes through the core's own `agents.delete` (files kept, then
  *     removed here), a config edit only when the gateway cannot be asked,
  *     then the role workspace and `<OpenClaw home>/agents/<agentId>` go —
- *     after the restart a withdrawal needed has been confirmed, never before.
+ *     after the restart a withdrawal needed has been confirmed, never before,
+ *     and after the files the role or the owner made in the workspace (or
+ *     changed: see `RoleSeedRecord`) were put in the owner's Documents
+ *     (src/lib/agent-role-files.ts). When they cannot be, nothing is removed.
  *     Nothing else is touched: the
  *     owner's agent, skills, staff agents and other roles stay as they are.
  */
@@ -51,7 +54,8 @@ import { isDeepStrictEqual } from "node:util";
 import path from "@/lib/runtime-path";
 import { get, set } from "@/lib/config-store";
 import { roleAgentId, isRoleAgentId, safeRoleId, type AgentRole, type AgentRoleNeeds } from "@/lib/agent-roles";
-import { roleSoulMarkdown } from "@/lib/agent-roles-server";
+import { findAgentRole, roleSoulMarkdown } from "@/lib/agent-roles-server";
+import { fileHash, keepRoleFiles } from "@/lib/agent-role-files";
 import { resolveDefaultAgentId, rosterWorkspace } from "@/lib/openclaw-default-agent";
 import { isStaffAgentId, STAFF_MCP_ENTRY_PREFIX } from "@/lib/org-staff-policy";
 
@@ -277,6 +281,58 @@ export async function seedRoleWorkspace(dir: string, role: AgentRole, needs: Age
   await writeFile0600(path.join(dir, "SOUL.md"), roleSoulMarkdown(role, needs));
 }
 
+/**
+ * What the install wrote into a role's workspace, `<OpenClaw home>/roles/.<id>.json`
+ * beside it: each file's sha256, so the uninstall can tell a template nobody
+ * changed from one that is the owner's or the role's by now; and the folder an
+ * uninstall is putting their files in (`kept`), for one that was cut short.
+ */
+interface RoleSeedRecord {
+  files: Record<string, string>;
+  kept?: string;
+}
+
+function seedRecordFile(openclawHome: string, id: string): string {
+  return path.join(openclawHome, "roles", `.${id}.json`);
+}
+
+/** The record, or an empty one when it is not there or not readable: every file then counts as the owner's. */
+async function readSeedRecord(openclawHome: string, id: string): Promise<RoleSeedRecord> {
+  try {
+    const raw: unknown = JSON.parse(await fsp.readFile(seedRecordFile(openclawHome, id), "utf-8"));
+    const files = isRecord(raw) && isRecord(raw.files) ? raw.files : {};
+    return {
+      files: Object.fromEntries(Object.entries(files).filter((e): e is [string, string] => typeof e[1] === "string")),
+      ...(isRecord(raw) && typeof raw.kept === "string" ? { kept: raw.kept } : {}),
+    };
+  } catch {
+    return { files: {} };
+  }
+}
+
+/** The names in a role's workspace; none when it is not there yet. */
+async function workspaceNames(dir: string): Promise<string[]> {
+  return fsp.readdir(dir).catch((err: NodeJS.ErrnoException) => {
+    if (err?.code === "ENOENT") return [];
+    throw err;
+  });
+}
+
+/** The files an install, or the core at `agents.create`, may write into a role's workspace. */
+const TEMPLATE_RE = /^(AGENTS|SOUL|IDENTITY|USER|TOOLS|HEARTBEAT|BOOTSTRAP)\.md$/;
+
+/** Record what this install wrote: the role's files, and the templates that came since `before`; never a file a running role made meanwhile. */
+async function recordSeeded(openclawHome: string, id: string, before: readonly string[]): Promise<void> {
+  const { files } = await readSeedRecord(openclawHome, id);
+  const dir = roleWorkspaceDir(openclawHome, id);
+  for (const name of await workspaceNames(dir)) {
+    const ours = name === "IDENTITY.md" || name === "SOUL.md" || (TEMPLATE_RE.test(name) && !before.includes(name));
+    const file = path.join(dir, name);
+    if (ours && (await fsp.lstat(file)).isFile()) files[name] = await fileHash(file);
+  }
+  await writeFile0600(seedRecordFile(openclawHome, id), JSON.stringify({ files }));
+}
+
 /** Thrown when OpenClaw is not on this box. */
 export class RoleRuntimeUnavailableError extends Error {
   constructor(message: string) {
@@ -371,7 +427,9 @@ export async function installRoleOnOpenclaw(role: AgentRole, needs: AgentRoleNee
   const setBatch = async (writes: readonly RoleRosterWrite[]) => {
     if (writes.length > 0) await runOpenclawConfigSetBatch(writes.map((w) => [w.path, JSON.stringify(w.value), "--json"]));
   };
+  const before = await workspaceNames(workspace);
   await seedRoleWorkspace(workspace, role, needs, ownerWorkspace);
+  await recordSeeded(OPENCLAW_HOME, role.id, before);
   const plan = planRoleInstall(config, input);
   let writes = plan.writes;
   let created: boolean | "restart-required" = false;
@@ -396,6 +454,7 @@ export async function installRoleOnOpenclaw(role: AgentRole, needs: AgentRoleNee
       // The core wrote an IDENTITY.md of its own: the role's again. Then the
       // entry the core made, as the role has it (its skills, the staff deny).
       await seedRoleWorkspace(workspace, role, needs, ownerWorkspace);
+      await recordSeeded(OPENCLAW_HOME, role.id, before);
       writes = planRoleInstall(await readConfigStrict(), input).writes;
     }
     await setBatch(writes);
@@ -434,16 +493,35 @@ async function deleteAgentThroughGateway(agentId: string): Promise<boolean | "re
 /**
  * Remove a role's agent from OpenClaw: through the gateway (a config edit
  * when it cannot be asked), then its workspace and agent directory. Throws
- * when the roster could not be changed; nothing else is touched.
+ * when the roster could not be changed; nothing else is touched. Answers the
+ * folder the files made in the workspace were put in, when there were any:
+ * tried before the roster is changed, so a failure leaves the role as it was,
+ * and done once nothing writes there any more.
  */
-export async function uninstallRoleFromOpenclaw(id: string): Promise<void> {
+export async function uninstallRoleFromOpenclaw(id: string): Promise<string | undefined> {
   const safe = safeRoleId(id);
   if (!safe) throw new Error(`Not an agent role id: ${JSON.stringify(id)}`);
   const { OPENCLAW_HOME, openclawIsAbsent, readConfigStrict, runOpenclawConfigSetBatch, runOpenclawConfigUnset } = await import("@/lib/openclaw-config");
   if (openclawIsAbsent()) throw new RoleRuntimeUnavailableError("OpenClaw is not installed on this ClawBox.");
   const agentId = roleAgentId(safe);
   const config: unknown = await readConfigStrict();
-  const deleted = rosterHolds(config, agentId) ? await deleteAgentThroughGateway(agentId) : true;
+  const name = (await findAgentRole(safe))?.name ?? safe;
+  const keep = async (rehearse: boolean) => {
+    const { files, kept } = await readSeedRecord(OPENCLAW_HOME, safe);
+    return keepRoleFiles({
+      id: safe,
+      name,
+      home: roleWorkspaceDir(OPENCLAW_HOME, safe),
+      installed: files,
+      // The core's own state in a workspace.
+      skip: (rel) => rel === ".openclaw" || rel === "openclaw-workspace-state.json",
+      kept,
+      note: (folder) => writeFile0600(seedRecordFile(OPENCLAW_HOME, safe), JSON.stringify({ files, kept: folder })),
+    }, rehearse);
+  };
+  const listed = rosterHolds(config, agentId);
+  if (listed) await keep(true);
+  const deleted = listed ? await deleteAgentThroughGateway(agentId) : true;
   if (deleted === "restart-required") await set(RESTART_PENDING_KEY, true);
   if (!deleted) {
     for (const write of planRoleUninstall(config, agentId)) {
@@ -454,7 +532,11 @@ export async function uninstallRoleFromOpenclaw(id: string): Promise<void> {
   // A withdrawal the running gateway has not applied is not live yet: the role's
   // files stay until a restart that came back says it is.
   if ((await get(RESTART_PENDING_KEY)) === true && !(await restartForSavedRoster(agentId))) throw new RoleNotLiveError(agentId);
+  const kept = await keep(false);
   await fsp.rm(roleWorkspaceDir(OPENCLAW_HOME, safe), { recursive: true, force: true });
   await fsp.rm(path.join(OPENCLAW_HOME, "agents", agentId), { recursive: true, force: true });
+  // Last: what an uninstall asked again after a cut goes by.
+  await fsp.rm(seedRecordFile(OPENCLAW_HOME, safe), { force: true });
   console.log(`[agent-roles] removed ${agentId} from OpenClaw`);
+  return kept;
 }

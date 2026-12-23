@@ -1,0 +1,346 @@
+import { createHash } from "crypto";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseAgentRole, type AgentRoleNeeds } from "@/lib/agent-roles";
+
+// What an uninstall keeps of an agent role (TASK-3711, src/lib/agent-role-files.ts),
+// on both runtimes: the files the role or the owner made, and the templates one
+// of them changed, are put in Documents/Agent roles before anything is removed.
+
+const box = vi.hoisted(() => ({ root: "", openclaw: "", config: {} as { agents: { entries: Record<string, unknown> } } }));
+vi.mock("@/lib/openclaw-config", () => ({
+  get OPENCLAW_HOME() {
+    return box.openclaw;
+  },
+  openclawIsAbsent: () => false,
+  readConfigStrict: async () => structuredClone(box.config),
+  runOpenclawConfigSetBatch: async (batch: Array<readonly string[]>) => {
+    for (const [p, json] of batch) {
+      const id = /^agents\.entries\["([^"]+)"\]$/.exec(p)?.[1];
+      if (id) box.config.agents.entries[id] = JSON.parse(json);
+    }
+  },
+  runOpenclawConfigUnset: async (p: string) => {
+    delete box.config.agents.entries[/\["([^"]+)"\]/.exec(p)![1]];
+  },
+}));
+// The gateway cannot be asked: the config is edited instead, and nothing restarts.
+vi.mock("@/lib/openclaw-gateway-ws", () => {
+  class GatewayWsUnavailableError extends Error {}
+  return {
+    GatewayWsUnavailableError,
+    GatewayRpcError: class extends Error {},
+    gatewayWsCall: async () => {
+      throw new GatewayWsUnavailableError("down");
+    },
+  };
+});
+vi.mock("@/lib/config-store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/config-store")>()),
+  get: async () => undefined,
+  set: async () => undefined,
+  resolveConfigRoot: () => box.root,
+}));
+vi.mock("@/lib/language-persona", () => ({ openclawWorkspaceDir: () => path.join(box.openclaw, "workspace") }));
+vi.mock("@/lib/hermes-dashboard-control", () => ({ hermesDashboardMainPid: async () => null }));
+
+import { installRoleOnHermes, uninstallRoleFromHermes } from "@/lib/agent-roles-hermes";
+import { installRoleOnOpenclaw, uninstallRoleFromOpenclaw } from "@/lib/agent-roles-openclaw";
+
+const ROLE_FILE = {
+  id: "bookkeeping-helper",
+  version: 1,
+  name: "Bookkeeping helper",
+  tagline: "Keeps the books.",
+  description: "Records income and expenses.",
+  icon: "receipt_long",
+  persona: { name: "Bea", instructions: "You are Bea." },
+  skills: [],
+  connections: [],
+  firstTask: "Record a receipt.",
+};
+const ROLE = parseAgentRole(ROLE_FILE).role!;
+const NEEDS: AgentRoleNeeds = { skills: [], connections: [] };
+
+let root: string;
+const kept = () => path.join(root, "home", "Documents", "Agent roles");
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+const NAME = () => `Bookkeeping helper ${today()}`;
+/** Every path under `dir`, files only. */
+const filesIn = (dir: string): string[] =>
+  fs.existsSync(dir) ? (fs.readdirSync(dir, { recursive: true }) as string[]).filter((f) => !fs.lstatSync(path.join(dir, f)).isDirectory()).sort() : [];
+const failing = (code: string) => Object.assign(new Error(code), { code });
+
+const RUNTIMES = [
+  {
+    runtime: "OpenClaw",
+    home: () => path.join(root, "home", ".openclaw", "roles", ROLE.id),
+    install: () => installRoleOnOpenclaw(ROLE, NEEDS, []),
+    uninstall: () => uninstallRoleFromOpenclaw(ROLE.id),
+    template: "USER.md",
+    untouched: ["IDENTITY.md", "SOUL.md"],
+    installed: () => ROLE_AGENT in box.config.agents.entries,
+  },
+  {
+    runtime: "Hermes",
+    home: () => path.join(root, "home", ".hermes", "profiles", ROLE_AGENT),
+    install: () => installRoleOnHermes(ROLE, NEEDS, [], path.join(root, "home", ".hermes")),
+    uninstall: () => uninstallRoleFromHermes(ROLE.id, path.join(root, "home", ".hermes")),
+    template: "SOUL.md",
+    untouched: ["config.yaml"],
+    installed: () => fs.existsSync(path.join(root, "home", ".hermes", "profiles", ROLE_AGENT, ".clawbox-role.json")),
+  },
+];
+const ROLE_AGENT = `clawbox-role-${ROLE.id}`;
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-roles-kept-"));
+  box.root = root;
+  fs.mkdirSync(path.join(root, "config", "agent-roles"), { recursive: true });
+  fs.writeFileSync(path.join(root, "config", "agent-roles", `${ROLE.id}.json`), JSON.stringify(ROLE_FILE));
+  vi.stubEnv("FILES_ROOT", path.join(root, "home"));
+  box.openclaw = path.join(root, "home", ".openclaw");
+  box.config = { agents: { entries: { main: { workspace: path.join(box.openclaw, "workspace") } } } };
+  fs.mkdirSync(path.join(box.openclaw, "workspace"), { recursive: true });
+  fs.writeFileSync(path.join(box.openclaw, "workspace", "USER.md"), "# USER.md\n");
+  fs.mkdirSync(path.join(root, "home", ".hermes"), { recursive: true });
+  fs.writeFileSync(path.join(root, "home", ".hermes", "config.yaml"), "model: {}\n");
+  fs.writeFileSync(path.join(root, "home", ".hermes", ".env"), "KEY=placeholder\n");
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uninstall, template, untouched, installed }) => {
+  const write = (rel: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(home(), rel)), { recursive: true });
+    fs.writeFileSync(path.join(home(), rel), text);
+  };
+  const madeFiles = async () => {
+    await install();
+    write("ledger.csv", "date,net\n2026-12-23,12.50\n");
+    write("notes/receipts.md", "two receipts\n");
+  };
+  const answered = (folder: string) => `Documents/Agent roles/${folder}`;
+
+  it("keeps the files the role made and the template that was changed, not the untouched ones, and removes the role", async () => {
+    await madeFiles();
+    fs.appendFileSync(path.join(home(), template), "The owner's fiscal year starts in April.\n");
+    expect(await uninstall()).toBe(answered(NAME()));
+    expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv", "notes/receipts.md", template].sort());
+    expect(fs.readFileSync(path.join(kept(), NAME(), "ledger.csv"), "utf-8")).toBe("date,net\n2026-12-23,12.50\n");
+    expect(fs.readFileSync(path.join(kept(), NAME(), template), "utf-8")).toContain("fiscal year starts in April");
+    for (const name of untouched) expect(fs.existsSync(path.join(kept(), NAME(), name))).toBe(false);
+    expect(fs.existsSync(home())).toBe(false);
+    expect(installed()).toBe(false);
+  });
+
+  it("makes no folder when there is nothing of the role's or the owner's, also after an Update", async () => {
+    await install();
+    await install();
+    await uninstall();
+    expect(fs.existsSync(home())).toBe(false);
+    expect(fs.existsSync(path.join(root, "home", "Documents", "Agent roles"))).toBe(false);
+    // …while one that has something gets it: an Update does not make a changed template the install's.
+    await install();
+    if (template === "USER.md") fs.appendFileSync(path.join(home(), template), "changed\n");
+    await install();
+    write("ledger.csv", "x\n");
+    await uninstall();
+    expect(filesIn(path.join(kept(), NAME()))).toEqual(template === "USER.md" ? ["USER.md", "ledger.csv"] : ["ledger.csv"]);
+  });
+
+  it("never follows a link: what it points at is neither kept nor touched", async () => {
+    await madeFiles();
+    const outside = path.join(root, "outside");
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, "private.txt"), "not the role's");
+    fs.symlinkSync(outside, path.join(home(), "folder-link"));
+    fs.symlinkSync(path.join(outside, "private.txt"), path.join(home(), "notes", "file-link.txt"));
+    await uninstall();
+    expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv", "notes/receipts.md"]);
+    expect(fs.readFileSync(path.join(outside, "private.txt"), "utf-8")).toBe("not the role's");
+  });
+
+  it("puts no credential, token or session store in the folder, whatever folder it is in", async () => {
+    await madeFiles();
+    for (const rel of [
+      "work/.env", "work/prod.env", "work/.env.local", "google_token.json", "work/credentials.json", "work/api-key.txt", "client_secret_1.apps.json",
+      "work/.ssh/id_ed25519", "id_rsa", "work/.config/gh/hosts.yml", "work/.netrc", "work/auth-profiles.json", "work/cookies.txt",
+    ]) write(rel, "placeholder");
+    const key = ["-----BEGIN", "PRIVATE KEY-----"].join(" ");
+    write("work/server.key", `${key}\nplaceholder\n`);
+    write("work/deploy_key_work", `${["-----BEGIN", "OPENSSH PRIVATE KEY-----"].join(" ")}\nplaceholder\n`);
+    write("work/service-account.json", JSON.stringify({ type: "service_account", private_key: `${key}\nplaceholder\n` }));
+    write("secrets/stripe.txt", "placeholder");
+    write("work/site/.git/config", "[remote \"origin\"]\n\turl = https://user:placeholder@example.com/x.git\n");
+    write("work/site/.git/HEAD", "ref: refs/heads/main\n");
+    // Not a secret for its name, or for what it writes about: the owner's.
+    write("work/token-usage.md", "tokens used this month\n");
+    write("work/design-tokens.json", "{}");
+    write("work/.env.example", "API_KEY=\n");
+    write("work/ssh-brief.md", `A key file starts with "${key}" and must stay private.\n`);
+    // The runtime's own session stores.
+    fs.mkdirSync(path.join(box.openclaw, "agents", ROLE_AGENT, "sessions"), { recursive: true });
+    fs.writeFileSync(path.join(box.openclaw, "agents", ROLE_AGENT, "sessions", "a.jsonl"), "{}");
+    write(".openclaw/workspace-state.json", "{}");
+    await uninstall();
+    expect(filesIn(path.join(kept(), NAME()))).toEqual([
+      "ledger.csv", "notes/receipts.md", "work/.env.example", "work/design-tokens.json", "work/site/.git/HEAD", "work/ssh-brief.md", "work/token-usage.md",
+    ]);
+  });
+
+  it("never overwrites: a folder of that name stays, the files go to a new one", async () => {
+    fs.mkdirSync(path.join(kept(), NAME()), { recursive: true });
+    fs.writeFileSync(path.join(kept(), NAME(), "ledger.csv"), "last time's");
+    await madeFiles();
+    expect(await uninstall()).toBe(answered(`${NAME()} (2)`));
+    expect(fs.readFileSync(path.join(kept(), NAME(), "ledger.csv"), "utf-8")).toBe("last time's");
+    expect(filesIn(path.join(kept(), `${NAME()} (2)`))).toEqual(["ledger.csv", "notes/receipts.md"]);
+  });
+
+  it("fails and removes nothing when the folder cannot be made; asked again, it works", async () => {
+    await madeFiles();
+    const before = filesIn(home());
+    fs.writeFileSync(path.join(root, "home", "Documents"), "not a folder");
+    await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesNotKeptError" });
+    expect(filesIn(home())).toEqual(before);
+    expect(installed()).toBe(true);
+    fs.rmSync(path.join(root, "home", "Documents"));
+    expect(await uninstall()).toBe(answered(NAME()));
+    expect(fs.existsSync(home())).toBe(false);
+  });
+
+  it("refuses a Documents linked to where the Files app cannot show it, and removes nothing", async () => {
+    await madeFiles();
+    fs.mkdirSync(path.join(root, "elsewhere"));
+    fs.symlinkSync(path.join(root, "elsewhere"), path.join(root, "home", "Documents"));
+    await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesNotKeptError" });
+    expect(fs.existsSync(path.join(home(), "ledger.csv"))).toBe(true);
+    expect(filesIn(path.join(root, "elsewhere"))).toEqual([]);
+  });
+
+  it.each(["link", "rename"] as const)("fails and removes nothing when the move breaks half-way (%s): no half folder is left, and asked again it works", async (step) => {
+    await madeFiles();
+    const before = filesIn(home());
+    const real = fs.promises[step].bind(fs.promises) as (a: fs.PathLike, b: fs.PathLike) => Promise<void>;
+    let broke = false;
+    const spy = vi.spyOn(fs.promises, step).mockImplementation(async (from, to) => {
+      const theirs = step === "link" ? String(from).endsWith("receipts.md") : String(to).startsWith(kept());
+      if (theirs) {
+        broke = true;
+        throw failing("EIO");
+      }
+      return real(from, to);
+    });
+    await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesNotKeptError" });
+    expect(broke).toBe(true);
+    expect(filesIn(home())).toEqual(before);
+    expect(filesIn(kept())).toEqual([]);
+    spy.mockRestore();
+    expect(await uninstall()).toBe(answered(NAME()));
+    expect(fs.readdirSync(kept())).toEqual([NAME()]);
+    expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv", "notes/receipts.md"]);
+  });
+
+  it("copies across file systems, and removes nothing when a copy did not arrive whole", async () => {
+    await madeFiles();
+    vi.spyOn(fs.promises, "link").mockRejectedValue(failing("EXDEV"));
+    const copy = vi.spyOn(fs.promises, "copyFile").mockImplementation(async (_from, to) => fs.writeFileSync(to as string, "half"));
+    await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesNotKeptError" });
+    expect(fs.readFileSync(path.join(home(), "notes/receipts.md"), "utf-8")).toBe("two receipts\n");
+    expect(filesIn(kept())).toEqual([]);
+    copy.mockRestore();
+    expect(await uninstall()).toBe(answered(NAME()));
+    expect(fs.readFileSync(path.join(kept(), NAME(), "notes/receipts.md"), "utf-8")).toBe("two receipts\n");
+  });
+
+  it("finishes a removal that was cut short after the files were put aside: one folder, named again, with everything", async () => {
+    await madeFiles();
+    const realRm = fs.promises.rm.bind(fs.promises);
+    const rm = vi.spyOn(fs.promises, "rm").mockImplementation(async (target, options) => {
+      const own = String(target);
+      if (own === home() || own.startsWith(`${home()}${path.sep}`)) {
+        // Some of the role's files are gone when it is cut.
+        fs.rmSync(path.join(home(), "ledger.csv"), { force: true });
+        throw failing("EBUSY");
+      }
+      return realRm(target, options);
+    });
+    await expect(uninstall()).rejects.toThrow("EBUSY");
+    rm.mockRestore();
+    expect(await uninstall()).toBe(answered(NAME()));
+    expect(fs.readdirSync(kept())).toEqual([NAME()]);
+    expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv", "notes/receipts.md"]);
+    expect(fs.existsSync(home())).toBe(false);
+  });
+
+  it("a role installed again starts clean, and its next uninstall keeps only what it made since", async () => {
+    await madeFiles();
+    await uninstall();
+    await install();
+    expect(filesIn(home()).filter((f) => f.includes("ledger") || f.includes("notes"))).toEqual([]);
+    write("ledger.csv", "new\n");
+    expect(await uninstall()).toBe(answered(`${NAME()} (2)`));
+    expect(filesIn(path.join(kept(), `${NAME()} (2)`))).toEqual(["ledger.csv"]);
+  });
+});
+
+it("OpenClaw: an uninstall that cannot keep the files leaves the role in the roster", async () => {
+  await installRoleOnOpenclaw(ROLE, NEEDS, []);
+  fs.writeFileSync(path.join(box.openclaw, "roles", ROLE.id, "ledger.csv"), "x");
+  fs.writeFileSync(path.join(root, "home", "Documents"), "not a folder");
+  const before = structuredClone(box.config);
+  await expect(uninstallRoleFromOpenclaw(ROLE.id)).rejects.toMatchObject({ name: "RoleFilesNotKeptError" });
+  expect(box.config).toEqual(before);
+});
+
+it("OpenClaw: a file the role made while an Update ran is the role's, and is kept", async () => {
+  await installRoleOnOpenclaw(ROLE, NEEDS, []);
+  const workspace = path.join(box.openclaw, "roles", ROLE.id);
+  const readdir = fs.promises.readdir.bind(fs.promises) as (...args: unknown[]) => Promise<string[]>;
+  vi.spyOn(fs.promises, "readdir").mockImplementationOnce((async (...args: unknown[]) => {
+    const names = await readdir(...args);
+    fs.writeFileSync(path.join(workspace, "ledger.csv"), "written after the Update looked\n");
+    return names;
+  }) as never);
+  await installRoleOnOpenclaw(ROLE, NEEDS, []);
+  await uninstallRoleFromOpenclaw(ROLE.id);
+  expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv"]);
+});
+
+it("Hermes: keeps the role's memory, its jobs' output, its pictures and its own skill; never Hermes' state or a skill Hermes shipped", async () => {
+  const hermes = path.join(root, "home", ".hermes");
+  await installRoleOnHermes(ROLE, NEEDS, [], hermes);
+  const profile = path.join(hermes, "profiles", ROLE_AGENT);
+  const write = (rel: string, text = "x") => {
+    fs.mkdirSync(path.dirname(path.join(profile, rel)), { recursive: true });
+    fs.writeFileSync(path.join(profile, rel), text);
+  };
+  const theirs = [
+    // Its folder is where the role works, so names like Hermes' own are the role's unless they are exactly that.
+    "google_ads.csv", "gateway-notes.md", "expenses.log", "backups/books.csv", "tools/convert.py", "webapp/index.html",
+    "memories/MEMORY.md", "memories/USER.md", "cron/output/job1/2026-12-23.md", "cache/images/chart.png", "skills/my-skill/SKILL.md", "skills/office/edited/SKILL.md", "workspace/plan.md", "home/draft.txt",
+  ];
+  theirs.forEach((rel) => write(rel));
+  for (const rel of [
+    "state.db", "state.db-wal", "sessions/a.json", "logs/agent.log", "cron/jobs.json", "cache/model_catalog.json", "gateway_state.json", "google_token.json", "auth.json.bak",
+    "backups/hermes-backup-2026-12-23.zip", "webapp/session-token", "gateway-connection-tokens.json", "google_chat_user_token.json",
+    "mcp-tokens/docs.json", "memories/MEMORY.md.lock", "skills/.usage.json", "skills/office/DESCRIPTION.md", "home/.gitconfig", ".hermes_history", "models_dev_cache.json", "platforms/pairing/a.json",
+  ]) write(rel);
+  // Shipped by Hermes and unchanged (tools/skills_sync.py dir_hash: md5 over each path and its bytes), and one that was changed since.
+  write("skills/office/notion/SKILL.md", "shipped");
+  write("skills/office/notion/scripts/run.py", "print()");
+  const shipped = createHash("md5").update("SKILL.md").update("shipped").update("scripts/run.py").update("print()").digest("hex");
+  write("skills/.bundled_manifest", `edited:${"0".repeat(32)}\nnotion:${shipped}\n`);
+  await uninstallRoleFromHermes(ROLE.id, hermes);
+  expect(filesIn(path.join(kept(), NAME()))).toEqual([...theirs].sort());
+});

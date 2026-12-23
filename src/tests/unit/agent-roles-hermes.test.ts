@@ -128,6 +128,8 @@ describe("installRoleOnHermes", () => {
       roleId: "inbox-triage",
       agentId: "clawbox-role-inbox-triage",
       version: 3,
+      // What the uninstall tells a changed SOUL.md by.
+      files: { "SOUL.md": expect.stringMatching(/^[0-9a-f]{64}$/) },
     });
     expect(await installedRoleHermesProfile("inbox-triage", root)).toEqual(made);
     // The owner's own files are untouched.

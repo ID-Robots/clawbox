@@ -46,6 +46,7 @@ vi.mock("@/lib/config-store", () => ({
     box.store[key] = structuredClone(value);
   },
   resolveConfigRoot: () => box.root,
+  DATA_DIR: "/nonexistent-data-dir",
 }));
 vi.mock("@/lib/owner-session", () => ({
   personSession: async () => (box.owner === null ? null : { username: box.owner ? "owner" : "maria", isOwner: box.owner }),
@@ -296,6 +297,35 @@ describe.each(["openclaw", "hermes"] as const)("install and uninstall on %s", (r
     expect(await res.json()).toMatchObject({ ok: false, code: "role_changed", retryable: false });
     expect(remover()).not.toHaveBeenCalled();
     expect(box.store.agent_roles).toEqual({ "customer-support": { [runtime]: replacement } });
+  });
+});
+
+describe.each(["openclaw", "hermes"] as const)("the files a role made, on %s", (runtime) => {
+  const remover = () => (runtime === "openclaw" ? uninstallOpenclaw : uninstallHermes);
+  beforeEach(async () => {
+    box.harness = runtime;
+    await install({ id: "customer-support" });
+    if (runtime === "hermes") markedHermes.mockResolvedValue({ profile: "clawbox-role-customer-support", home: "/p" });
+  });
+
+  it("the uninstall names the folder they are kept in", async () => {
+    remover().mockResolvedValue("Documents/Agent roles/Customer support 2026-12-23");
+    expect(await (await uninstall({ id: "customer-support" })).json()).toEqual({
+      ok: true, id: "customer-support", removed: true, kept: "Documents/Agent roles/Customer support 2026-12-23",
+    });
+  });
+
+  it("an uninstall that could not keep them says so, leaves the role installed as it was, and works when asked again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const before = structuredClone(box.store.agent_roles);
+    remover().mockRejectedValueOnce(Object.assign(new Error("ENOSPC"), { name: "RoleFilesNotKeptError" }));
+    const res = await uninstall({ id: "customer-support" });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toMatchObject({ ok: false, code: "files_not_kept", retryable: true, error: expect.stringContaining("none of them was removed") });
+    expect(box.store.agent_roles).toEqual(before);
+    expect(await roleInstalledOn("customer-support", runtime)).toBe(true);
+    expect((await uninstall({ id: "customer-support" })).status).toBe(200);
+    expect(box.store.agent_roles).toEqual({});
   });
 });
 
