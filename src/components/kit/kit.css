@@ -234,6 +234,7 @@ html[data-desk-theme="light"] .k-gauge:not([data-tone]) line[data-on] { stroke: 
 .k-fold > button[aria-expanded="true"] { border-end-start-radius: 0; border-end-end-radius: 0; }
 .k-fold:not(.k-plate) > button { border-radius: 0; } .k-plate > .k-fold:first-child > button { border-radius: 16px 16px 0 0; } .k-plate > .k-fold:last-child > button[aria-expanded="false"] { border-radius: 0 0 16px 16px; } .k-plate > .k-fold:only-child > button[aria-expanded="false"] { border-radius: 16px; }
 .k-btn[aria-disabled="true"] { opacity: 0.6; cursor: default; }
+.k-fold-under { margin-top: 24px; } .k-plate.k-fold:has(+ .k-fold-under) > button[aria-expanded="true"] { border-radius: 16px; }
 .k-fold-body { border-top: 1px solid var(--k-line); }
 .k-pop { position: absolute; z-index: 60; min-width: 200px; max-height: 300px; overflow-y: auto; padding: 5px; border-radius: 13px; background: var(--k-pop); box-shadow: var(--k-pop-shadow); }
 .k-pop > button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 10px; border: 0; border-radius: 9px; background: none; color: var(--k-ink); font-weight: 500; text-align: start; cursor: pointer; }

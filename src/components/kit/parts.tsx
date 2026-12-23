@@ -167,21 +167,23 @@ export function State({ icon, title, children, action, testId, alert }: { icon: 
 // ── Things that open, steps, danger ──
 
 /** What most people never need, one press away. What is inside is not mounted (and asks for nothing) while it is shut. */
-export function Fold({ title, about, icon, children, keep, plain, open: start = false, onToggle, testId, buttonTestId, panelId }: { title: string; about?: ReactNode; /** One of several on a plate, which draws the edges. */ plain?: boolean; icon?: string; children: ReactNode; /** Mounted all the time, only not drawn while shut: for work it must go on following. */ keep?: boolean; open?: boolean; onToggle?: (open: boolean) => void; testId?: string; buttonTestId?: string; panelId?: string }) {
+export function Fold({ title, about, icon, children, keep, plain, bare, open: start = false, onToggle, testId, buttonTestId, panelId }: { title: string; about?: ReactNode; /** One of several on a plate, which draws the edges. */ plain?: boolean; /** What opens brings its own plates, so it stands under this one and not in it. */ bare?: boolean; icon?: string; children: ReactNode; /** Mounted all the time, only not drawn while shut: for work it must go on following. */ keep?: boolean; open?: boolean; onToggle?: (open: boolean) => void; testId?: string; buttonTestId?: string; panelId?: string }) {
   const [own, setOwn] = useState(start);
   const open = onToggle ? start : own;
   const auto = useId();
   const id = panelId ?? auto;
-  return (
+  const body = (open || keep) && <div id={id} className={bare ? "k-fold-under" : "k-fold-body"} hidden={!open}>{children}</div>;
+  const plate = (
     <div className={plain ? "k-fold" : "k-plate k-fold"} data-testid={testId}>
       <button type="button" aria-expanded={open} aria-controls={id} onClick={() => (onToggle ? onToggle(!open) : setOwn(!open))} data-testid={buttonTestId}>
         {icon && <Icon name={icon} />}
         <span className="k-row-text"><span className="k-row-label">{title}</span>{about && <span className="k-row-help">{about}</span>}</span>
         <Icon name="expand_more" />
       </button>
-      {(open || keep) && <div id={id} className="k-fold-body" hidden={!open}>{children}</div>}
+      {!bare && body}
     </div>
   );
+  return bare ? <div>{plate}{body}</div> : plate;
 }
 export function Steps({ children }: { children: ReactNode }) {
   return <ol className="k-steps">{children}</ol>;

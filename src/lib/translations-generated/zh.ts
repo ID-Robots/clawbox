@@ -4238,6 +4238,7 @@ const table: Record<string, string> = {
   "set.jobs.about": "Work your assistant does without being asked, and a word when something fails.",
   "set.linkedBoxes": "Other ClawBoxes",
   "set.linkedBoxes.about": "Your other boxes, one key press away.",
+  "set.linkedBoxes.list": "Your boxes",
   "set.loading": "Loading",
   "set.localAi": "AI on this box",
   "set.localAi.about": "These parts run in the box itself, also without internet. What they hear and read stays here.",

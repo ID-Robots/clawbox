@@ -336,8 +336,8 @@ export default function UsersPanel() {
       {/* The owner may share OpenClaw (hidden from anyone else). */}
       <OpenClawSharingCard />
       {/* For a box a company or a shared house runs: the staff mode, its tools, the limits, and who did what. */}
-      <Fold icon="domain" title={t("set.people.company")} about={t("set.people.companyAbout")} open={orgMode} key={orgMode ? "org" : "home"} buttonTestId="settings-people-company">
-        <div className="k-pad set-stack">
+      <Fold bare icon="domain" title={t("set.people.company")} about={t("set.people.companyAbout")} open={orgMode} key={orgMode ? "org" : "home"} buttonTestId="settings-people-company">
+        <div className="set-stack">
           <OrgModeCard onChange={setOrgMode} />
           {listing && <StaffMcpCard users={listing.users.map((u) => u.username)} orgMode={orgMode} />}
           <UserLimitsCard />

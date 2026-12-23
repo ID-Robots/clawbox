@@ -102,6 +102,47 @@
 .set-part-do { display: flex; align-items: center; justify-content: flex-end; gap: 8px 12px; flex-wrap: wrap; max-width: 46%; }
 @container k-main (max-width: 470px) { .set-part { flex-wrap: wrap; } .set-part-do { flex: 1 1 100%; max-width: none; justify-content: flex-start; padding-inline-start: 35px; } }
 
+/* Another box: number, name and address, the keys that jump to it. */
+.set-box { display: flex; align-items: center; gap: 13px; min-height: 58px; padding: 9px 14px 9px 18px; }
+.set-box > div:nth-child(2) { flex: 1; min-width: 0; }
+.set-keys { flex: none; padding: 2px 7px; border-radius: 7px; background: var(--k-over); box-shadow: inset 0 0 0 1px var(--k-line); color: var(--k-ink-3); font-size: 12px; font-family: inherit; line-height: 1.5; }
+@container k-main (max-width: 520px) { .set-keys { display: none; } }
+
+/* The monitors as they stand on the desk. Screens are drawn lit, whatever the theme. */
+.set-bare { min-width: 0; margin: 0; padding: 0; border: 0; }
+.set-screens { position: relative; overflow: hidden; border-radius: 12px; background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-line), var(--k-well-in); }
+.set-screens > button { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px; border: 0; border-radius: 9px; background: linear-gradient(#24387f, #182861); box-shadow: inset 0 0 0 1px rgba(150, 180, 255, 0.35), inset 0 1px 0 rgba(222, 232, 255, 0.3); color: #ffffff; user-select: none; touch-action: none; overflow: hidden; }
+.set-screens > button[aria-pressed="true"] { background: var(--k-chosen); box-shadow: 0 0 0 2px var(--k-solid), 0 0 0 4px #6d92ff; }
+.set-screens b { font-size: 24px; font-weight: 660; line-height: 1.05; }
+.set-screens :is(span, small, em) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-style: normal; line-height: 1.35; }
+.set-screens em { padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.2); font-weight: 580; }
+.set-slide { display: flex; align-items: center; gap: 12px; }
+.set-slide > span { min-width: 42px; text-align: end; }
+
+.set-number { width: 116px; }
+.set-deeper { padding: 0 18px 12px 34px; }
+.set-deeper .set-deeper { padding: 0 0 6px 32px; }
+.set-deeper .k-pick { padding: 7px 0; } .set-deeper .k-pick:hover { background: none !important; }
+.set-log { max-height: 400px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--k-edge) transparent; }
+.set-log > li { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 0 16px; padding: 9px 18px; }
+.set-log > li + li { border-top: 1px solid var(--k-line); }
+.set-log > li > div { flex: 1 1 220px; min-width: 0; }
+.set-log > li[data-tone="warn"] .k-row-label { color: var(--k-warn); }
+
+/* A pet: its picture, and under it its name and where it comes from, so that no word is cut. */
+.set-pets { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 16px 12px; }
+.set-pet { display: block; min-width: 0; padding: 0; border: 0; background: none; text-align: center; cursor: pointer; }
+.set-pet:disabled { cursor: default; }
+.set-pet-frame { position: relative; display: grid; place-items: center; aspect-ratio: 1; margin-bottom: 6px; border-radius: 14px; background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-edge); transition: box-shadow 120ms; }
+.set-pet-frame img { width: 78%; height: 78%; object-fit: contain; image-rendering: pixelated; }
+.set-pet-frame > .k-i { font-size: 26px; color: var(--k-ink-3); }
+.set-pet:hover:not(:disabled) .set-pet-frame { box-shadow: inset 0 0 0 2px var(--k-edge); }
+.set-pet[aria-pressed="true"] .set-pet-frame { box-shadow: 0 0 0 2px var(--k-solid), 0 0 0 4.5px #6d92ff, 0 8px 22px -6px rgba(76, 120, 255, 0.8); }
+.set-pet[aria-pressed="true"] img + .k-i { position: absolute; right: 6px; bottom: 6px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; font-size: 15px; color: #ffffff; background: var(--k-chosen); box-shadow: var(--k-chosen-edge); }
+.set-pet-name { display: block; font-size: 13px; font-weight: 560; line-height: 1.3; overflow-wrap: anywhere; }
+.set-pet .k-row-help { margin: 0; }
+.set-pet-busy { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 4px; border-radius: 14px; background: var(--k-scrim); color: #ffffff; font-size: 12.5px; }
+
 /* Health */
 .set-gauges { display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px 8px 4px; }
 @container k-main (max-width: 560px) { .set-gauges { grid-template-columns: repeat(2, 1fr); } }

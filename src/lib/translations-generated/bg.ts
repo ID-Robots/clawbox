@@ -4238,6 +4238,7 @@ const table: Record<string, string> = {
   "set.jobs.about": "Работа, която асистентът върши, без да го молите, и известие, когато нещо не стане.",
   "set.linkedBoxes": "Други кутии ClawBox",
   "set.linkedBoxes.about": "Другите ви кутии, на един клавиш разстояние.",
+  "set.linkedBoxes.list": "Вашите кутии",
   "set.loading": "Зарежда се",
   "set.localAi": "AI в кутията",
   "set.localAi.about": "Тези части работят в самата кутия, и без интернет. Каквото чуят и прочетат, остава тук.",
