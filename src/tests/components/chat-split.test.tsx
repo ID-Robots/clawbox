@@ -458,7 +458,11 @@ describe("two chats in the docked panel", () => {
       act(() => {
         for (const ws of sockets) ws.emit({ type: "event", event: "chat", payload: { runId, sessionKey: SINTRA, state: "final", message: assistantMessage("Two days are better", 900) } });
       });
-      fireEvent.click(await within(paneRoot()!).findByTestId("chat-reply-send"));
+      const reply = await within(paneRoot()!).findByTestId("chat-reply-send");
+      // What chat.css keeps no empty room for replies by: both halves carry it.
+      expect(mainRoot().getAttribute("data-chat-split-part")).toBe("main");
+      expect(paneRoot()!.getAttribute("data-chat-split-part")).toBe("pane");
+      fireEvent.click(reply);
       expect(ask).toHaveBeenCalledTimes(1);
       expect(within(mainRoot()).queryByTestId("chat-reply-send")).toBeNull();
       await waitFor(() => expect(sentTo("chat.send", SINTRA)).toHaveLength(2));

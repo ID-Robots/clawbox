@@ -9554,7 +9554,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // A tab's own window, or the split's second chat: named by its session,
       // so "go to that tab" can find where it is on screen.
       data-chat-session={windowSession}
-      data-chat-split-part={paneBox ? 'pane' : undefined}
+      data-chat-split-part={paneBox ? 'pane' : boxes ? 'main' : undefined}
       data-chat-split-follower={paneBox ? '' : undefined}
       data-chat-resizable={!mobile && !panelMode ? '' : undefined}
       // A window the Screenshot overlay can pick, like an app window (TASK-3648)
