@@ -793,7 +793,8 @@ export async function addEc2Machine(input: Record<string, unknown> & { accessKey
  * an EC2 machine removed with keys AWS refused (or none), whose instances
  * nothing could end — the owner ends them in the AWS console, and the cloud
  * budget goes on counting them meanwhile (sweepEc2Machines). An EC2 machine
- * whose instance keeps work that was not brought back is refused `kept_work`
+ * whose instance keeps work that was not brought back (or may, by a hold a dead server
+ * left, once its keys no longer work) is refused `kept_work`
  * unless `discardKept` is that refusal's `kept`: ending it is a decision of its own, the owner's
  * (the route's), and for the work the owner was told of — work kept since is refused again.
  */
@@ -823,6 +824,10 @@ export async function removeMachine(idOrName: unknown, opts: { discardKept?: str
         }
         if (!forgot.ok && forgot.reason !== "no_key" && forgot.reason !== "aws_auth") {
           throw new MachineError("unreachable", `This ClawBox could not terminate the EC2 instances of "${machine.name}" (${forgot.reason}); nothing was removed. Try again.`);
+        }
+        // Nothing here could ask what a dead server's holder left there: its work goes out of reach with the keys, so the owner says so first.
+        if (!forgot.ok && ec2LeftHeld(machine.id) && opts.discardKept !== ec2KeptDigest(machine.id)) {
+          throw new MachineError("kept_work", `${opts.discardKept ? "What it holds has changed since you were asked. " : ""}"${machine.name}" may hold work of a run that was not brought back, and ${forgot.reason === "aws_auth" ? "AWS refuses its keys" : "its AWS keys are gone"}, so this ClawBox cannot reach it: removing the machine forgets that work. Copy it off its EC2 instance first, or the box owner confirms the removal again in Settings -> Coding Agent -> Machines to discard it.`, null, ec2KeptDigest(machine.id));
         }
         if (!forgot.ok) {
           warning = `"${machine.name}" was removed, but ${forgot.reason === "aws_auth" ? "AWS refused its keys" : "its AWS keys were gone"}, so this ClawBox could not end its EC2 instances. Any still running or stopped keep costing money: end the instances tagged clawbox-machine=${machine.id} in the AWS console. This ClawBox cannot see them end, so its cloud budget goes on counting them.`;

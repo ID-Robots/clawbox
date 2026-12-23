@@ -1383,10 +1383,11 @@ export function ec2KeepsWork(machineId: string): boolean {
   return [...keptWork().values()].some((k) => k.machineId === machineId) || st.keptUnreadable;
 }
 
-/** Names exactly what ec2KeepsWork is true for now: the owner's discard is good for the work it was asked about, never for work kept since. */
+/** Names exactly what ec2KeepsWork, or a hold a dead server left, is true for now: the owner's discard is good for the work it was asked about, never for work kept since. */
 export function ec2KeptDigest(machineId: string): string {
   const rows = [...keptWork()].filter(([, k]) => k.machineId === machineId).map(([holder, k]) => [holder, k.instanceId]).sort();
-  return crypto.createHash("sha256").update(JSON.stringify([rows, st.keptUnreadable])).digest("hex").slice(0, 16);
+  const left = ec2LeftHeld(machineId) ? (leftHold(machineId) ?? "unknown") : null;
+  return crypto.createHash("sha256").update(JSON.stringify([rows, st.keptUnreadable, left])).digest("hex").slice(0, 16);
 }
 
 /** A removed machine's kept work and hold, forgotten — once its removal is done (coding-machines.ts removeMachine). */
@@ -1405,6 +1406,9 @@ export function ec2KeepWork(machineId: string, holder: string, keep: boolean): b
     // Cleared while the list cannot be read: its row there must not come back once it can.
     if (st.keptUnreadable) st.keptCleared.add(holder);
     if (kept.delete(holder)) saveKeptWork();
+    // The hold this server still has says it no longer either: a restart before its release would bring the row back.
+    const active = st.held.get(machineId);
+    if (active?.holder === holder && holds().get(machineId)?.kept) setHold(machineId, active);
     // Nor does a hold that said it for the list (ec2Release) bring it back.
     const left = leftHold(machineId);
     if (left?.kept && left.holder === holder) dropHold(machineId);

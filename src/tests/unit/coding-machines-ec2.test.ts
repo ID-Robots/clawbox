@@ -866,12 +866,17 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(ops("TerminateInstances")).toEqual([]);
     expect(stateOf(id)).toBe("running");
     expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(true);
-    // Keys AWS refuses could neither end it nor bring the work back: the removal is not held up, and forgets the hold once done.
+    // Keys AWS refuses could neither end it nor bring the work back: said so, the hold still there for the removal to ask the owner about.
     aws.state.describeFails = "AuthFailure";
     expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "aws_auth" });
     expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(true);
+    expect(ec2.ec2LeftHeld(MACHINE.id)).toBe(true);
+    // The owner's discard names that hold: the same when asked again, another without it.
+    const asked = ec2.ec2KeptDigest(MACHINE.id);
+    expect(ec2.ec2KeptDigest(MACHINE.id)).toBe(asked);
     ec2.ec2ForgetKept(MACHINE.id);
     expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
+    expect(ec2.ec2KeptDigest(MACHINE.id)).not.toBe(asked);
   });
 
   it("ends a machine being removed once a dead server's holder let go, or its instance is past its lifetime", async () => {
@@ -1426,6 +1431,26 @@ describe("warm instances, idle stop and lifetime", () => {
     await ec2.sweepEc2Machines();
     expect(ops("TerminateInstances")).toEqual([]);
     expect(stateOf(id)).toBe("stopped");
+  });
+
+  it("stops saying on its hold that an instance keeps work once that work came back, before the release: a restart in between does not keep it again", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    const holdRows = () => JSON.parse(fs.readFileSync(path.join(root, "data", "coding-machines-holds.json"), "utf8")).holds;
+    await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    const writable = keptListUnwritable();
+    try {
+      expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+      expect(holdRows()).toEqual([{ holder, machineId: MACHINE.id, instanceId: id, kept: true }]);
+    } finally {
+      writable();
+    }
+    expect(ec2.ec2KeepWork(MACHINE.id, holder, false)).toBe(false);
+    // Still held, by the same instance, and nothing more.
+    expect(holdRows()).toEqual([{ holder, machineId: MACHINE.id, instanceId: id }]);
+    await restart();
+    expect(ec2.ec2KeepsWork(MACHINE.id)).toBe(false);
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(true);
   });
 
   it("names the kept work a discard is for: the same after a restart, another once more work is kept, or the list cannot be read", async () => {
