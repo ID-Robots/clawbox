@@ -787,8 +787,10 @@ export async function closeCheckout(input: {
   const target = await targetFor(machine.id, name).catch(() => null);
   if (!target) {
     if (!state.targets.get(name)?.kept) state.targets.delete(name);
+    // An EC2 instance still held for it (a restart since) may have the only copy of its work: kept, as after a failed bring-back.
+    const kept = input.bringBack && ec2Holds(machine.id, holder) && ec2KeepWork(machine.id, holder, true);
     await releaseMachine(machine.id, holder).catch(() => false);
-    return { reached: false, commits: 0, detail: `${machine.name} could not be reached` };
+    return { reached: false, commits: 0, detail: `${machine.name} could not be reached${kept ? "; kept: work not brought back" : ""}` };
   }
   let result: CloseResult = { reached: true, commits: 0, detail: null };
   let harvested = !input.bringBack;

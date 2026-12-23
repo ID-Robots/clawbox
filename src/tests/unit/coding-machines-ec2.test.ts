@@ -1096,6 +1096,38 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(JSON.parse(fs.readFileSync(path.join(root, "data", ec2.KEPT_WORK_FILE_NAME), "utf8")).kept).toEqual([]);
   });
 
+  it("keeps the instance a dead server left held when its holder could not be handed it again: stopped, never terminated, at its lifetime's end, and still kept after a second failed close", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const instance = aws.state.instances[0];
+    const id = instance.InstanceId;
+    await restart();
+    // The sweep stopped it for the cap, so the close's acquire is refused a start.
+    await budget.setCloudBudgetConfig({ capEur: 0 });
+    await ec2.sweepEc2Machines();
+    expect(stateOf(id)).toBe("stopped");
+    expect(await ec2.ec2Acquire(MACHINE, holder)).toEqual({ ok: false, reason: "budget_capped" });
+    // Only its holder's work is there to keep.
+    expect(ec2.ec2KeepWork(MACHINE.id, "run-b", true)).toBe(false);
+    expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+    expect(ec2.ec2LeftHeld(MACHINE.id)).toBe(false);
+    await budget.setCloudBudgetConfig({ capEur: 200 });
+    // Another task meanwhile gets a new instance, and the machine's hold with it; a second failed close keeps the first one's.
+    expect((await ec2.ec2Acquire(MACHINE, "run-b")).ok).toBe(true);
+    expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+    await ec2.ec2Release(MACHINE, "run-b");
+    await restart();
+    instance.Tags = instance.Tags.map((t) => (t.Key === "clawbox-launched-at" ? { ...t, Value: new Date(Date.now() - 9 * HOUR).toISOString() } : t));
+    aws.state.calls = [];
+    await ec2.sweepEc2Machines();
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("stopped");
+    // The later harvest is handed that same instance.
+    expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
+    expect(ops("StartInstances").map((c) => (c.input.InstanceIds as string[])[0])).toEqual([id]);
+    expect(ops("RunInstances")).toEqual([]);
+  });
+
   it("never writes over a kept-work list it could not read, and terminates nothing at its lifetime's end meanwhile", async () => {
     await ec2.ec2Acquire(MACHINE, "run-a");
     await ec2.ec2Release(MACHINE, "run-a");

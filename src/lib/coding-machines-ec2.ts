@@ -1308,7 +1308,7 @@ export async function ec2Release(machine: Ec2Machine, holder: string): Promise<{
 /**
  * A workspace's work could not be brought back (coding-machines-remote.ts
  * closeCheckout), before its holder releases the machine: `keep` marks the
- * instance it holds — past its lifetime the sweep STOPS it instead of
+ * instance it holds, or held when a server died — past its lifetime the sweep STOPS it instead of
  * terminating it (its disk, still counted, keeps the work), and `holder` is
  * handed that instance again, or nothing, for a later harvest. Removing the
  * machine, or the owner terminating it, still ends it. `keep` false: the work
@@ -1323,18 +1323,21 @@ export function ec2ForgetKept(machineId: string): void {
 }
 
 export function ec2KeepWork(machineId: string, holder: string, keep: boolean): boolean {
-  const held = st.held.get(machineId);
+  // Held by this server, or by one that died (a close that could not acquire it again); else what it keeps already.
+  const held = st.held.get(machineId) ?? holds().get(machineId);
   const kept = keptWork();
-  if (!keep || !held || held.holder !== holder) {
+  const already = kept.get(holder);
+  const instanceId = held?.holder === holder ? held.instanceId : already?.machineId === machineId ? already.instanceId : null;
+  if (!keep || !instanceId) {
     // Cleared while the list cannot be read: its row there must not come back once it can.
     if (st.keptUnreadable) st.keptCleared.add(holder);
     if (kept.delete(holder)) saveKeptWork();
     return false;
   }
   // On disk before the holder lets the instance go: a restart keeps it kept.
-  kept.set(holder, { machineId, instanceId: held.instanceId });
+  kept.set(holder, { machineId, instanceId });
   saveKeptWork();
-  console.warn(`[coding-machines] ${held.instanceId} is kept: work not brought back`);
+  console.warn(`[coding-machines] ${instanceId} is kept: work not brought back`);
   return true;
 }
 

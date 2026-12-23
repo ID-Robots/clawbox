@@ -411,6 +411,25 @@ describe("closing a checkout", () => {
     expect(machines.acquireMachine).toHaveBeenCalledTimes(1);
   });
 
+  it("after a restart, keeps the held EC2 instance of a worker whose machine could not be reached at its close, and nothing for a checkout with no work to bring back", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    machines.getMachine.mockResolvedValue({ id: MACHINE.id, name: MACHINE.name, kind: "ec2" });
+    ec2.ec2Holds.mockImplementation((machineId, who) => machineId === MACHINE.id && who === holder);
+    ec2.ec2KeepWork.mockImplementation((_machineId, _holder, keep) => keep);
+    machines.acquireMachine.mockResolvedValueOnce({ ok: false, reason: "budget_capped" }).mockResolvedValueOnce({ ok: false, reason: "ssh_timeout" });
+    const wt = worktree();
+    expect(await remote.closeCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: wt, bringBack: false })).toMatchObject({ reached: false });
+    expect(ec2.ec2KeepWork).not.toHaveBeenCalled();
+    expect(await remote.closeCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: wt, bringBack: true }))
+      .toEqual({ reached: false, commits: 0, detail: `${MACHINE.name} could not be reached; kept: work not brought back` });
+    expect(ec2.ec2KeepWork.mock.calls).toEqual([[MACHINE.id, holder, true]]);
+    // A later harvest still reaches it.
+    cameBack(1);
+    expect(await remote.closeCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: wt, bringBack: true })).toEqual({ reached: true, commits: 1, detail: null });
+  });
+
   it("reads a machine lost under a run off its record, and nothing else as one", async () => {
     const { remoteRunLost, REMOTE_NOT_READY } = await import("@/lib/coding-machines-remote");
     expect(remoteRunLost({ machine: MACHINE, status: "failed", exitCode: 255 })).toBe(true);
