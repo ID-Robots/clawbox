@@ -418,6 +418,23 @@ describe("email-send: the SMTP approval queue", () => {
     expect(outcomes.getOutcome(draft.id)).not.toHaveProperty("body");
   });
 
+  it("says the text of an unconfirmed send was not kept when its receipt could not be written", async () => {
+    const { SmtpError } = await import("@/lib/smtp-client");
+    const approve = async () => {
+      mockSend.mockRejectedValueOnce(new SmtpError("network", "connection reset after DATA"));
+      queue(["a@example.com"], "Hello", "The words the owner approved.");
+      const [row] = await source.listEmailApprovals(OWNER);
+      const answer = await source.answerEmailApproval("email-send", row.id, "approve", OWNER);
+      expect(answer).toMatchObject({ ok: false, status: 502, code: "send_unconfirmed" });
+      return answer.ok ? "" : answer.error;
+    };
+    expect(await approve()).not.toContain("could not keep");
+    // The receipts file cannot be written.
+    fs.rmSync(path.join(root, "data", "email-outcomes.json"));
+    fs.mkdirSync(path.join(root, "data", "email-outcomes.json"));
+    expect(await approve()).toContain("could not keep a copy of its text");
+  });
+
   it("puts nothing of the draft back when the account was disconnected, reconnected or replaced while it was being sent", async () => {
     const { SmtpError } = await import("@/lib/smtp-client");
     const config = await import("@/lib/email-config");

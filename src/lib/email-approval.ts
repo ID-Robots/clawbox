@@ -786,10 +786,9 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
           // Never put back: the server may have taken it, and a second send mails it twice.
           // Its text goes on the receipt instead — out of the queue, so nothing can send
           // it again — because this view hands back no draft, as the batch route does.
-          if (await stillConnectedAs(settings.address, cleared)) {
-            recordOutcome(settled.draft, "unconfirmed", { error: settled.error, body: settled.draft.body });
-          }
-          return refused(502, "send_unconfirmed", "Handed to the mail server, and the answer never came back — check your Sent folder before sending it again.");
+          const kept = await stillConnectedAs(settings.address, cleared)
+            && recordOutcome(settled.draft, "unconfirmed", { error: settled.error, body: settled.draft.body });
+          return refused(502, "send_unconfirmed", `Handed to the mail server, and the answer never came back — check your Sent folder before sending it again.${kept ? "" : " This ClawBox could not keep a copy of its text."}`);
         }
         // Disconnected, or another account connected, while it was on the wire: the
         // queue now belongs to that state, and this draft does not go back into it.

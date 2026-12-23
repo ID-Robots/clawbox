@@ -151,6 +151,8 @@ function writeAll(entries: EmailOutcome[]): void {
 /**
  * Write down what happened to one draft.
  *
+ * False when it could not be written.
+ *
  * Never throws. Every caller has already done the thing being recorded — the
  * message is sent, the draft is deleted — and a receipt that could not be
  * written must not turn a completed action into a failed one. It is logged
@@ -165,7 +167,7 @@ export function recordOutcome(
   draft: DecidedDraft,
   kind: EmailOutcomeKind,
   extra: { sentAs?: string; error?: string; body?: string } = {},
-): void {
+): boolean {
   try {
     const now = Date.now();
     const entry: EmailOutcome = {
@@ -183,8 +185,10 @@ export function recordOutcome(
     const kept = readAll(now).filter((o) => o.id !== entry.id);
     // Oldest dropped first: `kept` is append-ordered, so the tail is newest.
     writeAll([...kept, entry].slice(-MAX_OUTCOMES));
+    return true;
   } catch (err) {
     console.error("[email/outcomes] could not record:", err instanceof Error ? err.message : err);
+    return false;
   }
 }
 
