@@ -588,29 +588,35 @@ export function restorePending(draft: PendingEmail): void {
  * draft back, sendable, after the owner had been told it was dealt with. Held
  * by count, so a second approve of the same id (which finds it gone) cannot end
  * the first one's hold. In memory, like the claim itself: one server process,
- * and a restart ends every send in flight.
+ * and a restart ends every send in flight. On `globalThis`, like
+ * `recentlySent`: a Reject may come through another route bundle's copy.
  */
-const sendHolds = new Map<string, { holds: number; rejected: boolean }>();
+type SendHolds = Map<string, { holds: number; rejected: boolean }>;
+const HOLDS_KEY = Symbol.for("clawbox.email-pending.send-holds");
+
+function sendHolds(): SendHolds {
+  return ((globalThis as unknown as Record<symbol, SendHolds | undefined>)[HOLDS_KEY] ??= new Map());
+}
 
 /** Hold `id` from before its claim until the put-back is decided; `release` in a finally. */
 export function holdWhileSending(id: string): { readonly rejected: boolean; release(): void } {
-  const entry = sendHolds.get(id) ?? { holds: 0, rejected: false };
+  const entry = sendHolds().get(id) ?? { holds: 0, rejected: false };
   entry.holds += 1;
-  sendHolds.set(id, entry);
+  sendHolds().set(id, entry);
   return {
     get rejected() {
       return entry.rejected;
     },
     release() {
       entry.holds -= 1;
-      if (entry.holds === 0) sendHolds.delete(id);
+      if (entry.holds === 0) sendHolds().delete(id);
     },
   };
 }
 
 /** A Reject that found `id` out of the queue: kept if a send holds it, so a refusal cannot put it back. */
 export function rejectWhileSending(id: string): void {
-  const entry = sendHolds.get(id);
+  const entry = sendHolds().get(id);
   if (entry) entry.rejected = true;
 }
 

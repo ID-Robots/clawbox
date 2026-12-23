@@ -301,6 +301,23 @@ describe("email-send: the SMTP approval queue", () => {
     expect(mockSend).toHaveBeenCalledTimes(4);
   });
 
+  it("keeps a Reject that came in through another copy of the modules, as another route bundle holds one", async () => {
+    const { SmtpError } = await import("@/lib/smtp-client");
+    const draft = queue(["a@example.com"], "Hello", "Body.");
+    const [row] = await source.listEmailApprovals(OWNER);
+    mockSend.mockImplementationOnce(async () => {
+      vi.resetModules();
+      const other = await import("@/lib/email-approval");
+      expect(other).not.toBe(source);
+      expect(await other.answerEmailApproval("email-send", row.id, "reject", OWNER)).toEqual({ ok: true, already: true });
+      throw new SmtpError("auth", "535 authentication failed");
+    });
+
+    expect(await source.answerEmailApproval("email-send", row.id, "approve", OWNER)).toMatchObject({ ok: false, code: "send_failed" });
+    expect(pending.listPending()).toEqual([]);
+    expect(outcomes.getOutcome(draft.id)?.kind).toBe("rejected");
+  });
+
   it.each([
     ["from this copy of the modules", false],
     ["from another copy of the modules, as another route bundle or the Telegram poller holds one", true],
