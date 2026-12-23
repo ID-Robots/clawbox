@@ -94,6 +94,9 @@ class LoadsHidden(unittest.TestCase):
     def test_only_newline_ends_a_line(self):
         self.assertEqual(loads("a = x\u2028y\x85z\x0bw\x0cv\x1cu\n"), {"": {"a": "x\u2028y\x85z\x0bw\x0cv\x1cu"}})
 
+    def test_a_carriage_return_is_dropped_only_before_a_newline(self):
+        self.assertEqual(loads("a = 1\r\nb = 2\r"), {"": {"a": "1", "b": "2\r"}})
+
     def test_only_spaces_and_tabs_are_trimmed(self):
         self.assertEqual(loads("a = \xa0x\u3000\n\u3000b = 1\n"), {"": {"a": "\xa0x\u3000", "\u3000b": "1"}})
 

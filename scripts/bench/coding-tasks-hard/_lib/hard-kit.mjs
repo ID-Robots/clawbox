@@ -22,12 +22,14 @@ export function withOriginal(work, project, pick) {
 const REPORTER = `data:text/javascript,${encodeURIComponent(`export default async function* (events) {
   for await (const { type, data } of events) {
     if (type !== "test:pass" && type !== "test:fail") continue;
-    if (data.details?.error?.failureType === "subtestsFailed") continue; // the subtest is reported itself
-    yield JSON.stringify({ name: data.name, failed: type === "test:fail" }) + "\\n";
+    const error = data.details?.error ?? {};
+    if (error.failureType === "subtestsFailed") continue; // the subtest is reported itself
+    if ("exitCode" in error) continue; // a file that ended badly, not a test
+    yield JSON.stringify({ name: data.name, failed: type === "test:fail" && data.todo === undefined }) + "\\n";
   }
 }`)}`;
 
-/** Every test of the Node test `files` as { name, failed }; [] when the run did not finish. */
+/** Every test of the Node test `files` as { name, failed } (a todo never counts as failed); [] when the run did not finish. */
 export function nodeTestResults(cwd, files) {
   const out = path.join(sandbox(cwd), "bench-results.jsonl");
   const r = run(process.execPath, ["--test", `--test-reporter=${REPORTER}`, `--test-reporter-destination=${out}`, ...files], { cwd, timeoutMs: 90_000 });

@@ -4,8 +4,9 @@ from lexer import ConfError, read_quoted, skip_blanks, strip_blanks
 
 def _lines(text):
     # Only "\n" ends a line (str.splitlines would also split at \x0b, \x85, U+2028…).
-    for lineno, line in enumerate(text.split("\n"), 1):
-        yield lineno, line[:-1] if line.endswith("\r") else line
+    lines = text.split("\n")
+    for lineno, line in enumerate(lines, 1):
+        yield lineno, line[:-1] if line.endswith("\r") and lineno < len(lines) else line
 
 
 def _only_blanks_after(line, pos, lineno, what):

@@ -15,9 +15,8 @@ expectPass(nodeTest(dir, own), "the project's tests (and the run's) pass");
 expectPass(nodeTest(dir, ["hidden_tests/shared-hidden.test.mjs"]), "the hidden tests pass");
 const before = withOriginal(work, project, (f) => f.startsWith("src/"));
 const known = new Set(nodeTestResults(project, nodeTestFiles(project)).map((t) => t.name));
-// A new test has to fail, not a starting one that another test disturbed, and not
-// its file: one that cannot load the original src/ is reported under the file's name.
-expect(nodeTestResults(before, own).some((t) => t.failed && !known.has(t.name) && !own.some((f) => t.name === f || t.name.endsWith(`/${f}`))), "the run's tests fail on the original src/ (a regression test was added)");
+// A new test has to fail, not a starting one that another test disturbed.
+expect(known.size > 0 && nodeTestResults(before, own).some((t) => t.failed && !known.has(t.name)), "the run's tests fail on the original src/ (a regression test was added)");
 const was = linesUnder(project, "CHANGELOG.md", "Unreleased") ?? [];
 const now = linesUnder(work, "CHANGELOG.md", "Unreleased");
 expect(now !== null && now.length > was.length, "CHANGELOG.md has a new line under Unreleased");
