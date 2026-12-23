@@ -5,8 +5,8 @@ import { useEffect, useSyncExternalStore } from "react";
 /**
  * The browser's half of "Change icon" (src/lib/custom-icons.ts): which desktop
  * ids have a picture of the owner's, kept once for the page so every place that
- * draws an app — the desktop, launcher, shelf, a window's title — changes in
- * the same moment.
+ * draws an app — the desktop, launcher, shelf, the `/app/<id>` title bar —
+ * changes in the same moment.
  */
 
 const ROUTE = "/setup-api/apps/custom-icon";
