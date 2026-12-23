@@ -359,6 +359,8 @@ interface TurnPayload {
   reasoning?: string;
   toolCalls?: readonly unknown[];
   sessionId?: string;
+  /** The timestamp this answer has in the transcript, by which the page can name it. */
+  answeredAt?: number;
   /**
    * Set on the answer to a typed `/new` or `/reset`: the conversation has no
    * session any more, and the next turn opens one. A caller that threads
@@ -641,10 +643,11 @@ async function settleTurn(
   // transcript is byte-identical to the live one instead of showing a MEDIA:
   // directive as text.
   const reply = splitAssistantMedia(answer);
+  const answeredAt = Date.now();
   await appendTranscript({
     role: "assistant",
     text: reply.text,
-    timestamp: Date.now(),
+    timestamp: answeredAt,
     ...(reply.images.length ? { media: reply.images } : {}),
     ...(reply.audio.length ? { audio: reply.audio } : {}),
     // A document the reply named (a tool's .docx): its download card survives a refresh.
@@ -679,6 +682,7 @@ async function settleTurn(
   return {
     text: answer,
     harness: "hermes",
+    answeredAt,
     ...(settledReasoning ? { reasoning: settledReasoning } : {}),
     ...(toolCalls?.length ? { toolCalls } : {}),
     ...(threaded ? { sessionId: threaded } : {}),

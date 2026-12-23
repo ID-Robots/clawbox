@@ -672,6 +672,7 @@ export class HermesAdapter implements HarnessAdapter {
       // the whole reason the record exists.
       ...(typeof data.model === "string" && data.model ? { model: data.model } : {}),
       ...(typeof data.provider === "string" && data.provider ? { provider: data.provider } : {}),
+      ...(typeof data.answeredAt === "number" ? { answeredAt: data.answeredAt } : {}),
     };
   }
 

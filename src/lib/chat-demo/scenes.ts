@@ -4,6 +4,7 @@ import { openChatWithDraft } from "./hand-offs";
 import { demoBrowser, demoId, type DemoBox, type DemoTurn } from "./backend";
 import type { DemoScene, Director } from "./director";
 import { DEMO_MEDIA, demoPicturePng } from "./media";
+import { BACKUP, FREE_REPLIES, LAUNCH, LAUNCH_BG, NOTE, PRINTER, TABLE, THANKS, TODAY, TOOLS_APP, TOOLS_APP_BG, VENUE, offered, pageFor, type ReplyBook, type ReplyPage } from "./reply-books";
 
 /**
  * Every event the chat can show, as a scene. The ids are the ones EVENTS.md
@@ -92,6 +93,25 @@ const failing = (question: string, fail: (stage: Director, turn: DemoTurn) => Pr
 ];
 
 const POPUP_ONLY: DemoScene["surfaces"] = ["popup", "phone"];
+
+/** The answer of one page of a book, then the replies it leads to. */
+async function turnPage(s: Director, turn: DemoTurn, book: ReplyBook, page: ReplyPage): Promise<void> {
+  turn.status("Thinking…");
+  await s.sleep(500);
+  for (const [name, detail] of page.tools ?? []) await s.tool(turn, name, detail, 700);
+  if (page.builds) { s.box.runs = [run({ id: demoId("run"), projectId: "tool-shelf", task: page.builds.task, startedAt: Date.now(), todos: page.builds.steps.map((content, i) => ({ content, status: i ? "pending" : "in_progress", activeForm: content })), progress: ["Read src/app/page.tsx"], tokensUsed: 21_400 })]; s.box.ringRuns(); }
+  await s.answer(turn, say(page.reply, { think: 200, suggest: offered(book, page.next), ...(page.tools ? { toolCalls: page.tools.map(([name, detail]) => ({ name, ...(detail ? { detail } : {}), status: "ok" as const })) } : {}) }));
+  await s.sleep(500);
+}
+/** The owner types a page's message. */
+const opens = async (s: Director, book: ReplyBook, id = "start") => turnPage(s, await s.ask(book[id].send), book, book[id]);
+/** The owner presses a bubble; whoever pressed first, the answer is to what was sent. */
+async function presses(s: Director, book: ReplyBook, index: number): Promise<void> {
+  const turn = await s.choose(index);
+  const page = pageFor(book, turn.text);
+  await (page ? turnPage(s, turn, book, page) : improvise(s, turn));
+}
+const READING = 1700;
 
 export const SCENES: { group: string; scenes: DemoScene[] }[] = [
   {
@@ -422,6 +442,79 @@ export const SCENES: { group: string; scenes: DemoScene[] }[] = [
       { id: "pickers", title: "Desktop: model and effort", note: "The pickers under the text, with what each choice means.", events: ["pickers"], surfaces: ["popup"], prepare: (box) => { withPast(box); box.model = { ...box.model, activeOptionId: "anthropic", activeModel: "anthropic/claude-sonnet-5-5", activeLabel: "Anthropic Claude" }; box.hermesModels = { ...box.hermesModels, provider: "anthropic", current: "claude-sonnet-5-5" }; }, steps: [{ label: "The model list", run: async (s) => { await s.composer(); await s.sleep(700); await s.press(".chat-header-pills .header-dropdown-trigger", 1); await s.sleep(900); } }] },
     ],
   },
+  {
+    group: "Suggestions",
+    scenes: [
+      ...([["suggest-marketing", "Planning a launch post", LAUNCH, undefined], ["suggest-marketing-bg", "The same, in Bulgarian", LAUNCH_BG, "bg"]] as const).map(([id, title, book, locale]): DemoScene => ({
+        id, title, book, locale, note: "Under each finished answer, what the owner may well say next. The bubbles change with the conversation; a press says it at once.", events: ["reply-suggestions", "reply-chosen"],
+        steps: [
+          { label: "The owner plans a launch", run: async (s) => { await opens(s, book); await s.shot("first"); await s.sleep(READING); } },
+          { label: "One press: the Friday post", run: async (s) => { await presses(s, book, 0); await s.shot("second"); await s.sleep(READING); } },
+          { label: "One press: the newsletter. The next one is yours", run: async (s) => { await presses(s, book, 1); } },
+        ],
+      })),
+      ...([["suggest-build", "Building a small app", TOOLS_APP, undefined], ["suggest-build-bg", "The same, in Bulgarian", TOOLS_APP_BG, "bg"]] as const).map(([id, title, book, locale]): DemoScene => ({
+        id, title, book, locale, note: "The bubbles help to finish the plan first, then to start the build, then with what comes after it.", events: ["reply-suggestions", "reply-chosen"],
+        steps: [
+          { label: "The owner describes an app", run: async (s) => { await opens(s, book); await s.shot("first"); await s.sleep(READING); } },
+          { label: "One press adds to the plan", run: async (s) => { await presses(s, book, 1); await s.shot("second"); await s.sleep(READING); } },
+          { label: "One press starts the build. The next one is yours", run: async (s) => { await presses(s, book, 0); } },
+        ],
+      })),
+      {
+        id: "suggest-question", title: "The answer asks something", book: TABLE, note: "When the assistant ends with a question, the bubbles are its ready answers.", events: ["reply-answers"],
+        steps: [
+          { label: "Which table?", run: async (s) => { await opens(s, TABLE); await s.shot("which"); await s.sleep(READING); } },
+          { label: "The owner takes 20:00. The next answer is yours", run: async (s) => { await presses(s, TABLE, 1); } },
+        ],
+      },
+      {
+        id: "suggest-everyday", title: "An ordinary day", book: TODAY, note: "Each bubble picks up one thing the answer mentioned.", events: ["reply-suggestions"],
+        steps: [
+          { label: "What is on today?", run: async (s) => { await opens(s, TODAY); await s.shot("today"); await s.sleep(READING); } },
+          { label: "The owner asks about the present", run: async (s) => { await presses(s, TODAY, 0); } },
+        ],
+      },
+      {
+        id: "suggest-edit", title: "Changing one before it goes", book: NOTE, note: "The pencil puts the whole message in the composer. The other bubbles step aside while there is text in it.", events: ["reply-edit"],
+        steps: [
+          { label: "A note for the neighbours", run: async (s) => { await opens(s, NOTE); await s.sleep(READING); } },
+          { label: "The pencil on “Say when it ends”", run: async (s) => { await s.press('[data-testid="chat-reply-edit"]', 0); await s.sleep(900); await s.shot("in-composer"); } },
+          { label: "The owner changes the hour and sends", run: async (s) => { const turn = await s.ask("Say that it ends by 13:00, we only have two shelves."); await turnPage(s, turn, NOTE, { ...NOTE.ends, reply: "> Dear neighbours,\n>\n> on Thursday we are putting up two shelves and there will be some drilling between 10:00 and 13:00. After that it is quiet again.\n>\n> Thank you for your patience." }); } },
+        ],
+      },
+      {
+        id: "suggest-long", title: "Long ones, then a single one", book: PRINTER, note: "A long bubble wraps and stays readable. One good reply is enough: the place is never filled up.", events: ["reply-suggestions"], surfaces: ["phone"],
+        steps: [
+          { label: "Three long replies", run: async (s) => { await opens(s, PRINTER); await s.shot("long"); await s.sleep(READING); } },
+          { label: "The owner picks the first; one reply is left", run: async (s) => { await presses(s, PRINTER, 0); } },
+        ],
+      },
+      {
+        id: "suggest-none", title: "Nothing to suggest", book: THANKS, note: "After a thank-you there is nothing useful to offer, so nothing is.", events: ["reply-none"],
+        steps: [
+          { label: "An answer with two replies", run: async (s) => { await opens(s, THANKS); await s.shot("two"); await s.sleep(READING); } },
+          { label: "The owner says thank you", run: async (s) => { await opens(s, THANKS, "thanks"); } },
+        ],
+      },
+      {
+        id: "suggest-approval", title: "They step aside for an approval", book: BACKUP, note: "While something waits for a yes or a no, nothing else is offered. The bubbles come back once it is answered.", events: ["reply-aside"], harness: "openclaw", surfaces: POPUP_ONLY,
+        steps: [
+          { label: "An answer with three replies", run: async (s) => { await opens(s, BACKUP); await s.shot("before"); await s.sleep(READING); } },
+          { label: "Meanwhile the nightly clean-up asks for permission", run: async (s) => { s.box.raiseApproval({ kind: "exec", commandText: "journalctl --vacuum-time=14d", host: "this box" }); await s.sleep(1500); await s.shot("aside"); } },
+          { label: "The owner allows it, and the bubbles are back", run: async (s) => { await s.press('[data-testid="chat-approval-decision"][data-decision="allow-once"]'); await s.real(900); } },
+        ],
+      },
+      {
+        id: "suggest-draft", title: "They wait for an e-mail draft", book: VENUE, note: "The draft is the decision here. What comes after it is offered once the mail has gone.", events: ["reply-aside"],
+        prepare: (box) => { box.drafts.set("Rooms1", { state: "open", draft: { id: "Rooms1", from: "owner@studio.example", to: ["mara@northlight.example"], cc: [], bcc: [], subject: "Holding both rooms until Friday", body: "Hi Mara,\n\ncould you hold both the river room and the loft until Friday at 18:00? We will know the number of guests by then.\n\nKind regards", bodyTruncated: false, attachments: [] } }); },
+        steps: [
+          { label: "The draft waits, nothing else is offered", run: async (s) => { await opens(s, VENUE); await s.find('[data-testid="chat-email-draft-send"]'); await s.sleep(1200); await s.shot("draft"); } },
+          { label: "The owner sends it", run: async (s) => { await s.press('[data-testid="chat-email-draft-send"]'); await s.real(1300); } },
+        ],
+      },
+    ],
+  },
 ];
 
 export const ALL_SCENES: DemoScene[] = SCENES.flatMap((group) => group.scenes);
@@ -500,10 +593,12 @@ const IMPROVISED: { when: RegExp; reply: string; tools?: [string, string?][] }[]
 
 /** Whatever is typed once a scene is over gets one of these, streamed as a real one is. */
 export async function improvise(stage: Director, turn: DemoTurn): Promise<void> {
+  const page = pageFor(stage.scene.book, turn.text);
+  if (stage.scene.book && page) return turnPage(stage, turn, stage.scene.book, page);
   const found = IMPROVISED.find((entry) => entry.when.test(turn.text));
   const text = found?.reply ?? "This is the demo, so I am answering from a script: no model, account or network is behind me.\n\nAsk for a **table**, a **story**, the **plants**, the **backup** or a **command**, and you will see how each one looks. Everything else gets this answer.";
   turn.status("Thinking…");
   await stage.sleep(500);
   for (const [name, detail] of found?.tools ?? []) await stage.tool(turn, name, detail, 900);
-  await stage.answer(turn, { text, think: 300, ...(found?.tools ? { toolCalls: found.tools.map(([name, detail]) => ({ name, ...(detail ? { detail } : {}), status: "ok" as const })) } : {}) });
+  await stage.answer(turn, { text, think: 300, ...(stage.scene.book ? { suggest: FREE_REPLIES.filter((reply) => reply.send !== turn.text.trim()) } : {}), ...(found?.tools ? { toolCalls: found.tools.map(([name, detail]) => ({ name, ...(detail ? { detail } : {}), status: "ok" as const })) } : {}) });
 }

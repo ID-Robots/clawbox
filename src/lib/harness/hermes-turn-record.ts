@@ -54,6 +54,8 @@
 // not lose the reply.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isClawboxAiUrl } from "@/lib/agent-spend";
+import { CLAWBOX_AI_PROXY_URLS, clawboxAiProxyUrl } from "@/lib/clawbox-ai-models";
 import path from "../runtime-path";
 
 /** One tool the agent invoked during a turn. */
@@ -565,5 +567,28 @@ export async function readHermesBillingProvider(
       .prepare(`SELECT ${USAGE_COLUMNS} FROM session_model_usage WHERE session_id = ? AND model = ?`)
       .all(sessionId, model) as UsageRow[];
     return pickBillingProvider(rows, before);
+  });
+}
+
+/**
+ * Whether ClawBox AI, and nothing else, served `model` in this session, with a
+ * call made since `sinceMs` (the owner's question) among its rows.
+ *
+ * By the ADDRESS that was billed, because the name does not say it: Hermes
+ * files a chat on ClawBox AI under the kind `custom`, the word it also uses for
+ * the owner's own endpoint. The rows add up a whole session, so an older one on
+ * another address makes it "no", and so does a turn that left no row of its own.
+ * Rows with a `task` are Hermes' helpers (a title), not the answer.
+ */
+export async function hermesServedByClawboxAi(sessionId: string, model: string, sinceMs: number): Promise<boolean> {
+  if (!sessionId || !model) return false;
+  return withStateDb("the agent's billing record", false, (db) => {
+    const rows = db
+      .prepare("SELECT billing_base_url, last_seen FROM session_model_usage WHERE session_id = ? AND model = ? AND task = ''")
+      .all(sessionId, model) as Array<{ billing_base_url?: string | null; last_seen?: unknown }>;
+    const ours = [clawboxAiProxyUrl(), ...CLAWBOX_AI_PROXY_URLS];
+    // `last_seen` is in epoch seconds.
+    return rows.some((row) => Number(row.last_seen) * 1000 >= sinceMs)
+      && rows.every((row) => isClawboxAiUrl(row.billing_base_url, ours));
   });
 }

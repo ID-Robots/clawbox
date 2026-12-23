@@ -70,6 +70,8 @@ function parseFrame(raw: unknown): RpcFrame | null {
 export interface DashboardRpcOptions {
   /** Bound on the whole call. Defaults to DEFAULT_TIMEOUT_MS. */
   readonly timeoutMs?: number;
+  /** Stop waiting (null) when it aborts. */
+  readonly signal?: AbortSignal;
 }
 
 /**
@@ -93,7 +95,7 @@ export async function dashboardRpc(
   // enabled. Nothing weaker tests all three, and on an edition with no
   // dashboard it is the call that fails first and cheapest.
   const ticket = await dashboardWsTicket().catch(() => null);
-  if (!ticket) return null;
+  if (!ticket || opts.signal?.aborted) return null;
 
   let socket: WebSocket;
   try {
@@ -111,8 +113,11 @@ export async function dashboardRpc(
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        opts.signal?.removeEventListener("abort", onAbort);
         resolve(value);
       };
+      const onAbort = () => finish(null);
+      opts.signal?.addEventListener("abort", onAbort, { once: true });
       // The one deadline that covers everything after the ticket: a handshake
       // that never completes, a reply that never arrives, and the gap between.
       const timer = setTimeout(() => finish(null), Math.max(1, deadline - Date.now()));

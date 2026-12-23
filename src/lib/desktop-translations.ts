@@ -303,6 +303,8 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "chat.suggest.mail": "Summarise my unread email",
     "chat.suggest.app": "Build me a small app",
     "chat.suggest.health": "Is this box healthy?",
+    "chat.reply.label": "Suggested replies",
+    "chat.reply.edit": "Edit before sending",
     "chat.theme.label": "Chat appearance",
     "chat.theme.dark": "Dark",
     "chat.theme.light": "Light",

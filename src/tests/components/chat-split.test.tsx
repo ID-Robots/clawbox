@@ -400,6 +400,28 @@ describe("two chats in the docked panel", () => {
       expect(within(mainRoot()).getByTitle(/stop/i)).toBeTruthy();
     });
 
+    it("suggested replies come under the answer of the half that got it, and are sent there", async () => {
+      putSplit(SINTRA, "below");
+      const ask = vi.fn(async () => [{ label: "Add a day", send: "Add a second day, please." }]);
+      mount({ replySuggestions: { ask } });
+      await screen.findByText(SINTRA_TEXT);
+      await waitFor(() => expect(popups().every((root) => !composer(root).disabled)).toBe(true));
+
+      fireEvent.change(composer(paneRoot()!), { target: { value: "Is one day enough?" } });
+      fireEvent.keyDown(composer(paneRoot()!), { key: "Enter", code: "Enter" });
+      await waitFor(() => expect(sentTo("chat.send", SINTRA)).toHaveLength(1));
+      const runId = params(sentTo("chat.send", SINTRA)[0]).idempotencyKey as string;
+      act(() => {
+        for (const ws of sockets) ws.emit({ type: "event", event: "chat", payload: { runId, sessionKey: SINTRA, state: "final", message: assistantMessage("Two days are better", 900) } });
+      });
+      fireEvent.click(await within(paneRoot()!).findByTestId("chat-reply-send"));
+      expect(ask).toHaveBeenCalledTimes(1);
+      expect(within(mainRoot()).queryByTestId("chat-reply-send")).toBeNull();
+      await waitFor(() => expect(sentTo("chat.send", SINTRA)).toHaveLength(2));
+      expect(params(sentTo("chat.send", SINTRA)[1]).message).toContain("Add a second day, please.");
+      expect(sentTo("chat.send", MAIN)).toHaveLength(0);
+    });
+
     it("a hand-off from another app is the main chat's alone: sent once, in its own conversation", async () => {
       putSplit(LISBON, "above");
       mount();

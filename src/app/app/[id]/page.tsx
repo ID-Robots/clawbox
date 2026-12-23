@@ -9,6 +9,7 @@ import { resolveHarnessProbe } from "@/lib/harness-probe";
 import { mayUseOwnerApis, useSettledSessionUser } from "@/lib/use-session-user";
 import { useFollowSessionSwitch } from "@/lib/session-switch";
 import { useSessionExpiryGuard } from "@/hooks/useSessionExpiryGuard";
+import { useBoxReplySuggestions } from "@/lib/box-reply-suggestions";
 import { customWallpaperId, customWallpaperIndex, wallpaperIdAfterDelete } from "@/lib/custom-wallpapers";
 import { isShowableCustomWallpaper, readWallpaperFile, useUndecodableImage } from "@/lib/wallpaper-image";
 import {
@@ -415,6 +416,7 @@ export default function StandaloneAppPage() {
   // The chat is the signed-in person's own (src/lib/chat-scope.ts): drawn
   // once /users/me has said whose.
   const chatUserState = useSettledSessionUser();
+  const replySuggestions = useBoxReplySuggestions(id === "clawbox" && chatUserState !== undefined);
 
   useEffect(() => {
     const probe = new AbortController();
@@ -597,7 +599,7 @@ export default function StandaloneAppPage() {
       case "clawbox":
         return chatUserState === undefined
           ? loading
-          : <ChatApp chatUser={chatUserState && !chatUserState.isOwner ? chatUserState.username : null} onPhoneChromeHiddenChange={setChatChromeHidden} />;
+          : <ChatApp chatUser={chatUserState && !chatUserState.isOwner ? chatUserState.username : null} onPhoneChromeHiddenChange={setChatChromeHidden} replySuggestions={replySuggestions} />;
       case "clawkeep":
         return <ClawKeepApp />;
       case "system_update":

@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import { readReplySuggestions } from "@/lib/chat-reply-suggestions";
+import { FREE_REPLIES, offered, pageFor } from "@/lib/chat-demo/reply-books";
 import { fireEvent, render, screen, waitFor } from "@/tests/helpers/test-utils";
 import ChatDemo from "@/components/chat-demo/ChatDemo";
-import type { Director } from "@/lib/chat-demo/director";
+import { DemoBox } from "@/lib/chat-demo/backend";
+import { Director } from "@/lib/chat-demo/director";
 import { ALL_SCENES, sceneById, sceneFits } from "@/lib/chat-demo/scenes";
 
 /** Every event the chat can show (docs/design/chat.md, "Every event"). A new one gets a scene, and a line here. */
@@ -13,6 +16,7 @@ const EVENTS = [
   "model-switch", "notice-success", "model-kept", "model-refused", "model-moved", "effort", "effort-unavailable", "trial-preparing", "fallback", "model-unavailable", "account-swap", "notice-info", "notice-actions", "usage-limit", "user-limit", "error", "retry", "sign-in-failure", "local-banner", "local-lean", "local-loading", "local-long-chat", "compaction",
   "connecting", "gateway-starting", "transcript-loading", "dropped", "held-message", "missed-end", "reconnecting", "restart", "connection-failed", "undelivered", "session-expired", "restore", "restore-failed",
   "tab-new", "tab-busy", "tab-unread", "tab-close", "other-device", "hand-off", "phone-model-sheet", "phone-plus-sheet", "pickers",
+  "reply-suggestions", "reply-chosen", "reply-answers", "reply-edit", "reply-none", "reply-aside",
 ];
 
 describe("the chat demo's scenes", () => {
@@ -30,12 +34,39 @@ describe("the chat demo's scenes", () => {
     }
   });
 
+  it("answers every reply it offers, with replies the chat would show as they are", () => {
+    const books = ALL_SCENES.flatMap((scene) => (scene.book ? [{ id: scene.id, book: scene.book }] : []));
+    expect(books.length).toBeGreaterThanOrEqual(9);
+    for (const { id, book } of books) {
+      for (const [name, page] of Object.entries(book)) {
+        const list = offered(book, page.next);
+        expect(readReplySuggestions(list), `${id}/${name}`).toEqual(list);
+        for (const reply of list) expect(pageFor(book, reply.send), `${id}/${name}: ${reply.send}`).toBeDefined();
+        if (id !== "suggest-long") for (const reply of list) expect(reply.label.length, reply.label).toBeLessThanOrEqual(40);
+      }
+    }
+    expect(readReplySuggestions(FREE_REPLIES)).toEqual(FREE_REPLIES);
+  });
+
   it("knows where a scene can be shown", () => {
     expect(sceneFits(sceneById("approval"), { harness: "openclaw", surface: "popup" })).toBe(true);
     expect(sceneFits(sceneById("approval"), { harness: "hermes", surface: "popup" })).toBe(false);
     expect(sceneFits(sceneById("approval"), { harness: "openclaw", surface: "page" })).toBe(false);
     expect(sceneById("no such scene").id).toBe("empty");
   });
+});
+
+it("ends a scene whose next reply was never offered, and answers what is typed after it", async () => {
+  vi.useFakeTimers();
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const said = vi.fn();
+    const scene = { ...sceneById("empty"), steps: [{ label: "press", run: async (s: Director) => { await s.choose(0); } }] };
+    const played = new Director(new DemoBox("openclaw"), scene, (_at, _label, state) => said(state), async () => {}).play();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(said).toHaveBeenLastCalledWith("done");
+    await played;
+  } finally { logged.mockRestore(); vi.useRealTimers(); }
 });
 
 describe("a question scene", () => {

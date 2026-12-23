@@ -114,6 +114,11 @@ export function rosterWorkspace(config: unknown, agentId: string): string | unde
   return typeof workspace === "string" && workspace.trim() ? workspace.trim() : undefined;
 }
 
+/** The `model` that `agentId`'s own roster entry names, as written: the core reads it before `agents.defaults.model`. */
+export function rosterModel(config: unknown, agentId: string): unknown {
+  return readRoster(config)?.find((agent) => agent.id === agentId)?.entry.model;
+}
+
 /** The default agent a parsed openclaw.json names; see the module comment for the order. */
 export function resolveDefaultAgentId(config: unknown): string {
   const roster = readRoster(config);

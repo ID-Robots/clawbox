@@ -121,6 +121,9 @@ import { CHAT_TABS_ROUTE, chatOriginKey, conversationToFollow, isChatTabKey, nex
 import { HarnessError, type HarnessStatus, type TurnEvent, type TurnResult, type HarnessAdapter } from '@/lib/harness/transport'
 import { splitMediaDirectives, mediaUrl, isImageMedia, boundedAudio } from '@/lib/chat-media'
 import { ChatMessageRow, NO_AUDIO_NOTES, StreamingReplyBubble } from '@/components/ChatMessageRow'
+import { ChatNextReplies } from '@/components/ChatReplySuggestions'
+import { useReplySuggestions, type FinishedTurn, type ReplySuggestion, type ReplySuggestionSource } from '@/lib/chat-reply-suggestions'
+import { useDraftWaiting } from '@/lib/chat-email-draft'
 import { samePlainData } from '@/lib/same-plain-data'
 import { RecordingClock, SpeakingReplyLabel, TurnClock } from '@/components/ChatStatusClocks'
 import { ChatMark, ChatConnectingState, ChatEmptyState, ChatErrorState, ChatErrorStrip, ChatReadingState, ChatRestoreRunsChip, ChatStatusLine, ChatThemeButton } from '@/components/ChatStates'
@@ -362,6 +365,8 @@ interface ChatPopupProps {
   orgMember?: boolean
   /** Whether this person's desktop has a Terminal: without one, command cards offer Copy alone. */
   terminal?: boolean
+  /** Where suggested replies come from (chat-reply-suggestions.ts). None: the chat offers none. */
+  replySuggestions?: ReplySuggestionSource
   onOpenFull?: () => void
   onOpenSettingsSection?: (section: 'ai' | 'localAi') => void
   onThinkingChange?: (thinking: boolean) => void
@@ -1130,7 +1135,7 @@ function mainStripAt(x: number, y: number): HTMLElement | null {
   return null
 }
 
-function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone: onTabGoneProp, windowedSessions, paneBox, onBackToMain, openTab }: ChatPopupProps) {
+function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, terminal = true, replySuggestions, onOpenFull, onOpenSettingsSection, onThinkingChange, onPanelModeChange, initialPanelWidth, dockSide = 'right', onDockSideChange, rightInset = 0, leftInset = 0, floatingZIndex, onFocus, mascotX, mobile = false, tabletPanelWidth, trayMode = false, windowSession, windowTitle, windowAt, onOpenInWindow, onTabGone: onTabGoneProp, windowedSessions, paneBox, onBackToMain, openTab }: ChatPopupProps) {
   const { t, locale } = useT()
   // A tab opened in a window of its own (see `windowSession`). Fixed for the
   // popup's life: the desktop mounts one popup per window.
@@ -1351,6 +1356,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // frame of a run it sends only the characters added (lib/chat-stream-message).
   const liveStreamRef = useRef(createChatStreamCursor())
   const [sending, setSending] = useState(false)
+  const [finishedTurn, setFinishedTurn] = useState<FinishedTurn | null>(null)
   // Queued while a run is in flight; drained one at a time on `final`.
   const [queuedSends, setQueuedSends] = useState<QueuedSend[]>([])
   // Synchronous mirrors of `sending` and the queue. A send handler can run in
@@ -2566,7 +2572,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     if (!main) return null
     if (!binding && statusRef.current !== 'connected') return null
     followPendingRef.current = false
-    if (!binding && sendingRef.current) return null
+    // Nor while a message typed here waits for the gateway: it would be sent wherever the chat had moved to.
+    if ((!binding && sendingRef.current) || pendingSendsRef.current.length > 0) return null
     const owns = (key: string) => adapterRef.current?.ownsSessionKey(key) ?? false
     const listed = (key: string) => tabsRef.current.some(tb => tb.key === key) || boxListedRef.current.some(tb => tb.key === key)
     const { follow, seenAt } = conversationToFollow({
@@ -2670,6 +2677,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // for that conversation.
     const shown = activeTabKeyRef.current
     const shownGone = shown !== null && gone.includes(shown)
+    if (shownGone) pendingSendsRef.current = []
     const follow = pickFollowTarget(shownGone ? mainSessionKeyRef.current : sessionKeyRef.current)
     if (follow !== null) void switchSessionRef.current(follow, { auto: true })
     else if (shownGone) void switchSessionRef.current(mainSessionKeyRef.current, { auto: true })
@@ -2855,6 +2863,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // Sends queued while the WS handshake hasn't completed yet. Drained by
   // a useEffect when status flips to 'connected' so the user can type and
   // hit Enter before the gateway is ready without seeing a hard error.
+  // All of them are the tab on screen's: no other can be opened while the
+  // gateway is away. A tab that goes takes its own with it, or they would be
+  // sent into the conversation shown next.
   const pendingSendsRef = useRef<Array<{
     text: string
     attachments: ChatAttachment[]
@@ -4041,6 +4052,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             clearToolCalls()
             runIdRef.current = null
             sendingRef.current = false; setSending(false)
+            if (!isAckOnly && !isInterSessionEnvelope(raw, msg)) setFinishedTurn({ sessionKey: sk, answerId: typeof payload.runId === 'string' ? payload.runId : '' })
             // The turn is over on this harness too, so mail it queued is now
             // waiting and gets its one card.
             void settleEmailDraftsRef.current()
@@ -5168,6 +5180,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // owner's conversation back on disk and the picture billed against a
     // conversation that no longer exists.
     drawingRef.current.get(key)?.abort()
+    if (key === activeTabKeyRef.current) pendingSendsRef.current = []
     // Likewise a send of THIS tab still waiting for a starting gateway: it
     // must not reach the conversation this close is about to delete.
     startingWaitsRef.current.get(key)?.abort()
@@ -7349,6 +7362,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // where the batch card appears.
     void settleEmailDrafts()
     runIdRef.current = null
+    if (result.text && !isSentinel(result.text)) setFinishedTurn({ sessionKey: keyAtSend, answerId: String(result.answeredAt ?? '') })
   }, [adapter, applyToolEvent, nudgeCodingAgent, refreshCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel, caps, loadHistory, endedRunNote])
   useEffect(() => { dispatchTurnRef.current = dispatchTurn }, [dispatchTurn])
 
@@ -8714,6 +8728,37 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     e.stopPropagation()
   }, [])
 
+  // Suggested replies under the newest answer. A decision that waits, a
+  // failure, a picture on its way or words in the composer put them aside.
+  const draftWaiting = useDraftWaiting(replySuggestions && messages)
+  const replies = useReplySuggestions({
+    source: replySuggestions,
+    chat: activeTabKey ?? mainSessionKey,
+    sessionKey: sessionKeyRef,
+    messages,
+    finished: finishedTurn,
+    open: isOpen,
+    busy: sending || !!streaming || queuedSends.length > 0,
+    aside: isBootstrappingHistory || status === 'error' || reloadingSkill || restoreState !== null
+      || clarifies.length > 0 || questions.some(card => card.status === 'pending' && card.expiresAtMs > questionNow) || approvals.some(card => card.status === 'pending' && card.expiresAtMs > approvalNow)
+      || emailBatches.some(card => card.status !== 'settled') || draftWaiting
+      || longChat.offer !== null || longChat.shorteningSince > 0 || generatingImage || drawing
+      || input.trim() !== '' || attachments.length > 0 || uploadTracker.uploads.length > 0 || voice.state !== 'idle',
+  })
+  const sendReply = (reply: ReplySuggestion, keyboard: boolean) => {
+    if (!replies.take()) return
+    stopSpokenReply()
+    enqueueRun(reply.send, { asked: true })
+    if (keyboard) inputRef.current?.focus()
+  }
+  const editReply = (reply: ReplySuggestion) => {
+    setInput(reply.send)
+    const el = inputRef.current
+    // In the press itself: a phone opens its keyboard for nothing else.
+    el?.focus()
+    requestAnimationFrame(() => el?.setSelectionRange(reply.send.length, reply.send.length))
+  }
+
   // ── The split's geometry and its second chat (TASK-3880) ──
   // Placed the way the docked panel is, from the same two edges, so the two
   // chats and the divider tile the panel exactly. Above this line because the
@@ -8841,6 +8886,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       chatUser={chatUser}
       orgMember={orgMember}
       terminal={terminal}
+      replySuggestions={replySuggestions}
       onOpenSettingsSection={onOpenSettingsSection}
       onFocus={onFocus}
       dockSide={dockSide}
@@ -10164,6 +10210,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             "Shorten this conversation first" the owner chose, which has no
             turn and keeps its own clock — and loading only while llama-server
             is not ready (src/lib/use-local-ai-long-chat.ts). */}
+        <ChatNextReplies enabled={!!replySuggestions && !reloadingSkill && messages.length > 0} suggestions={replies.suggestions} onSend={sendReply} onEdit={editReply}>
         {!reloadingSkill && (sending || isBootstrappingHistory || longChat.shorteningSince > 0) && (
           <ChatStatusLine
             testId="chat-turn-status"
@@ -10185,6 +10232,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
               )}
           </ChatStatusLine>
         )}
+        </ChatNextReplies>
 
         {/* A conversation too long for the local model, or one whose summary
             ran out of time: a new chat (one click, the waiting message goes
