@@ -34,6 +34,7 @@ vi.mock("@/lib/email-approval", () => ({ retireChatPrompt: vi.fn(async () => und
 // Handles taken AFTER vi.resetModules(), never from a static top-level import:
 // DATA_DIR is resolved at module load, so anything imported before the temp
 // root is set reads another test's queue.
+let GET: typeof import("@/app/setup-api/email/pending/route").GET;
 let POST: typeof import("@/app/setup-api/email/pending/route").POST;
 let store: typeof import("@/lib/email-pending");
 let outcomes: typeof import("@/lib/email-outcomes");
@@ -94,12 +95,37 @@ beforeEach(async () => {
   mockSend = vi.mocked(smtp.sendMail);
   mockSend.mockResolvedValue({ messageId: "sent@example.com" });
   vi.mocked((await import("@/lib/email-approval")).retireChatPrompt).mockResolvedValue(undefined);
-  POST = (await import("@/app/setup-api/email/pending/route")).POST;
+  ({ GET, POST } = await import("@/app/setup-api/email/pending/route"));
 });
 
 afterEach(() => {
   delete process.env.CLAWBOX_ROOT;
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe("the text an unconfirmed receipt keeps", () => {
+  it("goes to the owner's session only: another signed-in user gets the same receipts without it", async () => {
+    const { set } = await import("@/lib/config-store");
+    await set("clawbox_users", [{ username: "alice", sv: "a1b2c3d4e5f60718", createdAt: "" }]);
+    outcomes.recordOutcome({ id: "sent-1", to: ["person@example.com"], subject: "Sent" }, "sent");
+    outcomes.recordOutcome({ id: "lost-1", to: ["person@example.com"], subject: "Lost" }, "unconfirmed", { error: "No answer.", body: "The words the owner approved." });
+    queue("Still waiting");
+    const read = async (cookie: string) => {
+      const res = await GET(new Request("http://localhost/setup-api/email/pending", { headers: { cookie: `clawbox_session=${cookie}` } }));
+      expect(res.status).toBe(200);
+      return (await res.json()) as { pending: { subject: string }[]; outcomes: Record<string, unknown>[] };
+    };
+
+    const owner = await read(createSessionCookie(3600, SESSION_SECRET, 0));
+    expect(owner.outcomes).toEqual(outcomes.listOutcomes());
+    expect(owner.outcomes.find((o) => o.id === "lost-1")).toMatchObject({ body: "The words the owner approved." });
+
+    const alice = await read(createSessionCookie(3600, SESSION_SECRET, 0, { u: "alice", sv: "a1b2c3d4e5f60718" }));
+    expect(JSON.stringify(alice.outcomes)).not.toContain("The words the owner approved.");
+    expect(alice.outcomes).toEqual(owner.outcomes.map((o) => { const { body, ...receipt } = o; void body; return receipt; }));
+    // Who may list what waits is unchanged.
+    expect(alice.pending.map((d) => d.subject)).toEqual(["Still waiting"]);
+  });
 });
 
 describe("a send this box cannot vouch for", () => {

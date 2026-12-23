@@ -242,7 +242,7 @@ py3("Hermes — pre_gateway_dispatch and the button's callback handler", () => {
       {},
     );
     // The second factory is the Coding Agent's decision buttons (coding-decision-plugin-parity.test.ts).
-    expect(out).toEqual({ hooks: ["transform_llm_output", "pre_gateway_dispatch"], factories: 2, pattern: "^clawbox-update$" });
+    expect(out).toEqual({ hooks: ["transform_llm_output", "pre_gateway_dispatch", "pre_approval_request", "post_approval_response"], factories: 2, pattern: "^clawbox-update$" });
   });
 
   it("still loads on a Hermes that cannot take a Telegram handler", () => {
@@ -256,7 +256,7 @@ py3("Hermes — pre_gateway_dispatch and the button's callback handler", () => {
         "print(json.dumps(ctx.hooks))",
       ].join("\n"),
     );
-    expect(hooks).toEqual(["transform_llm_output", "pre_gateway_dispatch"]);
+    expect(hooks).toEqual(["transform_llm_output", "pre_gateway_dispatch", "pre_approval_request", "post_approval_response"]);
   });
 
   function tap(opts: { fail?: string; chatType?: string; data?: string } = {}) {
