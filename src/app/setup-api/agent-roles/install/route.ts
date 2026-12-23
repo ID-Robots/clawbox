@@ -73,7 +73,8 @@ export async function POST(req: Request) {
           // them (an uninstall's removal begins the same way), and one made anew has: a new install.
           if (marked && !record.removing) installedAt = record.installedAt;
         }
-        await installRoleOnHermes(role, needs, skills, undefined, record?.removing);
+        // Files of this role's may be gone from under the dashboard: never so for a profile refreshed in place.
+        await installRoleOnHermes(role, needs, skills, undefined, record !== undefined && (!marked || record.removing === true));
       }
       const agentId = roleAgentId(role.id);
       await recordRoleInstalled(role.id, { runtime, agentId, version: role.version, installedAt });

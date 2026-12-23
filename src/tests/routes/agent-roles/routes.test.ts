@@ -499,6 +499,14 @@ describe.skipIf(!fs.existsSync("/proc/self/fd"))("a Hermes Update and the dashbo
     expect(fs.existsSync(path.join(profile(), "SOUL.md"))).toBe(true);
   });
 
+  it("of a role whose profile was deleted from under it: restarts it first too, being removed until it does", async () => {
+    fs.rmSync(profile(), { recursive: true });
+    expect((await install({ id: "customer-support" })).status).toBe(503);
+    expect(bounceDashboard).toHaveBeenCalledTimes(1);
+    expect(record().removing).toBe(true);
+    expect(fs.existsSync(profile())).toBe(false);
+  });
+
   it("of a healthy role never restarts it, although it has the role's state.db open", async () => {
     expect((await install({ id: "customer-support" })).status).toBe(200);
     expect(bounceDashboard).not.toHaveBeenCalled();
