@@ -312,6 +312,16 @@ describe("retryWhileAgentStarting, a send refused by a gateway going down", () =
     expect(reconnected).toHaveBeenCalledTimes(5);
   });
 
+  it("does not repeat a command whose admission ended", async () => {
+    const reconnected = vi.fn(async () => {});
+    const refusal = gatewayFrameError({ code: "UNAVAILABLE", message: "Error: Chat admission ended or was cancelled; submit a new turn." });
+    const attempt = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValue("ok");
+    await expect(retryWhileAgentStarting(attempt, { reconnected, resendLost: false, sleep: async () => {} })).rejects.toBe(refusal);
+    expect(attempt).toHaveBeenCalledTimes(1);
+    const message = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValue("ok");
+    await expect(retryWhileAgentStarting(message, { reconnected, resendLost: true, sleep: async () => {} })).resolves.toBe("ok");
+  });
+
   it("does not repeat a command the gateway refused as restarting", async () => {
     const reconnected = vi.fn(async () => {});
     const refusal = draining();
