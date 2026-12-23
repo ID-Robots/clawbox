@@ -264,8 +264,10 @@ export function reportHermesExecApprovals(
 
   // An answer whose approval left Hermes' queue before the plugin took it was
   // answered elsewhere (Telegram, the dashboard) or ran out of time: nothing to do.
+  // Not from a full report, which may be cut (the plugin sends its oldest
+  // MAX_ROWS): then the plugin gets the answer and asks Hermes for that request.
   for (const [id, pending] of s.answers) {
-    if (pending.origin === origin && !pending.taken && !seen.has(id)) {
+    if (pending.origin === origin && !pending.taken && !seen.has(id) && rows.length < MAX_ROWS) {
       s.answers.delete(id);
       pending.finish(false);
     }

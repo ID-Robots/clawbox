@@ -200,6 +200,25 @@ describe("answerHermesExecApproval", () => {
     expect(reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] })).toEqual({ answers: [] });
   });
 
+  it("a full report without the row, which may be cut, hands the plugin the answer instead of calling it answered elsewhere", async () => {
+    reportHermesExecApprovals({ origin: GATEWAY, rows: [row()], results: [] });
+    const answering = answerHermesExecApproval(REQ, "approve");
+    await settle();
+    const others = Array.from({ length: 50 }, (_, i) => row({ id: `other${i}` }));
+    const handed = reportHermesExecApprovals({ origin: GATEWAY, rows: others, results: [] });
+    expect(handed?.answers).toEqual([{ id: REQ, choice: "once", attempt: ATTEMPT }]);
+    // Hermes' own resolve, keyed on the exact request, says what became of it.
+    reportHermesExecApprovals({ origin: GATEWAY, rows: others, results: carriedOut(handed) });
+    expect(await answering).toEqual({ ok: true, already: false });
+
+    // One row short of full, the list is whole: a missing row was answered elsewhere.
+    reportHermesExecApprovals({ origin: GATEWAY, rows: [row()], results: [] });
+    const later = answerHermesExecApproval(REQ, "approve");
+    await settle();
+    expect(reportHermesExecApprovals({ origin: GATEWAY, rows: others.slice(1), results: [] })?.answers).toEqual([]);
+    expect(await later).toEqual({ ok: true, already: true });
+  });
+
   it("a request Hermes' resolve no longer finds is already:true", async () => {
     reportHermesExecApprovals({ origin: GATEWAY, rows: [row()] });
     const answer = answerHermesExecApproval(REQ, "reject");
