@@ -220,6 +220,14 @@ describe("browser_open again", () => {
     expect(calls("screenshot").at(-1)?.sessionId).toBe("browser-1");
   });
 
+  it("inside a run, keeps the new page when a restarted server hands out the old page's id again", async () => {
+    const h = browserTools();
+    await h.call("browser_open", { url: "http://127.0.0.1:3000/login" });
+    apiPost.mockClear();
+    expect((await h.call("browser_open", { url: "http://127.0.0.1:3000/" })).isError).toBe(false);
+    expect(order()).toEqual(["launch", "screenshot browser-7"]);
+  });
+
   it("outside a run, still closes first: the shared headless browser would reuse that very page", async () => {
     delete process.env.CLAWBOX_RUN_DIR;
     delete process.env.CLAWBOX_RUN_ARTIFACTS_DIR;
