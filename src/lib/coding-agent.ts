@@ -13250,7 +13250,29 @@ function laterRunCarriedOn(run: CodingRun, entry: DecisionEntry): boolean {
     && r.startedAt >= entry.createdAt
     && !r.acceptanceOf && !r.reviewOf && !!r.sessionId
     && r.status !== "failed" && r.status !== "stopped"
-    && (r.resumedFrom === run.id || (!!r.worktree?.base && branches.includes(r.worktree.base))));
+    && (r.resumedFrom === run.id
+      || (!!r.worktree?.base && branches.includes(r.worktree.base) && r.worktree.project === projectDirectoryOf(run))));
+}
+
+/** A folder certainly not there: one that cannot be read, or whose parent is away too (a drive not mounted), says nothing. */
+function folderCertainlyGone(directory: string): boolean {
+  try {
+    fs.statSync(directory);
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT" && fs.existsSync(path.dirname(directory));
+  }
+}
+
+/**
+ * Whether a resume finds no folder to work in. A run's own copy that is gone is
+ * put back from its branch, or from its base when an empty branch was dropped
+ * (reopenWorktree, reopenRunFolders) — only its project gone too ends that.
+ */
+function runFolderGone(run: CodingRun): boolean {
+  const copies = run.multiFolder?.folders ?? (run.worktree ? [run.worktree] : null);
+  if (!copies) return folderCertainlyGone(run.directory);
+  return copies.some((c) => !fs.existsSync(c.path) && folderCertainlyGone(c.project));
 }
 
 /**
@@ -13268,7 +13290,7 @@ function decisionIsGone(entry: DecisionEntry): boolean {
   if ((entry.effect === "reviewLoop" || entry.effect === "resumeRun") && loadRuns().length > 0 && !loadRuns().some((r) => r.id === run.id)) return true;
   if (runInMotion(run)) return false;
   if (laterRunCarriedOn(run, entry)) return true;
-  const folderGone = !run.multiFolder && !fs.existsSync(run.directory) && (!run.worktree || run.worktree.branchRemoved === true);
+  const folderGone = runFolderGone(run);
   if (entry.effect === "reviewLoop") return run.pr?.phase === "merged" || reviewAnswerRefusal(run, run.id) !== null;
   if (entry.effect === "resumeRun") {
     if (entry.reason === "fixRoundsOut") return run.pr?.phase === "merged" || fixCapRefusal(run, run.id) !== null || folderGone;
@@ -13284,6 +13306,8 @@ function decisionIsGone(entry: DecisionEntry): boolean {
  * sweep below. Reads the box's own records only — no network. Never throws.
  */
 export async function closeStaleDecisions(): Promise<void> {
+  // A second server on the same data (serving only) leaves it to the main one, whose claims it cannot see.
+  if (process.env.CLAWBOX_SKIP_BOOT_JOBS === "1") return;
   try {
     const open = listDecisions({ status: "open", limit: 1_000 });
     if (!open.length) return;
@@ -13310,27 +13334,38 @@ let decisionSweepTimer: ReturnType<typeof setInterval> | null = null;
  */
 export async function checkDecisionPullRequests(): Promise<void> {
   let reads = 0;
+  const { loadBoard } = await import("@/lib/coding-team-board");
+  /** The pull request an entry waits on, as the record has it NOW — bound to its URL, never to what the folder's remote is today; null when it waits on none. */
+  const waitsOn = (e: DecisionEntry): { directory: string; number: number; repo: string } | null => {
+    let pr: { url: string | null } | null | undefined;
+    let directory: string;
+    if (e.teamId) {
+      const board = ["teamPrGreen", "teamPrLeftOpen", "teamCiRoundsOut"].includes(e.reason) ? loadBoard(e.teamId) : null;
+      if (!board) return null;
+      ({ pr, directory } = board);
+    } else {
+      const run = e.effect === "reviewLoop" || e.reason === "fixRoundsOut" ? loadRuns().find((r) => r.id === e.runId) : undefined;
+      if (!run || runInMotion(run)) return null;
+      pr = run.pr;
+      directory = projectDirectoryOf(run);
+    }
+    const at = /^https:\/\/([^/\s]+\/[^/\s]+\/[^/\s]+)\/pull\/(\d+)\/?$/.exec(pr?.url ?? "");
+    return at ? { directory, repo: at[1], number: Number(at[2]) } : null;
+  };
   // The longest unread first, so every one gets its turn however many wait.
   const lookedAt = (e: DecisionEntry) => decisionPrLooks.get(e.teamId ?? e.runId ?? "") ?? 0;
   for (const entry of listDecisions({ status: "open", limit: 1_000 }).sort((a, b) => lookedAt(a) - lookedAt(b))) {
     if (reads >= DECISION_PR_READS) return;
-    // A run's entry about its pull request, or a team's.
-    const teamPr = entry.teamId !== null && ["teamPrGreen", "teamPrLeftOpen", "teamCiRoundsOut"].includes(entry.reason);
-    if (!teamPr && (entry.teamId || !entry.runId || !(entry.effect === "reviewLoop" || entry.reason === "fixRoundsOut"))) continue;
-    const run = entry.runId && !teamPr ? loadRuns().find((r) => r.id === entry.runId) : undefined;
-    const board = teamPr ? (await import("@/lib/coding-team-board")).loadBoard(entry.teamId!) : null;
-    const owner = run ?? board;
-    const number = run ? run.review?.prNumber ?? run.pr?.number ?? null : board?.pr?.number ?? null;
-    const looked = run ? run.id : entry.teamId;
-    if (!owner || !looked || number === null || (run && runInMotion(run))) continue;
-    if (Date.now() - (decisionPrLooks.get(looked) ?? 0) < DECISION_PR_LOOK_MS) continue;
-    decisionPrLooks.set(looked, Date.now());
+    const pr = waitsOn(entry);
+    if (!pr || Date.now() - lookedAt(entry) < DECISION_PR_LOOK_MS) continue;
+    decisionPrLooks.set((entry.teamId ?? entry.runId)!, Date.now());
     reads += 1;
-    const snapshot = await readPullRequest(run ? projectDirectoryOf(run) : board!.directory, number);
+    const snapshot = await readPullRequest(pr.directory, pr.number, pr.repo);
     if ("error" in snapshot || (snapshot.state !== "MERGED" && snapshot.state !== "CLOSED")) continue;
-    supersedeUnactionable((e) => (run
-      ? e.runId === run.id && !e.teamId && (e.effect === "reviewLoop" || e.reason === "fixRoundsOut")
-      : e.teamId === entry.teamId && ["teamPrGreen", "teamPrLeftOpen", "teamCiRoundsOut"].includes(e.reason)));
+    supersedeUnactionable((e) => {
+      const now = e.teamId === entry.teamId && (!!e.teamId || e.runId === entry.runId) ? waitsOn(e) : null;
+      return now?.number === pr.number && now.repo === pr.repo;
+    });
   }
 }
 

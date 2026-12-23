@@ -500,7 +500,11 @@ export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss, ca
     if (!result.ok || !result.decision) { setFailed(result.ok ? "failed" : refusalOf(result.code)); return; }
     const decision = result.decision;
     if (decision.status === "open") { setFailed("outcome"); return; }
-    if (result.already && decision.closedReason === "superseded") { setFailed("notOpen"); return; }
+    if (result.already && decision.closedReason === "superseded") {
+      window.dispatchEvent(new CustomEvent("clawbox:toast", { detail: { message: t(REFUSAL_TEXT.notOpen) } }));
+      onAnswered(notice.decisionId);
+      return;
+    }
     const recorded = decision.answer ? decision.choices.find((c) => c.id === decision.answer!.choiceId) : undefined;
     if (recorded) {
       const label = decisionChoiceLabel(t, recorded);

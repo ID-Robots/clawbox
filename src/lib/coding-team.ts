@@ -1202,9 +1202,10 @@ function fixCapTask(board: TeamBoard): TeamBoard["tasks"][number] | undefined {
 export function teamDecisionGone(entry: DecisionEntry): boolean {
   const id = entry.teamId;
   if (!id || !TEAM_ID_RE.test(id)) return false;
+  if (live.has(id) || sweeping.has(id)) return false;
   if (boardFileGone(id)) return true;
   const board = loadBoard(id);
-  if (!board || live.has(id) || sweeping.has(id)) return false;
+  if (!board) return false;
   switch (entry.reason) {
     case "teamQuestion": {
       const run = entry.runId ? decisionRun(entry.runId) : undefined;

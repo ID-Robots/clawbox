@@ -977,6 +977,44 @@ describe("a run that gives up, and what then", () => {
       expect(store.listDecisions({ status: "closed" })).toHaveLength(2);
     });
 
+    it("unknown stays open: a folder on a drive that is not there right now (its parent is away too) is not a removed folder", async () => {
+      const { run, entry } = await cappedRun();
+      await editRuns((runs) => { runs.find((r) => r.id === run.id)!.directory = path.join(base, "drive-not-mounted", "site"); });
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id).status).toBe("open");
+      // The drive is back, without the folder: gone.
+      fs.mkdirSync(path.join(base, "drive-not-mounted"));
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    });
+
+    it("1a: a run's own copy that is gone can be put back, also when its empty branch was dropped — only its project gone too closes the entry", async () => {
+      const { run, entry } = await cappedRun();
+      const project = path.join(base, "forked-project");
+      fs.mkdirSync(project);
+      const copy = { path: path.join(project, "copy"), branch: "clawbox/x", base: "beta", project, removed: true, branchRemoved: true, result: null };
+      await editRuns((runs) => { Object.assign(runs.find((r) => r.id === run.id)!, { directory: copy.path, worktree: copy }); });
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id).status).toBe("open");
+      await editRuns((runs) => { Object.assign(runs.find((r) => r.id === run.id)!, { directory: base, worktree: null, multiFolder: { project: base, folders: [{ ...copy, name: "copy", commit: null, pr: null }] } }); });
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id).status).toBe("open");
+      fs.rmdirSync(project);
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    });
+
+    it("a second server on the same data (serving only) closes nothing", async () => {
+      const { entry } = await cappedRun();
+      fs.rmSync(projectDir, { recursive: true, force: true });
+      vi.stubEnv("CLAWBOX_SKIP_BOOT_JOBS", "1");
+      await lib.closeStaleDecisions();
+      vi.unstubAllEnvs();
+      expect(entryOf(entry.id).status).toBe("open");
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id).status).toBe("closed");
+    });
+
     it("1a: a run whose entry waits for words it can no longer hear closes it; a run that can still be told does not", async () => {
       const { run } = await cappedRun();
       const asked = store.openDecision(state.runQuestionDecision({ runId: run.id, projectId: null, text: "Which branch?" }))!;
@@ -989,7 +1027,7 @@ describe("a run that gives up, and what then", () => {
 
     it("1b: a pull request the record says is merged closes the entry without a network call; one merged by hand on GitHub closes it from the slow check", async () => {
       const { run, entry } = await cappedRun();
-      const pr = { phase: "blocked", number: 7, url: "https://example.test/pull/7", branch: "clawbox/x", base: "beta", checks: { total: 0, passed: 0, failed: 0, pending: 0 }, detail: null, startedAt: Date.now(), endedAt: Date.now(), reviewOk: true, foundBy: null };
+      const pr = { phase: "blocked", number: 7, url: "https://github.com/o/r/pull/7", branch: "clawbox/x", base: "beta", checks: { total: 0, passed: 0, failed: 0, pending: 0 }, detail: null, startedAt: Date.now(), endedAt: Date.now(), reviewOk: true, foundBy: null };
       await editRuns((runs) => { runs.find((r) => r.id === run.id)!.pr = pr; });
       // A request never asks GitHub; unreachable GitHub says nothing.
       await lib.closeStaleDecisions();
@@ -1010,12 +1048,25 @@ describe("a run that gives up, and what then", () => {
 
     it("1b: GitHub says merged or closed — the slow check closes the entry", async () => {
       const { run, entry } = await cappedRun();
-      const pr = { phase: "blocked", number: 7, url: "https://example.test/pull/7", branch: "clawbox/x", base: "beta", checks: { total: 0, passed: 0, failed: 0, pending: 0 }, detail: null, startedAt: Date.now(), endedAt: Date.now(), reviewOk: true, foundBy: null };
+      const pr = { phase: "blocked", number: 7, url: "https://github.com/o/r/pull/7", branch: "clawbox/x", base: "beta", checks: { total: 0, passed: 0, failed: 0, pending: 0 }, detail: null, startedAt: Date.now(), endedAt: Date.now(), reviewOk: true, foundBy: null };
       await editRuns((runs) => { runs.find((r) => r.id === run.id)!.pr = pr; });
       noteGithub();
       await lib.checkDecisionPullRequests();
-      expect(github.readPullRequest).toHaveBeenCalledTimes(1);
+      // Read where the record's own URL points, whatever the folder's remote is now.
+      expect(github.readPullRequest.mock.calls).toEqual([[projectDir, 7, "github.com/o/r"]]);
       expect(entryOf(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    });
+
+    it("1b: a run that got another pull request while GitHub was asked about the old one keeps its entry", async () => {
+      const { run, entry } = await cappedRun();
+      const pr = { phase: "blocked", number: 7, url: "https://github.com/o/r/pull/7", branch: "clawbox/x", base: "beta", checks: { total: 0, passed: 0, failed: 0, pending: 0 }, detail: null, startedAt: Date.now(), endedAt: Date.now(), reviewOk: true, foundBy: null };
+      await editRuns((runs) => { runs.find((r) => r.id === run.id)!.pr = pr; });
+      github.readPullRequest.mockImplementation(async () => {
+        await editRuns((runs) => { runs.find((r) => r.id === run.id)!.pr = { ...pr, number: 8, url: "https://github.com/o/r/pull/8" }; });
+        return { state: "CLOSED" };
+      });
+      await lib.checkDecisionPullRequests();
+      expect(entryOf(entry.id).status).toBe("open");
     });
 
     it("1c: a later run that resumed it, or was forked from its branch, carried the work on; an acceptance checker or a failed start did not", async () => {
@@ -1042,6 +1093,13 @@ describe("a run that gives up, and what then", () => {
       await editRuns((runs) => {
         const origin = runs.find((r) => r.id === run.id)!;
         origin.worktree = { path: String(origin.directory), branch: "clawbox/run-capped", base: "beta", project: String(origin.directory), removed: false, branchRemoved: false, result: null };
+        // Another project's run from a branch of the same name says nothing about this one.
+        runs.push(later(origin, { id: "run-other00001", worktree: { ...(origin.worktree as object), branch: "clawbox/run-other", base: "clawbox/run-capped", project: "/projects/another" } }));
+      });
+      await lib.closeStaleDecisions();
+      expect(entryOf(forked.id).status).toBe("open");
+      await editRuns((runs) => {
+        const origin = runs.find((r) => r.id === run.id)!;
         runs.push(later(origin, { worktree: { ...(origin.worktree as object), branch: "clawbox/run-later", base: "clawbox/run-capped" } }));
       });
       await lib.closeStaleDecisions();
@@ -1097,9 +1155,9 @@ describe("a run that gives up, and what then", () => {
 
     it("1b: the slow check reaches every waiting pull request in turn, however many wait", async () => {
       const { run } = await cappedRun();
-      const pr = { phase: "blocked", url: "https://example.test/pull/7", branch: "clawbox/x", base: "beta", checks: { total: 0, passed: 0, failed: 0, pending: 0 }, detail: null, startedAt: Date.now(), endedAt: Date.now(), reviewOk: true, foundBy: null };
+      const pr = { phase: "blocked", url: "https://github.com/o/r/pull/7", branch: "clawbox/x", base: "beta", checks: { total: 0, passed: 0, failed: 0, pending: 0 }, detail: null, startedAt: Date.now(), endedAt: Date.now(), reviewOk: true, foundBy: null };
       const ids = Array.from({ length: 12 }, (_, i) => `run-many${String(i).padStart(6, "0")}`);
-      await editRuns((runs) => { const origin = runs.find((r) => r.id === run.id)!; ids.forEach((id, i) => runs.push({ ...origin, id, pr: { ...pr, number: 100 + i } })); });
+      await editRuns((runs) => { const origin = runs.find((r) => r.id === run.id)!; ids.forEach((id, i) => runs.push({ ...origin, id, pr: { ...pr, number: 100 + i, url: `https://github.com/o/r/pull/${100 + i}` } })); });
       ids.forEach((id) => store.openDecision(state.fixRoundsOutDecision({ runId: id, projectId: null, rounds: 2, max: 2 })));
       github.readPullRequest.mockResolvedValue({ error: "not reachable" });
       const now = Date.now();

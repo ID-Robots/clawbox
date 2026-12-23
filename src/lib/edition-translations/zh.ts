@@ -2317,7 +2317,7 @@ export const zh: Record<string, string> = {
   "codingAgent.decisions.via.desktop": "在桌面上",
   "codingAgent.decisions.via.telegram": "在 Telegram 中",
   "codingAgent.decisions.via.assistant": "通过助手",
-  "codingAgent.decisions.superseded": "不再等待你：此决定已被新的取代 · {when}",
+  "codingAgent.decisions.superseded": "不再等待你：此决定已不再需要 · {when}",
   "codingAgent.decisions.reason.reviewClean": "运行 {run} 的拉取请求 #{prNumber} 已全部通过，没有未解决的问题。现在合并吗？",
   "codingAgent.decisions.reason.reviewRoundsOut": "在运行 {run} 的拉取请求 #{prNumber} 清理干净之前，审查轮次已用完（{round}/{maxRounds}）。再给一轮吗？",
   "codingAgent.decisions.reason.reviewStalled": "运行 {run} 的拉取请求 #{prNumber} 的审查循环在合并前停止，需要你看一下。再检查一次吗？",

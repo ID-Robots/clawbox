@@ -1581,7 +1581,7 @@ const table: Record<string, string> = {
   "codingAgent.decisions.replyLabel": "你的回复",
   "codingAgent.decisions.replyPlaceholder": "输入你给运行的回复…",
   "codingAgent.decisions.retry": "重试",
-  "codingAgent.decisions.superseded": "不再等待你：此决定已被新的取代 · {when}",
+  "codingAgent.decisions.superseded": "不再等待你：此决定已不再需要 · {when}",
   "codingAgent.decisions.title": "待决事项",
   "codingAgent.decisions.unblocks.deliverableMissing": "再试一次会在同一会话中恢复运行，它做过的一切仍在磁盘上。",
   "codingAgent.decisions.unblocks.finishStepsFailed": "再试一次会在同一会话中恢复运行，它完成后收尾步骤会再次检查其工作。",

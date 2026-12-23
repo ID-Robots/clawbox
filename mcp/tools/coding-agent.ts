@@ -1716,7 +1716,10 @@ const VIA_WORDS: Readonly<Record<string, string>> = {
 
 /** Who closed an entry, and when — the answer to a second answer. */
 function decisionClosedSentence(d: DecisionEntry): string {
-  const at = new Date(d.answer?.at ?? d.closedAt ?? d.createdAt).toISOString();
+  // An answer still on a superseded entry is one that failed: the box ended the wait since.
+  const failed = d.closedReason === "superseded" && d.outcome?.ok === false;
+  const at = new Date((failed ? d.closedAt : d.answer?.at) ?? d.closedAt ?? d.createdAt).toISOString();
+  if (failed) return `Decision ${d.id} was already closed at ${at}: the work it held moved on. An earlier answer to it was not carried out.`;
   if (!d.answer) return `Decision ${d.id} was already closed at ${at} without an answer: the work it held moved on.`;
   const who = d.answer.by === "assistant" ? "the assistant, on the owner's word," : d.answer.name ? `the owner (${d.answer.name})` : "the owner";
   const label = d.choices.find((c) => c.id === d.answer?.choiceId)?.label ?? d.answer.choiceId;

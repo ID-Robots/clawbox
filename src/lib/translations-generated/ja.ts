@@ -1581,7 +1581,7 @@ const table: Record<string, string> = {
   "codingAgent.decisions.replyLabel": "あなたの返信",
   "codingAgent.decisions.replyPlaceholder": "実行への返信を入力…",
   "codingAgent.decisions.retry": "再試行",
-  "codingAgent.decisions.superseded": "もう待っていません: この判断は新しいものに置き換えられました · {when}",
+  "codingAgent.decisions.superseded": "もう待っていません: この判断は不要になりました · {when}",
   "codingAgent.decisions.title": "判断待ち",
   "codingAgent.decisions.unblocks.deliverableMissing": "もう一度試すと、同じセッションで実行を再開します。これまでの作業はディスクに残っています。",
   "codingAgent.decisions.unblocks.finishStepsFailed": "もう一度試すと、同じセッションで実行を再開し、終わったら仕上げの手順がその作業をもう一度判定します。",

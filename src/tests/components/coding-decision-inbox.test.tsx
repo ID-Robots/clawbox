@@ -299,6 +299,23 @@ describe("the decision inbox", () => {
     expect(await screen.findByTestId("coding-decision-notice-failed")).toHaveTextContent(translations.en["codingAgent.decisions.answerOwnerOnly"]);
   });
 
+  it("the desktop card of an entry the box closed meanwhile goes, and says why (TASK-3886)", async () => {
+    const view: DecisionNoticeView = {
+      decisionId: "dec-aaaa0001", reason: "reviewClean", params: { prNumber: 12, round: 1, maxRounds: 3 }, runId: "run-k3x9q2ab", teamId: null, projectId: "site",
+      askedBy: "box", choices: [{ id: "mergeNow", label: "Merge now", recommended: true }], message: "Merge it now?",
+    };
+    const onAnswered = vi.fn();
+    const toasts: string[] = [];
+    const onToast = (e: Event) => toasts.push((e as CustomEvent<{ message: string }>).detail.message);
+    window.addEventListener("clawbox:toast", onToast);
+    answers.push(() => json({ decision: { ...entry(), status: "closed", closedAt: NOW, closedReason: "superseded" }, already: true }));
+    render(<CodingDecisionNotice notice={view} onAnswered={onAnswered} onOpen={() => {}} onDismiss={() => {}} />);
+    fireEvent.click(screen.getByTestId("coding-decision-notice-choice-mergeNow"));
+    await waitFor(() => expect(onAnswered).toHaveBeenCalledWith("dec-aaaa0001"));
+    window.removeEventListener("clawbox:toast", onToast);
+    expect(toasts).toEqual([translations.en["codingAgent.decisions.answerNotOpen"]]);
+  });
+
   it("an entry the box closed (nobody can act on it) is said as that when the answer arrives late, not as someone's answer (TASK-3886)", async () => {
     const open = entry();
     answers.push(() => json({ decision: { ...open, status: "closed", closedAt: NOW, closedReason: "superseded" }, already: true }));

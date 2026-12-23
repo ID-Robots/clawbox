@@ -135,6 +135,11 @@ describe("what the watchers read", () => {
     expect(await pr.readPullRequest("/tmp/p", 12)).toMatchObject({ isDraft: true, noChecks: true });
     // `labels` beside it, for the hold label (see isHoldLabel), and the base the answer to "Merge now" re-checks.
     expect(runChild.mock.calls[0][1]).toContain("state,mergeable,statusCheckRollup,isDraft,labels,baseRefName");
+    expect(runChild.mock.calls[0][1]).not.toContain("-R");
+    // Bound to a repository: read there, whatever the folder's remote is.
+    runChild.mockResolvedValueOnce(result(0, JSON.stringify({ state: "MERGED" })));
+    await pr.readPullRequest("/tmp/p", 12, "github.com/o/r");
+    expect(runChild.mock.calls[1][1].slice(0, 5)).toEqual(["pr", "view", "12", "-R", "github.com/o/r"]);
   });
 
   it("reads the draft flag, the head and CodeRabbit's footprint for the review loop", async () => {

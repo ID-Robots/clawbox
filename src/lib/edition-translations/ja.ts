@@ -2309,7 +2309,7 @@ export const ja: Record<string, string> = {
   "codingAgent.decisions.via.desktop": "デスクトップで",
   "codingAgent.decisions.via.telegram": "Telegram で",
   "codingAgent.decisions.via.assistant": "アシスタント経由で",
-  "codingAgent.decisions.superseded": "もう待っていません: この判断は新しいものに置き換えられました · {when}",
+  "codingAgent.decisions.superseded": "もう待っていません: この判断は不要になりました · {when}",
   "codingAgent.decisions.reason.reviewClean": "実行 {run} のプルリクエスト #{prNumber} はグリーンで、未解決の点はありません。今すぐマージしますか？",
   "codingAgent.decisions.reason.reviewRoundsOut": "実行 {run} のプルリクエスト #{prNumber} がクリーンになる前にレビューの回数が尽きました（{maxRounds} 回中 {round} 回）。もう 1 回行いますか？",
   "codingAgent.decisions.reason.reviewStalled": "実行 {run} のプルリクエスト #{prNumber} のレビューループがマージ前に止まり、確認が必要です。もう一度確認しますか？",
