@@ -263,10 +263,11 @@ if [ -f "$EMAIL_HOOK_SRC/__init__.py" ] && [ -f "$EMAIL_HOOK_SRC/plugin.yaml" ] 
     # that worked. Leaving it alone is strictly better than removing it.
     log "WARNING: could not read the $EMAIL_HOOK_PLUGIN plugin sources in $EMAIL_HOOK_SRC — leaving whatever is already installed in place"
   elif mkdir -p "$EMAIL_HOOK_DST" 2>/dev/null \
-    && cp -f "$EMAIL_HOOK_SRC/__init__.py" "$EMAIL_HOOK_SRC/plugin.yaml" \
+    && cp -f "$EMAIL_HOOK_SRC/plugin.yaml" \
              "$EMAIL_HOOK_SRC/email_directives.py" "$EMAIL_HOOK_SRC/approvals.py" \
              "$EMAIL_HOOK_SRC/update_commands.py" "$EMAIL_HOOK_SRC/decision_commands.py" \
-             "$EMAIL_HOOK_SRC/exec_approvals.py" "$EMAIL_HOOK_DST/" 2>/dev/null; then
+             "$EMAIL_HOOK_SRC/exec_approvals.py" "$EMAIL_HOOK_SRC/__init__.py" "$EMAIL_HOOK_DST/" 2>/dev/null; then
+    # `__init__.py` goes last: cut off before it, the old one still finds every module it imports.
     rm -rf "$EMAIL_HOOK_DST/__pycache__" 2>/dev/null || true
     EMAIL_HOOK_INSTALLED=1
   else

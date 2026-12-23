@@ -282,6 +282,16 @@ d("register-mcp.sh — the outbound EMAIL: directive hook", () => {
     expect(fs.existsSync(cache)).toBe(false);
   });
 
+  it("writes __init__.py last, so a copy cut off before it leaves the old one with every module it imports", () => {
+    const bin = path.join(home, "cp-bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "cp"), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${home}/cp.log"\nexec ${execFileSync("bash", ["-c", "command -v cp"], { encoding: "utf-8" }).trim()} "$@"\n`);
+    fs.chmodSync(path.join(bin, "cp"), 0o755);
+    run({ PATH: `${bin}:${process.env.PATH}` });
+    const copy = fs.readFileSync(path.join(home, "cp.log"), "utf-8").split("\n").find((line) => line.includes(`${PLUGIN}/exec_approvals.py`))!;
+    expect(copy.split(" ").slice(-2)[0]).toMatch(/__init__\.py$/);
+  });
+
   it("removes a partial copy rather than leaving Hermes to import it", () => {
     // `cp -f` truncates each target before it writes it, so a write that dies
     // part-way leaves a mixture of new, truncated and stale files — while
