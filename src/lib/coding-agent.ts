@@ -13559,7 +13559,8 @@ function runInMotion(run: CodingRun): boolean {
  * branch. A checker, a review pass or a review round on its pull request (it
  * delivers nothing of the run's own) does not, nor one no model has answered
  * yet: it waits in the queue, or its launch can still fail (a session id alone
- * comes before a refused sign-in).
+ * comes before a refused sign-in). A fork leaves an entry of the review loop
+ * alone: that waits on the run's own pull request, which is still open.
  */
 function laterRunCarriedOn(run: CodingRun, entry: DecisionEntry): boolean {
   const branches = [run.worktree?.branch, run.pr?.branch].filter((b): b is string => typeof b === "string" && b !== "");
@@ -13569,7 +13570,7 @@ function laterRunCarriedOn(run: CodingRun, entry: DecisionEntry): boolean {
     && r.status !== "failed" && r.status !== "stopped"
     && (r.status === "completed" || r.tokenBreakdown.output > 0 || live.get(r.id)?.sawModelAnswer === true)
     && (r.resumedFrom === run.id
-      || (!!r.worktree?.base && branches.includes(r.worktree.base) && r.worktree.project === projectDirectoryOf(run))));
+      || (entry.effect !== "reviewLoop" && !!r.worktree?.base && branches.includes(r.worktree.base) && r.worktree.project === projectDirectoryOf(run))));
 }
 
 /** A folder certainly not there: one that cannot be read, or whose parent is away too (a drive not mounted), says nothing. */

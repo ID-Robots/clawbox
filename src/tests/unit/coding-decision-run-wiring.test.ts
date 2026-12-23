@@ -1173,6 +1173,26 @@ describe("a run that gives up, and what then", () => {
       expect(entryOf(forked.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
     });
 
+    it("1c: a run forked from the branch of a pull request that is still open leaves that pull request's own entry open", async () => {
+      const { run } = await cappedRun();
+      await editRuns((runs) => {
+        const origin = runs.find((r) => r.id === run.id)!;
+        origin.worktree = { path: String(origin.directory), branch: "clawbox/run-capped", base: "beta", project: String(origin.directory), removed: false, branchRemoved: false, result: null };
+        origin.review = { prNumber: 7, url: "https://github.com/o/r/pull/7", base: "beta", round: 0, maxRounds: 3, state: "clean", checks: [], unresolvedThreads: 0, reviewDecision: null, lastPolledAt: Date.now(), roundStartedAt: Date.now(), detail: "x", fixRunId: null };
+      });
+      const merge = store.openDecision(state.reviewDecision({ runId: run.id, projectId: null, prNumber: 7, base: "beta", round: 0, maxRounds: 3, reason: "reviewClean" }))!;
+      await editRuns((runs) => {
+        const origin = runs.find((r) => r.id === run.id)!;
+        runs.push(later(origin, { worktree: { ...(origin.worktree as object), branch: "clawbox/run-later", base: "clawbox/run-capped" } }));
+      });
+      await lib.closeStaleDecisions();
+      expect(entryOf(merge.id).status).toBe("open");
+      // The pull request itself is what ends that wait.
+      await editRuns((runs) => { (runs.find((r) => r.id === run.id)!.review as { state: string }).state = "merged"; });
+      await lib.closeStaleDecisions();
+      expect(entryOf(merge.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    });
+
     it("1c: a follow-up run closes the entry only once it really started: a launch that fails, at once or after the spawn returned, leaves it open", async () => {
       const { run, entry } = await cappedRun();
       const followUp = () => lib.startRun({ task: "carry it on", resumeRunId: run.id, source: "owner" });
