@@ -246,6 +246,11 @@ const HERMES_LOCK_RE = /\.(pid|sock)$|^\.(.+\.)?lock$|\.[a-z]+\.lock$/i;
 /** The locks it has at the top of a profile under a name of their own. */
 const HERMES_TOP_LOCK_RE = /^(auth|gateway|active_sessions|vault|wake-word|clarify|pm|start|install|run|owner|prepare|port-claim)\.lock$/;
 
+/** What npm and pnpm keep in a `node_modules` beside the packages. */
+const NODE_MODULES_OWN_RE = /^\.(bin\/[\w-]+(\.(cmd|ps1))?|(cache|pnpm)\/.+|package-lock\.json|modules\.yaml|yarn-integrity|pnpm-workspace-state[\w-]*\.json)$/;
+/** An id Hermes gives a session (session_rules/session_ids.py `SESSION_ID_RECOGNIZERS`). */
+const SID = String.raw`(\d{8}_\d{6}_[\w-]+|cron_[\w.-]+_\d{8}_\d{6}|bg_(\d{6}_)?[0-9a-f]{6}|room_[0-9a-f]{32}|api_\d{9,}_[0-9a-f]{8}|api-[0-9a-f]{16}|run_[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})`;
+
 /**
  * The files Hermes itself writes in each folder of a profile, by their path in
  * that folder; the module of the pinned version that writes them is named. The
@@ -257,18 +262,18 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
   logs: [
     /^(agent|errors|gui|desktop|update|hermes-update|desktop-update-handoff|mcp-stderr|tool_calls|tui_gateway_crash|managed-worker|scratch-prune|default-plugins|container-boot|detached-restart|dashboard-(auth|restart)|launchd-reload|llama-server|backend-migration(-respawn)?)\.log(\.\d+)?$/,
     /^gateway(\.error|_faulthandler|-(stdio|exit-diag|shutdown-diag|shutdown-watchdog|startup-watchdog|update-resume|restart|start|stop|migrate))?\.log(\.\d+)?$/,
-    /^(action-[a-z-]+\.log|[a-z-]+\.action_id|subagent-timeout-.+-\d{8}_\d{6}\.log|request_dump_.+_\d{8}_\d{6}_\d+\.json|[a-z]+_tools_debug_[0-9a-f-]{36}\.json)$/,
+    /^((action-)?(doctor|security-audit|backup|import|checkpoints-prune|skills-(install|uninstall|update)|curator-run|prompt-size|dump|config-migrate|tools-post-setup)\.(log|action_id)|(gateway-(restart|start|stop|migrate)|hermes-update)\.action_id|subagent-timeout-(sa-\d+-[0-9a-f]{8}|idx\d+)-\d{8}_\d{6}\.log|request_dump_.+_\d{8}_\d{6}_\d+\.json|(image|web|vision)_tools_debug_[0-9a-f-]{36}\.json)$/,
     // agent/curator.py, hermes_cli/update_receipt.py, pm/receipt.py, terminal_backends/process_registry_*.py.
-    /^(curator\/\d{8}-\d{6}(-\d+)?\/(run\.json|REPORT\.md)|update_receipts\/((update|pm)_.+|latest(-update)?)\.json|process-(output|results)\/proc_[^/]+\.(log|exit|json))$/,
+    /^(curator\/\d{8}-\d{6}(-\d+)?\/(run\.json|REPORT\.md)|update_receipts\/(update_\d{8}_\d{6}_\d+_[\w-]+|pm_\d{8}T\d{6}Z-[\w-]+-\d+-[0-9a-f]{32}|latest(-update)?)\.json|process-(output|results)\/proc_[0-9a-f]+\.(log|exit|json))$/,
   ],
   // gateway/lifecycle_ledger.py, shutdown_watchdog.py, scale_to_zero.py, rich_sent_store.py, tui_gateway/host_supervisor.py, plugins/image_gen/xai/storage.py.
-  state: [/^(gateway\.(heartbeat|lifecycle\.json|start-attestation\.json|loop-tick\..+)|dashboard_clients\.heartbeat|dashboard-compute-host\.json|rich_sent_index\.json|\w+_xai_storage_notice_seen)$/],
-  // hermes_cli/active_sessions.py, speech/wake_word/listener.py, bots/live_delivery.py.
-  runtime: [/^((active_sessions|photon-sidecar)\.json|(active_sessions|wake-word)\.lock|bot_live_delivery\/[0-9a-f]{32,64}\.json)$/],
+  state: [/^(gateway\.(heartbeat|lifecycle\.json|start-attestation\.json|loop-tick\..+)|dashboard_clients\.heartbeat|dashboard-compute-host\.json|rich_sent_index\.json|(image|video)_gen_xai_storage_notice_seen)$/],
+  // hermes_cli/active_sessions.py, speech/wake_word/listener.py, bots/live_delivery.py, providers/plugin_reload.py.
+  runtime: [/^((active_sessions|photon-sidecar)\.json|(active_sessions|wake-word)\.lock|bot_live_delivery\/[0-9a-f]{32,64}\.json|provider-plugins\/(owned|unswept)-[^/]+\/.+)$/],
   // gateway/restart_loop_guard.py, dead_targets.py, plugins/platforms/discord.
-  gateway: [/^(dead_targets|restart_loop|lifecycle_notice_loop|discord_command_sync_state)\.json$|^discord_message_recovery\.db[\w-]*$/],
+  gateway: [/^(dead_targets|restart_loop|lifecycle_notice_loop|discord_command_sync_state)\.json$|^discord_message_recovery\.db(-\w+)?$/],
   // cron/: jobs.py, executions.py, delivery_queue.py, notepad.py, suggestions.py, scheduler.py, …; what a job wrote (`output/`) stays.
-  cron: [/^(jobs\.json.*|suggestions\.json|ticker_\w+|(executions|deliveries|notepad)\.db[\w-]*|(usage_audit|inflight_forced_releases)\.jsonl|\.[a-z]+_\w{8}(\.tmp)?|(admissions|bot_chat_pending|cancels|catch_up_occurrences|external-workers)\/.+)$/],
+  cron: [/^((jobs|suggestions)\.json|ticker_(heartbeat|last_success|last_error)|catch_up_occurrences|(executions|deliveries|notepad)\.db(-\w+)?|(usage_audit|inflight_forced_releases)\.jsonl|\.[a-z]+_\w{8}(\.tmp)?|(admissions|bot_chat_pending)\/[0-9a-f]{64}\.json|cancels\/[0-9a-f]{32}\.cancel|external-workers\/[0-9a-f]{32}\.(json|ready|stderr))$/],
   // tui_gateway/turn_marker.py: the turns its dashboard has open, written by every chat.
   desktop: [/^(interrupted_turns\.json|\.interrupted_turns_\w{8}\.tmp)$/],
   // approval/write_approval.py; gateway/shutdown_flush.py; tui_gateway/methods_complete.py and hermes_cli/debug.py.
@@ -279,33 +284,37 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
   hook_outputs: [/^[^/]+\/[0-9a-f]{32}\.txt$/],
   exec_spill: [/^stdout-[0-9a-f]{12}\.txt$/],
   "worker-outboxes": [/^[\w-]+\/(pending\.json|owner\.lock)$/],
-  "moa-traces": [/^[\w.-]+\.jsonl$/],
-  "spawn-trees": [/^[\w-]+\/(_index\.jsonl|[\d_-]+\.json)$/],
-  "terminal-sessions": [/^(tty|zellij_pane_id|tmux_pane|kitty_window_id|wezterm_pane|term_session_id|wt_session)-[\w.-]+$/],
+  "moa-traces": [new RegExp(`^(${SID}|unknown-session)\\.jsonl$`)],
+  "spawn-trees": [/^[\w-]+\/(_index\.jsonl|\d{8}T\d{6}\.json)$/],
+  "terminal-sessions": [/^(tty-dev-(pts-\d+|tty\w*)|(zellij_pane_id|tmux_pane|kitty_window_id|wezterm_pane)--?\d+|(term_session_id|wt_session)-[\w-]*[0-9A-Fa-f-]{36})$/],
   // plugins/disk-cleanup; hermes_cli/source_check.py; hermes_cli/plugins_cadence.py.
   "disk-cleanup": [/^(tracked\.json(\.bak)?|cleanup\.log)$/],
-  "source-checks": [/^([0-9a-f-]+|release-runtime)\.json$/],
+  "source-checks": [/^([0-9a-f]{16}|release-runtime)\.json$/],
   "plugin-update-checks": [/^(last-run|results\.json)$/],
-  // agent/checkpoints/manager.py; the store itself is in {@link HERMES_TREE_RE}.
-  checkpoints: [/^\.last_prune$/],
+  // agent/checkpoints/manager.py: a bare git repository with its indexes and ledgers.
+  checkpoints: [/^(\.last_prune|(store|legacy-[^/]+\/[0-9a-f]+)\/(HEAD|FETCH_HEAD|ORIG_HEAD|HERMES_WORKDIR|config|description|index|packed-refs|shallow|gc\.log|hooks\/[\w-]+\.sample|info\/(exclude|refs|attributes)|objects\/([0-9a-f]{2}\/([0-9a-f]{38}|[0-9a-f]{62}|tmp_obj_\w+)|info\/(packs|commit-graph)|pack\/(pack|tmp|multi-pack-index)[\w.-]*)|(logs\/)?(HEAD|refs\/(hermes\/[0-9a-f]{16}|heads\/(main|master)))|(indexes|ledgers|projects)\/[0-9a-f]{16}(\.json)?))$/],
   // hermes_cli/kanban_db.py: its boards, not the workspaces and attachments of their tasks.
-  kanban: [/^(current|board-exports\/.+\.tar\.gz|(boards\/[^/]+\/)?(board\.json|kanban\.db[\w-]*|logs\/[^/]+))$/],
-  bot_relay: [/^(roster\.json|(outbox|claimed|replies)\/[^/]+\.json|locks\/[^/]+\.lock)$/],
+  kanban: [/^(current|board-exports\/[\w-]+-\d{8}-\d{6}\.tar\.gz|(boards\/[^/]+\/)?(board\.json|kanban\.db(-\w+)?|logs\/t_[0-9a-f]{8}\.log(\.\d+)?))$/],
+  bot_relay: [/^(roster\.json|(outbox|claimed|replies)\/[0-9a-f]{32}\.json|locks\/[\w.-]+\.lock)$/],
   // Programs it fetched, its Windows start scripts and its installer.
-  bin: [/^(uvx?|lightpanda|hermes[\w-]*)(\.exe)?$/],
-  "gateway-service": [/^[^/]+\.(cmd|vbs)$/],
+  bin: [/^(uvx?|lightpanda)(\.exe)?$/],
+  "gateway-service": [/^Hermes[\w-]*\.(cmd|vbs)$/],
   "bootstrap-cache": [/^install-[\w.-]+\.(ps1|sh)$/],
-  lsp: [/^(package(-lock)?\.json|pnpm-lock\.yaml|yarn\.lock)$/],
+  // agent/lsp/install.py: the language servers it installs.
+  lsp: [/^(package(-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|bin\/(ty|pyright-langserver|tsrs|typescript-language-server|vue-language-server|svelteserver|astro-ls|yaml-language-server|bash-language-server|intelephense|docker-langserver|gopls|rust-analyzer|clangd|lua-language-server|laravel-lsp)(\.(cmd|exe|bat))?)$/],
   // plugins/platforms/photon/sidecar_paths.py: what it copies there is a program.
-  photon: [/^sidecar\/README\.md$/],
+  photon: [/^sidecar\/((index|patch-spectrum-mixed-attachments|send-format|stream-staleness)\.mjs|package(-lock)?\.json|README\.md|\.npmrc|\.gitignore|\.photon-npm-error\.log)$/],
   // node_modules' own; the packages in it are {@link nodePackage}s.
-  node_modules: [/^\.[^/]+(\/.+)?$/],
+  node_modules: [NODE_MODULES_OWN_RE],
+  // plugins/plugin_storage.py and its one user; hermes_cli/observability/shared_metrics_*.py.
+  "plugin-data": [/^[^/]+\/(data|state)\.(db(-\w+)?|json)$|^hermes-achievements\/scan_(snapshot|checkpoint)\.json$/],
+  telemetry: [/^shared_metrics\/(metrics\.sqlite3(-\w+)?|(process|provider_setup)_markers\/[\w-]+-\d+(-\d+)?\.json[\w.-]*|(pending|recorded)_(installs|updates)\/[\w-]*[0-9a-f]{12}(\.json[\w.-]*)?)$/],
   // terminal_backends/docker.py: a sandbox's home, dot entries as in `home`; its workspace is the role's.
   sandboxes: [/^[^/]+\/[^/]+\/home\/\./],
   // The home its commands run in, when there is one: dot entries are the tools' own settings and sign-ins.
   home: [/^\./],
   // hermes_cli/backup.py, config_backups.py: archives and settings of the profile, sign-ins and sessions in them.
-  backups: [/^((hermes-|pre-).*\.zip.*|config\/config\.yaml\..+)$/],
+  backups: [/^((hermes-backup|pre-(update|migration|transfer))-\d{4}-\d\d-\d\d(-\d{6})?(-[0-9a-f]{6})?(\.incomplete)?\.zip|\..+\.zip\.\d+-\d+\.partial|config\/config\.yaml\.[\w-]+\.\d{8}-\d{6})$/],
   // gateway/webapp_listener.py, hermes_cli/webapp_sign_in.py, webapp_access.py.
   webapp: [/^(session-token|native-sign-in-tokens\.json|sign-in-registration\.json|port-claim\.lock)$/],
   // Hermes' bookkeeping, and the texts it ships for each category.
@@ -314,33 +323,41 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
   cache: [
     /^((banner_snapshot|bws_cache(\.enc)?|op_cache|discord_capabilities|endpoint_model_metadata|image_token_costs|local_endpoint_probes|mcp_schema_cache|model_catalog|nous_recommended_cache|oauth_heal_clean|openrouter_(curated_catalog|model_metadata)|plugin-catalog|plugin_toolset_keys|prompt_cache_routes|reasoning_caps|router_catalog|schema_columns|worktree_merge_verdicts)\.json|platform-ca-bundle\.pem|left-core(\.(placed|installing|said)-[\w-]+|-[\w-]+\.failed|-notices\.jsonl)|default-plugins\.(pass|(placed|installing)-[\w-]+|result-[\w-]+\.json))$/,
     // tools/vision_tools*.py, computer_use/tool.py: copies it looks at; gateway/platforms/base.py, tools/tts_tool.py; tools/web_*.py; agent/subagents; tools/results.py; terminal_backends/environment_output.py; approval/floors.py.
-    /^(vision\/(temp_image|inline|converted|computer_use)_[0-9a-f-]{32,36}\.\w+|video\/(temp|terminal)_video_[0-9a-f-]{36}(\.\w+)?|audio\/(audio|tts)_[^/]+|documents\/doc_[0-9a-f]{12}_[^/]+|web\/(extract-index\.json|[\w.-]+-[0-9a-f]{10,16}(\.cache)?\.md)|exec\/stdout-[0-9a-f]{12}\.txt|computer_use\/elements_[0-9a-f]+\.json)$/,
-    /^(delegation\/(subagent-summary-[\w-]+\.txt|live\/[^/]+\/task-\d+\.log)|(spillover|pruned)\/[\w.-]+\.(txt|json)|terminal-output\/out-[\w-]+\.log|blocked-scripts\/blocked-[\w-]+\.sh)$/,
+    /^(vision\/(temp_image|inline|converted|computer_use)_[0-9a-f-]{32,36}\.\w+|video\/(temp|terminal)_video_[0-9a-f-]{36}(\.\w+)?|audio\/(audio_[0-9a-f]{12}|tts_\d{8}_\d{6}(_\d+)?)\.\w+|documents\/doc_[0-9a-f]{12}_[^/]+|web\/(extract-index\.json|[\w.-]+-([0-9a-f]{10}|[0-9a-f]{16}\.cache)\.md)|exec\/stdout-[0-9a-f]{12}\.txt|computer_use\/elements_[0-9a-f]{32}\.json)$/,
+    /^(delegation\/(subagent-summary-\d+-\d{8}_\d{6}_\d+\.txt|live\/[^/]+\/task-\d+\.log)|terminal-output\/out-\d+-\d+-[0-9a-f]+\.log|blocked-scripts\/blocked-\d+-[0-9a-f]{8}\.sh|pruned\/.+_\d{8}T\d{6}Z_.+\.(txt|json))$/,
+    // A result it put aside, by the id a model gives a tool call.
+    /^spillover\/((call|toolu|tooluse|chatcmpl|functions|fc)[_.-](?=[^/]*\d)[\w.-]+|(?=[^/]*\d)[A-Za-z0-9]{9}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})\.(txt|json)$/,
+    // What a program downloads, by its own layout: the tools' modules, pm/packages.py, pm/paths.py.
+    /^(browser\/chromium-records\/(\.holders\.lock|[0-9a-f]{16}-\d+[\w.-]*)|browser-use\/lightpanda\/(http-cache\/.+|[\w-]+\.(json|log))|pet-gen\/[\w-]+\/(draft-\d+|reference[\w-]*)\.\w+|connectors\/[0-9a-f]{16}\/[0-9a-f]{16}\/[\w-]+\.json|project_skill_scans\/[0-9a-f]{16,64}-[\w.-]+\.json|mcp-npx\/[0-9a-f]{16}\/package(-lock)?\.json|plugin_host\/model-providers\/[\w.-]+-[0-9a-f]{12}\.json)$/,
+    /^(piper-voices\/[\w-]+\.onnx(\.json)?|whisper\.cpp\/ggml-[\w.-]+\.bin[\w.-]*|wakewords\/sherpa-onnx-kws-[^/]+(\/.+)?|partials\/[0-9a-f]{32,64}[\w.-]*|uv\/(archive-v\d+\/[\w-]{18,24}\/.+|(wheels|simple|sdists|builds|git|interpreter|environments|binaries|flat-index)-v\d+\/.+|CACHEDIR\.TAG|\.gitignore|\.lock)|pnpm\/(store|cache|state)\/(v\d+|dlx|metadata[\w.-]*|pnpm-state\.json)(\/.+)?)$/,
+    // The TMPDIR of its commands (hermes_constants.py `get_scratch_dir`, terminal_backends/local.py): its own temporary files, and folders and files with a name a program was given by chance.
+    /^(scratch|terminal)\/(\.last_prune|shot\.png|hermes-(snap|cwd)-[0-9a-f]{12}\.(sh|txt)|hermes_bg_proc_[0-9a-f]+\.(log|exit)|hermes(-relay)?-dm-[\w-]+\.txt|hermes-bu-owntab-[\w-]+|hermes_voice\/(tts|tts_reply|recording|ack)_[0-9a-f_]+\.\w+|hermes_(rpc|results)\/.+|hermes-(ssh|results)\/.+|uv-[0-9a-f]{16}\.lock|node-compile-cache\/.+|tmp(?=[a-z]*[0-9_])[a-z0-9_]{8}([./].*)?|tmp\.(?=[A-Za-z]*\d)\w{10}(\/.+)?|npm-\d+-[0-9a-f]+(\/.+)?|go-build\d+\/.+|\.(org\.chromium|com\.google)\..+)$/,
+    /^(scratch|terminal)\/(hermes[-_](kernel|save|prompt|shrink|sudo|kws|dist_[a-z]+|buzz-media|caf|checkpoint|cmd-stt-[\w-]+|completion|custody|iron-signature|local-stt|npm-cache|plugin-[a-z]+|profile-export|proxy-ca|pty-active|reply|room-input|silk|skills-safe|ssh-bulk|stt(-split|-trim)?|syntax-check|sync-push|tg-(cover|flood)|validate)|pdf_attach|voice_transcode|vc_listen|relay_media|skill_batch|pip-[a-z-]+|matplotlib)[-_.](?=[A-Za-z]*[0-9_])\w{8,10}([./].*)?$/,
   ],
   // Sign-ins, sessions and conversations, in the folders of {@link SIGN_IN_FOLDERS}: hermes_cli/home_data_layout.py `CREDENTIAL_STORE_DIRS`.
   auth: [/^google_oauth\.json$/],
-  sessions: [/^([^/]+\.jsonl?|saved\/hermes_conversation_\w+\.json)$/],
+  sessions: [new RegExp(`^(sessions\\.json|(session_)?${SID}\\.jsonl?|request_dump_.+_\\d{8}_\\d{6}_\\d+\\.json|saved\\/hermes_conversation_\\d{8}_\\d{6}\\.json)$`)],
   a2a_conversations: [/^[\w-]+\.jsonl$/],
-  "state-snapshots": [/^\.?\d{8}-\d{6}[^/]*\/.+$/],
-  "mcp-tokens": [/^[^/]+\.json$/],
+  "state-snapshots": [/^\.?\d{8}-\d{6}[^/]*\/(manifest\.json|config\.yaml|\.env|((state|projects|response_store|memory_store|verification_evidence|kanban)|cron\/executions|gateway\/discord_message_recovery)\.db(-\w+)?|(auth|cron\/jobs|gateway_state|channel_directory|channel_aliases|processes|feishu_comment_pairing)\.json|(platforms\/)?pairing\/[\w-]+\.json)$/],
+  "mcp-tokens": [/^[^/]+\.(json|cimd-off)$/],
   vault: [/^vault\.(json\.enc|key|keyref)$/],
   // gateway/pairing.py; plugins/platforms/matrix, whatsapp (its bridge's session store) and whatsapp_cloud.
-  pairing: [/^([^/]+\.json|\.lock)$/],
-  matrix: [/^store\/(crypto\.db[\w-]*|crypto_store\.pickle|sync_token\.json)$/],
+  pairing: [/^([\w-]+-(pending|approved)|_rate_limits|_declined)\.json$/],
+  matrix: [/^store\/(crypto\.db(-\w+)?|crypto_store\.pickle|sync_token\.json)$/],
   whatsapp: [
     /^(bridge_port|bridge\.log(\.1)?)$/,
-    /^session\/((creds|(pre-key|session|sender-key|app-state-sync|lid-mapping|device-list|identity-key|tctoken)-.+)\.json|bridge\.env-fingerprint|\.bridge-token.*)$/,
+    /^session\/((creds|pre-key-\d+|(session|sender-key(-memory)?|lid-mapping|device-list|identity-key|tctoken)-\d[\w.@:+-]*|app-state-sync-(key|version)-[\w.=+-]+)\.json|bridge\.env-fingerprint|\.bridge-token)$/,
   ],
   whatsapp_cloud: [/^media\/\d+\.\w+$/],
   weixin: [/^accounts\/[^/]+\.json$/],
   // agent/proxy_sources/iron_proxy.py, hermes_cli/proxy_cli.py; hermes_cli/gateway_migrate_backends_*.py; hermes_cli/windows_ssh_runtime.py; plugins/platforms/google_chat/oauth.py.
   proxy: [/^(proxy\.yaml|mappings\.json(\.rotated-.+)?|(iron-proxy|audit)\.log|ca\.(crt|key))$/],
-  backend_migration: [/^((config\.yaml|env)\.bak|launcher-(argv|env)\.json|detach(-ack-.+|ed-refused)\.json|run\.lock|legacy-.+|.+\.migrate.*)$/],
+  backend_migration: [/^((config\.yaml|env)\.bak|launcher-(argv|env)\.json|detach(-ack-[\w-]+|ed-refused)\.json|run\.lock|legacy-[\w@.-]+\.service|[\w@.-]+\.\d+\.migrate)$/],
   "desktop-ssh": [/^[0-9a-f]{32}\/([0-9a-f]{16}\.(token|log)|backend\.lock\.json)$/],
   google_chat_user_tokens: [/^[^/]+\.json$/],
   google_chat_user_oauth_pending: [/^[^/]+\.json$/],
-  // bots/desktop/runtime.py, lease.py, install.py, sandbox_host.py: the screen of a bot; its browser's profile is in {@link HERMES_TREE_RE}.
-  "bot-desktop": [/^(launcher\.log|env(\.tmp)?|display|activity|Xauthority|idle-watch\.out|(sandbox|lease)\.json|(start|install|lease)\.lock|xdg\/.+)$/],
+  // bots/desktop/runtime.py, lease.py, install.py, sandbox_host.py: the screen of a bot; its settings are Xfce's; its browser's profile is {@link isChromeFile}'s.
+  "bot-desktop": [/^(launcher\.log|env(\.tmp)?|display|activity|Xauthority|idle-watch\.out|(sandbox|lease)\.json|(start|install|lease)\.lock)$/, /^xdg\/(\.cache\/.+|user-dirs\.(dirs|locale)|mimeapps\.list|(xfce4|autostart|menus|dconf|gtk-\d\.0|Thunar|pulse|\.local-share(?!\/Trash))\/([^/]+\/)*(user|bookmarks|cookie|[^/]+\.(xml|rc|desktop|ini|scm|conf|xbel|menu|list|tdb)))$/],
 }));
 /** Folders that hold sign-ins, sessions or a browser's profile (hermes_cli/profiles.py `PROFILE_CREDENTIAL_PATHS`): nothing in them is ever put aside. */
 const SIGN_IN_FOLDERS = new Set([
@@ -348,23 +365,40 @@ const SIGN_IN_FOLDERS = new Set([
   "whatsapp", "whatsapp_cloud", "weixin", "proxy", "backend_migration", "desktop-ssh", "google_chat_user_tokens", "google_chat_user_oauth_pending",
   "bot-desktop", "browser-profile", "browser-profiles", "browser_profiles", "browser_auth", "chrome-debug",
 ]);
-/**
- * Folders that Hermes, a browser or a program it runs fills under names of
- * their own: a browser's profile (hermes_cli/browser_connect.py,
- * browser/desktop_profile.py), the TMPDIR of its commands and of its browser
- * tool (hermes_constants.py `get_scratch_dir`, tools/browser_use_cli.py), what it
- * downloaded, a plugin's data, its snapshots of edited files. All theirs but a
- * {@link isDocument document}.
- */
-const HERMES_TREE_RE = /^(?:(?:browser-profile|browser-profiles|browser_profiles)\/[^/]+|bot-desktop\/browser-profile|chrome-debug|browser_auth|cache\/(?:scratch|terminal|browser|browser-use(?:\/workspace\/[^/]+)?|pet-gen|connectors|project_skill_scans|mcp-npx|plugin_host|plugin-pending-delete|piper-voices|whisper\.cpp|wakewords|partials|uv|pnpm)|checkpoints\/(?:store|legacy-[^/]+)|lsp(?=\/(?:bin|node_modules|pses|PowerShellEditorServices)\/)|photon\/sidecar|runtime\/provider-plugins|plugin-data\/[^/]+|telemetry\/shared_metrics)\/(.+)$/;
-/** Is `rel`, a path in such a folder, a document somebody wrote: a table, a letter, a note near its top? Not one in a program's package or temporary folder. */
-function isDocument(rel: string): boolean {
-  if (/^(hermes[-_]([^/]+\/|(dm|relay-dm|kws)-)|tmp\w{8}([./]|$)|\.|chrome_shutdown_ms\.txt$)|(^|\/)(node_modules|Extensions|pses|PowerShellEditorServices)\//.test(rel)) return false;
-  return /\.(csv|tsv|xlsx?|ods|docx?|odt|rtf|pptx?|odp|pdf)$/i.test(rel) || /^([^/]+\/)?[^/]+\.(md|txt)$/i.test(rel);
+/** Is this path in one of {@link SIGN_IN_FOLDERS}, or in a profile the browser tool makes for one use (browser/launcher.py)? */
+const inSignIns = (rel: string) => SIGN_IN_FOLDERS.has(rel.split("/")[0]) || /^cache\/browser(\/|$)/.test(rel);
+/** In these a name is a server's, an account's or a chat's, so any: a record is Hermes' own by the keys the writing module gives it. */
+const HERMES_RECORDS = new Map([
+  ["mcp-tokens", /"(access_token|client_id|redirect_uris|issuer|authorization_endpoint|token_endpoint)"\s*:/],
+  ["pairing", /"(user_id|user_name|approved_at)"\s*:/],
+  ["weixin", /"token"\s*:/],
+  ["google_chat_user_tokens", /"(token|refresh_token)"\s*:/],
+  ["google_chat_user_oauth_pending", /"(state|code_verifier)"\s*:/],
+  ["a2a_conversations", /^\{"ts": ?[\d.]+, ?"role": ?"/],
+]);
+
+/** Where a browser has its profile (`--user-data-dir`): hermes_cli/browser_connect.py, browser/desktop_profile.py, browser/launcher.py. */
+const CHROME_ROOT_RE = /^(?:(?:browser-profile|browser-profiles|browser_profiles|cache\/browser\/chromium)\/[^/]+|bot-desktop\/browser-profile|chrome-debug)\/(.+)$/;
+/** What Chrome puts in it, by the layout Chrome 159 left. */
+const CHROME_FILES = [
+  // Beside each other: its databases, settings and markers.
+  /^([A-Z][A-Za-z0-9 ]*(-(journal|wal|shm))?(\.(bak|bad|old|tmp))?|(declarative_performance_observer|first_party_sets|heavy_ad_intervention_opt_out)\.db(-(journal|wal|shm))?|[\w-]+\.pma|[0-9a-f-]{36}\.tmp|passkey_enclave_state|trusted_vault\.pb|chrome_shutdown_ms\.txt|Custom Dictionary\.txt(\.backup)?|Google Profile Picture\.png)$/,
+  // Its stores: numbered or coded files with no ending, or with one of its own.
+  /^([A-Z][^/]*|blob_storage|databases|[a-z_]+_db|[a-z]+_crx_cache|optimization_guide_\w+|segmentation_platform)\/([^/]+\/)*((?=[^/]*[A-Z0-9])[^./]+|(the-real-|temp-)?index|([a-z]+_)*db(-(journal|wal|shm))?|latest-component-updated-widevine-cdm|\d{6}\.(log|ldb)|LOG\.old|(cache|Databases|declarative_performance_observer)\.db(-(journal|wal|shm))?|[^/]+\.(pb|binarypb|tflite|bdic|hyb|journal|baj|baf|dmp|dat|pma|tmp)|[A-Z]\w+\.(bin|store(\.\w+)?))$/,
+  /^([a-z]+_crx_cache\/metadata\.json|optimization_guide_model_store\/\d+\/[0-9A-F]+\/[0-9A-F]+\/.+|([^/]+\/)*CacheStorage\/([0-9a-f]{40}\/)?index\.txt|NativeMessagingHosts\/\w+(\.\w+){2,}\.json|Avatars\/avatar_\w+\.png|Web Applications\/([^/]+\/)*Icons[^/]*\/[^/]+\.png)$/,
+  // The components it downloads, by version, and its extensions: programs, with files of any kind.
+  /^((ActorSafetyLists|AmountExtractionHeuristicRegexes|AutofillStates|CaptchaProviders|CertificateRevocation|CookieReadinessList|Crowd Deny|FileTypePolicies|FirstPartySetsPreloaded|hyphen-data|IwaKeyDistribution|MaskedDomainListPreloaded|MEIPreload|OnDeviceHeadSuggestModel|OpenCookieDatabase|OptGuide\w+|OptGuidePredictionModels\/\w+|OptimizationGuideModelsManifest|OptimizationHints|OriginTrials|PKIMetadata|PlusAddressBlocklist|PrivacySandboxAttestationsPreloaded|ProbabilisticRevealTokenRegistry|RecoveryImproved|SafetyTips|SODA|SODALanguagePacks\/[\w-]+|SSLErrorAssistant|Subresource Filter\/Unindexed Rules|TpcdMetadata|TranslateKit(\/\w+)?|TrustTokenKeyCommitments|WasmTtsEngine|WidevineCdm|ZxcvbnData|screen_ai)|Extensions\/[a-p]{32})\/\d[\d._]*\/.+$/,
+  /^[A-Z][^/]*\/([^/]+\/)?\d[\d._]*\/(manifest\.(json|fingerprint)|_metadata\/verified_contents\.json|LICENSE(\.txt)?)$/,
+];
+
+/** Is `rel`, a path in a browser's profile, one of the browser's own files? */
+function isChromeFile(rel: string): boolean {
+  const inner = rel.replace(/^(Default|Profile \d+|Guest Profile|System Profile)\//, "");
+  return CHROME_FILES.some((re) => re.test(inner));
 }
 
-/** Is `rel`, a file or a `folder` in a role's profile, Hermes' own rather than one the role or the owner made? A folder: with all it holds. */
-function isHermesState(rel: string, folder: boolean): boolean {
+/** Is `rel`, a file or a `folder` in the role's profile `home`, Hermes' own rather than one the role or the owner made? A folder: with all it holds. */
+async function isHermesState(home: string, rel: string, folder: boolean): Promise<boolean> {
   const name = path.basename(rel);
   if (name === "__pycache__" || rel.startsWith(".")) return true;
   if (folder) return /^(home|skills|sandboxes\/[^/]+\/[^/]+\/home)\/\.[^/]+$/.test(rel);
@@ -376,14 +410,22 @@ function isHermesState(rel: string, folder: boolean): boolean {
     .replace(/^(audio|web|delegation|computer_use)_cache\//, "cache/$1/")
     .replace(/^platforms\/(?=(pairing|matrix|whatsapp|whatsapp_cloud)\/)/, "")
     .split("/");
-  if (HERMES_FILES.get(top)?.some((re) => re.test(rest.join("/")))) return true;
-  const inTree = HERMES_TREE_RE.exec(rel)?.[1];
-  return inTree !== undefined && !isDocument(inTree);
+  const at = rest.join("/");
+  const inModules = /^(?:lsp|photon\/sidecar|cache\/mcp-npx\/[0-9a-f]{16})\/node_modules\/(.+)$/.exec(rel)?.[1];
+  if (inModules) return NODE_MODULES_OWN_RE.test(inModules);
+  if (!HERMES_FILES.get(top)?.some((re) => re.test(at))) {
+    const inChrome = CHROME_ROOT_RE.exec(rel)?.[1];
+    return inChrome !== undefined && isChromeFile(inChrome);
+  }
+  const keys = /^_(rate_limits|declined)\.json$|\.cimd-off$/.test(at) ? undefined : HERMES_RECORDS.get(top);
+  if (!keys) return true;
+  const text = (await fsp.readFile(path.join(home, rel), "utf-8")).trim();
+  return text === "" || text === "{}" || keys.test(text);
 }
 
-/** Is the folder `rel` a package npm put in the profile's own `node_modules`? It is made again from package.json, which stays. */
+/** Is the folder `rel` a package npm put in the profile's own `node_modules`, or in one of Hermes'? It is made again from package.json, which stays. */
 function nodePackage(home: string, rel: string): boolean {
-  return /^node_modules\/(@[^/]+\/)?[^/@]+$/.test(rel) && fs.existsSync(path.join(home, rel, "package.json"));
+  return /^(lsp\/|photon\/sidecar\/|cache\/mcp-npx\/[0-9a-f]{16}\/)?node_modules\/(@[^/]+\/)?[^/@]+$/.test(rel) && fs.existsSync(path.join(home, rel, "package.json"));
 }
 
 /**
@@ -630,8 +672,8 @@ export async function uninstallRoleFromHermes(id: string, root: string = hermesH
     name: (await findAgentRole(marker.roleId))?.name ?? marker.roleId,
     home: paths.home,
     installed: marker.files ?? {},
-    skip: async (rel, folder) => isHermesState(rel, folder) || (folder && nodePackage(paths.home, rel)) || (await bundled(rel)),
-    signIns: (rel) => SIGN_IN_FOLDERS.has(rel.split("/")[0]),
+    skip: async (rel, folder) => (await isHermesState(paths.home, rel, folder)) || (folder && nodePackage(paths.home, rel)) || (await bundled(rel)),
+    signIns: inSignIns,
     confirmed,
     kept: marker.kept,
     note: (folder) => writeMarker(paths.home, { ...marker, kept: folder }),
