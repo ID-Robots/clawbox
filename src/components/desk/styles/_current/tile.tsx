@@ -51,7 +51,7 @@ const Round = ({ id, list, cx = 28, cy, r, flat = 1 }: { id: string; list: reado
 /** The Vault's own mark: three password dots and the claw, from its artwork. */
 const VAULT = `${circle(-13.5, 0, 3.45)}${circle(-5.35, 0, 3.45)}${circle(2.8, 0, 3.45)}M10.5-5.39c-.72 .17-1.68 1.27-2.24 2.54-.78 1.79-.42 4.11 .9 5.68 .26 .32 .26 .32 .21 .72-.13 1 .09 1.69 .63 1.89 .32 .12 4.84 .04 5.05-.09 .48-.3 .67-1.12 .46-1.97-.05-.2-.05-.2 .21-.51 1.29-1.53 1.67-3.55 1.02-5.46-.56-1.67-2.15-3.2-2.79-2.7-.13 .1-.13 .1-.13 1.18 0 .97-.01 1.12-.1 1.46-.21 .84-.55 1.64-.94 2.23-.09 .13-.17 .27-.19 .32-.1 .26-.42-.12-.86-1.01-.56-1.16-.64-1.53-.64-2.95 0-1.22 0-1.21-.26-1.32-.15-.06-.15-.06-.33-.02z`;
 /** Room each symbol takes, for one weight across the set: a wide folder and a round gear at one size do not look the same size. */
-const ROOM: Readonly<Record<string, number>> = { settings: 1.34, files: 1.32, clawkeep: 1.34, "memory-shard": 1.38, system_update: 1.2, vnc: 1.28, screenshot: 1.28, "live-activity": 1.32, clawdle: 1.22, store: 1.32, "hermes-skills": 1.3, terminal: 1.36, web: 1.3, setup: 1.4, vault: 1.06 };
+const ROOM: Readonly<Record<string, number>> = { settings: 1.34, files: 1.32, clawkeep: 1.34, "memory-shard": 1.38, system_update: 1.2, vnc: 1.28, screenshot: 1.28, "live-activity": 1.32, clawdle: 1.22, store: 1.32, "hermes-skills": 1.3, terminal: 1.36, web: 1.3, setup: 1.4, vault: 1.15 };
 /** Seen middle against measured middle. */
 const NUDGE: Readonly<Record<string, readonly [number, number]>> = { "memory-shard": [0, 1], store: [0, -0.4], "hermes-skills": [0.8, -0.8], clawkeep: [0, 0.3] };
 
@@ -93,7 +93,7 @@ function material(look: Look, id: string, g: string): { defs: ReactNode; coats: 
     const ember = id === "clawbox" || id === "openclaw" || id === "terminal" || id === "hermes";
     const core: readonly Stop[] = light
       ? [[0, "#ffffff"], [0.5, "#e6f1ff"], [0.8, "#9fc3f2"], [1, "#4f7fc4"]]
-      : ember ? [[0, lightBody], [0.3, deep], [0.75, shade], [1, "#020308"]] : [[0, bright], [0.3, body], [0.66, deep], [1, shade]];
+      : ember ? [[0, lightBody], [0.3, deep], [0.75, shade], [1, "#020308"]] : [[0, bright], [0.36, body], [0.72, deep], [1, shade]];
     return {
       defs: <>
         <Round id={`${g}b`} cy={33} r={36} list={core} />
@@ -108,7 +108,7 @@ function material(look: Look, id: string, g: string): { defs: ReactNode; coats: 
     return {
       defs: <>
         <Down id={`${g}b`} lean={5} list={[[0, "#33363f"], [0.4, "#191b21"], [1, "#08090c"]]} />
-        <Round id={`${g}g`} cy={30} r={29} list={[[0, lightBody, 0.36], [0.55, lightBody, 0.12], [1, lightBody, 0]]} />
+        <Round id={`${g}g`} cy={30} r={29} list={[[0, lightBody, 0.46], [0.55, lightBody, 0.16], [1, lightBody, 0]]} />
         <Down id={`${g}r`} list={[[0, "#ffffff", 0.5], [0.2, "#ffffff", 0.17], [0.7, "#ffffff", 0.07], [1, "#ffffff", 0.13]]} />
       </>,
       coats: <><Coat fill={u("b")} /><Coat fill={u("g")} /><Coat rim={u("r")} /></>,
@@ -130,7 +130,7 @@ function ink(look: Look, id: string): readonly Stop[] {
   const [lPale, lBright, lBody] = LIGHTS[id] ?? HUES[id];
   if (look === "polish") return [[0, "#ffffff"], [0.45, "#ffffff"], [1, pale]];
   if (look === "jewel") return [[0, "#ffffff"], [0.5, "#ffffff"], [1, id === "terminal" ? lBright : pale]];
-  if (look === "noir") return [[0, lPale], [0.38, lBright], [1, lBody]];
+  if (look === "noir") return [[0, lPale], [0.3, lBright], [1, lBody]];
   const [, iBright, iBody, iDeep] = INKS[id] ?? LIGHTS[id] ?? HUES[id];
   return [[0, iBright], [0.42, iBody], [1, iDeep]];
 }
@@ -145,9 +145,9 @@ function Tile({ id, look }: { id: string; look: Look }) {
   return (
     <span className="desk-app desk-app-now" data-app={id} data-art={own ? "" : undefined} aria-hidden="true" style={{ "--h2": light[1], "--h3": light[2], "--h4": HUES[id][3], "--h5": HUES[id][4], "--l4": light[3] } as React.CSSProperties}>
       <svg viewBox="0 0 56 56" focusable="false">
-        <defs>{defs}{!own && <linearGradient id={`${g}i`} gradientUnits="userSpaceOnUse" x1={-3} y1={-9} x2={3} y2={9}>{stops(ink(look, id))}</linearGradient>}</defs>
+        <defs>{defs}{!own && <linearGradient id={`${g}i`} gradientUnits="userSpaceOnUse" x1={-3} y1={-9} x2={3} y2={look === "noir" ? 12 : 9}>{stops(ink(look, id))}</linearGradient>}</defs>
         {coats}
-        <g className="sym">{own ?? <path transform={`translate(${28 + nx} ${28 + ny}) scale(${ROOM[id]})`} d={d} fill={`url(#${g}i)`} />}</g>
+        <g className="sym">{own ?? <path transform={`translate(${28 + nx} ${28 + ny}) scale(${n(ROOM[id] * (look === "noir" && id !== "vault" ? 1.1 : 1))})`} d={d} fill={`url(#${g}i)`} />}</g>
       </svg>
     </span>
   );
