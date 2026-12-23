@@ -167,6 +167,16 @@ describe("/setup-api/system/two-factor", () => {
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ event: "two_factor", detail: expect.objectContaining({ on: false }) }), expect.anything());
   });
 
+  it("does not check a turn-off's code once the lock is there, whenever the request began", async () => {
+    const secret = await turnOn();
+    // Not locked when the request came in, locked by the time its code is up.
+    vi.mocked(checkLockout).mockResolvedValue({ locked: true, retryAfterSeconds: 300 });
+    vi.mocked(checkLockout).mockResolvedValueOnce({ locked: false, retryAfterSeconds: 0 }).mockResolvedValueOnce({ locked: false, retryAfterSeconds: 0 });
+    const res = await route.POST(req("POST", { action: "disable", password: "right", code: totp(base32Decode(secret), Date.now() + 30_000) }));
+    expect(res.status).toBe(429);
+    expect(fs.existsSync(FILE)).toBe(true);
+  });
+
   it("stays off when the other sessions could not be ended", async () => {
     const { secret } = await (await route.POST(req("POST", { action: "begin", password: "right" }))).json();
     vi.mocked(bumpSessionGeneration).mockRejectedValue(new Error("config.json is read-only"));

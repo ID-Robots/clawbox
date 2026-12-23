@@ -25,6 +25,7 @@ import fs from "fs/promises";
 import os from "os";
 import path, { untraced } from "./runtime-path";
 import { DATA_DIR } from "./config-store";
+import { checkLockout, recordFailure } from "./login-rate-limit";
 import { processStore } from "./process-store";
 import { createSerialLock } from "./serial-lock";
 import { syncDirectory } from "./voice-output-store";
@@ -200,10 +201,17 @@ async function writeState(data: TwoFactorState): Promise<void> {
   await syncDirectory(path.dirname(file));
 }
 
-/** Turn it off for good: the file goes, and the removal survives a power cut. */
+/**
+ * Turn it off: the file goes, and the removal is synced so it survives a power
+ * cut. A sync that fails is logged, not thrown: the file is gone, so it IS off
+ * for the next sign-in, and "still on" would be wrong about it. The worst a
+ * power cut can then do is bring it back on, with the owner's same key.
+ */
 async function removeState(): Promise<void> {
   await fs.rm(twoFactorPath(), { force: true });
-  await syncDirectory(path.dirname(twoFactorPath()));
+  await syncDirectory(path.dirname(twoFactorPath())).catch((err) => {
+    console.error("[two-factor] turned off, but the directory could not be synced:", err instanceof Error ? err.message : err);
+  });
 }
 
 /** One check or change of the file at a time in this process: a code is spent once. */
@@ -250,6 +258,36 @@ export function checkSecondFactor(code: string, nowMs = Date.now(), turnOff = fa
       return "write_failed";
     }
     return result;
+  });
+}
+
+/**
+ * A sign-in's or a turn-off's code, one attempt at a time: the lockout is read
+ * again in this turn and a wrong code is charged before the next one starts.
+ * Read only at the start of the request, it let requests sent together all
+ * through, each with a guess of its own. `retryAfterSeconds` is above 0 for
+ * "locked" and for the "bad" that caused a lock.
+ */
+export function attemptSecondFactor(
+  code: string,
+  buckets: ReadonlyArray<{ key: string; maxLockMs?: number }>,
+  turnOff = false,
+): Promise<{ second: SecondFactorResult | "locked"; retryAfterSeconds: number }> {
+  return processStore("two-factor-attempt", () => ({ run: createSerialLock() })).run(async () => {
+    let retryAfterSeconds = 0;
+    for (const bucket of buckets) {
+      const lock = await checkLockout(bucket.key);
+      if (lock.locked) retryAfterSeconds = Math.max(retryAfterSeconds, lock.retryAfterSeconds);
+    }
+    if (retryAfterSeconds > 0) return { second: "locked", retryAfterSeconds };
+    const second = await checkSecondFactor(code, Date.now(), turnOff);
+    if (second === "bad") {
+      for (const bucket of buckets) {
+        const after = await recordFailure(bucket.key, { maxLockMs: bucket.maxLockMs });
+        if (after.locked) retryAfterSeconds = Math.max(retryAfterSeconds, after.retryAfterSeconds);
+      }
+    }
+    return { second, retryAfterSeconds };
   });
 }
 

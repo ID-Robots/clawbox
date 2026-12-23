@@ -252,7 +252,7 @@ describe("a power cut", () => {
     sync.fail = false;
   });
 
-  it("syncs the directory after each write and removal, and reports none that could not be", async () => {
+  it("syncs the directory after each write and removal, and takes no code whose use it could not sync", async () => {
     writeOn();
     sync.calls.length = 0;
     expect(await checkSecondFactor(totp(KEY, T0), T0)).toBe("totp");
@@ -262,8 +262,24 @@ describe("a power cut", () => {
     sync.fail = true;
     writeOn();
     expect(await checkSecondFactor(totp(KEY, T0), T0)).toBe("write_failed");
+  });
+
+  it("says off, not still on, when the file is gone and only the sync failed", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     writeOn();
-    expect(await checkSecondFactor(totp(KEY, T0), T0, true)).toBe("write_failed");
+    sync.fail = true;
+    expect(await checkSecondFactor(totp(KEY, T0), T0, true)).toBe("totp");
+    expect(await readTwoFactor()).toEqual({ state: "off" });
+
+    sync.fail = false;
+    const { secret } = beginSetup("clawbox", T0);
+    const done = await confirmSetup(totp(base32Decode(secret), T0), T0);
+    if (!done.ok) throw new Error(done.code);
+    sync.fail = true;
+    expect(await done.undo()).toBe("off");
+    expect(await readTwoFactor()).toEqual({ state: "off" });
+    expect(log).toHaveBeenCalledTimes(2);
+    log.mockRestore();
   });
 
   it("stays off when a turn-on landed but could not be synced", async () => {

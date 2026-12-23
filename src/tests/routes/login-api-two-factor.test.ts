@@ -42,7 +42,7 @@ const audit = vi.hoisted(() => ({ record: vi.fn(async () => {}), actor: vi.fn(as
 vi.mock("@/lib/audit-log", () => ({ recordAudit: audit.record, auditActorOf: audit.actor }));
 
 import * as config from "@/lib/config-store";
-import { createSessionCookie, getSessionSigningSecret, getSystemUsername, verifyPassword } from "@/lib/auth";
+import { createSessionCookie, getSessionGeneration, getSessionSigningSecret, getSystemUsername, verifyPassword } from "@/lib/auth";
 import { checkUserPassword, findUser } from "@/lib/clawbox-users";
 import { checkLockout, recordFailure, recordSuccess } from "@/lib/login-rate-limit";
 import { base32Decode, base32Encode, totp } from "@/lib/two-factor";
@@ -123,6 +123,51 @@ describe("/login-api with two-factor sign-in on", () => {
     vi.mocked(recordFailure).mockResolvedValue({ locked: true, retryAfterSeconds: 60 });
     const res = await POST(login({ password: "right", code: "abcdefghij" }));
     expect(res.status).toBe(429);
+  });
+
+  it("gives requests sent together no more guesses than one after the other", async () => {
+    turnOn();
+    // The real rule: the fifth wrong attempt locks. Every request passes the
+    // check at the start of the route before the first wrong code is charged.
+    const failures = new Map<string, number>();
+    const state = (key: string) => {
+      const locked = (failures.get(key) ?? 0) >= 5;
+      return { locked, retryAfterSeconds: locked ? 300 : 0 };
+    };
+    vi.mocked(checkLockout).mockImplementation(async (key) => state(key));
+    vi.mocked(recordFailure).mockImplementation(async (key) => {
+      failures.set(key, (failures.get(key) ?? 0) + 1);
+      return state(key);
+    });
+    let arrived = 0;
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => { open = resolve; });
+    vi.mocked(verifyPassword).mockImplementation(async () => {
+      if (++arrived === 21) open();
+      await gate;
+      return true;
+    });
+    const wrong = wrongCode();
+    const sent = Array.from({ length: 20 }, () => POST(login({ password: "right", code: wrong })));
+    const late = POST(login({ password: "right", code: code() }));
+    const statuses = (await Promise.all(sent)).map((r) => r.status);
+    expect(statuses.filter((s) => s === 401)).toHaveLength(4);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(16);
+    expect(failures.get("user:clawbox")).toBe(5);
+    // Behind them, even the right code waits like everybody else.
+    expect((await late).status).toBe(429);
+    expect(recordSuccess).not.toHaveBeenCalled();
+  });
+
+  it("is no sign-in when two-factor sign-in is turned on while the password is being checked", async () => {
+    // The turn-on lands just as the session generation is read.
+    vi.mocked(getSessionGeneration).mockImplementationOnce(async () => {
+      turnOn();
+      return 0;
+    });
+    const res = await POST(login({ password: "right" }));
+    expect((await res.json()).code).toBe("code_required");
+    expect(res.headers.get("set-cookie")).toBeNull();
   });
 
   it("never checks the code for a wrong password", async () => {

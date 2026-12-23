@@ -19,7 +19,7 @@ import {
   padResponseTime,
   SHARED_BUCKET_MAX_LOCK_MS,
 } from "@/lib/login-rate-limit";
-import { checkSecondFactor, readTwoFactor, twoFactorOffCommand } from "@/lib/two-factor";
+import { attemptSecondFactor, readTwoFactor, twoFactorOffCommand } from "@/lib/two-factor";
 
 export const dynamic = "force-dynamic";
 
@@ -249,7 +249,13 @@ export async function POST(request: Request) {
   let viaRecoveryCode = false;
   if (target.kind === "owner") {
     const code = typeof body.code === "string" ? body.code.trim() : "";
-    const second = code ? await checkSecondFactor(code) : (await readTwoFactor()).state;
+    const { second, retryAfterSeconds } = code
+      ? await attemptSecondFactor(code, buckets)
+      : { second: (await readTwoFactor()).state, retryAfterSeconds: 0 };
+    if (second === "locked") {
+      await padResponseTime(startedAt);
+      return lockoutResponse(retryAfterSeconds);
+    }
     if (second === "unreadable") {
       await padResponseTime(startedAt);
       return NextResponse.json(
@@ -270,17 +276,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Enter the code from your authenticator app.", code: "code_required" }, { status: 401 });
     }
     if (second === "bad") {
-      let worstRetryAfter = 0;
-      for (const bucket of buckets) {
-        const after = await recordFailure(bucket.key, { maxLockMs: bucket.maxLockMs });
-        if (after.locked) worstRetryAfter = Math.max(worstRetryAfter, after.retryAfterSeconds);
-      }
       await recordAudit(
-        { event: "login_failed", actor: target.username, detail: { code: true, locked: worstRetryAfter > 0, remote: isTunnelRequest(request.headers) } },
+        { event: "login_failed", actor: target.username, detail: { code: true, locked: retryAfterSeconds > 0, remote: isTunnelRequest(request.headers) } },
         request,
       );
       await padResponseTime(startedAt);
-      if (worstRetryAfter > 0) return lockoutResponse(worstRetryAfter);
+      if (retryAfterSeconds > 0) return lockoutResponse(retryAfterSeconds);
       return NextResponse.json({ error: "Incorrect or already used code", code: "bad_code" }, { status: 401 });
     }
     viaRecoveryCode = second === "recovery";

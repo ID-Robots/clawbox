@@ -7,7 +7,7 @@ import { cookieClaims, hasOwnerSession } from "@/lib/owner-session";
 import { checkReproveLockout, lockoutBuckets, lockoutResponse, reproveOwnerPassword } from "@/lib/password-reprove";
 import { clearPairingTokens, forgetPairedDevices } from "@/lib/phone-pairing";
 import { isSameOriginRequest } from "@/lib/same-origin";
-import { beginSetup, checkSecondFactor, confirmSetup, readTwoFactor, twoFactorOffCommand } from "@/lib/two-factor";
+import { attemptSecondFactor, beginSetup, confirmSetup, readTwoFactor, twoFactorOffCommand } from "@/lib/two-factor";
 
 export const dynamic = "force-dynamic";
 
@@ -212,14 +212,17 @@ export async function POST(request: Request) {
       await padResponseTime(startedAt);
       return worst > 0 ? lockoutResponse(worst) : json({ error: "Incorrect password", code: "bad_password" }, 401);
     }
-    const second = await checkSecondFactor(code, Date.now(), true);
+    const { second, retryAfterSeconds } = await attemptSecondFactor(code, buckets, true);
+    if (second === "locked") {
+      await padResponseTime(startedAt);
+      return lockoutResponse(retryAfterSeconds);
+    }
     if (second === "unreadable") return unreadableResponse();
     if (second === "write_failed") return json({ error: "The box could not turn two-factor sign-in off.", code: "write_failed" }, 500);
     if (second === "bad") {
-      const worst = await charge();
-      await recordAudit({ event: "two_factor", actor: owner, detail: { code: true, locked: worst > 0, remote: isTunnelRequest(request.headers) } }, request);
+      await recordAudit({ event: "two_factor", actor: owner, detail: { code: true, locked: retryAfterSeconds > 0, remote: isTunnelRequest(request.headers) } }, request);
       await padResponseTime(startedAt);
-      return worst > 0 ? lockoutResponse(worst) : json({ error: "Incorrect or already used code", code: "bad_code" }, 400);
+      return retryAfterSeconds > 0 ? lockoutResponse(retryAfterSeconds) : json({ error: "Incorrect or already used code", code: "bad_code" }, 400);
     }
     for (const bucket of buckets) await recordSuccess(bucket.key);
     if (second !== "off") {
