@@ -1,7 +1,96 @@
-/* Glass (TASK-3837). Every rule starts with html[data-desk="glass"]. */
-html[data-desk="glass"] {
-  --dk-plate: #22262c; --dk-plate-2: #1b1f24; --dk-edge: #3a414a; --dk-top: transparent; --dk-under: #0e1114;
-  --dk-key: #353c45; --dk-key-lo: #2a3038; --dk-lip: #101418; --dk-on: #0c0e11;
-  --dk-ink: #eef1f4; --dk-ink-2: #b3bbc5; --dk-ink-3: #97a1ad; --dk-line: rgba(255, 255, 255, 0.08);
-  --dk-inlay: #ff7d26; --dk-radius: 14px; --dk-row: 36px; --dk-sheet: #dfe4ea; --dk-fold: #aab3be; --dk-shadow: none;
+/* Glass (TASK-3837): thick clear slabs. No backdrop blur: the thickness is a bright bevel, the clearness a thin fill. */
+@font-face { font-family: "Figtree"; src: url("/fonts/app-styles/figtree/Figtree-wght.woff2") format("woff2"); font-weight: 300 900; font-display: swap; }
+html[data-desk="glass"]:root {
+  --dk-font: "Figtree", system-ui, sans-serif;
+  --dk-plate: #101a30; --dk-plate-2: #0b1324; --dk-edge: rgba(206, 226, 255, 0.34); --dk-top: rgba(255, 255, 255, 0.7); --dk-under: #050a16;
+  --dk-key: #2b3d61; --dk-key-lo: #1d2b48; --dk-lip: #0a1222; --dk-on: #0b1324;
+  --dk-ink: #f5f9ff; --dk-ink-2: #cbd8ed; --dk-ink-3: #a9b9d4; --dk-line: rgba(206, 226, 255, 0.17);
+  --dk-inlay: #ffa45c; --dk-accent: #ff9a4a; --dk-danger: #ff9d98; --dk-radius: 24px; --dk-row: 38px; --dk-sheet: #eaf2ff; --dk-fold: #a8bddd;
+  /* The slab: a clear middle, and the light the cut edge catches. */
+  --gl-fill: linear-gradient(160deg, rgba(62, 92, 148, 0.84), rgba(16, 26, 50, 0.86) 34%, rgba(12, 20, 40, 0.84) 70%, rgba(48, 74, 126, 0.84));
+  --gl-rim: linear-gradient(140deg, #ffffff, rgba(178, 212, 255, 0.62) 16%, rgba(255, 190, 238, 0.6) 30%, rgba(150, 196, 255, 0.34) 46%, rgba(150, 196, 255, 0.34) 58%, rgba(130, 234, 255, 0.72) 74%, rgba(255, 228, 180, 0.6) 87%, #ffffff);
+  --gl-in: inset 0 0 0 1px rgba(8, 16, 36, 0.34), inset 0 1px 0 1px rgba(255, 255, 255, 0.4), inset 0 0 22px rgba(150, 196, 255, 0.2), inset 0 -14px 22px -16px rgba(150, 220, 255, 0.75);
+  --gl-lit: linear-gradient(rgba(255, 255, 255, 0.34), rgba(186, 214, 255, 0.13) 46%, rgba(186, 214, 255, 0.22));
+  --gl-lit-in: inset 0 1px 0 rgba(255, 255, 255, 0.75), inset 0 0 0 1px rgba(214, 232, 255, 0.36), inset 0 -7px 10px -8px rgba(150, 220, 255, 0.8);
+  --dk-shadow: var(--gl-in), 0 26px 50px -14px rgba(0, 4, 16, 0.75), 0 0 0 1px rgba(4, 10, 26, 0.35);
+
+  --gl-danger-lit: #ffe0dd;
+
+  /* Icons */
+  :is([data-desk-part="tile"], [data-desk-part="tile-add"]) { background: none !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
+  .desk-app-glass { position: relative; }
+  .desk-app-glass::before { content: ""; position: absolute; inset: -9%; background: var(--dk-art) center / contain no-repeat; }
+  :is(.w-10, .w-6) .desk-app-glass::before { inset: -3%; background-image: var(--dk-art-s); }
+  .desk-app-glass > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  [data-desk-part="tile-add"] { background: url("/desk-styles/glass/plus.webp") center / 118% no-repeat !important; }
+  [data-desk-part="tile-add"] [data-glyph] { opacity: 0; }
+  [data-desk-part="tile-own"] {
+    position: relative; border: 0 !important; border-radius: 27% !important; background-image: linear-gradient(rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0.22)); background-clip: content-box; padding: 5px;
+    box-shadow: none !important;
+  }
+  [data-desk-part="tile-own"]::after { content: ""; position: absolute; inset: -9%; background: url("/desk-styles/glass/plate.webp") center / contain no-repeat; pointer-events: none; }
+  button:is(:hover, :focus-visible) > [data-desk-part^="tile"] { translate: 0 -3px; filter: brightness(1.14); }
+  button:active > [data-desk-part^="tile"] { translate: 0 0; filter: brightness(0.94); }
+
+  /* Slabs */
+  :is([data-desk-part="menu"], [data-desk-part="tray"], [data-testid="uninstall-dialog"]) {
+    border: 4px solid transparent !important; border-radius: 24px; background: var(--gl-fill) padding-box, var(--gl-rim) border-box !important; box-shadow: var(--dk-shadow);
+  }
+  [data-desk-part="menu"] { padding: 7px; font-size: 14px; }
+  [data-desk-part="menu"] > button { border-radius: 14px; }
+  [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { background: var(--gl-lit); box-shadow: var(--gl-lit-in); }
+  [data-desk-part="menu"] > button.text-red-400:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { color: var(--gl-danger-lit); }
+  [data-desk-part="menu"] > button:not(:disabled):active { background: rgba(200, 224, 255, 0.12); }
+  [data-desk-part="menu"] > div.border-t { margin: 6px 10px; }
+  [data-desk-part="menu"] .ml-auto { font-family: inherit; font-size: 12px; }
+  [data-desk-part="tray"] { overflow: hidden; }
+  [data-desk-part="tray"] button { border-radius: 16px; background: var(--gl-lit); box-shadow: var(--gl-lit-in); }
+  [data-desk-part="tray"] button:hover { background: linear-gradient(rgba(255, 255, 255, 0.46), rgba(186, 214, 255, 0.24)); }
+
+  [data-desk-part="launcher"] { border: 4px solid transparent !important; border-bottom: 0 !important; border-radius: 30px 30px 0 0; background: linear-gradient(170deg, rgba(56, 84, 138, 0.92), rgba(15, 25, 48, 0.93) 30%, rgba(12, 20, 40, 0.93)) padding-box, var(--gl-rim) border-box !important; box-shadow: var(--gl-in), 0 -14px 44px -10px rgba(0, 4, 16, 0.6); }
+  [data-desk-part="launcher"] > .sticky { background: linear-gradient(#2a406d, #1b2a4b 82%, rgba(27, 42, 75, 0)) !important; border-radius: 26px 26px 0 0; }
+  [data-desk-part="launcher"] input { height: 44px; border: 0; border-radius: 22px; background: rgba(6, 12, 28, 0.62); box-shadow: inset 0 2px 5px rgba(0, 4, 16, 0.7), inset 0 0 0 1px rgba(196, 220, 255, 0.34), 0 1px 0 rgba(255, 255, 255, 0.3); }
+  [data-desk-part="launcher"] input:focus { box-shadow: inset 0 2px 5px rgba(0, 4, 16, 0.7), inset 0 0 0 2px var(--dk-accent), 0 1px 0 rgba(255, 255, 255, 0.3); }
+  [data-desk-part="launcher"] button { border-radius: 18px; }
+  [data-desk-part="launcher"] button:has(> [data-desk-part="tile"]):hover { background: rgba(190, 216, 255, 0.13); box-shadow: inset 0 0 0 1px rgba(214, 232, 255, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.4); }
+
+  [data-desk-part="shelf"]:not(:has([data-compact])) { border-top: 0 !important; background: linear-gradient(rgba(74, 106, 166, 0.86), rgba(18, 29, 55, 0.88) 38%, rgba(12, 20, 40, 0.9)) !important; box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.72), inset 0 3px 0 rgba(150, 214, 255, 0.35), 0 -10px 30px -12px rgba(0, 4, 16, 0.7); }
+  [data-testid="shelf-launcher-button"] > div { background: url("/desk-styles/glass/launcher-s.webp") center / 34px no-repeat; }
+  [data-testid="shelf-launcher-button"] [data-glyph] { opacity: 0; }
+  [data-testid="shelf-tooltip"] { border-radius: 12px; background: #22365d; box-shadow: var(--gl-lit-in); }
+
+  /* Windows: a pane in a thick glass frame. */
+  [data-desk-part="window"]:not([data-maximized]):not([data-snapped]), .chat-surface[data-chat-window] { border-radius: 20px !important; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55), 0 0 0 5px rgba(166, 204, 255, 0.3), 0 0 0 6px rgba(255, 255, 255, 0.42), 0 30px 60px -16px rgba(0, 4, 16, 0.8) !important; }
+  [data-desk-part="titlebar"] { background: linear-gradient(#3a5587, #1c2c4f 55%, #16233f) !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5); }
+  [data-active="false"] > [data-desk-part="titlebar"] { background: linear-gradient(#223354, #131e37) !important; }
+  [data-window-controls] button { border-radius: 13px; background: var(--gl-lit); box-shadow: var(--gl-lit-in); height: 24px; }
+  .desktop-notice-stack [role="status"] { border-radius: 20px; }
 }
+html[data-desk="glass"][data-desk-theme="light"]:root {
+  --dk-plate: #f3f8ff; --dk-plate-2: #e2ecfa; --dk-edge: rgba(74, 110, 168, 0.4); --dk-under: #9db4d4; --dk-key: #ffffff; --dk-key-lo: #dfeaf9; --dk-lip: #a3b8d6; --dk-on: #0f1e38;
+  --dk-ink: #0f1e38; --dk-ink-2: #344966; --dk-ink-3: #465b7a; --dk-line: rgba(40, 74, 130, 0.17);
+  --dk-inlay: #d4580a; --dk-accent: #c44a00; --dk-danger: #b51f28; --gl-danger-lit: #9c1219; --dk-sheet: #c6d6ee; --dk-fold: #8fa8cc;
+  --gl-fill: linear-gradient(160deg, rgba(255, 255, 255, 0.93), rgba(230, 240, 254, 0.88) 38%, rgba(236, 244, 255, 0.88) 70%, rgba(255, 255, 255, 0.93));
+  --gl-rim: linear-gradient(140deg, #ffffff, rgba(120, 164, 226, 0.75) 16%, rgba(238, 160, 214, 0.75) 30%, rgba(130, 168, 222, 0.6) 46%, rgba(130, 168, 222, 0.6) 58%, rgba(80, 200, 232, 0.8) 74%, rgba(244, 196, 120, 0.8) 87%, #ffffff);
+  --gl-in: inset 0 0 0 1px rgba(80, 120, 184, 0.24), inset 0 1px 0 1px #ffffff, inset 0 0 22px rgba(120, 170, 236, 0.22), inset 0 -14px 22px -16px rgba(80, 160, 230, 0.6);
+  --gl-lit: linear-gradient(#ffffff, rgba(196, 218, 248, 0.6) 50%, rgba(214, 231, 252, 0.8));
+  --gl-lit-in: inset 0 1px 0 #ffffff, inset 0 0 0 1px rgba(84, 124, 188, 0.4), inset 0 -7px 10px -8px rgba(70, 150, 226, 0.65);
+  --dk-shadow: var(--gl-in), 0 24px 46px -16px rgba(24, 48, 92, 0.55), 0 0 0 1px rgba(50, 84, 140, 0.28);
+
+  /* On a pale slab the clear bodies need more colour; the wallpaper stays dark, so its icons do not. */
+  :is([data-desk-part="launcher"], [data-desk-part="shelf"], [data-desk-part="menu"], .desk-mock-mark) .desk-app-glass::before { filter: saturate(1.25) brightness(0.86) contrast(1.14); }
+  [data-desk-part="tray"] button:hover { background: #ffffff; }
+  [data-desk-part="launcher"] { background: linear-gradient(170deg, rgba(255, 255, 255, 0.96), rgba(228, 239, 254, 0.94) 34%, rgba(236, 244, 255, 0.95)) padding-box, var(--gl-rim) border-box !important; box-shadow: var(--gl-in), 0 -14px 44px -14px rgba(24, 48, 92, 0.45); }
+  [data-desk-part="launcher"] > .sticky { background: linear-gradient(#f8fbff, #eaf2fe 82%, rgba(234, 242, 254, 0)) !important; }
+  [data-desk-part="launcher"] input { background: rgba(255, 255, 255, 0.8); box-shadow: inset 0 2px 4px rgba(40, 74, 130, 0.25), inset 0 0 0 1px rgba(74, 110, 168, 0.45); }
+  [data-desk-part="launcher"] input:focus { box-shadow: inset 0 2px 4px rgba(40, 74, 130, 0.25), inset 0 0 0 2px var(--dk-accent); }
+  [data-desk-part="shelf"]:not(:has([data-compact])) { background: linear-gradient(rgba(255, 255, 255, 0.95), rgba(214, 229, 250, 0.9) 45%, rgba(230, 240, 254, 0.93)) !important; box-shadow: inset 0 2px 0 #ffffff, 0 -1px 0 rgba(74, 110, 168, 0.4), 0 -10px 30px -14px rgba(24, 48, 92, 0.45); }
+  [data-testid="shelf-tooltip"] { background: #ffffff; }
+  [data-desk-part="window"]:not([data-maximized]):not([data-snapped]), .chat-surface[data-chat-window] { box-shadow: 0 0 0 1px rgba(74, 110, 168, 0.5), 0 0 0 5px rgba(226, 238, 255, 0.72), 0 0 0 6px rgba(74, 110, 168, 0.42), 0 28px 54px -18px rgba(24, 48, 92, 0.6) !important; }
+  [data-desk-part="titlebar"] { background: linear-gradient(#ffffff, #d9e6f8 60%, #e6effc) !important; }
+  [data-active="false"] > [data-desk-part="titlebar"] { background: #e6eefa !important; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-desk="glass"]:root [data-desk-part="menu"] { animation: gl-in 170ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+}
+@keyframes gl-in { from { opacity: 0; scale: 0.95; filter: brightness(1.7); } }

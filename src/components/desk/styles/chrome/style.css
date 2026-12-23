@@ -1,7 +1,94 @@
-/* Chrome (TASK-3837). Every rule starts with html[data-desk="chrome"]. */
-html[data-desk="chrome"] {
-  --dk-plate: #22262c; --dk-plate-2: #1b1f24; --dk-edge: #3a414a; --dk-top: transparent; --dk-under: #0e1114;
-  --dk-key: #353c45; --dk-key-lo: #2a3038; --dk-lip: #101418; --dk-on: #0c0e11;
-  --dk-ink: #eef1f4; --dk-ink-2: #b3bbc5; --dk-ink-3: #97a1ad; --dk-line: rgba(255, 255, 255, 0.08);
-  --dk-inlay: #ff7d26; --dk-radius: 14px; --dk-row: 36px; --dk-sheet: #dfe4ea; --dk-fold: #aab3be; --dk-shadow: none;
+/* Chrome (TASK-3837): dark polished steel with a mirror for an edge. One reflection throughout: sky, a black horizon, a lighter floor. */
+@font-face { font-family: "Outfit"; src: url("/fonts/app-styles/outfit/Outfit-wght.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+html[data-desk="chrome"]:root {
+  --dk-font: "Outfit", system-ui, sans-serif;
+  --dk-plate: #14171d; --dk-plate-2: #0c0e13; --dk-edge: #59616e; --dk-top: rgba(255, 255, 255, 0.5); --dk-under: #000000;
+  --dk-key: #d6dbe3; --dk-key-lo: #8b93a1; --dk-lip: #000000; --dk-on: #0b0d12;
+  --dk-ink: #f4f6fa; --dk-ink-2: #c3cad5; --dk-ink-3: #a0a9b7; --dk-line: rgba(214, 224, 240, 0.15);
+  --dk-inlay: #ffffff; --dk-accent: #e9eef6; --dk-danger: #ff9a94; --dk-radius: 20px; --dk-row: 38px; --dk-sheet: #dfe4ec; --dk-fold: #8b93a1;
+  /* The mirror: what a polished round edge shows. */
+  --ch-mirror: linear-gradient(168deg, #ffffff, #aeb6c3 9%, #4a515e 20%, #12151b 31%, #e6ebf3 41%, #ffffff 47%, #7d8694 58%, #1a1d24 71%, #c9d0db 86%, #ffffff);
+  --ch-steel: linear-gradient(174deg, #2d323c, #181b22 26%, #0b0d12 52%, #12151b 60%, #23272f);
+  --dk-shadow: inset 0 0 0 1px #000000, inset 0 2px 0 rgba(255, 255, 255, 0.16), 0 0 0 1px #05070a, 0 26px 50px -14px rgba(0, 0, 0, 0.85);
+
+  /* Icons */
+  :is([data-desk-part="tile"], [data-desk-part="tile-add"]) { background: none !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
+  .desk-app-chrome { position: relative; }
+  .desk-app-chrome::before { content: ""; position: absolute; inset: -10%; background: var(--dk-art) center / contain no-repeat; }
+  :is(.w-10, .w-6) .desk-app-chrome::before { inset: -4%; background-image: var(--dk-art-s); }
+  .desk-app-chrome > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  [data-desk-part="tile-add"] { background: url("/desk-styles/chrome/plus.webp") center / 120% no-repeat !important; }
+  [data-desk-part="tile-add"] [data-glyph] { opacity: 0; }
+  /* An app of one's own: its colour, enamelled, in a mirror rim. */
+  [data-desk-part="tile-own"] {
+    position: relative; border: 6px solid transparent !important; border-radius: 30% !important; background-clip: padding-box; isolation: isolate;
+    box-shadow: inset 0 9px 8px -5px rgba(255, 255, 255, 0.6), inset 0 -10px 10px -6px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(0, 0, 0, 0.7), 0 6px 9px -3px rgba(0, 0, 0, 0.6) !important;
+  }
+  [data-desk-part="tile-own"]::before { content: ""; position: absolute; inset: -6px; z-index: -1; border-radius: 17px; padding: 6px; background: var(--ch-mirror); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+  button:is(:hover, :focus-visible) > [data-desk-part^="tile"] { translate: 0 -3px; filter: brightness(1.16); }
+  button:active > [data-desk-part^="tile"] { translate: 0 1px; filter: brightness(0.86); }
+
+  /* Steel with a mirror edge */
+  :is([data-desk-part="menu"], [data-desk-part="tray"], [data-testid="uninstall-dialog"]) { border: 5px solid transparent !important; border-radius: 22px; background: var(--ch-steel) padding-box, var(--ch-mirror) border-box !important; box-shadow: var(--dk-shadow); }
+  [data-desk-part="menu"] { padding: 6px; font-size: 14.5px; font-weight: 500; }
+  [data-desk-part="menu"] > button { border-radius: 19px; padding: 0 15px 0 12px; }
+  /* The row under the pointer is a bar of the same metal. */
+  [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { background: linear-gradient(#ffffff, #e3e8ef 40%, #b4bcc9 52%, #c8cfda 70%, #f1f4f9); color: var(--dk-on); box-shadow: 0 0 0 1px #000000, 0 3px 7px rgba(0, 0, 0, 0.6); }
+  [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) :is([data-glyph], .ml-auto) { color: var(--dk-on) !important; --dk-inlay: currentColor; }
+  [data-desk-part="menu"] > button.text-red-400:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { color: #8f0f14; }
+  [data-desk-part="menu"] > button:not(:disabled):active { filter: brightness(0.82); }
+  [data-desk-part="menu"] > div.border-t { margin: 6px 12px; border-color: #000000; box-shadow: 0 1px 0 rgba(214, 224, 240, 0.26); }
+  [data-desk-part="menu"] .ml-auto { font-family: inherit; font-size: 12px; }
+  [data-desk-part="tray"] button { border-radius: 21px; background: linear-gradient(#ffffff, #e3e8ef 40%, #aeb7c5 52%, #c8cfda 70%, #f1f4f9); box-shadow: 0 0 0 1px #000000, 0 3px 7px rgba(0, 0, 0, 0.6); }
+  [data-desk-part="tray"] button span { color: var(--dk-on) !important; --dk-inlay: currentColor; }
+  [data-desk-part="tray"] button:hover { background: linear-gradient(#ffffff, #f4f6fa 40%, #cdd4de 52%, #e2e7ee 70%, #ffffff); }
+  [data-desk-part="tray"] button:active { filter: brightness(0.85); }
+  [data-desk-part="tray"] button[class*="bg-red-500"] span { color: #ffffff !important; }
+
+  [data-desk-part="launcher"] { border: 5px solid transparent !important; border-bottom: 0 !important; border-radius: 30px 30px 0 0; background: var(--ch-steel) padding-box, linear-gradient(174deg, #ffffff, #aeb6c3 6%, #3d434f 15%, #12151b 25%, #e6ebf3 34%, #ffffff 39%, #7d8694 52%, #1a1d24 72%, #aab2bf) border-box !important; box-shadow: inset 0 0 0 1px #000000, 0 0 0 1px #05070a, 0 -14px 40px -8px rgba(0, 0, 0, 0.75); }
+  [data-desk-part="launcher"] > .sticky { background: linear-gradient(#2c313b, #1e222a) !important; border-radius: 25px 25px 0 0; }
+  [data-desk-part="launcher"] input { height: 44px; border: 0; border-radius: 22px; background: #06070a; box-shadow: inset 0 3px 6px #000000, 0 0 0 1px #000000, 0 0 0 2px rgba(214, 224, 240, 0.34), 0 3px 0 rgba(255, 255, 255, 0.2); }
+  [data-desk-part="launcher"] input:focus { box-shadow: inset 0 3px 6px #000000, 0 0 0 1px #000000, 0 0 0 3px var(--dk-accent); }
+  [data-desk-part="launcher"] button { border-radius: 18px; }
+  [data-desk-part="launcher"] button:has(> [data-desk-part="tile"]):hover { background: linear-gradient(rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.02) 50%, rgba(255, 255, 255, 0.1)); box-shadow: inset 0 0 0 1px rgba(214, 224, 240, 0.28); }
+
+  [data-desk-part="shelf"]:not(:has([data-compact])) { border-top: 0 !important; background: linear-gradient(#ffffff, #8f98a7 2px, #20242c 4px, #000000 5px, #343a45 6px, #1c2027 24px, #08090c 28px, #15181e) !important; box-shadow: 0 -10px 28px -10px rgba(0, 0, 0, 0.8); }
+  [data-testid="shelf-launcher-button"] > div { background: url("/desk-styles/chrome/launcher-s.webp") center / 34px no-repeat; }
+  [data-testid="shelf-launcher-button"] [data-glyph] { opacity: 0; }
+  [data-testid="shelf-tooltip"] { border: 0; border-radius: 14px; background: linear-gradient(#ffffff, #cdd4de); color: var(--dk-on); box-shadow: 0 0 0 1px #000000; }
+
+  /* Windows */
+  [data-desk-part="window"]:not([data-maximized]):not([data-snapped]), .chat-surface[data-chat-window] { border-radius: 18px !important; box-shadow: 0 0 0 1px #000000, 0 0 0 2px #6b7381, 0 -1px 0 4px #f4f7fb, 0 1px 0 4px #5d6573, 0 0 0 6px #0a0c10, 0 30px 58px -14px rgba(0, 0, 0, 0.9) !important; }
+  [data-desk-part="titlebar"] { background: linear-gradient(#565e6c, #2b303a 46%, #0d0f14 50%, #1f232b) !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6); }
+  [data-active="false"] > [data-desk-part="titlebar"] { background: linear-gradient(#2c313a, #181b21) !important; }
+  [data-window-controls] button { width: 28px; height: 24px; border-radius: 12px; background: linear-gradient(#ffffff, #d9dee6 45%, #bcc4cf 55%, #e6eaf0); box-shadow: 0 0 0 1px #000000; }
+  [data-window-controls] button [data-glyph] { color: #07090c; --dk-inlay: currentColor; }
+  [data-window-controls] button:hover { background: #ffffff; }
+  .desktop-notice-stack [role="status"] { border: 4px solid transparent; border-radius: 20px; background: var(--ch-steel) padding-box, var(--ch-mirror) border-box; }
 }
+html[data-desk="chrome"][data-desk-theme="light"]:root {
+  --dk-plate: #eef1f5; --dk-plate-2: #dde2e9; --dk-edge: #8d96a5; --dk-top: #ffffff; --dk-under: #8d96a5; --dk-lip: #8d96a5; --dk-on: #ffffff;
+  --dk-ink: #12151b; --dk-ink-2: #3d4552; --dk-ink-3: #4e5765; --dk-line: rgba(20, 28, 42, 0.17);
+  --dk-inlay: #12151b; --dk-accent: #2b313c; --dk-danger: #a8161b; --dk-sheet: #c3cad5; --dk-fold: #8b93a1;
+  --ch-steel: linear-gradient(174deg, #ffffff, #e9edf2 30%, #ccd3dd 50%, #dfe4eb 58%, #f8fafc);
+  --dk-shadow: inset 0 0 0 1px rgba(20, 28, 42, 0.55), 0 0 0 1px rgba(20, 28, 42, 0.6), 0 26px 46px -16px rgba(14, 20, 32, 0.7);
+  /* On light steel the bar is the dark side of the mirror. */
+  [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { background: linear-gradient(#59616f, #2b303a 46%, #0b0d12 52%, #2a2f39); }
+  [data-desk-part="menu"] > button.text-red-400:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { color: #ffb4b0; }
+  [data-desk-part="menu"] > div.border-t { border-color: rgba(20, 28, 42, 0.36); box-shadow: 0 1px 0 #ffffff; }
+  [data-desk-part="tray"] button { background: linear-gradient(#59616f, #2b303a 46%, #0b0d12 52%, #2a2f39); }
+  [data-desk-part="tray"] button:hover { background: linear-gradient(#6d7584, #3d434f 46%, #1c2027 52%, #3b414d); }
+  [data-desk-part="launcher"] > .sticky { background: linear-gradient(#ffffff, #eff2f6) !important; }
+  [data-desk-part="launcher"] input { background: #ffffff; box-shadow: inset 0 3px 6px rgba(20, 28, 42, 0.3), 0 0 0 1px #6d7685, 0 3px 0 #ffffff; }
+  [data-desk-part="launcher"] input:focus { box-shadow: inset 0 3px 6px rgba(20, 28, 42, 0.3), 0 0 0 3px var(--dk-accent); }
+  [data-desk-part="launcher"] button:has(> [data-desk-part="tile"]):hover { background: linear-gradient(#ffffff, rgba(141, 150, 165, 0.3)); box-shadow: inset 0 0 0 1px rgba(20, 28, 42, 0.26); }
+  [data-desk-part="shelf"]:not(:has([data-compact])) { background: linear-gradient(#5d6573, #ffffff 2px, #ffffff 5px, #a7afbc 6px, #f6f8fa 8px, #dde2e9 25px, #b9c1cd 29px, #e6eaf0) !important; }
+  [data-testid="shelf-tooltip"] { background: linear-gradient(#434a57, #12151b); }
+  [data-desk-part="titlebar"] { background: linear-gradient(#ffffff, #d8dee6 46%, #adb6c4 50%, #dce1e9) !important; }
+  [data-active="false"] > [data-desk-part="titlebar"] { background: linear-gradient(#f1f3f6, #dde2e9) !important; }
+  .desktop-notice-stack [role="status"] { background: var(--ch-steel) padding-box, var(--ch-mirror) border-box; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-desk="chrome"]:root [data-desk-part="menu"] { animation: ch-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+}
+@keyframes ch-in { from { opacity: 0; scale: 0.94; filter: brightness(2.2) contrast(1.4); } }
