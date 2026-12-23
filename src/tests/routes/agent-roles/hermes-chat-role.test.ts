@@ -578,7 +578,8 @@ describe("a role tab's typed reset and Stop name the install the tab was opened 
       reinstalled();
       const turnId = "6c1a9e5c-b506-40a1-a67b-4d02253b9c90";
       const running = await runningTurn(OLD, turnId);
-      expect(await (await stop(`&turnId=${turnId}&agent=${AGENT}&install=${OLD}`)).json()).toEqual({ stopped: 1 });
+      // …and says whose chat it is now, so closing that tab leaves the transcript.
+      expect(await (await stop(`&turnId=${turnId}&agent=${AGENT}&install=${OLD}`)).json()).toEqual({ stopped: 1, roleChanged: true });
       expect(running.signal().aborted).toBe(true);
       await running.res.text();
       expect(held()).toBe(false);

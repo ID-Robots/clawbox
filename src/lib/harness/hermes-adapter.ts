@@ -769,8 +769,9 @@ export class HermesAdapter implements HarnessAdapter {
   /**
    * Ask the route to stop every turn running under `key`. Best effort and never
    * rejects: Stop is a button, and a box that cannot be reached has nothing to
-   * stop that this page could act on. Resolves to whether the box refused it
-   * because the role was installed again since (409 `role_changed`).
+   * stop that this page could act on. Resolves to whether the box said the role
+   * was installed again since: it refused the Stop (409 `role_changed`), or took
+   * it for this tab's own turn alone (`roleChanged`).
    */
   private async stopOnBox(key: string, turnId: string | undefined, tab: RoleTabIdentity): Promise<boolean> {
     // A role's tab names its agent and the install it was opened on (TASK-3711).
@@ -787,7 +788,8 @@ export class HermesAdapter implements HarnessAdapter {
         signal: AbortSignal.timeout(STOP_TIMEOUT_MS),
       });
       if (!res.ok) console.warn("[hermes-adapter] the box did not take the Stop:", res.status);
-      return res.status === 409 && (await readJsonBody(res)).code === "role_changed";
+      const answer = await readJsonBody(res);
+      return answer.roleChanged === true || (res.status === 409 && answer.code === "role_changed");
     } catch {
       console.warn("[hermes-adapter] could not reach the box to stop the turn");
       return false;
@@ -848,8 +850,8 @@ export class HermesAdapter implements HarnessAdapter {
    * best-effort call a reset makes.
    *
    * A role's tab says whose it was (TASK-3711): the context names another tab by
-   * now. When the role was installed again since that tab was opened, the turn
-   * and the transcript under its key are the new install's, and both are left.
+   * now. When the role was installed again since that tab was opened, the
+   * transcript under its key is the new install's, and is left.
    */
   async deleteSession(key: string, opts: { running: boolean } & RoleTabIdentity): Promise<void> {
     const running = this.inFlight.get(key);

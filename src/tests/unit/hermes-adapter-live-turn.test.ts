@@ -245,8 +245,11 @@ describe("stopping a turn", () => {
   const CLOSE_STOP = "/setup-api/hermes/chat?sessionKey=desktop-abc123def456&agent=clawbox-role-research&install=1700000000000";
   const CLOSE_CLEAR = "/setup-api/chat/history?sessionKey=desktop-abc123def456";
 
-  it("closing an old role tab names its own agent and install, and the reinstalled role's transcript stays when the box says so", async () => {
-    const { adapter, calls } = makeAdapter((call) => (isStop(call) ? json({ error: "installed again", code: "role_changed" }, 409) : json({ ok: true })), { agent: "clawbox-role-other", install: 9 });
+  it.each([
+    ["refuses the Stop", 409, { error: "installed again", code: "role_changed" }],
+    ["takes it for the tab's own turn", 200, { stopped: 1, roleChanged: true }],
+  ])("closing an old role tab names its own agent and install, and the reinstalled role's transcript stays when the box %s", async (_how, status, answer) => {
+    const { adapter, calls } = makeAdapter((call) => (isStop(call) ? json(answer, status) : json({ ok: true })), { agent: "clawbox-role-other", install: 9 });
     await adapter.deleteSession("desktop-abc123def456", ROLE_TAB);
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([`DELETE ${CLOSE_STOP}`]);
   });

@@ -1310,6 +1310,8 @@ export async function DELETE(request: Request) {
   // tab may still send to the replacement, and has to be able to stop it.
   // The install is held while the turns settle, as a reset holds it.
   let release = () => {};
+  // Said with a Stop that was taken: the chat under this key is a newer install's, not this tab's.
+  let roleChanged = false;
   const agent = params.get("agent");
   if (agent) {
     const admitted = await admitRoleRequest(request, agent, params.get("install"), () => !turnId || !hasLiveTurn(which.key, turnId));
@@ -1320,10 +1322,11 @@ export async function DELETE(request: Request) {
       return admitted.refusal;
     }
     release = admitted.release;
+    roleChanged = namedInstall(params.get("install")) !== admitted.install;
   }
   try {
     const stopped = await stopLiveTurns(which.key, { turnId });
-    return NextResponse.json({ stopped });
+    return NextResponse.json({ stopped, ...(roleChanged ? { roleChanged } : {}) });
   } finally {
     release();
   }
@@ -1349,7 +1352,7 @@ async function admitRoleRequest(
   agent: unknown,
   install: unknown,
   mustNameInstall: () => boolean,
-): Promise<{ role: RoleHermesProfile; release: () => void } | { refusal: NextResponse }> {
+): Promise<{ role: RoleHermesProfile; install: number; release: () => void } | { refusal: NextResponse }> {
   const roleId = roleIdFromAgentId(agent);
   if (!roleId) {
     return { refusal: NextResponse.json({ error: "That is not an agent role.", code: "invalid_agent" }, { status: 400 }) };
@@ -1370,7 +1373,7 @@ async function admitRoleRequest(
       ),
     };
   }
-  return { role: admitted, release: admitted.release };
+  return { role: admitted, install: admitted.install, release: admitted.release };
 }
 
 /**
