@@ -101,6 +101,8 @@ export const EC2_REFUSALS = [
   "ledger_unwritable",
   // Held for another holder: coding-machines.ts says the same for its claims.
   "busy",
+  // Its instance keeps work not brought back that the owner did not discard (ec2Forget).
+  "kept_work",
 ] as const;
 export type Ec2Reason = (typeof EC2_REFUSALS)[number];
 
@@ -1427,9 +1429,13 @@ export function ec2KeepWork(machineId: string, holder: string, keep: boolean): b
  * Terminate every instance of a machine that is being removed. Its AWS keys
  * leave with it, so this is the last chance; refused (and the removal with it)
  * when AWS could not be asked, or while a hold a dead server left stands (`busy`).
+ * `discardKept`: the kept work the owner discarded (ec2KeptDigest). A close that
+ * runs during the removal can mark other work kept: `kept_work`, asked right
+ * before each terminate.
  */
-export function ec2Forget(machine: Ec2Machine): Promise<{ ok: true } | Ec2Refusal> {
+export function ec2Forget(machine: Ec2Machine, discardKept: string | null = null): Promise<{ ok: true } | Ec2Refusal> {
   return onMachine(machine.id, async () => {
+    const keptSince = (): Ec2Reason | null => (ec2KeepsWork(machine.id) && discardKept !== ec2KeptDigest(machine.id) ? "kept_work" : null);
     const left = ec2LeftHeld(machine.id);
     disarmIdleStop(machine.id);
     st.held.delete(machine.id);
@@ -1443,12 +1449,13 @@ export function ec2Forget(machine: Ec2Machine): Promise<{ ok: true } | Ec2Refusa
         await reconcile(s, machine, now, null);
         if (ec2LeftHeld(machine.id)) return refuse("busy");
       }
+      if (keptSince()) return refuse("kept_work");
       const ended: string[] = [];
       let unconfirmed = 0;
       const instances = await describeOurs(s);
       for (const instance of instances) {
         if (tagOf(instance, EC2_MACHINE_TAG) !== machine.id) continue;
-        if (isGone(instance) || (await mutate(s, "terminate", instance.InstanceId!, machine.id))) ended.push(instance.InstanceId!);
+        if (isGone(instance) || (await mutate(s, "terminate", instance.InstanceId!, machine.id, async () => keptSince()))) ended.push(instance.InstanceId!);
         else unconfirmed++;
       }
       // Counted by the ledger and not in the list (a new instance AWS does not list yet): ended by name, or not confirmed.
@@ -1458,7 +1465,7 @@ export function ec2Forget(machine: Ec2Machine): Promise<{ ok: true } | Ec2Refusa
       const listed = new Set(instances.map((i) => i.InstanceId));
       for (const [id, owner] of liveLedgerInstances(entries)) {
         if (owner !== machine.id || listed.has(id)) continue;
-        if ((await mutate(s, "terminate", id, machine.id)) || (await endedByName(s, id, entries, now))) ended.push(id);
+        if ((await mutate(s, "terminate", id, machine.id, async () => keptSince())) || (await endedByName(s, id, entries, now))) ended.push(id);
         else unconfirmed++;
       }
       // Counted ended now, or the removal is refused: once the machine is gone, nothing would close its rows.

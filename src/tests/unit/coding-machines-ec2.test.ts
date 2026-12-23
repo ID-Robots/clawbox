@@ -897,6 +897,27 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(stateOf(last.InstanceId)).toBe("terminated");
   });
 
+  it("ends no instance whose work a close marked kept while its machine was being removed, until the owner discards that work", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    await restart();
+    aws.state.calls = [];
+    // The close cannot acquire a machine being removed: it keeps the work, in the removal's own sweep.
+    aws.state.hook = (op) => {
+      if (op !== "DescribeInstances") return;
+      aws.state.hook = null;
+      expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+    };
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "kept_work" });
+    // Kept before the removal's turn came: the same, and a discard of other work changes nothing.
+    expect(await ec2.ec2Forget(MACHINE, "0123456789abcdef")).toEqual({ ok: false, reason: "kept_work" });
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("running");
+    expect(await ec2.ec2Forget(MACHINE, ec2.ec2KeptDigest(MACHINE.id))).toEqual({ ok: true });
+    expect(stateOf(id)).toBe("terminated");
+  });
+
   it("terminates at its lifetime even while held", async () => {
     await ec2.ec2Acquire(MACHINE, "run-a");
     const id = aws.state.instances[0].InstanceId;
@@ -1222,7 +1243,7 @@ describe("warm instances, idle stop and lifetime", () => {
     expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
     expect(ops("StartInstances").map((c) => (c.input.InstanceIds as string[])[0])).toEqual([instance.InstanceId]);
     // Removed with its machine (coding-machines.ts calls this once the removal is written): nothing of it is kept for a later server.
-    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: true });
+    expect(await ec2.ec2Forget(MACHINE, ec2.ec2KeptDigest(MACHINE.id))).toEqual({ ok: true });
     ec2.ec2ForgetKept(MACHINE.id);
     expect(JSON.parse(fs.readFileSync(path.join(root, "data", ec2.KEPT_WORK_FILE_NAME), "utf8")).kept).toEqual([]);
   });

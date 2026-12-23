@@ -809,16 +809,18 @@ export async function removeMachine(idOrName: unknown, opts: { discardKept?: str
     try {
       // A restart forgets the holders, not the run (it is reattached): a live or paused run placed here counts as in use too.
       if (await runOnMachine(machine.id)) throw inUse();
-      if (machine.kind === "ec2" && ec2KeepsWork(machine.id) && opts.discardKept !== ec2KeptDigest(machine.id)) {
-        throw new MachineError("kept_work", `${opts.discardKept ? "The work it keeps has changed since you were asked. " : ""}"${machine.name}" keeps, or may keep, work of a run that was not brought back, and it is only on its EC2 instance: removing the machine ends that instance and the work is gone. Copy it off first, or the box owner confirms the removal again in Settings -> Coding Agent -> Machines to discard it.`, null, ec2KeptDigest(machine.id));
-      }
+      const keepsWork = () =>
+        new MachineError("kept_work", `${opts.discardKept ? "The work it keeps has changed since you were asked. " : ""}"${machine.name}" keeps, or may keep, work of a run that was not brought back, and it is only on its EC2 instance: removing the machine ends that instance and the work is gone. Copy it off first, or the box owner confirms the removal again in Settings -> Coding Agent -> Machines to discard it.`, null, ec2KeptDigest(machine.id));
+      if (machine.kind === "ec2" && ec2KeepsWork(machine.id) && opts.discardKept !== ec2KeptDigest(machine.id)) throw keepsWork();
       // A list with a row it cannot read refuses BEFORE anything is ended or deleted.
       await readMachines(true);
       let warning: string | undefined;
       if (machine.kind === "ec2") {
         // Its instances go before its AWS keys do: afterwards nothing could end them.
         // Keys AWS refuses (or that are gone) could not end them either: the owner is told to.
-        const forgot = await ec2Forget(machine);
+        const forgot = await ec2Forget(machine, opts.discardKept ?? null);
+        // A close that ran meanwhile marked its work kept: the owner is asked about that first.
+        if (!forgot.ok && forgot.reason === "kept_work") throw keepsWork();
         if (!forgot.ok && forgot.reason === "busy") {
           throw new MachineError("busy", `"${machine.name}" still holds work of a run that was not brought back; remove it once that is done, or once its instance has reached its lifetime (${machine.ttlHours} h).`);
         }
@@ -826,7 +828,7 @@ export async function removeMachine(idOrName: unknown, opts: { discardKept?: str
           throw new MachineError("unreachable", `This ClawBox could not terminate the EC2 instances of "${machine.name}" (${forgot.reason}); nothing was removed. Try again.`);
         }
         // Nothing here could ask what a dead server's holder left there: its work goes out of reach with the keys, so the owner says so first.
-        if (!forgot.ok && ec2LeftHeld(machine.id) && opts.discardKept !== ec2KeptDigest(machine.id)) {
+        if (!forgot.ok && (ec2LeftHeld(machine.id) || ec2KeepsWork(machine.id)) && opts.discardKept !== ec2KeptDigest(machine.id)) {
           throw new MachineError("kept_work", `${opts.discardKept ? "What it holds has changed since you were asked. " : ""}"${machine.name}" may hold work of a run that was not brought back, and ${forgot.reason === "aws_auth" ? "AWS refuses its keys" : "its AWS keys are gone"}, so this ClawBox cannot reach it: removing the machine forgets that work. Copy it off its EC2 instance first, or the box owner confirms the removal again in Settings -> Coding Agent -> Machines to discard it.`, null, ec2KeptDigest(machine.id));
         }
         if (!forgot.ok) {
