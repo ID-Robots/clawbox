@@ -36,7 +36,7 @@ function BoxSwitcherIndicatorView({ indicator, top, onDone }: { indicator: Indic
   return (
     <div
       key={indicator.id}
-      className="pointer-events-none fixed left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 rounded-2xl bg-[rgba(17,24,39,0.92)] border border-white/10 shadow-2xl px-5 py-3 animate-in fade-in zoom-in-95 duration-150"
+      className="pointer-events-none fixed left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 desk-sheet px-5 py-3 animate-in fade-in zoom-in-95 duration-150"
       style={{ top: top + 24, zIndex: DESKTOP_LAYERS.menu, maxWidth: "min(92vw, 520px)" }}
       role="status"
       aria-live="polite"

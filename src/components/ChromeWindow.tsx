@@ -33,7 +33,6 @@ const SHELF_HEIGHT = 56;
 
 interface ChromeWindowProps {
   title: string;
-  icon?: ReactNode;
   children: ReactNode;
   appId?: string;
   defaultWidth?: number;
@@ -858,7 +857,7 @@ function ChromeWindow({
       style={{
         ...windowStyle,
         zIndex,
-        borderRadius: flush ? 0 : 8,
+        borderRadius: flush ? 0 : 14,
         boxShadow: isActive ? palette.shadow : palette.shadowInactive,
         opacity: 1,
         transition: snapped && !isDragging
@@ -873,11 +872,10 @@ function ChromeWindow({
     >
       {/* Title bar — ChromeOS style */}
       <div
-        className="flex items-center h-9 px-2 cursor-default select-none shrink-0"
+        className="desk-titlebar flex items-center h-9 px-2 cursor-default select-none shrink-0"
         style={{
           background: isActive ? palette.titleBar : palette.titleBarInactive,
           borderBottom: `1px solid ${palette.hairline}`,
-          borderRadius: flush ? 0 : "8px 8px 0 0",
         }}
         onMouseDown={handleDragStart}
         onTouchStart={handleDragStart}
@@ -888,7 +886,7 @@ function ChromeWindow({
       >
         {/* Left: title */}
         <div className="flex items-center gap-2 min-w-0 flex-1">
-          <span className={`text-xs font-medium truncate ${isActive ? palette.titleClass : palette.titleInactiveClass}`}>{title}</span>
+          <span className={`pl-1.5 text-[13px] font-semibold truncate ${isActive ? palette.titleClass : palette.titleInactiveClass}`}>{title}</span>
         </div>
 
         {/* The app's own controls (window-chrome.ts), left of the window's. */}

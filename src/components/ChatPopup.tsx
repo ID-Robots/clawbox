@@ -8992,7 +8992,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         position: 'fixed',
         ...posStyle,
         ...(panelMode
-          ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 18 }
+          ? { width: tablet ? tabletPanelWidth : drawnPanelWidth ?? panelWidth ?? undefined, minWidth: MIN_CHAT_WIDTH, height: 'auto', maxHeight: 'none', borderRadius: 14 }
           : mobile
             ? {
                 width: 'auto', maxHeight: 'none', borderRadius: 0,
@@ -9026,7 +9026,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                     : trayMode
                     ? `calc(100vh - ${77 + barInset}px)`
                     : `calc(100vh - ${182 + barInset}px)`,
-                borderRadius: 18,
+                borderRadius: 14,
               }),
         // The docked panel owns its strip and stays above the windows beside
         // it; the floating popup takes the place in the focus order the desktop

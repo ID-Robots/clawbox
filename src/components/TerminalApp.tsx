@@ -1712,7 +1712,7 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
           siblings and painted under the shelf's 10000 (sweep FT-2). Keys
           still bubble here through React's tree, so the guards above hold.
           Drawn as the desktop's other context menus are (Files, the desktop
-          icons): the elevated surface, the subtle border, a blur. */}
+          icons): `.desk-menu`, src/app/desktop.css. */}
       {menu && createPortal(
         <div
           ref={menuRef}
@@ -1720,8 +1720,8 @@ function TerminalInner({ initialCommand, pasteCommand, runCommand, active = true
           aria-label={tr("terminal.menuLabel", "Terminal")}
           data-terminal-menu
           data-testid="terminal-context-menu"
-          className="fixed min-w-[220px] py-1.5 rounded-xl shadow-2xl border border-[var(--border-subtle)] text-sm text-[var(--text-primary)]"
-          style={{ left: menu.x, top: menu.y, zIndex: DESKTOP_LAYERS.menu, background: "var(--bg-elevated)", backdropFilter: "blur(16px)" }}
+          className="desk-menu fixed"
+          style={{ left: menu.x, top: menu.y, zIndex: DESKTOP_LAYERS.menu }}
           onKeyDown={onMenuKeyDown}
         >
           <button type="button" role="menuitem" data-testid="terminal-menu-copy" disabled={!menu.hasSelection} onClick={menuCopy} className={MENU_ITEM}>

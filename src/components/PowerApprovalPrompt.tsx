@@ -104,7 +104,7 @@ const PowerApprovalPrompt = memo(function PowerApprovalPrompt() {
   };
   if (!prompt && !error) return null;
   return <section role="alertdialog" aria-modal="false" aria-labelledby="power-approval-title"
-    className="fixed bottom-20 right-5 max-w-sm rounded-xl border border-white/20 bg-[var(--bg-elevated)] p-5 text-white shadow-xl"
+    className="fixed bottom-20 right-5 max-w-sm desk-sheet p-5"
     style={{ zIndex: DESKTOP_LAYERS.notice }}>
     <h2 id="power-approval-title" className="font-semibold">{t("chat.approval.title")}</h2>
     {prompt && <p className="mt-2 text-lg">{t(prompt.action === "restart" ? "tray.restart" : prompt.action === "update" ? "settings.systemUpdate" : prompt.action === "coding_handoff" ? "chat.approval.handoff" : "tray.shutDown")}</p>}

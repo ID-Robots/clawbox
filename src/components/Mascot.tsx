@@ -36,6 +36,7 @@ import PetSprite from '@/components/PetSprite'
 import EggMascot from '@/components/EggMascot'
 import { petLayout, widestFreeSpan, PET_BODY_PX, MASCOT_SHELF_Z_INDEX, type PetLayout, type Span } from '@/lib/pet-layout'
 import { pickSpinnerVerb } from '@/lib/spinner-verbs'
+import { useDeskMenu } from '@/lib/use-desk-menu'
 
 // ── ClawBox Mascot — lazy, sarcastic, scandalous ──
 //
@@ -407,6 +408,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
     setHiddenState(next)
   }, [])
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null)
+  const ctxMenuRef = useDeskMenu(ctxMenu)
   const ctxOpenedAt = useRef(0)
 
   // ── Which body this mascot wears ──
@@ -2427,14 +2429,14 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
 
       </div>
 
-      {/* Mascot right-click context menu. No backdrop blur under its fill:
-          #2d2d2d is opaque and covers the border and the rounded corners too,
-          so the blur could not be seen — and it sat right over the mascot,
-          re-run on every step of the animation beneath it. */}
+      {/* Mascot right-click context menu. No backdrop blur under its fill,
+          which is opaque: it could not be seen — and it sat right over the
+          mascot, re-run on every step of the animation beneath it. */}
       {ctxMenu && (
         <div
           data-testid="mascot-context-menu"
-          className="fixed z-[99999] min-w-[220px] py-1 bg-[#2d2d2d] rounded-lg shadow-2xl border border-white/10 text-sm text-white/90"
+          ref={ctxMenuRef}
+          className="desk-menu fixed z-[99999]"
           style={{
             left: Math.min(ctxMenu.x, window.innerWidth - 240),
             top: ctxMenu.y - 8,
@@ -2447,14 +2449,14 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
               onClick={() => { mascotSleep(); setCtxMenu(null) }}
               className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
             >
-              <span className="text-base">💤</span> {tr('mascot.menuSleep', 'Sleep')}
+              <span className="material-symbols-rounded">bedtime</span> {tr('mascot.menuSleep', 'Sleep')}
             </button>
           )}
           <button
             onClick={() => { applyHidden(true); kv.set('clawbox-mascot-hidden', '1'); setCtxMenu(null); window.dispatchEvent(new Event('clawbox-hide-mascot')) }}
             className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3 text-red-400"
           >
-            <span className="text-base">👁️‍🗨️</span> {tr('mascot.menuHide', 'Hide mascot')}
+            <span className="material-symbols-rounded">visibility_off</span> {tr('mascot.menuHide', 'Hide mascot')}
           </button>
         </div>
       )}

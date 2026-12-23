@@ -474,8 +474,9 @@ export function PublicLinkDialog({
         aria-modal="true"
         aria-label={t("publicLink.title", { name: appName })}
         data-testid="public-link-dialog"
+        className="desk-sheet"
         onClick={(e) => e.stopPropagation()}
-        style={{ width: "min(440px, 100%)", maxHeight: "100%", overflowY: "auto", borderRadius: 14, background: "#1c1c22", border: "1px solid rgba(255,255,255,0.1)", boxShadow: "0 8px 40px rgba(0,0,0,0.6)", padding: "18px 20px", color: "rgba(255,255,255,0.9)" }}
+        style={{ width: "min(440px, 100%)", maxHeight: "100%", overflowY: "auto", padding: "18px 20px" }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
           <span className="material-symbols-rounded" aria-hidden style={{ fontSize: 22, color: "#f97316" }}>public</span>

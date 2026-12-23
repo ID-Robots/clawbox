@@ -25,7 +25,7 @@ One column, 720px at most, centred on the full page. The gutter is 18px, 24px an
 
 ## Colour
 
-Dark is the default, as the desktop is. Light, or "match this device", is a choice of this browser (`src/lib/chat-theme.ts`) and applies to chat surfaces alone.
+Dark is the default, as the desktop is, on the desktop's sapphire (`src/app/desktop.css`): the popup is one of its windows, with their frame, corner and shadow. Light, or "match this device", is a choice of this browser (`src/lib/chat-theme.ts`) and applies to chat surfaces alone.
 
 Coral is the one accent, on both assistants: the send button, the primary answer on a card, the working mark, the caret, focus. It never colours running text except links. The other hues have one meaning each: teal is done, amber is waiting for you, red is failed or cannot be undone, blue is a fact about an account. Colour is never the only sign; there is a word or an icon beside it. Every text pair is at least 4.5:1 in both themes and the focus ring at least 3:1.
 
