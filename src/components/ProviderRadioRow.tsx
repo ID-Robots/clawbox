@@ -2,6 +2,7 @@
 
 import { useId, type ReactNode } from "react";
 import AIProviderIcon from "./AIProviderIcon";
+import { Row, useInKit } from "./kit";
 
 /**
  * One provider, as a row in the AI Providers radio group.
@@ -93,6 +94,20 @@ export default function ProviderRadioRow({
   const uid = useId();
   const nameId = `${uid}-name`;
   const descId = `${uid}-desc`;
+  // In Settings a provider is a way on to its own page, not a choice that opens something below the list.
+  if (useInKit()) {
+    return (
+      <Row
+        onPress={onSelect}
+        testId={`provider-pick-${value}`}
+        mark={<AIProviderIcon provider={iconId ?? value} size={26} />}
+        label={<>{name}{badges && <> {badges}</>}</>}
+        help={description}
+        value={statusSlot ?? undefined}
+        wrap
+      />
+    );
+  }
 
   return (
     <label

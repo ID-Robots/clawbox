@@ -163,7 +163,10 @@ export function CloudProvidersSettings({
   openRequest = 0,
   openRequestSeen = 0,
   onOpenRequestSeen,
+  only = false,
 }: {
+  /** Somebody is connecting an AI: nothing but `children` stands on the page (unless the cloud ones are hidden). */
+  only?: boolean;
   children: ReactNode;
   pitch?: ReactNode;
   onOpenLocalAi?: () => void;
@@ -198,8 +201,9 @@ export function CloudProvidersSettings({
   // page as the owner set it, without it.
   const hideSwitch = view.canChange === false ? null : <HideCloudSwitch view={view} onChange={onChange} />;
   if (!view.hidden && !localAiFirst(view)) {
-    return <>{pitch}{children}{hideSwitch}</>;
+    return <>{!only && pitch}{children}{!only && hideSwitch}</>;
   }
+  if (only && !view.hidden) return <CloudRecommendContext.Provider value={false}>{children}</CloudRecommendContext.Provider>;
   return (
     <>
       <LocalChoiceCard view={view} onOpenLocalAi={onOpenLocalAi} />

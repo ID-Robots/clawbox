@@ -16,12 +16,12 @@ import { CloudProvidersSettings } from "./CloudProvidersPanel";
 import HarnessPicker from "./HarnessPicker";
 import MailDraftApprovalPanel from "./MailDraftApprovalPanel";
 import PetPicker from "./PetPicker";
-import SettingsDisclosureButton from "@/components/SettingsDisclosureButton";
+import SettingsDisclosureButton from "./SettingsDisclosureButton";
 import type { WifiNetwork } from "@/lib/wifi-utils";
 import { signalToLevel, dbmToLevel } from "@/lib/wifi-utils";
 import { useTr } from "./words";
 import { CHAT_MODEL_STATE_EVENT, OPEN_CLAWAI_OFFER_EVENT, notifyProvidersChanged, onProvidersChanged } from "@/lib/ui-events";
-import AIModelsStep from "@/components/AIModelsStep";
+import AIModelsStep from "./AIModelsStep";
 import TelegramConfiguringOverlay from "@/components/TelegramConfiguringOverlay";
 import RemoteControlPanel from "./RemoteControlPanel";
 import LocalAiPanel from "./LocalAiPanel";
@@ -69,7 +69,7 @@ import LinkedBoxesPanel from "./LinkedBoxesPanel";
 // From the pure module, never `@/lib/plugin-repair`: that one reads the
 // marker file and would pull `fs` into the browser bundle.
 import { canonicalPluginId } from "@/lib/plugin-repair-id";
-import PluginRepairNotice, { type PluginRepairInfo } from "@/components/PluginRepairNotice";
+import PluginRepairNotice, { type PluginRepairInfo } from "./PluginRepairNotice";
 import { BackgroundTaskInline } from "@/components/BackgroundTaskProgress";
 import { useSettingsJobs } from "@/hooks/useSettingsJobs";
 import { CHANNEL_SETUP_GROUP } from "@/lib/background-task-kinds";

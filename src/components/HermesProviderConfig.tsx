@@ -7,7 +7,8 @@ import ClawboxAiPlanPicker from "./ClawboxAiPlanPicker";
 import ClawboxAiDeviceLogin from "./ClawboxAiDeviceLogin";
 import { ConfiguringOverlay, CONFIGURING_STEP_DELAYS, HERMES_CONFIGURING_STEP_KEYS } from "./ConfiguringOverlay";
 import ProviderConnectionLabel from "./ProviderConnectionLabel";
-import ProviderDefaultHero from "./ProviderDefaultHero";
+import AIProviderIcon from "./AIProviderIcon";
+import { Button, ButtonLink, Buttons, Field, InKit, Note, Row, SecretField, Select, Status as Says, Steps, Tabs, Verdict, tabPanel } from "./kit";
 import { useClawaiDeviceLogin } from "@/hooks/useClawaiDeviceLogin";
 import { useProviderStatus } from "@/hooks/useProviderStatus";
 import { useProviderAuthTasks } from "@/hooks/useProviderAuthTasks";
@@ -17,7 +18,7 @@ import { useLlamaCppModels } from "@/hooks/useLlamaCppModels";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useT } from "@/lib/i18n";
 import { notifyHermesModelState, useHermesModelOptions } from "@/hooks/useHermesModelOptions";
-import { notifyProvidersChanged, onProvidersChanged } from "@/lib/ui-events";
+import { notifyProvidersChanged } from "@/lib/ui-events";
 import { openInKiosk } from "@/lib/kiosk-tabs-client";
 import { FREE_PLAN_NOT_ACTIVATED_KEY, FREE_PLAN_NOT_ACTIVATED_TEXT, PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
 import {
@@ -151,6 +152,10 @@ interface Props {
    * would otherwise land after the engine was chosen.
    */
   footer?: ReactNode;
+  /** Settings only: this AI answers from now on. A sign-in alone does not say it: a model is still to be saved. */
+  onConfigured?: (said: { type: "success" | "info"; message: string }) => void;
+  /** Settings only: an AI is chosen (its own page is up) or not (the list is). */
+  onChoosing?: (chosen: boolean) => void;
 }
 
 // The OpenClaw AI-models step advances the wizard after a successful configure
@@ -196,6 +201,8 @@ export default function HermesProviderConfig({
   requestedProviderId,
   providerSelectionRequest = 0,
   footer,
+  onConfigured,
+  onChoosing,
 }: Props) {
   const { t } = useT();
   const uid = useId();
@@ -269,7 +276,11 @@ export default function HermesProviderConfig({
   }, []);
   /** The connect landed: mark it, and make sure the overlay is up to carry the
    *  DONE beat — then the wizard advances, Settings returns to the panel. */
-  const finishWizardStep = useCallback((provider: string) => {
+  const answersRef = useRef<string | null>(null);
+  const onConfiguredRef = useRef(onConfigured);
+  useEffect(() => { onConfiguredRef.current = onConfigured; }, [onConfigured]);
+  const finishWizardStep = useCallback((provider: string, answers = false) => {
+    answersRef.current = answers ? provider : null;
     setConfigured(true);
     beginConfiguring(provider);
   }, [beginConfiguring]);
@@ -297,6 +308,8 @@ export default function HermesProviderConfig({
         setConfiguring(null);
         setConfigured(false);
         notifyProvidersChanged();
+        const now = answersRef.current;
+        if (now) onConfiguredRef.current?.({ type: "success", message: t("set.connect.done", { name: now === CLAWAI_PROVIDER ? "ClawBox AI" : HERMES_PANEL_PROVIDERS.find((p) => p.id === now)?.name ?? now }) });
         return;
       }
       if (advancedRef.current) return;
@@ -304,7 +317,7 @@ export default function HermesProviderConfig({
       onNextRef.current?.();
     }, configuring?.completed ? CONFIGURING_DONE_DWELL_MS : AUTO_ADVANCE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [configured, embedded, configuring]);
+  }, [configured, embedded, configuring, t]);
 
   // Tell every already-open view — the chat popup's provider picker, and this
   // panel's own scoped model list — that the device's providers/model/tier
@@ -404,10 +417,6 @@ export default function HermesProviderConfig({
     () => new Map((summary?.providers ?? []).map((row) => [row.id, row])),
     [summary],
   );
-  const defaultRow = useMemo(
-    () => summary?.providers.find((row) => row.isDefault) ?? null,
-    [summary],
-  );
 
   /**
    * Pick a row.
@@ -426,14 +435,26 @@ export default function HermesProviderConfig({
     pickProvider(id);
     // A pick folds the list back to the chosen row, as the OpenClaw step does.
     setShowMoreProviders(false);
+    setChosen(true);
     const row = statusById.get(id);
     if (row?.state === "connected" && !row.isDefault) void setDefault(id);
   }, [pickProvider, statusById, setDefault]);
 
+  // Settings: first the list, then the page of the one that was chosen, which takes the focus.
+  const [chosen, setChosen] = useState(false);
+  const stepRef = useRef<HTMLDivElement>(null);
+  const wasChosen = useRef(false);
+  useEffect(() => {
+    if (!embedded) return;
+    onChoosing?.(chosen);
+    if (wasChosen.current !== chosen) stepRef.current?.focus();
+    wasChosen.current = chosen;
+  }, [embedded, chosen, onChoosing]);
+
   const isClawaiSelected = selectedProvider === CLAWAI_PROVIDER;
   // Collapsed = only the selected row is on screen, behind it "Show more
   // providers…". Never in Settings, where every row's state must stay visible.
-  const listCollapsed = !embedded && !showMoreProviders;
+  const listCollapsed = !showMoreProviders;
 
   // ClawBox AI — a managed provider that still runs THROUGH Hermes.
   const [clawai, setClawai] = useState<ClawaiState | null>(null);
@@ -525,9 +546,6 @@ export default function HermesProviderConfig({
     }
   }, []);
 
-  /** The model the box's default provider resolves to. "" until we know. */
-  const [deviceModel, setDeviceModel] = useState("");
-
   useEffect(() => {
     let alive = true;
     void (async () => {
@@ -538,7 +556,6 @@ export default function HermesProviderConfig({
         setUiTier(resolveUiTier(data.hasToken, data.tierStored));
         setAppliedUiTier(data.active ? resolveUiTier(data.hasToken, data.tierStored) : null);
       }
-      if (pairing) setDeviceModel(pairing.model);
       // Both reads are async, so a user can already have clicked a row by now —
       // silently bouncing them back would discard their pick and the scoped
       // fetch it started.
@@ -559,67 +576,7 @@ export default function HermesProviderConfig({
     return () => { alive = false; };
   }, [fetchClawai, fetchDevicePairing, embedded]);
 
-  // The hero's model has to keep up with the same signal its provider does, or
-  // choosing a new default would swap the vendor name above a model id that
-  // belongs to the vendor just replaced. Deliberately re-reads only the pairing:
-  // re-running the mount effect would also re-seed the selection, yanking the
-  // row out from under a customer who had moved on.
-  useEffect(() => {
-    let alive = true;
-    const unsubscribe = onProvidersChanged(() => {
-      void fetchDevicePairing().then((pairing) => {
-        if (alive && pairing) setDeviceModel(pairing.model);
-      });
-    });
-    return () => { alive = false; unsubscribe(); };
-  }, [fetchDevicePairing]);
 
-  // ── The hero ───────────────────────────────────────────────────────────────
-
-  /**
-   * The DEVICE PAIRING wins, for every provider including ClawBox AI.
-   *
-   * Caught on the live box: ClawBox AI's own read derives its model from the
-   * stored tier, so an account reported the former Max-plan id while the pairing
-   * a bare "make default" had just written said `deepseek-v4-flash`. Both are
-   * real values; only one of them is what the box will actually run, and the
-   * hero's whole claim is to name that one. ClawBox AI's report is kept as a
-   * FALLBACK, for the window before the pairing read has landed.
-   */
-  const heroModel = deviceModel
-    || (defaultRow?.id === CLAWAI_PROVIDER ? (clawai?.model ?? "") : "");
-
-  /** True when this panel has a row for the default — see `changeModel`. */
-  const defaultHasRow = defaultRow !== null && (
-    defaultRow.id === CLAWAI_PROVIDER
-    || HERMES_PANEL_PROVIDERS.some((p) => p.id === defaultRow.id)
-  );
-
-  // "Change model" sends the customer to the model UI they already know rather
-  // than growing a second one in the hero. Bumped as a counter, not a boolean,
-  // so pressing it again re-focuses the dropdown after they have clicked away.
-  const [focusModelRequest, setFocusModelRequest] = useState(0);
-  const modelSelectRef = useRef<HTMLSelectElement>(null);
-
-  const changeModel = useCallback(() => {
-    if (!defaultRow) return;
-    if (defaultRow.id !== selectedProvider) pickProvider(defaultRow.id);
-    setFocusModelRequest((n) => n + 1);
-  }, [defaultRow, selectedProvider, pickProvider]);
-
-  useEffect(() => {
-    if (!focusModelRequest) return;
-    // Re-runs as the row switches and its scope lands, because the dropdown
-    // does not exist until both have happened. ClawBox AI has no dropdown at
-    // all — its plan picker is the model UI — so there is simply nothing to
-    // focus, and scrolling the row into view is the whole gesture.
-    const el = modelSelectRef.current;
-    if (!el) return;
-    el.focus();
-    // Optional-called: focusing is the part that must happen, scrolling is the
-    // courtesy, and not every environment this renders in implements it.
-    el.scrollIntoView?.({ block: "nearest" });
-  }, [focusModelRequest, selectedProvider, loading]);
 
   // A chip in the connection strip was clicked. Treated exactly like a click on
   // this panel's own radio row — including setting `userPickedProviderRef`, so
@@ -641,6 +598,7 @@ export default function HermesProviderConfig({
     if (!known) return;
     userPickedProviderRef.current = true;
     setSelectedProvider(requested);
+    setChosen(true);
     // The remembered model belongs to whichever provider was selected before.
     setPicked("");
     setAuthTab("signin");
@@ -990,7 +948,7 @@ export default function HermesProviderConfig({
       // a successful configure like any other — the chat picker has to hear it.
       notifyChatHeader();
       setClawaiStatus({ kind: "ok", msg: t("hermesProvider.clawai.nowActive") });
-      finishWizardStep(CLAWAI_PROVIDER);
+      finishWizardStep(CLAWAI_PROVIDER, true);
     },
     onError: (msg) => {
       abortConfiguring();
@@ -1155,7 +1113,7 @@ export default function HermesProviderConfig({
     setSelectedProvider(CLAWAI_PROVIDER);
     notifyChatHeader();
     setClawaiStatus({ kind: "ok", msg: t("hermesProvider.clawai.nowActive") });
-    finishWizardStep(CLAWAI_PROVIDER);
+    finishWizardStep(CLAWAI_PROVIDER, true);
   }
 
   async function applyClawai() {
@@ -1185,7 +1143,7 @@ export default function HermesProviderConfig({
       setAppliedUiTier(uiTier);
       setClawaiStatus({ kind: "ok", msg: t("hermesProvider.clawai.nowActive") });
       notifyChatHeader();
-      finishWizardStep(CLAWAI_PROVIDER);
+      finishWizardStep(CLAWAI_PROVIDER, true);
     } catch (e) {
       abortConfiguring();
       setClawaiStatus({ kind: "err", msg: e instanceof Error ? e.message : t("hermesProvider.clawai.switchFailed") });
@@ -1274,7 +1232,7 @@ export default function HermesProviderConfig({
         msg: savingKey ? t("hermesProvider.save.keySavedOk") : t("hermesProvider.save.ok"),
       });
       notifyChatHeader();
-      finishWizardStep(selectedProvider);
+      finishWizardStep(selectedProvider, true);
     } catch (e) {
       abortConfiguring();
       setSaveStatus({ kind: "err", msg: e instanceof Error ? e.message : t("hermesProvider.save.failed") });
@@ -1313,7 +1271,6 @@ export default function HermesProviderConfig({
   }
 
 
-  const Title = embedded ? "h2" : "h1";
 
   // The sign-in card's shape for the selected provider. An "external" flow
   // (Hermes' dashboard will not run it) is still a sign-in when ClawBox can
@@ -1339,8 +1296,170 @@ export default function HermesProviderConfig({
     </div>
   ) : null;
 
+  /** Settings: the sign-in with the provider's own account, one step on screen at a time. */
+  const signInKit = (oauthId: string, first: boolean) => {
+    const st = oauth[oauthId];
+    const name = selectedDef?.name ?? selectedProvider;
+    const external = st?.flow === "external";
+    const cliDriven = external && st?.cliAvailable === true;
+    const flow = signin && signin.providerId === oauthId ? signin : null;
+    const again = <Button kind="quiet" onClick={resetSignin}>{t("hermesProvider.oauth.startOver")}</Button>;
+    if (st?.loggedIn) return <Says tone="good">{t("hermesProvider.oauth.connectedDesc")}</Says>;
+    if (flow?.stage === "starting") return <Says tone="busy" live>{t("hermesProvider.oauth.starting", { provider: name })}</Says>;
+    if (flow?.stage === "pkce") {
+      return (
+        <>
+          <p>{t("hermesProvider.oauth.pkceInstructions", { provider: name })}</p>
+          <Field id={`${uid}-oauth-code`} label={t("hermesProvider.oauth.codeLabel", { provider: name })} value={oauthCode} autoComplete="off" error={flow.error} onChange={(e) => setOauthCode(e.target.value)} />
+          <Buttons>
+            <Button kind="main" busy={oauthBusy} disabled={!oauthCode.trim()} onClick={() => { void submitOauthCode(); }}>{t(oauthBusy ? "hermesProvider.oauth.submitting" : "hermesProvider.oauth.submitCode")}</Button>
+            <ButtonLink kind="quiet" icon="open_in_new" href={flow.authUrl}>{t("hermesProvider.oauth.reopenSignInPage")}</ButtonLink>
+            {again}
+          </Buttons>
+        </>
+      );
+    }
+    if (flow?.stage === "device") {
+      return (
+        <>
+          <p>{t("hermesProvider.oauth.deviceInstructions", { provider: name })}</p>
+          <div className="set-code">
+            <span className="k-mono" data-testid="hermes-oauth-user-code">{flow.userCode}</span>
+            <Button small kind="quiet" icon={codeCopied ? "check" : "content_copy"} onClick={() => copyUserCode(flow.userCode)}>{t(codeCopied ? "hermesProvider.oauth.copied" : "hermesProvider.oauth.copyCode")}</Button>
+          </div>
+          <Buttons>{flow.verificationUrl && <ButtonLink kind="main" icon="open_in_new" href={flow.verificationUrl}>{t("hermesProvider.oauth.openVerificationPage")}</ButtonLink>}{again}</Buttons>
+          <Says tone="busy" live>{t("hermesProvider.oauth.waitingApproval")}</Says>
+        </>
+      );
+    }
+    return (
+      <>
+        {flow?.stage === "failed" && <Note tone="bad">{flow.message}</Note>}
+        <p>{external ? t(cliDriven ? "hermesProvider.oauth.attendedDesc" : "hermesProvider.oauth.cliMissingDesc", { provider: name }) : t("hermesProvider.oauth.availableDesc")}</p>
+        {oauthCanSignIn && !flow && (
+          <div data-testid="hermes-oauth-steps">
+            <Steps>
+              <li>{t("hermesProvider.oauth.stepPress", { provider: name })}</li>
+              <li>{t("hermesProvider.oauth.stepApprove", { provider: name })}</li>
+              <li>{(external ? st?.cliFlow : st?.flow) === "device_code" ? t("hermesProvider.oauth.stepEnterCode") : t("hermesProvider.oauth.stepPasteCode", { provider: name })}</li>
+            </Steps>
+          </div>
+        )}
+        <Buttons>
+          {oauthCanSignIn && <Button kind={first ? "main" : "key"} onClick={() => { void startOauth(oauthId); }}>{t(flow ? "hermesProvider.oauth.tryAgain" : "hermesProvider.oauth.signIn")}</Button>}
+          {external && !cliDriven && st?.docsUrl && <ButtonLink kind="quiet" icon="open_in_new" href={st.docsUrl}>{t("hermesProvider.oauth.learnMore")}</ButtonLink>}
+          {!external && <Button kind="quiet" onClick={openHermesOAuth}>{t("hermesProvider.oauth.dashboardLink")}</Button>}
+        </Buttons>
+      </>
+    );
+  };
+
+  /** Settings: which of this provider's models answers. Only once it has a sign-in: without one there is nothing to pick from. */
+  const modelKit = () => (
+    <>
+      {scope?.authenticated !== false && (
+        <Row stack label={<label htmlFor={`${uid}-model`}>{t("hermesProvider.model.label")}</label>}>
+          <Select id={`${uid}-model`} value={model} disabled={loading || !scope?.models.length} aria-busy={loading} onChange={(e) => setPicked(e.target.value)}>
+            {loading && <option value="">{t("hermesProvider.model.loading")}</option>}
+            {!loading && !scope?.models.length && <option value="">{t("hermesProvider.model.noModels")}</option>}
+            {(scope?.models ?? []).map((m) => <option key={m.id} value={m.id}>{m.id}{m.description ? ` — ${m.description}` : ""}</option>)}
+          </Select>
+        </Row>
+      )}
+      {(scope?.warning || scope?.savedElsewhere || (scope?.stale && !loading)) && (
+        <div className="k-pad">
+          {scope.savedElsewhere && (
+            <p className="k-small">
+              {t("hermesProvider.model.savedElsewherePrefix")} <b>{hermesProviderLabel(scope.savedElsewhere.provider)}</b>
+              {scope.savedElsewhere.model ? <> · <span className="k-mono">{scope.savedElsewhere.model}</span></> : null}
+              {t("hermesProvider.model.savedElsewhereSuffix", { provider: selectedDef?.name ?? selectedProvider })}
+            </p>
+          )}
+          {scope.warning && <p className="k-small">{scope.warning}</p>}
+          {/* `degraded` first: a box that HAD a live list and lost it, which the other two do not say. */}
+          {scope.stale && !loading && <p className="k-small">{t(scope.degraded ? "settings.providers.degraded" : scope.source === "cold-start" ? "hermesProvider.model.staleColdStart" : "hermesProvider.model.staleCached")}</p>}
+        </div>
+      )}
+    </>
+  );
+
+  if (embedded) {
+    const said = (s: Status) => s && <Verdict said={{ type: s.kind === "ok" ? "success" : "error", message: s.msg === FREE_PLAN_NOT_ACTIVATED_TEXT ? <>{t(FREE_PLAN_NOT_ACTIVATED_KEY)} <a className="k-link" href={PORTAL_DASHBOARD_URL} target="_blank" rel="noopener noreferrer">{PORTAL_DASHBOARD_URL}</a></> : s.msg }} />;
+    const oauthId = selectedDef?.oauthId;
+    const byKey = Boolean(selectedDef?.keyProvider) && (!showAuthTabs || authTab === "key");
+    const signsIn = Boolean(oauthId) && !(showAuthTabs && authTab === "key");
+    // Nothing to save while the way in is a sign-in that has not happened: then the sign-in is the one orange button.
+    const canSave = byKey || oauthEntry?.loggedIn || modelInScope;
+    return (
+      <InKit value={true}>
+        <div data-testid={testId} ref={stepRef} tabIndex={-1} style={{ outline: "none" }}>
+          {configuring && (
+            <ConfiguringOverlay provider={configuring.provider} providerName={configuringProviderName} steps={configuringSteps} phase={configuring.phase} detail={null} progressPercent={null} completed={configuring.completed}
+              onCancel={configuring.completed || followingTask ? undefined : cancelConfiguring} cancelLabel={t("hermesProvider.oauth.startOver")} taskId={followingTask ?? configuring.taskId} t={t} />
+          )}
+          <div hidden={!!configuring} className="set-stack">
+            {summary?.degraded && <Note tone="warn" live={false}>{t("settings.providers.degraded")}</Note>}
+            {statusError && !summary && <Note tone="warn">{t("settings.providers.loadFailed")}</Note>}
+            {defaultError && <Note tone="bad">{t("settings.providers.defaultFailed", { message: defaultError })}</Note>}
+            <output aria-live="polite" className={defaultWarning ? "k-note" : "k-sr"} data-tone="warn">{defaultWarning ?? ""}</output>
+            {!chosen ? (
+              <ul className="k-plate" aria-label={t("settings.providers.radioGroupLabel")}>
+                <li><ClawboxAiProviderRow radioName="hermes-ai-provider" selected={false} onSelect={() => choose(CLAWAI_PROVIDER)} statusSlot={rowStatus(CLAWAI_PROVIDER)} /></li>
+                {HERMES_PANEL_PROVIDERS.map((provider) => (
+                  <li key={provider.id}>
+                    <ProviderRadioRow radioName="hermes-ai-provider" value={provider.id} selected={false} onSelect={() => choose(provider.id)} name={provider.name}
+                      description={PROVIDER_DESCRIPTION_KEYS[provider.id] ? t(PROVIDER_DESCRIPTION_KEYS[provider.id]) : provider.description} statusSlot={rowStatus(provider.id)} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="k-plate" data-testid={`ai-connect-${selectedProvider}`}>
+                <Row wrap mark={<AIProviderIcon provider={selectedProvider} size={34} />} label={<h3 className="k-say">{isClawaiSelected ? "ClawBox AI" : selectedDef?.name}</h3>} help={selectedDef && PROVIDER_DESCRIPTION_KEYS[selectedDef.id] ? t(PROVIDER_DESCRIPTION_KEYS[selectedDef.id]) : undefined} value={rowStatus(selectedProvider) ?? undefined}>
+                  <Button small kind="quiet" onClick={() => setChosen(false)}>{t("set.connect.other")}</Button>
+                </Row>
+                {isClawaiSelected ? (
+                  <>
+                    {/* `hasToken` is all this panel knows of an account; without one the plan is a default and must not be named as the owner's. */}
+                    <ClawboxAiPlanPicker tier={uiTier} onTierChange={changeUiTier} disabled={applyingClawai || loginBusy} planKnown={!!clawai?.hasToken} />
+                    <div className="k-pad set-connect">
+                      {clawai?.hasToken
+                        ? <Buttons><Button kind="main" busy={applyingClawai} disabled={!clawaiDirty} onClick={applyClawai}>{applyingClawai ? t("hermesProvider.clawai.switching") : clawaiDirty ? t("hermesProvider.clawai.switchTo", { tier: CLAWAI_TIER_INFO[uiTier].pillLabel }) : t("hermesProvider.clawai.inUse")}</Button></Buttons>
+                        : <ClawboxAiDeviceLogin deviceCode={login.deviceCode} verificationUrl={login.verificationUrl} polling={login.polling} busy={loginBusy} onStart={() => { void login.start(); }} onSubmitToken={applyClawaiToken} />}
+                      {clawai?.hasToken && clawai.model && <p className="k-small">{t("hermesProvider.clawai.modelLabel")} <span className="k-mono">{clawai.model}</span></p>}
+                      {said(clawaiStatus)}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="k-pad set-connect">
+                      {showAuthTabs && (
+                        <Tabs base={`${uid}-way`} label={t("hermesProvider.oauth.signInWith", { provider: selectedDef?.name ?? "" })} value={authTab} onPick={setAuthTab}
+                          tabs={[{ id: "signin", label: t("set.connect.withAccount") }, { id: "key", label: t("set.connect.withKey") }]} />
+                      )}
+                      <div className="set-stack" {...(showAuthTabs ? tabPanel(`${uid}-way`, authTab) : {})}>
+                        {signsIn && oauthId && signInKit(oauthId, !canSave)}
+                        {byKey && <SecretField id={`${uid}-key`} label={t("set.connect.key", { name: selectedDef?.name ?? "" })} show={t("login.showKey")} hide={t("login.hideKey")} placeholder={t("hermesProvider.key.placeholder")} value={apiKey} onChange={(e) => setApiKey(e.target.value)} />}
+                      </div>
+                    </div>
+                    {modelKit()}
+                    {(canSave || saveStatus) && (
+                      <div className="k-pad">
+                        {canSave && <Buttons><Button kind="main" busy={saving} disabled={(loading && !hasPendingKey) || (!modelInScope && !hasPendingKey)} onClick={saveModelProvider}>{t(saving ? "hermesProvider.save.saving" : "hermesProvider.save.button")}</Button></Buttons>}
+                        {said(saveStatus)}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </InKit>
+    );
+  }
+
   return (
-    <div className={`w-full ${embedded ? "" : "max-w-[520px]"}`} data-testid={testId}>
+    <div className="w-full max-w-[520px]" data-testid={testId}>
       <div className="card-surface rounded-2xl p-5 sm:p-8 relative overflow-hidden">
         {configuring && (
           <ConfiguringOverlay
@@ -1358,29 +1477,11 @@ export default function HermesProviderConfig({
           />
         )}
         <div className={configuring ? "invisible h-0 overflow-hidden" : ""} aria-hidden={configuring ? true : undefined}>
-        {/* Embedded in Settings the window already owns the page's h1; one
-            document with two of them claims two titles. */}
-        <Title className="text-xl sm:text-2xl font-bold font-display mb-1">{title ?? t("hermesProvider.title")}</Title>
+        <h1 className="text-xl sm:text-2xl font-bold font-display mb-1">{title ?? t("hermesProvider.title")}</h1>
         <p id={`${uid}-intro`} className="text-[var(--text-secondary)] mb-5 leading-relaxed text-sm">
           {description ?? t("hermesProvider.intro")}
         </p>
 
-        {/* THE HERO — what is answering right now. Absent until the box has a
-            default at all, which is the honest state during first-run setup.
-            Settings only: the wizard step is the OpenClaw shape — one
-            recommended card, no default hero (the default model is a Settings
-            → Providers concern after setup). */}
-        {embedded && defaultRow && (
-          <ProviderDefaultHero
-            row={defaultRow}
-            model={heroModel}
-            // "Change model" scrolls to the model dropdown — which the wizard
-            // hides (default-model picking is a post-setup, Settings concern).
-            // Offer it only where that dropdown exists.
-            onChangeModel={embedded && defaultHasRow ? changeModel : undefined}
-            note={t("hermesProvider.hero.nativeSwitch")}
-          />
-        )}
 
         {/* Provider radio-cards (OpenClaw-style), now each carrying its own
             connection state on the right. */}
@@ -1739,76 +1840,6 @@ export default function HermesProviderConfig({
                   </div>
                 );
               })()}
-              {/* Default-model dropdown — a post-setup, Settings concern. The
-                  wizard hides it: connecting a provider auto-pins that
-                  provider's recommended default (commitWizardDefault on OAuth,
-                  saveModelProvider on a key), so first-boot never asks the owner
-                  to choose a model. Shown only when embedded in Settings, and
-                  only once the provider has a credential: without one the
-                  harness lists no models, so the control was a disabled box
-                  reading "No credentials for this provider yet" — a picker
-                  that cannot pick. The key field below is the step that
-                  matters; the dropdown appears when a save has landed. */}
-              {embedded && (
-              <div>
-                {scope?.authenticated !== false && (<>
-                <label className={labelCls} htmlFor={`${uid}-model`}>{t("hermesProvider.model.label")}</label>
-                <select
-                  id={`${uid}-model`}
-                  ref={modelSelectRef}
-                  className={selectCls}
-                  value={model}
-                  disabled={loading || !scope?.models.length}
-                  aria-busy={loading}
-                  onChange={(e) => setPicked(e.target.value)}
-                >
-                  {loading && <option value="">{t("hermesProvider.model.loading")}</option>}
-                  {!loading && !scope?.models.length && (
-                    <option value="">{t("hermesProvider.model.noModels")}</option>
-                  )}
-                  {(scope?.models ?? []).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.id}{m.description ? ` — ${m.description}` : ""}
-                    </option>
-                  ))}
-                </select>
-                </>)}
-                {scope?.warning && (
-                  <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">{scope.warning}</p>
-                )}
-                {scope?.savedElsewhere && (
-                  // The server tells us the device's saved pairing belongs to a
-                  // DIFFERENT provider. Say so, so Save is never a surprise.
-                  <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
-                    {t("hermesProvider.model.savedElsewherePrefix")}{" "}
-                    <span className="text-[var(--text-secondary)]">
-                      {hermesProviderLabel(scope.savedElsewhere.provider)}
-                    </span>
-                    {scope.savedElsewhere.model ? (
-                      <> · <span className="font-mono">{scope.savedElsewhere.model}</span></>
-                    ) : null}
-                    {t("hermesProvider.model.savedElsewhereSuffix", {
-                      provider: selectedDef?.name ?? selectedProvider,
-                    })}
-                  </p>
-                )}
-                {scope?.stale && !loading && (
-                  <p className="mt-1.5 text-[11px] text-amber-400/80">
-                    {/* `degraded` first: this box HAD a live catalogue and lost
-                        it to a blip, which the other two lines cannot say — one
-                        of them describes a box that has never reached its
-                        dashboard, the other a cache that is merely old. Reuses
-                        the Providers strip's own wording for the same fact. */}
-                    {scope.degraded
-                      ? t("settings.providers.degraded")
-                      : scope.source === "cold-start"
-                        ? t("hermesProvider.model.staleColdStart")
-                        : t("hermesProvider.model.staleCached")}
-                  </p>
-                )}
-              </div>
-              )}
-
               {!showAuthTabs && apiKeyField}
 
               <button
@@ -1841,7 +1872,7 @@ export default function HermesProviderConfig({
           )}
         </div>
 
-        {!embedded && !footer && (
+        {!footer && (
           <button
             type="button"
             onClick={handleSkipLocalOnly}
@@ -1851,7 +1882,7 @@ export default function HermesProviderConfig({
             {t("ai.skipUseLocalOnly")}
           </button>
         )}
-        {!embedded && statusLine(localStatus)}
+        {statusLine(localStatus)}
         </div>
       </div>
       {footer && !saving && !configuring && <div className="mt-3 text-center">{footer}</div>}

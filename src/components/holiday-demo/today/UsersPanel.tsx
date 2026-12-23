@@ -15,11 +15,11 @@ import { useCallback, useEffect, useState } from "react";
 import StatusMessage from "@/components/StatusMessage";
 import { useT } from "./words";
 import OpenClawSharingCard from "./OpenClawSharingCard";
-import OrgModeCard from "@/components/OrgModeCard";
-import StaffMcpCard from "@/components/StaffMcpCard";
-import UserLimitsCard from "@/components/UserLimitsCard";
-import AuditLogCard from "@/components/AuditLogCard";
-import UserPasswordReset from "@/components/UserPasswordReset";
+import OrgModeCard from "./OrgModeCard";
+import StaffMcpCard from "./StaffMcpCard";
+import UserLimitsCard from "./UserLimitsCard";
+import AuditLogCard from "./AuditLogCard";
+import UserPasswordReset from "./UserPasswordReset";
 import { checkUsername, USER_PASSWORD_MAX, USER_PASSWORD_MIN } from "@/lib/username-rules";
 
 interface UsersListing {

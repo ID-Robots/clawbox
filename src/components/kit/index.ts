@@ -6,3 +6,4 @@ export { default as Dialog } from "./Dialog";
 export { default as Gem, type GemTone } from "./Gem";
 export * from "./controls";
 export * from "./parts";
+export { InKit, useInKit } from "./in-kit";

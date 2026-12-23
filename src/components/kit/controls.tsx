@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type SelectHTMLAttributes } from "react";
+import { useEffect, useId, useRef, useState, type AnchorHTMLAttributes, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref, type SelectHTMLAttributes } from "react";
 import { copyToClipboard } from "@/lib/clipboard";
 import { Icon } from "./parts";
 
@@ -11,6 +11,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   busy?: boolean;
   small?: boolean;
   tone?: "bad";
+  ref?: Ref<HTMLButtonElement>;
   /** Only the icon is drawn; then `aria-label` names it. */
   only?: boolean;
   testId?: string;

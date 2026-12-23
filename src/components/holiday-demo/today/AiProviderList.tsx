@@ -3,11 +3,11 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "./words";
 import AIProviderIcon from "@/components/AIProviderIcon";
-import AnthropicAccountsCard from "@/components/AnthropicAccountsCard";
-import ClawboxAiUsageCard from "@/components/ClawboxAiUsageCard";
-import PluginRepairNotice from "@/components/PluginRepairNotice";
+import AnthropicAccountsCard from "./AnthropicAccountsCard";
+import ClawboxAiUsageCard from "./ClawboxAiUsageCard";
+import PluginRepairNotice from "./PluginRepairNotice";
 import ProviderConnectionLabel from "./ProviderConnectionLabel";
-import SettingsDisclosureButton from "@/components/SettingsDisclosureButton";
+import SettingsDisclosureButton from "./SettingsDisclosureButton";
 import { useProviderStatus } from "@/hooks/useProviderStatus";
 import { useProviderAuthTasks } from "@/hooks/useProviderAuthTasks";
 import { notifyBackgroundTaskStarted, waitForBackgroundTaskEnd } from "@/lib/background-task-client";

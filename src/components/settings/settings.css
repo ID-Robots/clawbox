@@ -49,10 +49,30 @@
 .set-colour { width: 44px; height: 30px; padding: 0; border: 0; border-radius: 9px; background: none; cursor: pointer; }
 .set-colour::-webkit-color-swatch-wrapper { padding: 0; } .set-colour::-webkit-color-swatch { border: 0; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--k-well-edge); }
 
-/* The connect panel is shared with the first set-up, where it has the page to itself. Here the fold names it, and
-   the line at the top of the page says which AI is in use: its own title is only read out, its own summary goes. */
-#set-ai-connect :is([data-testid="provider-default-hero"]) { display: none; }
-#set-ai-connect [data-testid="settings-ai-connect-panel"] h2, #set-ai-connect [data-testid="settings-ai-connect-panel"] h2 + p { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* Connecting an AI: a page of its own, with the way back above its title. */
+.set-back { margin: -8px 0 0 -6px; }
+.set-back + .k-head { margin-top: 8px !important; }
+.set-connect > * + * { margin-top: 18px; }
+.set-connect .set-stack > * + *, .k-pad .set-stack > * + * { margin-top: 14px; }
+.set-connect p { max-width: 60ch; }
+.set-code { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; padding: 8px 8px 8px 18px; border-radius: 12px; background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-well-edge), var(--k-well-in); }
+.set-code > .k-mono { font-size: 22px; font-weight: 640; letter-spacing: 0.08em; user-select: all; }
+.set-went { display: grid; gap: 10px; }
+.set-went > li[data-step-state="pending"] { opacity: 0.55; }
+
+/* An account: who, how it is, what can be done with it; the switch keeps its place at the end. */
+.set-account { display: flex; align-items: flex-start; gap: 14px; padding: 13px 18px; }
+.set-account > div { flex: 1; min-width: 0; }
+.set-account > :last-child:not(div) { padding-top: 2px; }
+.set-account-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.set-account-do { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; margin-inline-start: -10px; }
+.set-account-do > :has(> .k-btn:not([data-kind="quiet"])) { margin-inline-start: 10px; margin-inline-end: 4px; }
+.set-account-do:empty { display: none; }
+.set-under { padding: 4px 18px 18px 58px; border-top: 0 !important; }
+.set-gone { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; padding: 11px 16px; border-radius: 14px; background: var(--k-good-wash); }
+.set-gone .k-i { color: var(--k-good); }
+.set-gap { margin-bottom: 8px; } .set-gap-top { margin-top: 24px; }
+@container k-main (max-width: 520px) { .set-under { padding-inline-start: 18px; } }
 
 /* Health */
 .set-gauges { display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px 8px 4px; }

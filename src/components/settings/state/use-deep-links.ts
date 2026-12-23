@@ -145,7 +145,7 @@ export function useDeepLinks() {
   }, []);
   return {
     page, setPage, atList, setAtList, monitorsAsked, setMonitorsAsked, forget, edition,
-    offerRequest, requestedProvider, providerRequest, requestSeen, setRequestSeen, offerClawai, showAccounts, accountsShown, showJobAlerts, jobAlertsShown,
+    offerRequest, requestedProvider, providerRequest, requestSeen, setRequestSeen, offerClawai, selectProvider, showAccounts, accountsShown, showJobAlerts, jobAlertsShown,
   };
 }
 export type DeepLinks = ReturnType<typeof useDeepLinks>;

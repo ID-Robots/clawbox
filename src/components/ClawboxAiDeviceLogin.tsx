@@ -6,6 +6,7 @@ import { useTr } from "@/lib/i18n-floor";
 import { PORTAL_LOGIN_URL } from "@/lib/max-subscription";
 import { ButtonSpinner } from "./ButtonSpinner";
 import DeviceCodeCard from "./DeviceCodeCard";
+import { Button, Buttons, SecretField, useInKit } from "./kit";
 
 // ClawBox AI device-authorisation CTA (RFC 8628 style), shared by the OpenClaw
 // wizard and the Hermes provider panel. Moved verbatim out of AIModelsStep; the
@@ -86,6 +87,32 @@ export default function ClawboxAiDeviceLogin({
       setTokenBusy(false);
     }
   };
+
+  const inKit = useInKit();
+  if (inKit) {
+    return (
+      <div className="set-stack" ref={rootRef}>
+        {deviceCode ? (
+          <div ref={codeRef}><DeviceCodeCard code={deviceCode} verificationUrl={verificationUrl ?? PORTAL_LOGIN_URL} polling={polling} onNewCode={onStart} /></div>
+        ) : (
+          <>
+            <p>{t("set.connect.clawai")}</p>
+            <Buttons><Button kind={tokenOpen ? "key" : "main"} busy={busy} onClick={onStart}>{busy ? t("connecting") : t("set.connect.signIn")}</Button>
+              {onSubmitToken && !tokenOpen && <Button kind="quiet" onClick={() => setTokenOpen(true)}>{tr("ai.clawaiHaveToken", "Have an API token? Enter it instead")}</Button>}
+            </Buttons>
+          </>
+        )}
+        {onSubmitToken && tokenOpen && (
+          <>
+            <SecretField id="clawai-token" label={tr("ai.clawaiTokenLabel", "ClawBox AI API token")} show={t("login.showToken")} hide={t("login.hideToken")} value={token} placeholder={tr("ai.clawaiTokenPlaceholder", "Paste the token from the portal")}
+              help={tr("ai.clawaiTokenHint", "Find it in the ClawBox portal under your device’s settings.")} error={tokenError}
+              onChange={(e) => { setToken(e.target.value); setTokenError(null); }} onKeyDown={(e) => { if (e.key === "Enter") void submitToken(); }} />
+            <Buttons><Button kind="main" busy={tokenBusy} disabled={token.trim().length < 16} onClick={() => void submitToken()}>{tokenBusy ? t("connecting") : t("save")}</Button></Buttons>
+          </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="mt-4" ref={rootRef}>
