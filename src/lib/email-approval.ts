@@ -495,6 +495,8 @@ export async function settlePrompt(prompt: ApprovalPrompt, approve: boolean): Pr
     // "this exact message".
     const dropped = claimPendingIfUnchanged(prompt.draftId, prompt.fingerprint);
     if (!dropped.ok) {
+      // Gone may be an Approvals send still on the wire: kept, so a refusal does not put it back.
+      if (dropped.reason === "gone") rejectWhileSending(prompt.draftId);
       const text =
         dropped.reason === "gone"
           ? staleTapAnswer(prompt.draftId)

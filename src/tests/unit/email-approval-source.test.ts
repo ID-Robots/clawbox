@@ -276,6 +276,12 @@ describe("email-send: the SMTP approval queue", () => {
         const [id, fingerprint] = rowId.split(".");
         await postPending({ action: "reject_batch", drafts: [{ id, fingerprint }] });
       },
+      // The chat's Reject: a Telegram tap, or a reply in the chat.
+      chat: async (rowId: string) => {
+        const [draftId, fingerprint] = rowId.split(".");
+        const settled = await source.settlePrompt({ handle: "h", draftId, fingerprint, createdAt: Date.now(), messages: [] }, false);
+        expect(settled).toMatchObject({ outcome: "gone", answer: expect.stringContaining("no longer waiting") });
+      },
     };
     for (const [surface, reject] of Object.entries(rejects)) {
       const draft = queue(["a@example.com"], `Hello ${surface}`, "Body.");
@@ -292,7 +298,7 @@ describe("email-send: the SMTP approval queue", () => {
       expect(pending.listPending(), surface).toEqual([]);
       expect(outcomes.getOutcome(draft.id)?.kind, surface).toBe("rejected");
     }
-    expect(mockSend).toHaveBeenCalledTimes(3);
+    expect(mockSend).toHaveBeenCalledTimes(4);
   });
 
   it.each([
