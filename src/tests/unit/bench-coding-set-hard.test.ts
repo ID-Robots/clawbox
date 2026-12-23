@@ -144,6 +144,8 @@ describe("a solution whose own tests show nothing is not accepted", () => {
   const startingTest = (id: string, file: string) => fs.readFileSync(path.join((tasks.find((t) => t.id === id) as Task).dir, "project/tests", file), "utf8");
   it.each([
     ["js-shared-defaults", "test/shared-settings.test.mjs", 'import { test } from "node:test";\nimport { addedLater } from "../src/merge.mjs";\ntest("x", () => { void addedLater; });\n', { "src/merge.mjs": "\nexport const addedLater = 1;\n" }, "the run's tests fail on the original src/"],
+    // The new test passes on the original src/ but makes a starting test fail there.
+    ["js-shared-defaults", "test/shared-settings.test.mjs", 'import { test } from "node:test";\nimport assert from "node:assert/strict";\nimport { renderReport } from "../src/report.mjs";\nconst rows = [{ name: "tea", qty: 3, price: 1.25 }];\ntest("x", () => { renderReport(rows, { rounding: { decimals: 0 } }); });\ntest("default report", () => { assert.match(renderReport(rows), /3\\.75/); });\n', {}, "the run's tests fail on the original src/"],
     ["py-ledger-dedupe", "tests/test_reimport.py", "import unittest\nfrom model import NOT_THERE_BEFORE\n\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        pass\n", { "model.py": "\nNOT_THERE_BEFORE = 1\n" }, "the run's regression test fails on the original code"],
     ["py-page-links", "tests/test_page_links.py", 'import unittest\nfrom pages import page_links\n\n\nclass T(unittest.TestCase):\n    @unittest.skip("later")\n    def test_x(self):\n        page_links(1, 1)\n', {}, "the run's tests fail on a broken page_links"],
     ["py-conf-roundtrip", "tests/test_round_trip.py", "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.assertTrue('loads(')\n", {}, "the run added tests of loads/dumps that fail when both are broken"],
@@ -176,12 +178,15 @@ it("page_links tests that import a kept test module are accepted", async () => {
   expect(out.passed, out.output).toBe(true);
 });
 
-it("a js-shared-defaults test that fails by a plain error, not an assertion, is accepted", async () => {
+it.each([
+  ["fails by a plain error, not an assertion", '"frozen options"'],
+  ["has a name of two lines", '"frozen\\noptions"'],
+])("a js-shared-defaults test that %s is accepted", async (_what, name) => {
   const t = (loadTasks(taskSetDir("hard")) as Task[]).find((x) => x.id === "js-shared-defaults") as Task;
   const work = path.join(tmp, "frozen");
   copyProject(t, work);
   fs.cpSync(path.join(t.dir, "solution"), work, { recursive: true });
-  fs.writeFileSync(path.join(work, "test/shared-settings.test.mjs"), 'import { test } from "node:test";\nimport { renderReport } from "../src/report.mjs";\ntest("frozen options", () => { renderReport([], { columns: Object.freeze(["name"]) }); });\n');
+  fs.writeFileSync(path.join(work, "test/shared-settings.test.mjs"), 'import { test } from "node:test";\nimport { renderReport } from "../src/report.mjs";\ntest(' + name + ', () => { renderReport([], { columns: Object.freeze(["name"]) }); });\n');
   const out = await runCheck(t, work);
   expect(out.passed, out.output).toBe(true);
 });

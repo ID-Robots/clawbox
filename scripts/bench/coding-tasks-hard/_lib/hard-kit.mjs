@@ -2,7 +2,7 @@
 // (re-exported, so a check imports one module).
 import fs from "node:fs";
 import path from "node:path";
-import { listFiles, pyTest, read, sandbox } from "../../coding-tasks/_lib/check-kit.mjs";
+import { listFiles, pyTest, read, run, sandbox } from "../../coding-tasks/_lib/check-kit.mjs";
 
 export * from "../../coding-tasks/_lib/check-kit.mjs";
 
@@ -17,6 +17,22 @@ export function withOriginal(work, project, pick) {
     fs.copyFileSync(path.join(project, f), path.join(dir, f));
   }
   return dir;
+}
+
+const REPORTER = `data:text/javascript,${encodeURIComponent(`export default async function* (events) {
+  for await (const { type, data } of events) {
+    if (type !== "test:pass" && type !== "test:fail") continue;
+    if (data.details?.error?.failureType === "subtestsFailed") continue; // the subtest is reported itself
+    yield JSON.stringify({ name: data.name, failed: type === "test:fail" }) + "\\n";
+  }
+}`)}`;
+
+/** Every test of the Node test `files` as { name, failed }; [] when the run did not finish. */
+export function nodeTestResults(cwd, files) {
+  const out = path.join(sandbox(cwd), "bench-results.jsonl");
+  const r = run(process.execPath, ["--test", `--test-reporter=${REPORTER}`, `--test-reporter-destination=${out}`, ...files], { cwd, timeoutMs: 90_000 });
+  if (r.timedOut || r.error || !fs.existsSync(out)) return [];
+  return fs.readFileSync(out, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
 }
 
 /**
