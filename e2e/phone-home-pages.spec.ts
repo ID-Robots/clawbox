@@ -250,10 +250,11 @@ test.describe("on a phone held upright", () => {
     await expect(send).toHaveCSS("padding-left", "4px");
     await expect(send).toHaveCSS("border-top-left-radius", "9999px");
     await expect(send).toHaveCSS("background-image", "none");
+    await expect(send).not.toHaveCSS("background-color", "rgb(249, 115, 22)");
     await page.screenshot({ path: testInfo.outputPath("6-composer-empty.png") });
 
     await primary.locator("textarea").fill("Make the buttons calmer");
-    await expect(send).toHaveCSS("background-image", /linear-gradient/);
+    await expect(send).toHaveCSS("background-color", "rgb(249, 115, 22)");
     await expect(mic).toHaveCSS("background-image", "none");
     await page.screenshot({ path: testInfo.outputPath("7-composer-with-text.png") });
   });

@@ -111,6 +111,18 @@ export function withEmptyRunNote<T extends ChatMessage>(transcript: T[], note: T
 }
 
 /**
+ * The transcript once a turn is known to have ended while the chat was cut
+ * off. The box's reply, when it stored one, is already here from the read; if
+ * the turn has nothing under it, what had streamed before the cut is kept, and
+ * a turn with nothing at all says so. One a restart `interrupted` says so under
+ * what had streamed too: half an answer does not look like one.
+ */
+export function withMissedTurnEnd<T extends ChatMessage>(transcript: T[], partial: T | null, note: T & { failedRun: string }, interrupted = false): T[] {
+  const noted = withEmptyRunNote(transcript, note);
+  return partial && noted !== transcript ? [...transcript, partial, ...(interrupted ? [note] : [])] : noted;
+}
+
+/**
  * Has the transcript re-read already put this reply on screen, WITH the media
  * the live frame is missing?
  *
@@ -621,6 +633,16 @@ export function carryUnconfirmedReplies(previous: ChatMessage[], next: ChatMessa
  * Returns `previous` itself when the read changed nothing, so React skips the
  * render.
  */
+/** The steps this page watched stay on the reply of the same run: the gateway's own history has no record of them. */
+function keepLiveSteps(previous: ChatMessage[], restored: ChatMessage[]): ChatMessage[] {
+  const steps = new Map(previous.flatMap((m) => (m.role === "assistant" && m.idempotencyKey && m.toolCalls?.length ? [[m.idempotencyKey, m.toolCalls] as const] : [])));
+  if (steps.size === 0) return restored;
+  return restored.map((m) => {
+    const kept = m.role === "assistant" && m.idempotencyKey && !m.toolCalls?.length ? steps.get(m.idempotencyKey) : undefined;
+    return kept ? { ...m, toolCalls: kept } : m;
+  });
+}
+
 export function mergeRestoredTranscript(
   previous: ChatMessage[],
   fromServer: ChatMessage[],
@@ -631,7 +653,7 @@ export function mergeRestoredTranscript(
   // Carry an event that beat the disk/history read across this one
   // reconcile. One-to-one occurrence matching is essential here: a map
   // keyed by text put the newest recording on every historical "Sure.".
-  const restored = preserveSpokenByOccurrence(previous, fromServer);
+  const restored = keepLiveSteps(previous, preserveSpokenByOccurrence(previous, fromServer));
   const lastServerTs = restored.length > 0 ? restored[restored.length - 1].timestamp : 0;
   const inFlight = unechoedUserTurns(previous, restored, lastServerTs);
   const withTurns = inFlight.length === 0 ? restored : [...restored, ...inFlight];

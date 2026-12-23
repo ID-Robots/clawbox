@@ -167,6 +167,13 @@ describe("sanitizeErrorMessage — handles added for TASK-440", () => {
   });
 });
 
+describe("describeChatFailure, a text that already says Error:", () => {
+  it("says it once", () => {
+    expect(describeChatFailure("Error: The request was not taken")).toBe("Error: The request was not taken");
+    expect(describeChatFailure("Error: Error: The request was not taken")).toBe("Error: The request was not taken");
+  });
+});
+
 describe("describeChatFailure — a refused ClawBox AI credential", () => {
   // TASK-419. The whole customer-visible failure in one line: the box showed a
   // healthy paid badge and then answered a message with

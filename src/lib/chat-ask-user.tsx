@@ -46,19 +46,6 @@ import {
 // would mean a re-render of the message list could reshuffle a half-filled
 // form.
 
-/** Amber, the palette this chat already uses for "the box is waiting". */
-const CARD_BG = "rgba(249,115,22,0.10)";
-const CARD_BORDER = "1px solid rgba(249,115,22,0.28)";
-const TITLE_FG = "#fed7aa";
-const BODY_FG = "rgba(255,255,255,0.72)";
-const MUTED_FG = "rgba(255,255,255,0.5)";
-const CHOICE_BG = "rgba(255,255,255,0.06)";
-const CHOICE_BORDER = "1px solid rgba(255,255,255,0.16)";
-const PICKED_BG = "rgba(249,115,22,0.22)";
-const PICKED_BORDER = "1px solid rgba(249,115,22,0.5)";
-const INPUT_BG = "rgba(0,0,0,0.25)";
-const ERROR_FG = "#f87171";
-
 /** What the owner has picked and typed, per question id. */
 type Draft = Record<string, { picked: string[]; typed: string }>;
 
@@ -207,31 +194,17 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
         data-question-status="answered"
         data-compact="true"
         title={[...questions.map((question) => plainTextForLabel(question.question)), line].join("\n")}
-        style={{
-          alignSelf: "flex-start",
-          maxWidth: "100%",
-          display: "flex",
-          alignItems: unfolded ? "flex-start" : "center",
-          gap: 6,
-          padding: "4px 10px",
-          borderRadius: 10,
-          background: CARD_BG,
-          border: CARD_BORDER,
-          opacity: 0.75,
-          font: "inherit",
-          color: "inherit",
-          textAlign: "left",
-          cursor: "pointer",
-        }}
+        className="chat-answered"
+        style={unfolded ? { alignItems: "flex-start" } : undefined}
       >
-        <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 14, color: TITLE_FG }}>
+        <span className="material-symbols-rounded" aria-hidden="true">
           check_circle
         </span>
         <span
           data-testid="chat-ask-user-answered"
           style={unfolded
-            ? { color: MUTED_FG, fontSize: 12, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }
-            : { color: MUTED_FG, fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+            ? { whiteSpace: "pre-wrap", overflowWrap: "anywhere" }
+            : { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
         >
           {line}
         </span>
@@ -244,28 +217,13 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
       data-testid="chat-ask-user"
       data-question-id={card.id}
       data-question-status={lapsed && status === "pending" ? "expired" : status}
-      style={{
-        alignSelf: "flex-start",
-        maxWidth: "100%",
-        display: "flex",
-        flexDirection: "column",
-        gap: 10,
-        padding: "10px 12px",
-        borderRadius: 12,
-        background: CARD_BG,
-        border: CARD_BORDER,
-        // Settled is a state to SEE. The card stays so a question the agent
-        // asked never silently vanishes, and it is obviously no longer a
-        // control.
-        opacity: settled ? 0.6 : 1,
-      }}
+      className="chat-ask"
+      // Settled is a state to SEE. The card stays so a question the agent
+      // asked never silently vanishes, and it is obviously no longer a control.
+      data-settled={settled ? "true" : undefined}
     >
-      <div
-        style={{ display: "flex", alignItems: "center", gap: 6, color: TITLE_FG, fontSize: 12, fontWeight: 600 }}
-      >
-        <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 15 }}>
-          help
-        </span>
+      <div className="chat-ask-head">
+        <span className="material-symbols-rounded" aria-hidden="true">{settled ? "timer_off" : "contact_support"}</span>
         <span>{t("chat.askUser.title")}</span>
       </div>
 
@@ -281,33 +239,24 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
             key={question.questionId}
             data-testid="chat-ask-user-question"
             data-question-multi={question.multiSelect ? "true" : "false"}
-            style={{ display: "flex", flexDirection: "column", gap: 6 }}
+            style={{ display: "flex", flexDirection: "column", gap: 8 }}
           >
             {question.header && (
               <span
                 data-testid="chat-ask-user-header"
-                style={{
-                  alignSelf: "flex-start",
-                  padding: "1px 7px",
-                  borderRadius: 999,
-                  background: "rgba(249,115,22,0.16)",
-                  color: TITLE_FG,
-                  fontSize: 11,
-                  fontWeight: 600,
-                  letterSpacing: 0.2,
-                }}
+                className="chat-tag"
               >
                 {question.header}
               </span>
             )}
-            <div id={labelId} style={{ color: BODY_FG, fontSize: 13, lineHeight: 1.4, wordBreak: "break-word" }}>
+            <div id={labelId} className="chat-ask-lede">
               {question.question}
             </div>
 
             {settled ? (
               <div
                 data-testid="chat-ask-user-answered"
-                style={{ color: MUTED_FG, fontSize: 12.5, wordBreak: "break-word" }}
+                className="chat-ask-note"
               >
                 {/* Answered folds the whole card to one line (above); a settled
                     card here was cancelled or ran out of time. */}
@@ -344,36 +293,21 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
                           {option.description && (
                             <span
                               data-testid="chat-ask-user-description"
-                              style={{ display: "block", color: MUTED_FG, fontSize: 11.5, lineHeight: 1.35, marginTop: 2 }}
+                              className="chat-ask-note"
+                              style={{ display: "block", marginTop: 1 }}
                             >
                               {option.description}
                             </span>
                           )}
                         </>
                       );
-                      const shell = {
-                        display: "block",
-                        width: "100%",
-                        textAlign: "left" as const,
-                        padding: "6px 10px",
-                        borderRadius: 10,
-                        background: picked ? PICKED_BG : CHOICE_BG,
-                        border: picked ? PICKED_BORDER : CHOICE_BORDER,
-                        color: BODY_FG,
-                        fontSize: 12.5,
-                        fontFamily: "inherit",
-                        cursor: actionable ? "pointer" : "default",
-                        // The one rule that makes this readable on a phone: a
-                        // long label wraps inside its own row instead of
-                        // pushing the card wider than the panel.
-                        wordBreak: "break-word" as const,
-                      };
                       if (question.multiSelect) {
                         return (
                           <label
                             key={optionId}
                             htmlFor={optionId}
-                            style={{ ...shell, display: "flex", alignItems: "flex-start", gap: 8 }}
+                            className="chat-choice"
+                            data-picked={picked}
                           >
                             <input
                               id={optionId}
@@ -390,7 +324,6 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
                                 if (!actionable) return;
                                 togglePick(question, option.label);
                               }}
-                              style={{ marginTop: 3 }}
                             />
                             <span style={{ minWidth: 0 }}>{body}</span>
                           </label>
@@ -412,9 +345,10 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
                             }
                             togglePick(question, option.label);
                           }}
-                          style={shell}
+                          className="chat-choice"
+                          data-picked={picked}
                         >
-                          {body}
+                          <span style={{ minWidth: 0 }}>{body}</span>
                         </button>
                       );
                     })}
@@ -430,7 +364,7 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
                     as an unknown option. */}
                 {question.isOther && (
                   <>
-                    <label htmlFor={inputId} style={{ color: MUTED_FG, fontSize: 11.5 }}>
+                    <label htmlFor={inputId} className="chat-ask-note">
                       {t("chat.askUser.other")}
                     </label>
                     <input
@@ -455,16 +389,7 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
                         event.preventDefault();
                         void submit(ready.answers);
                       }}
-                      style={{
-                        minWidth: 0,
-                        padding: "5px 8px",
-                        borderRadius: 8,
-                        background: INPUT_BG,
-                        border: CHOICE_BORDER,
-                        color: BODY_FG,
-                        fontSize: 12.5,
-                        fontFamily: "inherit",
-                      }}
+                      className="chat-field"
                     />
                   </>
                 )}
@@ -480,7 +405,7 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
               that arrives on its own — from the replay or from a
               `question.requested` push — so it is the one that has to
               announce itself. */}
-          <div role="status" aria-live="polite" style={{ color: MUTED_FG, fontSize: 12, lineHeight: 1.4 }}>
+          <div role="status" aria-live="polite" className="chat-ask-note">
             {t("chat.askUser.summary")}
           </div>
           {/* A one-click request answers on the option itself; Send is still
@@ -494,19 +419,9 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
               if (!actionable || !ready) return;
               void submit(ready.answers);
             }}
-            style={{
-              alignSelf: "flex-start",
-              padding: "5px 12px",
-              borderRadius: 8,
-              background: PICKED_BG,
-              border: PICKED_BORDER,
-              color: TITLE_FG,
-              fontSize: 12.5,
-              fontWeight: 500,
-              fontFamily: "inherit",
-              cursor: actionable && ready ? "pointer" : "default",
-              opacity: actionable && ready ? 1 : 0.5,
-            }}
+            className="chat-button"
+            data-kind="primary"
+            style={{ alignSelf: "flex-start" }}
           >
             {busy ? t("chat.askUser.sending") : t("chat.askUser.send")}
           </button>
@@ -522,10 +437,11 @@ export const AskUserPrompt = memo(function AskUserPrompt({ card, nowMs, onAnswer
           data-testid="chat-ask-user-error"
           role="status"
           aria-live="polite"
-          style={{ color: ERROR_FG, fontSize: 11.5, wordBreak: "break-word" }}
+          className="chat-ask-note"
+          style={{ color: "var(--chat-bad-ink)" }}
         >
           <div>{t("chat.askUser.failed")}</div>
-          <div data-testid="chat-ask-user-error-reason" style={{ color: MUTED_FG, marginTop: 2 }}>
+          <div data-testid="chat-ask-user-error-reason" style={{ color: "var(--chat-ink-3)", marginTop: 2 }}>
             {error === QUESTION_NO_OUTCOME_RECORDED ? t("chat.askUser.unreadable") : error}
           </div>
         </div>

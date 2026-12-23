@@ -43,6 +43,12 @@ export function TurnClock({ startedAt }: { startedAt: number }) {
   return <span aria-hidden="true">· {s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`}</span>
 }
 
+/** The turn clock for a surface that keeps no start of its own: counted from the moment it is drawn. */
+export function OwnTurnClock() {
+  const [startedAt] = useState(() => Date.now())
+  return <TurnClock startedAt={startedAt} />
+}
+
 /**
  * "Speaking the reply… {seconds}s" since `since` (epoch ms) — the moment the
  * box started working on THIS reply's sound. Whole seconds, floored, like the

@@ -593,6 +593,17 @@ export function useChatToolCalls(): {
   return { toolCalls, applyToolEvent, clearToolCalls };
 }
 
+/**
+ * The steps a live turn took, for the reply they led to. The gateway stores no
+ * record of them, so without this they left the screen the moment the answer
+ * landed. Only on a reply its run names: that is how a history read finds the
+ * same reply again and keeps them (`mergeRestoredTranscript`).
+ */
+export function toolCallRecord(runId: string | undefined, calls: readonly ChatToolCall[]): { toolCalls?: ChatToolSummary[] } {
+  if (!runId || calls.length === 0) return {};
+  return { toolCalls: calls.map(({ name, detail }) => ({ name, ...(detail ? { detail } : {}) })) };
+}
+
 // ---------------------------------------------------------------------------
 // Rendering. Restyled after the Claude Code web UI: while a turn runs, each
 // step is a quiet text row rather than a colored pill; once the turn is done,
@@ -602,21 +613,18 @@ export function useChatToolCalls(): {
 // glyph and the text itself.
 // ---------------------------------------------------------------------------
 
-const ROW_FG_RUNNING = "#fdba74";
-const ROW_FG_DONE = "rgba(255,255,255,0.45)";
-// The palette the chat already uses for an error banner — so "it ran" and
-// "it went wrong" stay one glance apart.
-const ROW_FG_FAILED = "#fca5a5";
-
 type ChipTone = "running" | "done" | "failed";
 
-const ROW_FG: Record<ChipTone, string> = {
-  running: ROW_FG_RUNNING,
-  done: ROW_FG_DONE,
-  failed: ROW_FG_FAILED,
-};
-
-const CHIP_GLYPH: Record<ChipTone, string> = { running: "🔧", done: "✓", failed: "!" };
+/** The rail's node: the chat's mark while a step runs, then its outcome. */
+function StepNode({ tone }: { tone: ChipTone }) {
+  return (
+    <span className="chat-step-node" aria-hidden="true">
+      {tone === "running"
+        ? <span className="chat-step-dot" />
+        : <span className="material-symbols-rounded" style={{ fontSize: 15 }}>{tone === "failed" ? "close" : "check"}</span>}
+    </span>
+  );
+}
 
 /**
  * The app's mark beside its step: the desktop icon's own drawing — the two
@@ -657,26 +665,17 @@ function BrandMark({ brand }: { brand: ToolBrand }) {
  * both from here.
  */
 function ToolChip(
-  { tone, label, suffix, title, brand }: { tone: ChipTone; label: string; suffix?: string; title?: string; brand?: ToolBrand | null },
+  { tone, label, suffix, title, brand, detail }: { tone: ChipTone; label: string; suffix?: string; title?: string; brand?: ToolBrand | null; detail?: string },
 ) {
+  const tr = useTr();
   return (
-    <div
-      title={title}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 6,
-        padding: "1px 2px",
-        color: ROW_FG[tone],
-        fontSize: 12,
-        fontWeight: 500,
-        maxWidth: "100%",
-      }}
-    >
-      <span aria-hidden="true" style={{ width: 14, textAlign: "center", flexShrink: 0 }}>{CHIP_GLYPH[tone]}</span>
-      {brand ? <BrandMark brand={brand} /> : null}
-      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
-      {suffix ? <span style={{ opacity: 0.7, flexShrink: 0 }}>· {suffix}</span> : null}
+    <div className="chat-step" data-tone={tone} title={title}>
+      <StepNode tone={tone} />
+      {brand ? <span className="chat-brand-mark" style={{ display: "inline-flex" }}><BrandMark brand={brand} /></span> : null}
+      <span className="chat-step-label">{label}</span>
+      {detail ? <span className="chat-step-detail">{detail}</span> : null}
+      {tone === "failed" ? <span className="sr-only">{tr("chat.step.failed", "failed")}</span> : null}
+      {suffix ? <span className="sr-only">{suffix}</span> : null}
     </div>
   );
 }
@@ -700,6 +699,11 @@ export function groupConsecutiveBy<T>(items: T[], key: (item: T) => string): T[]
   return groups;
 }
 
+/** What one unbranded call was asked to do, beside its name; a branded one is named by its app, a run of them by its count. */
+function stepDetail(group: readonly { name: string; detail?: string }[]): string | undefined {
+  return group.length === 1 && !toolBrand(group[0].name, group[0].detail) ? group[0].detail : undefined;
+}
+
 function countedLabel(label: string, count: number): string {
   return count > 1 ? `${label} (${count})` : label;
 }
@@ -711,7 +715,7 @@ export function ToolCallPills({ toolCalls, runningLabel }: { toolCalls: ChatTool
   // the same function of the call, so what groups is what reads alike.
   const groups = groupConsecutiveBy(toolCalls, (tc) => tc.prettyName);
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 2, alignItems: "flex-start" }}>
+    <div className="chat-steps">
       {groups.map((group) => {
         // The running call is always the group's newest member; a group with
         // one still in flight shows as running so the count keeps ticking up
@@ -724,6 +728,7 @@ export function ToolCallPills({ toolCalls, runningLabel }: { toolCalls: ChatTool
             tone={running ? "running" : "done"}
             label={countedLabel(stepLabelFor(group[0].name, group[0].detail), group.length)}
             brand={toolBrand(group[0].name, group[0].detail)}
+            detail={stepDetail(group)}
             {...(running ? { suffix: runningLabel } : {})}
           />
         );
@@ -761,43 +766,20 @@ export function ToolCallSummaryChips(
   if (!toolCalls || toolCalls.length === 0) return null;
   const anyFailed = toolCalls.some((c) => c.status === "error");
   return (
-    <div data-testid="chat-tool-summary" aria-label={label} style={{ marginTop: 8 }}>
+    <div data-testid="chat-tool-summary" role="group" aria-label={label} style={{ marginBottom: 6 }}>
       <button
         type="button"
         data-testid="chat-tool-summary-toggle"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 4,
-          background: "none",
-          border: 0,
-          padding: "2px 4px",
-          marginLeft: -4,
-          borderRadius: 6,
-          cursor: "pointer",
-          font: "inherit",
-          fontSize: 12,
-          fontWeight: 500,
-          color: anyFailed ? ROW_FG_FAILED : "rgba(255,255,255,0.5)",
-        }}
+        className="chat-fold"
+        style={anyFailed ? { color: "var(--chat-bad-ink)" } : undefined}
       >
+        <span className="material-symbols-rounded" aria-hidden="true">chevron_right</span>
         <span>{ranLabel ?? countedLabel(label, toolCalls.length)}</span>
-        <span
-          aria-hidden="true"
-          className="material-symbols-rounded"
-          style={{
-            fontSize: 14,
-            transform: open ? "rotate(90deg)" : "none",
-            transition: "transform 120ms ease",
-          }}
-        >
-          chevron_right
-        </span>
       </button>
       {open && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 2, alignItems: "flex-start", marginTop: 2 }}>
+        <div className="chat-steps" style={{ marginTop: 2 }}>
           {groupConsecutiveBy(
             toolCalls,
             // Tone is part of the key: a failed call must never disappear into a
@@ -809,6 +791,7 @@ export function ToolCallSummaryChips(
               tone={group[0].status === "error" ? "failed" : "done"}
               label={countedLabel(stepLabelFor(group[0].name, group[0].detail), group.length)}
               brand={toolBrand(group[0].name, group[0].detail)}
+              detail={stepDetail(group)}
               // Every collapsed call keeps its argument summary — one per line.
               title={group.map((call) => (call.detail ? `${call.name}: ${call.detail}` : call.name)).join("\n")}
             />

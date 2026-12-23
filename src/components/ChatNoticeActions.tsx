@@ -27,17 +27,6 @@ export interface ChatNoticeActionsProps {
   onSignInClawai?: () => void
 }
 
-const BUTTON: React.CSSProperties = {
-  padding: '4px 10px',
-  borderRadius: 8,
-  border: '1px solid rgba(147,197,253,0.35)',
-  background: 'rgba(59,130,246,0.12)',
-  color: '#dbeafe',
-  fontSize: 12,
-  lineHeight: 1.4,
-  cursor: 'pointer',
-}
-
 export default function ChatNoticeActions({ actions, t, onOpenProviders, onSwitchTo, onSignInClawai = signInToClawaiAgain }: ChatNoticeActionsProps) {
   const switchTo = actions?.switchTo
   const showSwitch = !!switchTo && !!onSwitchTo
@@ -45,19 +34,19 @@ export default function ChatNoticeActions({ actions, t, onOpenProviders, onSwitc
   const showSignIn = !!actions?.signInClawai
   if (!showSwitch && !showProviders && !showSignIn) return null
   return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+    <div className="chat-notice-actions">
       {showSignIn && (
-        <button type="button" data-testid="chat-notice-clawai-sign-in" style={BUTTON} onClick={() => onSignInClawai()}>
+        <button type="button" data-testid="chat-notice-clawai-sign-in" className="chat-button" onClick={() => onSignInClawai()}>
           {modelAvailabilityText(t, 'chat.modelUnavailableClawaiSignIn')}
         </button>
       )}
       {showSwitch && switchTo && (
-        <button type="button" data-testid="chat-notice-switch" style={BUTTON} onClick={() => onSwitchTo?.(switchTo)}>
+        <button type="button" data-testid="chat-notice-switch" className="chat-button" onClick={() => onSwitchTo?.(switchTo)}>
           {modelAvailabilityText(t, 'chat.modelUnavailableSwitchTo', { provider: switchTo.label })}
         </button>
       )}
       {showProviders && (
-        <button type="button" data-testid="chat-notice-providers" style={BUTTON} onClick={() => onOpenProviders?.()}>
+        <button type="button" data-testid="chat-notice-providers" className="chat-button" onClick={() => onOpenProviders?.()}>
           {modelAvailabilityText(t, 'chat.modelUnavailableOpenProviders')}
         </button>
       )}

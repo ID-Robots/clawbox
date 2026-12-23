@@ -938,7 +938,8 @@ export function describeChatFailure(raw: unknown, context?: ChatRunFailureContex
   // A message that passes the leak rules is worth showing: "Request exceeds the
   // size limit" tells the customer what to change, and replacing it with the
   // generic line would throw that away.
-  return safe ? `Error: ${safe}` : GENERIC;
+  // The core's own text may already say "Error:".
+  return safe ? `Error: ${safe.replace(/^(?:Error:\s*)+/i, "")}` : GENERIC;
 }
 
 /** The system row a failed turn leaves in the chat: the sentence, its tone, and the button that fixes it. */

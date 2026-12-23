@@ -28,19 +28,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { dispatchChatMessage } from '@/lib/ui-events'
-import {
-  BODY_FG,
-  CARD_BG,
-  CARD_BORDER,
-  CHOICE_BG,
-  CHOICE_BORDER,
-  ERROR_FG,
-  INPUT_BG,
-  MUTED_FG,
-  PRIMARY_BG,
-  PRIMARY_BORDER,
-  TITLE_FG,
-} from '@/lib/chat-card-style'
+import { BODY_FG, ERROR_FG, MUTED_FG } from '@/lib/chat-card-style'
 
 type Translate = (key: string, vars?: Record<string, string | number>) => string
 
@@ -394,22 +382,9 @@ export function EmailDraftCard({ draftId, t }: EmailDraftCardProps) {
   // A Send with no answer: ask ClawBox again what it recorded (a plain look).
   const checkable = phase.kind === 'unknown' && !phase.checking
 
-  const button = (primary: boolean, disabled: boolean): React.CSSProperties => ({
-    padding: '6px 14px',
-    borderRadius: 8,
-    background: primary ? PRIMARY_BG : CHOICE_BG,
-    border: primary ? PRIMARY_BORDER : CHOICE_BORDER,
-    color: primary ? TITLE_FG : BODY_FG,
-    fontSize: 12.5,
-    fontWeight: primary ? 600 : 500,
-    fontFamily: 'inherit',
-    cursor: disabled ? 'default' : 'pointer',
-    opacity: disabled ? 0.55 : 1,
-  })
-
   const line = (label: string, values: string[], testId: string) => (
-    <div data-testid={testId} style={{ display: 'flex', gap: 6, fontSize: 12.5, lineHeight: 1.45, color: BODY_FG, minWidth: 0 }}>
-      <span style={{ color: MUTED_FG, flex: '0 0 auto', minWidth: 52 }}>{label}</span>
+    <div data-testid={testId} style={{ display: 'flex', gap: 6, fontSize: 13.5, lineHeight: 1.5, color: BODY_FG, minWidth: 0 }}>
+      <span style={{ color: MUTED_FG, flex: '0 0 auto', minWidth: 60 }}>{label}</span>
       <span style={{ wordBreak: 'break-word', minWidth: 0 }}>{values.length ? values.join(', ') : t('chat.emailDraft.noRecipients')}</span>
     </div>
   )
@@ -425,27 +400,12 @@ export function EmailDraftCard({ draftId, t }: EmailDraftCardProps) {
               : phase.kind
       }
       aria-labelledby={`${idPrefix}-title`}
-      style={{
-        alignSelf: 'flex-start',
-        width: '100%',
-        maxWidth: 560,
-        boxSizing: 'border-box',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 8,
-        marginTop: 8,
-        padding: '10px 12px',
-        borderRadius: 12,
-        background: CARD_BG,
-        border: CARD_BORDER,
-        opacity: settledLook && phase.kind !== 'failed' ? 0.85 : 1,
-      }}
+      className="chat-ask"
+      style={{ marginTop: 10 }}
+      data-settled={settledLook && (phase.kind !== 'failed' || phase.reason === 'gone') ? 'true' : undefined}
     >
-      <h3
-        id={`${idPrefix}-title`}
-        style={{ display: 'flex', alignItems: 'center', gap: 6, color: TITLE_FG, fontSize: 12, fontWeight: 600, margin: 0 }}
-      >
-        <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 15 }}>
+      <h3 id={`${idPrefix}-title`} className="chat-ask-head">
+        <span className="material-symbols-rounded" aria-hidden="true">
           {phase.kind === 'settled' && phase.state === 'sent' ? 'mark_email_read' : 'outgoing_mail'}
         </span>
         <span>{t('chat.emailDraft.title')}</span>
@@ -458,9 +418,9 @@ export function EmailDraftCard({ draftId, t }: EmailDraftCardProps) {
           {draft.cc.length > 0 && line(t('chat.emailDraft.cc'), draft.cc, 'chat-email-draft-cc')}
           {draft.bcc.length > 0 && line(t('chat.emailDraft.bcc'), draft.bcc, 'chat-email-draft-bcc')}
           {draft.replyTo && draft.replyTo.length > 0 && line(t('chat.emailDraft.replyTo'), draft.replyTo, 'chat-email-draft-reply-to')}
-          <div data-testid="chat-email-draft-subject" style={{ display: 'flex', gap: 6, fontSize: 12.5, lineHeight: 1.45, minWidth: 0 }}>
-            <span style={{ color: MUTED_FG, flex: '0 0 auto', minWidth: 52 }}>{t('chat.emailDraft.subject')}</span>
-            <span style={{ color: 'rgba(255,255,255,0.92)', fontWeight: 600, wordBreak: 'break-word', minWidth: 0 }}>
+          <div data-testid="chat-email-draft-subject" style={{ display: 'flex', gap: 6, fontSize: 13.5, lineHeight: 1.5, minWidth: 0 }}>
+            <span style={{ color: MUTED_FG, flex: '0 0 auto', minWidth: 60 }}>{t('chat.emailDraft.subject')}</span>
+            <span style={{ color: 'var(--chat-ink)', fontWeight: 600, wordBreak: 'break-word', minWidth: 0 }}>
               {draft.subject || t('chat.emailDraft.noSubject')}
             </span>
           </div>
@@ -473,12 +433,13 @@ export function EmailDraftCard({ draftId, t }: EmailDraftCardProps) {
           style={{
             whiteSpace: 'pre-wrap',
             wordBreak: 'break-word',
-            fontSize: 12.5,
-            lineHeight: 1.5,
+            fontSize: 14,
+            lineHeight: 1.55,
             color: BODY_FG,
-            background: INPUT_BG,
-            borderRadius: 8,
-            padding: '8px 10px',
+            background: 'var(--chat-ground)',
+            border: '1px solid var(--chat-line)',
+            borderRadius: 10,
+            padding: '11px 13px',
             maxHeight: expanded ? 360 : undefined,
             overflowY: expanded ? 'auto' : undefined,
           }}
@@ -487,7 +448,7 @@ export function EmailDraftCard({ draftId, t }: EmailDraftCardProps) {
         </div>
       )}
       {draft?.hiddenCharacters && (
-        <div data-testid="chat-email-draft-hidden-chars" style={{ fontSize: 11.5, lineHeight: 1.45, color: ERROR_FG }}>
+        <div data-testid="chat-email-draft-hidden-chars" style={{ fontSize: 12.5, lineHeight: 1.45, color: ERROR_FG }}>
           {t('chat.emailDraft.hiddenChars')}
         </div>
       )}
@@ -499,7 +460,8 @@ export function EmailDraftCard({ draftId, t }: EmailDraftCardProps) {
               data-testid="chat-email-draft-expand"
               aria-expanded={expanded}
               onClick={() => setExpanded((v) => !v)}
-              style={{ background: 'none', border: 'none', padding: 0, color: TITLE_FG, fontSize: 11.5, cursor: 'pointer', fontFamily: 'inherit' }}
+              className="chat-link-button"
+              style={{ fontSize: 12.5 }}
             >
               {expanded ? t('chat.emailDraft.showLess') : t('chat.emailDraft.showMore')}
             </button>
@@ -507,7 +469,7 @@ export function EmailDraftCard({ draftId, t }: EmailDraftCardProps) {
         </div>
       )}
       {tooLong && (
-        <div data-testid="chat-email-draft-too-long" style={{ fontSize: 11.5, lineHeight: 1.45, color: ERROR_FG }}>
+        <div data-testid="chat-email-draft-too-long" style={{ fontSize: 12.5, lineHeight: 1.45, color: ERROR_FG }}>
           {t('chat.emailDraft.tooLong')}
         </div>
       )}
@@ -521,13 +483,14 @@ export function EmailDraftCard({ draftId, t }: EmailDraftCardProps) {
       )}
 
       {open && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <div className="chat-ask-actions">
           <button
             type="button"
             data-testid="chat-email-draft-send"
             aria-disabled={busy !== null || tooLong}
             onClick={() => { if (!tooLong) void decide('send') }}
-            style={button(true, busy !== null || tooLong)}
+            className="chat-button"
+            data-kind="primary"
           >
             {busy === 'send' ? t('chat.emailDraft.sending') : t('chat.emailDraft.send')}
           </button>
@@ -536,7 +499,7 @@ export function EmailDraftCard({ draftId, t }: EmailDraftCardProps) {
             data-testid="chat-email-draft-keep"
             aria-disabled={busy !== null}
             onClick={() => { void decide('keep') }}
-            style={button(false, busy !== null)}
+            className="chat-button"
           >
             {t('chat.emailDraft.keep')}
           </button>
@@ -563,24 +526,15 @@ export function EmailDraftCard({ draftId, t }: EmailDraftCardProps) {
             disabled={busy !== null}
             readOnly={!open}
             aria-readonly={!open}
-            style={{
-              flex: '1 1 200px',
-              minWidth: 0,
-              padding: '6px 10px',
-              borderRadius: 8,
-              background: INPUT_BG,
-              border: CHOICE_BORDER,
-              color: 'rgba(255,255,255,0.92)',
-              fontSize: 12.5,
-              fontFamily: 'inherit',
-            }}
+            className="chat-field"
+            style={{ flex: '1 1 200px' }}
           />
           {open && (
             <button
               type="submit"
               data-testid="chat-email-draft-change-submit"
               aria-disabled={busy !== null || !change.trim()}
-              style={button(false, busy !== null || !change.trim())}
+              className="chat-button"
             >
               {t('chat.emailDraft.changeSubmit')}
             </button>
@@ -592,7 +546,8 @@ export function EmailDraftCard({ draftId, t }: EmailDraftCardProps) {
         data-testid="chat-email-draft-status"
         role="status"
         aria-live="polite"
-        style={{ fontSize: 11.5, lineHeight: 1.45, color: isError ? ERROR_FG : MUTED_FG }}
+        className="chat-ask-note"
+        style={isError ? { color: ERROR_FG } : phase.kind === 'settled' && phase.state === 'sent' ? { color: 'var(--chat-ok-ink)' } : undefined}
       >
         {statusText}
       </div>
@@ -615,7 +570,7 @@ export function EmailDraftCard({ draftId, t }: EmailDraftCardProps) {
                 )
               }
             }}
-            style={button(false, false)}
+            className="chat-button"
           >
             {checkable
               ? t('chat.emailDraft.checkAgain')

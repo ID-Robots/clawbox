@@ -269,7 +269,7 @@ describe("renderText block parsing", () => {
       const { container } = draw(
         "- `bun run build` — **succeeds**. Only a benign\n  chunk-size warning (`>500 kB`, one vendor bundle).\n- The dev server answers on\n  http://127.0.0.1:4310/ and serves the rebuilt bundle.",
       );
-      const items = [...container.querySelectorAll("div.flex.gap-1\\.5")];
+      const items = [...container.querySelectorAll("div.flex.gap-2")];
       expect(items).toHaveLength(2);
       expect(items[0].textContent).toContain("Only a benign chunk-size warning (>500 kB, one vendor bundle).");
       expect(items[1].textContent).toContain("The dev server answers on http://127.0.0.1:4310/ and serves the rebuilt bundle.");
@@ -288,7 +288,7 @@ describe("renderText block parsing", () => {
     // follows the list at column 0 is far commoner in what models write.
     it("ends the list at an unindented line", () => {
       const { container } = draw("- pull\n- build\nThat is the whole procedure.");
-      expect([...container.querySelectorAll("div.flex.gap-1\\.5")]).toHaveLength(2);
+      expect([...container.querySelectorAll("div.flex.gap-2")]).toHaveLength(2);
       expect(container.textContent).toContain("That is the whole procedure.");
       expect(container.textContent).not.toContain("build That is");
     });
@@ -453,5 +453,14 @@ describe("renderText on a whole device reply", () => {
     // The bullet list and the numbered list are two separate runs.
     expect(container.textContent).toContain("•");
     expect(container.textContent).toContain("1.");
+  });
+});
+
+describe("nested quotes", () => {
+  it("draws eight levels as written, and thousands of markers without overflowing the stack", () => {
+    expect(draw(`${"> ".repeat(8)}eight`).container.querySelectorAll("blockquote")).toHaveLength(8);
+    const { container } = draw(`before\n\n${"> ".repeat(5000)}deep\n\nafter`);
+    expect(container.querySelectorAll("blockquote")).toHaveLength(9);
+    expect(container.textContent).toBe("beforedeepafter");
   });
 });

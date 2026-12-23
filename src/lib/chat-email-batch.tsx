@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
-import { accentFor } from "@/lib/edition-accent";
 
 // ── One consent for everything the agent wants to post ───────────────────────
 //
@@ -41,16 +40,10 @@ import { accentFor } from "@/lib/edition-accent";
 // until the next poll is not a control, so the button now says what it does and
 // the drafts really go.
 
-/** Amber, the palette this chat already uses for "the box is waiting". */
-const CARD_BG = "rgba(249,115,22,0.10)";
-const CARD_BORDER = "1px solid rgba(249,115,22,0.28)";
-const TITLE_FG = "#fed7aa";
-const BODY_FG = "rgba(255,255,255,0.72)";
-const MUTED_FG = "rgba(255,255,255,0.5)";
-const FIELD_BG = "rgba(0,0,0,0.25)";
-const ROW_BORDER = "1px solid rgba(255,255,255,0.12)";
-const ERROR_FG = "#f87171";
-const OK_FG = "#86efac";
+const BODY_FG = "var(--chat-ink)";
+const MUTED_FG = "var(--chat-ink-3)";
+const ERROR_FG = "var(--chat-bad-ink)";
+const OK_FG = "var(--chat-ok-ink)";
 /**
  * Amber: "look at this", not "this went wrong".
  *
@@ -58,7 +51,7 @@ const OK_FG = "#86efac";
  * back about. Settings → Email paints the same case the same way, so the two
  * surfaces do not disagree about how alarming it is.
  */
-const WARN_FG = "#fcd34d";
+const WARN_FG = "var(--chat-wait-ink)";
 
 /**
  * How much of a body is shown before the card offers to open the rest.
@@ -508,8 +501,6 @@ export interface EmailBatchApproval {
 
 export interface EmailBatchCardProps {
   card: EmailBatchCardState;
-  /** Hermes green, or OpenClaw coral. */
-  hermes: boolean;
   /** Send the ticked drafts. One call per gesture, whatever N is. */
   onApprove: (approval: EmailBatchApproval) => void | Promise<void>;
   /**
@@ -520,10 +511,9 @@ export interface EmailBatchCardProps {
   onCancel: (approval: EmailBatchApproval) => void | Promise<void>;
 }
 
-export function EmailBatchCard({ card, hermes, onApprove, onCancel }: EmailBatchCardProps) {
+export function EmailBatchCard({ card, onApprove, onCancel }: EmailBatchCardProps) {
   const { t } = useT();
   const idPrefix = useId();
-  const accent = accentFor(hermes);
   const { batchId, drafts, status, outcomes, requestError } = card;
 
   // Which drafts this send will include. Everything, until the owner unticks
@@ -688,32 +678,12 @@ export function EmailBatchCard({ card, hermes, onApprove, onCancel }: EmailBatch
       // user has to be able to find again after wandering into it — and the
       // name is the card's own heading rather than a duplicated string.
       aria-labelledby={`${idPrefix}-title`}
-      style={{
-        alignSelf: "flex-start",
-        maxWidth: "100%",
-        display: "flex",
-        flexDirection: "column",
-        gap: 10,
-        padding: "10px 12px",
-        borderRadius: 12,
-        background: CARD_BG,
-        border: CARD_BORDER,
-      }}
+      className="chat-ask"
+      data-settled={settled ? "true" : undefined}
     >
-      <h3
-        id={`${idPrefix}-title`}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
-          color: TITLE_FG,
-          fontSize: 12,
-          fontWeight: 600,
-          margin: 0,
-        }}
-      >
-        <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 15 }}>
-          outgoing_mail
+      <h3 id={`${idPrefix}-title`} className="chat-ask-head">
+        <span className="material-symbols-rounded" aria-hidden="true">
+          {settled ? "mark_email_read" : "outgoing_mail"}
         </span>
         <span>{t("chat.emailBatch.title")}</span>
       </h3>
@@ -724,7 +694,7 @@ export function EmailBatchCard({ card, hermes, onApprove, onCancel }: EmailBatch
         data-testid="chat-email-batch-summary"
         role="status"
         aria-live="polite"
-        style={{ color: BODY_FG, fontSize: 12.5, lineHeight: 1.45 }}
+        className="chat-ask-note"
       >
         {drafts.length === 1
           ? t("chat.emailBatch.summaryOne")
@@ -744,7 +714,6 @@ export function EmailBatchCard({ card, hermes, onApprove, onCancel }: EmailBatch
             included={!dropped.has(draft.id) && !outcomeById.has(draft.id)}
             locked={busy || settled || outcomeById.has(draft.id)}
             outcome={outcomeById.get(draft.id)}
-            accentSolid={accent.solid}
             onToggle={toggle}
             t={t}
           />
@@ -752,7 +721,7 @@ export function EmailBatchCard({ card, hermes, onApprove, onCancel }: EmailBatch
       </ul>
 
       {!settled && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+        <div className="chat-ask-actions">
           <button
             type="button"
             data-testid="chat-email-batch-approve"
@@ -785,23 +754,12 @@ export function EmailBatchCard({ card, hermes, onApprove, onCancel }: EmailBatch
                 entries: included.map((d) => ({ id: d.id, fingerprint: d.fingerprint })),
               });
             }}
-            style={{
-              padding: "6px 14px",
-              borderRadius: 8,
-              background: accent.gradient,
-              border: "none",
-              color: accent.on,
-              fontSize: 12.5,
-              fontWeight: 600,
-              fontFamily: "inherit",
-              boxShadow: canSend ? accent.glow : "none",
-              cursor: canSend ? "pointer" : "default",
-              opacity: canSend ? 1 : 0.55,
-            }}
+            className="chat-button"
+            data-kind="primary"
           >
             {sending
               ? t("chat.emailBatch.sending")
-              : included.length === 1
+              : included.length === 1 || noneSelected
                 ? t("chat.emailBatch.sendOne")
                 : t("chat.emailBatch.sendAll", { count: String(included.length) })}
           </button>
@@ -826,17 +784,7 @@ export function EmailBatchCard({ card, hermes, onApprove, onCancel }: EmailBatch
                 entries: included.map((d) => ({ id: d.id, fingerprint: d.fingerprint })),
               });
             }}
-            style={{
-              padding: "6px 12px",
-              borderRadius: 8,
-              background: "none",
-              border: "1px solid rgba(255,255,255,0.18)",
-              color: MUTED_FG,
-              fontSize: 12.5,
-              fontFamily: "inherit",
-              cursor: canSend ? "pointer" : "default",
-              opacity: canSend ? 1 : 0.55,
-            }}
+            className="chat-button"
           >
             {deleting
               ? t("chat.emailBatch.deleting")
@@ -845,7 +793,7 @@ export function EmailBatchCard({ card, hermes, onApprove, onCancel }: EmailBatch
                 : t("chat.emailBatch.cancel", { count: String(included.length) })}
           </button>
           {noneSelected && (
-            <span id={noneId} data-testid="chat-email-batch-none" style={{ color: MUTED_FG, fontSize: 11.5 }}>
+            <span id={noneId} data-testid="chat-email-batch-none" className="chat-ask-note">
               {t("chat.emailBatch.noneSelected")}
             </span>
           )}
@@ -875,7 +823,8 @@ export function EmailBatchCard({ card, hermes, onApprove, onCancel }: EmailBatch
                   : sentCount > 0
                     ? OK_FG
                     : MUTED_FG,
-            fontSize: 12,
+            fontSize: 13.5,
+            fontWeight: 600,
             outline: "none",
           }}
         >
@@ -961,7 +910,8 @@ export function EmailBatchCard({ card, hermes, onApprove, onCancel }: EmailBatch
           data-testid="chat-email-batch-error"
           role="status"
           aria-live="polite"
-          style={{ color: ERROR_FG, fontSize: 11.5 }}
+          className="chat-ask-note"
+          style={{ color: ERROR_FG }}
         >
           {requestError}
         </div>
@@ -1047,7 +997,6 @@ interface EmailBatchRowProps {
   included: boolean;
   locked: boolean;
   outcome?: EmailBatchOutcome;
-  accentSolid: string;
   onToggle: (id: string) => void;
   t: (key: string, vars?: Record<string, string>) => string;
 }
@@ -1059,7 +1008,6 @@ function EmailBatchRow({
   included,
   locked,
   outcome,
-  accentSolid,
   onToggle,
   t,
 }: EmailBatchRowProps) {
@@ -1090,12 +1038,12 @@ function EmailBatchRow({
       style={{
         display: "flex",
         flexDirection: "column",
-        gap: 4,
-        padding: "8px 10px",
+        gap: 6,
+        padding: "11px 12px",
         borderRadius: 10,
-        border: ROW_BORDER,
-        background: FIELD_BG,
-        opacity: included ? 1 : 0.5,
+        border: "1px solid var(--chat-line)",
+        background: "var(--chat-ground)",
+        opacity: included || outcome ? 1 : 0.55,
       }}
     >
       <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
@@ -1110,14 +1058,14 @@ function EmailBatchRow({
           disabled={locked}
           aria-disabled={locked}
           onChange={() => onToggle(draft.id)}
-          style={{ marginTop: 2, accentColor: accentSolid }}
+          style={{ marginTop: 2, width: 16, height: 16, accentColor: "var(--chat-accent)" }}
         />
         <label htmlFor={checkId} style={{ flex: 1, minWidth: 0, cursor: locked ? "default" : "pointer" }}>
-          <span style={{ display: "block", color: MUTED_FG, fontSize: 11.5, wordBreak: "break-word" }}>
+          <span style={{ display: "block", color: MUTED_FG, fontSize: 12.5, wordBreak: "break-word" }}>
             {t("chat.emailBatch.to", { recipients })}
           </span>
           <span
-            style={{ display: "block", color: BODY_FG, fontSize: 12.5, fontWeight: 600, wordBreak: "break-word" }}
+            style={{ display: "block", color: BODY_FG, fontSize: 14, fontWeight: 600, wordBreak: "break-word" }}
           >
             {draft.subject}
           </span>
@@ -1131,9 +1079,9 @@ function EmailBatchRow({
         id={bodyId}
         data-testid="chat-email-batch-body"
         style={{
-          color: BODY_FG,
-          fontSize: 12,
-          lineHeight: 1.45,
+          color: "var(--chat-ink-2)",
+          fontSize: 13.5,
+          lineHeight: 1.55,
           whiteSpace: "pre-wrap",
           wordBreak: "break-word",
           maxHeight: expanded ? "none" : 220,
@@ -1150,17 +1098,8 @@ function EmailBatchRow({
           aria-expanded={expanded}
           aria-controls={bodyId}
           onClick={() => setExpanded((value) => !value)}
-          style={{
-            alignSelf: "flex-start",
-            padding: 0,
-            border: "none",
-            background: "none",
-            color: MUTED_FG,
-            fontSize: 11.5,
-            fontFamily: "inherit",
-            textDecoration: "underline",
-            cursor: "pointer",
-          }}
+          className="chat-link-button chat-ask-note"
+          style={{ alignSelf: "flex-start" }}
         >
           {/* The count is deliberately exact. "Show more" hides how much is
               hidden, and how much is hidden is the thing worth knowing when
@@ -1173,7 +1112,7 @@ function EmailBatchRow({
         <div
           data-testid="chat-email-batch-outcome"
           data-outcome-kind={outcome.kind ?? (outcome.ok ? "sent" : "failed")}
-          style={{ color: outcomeColor(outcome), fontSize: 11.5, wordBreak: "break-word" }}
+          style={{ color: outcomeColor(outcome), fontSize: 12.5, fontWeight: 600, wordBreak: "break-word" }}
         >
           {outcomeLine(outcome, t)}
         </div>

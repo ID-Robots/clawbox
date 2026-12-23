@@ -222,6 +222,25 @@ describe.each([
     expect(document.body.textContent ?? "").not.toMatch(/short break/);
   });
 
+  it("still says where the chat went once the resent turn's answer is read back (TASK-3836)", async () => {
+    fallbackAnswer = {
+      body: { handled: true, kind: "zero_quota", provider: "xai", model: "grok-4.6", modelLabel: "Grok 4.6", fallbackModel: "grok-4.7", fallbackLabel: "Grok 4.7", switched: true, resent: true, news: true },
+      release: Promise.resolve(),
+    };
+    await mount(surface);
+    const { runId, sessionKey } = await sendPrompt();
+    await attemptFailed(runId, sessionKey);
+    await aborted(runId, sessionKey);
+    await waitFor(() => expect(bubbles(wholeText(FALLBACK_LINE))).toHaveLength(1));
+
+    const answer = { role: "assistant", content: [{ type: "text", text: "Three messages need you." }], timestamp: Date.now() };
+    histories[MAIN] = [...histories[MAIN], { role: "user", content: [{ type: "text", text: PROMPT }], timestamp: Date.now() - 50 }, answer];
+    await push("session.message", { sessionKey, message: answer });
+
+    await screen.findByText("Three messages need you.");
+    expect(bubbles(wholeText(FALLBACK_LINE))).toHaveLength(1);
+  });
+
   it("gives the owner's Stop its line back when the box did not act (an ordinary throttle)", async () => {
     let release!: () => void;
     fallbackAnswer = { body: { handled: false }, release: new Promise<void>((resolve) => { release = resolve; }) };
@@ -251,10 +270,8 @@ describe.each([
     expect(bubbles(wholeText(NO_QUOTA_LINE))).toHaveLength(1);
     expect(line.querySelector("a")?.getAttribute("href")).toBe("https://console.x.ai/");
     // Calm blue, never the red of an error.
-    const colours = coloursAround(line);
-    expect(colours[0]).toBe("rgb(191, 219, 254)");
-    expect(colours).not.toContain("rgb(239, 68, 68)");
-    expect(colours).not.toContain("rgb(252, 165, 165)");
+    expect(line.closest("[data-tone]")).toHaveAttribute("data-tone", "info");
+    expect(coloursAround(line)).not.toContain("var(--chat-bad-ink)");
     expect(bubbles(STOPPED)).toHaveLength(0);
     expect(document.body.textContent ?? "").not.toMatch(/is not available on this xAI account|Switched the chat to Grok/);
 
@@ -287,7 +304,7 @@ describe.each([
       errorMessage: "429 Too many requests for team T and model grok-4.7. Your team's rate limit is — Requests per Minute (actual/limit): 0/0.",
     });
     const line = await screen.findByText(/That message did not go through — .* its rate limit is 0/);
-    expect(coloursAround(line)[0]).toBe("rgb(191, 219, 254)");
+    expect(line.closest("[data-tone]")).toHaveAttribute("data-tone", "info");
   });
 
   it("costs nothing for a provider whose models do not fall back", async () => {

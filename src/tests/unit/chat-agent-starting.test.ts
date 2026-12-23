@@ -5,7 +5,9 @@ import {
   AgentStartingTimeoutError,
   gatewayFrameError,
   isAgentStartingRefusal,
+  ReconnectWaits,
   retryWhileAgentStarting,
+  UndeliveredSendError,
 } from "@/lib/chat-gateway-starting";
 import { subscribeSessionApprovals, subscribeSessionMessages } from "@/lib/gateway-approvals";
 import { loadPendingQuestions } from "@/lib/gateway-questions";
@@ -245,5 +247,122 @@ describe("the chat's other on-load calls wait out a starting agent too", () => {
     expect(apply).toHaveBeenCalledTimes(1);
     expect((apply.mock.calls[0][0] as Array<{ id: string }>).map((card) => card.id)).toEqual(["ask_1"]);
     expect(apply.mock.calls[0][1]).toBe("agent:main:main");
+  });
+});
+
+/**
+ * TASK-3836: the other end of a restart. A gateway going down refuses
+ * `chat.send` on a socket that is still open; only the next hello changes that.
+ */
+describe("retryWhileAgentStarting, a send refused by a gateway going down", () => {
+  const draining = () => gatewayFrameError({
+    code: "UNAVAILABLE",
+    retryable: true,
+    message: "chat.send unavailable during gateway restart",
+    details: { method: "chat.send", reason: "gateway-restarting" },
+  });
+  const lost = () => new HarnessError("not-connected", "Not connected", new Error("Not connected"));
+
+  it("waits for the hello, not for a clock, and asks once more", async () => {
+    const waits = new ReconnectWaits();
+    const sleep = vi.fn(async () => {});
+    const attempt = vi.fn().mockRejectedValueOnce(wrapped(draining())).mockResolvedValue("ok");
+    const done = retryWhileAgentStarting(attempt, { sleep, reconnected: (signal) => waits.next(signal) });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(attempt).toHaveBeenCalledTimes(1);
+    waits.settle();
+    await expect(done).resolves.toBe("ok");
+    expect(attempt).toHaveBeenCalledTimes(2);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  // Every sentence the pinned core can answer a chat.send with once its admission is closing.
+  it.each([
+    ["GatewayDrainingError: Gateway is restarting. Please try again shortly.", true],
+    ["GatewayDrainingError: Gateway is shutting down. Please try again once it is back online.", true],
+    ["AbortError: agent run aborted for restart", true],
+    ["Error: Chat admission ended or was cancelled; submit a new turn.", false],
+    ["Error: Chat source preparation custody ended", false],
+    ["Error: Pending input ownership ended; submit a new turn to continue", false],
+    ["GatewayDrainingError: gateway root work continuation is no longer active", false],
+    ["Chat input is being admitted; retry the same request.", false],
+  ])("%s: asked again", async (message, namesRestart) => {
+    const reconnected = vi.fn(async () => {});
+    const sleep = vi.fn(async () => {});
+    const attempt = vi.fn().mockRejectedValueOnce(wrapped(gatewayFrameError({ code: "UNAVAILABLE", message }))).mockResolvedValue("ok");
+    await expect(retryWhileAgentStarting(attempt, { sleep, reconnected })).resolves.toBe("ok");
+    expect(reconnected).toHaveBeenCalledTimes(namesRestart ? 1 : 0);
+    expect(sleep).toHaveBeenCalledTimes(namesRestart ? 0 : 1);
+  });
+
+  it("asks a send whose socket closed again only where that is safe", async () => {
+    const reconnected = vi.fn(async () => {});
+    const attempt = vi.fn().mockRejectedValueOnce(lost()).mockResolvedValue("ok");
+    await expect(retryWhileAgentStarting(attempt, { reconnected, resendLost: true })).resolves.toBe("ok");
+    const once = vi.fn().mockRejectedValue(lost());
+    await expect(retryWhileAgentStarting(once, { reconnected, resendLost: false })).rejects.toThrow("Not connected");
+    expect(once).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives a send back when the gateway keeps coming up only to drop it", async () => {
+    const reconnected = vi.fn(async () => {});
+    let calls = 0;
+    const attempt = vi.fn(async () => { if (++calls > 50) return "never given back"; throw lost(); });
+    await expect(retryWhileAgentStarting(attempt, { reconnected, resendLost: true })).rejects.toThrow("Not connected");
+    expect(reconnected).toHaveBeenCalledTimes(5);
+  });
+
+  it("does not repeat a command whose admission ended", async () => {
+    const reconnected = vi.fn(async () => {});
+    const refusal = gatewayFrameError({ code: "UNAVAILABLE", message: "Error: Chat admission ended or was cancelled; submit a new turn." });
+    const attempt = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValue("ok");
+    await expect(retryWhileAgentStarting(attempt, { reconnected, resendLost: false, sleep: async () => {} })).rejects.toBe(refusal);
+    expect(attempt).toHaveBeenCalledTimes(1);
+    const message = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValue("ok");
+    await expect(retryWhileAgentStarting(message, { reconnected, resendLost: true, sleep: async () => {} })).resolves.toBe("ok");
+  });
+
+  it("does not repeat a command the gateway refused as restarting", async () => {
+    const reconnected = vi.fn(async () => {});
+    const refusal = draining();
+    const attempt = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValue("ok");
+    await expect(retryWhileAgentStarting(attempt, { reconnected, resendLost: false })).rejects.toBe(refusal);
+    expect(attempt).toHaveBeenCalledTimes(1);
+    expect(reconnected).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another UNAVAILABLE", gatewayFrameError({ code: "UNAVAILABLE", retryable: true, message: "chat.send unavailable during gateway suspension", details: { reason: "gateway-suspending" } })],
+    ["the same words under another code", gatewayFrameError({ code: "INVALID_REQUEST", message: "Gateway is restarting; retry after reconnecting" })],
+  ])("%s is the caller's at once", async (_name, refusal) => {
+    const reconnected = vi.fn(async () => {});
+    const attempt = vi.fn().mockRejectedValue(refusal);
+    await expect(retryWhileAgentStarting(attempt, { reconnected, resendLost: true })).rejects.toBe(refusal);
+    expect(attempt).toHaveBeenCalledTimes(1);
+    expect(reconnected).not.toHaveBeenCalled();
+  });
+
+  it("a caller with no connection to come back (Hermes) gets the refusal as before", async () => {
+    const refusal = draining();
+    const attempt = vi.fn().mockRejectedValue(refusal);
+    await expect(retryWhileAgentStarting(attempt)).rejects.toBe(refusal);
+    expect(attempt).toHaveBeenCalledTimes(1);
+  });
+
+  it("a wait ends with Stop, and with the chat giving the gateway up", async () => {
+    const waits = new ReconnectWaits();
+    const stop = new AbortController();
+    const stopped = waits.next(stop.signal);
+    stop.abort();
+    await expect(stopped).rejects.toMatchObject({ name: "AbortError" });
+    const waiting = waits.next();
+    waits.settle(new UndeliveredSendError());
+    await expect(waiting).rejects.toBeInstanceOf(UndeliveredSendError);
+    // One that starts to wait just after that is told too, until a hello.
+    await expect(waits.next()).rejects.toBeInstanceOf(UndeliveredSendError);
+    waits.settle();
+    const later = waits.next();
+    waits.settle();
+    await expect(later).resolves.toBeUndefined();
   });
 });

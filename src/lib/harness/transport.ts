@@ -385,6 +385,8 @@ export interface TurnResult {
    * not paint `text` as the reply in that case — it is empty by construction.
    */
   readonly acknowledgedOnly?: boolean;
+  /** Beside `acknowledgedOnly`: the harness already held a turn under this key and started none. */
+  readonly alreadyTaken?: boolean;
 }
 
 /**
@@ -443,6 +445,13 @@ export interface HistoryPage {
    * a reloaded page on their own (OpenClaw's gateway socket).
    */
   readonly liveTurn?: boolean;
+  /**
+   * True when the box says nothing is running and nothing is waiting to run in
+   * this conversation. A chat that was cut off mid-turn ends that turn on it:
+   * the event that would have done so went by while it was away. Absent when
+   * the box does not say.
+   */
+  readonly idle?: boolean;
 }
 
 export type HarnessStatus = "idle" | "connecting" | "connected" | "error";

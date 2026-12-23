@@ -53,6 +53,10 @@ describe("the desktop Content-Security-Policy", () => {
     expect((await directives()).get("connect-src")).toMatch(/(^|\s)data:(\s|$)/);
   });
 
+  it("lets the chat's player read the clip the chat made (an object URL)", async () => {
+    expect((await directives()).get("connect-src")).toMatch(/(^|\s)blob:(\s|$)/);
+  });
+
   it("keeps connect-src to this origin, the websocket and the LAN otherwise", async () => {
     // `data:` carries its own bytes and reaches nothing, so it opens no channel
     // out of the box. A wildcard would, and is what this must not become.

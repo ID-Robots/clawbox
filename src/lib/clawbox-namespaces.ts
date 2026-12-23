@@ -59,6 +59,8 @@ export const CLAWBOX_PAGE_ROOTS = [
   "/app",
   // A permanent public link's stable address, `/l/<id>` (TASK-2278).
   "/l",
+  // The chat's demo of every event, off unless CLAWBOX_CHAT_DEMO=1 (docs/design/chat.md).
+  "/chat-demo",
 ] as const;
 
 /**

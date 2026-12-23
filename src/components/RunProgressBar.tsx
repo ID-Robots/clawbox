@@ -64,14 +64,14 @@ export default function RunProgressBar({ estimate, color, timeLeft, testId, clas
   if (estimate.fraction == null) return null;
   return (
     <div data-testid={testId} aria-hidden="true" className={`flex items-center gap-2 ${className ?? ""}`}>
-      <div className="flex-1 h-[3px] rounded bg-white/10 overflow-hidden">
+      <div className="flex-1 h-[3px] rounded overflow-hidden" style={{ background: "var(--chat-fill-3)" }}>
         <div
           className="h-full rounded transition-[width] duration-700 ease-out"
           style={{ width: `${Math.round(estimate.fraction * 100)}%`, background: color }}
         />
       </div>
       {estimate.etaMs != null && (
-        <span className="text-[10px] text-[var(--text-muted)] shrink-0">{`≈ ${formatEta(estimate.etaMs)} ${timeLeft}`}</span>
+        <span className="text-[10px] text-[var(--chat-ink-3)] shrink-0">{`≈ ${formatEta(estimate.etaMs)} ${timeLeft}`}</span>
       )}
     </div>
   );

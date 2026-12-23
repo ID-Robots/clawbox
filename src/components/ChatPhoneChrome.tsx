@@ -12,6 +12,7 @@ import {
   type ChatTextScale,
 } from '@/lib/chat-phone-layout'
 import { useModalDialog } from '@/hooks/useModalDialog'
+import { ChatThemeButton } from '@/components/ChatStates'
 import { CHAT_MOBILE_BACK, useMobileBack } from '@/lib/mobile-back'
 import type { HeaderDropdownOption } from '@/components/HeaderDropdown'
 
@@ -33,8 +34,8 @@ import type { HeaderDropdownOption } from '@/components/HeaderDropdown'
 function iconButtonStyle(active: boolean, size: number): React.CSSProperties {
   return {
     width: size, height: size, minWidth: size, borderRadius: 10, border: 'none',
-    background: active ? 'rgba(249,115,22,0.2)' : 'transparent',
-    color: active ? '#f97316' : 'rgba(255,255,255,0.55)',
+    background: active ? 'var(--chat-accent-tint)' : 'transparent',
+    color: active ? 'var(--chat-accent-ink)' : 'var(--chat-ink-3)',
     cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
     flexShrink: 0, padding: 0, fontFamily: 'inherit',
   }
@@ -119,8 +120,8 @@ export function ChatTextSizeBar({ id, scale, onChange, stepSize = 36 }: TextSize
   const tr = useTr()
   const percent = chatTextScalePercent(scale)
   const stepStyle: React.CSSProperties = {
-    minWidth: 44, height: stepSize, borderRadius: 10, border: '1px solid rgba(255,255,255,0.1)',
-    background: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.85)',
+    minWidth: 44, height: stepSize, borderRadius: 10, border: '1px solid var(--chat-line)',
+    background: 'var(--chat-fill-2)', color: 'var(--chat-ink)',
     cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
     fontFamily: 'inherit', fontWeight: 600, padding: '0 10px',
   }
@@ -132,11 +133,11 @@ export function ChatTextSizeBar({ id, scale, onChange, stepSize = 36 }: TextSize
       data-testid="chat-text-size-bar"
       style={{
         flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8,
-        padding: '6px 12px', background: 'rgba(0,0,0,0.2)',
-        borderBottom: '1px solid rgba(255,255,255,0.06)',
+        padding: '6px 12px', background: 'var(--chat-bar)',
+        borderBottom: '1px solid var(--chat-line)',
       }}
     >
-      <span aria-hidden="true" style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: 'rgba(255,255,255,0.6)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+      <span aria-hidden="true" style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: 'var(--chat-ink-2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
         {tr('chat.view.textSize', 'Text size')}
       </span>
       <button
@@ -244,8 +245,8 @@ export function ChatHeaderStrip({ headerId, headerOpen, onToggleHeader, label, a
       onPointerCancel={() => { swipeStartY.current = null }}
       style={{
         flexShrink: 0, minHeight: 32, display: 'flex', alignItems: 'center', gap: 4,
-        padding: '0 6px 0 4px', background: 'rgba(0,0,0,0.2)',
-        borderBottom: '1px solid rgba(255,255,255,0.06)',
+        padding: '0 6px 0 4px', background: 'var(--chat-bar)',
+        borderBottom: '1px solid var(--chat-line)',
         // The strip owns vertical drags so a swipe reads as a swipe rather than
         // as the page trying to scroll.
         touchAction: 'pan-x', userSelect: 'none',
@@ -265,7 +266,7 @@ export function ChatHeaderStrip({ headerId, headerOpen, onToggleHeader, label, a
         style={{
           flex: 1, minWidth: 0, minHeight: 32, display: 'flex', alignItems: 'center', gap: 6,
           padding: '0 8px', border: 'none', borderRadius: 8, background: 'transparent',
-          color: 'rgba(255,255,255,0.75)', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left',
+          color: 'var(--chat-ink-2)', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left',
         }}
       >
         <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 20, flexShrink: 0 }}>
@@ -280,12 +281,12 @@ export function ChatHeaderStrip({ headerId, headerOpen, onToggleHeader, label, a
             aria-hidden="true"
             style={{
               width: 6, height: 6, borderRadius: '50%', flexShrink: 0,
-              background: activity === 'busy' ? '#f97316' : '#22c55e',
+              background: activity === 'busy' ? 'var(--chat-accent)' : 'var(--chat-ok)',
             }}
           />
         )}
         {summary && (
-          <span data-testid="chat-pill-summary" className="chat-pill-summary" aria-hidden="true" style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255,255,255,0.45)' }}>
+          <span data-testid="chat-pill-summary" className="chat-pill-summary" aria-hidden="true" style={{ fontSize: 12, fontWeight: 500, color: 'var(--chat-ink-3)' }}>
             {summary}
           </span>
         )}
@@ -310,7 +311,7 @@ const PHONE_TARGET = 44
 
 const SHEET_CLOSE_STYLE: React.CSSProperties = {
   width: PHONE_TARGET, height: PHONE_TARGET, borderRadius: 12, border: 'none',
-  background: 'transparent', color: 'rgba(255,255,255,0.75)', cursor: 'pointer',
+  background: 'transparent', color: 'var(--chat-ink-2)', cursor: 'pointer',
   display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0,
   fontFamily: 'inherit', flexShrink: 0,
 }
@@ -342,9 +343,11 @@ function PhoneOverlay({ placement, id, labelledBy, label, testId, onClose, child
   return createPortal(
     <div
       data-testid={`${testId}-backdrop`}
+      className="chat-surface"
+      data-chat-mobile="true"
       onClick={onClose}
       style={{
-        position: 'fixed', inset: 0, zIndex: 10020, background: 'rgba(0,0,0,0.55)',
+        position: 'fixed', inset: 0, zIndex: 10020, background: 'rgba(5,8,14,0.55)',
         display: 'flex', flexDirection: left ? 'row' : 'column', justifyContent: left ? 'flex-start' : 'flex-end',
       }}
     >
@@ -361,14 +364,14 @@ function PhoneOverlay({ placement, id, labelledBy, label, testId, onClose, child
         style={left ? {
           width: 'min(320px, 86%)', height: '100%', boxSizing: 'border-box',
           display: 'flex', flexDirection: 'column', overflowY: 'auto',
-          background: '#0d1117', borderRight: '1px solid rgba(255,255,255,0.08)',
-          boxShadow: '8px 0 32px rgba(0,0,0,0.45)',
+          background: 'var(--chat-ground)', borderRight: '1px solid var(--chat-line)',
+          boxShadow: 'var(--chat-shadow-pop)',
           paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)',
           animation: 'chat-phone-menu-in 0.22s cubic-bezier(0.22, 1, 0.36, 1)',
         } : {
           width: '100%', maxHeight: '85%', boxSizing: 'border-box',
           display: 'flex', flexDirection: 'column', overflowY: 'auto',
-          background: '#1a1f2e', borderTop: '1px solid rgba(255,255,255,0.12)', borderRadius: '20px 20px 0 0',
+          background: 'var(--chat-raised)', borderTop: '1px solid var(--chat-line-2)', borderRadius: '20px 20px 0 0',
           paddingBottom: 'calc(14px + env(safe-area-inset-bottom, 0px))',
           animation: 'slide-up 0.24s ease-out',
         }}
@@ -400,8 +403,8 @@ export function ChatPhoneBar({ menuOpen, menuId, onOpenMenu, title, activity }: 
       data-testid="chat-phone-bar"
       style={{
         flexShrink: 0, minHeight: 52, display: 'grid', gridTemplateColumns: `${PHONE_TARGET + 4}px 1fr ${PHONE_TARGET + 4}px`,
-        alignItems: 'center', padding: '0 6px', background: 'rgba(0,0,0,0.2)',
-        borderBottom: '1px solid rgba(255,255,255,0.06)', userSelect: 'none',
+        alignItems: 'center', padding: '0 6px', background: 'var(--chat-bar)',
+        borderBottom: '1px solid var(--chat-line)', userSelect: 'none',
       }}
     >
       <button
@@ -424,7 +427,7 @@ export function ChatPhoneBar({ menuOpen, menuId, onOpenMenu, title, activity }: 
             aria-hidden="true"
             style={{
               position: 'absolute', top: 9, right: 9, width: 8, height: 8, borderRadius: '50%',
-              background: activity === 'busy' ? '#f97316' : '#22c55e', boxShadow: '0 0 0 2px #0d1117',
+              background: activity === 'busy' ? 'var(--chat-accent)' : 'var(--chat-ok)', boxShadow: '0 0 0 2px var(--chat-ground)',
             }}
           />
         )}
@@ -432,7 +435,7 @@ export function ChatPhoneBar({ menuOpen, menuId, onOpenMenu, title, activity }: 
       <div
         data-testid={title ? 'chat-phone-title' : undefined}
         style={{
-          minWidth: 0, textAlign: 'center', fontSize: 15, fontWeight: 600, color: 'rgba(255,255,255,0.88)',
+          minWidth: 0, textAlign: 'center', fontSize: 15, fontWeight: 600, color: 'var(--chat-ink)',
           whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
         }}
       >
@@ -475,7 +478,7 @@ interface PhoneMenuProps {
 const MENU_ROW_STYLE: React.CSSProperties = {
   flex: 1, minWidth: 0, minHeight: PHONE_TARGET, display: 'flex', alignItems: 'center', gap: 10,
   padding: '0 12px', border: 'none', borderRadius: 12, background: 'transparent',
-  color: 'rgba(255,255,255,0.85)', fontFamily: 'inherit', fontSize: 14.5, textAlign: 'left', cursor: 'pointer',
+  color: 'var(--chat-ink)', fontFamily: 'inherit', fontSize: 14.5, textAlign: 'left', cursor: 'pointer',
 }
 
 /**
@@ -516,7 +519,7 @@ export function ChatPhoneMenu({
           disabled={!connected}
           data-testid="chat-phone-menu-new"
           style={{
-            ...MENU_ROW_STYLE, width: '100%', background: 'rgba(249,115,22,0.14)', color: connected ? '#f97316' : 'rgba(249,115,22,0.45)',
+            ...MENU_ROW_STYLE, width: '100%', background: 'var(--chat-accent-tint)', color: connected ? 'var(--chat-accent-ink)' : 'var(--chat-accent-ink)',
             fontWeight: 600, cursor: connected ? 'pointer' : 'default',
           }}
         >
@@ -526,7 +529,7 @@ export function ChatPhoneMenu({
       </div>
       <div
         id={listId}
-        style={{ padding: '16px 18px 6px', fontSize: 12, fontWeight: 600, letterSpacing: 0.3, color: 'rgba(255,255,255,0.45)', flexShrink: 0 }}
+        style={{ padding: '16px 18px 6px', fontSize: 12, fontWeight: 600, color: 'var(--chat-ink-3)', flexShrink: 0 }}
       >
         {tr('chat.tabList', 'Chats')}
       </div>
@@ -541,7 +544,7 @@ export function ChatPhoneMenu({
             data-active={chat.active || undefined}
             style={{
               display: 'flex', alignItems: 'center', gap: 2, borderRadius: 12, marginBottom: 2,
-              background: chat.active ? 'rgba(255,255,255,0.08)' : 'transparent',
+              background: chat.active ? 'var(--chat-fill-2)' : 'transparent',
             }}
           >
             <button
@@ -552,14 +555,14 @@ export function ChatPhoneMenu({
               aria-label={chat.name}
               title={chat.label}
               data-testid="chat-phone-menu-select"
-              style={{ ...MENU_ROW_STYLE, color: chat.active ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.7)', fontWeight: chat.active ? 600 : 500 }}
+              style={{ ...MENU_ROW_STYLE, color: chat.active ? 'var(--chat-ink)' : 'var(--chat-ink-2)', fontWeight: chat.active ? 600 : 500 }}
             >
               <span aria-hidden="true" style={{ width: 8, display: 'flex', justifyContent: 'center', flexShrink: 0 }}>
                 {chat.busy && (
-                  <span data-testid="chat-phone-chat-busy" style={{ width: 7, height: 7, borderRadius: '50%', background: '#f97316', animation: 'clawHeaderPulse 1.2s ease-in-out infinite' }} />
+                  <span data-testid="chat-phone-chat-busy" style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--chat-accent)', animation: 'clawHeaderPulse 1.2s ease-in-out infinite' }} />
                 )}
                 {!chat.busy && chat.unread && (
-                  <span data-testid="chat-phone-chat-unread" style={{ width: 7, height: 7, borderRadius: '50%', background: '#22c55e' }} />
+                  <span data-testid="chat-phone-chat-unread" style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--chat-ok)' }} />
                 )}
               </span>
               <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{chat.label}</span>
@@ -592,7 +595,7 @@ export function ChatPhoneMenu({
           </li>
         ))}
       </ul>
-      <div style={{ flexShrink: 0, borderTop: '1px solid rgba(255,255,255,0.06)', padding: '10px 10px 6px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div style={{ flexShrink: 0, borderTop: '1px solid var(--chat-line)', padding: '10px 10px 6px', display: 'flex', flexDirection: 'column', gap: 6 }}>
         {/* On a phone the chat is where the page lands, so leaving it is going
             to the desktop behind it — said in words, as the header said it. */}
         <button
@@ -606,6 +609,10 @@ export function ChatPhoneMenu({
           <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 22 }}>apps</span>
           <span>{tr('chat.desktop', 'Desktop')}</span>
         </button>
+      </div>
+      <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px' }}>
+        <span aria-hidden="true" style={{ flex: 1, fontSize: 13, color: 'var(--chat-ink-2)' }}>{tr('chat.theme.label', 'Chat appearance')}</span>
+        <ChatThemeButton size={PHONE_TARGET} />
       </div>
       <ChatTextSizeBar id={textSizeId} scale={textScale} onChange={onTextScaleChange} stepSize={PHONE_TARGET} />
     </PhoneOverlay>
@@ -626,7 +633,7 @@ export function ChatPhoneSheet({ id, title, testId, onClose, children }: PhoneSh
   const titleId = `${id}-title`
   return (
     <PhoneOverlay placement="bottom" id={id} labelledBy={titleId} testId={testId} onClose={onClose}>
-      <span aria-hidden="true" style={{ width: 36, height: 4, borderRadius: 2, background: 'rgba(255,255,255,0.18)', margin: '8px auto 0', flexShrink: 0 }} />
+      <span aria-hidden="true" style={{ width: 36, height: 4, borderRadius: 2, background: 'var(--chat-fill-3)', margin: '8px auto 0', flexShrink: 0 }} />
       <div style={{ display: 'grid', gridTemplateColumns: `${PHONE_TARGET}px 1fr ${PHONE_TARGET}px`, alignItems: 'center', minHeight: 52, padding: '0 8px', flexShrink: 0 }}>
         <button
           type="button"
@@ -638,7 +645,7 @@ export function ChatPhoneSheet({ id, title, testId, onClose, children }: PhoneSh
         >
           <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 22 }}>close</span>
         </button>
-        <h2 id={titleId} style={{ margin: 0, textAlign: 'center', fontSize: 16, fontWeight: 600, color: 'rgba(255,255,255,0.92)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        <h2 id={titleId} style={{ margin: 0, textAlign: 'center', fontSize: 16, fontWeight: 600, color: 'var(--chat-ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
           {title}
         </h2>
       </div>
@@ -674,17 +681,17 @@ export function ChatPhoneSheetAction({ icon, label, onClick, disabled, title, pr
       style={{
         flex: '1 1 0', minWidth: 0, minHeight: 92, display: 'flex', flexDirection: 'column', alignItems: 'center',
         justifyContent: 'center', gap: 8, padding: '12px 6px', borderRadius: 16,
-        border: `1px solid ${pressed ? 'rgba(249,115,22,0.4)' : 'rgba(255,255,255,0.08)'}`,
-        background: pressed ? 'rgba(249,115,22,0.14)' : 'rgba(255,255,255,0.05)',
-        color: disabled ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.88)',
+        border: `1px solid ${pressed ? 'var(--chat-accent-edge)' : 'var(--chat-line)'}`,
+        background: pressed ? 'var(--chat-accent-tint)' : 'var(--chat-fill-1)',
+        color: disabled ? 'var(--chat-ink-4)' : 'var(--chat-ink)',
         cursor: disabled ? 'default' : 'pointer', fontFamily: 'inherit', fontSize: 13, fontWeight: 500,
       }}
     >
       <span
         aria-hidden="true"
         style={{
-          width: PHONE_TARGET, height: PHONE_TARGET, borderRadius: '50%', background: 'rgba(255,255,255,0.08)',
-          color: disabled ? 'inherit' : '#f97316', display: 'flex', alignItems: 'center', justifyContent: 'center',
+          width: PHONE_TARGET, height: PHONE_TARGET, borderRadius: '50%', background: 'var(--chat-fill-2)',
+          color: disabled ? 'inherit' : 'var(--chat-accent-ink)', display: 'flex', alignItems: 'center', justifyContent: 'center',
         }}
       >
         <span className="material-symbols-rounded" style={{ fontSize: 22 }}>{icon}</span>
@@ -721,17 +728,17 @@ export function ChatModelPill({ label, detail, open, controls, onOpen }: ModelPi
       data-testid="chat-model-pill"
       style={{
         maxWidth: '100%', minWidth: 0, minHeight: PHONE_TARGET, display: 'flex', alignItems: 'center', gap: 5,
-        padding: '0 8px 0 12px', borderRadius: 22, border: '1px solid rgba(255,255,255,0.1)',
-        background: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.88)', cursor: 'pointer',
+        padding: '0 8px 0 12px', borderRadius: 22, border: '1px solid var(--chat-line)',
+        background: 'var(--chat-fill-2)', color: 'var(--chat-ink)', cursor: 'pointer',
         fontFamily: 'inherit', fontSize: 13.5, fontWeight: 600,
       }}
     >
       {/* On a narrow phone the effort gives way first: the model is the answer. */}
       <span style={{ flex: '0 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
       {detail && (
-        <span style={{ flex: '0 100 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 500, color: 'rgba(255,255,255,0.5)' }}>{detail}</span>
+        <span style={{ flex: '0 100 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 500, color: 'var(--chat-ink-3)' }}>{detail}</span>
       )}
-      <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18, flexShrink: 0, color: 'rgba(255,255,255,0.45)' }}>expand_more</span>
+      <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18, flexShrink: 0, color: 'var(--chat-ink-3)' }}>expand_more</span>
     </button>
   )
 }
@@ -763,7 +770,7 @@ export function ChatPhonePickerGroup({ picker, onPicked }: { picker: ChatPhonePi
   }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <span id={labelId} style={{ fontSize: 12, fontWeight: 600, letterSpacing: 0.3, color: 'rgba(255,255,255,0.5)', padding: '0 4px' }}>
+      <span id={labelId} style={{ fontSize: 12, fontWeight: 600, color: 'var(--chat-ink-3)', padding: '0 4px' }}>
         {picker.label}
       </span>
       {/* A group of buttons, the current one pressed: every choice is a Tab
@@ -775,7 +782,7 @@ export function ChatPhonePickerGroup({ picker, onPicked }: { picker: ChatPhonePi
         data-testid={`chat-model-sheet-${picker.id}`}
         style={picker.chips
           ? { display: 'flex', flexWrap: 'wrap', gap: 8 }
-          : { display: 'flex', flexDirection: 'column', borderRadius: 16, overflow: 'hidden', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' }}
+          : { display: 'flex', flexDirection: 'column', borderRadius: 16, overflow: 'hidden', background: 'var(--chat-fill-1)', border: '1px solid var(--chat-line)' }}
       >
         {picker.options.map((option, i) => {
           const selected = option.id === picker.value
@@ -795,29 +802,29 @@ export function ChatPhonePickerGroup({ picker, onPicked }: { picker: ChatPhonePi
               data-option-id={option.id}
               style={picker.chips ? {
                 minHeight: PHONE_TARGET, padding: '0 16px', borderRadius: 22, fontFamily: 'inherit', fontSize: 13.5, fontWeight: 600,
-                border: `1px solid ${selected ? 'rgba(249,115,22,0.55)' : 'rgba(255,255,255,0.1)'}`,
-                background: selected ? 'rgba(249,115,22,0.18)' : 'rgba(255,255,255,0.05)',
-                color: selected ? '#f97316' : off ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.8)',
+                border: `1px solid ${selected ? 'var(--chat-accent-edge)' : 'var(--chat-line)'}`,
+                background: selected ? 'var(--chat-accent-tint)' : 'var(--chat-fill-1)',
+                color: selected ? 'var(--chat-accent-ink)' : off ? 'var(--chat-ink-4)' : 'var(--chat-ink-2)',
                 cursor: off ? 'default' : 'pointer',
               } : {
                 width: '100%', minHeight: 52, display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px',
-                border: 'none', borderTop: i > 0 ? '1px solid rgba(255,255,255,0.06)' : 'none',
-                background: selected ? 'rgba(249,115,22,0.08)' : 'transparent', fontFamily: 'inherit', textAlign: 'left',
+                border: 'none', borderTop: i > 0 ? '1px solid var(--chat-line)' : 'none',
+                background: selected ? 'var(--chat-accent-wash)' : 'transparent', fontFamily: 'inherit', textAlign: 'left',
                 cursor: off ? 'default' : 'pointer',
               }}
             >
               {picker.chips ? option.label : (
                 <>
                   <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                    <span style={{ fontSize: 15, fontWeight: 500, color: off ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.92)', overflowWrap: 'anywhere' }}>
+                    <span style={{ fontSize: 15, fontWeight: 500, color: off ? 'var(--chat-ink-4)' : 'var(--chat-ink)', overflowWrap: 'anywhere' }}>
                       {option.label}
                     </span>
                     {note && (
-                      <span style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.45)' }}>{note}</span>
+                      <span style={{ fontSize: 12.5, color: 'var(--chat-ink-3)' }}>{note}</span>
                     )}
                   </span>
                   {selected && (
-                    <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 22, color: '#f97316', flexShrink: 0 }}>check</span>
+                    <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 22, color: 'var(--chat-accent-ink)', flexShrink: 0 }}>check</span>
                   )}
                 </>
               )}

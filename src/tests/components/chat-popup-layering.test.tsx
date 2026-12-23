@@ -108,8 +108,9 @@ describe("a docked chat on a phone", () => {
     // drawn at x=-381, with the header and every way back off the left edge.
     expect(popup.style.left).toBe("0px");
     expect(popup.style.right).toBe("0px");
-    expect(popup.style.top).toBe("0px");
-    expect(popup.style.bottom).toBe("0px");
+    // …and at the top of what the keyboard leaves of it (use-visible-area.ts).
+    expect(popup.style.top).toBe("max(0px, var(--view-top, 0px))");
+    expect(popup.style.height).toContain("var(--view-bottom, 100%)");
     expect(popup.style.width).not.toBe("765px");
   });
 

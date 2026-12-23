@@ -57,7 +57,7 @@ export default function VoiceTunnelDialog({
     <div
       onClick={onClose}
       data-testid="voice-tunnel-overlay"
-      className="main-screen-scrim"
+      className="main-screen-scrim chat-surface"
       style={{
         position: "fixed", inset: 0, zIndex: 10020,
         // No backdrop blur under the dim: a full-screen blur is redone over the
@@ -77,16 +77,16 @@ export default function VoiceTunnelDialog({
         onClick={(e) => e.stopPropagation()}
         style={{
           width: "min(420px, 100%)", borderRadius: 14,
-          background: "#1c1c22", border: "1px solid rgba(255,255,255,0.1)",
-          boxShadow: "0 8px 40px rgba(0,0,0,0.6)", padding: "18px 20px",
-          color: "rgba(255,255,255,0.9)",
+          background: "var(--chat-raised)", border: "1px solid var(--chat-line-2)",
+          boxShadow: "var(--chat-shadow)", padding: "18px 20px",
+          color: "var(--chat-ink)",
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-          <span className="material-symbols-rounded" aria-hidden style={{ fontSize: 22, color: "#f97316" }}>mic</span>
-          <span style={{ fontSize: 14.5, fontWeight: 600 }}>{t("chat.voice.tunnel.title")}</span>
+          <span className="material-symbols-rounded" aria-hidden style={{ fontSize: 22, color: "var(--chat-accent-ink)" }}>mic</span>
+          <span style={{ fontSize: 15, fontWeight: 600 }}>{t("chat.voice.tunnel.title")}</span>
         </div>
-        <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.55, color: "rgba(255,255,255,0.7)" }}>
+        <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.55, color: "var(--chat-ink-2)" }}>
           {body}
         </p>
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
@@ -94,10 +94,7 @@ export default function VoiceTunnelDialog({
             type="button"
             onClick={onClose}
             data-testid="voice-tunnel-close"
-            style={{
-              padding: "7px 14px", borderRadius: 9, fontSize: 12.5, cursor: "pointer",
-              background: "rgba(255,255,255,0.08)", border: "none", color: "rgba(255,255,255,0.75)",
-            }}
+            className="chat-button"
           >
             {t("chat.voice.tunnel.close")}
           </button>
@@ -106,10 +103,8 @@ export default function VoiceTunnelDialog({
               type="button"
               onClick={() => navigate(tunnelPageUrl(destination.url, window.location))}
               data-testid="voice-tunnel-go"
-              style={{
-                padding: "7px 14px", borderRadius: 9, fontSize: 12.5, cursor: "pointer",
-                background: "#f97316", border: "none", color: "#1c1207", fontWeight: 600,
-              }}
+              className="chat-button"
+              data-kind="primary"
             >
               {t("chat.voice.tunnel.open")}
             </button>

@@ -51,6 +51,26 @@ export const RESTORE_HANDSHAKE_TIMEOUT_MS = 30_000;
  */
 export const RECONNECT_DEADLINE_MS = 5 * 60_000;
 
+/**
+ * The wait before the FIRST attempt after a steady connection drops. Most drops
+ * are not a restart: a phone that slept, a WiFi hop, a proxy that recycled the
+ * socket, with the gateway there all along. Every later attempt keeps the
+ * ordinary pause, and so does a connection that had only just come up, so a
+ * gateway that is bouncing is asked no more often than before.
+ */
+export const FIRST_RECONNECT_DELAY_MS = 250;
+
+/** How long a connection must have stood for its drop to earn that first attempt. */
+export const STEADY_CONNECTION_MS = 5_000;
+
+/** How long a drop may last before the chat covers the conversation to say it is restarting. */
+export const RESTART_OVERLAY_DELAY_MS = 1_000;
+
+/** The wait before reconnecting a socket that said hello at `connectedAt` (null: it never did). */
+export function reconnectDelayMs(connectedAt: number | null, now: number, ordinaryMs: number): number {
+  return connectedAt !== null && now - connectedAt >= STEADY_CONNECTION_MS ? FIRST_RECONNECT_DELAY_MS : ordinaryMs;
+}
+
 /** One read of a conversation's history. */
 export const HISTORY_ATTEMPT_TIMEOUT_MS = 30_000;
 

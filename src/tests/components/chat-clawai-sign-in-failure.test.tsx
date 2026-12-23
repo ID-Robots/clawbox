@@ -227,7 +227,7 @@ describe.each([
  */
 // This render's translator answers the key itself; a real one the words.
 const GETTING_READY = /^(?:Getting ClawBox AI ready, one moment…|chat\.clawaiGettingReady)$/;
-const WELCOME = /^(?:👋 Welcome to ClawBox|chat\.portalWelcomeTitle)$/;
+const WELCOME = /^(?:Welcome to ClawBox|chat\.portalWelcomeTitle)$/;
 const chatSends = () => sent.filter((f) => f.method === "chat.send");
 const fetchedUrls = () => (vi.mocked(fetch).mock.calls as unknown[][]).map(([url]) => String(url));
 

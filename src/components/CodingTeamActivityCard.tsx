@@ -39,27 +39,27 @@ import CodingModelChip from "./CodingModelChip";
  * long as "this team, while the chat is open".
  */
 
-/** The team tone: violet, the chart's planner hue, so a team reads as a team at a glance. */
-const TEAM_TONE = { color: "#c4b5fd", chip: "rgba(196,181,253,0.16)" };
+/** The team's glyph and bar: the chat's accent. What marks it a team is the glyph, not a hue of its own. */
+const TEAM_TONE = { color: "var(--chat-accent-ink)", chip: "var(--chat-fill-2)" };
 
 /** Each status word's colour on the chip and the glyph. */
 const STATUS_TONE: Record<TeamStatus, string> = {
-  queued: "rgba(255,255,255,0.55)",
-  planning: "#c4b5fd",
-  working: "#fcd34d",
-  reviewing: "#93c5fd",
-  done: "#86efac",
-  failed: "#fca5a5",
-  stopped: "#cbd5e1",
+  queued: "var(--chat-ink-2)",
+  planning: "var(--chat-accent-ink)",
+  working: "var(--chat-accent-ink)",
+  reviewing: "var(--chat-info-ink)",
+  done: "var(--chat-ok-ink)",
+  failed: "var(--chat-bad-ink)",
+  stopped: "var(--chat-ink-2)",
 };
 
 /** How each task state is marked — the run card's TODO_MARK vocabulary, plus a cross for a task that failed or was rejected. */
 const TASK_MARK: Record<string, { glyph: string; color: string }> = {
-  complete: { glyph: "✓", color: "rgba(134,239,172,0.55)" },
-  in_progress: { glyph: "●", color: "#fcd34d" },
-  pending: { glyph: "○", color: "rgba(255,255,255,0.35)" },
-  failed: { glyph: "✕", color: "#fca5a5" },
-  rejected: { glyph: "✕", color: "#fca5a5" },
+  complete: { glyph: "✓", color: "var(--chat-ok-ink)" },
+  in_progress: { glyph: "●", color: "var(--chat-wait-ink)" },
+  pending: { glyph: "○", color: "var(--chat-ink-4)" },
+  failed: { glyph: "✕", color: "var(--chat-bad-ink)" },
+  rejected: { glyph: "✕", color: "var(--chat-bad-ink)" },
 };
 
 /** Tasks drawn before the list folds into "+N more". */
@@ -195,13 +195,13 @@ function CodingTeamActivityCard(
       style={{
         display: "flex",
         flexDirection: "column",
-        gap: 4,
+        gap: 7,
         padding: "10px 12px",
         borderRadius: 14,
-        background: "rgba(0,0,0,0.35)",
-        border: "1px solid rgba(255,255,255,0.1)",
-        color: "rgba(255,255,255,0.85)",
-        fontSize: 12,
+        background: "var(--chat-raised)",
+        border: "1px solid var(--chat-line)",
+        color: "var(--chat-ink)",
+        fontSize: 13,
         maxWidth: "100%",
         minWidth: 220,
         alignSelf: "stretch",
@@ -211,6 +211,7 @@ function CodingTeamActivityCard(
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <div
           data-testid="coding-team-activity-toggle"
+          className="chat-run-head"
           role="button"
           tabIndex={0}
           aria-expanded={expanded}
@@ -229,12 +230,12 @@ function CodingTeamActivityCard(
           >
             groups
           </span>
-          <span style={{ fontWeight: 600, fontSize: 12.5, color: "rgba(255,255,255,0.9)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
+          <span className="chat-run-title" style={{ fontWeight: 600, fontSize: 14, color: "var(--chat-ink)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
             {title}
           </span>
           <span
             data-testid="coding-team-activity-status"
-            style={{ display: "inline-flex", alignItems: "center", gap: 5, height: 18, padding: "0 7px", borderRadius: 9, fontSize: 11, fontWeight: 600, background: TEAM_TONE.chip, color: statusColor, flexShrink: 0 }}
+            style={{ display: "inline-flex", alignItems: "center", gap: 5, height: 18, padding: "0 7px", borderRadius: 9, fontSize: 12, fontWeight: 600, background: TEAM_TONE.chip, color: statusColor, flexShrink: 0 }}
           >
             {statusWord}
             {live ? (
@@ -245,7 +246,7 @@ function CodingTeamActivityCard(
               </span>
             ) : null}
           </span>
-          <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 16, color: "rgba(255,255,255,0.4)", flexShrink: 0 }}>
+          <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 16, color: "var(--chat-ink-3)", flexShrink: 0 }}>
             {expanded ? "expand_less" : "expand_more"}
           </span>
         </div>
@@ -266,9 +267,9 @@ function CodingTeamActivityCard(
               // The run card's Open, exactly: a thin green outline (the owner
               // wanted one Open across the cards, 2026-10-30), not the team tone.
               background: "transparent",
-              border: "1px solid rgba(52,211,153,0.35)",
+              border: "1px solid var(--chat-line-2)",
               borderRadius: 8,
-              color: "#a7f3d0",
+              color: "var(--chat-ink)",
               cursor: "pointer",
               font: "inherit",
               fontSize: 12,
@@ -298,7 +299,7 @@ function CodingTeamActivityCard(
               border: 0,
               borderRadius: 8,
               background: "transparent",
-              color: "rgba(255,255,255,0.45)",
+              color: "var(--chat-ink-3)",
               cursor: "pointer",
               font: "inherit",
               flexShrink: 0,
@@ -311,7 +312,7 @@ function CodingTeamActivityCard(
 
       <div
         data-testid="coding-team-activity-phase"
-        style={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 6, rowGap: 2, color: "rgba(255,255,255,0.5)", fontSize: 11.5 }}
+        style={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 6, rowGap: 2, color: "var(--chat-ink-3)", fontSize: 12.5 }}
       >
         {team.projectId ? <span>{team.projectId}</span> : null}
         {phaseParts.map((part, i) => (
@@ -339,13 +340,13 @@ function CodingTeamActivityCard(
           data-step={startStep ?? undefined}
           aria-live="off"
           title={startLine}
-          style={{ display: "flex", alignItems: "baseline", gap: 6, minWidth: 0, fontSize: 11.5, color: "rgba(255,255,255,0.75)" }}
+          style={{ display: "flex", alignItems: "baseline", gap: 6, minWidth: 0, fontSize: 12.5, color: "var(--chat-ink-2)" }}
         >
           <span aria-hidden="true" className="coding-agent-pulse" style={{ color: statusColor, flexShrink: 0 }}>●</span>
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{startLine}</span>
           <span
             data-testid="coding-team-activity-id"
-            style={{ marginLeft: "auto", flexShrink: 0, color: "rgba(255,255,255,0.4)", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 10.5 }}
+            style={{ marginLeft: "auto", flexShrink: 0, color: "var(--chat-ink-3)", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 11.5 }}
           >
             {team.id}
           </span>
@@ -359,7 +360,7 @@ function CodingTeamActivityCard(
           aria-valuemin={0}
           aria-valuemax={total}
           aria-valuenow={done}
-          style={{ height: 4, borderRadius: 2, background: "rgba(255,255,255,0.08)", overflow: "hidden" }}
+          style={{ height: 4, borderRadius: 2, background: "var(--chat-fill-2)", overflow: "hidden" }}
         >
           <div style={{ width: `${Math.round(ratio * 100)}%`, height: "100%", background: TEAM_TONE.color, transition: "width 0.4s ease" }} />
         </div>
@@ -370,7 +371,7 @@ function CodingTeamActivityCard(
           data-testid="coding-team-activity-result"
           data-tone={team.status === "done" ? "result" : "danger"}
           title={resultLine}
-          style={{ fontSize: 12.5, lineHeight: 1.4, color: team.status === "done" ? "rgba(255,255,255,0.8)" : "#fca5a5", overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}
+          style={{ fontSize: 12.5, lineHeight: 1.4, color: team.status === "done" ? "var(--chat-ink-2)" : "var(--chat-bad-ink)", overflow: "hidden", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}
         >
           {resultLine}
         </div>
@@ -381,7 +382,7 @@ function CodingTeamActivityCard(
           data-testid="coding-team-activity-details"
           aria-live="off"
           onClick={(e) => e.stopPropagation()}
-          style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 2, paddingTop: 6, borderTop: "1px solid rgba(255,255,255,0.06)", cursor: "default" }}
+          style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 2, paddingTop: 6, borderTop: "1px solid var(--chat-line)", cursor: "default" }}
         >
           {shownTasks.length > 0 ? (
             <ul data-testid="coding-team-activity-tasks" style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 2 }}>
@@ -401,17 +402,17 @@ function CodingTeamActivityCard(
                       alignItems: "baseline",
                       gap: 6,
                       minWidth: 0,
-                      fontSize: 11.5,
-                      color: task.status === "complete" ? "rgba(255,255,255,0.45)" : inProgress ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.65)",
+                      fontSize: 12.5,
+                      color: task.status === "complete" ? "var(--chat-ink-3)" : inProgress ? "var(--chat-ink)" : "var(--chat-ink-2)",
                     }}
                   >
                     <span aria-hidden="true" className={live && inProgress ? "coding-agent-pulse" : undefined} style={{ color: mark.color, flexShrink: 0, width: 10, textAlign: "center" }}>
                       {mark.glyph}
                     </span>
-                    <span style={{ color: "rgba(255,255,255,0.45)", flexShrink: 0 }}>{task.id}</span>
+                    <span style={{ color: "var(--chat-ink-3)", flexShrink: 0 }}>{task.id}</span>
                     <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {task.title}
-                      {state ? <span style={{ color: "rgba(255,255,255,0.45)" }}>{` — ${state}`}</span> : null}
+                      {state ? <span style={{ color: "var(--chat-ink-3)" }}>{` — ${state}`}</span> : null}
                     </span>
                   </li>
                 );
@@ -419,11 +420,11 @@ function CodingTeamActivityCard(
             </ul>
           ) : null}
           {hiddenTasks > 0 ? (
-            <div data-testid="coding-team-activity-tasks-more" style={{ fontSize: 10.5, color: "rgba(255,255,255,0.4)", paddingLeft: 16 }}>
+            <div data-testid="coding-team-activity-tasks-more" style={{ fontSize: 11.5, color: "var(--chat-ink-3)", paddingLeft: 16 }}>
               {(labels.more ?? "+{n} more").replaceAll("{n}", String(hiddenTasks))}
             </div>
           ) : null}
-          <div data-testid="coding-team-activity-counters" style={{ display: "flex", flexWrap: "wrap", columnGap: 6, rowGap: 2, color: "rgba(255,255,255,0.5)", fontSize: 11 }}>
+          <div data-testid="coding-team-activity-counters" style={{ display: "flex", flexWrap: "wrap", columnGap: 6, rowGap: 2, color: "var(--chat-ink-3)", fontSize: 12 }}>
             {counters.map((c, i) => (
               <span key={i} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 {i > 0 ? <span aria-hidden="true">·</span> : null}
