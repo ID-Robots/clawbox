@@ -194,6 +194,26 @@ describe("a run's own browser", () => {
     expect(fs.existsSync(mocks.launched[0].profileDir)).toBe(false);
   });
 
+  it.each([["its own", 32], ["the shared", 4]])("closes the page of a run that settled while it was loading in %s browser", async (_name, gib) => {
+    vi.mocked(os.totalmem).mockReturnValue(gib * GIB);
+    let loaded!: () => void;
+    const goto = () => new Promise<undefined>((resolve) => { loaded = () => resolve(undefined); });
+    mocks.sharedPage.goto.mockImplementationOnce(goto);
+    mocks.launchPersistentContext.mockImplementationOnce(async (profileDir: string, options: Record<string, unknown>) => {
+      const context = Object.assign(mocks.makeContext(profileDir), { options });
+      context.pages()[0].goto.mockImplementationOnce(goto);
+      mocks.launched.push(context);
+      return context;
+    });
+    const launching = call({ action: "launch", codingRunId: RUN, url: "http://127.0.0.1:4173/" });
+    await vi.waitFor(() => expect(loaded).toBeDefined());
+    mocks.getRun.mockImplementation((id: string) => ({ id, status: "completed", directory: os.tmpdir() }));
+    loaded();
+    expect((await launching).status).toBe(400);
+    if (gib === 32) expect(mocks.launched[0].close).toHaveBeenCalledTimes(1);
+    else expect(mocks.sharedPage.close).toHaveBeenCalledTimes(1);
+  });
+
   it("does not fall back to the shared browser for a run that ended while its own failed to start", async () => {
     let release!: () => void;
     mocks.gate = new Promise<void>((resolve) => { release = resolve; });
