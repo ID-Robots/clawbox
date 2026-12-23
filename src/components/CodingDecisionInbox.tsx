@@ -288,6 +288,9 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
   const [approvalBusy, setApprovalBusy] = useState<Record<string, ApprovalChoice>>({});
   const [approvalFailed, setApprovalFailed] = useState<Record<string, { error: string | null; code: string | null }>>({});
   const [approvalDone, setApprovalDone] = useState<ApprovalDone[]>([]);
+  // E-mails whose send never got an answer: out of the queue for good, so they stay on screen, to read and copy only,
+  // until the view closes. Their text may have no other copy (a receipt that could not be written).
+  const [approvalKept, setApprovalKept] = useState<ApprovalRow[]>([]);
   const approvalInFlight = useRef(new Set<string>());
   const doneKeys = new Set(approvalDone.map((d) => d.key));
   // A row answered here is not drawn again by a read that left before the answer.
@@ -302,6 +305,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
     setApprovalDone((ds) => ds.filter((d) => !back(d)).map((d) => ({ ...d, left: !listed.has(d.key) })));
   }, [approvals, approvalDone, approvalsReadAt]);
   const failedSources = approvalsFailed ?? [];
+  const keptKeys = new Set(approvalKept.map(approvalKey));
 
   const answerApproval = async (row: ApprovalRow, choice: ApprovalChoice) => {
     const key = approvalKey(row);
@@ -315,6 +319,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
     setApprovalBusy((b) => { const next = { ...b }; delete next[key]; return next; });
     if (!result.ok) {
       setApprovalFailed((f) => ({ ...f, [key]: { error: result.error, code: result.code } }));
+      if (result.code === "send_unconfirmed") setApprovalKept((k) => [row, ...k.filter((r) => approvalKey(r) !== key)]);
       return;
     }
     // Taken here, not in the updater: React runs that later, after the re-read below was issued.
@@ -519,6 +524,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
 
   const approvalCard = (row: ApprovalRow) => {
     const key = approvalKey(row);
+    const kept = keptKeys.has(key);
     const busyChoice = approvalBusy[key];
     const exec = isCommandRow(row);
     const failed = key in approvalFailed;
@@ -549,14 +555,14 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
               <div data-testid="approval-action" className="mt-1 whitespace-pre-wrap break-words text-sm font-semibold text-[var(--text-primary)]">{row.action}</div>
             )}
             {row.detail && (
-              <details data-testid="approval-detail" open={row.detailOpen === true} className="mt-2 text-xs">
+              <details data-testid="approval-detail" open={kept || row.detailOpen === true} className="mt-2 text-xs">
                 <summary className="cursor-pointer select-none text-[var(--text-muted)] hover:text-[var(--text-secondary)]">{t("codingAgent.approvals.detail")}</summary>
                 <div className={`${INSET_SURFACE} mt-1 px-3 py-2 whitespace-pre-wrap break-words text-[var(--text-secondary)]`}>{row.detail}</div>
               </details>
             )}
           </div>
         </div>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        {!kept && <div className="mt-3 flex flex-wrap items-center gap-2">
           {/* Not offered for what the owner could not be shown whole: its detail says why. */}
           {row.approvable !== false && (
             <button
@@ -578,7 +584,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
           >
             {busyChoice === "reject" ? t("codingAgent.approvals.rejecting") : t("codingAgent.approvals.reject")}
           </button>
-        </div>
+        </div>}
         {failed && (
           <div className={`mt-2 text-xs ${unconfirmed ? "text-amber-300" : "text-red-300"}`} role="alert" data-testid="approval-failed" data-unconfirmed={unconfirmed ? "true" : undefined}>
             {t(unconfirmed ? "codingAgent.approvals.answerUnconfirmed" : "codingAgent.approvals.answerFailed")}
@@ -627,7 +633,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
             })}
           </div>
         )}
-        {liveApprovals.map(approvalCard)}
+        {[...approvalKept, ...liveApprovals.filter((row) => !keptKeys.has(approvalKey(row)))].sort((a, b) => b.createdAt - a.createdAt).map(approvalCard)}
         {approvalDone.map(doneLine)}
         {readState === "failed" && (
           <div className="flex items-center gap-3 text-sm text-red-300" role="alert" data-testid="coding-decision-read-failed">

@@ -480,6 +480,20 @@ describe("the inbox's approval rows", () => {
     expect(screen.queryByTestId("approval-failed")).toBeNull();
   });
 
+  it("keeps an e-mail whose send never got an answer on screen once it left the queue: whole text, no buttons", async () => {
+    answers.push(() => json({ error: "Handed to the mail server, and the answer never came back.", code: "send_unconfirmed" }, 502));
+    const { rerender } = render(<CodingDecisionInbox decisions={[]} approvals={[MAIL]} approvalsFailed={[]} />);
+    fireEvent.click(screen.getByTestId("approval-approve"));
+    await screen.findByTestId("approval-failed");
+    rerender(<CodingDecisionInbox decisions={[]} approvals={[]} approvalsFailed={[]} />);
+    const kept = screen.getByTestId("approval-row");
+    expect(within(kept).getByTestId("approval-detail")).toHaveAttribute("open");
+    expect(kept).toHaveTextContent("Shall we leave at nine?");
+    expect(within(kept).getByTestId("approval-failed")).toHaveTextContent("the answer never came back");
+    expect(within(kept).queryByTestId("approval-approve")).toBeNull();
+    expect(within(kept).queryByTestId("approval-reject")).toBeNull();
+  });
+
   it("says an answer whose result never came back may have gone through, with its own headline, never that it failed", async () => {
     answers.push(() => json({ error: "The OpenClaw gateway did not confirm the answer in time. Check the list again.", code: "unconfirmed" }, 504));
     answers.push(() => json({ error: "Handed to the mail server, and the answer never came back — check your Sent folder before sending it again.", code: "send_unconfirmed" }, 502));

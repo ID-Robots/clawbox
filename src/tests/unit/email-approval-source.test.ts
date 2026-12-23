@@ -511,7 +511,7 @@ describe("email-send: the SMTP approval queue", () => {
     // The receipts file cannot be written.
     fs.rmSync(path.join(root, "data", "email-outcomes.json"));
     fs.mkdirSync(path.join(root, "data", "email-outcomes.json"));
-    expect(await approve()).toContain("could not keep a copy of its text");
+    expect(await approve()).toContain("could not keep a copy of its text: copy it from here");
   });
 
   it("puts nothing of the draft back when the account was disconnected, reconnected or replaced while it was being sent", async () => {
