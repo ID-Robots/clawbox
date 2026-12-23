@@ -79,6 +79,7 @@ const ec2 = vi.hoisted(() => ({
   ec2Forget: vi.fn(),
   ec2ForgetKept: vi.fn(),
   ec2KeepsWork: vi.fn<(machineId: string) => boolean>(() => false),
+  ec2KeptDigest: vi.fn<(machineId: string) => string>(() => "kept-one"),
   ec2LeftHeld: vi.fn<(machineId: string) => boolean>(() => false),
   ec2TestMessage: vi.fn(() => "ec2 test message"),
   runOnMachine: vi.fn<(machineId: string) => Promise<boolean>>(async () => false),
@@ -873,14 +874,18 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     const view = await addCloud();
     ec2.ec2KeepsWork.mockReturnValue(true);
     try {
-      await expect(lib.removeMachine(view.id)).rejects.toMatchObject({ kind: "kept_work", status: 409, message: expect.stringContaining("not brought back") });
+      await expect(lib.removeMachine(view.id)).rejects.toMatchObject({ kind: "kept_work", status: 409, kept: "kept-one", message: expect.stringContaining("not brought back") });
+      // Other work is kept by the time the owner confirms: asked again, about that.
+      ec2.ec2KeptDigest.mockReturnValue("kept-two");
+      await expect(lib.removeMachine(view.id, { discardKept: "kept-one" })).rejects.toMatchObject({ kind: "kept_work", kept: "kept-two", message: expect.stringContaining("has changed") });
       expect(ec2.ec2Forget).not.toHaveBeenCalled();
       expect(await secrets.listDeviceSecretNames("@coding-machines")).toHaveLength(2);
       expect((await lib.machineViews()).map((m) => m.name)).toEqual(["cloud"]);
-      await lib.removeMachine(view.id, { discardKept: true });
+      await lib.removeMachine(view.id, { discardKept: "kept-two" });
       expect(ec2.ec2Forget).toHaveBeenCalledTimes(1);
       expect(await lib.machineViews()).toEqual([]);
     } finally {
+      ec2.ec2KeptDigest.mockReturnValue("kept-one");
       ec2.ec2KeepsWork.mockReturnValue(false);
     }
   });

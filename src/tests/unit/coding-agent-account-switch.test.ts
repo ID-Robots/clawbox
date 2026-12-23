@@ -23,6 +23,7 @@ import os from "os";
 import path from "path";
 import { saveEnv } from "@/tests/helpers/env";
 import { decodeHarnessStdin, readFirstTurn } from "@/tests/helpers/fake-harness";
+import { HARNESS_FAULT_CONFIG_KEY } from "@/lib/coding-harness-fault";
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
@@ -728,8 +729,8 @@ describe("a run on a coding machine (TASK-3655)", () => {
    * env block the run sends first — logging the key it carried — and the first
    * turn, then does what line N of the plan says, as installWrapper's does.
    */
-  function installRemote(plan: readonly ("limit" | "ok" | "hang" | "lostlimit")[]): void {
-    installWrapper(plan);
+  function installRemote(plan: readonly ("limit" | "ok" | "slow" | "hang" | "lostlimit")[]): void {
+    installWrapper(plan as Parameters<typeof installWrapper>[0]);
     const ssh = path.join(binDir, "fake-ssh");
     fs.writeFileSync(ssh, [
       "#!/usr/bin/env bash",
@@ -747,6 +748,7 @@ describe("a run on a coding machine (TASK-3655)", () => {
       // The harness said it was limited, and then the ssh itself was lost (exit 255).
       `  lostlimit) printf '%s\\n' ${sq(INIT)} ${sq(SYNTHETIC_LIMIT)} ${sq(LIMIT_RESULT)}; exit 255 ;;`,
       `  hang) printf '%s\\n' ${sq(INIT)}; sleep 30; exit 0 ;;`,
+      `  slow) printf '%s\\n' ${sq(INIT)}; while [ ! -e ${sq(path.join(base, "go"))} ]; do sleep 0.05; done; printf '%s\\n' ${sq(OK_RESULT)}; exit 0 ;;`,
       `  *) printf '%s\\n' ${sq(INIT)} ${sq(OK_RESULT)}; exit 0 ;;`,
       "esac",
     ].join("\n"), { mode: 0o755 });
@@ -779,6 +781,21 @@ describe("a run on a coding machine (TASK-3655)", () => {
     expect(run.status).toBe("completed");
     expect(run.anthropicAccount).toBe(personal.id);
     expect(calls().map((c) => c.cred)).toEqual([`api_key:${KEY_A}:`, `api_key:${KEY_B}:`]);
+  });
+
+  it("leaves a fault of the box's own harness recorded when it completes: it proves the machine's harness, not this one", async () => {
+    installRemote(["slow"]);
+    makeProject("site");
+    await pool.addApiKeyAccount({ label: "Work", key: KEY_A });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic", team, machine: MACHINE });
+    // A run on the box dies of its harness meanwhile.
+    const config = await import("@/lib/config-store");
+    await config.set(HARNESS_FAULT_CONFIG_KEY, { at: Date.now() });
+    fs.writeFileSync(path.join(base, "go"), "");
+    expect((await settled(started.id)).status).toBe("completed");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await config.get(HARNESS_FAULT_CONFIG_KEY)).toBeTruthy();
+    expect((await lib.checkReadiness()).harnessHealthy).toBe(false);
   });
 
   it("is never told the box's app styles brief: the kit is served by the box, not on the machine", async () => {

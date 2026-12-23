@@ -573,8 +573,10 @@ describe("the wipe on the machine", () => {
     fs.writeFileSync(path.join(home, ".local", "bin", "claude"), "#!/bin/sh\necho started\n", { mode: 0o755 });
     // The scripts as a host without /proc (a BSD or macOS machine) runs them.
     const noProc = (script: string) => script.replaceAll("/proc/", "/nonexistent-proc-3655/");
-    // Another user process the PID file could name (its PID reused): not this test's child, so it is reaped as soon as it ends.
-    const bystander = Number(real.spawnSync("sh", ["-c", "sleep 60 >/dev/null 2>&1 & echo $!"], { encoding: "utf8" }).stdout.trim());
+    // Another user process the PID file could name (its PID reused). This test's own child, so it is reaped once it ends, whatever PID 1 is.
+    const child = real.spawn("sleep", ["60"], { stdio: "ignore" });
+    const ended = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    const bystander = child.pid!;
     const alive = () => {
       try {
         process.kill(bystander, 0);
@@ -595,13 +597,13 @@ describe("the wipe on the machine", () => {
       expect(alive()).toBe(true);
       expect(fs.readFileSync(path.join(ws, "pid"), "utf8").trim()).toBe(String(bystander));
       // Gone: nothing is left to tell, and the run starts.
-      process.kill(bystander, "SIGKILL");
-      for (let i = 0; i < 200 && alive(); i++) await new Promise((r) => setTimeout(r, 10));
+      child.kill("SIGKILL");
+      await ended;
       const again = sh(remote.RUN_SCRIPT, "clawbox-run", "team-abcdefgh-t1-1", "claude", "-p");
       expect(again.status).toBe(0);
       expect(again.stdout).toContain("started");
     } finally {
-      if (alive()) process.kill(bystander, "SIGKILL");
+      child.kill("SIGKILL");
     }
   });
 

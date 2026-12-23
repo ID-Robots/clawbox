@@ -833,6 +833,10 @@ describe("where a team's workers and reviewers run (TASK-3655)", () => {
       const refused = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, defaultDirectory: path.join(home, ".ssh", "work") } }));
       expect(refused.status).toBe(400);
       expect((await refused.json()).kind).toBe("invalid");
+      // A name no folder can have (over 255 bytes): its mkdir would fail after the machine write.
+      const long = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, defaultDirectory: path.join(home, "Projects", "я".repeat(128)) } }));
+      expect(long.status).toBe(400);
+      expect((await long.json()).kind).toBe("invalid");
       expect(configSetMany).not.toHaveBeenCalled();
       expect(configSet).not.toHaveBeenCalled();
       expect(fs.existsSync(path.join(home, ".ssh", "work"))).toBe(false);

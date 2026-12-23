@@ -255,7 +255,7 @@ function forgetKept(match: (k: { machineId: string; instanceId: string }, holder
 
 /** Who holds which instance, written at each acquire and release: a restart does not end a run (it is reattached), so what `st.held` forgets is not lost with it. */
 const HOLDS_PATH = path.join(DATA_DIR, "coding-machines-holds.json");
-/** `kept`: the holder let it go while KEPT_PATH could not say that it keeps work (ec2Release): this row says it. */
+/** `kept`: KEPT_PATH cannot say that the instance keeps this holder's work (setHold, ec2Release): this row says it. */
 type Hold = { holder: string; instanceId: string; kept?: true };
 
 function holds(): Map<string, Hold> {
@@ -299,7 +299,9 @@ const leftHold = (machineId: string) => (st.held.has(machineId) ? undefined : ho
 function setHold(machineId: string, hold: Hold | null): void {
   const all = holds();
   if (!hold && st.holdsUnreadable) st.holdsCleared.add(machineId);
-  if (hold) all.set(machineId, hold);
+  // While the kept list does not have it on disk, every write of the hold says that it keeps work.
+  const unlisted = hold !== null && (st.keptUnsaved || st.keptUnreadable) && st.kept.get(hold.holder)?.instanceId === hold.instanceId;
+  if (hold) all.set(machineId, unlisted ? { ...hold, kept: true } : hold);
   else if (!all.delete(machineId)) return;
   // What could not be read is never written over: its rows would be lost.
   if (!st.holdsUnreadable) writeHolds(all);
@@ -1381,6 +1383,12 @@ export function ec2KeepsWork(machineId: string): boolean {
   return [...keptWork().values()].some((k) => k.machineId === machineId) || st.keptUnreadable;
 }
 
+/** Names exactly what ec2KeepsWork is true for now: the owner's discard is good for the work it was asked about, never for work kept since. */
+export function ec2KeptDigest(machineId: string): string {
+  const rows = [...keptWork()].filter(([, k]) => k.machineId === machineId).map(([holder, k]) => [holder, k.instanceId]).sort();
+  return crypto.createHash("sha256").update(JSON.stringify([rows, st.keptUnreadable])).digest("hex").slice(0, 16);
+}
+
 /** A removed machine's kept work and hold, forgotten — once its removal is done (coding-machines.ts removeMachine). */
 export function ec2ForgetKept(machineId: string): void {
   forgetKept((k) => k.machineId === machineId);
@@ -1405,6 +1413,8 @@ export function ec2KeepWork(machineId: string, holder: string, keep: boolean): b
   // On disk before the holder lets the instance go: a restart keeps it kept.
   kept.set(holder, { machineId, instanceId });
   saveKeptWork();
+  // Not on disk there: its hold says it now — a release by a server that never claimed it (the claim died with another one) writes none.
+  if (held?.holder === holder && (st.keptUnsaved || st.keptUnreadable)) setHold(machineId, { holder, instanceId });
   console.warn(`[coding-machines] ${instanceId} is kept: work not brought back`);
   return true;
 }

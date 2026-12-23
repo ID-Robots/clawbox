@@ -3348,6 +3348,8 @@ export async function refuseProtectedNewFolder(directory: string): Promise<void>
       probe = parent;
     }
   }
+  // Longer than a file name may be: mkdir would fail once the request's other settings are saved.
+  if (rest.some((name) => Buffer.byteLength(name) > 255)) throw new CodingAgentError("invalid", "A folder name in the working folder's path is too long.");
   // The nearest part that exists is where the folder would be made: a file cannot hold one.
   // untraced: `real` can still be null to the build's reading, and a stat it traces walks data/ (runtime-path.ts).
   if (!(await fs.promises.stat(untraced(real))).isDirectory()) throw new CodingAgentError("invalid", "The working folder must be a directory.");
@@ -16292,7 +16294,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // that should be in the log rather than inferred from behaviour.
       console.warn("[coding-agent] could not persist the harness fault:", err instanceof Error ? err.message : err);
     });
-  } else if (run.status === "completed") {
+  } else if (run.status === "completed" && !run.machine) {
+    // A run on a coding machine proves that machine's harness, not this box's.
     // The only proof that matters. A box that was refusing runs because of a
     // fault is plainly working now, so the fault goes rather than waiting out
     // its clock.

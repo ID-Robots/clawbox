@@ -35,7 +35,7 @@ import { DATA_DIR } from "@/lib/config-store";
 import { processStore } from "@/lib/process-store";
 import { deleteDeviceSecret, listDeviceSecretNames, readDeviceSecret, setDeviceSecret } from "@/lib/project-secrets";
 import { SecretStoreError } from "@/lib/project-secrets-shape";
-import { ec2Acquire, ec2Forget, ec2ForgetKept, ec2KeepsWork, ec2LeftHeld, ec2Release, ec2Test, ec2TestMessage, runOnMachine } from "@/lib/coding-machines-ec2";
+import { ec2Acquire, ec2Forget, ec2ForgetKept, ec2KeepsWork, ec2KeptDigest, ec2LeftHeld, ec2Release, ec2Test, ec2TestMessage, runOnMachine } from "@/lib/coding-machines-ec2";
 import {
   AWS_ACCESS_KEY_ID_RE,
   AWS_SECRET_ACCESS_KEY_RE,
@@ -118,11 +118,14 @@ const STATUS: Record<MachineErrorKind, number> = {
 export class MachineError extends Error {
   readonly kind: MachineErrorKind;
   readonly field: string | null;
-  constructor(kind: MachineErrorKind, message: string, field: string | null = null) {
+  /** Of a `kept_work`: names the kept work it was refused for (ec2KeptDigest), for the confirm that discards it. */
+  readonly kept: string | null;
+  constructor(kind: MachineErrorKind, message: string, field: string | null = null, kept: string | null = null) {
     super(message);
     this.name = "MachineError";
     this.kind = kind;
     this.field = field;
+    this.kept = kept;
   }
   get status(): number {
     return STATUS[this.kind];
@@ -791,9 +794,10 @@ export async function addEc2Machine(input: Record<string, unknown> & { accessKey
  * nothing could end — the owner ends them in the AWS console, and the cloud
  * budget goes on counting them meanwhile (sweepEc2Machines). An EC2 machine
  * whose instance keeps work that was not brought back is refused `kept_work`
- * unless `discardKept`: ending it is a decision of its own, the owner's (the route's).
+ * unless `discardKept` is that refusal's `kept`: ending it is a decision of its own, the owner's
+ * (the route's), and for the work the owner was told of — work kept since is refused again.
  */
-export async function removeMachine(idOrName: unknown, opts: { discardKept?: boolean } = {}): Promise<Machine & { warning?: string }> {
+export async function removeMachine(idOrName: unknown, opts: { discardKept?: string | null } = {}): Promise<Machine & { warning?: string }> {
   const machine = await getMachine(idOrName);
   if (!machine) throw new MachineError("not_found", "There is no such machine.");
   return serialised(async () => {
@@ -804,8 +808,8 @@ export async function removeMachine(idOrName: unknown, opts: { discardKept?: boo
     try {
       // A restart forgets the holders, not the run (it is reattached): a live or paused run placed here counts as in use too.
       if (await runOnMachine(machine.id)) throw inUse();
-      if (machine.kind === "ec2" && !opts.discardKept && ec2KeepsWork(machine.id)) {
-        throw new MachineError("kept_work", `"${machine.name}" keeps, or may keep, work of a run that was not brought back, and it is only on its EC2 instance: removing the machine ends that instance and the work is gone. Copy it off first, or the box owner confirms the removal again in Settings -> Coding Agent -> Machines to discard it.`);
+      if (machine.kind === "ec2" && ec2KeepsWork(machine.id) && opts.discardKept !== ec2KeptDigest(machine.id)) {
+        throw new MachineError("kept_work", `${opts.discardKept ? "The work it keeps has changed since you were asked. " : ""}"${machine.name}" keeps, or may keep, work of a run that was not brought back, and it is only on its EC2 instance: removing the machine ends that instance and the work is gone. Copy it off first, or the box owner confirms the removal again in Settings -> Coding Agent -> Machines to discard it.`, null, ec2KeptDigest(machine.id));
       }
       // A list with a row it cannot read refuses BEFORE anything is ended or deleted.
       await readMachines(true);

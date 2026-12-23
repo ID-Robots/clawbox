@@ -26,7 +26,8 @@ export const dynamic = "force-dynamic";
  *        repeated DELETE remove a same-name machine added after the first.
  *
  *        409 `kept_work` while an EC2 instance keeps work that was not brought
- *        back: `&discardKept=1` removes it all the same, the owner's session alone.
+ *        back: `&discardKept=<its "kept">` removes it all the same, the owner's
+ *        session alone, and is refused again when other work is kept by then.
  *
  * WHO: the owner's browser session or the MCP bearer (`admitMachines`); a POST
  * (adding a machine) is the owner's session alone, the agent gets 403
@@ -79,7 +80,7 @@ export async function DELETE(request: Request) {
   const query = new URL(request.url).searchParams;
   const id = query.get("id");
   if (!id || !MACHINE_ID_RE.test(id)) return machineRefusal("Name the machine to remove by its id (?id=m-…), as the list shows it.", "invalid", 400, { field: "id" });
-  const discardKept = query.get("discardKept") === "1";
+  const discardKept = query.get("discardKept");
   if (discardKept && !(await personSession(request))?.isOwner) {
     return machineRefusal("Only the box owner can discard work a machine keeps, in Settings -> Coding Agent -> Machines.", "owner_only", 403);
   }

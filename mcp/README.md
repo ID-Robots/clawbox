@@ -1389,8 +1389,8 @@ CONFLICT `machines_off` (above). The planner may also pin one task to a
 machine. `coding_team_status` says where each run went — `on <name>`, or `on
 this box: <why>` (no free machine, busy, unhealthy, gone, cloud budget spent,
 a run that cannot be sent, a lost connection) — and the team's own placement;
-a fallback never fails a task. Adding a machine and its keys stays the user's
-choice: the assistant adds one only with the details the user gave.
+a fallback never fails a task. Adding a machine and its keys is the user's
+alone, in Settings → Coding Agent → Machines: the assistant adds none.
 
 ### Memory Shard
 

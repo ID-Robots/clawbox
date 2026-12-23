@@ -1399,6 +1399,56 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(stateOf(id)).toBe("terminated");
   });
 
+  it("keeps the instance a dead server left held when its list cannot be written, through a restart before any sweep and a harvest that a server dies in", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    const holdRows = () => JSON.parse(fs.readFileSync(path.join(root, "data", "coding-machines-holds.json"), "utf8")).holds;
+    await ec2.ec2Acquire(MACHINE, holder);
+    const instance = aws.state.instances[0];
+    const id = instance.InstanceId;
+    await restart();
+    const writable = keptListUnwritable();
+    try {
+      // The close could not reach the machine again: this server never claimed it, so its release writes nothing.
+      expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+      await ec2.ec2Release(MACHINE, holder);
+      expect(holdRows()).toEqual([{ holder, machineId: MACHINE.id, instanceId: id, kept: true }]);
+      await restart();
+      expect(ec2.ec2KeepsWork(MACHINE.id)).toBe(true);
+      // Handed to its holder again, the hold goes on saying it until the list does.
+      expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
+      expect(holdRows()).toEqual([{ holder, machineId: MACHINE.id, instanceId: id, kept: true }]);
+      await restart();
+    } finally {
+      writable();
+    }
+    instance.Tags = instance.Tags.map((t) => (t.Key === "clawbox-launched-at" ? { ...t, Value: new Date(Date.now() - 9 * HOUR).toISOString() } : t));
+    aws.state.calls = [];
+    await ec2.sweepEc2Machines();
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("stopped");
+  });
+
+  it("names the kept work a discard is for: the same after a restart, another once more work is kept, or the list cannot be read", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    ec2.ec2KeepWork(MACHINE.id, holder, true);
+    await ec2.ec2Release(MACHINE, holder);
+    const asked = ec2.ec2KeptDigest(MACHINE.id);
+    await restart();
+    expect(ec2.ec2KeptDigest(MACHINE.id)).toBe(asked);
+    // Another task on the same machine, on an instance of its own, keeps work too.
+    const later = "coding-team:team-abcdefgh-t2-1";
+    expect((await ec2.ec2Acquire(MACHINE, later)).ok).toBe(true);
+    expect(ec2.ec2KeptDigest(MACHINE.id)).toBe(asked);
+    ec2.ec2KeepWork(MACHINE.id, later, true);
+    await ec2.ec2Release(MACHINE, later);
+    const both = ec2.ec2KeptDigest(MACHINE.id);
+    expect(both).not.toBe(asked);
+    fs.writeFileSync(path.join(root, "data", ec2.KEPT_WORK_FILE_NAME), "{ not json");
+    await restart();
+    expect(ec2.ec2KeptDigest(MACHINE.id)).not.toBe(both);
+  });
+
   it("hands the machine to another task again once the kept list could be written", async () => {
     const holder = "coding-team:team-abcdefgh-t1-1";
     await ec2.ec2Acquire(MACHINE, holder);

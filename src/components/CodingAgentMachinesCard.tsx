@@ -183,8 +183,8 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
   const [notice, setNotice] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [confirming, setConfirming] = useState<string | null>(null);
-  /** The machine whose removal the box refused for the work it keeps: the next confirm discards that work. */
-  const [keptAsk, setKeptAsk] = useState<{ id: string; text: string } | null>(null);
+  /** The machine whose removal the box refused for the work it keeps (`kept` names it): the next confirm discards that work, and no other. */
+  const [keptAsk, setKeptAsk] = useState<{ id: string; text: string; kept: string } | null>(null);
   const [form, setForm] = useState<"ssh" | "ec2" | null>(null);
   const [ssh, setSsh] = useState(EMPTY_SSH);
   const [probe, setProbe] = useState<HostKeyProbe | null>(null);
@@ -198,6 +198,8 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
   const pricesLoadedRef = useRef(false);
   // Counted up by every budget save: a read that began before one answers with figures the save replaced.
   const budgetSaves = useRef(0);
+  // Counted up by every list read: one that answers after a newer one began never puts its older list back.
+  const listReads = useRef(0);
 
   /**
    * The figures, and the drafts the owner edits: both on the first read
@@ -221,6 +223,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
   /** Whether the list was read. */
   const load = useCallback(async (drafts: boolean): Promise<boolean> => {
     const saves = budgetSaves.current;
+    const read = ++listReads.current;
     try {
       const [list, money] = await Promise.all([call(BASE), call(`${BASE}/budget`).catch(() => null)]);
       if (list.status === 404 || list.status === 403) {
@@ -228,7 +231,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
         return false;
       }
       if (!list.ok || !list.data) throw new Error(`HTTP ${list.status}`);
-      setMachines(viewsOf(list.data.machines));
+      if (read === listReads.current) setMachines(viewsOf(list.data.machines));
       // A budget save answered meanwhile: its figures stand.
       if (saves === budgetSaves.current) {
         if (money?.ok && money.data) applyBudget(money.data.budget, money.data.prices, drafts ? "all" : "none");
@@ -280,7 +283,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
   };
 
   /** One write: the spinner, the refusal, and nothing else — each caller says what a success means. */
-  const run = async (which: string, url: string, init: RequestInit, onRefused?: (kind: unknown, text: string) => void): Promise<Record<string, unknown> | null> => {
+  const run = async (which: string, url: string, init: RequestInit, onRefused?: (data: Record<string, unknown> | null, text: string) => void): Promise<Record<string, unknown> | null> => {
     setBusy(which);
     setError(null);
     setNotice(null);
@@ -289,7 +292,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
       if (!r.ok) {
         setError(refusal(r.data));
         if (r.data?.kind === "host_key_mismatch") setProbe(null);
-        onRefused?.(r.data?.kind, refusal(r.data));
+        onRefused?.(r.data, refusal(r.data));
         return null;
       }
       return r.data ?? {};
@@ -385,11 +388,11 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
     setConfirming(null);
     setKeptAsk(null);
     // Work kept on its instance: the box says so, and Remove asks once more — that second confirm discards it.
-    const data = await run(`remove:${m.id}`, `${BASE}?id=${encodeURIComponent(m.id)}${keptAsk?.id === m.id ? "&discardKept=1" : ""}`, { method: "DELETE" }, (kind, text) => {
-      if (kind !== "kept_work") return;
+    const data = await run(`remove:${m.id}`, `${BASE}?id=${encodeURIComponent(m.id)}${keptAsk?.id === m.id ? `&discardKept=${encodeURIComponent(keptAsk.kept)}` : ""}`, { method: "DELETE" }, (refused, text) => {
+      if (refused?.kind !== "kept_work" || typeof refused.kept !== "string") return;
       setConfirming(m.id);
       // Said in the confirm itself: the card's error is cleared by any other action while the discard stays armed.
-      setKeptAsk({ id: m.id, text });
+      setKeptAsk({ id: m.id, text, kept: refused.kept });
       setError(null);
     });
     if (!data) return;
