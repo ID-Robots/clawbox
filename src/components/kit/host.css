@@ -5,7 +5,7 @@
  * one. A new panel never needs this file: it is built from the parts.
  */
 .k-host {
-  --text-primary: var(--k-ink); --text-secondary: var(--k-ink-2); --text-muted: var(--k-ink-3); --border-subtle: var(--k-line); --surface-card: transparent; --bg-deep: var(--k-well); --bg-surface: var(--k-solid); --bg-elevated: var(--k-solid); --coral-bright: var(--k-blue); --coral-ring: var(--k-focus);
+  --text-primary: var(--k-ink); --text-secondary: var(--k-ink-2); --text-muted: var(--k-ink-3); --border-subtle: var(--k-line); --surface-card: transparent; --bg-deep: var(--k-well); --bg-surface: var(--k-solid); --bg-elevated: var(--k-solid); --coral-bright: var(--k-blue); --coral-ring: var(--k-focus); --cyan-bright: var(--k-good); --amber-ink: var(--k-warn);
   color: var(--k-ink);
 }
 .k-host :is(.max-w-xl, .max-w-2xl, .max-w-3xl) { max-width: none; }
