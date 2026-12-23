@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import type { DesktopStyleId } from "@/lib/desktop-style";
+import type { FirstStyleId } from "./app-icons";
 import { circle, gear, rect } from "./shapes";
 
 /**
@@ -153,7 +153,7 @@ export const DESK_GLYPH_NAMES: readonly string[] = Object.keys(GLYPHS);
 
 const FOLDERS = new Set(["folder", "folder_open", "folder_zip"]);
 
-export function deskGlyph(style: DesktopStyleId, name: string, size: number): ReactNode | null {
+export function deskGlyph(style: FirstStyleId, name: string, size: number): ReactNode | null {
   // `code` is a menu's mark at 16px and a file's type in Files' lists.
   const id = name === "code" && size >= 20 ? "file_code" : ALIAS[name] ?? name;
   const g = Object.prototype.hasOwnProperty.call(GLYPHS, id) ? GLYPHS[id] : undefined;

@@ -8,8 +8,9 @@
 
 import "./desk.css";
 import { setDesktopStylePack, type DesktopStyleChoice, type DesktopStyleId } from "@/lib/desktop-style";
-import { deskAppIcon } from "./app-icons";
+import { deskAppIcon, type FirstStyleId } from "./app-icons";
 import { deskGlyph } from "./glyphs";
+import { secondStyle } from "./styles";
 import { spatialNext, typeAheadIndex, wrapIndex } from "./menu-keys";
 
 type Cue = "open" | "press" | "close";
@@ -19,7 +20,7 @@ type Cue = "open" | "press" | "close";
  * low key travel, Cutout two wooden taps, Drafting one 4 ms tick. Off until
  * asked for; a browser plays nothing before the first press anyway.
  */
-const SOUNDS: Record<DesktopStyleId, Record<Cue, ReadonlyArray<{ at: number; hz: number; to?: number; ms: number; type: OscillatorType; gain: number }>>> = {
+const SOUNDS: Record<FirstStyleId, Record<Cue, ReadonlyArray<{ at: number; hz: number; to?: number; ms: number; type: OscillatorType; gain: number }>>> = {
   keycap: {
     open: [{ at: 0, hz: 190, to: 120, ms: 38, type: "triangle", gain: 0.12 }],
     press: [{ at: 0, hz: 150, to: 70, ms: 30, type: "triangle", gain: 0.2 }, { at: 0.004, hz: 2100, to: 900, ms: 9, type: "square", gain: 0.018 }],
@@ -49,7 +50,7 @@ function play(cue: Cue): void {
   if (!soundOn || !current) return;
   audio ??= new AudioContext();
   const start = audio.currentTime + 0.002;
-  for (const note of SOUNDS[current][cue]) {
+  for (const note of (secondStyle(current)?.sounds ?? SOUNDS[current as FirstStyleId])[cue]) {
     const osc = audio.createOscillator();
     const amp = audio.createGain();
     const t = start + note.at;
@@ -179,6 +180,15 @@ function installOnce(): void {
   }, true);
 }
 
+export function deskStyleIcon(style: DesktopStyleId, id: string) {
+  const second = secondStyle(style);
+  return second ? second.appIcon(id) : deskAppIcon(style as FirstStyleId, id);
+}
+export function deskStyleGlyph(style: DesktopStyleId, name: string, size: number) {
+  const second = secondStyle(style);
+  return second ? second.glyph?.(name, size) ?? deskGlyph(second.glyphBase, name, size) : deskGlyph(style as FirstStyleId, name, size);
+}
+
 /** Turn a direction on, or off with null. */
 export function activateDesktopStyle(choice: DesktopStyleChoice | null): void {
   current = choice?.style ?? null;
@@ -191,8 +201,8 @@ export function activateDesktopStyle(choice: DesktopStyleChoice | null): void {
   setDesktopStylePack({
     style,
     theme,
-    appIcon: (id) => deskAppIcon(style, id),
-    glyph: (name, size) => deskGlyph(style, name, size),
+    appIcon: (id) => deskStyleIcon(style, id),
+    glyph: (name, size) => deskStyleGlyph(style, name, size),
     openMenu,
   });
 }

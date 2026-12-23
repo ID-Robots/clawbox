@@ -1,0 +1,12 @@
+"use client";
+
+import "./style.css";
+import { deskAppIcon } from "../../app-icons";
+import type { StyleSet } from "../types";
+
+const aurora: StyleSet = {
+  appIcon: (id) => deskAppIcon("cutout", id),
+  glyphBase: "keycap",
+  sounds: { open: [], press: [], close: [] },
+};
+export default aurora;

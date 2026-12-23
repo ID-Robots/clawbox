@@ -1,7 +1,6 @@
 "use client";
 
 import type { ReactNode } from "react";
-import type { DesktopStyleId } from "@/lib/desktop-style";
 import GoogleChromeIcon from "@/components/GoogleChromeIcon";
 import { circle, gear, polygon, rect } from "./shapes";
 
@@ -100,18 +99,19 @@ const DRAFTING: Readonly<Record<string, ReactNode>> = {
 };
 
 /** Another maker's mark, as it is. */
-const FOREIGN: Readonly<Record<string, ReactNode>> = {
+export const FOREIGN: Readonly<Record<string, ReactNode>> = {
   openclaw: <image href="/openclaw-logo.svg" x={11} y={11} width={34} height={34} />,
   hermes: <image href="/hermes-agent.png" x={11} y={11} width={34} height={34} />,
   chrome: <svg x={12} y={12} width={32} height={32}><GoogleChromeIcon className="" /></svg>,
 };
 
-const SETS: Record<DesktopStyleId, Readonly<Record<string, ReactNode>>> = { keycap: KEYCAP, cutout: CUTOUT, drafting: DRAFTING };
+export type FirstStyleId = "keycap" | "cutout" | "drafting";
+const SETS: Record<FirstStyleId, Readonly<Record<string, ReactNode>>> = { keycap: KEYCAP, cutout: CUTOUT, drafting: DRAFTING };
 
 /** Every app a direction draws, for the icon sheet and the tests. */
 export const DESK_APP_IDS: readonly string[] = [...Object.keys(KEYCAP), ...Object.keys(FOREIGN)];
 
-export function deskAppIcon(style: DesktopStyleId, id: string): ReactNode | null {
+export function deskAppIcon(style: FirstStyleId, id: string): ReactNode | null {
   const own = Object.prototype.hasOwnProperty.call(SETS[style], id) ? SETS[style][id] : undefined;
   const foreign = Object.prototype.hasOwnProperty.call(FOREIGN, id) ? FOREIGN[id] : undefined;
   if (!own && !foreign) return null;

@@ -3,8 +3,9 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { APP_GLYPHS, apps } from "@/lib/desktop-apps";
 import { DESKTOP_STYLE_IDS, parseDesktopStyle } from "@/lib/desktop-style";
-import { DESK_APP_IDS, deskAppIcon } from "@/components/desk/app-icons";
-import { DESK_GLYPH_NAMES, deskGlyph } from "@/components/desk/glyphs";
+import { DESK_APP_IDS } from "@/components/desk/app-icons";
+import { DESK_GLYPH_NAMES } from "@/components/desk/glyphs";
+import { deskStyleGlyph as deskGlyph, deskStyleIcon as deskAppIcon } from "@/components/desk/pack";
 import { spatialNext, typeAheadIndex, wrapIndex } from "@/components/desk/menu-keys";
 import { fileIcon } from "@/components/file-icons";
 
