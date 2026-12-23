@@ -20,24 +20,35 @@ export function withOriginal(work, project, pick) {
 }
 
 /**
- * Whether the run added a Python test that notices a broken project: `code` is
- * appended to each of `files`, and a test must fail that does not fail when
- * tests/ holds the starting project's files only. Skipped or empty tests, a
- * file that cannot be loaded and an edited comment do not count. Read from
- * stderr, where unittest reports; what a test prints goes to stdout.
+ * Whether a test the run wrote fails in `result` (a pyTest result). A test is
+ * known by its class and method, so a starting test does not count when it is
+ * edited or copied to another file. Nor does a test file that cannot be loaded
+ * or a run that did not finish. Read from stderr, where unittest reports; what
+ * a test prints goes to stdout.
  */
+export function newTestFails(project, result) {
+  if (result.code === 0 || result.timedOut || result.error) return false;
+  const known = new Set();
+  for (const f of listFiles(project).filter((f) => /^tests\/.*\.py$/.test(f))) {
+    let cls = "";
+    for (const [, c, m] of read(project, f).matchAll(/^class (\w+)|^\s+def (test\w*)/gm)) {
+      if (c) cls = c;
+      else known.add(`${cls}.${m}`);
+    }
+  }
+  // "FAIL: test_x (test_mod.Class.test_x)"; before Python 3.11 "(test_mod.Class)".
+  return [...result.stderr.matchAll(/^(?:FAIL|ERROR): (\w+) \(([\w.]+)\)/gm)].some(([, method, id]) => {
+    const parts = id.split(".");
+    if (parts.at(-1) === method) parts.pop();
+    return parts.at(-1) !== "_FailedTest" && !known.has(`${parts.at(-1)}.${method}`);
+  });
+}
+
+/** Whether a test the run wrote fails once `code` is appended to each of `files`. */
 export function pyTestsNotice(work, project, files, code) {
-  const failing = (dir) => {
-    for (const f of files) if (read(dir, f) !== null) fs.appendFileSync(path.join(dir, f), code);
-    const r = pyTest(dir, "tests");
-    if (r.code === 0 || r.timedOut || r.error) return [];
-    return [...r.stderr.matchAll(/^(?:FAIL|ERROR): (.+)$/gm)].map((m) => m[1]).filter((t) => !t.includes("_FailedTest"));
-  };
-  const start = sandbox(work);
-  fs.rmSync(path.join(start, "tests"), { recursive: true, force: true });
-  fs.cpSync(path.join(project, "tests"), path.join(start, "tests"), { recursive: true });
-  const known = new Set(failing(start));
-  return failing(sandbox(work)).some((t) => !known.has(t));
+  const dir = sandbox(work);
+  for (const f of files) if (read(dir, f) !== null) fs.appendFileSync(path.join(dir, f), code);
+  return newTestFails(project, pyTest(dir, "tests"));
 }
 
 /** The files of the starting project that `work` no longer has. */
