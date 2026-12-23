@@ -58,11 +58,12 @@
   --dk-key-edge: inset 0 0 0 1px rgba(150, 180, 255, 0.28), inset 0 1px 0 rgba(214, 226, 255, 0.3);
 }
 
-/* The product's own tokens (globals.css) in the same sapphire, so the inside of
-   Settings, the Store, ClawKeep and every other app follows its frame, and so do
-   the sheets they put on the body. Only on the pages that load this file: setup
+/* The product's own tokens (globals.css) in the same font and sapphire, so the
+   inside of Settings, the Store, ClawKeep and every other app follows its frame,
+   and so do the chat's type and the sheets the apps put on the body. Only on the pages that load this file: setup
    and sign-in keep theirs. `html` outranks globals.css whichever comes first. */
 html:root {
+  --font-body: var(--dk-font);
   --bg-deep: var(--dk-plate);
   --bg-deep-veil: rgba(15, 25, 57, 0.4);
   --bg-surface: #141f42;
@@ -75,7 +76,6 @@ html:root {
   --surface-card-strong: rgba(20, 31, 66, 0.9);
 }
 
-.desk-menu, .desk-tray, .desk-launcher, .desk-shelf, .desk-tooltip, .desk-titlebar, .desk-files, .desk-recents, .desk-sheet, .desktop-notice-stack { font-family: var(--dk-font); }
 /* The whites the shell's parts are written in, in the look's own ink. */
 :is(.desk-menu, .desk-tray, .desk-launcher, .desk-shelf, .desk-recents, .desk-sheet, .desktop-notice-stack) {
   .text-white\/90, .text-white\/85, .text-white\/80 { color: var(--dk-ink); }
@@ -112,7 +112,7 @@ button:is(:hover, :focus-visible) > :is(.desk-tile, .desk-launcher-tile) { trans
 button:active > :is(.desk-tile, .desk-launcher-tile) { translate: 0 0; scale: 0.96; transition-duration: 60ms; }
 .desk-tile-add { border: 1px solid rgba(255, 178, 118, 0.85); color: #ffd2ac; background: radial-gradient(75% 60% at 50% 100%, rgba(255, 122, 24, 0.75), rgba(255, 96, 10, 0) 100%), rgba(58, 16, 0, 0.62); box-shadow: inset 0 1px 0 rgba(255, 226, 200, 0.4), 0 6px 20px -4px rgba(255, 96, 10, 0.5); }
 /* Two lines at the most, and always the room of two. */
-.desk-icon-name { max-width: 92px; min-height: 32px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; hyphens: auto; font-family: var(--dk-font); font-size: 12.5px; font-weight: 600; letter-spacing: -0.005em; line-height: 16px; text-align: center; color: #ffffff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 0 8px rgba(0, 0, 0, 0.75); }
+.desk-icon-name { max-width: 92px; min-height: 32px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; hyphens: auto; font-size: 12.5px; font-weight: 600; letter-spacing: -0.005em; line-height: 16px; text-align: center; color: #ffffff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 0 8px rgba(0, 0, 0, 0.75); }
 .desk-ghost { border: 2px dashed var(--dk-accent); border-radius: 16px; background: color-mix(in srgb, var(--dk-accent) 16%, transparent); }
 
 /* ── Focus ──────────────────────────────────────────────────────────────── */

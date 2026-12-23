@@ -4697,7 +4697,7 @@ function ChromeDesktopInner() {
                     type="button"
                     onClick={() => approvePairingRequest(code)}
                     disabled={!code || approvingPairCode === code}
-                    className="flex-1 px-3 py-1.5 rounded-md bg-[#229ED9] hover:bg-[#1b87ba] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold transition-colors cursor-pointer border-none inline-flex items-center justify-center gap-1.5"
+                    className="flex-1 px-3 py-1.5 rounded-md bg-[#17759f] hover:bg-[#13648a] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold transition-colors cursor-pointer border-none inline-flex items-center justify-center gap-1.5"
                   >
                     {approvingPairCode === code && <span className="material-symbols-rounded animate-spin" style={{ fontSize: 14 }}>progress_activity</span>}
                     Approve
