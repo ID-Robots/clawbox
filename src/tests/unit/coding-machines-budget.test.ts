@@ -405,6 +405,28 @@ describe("the 80% notice", () => {
       expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
     });
 
+    it("a sweep that read the cap before it changed does not write over the notice already shown for the new one", async () => {
+      await pastEighty();
+      notify.announceCloudBudget.mockResolvedValue(true);
+      const read = fsp.readFile.bind(fsp);
+      const spy = vi.spyOn(fsp, "readFile");
+      // While the first sweep reads the ledger, the cap goes to 180 and that cap's notice is told.
+      spy.mockImplementationOnce((async (...args: Parameters<typeof fsp.readFile>) => {
+        await lib.setCloudBudgetConfig({ capEur: 180 });
+        expect(await lib.announceCloudBudgetIfDue(DEC10)).toBe(true);
+        return read(...args);
+      }) as typeof fsp.readFile);
+      try {
+        expect(await lib.announceCloudBudgetIfDue(DEC10)).toBe(false);
+      } finally {
+        spy.mockRestore();
+      }
+      // Still told once for the cap in force.
+      expect(await lib.announceCloudBudgetIfDue(DEC10 + 31 * 60_000)).toBe(false);
+      expect(notify.announceCloudBudget).toHaveBeenCalledTimes(1);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
+    });
+
     it("starts clean in a new month and with a changed cap", async () => {
       await pastEighty();
       notify.announceCloudBudget.mockResolvedValue(false);

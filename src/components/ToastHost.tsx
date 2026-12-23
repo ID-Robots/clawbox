@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { screensaverOnScreen } from "@/components/Screensaver";
 import { useT } from "@/lib/i18n";
 import { notifyActionLabel, parseNotifyAction, type NotifyAction } from "@/lib/notify-action";
 import { dispatchOpenSettingsSection } from "@/lib/ui-events";
@@ -68,6 +69,12 @@ interface Toast {
   message: string;
   /** Where clicking the body goes, or null for a notice that only says something. */
   action: NotifyAction | null;
+}
+
+/** Whether a toast raised now would be seen: not in a hidden tab, under the screensaver, or under an app or video in fullscreen. */
+function toastsInSight(): boolean {
+  const full = document.fullscreenElement;
+  return document.visibilityState !== "hidden" && !screensaverOnScreen() && (!full || full === document.documentElement);
 }
 
 /** Take the owner where the notice points. */
@@ -139,8 +146,9 @@ function ToastHost({ onArrive, budgetNotice = false }: { onArrive?: () => void; 
         if (!res.ok) return;
         const notice = (await res.json())?.notice;
         if (!notice || typeof notice.message !== "string" || typeof notice.month !== "string" || typeof notice.level !== "string" || typeof notice.capEur !== "number") return;
-        // The page may have gone away, or been hidden, while the box answered.
-        if (stopped || document.visibilityState === "hidden") return;
+        // The page may have gone away, or been hidden or covered, while the box
+        // answered: the notice stays pending and a later tick shows it.
+        if (stopped || !toastsInSight()) return;
         window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message: notice.message } }));
         // Shown: only now may the box count it so. A refused or lost
         // acknowledgement leaves it pending, and it is shown again.

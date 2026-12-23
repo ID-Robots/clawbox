@@ -36,7 +36,7 @@
 import crypto from "crypto";
 import fs from "fs/promises";
 import path, { untraced } from "@/lib/runtime-path";
-import { DATA_DIR, get as configGet, getKnownSync as configGetSync, set as configSet, setMany as configSetMany, swap as configSwap } from "@/lib/config-store";
+import { DATA_DIR, get as configGet, getKnownSync as configGetSync, setMany as configSetMany, swap as configSwap } from "@/lib/config-store";
 import { processStore } from "@/lib/process-store";
 import { machineIdFrom } from "@/lib/coding-machines-shape";
 
@@ -361,6 +361,9 @@ export async function announceCloudBudgetIfDue(now: number = Date.now()): Promis
   try {
     const { buildCloudBudgetNotice } = await import("@/lib/coding-agent-notify");
     // Read and kept in one synchronous step: two callers at once write one notice.
+    // The cap may have changed since the status was read: the next sweep tells of the new one.
+    const cap = configGetSync(CLOUD_BUDGET_CAP_KEY).value;
+    if (cents(isCap(cap) ? cap : DEFAULT_CLOUD_CAP_EUR) !== status.capEur) return false;
     const held = noticeFrom(configGetSync(CLOUD_BUDGET_NOTICE_KEY).value);
     // A newer month's notice is held: this one tells nothing.
     if (held && held.month > status.month) return false;

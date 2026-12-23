@@ -40,8 +40,12 @@ export async function POST(request: Request) {
   }
   const body = await machineBody(request);
   if (body instanceof Response) return body;
+  const { month, level, capEur } = body;
+  if (typeof month !== "string" || (level !== "warn" && level !== "capped") || typeof capEur !== "number") {
+    return machineRefusal("Name the notice that was shown: { month, level, capEur }.", "invalid", 400);
+  }
   try {
-    return machineAnswer({ acknowledged: await acknowledgeCloudBudgetNotice(body.month, body.level, body.capEur) });
+    return machineAnswer({ acknowledged: await acknowledgeCloudBudgetNotice(month, level, capEur) });
   } catch (err) {
     return machineFailure(err, "acknowledge its cloud budget notice");
   }

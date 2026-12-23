@@ -85,7 +85,7 @@ afterEach(() => {
 describe("the cloud budget notice route", () => {
   it("has nothing to show on a box that was never past 80%", async () => {
     expect(await noticeOf(owner())).toBeNull();
-    const res = await route.POST(request("POST", owner(), { month: "2026-12", level: "warn" }));
+    const res = await route.POST(request("POST", owner(), { month: "2026-12", level: "warn", capEur: 200 }));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ acknowledged: false });
   });
@@ -150,10 +150,15 @@ describe("the cloud budget notice route", () => {
     await budget.announceCloudBudgetIfDue();
     const notice = await noticeOf(owner());
     const named = { month: notice.month, level: notice.level, capEur: notice.capEur };
-    for (const body of [{ ...named, level: "capped" }, { ...named, month: "2020-01" }, { ...named, month: 5 }, { ...named, capEur: 999 }, { month: notice.month, level: notice.level }, {}]) {
+    for (const body of [{ ...named, level: "capped" }, { ...named, month: "2020-01" }, { ...named, capEur: 999 }]) {
       const res = await route.POST(request("POST", owner(), body));
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ acknowledged: false });
+    }
+    for (const body of [{ ...named, month: 5 }, { ...named, level: "info" }, { month: notice.month, level: notice.level }, {}]) {
+      const res = await route.POST(request("POST", owner(), body));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ kind: "invalid" });
     }
     expect(await noticeOf(owner())).toEqual(notice);
     const malformed = await route.POST(new Request("http://localhost/setup-api/coding-agent/machines/budget/notice", {
