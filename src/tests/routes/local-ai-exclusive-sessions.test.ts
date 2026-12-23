@@ -100,7 +100,7 @@ function answering(refuse: Record<string, { code: string; message: string }> = {
 const DEEPSEEK_PIN = { providerOverride: "deepseek", modelOverride: "deepseek-v4-flash" };
 
 let agentsDir: string;
-let POST: (request: Request) => Promise<Response>;
+let POST: (request: Request) => Promise<Response> | Response;
 
 const post = (enabled: boolean) =>
   POST(new Request("http://clawbox.local/setup-api/local-ai/exclusive", { method: "POST", body: JSON.stringify({ enabled }) }));

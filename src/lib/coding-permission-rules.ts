@@ -205,6 +205,8 @@ const HARD_SEGMENTS: readonly string[] = [
   // The box's own stores.
   "config.json", "kv.json", "coding-agent-runs.json",
   "email-pending.json", "email-outcomes.json", "email-approval-prompts.json",
+  // The key of the owner's two-factor sign-in (src/lib/two-factor.ts), and its copy while it is written.
+  "two-factor.json", "two-factor.json.tmp",
   // The owner's secret store. A run is HANDED the entries the owner ticked for
   // it as environment variables; the file holds every other project's too, and
   // the key it is sealed with is `.session-secret` two lines up.
@@ -212,6 +214,10 @@ const HARD_SEGMENTS: readonly string[] = [
   // …and its audit trail (src/lib/secrets-audit.ts): names, never values, but
   // which project holds which credential and which runs were handed it.
   "secrets-audit.log",
+  // The coding Machines (src/lib/coding-machines.ts): hosts, users and pinned
+  // host keys of every machine a run may be sent to. Their keys are in the
+  // secret store above, never here; the list itself is still the owner's.
+  "coding-machines.json",
 ];
 
 /** Kernel and system trees a rule has no business naming. */

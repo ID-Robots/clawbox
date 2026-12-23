@@ -370,16 +370,24 @@ export async function excludeWorktrees(dir: string): Promise<void> {
   }
 }
 
-/** A worker's own worktree and branch, forked from the team branch as it stands now. */
-export function addWorkerWorktree(dir: string, teamId: string, taskId: string, attempt: number): Promise<{ ok: true; path: string; branch: string } | { ok: false; detail: string }> {
-  return withDirLock(dir, () => addWorkerWorktreeNow(dir, teamId, taskId, attempt));
+/**
+ * A worker's own worktree and branch, forked from the team branch as it stands
+ * now — or from `from`, a lost attempt's branch whose commits came back from a
+ * coding machine (coding-machines-remote.ts), so the next attempt goes on from
+ * them. A `from` that is not one of this team's worker branches, or that git
+ * no longer has, is the team branch.
+ */
+export function addWorkerWorktree(dir: string, teamId: string, taskId: string, attempt: number, from?: string | null): Promise<{ ok: true; path: string; branch: string } | { ok: false; detail: string }> {
+  return withDirLock(dir, () => addWorkerWorktreeNow(dir, teamId, taskId, attempt, from ?? null));
 }
 
-async function addWorkerWorktreeNow(dir: string, teamId: string, taskId: string, attempt: number): Promise<{ ok: true; path: string; branch: string } | { ok: false; detail: string }> {
+async function addWorkerWorktreeNow(dir: string, teamId: string, taskId: string, attempt: number, from: string | null): Promise<{ ok: true; path: string; branch: string } | { ok: false; detail: string }> {
   const branch = workerBranchName(teamId, taskId, attempt);
   const target = path.join(dir, WORKTREES_DIR, `${taskId}-${attempt}`);
   fs.mkdirSync(path.join(dir, WORKTREES_DIR), { recursive: true });
-  const added = await git(dir, ["worktree", "add", "-b", branch, target, teamBranchName(teamId)]);
+  const own = from !== null && from !== branch && from.startsWith(`${teamBranchName(teamId)}-`) && TEAM_BRANCH_RE.test(from)
+    && ok(await git(dir, ["rev-parse", "--verify", "--quiet", `refs/heads/${from}^{commit}`]));
+  const added = await git(dir, ["worktree", "add", "-b", branch, target, own && from ? from : teamBranchName(teamId)]);
   if (!ok(added)) return { ok: false, detail: failureDetail(added, `Making a worktree for ${taskId}`) };
   // The run marker (coding-folder-kind.ts), under the `.clawbox/` the
   // repository's info/exclude already hides from `git status`.

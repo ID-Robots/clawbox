@@ -1069,7 +1069,7 @@ describe("a web server restart over a run already paused", () => {
     await restartPaused(left, checkerId, "not json");
     const before = JSON.stringify(lib.getRun(checkerId));
     fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]));
-    await expect(lib.resumeRun(checkerId)).rejects.toThrow(/DEPLOY_TOKEN.*Stop/s);
+    await expect(lib.resumeRun(checkerId)).rejects.toThrow(/DEPLOY_TOKEN[\s\S]*Stop/);
 
     expect(lib.getRun(checkerId)?.status).toBe("paused");
     expect(JSON.stringify(lib.getRun(checkerId))).toBe(before);

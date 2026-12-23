@@ -19,6 +19,7 @@ import {
   setCodingProvider,
   setConnectedProviders,
   checkRoleModelsPatch,
+  checkRolePlacementPatch,
   setDefaultDirectory,
   setEffort,
   setAutoMerge,
@@ -32,6 +33,10 @@ import {
   setAcceptanceChecks,
   setAcceptanceMinFiles,
   setRoleModels,
+  getMachinesEnabled,
+  resolveWorkingDirectory,
+  refuseProtectedNewFolder,
+  setMachineSettings,
   setSetupComplete,
   setTeamDynamic,
   trialPlanGate,
@@ -41,8 +46,15 @@ import {
   MIN_TEAMS_AT_ONCE,
   TEAMS_PER_PROJECT_MODES,
 } from "@/lib/coding-agent";
+import { MACHINES_OFF_KIND, MACHINES_OFF_REFUSAL } from "@/lib/coding-machines-placement";
 import { MAX_ACCEPTANCE_MIN_FILES, MIN_ACCEPTANCE_MIN_FILES } from "@/lib/coding-acceptance";
-import { CODING_AGENT_PROVIDER_CONFIG_KEY, codingProviderFrom } from "@/lib/coding-provider";
+import { CODING_AGENT_PROVIDER_CONFIG_KEY, CODING_PROVIDERS, codingProviderFrom, isCodingProvider, lockedProviderRefusal, providersUnderLock, type CodingProvider } from "@/lib/coding-provider";
+import { cloudAiLockOn } from "@/lib/feature-engine";
+import fs from "fs";
+import { EFFORT_LEVELS, isEffort } from "@/lib/coding-effort";
+import { CODING_GIT_EMAIL_REFUSAL, CODING_GIT_NAME_REFUSAL, normalizeCodingGitEmail, normalizeCodingGitName } from "@/lib/coding-git-identity";
+import path from "@/lib/runtime-path";
+import os from "os";
 import { get as configGet } from "@/lib/config-store";
 import { PR_BODY_TASK_MODES } from "@/lib/coding-pr-body";
 import { setFinishStepsSwitch } from "@/lib/coding-finish-steps-run";
@@ -120,6 +132,16 @@ function forbidden() {
  * anything in the body is saved, on an unknown role or field or a provider and
  * model that do not go together. Storing a provider does not require it to be
  * connected; a team run of that role does.
+ * POST { machinesEnabled: boolean } → the owner's Remote machines switch
+ * (src/lib/coding-machines-placement.ts). OFF when absent; off, every run is
+ * on the box and the saved machines are kept, and a `rolePlacement` is 409
+ * `machines_off` unless the same body turns it on.
+ * POST { rolePlacement: { worker?, reviewer? } } → where a coding team's
+ * workers and reviewers run (src/lib/coding-machines-placement.ts): "local"
+ * (this box), "auto" (a free healthy machine) or the name of one of the
+ * owner's machines. Either half alone; the planner always runs on the box. A
+ * name that is not a machine of this box is refused before anything is saved.
+ * The owner's alone, like the switch: it is where the code and the credentials go.
  * POST { autoPr: boolean } → branch, open a pull request into the repo's
  * default branch, wait for GitHub Actions, and merge when at least one real
  * check has passed. See @/lib/coding-pr for the guardrails.
@@ -254,6 +276,8 @@ export async function POST(request: Request) {
     gitAuthorEmail?: unknown;
     historyRetention?: unknown;
     roleModels?: unknown;
+    rolePlacement?: unknown;
+    machinesEnabled?: unknown;
   };
   const hasEnabled = typeof fields.enabled === "boolean";
   const hasReviewPass = typeof fields.reviewPass === "boolean";
@@ -296,17 +320,21 @@ export async function POST(request: Request) {
   // A team's per-role model and effort (src/lib/coding-role-models.ts):
   // presence decides, and a wrong shape is refused below, whole.
   const hasRoleModels = "roleModels" in fields;
+  // Where a team's runs go: presence decides, a wrong shape is refused below.
+  const hasRolePlacement = "rolePlacement" in fields;
+  // Presence decides: a non-boolean switch is refused below, never ignored.
+  const hasMachinesEnabled = "machinesEnabled" in fields;
   // These are the owner's alone, refused to another signed-in person the
   // way the sibling settings route refuses them, before anything is written —
   // the provider also when a `providers` list without it would move it: the
   // STORED one, which the local-only lock hides from a run but keeps. The
   // acceptance switch and its size with the finish steps: both are the check
   // on the agent's own work.
-  if (!who.isOwner && (hasFinishSteps || hasAcceptanceChecks || hasAcceptanceMinFiles || hasReviewPass || hasProvider || hasAutoPr
+  if (!who.isOwner && (hasFinishSteps || hasAcceptanceChecks || hasAcceptanceMinFiles || hasReviewPass || hasProvider || hasAutoPr || hasMachinesEnabled || hasRolePlacement
     || (hasProviders && !(fields.providers as unknown[]).includes(codingProviderFrom(await configGet(CODING_AGENT_PROVIDER_CONFIG_KEY)))))) {
     return NextResponse.json({ error: "Only the box owner can change the coding team's settings.", kind: "owner_only" }, { status: 403 });
   }
-  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasFinishSteps && !hasAcceptanceChecks && !hasAcceptanceMinFiles && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !clearsFault) {
+  if (!hasEnabled && !hasDirectory && !hasEffort && !hasProvider && !hasProviders && !hasReviewPass && !hasFinishSteps && !hasAcceptanceChecks && !hasAcceptanceMinFiles && !hasSetupComplete && !hasAutoPr && !hasPrBodyIncludesTask && !hasAutoMerge && !hasMaxParallelRuns && !hasGenMedia && !hasRealBrowser && !hasTeamDynamic && !hasTeamsAtOnce && !hasTeamsPerProject && !hasGitAuthorName && !hasGitAuthorEmail && !hasHistoryRetention && !hasRoleModels && !hasRolePlacement && !hasMachinesEnabled && !clearsFault) {
     return NextResponse.json(
       {
         error:
@@ -323,6 +351,7 @@ export async function POST(request: Request) {
           + "{ gitAuthorName: string | null }, { gitAuthorEmail: string | null }, "
           + "{ prBodyIncludesTask: string }, "
           + "{ roleModels: { planner?|worker?|reviewer?: { provider?, model?, effort? } } }, "
+          + "{ rolePlacement: { worker?, reviewer? } }, { machinesEnabled: boolean }, "
           + "{ setupComplete: boolean }, { autoPr: boolean } or { clearHarnessFault: true }.",
       },
       { status: 400 },
@@ -390,6 +419,9 @@ export async function POST(request: Request) {
     );
   }
   // The history setting, checked before any setter runs for the same reason.
+  if (hasMachinesEnabled && typeof fields.machinesEnabled !== "boolean") {
+    return NextResponse.json({ error: "The Remote machines switch is true or false.", kind: "invalid" }, { status: 400 });
+  }
   if (hasHistoryRetention && !(HISTORY_RETENTION_MODES as readonly unknown[]).includes(fields.historyRetention)) {
     return NextResponse.json(
       { error: `The run history setting must be one of: ${HISTORY_RETENTION_MODES.join(", ")}.`, kind: "invalid" },
@@ -402,6 +434,20 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
+  // What the remaining setters refuse on its face, in their words, for the same
+  // reason — and because the machine settings are written first: a body with
+  // `machinesEnabled: true` and a bad effort switched Remote machines on and
+  // then answered 400. (What they refuse from the disk or the lock: below.)
+  const refuse = (error: string) => NextResponse.json({ error, kind: "invalid" }, { status: 400 });
+  if (hasEffort && !isEffort(fields.effort)) return refuse(`Effort must be one of: ${EFFORT_LEVELS.join(", ")}.`);
+  const folder = typeof fields.defaultDirectory === "string" ? fields.defaultDirectory.trim() : "";
+  if (hasDirectory && folder && !path.isAbsolute(folder)) return refuse(`Give an absolute path, e.g. ${path.join(os.homedir(), "Projects")}.`);
+  const gitName = typeof fields.gitAuthorName === "string" ? fields.gitAuthorName.trim() : "";
+  if (hasGitAuthorName && gitName && !normalizeCodingGitName(gitName)) return refuse(CODING_GIT_NAME_REFUSAL);
+  const gitEmail = typeof fields.gitAuthorEmail === "string" ? fields.gitAuthorEmail.trim() : "";
+  if (hasGitAuthorEmail && gitEmail && !normalizeCodingGitEmail(gitEmail)) return refuse(CODING_GIT_EMAIL_REFUSAL);
+  if (hasProviders && (fields.providers as unknown[]).some((id) => !isCodingProvider(id))) return refuse(`providers must be a list of: ${CODING_PROVIDERS.join(", ")}.`);
+  if (hasProviders && (fields.providers as unknown[]).length === 0) return refuse("At least one provider must stay connected: runs need an account to start on.");
 
   try {
     // The per-role choices, checked whole before any setter runs, like the
@@ -419,6 +465,30 @@ export async function POST(request: Request) {
     const roleModelsRefusal = hasRoleModels ? await checkRoleModelsPatch(fields.roleModels) : null;
     if (roleModelsRefusal) {
       return NextResponse.json({ error: roleModelsRefusal, kind: "invalid" }, { status: 400 });
+    }
+    // Remote machines off (and not turned on by this body): no placement, and no machine read for one.
+    if (hasRolePlacement && !(hasMachinesEnabled ? fields.machinesEnabled === true : await getMachinesEnabled())) {
+      return NextResponse.json({ error: MACHINES_OFF_REFUSAL, kind: MACHINES_OFF_KIND }, { status: 409 });
+    }
+    const rolePlacementRefusal = hasRolePlacement ? await checkRolePlacementPatch(fields.rolePlacement) : null;
+    if (rolePlacementRefusal) {
+      return NextResponse.json({ error: rolePlacementRefusal, kind: "invalid" }, { status: 400 });
+    }
+    // What the setters below the machine write refuse from what is stored or on
+    // disk, asked before it as well: the local-only AI lock's providers, and the
+    // folder's own rules — for a folder in the home not made yet, the home, checkout
+    // and credential rules on the folder it would be; its setter makes and checks it then
+    // (setDefaultDirectory).
+    if (hasProviders || hasProvider) {
+      const allowed = providersUnderLock(await cloudAiLockOn());
+      const named = [...(hasProviders ? (fields.providers as CodingProvider[]) : []), ...(hasProvider && isCodingProvider(fields.provider) ? [fields.provider] : [])];
+      const locked = named.find((id) => !allowed.includes(id));
+      if (locked) return refuse(lockedProviderRefusal(locked));
+    }
+    if (hasDirectory && folder) {
+      const target = path.resolve(folder);
+      if (!(target.startsWith(path.resolve(os.homedir()) + path.sep) && !fs.existsSync(target))) await resolveWorkingDirectory({ directory: folder, asDefault: true });
+      else await refuseProtectedNewFolder(folder);
     }
     // The family's availability BEFORE the write, read only on requests that
     // can actually move it. `ready` — not the raw switch — because `ready` is
@@ -445,6 +515,18 @@ export async function POST(request: Request) {
     const before = hasEnabled || clearsFault || hasProvider || hasProviders
       ? await getCodingAgentStatus()
       : null;
+    // The switch and the placement in one write, the placement checked first:
+    // one refused (a machine removed since the check above, the switch turned
+    // off since) changes neither — and, written first, nothing else in the body.
+    if (hasMachinesEnabled || hasRolePlacement) {
+      const saved = await setMachineSettings({
+        ...(hasMachinesEnabled ? { enabled: fields.machinesEnabled } : {}),
+        ...(hasRolePlacement ? { placement: fields.rolePlacement } : {}),
+      });
+      if (hasMachinesEnabled) console.error(`[coding-agent] remote machines switched ${saved.enabled ? "on" : "off"} by the owner`);
+      // Not the names: a machine's name is the owner's.
+      if (hasRolePlacement) console.error("[coding-agent] where the team's workers and reviewers run was changed by the owner");
+    }
     if (hasDirectory) {
       const saved = await setDefaultDirectory(fields.defaultDirectory as string | null);
       console.error(`[coding-agent] default folder ${saved ? "set" : "cleared"} by the owner`);

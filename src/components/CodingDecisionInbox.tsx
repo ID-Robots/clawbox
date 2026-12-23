@@ -79,7 +79,16 @@ export function decisionChoiceLabel(t: Translate, choice: Pick<DecisionChoice, "
 
 export type DecisionAnswerResult =
   | { ok: true; decision: DecisionEntry | null; already: boolean }
-  | { ok: false };
+  | { ok: false; code?: string };
+
+/** Why an answer was refused, as the route said: only the owner answers, it is no longer there, or no reason given. */
+type Refusal = "failed" | "ownerOnly" | "notOpen";
+const refusalOf = (code?: string): Refusal => (code === "owner_only" ? "ownerOnly" : code === "not_found" ? "notOpen" : "failed");
+const REFUSAL_TEXT: Record<Refusal, string> = {
+  failed: "codingAgent.decisions.answerFailed",
+  ownerOnly: "codingAgent.decisions.answerOwnerOnly",
+  notOpen: "codingAgent.decisions.answerNotOpen",
+};
 
 /** One answer, to the decisions route. Never throws. */
 export async function postDecisionAnswer(
@@ -94,8 +103,8 @@ export async function postDecisionAnswer(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, choice, text, via }),
     });
-    const data = await res.json().catch(() => null) as { decision?: unknown; already?: unknown } | null;
-    if (!res.ok) return { ok: false };
+    const data = await res.json().catch(() => null) as { decision?: unknown; already?: unknown; code?: unknown } | null;
+    if (!res.ok) return { ok: false, code: typeof data?.code === "string" ? data.code : undefined };
     return { ok: true, decision: parseDecisionEntry(data?.decision), already: data?.already === true };
   } catch {
     return { ok: false };
@@ -165,6 +174,8 @@ export interface CodingDecisionInboxProps {
    */
   readState?: "pending" | "ok" | "failed";
   onRetry?: () => void;
+  /** Whether the signed-in user may answer, as the route said (default: yes, for a route that does not say). */
+  canAnswer?: boolean;
   /** The entry the desktop's card handed off: drawn marked and brought on screen. */
   focusId?: string | null;
   /** The entry as the route answered it, for the list the caller holds. */
@@ -174,9 +185,9 @@ export interface CodingDecisionInboxProps {
   onOpenProject?: (projectId: string) => void;
 }
 
-type Note = "already" | "failed";
+type Note = "already" | Refusal;
 
-export default function CodingDecisionInbox({ decisions, readState = "ok", onRetry, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject }: CodingDecisionInboxProps) {
+export default function CodingDecisionInbox({ decisions, readState = "ok", canAnswer = true, onRetry, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject }: CodingDecisionInboxProps) {
   const { t } = useT();
   // An answer's reply, while the list the caller holds may still be a read
   // that left before it: an entry closed HERE is not drawn open again by it.
@@ -215,12 +226,13 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
     inFlight.current.delete(entry.id);
     setBusy((b) => { const next = { ...b }; delete next[entry.id]; return next; });
     if (!result.ok || !result.decision) {
-      setNotes((n) => ({ ...n, [entry.id]: "failed" }));
+      setNotes((n) => ({ ...n, [entry.id]: result.ok ? "failed" : refusalOf(result.code) }));
       return;
     }
     const decision = result.decision;
     setAnsweredHere((m) => ({ ...m, [decision.id]: decision }));
-    if (result.already) setNotes((n) => ({ ...n, [decision.id]: "already" }));
+    // Closed by the box (nobody can act on it any more), not answered by a person: said as that.
+    if (result.already) setNotes((n) => ({ ...n, [decision.id]: decision.closedReason === "superseded" ? "notOpen" : "already" }));
     if (decision.status === "closed") setDrafts((d) => { const next = { ...d }; delete next[decision.id]; return next; });
     onAnswered?.(decision);
   };
@@ -302,7 +314,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
             {entry.outcome.detail && <span className="block text-[var(--text-muted)]">{entry.outcome.detail}</span>}
           </div>
         )}
-        {entry.freeText && (
+        {canAnswer && entry.freeText && (
           <label className="mt-3 block">
             <span className="text-[11px] text-[var(--text-muted)]">{t("codingAgent.decisions.replyLabel")}</span>
             <textarea
@@ -317,11 +329,15 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
             />
           </label>
         )}
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <ChoiceButtons choices={entry.choices} busy={isBusy} disabledIds={needsWords} onChoose={(c) => void answer(entry, c)} testId="coding-decision-choice" />
-        </div>
-        {notes[entry.id] === "failed" && (
-          <div className="mt-2 text-xs text-red-300" role="alert" data-testid="coding-decision-failed">{t("codingAgent.decisions.answerFailed")}</div>
+        {canAnswer ? (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <ChoiceButtons choices={entry.choices} busy={isBusy} disabledIds={needsWords} onChoose={(c) => void answer(entry, c)} testId="coding-decision-choice" />
+          </div>
+        ) : (
+          <div className="mt-3 text-xs text-[var(--text-muted)]" data-testid="coding-decision-owner-answers">{t("codingAgent.decisions.ownerAnswers")}</div>
+        )}
+        {notes[entry.id] && notes[entry.id] !== "already" && (
+          <div className="mt-2 text-xs text-red-300" role="alert" data-testid="coding-decision-failed">{t(REFUSAL_TEXT[notes[entry.id] as Refusal])}</div>
         )}
       </div>
     );
@@ -347,6 +363,9 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
             {refs(entry)}
             {notes[entry.id] === "already" && (
               <div className="mt-2 text-xs text-[var(--text-secondary)]" data-testid="coding-decision-already">{t("codingAgent.decisions.already")}</div>
+            )}
+            {notes[entry.id] === "notOpen" && (
+              <div className="mt-2 text-xs text-[var(--text-secondary)]" data-testid="coding-decision-not-open">{t(REFUSAL_TEXT.notOpen)}</div>
             )}
             {entry.closedReason === "superseded" ? (
               <div className="mt-2 text-xs text-[var(--text-muted)]" data-testid="coding-decision-superseded">
@@ -448,6 +467,8 @@ export interface CodingDecisionNoticeProps {
   /** Open: the app's inbox, at this entry. */
   onOpen: (decisionId: string) => void;
   onDismiss: (decisionId: string) => void;
+  /** Whether the signed-in user may answer (default: yes); anyone else is told the owner does. */
+  canAnswer?: boolean;
 }
 
 /**
@@ -457,13 +478,13 @@ export interface CodingDecisionNoticeProps {
  * and the words are read in the inbox. A reply needs a box to type in, which
  * the inbox has: `reply` is never a button on the card.
  */
-export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss }: CodingDecisionNoticeProps) {
+export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss, canAnswer = true }: CodingDecisionNoticeProps) {
   const { t } = useT();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<"failed" | "outcome" | null>(null);
+  const [failed, setFailed] = useState<Refusal | "outcome" | null>(null);
   const inFlight = useRef(false);
   const agent = notice.askedBy === "agent";
-  const choices = agent ? [] : notice.choices.filter((c) => c.id !== "reply");
+  const choices = agent || !canAnswer ? [] : notice.choices.filter((c) => c.id !== "reply");
   const line = agent
     ? (notice.runId ? t("codingAgent.decisions.noticeAgentRun", { run: notice.runId }) : t("codingAgent.decisions.noticeAgent"))
     : decisionAskText(t, notice, notice.message);
@@ -476,9 +497,14 @@ export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss }: 
     const result = await postDecisionAnswer(notice.decisionId, choice.id, null, "desktop");
     inFlight.current = false;
     setBusy(false);
-    if (!result.ok || !result.decision) { setFailed("failed"); return; }
+    if (!result.ok || !result.decision) { setFailed(result.ok ? "failed" : refusalOf(result.code)); return; }
     const decision = result.decision;
     if (decision.status === "open") { setFailed("outcome"); return; }
+    if (result.already && decision.closedReason === "superseded") {
+      window.dispatchEvent(new CustomEvent("clawbox:toast", { detail: { message: t(REFUSAL_TEXT.notOpen) } }));
+      onAnswered(notice.decisionId);
+      return;
+    }
     const recorded = decision.answer ? decision.choices.find((c) => c.id === decision.answer!.choiceId) : undefined;
     if (recorded) {
       const label = decisionChoiceLabel(t, recorded);
@@ -519,8 +545,11 @@ export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss }: 
       </div>
       {failed && (
         <div className="px-4 pb-2 text-[11px] text-red-300" role="alert" data-testid="coding-decision-notice-failed">
-          {failed === "outcome" ? t("codingAgent.decisions.outcomeFailed") : t("codingAgent.decisions.answerFailed")}
+          {failed === "outcome" ? t("codingAgent.decisions.outcomeFailed") : t(REFUSAL_TEXT[failed])}
         </div>
+      )}
+      {!canAnswer && (
+        <div className="px-4 pb-2 text-[11px] text-white/50" data-testid="coding-decision-notice-owner-answers">{t("codingAgent.decisions.ownerAnswers")}</div>
       )}
       {choices.length > 0 && (
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 px-4 pb-2">

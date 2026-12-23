@@ -326,6 +326,15 @@ export async function signOutOfProvider(providerId: string): Promise<ProviderSig
   });
   if ("ok" in removed) return removed;
   const { halves, held, readyBefore } = removed;
+  // Coding runs stop using the ChatGPT sign-in (TASK-3850): only the
+  // access-token-only copy that feature keeps goes, never the Coding Agent's
+  // own key or own sign-in. Never throws. OpenClaw's sign-in only: a sign-out
+  // on Hermes leaves the OpenClaw sign-in, and the decision, as they are.
+  if (row === "openai" && harness === "openclaw") {
+    await import("@/lib/coding-openai").then((m) => m.setSharedChatGPT(false)).catch((err: unknown) => {
+      console.warn("[provider-sign-out] could not end the coding agent's use of the ChatGPT sign-in:", err instanceof Error ? err.message : err);
+    });
+  }
 
   // 3. The running harness onto the change, then the backups it rotated.
   let gatewayRestarting = false;

@@ -168,6 +168,7 @@ export const TOOL_STEP_APPS: Readonly<Record<ToolBrand, ToolStepApp>> = Object.f
       coding_agent_run: "start", coding_agent_status: "status", coding_agent_stop: "stop", coding_agent_resume: "resume",
       coding_run_message: "message", coding_run_list: "list", coding_project_status: "status", coding_secret_list: "list",
       coding_team_run: "start", coding_team_status: "status", coding_team_stop: "stop", team_message: "message",
+      coding_machine_list: "list", coding_machine_add: "create", coding_machine_remove: "remove", coding_machine_test: "check",
       anthropic_accounts: null,
     },
   },

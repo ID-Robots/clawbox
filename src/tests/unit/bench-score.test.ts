@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { compareReports, median, overallScore, percentile, scoreArea, scoreMetric } from "../../../scripts/bench/lib/score.mjs";
+import { compareReports as compareReportsJs, median, overallScore, percentile, scoreArea, scoreMetric } from "../../../scripts/bench/lib/score.mjs";
+
+// Typed view: compareReports builds `areas` as a bare `{}` in the .mjs, so TS sees no per-area keys
+// (chat, api, files) that the tests read. Same runtime function; only the type changes.
+type AreaComparison = { before: number | null; after: number | null; verdict: string; delta?: number; metrics: Record<string, object> };
+const compareReports = compareReportsJs as unknown as (
+  ...args: Parameters<typeof compareReportsJs>
+) => Omit<ReturnType<typeof compareReportsJs>, "areas"> & { areas: Record<string, AreaComparison> };
 
 // The bench's scoring (scripts/bench/lib/score.mjs) is what makes two runs
 // comparable: a metric is 100 at its `good` anchor, 0 at `bad`, linear and

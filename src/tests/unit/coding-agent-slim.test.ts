@@ -4,7 +4,7 @@
  * record the app already holds; a live one is never touched.
  */
 import { describe, expect, it } from "vitest";
-import { mergeSlimRuns, mergeSlimTeams, runsSettledSinceHeld, SLIM_TASK_DESCRIPTION_CHARS, slimRun, slimTeam, teamsSettledSinceHeld } from "@/lib/coding-agent-slim";
+import { mergeSlimRuns, mergeSlimTeams, runsSettledSinceHeld, SLIM_TASK_DESCRIPTION_CHARS, slimRun, slimTeam, teamsSettledSinceHeld, type SlimmableRun, type SlimmableTeam } from "@/lib/coding-agent-slim";
 import { isSettledTeamStatus } from "@/lib/coding-team-status";
 
 const SETTLED = {
@@ -56,7 +56,7 @@ describe("slimRun", () => {
 
 describe("slimTeam", () => {
   it("empties a settled board's log and its tasks' text, cutting the brief to a name", () => {
-    const slim = slimTeam(TEAM);
+    const slim = slimTeam(TEAM) as typeof TEAM & { slim?: boolean };
     expect(slim.slim).toBe(true);
     expect(slim.log).toEqual([]);
     expect(slim.goal).toBe("Ship it");
@@ -93,7 +93,7 @@ describe("mergeSlimRuns", () => {
     // A full record over a held one: the full one, whatever was held.
     const fuller = { ...SETTLED, progress: ["more"] };
     expect(mergeSlimRuns([SETTLED], [fuller])).toEqual([fuller]);
-    expect(mergeSlimRuns([SETTLED], [LIVE])).toEqual([LIVE]);
+    expect(mergeSlimRuns<SlimmableRun>([SETTLED], [LIVE])).toEqual([LIVE]);
   });
 
   it("never lays a slim record over a held LIVE one, and names the run that settled since", () => {
@@ -103,17 +103,17 @@ describe("mergeSlimRuns", () => {
     // the app then asks for — not as the live copy frozen under slim: false.
     const liveHeld = { ...SETTLED, status: "running" as const, progress: ["Read index.html"] };
     const settledSlim = slimRun(SETTLED);
-    const [out] = mergeSlimRuns([liveHeld], [settledSlim]);
+    const [out] = mergeSlimRuns<SlimmableRun>([liveHeld], [settledSlim]);
     expect(out).toBe(settledSlim);
     expect(out.slim).toBe(true);
-    expect(runsSettledSinceHeld([liveHeld], [settledSlim])).toEqual([SETTLED.id]);
+    expect(runsSettledSinceHeld<SlimmableRun>([liveHeld], [settledSlim])).toEqual([SETTLED.id]);
     // Held settled already, or new to the app: nothing to read again.
     expect(runsSettledSinceHeld([SETTLED], [settledSlim])).toEqual([]);
     expect(runsSettledSinceHeld([], [settledSlim])).toEqual([]);
     // A paused run is held too: not settled, so the same rule.
     const pausedHeld = { ...liveHeld, status: "paused" as const };
-    expect(mergeSlimRuns([pausedHeld], [settledSlim])[0]).toBe(settledSlim);
-    expect(runsSettledSinceHeld([pausedHeld], [settledSlim])).toEqual([SETTLED.id]);
+    expect(mergeSlimRuns<SlimmableRun>([pausedHeld], [settledSlim])[0]).toBe(settledSlim);
+    expect(runsSettledSinceHeld<SlimmableRun>([pausedHeld], [settledSlim])).toEqual([SETTLED.id]);
   });
 
   it("keeps the tick's order and membership", () => {
@@ -126,7 +126,7 @@ describe("mergeSlimRuns", () => {
 
 describe("mergeSlimTeams", () => {
   it("keeps the held log and task text under a slim board", () => {
-    const tick = { ...slimTeam(TEAM), status: "done", goal: "Ship it" };
+    const tick = { ...slimTeam(TEAM), status: "done" as const, goal: "Ship it" };
     const [merged] = mergeSlimTeams([TEAM], [tick]);
     expect(merged).toEqual({ ...TEAM, slim: false });
   });
@@ -134,10 +134,10 @@ describe("mergeSlimTeams", () => {
   it("never lays a slim board over a held board at work, and names the team that settled since", () => {
     const working = { ...TEAM, status: "working" as const, log: [{ type: "note", message: "half way" }] };
     const doneSlim = slimTeam(TEAM);
-    const [out] = mergeSlimTeams([working], [doneSlim]);
+    const [out] = mergeSlimTeams<SlimmableTeam>([working], [doneSlim]);
     expect(out).toBe(doneSlim);
     expect(out.log).toEqual([]);
-    expect(teamsSettledSinceHeld([working], [doneSlim])).toEqual([TEAM.id]);
+    expect(teamsSettledSinceHeld<SlimmableTeam>([working], [doneSlim])).toEqual([TEAM.id]);
     expect(teamsSettledSinceHeld([TEAM], [doneSlim])).toEqual([]);
     expect(teamsSettledSinceHeld([{ ...TEAM, status: "queued" as const }], [{ ...TEAM, status: "working" as const }])).toEqual([]);
   });
