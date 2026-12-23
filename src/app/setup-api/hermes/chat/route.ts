@@ -1332,6 +1332,12 @@ export async function DELETE(request: Request) {
   }
 }
 
+/** When a Hermes session began, from its id (`YYYYMMDD_HHMMSS_…`, the box's local time); NaN for another shape. */
+function sessionBeganAt(sessionId: string): number {
+  const [, y, mo, d, h, mi, s] = (/^(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)_/.exec(sessionId) ?? []).map(Number);
+  return new Date(y, mo - 1, d, h, mi, s).getTime();
+}
+
 /** The install a role tab's request names (`install`, a number in the body, text in a query), or null. */
 function namedInstall(raw: unknown): number | null {
   const named = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
@@ -1463,6 +1469,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
   // may name one; a role that is not installed is refused before anything is
   // recorded or run.
   let role: RoleHermesProfile | null = null;
+  let roleInstall = 0;
   if (body.agent !== undefined && body.agent !== null && body.agent !== "") {
     // Read, proven and held in one section of the role lock, so no install or
     // uninstall falls between them; held until this turn ends (see POST), so
@@ -1470,7 +1477,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
     // /reset must name the install its tab was opened on.
     const admitted = await admitRoleRequest(request, body.agent, body.install, () => typedResetCommand(message) !== null);
     if ("refusal" in admitted) return admitted.refusal;
-    ({ role, release: roleTurn.release } = admitted);
+    ({ role, install: roleInstall, release: roleTurn.release } = admitted);
   }
 
   // ── A member of staff on an organisation box (TASK-2444, TASK-2445) ──────
@@ -1544,8 +1551,10 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
   // starts a fresh one instead.
   let rawSessionId = hermesSessionFor(which.principal, requestedSessionId);
   // Nor one a role's removed install left in its tab and transcript: the
-  // profile installed since never held it, and Hermes would refuse the turn.
-  if (role && rawSessionId && (await withHermesStateHome(role.home, () => hermesSessionStored(rawSessionId))) === false) {
+  // profile installed since never held it, and Hermes would refuse the turn. One
+  // begun since is this install's, also while it is not stored: a slash command
+  // alone opens a session Hermes keeps in memory, with what it set there.
+  if (role && rawSessionId && sessionBeganAt(rawSessionId) < roleInstall && (await withHermesStateHome(role.home, () => hermesSessionStored(rawSessionId))) === false) {
     rawSessionId = "";
   }
 

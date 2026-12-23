@@ -175,6 +175,7 @@ describe("an owner turn with agent=clawbox-role-<id>", () => {
 
   it("starts a new session, transcript kept, when the one it names was the removed install's; one it cannot check is resumed", async () => {
     installResearch();
+    recorded.install = new Date(2026, 11, 20, 12).getTime();
     const turn = () => POST(post({ message: "And a fourth?", agent: "clawbox-role-research", sessionKey: "clawbox-role-research", sessionId: "20261220_090000_0dd0dd" }));
     vi.mocked(hermesSessionStored).mockResolvedValueOnce(false);
     const res = await turn();
@@ -187,6 +188,18 @@ describe("an owner turn with agent=clawbox-role-<id>", () => {
     vi.mocked(hermesSessionStored).mockResolvedValueOnce(null);
     await turn();
     expect(openTurnMock.mock.calls[1][0].sessionId).toBe("20261220_090000_0dd0dd");
+  });
+
+  it("resumes a session begun since the install although it is not stored yet: one a slash command alone opened", async () => {
+    installResearch();
+    recorded.install = new Date(2026, 11, 21, 9, 59).getTime();
+    vi.mocked(hermesSessionStored).mockResolvedValue(false);
+    try {
+      await POST(post({ message: "And a fourth?", agent: "clawbox-role-research", sessionKey: "clawbox-role-research", sessionId: "20261221_100000_abcdef" }));
+    } finally {
+      vi.mocked(hermesSessionStored).mockResolvedValue(true);
+    }
+    expect(openTurnMock.mock.calls[0][0].sessionId).toBe("20261221_100000_abcdef");
   });
 
   it("runs a slash command on the role's profile", async () => {
