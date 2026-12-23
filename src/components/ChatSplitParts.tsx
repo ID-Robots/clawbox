@@ -242,20 +242,19 @@ export function useChatTabDrag({ zones, onDrop, words }: {
       // The click that follows a drag is not a click on a tab: it would switch to
       // it. Taken at the window, once, before anything else sees it.
       const swallow = (ev: Event) => { ev.stopPropagation(); ev.preventDefault() }
-      const disarm = () => {
-        window.removeEventListener('click', swallow, true)
-        window.removeEventListener('pointerup', released, true)
-        window.removeEventListener('pointercancel', released, true)
-        window.removeEventListener('pointerdown', disarm, true)
+      const arm = () => {
+        window.addEventListener('click', swallow, { capture: true, once: true })
+        window.setTimeout(() => window.removeEventListener('click', swallow, true), 0)
       }
-      const released = (ev: PointerEvent) => { if (ev.pointerId === pointerId) window.setTimeout(disarm, 0) }
-      window.addEventListener('click', swallow, { capture: true, once: true })
-      // Ended with the pointer still down (Escape): its click comes when it is let go.
-      if (held) {
-        window.addEventListener('pointerup', released, true)
-        window.addEventListener('pointercancel', released, true)
-        window.addEventListener('pointerdown', disarm, true)
-      } else window.setTimeout(disarm, 0)
+      // Ended with the pointer still down (Escape): its click comes when it is
+      // let go, and a click before that is not its own.
+      const letGo = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return
+        for (const type of ['pointerup', 'pointercancel', 'pointerdown'] as const) window.removeEventListener(type, letGo, true)
+        if (ev.type === 'pointerup') arm()
+      }
+      if (held) for (const type of ['pointerup', 'pointercancel', 'pointerdown'] as const) window.addEventListener(type, letGo, true)
+      else arm()
       const outcome = last.current.outcome
       if (drop && (outcome.kind === 'split' || outcome.kind === 'window')) onDropRef.current(key, outcome)
     }

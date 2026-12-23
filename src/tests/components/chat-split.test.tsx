@@ -61,6 +61,8 @@ let unanswered = false;
 let running: Record<string, boolean> = {};
 /** The gateway does not answer a read of the conversation, or refuses it. */
 let reads: "held" | "refused" | null = null;
+/** The reads held back, each refused when called. */
+let heldReads: Array<() => void> = [];
 /** The box's answer to an upload, held back until a test gives it. */
 let upload: Promise<unknown> | null = null;
 /** The gateway answers no new socket. */
@@ -93,9 +95,10 @@ class FakeGatewayWs {
         this.respond(id, { snapshot: { sessionDefaults: { mainSessionKey: MAIN } } });
         return;
       case "chat.history":
-        if (reads === "held") return;
-        if (reads === "refused") {
-          setTimeout(() => this.emit({ type: "res", id, ok: false, error: { code: "INVALID_REQUEST", message: "cannot read it" } }), 0);
+        if (reads) {
+          const refuse = () => this.emit({ type: "res", id, ok: false, error: { code: "INVALID_REQUEST", message: "cannot read it" } });
+          if (reads === "held") heldReads.push(refuse);
+          else setTimeout(refuse, 0);
           return;
         }
         this.respond(id, { messages: histories[String(params.sessionKey)] ?? [], ...(String(params.sessionKey) in running ? { sessionInfo: { hasActiveRun: running[String(params.sessionKey)] } } : {}) });
@@ -192,6 +195,7 @@ describe("two chats in the docked panel", () => {
     unanswered = false;
     running = {};
     reads = null;
+    heldReads = [];
     upload = null;
     down = false;
     window.localStorage.clear();
@@ -307,6 +311,23 @@ describe("two chats in the docked panel", () => {
       expect(screen.queryByText(LISBON_TEXT)).toBeNull();
       fireEvent.click(tabEl(LISBON));
       await screen.findByText(LISBON_TEXT);
+    });
+
+    it("a click from elsewhere between Escape and the release goes through, and the release still opens nothing", async () => {
+      mount();
+      await screen.findByText(MAIN_TEXT);
+      dragTab(LISBON, [[900, 60], [1000, 500]], false);
+      await screen.findByTestId("chat-tab-drag");
+      act(() => { fireEvent.keyDown(window, { key: "Escape" }); });
+      await settle();
+      // Enter on a focused button: a click with no pointer behind it.
+      fireEvent.click(tabEl(SINTRA));
+      await screen.findByText(SINTRA_TEXT);
+      pointer("pointerup", tabEl(LISBON), 900, 30);
+      fireEvent.click(tabEl(LISBON));
+      await settle();
+      expect(screen.queryByText(LISBON_TEXT)).toBeNull();
+      expect(tabEl(SINTRA).getAttribute("aria-selected")).toBe("true");
     });
 
     it("another finger neither moves the drag nor ends it", async () => {
@@ -957,6 +978,36 @@ describe("two chats in the docked panel", () => {
         await act(async () => {
           for (const ws of sockets) ws.emit({ type: "event", event: "chat", payload: { sessionKey: LISBON, runId, state: "final", message: assistantMessage("first answer", 900) } });
         });
+        await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(2));
+        expect(params(sentTo("chat.send", LISBON)[1]).message).toBe("and then");
+      });
+
+      it("a turn that ends while the read is open is not taken up again when that read fails, and the queued message goes", async () => {
+        running = { [LISBON]: false };
+        putSplit(LISBON, "below");
+        mount();
+        await screen.findByText(LISBON_TEXT);
+        await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+        for (const text of ["first question", "and then"]) {
+          const box = paneRoot()!.querySelector("textarea")!;
+          fireEvent.change(box, { target: { value: text } });
+          fireEvent.keyDown(box, { key: "Enter" });
+          await settle();
+        }
+        await waitFor(() => expect(within(paneRoot()!).getByTestId("chat-queued-send")).toBeTruthy());
+        const runId = params(sentTo("chat.send", LISBON)[0]).idempotencyKey;
+        resizeTo(520);
+        await waitFor(() => expect(popups()).toHaveLength(1));
+        reads = "held";
+        resizeTo(height);
+        await waitFor(() => expect(popups()).toHaveLength(2));
+        await waitFor(() => expect(heldReads.length).toBeGreaterThan(0));
+        await act(async () => {
+          for (const ws of sockets) ws.emit({ type: "event", event: "chat", payload: { sessionKey: LISBON, runId, state: "final", message: assistantMessage("first answer", 900) } });
+        });
+        await settle();
+        reads = null;
+        await act(async () => { for (const refuse of heldReads) refuse(); });
         await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(2));
         expect(params(sentTo("chat.send", LISBON)[1]).message).toBe("and then");
       });

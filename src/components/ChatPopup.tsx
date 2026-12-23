@@ -2755,6 +2755,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // Put away with its split or window meanwhile: it comes back without the turn.
     const away = composerHandoffs.get(key)
     if (away) away.turn = null
+    // Nor is it taken up again by a read still open here.
+    if (key === sessionKeyRef.current) handedRunRef.current = null
     if (!busyKeysRef.current.delete(key)) return
     setBusyKeys(new Set(busyKeysRef.current))
     if (key === sessionKeyRef.current) return
