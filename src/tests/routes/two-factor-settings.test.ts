@@ -193,7 +193,11 @@ describe("/setup-api/system/two-factor", () => {
     const { secret } = await (await route.POST(req("POST", { action: "begin", password: "right" }))).json();
     let endSessions!: () => void;
     vi.mocked(bumpSessionGeneration).mockImplementationOnce(() => new Promise((resolve, reject) => {
-      endSessions = () => (ended ? resolve(1) : reject(new Error("config.json is read-only")));
+      endSessions = () => {
+        if (!ended) return reject(new Error("config.json is read-only"));
+        vi.mocked(hasOwnerSession).mockResolvedValue(false); // the turn-off's session is one of those ended
+        resolve(1);
+      };
     }));
     const order: string[] = [];
     const on = route.POST(req("POST", { action: "enable", code: totp(base32Decode(secret), Date.now()) })).finally(() => order.push("on"));
@@ -208,8 +212,34 @@ describe("/setup-api/system/two-factor", () => {
     const answer = await on;
     expect(answer.status).toBe(ended ? 200 : 500);
     expect((await answer.json()).recoveryCodes?.length).toBe(ended ? 10 : undefined);
-    expect((await off).status).toBe(200);
+    // Ended with the others, that session turns nothing off, right code or not.
+    expect((await off).status).toBe(ended ? 403 : 200);
     expect(order).toEqual(["on", "off"]);
+    expect(fs.existsSync(FILE)).toBe(ended);
+  });
+
+  it("a right code sent together with a wrong one does not turn it on past the lock that one caused", async () => {
+    const { secret } = await (await route.POST(req("POST", { action: "begin", password: "right" }))).json();
+    vi.mocked(recordFailure).mockImplementation(async () => {
+      vi.mocked(checkLockout).mockResolvedValue({ locked: true, retryAfterSeconds: 300 });
+      return { locked: true, retryAfterSeconds: 300 };
+    });
+    const [wrong, right] = await Promise.all([
+      route.POST(req("POST", { action: "enable", code: "12345" })),
+      route.POST(req("POST", { action: "enable", code: totp(base32Decode(secret), Date.now()) })),
+    ]);
+    expect([wrong.status, right.status]).toEqual([429, 429]);
+    expect(fs.existsSync(FILE)).toBe(false);
+  });
+
+  it("a phone revoked while its turn-on waits turns nothing on", async () => {
+    const { secret } = await (await route.POST(req("POST", { action: "begin", password: "right" }))).json();
+    // Listed when the request came in, gone by its turn; its cookie still verifies.
+    vi.mocked(hasOwnerSession).mockResolvedValueOnce(true).mockResolvedValue(false);
+    const res = await route.POST(req("POST", { action: "enable", code: totp(base32Decode(secret), Date.now()) }));
+    expect(res.status).toBe(401);
+    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(bumpSessionGeneration).not.toHaveBeenCalled();
     expect(fs.existsSync(FILE)).toBe(false);
   });
 

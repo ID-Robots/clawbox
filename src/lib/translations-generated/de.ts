@@ -3263,7 +3263,7 @@ const table: Record<string, string> = {
   "login.signinUnavailable": "Diese Box kann die Passwörter anderer Benutzer noch nicht prüfen. Bitten Sie den Eigentümer, Einstellungen → System → Benutzer zu öffnen; dort steht die einmalige Reparatur.",
   "login.subtitle": "Geben Sie Ihr Passwort ein, um fortzufahren",
   "login.tooManyAttempts": "Zu viele Fehlversuche. Versuchen Sie es in ein paar Minuten erneut.",
-  "login.twoFactorUnreadable": "Die Zwei-Faktor-Anmeldung ist aktiv, aber ihre Einstellungen können nicht gelesen werden. Daher meldet diese Box niemanden nur mit dem Passwort an. Führen Sie auf der Box selbst (SSH oder lokale Konsole) aus: {command}",
+  "login.twoFactorUnreadable": "Die Zwei-Faktor-Anmeldung ist aktiv, aber ihre Einstellungen können nicht gelesen werden. Daher kann sich der Besitzer der Box nicht nur mit dem Passwort anmelden. Führen Sie auf der Box selbst (SSH oder lokale Konsole) aus: {command}",
   "login.twoFactorWriteFailed": "Die Box konnte den Code nicht speichern. Versuchen Sie es gleich noch einmal.",
   "login.username": "Benutzername",
   "login.usernamePlaceholder": "Benutzername (leer lassen für den Eigentümer)",

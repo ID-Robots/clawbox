@@ -2078,7 +2078,7 @@ export const sv: Record<string, string> = {
   "login.codeHint": "Tvåstegsinloggning är på. Ange den sexsiffriga koden från din autentiseringsapp, eller en av dina återställningskoder.",
   "login.codePlaceholder": "Sexsiffrig kod eller återställningskod",
   "login.incorrectCode": "Fel eller redan använd kod",
-  "login.twoFactorUnreadable": "Tvåstegsinloggning är på, men dess inställningar kan inte läsas, så den här boxen loggar inte in med enbart lösenordet. Kör på själva boxen (SSH eller en lokal konsol): {command}",
+  "login.twoFactorUnreadable": "Tvåstegsinloggning är på, men dess inställningar kan inte läsas, så boxens ägare kan inte logga in med enbart lösenordet. Kör på själva boxen (SSH eller en lokal konsol): {command}",
   "login.twoFactorWriteFailed": "Boxen kunde inte registrera koden. Försök igen om en stund.",
   "tray.signedInAs": "Inloggad som",
   "tray.signedInAsName": "Inloggad som {name}",

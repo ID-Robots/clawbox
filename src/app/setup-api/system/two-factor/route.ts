@@ -134,9 +134,13 @@ export async function POST(request: Request) {
       // The caller's own claims, read while they still verify (before the bump
       // below): the re-issued cookie keeps a paired phone's device and the
       // expiry this session already had. Read in this turn: a session that a
-      // turn-on before it ended does not go on.
-      const claims = await cookieClaims(request);
+      // turn-on before it ended, or a phone revoked since, does not go on.
+      const claims = (await hasOwnerSession(request)) ? await cookieClaims(request) : null;
       if (!claims) return json({ error: "Authentication required" }, 401);
+      // The lockout too: a wrong code sent together with this one may have
+      // caused it since the check above.
+      const lockedSince = await checkReproveLockout(buckets, startedAt);
+      if (lockedSince) return lockedSince;
       const result = await confirmSetup(code);
       if (!result.ok) {
         if (result.code === "unreadable") return unreadableResponse();
@@ -219,7 +223,11 @@ export async function POST(request: Request) {
       await padResponseTime(startedAt);
       return worst > 0 ? lockoutResponse(worst) : json({ error: "Incorrect password", code: "bad_password" }, 401);
     }
-    const { second, retryAfterSeconds } = await oneSessionChange(() => attemptSecondFactor(code, buckets, true));
+    // The session again in this turn: one ended since by a turn-on or a
+    // password change turns nothing off.
+    const attempt = await oneSessionChange(async () => (await ownerOnly(request)) ?? attemptSecondFactor(code, buckets, true));
+    if (attempt instanceof NextResponse) return attempt;
+    const { second, retryAfterSeconds } = attempt;
     if (second === "locked") {
       await padResponseTime(startedAt);
       return lockoutResponse(retryAfterSeconds);

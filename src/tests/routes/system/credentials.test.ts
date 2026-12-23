@@ -338,20 +338,29 @@ describe("POST /setup-api/system/credentials", () => {
       `${session.root}/data/config.json`,
       JSON.stringify({ password_configured: true, setup_complete: true, session_generation: gen, paired_devices: devices }),
     );
-    writeConfig(0, [{ id: PD, username: "clawbox", name: "Android · Chrome", pairedAt: at, lastSeen: at }]);
+    const listed = [{ id: PD, username: "clawbox", name: "Android · Chrome", pairedAt: at, lastSeen: at }];
+    writeConfig(0, listed);
     const actual = await vi.importActual<typeof import("@/lib/auth")>("@/lib/auth");
     const secret = process.env.SESSION_SECRET!;
     const phoneCookie = actual.createSessionCookie(600, secret, 0, { u: "clawbox", pd: PD });
     const { get } = await import("@/lib/config-store");
-    vi.mocked(get).mockResolvedValue(true);
+    // Revoked after the request was admitted: it changes nothing.
+    vi.mocked(get).mockImplementation(async (key: string) => (key === "paired_devices" ? [] : true));
+    const change = () => credentialsPost(jsonRequest({
+      password: "newsecurepassword123",
+      currentPassword: "oldpassword123",
+    }, { Cookie: `clawbox_session=${phoneCookie}` }));
+    const revoked = await change();
+    expect(revoked.status).toBe(401);
+    expect(revoked.headers.get("set-cookie")).toBeNull();
+    expect(startRootStep).not.toHaveBeenCalled();
+
+    vi.mocked(get).mockImplementation(async (key: string) => (key === "paired_devices" ? listed : true));
     const { bumpSessionGeneration, createSessionCookie } = await import("@/lib/auth");
     vi.mocked(createSessionCookie).mockImplementationOnce(actual.createSessionCookie);
     const { forgetPairedDevices } = await import("@/lib/phone-pairing");
 
-    const res = await credentialsPost(jsonRequest({
-      password: "newsecurepassword123",
-      currentPassword: "oldpassword123",
-    }, { Cookie: `clawbox_session=${phoneCookie}` }));
+    const res = await change();
 
     expect(res.status).toBe(200);
     const value = /clawbox_session=([^;]+)/.exec(res.headers.get("set-cookie") ?? "")?.[1] ?? "";
@@ -367,7 +376,7 @@ describe("POST /setup-api/system/credentials", () => {
     // The verifier every route uses: the owner's while the phone is listed, nobody's after Revoke.
     const { sessionIdentity } = await import("@/lib/route-auth");
     const asPhone = () => new Request("http://localhost/any", { headers: { cookie: `clawbox_session=${value}` } });
-    writeConfig(1, [{ id: PD, username: "clawbox", name: "Android · Chrome", pairedAt: at, lastSeen: at }]);
+    writeConfig(1, listed);
     expect(await sessionIdentity(asPhone())).toEqual({ username: "clawbox", isOwner: true });
     writeConfig(1, []);
     expect(await sessionIdentity(asPhone())).toBeNull();

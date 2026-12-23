@@ -3263,7 +3263,7 @@ const table: Record<string, string> = {
   "login.signinUnavailable": "このボックスはまだほかのユーザーのパスワードを確認できません。オーナーに「設定 → システム → ユーザー」を開いてもらってください。一度だけ行う修復方法が表示されます。",
   "login.subtitle": "パスワードを入力して続行",
   "login.tooManyAttempts": "失敗した試行が多すぎます。数分後にもう一度お試しください。",
-  "login.twoFactorUnreadable": "2 段階サインインはオンですが、その設定を読み取れないため、このボックスはパスワードだけではサインインさせません。ボックス本体で (SSH またはローカルコンソール) 次を実行してください: {command}",
+  "login.twoFactorUnreadable": "2 段階サインインはオンですが、その設定を読み取れないため、ボックスの所有者はパスワードだけではサインインできません。ボックス本体で (SSH またはローカルコンソール) 次を実行してください: {command}",
   "login.twoFactorWriteFailed": "ボックスがコードを記録できませんでした。少ししてからもう一度お試しください。",
   "login.username": "ユーザー名",
   "login.usernamePlaceholder": "ユーザー名（オーナーの場合は空欄）",

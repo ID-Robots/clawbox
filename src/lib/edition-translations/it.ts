@@ -2093,7 +2093,7 @@ export const it: Record<string, string> = {
   "login.codeHint": "L’accesso in due passaggi è attivo. Inserisci il codice a 6 cifre dell’app di autenticazione oppure uno dei tuoi codici di recupero.",
   "login.codePlaceholder": "Codice a 6 cifre o codice di recupero",
   "login.incorrectCode": "Codice errato o già usato",
-  "login.twoFactorUnreadable": "L’accesso in due passaggi è attivo, ma le sue impostazioni non si possono leggere, quindi questo dispositivo non consente l’accesso con la sola password. Sul dispositivo stesso (SSH o console locale) esegui: {command}",
+  "login.twoFactorUnreadable": "L’accesso in due passaggi è attivo, ma le sue impostazioni non si possono leggere, quindi il proprietario del dispositivo non può accedere con la sola password. Sul dispositivo stesso (SSH o console locale) esegui: {command}",
   "login.twoFactorWriteFailed": "Il dispositivo non è riuscito a registrare il codice. Riprova tra un momento.",
   "tray.signedInAs": "Accesso effettuato come",
   "tray.signedInAsName": "Accesso effettuato come {name}",

@@ -149,6 +149,20 @@ describe("TwoFactorCard", () => {
     expect(screen.queryByTestId("two-factor-qr")).toBeNull();
   });
 
+  it("shows it on when another tab turned it on meanwhile", async () => {
+    stub({
+      get: [{ body: { enabled: false, unreadable: false } }, { body: { enabled: true, unreadable: false, recoveryLeft: 10 } }],
+      post: [{ body: { code: "already_on" }, status: 409 }],
+    });
+    const { container } = render(<TwoFactorCard />);
+    fireEvent.click(await screen.findByTestId("two-factor-turn-on"));
+    fireEvent.change(container.querySelector("#two-factor-password")!, { target: { value: "right" } });
+    fireEvent.click(screen.getByText("settings.twoFactor.continue"));
+    expect(await screen.findByTestId("two-factor-recovery-left")).toBeTruthy();
+    expect(screen.getByTestId("two-factor-state").textContent).toBe("settings.twoFactor.on");
+    expect(container.querySelector("#two-factor-password")).toBeNull();
+  });
+
   it("turns on: password, QR code and key, one code, then the recovery codes once", async () => {
     const posts = stub({
       get: [{ body: { enabled: false, unreadable: false } }, { body: { enabled: true, unreadable: false, recoveryLeft: 10 } }],

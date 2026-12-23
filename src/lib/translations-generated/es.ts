@@ -3263,7 +3263,7 @@ const table: Record<string, string> = {
   "login.signinUnavailable": "Esta caja todavía no puede comprobar las contraseñas de otros usuarios. Pide al propietario que abra Ajustes → Sistema → Usuarios, donde se muestra la reparación única.",
   "login.subtitle": "Introduzca su contraseña para continuar",
   "login.tooManyAttempts": "Demasiados intentos fallidos. Vuelve a intentarlo en unos minutos.",
-  "login.twoFactorUnreadable": "El inicio de sesión en dos pasos está activado, pero no se puede leer su configuración, así que esta caja no permite entrar solo con la contraseña. En la propia caja (SSH o una consola local), ejecuta: {command}",
+  "login.twoFactorUnreadable": "El inicio de sesión en dos pasos está activado, pero no se puede leer su configuración, así que el propietario de la caja no puede entrar solo con la contraseña. En la propia caja (SSH o una consola local), ejecuta: {command}",
   "login.twoFactorWriteFailed": "La caja no pudo registrar el código. Vuelve a intentarlo en un momento.",
   "login.username": "Nombre de usuario",
   "login.usernamePlaceholder": "Nombre de usuario (vacío para el propietario)",

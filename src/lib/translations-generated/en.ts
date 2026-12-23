@@ -3263,7 +3263,7 @@ const table: Record<string, string> = {
   "login.signinUnavailable": "This box cannot check other users' passwords yet. Ask the owner to open Settings → System → Users, which shows the one-time repair.",
   "login.subtitle": "Enter your password to continue",
   "login.tooManyAttempts": "Too many failed attempts. Try again in a few minutes.",
-  "login.twoFactorUnreadable": "Two-factor sign-in is on, but its settings cannot be read, so this box does not sign in with the password alone. On the box itself (SSH or a local console), run: {command}",
+  "login.twoFactorUnreadable": "Two-factor sign-in is on, but its settings cannot be read, so the box owner cannot sign in with the password alone. On the box itself (SSH or a local console), run: {command}",
   "login.twoFactorWriteFailed": "The box could not record the code. Try again in a moment.",
   "login.username": "Username",
   "login.usernamePlaceholder": "Username (leave empty for the owner)",

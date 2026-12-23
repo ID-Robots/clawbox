@@ -3263,7 +3263,7 @@ const table: Record<string, string> = {
   "login.signinUnavailable": "Den här boxen kan ännu inte kontrollera andra användares lösenord. Be ägaren öppna Inställningar → System → Användare, där engångsreparationen visas.",
   "login.subtitle": "Ange ditt lösenord för att fortsätta",
   "login.tooManyAttempts": "För många misslyckade försök. Försök igen om några minuter.",
-  "login.twoFactorUnreadable": "Tvåstegsinloggning är på, men dess inställningar kan inte läsas, så den här boxen loggar inte in med enbart lösenordet. Kör på själva boxen (SSH eller en lokal konsol): {command}",
+  "login.twoFactorUnreadable": "Tvåstegsinloggning är på, men dess inställningar kan inte läsas, så boxens ägare kan inte logga in med enbart lösenordet. Kör på själva boxen (SSH eller en lokal konsol): {command}",
   "login.twoFactorWriteFailed": "Boxen kunde inte registrera koden. Försök igen om en stund.",
   "login.username": "Användarnamn",
   "login.usernamePlaceholder": "Användarnamn (lämna tomt för ägaren)",

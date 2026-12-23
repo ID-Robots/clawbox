@@ -67,7 +67,7 @@ export const usersEn: Record<string, string> = {
   "login.codeHint": "Two-factor sign-in is on. Enter the 6-digit code from your authenticator app, or one of your recovery codes.",
   "login.codePlaceholder": "6-digit code or recovery code",
   "login.incorrectCode": "Incorrect or already used code",
-  "login.twoFactorUnreadable": "Two-factor sign-in is on, but its settings cannot be read, so this box does not sign in with the password alone. On the box itself (SSH or a local console), run: {command}",
+  "login.twoFactorUnreadable": "Two-factor sign-in is on, but its settings cannot be read, so the box owner cannot sign in with the password alone. On the box itself (SSH or a local console), run: {command}",
   "login.twoFactorWriteFailed": "The box could not record the code. Try again in a moment.",
   "tray.signedInAs": "Signed in as",
   "tray.signedInAsName": "Signed in as {name}",

@@ -3263,7 +3263,7 @@ const table: Record<string, string> = {
   "login.signinUnavailable": "这台设备暂时无法检查其他用户的密码。请让所有者打开“设置 → 系统 → 用户”，那里显示了一次性修复方法。",
   "login.subtitle": "请输入密码以继续",
   "login.tooManyAttempts": "失败次数过多，请几分钟后再试。",
-  "login.twoFactorUnreadable": "两步登录已开启，但无法读取其设置，因此这台设备不允许仅凭密码登录。请在设备本机（SSH 或本地控制台）上运行：{command}",
+  "login.twoFactorUnreadable": "两步登录已开启，但无法读取其设置，因此设备所有者无法仅凭密码登录。请在设备本机（SSH 或本地控制台）上运行：{command}",
   "login.twoFactorWriteFailed": "设备无法记录该验证码。请稍后重试。",
   "login.username": "用户名",
   "login.usernamePlaceholder": "用户名（所有者请留空）",

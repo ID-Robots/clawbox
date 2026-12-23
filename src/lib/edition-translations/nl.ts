@@ -2082,7 +2082,7 @@ export const nl: Record<string, string> = {
   "login.codeHint": "Inloggen in twee stappen staat aan. Voer de 6-cijferige code uit je authenticator-app in, of een van je herstelcodes.",
   "login.codePlaceholder": "6-cijferige code of herstelcode",
   "login.incorrectCode": "Onjuiste of al gebruikte code",
-  "login.twoFactorUnreadable": "Inloggen in twee stappen staat aan, maar de instellingen ervan zijn niet leesbaar, dus deze box laat niemand inloggen met alleen het wachtwoord. Voer op de box zelf (SSH of een lokale console) uit: {command}",
+  "login.twoFactorUnreadable": "Inloggen in twee stappen staat aan, maar de instellingen ervan zijn niet leesbaar, dus de eigenaar van de box kan niet inloggen met alleen het wachtwoord. Voer op de box zelf (SSH of een lokale console) uit: {command}",
   "login.twoFactorWriteFailed": "De box kon de code niet vastleggen. Probeer het zo meteen opnieuw.",
   "tray.signedInAs": "Aangemeld als",
   "tray.signedInAsName": "Aangemeld als {name}",

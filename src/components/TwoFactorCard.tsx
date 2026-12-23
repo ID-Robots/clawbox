@@ -94,6 +94,11 @@ export default function TwoFactorCard() {
       });
       const data = (await r.json().catch(() => ({}))) as Record<string, unknown>;
       if (!r.ok) setMessage(errorKey(r.status, data));
+      // Turned on from another tab: this card's state is old, so it is read again.
+      if (data.code === "already_on") {
+        reset();
+        setReads((n) => n + 1);
+      }
       return { ok: r.ok, data };
     } catch {
       setMessage({ type: "error", key: "settings.twoFactor.failed" });

@@ -2082,7 +2082,7 @@ export const fr: Record<string, string> = {
   "login.codeHint": "La connexion à deux facteurs est activée. Saisissez le code à 6 chiffres de votre application d’authentification, ou l’un de vos codes de récupération.",
   "login.codePlaceholder": "Code à 6 chiffres ou code de récupération",
   "login.incorrectCode": "Code incorrect ou déjà utilisé",
-  "login.twoFactorUnreadable": "La connexion à deux facteurs est activée, mais ses réglages sont illisibles : cette box ne connecte donc personne avec le mot de passe seul. Sur la box elle-même (SSH ou console locale), exécutez : {command}",
+  "login.twoFactorUnreadable": "La connexion à deux facteurs est activée, mais ses réglages sont illisibles : le propriétaire de la box ne peut donc pas se connecter avec le mot de passe seul. Sur la box elle-même (SSH ou console locale), exécutez : {command}",
   "login.twoFactorWriteFailed": "La box n’a pas pu enregistrer le code. Réessayez dans un instant.",
   "tray.signedInAs": "Connecté en tant que",
   "tray.signedInAsName": "Connecté en tant que {name}",

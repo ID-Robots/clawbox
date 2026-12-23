@@ -2081,7 +2081,7 @@ export const de: Record<string, string> = {
   "login.codeHint": "Die Zwei-Faktor-Anmeldung ist aktiv. Geben Sie den 6-stelligen Code aus Ihrer Authenticator-App oder einen Ihrer Wiederherstellungscodes ein.",
   "login.codePlaceholder": "6-stelliger Code oder Wiederherstellungscode",
   "login.incorrectCode": "Falscher oder bereits verwendeter Code",
-  "login.twoFactorUnreadable": "Die Zwei-Faktor-Anmeldung ist aktiv, aber ihre Einstellungen können nicht gelesen werden. Daher meldet diese Box niemanden nur mit dem Passwort an. Führen Sie auf der Box selbst (SSH oder lokale Konsole) aus: {command}",
+  "login.twoFactorUnreadable": "Die Zwei-Faktor-Anmeldung ist aktiv, aber ihre Einstellungen können nicht gelesen werden. Daher kann sich der Besitzer der Box nicht nur mit dem Passwort anmelden. Führen Sie auf der Box selbst (SSH oder lokale Konsole) aus: {command}",
   "login.twoFactorWriteFailed": "Die Box konnte den Code nicht speichern. Versuchen Sie es gleich noch einmal.",
   "tray.signedInAs": "Angemeldet als",
   "tray.signedInAsName": "Angemeldet als {name}",

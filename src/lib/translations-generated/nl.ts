@@ -3263,7 +3263,7 @@ const table: Record<string, string> = {
   "login.signinUnavailable": "Deze box kan de wachtwoorden van andere gebruikers nog niet controleren. Vraag de eigenaar om Instellingen → Systeem → Gebruikers te openen; daar staat de eenmalige reparatie.",
   "login.subtitle": "Voer je wachtwoord in om door te gaan",
   "login.tooManyAttempts": "Te veel mislukte pogingen. Probeer het over een paar minuten opnieuw.",
-  "login.twoFactorUnreadable": "Inloggen in twee stappen staat aan, maar de instellingen ervan zijn niet leesbaar, dus deze box laat niemand inloggen met alleen het wachtwoord. Voer op de box zelf (SSH of een lokale console) uit: {command}",
+  "login.twoFactorUnreadable": "Inloggen in twee stappen staat aan, maar de instellingen ervan zijn niet leesbaar, dus de eigenaar van de box kan niet inloggen met alleen het wachtwoord. Voer op de box zelf (SSH of een lokale console) uit: {command}",
   "login.twoFactorWriteFailed": "De box kon de code niet vastleggen. Probeer het zo meteen opnieuw.",
   "login.username": "Gebruikersnaam",
   "login.usernamePlaceholder": "Gebruikersnaam (leeg laten voor de eigenaar)",

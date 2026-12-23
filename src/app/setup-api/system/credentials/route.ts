@@ -10,7 +10,7 @@ import { getSystemUsername, verifyPassword, isSafePasswordChars, bumpSessionGene
 import { checkRateLimit, clientIp, resetRateLimit } from "@/lib/rate-limit";
 import { hasOwnerPassword } from "@/lib/system-password";
 import { requireSession, sessionRequiredResponse } from "@/lib/route-auth";
-import { cookieClaims } from "@/lib/owner-session";
+import { cookieClaims, hasOwnerSession } from "@/lib/owner-session";
 import { clearPairingTokens, forgetPairedDevices } from "@/lib/phone-pairing";
 import { pairedCookieSeconds } from "@/lib/session-identity";
 import { startRootStep } from "@/lib/root-step-runner";
@@ -174,9 +174,9 @@ export async function POST(request: Request) {
 
     return await oneSessionChange(async () => {
       // Checked again in this turn: turning on two-factor sign-in from another
-      // browser may have ended this session since. It changes nothing then, and
-      // gets no new cookie to go on with.
-      if (callerClaims && !(await cookieClaims(request))) return sessionRequiredResponse();
+      // browser may have ended this session since, or this phone was revoked.
+      // It changes nothing then, and gets no new cookie to go on with.
+      if (callerClaims && !(await hasOwnerSession(request))) return sessionRequiredResponse();
 
       // Every unspent phone-pairing code ends BEFORE the OS password changes
       // (TASK-3703): a code made under the old password must not sign a phone in

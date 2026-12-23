@@ -3263,7 +3263,7 @@ const table: Record<string, string> = {
   "login.signinUnavailable": "Questo dispositivo non può ancora verificare le password degli altri utenti. Chiedi al proprietario di aprire Impostazioni → Sistema → Utenti, dove trova la riparazione da fare una volta sola.",
   "login.subtitle": "Inserisci la password per continuare",
   "login.tooManyAttempts": "Troppi tentativi non riusciti. Riprova tra qualche minuto.",
-  "login.twoFactorUnreadable": "L’accesso in due passaggi è attivo, ma le sue impostazioni non si possono leggere, quindi questo dispositivo non consente l’accesso con la sola password. Sul dispositivo stesso (SSH o console locale) esegui: {command}",
+  "login.twoFactorUnreadable": "L’accesso in due passaggi è attivo, ma le sue impostazioni non si possono leggere, quindi il proprietario del dispositivo non può accedere con la sola password. Sul dispositivo stesso (SSH o console locale) esegui: {command}",
   "login.twoFactorWriteFailed": "Il dispositivo non è riuscito a registrare il codice. Riprova tra un momento.",
   "login.username": "Nome utente",
   "login.usernamePlaceholder": "Nome utente (vuoto per il proprietario)",
