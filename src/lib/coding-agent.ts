@@ -10301,7 +10301,11 @@ function noteAnthropicLimitSignal(run: CodingRun, state: LiveRun, event: StreamE
 }
 
 function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
-  if (typeof event.session_id === "string" && event.session_id && !run.sessionId) run.sessionId = event.session_id;
+  if (typeof event.session_id === "string" && event.session_id && !run.sessionId) {
+    run.sessionId = event.session_id;
+    // It really started: what waited on work it carries on closes now (laterRunCarriedOn).
+    void closeStaleDecisions();
+  }
 
   // ANY event is a sign of life, whatever it is.
   run.lastActivityAt = Date.now();
@@ -10734,7 +10738,10 @@ function handleCodexEvent(run: CodingRun, state: LiveRun, event: unknown): void 
   for (const action of codexEventActions(event)) {
     switch (action.kind) {
       case "session":
-        if (!run.sessionId) run.sessionId = action.id;
+        if (!run.sessionId) {
+          run.sessionId = action.id;
+          void closeStaleDecisions();
+        }
         if (!state.sawInit) {
           // Codex does not name the model on the stream; the run asked for it
           // by name (`-m`), so the record says the model it asked for.
@@ -13232,12 +13239,16 @@ function runInMotion(run: CodingRun): boolean {
     || runsInFinishSteps.has(run.id) || capAnswerLaunching.has(run.id);
 }
 
-/** A later run that took this run's work on: it resumed it, or forked from its branch. A checker or a review pass of it does not. */
+/**
+ * A later run that took this run's work on: it resumed it, or forked from its
+ * branch. A checker or a review pass of it does not, nor one that waits in the
+ * queue or never started (no session yet).
+ */
 function laterRunCarriedOn(run: CodingRun, entry: DecisionEntry): boolean {
   const branches = [run.worktree?.branch, run.pr?.branch].filter((b): b is string => typeof b === "string" && b !== "");
   return loadRuns().some((r) => r.id !== run.id
     && r.startedAt >= entry.createdAt
-    && !r.acceptanceOf && !r.reviewOf
+    && !r.acceptanceOf && !r.reviewOf && !!r.sessionId
     && r.status !== "failed" && r.status !== "stopped"
     && (r.resumedFrom === run.id || (!!r.worktree?.base && branches.includes(r.worktree.base))));
 }
@@ -13253,6 +13264,8 @@ function decisionIsGone(entry: DecisionEntry): boolean {
   const run = decisionRun(entry.runId);
   if (run === undefined) return false;
   if (run === null) return true;
+  // Kept only among the older runs: these two effects act on the live list alone.
+  if ((entry.effect === "reviewLoop" || entry.effect === "resumeRun") && loadRuns().length > 0 && !loadRuns().some((r) => r.id === run.id)) return true;
   if (runInMotion(run)) return false;
   if (laterRunCarriedOn(run, entry)) return true;
   const folderGone = !run.multiFolder && !fs.existsSync(run.directory) && (!run.worktree || run.worktree.branchRemoved === true);
@@ -13297,7 +13310,9 @@ let decisionSweepTimer: ReturnType<typeof setInterval> | null = null;
  */
 export async function checkDecisionPullRequests(): Promise<void> {
   let reads = 0;
-  for (const entry of listDecisions({ status: "open", limit: 1_000 })) {
+  // The longest unread first, so every one gets its turn however many wait.
+  const lookedAt = (e: DecisionEntry) => decisionPrLooks.get(e.teamId ?? e.runId ?? "") ?? 0;
+  for (const entry of listDecisions({ status: "open", limit: 1_000 }).sort((a, b) => lookedAt(a) - lookedAt(b))) {
     if (reads >= DECISION_PR_READS) return;
     // A run's entry about its pull request, or a team's.
     const teamPr = entry.teamId !== null && ["teamPrGreen", "teamPrLeftOpen", "teamCiRoundsOut"].includes(entry.reason);
@@ -17984,7 +17999,6 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     persist(true);
     // The record is what the lists show from here: the announcement steps aside.
     endCodingStart(run.id);
-    void closeStaleDecisions();
     console.error(`[coding-agent] ${run.id} started by ${run.source} in ${run.directory}${waited >= 0 ? " from the queue" : ""}`);
     startProjectIcon(run);
     try {

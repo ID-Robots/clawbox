@@ -1048,6 +1048,69 @@ describe("a run that gives up, and what then", () => {
       expect(entryOf(forked.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
     });
 
+    it("1c: a follow-up run closes the entry only once it really started: a launch that fails, at once or after the spawn returned, leaves it open", async () => {
+      const { run, entry } = await cappedRun();
+      const followUp = () => lib.startRun({ task: "carry it on", resumeRunId: run.id, source: "owner" });
+      spawnFault.once = true;
+      await followUp().catch(() => null);
+      expect(entryOf(entry.id).status).toBe("open");
+      childStartFault.once = true;
+      const unstarted = await followUp();
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id).status).toBe("open");
+      await vi.waitFor(() => expect(lib.getRun(unstarted.id)?.status).toBe("failed"), { timeout: 10_000 });
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id).status).toBe("open");
+      // One that starts carries the work on: closed by its own first word, nobody reading the list.
+      await followUp();
+      await vi.waitFor(() => expect(entryOf(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" }), { timeout: 10_000 });
+    });
+
+    it("1a: a run kept only among the older runs cannot be given one more round, so its entry closes; its question, which can still be answered, does not", async () => {
+      const { run, entry } = await cappedRun();
+      const asked = store.openDecision(state.runQuestionDecision({ runId: run.id, projectId: null, text: "Which branch?" }))!;
+      const history = await import("@/lib/coding-run-history");
+      await editRuns((runs) => {
+        const at = runs.findIndex((r) => r.id === run.id);
+        const [leaving] = runs.splice(at, 1);
+        expect(history.writeOlderRun(leaving as unknown as Parameters<typeof history.writeOlderRun>[0])).toBe(true);
+        runs.push({ ...leaving, id: "run-other00001" });
+      });
+      expect(await lib.answerFixCapDecision(run.id)).toMatchObject({ ok: false });
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+      expect(entryOf(asked.id).status).toBe("open");
+    });
+
+    it("an answer a restart cut off (no outcome, a day old) does not keep its run's other entries open for good", async () => {
+      const { run, entry } = await cappedRun();
+      const asked = store.openDecision(state.runQuestionDecision({ runId: run.id, projectId: null, text: "Which branch?" }))!;
+      const file = path.join(root, "data", "coding-decisions.json");
+      const list = JSON.parse(fs.readFileSync(file, "utf-8")) as Array<Record<string, unknown>>;
+      const at = Date.now() - 25 * 60 * 60_000;
+      Object.assign(list.find((e) => e.id === entry.id)!, { status: "closed", closedReason: "answered", closedAt: at, answer: { choiceId: "anotherRound", text: null, by: "owner", via: "app", name: null, at }, outcome: null });
+      fs.writeFileSync(file, JSON.stringify(list));
+      await editRuns((runs) => { Object.assign(runs.find((r) => r.id === run.id)!, { status: "failed", resumable: false, sessionId: null }); });
+      await lib.closeStaleDecisions();
+      expect(entryOf(asked.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    });
+
+    it("1b: the slow check reaches every waiting pull request in turn, however many wait", async () => {
+      const { run } = await cappedRun();
+      const pr = { phase: "blocked", url: "https://example.test/pull/7", branch: "clawbox/x", base: "beta", checks: { total: 0, passed: 0, failed: 0, pending: 0 }, detail: null, startedAt: Date.now(), endedAt: Date.now(), reviewOk: true, foundBy: null };
+      const ids = Array.from({ length: 12 }, (_, i) => `run-many${String(i).padStart(6, "0")}`);
+      await editRuns((runs) => { const origin = runs.find((r) => r.id === run.id)!; ids.forEach((id, i) => runs.push({ ...origin, id, pr: { ...pr, number: 100 + i } })); });
+      ids.forEach((id) => store.openDecision(state.fixRoundsOutDecision({ runId: id, projectId: null, rounds: 2, max: 2 })));
+      github.readPullRequest.mockResolvedValue({ error: "not reachable" });
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now");
+      try {
+        for (let sweep = 0; sweep < 5; sweep++) { clock.mockReturnValue(now + sweep * 10 * 60_000 + sweep); await lib.checkDecisionPullRequests(); }
+      } finally { clock.mockRestore(); }
+      const asked = new Set(github.readPullRequest.mock.calls.map((c) => c[1]));
+      expect(asked.size).toBe(12);
+    });
+
     it("unknown stays open: an unreadable runs file says nothing about a run", async () => {
       const { entry } = await cappedRun();
       await lib._resetCodingAgentStateForTests();
