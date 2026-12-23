@@ -2275,12 +2275,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // again. Set once: a later read of the list (the menu, a change) does not move
   // an open tab to the new install, only asking for the role's chat does.
   const tabInstallsRef = useRef<Map<string, number>>(new Map())
-  // The newest read a role's chat was asked for with, by tab key: its answer is what the tab is bound to.
-  const roleAsksRef = useRef<Map<string, Promise<unknown>>>(new Map())
+  // The read a role's chat was asked for with, by tab key, until it answers: that
+  // answer is what the tab is bound to, and what its reset, Stop and close wait for.
+  const roleAsksRef = useRef<Map<string, Promise<ReadonlyMap<string, number> | null>>>(new Map())
   const bindRoleTabs = useCallback(() => {
     for (const tab of tabsRef.current) {
       const install = tab.agent ? roleInstallsRef.current.get(tab.agent) : undefined
-      if (install !== undefined && !tabInstallsRef.current.has(tab.key)) tabInstallsRef.current.set(tab.key, install)
+      if (install !== undefined && !tabInstallsRef.current.has(tab.key) && !roleAsksRef.current.has(tab.key)) tabInstallsRef.current.set(tab.key, install)
     }
   }, [])
   // Reads overlap (mount, the change event, a role chat, the menu): only the newest one's answer is kept.
@@ -2723,12 +2724,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const roleTabIdentity = useCallback((key: string) => {
     // A Hermes key names no agent: a role's tab carries its own (TASK-3711).
     const agent = tabsRef.current.find(tb => tb.key === key)?.agent
-    const install = agent ? tabInstallsRef.current.get(key) ?? roleInstallsRef.current.get(agent) : undefined
+    const pending = roleAsksRef.current.get(key)
+    const install = agent && !pending ? tabInstallsRef.current.get(key) ?? roleInstallsRef.current.get(agent) : undefined
     return {
       ...(agent ? { agent } : {}),
       ...(install !== undefined ? { install } : {}),
       ...(agent && install === undefined
-        ? { readInstall: async () => (await loadRoles() ?? roleInstallsRef.current).get(agent) }
+        ? { readInstall: async () => (pending ? await pending : await loadRoles() ?? roleInstallsRef.current)?.get(agent) }
         : {}),
     }
   }, [loadRoles])
@@ -4817,8 +4819,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     const boundKey = key
     roleAsksRef.current.set(boundKey, asked)
     void asked.then(installs => {
+      if (roleAsksRef.current.get(boundKey) !== asked) return
+      roleAsksRef.current.delete(boundKey)
       const install = installs?.get(agentId)
-      if (install !== undefined && roleAsksRef.current.get(boundKey) === asked) tabInstallsRef.current.set(boundKey, install)
+      if (install !== undefined) tabInstallsRef.current.set(boundKey, install)
     })
     const firstTask = detail.firstTask
     if (sessionKeyRef.current === key) {
@@ -4879,6 +4883,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // The menu beside the + : a chat with each installed role. Closed by a pick,
   // a press outside it, or Escape (which hands focus back to its button).
   const [roleMenuOpen, setRoleMenuOpen] = useState(false)
+  // Its last role left while it was open: closed with it, or its Escape listener would stay.
+  if (roleMenuOpen && !chatRoles?.length) setRoleMenuOpen(false)
   const roleMenuRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     if (!roleMenuOpen) return

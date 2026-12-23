@@ -764,7 +764,8 @@ export class HermesAdapter implements HarnessAdapter {
     const running = this.inFlight.get(key);
     running?.controller.abort();
     if (!ctx.agent) void this.stopOnBox(key, running?.turnId, "");
-    else void this.roleQuery(ctx).then((role) => this.stopOnBox(key, running?.turnId, role));
+    // An install read only now may answer late, with a newer turn of this tab running: this one alone is stopped.
+    else void this.roleQuery(ctx).then((role) => this.stopOnBox(key, running?.turnId, ctx.install === undefined && running?.turnId ? `${role}&only=1` : role));
   }
 
   /**

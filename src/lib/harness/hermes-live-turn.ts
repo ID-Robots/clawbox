@@ -300,14 +300,16 @@ export function hasLiveTurn(sessionKey: string, turnId?: string): boolean {
  * shared process called with no session id, so when the assistant starts a
  * coding run, the turn running in a ClawBox chat at that moment is the best
  * evidence of which chat asked (src/lib/coding-agent-notify.ts). A turn the
- * owner has stopped is not running, as in {@link hasLiveTurn}.
+ * owner has stopped is not running, as in {@link hasLiveTurn}. `turnId` and
+ * `startedAt` are the newest one's, the turn {@link liveTurnActivity} describes.
  */
-export function liveTurnKeys(): Array<{ sessionKey: string; startedAt: number }> {
-  const out: Array<{ sessionKey: string; startedAt: number }> = [];
+export function liveTurnKeys(): Array<{ sessionKey: string; startedAt: number; turnId: string }> {
+  const out: Array<{ sessionKey: string; startedAt: number; turnId: string }> = [];
   for (const [sessionKey, turns] of registry()) {
     const running = turns.filter((turn) => !turn.ended && !turn.controller.signal.aborted);
     if (running.length === 0) continue;
-    out.push({ sessionKey, startedAt: Math.max(...running.map((turn) => turn.startedAt)) });
+    const newest = running.reduce((best, turn) => (turn.startedAt >= best.startedAt ? turn : best));
+    out.push({ sessionKey, startedAt: newest.startedAt, turnId: newest.id });
   }
   return out.sort((a, b) => b.startedAt - a.startedAt);
 }
@@ -358,15 +360,16 @@ export function holdEarlyStop(sessionKey: string, turnId: string, now: number = 
  *
  * `turnId` names the turn the page that pressed Stop had sent. When no turn by
  * that id has reached the registry yet, the Stop is held for it instead of
- * being lost (see {@link EARLY_STOP_RETENTION_MS}).
+ * being lost (see {@link EARLY_STOP_RETENTION_MS}). With `onlyNamed` that turn
+ * alone is stopped: the caller may end no other turn under this key.
  */
 export async function stopLiveTurns(
   sessionKey: string,
-  opts: { turnId?: string; waitMs?: number; now?: number } = {},
+  opts: { turnId?: string; onlyNamed?: boolean; waitMs?: number; now?: number } = {},
 ): Promise<number> {
   const turns = registry().get(sessionKey) ?? [];
   if (opts.turnId) holdEarlyStop(sessionKey, opts.turnId, opts.now);
-  const running = turns.filter((turn) => !turn.ended);
+  const running = turns.filter((turn) => !turn.ended && (!opts.onlyNamed || turn.id === opts.turnId));
   if (!running.length) return 0;
   const waitMs = opts.waitMs ?? STOP_SETTLE_TIMEOUT_MS;
   for (const turn of running) turn.controller.abort();

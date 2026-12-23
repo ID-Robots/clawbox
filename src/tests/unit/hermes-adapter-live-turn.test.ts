@@ -219,6 +219,23 @@ describe("stopping a turn", () => {
     expect(calls.filter(isStop).map((c) => c.url)).toEqual(["/setup-api/hermes/chat?sessionKey=desktop-abc123def456&agent=clawbox-role-research&install=1766"]);
   });
 
+  it("a Stop whose install is read late names its own turn alone, so a newer one of the tab goes on", async () => {
+    let answer = (_install: number) => {};
+    const { adapter, calls, setKey } = makeAdapter((call, init) => (isStop(call) ? json({ stopped: 1 }) : held(init)), {
+      agent: "clawbox-role-research",
+      readInstall: () => new Promise<number>((resolve) => { answer = resolve; }),
+    });
+    setKey("desktop-abc123def456");
+    const turn = adapter.sendTurn({ text: "Write me a story", attachments: [], idempotencyKey: "turn-r1" }).catch((e) => e);
+    await vi.waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    await adapter.abortTurn();
+    await turn;
+    expect(calls.some(isStop)).toBe(false);
+    answer(1766);
+    await vi.waitFor(() => expect(calls.some(isStop)).toBe(true));
+    expect(calls.filter(isStop).map((c) => c.url)).toEqual(["/setup-api/hermes/chat?sessionKey=desktop-abc123def456&turnId=turn-r1&agent=clawbox-role-research&install=1766&only=1"]);
+  });
+
   it("a typed reset sent before the roles listing came back reads it first; a known install is kept, and an ordinary turn reads nothing", async () => {
     const readInstall = vi.fn(async () => 1766);
     const posted = async (text: string, install?: number) => {

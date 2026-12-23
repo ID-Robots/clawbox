@@ -57,6 +57,7 @@ import {
 import { FRESH_SESSION_NOTICE, isSlashCommandMessage, typedResetCommand } from "@/lib/chat-slash-commands";
 import { runHermesSlashCommand, withSessionModelNote } from "@/lib/hermes-slash-exec";
 import { hermesSessionFor, noteHermesSession, transcriptKeyFor } from "@/lib/chat-scope-server";
+import { processStore } from "@/lib/process-store";
 import { chatKeyUser } from "@/lib/chat-scope";
 import { isMediaOwnedBy, recordMediaOwner } from "@/lib/chat-media-owners";
 import { orgMemberStrictOf, readOrgMode } from "@/lib/org-mode-server";
@@ -1285,13 +1286,14 @@ async function listenerSession(request: Request): Promise<LiveTurnListenerOption
   return { stillSignedIn: async () => (await personSession(request)) !== null };
 }
 
-// DELETE /setup-api/hermes/chat?sessionKey=…[&turnId=…] → { stopped }
+// DELETE /setup-api/hermes/chat?sessionKey=…[&turnId=…[&only=1]] → { stopped }
 //
 // The owner's Stop. The ONLY thing that ends a running turn early: a request
 // going away (a reload, a closed window) no longer does. Answers once the
 // stopped turn has written down what was streamed and the "Stopped." marker,
 // within `STOP_SETTLE_TIMEOUT_MS`, so a caller that deletes the conversation
-// next cannot have that write land after it.
+// next cannot have that write land after it. Every turn under the key is
+// stopped; with `only=1` (Live activity, whose row shows one turn) the named one.
 export async function DELETE(request: Request) {
   if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "This can only be done from this ClawBox's own pages.", code: "cross_origin" }, { status: 403 });
@@ -1310,7 +1312,8 @@ export async function DELETE(request: Request) {
   // tab may still send to the replacement, and has to be able to stop it.
   // The install is held while the turns settle, as a reset holds it.
   let release = () => {};
-  // Said with a Stop that was taken: the chat under this key is a newer install's, not this tab's.
+  // Said with a Stop that was taken: the chat under this key is a newer install's,
+  // not this tab's, so the turn it names is the only one it may stop.
   let roleChanged = false;
   const agent = params.get("agent");
   if (agent) {
@@ -1325,17 +1328,24 @@ export async function DELETE(request: Request) {
     roleChanged = namedInstall(params.get("install")) !== admitted.install;
   }
   try {
-    const stopped = await stopLiveTurns(which.key, { turnId });
+    const stopped = await stopLiveTurns(which.key, { turnId, onlyNamed: roleChanged || params.get("only") === "1" });
     return NextResponse.json({ stopped, ...(roleChanged ? { roleChanged } : {}) });
   } finally {
     release();
   }
 }
 
-/** When a Hermes session began, from its id (`YYYYMMDD_HHMMSS_…`, the box's local time); NaN for another shape. */
-function sessionBeganAt(sessionId: string): number {
-  const [, y, mo, d, h, mi, s] = (/^(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)_/.exec(sessionId) ?? []).map(Number);
-  return new Date(y, mo - 1, d, h, mi, s).getTime();
+/**
+ * The role install each session a slash command answered on belongs to, newest
+ * last (TASK-3711): one a command alone opened is in no store to be found in.
+ * In memory: after a restart such a session starts anew.
+ */
+const roleSessionInstalls = processStore("hermes-chat.role-sessions", () => new Map<string, number>());
+
+function noteRoleSession(sessionId: string, install: number): void {
+  roleSessionInstalls.delete(sessionId);
+  roleSessionInstalls.set(sessionId, install);
+  if (roleSessionInstalls.size > 500) roleSessionInstalls.delete(roleSessionInstalls.keys().next().value!);
 }
 
 /** The install a role tab's request names (`install`, a number in the body, text in a query), or null. */
@@ -1552,9 +1562,9 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
   let rawSessionId = hermesSessionFor(which.principal, requestedSessionId);
   // Nor one a role's removed install left in its tab and transcript: the
   // profile installed since never held it, and Hermes would refuse the turn. One
-  // begun since is this install's, also while it is not stored: a slash command
-  // alone opens a session Hermes keeps in memory, with what it set there.
-  if (role && rawSessionId && sessionBeganAt(rawSessionId) < roleInstall && (await withHermesStateHome(role.home, () => hermesSessionStored(rawSessionId))) === false) {
+  // noted under this install is its own, also while it is not stored: a slash
+  // command alone opens a session Hermes keeps in memory, with what it set there.
+  if (role && rawSessionId && roleSessionInstalls.get(rawSessionId) !== roleInstall && (await withHermesStateHome(role.home, () => hermesSessionStored(rawSessionId))) === false) {
     rawSessionId = "";
   }
 
@@ -1975,6 +1985,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
         // would be the same false success one reload later.
         const text = withSessionModelNote(ran, rawModel);
         noteHermesSession(ran.sessionId, sessionKey);
+        if (role && ran.sessionId) noteRoleSession(ran.sessionId, roleInstall);
         await appendTranscript(
           { role: "assistant", text, timestamp: Date.now(), ...(ran.sessionId ? { sessionId: ran.sessionId } : {}) },
           sessionKey,

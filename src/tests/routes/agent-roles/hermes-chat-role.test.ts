@@ -190,16 +190,23 @@ describe("an owner turn with agent=clawbox-role-<id>", () => {
     expect(openTurnMock.mock.calls[1][0].sessionId).toBe("20261220_090000_0dd0dd");
   });
 
-  it("resumes a session begun since the install although it is not stored yet: one a slash command alone opened", async () => {
+  it("resumes the unstored session a slash command alone opened on this install, and not on the next one, whatever time its id says", async () => {
     installResearch();
-    recorded.install = new Date(2026, 11, 21, 9, 59).getTime();
+    // The box's clock was set back since: by its start time the session is newer than both installs.
+    const sessionId = "20991221_100000_abcdef";
+    slashMock.mockResolvedValueOnce({ output: "Reasoning: high", sessionId, sessionModel: "", sessionProvider: "" });
+    const turn = (message: string, resumed?: string) => POST(post({ message, agent: "clawbox-role-research", sessionKey: "clawbox-role-research", sessionId: resumed }));
+    await turn("/reasoning high");
     vi.mocked(hermesSessionStored).mockResolvedValue(false);
     try {
-      await POST(post({ message: "And a fourth?", agent: "clawbox-role-research", sessionKey: "clawbox-role-research", sessionId: "20261221_100000_abcdef" }));
+      await turn("And a fourth?", sessionId);
+      expect(openTurnMock.mock.calls[0][0].sessionId).toBe(sessionId);
+      recorded.install += 1;
+      await turn("And a fifth?", sessionId);
+      expect(openTurnMock.mock.calls[1][0].sessionId || "").toBe("");
     } finally {
       vi.mocked(hermesSessionStored).mockResolvedValue(true);
     }
-    expect(openTurnMock.mock.calls[0][0].sessionId).toBe("20261221_100000_abcdef");
   });
 
   it("runs a slash command on the role's profile", async () => {
@@ -596,6 +603,25 @@ describe("a role tab's typed reset and Stop name the install the tab was opened 
       expect(running.signal().aborted).toBe(true);
       await running.res.text();
       expect(held()).toBe(false);
+    });
+
+    it.each([
+      ["from a tab opened on an older install", `&agent=${AGENT}&install=${OLD}`],
+      ["of Live activity, which shows one turn", "&only=1"],
+    ])("that names a turn, %s, stops that turn and no other under the key", async (_who, query) => {
+      installResearch();
+      reinstalled();
+      const other = await runningTurn(NEW);
+      const otherSignal = other.signal();
+      const turnId = "0b8e1f5e-7f0b-4b3c-8a51-3a5f7f7e9d10";
+      const mine = await runningTurn(OLD, turnId);
+      expect(await (await stop(`&turnId=${turnId}${query}`)).json()).toMatchObject({ stopped: 1 });
+      expect(mine.signal().aborted).toBe(true);
+      expect(otherSignal.aborted).toBe(false);
+      // The chat's own Stop still stops whatever runs under its key.
+      expect(await (await stop(`&turnId=${turnId}&agent=${AGENT}&install=${NEW}`)).json()).toEqual({ stopped: 1 });
+      expect(otherSignal.aborted).toBe(true);
+      await Promise.all([mine.res.text(), other.res.text()]);
     });
 
     it("from an older tab that arrives before that tab's own new turn stops that turn when it comes, and no other", async () => {

@@ -272,6 +272,21 @@ describe("a role chat on OpenClaw", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("Escape is the chat's again when the last role left while its menu was open", async () => {
+    const onClose = vi.fn();
+    await mountGatewayChat(onClose);
+    const toggle = await screen.findByTestId("chat-new-tab-roles");
+    await waitFor(() => expect(toggle).not.toBeDisabled());
+    fireEvent.click(toggle);
+    await screen.findByTestId("chat-role-research");
+    await settle(50);
+    roleInstalled = false;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await waitFor(() => expect(screen.queryByTestId("chat-new-tab-roles")).toBeNull());
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("with the role menu open, Escape in a pinned chat window is that window's", async () => {
     const onClose = vi.fn();
     const pinnedClose = vi.fn();
@@ -461,6 +476,56 @@ describe("a role chat on Hermes", () => {
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
     await waitFor(() => expect(box.chatPosts).toHaveLength(1));
     expect(box.chatPosts[0]).toMatchObject({ message: "/reset", install: 1_700_000_900_000 });
+  });
+
+  it.each([
+    ["a reset", "answers", 1_700_000_000_000],
+    ["a close", "answers", 1_700_000_000_000],
+    ["a close", "fails", null],
+  ])("%s while the read a reopened chat was asked for with is out waits for it, and names only what it says when it %s", async (act_, _ends, answered) => {
+    installRoles();
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await settle(50);
+    const base = globalThis.fetch;
+    const reads: Array<(install: number | null) => void> = [];
+    const stops: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "DELETE" && url.startsWith("/setup-api/hermes/chat?")) stops.push(url);
+      if (url !== "/setup-api/agent-roles") return base(input, init);
+      return new Promise((resolve) => {
+        reads.push((install) => {
+          roleInstall = install ?? roleInstall;
+          const body = { ...listing(true), runtime: "hermes" };
+          resolve({ ok: install !== null, status: install === null ? 503 : 200, json: async () => body });
+        });
+      });
+    }));
+    await openRole();
+    // The role is installed again, and an ordinary refresh that began later answers first.
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await act(async () => { reads[1](1_700_000_900_000); });
+    await settle(50);
+    if (act_ === "a close") {
+      fireEvent.click(within(activeTab()!.parentElement!).getByTestId("chat-tab-close"));
+    } else {
+      const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+      fireEvent.change(textarea, { target: { value: "/reset" } });
+      fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    }
+    await settle(50);
+    expect(stops).toEqual([]);
+    expect(box.chatPosts).toEqual([]);
+    await act(async () => { reads[0](answered); });
+    if (act_ === "a close") {
+      await waitFor(() => expect(stops).toHaveLength(1));
+      expect(new URL(stops[0], "http://box").searchParams.get("install")).toBe(answered === null ? null : String(answered));
+    } else {
+      await waitFor(() => expect(box.chatPosts).toHaveLength(1));
+      expect(box.chatPosts[0]).toMatchObject({ message: "/reset", install: answered });
+    }
   });
 
   it("offers no chat with a role that is still being removed, and does not call its open tab's role gone", async () => {
