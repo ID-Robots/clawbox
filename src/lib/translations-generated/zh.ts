@@ -4310,6 +4310,7 @@ const table: Record<string, string> = {
   "set.tryAgain": "Try again",
   "set.update": "Updates",
   "set.update.about": "New versions of ClawBox, and when it looks for them.",
+  "set.update.weeklyAbout": "It tells you once about each new version: in Telegram, or here on the desktop.",
   "set.voice": "Voice",
   "set.voice.about": "How your assistant sounds, and when it speaks.",
   "set.voice.when": "When it speaks",

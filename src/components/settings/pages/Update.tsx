@@ -8,7 +8,7 @@ export default function Update({ titleId, state: { t } }: PageProps) {
   return (
     <>
       <PageHeader id={titleId} title={t("set.update")} about={t("set.update.about")} />
-      <div className="k-host" data-testid="settings-update-section"><SystemUpdateApp embedded /></div>
+      <div data-testid="settings-update-section"><SystemUpdateApp embedded /></div>
     </>
   );
 }

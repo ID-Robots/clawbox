@@ -206,6 +206,7 @@ const en = {
 
   "set.update": "Updates",
   "set.update.about": "New versions of ClawBox, and when it looks for them.",
+  "set.update.weeklyAbout": "It tells you once about each new version: in Telegram, or here on the desktop.",
   "set.health": "Health",
   "set.health.about": "How the box is doing, and why it may feel slow.",
   "set.health.calm": "Your box is calm",
@@ -497,6 +498,7 @@ const bg: Record<SettingsKey, string> = {
 
   "set.update": "Обновяване",
   "set.update.about": "Нови версии на ClawBox и кога ги търси.",
+  "set.update.weeklyAbout": "Казва ви веднъж за всяка нова версия: в Telegram или тук, на десктопа.",
   "set.health": "Състояние",
   "set.health.about": "Как е кутията и защо може да е бавна.",
   "set.health.calm": "Кутията е спокойна",
@@ -690,6 +692,11 @@ const plainer: Record<string, readonly [en: string, bg: string]> = {
   "update.agentSub": ["The program behind your assistant", "Програмата зад асистента"],
   "update.pinnedByClawbox": ["Updated together with ClawBox", "Обновява се заедно с ClawBox"],
   "update.clawboxCardSub": ["The desktop and its apps", "Десктопът и приложенията му"],
+  "update.betaChannelHelp": ["New features before everyone else, from {beta} instead of {main}. Some things may not work yet.", "Новите неща преди всички, от {beta} вместо от {main}. Нещо може още да не работи."],
+  "update.branchOverride": ["Follow one branch", "Следва един клон"],
+  "update.branchOverrideHelp": ["For testers. Leave it empty and the box follows the normal channel.", "За тестване. Оставете го празно и кутията следва обичайния канал."],
+  "update.forceFullUpdate": ["Run the whole update again", "Пусни цялото обновяване отново"],
+  "update.forceFullUpdateHelp": ["For when the assistant misbehaves after an update, or support asked you to. The box restarts only if it must.", "Ако асистентът не се държи добре след обновяване или поддръжката ви е помолила. Кутията се рестартира само ако трябва."],
   "update.heroCurrentSub": ["Everything is on the newest version.", "Всичко е на най-новата версия."],
   "settings.harnessTitle": ["Engine", "Двигател"],
   "settings.harnessHint": ["The program that runs your assistant. Both know you; each keeps its own AI accounts.", "Програмата, която движи асистента. И двете ви познават; всяка пази свои AI акаунти."],

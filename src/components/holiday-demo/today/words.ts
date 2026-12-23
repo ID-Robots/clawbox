@@ -11,6 +11,11 @@ export * from "@/lib/i18n";
 
 const TODAY: Partial<Record<string, Record<string, string>>> = {
   en: {
+    "update.betaChannelHelp": "Pulls updates from {beta} instead of {main}. Pre-release features land here first; expect rough edges.",
+    "update.branchOverride": "Branch override",
+    "update.branchOverrideHelp": "Pin updates to a specific git branch (e.g. for QA). Leave blank to follow the configured channel.",
+    "update.forceFullUpdate": "Force full update",
+    "update.forceFullUpdateHelp": "Re-runs OpenClaw and system-service setup even when the version is current. Use it if a recovery script told you to, or if the assistant or services misbehave after an update. It restarts the ClawBox services when it finishes, and reboots the device only when the update needs it.",
     "hermesProvider.oauth.connectedDesc": "Connected. OAuth credentials active.",
     "agentSpend.helper": "What each agent's model calls cost today and this month, by the box's clock ({zone}). Models on your own keys are priced from ClawBox's rate table; models on this box are free.",
     "localModels.sttEndpoint.hint": "An OpenAI-compatible speech-to-text server on this box or your local network. While it is the engine in use, recordings go to it first; if it fails, the box's own engine takes over, then ClawBox AI's cloud if this box uses it. With local-only AI on, nothing else is tried. What happens to recordings on the server depends on how it is set up.",
@@ -129,6 +134,11 @@ const TODAY: Partial<Record<string, Record<string, string>>> = {
     "users.username": "Username",
   },
   bg: {
+    "update.betaChannelHelp": "Взима актуализации от {beta} вместо от {main}. Новите функции идват първо тук; очаквайте неизгладени ръбове.",
+    "update.branchOverride": "Изрично посочен клон",
+    "update.branchOverrideHelp": "Фиксира актуализациите към конкретен git клон (например за тестване). Оставете празно, за да следвате избрания канал.",
+    "update.forceFullUpdate": "Принудителна пълна актуализация",
+    "update.forceFullUpdateHelp": "Изпълнява отново настройката на OpenClaw и на системните услуги дори когато версията е актуална. Използвайте я, ако скрипт за възстановяване ви е насочил към нея или ако асистентът или услугите се държат странно след актуализация. Накрая рестартира услугите на ClawBox, а устройството — само ако актуализацията го изисква.",
     "hermesProvider.oauth.connectedDesc": "Свързан. OAuth данните за достъп са активни.",
     "agentSpend.helper": "Колко струват извикванията на модели от всеки агент днес и този месец, по часовника на устройството ({zone}). Моделите с ваши собствени ключове са изчислени по тарифите на ClawBox; моделите на това устройство са безплатни.",
     "localModels.sttEndpoint.hint": "OpenAI-съвместим сървър за преобразуване на реч в текст на тази кутия или в локалната ви мрежа. Докато той е използваният двигател, записите отиват първо до него; ако той откаже, поема собственият двигател на кутията, а след това облакът на ClawBox AI, ако кутията го използва. При включен режим „само локален AI“ нищо друго не се опитва. Какво става със записите на сървъра зависи от неговите настройки.",

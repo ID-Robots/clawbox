@@ -176,4 +176,5 @@
 .set-sparks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 14px; }
 .set-sparks .k-mono { flex: 1; min-width: 0; }
 .set-logo { flex: none; border-radius: 10px; object-fit: contain; }
-.set-dots { display: grid; gap: 6px; padding-inline-start: 18px; list-style: disc; color: var(--k-ink-2); }
+.set-dots.set-dots { padding-inline-start: 18px; list-style: disc; color: var(--k-ink-2); } .set-dots > li + li { margin-top: 6px; } .set-dots > li::marker { color: var(--k-ink-3); }
+.set-says { display: grid; gap: 3px; }
