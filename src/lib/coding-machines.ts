@@ -806,6 +806,9 @@ export async function removeMachine(idOrName: unknown): Promise<Machine & { warn
         // Its instances go before its AWS keys do: afterwards nothing could end them.
         // Keys AWS refuses (or that are gone) could not end them either: the owner is told to.
         const forgot = await ec2Forget(machine);
+        if (!forgot.ok && forgot.reason === "busy") {
+          throw new MachineError("busy", `"${machine.name}" still holds work of a run that was not brought back; remove it once that is done, or once its instance has reached its lifetime (${machine.ttlHours} h).`);
+        }
         if (!forgot.ok && forgot.reason !== "no_key" && forgot.reason !== "aws_auth") {
           throw new MachineError("unreachable", `This ClawBox could not terminate the EC2 instances of "${machine.name}" (${forgot.reason}); nothing was removed. Try again.`);
         }

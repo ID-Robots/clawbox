@@ -844,6 +844,14 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     expect(await lib.machineViews()).toEqual([]);
   });
 
+  it("keeps a machine whose instance still holds work not brought back, and says it is in use", async () => {
+    await addCloud();
+    ec2.ec2Forget.mockResolvedValueOnce({ ok: false, reason: "busy" });
+    await expect(lib.removeMachine("cloud")).rejects.toMatchObject({ kind: "busy", message: expect.stringContaining("not brought back") });
+    expect(await secrets.listDeviceSecretNames("@coding-machines")).toHaveLength(2);
+    expect((await lib.machineViews()).map((m) => m.name)).toEqual(["cloud"]);
+  });
+
   it("removes a machine whose AWS keys AWS refuses: nothing could end its instances anyway", async () => {
     await addCloud();
     ec2.ec2Forget.mockResolvedValueOnce({ ok: false, reason: "aws_auth" });

@@ -729,18 +729,44 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
   });
 
-  it("keeps the hold of a machine whose removal was refused, and forgets it once the removal is done", async () => {
+  it("does not end a machine being removed while a dead server's holder has not brought its work back: until it lets go, its instance ends, or AWS refuses the keys", async () => {
     const holder = "coding-team:team-abcdefgh-t1-1";
     await ec2.ec2Acquire(MACHINE, holder);
     const id = aws.state.instances[0].InstanceId;
+    // Its run ended while the server was away: no run is on the machine, and its workspace is not closed yet.
     await restart();
-    // Not confirmed ended: "nothing was removed", and the run's instance is still its own.
+    aws.state.calls = [];
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "busy" });
+    // Not listed by AWS for a moment: not known to be ended, so still its own.
     aws.state.hiddenFor[id] = 1;
-    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "aws_failed" });
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "busy" });
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("running");
     expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(true);
-    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: true });
+    // Keys AWS refuses could neither end it nor bring the work back: the removal is not held up, and forgets the hold once done.
+    aws.state.describeFails = "AuthFailure";
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "aws_auth" });
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(true);
     ec2.ec2ForgetKept(MACHINE.id);
     expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
+  });
+
+  it("ends a machine being removed once a dead server's holder let go, or its instance is past its lifetime", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    await restart();
+    // The close reaches its instance and lets it go.
+    expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
+    await ec2.ec2Release(MACHINE, holder);
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: true });
+    expect(stateOf(aws.state.instances[0].InstanceId)).toBe("terminated");
+    // Never closed: past its lifetime the removal's own sweep ends the hold with the instance.
+    await ec2.ec2Acquire(MACHINE, holder);
+    await restart();
+    const last = aws.state.instances.at(-1)!;
+    last.Tags.find((t) => t.Key === "clawbox-launched-at")!.Value = new Date(Date.now() - 9 * HOUR).toISOString();
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: true });
+    expect(stateOf(last.InstanceId)).toBe("terminated");
   });
 
   it("terminates at its lifetime even while held", async () => {
@@ -830,6 +856,7 @@ describe("warm instances, idle stop and lifetime", () => {
 
   it("refuses the removal while an instance is not confirmed ended, or the list was cut short", async () => {
     await ec2.ec2Acquire(MACHINE, "run-a");
+    await ec2.ec2Release(MACHINE, "run-a");
     const id = aws.state.instances[0].InstanceId;
     aws.state.hiddenFor[id] = 1;
     expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "aws_failed" });

@@ -1341,10 +1341,11 @@ export function ec2KeepWork(machineId: string, holder: string, keep: boolean): b
 /**
  * Terminate every instance of a machine that is being removed. Its AWS keys
  * leave with it, so this is the last chance; refused (and the removal with it)
- * when AWS could not be asked.
+ * when AWS could not be asked, or while a hold a dead server left stands (`busy`).
  */
 export function ec2Forget(machine: Ec2Machine): Promise<{ ok: true } | Ec2Refusal> {
   return onMachine(machine.id, async () => {
+    const left = ec2LeftHeld(machine.id);
     disarmIdleStop(machine.id);
     st.held.delete(machine.id);
     const opened = await openSession(machine);
@@ -1352,6 +1353,11 @@ export function ec2Forget(machine: Ec2Machine): Promise<{ ok: true } | Ec2Refusa
     const s = opened.session;
     try {
       const now = Date.now();
+      // Work not brought back may be only on the instance a dead server left held: asked after a sweep, which forgets a hold whose instance has ended.
+      if (left) {
+        await reconcile(s, machine, now, null);
+        if (ec2LeftHeld(machine.id)) return refuse("busy");
+      }
       const ended: string[] = [];
       let unconfirmed = 0;
       const instances = await describeOurs(s);
