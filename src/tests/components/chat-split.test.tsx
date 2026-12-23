@@ -1139,6 +1139,20 @@ describe("two chats in the docked panel", () => {
         await act(async () => { for (const refuse of left) refuse(); });
         await settle();
         expect(sentTo("chat.send", LISBON)).toHaveLength(1);
+        // Its own read says the turn is still running: the message goes on waiting, with Stop, until the turn ends.
+        const runId = params(sentTo("chat.send", LISBON)[0]).idempotencyKey;
+        const own = heldReads.slice(left.length);
+        expect(own.length).toBeGreaterThan(0);
+        reads = null;
+        await act(async () => { for (const give of own) give(histories[LISBON]); });
+        await settle();
+        expect(sentTo("chat.send", LISBON)).toHaveLength(1);
+        expect(within(mainRoot()).getByTestId("chat-stop")).toBeTruthy();
+        await act(async () => {
+          for (const ws of sockets) ws.emit({ type: "event", event: "chat", payload: { sessionKey: LISBON, runId, state: "final", message: assistantMessage("first answer", 900) } });
+        });
+        await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(2));
+        expect(params(sentTo("chat.send", LISBON)[1]).message).toBe("and then");
       });
 
       it("a read that comes back after a later one does not take the finished answer off the screen", async () => {

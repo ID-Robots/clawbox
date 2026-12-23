@@ -5084,11 +5084,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // Its run is still going: Stop stays available and the composer queues,
     // exactly as if the owner had never left.
     const stillRunning = busyKeysRef.current.has(key)
-    // One this chat does not follow (Hermes says so in the read below) is asked about first.
+    // One this chat does not follow is asked about first, in the read below.
     const waits = !stillRunning && Boolean(handed ? handed.turn : stash?.held)
     setQueueHeld(waits)
     // Kept until that read answers, for a tab that is left or moved before it does.
-    handedRunRef.current = waits && adapter.attachLiveTurn && stash ? stash : null
+    handedRunRef.current = waits && stash ? stash : null
     if (stillRunning) {
       resumeRun(stash)
     }
@@ -5137,7 +5137,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         setMessages(prev => [...prev, { role: 'system', text: storedError, timestamp: Date.now() }])
       }
     }
-  }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen, pinned, placeOf, focusPlace, commitSplit, mobile, onTabGoneProp, resumeRun, previewOwner, adapter])
+  }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen, pinned, placeOf, focusPlace, commitSplit, mobile, onTabGoneProp, resumeRun, previewOwner])
   useEffect(() => { switchSessionRef.current = switchSession }, [switchSession])
   // A tab handed back while it answers goes on being busy here, as one this chat
   // left mid-run is: Stop, and a composer that queues. Marked as it arrives, so
