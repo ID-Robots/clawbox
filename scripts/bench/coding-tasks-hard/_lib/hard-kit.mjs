@@ -22,7 +22,7 @@ export function withOriginal(work, project, pick) {
 /**
  * Whether a test the run wrote fails in `result` (a pyTest result). A test is
  * known by its class and method, so a starting test does not count when it is
- * edited or copied to another file. Nor does a test file that cannot be loaded
+ * edited or copied to another file (the task texts ask for new names). Nor does a test file that cannot be loaded
  * or a run that did not finish. Read from stderr, where unittest reports; what
  * a test prints goes to stdout.
  */

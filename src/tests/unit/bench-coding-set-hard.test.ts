@@ -176,6 +176,16 @@ it("page_links tests that import a kept test module are accepted", async () => {
   expect(out.passed, out.output).toBe(true);
 });
 
+it("a js-shared-defaults test that fails by a plain error, not an assertion, is accepted", async () => {
+  const t = (loadTasks(taskSetDir("hard")) as Task[]).find((x) => x.id === "js-shared-defaults") as Task;
+  const work = path.join(tmp, "frozen");
+  copyProject(t, work);
+  fs.cpSync(path.join(t.dir, "solution"), work, { recursive: true });
+  fs.writeFileSync(path.join(work, "test/shared-settings.test.mjs"), 'import { test } from "node:test";\nimport { renderReport } from "../src/report.mjs";\ntest("frozen options", () => { renderReport([], { columns: Object.freeze(["name"]) }); });\n');
+  const out = await runCheck(t, work);
+  expect(out.passed, out.output).toBe(true);
+});
+
 describe("the hard set through the runner (stubbed client)", () => {
   it("each run gets the starting project only — no solution/, no hidden/ — and the report records the set", async () => {
     const tasks = new Map((loadTasks(taskSetDir("hard")) as Task[]).map((t) => [t.id, t]));

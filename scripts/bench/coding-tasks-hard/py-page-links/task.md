@@ -1,4 +1,4 @@
-Our page navigation prints every page, which is useless at 400 pages. Implement `page_links(current, total, window=2)` in pages.py, make `render_nav` in nav.py use it, and give cli.py a `--window N` option (default 2). Add tests for `page_links` under tests/. Stdlib only; the tests run with `python3 -m unittest discover -s tests`.
+Our page navigation prints every page, which is useless at 400 pages. Implement `page_links(current, total, window=2)` in pages.py, make `render_nav` in nav.py use it, and give cli.py a `--window N` option (default 2). Add tests for `page_links` under tests/, with names the existing tests do not use. Stdlib only; the tests run with `python3 -m unittest discover -s tests`.
 
 The rules — follow them exactly, there are no other cases:
 
