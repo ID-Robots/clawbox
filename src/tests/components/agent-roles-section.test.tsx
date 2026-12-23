@@ -178,6 +178,20 @@ describe.each(HOSTS)("Agent roles in $name", ({ open }) => {
     expect(within(support).getByTestId("agent-role-install-customer-support")).toBeInTheDocument();
   });
 
+  it("offers no Chat for a role whose removal was cut short, on its card and in its detail; Update and Uninstall stay", async () => {
+    roles = roles.map((r) => (r.id === RESEARCH.id ? { ...r, removing: true } : r));
+    await open();
+    const el = await section();
+    const card = within(el).getByTestId("agent-role-card-research");
+    expect(within(card).queryByTestId("agent-role-chat-research")).toBeNull();
+    expect(within(card).getByTestId("agent-role-update-research")).toBeEnabled();
+    fireEvent.click(card);
+    const detail = await screen.findByTestId("agent-role-detail-research");
+    expect(within(detail).queryByTestId("agent-role-chat-research")).toBeNull();
+    expect(within(detail).getByTestId("agent-role-update-research")).toBeEnabled();
+    expect(within(detail).getByTestId("agent-role-uninstall-research")).toBeEnabled();
+  });
+
   it("installs a role in one click: busy while the box works, then the box's own list, with Chat", async () => {
     let release!: () => void;
     actionReply = (kind) => kind === "install"

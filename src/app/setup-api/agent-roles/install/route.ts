@@ -61,15 +61,17 @@ export async function POST(req: Request) {
         // A refresh withdraws the role before it changes a profile its marker
         // proves, the way an uninstall does: one cut short leaves it refused by
         // chat, compress and session size until Update or Uninstall is asked
-        // again. A profile left as it is leaves the record as it is.
-        const { installedRoleHermesProfile, installRoleOnHermes } = await import("@/lib/agent-roles-hermes");
+        // again. So does making the profile anew where nothing is left of it. A
+        // profile left as it is leaves the record as it is.
+        const { installedRoleHermesProfile, installRoleOnHermes, roleProfileUnclaimed } = await import("@/lib/agent-roles-hermes");
         const record = (await readInstalledRoles())[role.id]?.hermes;
-        if (record && (await installedRoleHermesProfile(role.id))) {
+        const marked = record && (await installedRoleHermesProfile(role.id));
+        if (record && (marked || (await roleProfileUnclaimed(role.id)))) {
           await recordRoleInstalled(role.id, { ...record, removing: true });
           // A refresh of an installed role keeps its sessions, so its open role tabs
           // keep their identity. One asked again after being cut short may have lost
-          // them (an uninstall's removal begins the same way): a new install.
-          if (!record.removing) installedAt = record.installedAt;
+          // them (an uninstall's removal begins the same way), and one made anew has: a new install.
+          if (marked && !record.removing) installedAt = record.installedAt;
         }
         await installRoleOnHermes(role, needs, skills, undefined, record?.removing);
       }

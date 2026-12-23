@@ -61,12 +61,15 @@ const listing = (installed: boolean) => ({
     agentId: ROLE.agentId,
     installed,
     ...(installed ? { install: roleInstall } : {}),
+    ...(roleRemoving ? { removing: true } : {}),
     needs: { skills: [], connections: [] },
   }],
 });
 
 /** Whether the box lists the role as installed right now. */
 let roleInstalled = true;
+/** Whether the box says that role's removal was cut short. */
+let roleRemoving = false;
 /** The identity of the install the box lists (src/lib/agent-roles.ts `install`). */
 let roleInstall = 1_700_000_000_000;
 /** Bodies POSTed to /setup-api/chat/tabs, so what the box is told about a tab can be read. */
@@ -166,6 +169,7 @@ beforeEach(() => {
   window.localStorage.clear();
   Element.prototype.scrollIntoView = vi.fn();
   roleInstalled = true;
+  roleRemoving = false;
   roleInstall = 1_700_000_000_000;
   tabPosts = [];
   tabsDown = false;
@@ -429,6 +433,46 @@ describe("a role chat on Hermes", () => {
     fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
     await waitFor(() => expect(box.chatPosts).toHaveLength(3));
     expect(box.chatPosts[2]).toMatchObject({ message: "/reset", agent: ROLE.agentId, install: 1_700_000_900_000 });
+  });
+
+  it("binds a tab asked for again to what that ask read, although another read began before it was answered", async () => {
+    installRoles();
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await settle(50);
+    const base = globalThis.fetch;
+    const reads: Array<() => void> = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => (
+      String(input) === "/setup-api/agent-roles"
+        ? new Promise((resolve) => { reads.push(() => resolve({ ok: true, json: async () => ({ ...listing(true), runtime: "hermes" }) })); })
+        : base(input, init)
+    )));
+    // Installed again on another device; this page has not read the list since.
+    roleInstall = 1_700_000_900_000;
+    await openRole();
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    expect(reads).toHaveLength(2);
+    await act(async () => { reads[0](); });
+    await act(async () => { reads[1](); });
+    await settle(50);
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(textarea, { target: { value: "/reset" } });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
+    await waitFor(() => expect(box.chatPosts).toHaveLength(1));
+    expect(box.chatPosts[0]).toMatchObject({ message: "/reset", install: 1_700_000_900_000 });
+  });
+
+  it("offers no chat with a role that is still being removed, and does not call its open tab's role gone", async () => {
+    installRoles();
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await screen.findByTestId("chat-new-tab-roles");
+    roleRemoving = true;
+    await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+    await waitFor(() => expect(screen.queryByTestId("chat-new-tab-roles")).toBeNull());
+    expect(screen.queryByTestId("chat-role-gone")).toBeNull();
   });
 
   it.each([

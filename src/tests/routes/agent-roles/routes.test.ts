@@ -31,6 +31,7 @@ const uninstallHermes = vi.hoisted(() => vi.fn());
 /** The marker check: whether the role's profile is proven ClawBox's. */
 const markedHermes = vi.hoisted(() => vi.fn());
 /** The running Hermes dashboard and its shared restart, for the tests on the real Hermes installer. */
+const unclaimedHermes = vi.hoisted(() => vi.fn(async () => false));
 const dashboardMainPid = vi.hoisted(() => vi.fn());
 const bounceDashboard = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/hermes-dashboard-control", () => ({ hermesDashboardMainPid: dashboardMainPid }));
@@ -82,7 +83,7 @@ vi.mock("@/lib/hermes-skills-server", () => ({
 }));
 vi.mock("@/lib/email-config", () => ({ getEmailCredentials: async () => (box.emailConfigured ? { address: "a@b.c" } : null) }));
 vi.mock("@/lib/agent-roles-openclaw", () => ({ installRoleOnOpenclaw: installOpenclaw, uninstallRoleFromOpenclaw: uninstallOpenclaw }));
-vi.mock("@/lib/agent-roles-hermes", () => ({ installRoleOnHermes: installHermes, uninstallRoleFromHermes: uninstallHermes, installedRoleHermesProfile: markedHermes }));
+vi.mock("@/lib/agent-roles-hermes", () => ({ installRoleOnHermes: installHermes, uninstallRoleFromHermes: uninstallHermes, installedRoleHermesProfile: markedHermes, roleProfileUnclaimed: unclaimedHermes }));
 
 import { GET } from "@/app/setup-api/agent-roles/route";
 import { POST as INSTALL } from "@/app/setup-api/agent-roles/install/route";
@@ -140,6 +141,7 @@ beforeEach(() => {
   installHermes.mockResolvedValue({ profile: "clawbox-role-customer-support", home: "/h" });
   uninstallOpenclaw.mockResolvedValue(undefined);
   uninstallHermes.mockResolvedValue(true);
+  unclaimedHermes.mockReset().mockResolvedValue(false);
   markedHermes.mockResolvedValue({ profile: "clawbox-role-customer-support", home: "/h" });
   vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
@@ -396,22 +398,72 @@ it("an install over a Hermes role whose removal was cut short makes it installed
   expect(await roleInstalledOn("customer-support", "hermes")).toBe(true);
 });
 
-// The real Hermes installer on a real profile folder; this process stands in for the
-// dashboard, which keeps the role's state.db open after its files are gone.
+/** The routes on the real Hermes installer and a real profile folder. */
+async function onRealHermes(): Promise<void> {
+  box.harness = "hermes";
+  const real = await vi.importActual<typeof import("@/lib/agent-roles-hermes")>("@/lib/agent-roles-hermes");
+  installHermes.mockImplementation(real.installRoleOnHermes);
+  uninstallHermes.mockImplementation(real.uninstallRoleFromHermes);
+  markedHermes.mockImplementation(real.installedRoleHermesProfile);
+  unclaimedHermes.mockImplementation((real.roleProfileUnclaimed as never) ?? (async () => false));
+  dashboardMainPid.mockReset().mockResolvedValue({ read: true, pid: process.pid });
+  bounceDashboard.mockReset().mockResolvedValue("failed");
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+}
+
+describe("a Hermes role whose profile is gone while its record says installed", () => {
+  const record = () => (box.store.agent_roles as Record<string, Record<string, { installedAt: number; removing?: true }>>)["customer-support"].hermes;
+  const profile = () => path.join(box.hermesHome, "profiles", "clawbox-role-customer-support");
+  const ownerConfig = () => path.join(box.hermesHome, "config.yaml");
+
+  beforeEach(onRealHermes);
+
+  it.each(["gone", "empty"])("(%s) is refused by chat while a rebuild has not finished, and is a new install once one has", async (left) => {
+    expect((await install({ id: "customer-support" })).status).toBe(200);
+    const first = record().installedAt;
+    fs.rmSync(profile(), { recursive: true });
+    if (left === "empty") fs.mkdirSync(profile());
+    // The rebuild writes the marker, then cannot read the owner's config.
+    fs.mkdirSync(ownerConfig());
+    expect((await install({ id: "customer-support" })).status).toBe(500);
+    expect(fs.readdirSync(profile())).toContain(".clawbox-role.json");
+    expect(await roleInstalledOn("customer-support", "hermes")).toBe(false);
+    fs.rmdirSync(ownerConfig());
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    expect((await install({ id: "customer-support" })).status).toBe(200);
+    expect(await roleInstalledOn("customer-support", "hermes")).toBe(true);
+    expect(record().installedAt).toBeGreaterThan(first);
+  });
+
+  it("keeps its record as it was when the folder is somebody else's", async () => {
+    await install({ id: "customer-support" });
+    const before = structuredClone(box.store);
+    fs.rmSync(profile(), { recursive: true });
+    fs.mkdirSync(profile());
+    fs.writeFileSync(path.join(profile(), "config.yaml"), "mine: true\n");
+    expect((await install({ id: "customer-support" })).status).toBe(409);
+    expect(box.store).toEqual(before);
+  });
+});
+
+it("the list says which installed Hermes role is still being removed, so nothing offers a chat with it", async () => {
+  box.harness = "hermes";
+  await install({ id: "customer-support" });
+  const listed = async () => (await (await GET(req("/setup-api/agent-roles"))).json()).roles[0];
+  expect(await listed()).not.toHaveProperty("removing");
+  uninstallHermes.mockRejectedValueOnce(new Error("EBUSY: resource busy or locked, rmdir 'skills'"));
+  await uninstall({ id: "customer-support" });
+  expect(await listed()).toMatchObject({ installed: true, removing: true });
+});
+
+// This process stands in for the dashboard, which keeps the role's state.db open after its files are gone.
 describe.skipIf(!fs.existsSync("/proc/self/fd"))("a Hermes Update and the dashboard that still holds the profile", () => {
   const record = () => (box.store.agent_roles as Record<string, Record<string, { removing?: true }>>)["customer-support"].hermes;
   const profile = () => path.join(box.hermesHome, "profiles", "clawbox-role-customer-support");
   let fd = -1;
 
   beforeEach(async () => {
-    box.harness = "hermes";
-    const real = await vi.importActual<typeof import("@/lib/agent-roles-hermes")>("@/lib/agent-roles-hermes");
-    installHermes.mockImplementation(real.installRoleOnHermes);
-    uninstallHermes.mockImplementation(real.uninstallRoleFromHermes);
-    markedHermes.mockImplementation(real.installedRoleHermesProfile);
-    dashboardMainPid.mockReset().mockResolvedValue({ read: true, pid: process.pid });
-    bounceDashboard.mockReset().mockResolvedValue("failed");
-    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    await onRealHermes();
     expect((await install({ id: "customer-support" })).status).toBe(200);
     fs.writeFileSync(path.join(profile(), "state.db"), "");
     fd = fs.openSync(path.join(profile(), "state.db"), "r");

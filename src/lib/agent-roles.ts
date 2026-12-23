@@ -179,6 +179,8 @@ export interface AgentRoleListing extends AgentRole {
   installed: boolean;
   /** The identity of the install recorded on the active runtime (TASK-3711), while `installed`: what a role tab names in its reset and Stop. */
   install?: number;
+  /** While `installed`: its removal or refresh was cut short, so it cannot be chatted with until Update or Uninstall finishes it. */
+  removing?: boolean;
   needs: AgentRoleNeeds;
 }
 

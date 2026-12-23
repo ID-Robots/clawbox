@@ -38,6 +38,8 @@ export async function GET(req: Request) {
         installed: Boolean(record),
         // The install's identity: what a Hermes role tab names in its reset and Stop.
         ...(record ? { install: record.installedAt } : {}),
+        // Its removal or refresh was cut short: chat refuses it until it is finished.
+        ...(record?.removing ? { removing: true } : {}),
         needs: computeRoleNeeds(role, runtime, present, connected),
       };
     });

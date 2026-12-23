@@ -344,7 +344,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
         </div>
         <p className="text-xs text-[var(--text-secondary)] mt-1 line-clamp-2">{role.tagline}</p>
         <div className="mt-auto pt-2 relative z-10 flex items-center gap-2 min-w-0">
-          {role.installed ? chatButton(role) : installButton(role)}
+          {role.installed && !role.removing ? chatButton(role) : installButton(role)}
         </div>
         {errorLine(role)}
         {hintLine(role)}
@@ -389,7 +389,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
             <div className="mt-3 flex flex-wrap items-center gap-2">
               {role.installed ? (
                 <>
-                  {chatButton(role, true)}
+                  {!role.removing && chatButton(role, true)}
                   {installButton(role, true)}
                   <button
                     type="button"

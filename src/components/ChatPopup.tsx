@@ -2265,7 +2265,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // a role's tab needs to still be there to send. null until the box has
   // answered (or when it cannot: not the owner, an older build) — and then no
   // tab is ever said to have lost its role.
-  const [installedRoles, setInstalledRoles] = useState<Array<{ id: string; agentId: string; name: string; firstTask: string; icon: string }> | null>(null)
+  const [installedRoles, setInstalledRoles] = useState<Array<{ id: string; agentId: string; name: string; firstTask: string; icon: string; removing?: boolean }> | null>(null)
+  // Those a chat is offered with: not one whose removal was cut short, which the box refuses.
+  const chatRoles = useMemo(() => installedRoles?.filter(r => !r.removing), [installedRoles])
   // The install of each role this page last read, by agent.
   const roleInstallsRef = useRef<ReadonlyMap<string, number>>(new Map())
   // The install each Hermes role tab was opened on, by tab key: what it names in
@@ -2273,6 +2275,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // again. Set once: a later read of the list (the menu, a change) does not move
   // an open tab to the new install, only asking for the role's chat does.
   const tabInstallsRef = useRef<Map<string, number>>(new Map())
+  // The newest read a role's chat was asked for with, by tab key: its answer is what the tab is bound to.
+  const roleAsksRef = useRef<Map<string, Promise<unknown>>>(new Map())
   const bindRoleTabs = useCallback(() => {
     for (const tab of tabsRef.current) {
       const install = tab.agent ? roleInstallsRef.current.get(tab.agent) : undefined
@@ -2281,16 +2285,20 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   }, [])
   // Reads overlap (mount, the change event, a role chat, the menu): only the newest one's answer is kept.
   const rolesReadSeqRef = useRef(0)
-  const loadRoles = useCallback(async () => {
+  // Resolves to the installs ITS read answered with, also when a newer one's is the list kept.
+  const loadRoles = useCallback(async (): Promise<ReadonlyMap<string, number> | null> => {
     const seq = ++rolesReadSeqRef.current
     bindRoleTabs() // tabs that came after the last read, before a newer one
     const listed = await readAgentRoles()
-    if (listed && seq === rolesReadSeqRef.current) {
-      const installed = listed.filter(r => r.installed)
-      roleInstallsRef.current = new Map(installed.flatMap(r => typeof r.install === 'number' ? [[r.agentId, r.install] as const] : []))
+    if (!listed) return null
+    const installed = listed.filter(r => r.installed)
+    const installs = new Map(installed.flatMap(r => typeof r.install === 'number' ? [[r.agentId, r.install] as const] : []))
+    if (seq === rolesReadSeqRef.current) {
+      roleInstallsRef.current = installs
       bindRoleTabs()
-      setInstalledRoles(installed.map(r => ({ id: r.id, agentId: r.agentId, name: r.name, firstTask: r.firstTask, icon: r.icon })))
+      setInstalledRoles(installed.map(r => ({ id: r.id, agentId: r.agentId, name: r.name, firstTask: r.firstTask, icon: r.icon, removing: r.removing })))
     }
+    return installs
   }, [bindRoleTabs])
   useEffect(() => {
     void loadRoles()
@@ -2720,7 +2728,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       ...(agent ? { agent } : {}),
       ...(install !== undefined ? { install } : {}),
       ...(agent && install === undefined
-        ? { readInstall: async () => { await loadRoles(); return roleInstallsRef.current.get(agent) } }
+        ? { readInstall: async () => (await loadRoles() ?? roleInstallsRef.current).get(agent) }
         : {}),
     }
   }, [loadRoles])
@@ -4791,7 +4799,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     setInstalledRoles(prev => prev && !prev.some(r => r.agentId === agentId)
       ? [...prev, { id: detail.roleId, agentId, name: detail.name, firstTask: detail.firstTask, icon: 'smart_toy' }]
       : prev)
-    void loadRoles()
+    const asked = loadRoles()
+    // What an older read said is not what is asked for now: no other read binds the tab to it.
+    roleInstallsRef.current = new Map([...roleInstallsRef.current].filter(([agent]) => agent !== agentId))
     const onGateway = adapter.id === 'openclaw'
     let key = [...tabsRef.current].reverse().find(tb => tabRoleAgentId(tb) === agentId)?.key ?? null
     // Asked for now: the tab is the chat of the install that read answers with.
@@ -4804,6 +4814,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       tabsRef.current = [...tabsRef.current, record]
       setTabs(prev => [...prev, record])
     }
+    const boundKey = key
+    roleAsksRef.current.set(boundKey, asked)
+    void asked.then(installs => {
+      const install = installs?.get(agentId)
+      if (install !== undefined && roleAsksRef.current.get(boundKey) === asked) tabInstallsRef.current.set(boundKey, install)
+    })
     const firstTask = detail.firstTask
     if (sessionKeyRef.current === key) {
       setInput(prev => prev.trim() ? prev : firstTask)
@@ -9332,7 +9348,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         </button>
         )}
         {/* Beside the +: a chat with an installed agent role (TASK-3711). */}
-        {!pinned && installedRoles && installedRoles.length > 0 && (
+        {!pinned && chatRoles && chatRoles.length > 0 && (
           <div ref={roleMenuRef} style={{ position: 'relative', display: 'flex', marginLeft: -6 }}>
             <button
               onPointerDown={stopHeaderDrag}
@@ -9367,7 +9383,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
                   boxShadow: '0 8px 24px rgba(0,0,0,0.45)', cursor: 'default',
                 }}
               >
-                {installedRoles.map(role => (
+                {chatRoles.map(role => (
                   <button
                     key={role.id}
                     type="button"
@@ -10549,7 +10565,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           textSizeId={TEXT_SIZE_BAR_ID}
           textScale={textScalePref}
           onTextScaleChange={setTextScalePref}
-          roles={pinned ? undefined : installedRoles ?? undefined}
+          roles={pinned ? undefined : chatRoles}
           onRoleChat={(id) => {
             closePhoneMenu()
             const role = installedRoles?.find(r => r.id === id)

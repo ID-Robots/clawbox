@@ -73,6 +73,7 @@ import { boundedFiles, mediaUrl, splitAssistantMedia, splitMediaDirectives } fro
 import { splitEmailRefs } from "@/lib/chat-email-refs";
 import { extractReasoningPanels, stripAgentStatusFrames } from "@/lib/hermes-reasoning-panel";
 import {
+  hermesSessionStored,
   readHermesBillingProvider,
   readHermesTurn,
   withHermesStateHome,
@@ -1310,7 +1311,7 @@ export async function DELETE(request: Request) {
   let release = () => {};
   const agent = params.get("agent");
   if (agent) {
-    const admitted = await admitRoleRequest(request, agent, params.get("install"), !turnId || !hasLiveTurn(which.key, turnId));
+    const admitted = await admitRoleRequest(request, agent, params.get("install"), () => !turnId || !hasLiveTurn(which.key, turnId));
     if ("refusal" in admitted) return admitted.refusal;
     release = admitted.release;
   }
@@ -1332,14 +1333,16 @@ function namedInstall(raw: unknown): number | null {
  * Admit one request of an agent role's tab (TASK-3711): the owner's alone, for
  * a role installed on Hermes, whose install is then HELD (`admitRoleOnHermes`).
  * A typed reset or a Stop also names the install the tab was opened on
- * (`mustNameInstall`), and is refused 409 `role_changed` — before anything is
- * stopped or cleared — when that is not the install now recorded.
+ * (`mustNameInstall`, asked once the install is held: the turn it looks at can
+ * end, and the role be installed again, until then), and is refused 409
+ * `role_changed` — before anything is stopped or cleared — when that is not the
+ * install now recorded.
  */
 async function admitRoleRequest(
   request: Request,
   agent: unknown,
   install: unknown,
-  mustNameInstall = true,
+  mustNameInstall: () => boolean,
 ): Promise<{ role: RoleHermesProfile; release: () => void } | { refusal: NextResponse }> {
   const roleId = roleIdFromAgentId(agent);
   if (!roleId) {
@@ -1352,7 +1355,7 @@ async function admitRoleRequest(
   if (!admitted) {
     return { refusal: NextResponse.json({ error: "That agent role is not installed on this ClawBox.", code: "role_not_installed" }, { status: 404 }) };
   }
-  if (mustNameInstall && namedInstall(install) !== admitted.install) {
+  if (mustNameInstall() && namedInstall(install) !== admitted.install) {
     admitted.release();
     return {
       refusal: NextResponse.json(
@@ -1456,7 +1459,7 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
     // uninstall falls between them; held until this turn ends (see POST), so
     // none runs while it does: they answer 409 role_busy. A typed /new or
     // /reset must name the install its tab was opened on.
-    const admitted = await admitRoleRequest(request, body.agent, body.install, typedResetCommand(message) !== null);
+    const admitted = await admitRoleRequest(request, body.agent, body.install, () => typedResetCommand(message) !== null);
     if ("refusal" in admitted) return admitted.refusal;
     ({ role, release: roleTurn.release } = admitted);
   }
@@ -1530,7 +1533,12 @@ async function chatTurn(request: Request, roleTurn: RoleTurnHold) {
   }
   // A Hermes session another person's chat opened is not resumed: the turn
   // starts a fresh one instead.
-  const rawSessionId = hermesSessionFor(which.principal, requestedSessionId);
+  let rawSessionId = hermesSessionFor(which.principal, requestedSessionId);
+  // Nor one a role's removed install left in its tab and transcript: the
+  // profile installed since never held it, and Hermes would refuse the turn.
+  if (role && rawSessionId && (await withHermesStateHome(role.home, () => hermesSessionStored(rawSessionId))) === false) {
+    rawSessionId = "";
+  }
 
   // Every value below reaches argv. No shell is involved (spawn takes an array)
   // but a value starting with "-" would still be parsed by hermes as a flag, so

@@ -199,6 +199,18 @@ export class RoleProfileConflictError extends Error {
 }
 
 /**
+ * Is nothing of anyone's at a role's profile path: no folder, an empty one, or
+ * only a marker write that never finished (an install cut short before its marker)?
+ */
+export async function roleProfileUnclaimed(id: string, root: string = hermesHome()): Promise<boolean> {
+  const paths = roleHermesProfilePaths(id, root);
+  if (!paths) return false;
+  if (!fs.existsSync(paths.home)) return true;
+  const names = await fsp.readdir(paths.home).catch(() => null);
+  return names?.every((name) => name.startsWith(`${ROLE_MARKER_FILE}.tmp-`)) ?? false;
+}
+
+/**
  * Install (or re-install) a role's profile. `skills` are the role's Hermes
  * skills the box has (presentRoleSkills). Throws when it could not.
  * `afterRemoval`: the role is recorded as being removed (or a refresh of it was
@@ -215,12 +227,8 @@ export async function installRoleOnHermes(
 ): Promise<RoleHermesProfile> {
   const paths = roleHermesProfilePaths(role.id, root);
   if (!paths) throw new Error(`Not an agent role id: ${JSON.stringify(role.id)}`);
-  if (fs.existsSync(paths.home)) {
-    const marker = await readMarker(paths.home);
-    // Empty, or a marker write that never finished: an install cut short before its marker, claimed again.
-    const names = marker ? null : await fsp.readdir(paths.home).catch(() => null);
-    const unclaimed = names?.every((name) => name.startsWith(`${ROLE_MARKER_FILE}.tmp-`)) ?? false;
-    if (!unclaimed && marker?.roleId !== role.id) throw new RoleProfileConflictError(paths.profile);
+  if ((await readMarker(paths.home))?.roleId !== role.id && !(await roleProfileUnclaimed(role.id, root))) {
+    throw new RoleProfileConflictError(paths.profile);
   }
   if (afterRemoval) await letGoOfProfile(paths.profile, await dashboardHoldsProfile(paths.home).catch(() => false));
   await fsp.mkdir(paths.home, { recursive: true, mode: 0o700 });

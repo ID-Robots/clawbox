@@ -42,6 +42,7 @@ vi.mock("@/lib/harness/hermes-turn-record", () => ({
     return fn();
   },
   readHermesTurn: vi.fn(async () => null),
+  hermesSessionStored: vi.fn(async () => true),
   readHermesUsageMarks: async () => new Set<string>(),
   readHermesBillingProvider: vi.fn(async () => ""),
 }));
@@ -93,7 +94,8 @@ import { DELETE, POST } from "@/app/setup-api/hermes/chat/route";
 import { ROLE_MARKER_FILE } from "@/lib/agent-roles-hermes";
 import { roleTurnRunning, TIMED_OUT_COMMAND_HOLD_MS } from "@/lib/agent-roles-server";
 import { transcriptKeyFor } from "@/lib/chat-scope-server";
-import { readHermesTurn } from "@/lib/harness/hermes-turn-record";
+import { personSession } from "@/lib/owner-session";
+import { hermesSessionStored, readHermesTurn } from "@/lib/harness/hermes-turn-record";
 import { clearTranscript } from "@/lib/harness/transcript-store";
 import { stopLiveTurns } from "@/lib/harness/hermes-live-turn";
 import { getModelOptions, isPairAllowed, readCurrentFromCli, shouldEnforcePairing } from "@/lib/hermes-model-options";
@@ -169,6 +171,22 @@ describe("an owner turn with agent=clawbox-role-<id>", () => {
     installResearch();
     await POST(post({ message: "And a fourth?", agent: "clawbox-role-research", sessionKey: "clawbox-role-research", sessionId: "20261221_100000_abcdef" }));
     expect(openTurnMock.mock.calls[0][0]).toMatchObject({ profile: "clawbox-role-research", sessionId: "20261221_100000_abcdef" });
+  });
+
+  it("starts a new session, transcript kept, when the one it names was the removed install's; one it cannot check is resumed", async () => {
+    installResearch();
+    const turn = () => POST(post({ message: "And a fourth?", agent: "clawbox-role-research", sessionKey: "clawbox-role-research", sessionId: "20261220_090000_0dd0dd" }));
+    vi.mocked(hermesSessionStored).mockResolvedValueOnce(false);
+    const res = await turn();
+    // Asked of the role's own store.
+    expect(stateHomes[0]).toBe(roleHome());
+    expect(openTurnMock.mock.calls[0][0].sessionId || "").toBe("");
+    // The tab goes on with the session this turn opened.
+    expect((await res.json()).sessionId).toBe("20261221_100000_abcdef");
+    expect(clearTranscript).not.toHaveBeenCalled();
+    vi.mocked(hermesSessionStored).mockResolvedValueOnce(null);
+    await turn();
+    expect(openTurnMock.mock.calls[1][0].sessionId).toBe("20261220_090000_0dd0dd");
   });
 
   it("runs a slash command on the role's profile", async () => {
@@ -562,6 +580,27 @@ describe("a role tab's typed reset and Stop name the install the tab was opened 
       expect(running.signal().aborted).toBe(true);
       await running.res.text();
       expect(held()).toBe(false);
+    });
+
+    it("whose turn ended while it waited to be admitted is held to the install, and the replacement's turn goes on", async () => {
+      installResearch();
+      const turnId = "0b8c6f0e-2b0a-4a3e-9a51-6d7b2b1f8f10";
+      const old = await runningTurn(OLD, turnId);
+      let replacement: Awaited<ReturnType<typeof runningTurn>> | undefined;
+      vi.mocked(personSession).mockImplementationOnce(async () => {
+        // Meanwhile: its own turn ends, the role is installed again, and that install answers a turn.
+        await stopLiveTurns(AGENT, {});
+        await old.res.text();
+        reinstalled();
+        replacement = await runningTurn(NEW);
+        return { username: "owner", isOwner: true } as never;
+      });
+      const res = await stop(`&turnId=${turnId}&agent=${AGENT}&install=${OLD}`);
+      expect(res.status).toBe(409);
+      expect(await code(res)).toBe("role_changed");
+      expect(replacement!.signal().aborted).toBe(false);
+      await stop(`&agent=${AGENT}&install=${NEW}`);
+      await replacement!.res.text();
     });
 
     it.each(["", "&install=", "&install=abc", "&install=-5"])("from a role tab that names no readable install (%j) is refused, not guessed", async (install) => {

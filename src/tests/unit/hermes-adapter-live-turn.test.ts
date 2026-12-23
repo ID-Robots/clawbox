@@ -219,6 +219,20 @@ describe("stopping a turn", () => {
     expect(calls.filter(isStop).map((c) => c.url)).toEqual(["/setup-api/hermes/chat?sessionKey=desktop-abc123def456&agent=clawbox-role-research&install=1766"]);
   });
 
+  it("a typed reset sent before the roles listing came back reads it first; a known install is kept, and an ordinary turn reads nothing", async () => {
+    const readInstall = vi.fn(async () => 1766);
+    const posted = async (text: string, install?: number) => {
+      const { adapter, calls } = makeAdapter(() => json({ text: "ok", sessionId: SESSION }), { agent: "clawbox-role-research", readInstall, ...(install === undefined ? {} : { install }) });
+      await adapter.sendTurn({ text, attachments: [], idempotencyKey: "turn-r2" });
+      return calls.find((c) => c.method === "POST")!.body;
+    };
+    expect(await posted("/new")).toMatchObject({ message: "/new", install: 1766 });
+    expect(readInstall).toHaveBeenCalledTimes(1);
+    expect(await posted("/reset", 5)).toMatchObject({ install: 5 });
+    expect(await posted("hello")).not.toHaveProperty("install");
+    expect(readInstall).toHaveBeenCalledTimes(1);
+  });
+
   it("closing another tab's session names no agent: the key is not the one this page's role tab holds", async () => {
     const { adapter, calls, setKey } = makeAdapter(() => json({ ok: true, stopped: 0 }), { agent: "clawbox-role-research", install: 5 });
     setKey("desktop-abc123def456");

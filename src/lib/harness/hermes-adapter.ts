@@ -564,6 +564,11 @@ export class HermesAdapter implements HarnessAdapter {
       const outbound = req.text;
       const imageAttachments = req.attachments.filter((a) => isImageAttachment(a));
       const documentAttachments = req.attachments.filter((a) => !isImageAttachment(a));
+      // A typed reset names the install its tab is on. One not known yet (a page
+      // reloaded a moment ago) is read first, as a Stop does; a known one is kept.
+      const install = ctx.agent && ctx.install === undefined && typedResetCommand(outbound)
+        ? await ctx.readInstall?.().catch(() => undefined)
+        : ctx.install;
       const res = await this.fetchImpl(CHAT_ROUTE, {
         method: "POST",
         headers: {
@@ -599,7 +604,7 @@ export class HermesAdapter implements HarnessAdapter {
           // An agent role's tab: the turn runs on that role's profile. Read
           // from the context captured above, like the key, so a reply never
           // lands on the role of a tab the owner has since moved to.
-          ...(ctx.agent ? { agent: ctx.agent, ...(ctx.install !== undefined ? { install: ctx.install } : {}) } : {}),
+          ...(ctx.agent ? { agent: ctx.agent, ...(install !== undefined ? { install } : {}) } : {}),
         }),
         signal: controller.signal,
       });
