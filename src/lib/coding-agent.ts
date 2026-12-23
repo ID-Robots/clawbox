@@ -13323,7 +13323,8 @@ function runInMotion(run: CodingRun): boolean {
 
 /**
  * A later run that took this run's work on: it resumed it, or forked from its
- * branch. A checker or a review pass of it does not, nor one no model has answered
+ * branch. A checker, a review pass or a review round on its pull request (it
+ * delivers nothing of the run's own) does not, nor one no model has answered
  * yet: it waits in the queue, or its launch can still fail (a session id alone
  * comes before a refused sign-in).
  */
@@ -13331,7 +13332,7 @@ function laterRunCarriedOn(run: CodingRun, entry: DecisionEntry): boolean {
   const branches = [run.worktree?.branch, run.pr?.branch].filter((b): b is string => typeof b === "string" && b !== "");
   return loadRuns().some((r) => r.id !== run.id
     && r.startedAt >= entry.createdAt
-    && !r.acceptanceOf && !r.reviewOf
+    && !r.acceptanceOf && !r.reviewOf && !r.reviewLoopOf
     && r.status !== "failed" && r.status !== "stopped"
     && (r.status === "completed" || r.tokenBreakdown.output > 0 || live.get(r.id)?.sawModelAnswer === true)
     && (r.resumedFrom === run.id
@@ -13348,6 +13349,16 @@ function folderCertainlyGone(directory: string): boolean {
   }
 }
 
+/** A run's copy certainly not there, its parent or not (a dropped copy takes its folder along): one that cannot be read is not. */
+function copyCertainlyGone(directory: string): boolean {
+  try {
+    fs.statSync(directory);
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
 /**
  * Whether a resume finds no folder to work in. A run's own copy that is gone is
  * put back from its branch, or from its base when an empty branch was dropped
@@ -13356,7 +13367,7 @@ function folderCertainlyGone(directory: string): boolean {
 function runFolderGone(run: CodingRun): boolean {
   const copies = run.multiFolder?.folders ?? (run.worktree ? [run.worktree] : null);
   if (!copies) return folderCertainlyGone(run.directory);
-  return copies.some((c) => !fs.existsSync(c.path) && folderCertainlyGone(c.project));
+  return copies.some((c) => copyCertainlyGone(c.path) && folderCertainlyGone(c.project));
 }
 
 /**
@@ -13412,7 +13423,8 @@ let decisionSweepTimer: ReturnType<typeof setInterval> | null = null;
  * DECISION_PR_READS runs per sweep, each at most every DECISION_PR_LOOK_MS —
  * and closes the entries of the ones GitHub says are over (a team's pull
  * request likewise). A read that fails
- * says nothing. Never from a request.
+ * says nothing, and one says nothing about an entry opened while it was under
+ * way. Never from a request.
  */
 export async function checkDecisionPullRequests(): Promise<void> {
   let reads = 0;
@@ -13445,7 +13457,7 @@ export async function checkDecisionPullRequests(): Promise<void> {
     const snapshot = await readPullRequest(pr.directory, pr.number, pr.repo);
     if ("error" in snapshot || (snapshot.state !== "MERGED" && snapshot.state !== "CLOSED")) continue;
     supersedeUnactionable((e) => {
-      const now = e.teamId === entry.teamId && (!!e.teamId || e.runId === entry.runId) ? waitsOn(e) : null;
+      const now = e.id === entry.id ? waitsOn(e) : null;
       return now?.number === pr.number && now.repo === pr.repo;
     });
   }

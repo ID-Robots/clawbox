@@ -1035,6 +1035,23 @@ describe("a run that gives up, and what then", () => {
       expect(entryOf(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
     });
 
+    it("unknown stays open: a copy that cannot be read is not a copy that is gone, also when its repository's folder is", async () => {
+      const { run, entry } = await cappedRun();
+      const shared = path.join(base, "shared");
+      const copy = { path: path.join(shared, "copies", "api"), branch: "clawbox/x", base: "beta", project: path.join(base, "api"), removed: false, branchRemoved: false, result: null };
+      await editRuns((runs) => { Object.assign(runs.find((r) => r.id === run.id)!, { directory: base, worktree: null, multiFolder: { project: shared, folders: [{ ...copy, name: "api", commit: null, pr: null }] } }); });
+      const statSync = fs.statSync.bind(fs);
+      const denied = vi.spyOn(fs, "statSync").mockImplementation(((p: fs.PathLike, o?: fs.StatSyncOptions) => {
+        if (String(p) === copy.path) throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+        return statSync(p, o);
+      }) as typeof fs.statSync);
+      try { await lib.closeStaleDecisions(); } finally { denied.mockRestore(); }
+      expect(entryOf(entry.id).status).toBe("open");
+      // Readable again, and not there: gone.
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    });
+
     it("a second server on the same data (serving only) closes nothing", async () => {
       const { entry } = await cappedRun();
       fs.rmSync(projectDir, { recursive: true, force: true });
@@ -1100,12 +1117,29 @@ describe("a run that gives up, and what then", () => {
       expect(entryOf(entry.id).status).toBe("open");
     });
 
-    it("1c: a later run that resumed it, or was forked from its branch, carried the work on; an acceptance checker or a failed start did not", async () => {
+    it("1b: an entry opened for the same pull request while GitHub was asked is not closed by that answer", async () => {
+      const { run, entry } = await cappedRun();
+      const pr = { phase: "blocked", number: 7, url: "https://github.com/o/r/pull/7", branch: "clawbox/x", base: "beta", checks: { total: 0, passed: 0, failed: 0, pending: 0 }, detail: null, startedAt: Date.now(), endedAt: Date.now(), reviewOk: true, foundBy: null };
+      await editRuns((runs) => { runs.find((r) => r.id === run.id)!.pr = pr; });
+      let fresh = "";
+      github.readPullRequest.mockImplementation(async () => {
+        // The wait it was asked for ends, and a new one begins on the reopened pull request.
+        store.supersedeDecisions({ key: entry.key });
+        fresh = store.openDecision(state.fixRoundsOutDecision({ runId: run.id, projectId: null, rounds: 3, max: 3 }))!.id;
+        return { state: "CLOSED" };
+      });
+      await lib.checkDecisionPullRequests();
+      expect(fresh).not.toBe(entry.id);
+      expect(entryOf(fresh).status).toBe("open");
+    });
+
+    it("1c: a later run that resumed it, or was forked from its branch, carried the work on; an acceptance checker, a review round on its pull request or a failed start did not", async () => {
       const { run, entry } = await cappedRun();
       const rec = (id: string) => (JSON.parse(fs.readFileSync(runsFile(), "utf-8")) as Rec[]).find((r) => r.id === id)!;
       await editRuns((runs) => {
         const origin = runs.find((r) => r.id === run.id)!;
         runs.push(later(origin, { id: "run-checker0001", resumedFrom: run.id, acceptanceOf: run.id }));
+        runs.push(later(origin, { id: "run-round000001", resumedFrom: run.id, reviewLoopOf: run.id, reviewRound: 1 }));
         runs.push(later(origin, { id: "run-failed00001", resumedFrom: run.id, status: "failed" }));
       });
       await lib.closeStaleDecisions();

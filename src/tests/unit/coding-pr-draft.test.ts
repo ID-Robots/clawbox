@@ -7,6 +7,7 @@
  * What is pinned here is the argv and the parsing, which is where an
  * implementation written from memory of a newer gh fails silently.
  */
+import os from "os";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChildResult } from "@/lib/child-run";
 
@@ -140,6 +141,9 @@ describe("what the watchers read", () => {
     runChild.mockResolvedValueOnce(result(0, JSON.stringify({ state: "MERGED" })));
     await pr.readPullRequest("/tmp/p", 12, "github.com/o/r");
     expect(runChild.mock.calls[1][1].slice(0, 5)).toEqual(["pr", "view", "12", "-R", "github.com/o/r"]);
+    // From a folder that is always there: `/tmp/p` may be gone, and gh does not start in a missing folder.
+    expect(runChild.mock.calls[0][2]).toMatchObject({ cwd: "/tmp/p" });
+    expect(runChild.mock.calls[1][2]).toMatchObject({ cwd: os.homedir() });
   });
 
   it("reads the draft flag, the head and CodeRabbit's footprint for the review loop", async () => {
