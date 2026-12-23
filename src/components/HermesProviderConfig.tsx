@@ -418,6 +418,7 @@ export default function HermesProviderConfig({
     [summary],
   );
 
+  const [chosen, setChosen] = useState(false);
   /**
    * Pick a row.
    *
@@ -441,7 +442,6 @@ export default function HermesProviderConfig({
   }, [pickProvider, statusById, setDefault]);
 
   // Settings: first the list, then the page of the one that was chosen, which takes the focus.
-  const [chosen, setChosen] = useState(false);
   const stepRef = useRef<HTMLDivElement>(null);
   const wasChosen = useRef(false);
   useEffect(() => {
