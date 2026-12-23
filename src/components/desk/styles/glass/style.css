@@ -14,6 +14,8 @@ html[data-desk="glass"]:root {
   --gl-lit-in: inset 0 1px 0 rgba(255, 255, 255, 0.75), inset 0 0 0 1px rgba(214, 232, 255, 0.36), inset 0 -7px 10px -8px rgba(150, 220, 255, 0.8);
   --dk-shadow: var(--gl-in), 0 26px 50px -14px rgba(0, 4, 16, 0.75), 0 0 0 1px rgba(4, 10, 26, 0.35);
 
+  --gl-danger-lit: #ffe0dd;
+
   /* Icons */
   :is([data-desk-part="tile"], [data-desk-part="tile-add"]) { background: none !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
   .desk-app-glass { position: relative; }
@@ -37,6 +39,7 @@ html[data-desk="glass"]:root {
   [data-desk-part="menu"] { padding: 7px; font-size: 14px; }
   [data-desk-part="menu"] > button { border-radius: 14px; }
   [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { background: var(--gl-lit); box-shadow: var(--gl-lit-in); }
+  [data-desk-part="menu"] > button.text-red-400:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { color: var(--gl-danger-lit); }
   [data-desk-part="menu"] > button:not(:disabled):active { background: rgba(200, 224, 255, 0.12); }
   [data-desk-part="menu"] > div.border-t { margin: 6px 10px; }
   [data-desk-part="menu"] .ml-auto { font-family: inherit; font-size: 12px; }
@@ -66,7 +69,7 @@ html[data-desk="glass"]:root {
 html[data-desk="glass"][data-desk-theme="light"]:root {
   --dk-plate: #f3f8ff; --dk-plate-2: #e2ecfa; --dk-edge: rgba(74, 110, 168, 0.4); --dk-under: #9db4d4; --dk-key: #ffffff; --dk-key-lo: #dfeaf9; --dk-lip: #a3b8d6; --dk-on: #0f1e38;
   --dk-ink: #0f1e38; --dk-ink-2: #344966; --dk-ink-3: #465b7a; --dk-line: rgba(40, 74, 130, 0.17);
-  --dk-inlay: #d4580a; --dk-accent: #c44a00; --dk-danger: #b51f28; --dk-sheet: #c6d6ee; --dk-fold: #8fa8cc;
+  --dk-inlay: #d4580a; --dk-accent: #c44a00; --dk-danger: #b51f28; --gl-danger-lit: #9c1219; --dk-sheet: #c6d6ee; --dk-fold: #8fa8cc;
   --gl-fill: linear-gradient(160deg, rgba(255, 255, 255, 0.93), rgba(230, 240, 254, 0.88) 38%, rgba(236, 244, 255, 0.88) 70%, rgba(255, 255, 255, 0.93));
   --gl-rim: linear-gradient(140deg, #ffffff, rgba(120, 164, 226, 0.75) 16%, rgba(238, 160, 214, 0.75) 30%, rgba(130, 168, 222, 0.6) 46%, rgba(130, 168, 222, 0.6) 58%, rgba(80, 200, 232, 0.8) 74%, rgba(244, 196, 120, 0.8) 87%, #ffffff);
   --gl-in: inset 0 0 0 1px rgba(80, 120, 184, 0.24), inset 0 1px 0 1px #ffffff, inset 0 0 22px rgba(120, 170, 236, 0.22), inset 0 -14px 22px -16px rgba(80, 160, 230, 0.6);

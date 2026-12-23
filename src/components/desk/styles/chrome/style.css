@@ -9,7 +9,6 @@ html[data-desk="chrome"]:root {
   /* The mirror: what a polished round edge shows. */
   --ch-mirror: linear-gradient(168deg, #ffffff, #aeb6c3 9%, #4a515e 20%, #12151b 31%, #e6ebf3 41%, #ffffff 47%, #7d8694 58%, #1a1d24 71%, #c9d0db 86%, #ffffff);
   --ch-steel: linear-gradient(174deg, #2d323c, #181b22 26%, #0b0d12 52%, #12151b 60%, #23272f);
-  --ch-bar: linear-gradient(#ffffff, #d3d9e3 22%, #99a2b1 46%, #434a57 51%, #6d7685 62%, #c3cad6 88%, #f4f7fb);
   --dk-shadow: inset 0 0 0 1px #000000, inset 0 2px 0 rgba(255, 255, 255, 0.16), 0 0 0 1px #05070a, 0 26px 50px -14px rgba(0, 0, 0, 0.85);
 
   /* Icons */
@@ -62,10 +61,9 @@ html[data-desk="chrome"]:root {
   [data-desk-part="window"]:not([data-maximized]):not([data-snapped]), .chat-surface[data-chat-window] { border-radius: 18px !important; box-shadow: 0 0 0 1px #000000, 0 0 0 2px #6b7381, 0 -1px 0 4px #f4f7fb, 0 1px 0 4px #5d6573, 0 0 0 6px #0a0c10, 0 30px 58px -14px rgba(0, 0, 0, 0.9) !important; }
   [data-desk-part="titlebar"] { background: linear-gradient(#565e6c, #2b303a 46%, #0d0f14 50%, #1f232b) !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6); }
   [data-active="false"] > [data-desk-part="titlebar"] { background: linear-gradient(#2c313a, #181b21) !important; }
-  [data-window-controls] button { width: 25px; height: 24px; border-radius: 12px; background: var(--ch-bar); box-shadow: 0 0 0 1px #000000; }
-  [data-window-controls] button [data-glyph] { color: #07090c; --dk-inlay: currentColor; filter: drop-shadow(0 0 2px #ffffff) drop-shadow(0 0 1px #ffffff); }
-  [data-window-controls] button:hover { background: linear-gradient(#ffffff, #dfe5ed); }
-  [data-window-controls] button:last-child:hover [data-glyph] { filter: none; }
+  [data-window-controls] button { width: 28px; height: 24px; border-radius: 12px; background: linear-gradient(#ffffff, #d9dee6 45%, #bcc4cf 55%, #e6eaf0); box-shadow: 0 0 0 1px #000000; }
+  [data-window-controls] button [data-glyph] { color: #07090c; --dk-inlay: currentColor; }
+  [data-window-controls] button:hover { background: #ffffff; }
   .desktop-notice-stack [role="status"] { border: 4px solid transparent; border-radius: 20px; background: var(--ch-steel) padding-box, var(--ch-mirror) border-box; }
 }
 html[data-desk="chrome"][data-desk-theme="light"]:root {
