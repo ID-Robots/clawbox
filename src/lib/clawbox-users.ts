@@ -37,7 +37,7 @@ import { DATA_DIR, get, getKnown, set } from "@/lib/config-store";
 import { getSystemUsername, isSafePasswordChars } from "@/lib/auth";
 import { DISPATCH_VERDICT_LINE, readRootStepJournalTail } from "@/lib/root-step-journal";
 import { rootStepRepairCommand, startRootStep } from "@/lib/root-step-runner";
-import { createSerialLock } from "@/lib/serial-lock";
+import { createSerialLock, type SerialLock } from "@/lib/serial-lock";
 import { USERS_CONFIG_KEY, parseUserRegistry, type ClawboxUserRecord } from "@/lib/session-identity";
 import { checkUsername, USER_PASSWORD_MAX, USER_PASSWORD_MIN } from "@/lib/username-rules";
 import { removeDesktopState } from "@/lib/desktop-state-store";
@@ -217,7 +217,10 @@ async function explainStepFailure(
 // One user change at a time: each is a read-modify-write of the registry
 // around a root step, and two overlapping creates of the same name must not
 // both pass the "does it exist" check.
-const withUsersLock = createSerialLock();
+// On `globalThis`: Next can give route bundles their own instance of this module.
+const LOCK_KEY = Symbol.for("clawbox.users.lock");
+const shared = globalThis as typeof globalThis & Partial<Record<symbol, SerialLock>>;
+const withUsersLock = shared[LOCK_KEY] ??= createSerialLock();
 
 /** The non-owner users, as stored. An absent or damaged key is "no other users" — the pre-multi-user box. */
 export async function listUsers(): Promise<ClawboxUserRecord[]> {
