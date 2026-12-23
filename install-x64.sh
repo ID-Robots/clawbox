@@ -509,6 +509,43 @@ step_apt_update() {
   # The same reasoning as the profile above: this is the root step every update
   # runs here, so it is also where an installed PC gets the vault's unit.
   install_vault_service || echo "  Warning: the ClawBox Vault service was not installed"
+  # The retired ClawKeep scan's units come down on a PC that still has them
+  # (the same reasoning: this is the root step every update runs here).
+  remove_clawkeep_scan_units
+}
+
+# The retired ClawKeep security scan (TASK-3879). ClawKeep's daily security scan
+# (TASK-3301, an experiment since TASK-3477) is gone from the product, but a PC
+# that installed or updated while it shipped has its timer enabled, and that
+# timer's curl would now hit a route that no longer exists. Called by
+# step_apt_update (every update) and by step_systemd_services: the timer is
+# disabled and stopped, the service stopped, both files removed, systemd told.
+# Idempotent, and silent on a PC that never had them. data/security-scan.json
+# and the stored config keys stay where they are. (The auto fix's root step ran
+# on the appliance only, so a PC has no policy-rc.d of its own to take down.)
+CLAWKEEP_SCAN_UNITS=(clawbox-security-scan.timer clawbox-security-scan.service)
+
+remove_clawkeep_scan_units() {
+  local unit present=0
+  for unit in "${CLAWKEEP_SCAN_UNITS[@]}"; do
+    if [ -e "/etc/systemd/system/$unit" ] || [ -L "/etc/systemd/system/$unit" ]; then
+      present=1
+    fi
+  done
+  if [ "$present" -eq 1 ]; then
+    systemctl disable --now clawbox-security-scan.timer >/dev/null 2>&1 || true
+    systemctl stop clawbox-security-scan.service >/dev/null 2>&1 || true
+    for unit in "${CLAWKEEP_SCAN_UNITS[@]}"; do
+      rm -f "/etc/systemd/system/$unit"
+    done
+    # `disable` took the timer's link out of timers.target.wants; where systemd
+    # was not running to do it, the link is taken out here.
+    rm -f /etc/systemd/system/timers.target.wants/clawbox-security-scan.timer
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl reset-failed "${CLAWKEEP_SCAN_UNITS[@]}" >/dev/null 2>&1 || true
+    echo "  ClawKeep security scan removed (the experiment was retired)"
+  fi
+  return 0
 }
 
 # ClawBox Vault, the built-in password manager (vault/): one loopback-only Bun
@@ -2420,43 +2457,6 @@ SuccessExitStatus=143 SIGTERM
 WantedBy=multi-user.target
 EOF
 
-  # ClawKeep's daily security scan (TASK-3301): the appliance ships these as
-  # config/clawbox-security-scan.{service,timer} with its user, paths and port
-  # hard-wired; this box's are the installer's own. A curl kick of the web
-  # server with the internal token, its own timer, apart from any backup.
-  cat > /etc/systemd/system/clawbox-security-scan.service <<EOF
-[Unit]
-Description=ClawKeep daily security scan (kick)
-After=$UI_SERVICE network-online.target
-Wants=network-online.target
-
-[Service]
-Type=oneshot
-User=$CLAWBOX_USER
-EnvironmentFile=-$PROJECT_DIR/data/internal-token.env
-TimeoutStartSec=5min
-ExecStart=/usr/bin/curl -fsS --connect-timeout 5 --retry 10 --retry-delay 15 --retry-connrefused -X POST -H "X-ClawBox-Internal-Token: \${CLAWBOX_INTERNAL_TOKEN}" http://127.0.0.1:$PORT/setup-api/clawkeep/security-scan/tick
-SuccessExitStatus=0 7 22 28
-NoNewPrivileges=yes
-PrivateTmp=yes
-ProtectSystem=strict
-ProtectHome=yes
-EOF
-  cat > /etc/systemd/system/clawbox-security-scan.timer <<EOF
-[Unit]
-Description=Daily ClawKeep security scan
-
-[Timer]
-OnCalendar=daily
-RandomizedDelaySec=2h
-Persistent=true
-AccuracySec=5min
-Unit=clawbox-security-scan.service
-
-[Install]
-WantedBy=timers.target
-EOF
-
   # Provider configuration and the in-app updater manage the system gateway
   # from the unprivileged web process. The updater's runtime mask keeps the
   # gateway from racing OpenClaw npm/plugin/SQLite migrations; it is paired
@@ -2481,7 +2481,7 @@ EOF
     systemctl restart clawbox-vnc.service clawbox-websockify.service
   fi
   install_vault_service || echo "  Warning: the ClawBox Vault service was not installed"
-  systemctl enable --now clawbox-security-scan.timer || echo "  Warning: the ClawKeep security scan timer was not enabled"
+  remove_clawkeep_scan_units
   echo "  Persistent x64 services installed"
 }
 

@@ -663,6 +663,22 @@ describe("the success path", () => {
     expect(fs.existsSync(path.join(session.root, "data", "code-projects", "shop"))).toBe(true);
   });
 
+  it("takes the project's proof pack settings with it, and leaves those of a project of the other kind with its name", async () => {
+    // A new project called `shop` must not run the removed one's proof command.
+    const proof = await import("@/lib/coding-proof-pack-run");
+    repo("shop", { pushed: true });
+    fs.mkdirSync(path.join(session.root, "data", "code-projects", "shop"), { recursive: true });
+    const folder = { kind: "folder" as const, name: "shop", shared: true };
+    const code = { kind: "codeProject" as const, name: "shop", shared: true };
+    await proof.setProjectProofPack(folder, { command: "echo folder", publish: "detailed" });
+    await proof.setProjectProofPack(code, { command: "echo code" });
+
+    const body = await (await DELETE(del({ folder: "shop", kind: "folder", confirm: "shop" }, owned()))).json();
+    expect(body.ok).toBe(true);
+    expect(await proof.readProjectProofPack(folder)).toMatchObject({ command: null, publish: "summary" });
+    expect(await proof.readProjectProofPack(code)).toMatchObject({ command: "echo code" });
+  });
+
   it("clears the metadata as usual when no other project shares the name", async () => {
     repo("shop", { pushed: true });
     const body = await (await DELETE(del({ folder: "shop", confirm: "shop" }, owned()))).json();

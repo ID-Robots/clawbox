@@ -301,9 +301,12 @@ export async function updatePullRequestBody(input: {
   directory: string;
   number: number;
   rewrite: (body: string) => string;
+  /** HOST/OWNER/REPO: the read and the edit go there, whatever repository `directory` selects. */
+  repo?: string;
 }): Promise<{ ok: true; changed: boolean } | { ok: false; detail: string }> {
   const dir = path.resolve(input.directory);
-  const viewed = await run("gh", ["pr", "view", String(input.number), "--json", "body"], dir);
+  const at = input.repo ? ["-R", input.repo] : [];
+  const viewed = await run("gh", ["pr", "view", String(input.number), ...at, "--json", "body"], dir);
   if (!ok(viewed)) return { ok: false, detail: failureDetail(viewed, "Reading the pull request body", "Try again.") };
   let body: string;
   try {
@@ -314,7 +317,7 @@ export async function updatePullRequestBody(input: {
   }
   const next = input.rewrite(body);
   if (next === body) return { ok: true, changed: false };
-  const edited = await run("gh", ["pr", "edit", String(input.number), "--body", next], dir);
+  const edited = await run("gh", ["pr", "edit", String(input.number), ...at, "--body", next], dir);
   if (!ok(edited)) return { ok: false, detail: failureDetail(edited, "Updating the pull request body", "Try again.") };
   return { ok: true, changed: true };
 }

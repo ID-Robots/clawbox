@@ -12,10 +12,6 @@ import path from "node:path";
 
 import { DATA_DIR } from "@/lib/config-store";
 import {
-  checkGateway,
-  cleanLogLine,
-  detectStuck,
-  errorLines,
   isRepairRunning,
   readLastRepair,
   runRepair,
@@ -30,47 +26,16 @@ function deps(over: Partial<RepairDeps> & { healthyAfter?: number } = {}): Repai
   return {
     calls,
     probe: vi.fn(async () => { probes += 1; return probes > healthyAfter; }),
-    unitState: vi.fn(async () => ({ failed: false, breaker: false, looping: false })),
     doctor: vi.fn(async () => { calls.push("doctor"); return "completed"; }),
     restartGateway: vi.fn(async () => { calls.push("restartGateway"); }),
     clawboxHealthy: vi.fn(async () => { calls.push("clawboxHealthy"); return true; }),
     restartClawbox: vi.fn(async () => { calls.push("restartClawbox"); }),
     backupConfig: vi.fn(async () => { calls.push("backup"); return "openclaw.json.bak"; }),
-    sleep: vi.fn(async () => undefined),
     isOpenclaw: vi.fn(async () => true),
     restartInFlight: vi.fn(() => false),
     ...over,
   };
 }
-
-describe("detectStuck", () => {
-  it("is not stuck as soon as one health check answers", async () => {
-    const d = deps({ healthyAfter: 1 });
-    expect(await detectStuck(d)).toEqual({ stuck: false });
-    expect(d.probe).toHaveBeenCalledTimes(2);
-  });
-
-  it("is stuck after three failed checks about 30 s apart", async () => {
-    const d = deps();
-    expect(await detectStuck(d)).toEqual({ stuck: true, reason: "no_answer" });
-    expect(d.probe).toHaveBeenCalledTimes(3);
-    expect(d.sleep).toHaveBeenCalledTimes(2);
-    expect(d.sleep).toHaveBeenCalledWith(30_000);
-  });
-
-  it("is not stuck while ClawBox itself is restarting the gateway", async () => {
-    const d = deps({ restartInFlight: vi.fn(() => true) });
-    expect(await detectStuck(d)).toEqual({ stuck: false });
-  });
-
-  it("is stuck at once when the unit failed or its restart breaker tripped", async () => {
-    const failed = deps({ unitState: vi.fn(async () => ({ failed: true, breaker: false, looping: false })) });
-    expect(await detectStuck(failed)).toEqual({ stuck: true, reason: "unit_failed" });
-    expect(failed.probe).not.toHaveBeenCalled();
-    const loop = deps({ unitState: vi.fn(async () => ({ failed: false, breaker: true, looping: true })) });
-    expect(await detectStuck(loop)).toEqual({ stuck: true, reason: "restart_loop" });
-  });
-});
 
 describe("runRepair", () => {
   it("runs no step on a healthy gateway", async () => {
@@ -95,7 +60,7 @@ describe("runRepair", () => {
 
   it("stops after doctor when that alone brought it back", async () => {
     const d = deps({ healthyAfter: 1 });
-    const report = await runRepair("scan", d).done;
+    const report = await runRepair("owner", d).done;
     expect(d.calls).toEqual(["backup", "doctor"]);
     expect(report?.steps.map((s) => s.id)).toEqual(["doctor"]);
   });
@@ -120,13 +85,19 @@ describe("runRepair", () => {
   });
 
   it("writes what it knows before restarting ClawBox, which ends the process", async () => {
-    const order: string[] = [];
-    const d = deps({
-      clawboxHealthy: vi.fn(async () => false),
-      restartClawbox: vi.fn(async () => { order.push("restartClawbox"); }),
-    });
-    await runRepair("scan", d, { beforeClawboxRestart: async (r) => { order.push(`saved:${r.steps.map((s) => s.id).join(",")}`); } }).done;
-    expect(order).toEqual(["saved:doctor,restartGateway,restartClawbox", "restartClawbox"]);
+    const recordFile = path.join(DATA_DIR, "gateway-repair.json");
+    fs.rmSync(recordFile, { recursive: true, force: true });
+    try {
+      let onDisk: unknown = null;
+      const d = deps({
+        clawboxHealthy: vi.fn(async () => false),
+        restartClawbox: vi.fn(async () => { onDisk = await readLastRepair(); }),
+      });
+      await runRepair("owner", d).done;
+      expect(onDisk).toMatchObject({ trigger: "owner", steps: [{ id: "doctor" }, { id: "restartGateway" }, { id: "restartClawbox" }] });
+    } finally {
+      fs.rmSync(recordFile, { recursive: true, force: true });
+    }
   });
 
   it("does not run doctor when openclaw.json could not be copied first", async () => {
@@ -152,120 +123,14 @@ describe("runRepair", () => {
     expect(isRepairRunning()).toBe(false);
   });
 
-  it("a scan joining a running repair still saves its result before ClawBox restarts", async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((r) => { release = r; });
-    const order: string[] = [];
-    const d = deps({
-      doctor: vi.fn(async () => { await gate; return "completed"; }),
-      clawboxHealthy: vi.fn(async () => false),
-      restartClawbox: vi.fn(async () => { order.push("restartClawbox"); }),
-    });
-    const owner = runRepair("owner", d);
-    const scan = runRepair("scan", d, { beforeClawboxRestart: async () => { order.push("scan saved"); } });
-    expect(scan.started).toBe(false);
-    release();
-    await scan.done;
-    expect(order).toEqual(["scan saved", "restartClawbox"]);
-    expect(await scan.done).toBe(await owner.done);
-  });
-
-  it("a scan joining while the repair's record is written is still saved before ClawBox restarts", async () => {
-    let writing!: () => void;
-    const recordWriting = new Promise<void>((r) => { writing = r; });
-    let releaseFirst!: () => void;
-    const firstGate = new Promise<void>((r) => { releaseFirst = r; });
-    let releaseJoined!: () => void;
-    const joinedGate = new Promise<void>((r) => { releaseJoined = r; });
-    const order: string[] = [];
-    const d = deps({
-      clawboxHealthy: vi.fn(async () => false),
-      restartClawbox: vi.fn(async () => { order.push("restartClawbox"); }),
-    });
-    const owner = runRepair("scan", d, { beforeClawboxRestart: async () => { writing(); await firstGate; order.push("first saved"); } });
-    await recordWriting;
-    const joined = runRepair("scan", d, { beforeClawboxRestart: async () => { await joinedGate; order.push("joined saved"); } });
-    expect(joined.started).toBe(false);
-    releaseFirst();
-    // The first save is done; the joined one still runs: no restart yet.
-    await new Promise((r) => setTimeout(r, 20));
-    expect(order).toEqual(["first saved"]);
-    releaseJoined();
-    await owner.done;
-    expect(order).toEqual(["first saved", "joined saved", "restartClawbox"]);
-    expect(await joined.done).toBe(await owner.done);
-  });
-
-  it("a scan joining the moment the checkpoints are drained starts no save of its own before the restart is asked for", async () => {
-    // The process-wide repair state: join from the very continuation that
-    // marks the restart as begun, the boundary a joining scan used to fall in.
-    const store = (globalThis as unknown as Record<symbol, Map<string, { restarting: unknown }>>)[Symbol.for("clawbox.process-store")].get("gateway-repair")!;
-    const order: string[] = [];
-    const d = deps({
-      clawboxHealthy: vi.fn(async () => false),
-      restartClawbox: vi.fn(async () => { order.push("restartClawbox"); }),
-    });
-    let joined: ReturnType<typeof runRepair> | null = null;
-    let value = store.restarting;
-    Object.defineProperty(store, "restarting", {
-      configurable: true,
-      get: () => value,
-      set: (v) => {
-        value = v;
-        if (v && !joined) {
-          queueMicrotask(() => {
-            joined = runRepair("scan", d, {
-              beforeClawboxRestart: async () => {
-                order.push("joined save begun");
-                await new Promise((r) => setTimeout(r, 5));
-                order.push("joined saved");
-              },
-            });
-          });
-        }
-      },
-    });
-    try {
-      const owner = runRepair("scan", d, { beforeClawboxRestart: async () => { order.push("first saved"); } });
-      await owner.done;
-      await joined!.done;
-    } finally {
-      Object.defineProperty(store, "restarting", { configurable: true, enumerable: true, writable: true, value });
-    }
-    // Never a save begun while the restart was not yet asked for and left behind.
-    expect(order).toEqual(["first saved", "restartClawbox", "joined save begun", "joined saved"]);
-  });
-
-  it("a scan joining after the restart began saves its result at once, then waits for the repair", async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((r) => { release = r; });
-    let restartAsked!: () => void;
-    const asked = new Promise<void>((r) => { restartAsked = r; });
-    const d = deps({
-      clawboxHealthy: vi.fn(async () => false),
-      restartClawbox: vi.fn(async () => { restartAsked(); await gate; }),
-    });
-    const owner = runRepair("owner", d);
-    await asked;
-    const saved: string[] = [];
-    const scan = runRepair("scan", d, { beforeClawboxRestart: async (r) => { saved.push(r.steps.map((s) => s.id).join(",")); } });
-    expect(scan.started).toBe(false);
-    await Promise.resolve();
-    expect(saved).toEqual(["doctor,restartGateway,restartClawbox"]);
-    release();
-    expect(await scan.done).toBe(await owner.done);
-  });
-
-  it("tries the scan's checkpoint even when the repair record cannot be written", async () => {
+  it("restarts ClawBox even when the repair record cannot be written", async () => {
     const recordFile = path.join(DATA_DIR, "gateway-repair.json");
     fs.rmSync(recordFile, { recursive: true, force: true });
     // A non-empty folder where the record goes: the rename onto it fails.
     fs.mkdirSync(path.join(recordFile, "x"), { recursive: true });
     try {
-      const saved: string[] = [];
       const d = deps({ clawboxHealthy: vi.fn(async () => false) });
-      await runRepair("scan", d, { beforeClawboxRestart: async () => { saved.push("scan"); } }).done;
-      expect(saved).toEqual(["scan"]);
+      await runRepair("owner", d).done;
       expect(d.restartClawbox).toHaveBeenCalledTimes(1);
     } finally {
       fs.rmSync(recordFile, { recursive: true, force: true });
@@ -287,57 +152,5 @@ describe("runRepair", () => {
     const d = deps({ isOpenclaw: vi.fn(async () => false) });
     expect(await runRepair("owner", d).done).toBeNull();
     expect(d.probe).not.toHaveBeenCalled();
-  });
-});
-
-describe("checkGateway (the scan's part)", () => {
-  it("healthy: no repair step runs", async () => {
-    const d = deps({ healthyAfter: 0 });
-    const check = await checkGateway(true, d);
-    expect(check).toMatchObject({ available: true, stuck: false, repair: null });
-    expect(d.calls).toEqual([]);
-  });
-
-  it("stuck with auto fixes off: reported, nothing repaired", async () => {
-    const d = deps();
-    const check = await checkGateway(false, d);
-    expect(check).toMatchObject({ available: true, stuck: true, reason: "no_answer", repair: null });
-    expect(d.calls).toEqual([]);
-  });
-
-  it("stuck with auto fixes on: the repair runs", async () => {
-    // 3 failed detection probes, then before (down), after doctor (down), after restart (up).
-    const d = deps({ healthyAfter: 5 });
-    const check = await checkGateway(true, d);
-    expect(check.stuck).toBe(true);
-    expect(check.repair?.healthyAfter).toBe(true);
-    expect(d.calls).toEqual(["backup", "doctor", "restartGateway"]);
-  });
-
-  it("on Hermes: not available, no detection", async () => {
-    const d = deps({ isOpenclaw: vi.fn(async () => false) });
-    const check = await checkGateway(true, d);
-    expect(check).toMatchObject({ available: false, stuck: false, repair: null });
-    expect(d.probe).not.toHaveBeenCalled();
-  });
-});
-
-describe("log lines", () => {
-  it("keeps error lines only, newest last, with credentials redacted", () => {
-    const text = [
-      "Dec 08 info: all good",
-      "Dec 08 startup trace: plugin loadFailedCount=0.0",
-      "Dec 08 error: auth failed for token sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-      "Dec 08 warn: retrying",
-      "Dec 08 Error: listen EADDRINUSE 127.0.0.1:18789",
-    ].join("\n");
-    const lines = errorLines(text, 2);
-    expect(lines).toHaveLength(2);
-    expect(lines[1]).toContain("EADDRINUSE");
-    expect(errorLines(text, 10).join("\n")).not.toContain("loadFailedCount");
-    const redacted = errorLines(text, 10).join("\n");
-    expect(redacted).not.toContain("sk-ant-api03-AAAA");
-    // The cap, plus the one-character ellipsis sanitizeText marks a cut with.
-    expect(cleanLogLine("x".repeat(1000)).length).toBeLessThanOrEqual(301);
   });
 });
