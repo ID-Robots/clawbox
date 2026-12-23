@@ -215,11 +215,11 @@ function onDraftAnswered(listener: () => void): () => void {
   return () => { answeredListeners.delete(listener) }
 }
 
-/** Whether `answer` shows a draft that still waits for the person. A card still loading, or one in trouble, waits. */
-export function useDraftWaiting(answer: string | undefined): boolean {
+/** Whether any answer on screen shows a draft that still waits for the person. A card still loading, or one in trouble, waits. */
+export function useDraftWaiting(messages: readonly { role: string; text: string }[] | undefined): boolean {
   return useSyncExternalStore(
     onDraftAnswered,
-    () => answer !== undefined && splitDraftRefs(answer).draftIds.some((id) => !answeredDrafts.has(id)),
+    () => !!messages?.some((m) => m.role === 'assistant' && splitDraftRefs(m.text).draftIds.some((id) => !answeredDrafts.has(id))),
     () => false,
   )
 }

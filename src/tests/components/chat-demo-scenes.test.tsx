@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readReplySuggestions } from "@/lib/chat-reply-suggestions";
 import { FREE_REPLIES, offered, pageFor } from "@/lib/chat-demo/reply-books";
 import { fireEvent, render, screen } from "@/tests/helpers/test-utils";
 import ChatDemo from "@/components/chat-demo/ChatDemo";
-import type { Director } from "@/lib/chat-demo/director";
+import { DemoBox } from "@/lib/chat-demo/backend";
+import { Director } from "@/lib/chat-demo/director";
 import { ALL_SCENES, sceneById, sceneFits } from "@/lib/chat-demo/scenes";
 
 /** Every event the chat can show (docs/design/chat.md, "Every event"). A new one gets a scene, and a line here. */
@@ -53,6 +54,19 @@ describe("the chat demo's scenes", () => {
     expect(sceneFits(sceneById("approval"), { harness: "openclaw", surface: "page" })).toBe(false);
     expect(sceneById("no such scene").id).toBe("empty");
   });
+});
+
+it("ends a scene whose next reply was never offered, and answers what is typed after it", async () => {
+  vi.useFakeTimers();
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const said = vi.fn();
+    const scene = { ...sceneById("empty"), steps: [{ label: "press", run: async (s: Director) => { await s.choose(0); } }] };
+    const played = new Director(new DemoBox("openclaw"), scene, (_at, _label, state) => said(state), async () => {}).play();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(said).toHaveBeenLastCalledWith("done");
+    await played;
+  } finally { logged.mockRestore(); vi.useRealTimers(); }
 });
 
 describe("a question scene", () => {

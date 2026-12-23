@@ -8,11 +8,11 @@ const ROUTE = "/setup-api/chat/suggestions";
 const ASK_TIMEOUT_MS = 15_000;
 
 const boxSource: ReplySuggestionSource = {
-  ask: async (sessionKey, signal) => {
+  ask: async (sessionKey, answerId, signal) => {
     const res = await fetch(ROUTE, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionKey }),
+      body: JSON.stringify({ sessionKey, answerId }),
       signal: AbortSignal.any([signal, AbortSignal.timeout(ASK_TIMEOUT_MS)]),
     });
     return res.ok ? ((await res.json()) as { suggestions?: unknown }).suggestions : [];

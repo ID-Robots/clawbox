@@ -1398,7 +1398,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
             clearToolCalls()
             runIdRef.current = null
             setSending(false)
-            if (!isAckOnly && !isInterSessionEnvelope(raw, msg)) setFinishedTurn({ sessionKey: sk })
+            if (!isAckOnly && !isInterSessionEnvelope(raw, msg)) setFinishedTurn({ sessionKey: sk, answerId: typeof payload.runId === 'string' ? payload.runId : '' })
             // Mirror the ChatPopup fallback: OpenClaw can ack a turn with
             // "Sent." while the real reply is generated server-side a
             // moment later (delivery-mirror persona pipeline). That reply
@@ -1951,7 +1951,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
         ...(result.model ? { model: result.model } : {}),
         ...(result.provider ? { provider: result.provider } : {}),
       })
-      if (result.text) setFinishedTurn({ sessionKey: sessionKeyRef.current })
+      if (result.text) setFinishedTurn({ sessionKey: sessionKeyRef.current, answerId: String(result.answeredAt ?? '') })
     }
     applyStreaming('')
     clearToolCalls()
@@ -2380,7 +2380,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   )
 
   // Suggested replies under the newest answer, as in the mascot chat.
-  const draftWaiting = useDraftWaiting(replySuggestions && messages.findLast(m => m.role === 'assistant')?.text)
+  const draftWaiting = useDraftWaiting(replySuggestions && messages)
   const replies = useReplySuggestions({
     source: replySuggestions,
     chat: MAIN_CHAT_ORIGIN,
@@ -2389,7 +2389,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
     finished: finishedTurn,
     busy: sending || !!streaming,
     aside: status === 'error' || restoreState !== null || clarifies.length > 0 || questions.some(card => card.status === 'pending' && card.expiresAtMs > questionNow)
-      || draftWaiting || input.trim() !== '' || pendingAttachments.length > 0,
+      || draftWaiting || input.trim() !== '' || pendingAttachments.length > 0 || uploadTracker.uploads.length > 0,
   })
   const sendReply = (reply: ReplySuggestion, keyboard: boolean) => {
     if (!replies.take()) return

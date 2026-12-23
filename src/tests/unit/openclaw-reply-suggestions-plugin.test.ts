@@ -12,14 +12,15 @@ const service = vi.fn((body: Body) => {
   const off = body.reasoning_effort === "none" || (body.thinking as { type?: string } | undefined)?.type === "disabled";
   return { stopReason: "stop", content: [...(off ? [] : [{ type: "thinking", thinking: "hm" }]), { type: "text", text: off ? "[]" : "" }], usage: { input: 5, output: 1 } };
 });
-const sdk = vi.hoisted(() => ({ provider: "openai", prepare: vi.fn(), fail: false }));
+const sdk = vi.hoisted(() => ({ provider: "openai", prepare: vi.fn(), fail: false, signal: undefined as AbortSignal | undefined }));
 vi.mock("openclaw/plugin-sdk/agent-runtime", () => ({
   resolveDefaultAgentId: () => "main",
   resolveDefaultModelForAgent: () => ({ provider: sdk.provider, model: "m" }),
 }));
 vi.mock("openclaw/plugin-sdk/simple-completion-runtime", () => ({
   prepareSimpleCompletionModelForAgent: async (o: unknown) => { sdk.prepare(o); return { model: { id: "m" }, auth: {} }; },
-  completeWithPreparedSimpleCompletionModel: async ({ options }: { options: { maxTokens: number; onPayload: (body: Body) => void } }) => {
+  completeWithPreparedSimpleCompletionModel: async ({ options }: { options: { maxTokens: number; signal: AbortSignal; onPayload: (body: Body) => void } }) => {
+    sdk.signal = options.signal;
     const body: Body = { max_completion_tokens: options.maxTokens };
     options.onPayload(body);
     const answer = service(body);
@@ -79,6 +80,15 @@ describe("clawbox-reply-suggestions", () => {
     cfg = {};
     await ask(params);
     expect(sdk.prepare).toHaveBeenCalledTimes(2);
+  });
+
+  it("cancels the call on ClawBox AI with its caller", async () => {
+    sdk.provider = "deepseek";
+    const caller = new AbortController();
+    await load(coreOnClawboxAi)(params, { connectionSignal: caller.signal });
+    expect(sdk.signal?.aborted).toBe(false);
+    caller.abort();
+    expect(sdk.signal?.aborted).toBe(true);
   });
 
   it("does not ask ClawBox AI again when the call failed", async () => {

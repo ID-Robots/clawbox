@@ -167,6 +167,14 @@ beforeEach(() => {
 });
 
 describe("a streamed chat turn", () => {
+  it("names its answer by the time the transcript files it under", async () => {
+    openTurnMock.mockResolvedValue(fakeTurn({ deltas: ["Hey!"] }).handle);
+    const events = await readEvents(await POST(post({ message: "Hey" })));
+    const filed = appendMock.mock.calls.map(([row]) => row).find((row) => row.role === "assistant");
+    expect(filed.timestamp).toEqual(expect.any(Number));
+    expect(events.at(-1)![1].answeredAt).toBe(filed.timestamp);
+  });
+
   it("sends the answer in pieces and then the settled turn", async () => {
     openTurnMock.mockResolvedValue(fakeTurn({ deltas: ["Hey! ", "What can I help with?"] }).handle);
     const res = await POST(post({ message: "Hey" }));

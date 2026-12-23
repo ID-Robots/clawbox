@@ -172,6 +172,36 @@ describe("what comes before a suggested reply", () => {
     expect(bubbles()).toEqual([]);
   });
 
+  it.each(["popup", "page"] as const)("a mail draft under an earlier answer, unless it was answered before the page was loaded (%s)", async (surface) => {
+    const draft = (id: string) => ({ id, to: ["mara@northlight.example"], cc: [], bcc: [], subject: `Rooms ${id}`, body: "Hi", bodyTruncated: false, attachments: [] });
+    const box = await open(surface, "openclaw", {
+      last: "Two drafts.\nEMAIL_DRAFT:E1\nEMAIL_DRAFT:E2",
+      prepare: (b) => {
+        b.drafts.set("E1", { state: "sent", draft: draft("E1") });
+        b.drafts.set("E2", { state: "open", draft: draft("E2") });
+        b.remember([{ role: "user", text: "And the launch?" }, { role: "assistant", text: "Keep it to three posts." }]);
+      },
+    });
+    await screen.findByText("Keep it to three posts.");
+    offer(box);
+    const send = await screen.findByTestId("chat-email-draft-send");
+    await screen.findByText(/Rooms E1/);
+    expect(bubbles()).toEqual([]);
+    fireEvent.click(send);
+    await waitFor(() => expect(bubbles()).toEqual(LABELS), { timeout: 4000 });
+  });
+
+  it.each(["popup", "page"] as const)("a file on its way (%s)", async (surface) => {
+    const box = await open(surface, "openclaw");
+    box.upload = { delay: 400, refuse: { status: 507, body: { error: "full" } } };
+    offer(box);
+    expect(bubbles()).toEqual(LABELS);
+    fireEvent.change(document.querySelector('input[type="file"][multiple]')!, { target: { files: [new File(["x"], "plan.pdf", { type: "application/pdf" })] } });
+    await waitFor(() => expect(bubbles()).toEqual([]));
+    // It did not arrive, so nothing waits in the composer.
+    await waitFor(() => expect(bubbles()).toEqual(LABELS), { timeout: 4000 });
+  });
+
   it("a message from another device ends them", async () => {
     const box = await open("page", "openclaw");
     offer(box);
@@ -189,7 +219,7 @@ function Page({ surface, open = true }: { surface: "popup" | "page"; open?: bool
   return surface === "page" ? <ChatApp replySuggestions={source} /> : <ChatPopup isOpen={open} onClose={() => {}} replySuggestions={source} />;
 }
 
-interface Ask { sessionKey: string; signal: AbortSignal; answer: (body: unknown, status?: number) => void; fail: () => void }
+interface Ask { sessionKey: string; answerId: string; signal: AbortSignal; answer: (body: unknown, status?: number) => void; fail: () => void }
 
 async function openBox(surface: "popup" | "page", harness: "openclaw" | "hermes", enabled: unknown = { enabled: true }) {
   const box = new DemoBox(harness);
@@ -203,7 +233,7 @@ async function openBox(surface: "popup" | "page", harness: "openclaw" | "hermes"
     if (init?.method !== "POST") return enabled === null ? reply({}, 500) : reply(enabled);
     // The page may hang up and the answer still arrive: a late one is the chat's to drop.
     return new Promise<Response>((ok, no) => asks.push({
-      sessionKey: (JSON.parse(String(init.body)) as Ask).sessionKey, signal: init.signal!,
+      ...(JSON.parse(String(init.body)) as Pick<Ask, "sessionKey" | "answerId">), signal: init.signal!,
       answer: (body, status) => ok(reply(body, status)), fail: () => no(new TypeError("Failed to fetch")),
     }));
   }) as typeof fetch;
@@ -236,6 +266,10 @@ describe.each(surfaces)("the box is asked for them in %s", (_name, surface, harn
     act(() => { turn.finish({ text: "On Friday at ten." }); });
     await waitFor(() => expect(asks).toHaveLength(1));
     expect(asks[0].sessionKey).toBe(box.mainKey);
+    // By the name the box itself has for that answer: a newer one from another device has another.
+    const filed = box.transcripts.get(box.mainKey)!.at(-1)!;
+    expect(filed.text).toBe("On Friday at ten.");
+    expect(asks[0].answerId).toBe(harness === "hermes" ? String(filed.timestamp) : filed.runId);
     // The box files the answer and the chat reads it back: the same answer still.
     act(() => { box.event("session.message", { sessionKey: box.mainKey, message: { role: "assistant", content: "On Friday at ten." } }); });
     await settle(600);

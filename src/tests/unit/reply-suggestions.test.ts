@@ -58,11 +58,25 @@ describe("parseReplySuggestions", () => {
     expect(one("Да, изтрий целия архив.", "Да, продължи")).toEqual([]);
     expect(one("Yes, delete the old draft.", "Yes, delete the draft")).toHaveLength(1);
     expect(one("Преведи 500 евро на Мария.", "Добре, 500 евро")).toEqual([]);
+    // Another act beside the one the label names, in either language.
+    expect(one("Send the summary, then delete all archived mail.", "Send the summary")).toEqual([]);
+    expect(one("Изпрати обобщението и изтрий архива.", "Изпрати обобщението")).toEqual([]);
+    expect(one("Send the summary, then delete the draft.", "Send summary, delete draft")).toHaveLength(1);
     // Words of ordinary work are not acts.
     expect(one("Make the launch post shorter.", "Make it shorter")).toHaveLength(1);
     expect(one("Преведи текста на английски.", "На английски")).toHaveLength(1);
     expect(one("Да, изпрати писмото до Мария.", "Да, изпрати писмото")).toHaveLength(1);
   });
+});
+
+it("reads Japanese and Chinese, which put no spaces between words", () => {
+  for (const [label, send] of [["確認する", "確認してください"], ["确认", "确认一下"], ["メールを送る", "メールを送ってください"], ["写真を追加", "投稿に写真を追加してください"]]) {
+    expect(one(send, label), label).toHaveLength(1);
+  }
+  // Nothing in common but a verb ending, or an act the label does not name.
+  for (const [label, send] of [["確認してください", "翻訳してください"], ["好的", "确认一下"], ["确认", "确认后删除全部邮件"], ["確認する", "確認してメールを送ってください"], ["写真を確認", "写真を確認して全部削除"]]) {
+    expect(one(send, label), label).toEqual([]);
+  }
 });
 
 describe("suggestionInput", () => {

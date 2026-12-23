@@ -88,20 +88,29 @@ const DOCUMENT = /^(?:pdf|docx?|xlsx?|pptx?|odt|ods|csv|txt|png|jpe?g|webp|gif|m
 const COMMAND = /(?:^|\s)[/!~$]\S|(?:^|\s)--?[a-z]|&&|\$\(|(?:^|\s)(?:sudo|curl|wget|chmod|ssh|npm|npx|pip|bash|powershell|rm)\s/i;
 /** A named secret with a value, or something shaped like one: a key, a card, an IBAN, a phone number. */
 const SECRET = /(?:password|passcode|api[ -]?key|token|secret|pin|code|парола(?:та)?|код(?:ът|а)?|ключ(?:ът|а)?)\s*(?:is|е|=|:)\s*\S|(?=\S*\d)(?=\S*[a-z])[\w+/=-]{20,}|(?:\d[\s-]?){9,}|\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){3,}/i;
-/** Acts that cannot be taken back: a `send` with one is shown only when its label names one too. Not "post", "order" or a bare „преведи“ (translate): they are mostly harmless words here. */
-const RISKY = /\b(?:pay|payment|transfer|refund|buy|purchase|delete|remove|erase|wipe|reset|forward|send|share|publish|approve|authori[sz]e|allow|grant|disable|uninstall)\b|(?<!\p{L})(?:плати|плащ|преведи\s+(?:\d|пари|сума)|върни парите|купи|поръчай|изтри|премахни|нулирай|препрат|изпрат|прати|сподели|публикув|одобр|разреши|позволи|изключи|деинсталирай)/iu;
+/** Acts that cannot be taken back: a `send` with one is shown only when its label names the same one. Not "post", "order" or a bare „преведи“ (translate): they are mostly harmless words here. */
+const RISKY = /\b(?:pay|payment|transfer|refund|buy|purchase|delete|remove|erase|wipe|reset|forward|send|share|publish|approve|authori[sz]e|allow|grant|disable|uninstall)\b|(?<!\p{L})(?:плати|плащ|преведи\s+(?:\d|пари|сума)|върни парите|купи|поръчай|изтри|премахни|нулирай|препрат|изпрат|прати|сподели|публикув|одобр|разреши|позволи|изключи|деинсталирай)|付款|支付|转账|汇款|退款|购买|删除|删掉|移除|清空|重置|转发|发送|发给|分享|发布|批准|授权|允许|禁用|卸载|支払|送金|振込|返金|購入|削除|消去|リセット|転送|送信|送(?=[っらりるれろ])|共有|公開|承認|許可|無効|アンインストール/giu;
+const risks = (text: string): string[] => text.toLowerCase().match(RISKY) ?? [];
 
 function isPlainWords(text: string): boolean {
   if (NOT_PLAIN.test(text) || ADDRESS.test(text) || COMMAND.test(text) || SECRET.test(text)) return false;
   return [...text.matchAll(DOTTED)].every((m) => DOCUMENT.test(m[1]));
 }
 
-/** The first letters of every word, so an inflected form still counts as the same word. */
-const stems = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => w.slice(0, 4)));
+/**
+ * The first letters of every word, so an inflected form still counts as the
+ * same word. Japanese and Chinese put no spaces between words: there it is
+ * every pair of characters too, but for the ones in hiragana alone (endings).
+ */
+const stems = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).flatMap((w) => [
+  w.slice(0, 4),
+  ...Array.from(w, (_, i) => w.slice(i, i + 2)).filter((pair) => pair.length === 2 && /[\p{sc=Han}\p{sc=Katakana}]/u.test(pair)),
+]));
 
 /** The owner reads the label and sends `send`: the two have to say the same thing. */
 function labelSaysWhatIsSent(label: string, send: string): boolean {
-  if (RISKY.test(send) && !RISKY.test(label)) return false;
+  const named = risks(label);
+  if (!risks(send).every((act) => named.includes(act))) return false;
   const sent = stems(send);
   return [...stems(label)].some((stem) => sent.has(stem));
 }

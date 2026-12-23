@@ -218,9 +218,10 @@ export class Director {
   /**
    * Press a suggested reply, and hand back the turn it started. A reviewer who
    * was quicker, with another bubble or with words of their own, is answered instead.
+   * Their words can lead where nothing is offered: then the wait ends, and the scene with it.
    */
   async choose(index: number): Promise<DemoTurn> {
-    for (;;) {
+    for (let waited = 0; waited < 8000; waited += 80) {
       const theirs = this.waiting.shift();
       if (theirs) return theirs;
       const bubble = document.querySelectorAll<HTMLElement>('[data-testid="chat-reply-send"]')[index];
@@ -232,6 +233,7 @@ export class Director {
       }
       await this.sleep(80);
     }
+    throw new Error("no suggested reply to press");
   }
 
   // ── The box answering ─────────────────────────────────────────────────────

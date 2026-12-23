@@ -3809,7 +3809,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             clearToolCalls()
             runIdRef.current = null
             sendingRef.current = false; setSending(false)
-            if (!isAckOnly && !isInterSessionEnvelope(raw, msg)) setFinishedTurn({ sessionKey: sk })
+            if (!isAckOnly && !isInterSessionEnvelope(raw, msg)) setFinishedTurn({ sessionKey: sk, answerId: typeof payload.runId === 'string' ? payload.runId : '' })
             // The turn is over on this harness too, so mail it queued is now
             // waiting and gets its one card.
             void settleEmailDraftsRef.current()
@@ -7034,7 +7034,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // where the batch card appears.
     void settleEmailDrafts()
     runIdRef.current = null
-    if (result.text && !isSentinel(result.text)) setFinishedTurn({ sessionKey: keyAtSend })
+    if (result.text && !isSentinel(result.text)) setFinishedTurn({ sessionKey: keyAtSend, answerId: String(result.answeredAt ?? '') })
   }, [adapter, applyToolEvent, nudgeCodingAgent, refreshCodingAgent, nudgeClawdleCards, clearToolCalls, clearClarifies, settleEmailDrafts, settleRun, applyStreaming, refreshChatModelState, noteConversationModel, caps, loadHistory, endedRunNote])
   useEffect(() => { dispatchTurnRef.current = dispatchTurn }, [dispatchTurn])
 
@@ -8313,7 +8313,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
 
   // Suggested replies under the newest answer. A decision that waits, a
   // failure, a picture on its way or words in the composer put them aside.
-  const draftWaiting = useDraftWaiting(replySuggestions && messages.findLast(m => m.role === 'assistant')?.text)
+  const draftWaiting = useDraftWaiting(replySuggestions && messages)
   const replies = useReplySuggestions({
     source: replySuggestions,
     chat: activeTabKey ?? mainSessionKey,
@@ -8326,7 +8326,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       || clarifies.length > 0 || questions.some(card => card.status === 'pending' && card.expiresAtMs > questionNow) || actionableApprovals.length > 0
       || emailBatches.some(card => card.status !== 'settled') || draftWaiting
       || longChat.offer !== null || longChat.shorteningSince > 0 || generatingImage || drawing
-      || input.trim() !== '' || attachments.length > 0 || voice.state !== 'idle',
+      || input.trim() !== '' || attachments.length > 0 || uploadTracker.uploads.length > 0 || voice.state !== 'idle',
   })
   const sendReply = (reply: ReplySuggestion, keyboard: boolean) => {
     if (!replies.take()) return

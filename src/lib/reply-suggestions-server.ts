@@ -61,7 +61,7 @@ const READ_MESSAGES = 60;
 
 /** The newest finished answer of a chat, and what was said before it. */
 interface FinishedAnswer {
-  /** Names this one answer: asked once, and still the newest when the call is back. */
+  /** Names this one answer, as the page that shows it does too: asked once, and still the newest when the call is back. */
   id: string;
   turns: SuggestionTurn[];
   /** The provider that wrote it, by the harness's own record; empty when that does not say. */
@@ -104,9 +104,10 @@ async function newestOpenClawAnswer(sessionKey: string | null): Promise<Finished
   const last = rows.at(-1);
   // "stop" is an answer that ended by itself; an error, a stop press and a cut-off are not.
   if (last?.role !== "assistant" || last.stopReason !== "stop") return null;
-  const meta = last.__openclaw as { id?: unknown } | undefined;
+  // The run that wrote it: the one name the live answer's last frame has as well.
+  const meta = last.__openclaw as { runId?: unknown } | undefined;
   return {
-    id: String(meta?.id ?? last.timestamp ?? ""),
+    id: typeof meta?.runId === "string" ? meta.runId : "",
     provider: typeof last.provider === "string" ? last.provider : "",
     // "toolUse" is the assistant's word on the way to an answer, not an answer.
     turns: rows.flatMap((row) => ((row.role === "user" || row.role === "assistant") && row.stopReason !== "toolUse"
@@ -122,14 +123,18 @@ async function newestHermesAnswer(key: string, principal: ChatPrincipal): Promis
   if (last?.role !== "assistant" || last.variant) return null;
   // The transcript names no provider for ClawBox AI: Hermes calls it "custom",
   // as it does the owner's own endpoint. What it BILLED for this answer tells.
-  const askedAt = rows.findLast((row) => row.role === "user")?.timestamp ?? Infinity;
+  const asked = rows.findLastIndex((row) => row.role === "user");
+  const askedAt = rows[asked]?.timestamp ?? Infinity;
   // A member of staff's sessions are in their own profile's store.
   const staff = !principal.isOwner && (await readOrgModeStrict()) ? staffHermesProfilePaths(principal.username)?.home : null;
   const ours = await withHermesStateHome(staff, () => hermesServedByClawboxAi(last.sessionId ?? "", last.model ?? "", askedAt));
   return {
-    id: `${last.turnId ?? ""}:${last.timestamp}`,
+    id: String(last.timestamp),
     provider: ours ? CLAWAI_PROVIDER : "",
-    turns: rows.flatMap((row) => (row.role === "system" || row.variant ? [] : [{ role: row.role, text: row.text }])),
+    // Only the exchange that is proven. An earlier one may have been answered
+    // by the owner's own endpoint, and its rows do not always say so: Hermes
+    // files none for an endpoint that reports no usage.
+    turns: rows.slice(Math.max(asked, 0)).flatMap((row) => (row.role === "system" || row.variant ? [] : [{ role: row.role, text: row.text }])),
   };
 }
 
@@ -166,9 +171,10 @@ const MAX_ASKS = 100;
 
 /**
  * The suggestions for the newest finished answer of `sessionKey` (null: this
- * person's main chat). Empty when there is nothing to offer, whatever the
- * reason. `signal` is the page's own: it aborts when the owner sends first or
- * leaves the chat.
+ * person's main chat), when that is `answerId`, the answer the page shows: one
+ * the page has not seen yet has none for it. Empty when there is nothing to
+ * offer, whatever the reason. `signal` is the page's own: it aborts when the
+ * owner sends first or leaves the chat.
  *
  * The caller has checked that the key is this person's (chat-scope.ts).
  */
@@ -176,10 +182,11 @@ export async function replySuggestionsFor(
   harness: Harness,
   principal: ChatPrincipal,
   sessionKey: string | null,
+  answerId: string,
   signal: AbortSignal,
 ): Promise<ReplySuggestion[]> {
   try {
-    if (!(await replySuggestionsOffered(harness))) return [];
+    if (!answerId || !(await replySuggestionsOffered(harness))) return [];
     const key = sessionKey ?? (principal.isOwner && harness === "openclaw" ? null : mainChatKeyFor(principal, harness === "hermes" ? "desktop" : "main"));
     // The gateway call runs on the default agent's account, so it answers for that agent's chats only.
     if (harness === "openclaw" && key !== null && agentIdOfKey(key) !== (await openclawDefaultAgentId())) return [];
@@ -190,7 +197,7 @@ export async function replySuggestionsFor(
       await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
       answer = await newest();
     }
-    if (!answer?.id || !answerMaySuggest(harness, answer.provider) || signal.aborted) return [];
+    if (answer?.id !== answerId || !answerMaySuggest(harness, answer.provider) || signal.aborted) return [];
     const input = suggestionInput(answer.turns);
     if (!input) return [];
 

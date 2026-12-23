@@ -51,7 +51,7 @@ const ALICE = { username: "alice", isOwner: false };
 const GOOD = [{ label: "Yes, draft it", send: "Yes, draft the launch post." }];
 const answer = (over: Record<string, unknown> = {}) => [
   { role: "user", content: "Plan my launch" },
-  { role: "assistant", content: [{ type: "text", text: "Here is the plan. Shall I draft it?" }], provider: "deepseek", stopReason: "stop", __openclaw: { id: "a1" }, ...over },
+  { role: "assistant", content: [{ type: "text", text: "Here is the plan. Shall I draft it?" }], provider: "deepseek", stopReason: "stop", __openclaw: { id: "m1", runId: "a1" }, ...over },
 ];
 
 /** What Hermes files about a chat on ClawBox AI: the kind "custom", and the address it billed. */
@@ -70,9 +70,11 @@ function bill(rows: Billed[], at = home) {
   db.close();
 }
 
-async function ask(body: unknown = {}, signal?: AbortSignal) {
+/** The page asks about the answer it shows; `body` may name another, or none. */
+async function ask(body: Record<string, unknown> = {}, signal?: AbortSignal) {
+  const answerId = box.harness === "hermes" ? "1800000002000" : "a1";
   const { POST } = await import("@/app/setup-api/chat/suggestions/route");
-  const res = await POST(new Request("http://localhost/setup-api/chat/suggestions", { method: "POST", body: JSON.stringify(body), signal }));
+  const res = await POST(new Request("http://localhost/setup-api/chat/suggestions", { method: "POST", body: JSON.stringify({ answerId, ...body }), signal }));
   return { status: res.status, body: await res.json() };
 }
 
@@ -129,8 +131,8 @@ describe("one call per finished answer", () => {
     await Promise.all([ask(), ask()]);
     await ask();
     expect(box.model).toHaveBeenCalledTimes(1);
-    box.history = answer({ __openclaw: { id: "a2" } });
-    await ask();
+    box.history = answer({ __openclaw: { id: "m2", runId: "a2" } });
+    await ask({ answerId: "a2" });
     expect(box.model).toHaveBeenCalledTimes(2);
   });
 
@@ -156,7 +158,7 @@ describe("one call per finished answer", () => {
 
   it("drops suggestions for an answer that is no longer the newest", async () => {
     box.model.mockImplementation(async () => {
-      box.history = answer({ __openclaw: { id: "a2" } });
+      box.history = answer({ __openclaw: { id: "m2", runId: "a2" } });
       return { text: JSON.stringify(GOOD) };
     });
     expect((await ask()).body).toEqual({ suggestions: [] });
@@ -164,8 +166,8 @@ describe("one call per finished answer", () => {
 });
 
 describe("no call at all", () => {
-  const none = async () => {
-    expect((await ask()).body).toEqual({ suggestions: [] });
+  const none = async (body?: Record<string, unknown>) => {
+    expect((await ask(body)).body).toEqual({ suggestions: [] });
     expect(box.model).not.toHaveBeenCalled();
     expect(box.hermes).not.toHaveBeenCalled();
   };
@@ -218,6 +220,19 @@ describe("no call at all", () => {
     await none();
   });
 
+  it("when the page shows another answer than the newest, or cannot say which", async () => {
+    for (const harness of ["openclaw", "hermes"] as const) {
+      box.harness = harness;
+      for (const answerId of ["a0", "1799999999000", "", undefined, 1_800_000_002_000]) {
+        expect((await ask({ answerId })).body, `${harness} ${answerId}`).toEqual({ suggestions: [] });
+      }
+      await none({ answerId: "m1" }); // the row's own id is not on the live answer
+    }
+    box.harness = "openclaw";
+    box.history = answer({ __openclaw: { id: "m1" } });
+    await none();
+  });
+
   it("when the turn failed, was stopped or was cut off", { timeout: 20_000 }, async () => {
     box.history = answer({ stopReason: "error" });
     await none();
@@ -237,6 +252,20 @@ it("asks Hermes through its one-shot call, instructions apart from the conversat
   expect(params.instructions).not.toContain("Plan my launch");
   expect(JSON.parse(params.input).at(-1)).toEqual({ role: "assistant", text: "Here is the plan. Shall I draft it?" });
   expect(params).not.toHaveProperty("session_id");
+});
+
+it("sends ClawBox AI only the exchange it answered itself: an earlier one may be the owner's own model's", async () => {
+  box.harness = "hermes";
+  box.transcript.unshift(
+    { role: "user", text: "Private question", timestamp: 1_799_999_990_000 },
+    { role: "assistant", text: "Private answer", timestamp: 1_799_999_995_000, model: "own-model", sessionId: "s1" },
+  );
+  bill([{}, { model: "own-model", url: "https://api.example.com/v1", seen: 1_799_999_995 }]);
+  expect((await ask()).body).toEqual({ suggestions: GOOD });
+  expect(JSON.parse(box.hermes.mock.calls[0][1].input)).toEqual([
+    { role: "user", text: "Plan my launch" },
+    { role: "assistant", text: "Here is the plan. Shall I draft it?" },
+  ]);
 });
 
 it("counts only the chat's own calls on Hermes, and reads a member of staff's from their profile", async () => {

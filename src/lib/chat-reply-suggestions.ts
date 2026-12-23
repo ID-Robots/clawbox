@@ -26,12 +26,16 @@ export interface ReplySuggestionEvent {
 /** Where they come from: handed over, asked for, or both. MUST keep one identity for the chat's life, like the harness wiring. */
 export interface ReplySuggestionSource {
   subscribe?: (listener: (event: ReplySuggestionEvent) => void) => () => void;
-  /** Asked once per finished answer. `signal` aborts as soon as nobody wants them any more. */
-  ask?: (sessionKey: string, signal: AbortSignal) => Promise<unknown>;
+  /** Asked once per finished answer, by its name. `signal` aborts as soon as nobody wants them any more. */
+  ask?: (sessionKey: string, answerId: string, signal: AbortSignal) => Promise<unknown>;
 }
 
 /** A turn of `sessionKey` that has just ended in an answer. A new object for each one. */
-export interface FinishedTurn { sessionKey: string }
+export interface FinishedTurn {
+  sessionKey: string;
+  /** The box's own name for that answer: OpenClaw's run id, Hermes' `answeredAt`. Empty when it gave none, and then nothing is asked. */
+  answerId: string;
+}
 
 export const MAX_REPLY_SUGGESTIONS = 3;
 export const MAX_REPLY_LABEL_CHARS = 80;
@@ -157,11 +161,11 @@ export function useReplySuggestions({ source, chat, sessionKey, messages, finish
     if (!source?.ask || !finished || finished === answered.current.turn || busy || !open || !visible) return;
     answered.current.turn = finished;
     // One answer can end twice: its spoken half is a message of its own.
-    if (answer === null || answer === answered.current.answer || command || finished.sessionKey !== sessionKey.current) return;
+    if (answer === null || !finished.answerId || answer === answered.current.answer || command || finished.sessionKey !== sessionKey.current) return;
     answered.current.answer = answer;
     const cancel = new AbortController();
     request.current = { chat, answer, cancel };
-    source.ask(finished.sessionKey, cancel.signal).then((value) => {
+    source.ask(finished.sessionKey, finished.answerId, cancel.signal).then((value) => {
       const suggestions = readReplySuggestions(value);
       if (!cancel.signal.aborted && suggestions.length > 0) setOffers((prev) => new Map(prev).set(chat, { answer, suggestions }));
     }).catch(() => { /* none, then: a chat without suggestions is an ordinary chat */ });

@@ -122,9 +122,10 @@ export class DemoTurn {
     this.ended = true;
     const media = (reply.media ?? []).map((path) => `MEDIA:${path}`);
     const text = [reply.text, ...media].filter(Boolean).join("\n");
-    this.box.record(this.key, { role: "assistant", text, timestamp: Date.now(), runId: this.runId, reasoning: reply.reasoning, toolCalls: reply.toolCalls, model: reply.model, provider: reply.provider });
+    const answeredAt = Date.now();
+    this.box.record(this.key, { role: "assistant", text, timestamp: answeredAt, runId: this.runId, reasoning: reply.reasoning, toolCalls: reply.toolCalls, model: reply.model, provider: reply.provider });
     if (this.box.harness === "hermes") {
-      this.frame("done", { text, sessionId: `demo-${this.key}`, reasoning: reply.reasoning ?? "", toolCalls: reply.toolCalls ?? [], ...(reply.model ? { model: reply.model } : {}), ...(reply.provider ? { provider: reply.provider } : {}) });
+      this.frame("done", { text, answeredAt, sessionId: `demo-${this.key}`, reasoning: reply.reasoning ?? "", toolCalls: reply.toolCalls ?? [], ...(reply.model ? { model: reply.model } : {}), ...(reply.provider ? { provider: reply.provider } : {}) });
       this.close();
       return;
     }
