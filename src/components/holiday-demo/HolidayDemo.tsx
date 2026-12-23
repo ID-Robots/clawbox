@@ -14,7 +14,7 @@ import "./holiday-demo.css";
  * itself, with the same choices behind one small button.
  */
 
-const LOOKS: [DemoLook, string][] = [["current", "Current"], ["polish", "1 Polished"], ["jewel", "2 Jewel"], ["noir", "3 Noir"], ["porcelain", "4 Porcelain"]];
+const LOOKS: [DemoLook, string][] = [["current", "Current"], ["jewel", "Jewel"]];
 const THEMES: [DemoTheme, string][] = [["dark", "Dark"], ["light", "Light"]];
 const SCREENS: [DemoScreen, string][] = [["desktop", "Desktop"], ["phone", "Phone"]];
 const SCRIPTED = "Demo: invented data, scripted answers.";
@@ -92,7 +92,7 @@ function OnDesk() {
   // A new scene is a new box, so it is a new frame. Every other choice is told
   // to the desktop that is already up: its windows and its chat stay.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const src = useMemo(() => `/holiday-demo/desktop?${askQuery({ look, theme, scene, run })}`, [scene, run]);
+  const src = useMemo(() => `/holiday-demo/desktop?${askQuery({ ...ask, look, theme, scene, run })}`, [scene, run]);
   const dressFrame = useCallback((dress: DemoDress) => frame.current?.contentWindow?.postMessage({ holiday: "dress", dress } satisfies DemoWord, window.location.origin), []);
   const change = (more: Partial<DemoDress>) => { const next = { ...ask, ...more }; setAsk(next); keep(next); dressFrame({ look: next.look, theme: next.theme }); };
   const pick = (id: string | null) => {

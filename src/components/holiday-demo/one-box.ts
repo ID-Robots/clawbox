@@ -4,6 +4,7 @@ import pantry from "../../../scripts/desktop-mockups/icons/pantry-list.png";
 import plant from "../../../scripts/desktop-mockups/icons/plant-watch.png";
 import { installDemoBox, type DemoBox } from "@/lib/chat-demo/backend";
 import { installMockBox, mockToast } from "@/components/desk-mockup/mock-box";
+import type { settingsBox } from "@/lib/holiday-demo/settings-box";
 
 /**
  * One pretend box for the whole desktop (TASK-3849). The desktop mockup and the
@@ -20,7 +21,7 @@ type Sockets = new (url: string) => WebSocket;
 type Events = new (url: string) => EventSource;
 const taken = () => ({ fetch: window.fetch, Socket: window.WebSocket as unknown as Sockets, Events: window.EventSource as unknown as Events });
 
-export function installOneBox(box: DemoBox, locale: string): void {
+export function installOneBox(box: DemoBox, locale: string, settings?: ReturnType<typeof settingsBox>): void {
   const native = window.fetch;
   // The chat's first: it also swaps localStorage for one in memory, so the
   // mockup clears and fills that and never the visitor's own.
@@ -34,6 +35,14 @@ export function installOneBox(box: DemoBox, locale: string): void {
   put("fetch", async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : String(input), location.href);
     const here = url.origin === location.origin;
+    if (here && settings) {
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+      let body: Record<string, unknown> = {};
+      if (typeof init?.body === "string") try { body = JSON.parse(init.body) as Record<string, unknown>; } catch { /* not JSON */ }
+      const said = await settings(method, url, body);
+      if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+      if (said) return said;
+    }
     if (here && CHAT.test(url.pathname)) return chat.fetch(input, init);
     const said = await desk.fetch(input, init);
     // Three facts both boxes hold: the scene's box is the one that is right.

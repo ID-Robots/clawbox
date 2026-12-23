@@ -14,6 +14,7 @@
  */
 
 import { useSyncExternalStore, type ReactNode } from "react";
+import type { UISettings } from "@/components/SettingsApp";
 
 /** The second round (TASK-3837): each lives in its own folder, src/components/desk/styles/<id>. */
 export const SECOND_STYLE_IDS = ["glass", "clay", "chrome", "station", "neon", "pixel", "aurora", "comic", "sticker", "shell",
@@ -78,11 +79,11 @@ export function builtInDesktopStyle(): DesktopStyleChoice | null {
  * What the mockup page puts inside a window in place of the app (which would
  * ask the box for the owner's real data). Never set on a desktop.
  */
-type MockWindowContent = (app: { id: string; type: string; name: string }) => ReactNode | null;
+type MockWindowContent = (app: { id: string; type: string; name: string }, settings?: UISettings) => ReactNode | null;
 let mockContent: MockWindowContent | null = null;
 export function setMockWindowContent(render: MockWindowContent | null): void {
   mockContent = render;
 }
-export function mockWindowContent(app: { id: string; type: string; name: string }): ReactNode | null {
-  return mockContent?.(app) ?? null;
+export function mockWindowContent(app: { id: string; type: string; name: string }, settings?: UISettings): ReactNode | null {
+  return mockContent?.(app, settings) ?? null;
 }

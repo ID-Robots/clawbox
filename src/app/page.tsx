@@ -596,7 +596,7 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
     (state: SavedTerminalTabs) => actions.terminalState(windowId, state),
     [actions, windowId],
   );
-  const mocked = mockWindowContent(app);
+  const mocked = mockWindowContent(app, settingsUi);
   if (mocked) return mocked;
 
   switch (app.type) {

@@ -4,13 +4,15 @@ import { useEffect, useRef, useState, type ComponentType } from "react";
 import { DemoBox, demoBrowser } from "@/lib/chat-demo/backend";
 import { Director } from "@/lib/chat-demo/director";
 import { mockWindowFor } from "@/components/desk-mockup/MockWindow";
+import { settingsBox } from "@/lib/holiday-demo/settings-box";
 import { setPageReplySource } from "@/lib/chat-reply-suggestions";
 import { resolveChatTheme, useChatTheme, writeChatTheme } from "@/lib/chat-theme";
 import { setMockWindowContent } from "@/lib/desktop-style";
 import { demoScene, type DemoAsk, type DemoDress, type DemoProgress } from "@/lib/holiday-demo/protocol";
 import { FREE, layOut, talker } from "@/lib/holiday-demo/talk";
-import { dispatchOpenChat } from "@/lib/ui-events";
+import { dispatchOpenChat, dispatchOpenSettingsSection } from "@/lib/ui-events";
 import { installOneBox } from "./one-box";
+import DemoSettings from "./DemoSettings";
 import "@/components/desk-mockup/mockup.css";
 import "./demo-phone.css";
 
@@ -28,14 +30,16 @@ let raised: { box: DemoBox; director: Director; tell: { progress: (p: DemoProgre
 function raise(ask: DemoAsk) {
   if (raised) return raised;
   const scene = demoScene(ask.scene) ?? FREE;
-  const locale = scene.locale ?? "en";
-  const box = new DemoBox(scene.harness ?? "openclaw");
+  const locale = ask.lang ?? scene.locale ?? "en";
+  const harness = ask.engine ?? scene.harness ?? "openclaw";
+  const box = new DemoBox(harness);
   demoBrowser.microphone = "granted";
   demoBrowser.autoplay = true;
-  installOneBox(box, locale);
+  // Settings has its own box; while a scene plays, the scene's box is the one that is right.
+  installOneBox(box, locale, scene === FREE ? settingsBox({ state: ask.box ?? "calm", person: ask.who ?? "owner", locale, harness, monitors: ask.monitors === "2" }) : undefined);
   document.documentElement.dataset.demoLocale = locale;
   writeChatTheme(ask.theme);
-  setMockWindowContent(mockWindowFor);
+  setMockWindowContent((app, settings) => (app.type === "settings" && settings ? <DemoSettings ui={settings} /> : mockWindowFor(app)));
   setPageReplySource(box.replies);
   layOut(box);
   scene.prepare?.(box);
@@ -59,6 +63,12 @@ async function openChat(): Promise<void> {
     if (document.querySelector('[data-testid="desktop-surface"]')) dispatchOpenChat();
     await new Promise((go) => setTimeout(go, 150));
   }
+}
+
+/** `?open=` in the address: Settings, on that page, once the desktop is up. */
+async function openSettings(section: string): Promise<void> {
+  for (let i = 0; i < 100 && !document.querySelector('[data-testid="desktop-surface"]'); i++) await new Promise((go) => setTimeout(go, 100));
+  dispatchOpenSettingsSection(section);
 }
 
 /**
@@ -88,6 +98,7 @@ export default function DemoDesktop({ ask, dress, onProgress, onTheme }: DemoDes
       setDressUp(() => apply);
       setDesktop(() => Page);
       if (first.current.scene) await openChat();
+      else if (first.current.open) void openSettings(first.current.open);
       if (live) void director.play();
     })();
     return () => { live = false; };

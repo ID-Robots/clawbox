@@ -2,6 +2,7 @@ import type { DemoScene } from "@/lib/chat-demo/director";
 import type { DemoTheme } from "@/lib/chat-demo/protocol";
 import { SCENES, sceneFits } from "@/lib/chat-demo/scenes";
 import { DESKTOP_STYLE_IDS, type DesktopStyleId } from "@/lib/desktop-style";
+import { BOX_PEOPLE, BOX_STATES, type BoxPerson, type BoxState } from "./settings-box";
 
 /** What the bar of /holiday-demo and the desktop under it say to each other. */
 
@@ -11,21 +12,34 @@ export type DemoScreen = "desktop" | "phone";
 export interface DemoDress { look: DemoLook; theme: DemoTheme }
 export interface DemoProgress { at: number; total: number; label: string; state: "playing" | "paused" | "done" }
 
-export interface DemoAsk extends DemoDress { scene: string | null; run: string }
+/** Which box Settings finds, and who looks at it: by the address only, the bar stays small. */
+export interface DemoBoxAsk { box?: BoxState; who?: BoxPerson; lang?: "bg"; engine?: "hermes"; monitors?: "2"; open?: string }
+export interface DemoAsk extends DemoDress, DemoBoxAsk { scene: string | null; run: string }
 export type DemoWord = { holiday: "dress"; dress: DemoDress } | { holiday: "progress"; run: string; progress: DemoProgress } | { holiday: "theme"; theme: DemoTheme };
 export const isDemoWord = (value: unknown): value is DemoWord => typeof (value as { holiday?: unknown } | null)?.holiday === "string";
 
 export function readAsk(params: URLSearchParams): DemoAsk {
   const look = params.get("look");
   return {
-    look: look === "current" ? "current" : DESKTOP_STYLE_IDS.find((id) => id === look) ?? "polish",
+    look: look === "current" ? "current" : DESKTOP_STYLE_IDS.find((id) => id === look) ?? "jewel",
     theme: params.get("theme") === "light" ? "light" : "dark",
     scene: params.get("scene"),
     run: params.get("run") ?? "0",
+    ...boxAsk(params),
+  };
+}
+/** Only what was asked for: the bare address stays bare. */
+function boxAsk(params: URLSearchParams): DemoBoxAsk {
+  const open = params.get("open");
+  const box = BOX_STATES.find((id) => id === params.get("box"));
+  const who = BOX_PEOPLE.find((id) => id === params.get("who"));
+  return {
+    ...(box && box !== "calm" ? { box } : {}), ...(who && who !== "owner" ? { who } : {}), ...(params.get("lang") === "bg" ? { lang: "bg" as const } : {}),
+    ...(params.get("engine") === "hermes" ? { engine: "hermes" as const } : {}), ...(params.get("monitors") === "2" ? { monitors: "2" as const } : {}), ...(open && /^[\w-]{1,40}$/.test(open) ? { open } : {}),
   };
 }
 export function askQuery(ask: DemoAsk): string {
-  return new URLSearchParams({ look: ask.look, theme: ask.theme, run: ask.run, ...(ask.scene ? { scene: ask.scene } : {}) }).toString();
+  return new URLSearchParams({ look: ask.look, theme: ask.theme, run: ask.run, ...(ask.scene ? { scene: ask.scene } : {}), ...Object.fromEntries((["box", "who", "lang", "engine", "monitors", "open"] as const).flatMap((key) => (ask[key] ? [[key, ask[key]]] : []))) }).toString();
 }
 
 /**
