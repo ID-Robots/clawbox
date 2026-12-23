@@ -18,8 +18,8 @@ html[data-desk="aurora"] {
 }
 html[data-desk="aurora"][data-desk-theme="light"], html[data-desk="aurora"] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-testid="shelf-tooltip"], [data-testid="uninstall-dialog"], .desktop-notice-stack [role="status"]) {
   --dk-plate: #fbfaff; --dk-plate-2: #f0edfd; --dk-edge: rgba(255, 255, 255, 0.95); --dk-key: #e7e0ff; --dk-key-lo: #e7e0ff;
-  --dk-ink: #1d1740; --dk-ink-2: #4b4377; --dk-ink-3: #5e568a; --dk-line: rgba(72, 48, 170, 0.14);
-  --dk-inlay: #a01fc4; --dk-accent: #6a3df0; --dk-danger: #b81535; --dk-sheet: #cfc8f3; --dk-fold: #9186cc;
+  --dk-ink: #1d1740; --dk-ink-2: #4b4377; --dk-ink-3: #514877; --dk-line: rgba(72, 48, 170, 0.14);
+  --dk-inlay: #a01fc4; --dk-accent: #5427d4; --dk-danger: #a30c2c; --dk-sheet: #cfc8f3; --dk-fold: #9186cc;
 }
 html[data-desk="aurora"][data-desk-theme="light"] { --dk-edge: #d5cdf3; --dk-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9) inset, 0 0 40px rgba(150, 120, 255, 0.35), 0 22px 48px -12px rgba(50, 26, 130, 0.45); }
 
@@ -62,7 +62,7 @@ html[data-desk="aurora"] [data-desk-part="menu"] > button > [data-glyph] svg { w
 html[data-desk="aurora"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) { background: var(--au-pill); color: #ffffff; box-shadow: 0 6px 16px -4px rgba(125, 50, 225, 0.6); }
 html[data-desk="aurora"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) > [data-glyph] { background: rgba(255, 255, 255, 0.24); box-shadow: none; }
 html[data-desk="aurora"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, :focus) .ml-auto { color: #ffffff; }
-html[data-desk="aurora"] [data-desk-part="menu"] > button.text-red-400:not(:disabled):is(:hover, :focus) { background: linear-gradient(100deg, #c70f36, #d3205f); }
+html[data-desk="aurora"] [data-desk-part="menu"] > button.text-red-400.text-red-400.text-red-400:not(:disabled):is(:hover, :focus) { background: linear-gradient(100deg, #c70f36, #d3205f); }
 html[data-desk="aurora"] [data-desk-part="menu"] > button:not(:disabled):active { scale: 0.98; }
 html[data-desk="aurora"] [data-desk-part="menu"] .ml-auto { font-family: inherit; }
 
@@ -99,8 +99,13 @@ html[data-desk="aurora"] :is([data-testid="uninstall-dialog"], .desktop-notice-s
 html[data-desk="aurora"] [data-testid="uninstall-dialog"] button { border-radius: 16px; }
 html[data-desk="aurora"] [data-testid="shelf-tooltip"] { border-radius: 12px; font-weight: 600; }
 html[data-desk="aurora"] [data-desk-part="files"] [role="option"] { border-radius: 18px; }
+html[data-desk="aurora"] [data-desk-part="files"] [role="option"] .text-xs { font-size: 11.5px; letter-spacing: -0.02em; }
 
 @media (prefers-reduced-motion: no-preference) {
   html[data-desk="aurora"] :is([data-desk-part="menu"], [data-desk-part="tray"]) { animation: au-rise 200ms cubic-bezier(0.2, 0.9, 0.25, 1.15); }
 }
 @keyframes au-rise { from { opacity: 0; scale: 0.92; } }
+
+/* The launcher calls the owner's own apps plain tiles too: they get the same frame there. */
+html[data-desk="aurora"] [data-desk-part="launcher"] [data-desk-part="tile"]:not(:has(.desk-app)) { border-radius: 30% !important; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45), 0 5px 12px -3px rgba(40, 20, 110, 0.5) !important; }
+html[data-desk="aurora"] [data-desk-part="launcher"] button[aria-current="true"]:is(:hover, :focus-visible, *) { background: var(--dk-accent); }

@@ -71,8 +71,8 @@ html[data-desk="neon"] [data-desk-part="menu"] > button:not(:disabled):is(:hover
 html[data-desk="neon"][data-desk-theme="light"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) {
   color: #140f33; text-shadow: none; background: #e2f8fd; box-shadow: inset 0 0 0 2px #00b4d8, 0 0 10px rgba(0, 200, 240, 0.4);
 }
-html[data-desk="neon"] [data-desk-part="menu"] > button.text-red-400:not(:disabled):is(:hover, :focus) { color: #ffd9d5; background: color-mix(in srgb, #ff3a2c 18%, transparent); text-shadow: 0 0 9px #ff3a2c; box-shadow: inset 0 0 0 1.5px #ffc2bc, inset 0 0 9px 1px #ff3a2c; }
-html[data-desk="neon"][data-desk-theme="light"] [data-desk-part="menu"] > button.text-red-400:not(:disabled):is(:hover, :focus) { color: #a01210; background: #ffecea; text-shadow: none; box-shadow: inset 0 0 0 2px #ff5b4f; }
+html[data-desk="neon"] [data-desk-part="menu"] > button.text-red-400.text-red-400.text-red-400:not(:disabled):is(:hover, :focus) { color: #ffd9d5; background: color-mix(in srgb, #ff3a2c 18%, transparent); text-shadow: 0 0 9px #ff3a2c; box-shadow: inset 0 0 0 1.5px #ffc2bc, inset 0 0 9px 1px #ff3a2c; }
+html[data-desk="neon"][data-desk-theme="light"] [data-desk-part="menu"] > button.text-red-400.text-red-400.text-red-400:not(:disabled):is(:hover, :focus) { color: #a01210; background: #ffecea; text-shadow: none; box-shadow: inset 0 0 0 2px #ff5b4f; }
 html[data-desk="neon"] [data-desk-part="menu"] > button:not(:disabled):active { opacity: 0.75; }
 html[data-desk="neon"] [data-desk-part="menu"] .ml-auto { font-family: inherit; font-size: 12.5px; }
 
@@ -123,3 +123,7 @@ html[data-desk="neon"] [data-desk-part="files"] [role="option"] { border-radius:
   html[data-desk="neon"] [data-desk-part="menu"] { animation: ne-strike 170ms linear; }
 }
 @keyframes ne-strike { 0% { opacity: 0; } 22% { opacity: 0.85; } 38% { opacity: 0.3; } 60% { opacity: 1; } 74% { opacity: 0.65; } 100% { opacity: 1; } }
+
+/* The launcher calls the owner's own apps plain tiles too: they get the same frame there. */
+html[data-desk="neon"] [data-desk-part="launcher"] [data-desk-part="tile"]:not(:has(.desk-app)) { width: 40px; height: 40px; margin: 4px; border-radius: 24% !important; box-shadow: 0 0 0 1.5px var(--ne-board), 0 0 0 3.5px #ffd9a8, 0 0 4px 3.5px var(--ne-amber), 0 0 16px 5px color-mix(in srgb, var(--ne-amber) 38%, transparent) !important; }
+html[data-desk="neon"] [data-desk-part="launcher"] button[aria-current="true"]:is(:hover, :focus-visible, *) { background: var(--dk-accent); }

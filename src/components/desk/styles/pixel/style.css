@@ -17,15 +17,15 @@ html[data-desk="pixel"] {
   --dk-font: "JetBrains Mono", ui-monospace, monospace;
   --dk-plate: #1d1355; --dk-plate-2: #140c40; --dk-edge: #6f5fd6; --dk-top: transparent; --dk-under: #0b0722;
   --dk-key: #ffc24a; --dk-key-lo: #ffc24a; --dk-lip: transparent; --dk-on: #2b1550;
-  --dk-ink: #ffffff; --dk-ink-2: #d5ccff; --dk-ink-3: #b1a5ee; --dk-line: #4a3cad;
-  --dk-inlay: #ffc24a; --dk-accent: #ffc24a; --dk-danger: #ff9d94; --dk-radius: 0px; --dk-row: 36px; --dk-sheet: #e6e4ff; --dk-fold: #a9a0ea; --dk-shadow: 8px 8px 0 0 rgba(6, 2, 24, 0.5);
+  --dk-ink: #ffffff; --dk-ink-2: #d5ccff; --dk-ink-3: #c9c0fa; --dk-line: #4a3cad;
+  --dk-inlay: #ffc24a; --dk-accent: #ffc24a; --dk-danger: #ffb3aa; --dk-radius: 0px; --dk-row: 36px; --dk-sheet: #e6e4ff; --dk-fold: #a9a0ea; --dk-shadow: 8px 8px 0 0 rgba(6, 2, 24, 0.5);
 }
 html[data-desk="pixel"][data-desk-theme="light"] {
   --px-frame: url("/desk-styles/pixel/frame-day.png"); --px-k: #2b1550; --px-hi: #ffffff; --px-lo: #7cb0ff;
   --px-fill: linear-gradient(#ffffff 0 14%, #fffaec 0 30%, #fff5dc 0 47%, #ffefcb 0 65%, #ffe9ba 0 83%, #ffe2a8 0);
   --dk-plate: #fff8e6; --dk-plate-2: #ffeec6; --dk-edge: #2b1550; --dk-key: #2f58d8; --dk-key-lo: #2f58d8; --dk-on: #ffffff;
-  --dk-ink: #2b1550; --dk-ink-2: #5a3b86; --dk-ink-3: #6b4e90; --dk-line: #e2c78c;
-  --dk-inlay: #c93a12; --dk-accent: #2f58d8; --dk-danger: #b5173a; --dk-sheet: #ffffff; --dk-fold: #b9a4dc;
+  --dk-ink: #2b1550; --dk-ink-2: #5a3b86; --dk-ink-3: #5f4384; --dk-line: #e2c78c;
+  --dk-inlay: #c93a12; --dk-accent: #2f58d8; --dk-danger: #b01236; --dk-sheet: #d3c8f3; --dk-fold: #b9a4dc;
 }
 
 /* ── Sprites ────────────────────────────────────────────────────────── */
@@ -58,7 +58,7 @@ html[data-desk="pixel"] .desk-glyph > .px-glyph { flex: none; }
 /* ── Letters, where the grid holds ──────────────────────────────────── */
 html[data-desk="pixel"] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-desk-part="shelf"], [data-desk-part="titlebar"], [data-testid="shelf-tooltip"], [data-testid="uninstall-dialog"], .desktop-notice-stack [role="status"], .chat-header) { font-family: var(--px-font); }
 html[data-desk="pixel"] :is([data-desk-part="menu"], [data-desk-part="tray"], [data-desk-part="launcher"], [data-desk-part="shelf"], .desktop-notice-stack [role="status"], [data-testid="uninstall-dialog"]) :is(button, span, p, div, input, h3):not(.desk-glyph) { font-family: inherit; font-size: 16px; font-weight: 400; letter-spacing: 0; line-height: 18px; }
-html[data-desk="pixel"] [data-desk-part="tray"] .text-2xl { font-size: 32px; line-height: 40px; }
+html[data-desk="pixel"] [data-desk-part="tray"] div.text-2xl:not(.desk-glyph):not(button) { font-size: 32px; line-height: 40px; }
 html[data-desk="pixel"] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button { border-radius: 0; gap: 7px; }
 html[data-desk="pixel"] :is([data-desktop-icon-id], [data-testid="desktop-create-app-tile"]) button > span:last-child {
   font-family: var(--px-font); font-size: 16px; font-weight: 400; line-height: 15px; letter-spacing: 0; color: #ffffff; hyphens: none;
@@ -84,8 +84,8 @@ html[data-desk="pixel"][data-desk-theme="light"] [data-desk-part="menu"] > butto
 html[data-desk="pixel"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) :is([data-glyph], .ml-auto) { --dk-inlay: currentColor; color: var(--dk-on) !important; }
 /* The red hand of the cursor. */
 html[data-desk="pixel"] [data-desk-part="menu"] > button:not(:disabled):is(:hover, [data-desk-part="menu"]:not(:has(> button:hover)) > :is(:focus, [tabindex="0"]))::before { content: ""; position: absolute; left: 8px; top: 50%; width: 16px; height: 18px; margin-top: -9px; background: url("/desk-styles/pixel/pointer.png") 0 0 / 16px 18px no-repeat; image-rendering: pixelated; }
-html[data-desk="pixel"] [data-desk-part="menu"] > button.text-red-400:not(:disabled):is(:hover, :focus) { background: #b5173a; color: #ffffff; box-shadow: inset 0 2px 0 #ff7b6a, inset 0 -2px 0 #6d0a26; }
-html[data-desk="pixel"] [data-desk-part="menu"] > button.text-red-400:not(:disabled):is(:hover, :focus) [data-glyph] { color: #ffffff !important; }
+html[data-desk="pixel"] [data-desk-part="menu"] > button.text-red-400.text-red-400.text-red-400:not(:disabled):is(:hover, :focus) { background: #b5173a; color: #ffffff; box-shadow: inset 0 2px 0 #ff7b6a, inset 0 -2px 0 #6d0a26; }
+html[data-desk="pixel"] [data-desk-part="menu"] > button.text-red-400.text-red-400.text-red-400:not(:disabled):is(:hover, :focus) [data-glyph] { color: #ffffff !important; }
 html[data-desk="pixel"] [data-desk-part="menu"] > button:not(:disabled):active { translate: 0 2px; }
 html[data-desk="pixel"] [data-desk-part="menu"] .ml-auto { font-family: inherit; }
 
@@ -95,7 +95,10 @@ html[data-desk="pixel"] :is([data-desk-part="tray"] button, [data-testid="uninst
   box-shadow: inset 0 2px 0 color-mix(in srgb, var(--b) 55%, #ffffff), inset 0 -4px 0 color-mix(in srgb, var(--b) 60%, #0b0722), 0 -2px 0 var(--px-k), 0 2px 0 var(--px-k), -2px 0 0 var(--px-k), 2px 0 0 var(--px-k);
 }
 html[data-desk="pixel"] [data-desk-part="tray"] button :is(span, [data-glyph]) { color: #ffffff; --dk-inlay: #ffc24a; }
-html[data-desk="pixel"] [data-desk-part="tray"] button:hover { --b: #6f5fe8; background: var(--b); }
+html[data-desk="pixel"][data-desk-theme="light"] :is([data-desk-part="tray"] button, [data-testid="uninstall-dialog"] button) { --b: #2f58d8; }
+html[data-desk="pixel"][data-desk-theme="light"] [data-desk-part="tray"] button:hover { --b: #2448ba; background: var(--b); }
+html[data-desk="pixel"][data-desk-theme="light"] [data-testid="uninstall-dialog"] button:last-child { --b: #c21f3c; }
+html[data-desk="pixel"] [data-desk-part="tray"] button:hover { --b: #6a59de; background: var(--b); }
 html[data-desk="pixel"] [data-desk-part="tray"] button:active { translate: 0 2px; }
 html[data-desk="pixel"] [data-desk-part="tray"] button[class*="bg-yellow-500"] { --b: #ffc24a; }
 html[data-desk="pixel"] [data-desk-part="tray"] button[class*="bg-red-500"], html[data-desk="pixel"] [data-testid="uninstall-dialog"] button:last-child { --b: #c21f3c; }
@@ -147,7 +150,7 @@ html[data-desk="pixel"] [data-window-controls] button:hover [data-glyph] { color
 html[data-desk="pixel"] [data-window-controls] button:last-child:hover { background: #c21f3c; }
 html[data-desk="pixel"] .chat-header :is(span, div, h1, h2):not(.desk-glyph):not(.material-symbols-rounded) { font-weight: 400; }
 html[data-desk="pixel"] [data-desk-part="files"] :is(button, [role="option"], input) { border-radius: 0; }
-html[data-desk="pixel"] [data-desk-part="files"] [role="option"] .text-xs { font-size: 11.5px; letter-spacing: -0.02em; }
+html[data-desk="pixel"] [data-desk-part="files"] [role="option"] .text-xs { font-size: 11px; letter-spacing: -0.05em; }
 html[data-desk="pixel"] :is([data-desk-part="ghost"], [data-testid="desktop-marquee"]) { border-radius: 0; border-width: 2px; }
 html[data-desk="pixel"] [data-desk-part="recents"] .rounded-2xl { border-radius: 0; }
 
@@ -156,3 +159,7 @@ html[data-desk="pixel"] [data-desk-part="recents"] .rounded-2xl { border-radius:
   html[data-desk="pixel"] :is([data-desk-part="menu"], [data-desk-part="tray"]) { animation: px-open 120ms steps(4, end); }
 }
 @keyframes px-open { from { clip-path: inset(50% 0 50% 0); } to { clip-path: inset(-20px -20px -20px -20px); } }
+
+/* The launcher calls the owner's own apps plain tiles too: they get the same frame there. */
+html[data-desk="pixel"] [data-desk-part="launcher"] [data-desk-part="tile"]:not(:has(.desk-app)) { width: 40px; height: 40px; margin: 4px; box-shadow: 0 -2px 0 #fff6dc, -2px 0 0 #fff6dc, 0 2px 0 #ffc24a, 2px 0 0 #ffc24a, 0 -4px 0 #0b0722, -4px 0 0 #0b0722, 0 4px 0 #0b0722, 4px 0 0 #0b0722, -2px -2px 0 #0b0722, 2px -2px 0 #0b0722, -2px 2px 0 #0b0722, 2px 2px 0 #0b0722 !important; }
+html[data-desk="pixel"] [data-desk-part="launcher"] button[aria-current="true"]:is(:hover, :focus-visible, *) { background: var(--dk-accent); }
