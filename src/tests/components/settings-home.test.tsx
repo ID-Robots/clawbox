@@ -67,6 +67,37 @@ describe("Settings → Home", () => {
     await waitFor(() => expect(screen.getByTestId("settings-fact-health")).toHaveTextContent("No answer"));
   });
 
+  it("shows no green dot beside an online AI that the box cannot reach, here and on the AI page", async () => {
+    serve("trouble");
+    render(<SettingsApp ui={ui} />);
+    await waitFor(() => expect(verdict()).toHaveAttribute("data-tone", "bad"));
+    const ai = screen.getByTestId("settings-fact-ai");
+    await waitFor(() => expect(ai).toHaveTextContent("ClawBox AI needs the internet"));
+    expect(ai.querySelector('[data-tone="good"]')).toBeNull();
+    fireEvent.click(ai);
+    const now = await screen.findByTestId("settings-ai-now");
+    await waitFor(() => expect(now).toHaveTextContent("Cannot answer without the internet"));
+  });
+
+  it("asks first for what it shows, and for the chat apps only once that is there", async () => {
+    serve("calm");
+    const box = vi.mocked(fetch);
+    const real = box.getMockImplementation()!;
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    box.mockImplementation(async (input, init) => { if (String(input).includes("/system/stats")) await held; return real(input, init); });
+    const asked = (what: string) => box.mock.calls.some(([input]) => String(input).includes(what));
+    render(<SettingsApp ui={ui} />);
+    await waitFor(() => expect(asked("/setup-api/ai-models/status")).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    for (const channel of ["telegram", "email", "whatsapp", "discord"]) expect(asked(`/setup-api/${channel}/status`), channel).toBe(false);
+    // Another page's business, and not Home's at all.
+    for (const other of ["/setup-api/wifi/saved", "/setup-api/system/hotspot"]) expect(asked(other), other).toBe(false);
+    answer();
+    await waitFor(() => expect(asked("/setup-api/telegram/status")).toBe(true));
+    await waitFor(() => expect(verdict()).toHaveAttribute("data-tone", "good"));
+  });
+
   it("is not shown to another user of the box, who starts at the look", async () => {
     serve("attention", "member");
     render(<SettingsApp ui={ui} />);

@@ -185,24 +185,18 @@ const SETUP = {
   preferences: { desktop_apps: ["clawbox", "files", "settings"], wp_id: "clawbox" },
 };
 
-/** Settings → System. Users is a tab of System (TASK-2130), never a sidebar row of its own. */
-async function openSystemSettings(page: Page) {
+async function openSettings(page: Page) {
   await page.getByTestId("shelf-app-settings").click();
   const settings = page.getByTestId("chrome-window-settings");
   await expect(settings).toBeVisible();
-  const nav = settings.getByRole("navigation");
-  await expect(nav.getByRole("button", { name: /Users/ })).toHaveCount(0);
-  // A row is named by its icon's ligature, its label and its status line;
-  // the ligature tells System from System Update.
-  await nav.getByRole("button").filter({ hasText: "monitor_heart" }).click();
   return settings;
 }
 
-/** Settings → System → Users, the owner's. */
-async function openUsersSettings(page: Page) {
-  const settings = await openSystemSettings(page);
-  await settings.getByRole("tab", { name: /Users/ }).click();
-  await expect(settings.getByTestId("settings-users-section")).toBeVisible();
+/** Settings → People, the owner's. */
+async function openPeople(page: Page) {
+  const settings = await openSettings(page);
+  await settings.getByTestId("settings-nav-people").click();
+  await expect(settings.getByRole("region", { name: "People" })).toBeVisible();
   return settings;
 }
 
@@ -216,11 +210,11 @@ test("a second person gets the whole box, their own chat, and can be removed by 
   await box.mount(owner, { username: OWNER });
   await owner.goto("/");
   await expect(owner.getByTestId("desktop-root")).toBeVisible();
-  const ownerSettings = await openUsersSettings(owner);
+  const ownerSettings = await openPeople(owner);
   await ownerSettings.locator("#users-new-name").fill(USER);
   await ownerSettings.locator("#users-new-password").fill(USER_PASSWORD);
   await ownerSettings.locator("#users-new-confirm").fill(USER_PASSWORD);
-  await ownerSettings.getByRole("button", { name: "Create user" }).click();
+  await ownerSettings.getByRole("button", { name: "Add this person" }).click();
   await expect(ownerSettings.getByText(`${USER} can now sign in.`)).toBeVisible();
   await expect(ownerSettings.getByTestId(`users-row-${USER}`)).toBeVisible();
 
@@ -258,18 +252,17 @@ test("a second person gets the whole box, their own chat, and can be removed by 
   }
   await expect(app("OpenClaw")).toHaveCount(0);
   await user.keyboard.press("Escape");
-  // Settings, but not Users: System has no tabs for anyone but the owner, and
-  // the old link to Users opens System's own page instead.
-  const userSettings = await openSystemSettings(user);
-  await expect(userSettings.getByRole("heading", { name: "System", level: 2 })).toBeAttached();
-  await expect(userSettings.getByTestId("settings-system-tabs")).toHaveCount(0);
+  // Settings, but not People: their list does not have it, and a link to it
+  // opens the page they start on instead.
+  const userSettings = await openSettings(user);
+  await expect(userSettings.getByRole("region", { name: "Look and language" })).toBeVisible();
+  await expect(userSettings.getByTestId("settings-nav-people")).toHaveCount(0);
   await user.evaluate(() => {
     (window as Window & { __clawboxPendingSettingsSection?: string }).__clawboxPendingSettingsSection = "users";
     window.dispatchEvent(new CustomEvent("clawbox:open-settings-section", { detail: { section: "users" } }));
   });
-  await expect(userSettings.getByRole("heading", { name: "System", level: 2 })).toBeAttached();
-  await expect(userSettings.getByTestId("settings-users-section")).toHaveCount(0);
-  await expect(userSettings.getByTestId("settings-system-tabs")).toHaveCount(0);
+  await expect(userSettings.getByRole("region", { name: "Look and language" })).toBeVisible();
+  await expect(userSettings.locator("#users-new-name")).toHaveCount(0);
 
   // ── carol's own chat: their main key, never the owner's history.
   await openChatPopup(user);
