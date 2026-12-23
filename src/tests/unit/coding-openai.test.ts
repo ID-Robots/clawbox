@@ -16,6 +16,13 @@ import { saveEnv } from "@/tests/helpers/env";
 
 type Lib = typeof import("@/lib/coding-openai");
 
+// Which runtime the box is on: the shared ChatGPT sign-in is OpenClaw's (TASK-3850).
+const getActiveHarness = vi.hoisted(() => vi.fn(async () => "openclaw"));
+vi.mock("@/lib/harness", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/harness")>()),
+  getActiveHarness,
+}));
+
 /** A placeholder in the shape of an OpenAI project key — not a real credential. */
 const KEY = "sk-proj-unit-test-placeholder-0123456789";
 
@@ -163,6 +170,121 @@ describe("the ChatGPT sign-in, in the coding agent's own Codex home", () => {
     writeAuth({ tokens: { access_token: "a", refresh_token: "r" } });
     await lib.setOpenAIKey(KEY);
     expect(await lib.getOpenAIConnection()).toMatchObject({ hasKey: true, hasLogin: true, source: "key" });
+  });
+});
+
+describe("the gateway's ChatGPT sign-in, shared from Settings → Providers (TASK-3850)", () => {
+  /** The copy scripts/codex-auth-mirror.js writes: an access token alone, in Codex's host-held mode. */
+  const SHARED = { auth_mode: "chatgptAuthTokens", OPENAI_API_KEY: null, tokens: { id_token: "shared-id", access_token: "shared-access", refresh_token: "", account_id: "acct-shared" } };
+  const OWN = { OPENAI_API_KEY: null, tokens: { id_token: "own-id", access_token: "own-access", refresh_token: "own-refresh", account_id: "acct-own" } };
+  const authFile = () => path.join(lib.codexHome(), "auth.json");
+  const share = async (on: boolean) => (await import("@/lib/config-store")).set(lib.OPENAI_SHARED_SIGNIN_CONFIG_KEY, on);
+
+  beforeEach(() => {
+    getActiveHarness.mockReset().mockResolvedValue("openclaw");
+  });
+
+  it("comes last: a saved key first, then the Coding Agent's own ChatGPT sign-in, then the shared one", async () => {
+    await share(true);
+    writeAuth(SHARED);
+    expect(lib.hasCodexLogin()).toBe(false);
+    expect(await lib.getOpenAIConnection()).toMatchObject({ connected: true, hasKey: false, hasLogin: false, source: "shared" });
+
+    writeAuth(OWN);
+    expect(await lib.getOpenAIConnection()).toMatchObject({ connected: true, hasLogin: true, source: "chatgpt" });
+
+    await lib.setOpenAIKey(KEY);
+    expect(await lib.getOpenAIConnection()).toMatchObject({ connected: true, hasKey: true, source: "key" });
+  });
+
+  it("is not used while the share is undecided or switched off, nor on Hermes", async () => {
+    writeAuth(SHARED);
+    expect((await lib.getOpenAIConnection()).connected).toBe(false);
+    await share(false);
+    expect((await lib.getOpenAIConnection()).connected).toBe(false);
+    await share(true);
+    getActiveHarness.mockResolvedValue("hermes");
+    expect((await lib.getOpenAIConnection()).connected).toBe(false);
+  });
+
+  it("is left alone by the card's own sign-out: no codex logout, nothing removed", async () => {
+    fs.mkdirSync(path.join(home, ".local", "bin"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".local", "bin", "codex"), `#!/bin/sh\necho "$@" > "${home}/codex-called"\n`, { mode: 0o755 });
+    writeAuth(SHARED);
+    const before = fs.readFileSync(authFile(), "utf8");
+
+    await lib.signOutCodex();
+
+    expect(fs.readFileSync(authFile(), "utf8")).toBe(before);
+    expect(fs.existsSync(path.join(home, "codex-called"))).toBe(false);
+  });
+
+  it("is left undecided by the provider switch until the one-time adoption has answered", async () => {
+    await lib.setSharedChatGPT(false, { onceDecided: true });
+    await lib.setSharedChatGPT(true, { onceDecided: true });
+    expect(readConfig()).not.toHaveProperty(lib.OPENAI_SHARED_SIGNIN_CONFIG_KEY);
+    await share(true);
+    await lib.setSharedChatGPT(false, { onceDecided: true });
+    expect(readConfig()[lib.OPENAI_SHARED_SIGNIN_CONFIG_KEY]).toBe(false);
+  });
+
+  describe("switched off (sign-out or switch-off in Providers), through the real mirror script", () => {
+    let restoreOpenclaw: () => void;
+    beforeEach(() => {
+      // The script, where the web server runs it from; the gateway's state in this temp HOME, never the machine's.
+      restoreOpenclaw = saveEnv("OPENCLAW_HOME_DIR", "OPENCLAW_STATE_DIR");
+      process.env.OPENCLAW_HOME_DIR = path.join(home, ".openclaw");
+      process.env.OPENCLAW_STATE_DIR = path.join(home, ".openclaw");
+      fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
+      fs.copyFileSync(path.resolve(process.cwd(), "scripts/codex-auth-mirror.js"), path.join(root, "scripts", "codex-auth-mirror.js"));
+    });
+    afterEach(() => restoreOpenclaw());
+
+    it("removes only the shared copy", async () => {
+      await share(true);
+      writeAuth(SHARED);
+      await lib.setSharedChatGPT(false);
+      expect(fs.existsSync(authFile())).toBe(false);
+      expect(fs.readdirSync(lib.codexHome())).toEqual([]);
+      expect(readConfig()[lib.OPENAI_SHARED_SIGNIN_CONFIG_KEY]).toBe(false);
+      expect((await lib.getOpenAIConnection()).connected).toBe(false);
+    });
+
+    it("removes the shared copy even when config.json cannot store the OFF, and hands the failure to the caller", async () => {
+      await share(true);
+      writeAuth(SHARED);
+      // A directory where the store writes its temp file: every config write fails (EISDIR).
+      fs.mkdirSync(path.join(root, "data", "config.json.tmp"));
+
+      await expect(lib.setSharedChatGPT(false)).rejects.toThrow(/EISDIR/);
+
+      expect(fs.existsSync(authFile())).toBe(false);
+      expect(readConfig()[lib.OPENAI_SHARED_SIGNIN_CONFIG_KEY]).toBe(true);
+      expect((await lib.getOpenAIConnection()).connected).toBe(false);
+    });
+
+    it("removes the shared copy when config.json cannot even be read, and still leaves an own login alone", async () => {
+      writeAuth(SHARED);
+      fs.writeFileSync(path.join(root, "data", "config.json"), "{ not json");
+
+      await expect(lib.setSharedChatGPT(false)).rejects.toThrow();
+      expect(fs.existsSync(authFile())).toBe(false);
+      expect(fs.readdirSync(lib.codexHome())).toEqual([]);
+
+      writeAuth(OWN);
+      const before = fs.readFileSync(authFile(), "utf8");
+      await expect(lib.setSharedChatGPT(false)).rejects.toThrow();
+      expect(fs.readFileSync(authFile(), "utf8")).toBe(before);
+    });
+
+    it("leaves the Coding Agent's own auth.json exactly as it was", async () => {
+      await share(true);
+      writeAuth(OWN);
+      const before = fs.readFileSync(authFile(), "utf8");
+      await lib.setSharedChatGPT(false);
+      expect(fs.readFileSync(authFile(), "utf8")).toBe(before);
+      expect(await lib.getOpenAIConnection()).toMatchObject({ connected: true, source: "chatgpt" });
+    });
   });
 });
 

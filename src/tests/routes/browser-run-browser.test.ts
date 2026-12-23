@@ -260,6 +260,35 @@ describe("a run's own browser", () => {
     expect(mocks.launchPersistentContext).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["opening its page", "setting its page up"])("says the run is not active when it settled while %s", async (step) => {
+    await call({ action: "launch", codingRunId: RUN });
+    const [ctx] = mocks.launched;
+    let fail!: () => void;
+    const pending = () => new Promise<never>((_resolve, reject) => { fail = () => reject(new Error("browser has been closed")); });
+    if (step === "opening its page") ctx.newPage.mockImplementationOnce(pending);
+    else {
+      const page = mocks.makePage();
+      page.route.mockImplementationOnce(pending);
+      ctx.newPage.mockResolvedValueOnce(page);
+    }
+    const launching = call({ action: "launch", codingRunId: RUN });
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    mocks.getRun.mockImplementation((id: string) => ({ id, status: "completed", directory: os.tmpdir() }));
+    await sessions.closeSessionsForRun(RUN);
+    fail();
+    expect(await launching).toEqual({ status: 400, body: { error: "Coding run is not active" } });
+  });
+
+  it("lets no caller that names no run drive or close a page in a run's own browser", async () => {
+    const { body } = await call({ action: "launch", codingRunId: RUN });
+    const [ctx] = mocks.launched;
+    for (const action of ["screenshot", "close"]) {
+      expect((await call({ action, sessionId: body.sessionId })).status).toBe(403);
+    }
+    expect(ctx.close).not.toHaveBeenCalled();
+    expect((await call({ action: "screenshot", sessionId: body.sessionId, codingRunId: RUN })).status).toBe(200);
+  });
+
   it("starts a new browser after its window was closed by hand", async () => {
     await call({ action: "launch", codingRunId: RUN });
     const [ctx] = mocks.launched;
@@ -314,6 +343,61 @@ describe("a run's own browser", () => {
     expect((await ended).status).toBe(400);
     expect((await resumed).status).toBe(200);
     expect(mocks.launched.map((ctx) => ctx.close.mock.calls.length)).toEqual([1, 0]);
+  });
+
+  it("leaves a resumed run's new browser alone while an ended launch closes its page", async () => {
+    let loaded!: () => void;
+    let pageClosed!: () => void;
+    mocks.launchPersistentContext.mockImplementationOnce(async (profileDir: string, options: Record<string, unknown>) => {
+      const context = Object.assign(mocks.makeContext(profileDir), { options });
+      const [page] = context.pages();
+      page.goto.mockImplementationOnce(() => new Promise<undefined>((resolve) => { loaded = () => resolve(undefined); }));
+      page.close.mockImplementation(() => new Promise<undefined>((resolve) => { pageClosed = () => resolve(undefined); }));
+      mocks.launched.push(context);
+      return context;
+    });
+    const ended = call({ action: "launch", codingRunId: RUN, url: "http://127.0.0.1:4173/" });
+    await vi.waitFor(() => expect(loaded).toBeDefined());
+    mocks.getRun.mockReturnValueOnce({ id: RUN, status: "paused", directory: os.tmpdir() });
+    loaded();
+    await vi.waitFor(() => expect(pageClosed).toBeDefined());
+    // The runner's own close for the pause, then the run is resumed.
+    await sessions.closeSessionsForRun(RUN);
+    expect((await call({ action: "launch", codingRunId: RUN })).status).toBe(200);
+    pageClosed();
+    expect((await ended).status).toBe(400);
+    expect(mocks.launched.map((ctx) => ctx.close.mock.calls.length)).toEqual([1, 0]);
+  });
+
+  it("counts a browser that is still closing towards the cap", async () => {
+    vi.mocked(os.totalmem).mockReturnValue(7.4 * GIB);
+    await call({ action: "launch", codingRunId: RUN });
+    let closed!: () => void;
+    mocks.launched[0].close.mockImplementation(() => new Promise<undefined>((resolve) => { closed = () => resolve(undefined); }));
+    const settling = sessions.closeSessionsForRun(RUN);
+    expect((await call({ action: "launch", codingRunId: OTHER_RUN })).status).toBe(200);
+    expect(mocks.launchPersistentContext).toHaveBeenCalledTimes(1);
+    expect(mocks.connectOverCDP).toHaveBeenCalledTimes(1);
+    closed();
+    await settling;
+    await call({ action: "launch", codingRunId: OTHER_RUN });
+    expect(mocks.launchPersistentContext).toHaveBeenCalledTimes(2);
+  });
+
+  it("counts an ended launch that is still starting towards the cap", async () => {
+    vi.mocked(os.totalmem).mockReturnValue(7.4 * GIB);
+    let release!: () => void;
+    mocks.gate = new Promise<void>((resolve) => { release = resolve; });
+    const ended = call({ action: "launch", codingRunId: RUN });
+    await vi.waitFor(() => expect(mocks.launchPersistentContext).toHaveBeenCalledTimes(1));
+    await sessions.closeSessionsForRun(RUN);
+    expect((await call({ action: "launch", codingRunId: RUN })).status).toBe(200);
+    expect(mocks.launchPersistentContext).toHaveBeenCalledTimes(1);
+    expect(mocks.connectOverCDP).toHaveBeenCalledTimes(1);
+    release();
+    expect((await ended).status).toBe(400);
+    await call({ action: "launch", codingRunId: RUN });
+    expect(mocks.launchPersistentContext).toHaveBeenCalledTimes(2);
   });
 
   it("opens no new page on the screen once the owner switched it off", async () => {

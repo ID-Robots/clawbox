@@ -215,6 +215,8 @@ export class RunEndedError extends Error {
 
 const runBrowsers = new Map<string, RunBrowser>();
 const runLaunches = new Map<string, { promise: Promise<RunBrowser | null>; ended: boolean }>();
+/** Browsers and launches no run has any more whose process may still be there: each keeps its place under the cap. */
+const retiring = new Set<object>();
 
 /**
  * How many run browsers may be open at once, from the box's memory: one per
@@ -240,7 +242,7 @@ export async function acquireRunBrowser<B extends RunBrowser>(
   if (held) return held as B;
   const pending = runLaunches.get(runId);
   if (pending) return pending.promise as Promise<B | null>;
-  if (runBrowsers.size + runLaunches.size >= cap) {
+  if (runBrowsers.size + runLaunches.size + retiring.size >= cap) {
     console.log(`[Browser] run browser: over the cap of ${cap}; the run uses the shared browser`);
     return null;
   }
@@ -264,6 +266,7 @@ export async function acquireRunBrowser<B extends RunBrowser>(
       return null;
     } finally {
       if (runLaunches.get(runId) === launch) runLaunches.delete(runId);
+      retiring.delete(launch);
     }
   })();
   return launch.promise as Promise<B | null>;
@@ -281,11 +284,14 @@ export async function closeRunBrowser(runId: string): Promise<void> {
     launching.ended = true;
     // Not the next launch's to join: a resumed run starts its own.
     runLaunches.delete(runId);
+    retiring.add(launching);
   }
   const browser = runBrowsers.get(runId);
   if (!browser) return;
   runBrowsers.delete(runId);
+  retiring.add(browser);
   await browser.close().catch(() => {});
+  retiring.delete(browser);
 }
 
 /** Close the run's browser once none of the run's pages is left in it. */
@@ -366,4 +372,5 @@ export function _resetBrowserSessionsForTests(): void {
   sessionCounter = 0;
   runBrowsers.clear();
   runLaunches.clear();
+  retiring.clear();
 }
