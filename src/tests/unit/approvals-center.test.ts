@@ -109,10 +109,10 @@ describe("answerApproval: the dispatch", () => {
     const exec = adapter(["openclaw-exec"], async () => []);
     const mail = adapter(["email-send", "email-draft"], async () => [], async () => ({ ok: true, already: true }));
     expect(await answerApproval("email-draft", "d-1", "reject", OWNER, [exec, mail])).toEqual({ ok: true, already: true });
-    expect(mail.answer).toHaveBeenCalledWith("email-draft", "d-1", "reject", OWNER);
+    expect(mail.answer).toHaveBeenCalledWith("email-draft", "d-1", "reject", OWNER, undefined);
     expect(exec.answer).not.toHaveBeenCalled();
     expect(await answerApproval("openclaw-exec", "x-1", "approve", OWNER, [exec, mail])).toEqual({ ok: true, already: false });
-    expect(exec.answer).toHaveBeenCalledWith("openclaw-exec", "x-1", "approve", OWNER);
+    expect(exec.answer).toHaveBeenCalledWith("openclaw-exec", "x-1", "approve", OWNER, undefined);
   });
 
   it("refuses anyone but the owner 403, and calls no adapter", async () => {

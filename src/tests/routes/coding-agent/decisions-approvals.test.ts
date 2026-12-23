@@ -192,6 +192,8 @@ describe("answering an approval", () => {
     expect(await res.json()).toEqual({ answered: true, already: false });
     expect(mail.answers).toEqual([{ source: "email-draft", id: "draft-11223344", choice: "reject", identity: expect.objectContaining({ isOwner: true }) }]);
     expect(exec.answers).toEqual([]);
+    // The owner's request itself, so a source can still stop when it is gone.
+    expect(vi.mocked(mail.adapter.answer).mock.calls[0][4]).toBeInstanceOf(AbortSignal);
   });
 
   it("says already: true when it was answered elsewhere first", async () => {

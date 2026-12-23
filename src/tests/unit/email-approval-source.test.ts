@@ -253,6 +253,18 @@ describe("email-send: the SMTP approval queue", () => {
     expect(await source.answerEmailApproval("email-send", draft.id, "approve", OWNER)).toMatchObject({ ok: false, status: 400, code: "invalid_id" });
   });
 
+  it("sends nothing for a request that is already gone: the draft stays queued, its chat button too", async () => {
+    const draft = queue(["a@example.com"], "Hello", "Body.");
+    prompts.createPrompt({ draftId: draft.id, fingerprint: pending.draftFingerprint(draft) });
+    const [row] = await source.listEmailApprovals(OWNER);
+
+    expect(await source.answerEmailApproval("email-send", row.id, "approve", OWNER, AbortSignal.abort())).toMatchObject({ ok: false, code: "aborted" });
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(pending.getPending(draft.id)).toEqual(draft);
+    expect(outcomes.listOutcomes()).toEqual([]);
+    expect(prompts.listPrompts()).toHaveLength(1);
+  });
+
   it("puts a draft the mail server refused back in the queue, unchanged, so the same row can send it once that is fixed", async () => {
     const { SmtpError } = await import("@/lib/smtp-client");
     mockSend.mockRejectedValueOnce(new SmtpError("auth", "535 authentication failed"));

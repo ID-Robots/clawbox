@@ -35,8 +35,8 @@ export interface ApprovalAdapter {
   sources: readonly ApprovalSource[];
   /** What waits now: [] when the source is not in use on this box; THROWS when it cannot be read. */
   list(identity: SessionIdentity): Promise<ApprovalRow[]>;
-  /** Answer one through the source's own decide path. */
-  answer(source: ApprovalSource, id: string, choice: ApprovalChoice, identity: SessionIdentity): Promise<ApprovalAnswer>;
+  /** Answer one through the source's own decide path. `signal`: the owner's request, for a source that can still stop before it sends. */
+  answer(source: ApprovalSource, id: string, choice: ApprovalChoice, identity: SessionIdentity, signal?: AbortSignal): Promise<ApprovalAnswer>;
 }
 
 /**
@@ -138,6 +138,7 @@ export async function answerApproval(
   choice: unknown,
   identity: SessionIdentity,
   adapters: readonly ApprovalAdapter[] = APPROVAL_ADAPTERS,
+  signal?: AbortSignal,
 ): Promise<ApprovalAnswer> {
   if (!identity?.isOwner) return refused(403, "owner_only", "Only the box owner can do this.");
   if (!isApprovalSource(source)) return refused(400, "invalid", `source must be one of ${APPROVAL_SOURCES.join(", ")}.`);
@@ -147,7 +148,7 @@ export async function answerApproval(
   if (!adapter) return refused(404, "not_found", "Nothing on this ClawBox answers approvals of that kind.");
   let result: unknown;
   try {
-    result = await adapter.answer(source, id, choice, identity);
+    result = await adapter.answer(source, id, choice, identity, signal);
   } catch (err) {
     return refused(502, "source_failed", err instanceof Error && err.message ? err.message : "The answer could not be passed on.");
   }

@@ -195,7 +195,7 @@ async function answerOtherApproval(request: Request, body: Record<string, unknow
   }
   if (!person.isOwner) return ownerOnlyResponse();
   const id = typeof body.id === "string" ? body.id.trim() : body.id;
-  const result = await answerApproval(body.source, id, body.choice, person);
+  const result = await answerApproval(body.source, id, body.choice, person, undefined, request.signal);
   if (!result.ok) return NextResponse.json({ error: result.error, code: result.code }, { status: result.status });
   return NextResponse.json({ answered: true, already: result.already });
 }

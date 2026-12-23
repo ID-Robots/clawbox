@@ -763,14 +763,15 @@ export async function answerEmailApproval(
   id: string,
   choice: ApprovalChoice,
   identity: SessionIdentity,
+  signal?: AbortSignal,
 ): Promise<ApprovalAnswer> {
   if (choice !== "approve" && choice !== "reject") return refused(400, "invalid_choice", "The answer must be approve or reject.");
-  if (source === "email-send") return answerQueuedDraft(id, choice);
+  if (source === "email-send") return answerQueuedDraft(id, choice, signal);
   if (source === "email-draft") return answerDraftCard(id, choice, identity);
   return refused(400, "invalid_source", "That is not an e-mail approval.");
 }
 
-async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<ApprovalAnswer> {
+async function answerQueuedDraft(id: string, choice: ApprovalChoice, signal?: AbortSignal): Promise<ApprovalAnswer> {
   const ref = typeof id === "string" ? SEND_REF_RE.exec(id) : null;
   if (!ref) return refused(400, "invalid_id", "That is not an e-mail approval id.");
   const entry = { id: ref[1], fingerprint: ref[2] };
@@ -802,7 +803,7 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
   const sending = holdWhileSending(entry.id, entry.fingerprint);
   const claimedAt = Date.now();
   try {
-    const settled = await approveQueuedDraft(entry, settings);
+    const settled = await approveQueuedDraft(entry, settings, signal);
     switch (settled.kind) {
       case "sent":
         return { ok: true, already: false };
