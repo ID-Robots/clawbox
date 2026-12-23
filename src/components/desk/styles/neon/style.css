@@ -40,8 +40,8 @@ html[data-desk="neon"][data-desk-theme="light"] :is([data-desk-part="menu"], [da
 html[data-desk="neon"] .desk-app-neon { position: relative; }
 html[data-desk="neon"] .desk-app-neon > img { position: absolute; left: -14%; top: -14%; width: 128%; height: 128%; max-width: none; pointer-events: none; }
 html[data-desk="neon"] .desk-app-neon > .small { display: none; }
-html[data-desk="neon"] :is(.w-10, .w-6)[data-desk-part="tile"] .desk-app-neon > .big { display: none; }
-html[data-desk="neon"] :is(.w-10, .w-6)[data-desk-part="tile"] .desk-app-neon > .small { display: block; }
+html[data-desk="neon"] :is(.w-10[data-desk-part="tile"], .w-6[data-desk-part="tile"], .w-5, .w-4) .desk-app-neon > .big { display: none; }
+html[data-desk="neon"] :is(.w-10[data-desk-part="tile"], .w-6[data-desk-part="tile"], .w-5, .w-4) .desk-app-neon > .small { display: block; }
 html[data-desk="neon"] .desk-app-neon > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 html[data-desk="neon"] :is([data-desk-part="tile"], [data-desk-part="tile-add"]) { background: none !important; border: 0 !important; box-shadow: none !important; border-radius: 0 !important; }
 html[data-desk="neon"] [data-desk-part="tile-own"] {
@@ -53,6 +53,7 @@ html[data-desk="neon"] .w-10[data-desk-part="tile-own"] { box-shadow: 0 0 0 2px 
 html[data-desk="neon"] [data-desk-part="tile-add"] { position: relative; }
 html[data-desk="neon"] [data-desk-part="tile-add"]::before { content: ""; position: absolute; inset: -14%; background: url("/desk-styles/neon/add.webp") center / 100% 100% no-repeat; }
 html[data-desk="neon"] [data-desk-part="tile-add"] [data-glyph] { visibility: hidden; }
+html[data-desk="neon"] [data-desk-part="menu"] > button > .w-4 { width: 22px; height: 22px; margin: 0 -2px; }
 /* Under the pointer the sign comes up to full; pressed, it dips. */
 html[data-desk="neon"] button:is(:hover, :focus-visible) > [data-desk-part^="tile"] { translate: 0 -2px; }
 html[data-desk="neon"] button:active > [data-desk-part^="tile"] { translate: 0 0; opacity: 0.72; }
