@@ -41,6 +41,8 @@ const PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----(\\[rn]|\s
 const KNOWN_KEY_RE = /(?<![A-Za-z0-9_-])(sk-(ant|proj|or|svcacct)-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|[rs]k_live_[A-Za-z0-9]{16,}|gh[opsur]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|glpat-[\w-]{20,}|xox[abeoprs]-[\w-]{10,}|AKIA[A-Z0-9]{16}|AIza[\w-]{35}|ya29\.[\w-]{20,}|eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,})/;
 /** `https://name:password@host`. */
 const ADDRESS_SIGN_IN_RE = /[a-z][a-z0-9+.-]*:\/\/[^\s/:@"'<>{}$]+:(?!(password|pass|pwd)@)[^\s/@"'<>{}$]+@/i;
+/** `Authorization: Bearer x`, in a request, a script or settings. */
+const AUTH_HEADER_RE = /\bauthorization["']?\s*[:=]\s*["'`]?(?:bearer|basic|token)\s+(?=[^\s"'`<>{}$]*[\d=])([^\s"'`<>{}$]{8,})/gi;
 const SETTINGS_FILE_RE = /\.(json|jsonl|ya?ml|toml|ini|cfg|conf|config|properties|plist|xml)$/i;
 const SECRET_FIELD = "(?:access|refresh|id|auth|bearer|session|bot|api)[_-]?token|token|(?:client[_-]?)?secret|(?:secret[_-]?)?(?:api|access|private|secret|encryption|signing)[_-]?key|passwd|password|passphrase|passcode|pass|pwd|psk";
 /** `password: x`, `"apiKey": "x"`, `<password>x</password>`, in a file of settings. */
@@ -53,6 +55,8 @@ const TEXT_FIELD = "(?:access|refresh|auth|bearer|session|bot|api)[ _-]?token|cl
 const TEXT_SETTING_RE = new RegExp(`^[\\s>*_-]*(?:[\\w.-]+[ _-]){0,3}(${TEXT_FIELD})[*_]*\\s*[:=][*_]*[^\\S\\r\\n]*[\`"']?([^\\s\`"']+)[\`"']?[^\\S\\r\\n]*$`, "gim");
 /** The same in program text: a quoted value with a digit in it. */
 const PROGRAM_SETTING_RE = new RegExp(`(?<![A-Za-z0-9])(${SECRET_FIELD})["']?\\s*[:=]\\s*(?:"([^"\\s]*\\d[^"\\s]*)"|'([^'\\s]*\\d[^'\\s]*)')`, "gi");
+/** `smtp_password = "words"` there too; with a colon it may be a form's label. */
+const PROGRAM_PASSWORD_RE = /(?<![A-Za-z0-9])(passwd|password|passphrase)\s*=\s*(?:"([^"\s]{8,})"|'([^'\s]{8,})')/gi;
 /** A value that is none: a word of the format, a name of an environment variable, a blank to fill in. */
 const NO_VALUE_RE = /^(true|false|null|none|nil|undefined|string|text|number|boolean|object|required|optional|yes|no|n\/a|unknown)$|^(your|<|\$|%|x{3,}|\*{3,}|\.{3})|^(process|os|env|config|settings)\./i;
 const VARIABLE_NAME_RE = /^[A-Z][A-Z0-9]*(_[A-Z0-9]+)*_(KEY|TOKEN|SECRET|PASS|PASSWORD|PWD)$/;
@@ -95,8 +99,9 @@ function secretText(names: readonly string[], text: string): boolean {
   // `smtpPassword` reads as `smtp_Password`.
   const words = text.replace(/([a-z0-9])([A-Z])/g, "$1_$2");
   const template = names.some((n) => TEMPLATE_RE.test(n));
+  if ([...text.matchAll(AUTH_HEADER_RE)].some((m) => filledIn("token", m[1], false, template))) return true;
   if (names.some((n) => PROGRAM_RE.test(n) && !/\.sh$/i.test(n))) {
-    return [...words.matchAll(PROGRAM_SETTING_RE)].some((m) => filledIn(m[1], m[2] ?? m[3], false, template));
+    return [...words.matchAll(PROGRAM_SETTING_RE), ...words.matchAll(PROGRAM_PASSWORD_RE)].some((m) => filledIn(m[1], m[2] ?? m[3], false, template));
   }
   if (names.some((n) => SETTINGS_FILE_RE.test(n) || /^\.env/i.test(n))) {
     return [...words.matchAll(SETTING_RE)].some((m) => filledIn(m[1], m[2] ?? m[3] ?? m[4], m[4] !== undefined, template))
@@ -104,6 +109,12 @@ function secretText(names: readonly string[], text: string): boolean {
   }
   if (names.some((n) => /\.(csv|tsv)$/i.test(n)) && PASSWORD_COLUMN_RE.test(text)) return true;
   return [...words.matchAll(TEXT_SETTING_RE)].some((m) => filledIn(m[1], m[2], true, template));
+}
+
+/** Is a folder that `rel` is in one of credentials? */
+export function inSecretFolder(rel: string): boolean {
+  const dir = path.dirname(rel);
+  return dir !== "." && (isSecretFolder(dir) || inSecretFolder(dir));
 }
 
 /** Is all that is in the folder `rel` taken for credentials? */

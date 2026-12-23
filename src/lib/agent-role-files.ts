@@ -24,7 +24,7 @@ import { promises as fsp, constants } from "fs";
 import { createHash } from "crypto";
 import path from "@/lib/runtime-path";
 import { KEPT_ROLE_FILES_DIR } from "@/lib/agent-roles";
-import { holdsSecret, isSecretFolder } from "@/lib/agent-role-secrets";
+import { holdsSecret, inSecretFolder, isSecretFolder } from "@/lib/agent-role-secrets";
 import { canonicalPath, filesBrowseRoot, isInside, isProtectedFilePath } from "@/lib/file-guard";
 
 /** The role's files could not be put aside: none of them was removed, and the uninstall can be asked again. */
@@ -106,7 +106,9 @@ async function filesToKeep(files: RoleFiles): Promise<string[]> {
         const names = linked.get(`${dev}:${ino}`) ?? [];
         // It has a name outside the role's folders: it stays there.
         if (names.length < nlink) continue;
-        for (const name of names) secret ||= await holdsSecret(path.dirname(name), path.basename(name));
+        for (const name of names) {
+          secret ||= (isInside(name, files.home) && inSecretFolder(path.relative(files.home, name))) || (await holdsSecret(path.dirname(name), path.basename(name)));
+        }
       }
       if (secret) console.log(`[agent-roles] not kept, it holds a credential: ${JSON.stringify(rel)} of ${files.id}`);
       else found.push(rel);

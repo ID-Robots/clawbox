@@ -235,6 +235,10 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     ["deploy.sh", "export API_KEY=abc123def\n"],
     ["redis.conf", "port 6379\nrequirepass abc123\n"],
     ["mail.py", "password = 'abc123'\n"],
+    ["mail-words.py", "smtp_password = \"placeholderphrase\"\n"],
+    ["client.json", JSON.stringify({ headers: { Authorization: "Bearer placeholder-value-1" } })],
+    ["request.txt", "GET /orders\nAuthorization: Bearer placeholder-value-1\n"],
+    ["call.sh", "curl -H \"Authorization: Basic cGxhY2Vob2xkZXI=\" https://example.com\n"],
     ["brief.md", `Use ${["sk", "ant", "abcdefghijklmnopqrstuvwxyz"].join("-")} for it.\n`],
   ])("does not keep a file with a sign-in filled in: %s", async (name, text) => {
     await madeFiles();
@@ -254,6 +258,9 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     ["sklearn.md", "https://example.com/sk-learn-tutorial-for-beginners\n"],
     ["form.html", "<input type=\"password\" name=\"password\">\n"],
     ["deploy.sh", "export API_KEY=$1\n"],
+    ["client.ts", "headers: { Authorization: `Bearer ${token}` }, labels: { password: \"Kennwort\" }, ok: password === \"placeholder\"\n"],
+    ["api-notes.md", "Authorization: Bearer YOUR_TOKEN_1\nAuthorization: Basic authentication is off\nAuthorization: Bearer <token-1>\n"],
+    ["who-to-ask.txt", "Password: ask the owner for it\n"],
     ["tokens/colors.json", "{}"],
     ["cookies-sales.xlsx", "x"],
     ["secretary-tasks.csv", "x"],
@@ -315,6 +322,8 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     fs.linkSync(path.join(home(), "ledger.csv"), path.join(home(), "ledger-too.csv"));
     write("work/.env", "placeholder");
     fs.linkSync(path.join(home(), "work", ".env"), path.join(home(), "harmless.txt"));
+    write("credentials/shops/mail.txt", "placeholder");
+    fs.linkSync(path.join(home(), "credentials", "shops", "mail.txt"), path.join(home(), "alias.txt"));
     await uninstall();
     expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger-too.csv", "ledger.csv", "notes/receipts.md"]);
     expect(fs.readFileSync(path.join(root, "outside.txt"), "utf-8")).toBe("not the role's");
