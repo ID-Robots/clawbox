@@ -134,9 +134,11 @@ export async function closeSession(id: string): Promise<boolean> {
 export async function closeSessionsForRun(runId: string): Promise<number> {
   const mine = [...sessions.entries()].filter(([, session]) => session.runId === runId);
   for (const [id] of mine) sessions.delete(id);
+  // The run's own browser goes with it — also one still being launched. Taken
+  // before anything is awaited: a run resumed meanwhile may have a new one.
+  const browserClosed = closeRunBrowser(runId);
   await Promise.all(mine.map(([, session]) => session.page.close().catch(() => {})));
-  // The run's own browser goes with it — also one still being launched.
-  await closeRunBrowser(runId);
+  await browserClosed;
   return mine.length;
 }
 
@@ -244,7 +246,7 @@ export async function acquireRunBrowser<B extends RunBrowser>(
       console.warn("[Browser] run browser did not start; the run uses the shared browser:", err instanceof Error ? err.message : err);
       return null;
     } finally {
-      runLaunches.delete(runId);
+      if (runLaunches.get(runId) === launch) runLaunches.delete(runId);
     }
   })();
   return launch.promise as Promise<B | null>;
@@ -258,7 +260,11 @@ export function forgetRunBrowser(runId: string, browser: RunBrowser): void {
 /** Close a run's browser, and mark one still starting so it closes the moment it is up. */
 export async function closeRunBrowser(runId: string): Promise<void> {
   const launching = runLaunches.get(runId);
-  if (launching) launching.ended = true;
+  if (launching) {
+    launching.ended = true;
+    // Not the next launch's to join: a resumed run starts its own.
+    runLaunches.delete(runId);
+  }
   const browser = runBrowsers.get(runId);
   if (!browser) return;
   runBrowsers.delete(runId);
@@ -289,8 +295,13 @@ export async function makeRunBrowserProfileDir(): Promise<string> {
 
 /** Remove a profile folder made by makeRunBrowserProfileDir. */
 export async function removeRunBrowserProfileDir(dir: string): Promise<void> {
-  liveProfiles.delete(dir);
-  await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
+  try {
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    liveProfiles.delete(dir);
+  } catch (err) {
+    // Still listed, so the server's exit tries again.
+    console.warn("[Browser] a run browser's profile folder could not be removed yet:", err instanceof Error ? err.message : err);
+  }
 }
 
 /** Profile folders of server processes that no longer exist (a crash, a SIGKILL). */

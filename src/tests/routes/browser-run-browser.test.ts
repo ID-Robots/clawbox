@@ -23,13 +23,18 @@ const mocks = vi.hoisted(() => {
     isClosed: vi.fn(() => false),
     evaluate: vi.fn(async () => false),
     close: vi.fn(async () => undefined),
+    on: vi.fn<(event: string, handler: () => void) => void>(),
   });
   /** One launched browser: its pages, and whether it was closed. */
   const makeContext = (profileDir: string) => {
     /** A page that reports itself closed once it was closed, as a real one does. */
     const openPage = () => {
       const page = makePage();
-      page.close.mockImplementation(async () => { page.isClosed.mockReturnValue(true); return undefined; });
+      page.close.mockImplementation(async () => {
+        page.isClosed.mockReturnValue(true);
+        for (const [event, handler] of page.on.mock.calls) if (event === "close") handler();
+        return undefined;
+      });
       return page;
     };
     const pages = [openPage()];
@@ -54,7 +59,9 @@ const mocks = vi.hoisted(() => {
     gate: null as null | Promise<void>,
     failLaunch: false,
     realBrowser: true,
+    sandboxArgs: [] as string[],
     sharedPage,
+    ownBrowserLaunch: vi.fn(),
     sharedContext: { pages: vi.fn(() => [sharedPage]), newPage: vi.fn(async () => sharedPage) },
     launchPersistentContext: vi.fn(),
     connectOverCDP: vi.fn(),
@@ -71,6 +78,7 @@ vi.mock("@/lib/coding-agent", async (importOriginal) => ({
   activeRunDirectory: () => null,
   getRealBrowser: async () => mocks.realBrowser,
 }));
+vi.mock("@/lib/chromium-sandbox", () => ({ chromiumSandboxArgs: () => mocks.sandboxArgs }));
 vi.mock("@/lib/vision-describe", () => ({ describeImage: async () => ({ text: "", error: null }) }));
 vi.mock("@/lib/cdp-probe", () => ({
   probeCdp: async () => "ours",
@@ -83,7 +91,7 @@ vi.mock("child_process", () => ({
   execFile: vi.fn((_f: unknown, _a: unknown, _o: unknown, cb?: (err: null, out: string, errOut: string) => void) => cb?.(null, "", "")),
 }));
 vi.mock("playwright", () => ({
-  chromium: { launchPersistentContext: mocks.launchPersistentContext, connectOverCDP: mocks.connectOverCDP },
+  chromium: { launchPersistentContext: mocks.launchPersistentContext, connectOverCDP: mocks.connectOverCDP, launch: mocks.ownBrowserLaunch },
 }));
 
 let POST: (req: Request) => Promise<Response>;
@@ -101,6 +109,8 @@ beforeEach(async () => {
   mocks.gate = null;
   mocks.failLaunch = false;
   mocks.realBrowser = true;
+  mocks.sandboxArgs = [];
+  mocks.ownBrowserLaunch.mockImplementation(async () => ({ contexts: () => [mocks.sharedContext], isConnected: () => true, on: vi.fn(), close: vi.fn(async () => undefined) }));
   vi.spyOn(os, "totalmem").mockReturnValue(32 * GIB);
   mocks.launchPersistentContext.mockImplementation(async (profileDir: string, options: Record<string, unknown>) => {
     if (mocks.gate) await mocks.gate;
@@ -201,7 +211,7 @@ describe("a run's own browser", () => {
     expect(res.status).toBe(400);
     const [ctx] = mocks.launched;
     expect(ctx.close).toHaveBeenCalledTimes(1);
-    expect(fs.existsSync(ctx.profileDir)).toBe(false);
+    await vi.waitFor(() => expect(fs.existsSync(ctx.profileDir)).toBe(false));
   });
 
   it("closes a browser whose only launch failed after it was up", async () => {
@@ -246,6 +256,64 @@ describe("a run's own browser", () => {
     await call({ action: "close", sessionId: res.body.sessionId, codingRunId: RUN });
     expect(ctx.pages()).toHaveLength(1);
     expect(ctx.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the browser when the run's last page is closed by hand, although a site's own tab is still open", async () => {
+    await call({ action: "launch", codingRunId: RUN });
+    const [ctx] = mocks.launched;
+    const [runPage] = ctx.pages();
+    await ctx.newPage(); // a target="_blank" link: a page no session knows
+    await runPage.close(); // no route action
+    await vi.waitFor(() => expect(ctx.close).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(fs.existsSync(ctx.profileDir)).toBe(false));
+  });
+
+  it("leaves a resumed run's new browser alone while the old one is still closing", async () => {
+    await call({ action: "launch", codingRunId: RUN });
+    const [old] = mocks.launched;
+    let pageClosed!: () => void;
+    old.pages()[0].close.mockImplementation(() => new Promise<undefined>((resolve) => { pageClosed = () => resolve(undefined); }));
+    const settling = sessions.closeSessionsForRun(RUN);
+    expect((await call({ action: "launch", codingRunId: RUN })).status).toBe(200);
+    pageClosed();
+    await settling;
+    expect(old.close).toHaveBeenCalledTimes(1);
+    expect(mocks.launched).toHaveLength(2);
+    expect(mocks.launched[1].close).not.toHaveBeenCalled();
+  });
+
+  it("starts a new browser for a resumed run while its ended launch is still starting", async () => {
+    let release!: () => void;
+    mocks.gate = new Promise<void>((resolve) => { release = resolve; });
+    const ended = call({ action: "launch", codingRunId: RUN });
+    await vi.waitFor(() => expect(mocks.launchPersistentContext).toHaveBeenCalledTimes(1));
+    await sessions.closeSessionsForRun(RUN);
+    const resumed = call({ action: "launch", codingRunId: RUN });
+    await vi.waitFor(() => expect(mocks.launchPersistentContext).toHaveBeenCalledTimes(2));
+    release();
+    expect((await ended).status).toBe(400);
+    expect((await resumed).status).toBe(200);
+    expect(mocks.launched.map((ctx) => ctx.close.mock.calls.length)).toEqual([1, 0]);
+  });
+
+  it("opens no new page on the screen once the owner switched it off", async () => {
+    await call({ action: "launch", codingRunId: RUN });
+    const [ctx] = mocks.launched;
+    mocks.realBrowser = false;
+    const res = await call({ action: "launch", codingRunId: RUN });
+    expect(res.status).toBe(200);
+    expect(res.body.browser).toBe("headless");
+    expect(ctx.pages()).toHaveLength(1);
+    expect(mocks.ownBrowserLaunch).toHaveBeenCalledTimes(1);
+    expect(mocks.connectOverCDP).not.toHaveBeenCalled();
+  });
+
+  it("asks for the browser's sandbox except where the box cannot run it", async () => {
+    await call({ action: "launch", codingRunId: RUN });
+    expect(mocks.launched[0].options).toMatchObject({ chromiumSandbox: true, args: [] });
+    mocks.sandboxArgs = ["--no-sandbox"];
+    await call({ action: "launch", codingRunId: OTHER_RUN });
+    expect(mocks.launched[1].options).toMatchObject({ chromiumSandbox: false, args: ["--no-sandbox"] });
   });
 
   it("closes the browser when its last session idles out", async () => {

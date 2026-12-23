@@ -589,22 +589,24 @@ function screenEnv(): Record<string, string> {
  * full Chromium), OFF the headless one. Playwright talks to it over a pipe, so
  * no port is taken, and the pipe closing is what ends it if the server dies.
  */
-async function startRunBrowser(runId: string): Promise<RunBrowserHandle> {
+async function startRunBrowser(runId: string, visible: boolean): Promise<RunBrowserHandle> {
   const pw = await getPlaywright();
-  const visible = await getRealBrowser();
   const executablePath = visible
     ? (await readDesktopBrowserConfig()).executable ?? findPlaywrightChromium(undefined, { preferHeadless: false })
     : findPlaywrightChromium();
   if (!executablePath) {
     throw new BrowserUnavailableError("chromium_not_installed", "Chromium is not installed on this box, so there is no browser to verify anything in.");
   }
+  const sandboxArgs = chromiumSandboxArgs();
   const profileDir = await makeRunBrowserProfileDir();
   let context: import("playwright").BrowserContext;
   try {
     context = await pw.chromium.launchPersistentContext(profileDir, {
       headless: !visible,
       executablePath,
-      args: chromiumSandboxArgs(),
+      args: sandboxArgs,
+      // Playwright's default is off: on wherever launch-browser.sh keeps it on.
+      chromiumSandbox: sandboxArgs.length === 0,
       // A window fills what it is given, as the desktop browser's tabs do.
       ...(visible ? { viewport: null, env: screenEnv() } : {}),
     });
@@ -629,6 +631,8 @@ async function startRunBrowser(runId: string): Promise<RunBrowserHandle> {
         const page = spare && !spare.isClosed() ? spare : await context.newPage();
         spare = undefined;
         handedOut.add(page);
+        // Closed by hand, no action says so: the last one takes the browser with it.
+        page.on("close", () => void closeRunBrowserIfIdle(runId));
         return page;
       } finally {
         opening -= 1;
@@ -703,13 +707,17 @@ export async function POST(req: Request) {
       // A launch that names its run gets a browser of that run only; over the
       // cap, or when it cannot start, it is the shared browser as before. One
       // that names none — the assistant, the owner — is always the shared one.
-      const runBrowser = requestedRunId ? await acquireRunBrowser(requestedRunId, () => startRunBrowser(requestedRunId)) : null;
+      const visible = requestedRunId ? await getRealBrowser() : false;
+      let runBrowser = requestedRunId ? await acquireRunBrowser(requestedRunId, () => startRunBrowser(requestedRunId, visible)) : null;
       // The run may have settled while its browser was starting up, after the
       // runner's own close found nothing to close yet.
       if (runBrowser && !liveBrowserRun(requestedRunId!)) {
         await closeRunBrowser(requestedRunId!);
         return NextResponse.json({ error: "Coding run is not active" }, { status: 400 });
       }
+      // The owner switched the screen off since this run's window opened: no new
+      // page goes there. It opens in the shared headless browser instead.
+      if (runBrowser?.kind === "desktop" && !visible) runBrowser = null;
       const shared = runBrowser ? null : await acquireBrowser();
       const kind: BrowserKind = runBrowser?.kind ?? shared!.kind;
       const context = runBrowser?.context ?? shared!.browser.contexts()[0] ?? await shared!.browser.newContext();
