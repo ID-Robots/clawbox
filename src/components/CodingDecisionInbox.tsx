@@ -259,11 +259,16 @@ export interface CodingDecisionInboxProps {
   approvals?: ApprovalRow[];
   /** Their sources that could not be read: said as such, and "nothing is waiting" is then never claimed. */
   approvalsFailed?: ApprovalSource[];
+  /** When the read that brought `approvals` was issued (`readClock`). */
+  approvalsReadAt?: number;
   /** A row was answered — here, or elsewhere first (`already`): the caller re-reads. */
   onApprovalAnswered?: (row: ApprovalRow, result: { choice: ApprovalChoice; already: boolean }) => void;
 }
 
 type Note = "already" | "failed";
+
+/** The clock a read's issue and an answer's return are compared on. */
+export const readClock = () => performance.now();
 
 /** A row answered from this inbox: it leaves the list, and this line stands in for it. */
 interface ApprovalDone {
@@ -271,11 +276,13 @@ interface ApprovalDone {
   row: ApprovalRow;
   choice: ApprovalChoice;
   already: boolean;
+  /** When the answer came back (`readClock`). */
+  at: number;
   /** A read without the row has landed since, so one that lists it again means it is waiting again. */
   left: boolean;
 }
 
-export default function CodingDecisionInbox({ decisions, readState = "ok", onRetry, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject, approvals, approvalsFailed, onApprovalAnswered }: CodingDecisionInboxProps) {
+export default function CodingDecisionInbox({ decisions, readState = "ok", onRetry, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject, approvals, approvalsFailed, approvalsReadAt = 0, onApprovalAnswered }: CodingDecisionInboxProps) {
   const { t } = useT();
   const [approvalBusy, setApprovalBusy] = useState<Record<string, ApprovalChoice>>({});
   const [approvalFailed, setApprovalFailed] = useState<Record<string, { error: string | null; code: string | null }>>({});
@@ -285,11 +292,14 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
   // A row answered here is not drawn again by a read that left before the answer.
   const liveApprovals = (approvals ?? []).filter((row) => !doneKeys.has(approvalKey(row))).sort((a, b) => b.createdAt - a.createdAt);
   // Back in its queue (an e-mail another view approved, refused by the mail server): drawn again, its line goes.
+  // It may be back before any read missed it: then a read issued after the answer says so. For a queued e-mail
+  // only, the one source that puts a row back (OpenClaw's list may join a read that began before the answer).
   useEffect(() => {
     const listed = new Set((approvals ?? []).map(approvalKey));
-    if (!approvalDone.some((d) => d.left === listed.has(d.key))) return;
-    setApprovalDone((ds) => ds.filter((d) => !(d.left && listed.has(d.key))).map((d) => ({ ...d, left: !listed.has(d.key) })));
-  }, [approvals, approvalDone]);
+    const back = (d: ApprovalDone) => listed.has(d.key) && (d.left || (d.row.source === "email-send" && approvalsReadAt >= d.at));
+    if (!approvalDone.some((d) => back(d) || d.left === listed.has(d.key))) return;
+    setApprovalDone((ds) => ds.filter((d) => !back(d)).map((d) => ({ ...d, left: !listed.has(d.key) })));
+  }, [approvals, approvalDone, approvalsReadAt]);
   const failedSources = approvalsFailed ?? [];
 
   const answerApproval = async (row: ApprovalRow, choice: ApprovalChoice) => {
@@ -306,7 +316,9 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
       setApprovalFailed((f) => ({ ...f, [key]: { error: result.error, code: result.code } }));
       return;
     }
-    setApprovalDone((d) => [{ key, row, choice, already: result.already, left: false }, ...d.filter((x) => x.key !== key)]);
+    // Taken here, not in the updater: React runs that later, after the re-read below was issued.
+    const at = readClock();
+    setApprovalDone((d) => [{ key, row, choice, already: result.already, at, left: false }, ...d.filter((x) => x.key !== key)]);
     onApprovalAnswered?.(row, { choice, already: result.already });
   };
   // An answer's reply, while the list the caller holds may still be a read

@@ -5,7 +5,7 @@ import { useT } from "@/lib/i18n";
 import { APPROVAL_SOURCES, type ApprovalRow, type ApprovalSource, type DecisionEntry } from "@/lib/coding-decision-state";
 import { samePlainData } from "@/lib/same-plain-data";
 import { dispatchOpenApp, dispatchOpenCodingRun, dispatchOpenCodingTeam, notifyCodingDecisionChanged, onCodingDecisionChanged } from "@/lib/ui-events";
-import CodingDecisionInbox, { DECISIONS_ROUTE, readApprovalList, readApprovalSources, readDecisionList } from "./CodingDecisionInbox";
+import CodingDecisionInbox, { DECISIONS_ROUTE, readApprovalList, readApprovalSources, readClock, readDecisionList } from "./CodingDecisionInbox";
 import { APP_GROUND } from "./coding-agent-ui";
 
 /**
@@ -124,6 +124,7 @@ export function ApprovalsBadge({ count }: { count: number }) {
 export default function ApprovalsApp() {
   const { t } = useT();
   const [view, setView] = useState<ApprovalsView>({ decisions: [], approvals: null, approvalsFailed: [] });
+  const [readAt, setReadAt] = useState(0);
   const [readState, setReadState] = useState<"pending" | "ok" | "failed">("pending");
   // Reads applied in the order they were ISSUED: an older read landing after a
   // newer one's list never puts its older list back.
@@ -131,12 +132,14 @@ export default function ApprovalsApp() {
 
   const read = useCallback(async () => {
     const seq = ++reads.current.issued;
+    const issuedAt = readClock();
     const stale = () => seq < reads.current.applied;
     const next = await readApprovalsView("all");
     if (stale()) return;
     if (!next) { setReadState("failed"); return; }
     reads.current.applied = seq;
     setView((prev) => (samePlainData(prev, next) ? prev : next));
+    setReadAt(issuedAt);
     setReadState("ok");
   }, []);
 
@@ -162,6 +165,7 @@ export default function ApprovalsApp() {
           }}
           approvals={view.approvals ?? undefined}
           approvalsFailed={view.approvalsFailed}
+          approvalsReadAt={readAt}
           onApprovalAnswered={() => notifyCodingDecisionChanged()}
           onOpenRun={(runId) => dispatchOpenCodingRun(runId)}
           onOpenTeam={(teamId) => dispatchOpenCodingTeam(teamId)}

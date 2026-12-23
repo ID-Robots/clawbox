@@ -8,6 +8,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers/test-utils";
 import { translations } from "@/lib/translations";
+import ApprovalsApp from "@/components/ApprovalsApp";
+import { notifyCodingDecisionChanged } from "@/lib/ui-events";
 import CodingDecisionInbox, { readApprovalList } from "@/components/CodingDecisionInbox";
 import type { ApprovalRow, DecisionEntry } from "@/lib/coding-decision-state";
 
@@ -434,6 +436,28 @@ describe("the inbox's approval rows", () => {
     expect(screen.getByTestId("approval-already")).toBeInTheDocument();
     // The mail server refused that send: the same draft is waiting again, and can be answered here.
     rerender(<CodingDecisionInbox decisions={[]} approvals={[MAIL]} approvalsFailed={[]} />);
+    expect(screen.getByTestId("approval-approve")).not.toBeDisabled();
+    expect(screen.queryByTestId("approval-already")).toBeNull();
+  });
+
+  it("draws a draft again that was back in its queue before any read missed it: by a read issued after the answer, never by an older one", async () => {
+    const reads: ((r: Response) => void)[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_input: string | URL, init?: RequestInit) =>
+      init?.method === "POST" ? json({ answered: true, already: true }) : new Promise<Response>((resolve) => { reads.push(resolve); })));
+    const listed = () => json({ decisions: [], approvals: [MAIL], approvalsFailed: [] });
+    render(<ApprovalsApp />);
+    await act(async () => { reads[0](listed()); });
+    // A read already on its way when the owner answers.
+    act(() => notifyCodingDecisionChanged());
+    await waitFor(() => expect(reads).toHaveLength(2));
+    await new Promise((r) => setTimeout(r, 5));
+    fireEvent.click(screen.getByTestId("approval-approve"));
+    await waitFor(() => expect(screen.getByTestId("approval-already")).toBeInTheDocument());
+    await waitFor(() => expect(reads).toHaveLength(3));
+    await act(async () => { reads[1](listed()); });
+    expect(screen.queryByTestId("approval-row")).toBeNull();
+    // The send another view started was refused: the read issued after the answer lists the draft.
+    await act(async () => { reads[2](listed()); });
     expect(screen.getByTestId("approval-approve")).not.toBeDisabled();
     expect(screen.queryByTestId("approval-already")).toBeNull();
   });
