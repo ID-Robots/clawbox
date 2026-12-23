@@ -417,6 +417,18 @@ describe("email-send: the SMTP approval queue", () => {
     expect((await source.listEmailApprovals(OWNER)).map((r) => r.id)).toEqual([row.id]);
   });
 
+  it("says why an e-mail too long to show whole can only be rejected here, and refuses its approve unsent", async () => {
+    const draft = queue(["a@example.com"], "Hello", "x".repeat(16_500));
+    const [row] = await source.listEmailApprovals(OWNER);
+    expect(row.approvable).toBe(false);
+    expect(row.detail).toMatch(/^This e-mail is too long to show here in full: read and approve it in Settings/);
+
+    expect(await source.answerEmailApproval("email-send", row.id, "approve", OWNER)).toMatchObject({ ok: false, status: 409, code: "too_long_to_show" });
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(pending.getPending(draft.id)).not.toBeNull();
+    expect(await source.answerEmailApproval("email-send", row.id, "reject", OWNER)).toEqual({ ok: true, already: false });
+  });
+
   it("keeps the text of an unconfirmed send on its receipt, out of the queue, and only there", async () => {
     const { SmtpError } = await import("@/lib/smtp-client");
     mockSend.mockRejectedValueOnce(new SmtpError("network", "connection reset after DATA", undefined, true));

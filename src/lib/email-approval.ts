@@ -43,11 +43,12 @@
 // that draft and says so; it never offers a one-tap send for text the owner was
 // only shown part of.
 
-import type { ApprovalAnswer, ApprovalChoice, ApprovalRow } from "@/lib/coding-decision-state";
+import { MAX_APPROVAL_DETAIL_CHARS, shownWhole, type ApprovalAnswer, type ApprovalChoice, type ApprovalRow } from "@/lib/coding-decision-state";
 import { getEmailCredentials, toSmtpConfig } from "@/lib/email-config";
 import {
   claimPendingIfUnchanged,
   draftFingerprint,
+  getPending,
   holdWhileSending,
   listPending,
   rejectWhileSending,
@@ -649,8 +650,18 @@ function refused(status: number, code: string, error: string): ApprovalAnswer {
   return { ok: false, status, code, error };
 }
 
+/** Said in the row of a queued e-mail longer than the view shows, and when one is approved anyway. */
+const TOO_LONG_NOTE = "This e-mail is too long to show here in full: read and approve it in Settings → Email, or reject it here.";
+
+/** The whole message as the row shows it. */
+function sendDetail(draft: Pick<PendingEmailView, "to" | "subject" | "body">): string {
+  return [`To: ${draft.to.join(", ")}`, `Subject: ${draft.subject}`, "", draft.body].join("\n");
+}
+
 function sendRow(draft: PendingEmailView): ApprovalRow {
   const to = draft.to.join(", ");
+  const detail = sendDetail(draft);
+  const whole = shownWhole(detail, MAX_APPROVAL_DETAIL_CHARS);
   return {
     source: "email-send",
     id: `${draft.id}.${draft.fingerprint}`,
@@ -658,9 +669,10 @@ function sendRow(draft: PendingEmailView): ApprovalRow {
     action: oneLine(`Send e-mail to ${to} — ${draft.subject}`),
     // The whole message, never a preview: the reading is what lets the owner
     // catch an injected instruction (see "THE FULL TEXT" above).
-    detail: [`To: ${to}`, `Subject: ${draft.subject}`, "", draft.body].join("\n"),
+    detail: whole ? detail : `${TOO_LONG_NOTE}\n${detail}`,
     createdAt: draft.createdAt,
     expiresAt: null,
+    ...(whole ? {} : { approvable: false as const }),
   };
 }
 
@@ -759,6 +771,8 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
     return { ok: true, already: false };
   }
 
+  const queued = getPending(entry.id);
+  if (queued && !shownWhole(sendDetail(queued), MAX_APPROVAL_DETAIL_CHARS)) return refused(409, "too_long_to_show", TOO_LONG_NOTE);
   const settings = await getEmailCredentials();
   if (!settings) return refused(409, "unconfigured", "This device has no email account connected.");
   const cleared = emailStoresCleared();
