@@ -387,6 +387,25 @@ describe("the 80% notice", () => {
       expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
     });
 
+    it("does not say the cap is reached once corrected prices took the spending back under it", async () => {
+      await pastEighty();
+      await spend(3, "2026-12-05T00:00:00Z");
+      notify.announceCloudBudget.mockResolvedValue(false);
+      await lib.announceCloudBudgetIfDue(DEC10);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toMatchObject({ level: "capped" });
+      // EUR 180 of 200 at the corrected price: machines start again, so the desktop is not told otherwise.
+      await lib.setCloudBudgetConfig({ prices: { instanceHourEur: { "t3.large": 9 }, ebsGbMonthEur: 0 } });
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
+      // The next sweep writes the 80% one, and Telegram's words are the ones it is marked shown by.
+      expect(await lib.announceCloudBudgetIfDue(DEC10 + 60_000)).toBe(false);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toEqual({ month: "2026-12", level: "warn", capEur: 200, message: "warn 2026-12 180" });
+      // Under 80% there is nothing to tell at all; past the cap again, the 80% one is still true.
+      await lib.setCloudBudgetConfig({ prices: { instanceHourEur: { "t3.large": 5 }, ebsGbMonthEur: 0 } });
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
+      await lib.setCloudBudgetConfig({ prices: { instanceHourEur: { "t3.large": 10 }, ebsGbMonthEur: 0 } });
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toMatchObject({ level: "warn" });
+    });
+
     it("is not marked shown by a Telegram message that told another cap", async () => {
       await pastEighty();
       let sent!: (delivered: boolean) => void;

@@ -265,6 +265,8 @@ describe("ToastHost's cloud budget notice", () => {
   const NOTICE = { month: "2026-12", level: "warn", capEur: 200, message: "Coding Agent cloud budget: EUR 170.00 of EUR 200.00 spent in 2026-12 (85%)." };
   let answer: { status: number; notice: unknown };
   let fetchMock: ReturnType<typeof vi.fn>;
+  /** What the browser finds where the newest toast was drawn: the toast, or whatever is there instead (null: past the screen's edge). */
+  let atToast: () => Element | null;
   const posts = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
 
   beforeEach(() => {
@@ -274,8 +276,11 @@ describe("ToastHost's cloud budget notice", () => {
       return new Response(JSON.stringify({ notice: answer.notice }), { status: answer.status });
     });
     vi.stubGlobal("fetch", fetchMock);
+    atToast = () => screen.queryByTestId("toast-host")?.lastElementChild ?? null;
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => atToast() });
   });
   afterEach(() => {
+    delete (document as { elementFromPoint?: unknown }).elementFromPoint;
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
@@ -283,7 +288,7 @@ describe("ToastHost's cloud budget notice", () => {
   it("shows the pending notice once as a toast, and acknowledges exactly that notice", async () => {
     render(<ToastHost budgetNotice />);
     expect(await screen.findByText(NOTICE.message)).toBeInTheDocument();
-    await waitFor(() => expect(posts()).toHaveLength(1));
+    await waitFor(() => expect(posts()).toHaveLength(1), { timeout: 4_000 });
     expect(posts()[0][0]).toBe(URL);
     expect(JSON.parse(String((posts()[0][1] as RequestInit).body))).toEqual({ month: NOTICE.month, level: NOTICE.level, capEur: NOTICE.capEur });
     expect(screen.getAllByText(NOTICE.message)).toHaveLength(1);
@@ -322,6 +327,7 @@ describe("ToastHost's cloud budget notice", () => {
     answer = { status: 200, notice: NOTICE };
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(screen.getByText(NOTICE.message)).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
     expect(posts()).toHaveLength(1);
     // Acknowledged: the box has none, and the minute after shows nothing more.
     answer = { status: 200, notice: null };
@@ -361,7 +367,26 @@ describe("ToastHost's cloud budget notice", () => {
     // The owner is back: the next ask shows it and acknowledges it.
     act(() => { fireEvent.keyDown(document.body, { key: "a" }); });
     expect(screen.queryByTestId("screensaver")).toBeNull();
-    await act(async () => { await vi.advanceTimersByTimeAsync(59_500); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(59_200); });
+    expect(screen.getByText(NOTICE.message)).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(posts()).toHaveLength(1);
+  });
+
+  it.each([
+    ["below the screen's edge, under the cards that fill the column", () => null],
+    ["under a dialog", () => document.body],
+  ])("is not acknowledged when it was drawn %s, and is shown again until it is seen", async (_where, instead) => {
+    vi.useFakeTimers();
+    const toast = atToast;
+    atToast = instead;
+    render(<ToastHost budgetNotice />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(screen.getByText(NOTICE.message)).toBeInTheDocument();
+    expect(posts()).toHaveLength(0);
+    // The cards or the dialog are gone: the next ask shows it and acknowledges it.
+    atToast = toast;
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(screen.getByText(NOTICE.message)).toBeInTheDocument();
     expect(posts()).toHaveLength(1);
   });

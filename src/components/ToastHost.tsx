@@ -63,6 +63,8 @@ const BUDGET_NOTICE_URL = "/setup-api/coding-agent/machines/budget/notice";
 /** How often a visible desktop asks for the pending cloud budget notice, on top of asking when it opens. */
 const BUDGET_NOTICE_POLL_MS = 60_000;
 const BUDGET_NOTICE_TIMEOUT_MS = 15_000;
+/** When a raised notice is looked for on the screen: drawn, and its slide-in over. */
+const BUDGET_NOTICE_DRAWN_MS = 500;
 
 interface Toast {
   id: number;
@@ -75,6 +77,13 @@ interface Toast {
 function toastsInSight(): boolean {
   const full = document.fullscreenElement;
   return document.visibilityState !== "hidden" && !screensaverOnScreen() && (!full || full === document.documentElement);
+}
+
+/** Whether `el` is on the screen from top to bottom: not past its edge, and with nothing over it. */
+function onScreen(el: Element | null | undefined): boolean {
+  if (!el) return false;
+  const box = el.getBoundingClientRect();
+  return [box.top + 2, box.bottom - 2].every((y) => el.contains(document.elementFromPoint(box.left + box.width / 2, y)));
 }
 
 /** Take the owner where the notice points. */
@@ -99,6 +108,7 @@ function openNotifyAction(action: NotifyAction): void {
 function ToastHost({ onArrive, budgetNotice = false }: { onArrive?: () => void; budgetNotice?: boolean }) {
   const { t } = useT();
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const listRef = useRef<HTMLDivElement>(null);
   // Read at the event rather than subscribed with: the listener stays put.
   const onArriveRef = useRef(onArrive);
   useLayoutEffect(() => {
@@ -150,6 +160,10 @@ function ToastHost({ onArrive, budgetNotice = false }: { onArrive?: () => void; 
         // answered: the notice stays pending and a later tick shows it.
         if (stopped || !toastsInSight()) return;
         window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message: notice.message } }));
+        // Drawn below the cards that fill the column, or under a dialog, it was
+        // not seen: it stays pending and a later tick shows it again.
+        await new Promise((resolve) => setTimeout(resolve, BUDGET_NOTICE_DRAWN_MS));
+        if (stopped || !toastsInSight() || !onScreen(listRef.current?.lastElementChild)) return;
         // Shown: only now may the box count it so. A refused or lost
         // acknowledgement leaves it pending, and it is shown again.
         await fetch(BUDGET_NOTICE_URL, {
@@ -176,7 +190,7 @@ function ToastHost({ onArrive, budgetNotice = false }: { onArrive?: () => void; 
   if (toasts.length === 0) return null;
 
   return (
-    <div className="flex flex-col gap-3" data-testid="toast-host">
+    <div ref={listRef} className="flex flex-col gap-3" data-testid="toast-host">
       {toasts.map((toast) => {
         const action = toast.action;
         const body = (

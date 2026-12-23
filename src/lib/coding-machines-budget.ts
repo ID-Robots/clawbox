@@ -316,7 +316,7 @@ export async function setCloudBudgetConfig(input: { capEur?: unknown; prices?: u
  * nothing acknowledges it, so with no desktop open and no Telegram the owner
  * never saw the month's warning; this record is what the ring was not.
  *
- * One record: the month, the level it was raised at (`warn`, made `capped`
+ * One record: the month, the level it was raised at (which follows the budget's
  * while still unshown), the cap it was raised under — a new month or another
  * cap leaves it behind — and its words.
  */
@@ -369,10 +369,10 @@ export async function announceCloudBudgetIfDue(now: number = Date.now()): Promis
     if (held && held.month > status.month) return false;
     const current = held && held.month === status.month && held.capEur === status.capEur ? held : null;
     if (current?.shown) return false;
-    if (current && (current.level === "capped" || status.level === "warn")) {
+    if (current && current.level === status.level) {
       notice = current;
     } else {
-      // New, or still unshown when the cap came: the more urgent words replace the old.
+      // New, or still unshown when the level changed: the cap came, or corrected prices took it back.
       notice = { month: status.month, level: status.level, capEur: status.capEur, message: buildCloudBudgetNotice(status), shown: false };
       await configSwap(CLOUD_BUDGET_NOTICE_KEY, notice);
     }
@@ -412,12 +412,14 @@ async function markNoticeShown(month: string, level: CloudBudgetNotice["level"],
 
 /**
  * The notice no Telegram message and no desktop has shown yet, for this month
- * and this cap — what the owner's desktop shows the next time it is open.
+ * and this cap — what the owner's desktop shows the next time it is open. Not
+ * one that says more than is true by now: the prices may have been corrected.
  */
 export async function pendingCloudBudgetNotice(now: number = Date.now()): Promise<Pick<CloudBudgetNotice, "month" | "level" | "capEur" | "message"> | null> {
   const held = noticeFrom(await configGet(CLOUD_BUDGET_NOTICE_KEY));
   if (!held || held.shown || held.month !== cloudMonthOf(now).month) return null;
-  if (held.capEur !== cents(await cloudBudgetCap())) return null;
+  const status = await cloudBudgetStatus(now);
+  if (held.capEur !== status.capEur || (status.level !== "capped" && status.level !== held.level)) return null;
   return { month: held.month, level: held.level, capEur: held.capEur, message: held.message };
 }
 
