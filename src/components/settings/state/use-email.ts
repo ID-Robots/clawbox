@@ -258,12 +258,14 @@ export function useEmail({ t, reads, page, channels }: SettingsContext & { chann
   useEffect(() => {
     if (!reads || !asksForChannel(page, "email")) return;
     unsettleChannel("email");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the read this effect starts; moved as it was
     refreshEmailStatus();
   }, [reads, page, refreshEmailStatus, unsettleChannel]);
 
   // Pane-only detail — the approvals strip and the chat-approval bot.
   useEffect(() => {
     if (!reads || page !== "email") return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the read this effect starts; moved as it was
     refreshEmailPending();
     refreshChatApproval();
   }, [reads, page, refreshEmailPending, refreshChatApproval]);

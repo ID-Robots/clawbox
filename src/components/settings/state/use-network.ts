@@ -107,6 +107,7 @@ export function useNetwork({ t, reads, gate }: SettingsContext) {
       console.warn("[SettingsApp] refreshSavedNetworks failed:", err);
     }
   };
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- the read this effect starts; moved as it was
   useEffect(() => { if (reads) void refreshSavedNetworks(); }, [reads]);
   const updateSavedPassword = async (name: string) => {
     if (gate("network")) return;

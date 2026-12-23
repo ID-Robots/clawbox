@@ -5,7 +5,7 @@ import ClawBoxLoginModal, { type ClawBoxLoginFeature } from "./ClawBoxLoginModal
 import { useClusterAvailable } from "./ClusterPanel";
 import { useRealClawBoxOnly } from "./RealClawBoxOnlyDialog";
 import { Button, Frame, Icon, useNarrow, type NavItem } from "./kit";
-import { FINDINGS, NAV, PAGE_ICON, PAGE_IDS, PAGE_NAME, isChannel, navOf, search, toPage, type Finding, type PageId } from "./settings/map";
+import { FINDINGS, NAV, PAGE_ICON, PAGE_IDS, PAGE_NAME, isChannel, navOf, search, type Finding, type PageId } from "./settings/map";
 import SettingsPage from "./settings/SettingsPage";
 import { useDeepLinks } from "./settings/state/use-deep-links";
 import { useSettingsState } from "./settings/state";
@@ -161,6 +161,9 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   const [login, setLogin] = useState<{ open: boolean; feature: ClawBoxLoginFeature }>({ open: false, feature: "remote" });
 
   // ── Going somewhere ──
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState(0);
+  const [block, setBlock] = useState<{ at: string; turn: number } | null>(null);
   const { forget } = links;
   const go = useCallback((next: PageId, at?: string) => {
     // The owner went somewhere: whatever a link still waited for is not theirs any more.
@@ -175,9 +178,6 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   useMobileBack(narrow && !atList, () => setAtList(true));
 
   // ── The search ──
-  const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState(0);
-  const [block, setBlock] = useState<{ at: string; turn: number } | null>(null);
   const entries = useMemo(() => FINDINGS
     .filter((one) => shown(one.page) && (!one.owner || !nonOwner))
     .map((finding) => ({ finding, label: t(finding.label), text: `${t(finding.find)} ${t(PAGE_NAME[finding.page])}` })), [t, shown, nonOwner]);

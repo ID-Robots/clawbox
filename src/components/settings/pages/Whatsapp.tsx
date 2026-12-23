@@ -10,6 +10,7 @@ import { ChannelTop } from "./Channels";
 export default function Whatsapp(props: PageProps) {
   const { state } = props;
   const { t, channelState, channels, jobFor } = state;
+  const { whatsappPaneRef } = channels;
   const wa = state.whatsapp;
   const { waStatus, waPair } = wa;
   const job = jobFor("whatsapp");
@@ -20,7 +21,7 @@ export default function Whatsapp(props: PageProps) {
   const [advanced, setAdvanced] = useState(false);
   return (
     /* `tabIndex={-1}` is not a tab stop; it is somewhere for focus to land when "Try again" replaces itself. */
-    <div className="set-stack" data-testid="settings-section-whatsapp" ref={channels.whatsappPaneRef} tabIndex={-1} style={{ outline: "none" }}>
+    <div className="set-stack" data-testid="settings-section-whatsapp" ref={whatsappPaneRef} tabIndex={-1} style={{ outline: "none" }}>
       <ChannelTop {...props} title={t("settings.whatsapp")} about={t("set.whatsapp.about")} />
       <div className="k-host"><BackgroundTaskInline taskId={job?.id ?? null} testId="settings-channel-job-whatsapp" /></div>
 
@@ -32,7 +33,7 @@ export default function Whatsapp(props: PageProps) {
         <State icon="cloud_off" title={t("set.noAnswer")} testId="whatsapp-status-unavailable" action={(
           <Button testId="whatsapp-status-retry" onClick={() => {
             // This card is about to be replaced: focus goes to the page before it does.
-            channels.whatsappPaneRef.current?.focus();
+            whatsappPaneRef.current?.focus();
             channels.unsettleChannel("whatsapp");
             void wa.refreshWhatsapp();
           }}>{t("settings.retry")}</Button>

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { formatBytes } from "@/lib/format-bytes";
 import { useT } from "@/lib/i18n";
+import { Button, Buttons, Note, Pad, Row, Section, Status, Switch, Tag } from "./kit";
 
 // Settings → System → Agent databases: OpenClaw's per-agent SQLite databases,
 // how big they are, which ones the next maintenance run would compact, how the
@@ -202,115 +203,34 @@ export default function DbMaintenancePanel() {
   const time = timeDraft ?? status.schedule.time;
 
   return (
-    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5" data-testid="settings-db-maintenance">
-      <div className="flex items-center gap-2 mb-2">
-        <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }} aria-hidden="true">database</span>
-        <h3 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">{t("dbMaintenance.title")}</h3>
-        <span className="ml-auto text-xs font-mono text-[var(--text-secondary)]" data-testid="db-maintenance-total">
-          {t("dbMaintenance.total", { size: size(status.totalBytes), count: status.databases.length })}
-        </span>
-      </div>
-      <p className="text-[11px] text-[var(--text-muted)] opacity-70 mb-3 leading-relaxed">{t("dbMaintenance.help")}</p>
-
-      {!status.supported && (
-        <p className="text-[11px] text-[var(--amber-ink)] mb-3" data-testid="db-maintenance-unsupported">{t("dbMaintenance.unsupported")}</p>
+    <Section title={t("dbMaintenance.title")} about={t("dbMaintenance.help")} testId="settings-db-maintenance">
+      <Row label={t("dbMaintenance.scheduleLabel")} help={t("dbMaintenance.scheduleHelp")}>
+        <Switch on={status.schedule.enabled} label={t("dbMaintenance.scheduleLabel")} disabled={busy} testId="db-maintenance-schedule-switch" onChange={(enabled) => void saveSchedule({ enabled })} />
+      </Row>
+      {status.schedule.enabled && (
+        <Row label={<label htmlFor="db-maintenance-time">{t("dbMaintenance.time")}</label>} help={status.nextRunAt ? <span data-testid="db-maintenance-next">{t("dbMaintenance.nextRun", { when: when(status.nextRunAt) })}</span> : undefined}>
+          <span className="k-box"><input id="db-maintenance-time" type="time" value={time} disabled={busy} data-testid="db-maintenance-time" onChange={(e) => setTimeDraft(e.target.value)} onBlur={() => { if (timeDraft && timeDraft !== status.schedule.time) void saveSchedule({ time: timeDraft }); }} /></span>
+        </Row>
       )}
-
-      {status.databases.length > 0 && (
-        <div className="rounded-xl border border-white/[0.08] overflow-hidden divide-y divide-white/[0.06] mb-3">
-          {status.databases.map((db) => (
-            <div key={db.key} className="flex items-center gap-3 px-3 py-2" data-testid={`db-maintenance-db-${db.key}`}>
-              <span className="flex-1 min-w-0 text-xs text-[var(--text-primary)] truncate">
-                {db.kind === "state" ? t("dbMaintenance.stateDb") : t("dbMaintenance.agentDb", { id: db.agentId ?? "?" })}
-              </span>
-              {typeof db.freeRatio === "number" && (
-                <span className="text-[10px] text-[var(--text-muted)]">
-                  {t("dbMaintenance.freePages", { percent: Math.round(db.freeRatio * 100) })}
-                </span>
-              )}
-              {db.needs && (
-                <span className="text-[10px] text-[var(--coral-bright)] bg-orange-500/10 px-1.5 py-0.5 rounded" data-testid={`db-maintenance-needs-${db.key}`}>
-                  {t("dbMaintenance.needsCompaction")}
-                </span>
-              )}
-              <span className="text-xs font-mono text-white/50 w-20 text-right">{size(db.bytes)}</span>
-            </div>
-          ))}
-        </div>
-      )}
-      {typeof status.diskFreeBytes === "number" && (
-        <p className="text-[10px] text-[var(--text-muted)] opacity-60 mb-3">{t("settings.freeAmount", { amount: size(status.diskFreeBytes) })}</p>
-      )}
-
-      {status.running ? (
-        <div className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)] mb-3" role="status" data-testid="db-maintenance-running">
-          <div className="w-3.5 h-3.5 border-2 border-white/20 rounded-full motion-safe:animate-spin" style={{ borderTopColor: "#fe6e00" }} aria-hidden="true" />
-          {t("dbMaintenance.running", { phase: t(phaseKey ?? "dbMaintenance.phaseRunning") })}
-        </div>
-      ) : last ? (
-        <p className="text-[11px] text-[var(--text-secondary)] mb-3 leading-relaxed" data-testid="db-maintenance-last">
-          {t("dbMaintenance.lastRun", {
-            when: when(last.finishedAt ?? last.startedAt),
-            result: t(`dbMaintenance.outcome.${lastOutcome}`, {
-              before: size(last.beforeBytes),
-              after: size(last.afterBytes),
-              reclaimed: size(reclaimed),
-            }),
-          })}
-          {last.gatewayRestarted === false && (
-            <span className="block text-[var(--amber-ink)]" data-testid="db-maintenance-gateway-down">{t("dbMaintenance.gatewayDown")}</span>
-          )}
-        </p>
-      ) : null}
-
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          role="switch"
-          aria-checked={status.schedule.enabled}
-          aria-label={t("dbMaintenance.scheduleLabel")}
-          disabled={busy}
-          data-testid="db-maintenance-schedule-switch"
-          onClick={() => void saveSchedule({ enabled: !status.schedule.enabled })}
-          className={`relative shrink-0 w-11 h-6 rounded-full transition-colors disabled:opacity-50 ${status.schedule.enabled ? "bg-[var(--coral-bright)]" : "bg-white/15"}`}
-        >
-          <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ${status.schedule.enabled ? "left-[22px]" : "left-0.5"}`} aria-hidden="true" />
-        </button>
-        <span className="text-xs text-[var(--text-primary)]">{t("dbMaintenance.scheduleLabel")}</span>
-        <label className="sr-only" htmlFor="db-maintenance-time">{t("dbMaintenance.time")}</label>
-        <input
-          id="db-maintenance-time"
-          type="time"
-          value={time}
-          disabled={busy || !status.schedule.enabled}
-          data-testid="db-maintenance-time"
-          onChange={(e) => setTimeDraft(e.target.value)}
-          onBlur={() => {
-            if (timeDraft && timeDraft !== status.schedule.time) void saveSchedule({ time: timeDraft });
-          }}
-          className="bg-white/[0.04] border border-white/[0.08] rounded-lg px-2 py-1 text-xs text-[var(--text-primary)] disabled:opacity-50"
-        />
-        <button
-          type="button"
-          disabled={busy || !!status.running || !status.supported}
-          data-testid="db-maintenance-run"
-          onClick={() => void runNow()}
-          className="ml-auto px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.06] hover:bg-white/[0.1] text-[var(--text-primary)] disabled:opacity-40"
-        >
-          {t("dbMaintenance.runNow")}
-        </button>
-      </div>
-      {status.schedule.enabled && status.nextRunAt && (
-        <p className="text-[10px] text-[var(--text-muted)] opacity-60 mt-2" data-testid="db-maintenance-next">
-          {t("dbMaintenance.nextRun", { when: when(status.nextRunAt) })}
-        </p>
-      )}
-      <p className="text-[10px] text-[var(--text-muted)] opacity-60 mt-1">{t("dbMaintenance.scheduleHelp")}</p>
-      {notice && (
-        <p className={`text-[11px] mt-2 ${notice.warn ? "text-[var(--amber-ink)]" : "text-[var(--text-secondary)]"}`} role="status" data-testid="db-maintenance-notice">
-          {t(notice.key)}
-        </p>
-      )}
-    </div>
+      {status.databases.map((db) => (
+        <Row key={db.key} testId={`db-maintenance-db-${db.key}`} label={db.kind === "state" ? t("dbMaintenance.stateDb") : t("dbMaintenance.agentDb", { id: db.agentId ?? "?" })} help={typeof db.freeRatio === "number" ? t("dbMaintenance.freePages", { percent: Math.round(db.freeRatio * 100) }) : undefined} value={size(db.bytes)}>
+          {db.needs && <span data-testid={`db-maintenance-needs-${db.key}`}><Tag tone="warn">{t("dbMaintenance.needsCompaction")}</Tag></span>}
+        </Row>
+      ))}
+      <Pad>
+        <p className="k-small"><span data-testid="db-maintenance-total">{t("dbMaintenance.total", { size: size(status.totalBytes), count: status.databases.length })}</span>{typeof status.diskFreeBytes === "number" && ` · ${t("settings.freeAmount", { amount: size(status.diskFreeBytes) })}`}</p>
+        {!status.supported && <Note tone="warn" live={false} testId="db-maintenance-unsupported">{t("dbMaintenance.unsupported")}</Note>}
+        {status.running ? (
+          <Status tone="busy" live testId="db-maintenance-running">{t("dbMaintenance.running", { phase: t(phaseKey ?? "dbMaintenance.phaseRunning") })}</Status>
+        ) : last ? (
+          <p className="k-small" data-testid="db-maintenance-last">
+            {t("dbMaintenance.lastRun", { when: when(last.finishedAt ?? last.startedAt), result: t(`dbMaintenance.outcome.${lastOutcome}`, { before: size(last.beforeBytes), after: size(last.afterBytes), reclaimed: size(reclaimed) }) })}
+            {last.gatewayRestarted === false && <span style={{ color: "var(--k-warn)", display: "block" }} data-testid="db-maintenance-gateway-down">{t("dbMaintenance.gatewayDown")}</span>}
+          </p>
+        ) : null}
+        <Buttons><Button disabled={busy || !!status.running || !status.supported} testId="db-maintenance-run" onClick={() => void runNow()}>{t("dbMaintenance.runNow")}</Button></Buttons>
+        {notice && <Note tone={notice.warn ? "warn" : "good"} testId="db-maintenance-notice">{t(notice.key)}</Note>}
+      </Pad>
+    </Section>
   );
 }

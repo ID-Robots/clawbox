@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
 import { useSettingsJobs } from "@/hooks/useSettingsJobs";
 import { CHANNEL_SETUP_GROUP } from "@/lib/background-task-kinds";
 import type { SettingsJob } from "@/lib/settings-job-client";

@@ -84,7 +84,7 @@ export function settingsBox({ state, person, locale, harness, monitors: hasMonit
 
   const provider = (id: string, label: string, section = "ai") => ({
     id, label, section, isDefault: defaultProvider === id, enabled: !off.includes(id), credentialHeld: true,
-    state: id === "clawai" && attention ? "needs-reauth" : "connected", ...(id === "openai" ? { credentialLane: "oauth" } : {}),
+    state: id === "clawai" && attention ? "needs-reauth" : "connected", ...(id === "openai" ? { credentialLane: "sign-in" } : {}),
   });
   const LABELS: Record<string, string> = { clawai: "ClawBox AI", openai: "OpenAI GPT", anthropic: "Anthropic Claude", google: "Google Gemini", openrouter: "OpenRouter", xai: "xAI Grok" };
   const providersStatus = () => ({
@@ -238,6 +238,10 @@ export function settingsBox({ state, person, locale, harness, monitors: hasMonit
         if (method === "DELETE") { await wait(700); const gone = String(body.username ?? url.searchParams.get("username") ?? ""); users = users.filter((one) => one.username !== gone); return json({ ok: true, success: true }); }
         return json({ owner: { username: "clawbox" }, users, currentUser: "clawbox" });
       }
+      case "/setup-api/settings/staff-mcp": return json({ orgMode: false, harness, staffMcpSupported: true, servers: [], users: users.map((one) => ({ username: one.username, credentials: {} })) });
+      case "/setup-api/settings/org-mode": return json({ orgMode: false, canChange: true });
+      case "/setup-api/settings/user-limits": return json({ limits: { uploadMaxMb: 512, homeQuotaMb: 20480, chatPerMinute: 10, chatPerHour: 120 }, max: { uploadMaxMb: 10240, homeQuotaMb: 204800, chatPerMinute: 60, chatPerHour: 1000 }, orgMode: false, users: users.map((one, i) => ({ username: one.username, usedBytes: (i + 1) * 1.4 * GB, truncated: false, quotaBytes: 20 * GB })) });
+      case "/setup-api/settings/audit-log": return json({ entries: [{ ts: new Date(now - HOUR).toISOString(), event: "login", actor: "mira", ip: "192.0.2.31" }, { ts: new Date(now - 5 * HOUR).toISOString(), event: "user.add", actor: "clawbox", target: "ivo" }], total: 2, more: false });
       case "/setup-api/wifi/status": return json(wifi ? { connected: true, ssid: wifi, signalDbm: -48, bitrateMbps: 433, pingMs: 4 } : { connected: false, ssid: null });
       case "/setup-api/wifi/ethernet": return json({ connected: false, iface: null });
       case "/setup-api/wifi/scan": await wait(900); return json({ networks: NETWORKS });

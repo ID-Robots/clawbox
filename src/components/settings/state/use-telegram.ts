@@ -106,6 +106,7 @@ export function useTelegram({ t, reads, page, channels }: SettingsContext & { ch
   useEffect(() => {
     if (!reads || !asksForChannel(page, "telegram")) return;
     unsettleChannel("telegram");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the read this effect starts; moved as it was
     refreshTelegramStatus();
   }, [reads, page, refreshTelegramStatus, unsettleChannel]);
 
@@ -113,6 +114,7 @@ export function useTelegram({ t, reads, page, channels }: SettingsContext & { ch
   // reader on the hub, so the hub must not pay for them.
   useEffect(() => {
     if (!reads || page !== "telegram") return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the read this effect starts; moved as it was
     refreshPairing();
     fetch("/setup-api/telegram/streaming", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
@@ -214,6 +216,17 @@ export function useTelegram({ t, reads, page, channels }: SettingsContext & { ch
       setTgApproving(false);
     }
   }, [t]);
+
+  /** The box did not come back in time: the save is called off, and the page says so. */
+  const giveUpSaving = () => {
+    tgSaveControllerRef.current?.abort();
+    tgSaveControllerRef.current = null;
+    setTgSaving(false);
+    setTgConfiguring(false);
+    setTgConfigurePromise(undefined);
+    setTgStatus({ type: "error", message: t("settings.connectionFailed") });
+    void refreshTelegramStatus();
+  };
 
   const saveTelegram = async () => {
     if (!tgToken.trim()) {
@@ -368,5 +381,6 @@ export function useTelegram({ t, reads, page, channels }: SettingsContext & { ch
     loadPending,
     approvePairingCode,
     saveTelegram,
+    giveUpSaving,
   };
 }

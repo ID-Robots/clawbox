@@ -84,15 +84,7 @@ export default function Telegram(props: PageProps) {
                 <TelegramConfiguringOverlay
                   waitFor={tg.tgConfigurePromise}
                   onDone={() => { tg.setTgConfiguring(false); tg.setTgConfigurePromise(undefined); void tg.refreshTelegramStatus(); }}
-                  onTimeout={() => {
-                    tg.tgSaveControllerRef.current?.abort();
-                    tg.tgSaveControllerRef.current = null;
-                    tg.setTgSaving(false);
-                    tg.setTgConfiguring(false);
-                    tg.setTgConfigurePromise(undefined);
-                    tg.setTgStatus({ type: "error", message: t("settings.connectionFailed") });
-                    void tg.refreshTelegramStatus();
-                  }}
+                  onTimeout={tg.giveUpSaving}
                 />
               </div>
             )}

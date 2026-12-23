@@ -103,6 +103,7 @@ export function useWhatsapp({ t, reads, page, channels }: SettingsContext & { ch
   useEffect(() => {
     if (!reads || !asksForChannel(page, "whatsapp")) return;
     unsettleChannel("whatsapp");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the read this effect starts; moved as it was
     refreshWhatsapp();
   }, [reads, page, refreshWhatsapp, unsettleChannel]);
 
@@ -341,6 +342,7 @@ export function useWhatsapp({ t, reads, page, channels }: SettingsContext & { ch
     if (whatsappVisible) return;
     if (!waPairActive) return;
     void fetch("/setup-api/whatsapp/pair", { method: "DELETE" }).catch(() => {});
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the read this effect starts; moved as it was
     setWaPair(null);
   }, [whatsappVisible, waPairActive]);
 

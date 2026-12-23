@@ -178,6 +178,8 @@ const en = {
 
   "set.people": "People",
   "set.people.about": "Everyone here signs in with a name and a password of their own.",
+  "set.people.company": "For a company or a shared box",
+  "set.people.companyAbout": "Staff mode, limits for others, and who did what.",
   "set.password": "Your password",
   "set.password.about": "It opens the box in a browser. The same one is used for SSH and sudo.",
   "set.password.step1": "First, the password you have now",
@@ -453,6 +455,8 @@ const bg: Record<SettingsKey, string> = {
 
   "set.people": "Хора",
   "set.people.about": "Всеки тук влиза със свое име и своя парола.",
+  "set.people.company": "За фирма или обща кутия",
+  "set.people.companyAbout": "Режим за служители, лимити за другите и кой какво е направил.",
   "set.password": "Вашата парола",
   "set.password.about": "С нея се отваря кутията в браузър. Същата е и за SSH и sudo.",
   "set.password.step1": "Първо сегашната ви парола",
