@@ -37,6 +37,7 @@ import { DATA_DIR } from "@/lib/config-store";
 // nothing about receipts. Reversing that would make a draft's ending a
 // precondition of queueing one.
 import { dropDuplicatesOf, type PendingEmail } from "@/lib/email-pending";
+import { getEmailCredentials } from "@/lib/email-config";
 // For the one judgement below, and nothing else: whether a send that threw was
 // a refusal the mail server spoke or a silence this box cannot read.
 import { SmtpError } from "@/lib/smtp-client";
@@ -294,6 +295,19 @@ const CLEARED_KEY = Symbol.for("clawbox.email-outcomes.cleared");
  */
 export function emailStoresCleared(): number {
   return (globalThis as unknown as Record<symbol, number | undefined>)[CLEARED_KEY] ?? 0;
+}
+
+/**
+ * Whether the account that authorised a send is still connected, with no
+ * disconnect since `cleared` (`emailStoresCleared` at its claim). Asked before
+ * a send's result is settled: otherwise the queue and the receipts belong to
+ * the next account, and nothing of the old one's result goes into them.
+ */
+export async function stillConnectedAs(address: string, cleared: number): Promise<boolean> {
+  if (emailStoresCleared() !== cleared) return false;
+  const current = await getEmailCredentials().catch(() => null);
+  // Again after the read: a disconnect and reconnect of the same address may land while it runs.
+  return emailStoresCleared() === cleared && current?.address === address;
 }
 
 /** Used when the account is disconnected, alongside clearPending(). */

@@ -11,7 +11,7 @@
 import { toSmtpConfig, type EmailSettings } from "@/lib/email-config";
 import { retireChatPrompt } from "@/lib/email-approval";
 import { claimPendingIfUnchanged, restorePending, type PendingEmail } from "@/lib/email-pending";
-import { outcomeKindFor, recordOutcome, resolveSent } from "@/lib/email-outcomes";
+import { emailStoresCleared, outcomeKindFor, recordOutcome, resolveSent, stillConnectedAs } from "@/lib/email-outcomes";
 import { sendMail, SmtpError } from "@/lib/smtp-client";
 
 /** What one frozen approval of a queued draft did. */
@@ -54,6 +54,7 @@ export async function approveQueuedDraft(
   const claim = claimPendingIfUnchanged(entry.id, entry.fingerprint);
   if (!claim.ok) return { kind: claim.reason };
   const draft = claim.draft;
+  const cleared = emailStoresCleared();
 
   // Claimed, but the caller went away in the moment between the claim and the
   // first byte. Nothing has reached a mail server, so putting the draft back
@@ -89,7 +90,10 @@ export async function approveQueuedDraft(
     // Past the wire, so any identical copy still queued really is covered —
     // in a batch it is usually ON THE SAME CARD. Resolving it here is what
     // stops the next entry from mailing it a second time.
-    for (const twin of resolveSent(draft)) await retireChatPrompt(twin.id);
+    // Not when the account changed meanwhile: the queue is the next account's.
+    if (await stillConnectedAs(settings.address, cleared)) {
+      for (const twin of resolveSent(draft)) await retireChatPrompt(twin.id);
+    }
     return { kind: "sent", draft, ...(messageId ? { messageId } : {}) };
   } catch (err) {
     const smtpKind = err instanceof SmtpError ? err.kind : "network";
@@ -99,7 +103,7 @@ export async function approveQueuedDraft(
     // process cannot know either way — and "not sent" there is how an owner is
     // talked into sending the same message twice.
     const ending = outcomeKindFor(err);
-    recordOutcome(draft, ending, { error });
+    if (await stillConnectedAs(settings.address, cleared)) recordOutcome(draft, ending, { error });
     return { kind: "send_failed", draft, error, smtpKind, ending };
   }
 }

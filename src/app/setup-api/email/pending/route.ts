@@ -47,11 +47,13 @@ import {
 // that had it on screen can say what became of it instead of going on offering
 // an Approve button for a message that is already sent. See email-outcomes.ts.
 import {
+  emailStoresCleared,
   getOutcome,
   listOutcomes,
   outcomeKindFor,
   recordOutcome,
   resolveSent,
+  stillConnectedAs,
   type EmailOutcomeKind,
 } from "@/lib/email-outcomes";
 // A draft decided here must not leave a live button in the owner's chat. The
@@ -152,6 +154,7 @@ export async function POST(request: Request) {
   // approved is lost to a transient SMTP error.
   const draft = claimPending(id);
   if (!draft) return staleAnswer(id);
+  const cleared = emailStoresCleared();
   // After the claim and before the send: the draft can no longer be sent by a
   // tap, so the button is already dead and taking it away now is honest either
   // way the send goes.
@@ -171,7 +174,10 @@ export async function POST(request: Request) {
     );
     // Past the wire, so the twins really are covered. Their buttons go too,
     // and their receipts are what tells the owner where they went.
-    for (const twin of resolveSent(draft)) await retireChatPrompt(twin.id);
+    // Not when the account changed meanwhile: the queue is the next account's.
+    if (await stillConnectedAs(settings.address, cleared)) {
+      for (const twin of resolveSent(draft)) await retireChatPrompt(twin.id);
+    }
     return NextResponse.json({ success: true, approved: true, messageId, recipients: draft.to.length });
   } catch (err) {
     const kind = err instanceof SmtpError ? err.kind : "network";
@@ -190,7 +196,7 @@ export async function POST(request: Request) {
     // out is how an owner is talked into sending it twice.
     console.error(`[email/pending] approved send failed: kind=${kind} host=${settings.smtpHost}`);
     const ending = outcomeKindFor(err);
-    recordOutcome(draft, ending, { error });
+    if (await stillConnectedAs(settings.address, cleared)) recordOutcome(draft, ending, { error });
     return NextResponse.json(
       {
         error,

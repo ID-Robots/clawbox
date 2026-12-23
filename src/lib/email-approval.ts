@@ -61,7 +61,7 @@ import type { SessionIdentity } from "@/lib/session-identity";
 // A tap is a THIRD approval surface, not a special one: it writes the same
 // receipt and resolves the same duplicates as the desktop panel and the chat
 // card, so all three agree about what is still waiting.
-import { emailStoresCleared, forgetFailedOutcome, getOutcome, outcomeKindFor, recordOutcome, resolveSent } from "@/lib/email-outcomes";
+import { emailStoresCleared, forgetFailedOutcome, getOutcome, outcomeKindFor, recordOutcome, resolveSent, stillConnectedAs } from "@/lib/email-outcomes";
 import {
   advanceOffset,
   claimPrompt,
@@ -531,6 +531,7 @@ export async function settlePrompt(prompt: ApprovalPrompt, approve: boolean): Pr
   }
 
   const draft = claim.draft;
+  const cleared = emailStoresCleared();
   try {
     await sendMail(toSmtpConfig(settings), {
       from: settings.address,
@@ -543,7 +544,8 @@ export async function settlePrompt(prompt: ApprovalPrompt, approve: boolean): Pr
     // is resolved rather than left with a live button in Settings or in chat —
     // which is what the owner met: one request, two identical drafts, one of
     // them still asking to be sent after the other had gone.
-    const twins = resolveSent(draft);
+    // Not when the account changed meanwhile: the queue is the next account's.
+    const twins = (await stillConnectedAs(settings.address, cleared)) ? resolveSent(draft) : [];
     for (const twin of twins) await retireChatPrompt(twin.id);
     return {
       outcome: "sent",
@@ -562,7 +564,7 @@ export async function settlePrompt(prompt: ApprovalPrompt, approve: boolean): Pr
     // process cannot know either way — and "not sent" there is how an owner is
     // talked into sending the same message twice.
     const ending = outcomeKindFor(err);
-    recordOutcome(draft, ending, { error: reason });
+    if (await stillConnectedAs(settings.address, cleared)) recordOutcome(draft, ending, { error: reason });
     // AND THE SAME JUDGEMENT IN THE WORDS HE READS. The receipt has said
     // `unconfirmed` since this feature shipped; the sentence in the owner's own
     // chat still said "Not sent", two lines under the comment above explaining
@@ -819,14 +821,6 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
   } finally {
     sending.release();
   }
-}
-
-/** Whether the account that authorised a send is still connected, with no disconnect since. */
-async function stillConnectedAs(address: string, cleared: number): Promise<boolean> {
-  if (emailStoresCleared() !== cleared) return false;
-  const current = await getEmailCredentials().catch(() => null);
-  // Again after the read: a disconnect and reconnect of the same address may land while it runs.
-  return emailStoresCleared() === cleared && current?.address === address;
 }
 
 async function answerDraftCard(id: string, choice: ApprovalChoice, identity: SessionIdentity): Promise<ApprovalAnswer> {

@@ -78,6 +78,17 @@ function queue(to: string[], subject: string, body: string) {
   return result.draft;
 }
 
+/** Settings → Email and the chat card: the queue's own route, as the owner. */
+async function postPending(body: unknown): Promise<Response> {
+  const { createSessionCookie } = await import("@/lib/auth");
+  const { POST } = await import("@/app/setup-api/email/pending/route");
+  return POST(new Request("http://localhost/setup-api/email/pending", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", cookie: `clawbox_session=${createSessionCookie(3600, process.env.SESSION_SECRET!)}` },
+    body: JSON.stringify(body),
+  }));
+}
+
 beforeEach(async () => {
   restoreEnv = saveEnv("CLAWBOX_ROOT", "SESSION_SECRET", "CLAWBOX_USER");
   root = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-email-approval-source-"));
@@ -257,21 +268,13 @@ describe("email-send: the SMTP approval queue", () => {
 
   it("keeps a Reject that came in while the send was on the wire: the refusal does not put the draft back, its receipt says rejected", async () => {
     const { SmtpError } = await import("@/lib/smtp-client");
-    const { createSessionCookie } = await import("@/lib/auth");
-    const { POST } = await import("@/app/setup-api/email/pending/route");
-    const post = (body: unknown) =>
-      POST(new Request("http://localhost/setup-api/email/pending", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", cookie: `clawbox_session=${createSessionCookie(3600, process.env.SESSION_SECRET!)}` },
-        body: JSON.stringify(body),
-      }));
     // Every Reject a person can press on a queued draft: this view, Settings → Email, the chat card.
     const rejects = {
       approvals: async (rowId: string) => expect(await source.answerEmailApproval("email-send", rowId, "reject", OWNER)).toEqual({ ok: true, already: true }),
-      settings: async (rowId: string) => void (await post({ action: "reject", id: rowId.split(".")[0] })),
+      settings: async (rowId: string) => void (await postPending({ action: "reject", id: rowId.split(".")[0] })),
       card: async (rowId: string) => {
         const [id, fingerprint] = rowId.split(".");
-        await post({ action: "reject_batch", drafts: [{ id, fingerprint }] });
+        await postPending({ action: "reject_batch", drafts: [{ id, fingerprint }] });
       },
     };
     for (const [surface, reject] of Object.entries(rejects)) {
@@ -393,7 +396,47 @@ describe("email-send: the SMTP approval queue", () => {
       expect(answer).toMatchObject({ ok: false, status: 502, code: error.kind === "network" ? "send_unconfirmed" : "send_failed" });
       expect(answer.ok === false && answer.error).not.toContain("The draft is back in the queue");
       expect(pending.listPending()).toEqual([]);
-      expect(outcomes.getOutcome(draft.id)).not.toHaveProperty("body");
+      expect(outcomes.getOutcome(draft.id)).toBeNull();
+    }
+  });
+
+  it.each(["approvals", "settings", "card", "telegram"] as const)("leaves the next account's drafts and receipts alone when a send approved under the old account lands late (%s)", async (surface) => {
+    const { SmtpError } = await import("@/lib/smtp-client");
+    const config = await import("@/lib/email-config");
+    const account = (await config.getEmailCredentials())!;
+    const approve = async (draft: ReturnType<typeof queue>): Promise<unknown> => {
+      const fingerprint = pending.draftFingerprint(draft);
+      if (surface === "approvals") return source.answerEmailApproval("email-send", `${draft.id}.${fingerprint}`, "approve", OWNER);
+      if (surface === "settings") return postPending({ action: "approve", id: draft.id });
+      if (surface === "card") return postPending({ action: "approve_batch", drafts: [{ id: draft.id, fingerprint }] });
+      return source.settlePrompt({ handle: "h", draftId: draft.id, fingerprint, createdAt: Date.now(), messages: [] }, true);
+    };
+    const endings = { sent: null, refused: new SmtpError("auth", "535 authentication failed"), lost: new SmtpError("network", "connection reset after DATA") };
+    for (const change of ["disconnected", "replaced"]) {
+      for (const [ending, error] of Object.entries(endings)) {
+        await config.saveEmailSettings(account);
+        pending.clearPending();
+        outcomes.clearOutcomes();
+        const old = queue(["a@example.com"], "Hello", "The same words.");
+        let next = "";
+        mockSend.mockImplementationOnce(async () => {
+          // While the mail server answers, another account is connected — after a
+          // disconnect, or over the first — and the same words are queued under it.
+          if (change === "disconnected") {
+            await config.clearEmailSettings();
+            pending.clearPending();
+            outcomes.clearOutcomes();
+          }
+          await config.saveEmailSettings({ ...account, address: "next@example.com" });
+          next = queue(["a@example.com"], "Hello", "The same words.").id;
+          if (error) throw error;
+          return { messageId: "late@example.com" };
+        });
+
+        await approve(old);
+        expect(pending.listPending().map((d) => d.id), `${change} ${ending}`).toEqual([next]);
+        expect(outcomes.listOutcomes(), `${change} ${ending}`).toEqual([]);
+      }
     }
   });
 
