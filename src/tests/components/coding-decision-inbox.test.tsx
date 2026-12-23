@@ -480,8 +480,11 @@ describe("the inbox's approval rows", () => {
     expect(screen.queryByTestId("approval-failed")).toBeNull();
   });
 
-  it("keeps an e-mail whose send never got an answer on screen once it left the queue: whole text, no buttons", async () => {
-    answers.push(() => json({ error: "Handed to the mail server, and the answer never came back.", code: "send_unconfirmed" }, 502));
+  it.each([
+    ["never got an answer", "send_unconfirmed", "Handed to the mail server, and the answer never came back."],
+    ["was refused after the account changed", "send_not_kept", "Not sent: the draft was not put back in the queue."],
+  ])("keeps an e-mail whose send %s on screen once it left the queue: whole text, no buttons", async (_what, code, error) => {
+    answers.push(() => json({ error, code }, 502));
     const { rerender } = render(<CodingDecisionInbox decisions={[]} approvals={[MAIL]} approvalsFailed={[]} />);
     fireEvent.click(screen.getByTestId("approval-approve"));
     await screen.findByTestId("approval-failed");
@@ -489,7 +492,7 @@ describe("the inbox's approval rows", () => {
     const kept = screen.getByTestId("approval-row");
     expect(within(kept).getByTestId("approval-detail")).toHaveAttribute("open");
     expect(kept).toHaveTextContent("Shall we leave at nine?");
-    expect(within(kept).getByTestId("approval-failed")).toHaveTextContent("the answer never came back");
+    expect(within(kept).getByTestId("approval-failed")).toHaveTextContent(error);
     expect(within(kept).queryByTestId("approval-approve")).toBeNull();
     expect(within(kept).queryByTestId("approval-reject")).toBeNull();
   });

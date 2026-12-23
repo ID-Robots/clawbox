@@ -43,7 +43,7 @@
 // that draft and says so; it never offers a one-tap send for text the owner was
 // only shown part of.
 
-import { MAX_APPROVAL_DETAIL_CHARS, shownWhole, type ApprovalAnswer, type ApprovalChoice, type ApprovalRow } from "@/lib/coding-decision-state";
+import { MAX_APPROVAL_ACTION_CHARS, MAX_APPROVAL_DETAIL_CHARS, shownWhole, type ApprovalAnswer, type ApprovalChoice, type ApprovalRow } from "@/lib/coding-decision-state";
 import { getEmailCredentials, toSmtpConfig } from "@/lib/email-config";
 import {
   claimPendingIfUnchanged,
@@ -58,6 +58,7 @@ import {
   type PendingEmailView,
 } from "@/lib/email-pending";
 import type { OpenDraftApproval } from "@/lib/mail-draft-approval";
+import type { DraftView } from "@/lib/mail-draft-backend";
 import type { SessionIdentity } from "@/lib/session-identity";
 // A tap is a THIRD approval surface, not a special one: it writes the same
 // receipt and resolves the same duplicates as the desktop panel and the chat
@@ -670,40 +671,58 @@ function sendRow(draft: PendingEmailView): ApprovalRow {
     // The whole message, never a preview: the reading is what lets the owner
     // catch an injected instruction (see "THE FULL TEXT" above).
     detail: whole ? detail : `${TOO_LONG_NOTE}\n${detail}`,
+    detailOpen: true,
     createdAt: draft.createdAt,
     expiresAt: null,
     ...(whole ? {} : { approvable: false as const }),
   };
 }
 
+/** Said in the row of a mailbox draft longer than the view shows, and when one is approved anyway. */
+const DRAFT_TOO_LONG_NOTE = "This draft is too long to show here in full, so it cannot be sent from here: send it from your mail app, or reject it here.";
+
+const draftAction = (view: DraftView) => oneLine(`Send e-mail draft to ${view.to.join(", ")} — ${view.subject}`);
+
+/** The whole draft as the row shows it: everyone it goes to, and all it says. */
+function draftDetail(view: DraftView): string {
+  const list = (label: string, values: readonly string[]) => (values.length ? [`${label}: ${values.join(", ")}`] : []);
+  return [
+    ...(view.from ? [`From: ${view.from}`] : []),
+    ...list("To", view.to),
+    ...list("Cc", view.cc),
+    ...list("Bcc", view.bcc),
+    ...list("Reply-To", view.replyTo),
+    `Subject: ${view.subject}`,
+    ...list("Attachments", view.attachments.map((file) => file.name)),
+    "",
+    view.body,
+  ].join("\n");
+}
+
+/** Whether the row shows all of the draft: the mailbox's preview cut nothing, and neither does this view. */
+function draftShownWhole(view: DraftView): boolean {
+  return !view.bodyTruncated && !view.headerTruncated
+    && shownWhole(draftAction(view), MAX_APPROVAL_ACTION_CHARS)
+    && shownWhole(draftDetail(view), MAX_APPROVAL_DETAIL_CHARS);
+}
+
 function draftRow(entry: OpenDraftApproval): ApprovalRow {
   const view = entry.view;
-  const list = (label: string, values: readonly string[]) => (values.length ? [`${label}: ${values.join(", ")}`] : []);
+  const whole = view !== null && draftShownWhole(view);
   return {
     source: "email-draft",
     id: `${entry.cardId}.${entry.hash}${view ? "" : UNREAD_SUFFIX}`,
     agent: "assistant",
-    action: view ? oneLine(`Send e-mail draft to ${view.to.join(", ")} — ${view.subject}`) : "Send an e-mail draft",
+    action: view ? draftAction(view) : "Send an e-mail draft",
+    // Unfolded: a Cc or Bcc is named nowhere else, and Approve mails them too.
+    detailOpen: true,
     detail: view
-      ? [
-          ...(view.from ? [`From: ${view.from}`] : []),
-          ...list("To", view.to),
-          ...list("Cc", view.cc),
-          ...list("Bcc", view.bcc),
-          ...list("Reply-To", view.replyTo),
-          `Subject: ${view.subject}`,
-          ...list("Attachments", view.attachments.map((file) => file.name)),
-          "",
-          view.body,
-          ...(view.bodyTruncated || view.headerTruncated
-            ? ["", "(Too long to show whole, so it cannot be sent from here. Send it from your mail app.)"]
-            : []),
-        ].join("\n")
+      ? `${whole ? "" : `${DRAFT_TOO_LONG_NOTE}\n`}${draftDetail(view)}`
       : "ClawBox could not read this draft from the mail service just now, so it cannot be sent from here. Open Approvals again to read it.",
     createdAt: entry.createdAt,
     expiresAt: entry.expiresAt,
-    // No preview, or one too long to show whole (decideCard refuses those as too_long): Reject only.
-    ...(view && !view.bodyTruncated && !view.headerTruncated ? {} : { approvable: false as const }),
+    // No preview, or one too long to show whole: Reject only.
+    ...(whole ? {} : { approvable: false as const }),
   };
 }
 
@@ -807,7 +826,8 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
         // Disconnected, or another account connected, while it was on the wire: the
         // queue now belongs to that state, and this draft does not go back into it.
         if (!(await stillConnectedAs(settings.address, cleared))) {
-          return refused(502, "send_failed", `Not sent: ${settled.error} The e-mail account was disconnected or changed meanwhile, so the draft was not put back in the queue.`);
+          // Its text is nowhere else now, so the view keeps the row to copy from (`send_not_kept`).
+          return refused(502, "send_not_kept", `Not sent: ${settled.error} The e-mail account was disconnected or changed meanwhile, so the draft was not put back in the queue: copy its text from here before you close this view.`);
         }
         // Rejected while it was on the wire, and that Reject was answered: the
         // owner's last word, so it stays out of the queue and its receipt says so.
@@ -870,6 +890,8 @@ async function answerDraftCard(id: string, choice: ApprovalChoice, identity: Ses
   if (card.status !== 200) return refusedBy(card);
   // Sent, being sent, lost in sending, kept or sent back for changes: answered.
   if (card.body.state !== "open" || typeof card.body.token !== "string") return { ok: true, already: true };
+  // The row's own rule, asked again: this view's room is smaller than the card's.
+  if (choice === "approve" && !draftShownWhole(card.body.draft as DraftView)) return refused(409, "too_long_to_show", DRAFT_TOO_LONG_NOTE);
 
   const decided = await decideCard(identity, card.body.token, choice === "approve" ? "send" : "keep");
   if (decided.status === 200) return { ok: true, already: false };

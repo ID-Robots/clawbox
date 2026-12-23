@@ -288,8 +288,8 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
   const [approvalBusy, setApprovalBusy] = useState<Record<string, ApprovalChoice>>({});
   const [approvalFailed, setApprovalFailed] = useState<Record<string, { error: string | null; code: string | null }>>({});
   const [approvalDone, setApprovalDone] = useState<ApprovalDone[]>([]);
-  // E-mails whose send never got an answer: out of the queue for good, so they stay on screen, to read and copy only,
-  // until the view closes. Their text may have no other copy (a receipt that could not be written).
+  // E-mails out of the queue for good though not known to be sent (no answer, or refused after the account changed):
+  // they stay on screen, to read and copy only, until the view closes. Their text may have no other copy.
   const [approvalKept, setApprovalKept] = useState<ApprovalRow[]>([]);
   const approvalInFlight = useRef(new Set<string>());
   const doneKeys = new Set(approvalDone.map((d) => d.key));
@@ -319,7 +319,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
     setApprovalBusy((b) => { const next = { ...b }; delete next[key]; return next; });
     if (!result.ok) {
       setApprovalFailed((f) => ({ ...f, [key]: { error: result.error, code: result.code } }));
-      if (result.code === "send_unconfirmed") setApprovalKept((k) => [row, ...k.filter((r) => approvalKey(r) !== key)]);
+      if (result.code === "send_unconfirmed" || result.code === "send_not_kept") setApprovalKept((k) => [row, ...k.filter((r) => approvalKey(r) !== key)]);
       return;
     }
     // Taken here, not in the updater: React runs that later, after the re-read below was issued.

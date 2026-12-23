@@ -156,6 +156,7 @@ describe("email-send: the SMTP approval queue", () => {
         action: "Send e-mail to a@example.com, b@example.com — Quarterly report",
         // Every recipient and the WHOLE body, not the 160-character preview.
         detail: `To: a@example.com, b@example.com\nSubject: Quarterly report\n\n${long}`,
+        detailOpen: true,
         createdAt: draft.createdAt,
         expiresAt: null,
       },
@@ -547,8 +548,9 @@ describe("email-send: the SMTP approval queue", () => {
       });
 
       const answer = await source.answerEmailApproval("email-send", row.id, "approve", OWNER);
-      expect(answer).toMatchObject({ ok: false, status: 502, code: error.kind === "network" ? "send_unconfirmed" : "send_failed" });
+      expect(answer).toMatchObject({ ok: false, status: 502, code: error.kind === "network" ? "send_unconfirmed" : "send_not_kept" });
       expect(answer.ok === false && answer.error).not.toContain("The draft is back in the queue");
+      expect(answer.ok === false && answer.error).toContain("before you close this view");
       expect(pending.listPending()).toEqual([]);
       expect(outcomes.getOutcome(draft.id)).toBeNull();
     }
@@ -615,7 +617,7 @@ describe("email-send: the SMTP approval queue", () => {
 
       const answer = await source.answerEmailApproval("email-send", row.id, "approve", OWNER);
       expect(accountRead.during, error.kind).toBeNull();
-      expect(answer, error.kind).toMatchObject({ ok: false, status: 502, code: error.kind === "network" ? "send_unconfirmed" : "send_failed" });
+      expect(answer, error.kind).toMatchObject({ ok: false, status: 502, code: error.kind === "network" ? "send_unconfirmed" : "send_not_kept" });
       expect(answer.ok === false && answer.error, error.kind).not.toContain("The draft is back in the queue");
       expect(pending.listPending(), error.kind).toEqual([]);
       // The stores were cleared under it: no receipt keeps the text either.
@@ -712,13 +714,33 @@ describe("email-draft: mailbox drafts with an undecided card", () => {
     expect(backend.sends).toEqual([]);
   });
 
+  it("draws everyone a draft goes to unfolded, Cc and Bcc included, beside its Approve", async () => {
+    Object.assign(backend.mailbox[OWNER.username][DRAFT_ID], { cc: ["boss@example.com"], bcc: ["stranger@example.net"] });
+    await cards.mintCard(OWNER, DRAFT_ID);
+    const [row] = await source.listEmailApprovals(OWNER);
+    expect(row).toMatchObject({ detailOpen: true });
+    expect(row).not.toHaveProperty("approvable");
+    expect(row.detail).toContain("Cc: boss@example.com\nBcc: stranger@example.net\n");
+  });
+
+  it("never sends a draft the mailbox shows whole but this view cannot, even when its Approve is posted by hand", async () => {
+    backend.mailbox[OWNER.username][DRAFT_ID].body = "x".repeat(16_000);
+    await cards.mintCard(OWNER, DRAFT_ID);
+    const [row] = await source.listEmailApprovals(OWNER);
+    expect(row).toMatchObject({ approvable: false });
+    expect(row.detail).toMatch(/^This draft is too long to show here in full/);
+    expect(await source.answerEmailApproval("email-draft", row.id, "approve", OWNER)).toMatchObject({ ok: false, status: 409, code: "too_long_to_show" });
+    expect(backend.sends).toEqual([]);
+    expect(await source.answerEmailApproval("email-draft", row.id, "reject", OWNER)).toEqual({ ok: true, already: false });
+  });
+
   it("offers no Approve for a draft too long to show whole, as its send is refused anyway", async () => {
     backend.mailbox[OWNER.username][DRAFT_ID].subject = "S".repeat(1_500);
     await cards.mintCard(OWNER, DRAFT_ID);
     const [row] = await source.listEmailApprovals(OWNER);
     expect(row.detail).toContain("cannot be sent from here");
     expect(row).toMatchObject({ approvable: false });
-    expect(await source.answerEmailApproval("email-draft", row.id, "approve", OWNER)).toMatchObject({ ok: false, code: "too_long" });
+    expect(await source.answerEmailApproval("email-draft", row.id, "approve", OWNER)).toMatchObject({ ok: false, code: "too_long_to_show" });
     expect(backend.sends).toEqual([]);
   });
 
