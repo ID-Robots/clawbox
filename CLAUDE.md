@@ -115,7 +115,7 @@ The area files under `docs/agents/` (moved verbatim out of this file on 2026-10-
 - [browser.md](docs/agents/browser.md) — read this when you touch `browser/*`, `browser-*.ts` or the Agent Browser app.
 - [desktop.md](docs/agents/desktop.md) — read this when you touch `page.tsx`, the shelf, windows, the mascot, notices, monitor mode, battery, screenshots or any desktop poll.
 - [terminal.md](docs/agents/terminal.md) — read this when you touch the Terminal app, its sessions or `scripts/terminal-server.mjs`.
-- [settings.md](docs/agents/settings.md) — read this when you touch `SettingsApp.tsx` or a panel it hosts.
+- [settings.md](docs/agents/settings.md) — read this when you touch `SettingsApp.tsx`, `src/components/settings/`, the kit (`src/components/kit/`) or a panel Settings hosts.
 - [coding-agent.md](docs/agents/coding-agent.md) — read this when you touch `coding-agent/*` routes, `src/lib/coding-*`, `project-*` or anything a coding run or team does on the box.
 - [coding-agent-ui.md](docs/agents/coding-agent-ui.md) — read this when you touch the Coding Agent app's components (`CodingAgent*`, `CodingRun*`, `CodingTeam*`).
 - [memory-shard.md](docs/agents/memory-shard.md) — read this when you touch the memory embedder, `clawkeep/memory/*` or the Memory Shard app.

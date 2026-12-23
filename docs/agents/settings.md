@@ -1,6 +1,15 @@
 # Settings app
 
-Every Settings section: Providers and the ClawBox AI pitch, Local AI, Harness tiles and the swap dialog, Voice, System (and its Users tab), System Update, About. Read it when you touch `SettingsApp.tsx` or a panel it hosts.
+Every page of Settings and the panels it hosts. Read it when you touch `SettingsApp.tsx`, `src/components/settings/`, `src/components/kit/` or a panel a page hosts.
+
+## How it is built since TASK-3907
+
+- **`SettingsApp.tsx`** is the shell only: who may see which page (`shown`), the search, the list, going somewhere. **`settings/map.ts`** (no React) says where everything is: the page ids, the list and its groups, the names of before (`toPage`: `users` → people, `account` → password, `localModels` → localAi, and the `jobAlerts` focus → jobs), and `FINDINGS`, the words the search knows. A new setting gets a line there, or nobody finds it.
+- **`settings/pages/*.tsx`**, one file per page, given `PageProps`. **`settings/state/use-*.ts`**, one hook per area, all held by the shell (`useSettingsState`), so a page that is left loses neither what was typed nor the work it started. A hook asks the box only while `page` is one that shows it; on the phone the list counts as Home, and `list` stops the figures' poll. The logic and its comments were moved from the old one-file component, not rewritten.
+- **Home** (`pages/Home.tsx`) asks for `/network/internet`, the figures (every 15 s, Health every 3 s), the AI status and the four channels' status. The channels are the expensive ones on a Jetson; their routes' own memos absorb repeats. It never says "Everything is working" before the box has answered.
+- **`src/components/kit/`** draws it: `kit.css` holds the tokens (`--k-*`, dark and light), one part per need. One orange button a page (`kind="main"`); blue is chosen or on, green works, amber needs the owner, red is danger. `kit/host.css` (`.k-host`) carries the panels whose markup is still utility classes (the AI list and connect panel, Local AI, Monitors, Linked ClawBoxes, spend, the pet picker): it maps their classes to the kit, and an orange button in one becomes a plain key unless it carries `data-k="main"`.
+- **Words**: `src/lib/settings-translations.ts`, keys `set.*` (English and Bulgarian; the others read English and are named by `SETTINGS_LOCALES_MISSING`), and `plainer`, which rewords older keys for English and Bulgarian only.
+- **Where the sections described below went**: Providers and Local AI are the two tabs of AI; Harness is Advanced → Engine and permissions, its background jobs and job alerts are Advanced → What it does by itself, Desktop & power and the Agent databases are Advanced → Power and storage; System's figures are Health, its Users tab is People, its Cluster tab is Advanced → Sparks, its password card is Your password; the factory reset is on Restart and reset, with Restart and Shut down over `/setup-api/system/power`. What the paragraphs below say about routes, rules and wording of errors still holds; what they say about places and card looks is the state before.
 
 ## Frontend (`src/components/`)
 
