@@ -16,7 +16,7 @@ import { BACKGROUND_TASK_EVENT, type BackgroundTaskView } from "@/lib/background
  * background task's card ("Installing the voice (Kokoro)", Show log), an
  * update, a toast — moved to make room for the chat and collided with it. Now
  * they stand in ONE place, the screen's top-right corner, whatever the chat
- * does; and they take turns with it, and with the windows, in the desktop's
+ * does — down by its header where that stands in the corner (TASK-3837); and they take turns with it, and with the windows, in the desktop's
  * own focus order: drawn over the chat by default, under it once the owner
  * presses it, back on top when a bubble is pressed, hovered or arrives.
  *
@@ -49,9 +49,11 @@ vi.mock("@/components/ChatPopup", async () => {
     return (
       <div
         data-testid="chat-stub"
+        className="chat-surface"
         style={{ position: "fixed", zIndex: docked || mobile ? LAYERS.chat : floatingZIndex ?? LAYERS.chat }}
         onPointerDownCapture={onFocus}
       >
+        <div className="chat-header" />
         <button type="button" onClick={() => setDockWidth(420)}>dock</button>
         <button type="button" onClick={() => setDockWidth(640)}>widen</button>
         <button type="button" onClick={() => setDockWidth(0)}>undock</button>
@@ -186,6 +188,46 @@ describe("the top-right bubbles' place", () => {
     expect(card.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+});
+
+describe("the bubbles and the header of an open chat", () => {
+  /** Where the stub's chat and its header are laid out: jsdom lays nothing out. */
+  function layOut(chat: { left: number; top: number; width: number }) {
+    const of = (el: HTMLElement) => el.dataset.testid === "chat-stub" ? { ...chat, height: 600 }
+      : el.classList.contains("chat-header") ? { left: 0, top: 0, width: chat.width, height: 46 }
+      : { left: 0, top: 0, width: 0, height: 0 };
+    vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(function (this: HTMLElement) { return of(this).left; });
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (this: HTMLElement) { return of(this).top; });
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) { return of(this).width; });
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) { return of(this).height; });
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      // The column in its corner of the 1600 px screen, one 160 px card in it.
+      const top = Number.parseInt(column().style.top, 10);
+      return column().contains(this) ? new DOMRect(1264, top, 320, 160) : original.call(this);
+    });
+  }
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  // The "Update available" card lay over the chat's +, dock and close buttons
+  // for its thirty seconds whenever the desktop came up with the chat open.
+  it("start under it where the chat stands in the corner, so its + and close stay free, and go back up with it closed", async () => {
+    await desktopWithCard();
+    layOut({ left: 1168, top: 12, width: 420 });
+    await openChat();
+    await waitFor(() => expect(column().style.top).toBe("66px"));
+    expect(column().style.right).toBe("16px");
+    fireEvent.click(screen.getByRole("button", { name: "close chat" }));
+    await waitFor(() => expect(column().style.top).toBe("16px"));
+  });
+
+  it("stay in the corner beside a chat on the left", async () => {
+    await desktopWithCard();
+    layOut({ left: 12, top: 12, width: 420 });
+    await openChat();
+    fireEvent(window, new Event("resize"));
+    expect(column().style.top).toBe("16px");
+  });
 });
 
 describe("the bubbles' turn in the stacking order", () => {

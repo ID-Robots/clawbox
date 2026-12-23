@@ -112,6 +112,8 @@ const RELEASES: readonly { version: string; files: string }[] = [
   { version: "1.7.1", files: "f74920a9b3c8761a3e215e4a6741905dbb6c732c2ee77f4066beb82de1da27ca" },
   // A linked box's page is laid out by this kiosk's monitors (second experiment): the worker hands it the geometry, the kiosk's desktop reads it.
   { version: "1.8.0", files: "03b81586d20de9309f725bed41173c8d5b2fb1bfac2ace25ab877e437cc969dd" },
+  // The desktop bar wears the shelf's sapphire fill (TASK-3837).
+  { version: "1.8.1", files: "0c7c2ba66d36b891b4c92048a2a82de731f5092ec3ae0cec57f7335a7daaf121" },
 ];
 
 /**
@@ -408,7 +410,7 @@ describe("kiosk extension", () => {
     const bar = read("bar.js");
     const shelf = fs.readFileSync(nodePath.resolve(__dirname, "../../components/ChromeShelf.tsx"), "utf-8");
     // The shelf's own bar: the element the mascot stands on.
-    const shelfBar = /data-mascot-ground\s+className="fixed bottom-0[\s\S]*?style=\{\{([\s\S]*?)\}\}/.exec(shelf)?.[1];
+    const shelfBar = /data-mascot-ground\s+className="desk-shelf fixed bottom-0[\s\S]*?style=\{\{([\s\S]*?)\}\}/.exec(shelf)?.[1];
     expect(shelfBar).toBeDefined();
     // The same tint and hairline as the shelf, copied (the extension cannot
     // import the component); kept equal here by reading the shelf's values.
@@ -416,10 +418,10 @@ describe("kiosk extension", () => {
     // (PHONE_BAR_FILL, chrome-shelf.test.tsx), and the kiosk's desktop fills
     // a monitor, so it never wears the phone layout.
     expect(shelfBar).toContain("background: isMobile ? PHONE_BAR_FILL : SHELF_FILL,");
-    const tint = /const SHELF_FILL = "(rgba\([^)]*\))";/.exec(shelf)?.[1];
+    const tint = /const SHELF_FILL = "([^"]*)";/.exec(shelf)?.[1];
     const hairline = /borderTop: "([^"]*)"/.exec(shelfBar!)?.[1];
-    expect(tint).toBe("rgba(17, 24, 39, 0.8)");
-    expect(hairline).toBe("1px solid rgba(255, 255, 255, 0.1)");
+    expect(tint).toContain("linear-gradient(rgba(22, 36, 88, 0.9), rgba(7, 12, 34, 0.94))");
+    expect(hairline).toBe("1px solid rgba(1, 3, 18, 0.8)");
     const desktopRule = /\.bar\.desktop \{ background:[^}]*\}/.exec(bar)?.[0];
     expect(desktopRule).toBe(`.bar.desktop { background: ${tint};\n      border-bottom: ${hairline}; }`);
     // A tint, not frosted glass, on both: a backdrop blur is redone over the

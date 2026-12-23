@@ -148,7 +148,7 @@ describe("the settings sheet", () => {
     expect(getTerminalSettings().theme).toBe("clawbox-light");
     expect(screen.getByTestId("terminal-tabs")).toHaveAttribute("data-terminal-tone", "light");
     expect(setTone).toHaveBeenLastCalledWith("light");
-    expect((terms[0].options.theme as { background: string }).background).toBe("#fafbfc");
+    expect((terms[0].options.theme as { background: string }).background).toBe("#fbfcff");
     // A light ground nudges colours an app chose for a dark one.
     expect(terms[0].options.minimumContrastRatio).toBe(3);
 

@@ -58,6 +58,23 @@
   --dk-key-edge: inset 0 0 0 1px rgba(150, 180, 255, 0.28), inset 0 1px 0 rgba(214, 226, 255, 0.3);
 }
 
+/* The product's own tokens (globals.css) in the same sapphire, so the inside of
+   Settings, the Store, ClawKeep and every other app follows its frame, and so do
+   the sheets they put on the body. Only on the pages that load this file: setup
+   and sign-in keep theirs. `html` outranks globals.css whichever comes first. */
+html:root {
+  --bg-deep: var(--dk-plate);
+  --bg-deep-veil: rgba(15, 25, 57, 0.4);
+  --bg-surface: #141f42;
+  --bg-elevated: #1b2750;
+  --text-primary: var(--dk-ink);
+  --text-secondary: var(--dk-ink-2);
+  --text-muted: var(--dk-ink-3);
+  --border-subtle: var(--dk-line);
+  --surface-card: rgba(20, 31, 66, 0.75);
+  --surface-card-strong: rgba(20, 31, 66, 0.9);
+}
+
 .desk-menu, .desk-tray, .desk-launcher, .desk-shelf, .desk-tooltip, .desk-titlebar, .desk-files, .desk-recents, .desk-sheet, .desktop-notice-stack { font-family: var(--dk-font); }
 /* The whites the shell's parts are written in, in the look's own ink. */
 :is(.desk-menu, .desk-tray, .desk-launcher, .desk-shelf, .desk-recents, .desk-sheet, .desktop-notice-stack) {
@@ -166,11 +183,7 @@ button:hover > .desk-launcher-key { background: var(--dk-key-lit); }
 .desk-titlebar button { width: 28px; height: 28px; }
 
 /* ── Files, the shell's own window onto the box ─────────────────────────── */
-.desk-files {
-  --bg-deep: var(--dk-plate); --bg-surface: var(--dk-plate-2); --bg-elevated: var(--dk-plate);
-  --text-primary: var(--dk-ink); --text-secondary: var(--dk-ink-2); --text-muted: var(--dk-ink-3);
-  --border-subtle: var(--dk-line); --coral-bright: var(--dk-accent);
-}
+.desk-files { --bg-surface: var(--dk-plate-2); --coral-bright: var(--dk-accent); }
 .desk-files [role="option"] { border-radius: 12px; }
 /* A file's type keeps its colour and gains the same light from above. */
 .desk-files [role="option"] .material-symbols-rounded { background: linear-gradient(color-mix(in srgb, currentColor 68%, #ffffff) 12%, currentColor 50%, color-mix(in srgb, currentColor 80%, #000000) 92%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
