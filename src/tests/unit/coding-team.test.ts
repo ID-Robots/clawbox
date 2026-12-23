@@ -1073,6 +1073,42 @@ describe("many agents at once", () => {
     expect(starts.filter((s) => (s.team as { role: string }).role === "reviewer")).toHaveLength(2);
   });
 
+  // Passed over unread after a restart, a worker's record may name none of the files it wrote.
+  for (const status of ["completed", "failed"]) {
+    const attempts = [
+      { summary: PLAN },
+      { summary: "first try", status, filesTouched: [], outputUnread: true },
+      { summary: "second try", filesTouched: ["index.html"] },
+      { summary: "app", filesTouched: ["app.js"] },
+    ];
+    const T1 = "/home/clawbox/Projects/site/.clawbox/worktrees/t1-1";
+    const mergedBranches = () => plumbing.mergeWorkerBranch.mock.calls.map((c) => String(c[1]).replace(/^.*-t/, "t"));
+
+    it(`puts what a ${status} worker whose output was passed over unread left uncommitted on its branch before its worktree goes, and never merges that branch`, async () => {
+      outcomes = [...attempts];
+      plumbing.harvestWorktree.mockResolvedValueOnce({ ok: true, files: ["index.html"] });
+      const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      const harvestedAt = plumbing.harvestWorktree.mock.calls.findIndex((c) => c[0] === T1);
+      const removedAt = plumbing.removeWorktree.mock.calls.findIndex((c) => c[1] === T1);
+      expect(harvestedAt).toBeGreaterThanOrEqual(0);
+      expect(removedAt).toBeGreaterThanOrEqual(0);
+      expect(plumbing.harvestWorktree.mock.invocationCallOrder[harvestedAt]).toBeLessThan(plumbing.removeWorktree.mock.invocationCallOrder[removedAt]);
+      expect(done.log.filter((e) => e.type === "note").map((e) => e.message)).toContain(`Committed 1 uncommitted file(s) run-00000002 left behind on clawbox/${board.id}-t1-1: index.html`);
+      expect(mergedBranches()).not.toContain("t1-1");
+    });
+
+    it(`keeps the worktree of a ${status} worker whose output was passed over unread, and says so, when what it left cannot be committed`, async () => {
+      outcomes = [...attempts];
+      plumbing.harvestWorktree.mockResolvedValueOnce({ ok: false, detail: "fatal: Unable to create index.lock" });
+      const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+      const done = await finished(board.id);
+      expect(plumbing.removeWorktree.mock.calls.map((c) => c[1])).not.toContain(T1);
+      expect(done.log.filter((e) => e.type === "note").map((e) => e.message)).toContain(`Could not put what run-00000002 left uncommitted on clawbox/${board.id}-t1-1, so its worktree is kept at ${T1}: fatal: Unable to create index.lock`);
+      expect(mergedBranches()).not.toContain("t1-1");
+    });
+  }
+
   it("never merges a worker whose output was passed over unread after a restart: the task is rejected, its branch left alone, and offered once more", async () => {
     outcomes = [
       { summary: PLAN },
@@ -3529,6 +3565,17 @@ describe("files the team was given (TASK-3483)", () => {
     expect(done.tasks.find((t) => t.task_id === "t3")).toMatchObject({ origin: "lead", status: "complete" });
     const worker3 = done.runs.find((r) => r.role === "worker" && r.taskId === "t3")!;
     expect(given.inRun(worker3.id)).toEqual(["brief.md"]);
+  });
+
+  it("puts what a worker whose output was passed over unread left uncommitted on its branch before its worktree goes, when it names a missing file too", async () => {
+    const given = await givenFile();
+    outcomes = [{ summary: PLAN }, { summary: "`input missing: logo.png`", filesTouched: [], outputUnread: true }];
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner", inputs: [given.path] });
+    await finished(board.id);
+    const T1 = "/home/clawbox/Projects/site/.clawbox/worktrees/t1-1";
+    expect(plumbing.harvestWorktree.mock.calls.map((c) => c[0])).toContain(T1);
+    expect(plumbing.removeWorktree.mock.calls.map((c) => c[1])).toContain(T1);
+    expect(plumbing.mergeWorkerBranch).not.toHaveBeenCalled();
   });
 
   it("say once on the board which file the device would not hand over, and three tasks missing one do not stop the others at the alert ceiling", async () => {

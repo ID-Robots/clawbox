@@ -3026,8 +3026,27 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   const run = { id: runId };
   const me = worker(runId);
   const settled = await settle(team, run.id);
+  // The rest of its output was passed over unread after a restart
+  // (CodingRun.outputUnread): its record may name none of what it wrote, so
+  // nothing below would miss it. What it left uncommitted goes on its branch
+  // before any way out of here takes its worktree, however it ended; never
+  // merged. Committed where the worker left HEAD, then brought onto that branch
+  // (a commit on a detached HEAD goes with the worktree). What cannot be put
+  // there keeps its worktree, and is said.
+  let kept = false;
+  if (worktree && settled?.outputUnread === true) {
+    const harvested = await harvestWorktree(worktree.path, buildCommitMessage({ runId: run.id, task: settled.task, summary: settled.summary }));
+    const brought = harvested.ok ? await adoptOwnBranchWork(worktree.path, worktree.branch) : harvested;
+    if (!brought.ok) {
+      kept = true;
+      bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `Could not put what ${run.id} left uncommitted on ${worktree.branch}, so its worktree is kept at ${worktree.path}: ${firstLine(brought.detail, 200)}` });
+    } else if (harvested.ok && harvested.files.length) {
+      const n = harvested.files.length;
+      bus.send(SYSTEM, { type: "note", task_id: task.task_id, text: `Committed ${n} uncommitted file(s) ${run.id} left behind on ${worktree.branch}: ${harvested.files.slice(0, 5).join(", ")}${n > 5 ? ", …" : ""}` });
+    }
+  }
   if (team.stopRequested) {
-    if (worktree) await removeWorktree(board.directory, worktree.path);
+    if (worktree && !kept) await removeWorktree(board.directory, worktree.path);
     return false;
   }
   // HELD while it worked: a dependency was reopened under it and its worker
@@ -3037,7 +3056,7 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   const held = team.held.get(task.task_id);
   if (held) {
     team.held.delete(task.task_id);
-    if (worktree) await removeWorktree(board.directory, worktree.path);
+    if (worktree && !kept) await removeWorktree(board.directory, worktree.path);
     bus.send(SYSTEM, { type: "hold", task_id: task.task_id, dependency: held.dependency, reason: held.reason });
     return true;
   }
@@ -3046,7 +3065,7 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   // rather than failed, never against its two tries; a second such stop
   // ends it the ordinary way, below.
   if (team.budgetStopped.delete(run.id) && board.tasks.find((t) => t.task_id === task.task_id)?.budgetReoffers === 0) {
-    if (worktree) await removeWorktree(board.directory, worktree.path);
+    if (worktree && !kept) await removeWorktree(board.directory, worktree.path);
     bus.send(SYSTEM, { type: "budget_reopen", task_id: task.task_id, notes: `The previous worker (${run.id}) was paused for over ${Math.round(RUN_BUDGET_MS / 60_000)} minutes and nobody resumed it, so the team stopped it. Start the task afresh.` });
     return true;
   }
@@ -3061,7 +3080,7 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   // names it, for the lead or the owner to act on. Nothing of it is merged.
   const missing = ok && settled && board.inputs?.length ? missingInputs(settled.resultText ?? settled.summary) : [];
   if (missing.length) {
-    if (worktree) await removeWorktree(board.directory, worktree.path);
+    if (worktree && !kept) await removeWorktree(board.directory, worktree.path);
     const said = missing.map((name) => `${INPUT_MISSING} ${name}`);
     // Not the team's work going wrong, so not toward MAX_ALERTS: a file
     // nobody gave it would otherwise stop the team at its third task. Counted
@@ -3098,7 +3117,7 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
     // Finished, but the rest of its output was passed over unread after a
     // restart (CodingRun.outputUnread): never merged or accepted on trust,
     // rejected and offered once more, its work left on its branch.
-    mergeRefusal = `NOT MERGED: the rest of the worker's output could not be read after a restart, so its work was left on ${worktree?.branch ?? "its branch"}.`;
+    mergeRefusal = `NOT MERGED: the rest of the worker's output could not be read after a restart, so its work was left ${kept ? "in its worktree" : `on ${worktree?.branch ?? "its branch"}`}.`;
     result = `${result}\n\n${mergeRefusal}`;
     bus.send(SYSTEM, { type: "alert", task_id: task.task_id, reason: `${task.task_id} (${run.id}) was not merged: its output could not be read after a restart.` });
   }
@@ -3188,7 +3207,7 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
         }
       }
     }
-    await removeWorktree(board.directory, worktree.path);
+    if (!kept) await removeWorktree(board.directory, worktree.path);
   }
   bus.send(me, { type: "result", task_id: task.task_id, result, worker_id: run.id });
   bus.send(me, { type: "status_update", task_id: task.task_id, status: ok ? "complete" : "failed", worker_id: run.id });
