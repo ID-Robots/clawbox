@@ -2139,8 +2139,10 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
         // A pet's box is mostly transparent, and at `auto` its 104px square
         // took the click meant for whatever stands behind it — a desktop icon's
         // label, most visibly. Only the drawn art is grabbable; see the hit box
-        // inside the body div. The crab fills its own box, so it keeps `auto`.
-        pointerEvents: pet ? 'none' : 'auto',
+        // inside the body div. The crab's box hangs over the shelf too, and there
+        // it took the clicks on the clock, the battery and the pinned apps: its
+        // picture alone is grabbable.
+        pointerEvents: 'none',
         cursor: 'grab',
         touchAction: 'none',
         // A long touch on the crab's picture must stay the mascot's press: on
@@ -2197,6 +2199,7 @@ function ClawBoxMascot({ onTap, frozen, thinking, onPositionChange, rightInset, 
             <img src={state === 'sleep' && !thinking ? CRAB_SLEEP_SRC : '/clawbox-crab.png'} alt="" draggable={false} style={{
               position: 'absolute', bottom: CRAB_ART_BOTTOM_PX, left: (CRAB_BODY_PX - CRAB_ART_PX) / 2,
               width: CRAB_ART_PX, height: CRAB_ART_PX, objectFit: 'contain',
+              pointerEvents: 'auto', touchAction: 'none',
             }} />
           )}
           {/* FRENZY MODE — money rain + shockwaves */}

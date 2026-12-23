@@ -57,6 +57,7 @@ html:is([data-desk="classic"], [data-desk="polish"], [data-desk="jewel"], [data-
   [data-desk-part="menu"] > button:not(:disabled):active { filter: brightness(0.94); }
 
   /* ── Power menu ── */
+  [data-desk-part="tray"] .uppercase[class*="coral-bright"] { color: var(--dk-accent) !important; }
   [data-desk-part="tray"] { border-radius: 18px; background: var(--now-menu) !important; }
   [data-desk-part="tray"] button:not([class*="bg-yellow-500"], [class*="bg-red-500"]) { border-radius: 11px; background: var(--now-key); box-shadow: var(--now-key-edge); }
   [data-desk-part="tray"] button:not([class*="bg-yellow-500"], [class*="bg-red-500"]):hover { background: var(--now-key-lit); }
