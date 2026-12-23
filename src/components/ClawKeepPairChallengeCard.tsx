@@ -57,7 +57,7 @@ export function PairChallengeCard({ challenge, phase, onCancel, onGetNewCode, bu
           <li>
             <div className="k-form">
               <p>{t("ck.pair.open")}</p>
-              <ButtonLink kind="main" icon="open_in_new" href={challenge.verification_url}>{t("ai.openAuthPage")}</ButtonLink>
+              <ButtonLink kind="main" icon="open_in_new" href={challenge.verification_url}>{t("ck.pair.page")}</ButtonLink>
             </div>
           </li>
           <li>

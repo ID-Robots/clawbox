@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { Fold, Note, Pad } from "@/components/kit";
 import { useT } from "@/lib/i18n";
 import { formatBytes } from "../clawkeep-ui";
@@ -81,13 +82,21 @@ export function MissingPart({ status }: { status: ClawKeepStatus }) {
   );
 }
 
+/** Work that took minutes ends with a sentence: it is brought into view, wherever the page was scrolled to. */
+function useSeen() {
+  const here = useRef<HTMLDivElement>(null);
+  useEffect(() => { here.current?.scrollIntoView?.({ block: "center" }); }, []);
+  return here;
+}
+
 export function BackupDone({ result }: { result: BackupResponse }) {
   const { t } = useT();
+  const here = useSeen();
   return (
-    <>
+    <div className="k-stack" ref={here}>
       <Note tone="good" title={t("clawkeep.result.backupOk")} testId="clawkeep-backup-done">{t("ck.done.about")}</Note>
       <Fold title={t("ck.details")} icon="receipt_long"><Pad><pre className="k-log">{result.stdoutTail || result.stderrTail || t("clawkeep.result.noOutput")}</pre></Pad></Fold>
-    </>
+    </div>
   );
 }
 
@@ -96,8 +105,9 @@ export function RestoreDone({ result }: { result: RestoreResponse }) {
   const pending = result.restartPending ?? [];
   const skipped = result.skippedMembers?.length ?? 0;
   const links = result.skippedLinkCount ?? 0;
+  const here = useSeen();
   return (
-    <div className="k-form" data-testid="clawkeep-restore-done">
+    <div className="k-form" data-testid="clawkeep-restore-done" ref={here}>
       <Note tone="good" title={t("clawkeep.result.restoreOk")}>
         <p>{t("clawkeep.result.restoredPrefix")} <code className="k-mono">{result.archive}</code> ({formatBytes(result.archiveBytes, locale)}).</p>
         {pending.length > 0 && (

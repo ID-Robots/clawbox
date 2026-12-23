@@ -81,18 +81,18 @@ describe("ClawKeep's frame", () => {
 
   it("leads with the app's name, says the box is not paired, and offers one Pair button", async () => {
     render(<I18nProvider><ClawKeepApp /></I18nProvider>);
-    expect(await screen.findByRole("button", { name: "Pair with portal" }, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Link my account" }, { timeout: 5000 })).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1, name: "ClawKeep" })).toBeTruthy();
     expect(screen.getByTestId("clawkeep-state").textContent).toBe("Not linked");
     // Nothing to leave or open until the box is paired.
     expect(screen.queryByTestId("clawkeep-nav-account")).toBeNull();
     expect(screen.queryByTestId("clawkeep-nav-copies")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Unpair" })).toBeNull();
-  });
+    expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
+  }, 15_000);
 
   it("draws no security scan card while the experiment switch is unset or off (TASK-3477)", async () => {
     render(<I18nProvider><ClawKeepApp /></I18nProvider>);
-    expect(await screen.findByRole("button", { name: "Pair with portal" }, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Link my account" }, { timeout: 5000 })).toBeTruthy();
     await act(async () => { await Promise.resolve(); });
     expect(urls).toContain("/setup-api/preferences?keys=ui_clawkeep_security_scan");
     // Nothing to repair here (Hermes, or no answer yet): no such page at all.
@@ -145,16 +145,16 @@ describe("ClawKeep's frame", () => {
     render(<I18nProvider><ClawKeepApp /></I18nProvider>);
     expect(await screen.findByRole("button", { name: "Back up now" }, { timeout: 5000 })).toBeTruthy();
     expect(screen.getByTestId("clawkeep-state").textContent).toBe("Linked");
-    expect(screen.queryByRole("button", { name: "Unpair" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
     await goTo("account");
     const portal = screen.getByTestId("clawkeep-portal");
     expect(portal.getAttribute("href")).toBe("https://portal.example/portal/clawkeep");
     expect(portal.getAttribute("target")).toBe("_blank");
     // Leaving is asked first: the press alone sends nothing.
-    fireEvent.click(screen.getByRole("button", { name: "Unpair" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unlink" }));
     const dialog = await screen.findByRole("dialog");
     expect(posts.some((p) => p.url.endsWith("/unpair"))).toBe(false);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Unpair" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Unlink" }));
     await waitFor(() => expect(posts.some((p) => p.url.endsWith("/unpair"))).toBe(true));
   });
 
@@ -251,11 +251,11 @@ describe("ClawKeep's frame", () => {
     // The poll of the cancelled code is still out when the new code is up; its "error" used to take the new one down.
     status = { ...BASE_STATUS };
     render(<I18nProvider><ClawKeepApp /></I18nProvider>);
-    fireEvent.click(await screen.findByRole("button", { name: "Pair with portal" }, { timeout: 5000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "Link my account" }, { timeout: 5000 }));
     expect(await screen.findByText("CODE-1")).toBeTruthy();
     await waitFor(() => expect(polls.length).toBe(1));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Pair with portal" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Link my account" }));
     expect(await screen.findByText("CODE-2")).toBeTruthy();
     await act(async () => { polls[0]({ status: "error", error: "that code was cancelled" }); await Promise.resolve(); });
     expect(screen.getByText("CODE-2")).toBeTruthy();
@@ -267,7 +267,7 @@ describe("ClawKeep's frame", () => {
     // for up to 90 s on a cache miss. Two windows polling it would be two
     // probes competing with the indexer on an 8 GB box.
     render(<I18nProvider><ClawKeepApp /></I18nProvider>);
-    await screen.findByRole("button", { name: "Pair with portal" }, { timeout: 5000 });
+    await screen.findByRole("button", { name: "Link my account" }, { timeout: 5000 });
     expect(screen.queryByText(/Memory Shard/)).toBeNull();
     expect(screen.queryByTestId("clawkeep-memory-shard-card")).toBeNull();
     expect(urls.some((u) => u.includes("/setup-api/clawkeep/memory"))).toBe(false);

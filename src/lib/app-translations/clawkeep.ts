@@ -66,6 +66,7 @@ export const clawkeepWords = words({
   "ck.repair.title": ["If the assistant stops answering", "Ако асистентът спре да отговаря"],
   "ck.repair.last": ["Last repair", "Последна поправка"],
   "ck.pair.open": ["Open the page and sign in.", "Отвори страницата и влез."],
+  "ck.pair.page": ["Open the page", "Отвори страницата"],
   "ck.eye.show": ["Show the password", "Покажи паролата"],
   "ck.eye.hide": ["Hide the password", "Скрий паролата"],
 }, {
@@ -161,4 +162,12 @@ export const clawkeepWords = words({
   "clawkeep.largeArchives.body": ["The last backup carried large packed files ({count}, {size} in all), and every copy sends them again:", "Последното копие включи големи архивни файлове ({count}, общо {size}) и всяко следващо ги изпраща пак:"],
   "clawkeep.largeArchives.hint": ["Move them out of the saved folders, or into ~/.openclaw/backups, which is left out. The next copy will be smaller by that much.", "Премести ги извън запазваните папки или в ~/.openclaw/backups, което се пропуска. Следващото копие ще е толкова по-малко."],
   "clawkeep.error.usageUnverified": ["The box could not check how much space is used, so nothing was sent. Copies beyond the number you keep may have been removed to make room; the newest ones and protected copies stay. Check the internet connection and try again.", "Кутията не можа да провери колко място е заето, затова нищо не е изпратено. Копията над броя, който пазиш, може да са махнати, за да се освободи място; най-новите и защитените остават. Провери интернет връзката и опитай пак."],
+  "clawkeep.pair.button": ["Link my account", "Свържи акаунта ми"],
+  "clawkeep.pair.codeAriaLabel": ["Code to type", "Код за въвеждане"],
+  "clawkeep.pair.codeExpires": ["It works for 15 minutes.", "Важи 15 минути."],
+  "clawkeep.pair.configuring": ["Setting up…", "Настройвам…"],
+  "clawkeep.pair.failed": ["Linking did not work", "Свързването не стана"],
+  "clawkeep.pair.thenEnterCode": ["Type this code there:", "Напиши там този код:"],
+  "clawkeep.pair.waitingAuthorization": ["Waiting for you to confirm on that page…", "Чакам да потвърдиш на онази страница…"],
+  "clawkeep.unpairButton": ["Unlink", "Прекъсни връзката"],
 });

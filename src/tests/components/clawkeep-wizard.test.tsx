@@ -65,7 +65,7 @@ describe("the ClawKeep front door", () => {
     expect(screen.getByTestId("clawkeep-art")).toBeInTheDocument();
     expect(screen.getByTestId("clawkeep-wizard-enable")).toBeInTheDocument();
     // Not the dashboard's Pair card.
-    expect(screen.queryByRole("button", { name: "Pair with portal" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Link my account" })).toBeNull();
   });
 
   it("skips the wizard on a box that has been set up, paired or otherwise", async () => {
@@ -87,7 +87,7 @@ describe("the ClawKeep front door", () => {
     void _omitted;
     status = older;
     app();
-    expect(await screen.findByRole("button", { name: "Pair with portal" }, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Link my account" }, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.queryByTestId("clawkeep-wizard")).toBeNull();
   });
 
@@ -117,7 +117,7 @@ describe("the ClawKeep front door", () => {
     app();
     fireEvent.click(await screen.findByTestId("clawkeep-wizard-skip", {}, { timeout: 5000 }));
     await waitFor(() => expect(calls).toContainEqual({ url: "/setup-api/clawkeep/setup", method: "POST", body: { setupComplete: true } }));
-    expect(await screen.findByRole("button", { name: "Pair with portal" }, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Link my account" }, { timeout: 5000 })).toBeInTheDocument();
   });
 });
 

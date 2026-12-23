@@ -842,6 +842,7 @@ const table: Record<string, string> = {
   "ck.nav.when": "When it runs",
   "ck.offline": "ClawKeep does not answer",
   "ck.pair.open": "Open the page and sign in.",
+  "ck.pair.page": "Open the page",
   "ck.repair.last": "Last repair",
   "ck.repair.title": "If the assistant stops answering",
   "ck.stale": "No fresh answer from the box. This is what it said last.",

@@ -14,6 +14,8 @@
 .k-hero .k-btns { margin-top: 14px; }
 .k-hero .k-about > * + * { margin-top: 6px; }
 
+.k-app .k-page * + .k-told { margin-top: 20px; }
+
 /* Facts side by side, parted by lines. */
 .k-told.k-told { display: grid; grid-template-columns: repeat(3, 1fr); overflow: hidden; }
 .k-told[data-n="2"].k-told, .k-told[data-n="4"].k-told { grid-template-columns: repeat(2, 1fr); }
@@ -35,8 +37,8 @@
 .k-code { padding: 1px 6px; border-radius: 6px; background: var(--k-over); font-family: ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", monospace; font-size: 0.92em; letter-spacing: 0; overflow-wrap: anywhere; }
 .k-split { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
 .k-form > * + * { margin-top: 14px; }
-.k-week { display: flex; flex-wrap: wrap; gap: 6px; }
-.k-week > button { min-width: 44px; min-height: 36px; padding: 4px 10px; border: 0; border-radius: 9px; background: var(--k-key); box-shadow: var(--k-key-edge); color: var(--k-ink-2); font-size: 13px; font-weight: 550; cursor: pointer; }
+.k-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; width: 100%; }
+.k-week > button { min-width: 0; min-height: 36px; padding: 4px 2px; border: 0; border-radius: 9px; background: var(--k-key); box-shadow: var(--k-key-edge); color: var(--k-ink-2); font-size: 13px; font-weight: 550; cursor: pointer; }
 .k-week > button:hover { background: var(--k-key-over); color: var(--k-ink); }
 .k-week > button[aria-pressed="true"] { background: var(--k-chosen); box-shadow: var(--k-chosen-edge); color: var(--k-chosen-ink); }
 .k-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
