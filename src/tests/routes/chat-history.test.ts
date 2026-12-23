@@ -151,6 +151,62 @@ describe("/setup-api/chat/history", () => {
     ]);
   });
 
+  describe("the transcript DELETE of an agent role's tab (TASK-3711)", () => {
+    const tab = "desktop-abc123def456";
+    const NOW = 1_700_000_000_500;
+    const record = (over: object = {}) => ({ runtime: "hermes", agentId: "clawbox-role-research", version: 1, installedAt: NOW, ...over });
+    const clear = async (query: string, roles: object | null) => {
+      writeTranscript([{ role: "user", text: "in the tab", timestamp: 2 }], tab);
+      const { DELETE, GET } = await load();
+      const store = await import("@/lib/config-store");
+      await store.set("agent_roles", roles ?? {});
+      const res = await DELETE(new NextRequest(`http://localhost/setup-api/chat/history?sessionKey=${tab}${query}`, { method: "DELETE" }));
+      const left = ((await (await GET(request(undefined, tab))).json()).messages as unknown[]).length;
+      return { status: res.status, code: ((await res.json()) as { code?: string }).code, left };
+    };
+
+    it.each([
+      ["of an older install", `&agent=clawbox-role-research&install=${NOW - 500}`],
+      ["that names no install", "&agent=clawbox-role-research"],
+    ])("%s is refused 409 and clears nothing", async (_which, query) => {
+      expect(await clear(query, { research: { hermes: record() } })).toEqual({ status: 409, code: "role_changed", left: 1 });
+      // Also while that install is being taken apart: it is still not this tab's.
+      expect(await clear(query, { research: { hermes: record({ removing: true }) } })).toEqual({ status: 409, code: "role_changed", left: 1 });
+    });
+
+    it("of the install recorded now clears, and so does one of a role that is not installed any more", async () => {
+      const query = `&agent=clawbox-role-research&install=${NOW}`;
+      expect(await clear(query, { research: { hermes: record() } })).toMatchObject({ status: 200, left: 0 });
+      expect(await clear(query, null)).toMatchObject({ status: 200, left: 0 });
+      // Installed on the other runtime only: no Hermes install it could be.
+      expect(await clear(query, { research: { openclaw: record({ runtime: "openclaw", installedAt: 5 }) } })).toMatchObject({ status: 200, left: 0 });
+    });
+
+    it("that names no role is refused, and an ordinary chat's clears as before", async () => {
+      expect(await clear("&agent=main", { research: { hermes: record() } })).toEqual({ status: 400, code: "invalid_agent", left: 1 });
+      expect(await clear("", { research: { hermes: record() } })).toMatchObject({ status: 200, left: 0 });
+    });
+
+    it("waits for an install that is running, and is compared with what it recorded", async () => {
+      writeTranscript([{ role: "user", text: "the new install's", timestamp: 2 }], tab);
+      const { DELETE, GET } = await load();
+      const store = await import("@/lib/config-store");
+      await store.set("agent_roles", { research: { hermes: record({ installedAt: NOW - 500 }) } });
+      const { withRoleLock } = await import("@/lib/agent-roles-server");
+      let finish = () => {};
+      const installing = withRoleLock(async () => {
+        await new Promise<void>((resolve) => { finish = resolve; });
+        await store.set("agent_roles", { research: { hermes: record() } });
+      });
+      const answer = DELETE(new NextRequest(`http://localhost/setup-api/chat/history?sessionKey=${tab}&agent=clawbox-role-research&install=${NOW - 500}`, { method: "DELETE" }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      finish();
+      await installing;
+      expect((await answer).status).toBe(409);
+      expect((await (await GET(request(undefined, tab))).json()).messages).toHaveLength(1);
+    });
+  });
+
   it("refuses a key that is not a bare filename, before it can become one", async () => {
     const { GET, DELETE } = await load();
     expect((await GET(request(undefined, "../openclaw"))).status).toBe(400);

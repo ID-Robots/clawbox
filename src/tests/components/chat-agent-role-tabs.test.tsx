@@ -482,12 +482,18 @@ describe("a role chat on Hermes", () => {
     installRoles();
     const base = globalThis.fetch;
     const stops: string[] = [];
+    const clears: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (init?.method === "DELETE" && url.startsWith("/setup-api/hermes/chat?")) {
         stops.push(url);
         const payload = changed ? { code: "role_changed", error: "installed again" } : { stopped: 0 };
         return { ok: !changed, status: changed ? 409 : 200, json: async () => payload };
+      }
+      if (init?.method === "DELETE" && url.startsWith("/setup-api/chat/history?")) {
+        clears.push(url);
+        // The box's own check: it clears for the install it records, and no other.
+        if (changed) return { ok: false, status: 409, json: async () => ({ code: "role_changed" }) };
       }
       return base(input, init);
     }));
@@ -506,6 +512,7 @@ describe("a role chat on Hermes", () => {
     await waitFor(() => expect(stops).toEqual([`/setup-api/hermes/chat?sessionKey=${key}&agent=${ROLE.agentId}&install=1700000000000`]));
     await settle(50);
     expect(tabs()).toHaveLength(1);
+    expect(clears).toEqual([`/setup-api/chat/history?sessionKey=${key}&agent=${ROLE.agentId}&install=1700000000000`]);
     expect(box.deletedKeys).toEqual(changed ? [] : [key]);
   });
 

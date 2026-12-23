@@ -763,24 +763,16 @@ export class HermesAdapter implements HarnessAdapter {
     const key = ctx.sessionKey;
     const running = this.inFlight.get(key);
     running?.controller.abort();
-    void this.stopOnBox(key, running?.turnId, ctx);
+    if (!ctx.agent) void this.stopOnBox(key, running?.turnId, "");
+    else void this.roleQuery(ctx).then((role) => this.stopOnBox(key, running?.turnId, role));
   }
 
   /**
    * Ask the route to stop every turn running under `key`. Best effort and never
    * rejects: Stop is a button, and a box that cannot be reached has nothing to
-   * stop that this page could act on. Resolves to whether the box said the role
-   * was installed again since: it refused the Stop (409 `role_changed`), or took
-   * it for this tab's own turn alone (`roleChanged`).
+   * stop that this page could act on. `role` is {@link roleQuery}'s.
    */
-  private async stopOnBox(key: string, turnId: string | undefined, tab: RoleTabIdentity): Promise<boolean> {
-    // A role's tab names its agent and the install it was opened on (TASK-3711).
-    const install = tab.agent && tab.install === undefined
-      ? await tab.readInstall?.().catch(() => undefined)
-      : tab.install;
-    const role = tab.agent
-      ? `&agent=${encodeURIComponent(tab.agent)}${install !== undefined ? `&install=${install}` : ""}`
-      : "";
+  private async stopOnBox(key: string, turnId: string | undefined, role: string): Promise<void> {
     const query = `sessionKey=${encodeURIComponent(key)}${turnId ? `&turnId=${encodeURIComponent(turnId)}` : ""}${role}`;
     try {
       const res = await this.fetchImpl(`${CHAT_ROUTE}?${query}`, {
@@ -788,13 +780,21 @@ export class HermesAdapter implements HarnessAdapter {
         signal: AbortSignal.timeout(STOP_TIMEOUT_MS),
       });
       if (!res.ok) console.warn("[hermes-adapter] the box did not take the Stop:", res.status);
-      if (!tab.agent) return false;
-      const answer = await readJsonBody(res);
-      return answer.roleChanged === true || (res.status === 409 && answer.code === "role_changed");
     } catch {
       console.warn("[hermes-adapter] could not reach the box to stop the turn");
-      return false;
     }
+  }
+
+  /**
+   * What a role's tab names in its Stop and in the transcript DELETE after it:
+   * its agent and the install it was opened on (TASK-3711), read once for both.
+   * The box compares them with the install it records and refuses each on its
+   * own (409 `role_changed`). Empty for any other tab.
+   */
+  private async roleQuery(tab: RoleTabIdentity): Promise<string> {
+    if (!tab.agent) return "";
+    const install = tab.install ?? await tab.readInstall?.().catch(() => undefined);
+    return `&agent=${encodeURIComponent(tab.agent)}${install !== undefined ? `&install=${install}` : ""}`;
   }
 
   /**
@@ -818,14 +818,15 @@ export class HermesAdapter implements HarnessAdapter {
     // with the request that sent it (TASK-2117). Never rejects either.
     const running = this.inFlight.get(key);
     running?.controller.abort();
-    await this.stopOnBox(key, running?.turnId, ctx);
+    const role = await this.roleQuery(ctx);
+    await this.stopOnBox(key, running?.turnId, role);
     this.sessions.delete(key);
     this.sessionModels.delete(key);
     // …and the replay log with it. Clearing only the session id would make the
     // agent forget while the screen refilled with the old conversation on the
     // next refresh — the worst of both, and exactly the split the durable
     // transcript could introduce if the two halves of "forget" ever drifted.
-    await this.deleteTranscript(key);
+    await this.deleteTranscript(key, role);
   }
 
   /**
@@ -852,7 +853,7 @@ export class HermesAdapter implements HarnessAdapter {
    *
    * A role's tab says whose it was (TASK-3711): the context names another tab by
    * now. When the role was installed again since that tab was opened, the
-   * transcript under its key is the new install's, and is left.
+   * transcript under its key is the new install's, and the box leaves it.
    */
   async deleteSession(key: string, opts: { running: boolean } & RoleTabIdentity): Promise<void> {
     const running = this.inFlight.get(key);
@@ -862,10 +863,11 @@ export class HermesAdapter implements HarnessAdapter {
     // left across a reload in a tab nobody re-opened, or sent from another
     // device. The stopped turn writes its own ending and the route answers
     // only once it has, so no write of it can land on the deleted transcript.
-    const roleChanged = await this.stopOnBox(key, running?.turnId, opts);
+    const role = await this.roleQuery(opts);
+    await this.stopOnBox(key, running?.turnId, role);
     this.sessions.delete(key);
     this.sessionModels.delete(key);
-    if (!roleChanged) await this.deleteTranscript(key);
+    await this.deleteTranscript(key, role);
   }
 
   /**
@@ -965,9 +967,9 @@ export class HermesAdapter implements HarnessAdapter {
    * would report a failed reset that in fact succeeded — and a restart is a
    * double-clickable button, so this stays idempotent.
    */
-  private async deleteTranscript(key: string): Promise<void> {
+  private async deleteTranscript(key: string, role: string): Promise<void> {
     try {
-      const res = await this.fetchImpl(`${TRANSCRIPT_ROUTE}?sessionKey=${encodeURIComponent(key)}`, {
+      const res = await this.fetchImpl(`${TRANSCRIPT_ROUTE}?sessionKey=${encodeURIComponent(key)}${role}`, {
         method: "DELETE",
         signal: AbortSignal.timeout(TRANSCRIPT_TIMEOUT_MS),
       });

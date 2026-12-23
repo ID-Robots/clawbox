@@ -3,6 +3,7 @@ import { getActiveHarness } from "@/lib/harness";
 import { UNKNOWN_FACTS, capabilitiesFor } from "@/lib/harness/capabilities";
 import { clearTranscript, readTranscript, type TranscriptRecord } from "@/lib/harness/transcript-store";
 import { hasLiveTurn } from "@/lib/harness/hermes-live-turn";
+import { roleIdFromAgentId } from "@/lib/agent-roles";
 import { transcriptKeyFor } from "@/lib/chat-scope-server";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
@@ -129,7 +130,29 @@ export async function GET(req: NextRequest) {
   });
 }
 
-// DELETE /setup-api/chat/history[?sessionKey=…] → { ok: true }
+/**
+ * Clear the transcript behind `key` — for an agent role's tab (TASK-3711) only
+ * when the install it names is the one recorded now, compared and cleared in one
+ * section of the role lock, which an install and an uninstall take too: the key
+ * outlives an install, so the transcript of a role that was installed again is
+ * the new install's. Answers false when it is. With no install recorded there is
+ * none it could be, and a closed tab is cleaned up.
+ */
+async function clearFor(key: string, roleId: string | null, install: string | null): Promise<boolean> {
+  if (roleId === null) {
+    await clearTranscript(key);
+    return true;
+  }
+  const { readInstalledRoles, withRoleLock } = await import("@/lib/agent-roles-server");
+  return withRoleLock(async () => {
+    const record = (await readInstalledRoles())[roleId]?.hermes;
+    if (record && String(record.installedAt) !== install) return false;
+    await clearTranscript(key);
+    return true;
+  });
+}
+
+// DELETE /setup-api/chat/history[?sessionKey=…][&agent=…&install=…] → { ok: true }
 //
 // The half of "restart" (and of closing a tab) that makes forgetting real. The
 // adapter also drops the resumed session id, which is what makes the AGENT
@@ -145,8 +168,18 @@ export async function DELETE(req: NextRequest) {
   const which = await sessionKeyOf(req);
   if ("refusal" in which) return which.refusal;
   const { key } = which;
+  const agent = req.nextUrl.searchParams.get("agent");
+  const roleId = agent === null ? null : roleIdFromAgentId(agent);
+  if (agent !== null && !roleId) {
+    return NextResponse.json({ error: "That is not an agent role.", code: "invalid_agent" }, { status: 400 });
+  }
   try {
-    await clearTranscript(key);
+    if (!(await clearFor(key, roleId, req.nextUrl.searchParams.get("install")))) {
+      return NextResponse.json(
+        { error: "This agent role was installed again after this chat was opened, so its conversation was not cleared.", code: "role_changed" },
+        { status: 409 },
+      );
+    }
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Could not clear the transcript" },

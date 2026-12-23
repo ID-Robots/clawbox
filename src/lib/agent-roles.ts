@@ -87,6 +87,8 @@
  *     /reset and a Stop that name another install, or none, are answered 409
  *     `role_changed` before anything is stopped or cleared: a page that was
  *     open before the role was installed again never acts on its replacement.
+ *     The transcript DELETE of its reset and close (DELETE /setup-api/chat/history)
+ *     carries the same two, and is refused the same way.
  */
 
 /** A connection a role can suggest. The first five the box can check; the rest it has no integration for, so they always read missing. */
