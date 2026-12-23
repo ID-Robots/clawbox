@@ -1101,6 +1101,70 @@ describe("a web server restart over a run already paused", () => {
     expect(await kept(started.id)).not.toContain(STORED);
   });
 
+  /** A builder that holds DEPLOY_TOKEN — or, for that `name`, ONE_RUN_TOKEN too — paused; then `name` saved again under the same scope, and the web server restarted. */
+  async function builderPausedThenSavedAgain(name: string): Promise<string> {
+    await withSecrets(name === "ONE_RUN_TOKEN");
+    holdAfterInit();
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", acceptance: GIVEN });
+    await leftOnDisk(started.id, (r) => r.status === "running" && r.sessionId === "sess-builder" && (r.secretNames as string[]).includes(name) && turns("builder") === 1);
+    lib.pauseRun(started.id);
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.status).toBe("paused"), { timeout: 20_000, interval: 20 });
+    expect(await lib.waitForRunSettled(started.id, 20_000)).toBe(true);
+    await (await import("@/lib/project-secrets")).setSecret({ name, value: "a-new-token-saved-in-the-pause-0123", scope: "site", inject: true });
+    await restartPaused(await leftOnDisk(started.id, (r) => r.status === "paused"), started.id);
+    return started.id;
+  }
+
+  /** The resume was refused for `name`: the run is paused as `before` had it, nothing was spawned, and `value` is nowhere. */
+  async function expectStillPaused(id: string, before: string, refused: unknown, name: string, value: string): Promise<void> {
+    expect(await kept(id)).not.toContain(value);
+    expect(String(refused)).toMatch(new RegExp(`Not resumed: .*\\(${name}\\).*It stays paused`));
+    expect(JSON.stringify(lib.getRun(id))).toBe(before);
+    expect(lib.getRun(id)?.status).toBe("paused");
+    expect([turns("builder"), turns("checker")]).toEqual([1, 0]);
+    expect(fs.readFileSync(runsFile(), "utf-8")).not.toContain(value);
+  }
+
+  // The one-run copy saved again stays claimed by its run, so it is handed again like the stored one.
+  for (const [name, value] of [["DEPLOY_TOKEN", STORED], ["ONE_RUN_TOKEN", ONE_RUN]]) {
+    it(`never shows the value of ${name} a paused builder held, saved again under the same name in the pause, once the web server restarted: the resume is refused and it stays paused`, async () => {
+      const id = await builderPausedThenSavedAgain(name);
+      const before = JSON.stringify(lib.getRun(id));
+      fs.writeFileSync(path.join(base, "builder-2.jsonl"), stream([init("sess-builder"), said(`token.txt holds ${value}`), result(`Done; token.txt holds ${value}.`)]));
+      const refused = await lib.resumeRun(id).then(() => null, (err: unknown) => err);
+      // Taken, it is played to its end: what it printed must be masked all the same.
+      if (refused === null) await settled(id);
+
+      await expectStillPaused(id, before, refused, name, value);
+    });
+  }
+
+  it("never shows the value a paused builder held, saved again in the pause, to a checker taken over by a second restart: the builder's resume is refused after either restart", async () => {
+    const id = await builderPausedThenSavedAgain("DEPLOY_TOKEN");
+    const before = JSON.stringify(lib.getRun(id));
+    hold("checker", 1);
+    const refused = await lib.resumeRun(id).then(() => null, (err: unknown) => err);
+    if (refused === null) {
+      // Taken, it is played on to its checker, which the second restart leaves live.
+      let checkerId = "";
+      const left = await leftOnDisk(id, (r) => {
+        const a = r.acceptance as { state?: string; checkerRunId?: string | null } | null;
+        if (a?.state !== "checking" || !a.checkerRunId || turns("checker") !== 1) return false;
+        checkerId = a.checkerRunId;
+        return onDisk().some((c) => c.id === checkerId && c.status === "running");
+      });
+      await restart(left, checkerId);
+      await printsThenEnds(checkerId, [init("sess-checker-1"), said(`token.txt holds ${STORED}`), result(verdict(`token.txt holds ${STORED}`))]);
+      await settled(id);
+      expect(await kept(checkerId)).not.toContain(STORED);
+    }
+    await expectStillPaused(id, before, refused, "DEPLOY_TOKEN", STORED);
+
+    await restartPaused(await leftOnDisk(id, (r) => r.status === "paused"), id);
+    const again = await lib.resumeRun(id).then(() => null, (err: unknown) => err);
+    await expectStillPaused(id, before, again, "DEPLOY_TOKEN", STORED);
+  });
+
   it("resumes a paused builder with no restart in between as before: a value it held and is not handed again stays masked, and nothing is refused", async () => {
     await withSecrets(false);
     holdAfterInit();

@@ -842,6 +842,8 @@ export interface RunSecretsReadBack {
   expiresAt: Record<string, number>;
   /** Names whose value cannot be had back for certain. Names only. */
   missing: string[];
+  /** Those of `missing` that are a one-run copy this run still holds, not saved again after `since`: its value is not read back, but is the one it held. Absent when none is. */
+  unchanged?: string[];
 }
 
 /**
@@ -898,7 +900,11 @@ export async function readRunSecretsBack(run: {
       const expiry = readSecretExpiry(entry.expiresAt);
       if (expiry === SECRET_EXPIRY_RUN) {
         // Another run's copy, or one nobody took, was never this run's.
-        if (entry.usedBy === run.runId) certain = false;
+        if (entry.usedBy === run.runId) {
+          certain = false;
+          // Saved again, it stays this run's own (putSecret) with another value.
+          if (from !== undefined && entry.updatedAt <= run.since) (out.unchanged ??= []).push(name);
+        }
         continue;
       }
       if (entry.updatedAt > run.since) certain = false;

@@ -8846,27 +8846,33 @@ function auditUnstartedSpawn(runId: string): void {
  * server holds none of them:
  *  - an acceptance checker: every name its builder's record holds;
  *  - a builder held to acceptance checks (its draft round too): the names of
- *    its earlier turns this resume does not hand it again (`handed`). What is
- *    handed again is in its table, a one-run copy it still holds included.
+ *    its earlier turns this resume does not hand it again (`handed`). A name
+ *    handed again is in its table with the value it is handed NOW, so it is
+ *    taken only where that is the value it held: the one read back, or a
+ *    one-run copy it still holds from the same scope, not saved again since.
  * Answers the names that cannot be had back for certain (a one-run secret, one
- * changed or removed since, a checker's builder whose record is gone): then
+ * changed or removed since, a checker's builder whose record is gone), or are
+ * handed again and not shown to be what was held: then
  * nothing is put back, so a later try asks again. Only for a PAUSED run, and
  * only for the names this server does not keep: the run it paused itself
  * keeps them all (the settle of its pause sets them), so a resume with no
  * restart in between reads nothing, whatever the store says now.
  */
-async function keepSecretsAfterRestart(run: CodingRun, handed: Readonly<Record<string, string>>): Promise<string[]> {
+async function keepSecretsAfterRestart(run: CodingRun, handed: Pick<ResolvedRunSecrets, "env" | "scopes">): Promise<string[]> {
   if (run.status !== "paused") return [];
   const of = typeof run.acceptanceOf === "string" ? run.acceptanceOf : null;
   const builder = of ? loadRuns().find((r) => r.id === of) : run.acceptance && run.acceptanceOf === null ? run : undefined;
   if (!builder) return of && !acceptanceScrub.has(of) ? [`(its builder ${of})`] : [];
   const held = acceptanceScrub.get(builder.id) ?? [];
-  const lacking = heldNamesOf(builder).filter((n) => !held.some((s) => s.name === n) && (of !== null || !(n in handed)));
+  const lacking = heldNamesOf(builder).filter((n) => !held.some((s) => s.name === n));
   if (lacking.length === 0) return [];
   const back = await readSecretsBackOf(builder);
-  const missing = back.missing.filter((n) => lacking.includes(n));
+  const again = (n: string) => of === null && n in handed.env;
+  const same = (n: string) => back.env[n] === handed.env[n] || (back.unchanged?.includes(n) === true && builder.secretScopes?.[n] === handed.scopes[n]);
+  const missing = lacking.filter((n) => (again(n) ? !same(n) : back.missing.includes(n)));
   if (missing.length > 0) return missing;
-  acceptanceScrub.set(builder.id, [...held, ...lacking.filter((n) => n in back.env).map((name) => ({ name, value: back.env[name] }))]);
+  const kept = lacking.filter((n) => !again(n) && n in back.env);
+  if (kept.length > 0) acceptanceScrub.set(builder.id, [...held, ...kept.map((name) => ({ name, value: back.env[name] }))]);
   return [];
 }
 
@@ -8894,7 +8900,7 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   // Before anything is armed: a resume that cannot keep what the run or its
   // builder held out of its record is refused, the run left paused as it was —
   // what this resolve claimed goes back, as for a resume the lock refuses.
-  const lost = await keepSecretsAfterRestart(run, resolved.env);
+  const lost = await keepSecretsAfterRestart(run, resolved);
   if (lost.length > 0) {
     trackSettleWork(releaseRunSecretNames(run.id, resolved.claimed));
     throw new CodingAgentError("invalid", `Not resumed: the box no longer keeps what hides the secret values this run or its builder held (${lost.join(", ")}), as after a web server restart, and they cannot be read back for certain (a one-run secret, or one changed or removed since), so what it prints could reach its record in plain text. It stays paused; Stop ends ${typeof run.acceptanceOf === "string" ? "the check" : "the run"}.`);
