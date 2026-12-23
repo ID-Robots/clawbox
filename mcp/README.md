@@ -783,6 +783,8 @@ run settles, is stopped or paused, or closes its last page. How many run browser
 may be open at once follows the box's memory (one on an 8 GB board, up to six);
 over that, or if it cannot start, the run uses the shared browser as before. A
 launch without `codingRunId` — the assistant's own browser tools — is unchanged.
+This keeps runs out of each other's way; it is not a security boundary between
+them: every run has the same API token and the same Linux user.
 
 A run's captures come only from the tab the run itself opened. With no live
 session `browser_view_local` launches straight into a new tab at the file;

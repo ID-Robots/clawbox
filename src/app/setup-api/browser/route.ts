@@ -762,8 +762,10 @@ export async function POST(req: Request) {
         // The run may have settled while this launch was starting (the runner's
         // close found no session yet): its page must not outlive it.
         if (requestedRunId && !liveBrowserRun(requestedRunId)) {
+          // The browser is taken before anything is awaited: a run resumed meanwhile may have a new one.
+          const browserClosed = runBrowser ? closeRunBrowser(requestedRunId) : null;
           if (ownPage) await page.close().catch(() => {});
-          if (runBrowser) await closeRunBrowser(requestedRunId);
+          await browserClosed;
           return NextResponse.json({ error: "Coding run is not active" }, { status: 400 });
         }
       } catch (err) {
