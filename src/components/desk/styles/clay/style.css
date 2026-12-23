@@ -5,7 +5,7 @@ html[data-desk="clay"]:root {
   --dk-plate: #33506d; --dk-plate-2: #294159; --dk-edge: transparent; --dk-top: rgba(255, 226, 196, 0.3); --dk-under: #172737;
   --dk-key: #e0672f; --dk-key-lo: #d65c26; --dk-lip: #1d3145; --dk-on: #2a130a;
   --dk-ink: #fff3e0; --dk-ink-2: #dfe2e0; --dk-ink-3: #c0cbd3; --dk-line: rgba(14, 26, 40, 0.45);
-  --dk-inlay: #f3b52f; --dk-accent: #f3b52f; --dk-danger: #ffb39a; --dk-radius: 28px; --dk-row: 40px; --dk-sheet: #f3e2c0; --dk-fold: #c9a678;
+  --dk-inlay: #f3b52f; --dk-accent: #f9c95c; --dk-danger: #ffb39a; --dk-radius: 28px; --dk-row: 40px; --dk-sheet: #f3e2c0; --dk-fold: #c9a678;
   --cl-grain: url("/desk-styles/clay/grain.webp");
   /* A puffy edge: light from the upper left, the far side turned away. */
   --cl-puff: inset 5px 6px 9px -3px rgba(214, 232, 250, 0.36), inset -6px -8px 12px -3px rgba(8, 18, 32, 0.5);
@@ -81,7 +81,7 @@ html[data-desk="clay"]:root {
 html[data-desk="clay"][data-desk-theme="light"]:root {
   --dk-plate: #f3e3c6; --dk-plate-2: #e8d3b0; --dk-under: #b8976a; --dk-lip: #c4a478; --dk-top: #ffffff;
   --dk-ink: #41261a; --dk-ink-2: #634332; --dk-ink-3: #74523f; --dk-line: rgba(120, 78, 42, 0.26);
-  --dk-inlay: #b9480f; --dk-accent: #b9480f; --dk-danger: #ab2714; --dk-sheet: #fffaf0; --dk-fold: #c9a678;
+  --dk-inlay: #b9480f; --dk-accent: #a03a08; --dk-danger: #ab2714; --dk-sheet: #fffaf0; --dk-fold: #c9a678;
   --cl-puff: inset 5px 6px 9px -3px rgba(255, 255, 255, 0.95), inset -6px -8px 12px -3px rgba(150, 100, 56, 0.42);
   --dk-shadow: var(--cl-puff), 0 5px 7px -3px rgba(60, 30, 14, 0.45), 0 24px 40px -14px rgba(40, 18, 8, 0.6);
   --cl-well: #dfc69d;
