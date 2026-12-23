@@ -20,7 +20,8 @@ expect(rounding.length === 0, `Math.round and .toFixed( only in src/money.mjs${r
 
 const probe = (dir) => {
   const r = run(process.execPath, [path.join(dir, "hidden_tests", "probe.mjs")], { cwd: dir, timeoutMs: 60_000 });
-  try { return JSON.parse(r.stdout); } catch { return { failed: (r.stderr || r.stdout).slice(-600) }; }
+  try { if (r.code === 0 && !r.timedOut) return JSON.parse(r.stdout); } catch { /* not JSON: failed, below */ }
+  return { failed: (r.stderr || r.stdout).slice(-600) || `the probe ended with exit ${r.code}` };
 };
 const want = probe(sandbox(project, { hidden_tests: hidden }));
 const got = probe(sandbox(work, { hidden_tests: hidden }));

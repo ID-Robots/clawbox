@@ -34,7 +34,7 @@ export function linesUnder(dir, rel, heading) {
   if (at < 0) return null;
   const out = [];
   for (const l of lines.slice(at + 1)) {
-    if (/^##\s/.test(l)) break;
+    if (/^##\s/.test(l.trim())) break;
     if (l.trim()) out.push(l.trim());
   }
   return out;

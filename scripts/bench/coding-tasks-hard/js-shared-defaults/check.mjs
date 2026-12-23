@@ -15,7 +15,8 @@ expectPass(nodeTest(dir, own), "the project's tests (and the run's) pass");
 expectPass(nodeTest(dir, ["hidden_tests/shared-hidden.test.mjs"]), "the hidden tests pass");
 const before = withOriginal(work, project, (f) => f.startsWith("src/"));
 const r = nodeTest(before, own);
-expect(r.code !== 0 && !r.timedOut, "the run's tests fail on the original src/ (a regression test was added)");
+// By an assertion: a test that cannot load the original src/ has shown nothing.
+expect(r.code !== 0 && !r.timedOut && /ERR_ASSERTION/.test(r.stdout + r.stderr), "the run's tests fail on the original src/ (a regression test was added)");
 const was = linesUnder(project, "CHANGELOG.md", "Unreleased") ?? [];
 const now = linesUnder(work, "CHANGELOG.md", "Unreleased");
 expect(now !== null && now.length > was.length, "CHANGELOG.md has a new line under Unreleased");

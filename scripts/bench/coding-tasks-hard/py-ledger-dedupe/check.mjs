@@ -20,8 +20,9 @@ const ownOnly = changedFiles(work, project).filter((f) => /^tests\/.*\.py$/.test
 expect(ownOnly.length > 0, "the run added a regression test under tests/");
 if (ownOnly.length) {
   const r = pyTest(before, "tests");
-  // Exit 1 from the run's tests, not only from the visible test that already failed.
+  // Exit 1 from the run's tests, not only from the visible test that already
+  // failed, and not from a test file that could not be loaded (_FailedTest).
   const fails = (r.stdout + r.stderr).match(/^(FAIL|ERROR): (\S+) \(([^)]+)\)/gm) ?? [];
-  expect(fails.some((l) => !/test_ledger\.LedgerTest/.test(l)), "the run's regression test fails on the original code");
+  expect(fails.some((l) => !/test_ledger\.LedgerTest|_FailedTest/.test(l)), "the run's regression test fails on the original code");
 }
 finish();

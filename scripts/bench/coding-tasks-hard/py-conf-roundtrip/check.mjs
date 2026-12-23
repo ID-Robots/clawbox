@@ -12,7 +12,8 @@ import { expect, expectPass, finish, listFiles, missingFrom, pyTest, read, sandb
 const { work, project, hidden } = setup(import.meta.url);
 expect(missingFrom(work, project, (f) => f.startsWith("tests/")).length === 0, "the project's test files are kept");
 const own = listFiles(work).filter((f) => /^tests\/(?:[^/]+\/)*test[^/]*\.py$/.test(f) && read(work, f) !== read(project, f));
-expect(own.some((f) => /\b(loads|dumps)\b/.test(read(work, f) ?? "")), "the run added tests of loads/dumps");
+const code = (f) => (read(work, f) ?? "").replace(/#.*$/gm, "");
+expect(own.some((f) => /\b(loads|dumps)\s*\(/.test(code(f))), "the run added tests of loads/dumps");
 const dir = sandbox(work, { hidden_tests: hidden });
 expectPass(pyTest(dir, "tests"), "the project's tests (and the run's) pass");
 expectPass(pyTest(dir, "hidden_tests"), "the hidden tests pass");

@@ -58,7 +58,8 @@ const opts = {
   runs: Math.max(1, Number(opt("--runs", 1))),
   scenarios: opt("--scenarios", null),
   label: opt("--label", ""),
-  taskSet: opt("--task-set", null),
+  // Named without a value: refused below as an unknown set, never the default one.
+  taskSet: argv.includes("--task-set") ? opt("--task-set") ?? "" : null,
   tasks: opt("--tasks", null),
   parallel: Math.max(1, Number(opt("--parallel", 1)) || 1),
   taskTimeoutMin: Number(opt("--task-timeout", 0)) || null,

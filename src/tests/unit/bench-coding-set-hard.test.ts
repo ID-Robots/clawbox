@@ -109,6 +109,8 @@ describe("task sets", () => {
     const bad = cli("--task-set", "harder");
     expect(bad.status).toBe(1);
     expect(bad.stderr).toContain("unknown coding task set: harder");
+    // Named without a value: an error, never the default set.
+    expect(cli("--tasks", "docs-only", "--task-set").stderr).toContain("unknown coding task set: ");
     // Without the coding set in the run, --task-set would be silently ignored.
     const alone = spawnSync(process.execPath, [BENCH, "run", "--task-set", "hard"], { encoding: "utf8", timeout: 60_000 });
     expect(alone.status).toBe(1);
@@ -135,6 +137,27 @@ describe("every hard task's check.mjs", () => {
     expect(accepted.failed).toEqual([]);
     expect(fs.readdirSync(solved)).not.toContain("hidden_tests");
   }, 180_000);
+});
+
+describe("a solution whose own tests show nothing is not accepted", () => {
+  const tasks = loadTasks(taskSetDir("hard")) as Task[];
+  it.each([
+    ["js-shared-defaults", "test/shared-settings.test.mjs", 'import { test } from "node:test";\nimport { addedLater } from "../src/merge.mjs";\ntest("x", () => { void addedLater; });\n', { "src/merge.mjs": "\nexport const addedLater = 1;\n" }, "the run's tests fail on the original src/"],
+    ["py-ledger-dedupe", "tests/test_reimport.py", "import unittest\nfrom model import NOT_THERE_BEFORE\n\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        pass\n", { "model.py": "\nNOT_THERE_BEFORE = 1\n" }, "the run's regression test fails on the original code"],
+    ["py-page-links", "tests/test_page_links.py", 'import unittest\nfrom pages import page_links\n\n\nclass T(unittest.TestCase):\n    @unittest.skip("later")\n    def test_x(self):\n        page_links(1, 1)\n', {}, "the run's tests fail on a broken page_links"],
+    ["py-conf-roundtrip", "tests/test_round_trip.py", "# loads(dumps(x))\nimport unittest\n\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.assertTrue(True)\n", {}, "the run added tests of loads/dumps"],
+  ])("%s", async (id, file, text, extra, reason) => {
+    const t = tasks.find((x) => x.id === id) as Task;
+    const work = path.join(tmp, "weak");
+    copyProject(t, work);
+    fs.cpSync(path.join(t.dir, "solution"), work, { recursive: true });
+    fs.writeFileSync(path.join(work, file), text);
+    for (const [f, more] of Object.entries(extra as Record<string, string>)) fs.appendFileSync(path.join(work, f), more);
+    const out = await runCheck(t, work);
+    expect(out.passed, out.output).toBe(false);
+    expect(out.failed.join("\n")).toContain(reason);
+    expect(out.failed).toHaveLength(1);
+  });
 });
 
 describe("the hard set through the runner (stubbed client)", () => {
