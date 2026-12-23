@@ -394,7 +394,7 @@ describe("email-send: the SMTP approval queue", () => {
 
   it("never puts back a draft whose send may have reached the mail server", async () => {
     const { SmtpError } = await import("@/lib/smtp-client");
-    mockSend.mockRejectedValueOnce(new SmtpError("network", "connection reset after DATA"));
+    mockSend.mockRejectedValueOnce(new SmtpError("network", "connection reset after DATA", undefined, true));
     const draft = queue(["a@example.com"], "Hello", "Body.");
     const [row] = await source.listEmailApprovals(OWNER);
 
@@ -404,9 +404,22 @@ describe("email-send: the SMTP approval queue", () => {
     expect(await source.listEmailApprovals(OWNER)).toEqual([]);
   });
 
+  it("puts a draft back when the mail server was never reached: nothing was sent", async () => {
+    const { SmtpError } = await import("@/lib/smtp-client");
+    mockSend.mockRejectedValueOnce(new SmtpError("network", "Could not look up the server name."));
+    const draft = queue(["a@example.com"], "Hello", "Body.");
+    const [row] = await source.listEmailApprovals(OWNER);
+
+    const answer = await source.answerEmailApproval("email-send", row.id, "approve", OWNER);
+    expect(answer).toMatchObject({ ok: false, status: 502, code: "send_failed" });
+    expect(answer.ok === false && answer.error).toBe("Not sent: Could not look up the server name. The draft is back in the queue.");
+    expect(outcomes.getOutcome(draft.id)).toBeNull();
+    expect((await source.listEmailApprovals(OWNER)).map((r) => r.id)).toEqual([row.id]);
+  });
+
   it("keeps the text of an unconfirmed send on its receipt, out of the queue, and only there", async () => {
     const { SmtpError } = await import("@/lib/smtp-client");
-    mockSend.mockRejectedValueOnce(new SmtpError("network", "connection reset after DATA"));
+    mockSend.mockRejectedValueOnce(new SmtpError("network", "connection reset after DATA", undefined, true));
     const draft = queue(["a@example.com"], "Hello", "The words the owner approved.");
     const [row] = await source.listEmailApprovals(OWNER);
 
@@ -421,7 +434,7 @@ describe("email-send: the SMTP approval queue", () => {
   it("says the text of an unconfirmed send was not kept when its receipt could not be written", async () => {
     const { SmtpError } = await import("@/lib/smtp-client");
     const approve = async () => {
-      mockSend.mockRejectedValueOnce(new SmtpError("network", "connection reset after DATA"));
+      mockSend.mockRejectedValueOnce(new SmtpError("network", "connection reset after DATA", undefined, true));
       queue(["a@example.com"], "Hello", "The words the owner approved.");
       const [row] = await source.listEmailApprovals(OWNER);
       const answer = await source.answerEmailApproval("email-send", row.id, "approve", OWNER);
@@ -440,7 +453,7 @@ describe("email-send: the SMTP approval queue", () => {
     const config = await import("@/lib/email-config");
     const account = (await config.getEmailCredentials())!;
     const refusal = new SmtpError("auth", "535 authentication failed");
-    const unconfirmed = new SmtpError("network", "connection reset after DATA");
+    const unconfirmed = new SmtpError("network", "connection reset after DATA", undefined, true);
     const cases = [
       { change: "disconnect", error: refusal },
       { change: "reconnect", error: refusal },
@@ -486,7 +499,7 @@ describe("email-send: the SMTP approval queue", () => {
       if (surface === "card") return postPending({ action: "approve_batch", drafts: [{ id: draft.id, fingerprint }] });
       return source.settlePrompt({ handle: "h", draftId: draft.id, fingerprint, createdAt: Date.now(), messages: [] }, true);
     };
-    const endings = { sent: null, refused: new SmtpError("auth", "535 authentication failed"), lost: new SmtpError("network", "connection reset after DATA") };
+    const endings = { sent: null, refused: new SmtpError("auth", "535 authentication failed"), lost: new SmtpError("network", "connection reset after DATA", undefined, true) };
     for (const change of ["disconnected", "replaced"]) {
       for (const [ending, error] of Object.entries(endings)) {
         await config.saveEmailSettings(account);
@@ -519,7 +532,7 @@ describe("email-send: the SMTP approval queue", () => {
     const { SmtpError } = await import("@/lib/smtp-client");
     const config = await import("@/lib/email-config");
     const account = (await config.getEmailCredentials())!;
-    for (const error of [new SmtpError("auth", "535 authentication failed"), new SmtpError("network", "connection reset after DATA")]) {
+    for (const error of [new SmtpError("auth", "535 authentication failed"), new SmtpError("network", "connection reset after DATA", undefined, true)]) {
       const draft = queue(["a@example.com"], `Hello ${error.kind}`, "Body.");
       const row = (await source.listEmailApprovals(OWNER)).find((r) => r.id.startsWith(`${draft.id}.`))!;
       mockSend.mockImplementationOnce(async () => {

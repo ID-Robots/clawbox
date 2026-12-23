@@ -375,6 +375,12 @@ describe("sendMail", () => {
     expect(outcomeKindFor(await send({ rejectData: true }))).toBe("failed");
     expect(outcomeKindFor(await send({ dataReply: "451 4.3.0 Try again later\r\n" }))).toBe("failed");
     expect(outcomeKindFor(await send({ rejectRecipient: "owner@example.com" }))).toBe("failed");
+    // Never connected: not sent either.
+    const gone = await startSink();
+    await gone.close();
+    const unreachable = await sendMail(config(gone.port), { from: "box@example.com", to: ["owner@example.com"], subject: "Hi", text: "x" }).catch((e) => e);
+    expect(unreachable).toMatchObject({ kind: "network", mayHaveBeenSent: false });
+    expect(outcomeKindFor(unreachable)).toBe("failed");
     // The whole message was sent, then no readable refusal: it may have been accepted.
     const garbled = await send({ dataReply: "x".repeat(70 * 1024) });
     expect(garbled).toMatchObject({ kind: "protocol", mayHaveBeenSent: true });

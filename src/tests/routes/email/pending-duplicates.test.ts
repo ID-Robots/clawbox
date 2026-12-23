@@ -309,13 +309,19 @@ describe("a send that did not come back", () => {
     expect(outcomes.getOutcome(queued.draft.id)).toMatchObject({ kind: "unconfirmed" });
   });
 
-  it("says the same about a network-kind SmtpError", async () => {
+  it("says the same about a connection lost once the message was on the wire, and not sent about a server never reached", async () => {
     const queued = store.queuePending(MESSAGE);
     if (!queued.ok) return;
-    mockSend.mockRejectedValue(new smtp.SmtpError("network", "Could not reach the mail server."));
+    mockSend.mockRejectedValueOnce(new smtp.SmtpError("network", "The mail server stopped responding.", undefined, true));
 
     await POST(request({ action: "approve", id: queued.draft.id }));
     expect(outcomes.getOutcome(queued.draft.id)).toMatchObject({ kind: "unconfirmed" });
+
+    const offline = store.queuePending({ ...MESSAGE, subject: "Offline" });
+    if (!offline.ok) return;
+    mockSend.mockRejectedValueOnce(new smtp.SmtpError("network", "Could not reach the mail server."));
+    await POST(request({ action: "approve", id: offline.draft.id }));
+    expect(outcomes.getOutcome(offline.draft.id)).toMatchObject({ kind: "failed" });
   });
 });
 
