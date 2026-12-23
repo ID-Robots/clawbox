@@ -9,7 +9,7 @@ import { parseAgentRole, type AgentRoleNeeds } from "@/lib/agent-roles";
 // on both runtimes: the files the role or the owner made, and the templates one
 // of them changed, are put in Documents/Agent roles before anything is removed.
 
-const box = vi.hoisted(() => ({ root: "", openclaw: "", config: {} as { agents: { entries: Record<string, unknown> } }, onWithdraw: () => {} }));
+const box = vi.hoisted(() => ({ root: "", openclaw: "", config: {} as { agents: { entries: Record<string, unknown> } }, onWithdraw: () => {}, gateway: null as null | ((method: string, params: Record<string, unknown>) => void) }));
 vi.mock("@/lib/openclaw-config", () => ({
   get OPENCLAW_HOME() {
     return box.openclaw;
@@ -21,6 +21,11 @@ vi.mock("@/lib/openclaw-config", () => ({
     for (const [p, json] of batch) {
       const id = /^agents\.entries\["([^"]+)"\]$/.exec(p)?.[1];
       if (id) box.config.agents.entries[id] = JSON.parse(json);
+      if (p === "agents.list") {
+        const fewer = (box.config.agents as { list?: unknown[] }).list?.length ?? 0;
+        (box.config.agents as { list?: unknown[] }).list = JSON.parse(json);
+        if (JSON.parse(json).length < fewer) box.onWithdraw();
+      }
     }
   },
   runOpenclawConfigUnset: async (p: string) => {
@@ -34,7 +39,8 @@ vi.mock("@/lib/openclaw-gateway-ws", () => {
   return {
     GatewayWsUnavailableError,
     GatewayRpcError: class extends Error {},
-    gatewayWsCall: async () => {
+    gatewayWsCall: async (method: string, params: Record<string, unknown>) => {
+      if (box.gateway) return box.gateway(method, params);
       throw new GatewayWsUnavailableError("down");
     },
   };
@@ -104,6 +110,7 @@ beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-roles-kept-"));
   box.root = root;
   box.onWithdraw = () => {};
+  box.gateway = null;
   fs.mkdirSync(path.join(root, "config", "agent-roles"), { recursive: true });
   fs.writeFileSync(path.join(root, "config", "agent-roles", `${ROLE.id}.json`), JSON.stringify(ROLE_FILE));
   vi.stubEnv("FILES_ROOT", path.join(root, "home"));
@@ -217,7 +224,19 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     ["shop.yaml", "shop: acme\npassword: placeholder-value\n"],
     ["settings.ini.bak", "client_secret = placeholder-value\n"],
     ["wifi-password.md", "Password: placeholder-value\n"],
-  ])("does not keep a settings file with a sign-in filled in: %s", async (name, text) => {
+    ["settings.json", JSON.stringify({ smtpPassword: "abc123" })],
+    ["pin.json", JSON.stringify({ user: "me", pass: "hunter" })],
+    ["login.txt", "me\nabc123\n"],
+    ["router.txt", "Admin\nPassword: abc123\n"],
+    ["notes-shop.md", "# Shop\n\n- **API key:** `abc123def`\n"],
+    [".env.example", "API_KEY=abc123def\n"],
+    ["accounts.csv", "site,user,password\nshop,me,abc123\n"],
+    ["db.txt", "postgres://me:abc123@db.example.com/shop\n"],
+    ["deploy.sh", "export API_KEY=abc123def\n"],
+    ["redis.conf", "port 6379\nrequirepass abc123\n"],
+    ["mail.py", "password = 'abc123'\n"],
+    ["brief.md", `Use ${["sk", "ant", "abcdefghijklmnopqrstuvwxyz"].join("-")} for it.\n`],
+  ])("does not keep a file with a sign-in filled in: %s", async (name, text) => {
     await madeFiles();
     write(`work/${name}`, text);
     await uninstall();
@@ -230,7 +249,11 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     ["token-usage.csv", "day,tokens\n"],
     ["auth.py", "password = getpass.getpass()\n"],
     ["config.json", JSON.stringify({ api_key: "SHOP_API_KEY", token: "", tokens: 1200 })],
-    [".env.example", "API_KEY=your-key-here\n"],
+    [".env.example", "API_KEY=your-key-here\nDB_PASSWORD=\nTOKEN=<token>\n"],
+    ["recipe.md", "Secret: garlic\nPassword: required\n"],
+    ["sklearn.md", "https://example.com/sk-learn-tutorial-for-beginners\n"],
+    ["form.html", "<input type=\"password\" name=\"password\">\n"],
+    ["deploy.sh", "export API_KEY=$1\n"],
     ["tokens/colors.json", "{}"],
     ["cookies-sales.xlsx", "x"],
     ["secretary-tasks.csv", "x"],
@@ -285,13 +308,48 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     expect(fs.readFileSync(theirs, "utf-8")).toBe("not the role's");
   });
 
-  it.each(["link", "rename"] as const)("fails and removes nothing when the move breaks half-way (%s): no half folder is left, and asked again it works", async (step) => {
+  it("never keeps a hard link to a file outside the role's folder, which stays; one inside is kept as a file of its own", async () => {
+    await madeFiles();
+    fs.writeFileSync(path.join(root, "outside.txt"), "not the role's");
+    fs.linkSync(path.join(root, "outside.txt"), path.join(home(), "outside.txt"));
+    fs.linkSync(path.join(home(), "ledger.csv"), path.join(home(), "ledger-too.csv"));
+    write("work/.env", "placeholder");
+    fs.linkSync(path.join(home(), "work", ".env"), path.join(home(), "harmless.txt"));
+    await uninstall();
+    expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger-too.csv", "ledger.csv", "notes/receipts.md"]);
+    expect(fs.readFileSync(path.join(root, "outside.txt"), "utf-8")).toBe("not the role's");
+    expect(fs.statSync(path.join(kept(), NAME(), "ledger.csv")).nlink).toBe(1);
+  });
+
+  it("clears away only the hidden folder it made: one of the owner's beside it stays, also when the copy fails", async () => {
+    await madeFiles();
+    const theirs = [`.${ROLE.id}.partial`, `.${ROLE.id}.partial-theirs`].map((dir) => path.join(kept(), dir, "owner.txt"));
+    for (const file of theirs) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, "the owner's");
+    }
+    const copy = vi.spyOn(fs.promises, "copyFile").mockRejectedValue(failing("EIO"));
+    await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesNotKeptError" });
+    copy.mockRestore();
+    expect(fs.readdirSync(kept())).toHaveLength(2);
+    // Cut off: what it had half-made is noted, and goes when it is asked again.
+    const rename = vi.spyOn(fs.promises, "rename").mockRejectedValue(failing("EIO"));
+    const rm = vi.spyOn(fs.promises, "rm").mockRejectedValue(failing("EIO"));
+    await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesNotKeptError" });
+    rename.mockRestore();
+    rm.mockRestore();
+    expect(await uninstall()).toBe(answered(NAME()));
+    for (const file of theirs) expect(fs.readFileSync(file, "utf-8")).toBe("the owner's");
+    expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv", "notes/receipts.md"]);
+  });
+
+  it.each(["copyFile", "rename"] as const)("fails and removes nothing when the move breaks half-way (%s): no half folder is left, and asked again it works", async (step) => {
     await madeFiles();
     const before = filesIn(home());
     const real = fs.promises[step].bind(fs.promises) as (a: fs.PathLike, b: fs.PathLike) => Promise<void>;
     let broke = false;
-    const spy = vi.spyOn(fs.promises, step).mockImplementation(async (from, to) => {
-      const theirs = step === "link" ? String(from).endsWith("receipts.md") : String(to).startsWith(kept());
+    const spy = vi.spyOn(fs.promises, step as "rename").mockImplementation(async (from: fs.PathLike, to: fs.PathLike) => {
+      const theirs = step === "copyFile" ? String(from).endsWith("receipts.md") : String(to).startsWith(kept());
       if (theirs) {
         broke = true;
         throw failing("EIO");
@@ -309,9 +367,8 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv", "notes/receipts.md"]);
   });
 
-  it("copies across file systems, and removes nothing when a copy did not arrive whole", async () => {
+  it("removes nothing when a copy did not arrive whole", async () => {
     await madeFiles();
-    vi.spyOn(fs.promises, "link").mockRejectedValue(failing("EXDEV"));
     const copy = vi.spyOn(fs.promises, "copyFile").mockImplementation(async (_from, to) => fs.writeFileSync(to as string, "half"));
     await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesNotKeptError" });
     expect(fs.readFileSync(path.join(home(), "notes/receipts.md"), "utf-8")).toBe("two receipts\n");
@@ -326,7 +383,8 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     const realRm = fs.promises.rm.bind(fs.promises);
     const rm = vi.spyOn(fs.promises, "rm").mockImplementation(async (target, options) => {
       const own = String(target);
-      if (own === home() || own.startsWith(`${home()}${path.sep}`)) {
+      // Not the marker's own temporary file.
+      if (!own.includes(".tmp-") && (own === home() || own.startsWith(`${home()}${path.sep}`))) {
         // Some of the role's files are gone when it is cut.
         fs.rmSync(path.join(home(), "ledger.csv"), { force: true });
         throw failing("EBUSY");
@@ -368,6 +426,64 @@ it("OpenClaw: a file the role made while it was withdrawn is kept too", async ()
   box.onWithdraw = () => fs.writeFileSync(path.join(workspace, "late.csv"), "y");
   const answer = await uninstallRoleFromOpenclaw(ROLE.id);
   expect(filesIn(path.join(root, "home", answer!))).toEqual(["late.csv", "ledger.csv"]);
+  expect(fs.readdirSync(kept())).toEqual([NAME()]);
+});
+
+it.each(["entries", "list"] as const)("OpenClaw: when a file made while the role was withdrawn cannot be kept, the role is back in the roster (%s), and asked again there is one folder", async (shape) => {
+  await installRoleOnOpenclaw(ROLE, NEEDS, []);
+  if (shape === "list") {
+    box.config = { agents: { list: Object.entries(box.config.agents.entries).map(([id, entry]) => ({ id, ...(entry as object) })) } } as never;
+  }
+  const workspace = path.join(box.openclaw, "roles", ROLE.id);
+  fs.writeFileSync(path.join(workspace, "ledger.csv"), "x");
+  const before = structuredClone(box.config);
+  box.onWithdraw = () => {
+    fs.writeFileSync(path.join(workspace, "late.csv"), "y");
+    fs.appendFileSync(path.join(workspace, "ledger.csv"), " and more");
+  };
+  const copyFile = fs.promises.copyFile.bind(fs.promises) as (from: fs.PathLike, to: fs.PathLike, mode?: number) => Promise<void>;
+  const copy = vi.spyOn(fs.promises, "copyFile").mockImplementation(async (from: fs.PathLike, to: fs.PathLike, mode?: number) => {
+    if (String(from).endsWith("late.csv")) throw failing("EIO");
+    return copyFile(from, to, mode);
+  });
+  await expect(uninstallRoleFromOpenclaw(ROLE.id)).rejects.toMatchObject({ name: "RoleFilesNotKeptError" });
+  expect(box.config).toEqual(before);
+  expect(fs.readFileSync(path.join(workspace, "late.csv"), "utf-8")).toBe("y");
+  copy.mockRestore();
+  box.onWithdraw = () => {};
+  await uninstallRoleFromOpenclaw(ROLE.id);
+  expect(fs.readdirSync(kept())).toEqual([NAME()]);
+  expect(filesIn(path.join(kept(), NAME()))).toEqual(["late.csv", "ledger (2).csv", "ledger.csv"]);
+  expect(fs.readFileSync(path.join(kept(), NAME(), "ledger (2).csv"), "utf-8")).toBe("x and more");
+  expect(fs.existsSync(workspace)).toBe(false);
+});
+
+it("OpenClaw: the role is put back through the gateway that took it out, its own IDENTITY.md kept", async () => {
+  await installRoleOnOpenclaw(ROLE, NEEDS, []);
+  const workspace = path.join(box.openclaw, "roles", ROLE.id);
+  const identity = fs.readFileSync(path.join(workspace, "IDENTITY.md"), "utf-8");
+  fs.writeFileSync(path.join(workspace, "ledger.csv"), "x");
+  const before = structuredClone(box.config);
+  const asked: string[] = [];
+  box.gateway = (method, params) => {
+    asked.push(method);
+    if (method === "agents.delete") {
+      delete box.config.agents.entries[String(params.agentId)];
+      fs.writeFileSync(path.join(workspace, "late.csv"), "y");
+    } else {
+      box.config.agents.entries[String(params.agentId)] = { workspace: params.workspace };
+      fs.writeFileSync(path.join(workspace, "IDENTITY.md"), "the core's");
+    }
+  };
+  const copyFile = fs.promises.copyFile.bind(fs.promises) as (from: fs.PathLike, to: fs.PathLike, mode?: number) => Promise<void>;
+  vi.spyOn(fs.promises, "copyFile").mockImplementation(async (from: fs.PathLike, to: fs.PathLike, mode?: number) => {
+    if (String(from).endsWith("late.csv")) throw failing("EIO");
+    return copyFile(from, to, mode);
+  });
+  await expect(uninstallRoleFromOpenclaw(ROLE.id)).rejects.toMatchObject({ name: "RoleFilesNotKeptError" });
+  expect(asked).toEqual(["agents.delete", "agents.create"]);
+  expect(box.config).toEqual(before);
+  expect(fs.readFileSync(path.join(workspace, "IDENTITY.md"), "utf-8")).toBe(identity);
 });
 
 it.each(["skills", "plugins"])("Hermes: a %s folder that is a link is unlinked; the links in what it points at stay, on an Update too", async (name) => {

@@ -491,13 +491,43 @@ async function deleteAgentThroughGateway(agentId: string): Promise<boolean | "re
 }
 
 /**
+ * Put a role's agent that was just taken out of the roster back as `config`, the
+ * one read before that, has it: through the gateway, which refuses a plain write
+ * of an id it deleted, and with the IDENTITY.md the core then writes over put
+ * back. Never throws: the failure that led here is the one to report.
+ */
+async function putBackInRoster(config: unknown, agentId: string, workspace: string): Promise<void> {
+  try {
+    const { readConfigStrict, runOpenclawConfigSetBatch } = await import("@/lib/openclaw-config");
+    const agents = (config as { agents: { list?: unknown; entries?: Json } }).agents;
+    const isIts = (item: unknown) => isRecord(item) && String(item.id ?? "").toLowerCase() === agentId;
+    const listed = Array.isArray(agents.list) ? agents.list.find(isIts) : undefined;
+    const key = Object.keys(agents.entries ?? {}).find((k) => k.toLowerCase() === agentId) ?? agentId;
+    const entry = listed ?? agents.entries?.[key];
+    const identity = path.join(workspace, "IDENTITY.md");
+    const theirs = await fsp.readFile(identity).catch(() => null);
+    const created = await createAgentThroughGateway(agentId, isRecord(entry) && typeof entry.name === "string" ? entry.name : agentId, workspace);
+    if (created && theirs) await fsp.writeFile(identity, theirs, { mode: 0o600 });
+    // Applied by the restart the next install or uninstall begins with.
+    if (created === "restart-required") await set(RESTART_PENDING_KEY, true);
+    const now: unknown = await readConfigStrict();
+    const list = isRecord(now) && isRecord(now.agents) && Array.isArray(now.agents.list) ? now.agents.list : [];
+    const write = listed ? { path: "agents.list", value: [...list.filter((item) => !isIts(item)), listed] } : { path: entryPath(key), value: entry };
+    await runOpenclawConfigSetBatch([[write.path, JSON.stringify(write.value), "--json"]]);
+    console.log(`[agent-roles] put ${agentId} back into the roster: its files could not be kept`);
+  } catch (err) {
+    console.error(`[agent-roles] could not put ${agentId} back into the roster:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/**
  * Remove a role's agent from OpenClaw: through the gateway (a config edit
  * when it cannot be asked), then its workspace and agent directory. Throws
  * when the roster could not be changed; nothing else is touched. Answers the
  * folder the files made in the workspace were put in, when there were any:
  * before the roster is changed, so a failure leaves the role as it was. Looked
- * at once more when nothing writes there any more: a file made or changed since
- * gets a folder with everything; otherwise it is the same one.
+ * at once more when nothing writes there any more, for a file made or changed
+ * since; when that one cannot be kept, the role is put back into the roster.
  */
 export async function uninstallRoleFromOpenclaw(id: string): Promise<string | undefined> {
   const safe = safeRoleId(id);
@@ -516,6 +546,7 @@ export async function uninstallRoleFromOpenclaw(id: string): Promise<string | un
       installed: files,
       // The core's own state in a workspace.
       skip: (rel) => rel === ".openclaw" || rel === "openclaw-workspace-state.json",
+      alsoRemoved: [path.join(OPENCLAW_HOME, "agents", agentId)],
       kept,
       note: (folder) => writeFile0600(seedRecordFile(OPENCLAW_HOME, safe), JSON.stringify({ files, kept: folder })),
     });
@@ -533,7 +564,10 @@ export async function uninstallRoleFromOpenclaw(id: string): Promise<string | un
   // A withdrawal the running gateway has not applied is not live yet: the role's
   // files stay until a restart that came back says it is.
   if ((await get(RESTART_PENDING_KEY)) === true && !(await restartForSavedRoster(agentId))) throw new RoleNotLiveError(agentId);
-  const kept = await keep();
+  const kept = await keep().catch(async (err: unknown) => {
+    if (listed) await putBackInRoster(config, agentId, roleWorkspaceDir(OPENCLAW_HOME, safe));
+    throw err;
+  });
   await fsp.rm(roleWorkspaceDir(OPENCLAW_HOME, safe), { recursive: true, force: true });
   await fsp.rm(path.join(OPENCLAW_HOME, "agents", agentId), { recursive: true, force: true });
   // Last: what an uninstall asked again after a cut goes by.
