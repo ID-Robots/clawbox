@@ -71,6 +71,8 @@ interface Toast {
   message: string;
   /** Where clicking the body goes, or null for a notice that only says something. */
   action: NotifyAction | null;
+  /** The box's cloud budget notice: acknowledged once this very toast was seen. */
+  budget: boolean;
 }
 
 /** Whether a toast raised now would be seen: not in a hidden tab, under the screensaver, or under an app or video in fullscreen. */
@@ -79,11 +81,12 @@ function toastsInSight(): boolean {
   return document.visibilityState !== "hidden" && !screensaverOnScreen() && (!full || full === document.documentElement);
 }
 
-/** Whether `el` is on the screen from top to bottom: not past its edge, and with nothing over it. */
+/** Whether all of `el` is on the screen: not past its edge, and with nothing over it (looked for at nine points, inside its rounded corners). */
 function onScreen(el: Element | null | undefined): boolean {
   if (!el) return false;
   const box = el.getBoundingClientRect();
-  return [box.top + 2, box.bottom - 2].every((y) => el.contains(document.elementFromPoint(box.left + box.width / 2, y)));
+  return [box.top + 2, box.top + box.height / 2, box.bottom - 2].every((y) =>
+    [box.left + 16, box.left + box.width / 2, box.right - 16].every((x) => el.contains(document.elementFromPoint(x, y))));
 }
 
 /** Take the owner where the notice points. */
@@ -122,13 +125,13 @@ function ToastHost({ onArrive, budgetNotice = false }: { onArrive?: () => void; 
     let seq = 0;
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ message?: unknown; action?: unknown }>).detail;
+      const detail = (event as CustomEvent<{ message?: unknown; action?: unknown; budget?: unknown }>).detail;
       const message = typeof detail?.message === "string" ? detail.message.trim() : "";
       if (!message) return;
       const action = parseNotifyAction(detail?.action);
       seq += 1;
       const id = seq;
-      setToasts((prev) => [...prev.slice(-(MAX_TOASTS - 1)), { id, message: message.slice(0, MAX_CHARS), action }]);
+      setToasts((prev) => [...prev.slice(-(MAX_TOASTS - 1)), { id, message: message.slice(0, MAX_CHARS), action, budget: detail?.budget === true }]);
       const timer = setTimeout(() => {
         timers.delete(timer);
         setToasts((prev) => prev.filter((toast) => toast.id !== id));
@@ -159,11 +162,12 @@ function ToastHost({ onArrive, budgetNotice = false }: { onArrive?: () => void; 
         // The page may have gone away, or been hidden or covered, while the box
         // answered: the notice stays pending and a later tick shows it.
         if (stopped || !toastsInSight()) return;
-        window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message: notice.message } }));
-        // Drawn below the cards that fill the column, or under a dialog, it was
-        // not seen: it stays pending and a later tick shows it again.
+        window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message: notice.message, budget: true } }));
+        // Drawn below the cards that fill the column, under a dialog, or pushed out
+        // by later toasts, it was not seen: it stays pending and a later tick
+        // shows it again.
         await new Promise((resolve) => setTimeout(resolve, BUDGET_NOTICE_DRAWN_MS));
-        if (stopped || !toastsInSight() || !onScreen(listRef.current?.lastElementChild)) return;
+        if (stopped || !toastsInSight() || !onScreen(Array.from(listRef.current?.querySelectorAll("[data-budget-notice]") ?? []).at(-1))) return;
         // Shown: only now may the box count it so. A refused or lost
         // acknowledgement leaves it pending, and it is shown again.
         await fetch(BUDGET_NOTICE_URL, {
@@ -226,6 +230,7 @@ function ToastHost({ onArrive, budgetNotice = false }: { onArrive?: () => void; 
         return (
           <div
             key={toast.id}
+            data-budget-notice={toast.budget || undefined}
             role="status"
             aria-live="polite"
             className="pointer-events-auto flex items-start rounded-xl bg-[var(--bg-elevated)] border border-white/10 shadow-2xl animate-in slide-in-from-top-2 fade-in duration-300"

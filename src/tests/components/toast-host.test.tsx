@@ -266,7 +266,7 @@ describe("ToastHost's cloud budget notice", () => {
   let answer: { status: number; notice: unknown };
   let fetchMock: ReturnType<typeof vi.fn>;
   /** What the browser finds where the newest toast was drawn: the toast, or whatever is there instead (null: past the screen's edge). */
-  let atToast: () => Element | null;
+  let atToast: (x: number, y: number) => Element | null;
   const posts = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
 
   beforeEach(() => {
@@ -277,7 +277,7 @@ describe("ToastHost's cloud budget notice", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     atToast = () => screen.queryByTestId("toast-host")?.lastElementChild ?? null;
-    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => atToast() });
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: (x: number, y: number) => atToast(x, y) });
   });
   afterEach(() => {
     delete (document as { elementFromPoint?: unknown }).elementFromPoint;
@@ -381,13 +381,69 @@ describe("ToastHost's cloud budget notice", () => {
     const toast = atToast;
     atToast = instead;
     render(<ToastHost budgetNotice />);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    // Drawn when `act` ends, looked for half a second after it was raised.
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     expect(screen.getByText(NOTICE.message)).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
     expect(posts()).toHaveLength(0);
     // The cards or the dialog are gone: the next ask shows it and acknowledges it.
     atToast = toast;
-    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(59_100); });
     expect(screen.getByText(NOTICE.message)).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("is not acknowledged while something covers only the middle of it", async () => {
+    vi.useFakeTimers();
+    const drawn = vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(1100, 16, 320, 160));
+    const toast = atToast;
+    // A dialog over the middle: the toast's top and bottom are still to be seen.
+    atToast = (x, y) => (y > 60 && y < 130 ? document.body : toast(x, y));
+    try {
+      render(<ToastHost budgetNotice />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(screen.getByText(NOTICE.message)).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(posts()).toHaveLength(0);
+      atToast = toast;
+      await act(async () => { await vi.advanceTimersByTimeAsync(59_100); });
+      expect(screen.getByText(NOTICE.message)).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      expect(posts()).toHaveLength(1);
+    } finally {
+      drawn.mockRestore();
+    }
+  });
+
+  it.each([
+    ["one that is on the screen while the notice is not", 1, true],
+    ["four that pushed it out", 4, false],
+  ])("is not acknowledged for a later toast: %s", async (_what, later, stillThere) => {
+    vi.useFakeTimers();
+    render(<ToastHost budgetNotice />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(screen.getByText(NOTICE.message)).toBeInTheDocument();
+    // `atToast` finds the newest toast, which is now another one.
+    act(() => { for (let i = 0; i < later; i++) window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message: `Another ${i}` } })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(screen.queryByText(NOTICE.message) !== null).toBe(stillThere);
+    expect(posts()).toHaveLength(0);
+    // The others are gone: the next ask shows it (drawn when `act` ends) and acknowledges it.
+    await act(async () => { await vi.advanceTimersByTimeAsync(59_100); });
+    expect(screen.getByText(NOTICE.message)).toBeInTheDocument();
+    expect(screen.queryByText("Another 0")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("is acknowledged when it is seen, a later toast below it or not", async () => {
+    vi.useFakeTimers();
+    atToast = () => screen.queryByText(NOTICE.message);
+    render(<ToastHost budgetNotice />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    act(() => { window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message: "Another" } })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
     expect(posts()).toHaveLength(1);
   });
 

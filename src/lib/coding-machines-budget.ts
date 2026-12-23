@@ -342,6 +342,34 @@ const NOTICE_RETRY_MS = 30 * 60_000;
 const noticeState = processStore<{ retry: { month: string; at: number } | null }>(`coding-machines-notice:${LEDGER_PATH}`, () => ({ retry: null }));
 
 /**
+ * The notice to tell for `status`: the held one while nobody has seen it, written
+ * again when its level is no longer the budget's (the cap came, or corrected
+ * prices took it back), or a new one. Null when there is nothing to tell, or it
+ * was shown already.
+ */
+async function noticeFor(status: Awaited<ReturnType<typeof cloudBudgetStatus>>): Promise<CloudBudgetNotice | null> {
+  if (status.level === "ok" || status.unreadable) return null;
+  // A cap of EUR 0 with nothing spent is the owner's off switch for EC2, not a
+  // spent budget: no notice, and none written — one raised later still warns
+  // at 80%.
+  if (status.capEur === 0 && status.spentEur === 0) return null;
+  const { buildCloudBudgetNotice } = await import("@/lib/coding-agent-notify");
+  // Read and kept in one synchronous step: two callers at once write one notice.
+  // The cap may have changed since the status was read: the next sweep tells of the new one.
+  const cap = configGetSync(CLOUD_BUDGET_CAP_KEY).value;
+  if (cents(isCap(cap) ? cap : DEFAULT_CLOUD_CAP_EUR) !== status.capEur) return null;
+  const held = noticeFrom(configGetSync(CLOUD_BUDGET_NOTICE_KEY).value);
+  // A newer month's notice is held: this one tells nothing.
+  if (held && held.month > status.month) return null;
+  const current = held && held.month === status.month && held.capEur === status.capEur ? held : null;
+  if (current?.shown) return null;
+  if (current && current.level === status.level) return current;
+  const notice: CloudBudgetNotice = { month: status.month, level: status.level, capEur: status.capEur, message: buildCloudBudgetNotice(status), shown: false };
+  await configSwap(CLOUD_BUDGET_NOTICE_KEY, notice);
+  return notice;
+}
+
+/**
  * Tell the owner, once a month, that the cloud budget passed 80% (or the cap).
  * The notice is written down first (`CLOUD_BUDGET_NOTICE_KEY`) and stays
  * pending: only Telegram's confirmation here, or the desktop's acknowledgement
@@ -352,33 +380,8 @@ const noticeState = processStore<{ retry: { month: string; at: number } | null }
  */
 export async function announceCloudBudgetIfDue(now: number = Date.now()): Promise<boolean> {
   const status = await cloudBudgetStatus(now);
-  if (status.level === "ok" || status.unreadable) return false;
-  // A cap of EUR 0 with nothing spent is the owner's off switch for EC2, not a
-  // spent budget: no notice, and none written — one raised later still warns
-  // at 80%.
-  if (status.capEur === 0 && status.spentEur === 0) return false;
-  let notice: CloudBudgetNotice;
-  try {
-    const { buildCloudBudgetNotice } = await import("@/lib/coding-agent-notify");
-    // Read and kept in one synchronous step: two callers at once write one notice.
-    // The cap may have changed since the status was read: the next sweep tells of the new one.
-    const cap = configGetSync(CLOUD_BUDGET_CAP_KEY).value;
-    if (cents(isCap(cap) ? cap : DEFAULT_CLOUD_CAP_EUR) !== status.capEur) return false;
-    const held = noticeFrom(configGetSync(CLOUD_BUDGET_NOTICE_KEY).value);
-    // A newer month's notice is held: this one tells nothing.
-    if (held && held.month > status.month) return false;
-    const current = held && held.month === status.month && held.capEur === status.capEur ? held : null;
-    if (current?.shown) return false;
-    if (current && current.level === status.level) {
-      notice = current;
-    } else {
-      // New, or still unshown when the level changed: the cap came, or corrected prices took it back.
-      notice = { month: status.month, level: status.level, capEur: status.capEur, message: buildCloudBudgetNotice(status), shown: false };
-      await configSwap(CLOUD_BUDGET_NOTICE_KEY, notice);
-    }
-  } catch {
-    return false;
-  }
+  const notice = await noticeFor(status).catch(() => null);
+  if (!notice) return false;
   const retry = noticeState.retry;
   if (retry && retry.month === status.month && now < retry.at) return false;
   // Claimed before the send, in the same synchronous step as the check above.
@@ -412,15 +415,16 @@ async function markNoticeShown(month: string, level: CloudBudgetNotice["level"],
 
 /**
  * The notice no Telegram message and no desktop has shown yet, for this month
- * and this cap — what the owner's desktop shows the next time it is open. Not
- * one that says more than is true by now: the prices may have been corrected.
+ * and this cap — what the owner's desktop shows the next time it is open. It
+ * says what is true by now: the cap may have been reached, or the prices
+ * corrected, since the last sweep.
  */
 export async function pendingCloudBudgetNotice(now: number = Date.now()): Promise<Pick<CloudBudgetNotice, "month" | "level" | "capEur" | "message"> | null> {
   const held = noticeFrom(await configGet(CLOUD_BUDGET_NOTICE_KEY));
   if (!held || held.shown || held.month !== cloudMonthOf(now).month) return null;
   const status = await cloudBudgetStatus(now);
-  if (held.capEur !== status.capEur || (status.level !== "capped" && status.level !== held.level)) return null;
-  return { month: held.month, level: held.level, capEur: held.capEur, message: held.message };
+  const notice = held.capEur === status.capEur ? await noticeFor(status) : null;
+  return notice && { month: notice.month, level: notice.level, capEur: notice.capEur, message: notice.message };
 }
 
 /**

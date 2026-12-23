@@ -393,17 +393,29 @@ describe("the 80% notice", () => {
       notify.announceCloudBudget.mockResolvedValue(false);
       await lib.announceCloudBudgetIfDue(DEC10);
       expect(await lib.pendingCloudBudgetNotice(DEC10)).toMatchObject({ level: "capped" });
-      // EUR 180 of 200 at the corrected price: machines start again, so the desktop is not told otherwise.
+      // EUR 180 of 200 at the corrected price: machines start again, so the desktop is told that, no sweep needed.
       await lib.setCloudBudgetConfig({ prices: { instanceHourEur: { "t3.large": 9 }, ebsGbMonthEur: 0 } });
-      expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
-      // The next sweep writes the 80% one, and Telegram's words are the ones it is marked shown by.
-      expect(await lib.announceCloudBudgetIfDue(DEC10 + 60_000)).toBe(false);
       expect(await lib.pendingCloudBudgetNotice(DEC10)).toEqual({ month: "2026-12", level: "warn", capEur: 200, message: "warn 2026-12 180" });
-      // Under 80% there is nothing to tell at all; past the cap again, the 80% one is still true.
+      expect(await lib.acknowledgeCloudBudgetNotice("2026-12", "capped", 200)).toBe(false);
+      // Under 80% there is nothing to tell at all; past the cap again, it is the cap's.
       await lib.setCloudBudgetConfig({ prices: { instanceHourEur: { "t3.large": 5 }, ebsGbMonthEur: 0 } });
       expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
       await lib.setCloudBudgetConfig({ prices: { instanceHourEur: { "t3.large": 10 }, ebsGbMonthEur: 0 } });
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toMatchObject({ level: "capped" });
+    });
+
+    it("is handed out with the cap's words when the cap was reached since the last sweep", async () => {
+      await pastEighty();
+      notify.announceCloudBudget.mockResolvedValue(false);
+      await lib.announceCloudBudgetIfDue(DEC10);
       expect(await lib.pendingCloudBudgetNotice(DEC10)).toMatchObject({ level: "warn" });
+      await spend(3, "2026-12-05T00:00:00Z");
+      // No sweep in between: the desktop must not be given, and finish, the 80% words now.
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toEqual({ month: "2026-12", level: "capped", capEur: 200, message: "capped 2026-12 200" });
+      expect(await lib.acknowledgeCloudBudgetNotice("2026-12", "warn", 200)).toBe(false);
+      expect(await lib.acknowledgeCloudBudgetNotice("2026-12", "capped", 200)).toBe(true);
+      expect(await lib.announceCloudBudgetIfDue(DEC10 + 60_000)).toBe(false);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
     });
 
     it("is not marked shown by a Telegram message that told another cap", async () => {
