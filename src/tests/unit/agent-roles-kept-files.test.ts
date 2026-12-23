@@ -660,7 +660,7 @@ it("Hermes: keeps the role's memory, its jobs' output, its pictures and its own 
   };
   const theirs = [
     // Its folder is where the role works, so names like Hermes' own are the role's unless they are exactly that.
-    "google_ads.csv", "gateway-notes.md", "expenses.log", "backups/books.csv", "tools/convert.py", "webapp/index.html",
+    "google_ads.csv", "gateway-notes.md", "expenses.log", "backups/books.csv", "tools/convert.py",
     "desktop/plan.md", "yarn.lock", "work/Cargo.lock", "work/package-lock.json",
     "memories/MEMORY.md", "memories/USER.md", "cron/output/job1/2026-12-23.md", "cache/images/chart.png", "skills/my-skill/SKILL.md", "skills/office/edited/SKILL.md", "workspace/plan.md", "home/draft.txt",
   ];
@@ -671,7 +671,7 @@ it("Hermes: keeps the role's memory, its jobs' output, its pictures and its own 
     "auth.lock", "config.yaml.lock", "cache/images/index.json.lock", "work/.sync.lock", "work/serve.pid", "hook_outputs/s1/0123456789abcdef0123456789abcdef.txt", "shared-state.db", "gateway.parked", "gateway-connection-tokens.json", "google_chat_user_token.json",
     "memories/MEMORY.md.lock", "skills/.usage.json", "skills/office/DESCRIPTION.md", "home/.gitconfig", ".hermes_history", "models_dev_cache.json",
   ]) write(rel);
-  write("mcp-tokens/docs.json", JSON.stringify({ access_token: "placeholder" }));
+  write("mcp-tokens/docs.json", JSON.stringify({ access_token: "placeholder", token_type: "Bearer" }));
   write("platforms/pairing/telegram-approved.json", JSON.stringify({ 1: { user_name: "a", approved_at: 1 } }));
   // Shipped by Hermes and unchanged (tools/skills_sync.py dir_hash: md5 over each path and its bytes), and one that was changed since.
   write("skills/office/notion/SKILL.md", "shipped");
@@ -711,7 +711,7 @@ const HERMES_WRITES = [
   "photon/sidecar/index.mjs", "photon/sidecar/README.md", "plugin-data/cua/state.db", "telemetry/shared_metrics/metrics.sqlite3", "sandboxes/docker/t1/home/.bash_history",
   "home/.config/gh/hosts.yml", "backups/pre-update-2026-12-23.zip", "backups/config/config.yaml.good.20261223-101500", "webapp/native-sign-in-tokens.json",
   "cache/model_catalog.json", "cache/audio/tts_20261223_101500_123456.mp3", "cache/documents/doc_0123456789ab_offer.csv", "cache/web/example.com-2dce0a4c50.md", "cache/exec/stdout-0123456789ab.txt",
-  "cache/delegation/live/d1/task-0.log", "cache/spillover/call_1.txt", "cache/scratch/hermes_kernel_z8f3bvb6/tools.py", "cache/scratch/hermes-cwd-2792f9a840ad.txt", "cache/browser/chromium/0123456789abcdef-1/Default/Cookies", "cache/scratch/tmpab12cd34.csv", "cache/uv/archive-v0/0Tz3kQ9bXv1sLm8PqWe2R/pkg/METADATA",
+  "cache/delegation/live/d1/task-0.log", "cache/spillover/call_1.txt", "cache/spillover/budget_0.txt", "cache/spillover/tool_result.txt", "cache/spillover/call_8f3a1b2c_part1.txt", "cache/spillover/functions.terminal_0_0a1b2c3d4e5f.txt", "state/gateway.loop-tick.4242.sock", "cache/scratch/hermes_kernel_z8f3bvb6/tools.py", "cache/scratch/hermes-cwd-2792f9a840ad.txt", "cache/browser/chromium/0123456789abcdef-1/Default/Cookies", "cache/scratch/tmpab12cd34.csv", "cache/uv/archive-v0/0Tz3kQ9bXv1sLm8PqWe2R/pkg/METADATA",
   "cache/scratch/hermes-dm-a1.txt", "cache/default-plugins.placed-photon", "cache/left-core-honcho.failed", "cache/vision/temp_image_01234567-89ab-cdef-0123-456789abcdef.img", "cache/video/temp_video_01234567-89ab-cdef-0123-456789abcdef.mp4", "cron/.jobs_ab12cd34.tmp",
   "audio_cache/audio_0123456789ab.ogg", "auth/google_oauth.json", "sessions/20261223_101500_0a1b2c.jsonl", "sessions/cron_1e4997bbfba1_20261223_101500.jsonl", "sessions/sessions.json",
   "state-snapshots/20261223-101500-x/state.db", "vault/vault.json.enc", "vault/vault.key",
@@ -722,14 +722,16 @@ const HERMES_WRITES = [
 ];
 /** Its records in folders where the name is a server's, an account's or a chat's: told by their keys. */
 const HERMES_RECORDS = {
-  "mcp-tokens/docs.json": { access_token: "placeholder" }, "mcp-tokens/docs.client.json": { client_id: "a" }, "mcp-tokens/docs.meta.json": { issuer: "https://example.com" },
-  "pairing/telegram-approved.json": { 1: { user_name: "a", approved_at: 1 } }, "platforms/pairing/telegram-pending.json": {}, "weixin/accounts/a.json": { token: "placeholder" },
-  "google_chat_user_tokens/me.json": { refresh_token: "placeholder" }, "google_chat_user_oauth_pending/me.json": { state: "a" }, "a2a_conversations/c1.jsonl": { ts: 1, role: "user", text: "Hi" },
+  "mcp-tokens/docs.json": { access_token: "placeholder", token_type: "Bearer" }, "mcp-tokens/docs.client.json": { client_id: "a", redirect_uris: [] },
+  "mcp-tokens/docs.meta.json": { issuer: "https://example.com", authorization_endpoint: "https://example.com/a" }, "weixin/accounts/a.json": { token: "placeholder", base_url: "https://example.com" },
+  "pairing/telegram-approved.json": { 1: { user_name: "a", approved_at: 1 } }, "platforms/pairing/telegram-pending.json": {}, "platforms/pairing/slack-pending.json": { 1: { hash: "a", salt: "b", user_id: "1", created_at: 1 } },
+  "google_chat_user_tokens/me.json": { refresh_token: "placeholder", token_uri: "https://example.com" }, "google_chat_user_oauth_pending/me.json": { state: "a", code_verifier: "b", redirect_uri: "https://example.com" },
+  "a2a_conversations/c1.jsonl": { ts: 1, role: "user", text: "Hi", task_id: "" }, "pending/memory/20261223.json": { id: "20261223", subsystem: "memory", origin: "foreground", payload: {} },
 };
 /** Its folders that hold sign-ins, sessions or a browser's profile. */
 const SIGN_INS = [
   "auth", "sessions", "session-exports", "a2a_conversations", "state-snapshots", "mcp-tokens", "vault", "pairing", "platforms", "matrix", "whatsapp", "whatsapp_cloud",
-  "weixin", "proxy", "backend_migration", "desktop-ssh", "google_chat_user_tokens", "google_chat_user_oauth_pending", "bot-desktop", "browser-profile", "browser-profiles", "browser_profiles", "browser_auth", "chrome-debug",
+  "weixin", "proxy", "backend_migration", "desktop-ssh", "google_chat_user_tokens", "google_chat_user_oauth_pending", "bot-desktop", "browser-profile", "browser-profiles", "browser_profiles", "browser_auth", "chrome-debug", "webapp",
 ];
 
 it.each(["pending", "logs", "state", "bin", "vault", "kanban", "whatsapp", "matrix", "proxy", "gateway", "platforms", "runtime", "notes", "desktop", "cache"])(
@@ -767,6 +769,7 @@ it("Hermes: a work file beside Hermes' own in any of its folders is kept or name
     "cache/uv/plan.md", "cache/uv/archive-v0/plan.md", "cache/pet-gen/cat/plan.png", "cache/connectors/shop.json", "checkpoints/store/plan.md", "checkpoints/store/objects/1a/plan.md", "lsp/node_modules/finance/plan.md", "lsp/bin/report", "photon/sidecar/plan.md", "plugin-data/shop/orders.json", "telemetry/shared_metrics/q4.csv",
     "moa-traces/plan.jsonl", "spawn-trees/2026/12-23.json", "source-checks/2026.json", "terminal-sessions/tty-notes.md", "node_modules/.notes.md", "gateway-service/start.cmd", "backups/pre-sales.zip.csv", "backups/config/config.yaml.notes",
   );
+  own.push("pending/invoices/20261223.json", "pending/receipts/20250101.json", "pending/memory/20250101.json", "cache/spillover/invoices1.txt", "cache/spillover/call_invoices1.txt", "state/gateway.loop-tick.reports/2026.csv");
   own.push("pending_messages/budget.json", "logs/request_dump_notes.json", "cache/default-plugins-budget.xlsx", "cache/video/intro.mp4", "cache/scratch/hermes-plan.md", "cron/.notes.md", "desktop/interrupted_turns.notes.md");
   named.push("chrome-debug/orders.txt", "browser-profile/chrome/Default/orders.pdf");
   [...named, ...own].forEach((rel) => write(rel, "date,net\n"));
@@ -788,7 +791,15 @@ it("Hermes: nothing among its sign-ins, sessions and browser profiles is ever co
     "bot-desktop/xdg/plan.md", "bot-desktop/xdg/.local-share/Trash/files/plan.xml", "sessions/q4-invoices.json", "sessions/notes.jsonl", "sessions/saved/hermes_conversation_plan.json", "mcp-tokens/invoices.json", "pairing/invoices.json",
     "platforms/pairing/invoices-pending.json", "a2a_conversations/plan.jsonl", "weixin/accounts/plan.json", "google_chat_user_tokens/plan.json", "whatsapp/session/session-plan.json", "state-snapshots/20261223-101500-x/invoices.csv", "backend_migration/legacy-plan.md",
   );
+  files.push("webapp/billing.csv", "webapp/index.html", "browser-profile/chrome/Default/Quarterly Report", "chrome-debug/Default/Finance/2026/Invoices", "chrome-debug/Default/Cache/Invoices");
   files.forEach((rel) => write(rel, "A plan.\n"));
+  // An order with a key a sign-in has too, and a workbook with no ending.
+  const others = { "mcp-tokens/orders.json": '{"order": 1, "client_id": "a"}', "google_chat_user_oauth_pending/orders.json": '{"order": 1, "state": "paid"}', "chrome-debug/Default/Budget": "PK\x03\x04\0\0" };
+  Object.entries(others).forEach(([rel, text]) => write(rel, text));
+  files.push(...Object.keys(others));
+  // Chrome's own under a name that is not listed: a store, with no text in it.
+  write("chrome-debug/Default/New Store", "SQLite format 3\0");
+  write("chrome-debug/Default/New Database/Entries", "\0\x01");
   // One of them under a second name elsewhere, and a session of Hermes'.
   fs.linkSync(path.join(profile, "vault", "passwords.csv"), path.join(profile, "copy.csv"));
   write("whatsapp/session/session-1.json", "{}");

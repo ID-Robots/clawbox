@@ -267,7 +267,7 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
     /^(curator\/\d{8}-\d{6}(-\d+)?\/(run\.json|REPORT\.md)|update_receipts\/(update_\d{8}_\d{6}_\d+_[\w-]+|pm_\d{8}T\d{6}Z-[\w-]+-\d+-[0-9a-f]{32}|latest(-update)?)\.json|process-(output|results)\/proc_[0-9a-f]+\.(log|exit|json))$/,
   ],
   // gateway/lifecycle_ledger.py, shutdown_watchdog.py, scale_to_zero.py, rich_sent_store.py, tui_gateway/host_supervisor.py, plugins/image_gen/xai/storage.py.
-  state: [/^(gateway\.(heartbeat|lifecycle\.json|start-attestation\.json|loop-tick\..+)|dashboard_clients\.heartbeat|dashboard-compute-host\.json|rich_sent_index\.json|(image|video)_gen_xai_storage_notice_seen)$/],
+  state: [/^(gateway\.(heartbeat|lifecycle\.json|start-attestation\.json|loop-tick\.\d+\.sock)|dashboard_clients\.heartbeat|dashboard-compute-host\.json|rich_sent_index\.json|(image|video)_gen_xai_storage_notice_seen)$/],
   // hermes_cli/active_sessions.py, speech/wake_word/listener.py, bots/live_delivery.py, providers/plugin_reload.py.
   runtime: [/^((active_sessions|photon-sidecar)\.json|(active_sessions|wake-word)\.lock|bot_live_delivery\/[0-9a-f]{32,64}\.json|provider-plugins\/(owned|unswept)-[^/]+\/.+)$/],
   // gateway/restart_loop_guard.py, dead_targets.py, plugins/platforms/discord.
@@ -277,7 +277,7 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
   // tui_gateway/turn_marker.py: the turns its dashboard has open, written by every chat.
   desktop: [/^(interrupted_turns\.json|\.interrupted_turns_\w{8}\.tmp)$/],
   // approval/write_approval.py; gateway/shutdown_flush.py; tui_gateway/methods_complete.py and hermes_cli/debug.py.
-  pending: [/^\w+\/[0-9a-f]{8}\.json$/],
+  pending: [/^(memory|skills)\/[0-9a-f]{8}\.json$/],
   pending_messages: [/^(pending-[0-9a-f]{32}\.json(\.bad)?|\.pending-[0-9a-f]{32}_\w{8}\.tmp)$/],
   pastes: [/^(paste_\d+_\d{6}\.txt|pending\.json)$/],
   // agent/hook_output_spill.py; tools/code_execution_tool.py; agent/runtime_session_store.py; agent/moa_trace.py; tui_gateway/server.py; hermes_cli/terminal_breadcrumbs.py.
@@ -325,8 +325,8 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
     // tools/vision_tools*.py, computer_use/tool.py: copies it looks at; gateway/platforms/base.py, tools/tts_tool.py; tools/web_*.py; agent/subagents; tools/results.py; terminal_backends/environment_output.py; approval/floors.py.
     /^(vision\/(temp_image|inline|converted|computer_use)_[0-9a-f-]{32,36}\.\w+|video\/(temp|terminal)_video_[0-9a-f-]{36}(\.\w+)?|audio\/(audio_[0-9a-f]{12}|tts_\d{8}_\d{6}(_\d+)?)\.\w+|documents\/doc_[0-9a-f]{12}_[^/]+|web\/(extract-index\.json|[\w.-]+-([0-9a-f]{10}|[0-9a-f]{16}\.cache)\.md)|exec\/stdout-[0-9a-f]{12}\.txt|computer_use\/elements_[0-9a-f]{32}\.json)$/,
     /^(delegation\/(subagent-summary-\d+-\d{8}_\d{6}_\d+\.txt|live\/[^/]+\/task-\d+\.log)|terminal-output\/out-\d+-\d+-[0-9a-f]+\.log|blocked-scripts\/blocked-\d+-[0-9a-f]{8}\.sh|pruned\/.+_\d{8}T\d{6}Z_.+\.(txt|json))$/,
-    // A result it put aside, by the id a model gives a tool call.
-    /^spillover\/((call|toolu|tooluse|chatcmpl|functions|fc)[_.-](?=[^/]*\d)[\w.-]+|(?=[^/]*\d)[A-Za-z0-9]{9}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})\.(txt|json)$/,
+    // tools/results.py: a result it put aside, by the id of the tool call. Its own stand-ins, and the ids the models' servers give; one it had to change ends in a hash.
+    /^spillover\/(tool_result|budget_\d+|call(_\d+)*|call_(?=[a-z]*\d)[a-z0-9]{8}|call_([0-9a-f]{12,}|[\w-]{20,})|(toolu|tooluse|fc)_[\w-]{16,}|chatcmpl-tool-[0-9a-f]+|function-call-\d+|(?=[a-zA-Z]*\d)[A-Za-z0-9]{32}|(?=\w*\d)(?=\w*[a-z])(?=\w*[A-Z])(?!\w*[a-z]{4})[A-Za-z0-9]{9}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[\w.-]+_[0-9a-f]{12})(_part\d+)?\.txt$/,
     // What a program downloads, by its own layout: the tools' modules, pm/packages.py, pm/paths.py.
     /^(browser\/chromium-records\/(\.holders\.lock|[0-9a-f]{16}-\d+[\w.-]*)|browser-use\/lightpanda\/(http-cache\/.+|[\w-]+\.(json|log))|pet-gen\/[\w-]+\/(draft-\d+|reference[\w-]*)\.\w+|connectors\/[0-9a-f]{16}\/[0-9a-f]{16}\/[\w-]+\.json|project_skill_scans\/[0-9a-f]{16,64}-[\w.-]+\.json|mcp-npx\/[0-9a-f]{16}\/package(-lock)?\.json|plugin_host\/model-providers\/[\w.-]+-[0-9a-f]{12}\.json)$/,
     /^(piper-voices\/[\w-]+\.onnx(\.json)?|whisper\.cpp\/ggml-[\w.-]+\.bin[\w.-]*|wakewords\/sherpa-onnx-kws-[^/]+(\/.+)?|partials\/[0-9a-f]{32,64}[\w.-]*|uv\/(archive-v\d+\/[\w-]{18,24}\/.+|(wheels|simple|sdists|builds|git|interpreter|environments|binaries|flat-index)-v\d+\/.+|CACHEDIR\.TAG|\.gitignore|\.lock)|pnpm\/(store|cache|state)\/(v\d+|dlx|metadata[\w.-]*|pnpm-state\.json)(\/.+)?)$/,
@@ -363,28 +363,56 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
 const SIGN_IN_FOLDERS = new Set([
   "auth", "sessions", "session-exports", "a2a_conversations", "state-snapshots", "mcp-tokens", "vault", "pairing", "platforms", "matrix",
   "whatsapp", "whatsapp_cloud", "weixin", "proxy", "backend_migration", "desktop-ssh", "google_chat_user_tokens", "google_chat_user_oauth_pending",
-  "bot-desktop", "browser-profile", "browser-profiles", "browser_profiles", "browser_auth", "chrome-debug",
+  "bot-desktop", "browser-profile", "browser-profiles", "browser_profiles", "browser_auth", "chrome-debug", "webapp",
 ]);
 /** Is this path in one of {@link SIGN_IN_FOLDERS}, or in a profile the browser tool makes for one use (browser/launcher.py)? */
 const inSignIns = (rel: string) => SIGN_IN_FOLDERS.has(rel.split("/")[0]) || /^cache\/browser(\/|$)/.test(rel);
-/** In these a name is a server's, an account's or a chat's, so any: a record is Hermes' own by the keys the writing module gives it. */
+/** In these a name is a server's, an account's or a chat's, so any: a record is Hermes' own by the keys the writing module always gives it, one of these sets. */
 const HERMES_RECORDS = new Map([
-  ["mcp-tokens", /"(access_token|client_id|redirect_uris|issuer|authorization_endpoint|token_endpoint)"\s*:/],
-  ["pairing", /"(user_id|user_name|approved_at)"\s*:/],
-  ["weixin", /"token"\s*:/],
-  ["google_chat_user_tokens", /"(token|refresh_token)"\s*:/],
-  ["google_chat_user_oauth_pending", /"(state|code_verifier)"\s*:/],
-  ["a2a_conversations", /^\{"ts": ?[\d.]+, ?"role": ?"/],
+  // tools/mcp/auth/storage.py: tokens, client, server.
+  ["mcp-tokens", [["access_token", "token_type"], ["client_id", "redirect_uris"], ["issuer", "authorization_endpoint"]]],
+  // gateway/pairing.py: by user, or by code.
+  ["pairing", [["user_name", "approved_at"], ["hash", "salt", "created_at"]]],
+  ["weixin", [["token", "base_url"]]],
+  // plugins/platforms/google_chat/oauth.py, a2a/protocol.py.
+  ["google_chat_user_tokens", [["refresh_token", "token_uri"]]],
+  ["google_chat_user_oauth_pending", [["state", "code_verifier", "redirect_uri"]]],
+  ["a2a_conversations", [["ts", "role", "text", "task_id"]]],
+  // approval/write_approval.py; only for an id that could be a date.
+  ["pending", [["subsystem", "origin", "payload"]]],
 ]);
+
+/** Is the JSON in `file`, or the first line of it, a record with one of these sets of keys, or a table of such? Nothing in it is nothing to keep. */
+async function isRecordOf(file: string, sets: string[][]): Promise<boolean> {
+  const text = (await fsp.readFile(file, "utf-8")).trim();
+  if (text === "") return true;
+  const has = (value: unknown) => isRecord(value) && sets.some((keys) => keys.every((key) => key in value));
+  for (const json of [text, text.split("\n", 1)[0]]) {
+    try {
+      const value: unknown = JSON.parse(json);
+      return has(value) || (isRecord(value) && Object.values(value).every(has));
+    } catch {
+      // A log has a record in each line.
+    }
+  }
+  return false;
+}
 
 /** Where a browser has its profile (`--user-data-dir`): hermes_cli/browser_connect.py, browser/desktop_profile.py, browser/launcher.py. */
 const CHROME_ROOT_RE = /^(?:(?:browser-profile|browser-profiles|browser_profiles|cache\/browser\/chromium)\/[^/]+|bot-desktop\/browser-profile|chrome-debug)\/(.+)$/;
+/** Its files with no ending at the top of a profile, and of an extension's storage in it. */
+const CHROME_NAMES = String.raw`(Account Web Data|Affiliation Database|BookmarkMergedSurfaceOrdering|Bookmarks|Consent To Send Stats|Cookies|CrashpadMetrics|DIPS|DevToolsActivePort|Extension Cookies|Favicons|First Run|History|LOCK|LOG|Last Browser|Last Version|Local State|Login Data|Login Data For Account|Network Action Predictor|Network Persistent State|Preferences|PreferredApps|QuotaManager|README|Reporting and NEL|SCT Auditing Pending Reports|Safe Browsing Cookies|Secure Preferences|ServerCertificate|SharedStorage|Shortcuts|Top Sites|TransportSecurity|Trust Tokens|Variations|VariationsSafeSeedV2|VariationsSeedV2|Visited Links|Web Data)(-(journal|wal|shm))?(\.(bak|bad|old|tmp))?`;
+/** Its folder of a store: a name of words, or one of these. */
+const CHROME_STORE = String.raw`([A-Z][^/]*|blob_storage|databases|[a-z_]+_db|[a-z]+_crx_cache|optimization_guide_\w+|segmentation_platform)\/([^/]+\/)*`;
+/** Any other name with no ending it may give: its own unless there is text in the file, for its own texts are in {@link CHROME_NAMES}. */
+const CHROME_UNENDED_RE = new RegExp(`^(${CHROME_STORE})?(?=[^/]*[A-Z0-9])[^./]+$`);
 /** What Chrome puts in it, by the layout Chrome 159 left. */
 const CHROME_FILES = [
   // Beside each other: its databases, settings and markers.
-  /^([A-Z][A-Za-z0-9 ]*(-(journal|wal|shm))?(\.(bak|bad|old|tmp))?|(declarative_performance_observer|first_party_sets|heavy_ad_intervention_opt_out)\.db(-(journal|wal|shm))?|[\w-]+\.pma|[0-9a-f-]{36}\.tmp|passkey_enclave_state|trusted_vault\.pb|chrome_shutdown_ms\.txt|Custom Dictionary\.txt(\.backup)?|Google Profile Picture\.png)$/,
+  new RegExp(`^(Storage\\/([^/]+\\/)*)?${CHROME_NAMES}$`),
+  /^((declarative_performance_observer|first_party_sets|heavy_ad_intervention_opt_out)\.db(-(journal|wal|shm))?|[\w-]+\.pma|[0-9a-f-]{36}\.tmp|passkey_enclave_state|trusted_vault\.pb|chrome_shutdown_ms\.txt|Custom Dictionary\.txt(\.backup)?|Google Profile Picture\.png)$/,
   // Its stores: numbered or coded files with no ending, or with one of its own.
-  /^([A-Z][^/]*|blob_storage|databases|[a-z_]+_db|[a-z]+_crx_cache|optimization_guide_\w+|segmentation_platform)\/([^/]+\/)*((?=[^/]*[A-Z0-9])[^./]+|(the-real-|temp-)?index|([a-z]+_)*db(-(journal|wal|shm))?|latest-component-updated-widevine-cdm|\d{6}\.(log|ldb)|LOG\.old|(cache|Databases|declarative_performance_observer)\.db(-(journal|wal|shm))?|[^/]+\.(pb|binarypb|tflite|bdic|hyb|journal|baj|baf|dmp|dat|pma|tmp)|[A-Z]\w+\.(bin|store(\.\w+)?))$/,
+  new RegExp(String.raw`^${CHROME_STORE}(CURRENT|LOCK|LOG|MANIFEST-\d+|data_\d+|f_[0-9a-f]{6}|\d+|[0-9a-f]{8,}(_[0-9a-z]+)?|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|(Session|Tabs)_\d+|(the-real-|temp-)?index|([a-z]+_)*db(-(journal|wal|shm))?|latest-component-updated-widevine-cdm|\d{6}\.(log|ldb)|LOG\.old|(cache|Databases|declarative_performance_observer)\.db(-(journal|wal|shm))?|[^/]+\.(pb|binarypb|tflite|bdic|hyb|journal|baj|baf|dmp|dat|pma|tmp)|[A-Z]\w+\.(bin|store(\.\w+)?))$`),
   /^([a-z]+_crx_cache\/metadata\.json|optimization_guide_model_store\/\d+\/[0-9A-F]+\/[0-9A-F]+\/.+|([^/]+\/)*CacheStorage\/([0-9a-f]{40}\/)?index\.txt|NativeMessagingHosts\/\w+(\.\w+){2,}\.json|Avatars\/avatar_\w+\.png|Web Applications\/([^/]+\/)*Icons[^/]*\/[^/]+\.png)$/,
   // The components it downloads, by version, and its extensions: programs, with files of any kind.
   /^((ActorSafetyLists|AmountExtractionHeuristicRegexes|AutofillStates|CaptchaProviders|CertificateRevocation|CookieReadinessList|Crowd Deny|FileTypePolicies|FirstPartySetsPreloaded|hyphen-data|IwaKeyDistribution|MaskedDomainListPreloaded|MEIPreload|OnDeviceHeadSuggestModel|OpenCookieDatabase|OptGuide\w+|OptGuidePredictionModels\/\w+|OptimizationGuideModelsManifest|OptimizationHints|OriginTrials|PKIMetadata|PlusAddressBlocklist|PrivacySandboxAttestationsPreloaded|ProbabilisticRevealTokenRegistry|RecoveryImproved|SafetyTips|SODA|SODALanguagePacks\/[\w-]+|SSLErrorAssistant|Subresource Filter\/Unindexed Rules|TpcdMetadata|TranslateKit(\/\w+)?|TrustTokenKeyCommitments|WasmTtsEngine|WidevineCdm|ZxcvbnData|screen_ai)|Extensions\/[a-p]{32})\/\d[\d._]*\/.+$/,
@@ -394,10 +422,16 @@ const CHROME_FILES = [
   /^(File System\/\d+\/[tp]\/\.usage|WebStorage\/\d+\/FileSystem\/[tp]\/\.usage|IndexedDB\/[^/]+\.indexeddb\.blob\/[0-9a-f]+\/[0-9a-f]{2}\/[0-9a-f]+|DNR Extension Rules\/[a-p]{32}\/rules\.(json|fbs)|Web Applications\/Manifest Resources\/[a-p]{32}\/Shortcuts Menu Icons\/(Monochrome\/)?\d+\/\d+\.png|Crash Reports\/(new|pending|completed)\/[0-9a-f-]{36}\.meta|CdmStorage\.db(-journal)?|Search Logos\/((dark_)?logo|metadata)|engine_allowlist\.bf|feedv\d+\/streamdb\/(LOCK|LOG(\.old)?|CURRENT|MANIFEST-\d+|\d{6}\.(log|ldb)))$/,
 ];
 
-/** Is `rel`, a path in a browser's profile, one of the browser's own files? */
-function isChromeFile(rel: string): boolean {
+/** Is `file`, at `rel` in a browser's profile, one of the browser's own? */
+async function isChromeFile(file: string, rel: string): Promise<boolean> {
   const inner = rel.replace(/^(Default|Profile \d+|Guest Profile|System Profile)\//, "");
-  return CHROME_FILES.some((re) => re.test(inner));
+  if (CHROME_FILES.some((re) => re.test(inner))) return true;
+  if (!CHROME_UNENDED_RE.test(inner)) return false;
+  const handle = await fsp.open(file, "r");
+  const { buffer, bytesRead } = await handle.read(Buffer.alloc(4096), 0, 4096, 0).finally(() => handle.close());
+  const head = buffer.subarray(0, bytesRead);
+  // An office file, a PDF or a picture that lost its ending is not Chrome's either.
+  return bytesRead === 0 || (head.includes(0) && !/^(PK\x03\x04|%PDF|\xd0\xcf|\x89PNG|\xff\xd8\xff)/.test(head.toString("latin1")));
 }
 
 /** Is `rel`, a file or a `folder` in the role's profile `home`, Hermes' own rather than one the role or the owner made? A folder: with all it holds. */
@@ -418,12 +452,11 @@ async function isHermesState(home: string, rel: string, folder: boolean): Promis
   if (inModules) return NODE_MODULES_OWN_RE.test(inModules);
   if (!HERMES_FILES.get(top)?.some((re) => re.test(at))) {
     const inChrome = CHROME_ROOT_RE.exec(rel)?.[1];
-    return inChrome !== undefined && isChromeFile(inChrome);
+    return inChrome !== undefined && isChromeFile(path.join(home, rel), inChrome);
   }
-  const keys = /^_(rate_limits|declined)\.json$|\.cimd-off$/.test(at) ? undefined : HERMES_RECORDS.get(top);
-  if (!keys) return true;
-  const text = (await fsp.readFile(path.join(home, rel), "utf-8")).trim();
-  return text === "" || text === "{}" || keys.test(text);
+  const known = /^_(rate_limits|declined)\.json$|\.cimd-off$|^(memory|skills)\/\d*[a-f]/.test(at);
+  const sets = known ? undefined : HERMES_RECORDS.get(top);
+  return !sets || isRecordOf(path.join(home, rel), sets);
 }
 
 /** Is the folder `rel` a package npm put in the profile's own `node_modules`, or in one of Hermes'? It is made again from package.json, which stays. */
