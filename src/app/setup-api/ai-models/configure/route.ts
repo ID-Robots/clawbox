@@ -5355,6 +5355,12 @@ async function configureModel(request: Request, gateway: GatewayTracker): Promis
           }),
         ),
       );
+      // The same sign-in serves coding runs (TASK-3850): an access-token-only
+      // copy the mirror keeps — the gateway stays the one refresher — and
+      // OpenAI connected for coding. Default provider and role pins stay.
+      // Never throws.
+      const { connectOpenAIForCoding } = await import("@/lib/coding-agent");
+      await connectOpenAIForCoding();
     }
 
     // (The OAuth doctor migration runs right after the store write in step 1

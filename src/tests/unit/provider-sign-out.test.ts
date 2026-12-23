@@ -240,6 +240,9 @@ vi.mock("@/lib/coding-agent", () => ({
 }));
 const refresh = vi.hoisted(() => ({ refreshCodingAgentToolsIfReadinessChanged: vi.fn(async () => undefined) }));
 vi.mock("@/lib/coding-agent-mcp-refresh", () => refresh);
+// TASK-3850: the coding agent's shared copy of the ChatGPT sign-in follows the sign-out.
+const codingOpenAI = vi.hoisted(() => ({ setSharedChatGPT: vi.fn(async () => undefined) }));
+vi.mock("@/lib/coding-openai", () => codingOpenAI);
 
 // ── Hermes ──────────────────────────────────────────────────────────────────
 const hermesYaml = vi.hoisted(() => ({
@@ -685,6 +688,9 @@ describe("signOutOfProvider — every other provider on OpenClaw", () => {
     // ClawBox AI's records are its own sign-out's.
     expect(credentials.forgetClawaiCredentialRefusal).not.toHaveBeenCalled();
     expect(refresh.refreshCodingAgentToolsIfReadinessChanged).not.toHaveBeenCalled();
+    // Coding runs stop using the ChatGPT sign-in: the switch goes off, which
+    // takes only the shared copy away (coding-openai.test.ts).
+    expect(codingOpenAI.setSharedChatGPT).toHaveBeenCalledExactlyOnceWith(false);
   });
 
   it("OpenRouter: the profile, the key inline in its definition and in the backups — the definition and the chat stay", async () => {
@@ -716,6 +722,7 @@ describe("signOutOfProvider — every other provider on OpenClaw", () => {
     expect(unset()).toEqual(["auth.order.anthropic", "models.providers.anthropic.apiKey"]);
     expect(Object.keys(box.gatewayStore).filter((id) => id.startsWith("anthropic:"))).toEqual([]);
     expect(box.store.anthropic_accounts).toEqual([{ id: "1a2b3c4d", kind: "oauth" }]);
+    expect(codingOpenAI.setSharedChatGPT).not.toHaveBeenCalled();
   });
 
   it("xAI Grok: a SuperGrok sign-in the store holds", async () => {
@@ -749,6 +756,7 @@ describe("signOutOfProvider — every other provider on OpenClaw", () => {
     (box.config.agents as { defaults: { model: { primary: string } } }).defaults.model.primary = "openai-codex/gpt-5.6-codex";
     expect(await signOutOfProvider("openai")).toMatchObject({ ok: false, kind: "is_default" });
     expect(cli.spawnOpenclawCli).not.toHaveBeenCalled();
+    expect(codingOpenAI.setSharedChatGPT).not.toHaveBeenCalled();
     expect(store.setMany).not.toHaveBeenCalled();
   });
 
@@ -1690,6 +1698,16 @@ describe("signOutOfProvider — Hermes", () => {
     expect(await signOutOfProvider("anthropic")).toMatchObject({ ok: true });
     expect(removed()).toEqual(["auth remove anthropic a1b2c3", "auth logout anthropic"]);
     expect(readAuth().providers).not.toHaveProperty("anthropic");
+  });
+
+  it("OpenAI on a dual box running Hermes: the OpenClaw ChatGPT sign-in's share decision is left untouched", async () => {
+    box.edition = "dual";
+    const auth = readAuth();
+    auth.credential_pool.openai = [{ id: "o1p2q3", label: "api-key-1", source: "manual", access_token: "sk-hermes-openai-placeholder-0123" }];
+    writeAuth(auth);
+    expect(await signOutOfProvider("openai")).toMatchObject({ ok: true });
+    expect(removed()).toEqual(["auth remove openai o1p2q3"]);
+    expect(codingOpenAI.setSharedChatGPT).not.toHaveBeenCalled();
   });
 
   it("Google Gemini, by Hermes' own slug", async () => {

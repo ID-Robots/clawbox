@@ -700,6 +700,8 @@ export const nl: Record<string, string> = {
   "codingAgent.openaiSignOutFailed": "Afmelden bij ChatGPT is mislukt.",
   "codingAgent.openaiCancel": "Annuleren",
   "codingAgent.openaiBothNote": "Runs gebruiken de opgeslagen API-sleutel; de ChatGPT-aanmelding wordt alleen gebruikt als er geen sleutel is opgeslagen.",
+  "codingAgent.openaiViaProviders": "gebruikt de ChatGPT-aanmelding uit Instellingen → Providers",
+  "codingAgent.openaiProvidersNote": "Runs gebruiken de ChatGPT-aanmelding uit Instellingen → Providers, dus een tweede aanmelding is niet nodig. Meld je daar af bij ChatGPT om dat te stoppen. Een hier opgeslagen sleutel, of een hier gedane ChatGPT-aanmelding, gaat voor.",
   "codingAgent.runProvider": "betaald door {provider}",
 
   "codingAgent.effortLabel": "Inspanning",

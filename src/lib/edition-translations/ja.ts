@@ -701,6 +701,8 @@ export const ja: Record<string, string> = {
   "codingAgent.openaiSignOutFailed": "ChatGPT からサインアウトできませんでした。",
   "codingAgent.openaiCancel": "キャンセル",
   "codingAgent.openaiBothNote": "実行には保存された API キーが使われます。ChatGPT のサインインは、キーが保存されていない場合にのみ使われます。",
+  "codingAgent.openaiViaProviders": "設定 → プロバイダーの ChatGPT サインインを使用中",
+  "codingAgent.openaiProvidersNote": "実行には 設定 → プロバイダー の ChatGPT サインインが使われるため、2 回目のサインインは不要です。やめるには、そこで ChatGPT からサインアウトしてください。ここで保存したキー、またはここで行った ChatGPT サインインが優先されます。",
   "codingAgent.runProvider": "支払い: {provider}",
 
   "codingAgent.effortLabel": "思考の深さ",

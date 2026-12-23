@@ -325,6 +325,7 @@ const accountList = vi.hoisted(() => ({
   setDefaultProvider: vi.fn(),
   setChatModel: vi.fn(),
   connectAnthropicForCoding: vi.fn(),
+  connectOpenAIForCoding: vi.fn(),
   harness: { value: null as null | "openclaw" | "hermes" },
 }));
 vi.mock("@/lib/anthropic-accounts", async (importOriginal) => {
@@ -351,6 +352,7 @@ vi.mock("@/app/setup-api/chat/model/route", async (importOriginal) => ({
 vi.mock("@/lib/coding-agent", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/coding-agent")>()),
   connectAnthropicForCoding: accountList.connectAnthropicForCoding,
+  connectOpenAIForCoding: accountList.connectOpenAIForCoding,
 }));
 vi.mock("@/lib/harness", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/harness")>();
@@ -1795,6 +1797,8 @@ describe("POST /setup-api/ai-models/configure", () => {
     const written = JSON.parse(mockFs.writeFile.mock.calls.at(-1)?.[1] as string);
     expect(written.profiles["openai:chatgpt"]).toEqual(expect.objectContaining({ type: "oauth", provider: "openai" }));
     expect(written.profiles["codex:default"]).toBeUndefined();
+    // TASK-3850: the same sign-in serves coding runs, connected once per sign-in.
+    expect(accountList.connectOpenAIForCoding).toHaveBeenCalledTimes(1);
     // One openai profile on this box, so there is nothing to disambiguate and
     // an explicit order would only hide the credential the owner adds next —
     // the core already selects a usable profile over the

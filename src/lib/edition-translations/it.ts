@@ -711,6 +711,8 @@ export const it: Record<string, string> = {
   "codingAgent.openaiSignOutFailed": "Impossibile uscire da ChatGPT.",
   "codingAgent.openaiCancel": "Annulla",
   "codingAgent.openaiBothNote": "Le esecuzioni usano la chiave API salvata; l'accesso a ChatGPT si usa solo quando non c'è una chiave salvata.",
+  "codingAgent.openaiViaProviders": "usa l'accesso a ChatGPT da Impostazioni → Provider",
+  "codingAgent.openaiProvidersNote": "Le esecuzioni usano l'accesso a ChatGPT da Impostazioni → Provider, quindi non serve un secondo accesso. Esci da ChatGPT lì per interrompere. Una chiave salvata qui, o un accesso a ChatGPT fatto qui, ha la precedenza.",
   "codingAgent.runProvider": "pagato da {provider}",
 
   "codingAgent.effortLabel": "Sforzo",

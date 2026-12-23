@@ -700,6 +700,8 @@ export const fr: Record<string, string> = {
   "codingAgent.openaiSignOutFailed": "Impossible de se déconnecter de ChatGPT.",
   "codingAgent.openaiCancel": "Annuler",
   "codingAgent.openaiBothNote": "Les exécutions utilisent la clé d'API enregistrée ; la connexion ChatGPT ne sert que si aucune clé n'est enregistrée.",
+  "codingAgent.openaiViaProviders": "utilise la connexion ChatGPT de Réglages → Fournisseurs",
+  "codingAgent.openaiProvidersNote": "Les exécutions utilisent la connexion ChatGPT de Réglages → Fournisseurs : pas besoin de vous connecter une seconde fois. Déconnectez-vous de ChatGPT là-bas pour arrêter. Une clé enregistrée ici, ou une connexion ChatGPT faite ici, passe en premier.",
   "codingAgent.runProvider": "payé par {provider}",
 
   "codingAgent.effortLabel": "Réflexion",
