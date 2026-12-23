@@ -116,7 +116,6 @@ import {
   keepsOlderRuns,
   olderRunIndex,
   readModelRole,
-  olderRunFileThere,
   readOlderRunRecord,
   releaseHarnessTranscripts,
   removeOlderRun,
@@ -10383,8 +10382,6 @@ function noteAnthropicLimitSignal(run: CodingRun, state: LiveRun, event: StreamE
 function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
   if (typeof event.session_id === "string" && event.session_id && !run.sessionId) {
     run.sessionId = event.session_id;
-    // It really started: what waited on work it carries on closes now (laterRunCarriedOn).
-    void closeStaleDecisions();
   }
 
   // ANY event is a sign of life, whatever it is.
@@ -10464,7 +10461,11 @@ function handleEvent(run: CodingRun, state: LiveRun, event: StreamEvent): void {
     // A model answered — unless the CLI wrote this message itself to carry an
     // API error, which is exactly the shape of a harness that never got one to
     // answer. First, ahead of the billing below and its early return.
-    if (event.message?.model !== "<synthetic>" && !event.error) state.sawModelAnswer = true;
+    if (event.message?.model !== "<synthetic>" && !event.error && !state.sawModelAnswer) {
+      state.sawModelAnswer = true;
+      // It is at work: what waited on work it carries on closes now (laterRunCarriedOn).
+      void closeStaleDecisions();
+    }
     // Every request pays for the input it carries, so input is summed per turn
     // even though the conversation repeats — that is what a bill counts. Per
     // MESSAGE, not per event: see LiveRun.lastBilledMessageId.
@@ -10815,12 +10816,12 @@ function applyCodexUsage(run: CodingRun, state: LiveRun, usage: CodexThreadUsage
  */
 function handleCodexEvent(run: CodingRun, state: LiveRun, event: unknown): void {
   run.lastActivityAt = Date.now();
+  const answeredBefore = state.sawModelAnswer;
   for (const action of codexEventActions(event)) {
     switch (action.kind) {
       case "session":
         if (!run.sessionId) {
           run.sessionId = action.id;
-          void closeStaleDecisions();
         }
         if (!state.sawInit) {
           // Codex does not name the model on the stream; the run asked for it
@@ -10901,6 +10902,7 @@ function handleCodexEvent(run: CodingRun, state: LiveRun, event: unknown): void 
         break;
     }
   }
+  if (!answeredBefore && state.sawModelAnswer) void closeStaleDecisions();
 }
 
 /**
@@ -13303,14 +13305,14 @@ export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean
 }
 
 /**
- * The run an inbox entry names: null when it is certainly gone, undefined when
- * that cannot be told — an empty or unreadable runs file reads as no runs at
- * all, which says nothing about this one, nor does an older run's damaged file.
+ * The run an inbox entry names, from the live list — the only one its answer
+ * can act on (an older run cannot be resumed or told): null when it is not
+ * there, undefined when that cannot be told — an empty or unreadable runs file
+ * reads as no runs at all, which says nothing about this one.
  */
 export function decisionRun(runId: string): CodingRun | null | undefined {
-  const run = loadRuns().find((r) => r.id === runId) ?? readOlderRun(runId);
-  if (run) return run;
-  return loadRuns().length > 0 && !olderRunFileThere(runId) ? null : undefined;
+  const runs = loadRuns();
+  return runs.find((r) => r.id === runId) ?? (runs.length > 0 ? null : undefined);
 }
 
 /** A run that is starting, working or finishing: where it is going, an answer may be what moves it. */
@@ -13321,15 +13323,17 @@ function runInMotion(run: CodingRun): boolean {
 
 /**
  * A later run that took this run's work on: it resumed it, or forked from its
- * branch. A checker or a review pass of it does not, nor one that waits in the
- * queue or never started (no session yet).
+ * branch. A checker or a review pass of it does not, nor one no model has answered
+ * yet: it waits in the queue, or its launch can still fail (a session id alone
+ * comes before a refused sign-in).
  */
 function laterRunCarriedOn(run: CodingRun, entry: DecisionEntry): boolean {
   const branches = [run.worktree?.branch, run.pr?.branch].filter((b): b is string => typeof b === "string" && b !== "");
   return loadRuns().some((r) => r.id !== run.id
     && r.startedAt >= entry.createdAt
-    && !r.acceptanceOf && !r.reviewOf && !!r.sessionId
+    && !r.acceptanceOf && !r.reviewOf
     && r.status !== "failed" && r.status !== "stopped"
+    && (r.status === "completed" || r.tokenBreakdown.output > 0 || live.get(r.id)?.sawModelAnswer === true)
     && (r.resumedFrom === run.id
       || (!!r.worktree?.base && branches.includes(r.worktree.base) && r.worktree.project === projectDirectoryOf(run))));
 }
@@ -13366,12 +13370,10 @@ function decisionIsGone(entry: DecisionEntry): boolean {
   const run = decisionRun(entry.runId);
   if (run === undefined) return false;
   if (run === null) return true;
-  // Kept only among the older runs: these two effects act on the live list alone.
-  if ((entry.effect === "reviewLoop" || entry.effect === "resumeRun") && loadRuns().length > 0 && !loadRuns().some((r) => r.id === run.id)) return true;
   if (runInMotion(run)) return false;
   if (laterRunCarriedOn(run, entry)) return true;
   const folderGone = runFolderGone(run);
-  if (entry.effect === "reviewLoop") return run.pr?.phase === "merged" || reviewAnswerRefusal(run, run.id) !== null;
+  if (entry.effect === "reviewLoop") return run.pr?.phase === "merged" || reviewAnswerRefusal(run, run.id) !== null || folderGone;
   if (entry.effect === "resumeRun") {
     if (entry.reason === "fixRoundsOut") return run.pr?.phase === "merged" || fixCapRefusal(run, run.id) !== null || folderGone;
     return !resumableInPlace(run.status, false) || folderGone;

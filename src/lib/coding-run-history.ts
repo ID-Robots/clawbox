@@ -388,12 +388,6 @@ export function readOlderRunRecord(runId: string): unknown {
   return file ? readJson(file) : undefined;
 }
 
-/** Whether an older run has a file at all, readable or not. */
-export function olderRunFileThere(runId: string): boolean {
-  const file = olderRecordPath(runId);
-  return !!file && fs.existsSync(/* turbopackIgnore: true */ file);
-}
-
 /** Forget an older run's record and index entry (not its evidence — the caller decides that). */
 export function removeOlderRun(runId: string): void {
   const file = olderRecordPath(runId);

@@ -248,7 +248,7 @@ describe("a review loop that ends waiting on the owner", () => {
     expect(lib.getRun(RUN_ID)?.pr?.phase).toBe("blocked");
   });
 
-  it.each(["record", "MERGED", "CLOSED"])("Merge now stays while its pull request is open and closes once it is over: %s (TASK-3886)", async (how) => {
+  it.each(["record", "folder", "MERGED", "CLOSED"])("Merge now stays while its pull request is open and closes once it is over, or the folder it works in is gone: %s (TASK-3886)", async (how) => {
     review.readReviewSnapshot.mockResolvedValue(snap());
     await boot();
     await settle({}, "clean");
@@ -258,10 +258,11 @@ describe("a review loop that ends waiting on the owner", () => {
     await lib.checkDecisionPullRequests();
     expect(github.readPullRequest).toHaveBeenCalledWith(home, PR_NUMBER, "github.com/o/r");
     expect(store.getDecision(entry.id)!.status).toBe("open");
-    if (how === "record") {
+    if (how === "record" || how === "folder") {
       const file = path.join(root, "data", "coding-agent-runs.json");
       const runs = JSON.parse(fs.readFileSync(file, "utf-8"));
-      runs[0].pr.phase = "merged";
+      if (how === "record") runs[0].pr.phase = "merged";
+      else runs[0].directory = path.join(root, "removed");
       fs.writeFileSync(file, JSON.stringify(runs));
       await lib._resetCodingAgentStateForTests();
       await lib.closeStaleDecisions();
@@ -971,7 +972,12 @@ describe("a run that gives up, and what then", () => {
       await lib._resetCodingAgentStateForTests();
     }
     const entryOf = (id: string) => store.getDecision(id)!;
-    const later = (run: Rec, over: Record<string, unknown>): Rec => ({ ...run, id: "run-later00001", startedAt: Date.now() + 1_000, ...over });
+    /** A harness that says `lines`, waits for the file `hold`, then says `last`. */
+    const harness = (lines: string[], hold: string, last: string) => fs.writeFileSync(path.join(binDir, "claude-ds"), [
+      "#!/usr/bin/env bash", 'STDIN="$(head -n 1)"', `printf '%s\\n' ${lines.map((l) => `'${l}'`).join(" ")}`,
+      `for i in $(seq 1 300); do [ -e "${hold}" ] && break; sleep 0.1; done`, `printf '%s\\n' '${last}'`, "exit 0",
+    ].join("\n"), { mode: 0o755 });
+    const later = (run: Rec, over: Record<string, unknown>): Rec => ({ ...run, id: "run-later00001", status: "completed", startedAt: Date.now() + 1_000, ...over });
     const noteGithub = () => github.readPullRequest.mockResolvedValue({ state: "MERGED", mergeable: "UNKNOWN", checks: { total: 0, passed: 0, failed: 0, pending: 0 }, noChecks: true, isDraft: false, labels: [], base: "beta" });
 
     async function cappedRun() {
@@ -1144,12 +1150,31 @@ describe("a run that gives up, and what then", () => {
       await vi.waitFor(() => expect(lib.getRun(unstarted.id)?.status).toBe("failed"), { timeout: 10_000 });
       await lib.closeStaleDecisions();
       expect(entryOf(entry.id).status).toBe("open");
-      // One that starts carries the work on: closed by its own first word, nobody reading the list.
-      await followUp();
+      // One a model answers carries the work on: closed by that first word, while it works, nobody reading the list.
+      const end = path.join(base, "end");
+      harness([INIT, JSON.stringify({ type: "assistant", message: { id: "m1", model: "deepseek-v4-flash", content: [{ type: "text", text: "On it." }] } })], end, OK);
+      const working = await followUp();
       await vi.waitFor(() => expect(entryOf(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" }), { timeout: 10_000 });
+      expect(lib.getRun(working.id)?.status).toBe("running");
+      fs.writeFileSync(end, "");
+      await vi.waitFor(() => expect(lib.getRun(working.id)?.status).not.toBe("running"), { timeout: 20_000 });
     });
 
-    it("1a: a run kept only among the older runs cannot be given one more round, so its entry closes; its question, which can still be answered, does not", async () => {
+    it("1c: a follow-up that opens a session and is then refused its sign-in did no work: the entry stays open, during it and after", async () => {
+      const { run, entry } = await cappedRun();
+      const go = path.join(base, "go");
+      harness([INIT, JSON.stringify({ type: "assistant", error: "authentication_failed", message: { id: "m0", model: "<synthetic>", content: [{ type: "text", text: "Invalid API key" }], usage: { input_tokens: 0, output_tokens: 0 } } })], go, JSON.stringify({ type: "result", subtype: "success", is_error: true, result: "Invalid API key", num_turns: 1 }));
+      const signedOut = await lib.startRun({ task: "carry it on", resumeRunId: run.id, source: "owner" });
+      await vi.waitFor(() => expect(lib.getRun(signedOut.id)?.sessionId).toBeTruthy(), { timeout: 10_000 });
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id).status).toBe("open");
+      fs.writeFileSync(go, "");
+      await vi.waitFor(() => expect(lib.getRun(signedOut.id)?.status).not.toBe("running"), { timeout: 20_000 });
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id).status).toBe("open");
+    });
+
+    it("1a: a run kept only among the older runs can be neither resumed nor told, so its entries close", async () => {
       const { run, entry } = await cappedRun();
       const asked = store.openDecision(state.runQuestionDecision({ runId: run.id, projectId: null, text: "Which branch?" }))!;
       const history = await import("@/lib/coding-run-history");
@@ -1160,16 +1185,9 @@ describe("a run that gives up, and what then", () => {
         runs.push({ ...leaving, id: "run-other00001" });
       });
       expect(await lib.answerFixCapDecision(run.id)).toMatchObject({ ok: false });
+      await expect(lib.startOrQueueRun({ task: "main", resumeRunId: run.id, source: "owner" })).rejects.toThrow("no coding run with that id");
       await lib.closeStaleDecisions();
       expect(entryOf(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
-      expect(entryOf(asked.id).status).toBe("open");
-      // Its file damaged says nothing about it; its file gone does.
-      const file = (fs.readdirSync(path.join(root, "data"), { recursive: true }) as string[]).find((f) => f.endsWith(`${run.id}.json`) && fs.readFileSync(path.join(root, "data", f), "utf-8").includes("sessionId"))!;
-      fs.writeFileSync(path.join(root, "data", file), "{ not json");
-      await lib.closeStaleDecisions();
-      expect(entryOf(asked.id).status).toBe("open");
-      fs.rmSync(path.join(root, "data", file));
-      await lib.closeStaleDecisions();
       expect(entryOf(asked.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
     });
 
