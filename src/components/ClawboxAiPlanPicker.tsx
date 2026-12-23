@@ -64,9 +64,10 @@ export default function ClawboxAiPlanPicker({
 
   const inKit = useInKit();
   if (inKit) {
+    const now = planKnown ? `${planName} · ${priceLabel}` : tr("ai.planFromAccount", "Plan is taken from your account");
     const row = (
-      <Row label={tr("ai.plan", "Plan")} help={<span data-testid="clawai-plan-summary">{planKnown ? `${planName} · ${priceLabel}` : tr("ai.planFromAccount", "Plan is taken from your account")}</span>}>
-        <Button small kind="quiet" disabled={disabled} aria-expanded={open} aria-controls="clawai-plan-panel" onClick={() => setOpen(!open)}>{tr("ai.planChange", "Change")}</Button>
+      <Row label={tr("ai.plan", "Plan")} help={<span data-testid="clawai-plan-summary">{now}</span>}>
+        <Button small kind="quiet" disabled={disabled} aria-label={`${tr("ai.plan", "Plan")}: ${now}. ${tr("ai.planChange", "Change")}`} aria-expanded={open} aria-controls="clawai-plan-panel" onClick={() => setOpen(!open)}>{tr("ai.planChange", "Change")}</Button>
       </Row>
     );
     if (!open) return row;

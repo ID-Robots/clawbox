@@ -532,8 +532,9 @@ describe("SettingsApp factory reset overlay", () => {
 
     render(<SettingsApp ui={defaultUi} />);
 
-    const providerRadio = await screen.findByRole("radio", { name: /ClawBox AI/i });
-    expect(providerRadio).toBeChecked();
+    // Straight on its own page, with nothing else of the AI page around it.
+    expect(await screen.findByTestId("ai-connect-clawai")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-ai-tabs")).not.toBeInTheDocument();
   });
 
 });
@@ -667,31 +668,14 @@ describe("SettingsApp — the AI section never doubles the provider hero", () =>
   /** The connect panel is behind one press now; the accounts in use stand over it. */
   const openConnect = async () => fireEvent.click(await screen.findByTestId("settings-ai-connect"));
 
-  it("hides the Status card on hermes — the hero carries it instead", async () => {
-    stubForEdition("hermes");
+  it.each(["hermes", "openclaw"])("says once which AI answers, on %s", async (edition) => {
+    stubForEdition(edition);
     render(<SettingsApp ui={defaultUi} />);
-
-    // The hero is the single source of "what is running" on this edition.
     await openConnect();
-    expect(await screen.findByTestId("provider-default-hero")).toBeInTheDocument();
-    // And the old Status card, which named the same provider and model right
-    // above it, is gone.
-    await waitFor(() => {
-      expect(screen.queryByText("settings.status")).not.toBeInTheDocument();
-    });
-  });
-
-  it("hides it on openclaw too — the same hero now opens that panel", async () => {
-    stubForEdition("openclaw");
-    render(<SettingsApp ui={defaultUi} />);
-
-    // The OpenClaw panel opens with the hero the Hermes one already had...
-    await openConnect();
-    expect(await screen.findByTestId("provider-default-hero")).toBeInTheDocument();
-    // ...so the card that said the same three things one card higher is gone.
-    await waitFor(() => {
-      expect(screen.queryByText("settings.status")).not.toBeInTheDocument();
-    });
+    // The line at the top of the page says it: the page to connect one does not repeat it.
+    expect(screen.queryByTestId("provider-default-hero")).not.toBeInTheDocument();
+    expect(screen.queryByText("settings.status")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("settings-ai-now")).not.toBeInTheDocument();
   });
 });
 

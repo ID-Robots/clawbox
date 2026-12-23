@@ -2373,7 +2373,7 @@ export default function AIModelsStep({
     const open = modelPickerOpen || useCustomModel;
     return (
       <>
-        <Row label={t("ai.model")} help={now}><Button small kind="quiet" aria-expanded={open} onClick={() => { setModelPickerOpen(!open); if (open) setUseCustomModel(false); }}>{t("ai.modelChange")}</Button></Row>
+        <Row label={t("ai.model")} help={now}><Button small kind="quiet" aria-label={`${t("ai.model")}: ${now}. ${t("ai.modelChange")}`} aria-expanded={open} onClick={() => { setModelPickerOpen(!open); if (open) setUseCustomModel(false); }}>{t("ai.modelChange")}</Button></Row>
         {open && (
           <div className="k-pad">
             {useCustomModel

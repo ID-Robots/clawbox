@@ -152,7 +152,6 @@ describe("AiProviderList", () => {
     renderList();
     const sw = await screen.findByTestId("ai-provider-switch-clawai");
     expect(sw).toBeDisabled();
-    expect(sw).toHaveAttribute("title", "To switch this one off, use another one first.");
     // Visible on the row too, not only on hover — a phone has no hover — and
     // the switch names it as its description.
     expect(screen.getByTestId("ai-provider-locked-hint-clawai")).toHaveTextContent("To switch this one off, use another one first.");
@@ -231,7 +230,7 @@ describe("AiProviderList", () => {
     expect(screen.getByTestId("ai-provider-anthropic")).toHaveTextContent(de["settings.providers.switchedOff"]);
     expect(screen.getByTestId("ai-provider-default-clawai")).toHaveTextContent(de["settings.providers.default"]);
     expect(screen.getByTestId("ai-provider-make-default-openai")).toHaveTextContent(de["settings.providers.makeDefault"]);
-    expect(screen.getByTestId("ai-provider-switch-clawai")).toHaveAttribute("title", de["settings.providers.lockedHint"]);
+    expect(screen.getByTestId("ai-provider-switch-clawai")).toHaveAccessibleDescription(de["settings.providers.lockedHint"]);
     expect(screen.getByTestId("ai-provider-switch-openai")).toHaveAccessibleName(
       de["settings.providers.enable"].replace("{name}", "OpenAI"),
     );
@@ -348,7 +347,7 @@ describe("AiProviderList", () => {
 
     // The poll that lands mid-outage fails; the one after it must still happen.
     answer = "error";
-    await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument(), { timeout: 4_000 });
+    await waitFor(() => expect(screen.getByTestId("ai-provider-read-failed")).toBeInTheDocument(), { timeout: 4_000 });
 
     answer = "good";
     await waitFor(

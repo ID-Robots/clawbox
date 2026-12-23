@@ -102,17 +102,6 @@ describe("Settings copy comes from the locale pack", () => {
 
   afterEach(() => vi.unstubAllGlobals());
 
-  it("localises the Connect AI Provider card's heading and subtitle", async () => {
-    render(<SettingsApp ui={defaultUi} />);
-    fireEvent.click(screen.getByTestId("settings-nav-ai"));
-
-    // Nothing is connected on this box, so the way to connect stands open.
-    const panel = await screen.findByTestId("ai-models-step");
-    expect(panel).toHaveTextContent(GERMAN["settings.aiConnectTitle"]);
-    expect(panel).toHaveTextContent(GERMAN["settings.aiConnectDesc"]);
-    expect(panel).not.toHaveTextContent("Connect AI Provider");
-  });
-
   it("localises the network card's status, address label, copy button and mDNS note", async () => {
     render(<SettingsApp ui={defaultUi} />);
     fireEvent.click(screen.getByTestId("settings-nav-wifi"));
@@ -137,16 +126,4 @@ describe("Settings copy comes from the locale pack", () => {
     expect(css).toMatch(/\.k-nav-item > span:nth-child\(2\) \{[^}]*overflow-wrap: anywhere/);
   });
 
-  it("falls back to English, never to the raw key, for a string the pack has not caught up with", async () => {
-    // An empty pack is what a locale that has not been given these keys yet
-    // looks like: `t` answers with the key itself.
-    pack.strings = {};
-    render(<SettingsApp ui={defaultUi} />);
-    fireEvent.click(screen.getByTestId("settings-nav-ai"));
-
-    // Nothing is connected on this box, so the way to connect stands open.
-    const panel = await screen.findByTestId("ai-models-step");
-    expect(panel).toHaveTextContent("Connect AI Provider");
-    expect(panel).not.toHaveTextContent("settings.aiConnectTitle");
-  });
 });

@@ -89,22 +89,24 @@ export function Segments<T extends string>({ label, options, value, onPick, disa
 }
 /** One of several that need a word each. */
 export function Choices<T extends string>({ label, name, options, value, onPick, disabled }: { label: string; name: string; options: readonly Option<T>[]; value: T | null | undefined; onPick: (id: T) => void; disabled?: boolean }) {
+  const base = useId();
   return (
     <div role="radiogroup" aria-label={label}>
       {options.map((one) => (
         <label key={one.id} className="k-pick" data-off={disabled || one.disabled ? "" : undefined}>
-          <input type="radio" name={name} value={one.id} checked={one.id === value} disabled={disabled || one.disabled} onChange={() => onPick(one.id)} data-testid={one.testId} />
-          <span className="k-row-text"><span className="k-row-label">{one.label}</span>{one.help && <span className="k-row-help">{one.help}</span>}</span>
+          <input type="radio" name={name} value={one.id} checked={one.id === value} disabled={disabled || one.disabled} onChange={() => onPick(one.id)} data-testid={one.testId} aria-labelledby={`${base}-${one.id}`} aria-describedby={one.help ? `${base}-${one.id}-help` : undefined} />
+          <span className="k-row-text"><span id={`${base}-${one.id}`} className="k-row-label">{one.label}</span>{one.help && <span id={`${base}-${one.id}-help`} className="k-row-help">{one.help}</span>}</span>
         </label>
       ))}
     </div>
   );
 }
 export function Check({ on, onChange, label, help, disabled, testId }: { on: boolean; onChange: (on: boolean) => void; label: ReactNode; help?: ReactNode; disabled?: boolean; testId?: string }) {
+  const base = useId();
   return (
     <label className="k-pick" data-off={disabled ? "" : undefined}>
-      <input type="checkbox" checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} data-testid={testId} />
-      <span className="k-row-text"><span className="k-row-label">{label}</span>{help && <span className="k-row-help">{help}</span>}</span>
+      <input type="checkbox" checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} data-testid={testId} aria-labelledby={base} aria-describedby={help ? `${base}-help` : undefined} />
+      <span className="k-row-text"><span id={base} className="k-row-label">{label}</span>{help && <span id={`${base}-help`} className="k-row-help">{help}</span>}</span>
     </label>
   );
 }

@@ -2861,7 +2861,7 @@ const table: Record<string, string> = {
   "hermesProvider.oauth.codeLabel": "Поставете кода от {provider}",
   "hermesProvider.oauth.codeRejected": "Кодът не беше приет",
   "hermesProvider.oauth.connectedBadge": "Свързан",
-  "hermesProvider.oauth.connectedDesc": "Свързан. OAuth данните за достъп са активни.",
+  "hermesProvider.oauth.connectedDesc": "Влезли сте.",
   "hermesProvider.oauth.copied": "Копирано",
   "hermesProvider.oauth.copyCode": "Копирай кода",
   "hermesProvider.oauth.dashboardLink": "Табло на Hermes (само в LAN)",

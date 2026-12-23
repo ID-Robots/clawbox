@@ -155,10 +155,10 @@ describe("Settings exposes a heading structure and a landmark", () => {
   // Named rather than counted, so the case cannot pass on a panel that only
   // rendered a skeleton: this title is AIModelsStep's, drawn embedded, and it is
   // the `h1` the Providers panel carried on beta.
-  it("demotes the embedded Providers title under the panel's own name", async () => {
+  it("has one title on the AI page: what stands in it brings none of its own", async () => {
     openSection("ai");
     const region = await findPanel(false, "set.ai");
-    expect(await within(region).findByRole("heading", { level: 2, name: "Connect AI Provider" })).toBeInTheDocument();
+    expect(within(region).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["set.ai"]);
   });
 
   // A phone lands on the section LIST, and that screen is the whole content
@@ -192,9 +192,7 @@ describe("Settings exposes a heading structure and a landmark", () => {
     openSection("ai");
     const region = await findPanel(false, "set.ai");
     expect(within(region).getByRole("heading", { level: 2, name: "set.ai" })).toBeInTheDocument();
-    // Named, so this cannot pass on a box that quietly rendered the OpenClaw
-    // pane instead: the title below belongs to HermesProviderConfig alone.
-    expect(await within(region).findByRole("heading", { level: 2, name: "hermesProvider.title" })).toBeInTheDocument();
+    expect(within(region).queryByRole("heading", { name: "hermesProvider.title" })).not.toBeInTheDocument();
     expect(screen.queryAllByRole("heading", { level: 1 })).toHaveLength(0);
   });
 

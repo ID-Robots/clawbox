@@ -531,7 +531,7 @@ export default function AiProviderList({ showAnthropicAccounts = false, onAnthro
   return (
     <InKit value={true}>
       <Section bare testId="ai-provider-list" title={t("settings.providers.title")} about={t("settings.providers.hint")}>
-        {error && <Note tone="warn">{t("settings.providers.readError")}</Note>}
+        {error && <Note tone="warn" testId="ai-provider-read-failed">{t("settings.providers.readError")}</Note>}
         {(defaultError || toggleError || strandedSignOutError) && (
           <Note tone="bad">
             {/* Each said: a refusal whose row has gone has nowhere else to be. */}

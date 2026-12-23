@@ -229,7 +229,7 @@ describe("the wizard's AI step with no external engine (unchanged)", () => {
     const { findByRole, queryByTestId } = render(
       <AIModelsStep embedded providerIds={["clawai", "openai"]} testId="settings-ai" />,
     );
-    await findByRole("radiogroup", { name: "AI Provider" });
+    await findByRole("button", { name: /^(Choose another|set\.connect\.other)$/ });
     expect(queryByTestId("setup-external-engine-choice")).toBeNull();
     expect(calls.some((c) => c.url === "/setup-api/local-ai/external")).toBe(false);
   });

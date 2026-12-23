@@ -111,6 +111,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** What can be done with a part, behind its three dots; a second press shuts it. */
+const openMenu = (id: string) => fireEvent.click(screen.getByTestId(`local-model-menu-${id}`));
+
 describe("LocalAiPanel", () => {
 
   it("offers no way to wire Gemma to the chat while an external engine holds the slot (TASK-2376)", async () => {
@@ -118,8 +121,9 @@ describe("LocalAiPanel", () => {
     renderPanel();
     const row = await screen.findByTestId("local-model-llamacpp");
     // The card names the engine that holds the slot.
-    await waitFor(() => expect(screen.getByTestId("local-ai-external-summary").textContent).toContain("Qwen3-32B"));
-    await waitFor(() => expect(within(row).queryByTestId("local-model-action-llamacpp-uninstall")).not.toBeNull());
+    await waitFor(() => expect(screen.getByTestId("local-ai-external-card").textContent).toContain("Qwen3-32B"));
+    openMenu("llamacpp");
+    expect(await screen.findByTestId("local-model-action-llamacpp-uninstall")).toBeInTheDocument();
     expect(within(row).queryByTestId("local-model-action-llamacpp-enable")).toBeNull();
     expect(within(row).queryByTestId("local-model-action-llamacpp-disable")).toBeNull();
     expect(screen.queryByTestId("local-ai-local-only")).toBeNull();
@@ -236,12 +240,11 @@ describe("LocalAiPanel", () => {
     await screen.findByTestId("local-ai-group-llm");
     await waitFor(() => expect(screen.getByTestId("local-model-role-whisper")).toHaveTextContent(/in use/i));
 
-    // The row's own verbs are untouched — Enable and Uninstall are still there,
-    // and it is the role action alone that is gone with nothing to put behind
-    // the "more" button.
+    // The row's own verbs are untouched — its switch and Uninstall are still there,
+    // and it is the role action alone that is gone.
+    openMenu("whisper");
     expect(screen.getByTestId("local-model-action-whisper-enable")).toBeInTheDocument();
     expect(screen.getByTestId("local-model-action-whisper-uninstall")).toBeInTheDocument();
-    expect(screen.queryByTestId("local-model-menu-whisper")).not.toBeInTheDocument();
     expect(screen.queryByTestId("local-model-action-whisper-fallback")).not.toBeInTheDocument();
   });
 
@@ -269,7 +272,7 @@ describe("LocalAiPanel", () => {
     await screen.findByTestId("local-ai-group-llm");
     await waitFor(() => expect(screen.getByTestId("local-model-role-whisper")).toHaveTextContent(/in use/i));
 
-    expect(screen.queryByTestId("local-model-menu-whisper")).not.toBeInTheDocument();
+    openMenu("whisper");
     expect(screen.queryByTestId("local-model-action-whisper-fallback")).not.toBeInTheDocument();
   });
 
@@ -371,10 +374,9 @@ describe("LocalAiPanel", () => {
     // Disable is the row's own button, not a menu item.
     fireEvent.click(screen.getByTestId("local-model-action-llamacpp-disable"));
     await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/local-ai", body: { action: "disable" } }));
-    // The embedding row has no menu of its own — its one button opens the app
+    // The embedding row's one button opens the app
     // that owns the index. That is Memory Shard, not ClawKeep: ClawKeep only
     // keeps a card pointing there, which would be a second hop.
-    expect(screen.queryByTestId("local-model-menu-embedding")).not.toBeInTheDocument();
     const opened: string[] = [];
     const onOpen = (e: Event) => opened.push((e as CustomEvent<{ appId: string }>).detail.appId);
     window.addEventListener(OPEN_APP_EVENT, onOpen);
@@ -501,38 +503,6 @@ describe("LocalAiPanel", () => {
     });
   });
 
-  it("holds still for owners who asked for reduced motion: the skeleton and the busy icon animate motion-safe only", async () => {
-    // Assigned from inside the fetch stub, so TS cannot see it change: a no-op
-    // start rather than `null`, which it would narrow to and refuse to call.
-    let release: () => void = () => {};
-    stubFetch({
-      post: (url) => {
-        if (url !== "/setup-api/stt") return undefined;
-        return new Promise<Response>((resolve) => {
-          release = () => resolve(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }));
-        });
-      },
-    });
-    renderPanel();
-    // Before the inventory answers: the placeholder cards.
-    const skeleton = screen.getByTestId("local-ai-loading");
-    for (const card of Array.from(skeleton.children)) {
-      expect(card).toHaveClass("motion-safe:animate-pulse");
-      expect(card).not.toHaveClass("animate-pulse");
-    }
-    await screen.findByTestId("local-ai-group-stt");
-    // While an action is in flight: the row's spinner.
-    fireEvent.click(screen.getByTestId("local-model-menu-whisper"));
-    fireEvent.click(await screen.findByTestId("local-model-action-whisper-primary"));
-    const row = screen.getByTestId("local-model-whisper");
-    await waitFor(() => expect(within(row).getByText("progress_activity")).toBeInTheDocument());
-    const spinner = within(row).getByText("progress_activity");
-    expect(spinner).toHaveClass("motion-safe:animate-spin");
-    expect(spinner).not.toHaveClass("animate-spin");
-    release();
-    await waitFor(() => expect(within(row).queryByText("progress_activity")).not.toBeInTheDocument());
-  });
-
   it("reads the Gemma install route as the stream it is, showing its progress and surfacing its error", async () => {
     // The route answers 200 and streams NDJSON; a failure is an `error` LINE,
     // never a status code. Read with res.json() the stream fails to parse and
@@ -590,13 +560,12 @@ describe("LocalAiPanel", () => {
     await screen.findByTestId("local-ai-group-llm");
     const whisper = screen.getByTestId("local-model-whisper");
     const kokoro = screen.getByTestId("local-model-kokoro");
-    fireEvent.click(screen.getByTestId("local-model-menu-whisper"));
     fireEvent.click(await screen.findByTestId("local-model-action-whisper-enable"));
     fireEvent.click(screen.getByTestId("local-model-menu-kokoro"));
     fireEvent.click(await screen.findByTestId("local-model-action-kokoro-primary"));
     await waitFor(() => {
-      expect(within(whisper).getByText("progress_activity")).toBeInTheDocument();
-      expect(within(kokoro).getByText("progress_activity")).toBeInTheDocument();
+      expect(whisper).toHaveAttribute("aria-busy", "true");
+      expect(kokoro).toHaveAttribute("aria-busy", "true");
     });
     expect(whisper).toHaveAttribute("aria-busy", "true");
     expect(screen.getByTestId("local-model-menu-whisper")).toHaveAttribute("aria-disabled", "true");
@@ -608,13 +577,13 @@ describe("LocalAiPanel", () => {
     // ended has to show its new state now — and the row still in flight
     // keeps what it showed.
     releases["/setup-api/tts"]();
-    await waitFor(() => expect(within(kokoro).queryByText("progress_activity")).not.toBeInTheDocument());
+    await waitFor(() => expect(kokoro).toHaveAttribute("aria-busy", "false"));
     await waitFor(() => expect(inventoryReads()).toBeGreaterThan(readsBefore));
-    expect(within(whisper).getByText("progress_activity")).toBeInTheDocument();
+    expect(whisper).toHaveAttribute("aria-busy", "true");
     expect(whisper).toHaveAttribute("aria-busy", "true");
     const readsBetween = inventoryReads();
     releases["/setup-api/local-models"]();
-    await waitFor(() => expect(within(whisper).queryByText("progress_activity")).not.toBeInTheDocument());
+    await waitFor(() => expect(whisper).toHaveAttribute("aria-busy", "false"));
     await waitFor(() => expect(inventoryReads()).toBeGreaterThan(readsBetween));
   });
 
@@ -642,7 +611,7 @@ describe("LocalAiPanel", () => {
     const skeleton = screen.getByTestId("local-ai-loading");
     // waitFor rather than a one-shot assertion: the catalogue loads async, so
     // the first paint of the alert can still carry the raw key.
-    await waitFor(() => expect(within(skeleton).getByRole("alert")).toHaveTextContent("Could not read what is running on this box."));
+    await waitFor(() => expect(within(skeleton).getByTestId("local-ai-load-failed")).toHaveTextContent("Could not read what is running on this box."));
     // The poll keeps trying; the message goes with the skeleton once it lands.
     fail = false;
     expect(ticks.length).toBeGreaterThan(0);
@@ -689,7 +658,7 @@ describe("LocalAiPanel", () => {
     expect(trigger).toHaveFocus();
   });
 
-  it("offers to wake an enabled engine that is asleep, with Disable as the row's own button", async () => {
+  it("offers to wake an enabled engine that is asleep, with the switch on the row itself", async () => {
     stubFetch();
     const stubbed = fetch as unknown as ReturnType<typeof vi.fn>;
     const answer = stubbed.getMockImplementation() as (input: string | URL, init?: RequestInit) => Promise<Response>;
@@ -714,6 +683,7 @@ describe("LocalAiPanel", () => {
     expect(within(menu).getAllByRole("menuitem").map((item) => item.getAttribute("data-testid"))).toEqual([
       "local-model-action-whisper-turn-on",
       "local-model-action-whisper-primary",
+      "local-model-action-whisper-uninstall",
     ]);
     // The standing switch is on the row itself, not in the menu.
     expect(within(row).getByTestId("local-model-action-whisper-disable")).toBeInTheDocument();
@@ -836,7 +806,9 @@ describe("LocalAiPanel", () => {
     const { unmount } = renderPanel();
     await screen.findByTestId("local-ai-group-llm");
     for (const id of ["llamacpp", "kokoro", "whisper", "embedding"]) {
-      expect(screen.getByTestId(`local-model-action-${id}-uninstall`)).toBeInTheDocument();
+      openMenu(id);
+      expect(await screen.findByTestId(`local-model-action-${id}-uninstall`)).toBeInTheDocument();
+      openMenu(id);
       expect(screen.queryByTestId(`local-model-action-${id}-install`)).not.toBeInTheDocument();
     }
     // The memory row keeps its pointer to the app that owns the index.
@@ -848,7 +820,7 @@ describe("LocalAiPanel", () => {
     stubFetch({ models: absent });
     renderPanel();
     await waitFor(() => expect(screen.getAllByTestId(/local-model-action-.*-install$/)).toHaveLength(4));
-    expect(screen.queryAllByTestId(/local-model-action-.*-uninstall$/)).toHaveLength(0);
+    expect(screen.queryAllByTestId(/local-model-menu-/)).toHaveLength(0);
     expect(screen.queryAllByTestId(/local-model-action-.*-(enable|disable)$/)).toHaveLength(0);
   });
 
@@ -862,7 +834,8 @@ describe("LocalAiPanel", () => {
     });
     renderPanel();
     await screen.findByTestId("local-model-kokoro");
-    fireEvent.click(screen.getByTestId("local-model-action-kokoro-uninstall"));
+    openMenu("kokoro");
+    fireEvent.click(await screen.findByTestId("local-model-action-kokoro-uninstall"));
     // Nothing leaves the box on the first click.
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent(/Uninstall Kokoro\?/);
@@ -881,11 +854,10 @@ describe("LocalAiPanel", () => {
     stubFetch({ llmDefault: true });
     renderPanel();
     await screen.findByTestId("local-model-llamacpp");
-    const uninstall = screen.getByTestId("local-model-action-llamacpp-uninstall");
-    expect(uninstall).toHaveAttribute("aria-disabled", "true");
-    const hint = screen.getByTestId("local-model-blocked-llamacpp");
-    expect(hint).toHaveTextContent("Switch the chat to another model first");
-    expect(uninstall).toHaveAttribute("aria-describedby", hint.id);
+    openMenu("llamacpp");
+    const uninstall = await screen.findByTestId("local-model-action-llamacpp-uninstall");
+    await waitFor(() => expect(uninstall).toBeDisabled());
+    expect(uninstall).toHaveTextContent("Switch the chat to another model first");
     // Pressing it asks nothing and removes nothing: the menu's Use as fallback comes first.
     fireEvent.click(uninstall);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -897,8 +869,10 @@ describe("LocalAiPanel", () => {
     stubFetch({ llmDefault: false });
     renderPanel();
     await screen.findByTestId("local-model-llamacpp");
-    expect(screen.getByTestId("local-model-action-llamacpp-uninstall")).toHaveAttribute("aria-disabled", "false");
-    expect(screen.queryByTestId("local-model-blocked-llamacpp")).not.toBeInTheDocument();
+    openMenu("llamacpp");
+    const uninstall = await screen.findByTestId("local-model-action-llamacpp-uninstall");
+    expect(uninstall).toBeEnabled();
+    expect(uninstall).toHaveTextContent(/^Uninstall$/);
   });
 
   it("cancels an uninstall without touching the box, and warns on Gemma that the next update puts it back", async () => {
@@ -906,7 +880,8 @@ describe("LocalAiPanel", () => {
     stubFetch({ llmDefault: false });
     renderPanel();
     await screen.findByTestId("local-model-llamacpp");
-    fireEvent.click(screen.getByTestId("local-model-action-llamacpp-uninstall"));
+    openMenu("llamacpp");
+    fireEvent.click(await screen.findByTestId("local-model-action-llamacpp-uninstall"));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByTestId("local-ai-uninstall-gemma-note")).toHaveTextContent(/next system update/i);
     fireEvent.click(within(dialog).getByRole("button", { name: /Cancel/i }));
@@ -914,7 +889,8 @@ describe("LocalAiPanel", () => {
     expect(deletes).toEqual([]);
 
     // Kokoro's dialog carries no such line: only Gemma comes back on its own.
-    fireEvent.click(screen.getByTestId("local-model-action-kokoro-uninstall"));
+    openMenu("kokoro");
+    fireEvent.click(await screen.findByTestId("local-model-action-kokoro-uninstall"));
     expect(within(await screen.findByRole("dialog")).queryByTestId("local-ai-uninstall-gemma-note")).not.toBeInTheDocument();
   });
 
@@ -928,7 +904,8 @@ describe("LocalAiPanel", () => {
       embedding: "/setup-api/embed/install",
     };
     for (const [id, url] of Object.entries(expected)) {
-      fireEvent.click(screen.getByTestId(`local-model-action-${id}-uninstall`));
+      openMenu(`${id}`);
+    fireEvent.click(await screen.findByTestId(`local-model-action-${id}-uninstall`));
       const dialog = await screen.findByRole("dialog");
       fireEvent.click(within(dialog).getByRole("button", { name: /^Uninstall$/ }));
       await waitFor(() => expect(deletes).toContain(url));

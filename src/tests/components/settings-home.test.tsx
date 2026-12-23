@@ -89,12 +89,13 @@ describe("Settings: the search", () => {
     expect(box).toHaveValue("");
   });
 
-  it("opens what is folded for what was looked for", async () => {
+  it("opens the page to connect an AI for whoever looked for that", async () => {
     serve("calm");
     render(<SettingsApp ui={ui} />);
     fireEvent.change(screen.getByTestId("settings-search"), { target: { value: "my own ChatGPT account" } });
     fireEvent.click(screen.getByTestId("settings-found-aiConnect"));
-    expect(await screen.findByTestId("settings-ai-connect")).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByTestId("settings-ai-connect-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-ai-back")).toBeInTheDocument();
   });
 
   it("says so when there is nothing, and Escape clears it without closing the window", async () => {

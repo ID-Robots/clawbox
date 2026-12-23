@@ -454,7 +454,7 @@ describe("Settings → Local AI", () => {
     await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/local-ai", body: { action: "disable" } }));
     await press("whisper", "disable", false);
     await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/local-models", body: { id: "whisper", enabled: false } }));
-    await press("whisper", "uninstall", false);
+    await press("whisper", "uninstall", true);
     fireEvent.click(await screen.findByRole("button", { name: "localModels.uninstall.confirm" }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([u, init]) => String(u) === "/setup-api/whisper?scope=engine" && init?.method === "DELETE")).toBe(true));
     expect(screen.queryByTestId("real-clawbox-only-dialog")).toBeNull();

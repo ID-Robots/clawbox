@@ -611,6 +611,7 @@ const plainer: Record<string, readonly [en: string, bg: string]> = {
   "localModels.embed.hint": ["The model that finds things in your memory.", "Моделът, който намира неща в паметта ви."],
   "localModels.appKeys.hint": ["Each app that uses the AI in this box has a key of its own. You can take one back.", "Всяко приложение, което ползва AI в кутията, има свой ключ. Можете да го отнемете."],
   "hermesProvider.oauth.availableDesc": ["Sign in with your own account. No key needed.", "Влезте със своя акаунт. Не е нужен ключ."],
+  "hermesProvider.oauth.connectedDesc": ["You are signed in.", "Влезли сте."],
   "agentSpend.capsTitle": ["Spending limits", "Лимити на разхода"],
   "agentSpend.save": ["Save limits", "Запази лимитите"],
   "cloudProviders.hideTitle": ["Hide online AI", "Скрий онлайн AI"],

@@ -11,6 +11,7 @@ export * from "@/lib/i18n";
 
 const TODAY: Partial<Record<string, Record<string, string>>> = {
   en: {
+    "hermesProvider.oauth.connectedDesc": "Connected. OAuth credentials active.",
     "agentSpend.helper": "What each agent's model calls cost today and this month, by the box's clock ({zone}). Models on your own keys are priced from ClawBox's rate table; models on this box are free.",
     "localModels.sttEndpoint.hint": "An OpenAI-compatible speech-to-text server on this box or your local network. While it is the engine in use, recordings go to it first; if it fails, the box's own engine takes over, then ClawBox AI's cloud if this box uses it. With local-only AI on, nothing else is tried. What happens to recordings on the server depends on how it is set up.",
     "localModels.embed.hint": "What your memory is searched with. It is fetched in the background on a new box; these are here for when that did not finish.",
@@ -128,6 +129,7 @@ const TODAY: Partial<Record<string, Record<string, string>>> = {
     "users.username": "Username",
   },
   bg: {
+    "hermesProvider.oauth.connectedDesc": "Свързан. OAuth данните за достъп са активни.",
     "agentSpend.helper": "Колко струват извикванията на модели от всеки агент днес и този месец, по часовника на устройството ({zone}). Моделите с ваши собствени ключове са изчислени по тарифите на ClawBox; моделите на това устройство са безплатни.",
     "localModels.sttEndpoint.hint": "OpenAI-съвместим сървър за преобразуване на реч в текст на тази кутия или в локалната ви мрежа. Докато той е използваният двигател, записите отиват първо до него; ако той откаже, поема собственият двигател на кутията, а след това облакът на ClawBox AI, ако кутията го използва. При включен режим „само локален AI“ нищо друго не се опитва. Какво става със записите на сървъра зависи от неговите настройки.",
     "localModels.embed.hint": "С какво се претърсва паметта ви. На нова кутия се изтегля на заден план; тези бутони са за случая, когато това не е завършило.",

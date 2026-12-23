@@ -2861,7 +2861,7 @@ const table: Record<string, string> = {
   "hermesProvider.oauth.codeLabel": "Paste the code from {provider}",
   "hermesProvider.oauth.codeRejected": "Code was not accepted",
   "hermesProvider.oauth.connectedBadge": "Connected",
-  "hermesProvider.oauth.connectedDesc": "Connected. OAuth credentials active.",
+  "hermesProvider.oauth.connectedDesc": "You are signed in.",
   "hermesProvider.oauth.copied": "Copied",
   "hermesProvider.oauth.copyCode": "Copy code",
   "hermesProvider.oauth.dashboardLink": "Hermes dashboard (LAN only)",

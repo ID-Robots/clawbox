@@ -249,7 +249,7 @@ describe("SettingsApp — Monitors on a box shown in another box's kiosk", () =>
     fireEvent.click(monitorsRow()!);
     const viewed = await screen.findByTestId("monitors-viewed");
     expect(viewed).toHaveTextContent("settings.monitors.viewedElsewhere");
-    const items = screen.getAllByRole("listitem");
+    const items = [...screen.getByTestId("monitors-viewed-list").querySelectorAll(".k-row")];
     expect(items).toHaveLength(2);
     expect(items[0]).toHaveTextContent(/DP-1.*1920×1080.*settings\.monitors\.main/);
     expect(items[1]).toHaveTextContent(/DP-2.*1920×1080/);

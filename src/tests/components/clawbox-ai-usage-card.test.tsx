@@ -197,7 +197,7 @@ describe("ClawBox AI usage card — weekly payload, paid monthly plan", () => {
 });
 
 describe("ClawBox AI usage card — legacy payload", () => {
-  it("renders an older portal's daily fields as sent, and nothing it did not send", async () => {
+  it("renders an older portal's daily fields, the time in words, and nothing it did not send", async () => {
     stubUsage({
       available: true,
       timeZone: "UTC",
@@ -219,7 +219,7 @@ describe("ClawBox AI usage card — legacy payload", () => {
     await vi.waitFor(() => expect(card).toHaveAttribute("data-shape", "legacy"));
     expect(card).toHaveTextContent("Today's usage");
     expect(card).toHaveTextContent("37% used");
-    expect(card).toHaveTextContent("Resets in 4h 30m");
+    expect(card).toHaveTextContent("Resets in 4 hours, 30 minutes");
     expect(within(card).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "37");
     for (const absent of ["clawai-usage-weekly", "clawai-usage-burst", "clawai-usage-meters", "clawai-usage-credits", "clawai-usage-upgrade", "clawai-usage-yearly-offer"]) {
       expect(screen.queryByTestId(absent), absent).toBeNull();

@@ -161,9 +161,9 @@ export default function UserLimitsCard() {
         {LIMIT_NAMES.map((name) => {
           const bad = parsed(name) === null;
           return (
-            <Row key={name} label={<label htmlFor={`user-limits-${name}`}>{t(LABEL_KEYS[name])}</label>} help={bad ? <span style={{ color: "var(--k-bad)" }}>{shown(name)}</span> : shown(name) || undefined}>
+            <Row key={name} label={<label htmlFor={`user-limits-${name}`}>{t(LABEL_KEYS[name])}</label>} help={bad ? undefined : shown(name) || undefined}>
               <span className="set-number">
-                <Field id={`user-limits-${name}`} type="text" inputMode="numeric" value={draft[name]} aria-invalid={bad} disabled={busy} testId={`user-limits-${name}`} onChange={(e) => { setDraft({ ...draft, [name]: e.target.value }); setNotice(null); }} />
+                <Field id={`user-limits-${name}`} type="text" inputMode="numeric" value={draft[name]} error={bad ? shown(name) : undefined} disabled={busy} testId={`user-limits-${name}`} onChange={(e) => { setDraft({ ...draft, [name]: e.target.value }); setNotice(null); }} />
               </span>
             </Row>
           );

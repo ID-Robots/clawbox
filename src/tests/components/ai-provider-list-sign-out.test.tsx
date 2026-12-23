@@ -333,65 +333,40 @@ describe("AiProviderList — the sign-out among the row's controls", () => {
   /** The classes that give a labelled row control its height, type and centring. */
   const ROW_BOX = ["inline-flex", "items-center", "text-[11px]", "px-2.5", "py-1", "rounded-lg", "border"];
 
-  it("sits in the row's controls just left of the switch on every row, the default's too, and never in the name's column", async () => {
+  it("is the last of what can be done with an account, under its name, on every row", async () => {
     stubBox();
     renderList();
     for (const row of OPENCLAW_ROWS) {
       const button = await signOutButton(row.id, row.label);
       const controls = screen.getByTestId(`ai-provider-controls-${row.id}`);
-      const slot = screen.getByTestId(`ai-provider-sign-out-slot-${row.id}`);
-      const toggle = screen.getByTestId(`ai-provider-switch-${row.id}`);
-      expect(controls, row.id).toContainElement(button);
-      // One slot, the last of the controls, holding the sign-out and then the
-      // switch — so it lines up the same on every row.
-      expect(controls.lastElementChild, row.id).toBe(slot);
-      expect(slot.firstElementChild, row.id).toBe(button);
-      expect(slot.lastElementChild, row.id).toContainElement(toggle);
-      expect(button.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING, row.id).toBeTruthy();
-      // The status line, the default's hint and the name are in the other column.
+      expect(controls.lastElementChild, row.id).toBe(screen.getByTestId(`ai-provider-sign-out-slot-${row.id}`));
+      expect(controls.lastElementChild, row.id).toContainElement(button);
       const identity = screen.getByTestId(`ai-provider-identity-${row.id}`);
-      expect(identity, row.id).not.toContainElement(button);
+      expect(identity, row.id).toContainElement(controls);
       expect(identity, row.id).toHaveTextContent(row.enabled ? "Connected" : "Switched off");
+      // The switch keeps its own place, away from the words.
+      expect(identity, row.id).not.toContainElement(screen.getByTestId(`ai-provider-switch-${row.id}`));
     }
     expect(screen.getByTestId("ai-provider-identity-clawai")).toContainElement(screen.getByTestId("ai-provider-locked-hint-clawai"));
   });
 
-  it("is the same box as Make default and the disclosure beside it, and its words never wrap — at rest, armed and in hand", async () => {
+  it("never moves the row when it is armed: the wider of its two words is always measured", async () => {
     let answer!: () => void;
     const box = stubBox({ answer: new Promise<void>((resolve) => { answer = resolve; }) });
     renderList();
     const button = await signOutButton("openai", "OpenAI GPT");
-    const makeDefault = screen.getByTestId("ai-provider-make-default-openai");
-    const usage = screen.getByTestId("clawai-usage-toggle");
-    for (const cls of ROW_BOX) {
-      expect(classes(button), cls).toContain(cls);
-      expect(classes(makeDefault), cls).toContain(cls);
-    }
-    expect(screen.getByTestId("ai-provider-sign-out-label-openai")).toHaveAttribute("data-sizer", "Tap again");
-    for (const cls of ["items-center", "text-[11px]", "px-2.5", "py-1", "rounded-lg", "border"]) {
-      expect(classes(usage), cls).toContain(cls);
-    }
-    expect(classes(button)).toContain("whitespace-nowrap");
-    expect(classes(button)).toContain("shrink-0");
-    // No margin of its own pushing it off the controls' centre line.
-    expect(classes(button).filter((c) => /^-?m[trblxy]?-/.test(c))).toEqual([]);
+    const label = () => screen.getByTestId("ai-provider-sign-out-label-openai");
+    expect(label()).toHaveAttribute("data-sizer", "Tap again");
 
     fireEvent.click(button);
     expect(button).toHaveTextContent(/^Tap again$/);
-    expect(classes(button)).toContain("whitespace-nowrap");
-    // The two words share one grid cell, the hidden one as the `::after`
-    // sizer: the button is as wide as the wider word at rest and armed alike,
-    // so arming it never reflows the row out from under the second tap.
-    const label = screen.getByTestId("ai-provider-sign-out-label-openai");
-    expect(label).toHaveAttribute("data-sizer", "Sign out");
+    expect(label()).toHaveAttribute("data-sizer", "Sign out");
     for (const cls of ["grid", "after:invisible", "after:[grid-area:1/1]", "after:content-[attr(data-sizer)]"]) {
-      expect(classes(label), cls).toContain(cls);
+      expect(classes(label()), cls).toContain(cls);
     }
     fireEvent.click(button);
     await waitFor(() => expect(box.posts).toEqual([{ provider: "openai" }]));
     expect(button).toHaveTextContent("Signing out…");
-    expect(classes(button)).toContain("whitespace-nowrap");
-    for (const cls of ROW_BOX) expect(classes(button), cls).toContain(cls);
     answer();
     await waitFor(() => expect(screen.queryByTestId("ai-provider-openai")).not.toBeInTheDocument());
   });

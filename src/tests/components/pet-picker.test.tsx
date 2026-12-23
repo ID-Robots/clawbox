@@ -145,7 +145,7 @@ describe("PetPicker", () => {
     stubFetch(galleryPayload());
     const { container } = render(<PetPicker />);
     await waitFor(() => expect(container.querySelectorAll("button").length).toBe(3));
-    const selected = container.querySelectorAll(".ring-orange-400");
+    const selected = container.querySelectorAll('[aria-pressed="true"]');
     expect(selected.length).toBe(1);
     expect((selected[0] as HTMLElement).textContent).toContain("Nukey");
   });
@@ -232,7 +232,7 @@ describe("PetPicker", () => {
     stubFetch(crabPayload());
     const { container } = render(<PetPicker />);
     await waitFor(() => expect(container.querySelectorAll("button").length).toBe(3));
-    const selected = container.querySelectorAll(".ring-orange-400");
+    const selected = container.querySelectorAll('[aria-pressed="true"]');
     expect(selected.length).toBe(1);
     expect(selected[0]).toBe(container.querySelectorAll("button")[0]);
   });
@@ -241,7 +241,7 @@ describe("PetPicker", () => {
     stubFetch(crabPayload({ enabled: true, activeSlug: "vibrant-clawd" }));
     const { container } = render(<PetPicker />);
     await waitFor(() => expect(container.querySelectorAll("button").length).toBe(3));
-    const selected = container.querySelectorAll(".ring-orange-400");
+    const selected = container.querySelectorAll('[aria-pressed="true"]');
     expect(selected.length).toBe(1);
     expect(selected[0]).toBe(container.querySelectorAll("button")[0]);
   });
