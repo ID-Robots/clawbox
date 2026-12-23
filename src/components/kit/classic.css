@@ -1,0 +1,45 @@
+/*
+ * Classic: today's ClawBox colours for the kit. Another set of --k-* values and
+ * nothing else: the layout, the space, the type and the parts are the same as in
+ * Jewel. On when <html> carries data-desk-colours="classic".
+ *
+ * Orange is still THE action (the only filled one) and, as on today's desktop,
+ * what is on. A chosen row or tab is today's steel with an orange edge, so that
+ * it never competes with the button. Links and quiet buttons are today's light orange, as words.
+ */
+html[data-desk-colours="classic"] .k {
+  --k-ink: #f9fafb; --k-ink-2: #cbd3de; --k-ink-3: #a3aebd; --k-line: rgba(148, 163, 184, 0.17); --k-edge: rgba(148, 163, 184, 0.28); --k-top: rgba(255, 255, 255, 0.09);
+  --k-ground: radial-gradient(70% 420px at 74% -60px, rgba(249, 115, 22, 0.07), rgba(249, 115, 22, 0)), linear-gradient(#131c2c, #0c121d 70%);
+  --k-solid: #131c2b; --k-side: linear-gradient(#101827, #0a0f1a);
+  --k-plate: linear-gradient(#1e2939, #1a2433); --k-plate-shadow: inset 0 1px 0 var(--k-top), 0 10px 28px -14px rgba(0, 0, 0, 0.75);
+  --k-raise: linear-gradient(#273446, #1e2939); --k-over: rgba(255, 255, 255, 0.06);
+  --k-key: linear-gradient(#354357, #2b3748); --k-key-over: linear-gradient(#42526a, #35445a); --k-key-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --k-well: #0d1420; --k-well-edge: rgba(148, 163, 184, 0.36); --k-well-in: inset 0 1px 3px rgba(0, 0, 0, 0.5);
+  --k-main: linear-gradient(#cd4a09, #bd3e07); --k-main-edge: inset 0 0 0 1px rgba(255, 170, 110, 0.42), inset 0 1px 0 rgba(255, 214, 178, 0.42), 0 6px 18px -6px rgba(249, 115, 22, 0.6);
+  --k-chosen: linear-gradient(#4a3a36, #3d302f); --k-chosen-edge: inset 0 0 0 1px rgba(249, 115, 22, 0.6), inset 0 1px 0 rgba(255, 200, 160, 0.18);
+  --k-ruby: linear-gradient(#c92f2f, #b02323); --k-ruby-edge: inset 0 0 0 1px rgba(255, 170, 165, 0.42), inset 0 1px 0 rgba(255, 214, 210, 0.34), 0 6px 18px -6px rgba(239, 68, 68, 0.55);
+  --k-blue: #ffb07a; --k-good: #34e0cb; --k-good-deep: #00c4ae; --k-warn: #fbc34d; --k-warn-deep: #f59e0b; --k-bad: #fca5a5; --k-bad-deep: #ef4444; --k-focus: #ff9a52;
+  --k-good-wash: rgba(0, 229, 204, 0.1); --k-warn-wash: rgba(251, 191, 36, 0.11); --k-bad-wash: rgba(239, 68, 68, 0.13); --k-blue-wash: rgba(148, 163, 184, 0.12); --k-tag: rgba(148, 163, 184, 0.2); --k-tag-ink: #e2e8f0;
+  --k-pop: linear-gradient(#212d3f, #192232); --k-pop-shadow: inset 0 1px 0 var(--k-top), 0 0 0 1px rgba(148, 163, 184, 0.3), 0 28px 60px -14px rgba(0, 0, 0, 0.85); --k-scrim: rgba(4, 7, 13, 0.72);
+  --k-on: linear-gradient(#e25d10, #cf4a08); --k-on-edge: inset 0 0 0 1px rgba(255, 170, 110, 0.4); --k-knob: linear-gradient(#e2e8f0, #b6c0ce); --k-knob-on: linear-gradient(#ffffff, #f3f4f6); --k-knob-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  --k-fill: linear-gradient(90deg, #fb9550, #f2660f); --k-fill-good: linear-gradient(90deg, #5cf0de, #00b8a3); --k-fill-warn: linear-gradient(90deg, #fcd667, #e8950a); --k-fill-bad: linear-gradient(90deg, #fb8f8f, #dc2f2f); --k-dial: #f97316;
+  --k-ring: #f97316; --k-ring-glow: 0 8px 22px -8px rgba(249, 115, 22, 0.75); --k-accent: #ea580c; --k-thumb: linear-gradient(#ffffff, #d9dfe7); --k-thumb-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0, 0, 0, 0.5);
+  --k-drawn: linear-gradient(#334155, #232f41); --k-drawn-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.14); --k-lift: 0 10px 26px -14px rgba(0, 0, 0, 0.8); --k-picture: linear-gradient(135deg, #1e2939, #0a0f1a); --k-on-picture: rgba(10, 15, 26, 0.84);
+  --k-gem-good-deep: #033f3a; --k-gem-good: #04a898; --k-gem-good-lit: #a8fff3; --k-gem-good-glow: #00e5cc; --k-gem-busy-deep: #1a2433; --k-gem-busy: #5b6f8c; --k-gem-busy-lit: #dbe4f0; --k-gem-busy-glow: #7f94b3;
+  --k-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23a3aebd' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1.5 1.5 4.5 4.5 4.5-4.5'/%3E%3C/svg%3E");
+}
+html[data-desk-colours="classic"][data-desk-theme="light"] .k {
+  --k-ink: #111827; --k-ink-2: #374151; --k-ink-3: #56606f; --k-line: rgba(31, 41, 55, 0.12); --k-edge: rgba(31, 41, 55, 0.2); --k-top: #ffffff;
+  --k-ground: radial-gradient(70% 420px at 74% -60px, rgba(249, 115, 22, 0.1), rgba(249, 115, 22, 0)), linear-gradient(#f8f9fb, #eceff3 70%);
+  --k-solid: #f5f6f8; --k-side: linear-gradient(#eff1f5, #e5e9ef);
+  --k-plate: linear-gradient(#ffffff, #fcfcfd); --k-plate-shadow: inset 0 1px 0 #ffffff, 0 1px 2px rgba(17, 24, 39, 0.08), 0 14px 28px -20px rgba(17, 24, 39, 0.42);
+  --k-raise: linear-gradient(#ffffff, #f4f6f9); --k-over: rgba(31, 41, 55, 0.055);
+  --k-key: linear-gradient(#ffffff, #eef1f5); --k-key-over: linear-gradient(#ffffff, #e2e7ee); --k-key-edge: inset 0 0 0 1px rgba(31, 41, 55, 0.22), 0 1px 2px rgba(17, 24, 39, 0.12);
+  --k-well: #ffffff; --k-well-edge: rgba(31, 41, 55, 0.42); --k-well-in: inset 0 1px 2px rgba(17, 24, 39, 0.1);
+  --k-chosen: linear-gradient(#fff1e6, #ffe4d0); --k-chosen-edge: inset 0 0 0 1px rgba(214, 82, 10, 0.55), inset 0 1px 0 #ffffff; --k-chosen-ink: #7a2a02;
+  --k-blue: #a83e05; --k-good: #0b6f66; --k-good-deep: #0d9488; --k-warn: #855000; --k-warn-deep: #d97706; --k-bad: #b31b1b; --k-bad-deep: #dc2626; --k-focus: #d9520a;
+  --k-good-wash: rgba(13, 148, 136, 0.11); --k-warn-wash: rgba(217, 119, 6, 0.13); --k-bad-wash: rgba(220, 38, 38, 0.09); --k-blue-wash: rgba(71, 85, 105, 0.09); --k-tag: rgba(71, 85, 105, 0.13); --k-tag-ink: #334155;
+  --k-pop: linear-gradient(#ffffff, #f7f8fa); --k-pop-shadow: inset 0 1px 0 #ffffff, 0 0 0 1px rgba(31, 41, 55, 0.2), 0 28px 60px -16px rgba(17, 24, 39, 0.5); --k-scrim: rgba(17, 24, 39, 0.45);
+  --k-dial: #e25d10; --k-ring: #ea580c; --k-gem-busy-deep: #334155; --k-gem-busy: #7c8ea8;
+  --k-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%2356606f' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1.5 1.5 4.5 4.5 4.5-4.5'/%3E%3C/svg%3E");
+}

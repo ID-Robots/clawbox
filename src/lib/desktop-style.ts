@@ -38,6 +38,9 @@ export interface DesktopStylePack extends DesktopStyleChoice {
   openMenu(el: HTMLElement): () => void;
 }
 
+/** The looks whose apps are drawn in today's ClawBox colours. */
+const CLASSIC_COLOURS: ReadonlySet<DesktopStyleId> = new Set(["polish"]);
+
 let active: DesktopStylePack | null = null;
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
@@ -52,9 +55,13 @@ export function setDesktopStylePack(pack: DesktopStylePack | null): void {
   if (pack) {
     root.dataset.desk = pack.style;
     root.dataset.deskTheme = pack.theme;
+    // The apps' own colours (src/components/kit): today's ClawBox ones, or without this Jewel's.
+    if (CLASSIC_COLOURS.has(pack.style)) root.dataset.deskColours = "classic";
+    else delete root.dataset.deskColours;
   } else {
     delete root.dataset.desk;
     delete root.dataset.deskTheme;
+    delete root.dataset.deskColours;
   }
   for (const listener of [...listeners]) listener();
 }

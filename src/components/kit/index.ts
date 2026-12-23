@@ -1,5 +1,6 @@
 /** The kit: the parts every ClawBox app is built from. How to use them: KIT.md in docs/agents (desktop.md names it). */
 import "./kit.css";
+import "./classic.css";
 import "./host.css";
 export { default as Frame, useNarrow, type NavGroup, type NavItem } from "./Frame";
 export { default as Dialog } from "./Dialog";
