@@ -1,0 +1,67 @@
+/* The apps beside Settings (TASK-3907): what they need over kit.css. Only --k-* colours. */
+.k-app { height: 100%; min-height: 0; }
+.k-app-name { display: block; padding: 4px 10px 6px; font-size: 16px; font-weight: 640; letter-spacing: -0.014em; }
+.k-frame[data-narrow] .k-app-name { display: none; }
+.k-app[data-one] .k-side, .k-app[data-one]:not([data-deep]) .k-back { display: none; }
+.k-app[data-one]:not([data-deep]) .k-frame[data-narrow] .k-page { padding-top: 18px; }
+.k-app[data-wide] .k-page { max-width: 1180px; }
+
+/* The state first: a stone, a sentence, and what to do. */
+.k-hero { display: flex; align-items: center; gap: 24px; padding: 4px 2px 8px; }
+.k-hero + * { margin-top: 20px !important; }
+.k-hero > div { flex: 1; min-width: 0; }
+.k-hero .k-title { font-size: 28px; }
+.k-hero .k-btns { margin-top: 14px; }
+.k-hero .k-about > * + * { margin-top: 6px; }
+
+/* Facts side by side, parted by lines. */
+.k-told.k-told { display: grid; grid-template-columns: repeat(3, 1fr); overflow: hidden; }
+.k-told[data-n="2"].k-told, .k-told[data-n="4"].k-told { grid-template-columns: repeat(2, 1fr); }
+.k-told.k-told > li { min-width: 0; border: 0; box-shadow: 0 0 0 0.5px var(--k-line); }
+.k-told > li > * { display: grid; gap: 3px; align-content: start; width: 100%; height: 100%; min-height: 68px; padding: 13px 16px; border: 0; background: none; text-align: start; }
+.k-told > li > button { cursor: pointer; }
+.k-told > li > button:hover { background: var(--k-over); }
+.k-told > li > button:focus-visible { outline-offset: -3px; }
+.k-told-says { color: var(--k-ink); font-size: 14.5px; font-weight: 580; line-height: 1.35; overflow-wrap: anywhere; }
+.k-told-says .k-status { font-size: inherit; font-weight: inherit; }
+
+.k-bar-piece { border-radius: 999px; background: var(--k-fill); }
+.k-bar[data-tone="good"] .k-bar-piece { background: var(--k-fill-good); } .k-bar[data-tone="warn"] .k-bar-piece { background: var(--k-fill-warn); }
+
+/* Words and small things several apps share. */
+.k-list { display: grid; gap: 6px; padding-inline-start: 18px !important; list-style: disc !important; }
+.k-list > li::marker { color: var(--k-ink-3); }
+.k-log { max-height: 220px; margin: 0; padding: 10px 12px; overflow: auto; border-radius: 10px; background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-line); color: var(--k-ink-2); font: 12px/1.55 ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", monospace; letter-spacing: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.k-code { padding: 1px 6px; border-radius: 6px; background: var(--k-over); font-family: ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", monospace; font-size: 0.92em; letter-spacing: 0; overflow-wrap: anywhere; }
+.k-split { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
+.k-form > * + * { margin-top: 14px; }
+.k-week { display: flex; flex-wrap: wrap; gap: 6px; }
+.k-week > button { min-width: 44px; min-height: 36px; padding: 4px 10px; border: 0; border-radius: 9px; background: var(--k-key); box-shadow: var(--k-key-edge); color: var(--k-ink-2); font-size: 13px; font-weight: 550; cursor: pointer; }
+.k-week > button:hover { background: var(--k-key-over); color: var(--k-ink); }
+.k-week > button[aria-pressed="true"] { background: var(--k-chosen); box-shadow: var(--k-chosen-edge); color: var(--k-chosen-ink); }
+.k-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.k-center { display: grid; min-height: 100%; align-content: center; }
+.k-page > .k-center { min-height: 60cqh; }
+
+@container k-main (max-width: 560px) {
+  .k-told.k-told { grid-template-columns: repeat(2, 1fr); }
+  .k-told[data-n="3"].k-told { grid-template-columns: 1fr; }
+  .k-told[data-n="3"] > li > * { min-height: 0; padding-block: 11px; }
+  .k-hero { gap: 16px; } .k-hero .k-title { font-size: 24px; } .k-hero > svg { width: 68px; height: 68px; }
+}
+@container k-main (max-width: 400px) {
+  .k-hero { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .k-hero > div { width: 100%; flex: none; }
+  .k-hero .k-btns > .k-btn { flex: 1 1 auto; }
+}
+/* A finger needs 44 px; twice `.k-app` because the phone's app window has a rule of its own for every button. */
+@media (pointer: coarse) {
+  .k-app.k-app :is(.k-week > button, .k-btn, .k-back, .k-seg > button, .k-box, .k-select, .k-pop > button, .k-tabs button, .k-fold > button) { min-height: 44px; }
+  .k-app.k-app .k-btn[data-only] { width: 44px; }
+}
+
+/* Drawings made for the old look take the kit's colours. */
+.k-art { --coral-bright: var(--k-ring); --text-muted: var(--k-ink-3); --text-secondary: var(--k-ink-2); --text-primary: var(--k-ink); --border-subtle: var(--k-edge); --fill-1: var(--k-over); --fill-2: var(--k-over); --bg-deep: var(--k-solid); --bg-elevated: var(--k-solid); --bg-surface: var(--k-solid); }
+.k-art svg { display: block; max-width: 100%; }
+.k-stack > * + * { margin-top: 24px; }
+.k-plain { color: var(--k-ink); font-size: 14px; }

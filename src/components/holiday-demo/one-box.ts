@@ -5,6 +5,7 @@ import plant from "../../../scripts/desktop-mockups/icons/plant-watch.png";
 import { installDemoBox, type DemoBox } from "@/lib/chat-demo/backend";
 import { installMockBox, mockToast } from "@/components/desk-mockup/mock-box";
 import type { settingsBox } from "@/lib/holiday-demo/settings-box";
+import type { AppBox } from "@/lib/holiday-demo/app-boxes";
 
 /**
  * One pretend box for the whole desktop (TASK-3849). The desktop mockup and the
@@ -21,7 +22,7 @@ type Sockets = new (url: string) => WebSocket;
 type Events = new (url: string) => EventSource;
 const taken = () => ({ fetch: window.fetch, Socket: window.WebSocket as unknown as Sockets, Events: window.EventSource as unknown as Events });
 
-export function installOneBox(box: DemoBox, locale: string, settings?: ReturnType<typeof settingsBox>): void {
+export function installOneBox(box: DemoBox, locale: string, settings?: ReturnType<typeof settingsBox>, apps?: AppBox): void {
   const native = window.fetch;
   // The chat's first: it also swaps localStorage for one in memory, so the
   // mockup clears and fills that and never the visitor's own.
@@ -39,7 +40,8 @@ export function installOneBox(box: DemoBox, locale: string, settings?: ReturnTyp
       const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
       let body: Record<string, unknown> = {};
       if (typeof init?.body === "string") try { body = JSON.parse(init.body) as Record<string, unknown>; } catch { /* not JSON */ }
-      const said = await settings(method, url, body);
+      const raw = init?.body ?? null;
+      const said = (await apps?.({ method, url, body, raw, signal: init?.signal })) ?? (await settings(method, url, body));
       if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
       if (said) return said;
     }
