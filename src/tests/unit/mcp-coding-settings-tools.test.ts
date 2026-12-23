@@ -128,12 +128,12 @@ describe("registration", () => {
       "auto_merge", "auto_pr", "effort", "finish_steps", "finish_steps_off", "finish_steps_on",
       "fix_rounds", "fix_rounds_project", "fix_rounds_project_rounds",
       "generate_media", "git_author_email", "git_author_name", "history_retention",
-      "max_parallel_runs",
+      "machines_enabled", "max_parallel_runs",
       "planner_effort", "planner_model", "planner_provider",
       "pr_body_includes_task", "project", "proof_command_clear", "proof_publish", "proof_screens", "review_bots", "review_pass",
-      "reviewer_effort", "reviewer_model", "reviewer_provider",
+      "reviewer_effort", "reviewer_machine", "reviewer_model", "reviewer_provider",
       "team_dynamic", "teams_at_once", "teams_per_project",
-      "worker_effort", "worker_model", "worker_provider",
+      "worker_effort", "worker_machine", "worker_model", "worker_provider",
     ]);
     // Every parameter optional: an empty call parses (the handler then refuses it).
     expect(z.object(set.shape).safeParse({}).success).toBe(true);
@@ -150,6 +150,7 @@ describe("registration", () => {
     // halves are `roleModels`, everything else is one field each.
     const body = settingsBodyFrom({
       effort: "low", planner_provider: "anthropic", worker_model: "economy", reviewer_effort: "low",
+      worker_machine: "auto", machines_enabled: true,
       review_pass: true, auto_pr: true, auto_merge: true, pr_body_includes_task: "none", team_dynamic: true,
       acceptance_checks: false, acceptance_min_files: 5,
       teams_at_once: 2, teams_per_project: "multi",
@@ -162,6 +163,42 @@ describe("registration", () => {
     for (const key of ["enabled", "defaultDirectory", "provider", "providers", "realBrowser", "allowRules", "setupComplete"]) {
       expect(body).not.toHaveProperty(key);
     }
+  });
+});
+
+describe("where a team's runs go (TASK-3655)", () => {
+  it("maps worker_machine and reviewer_machine onto rolePlacement, either alone, and never onto the role models", () => {
+    expect(settingsBodyFrom({ worker_machine: "build-pc" })).toEqual({ rolePlacement: { worker: "build-pc" } });
+    expect(settingsBodyFrom({ worker_machine: "auto", reviewer_machine: "local" })).toEqual({ rolePlacement: { worker: "auto", reviewer: "local" } });
+    expect(settingsBodyFrom({ worker_model: "economy", reviewer_machine: "auto" })).toEqual({ roleModels: { worker: { model: "economy" } }, rolePlacement: { reviewer: "auto" } });
+  });
+
+  it("shows the placement with its choices, and leaves the line out for an older server", async () => {
+    apiGet.mockResolvedValue({ ...SETTINGS, rolePlacement: { worker: "auto", reviewer: "local" } });
+    const text = (await harness().call("coding_settings_get", {}) as { text: string }).text;
+    expect(text).toContain("worker_machine: auto · reviewer_machine: local (local: this box; auto: a free healthy machine; or a machine's name from coding_machine_list; the planner always runs on the box)");
+    apiGet.mockResolvedValue(SETTINGS);
+    expect((await harness().call("coding_settings_get", {}) as { text: string }).text).not.toContain("worker_machine");
+  });
+
+  it("maps machines_enabled onto the owner's switch, says it, and leaves the placement out while it is off", async () => {
+    expect(settingsBodyFrom({ machines_enabled: false })).toEqual({ machinesEnabled: false });
+    apiGet.mockResolvedValue({ ...SETTINGS, machinesEnabled: false, rolePlacement: { worker: "auto", reviewer: "local" } });
+    let text = (await harness().call("coding_settings_get", {}) as { text: string }).text;
+    expect(text).toContain("- machines_enabled: off (Remote machines;");
+    expect(text).not.toContain("worker_machine: auto");
+    apiGet.mockResolvedValue({ ...SETTINGS, machinesEnabled: true, rolePlacement: { worker: "auto", reviewer: "local" } });
+    text = (await harness().call("coding_settings_get", {}) as { text: string }).text;
+    expect(text).toContain("- machines_enabled: on");
+    expect(text).toContain("worker_machine: auto · reviewer_machine: local");
+  });
+
+  it("turns a placement refused while Remote machines are off into CONFLICT that sends the user to Settings -> Coding Agent", async () => {
+    apiPost.mockRejectedValue(new ApiError(409, JSON.stringify({ error: "Remote machines are off on this ClawBox.", kind: "machines_off" })));
+    const err = (await harness().call("coding_settings_set", { worker_machine: "auto" }) as { error: { code: string; message: string; next: string } }).error;
+    expect(err.code).toBe("CONFLICT");
+    expect(err.message).toContain("Remote machines are off");
+    expect(err.next).toContain("turns on Remote machines in Settings -> Coding Agent");
   });
 });
 

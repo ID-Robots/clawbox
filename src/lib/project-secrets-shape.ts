@@ -241,8 +241,12 @@ export function isValidSecretScope(scope: string): boolean {
  *
  * The second is the owner's OpenAI API key for coding runs
  * (src/lib/coding-openai.ts), under the same rules for the same reasons.
+ *
+ * The third holds the coding Machines' credentials (src/lib/coding-machines.ts):
+ * an SSH host's private key, an EC2 machine's AWS keys. Read only to open one
+ * connection; no route, tool or run ever receives one.
  */
-export const DEVICE_SECRET_SCOPES = ["@anthropic-accounts", "@openai-coding"] as const;
+export const DEVICE_SECRET_SCOPES = ["@anthropic-accounts", "@openai-coding", "@coding-machines"] as const;
 
 export type DeviceSecretScope = (typeof DEVICE_SECRET_SCOPES)[number];
 

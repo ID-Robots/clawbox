@@ -177,7 +177,11 @@ harness is ready).
 | `coding_team_run` / `coding_team_status` / `coding_team_stop` | The same for a team of runs |
 | `coding_secret_list` | Which secrets a run may use — names only |
 | `coding_project_import` | Bring an existing project into your project folder — clone one of your GitHub repositories or copy a folder already on the box — only when you ask |
-| `coding_settings_get` / `coding_settings_set` | Read and change the coding team's settings |
+| `coding_settings_get` / `coding_settings_set` | Read and change the coding team's settings, including where its workers and reviewers run (`worker_machine`, `reviewer_machine`: `local` for this box, `auto` for any free healthy machine, or a machine's name) |
+| `coding_machine_list` | The machines a team may run workers and reviewers on — SSH hosts and EC2 configurations — with whether each passed its last test, and this month's cloud budget (spent, left, forecast) |
+| `coding_machine_add` | Adds nothing: you add a machine yourself, in Settings → Coding Agent → Machines. Turning Remote machines on is yours too; the agent may only turn it off |
+| `coding_machine_remove` | Remove a machine and its stored keys, only when you ask (an EC2 machine's instances are terminated first) |
+| `coding_machine_test` | Check a machine: reachable, free disk, git, node and Claude Code (installed on an SSH host if missing or broken). An EC2 test starts nothing: it passes when at least one priced instance type passes AWS's dry run, which checks permissions and settings but not that an instance boots or answers SSH — a team's first run there shows that |
 | `app_publish` | Publish a project that has a `clawbox.json` to the ClawBox Store under this box's account — only when you ask, after confirming the version; until publishing is open to your account it says so |
 
 A typical exchange: the agent checks `coding_project_status`, starts `coding_agent_run`, tells you
@@ -185,6 +189,16 @@ it is running and stops. When you change your mind mid-run it sends `coding_run_
 than stopping the run; when you ask how it went it calls `coding_run_list` or
 `coding_agent_status`. A run paused for a spent allowance is resumed with `coding_agent_resume`
 only after the allowance is back.
+
+**Machines.** A coding team's workers and reviewers can run on a machine you added instead of the
+box — the planner always stays on the box. `coding_team_run` takes an optional `machines` (`local`,
+`auto`, a machine's name, or `worker=…,reviewer=…`) for one team; without it your setting decides,
+and that is `local` until you change it. A machine that is busy, unhealthy, gone or over the cloud
+budget never fails a task: the run stays on the box and `coding_team_status` says why. The keys
+stay in the box's secret store, an SSH host is pinned to the host key you confirmed, and EC2
+instances are tagged with the box's id, stopped after 20 idle minutes, terminated after 8 hours
+and counted against a monthly cloud budget (EUR 200 unless you change it; you are told at 80%, and
+at 100% no instance starts).
 
 What a run or a team is waiting on you for — a pull request to merge, one more round, a question
 it asked — is an open **decision**. `coding_run_list`, `coding_agent_status` and

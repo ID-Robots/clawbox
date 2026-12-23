@@ -7,6 +7,9 @@
  * way email/pending does. A valid bearer and no credential get the identical
  * 403, so the answer leaks nothing about which one was tried.
  */
+import fs from "fs";
+import os from "os";
+import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSessionCookie } from "@/lib/auth";
 import { saveEnv } from "@/tests/helpers/env";
@@ -53,6 +56,12 @@ const reloadMcp = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/hermes-mcp-reload", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/hermes-mcp-reload")>()),
   reloadMcpServers: reloadMcp,
+}));
+
+// The owner's coding machines (TASK-3655): one, by name — the host's own store is not the fixture.
+vi.mock("@/lib/coding-machines", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/coding-machines")>()),
+  listMachines: vi.fn(async () => [{ id: "m-build001", name: "build-pc" }]),
 }));
 
 // The local-only AI lock: the real reading unless a case switches it on.
@@ -161,7 +170,7 @@ describe("who may flip the switch", () => {
   describe("the owner-only switches", () => {
     const ALICE = { username: "alice", createdAt: "2026-09-27T10:00:00.000Z", sv: "a1b2c3d4e5f60718" };
     const aliceCookie = () => `clawbox_session=${createSessionCookie(3600, SESSION_SECRET, 0, { u: ALICE.username, sv: ALICE.sv })}`;
-    const OWNER_ONLY = [{ finishSteps: false }, { acceptanceChecks: false }, { acceptanceMinFiles: 8 }, { reviewPass: true }, { provider: "clawbox-ai" }, { autoPr: true }];
+    const OWNER_ONLY = [{ finishSteps: false }, { acceptanceChecks: false }, { acceptanceMinFiles: 8 }, { reviewPass: true }, { provider: "clawbox-ai" }, { autoPr: true }, { machinesEnabled: true }];
     const STORED_AS: Record<string, string> = {
       finishSteps: "coding_agent_finish_steps",
       acceptanceChecks: "coding_agent_acceptance_checks",
@@ -169,6 +178,7 @@ describe("who may flip the switch", () => {
       reviewPass: "coding_agent_review_pass",
       provider: "coding_agent_provider",
       autoPr: "coding_agent_auto_pr",
+      machinesEnabled: "coding_agent_machines_enabled",
     };
 
     beforeEach(() => {
@@ -206,7 +216,9 @@ describe("who may flip the switch", () => {
       const res = await POST(request({ cookie: ownerCookie(), body }));
       expect(res.status).toBe(200);
       const [field, value] = Object.entries(body)[0];
-      expect(configSet).toHaveBeenCalledWith(STORED_AS[field], value);
+      // The Remote machines switch is written with the placement, in one write (setMachineSettings).
+      if (field === "machinesEnabled") expect(configSetMany).toHaveBeenCalledWith({ [STORED_AS[field]]: value });
+      else expect(configSet).toHaveBeenCalledWith(STORED_AS[field], value);
     });
   });
 
@@ -721,6 +733,255 @@ describe("the paid-plan gate", () => {
     const res = await POST(request({ cookie: ownerCookie(), body: { effort: "low" } }));
     expect(res.status).toBe(200);
     expect(setEffort).toHaveBeenCalledWith("low");
+  });
+});
+
+describe("where a team's workers and reviewers run (TASK-3655)", () => {
+  beforeEach(() => {
+    vi.mocked(configGet).mockImplementation(async (key: string) =>
+      key === "coding_agent_machines_enabled" ? true : key === "clawai_plan_tier" ? "flash" : undefined);
+  });
+
+  it("refuses a placement with 409 machines_off while Remote machines are off, unless the same body turns them on", async () => {
+    vi.mocked(configGet).mockImplementation(async (key: string) => (key === "clawai_plan_tier" ? "flash" : undefined));
+    const off = await POST(request({ cookie: ownerCookie(), body: { effort: "low", rolePlacement: { worker: "build-pc" } } }));
+    expect(off.status).toBe(409);
+    expect(await off.json()).toEqual({ kind: "machines_off", error: expect.stringMatching(/Settings -> Coding Agent/) });
+    expect(setEffort).not.toHaveBeenCalled();
+    expect(configSet).not.toHaveBeenCalled();
+    expect(configSetMany).not.toHaveBeenCalled();
+    const on = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, rolePlacement: { worker: "build-pc" } } }));
+    expect(on.status).toBe(200);
+    // The switch and the placement in one write.
+    expect(configSetMany).toHaveBeenCalledWith({ coding_agent_machines_enabled: true, coding_agent_role_placement: { worker: "build-pc", reviewer: "local" } });
+  });
+
+  it("leaves the switch off when the placement is refused at the write (its machine removed after the check)", async () => {
+    vi.mocked(configGet).mockImplementation(async (key: string) => (key === "clawai_plan_tier" ? "flash" : undefined));
+    // The check sees the machine; by the write it is gone.
+    const { listMachines } = await import("@/lib/coding-machines");
+    vi.mocked(listMachines).mockResolvedValueOnce([{ id: "m-build001", name: "build-pc" }] as never).mockResolvedValueOnce([]);
+    const res = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, rolePlacement: { worker: "build-pc" } } }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).kind).toBe("invalid");
+    expect(configSet).not.toHaveBeenCalled();
+    expect(configSetMany).not.toHaveBeenCalled();
+  });
+
+  it("saves nothing else in the body when the placement is refused at the write (its machine removed after the check)", async () => {
+    const { listMachines } = await import("@/lib/coding-machines");
+    vi.mocked(listMachines).mockResolvedValueOnce([{ id: "m-build001", name: "build-pc" }] as never).mockResolvedValueOnce([]);
+    const res = await POST(request({ cookie: ownerCookie(), body: { effort: "low", rolePlacement: { worker: "build-pc" } } }));
+    expect(res.status).toBe(400);
+    expect(setEffort).not.toHaveBeenCalled();
+    expect(configSetMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses a placement alone 409 machines_off when Remote machines went off between the route's check and its write", async () => {
+    // On for the route's check; off by the write (the owner's switch-off, queued first).
+    let reads = 0;
+    vi.mocked(configGet).mockImplementation(async (key: string) =>
+      key === "coding_agent_machines_enabled" ? ++reads === 1 : key === "clawai_plan_tier" ? "flash" : undefined);
+    const res = await POST(request({ cookie: ownerCookie(), body: { rolePlacement: { worker: "build-pc" } } }));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ kind: "machines_off", error: expect.stringMatching(/Settings -> Coding Agent/) });
+    expect(configSetMany).not.toHaveBeenCalled();
+  });
+
+  it("leaves Remote machines off when another setting in the same body is refused: nothing is written", async () => {
+    vi.mocked(configGet).mockImplementation(async (key: string) => (key === "clawai_plan_tier" ? "flash" : undefined));
+    const bodies = [
+      { machinesEnabled: true, effort: "invalid" },
+      { machinesEnabled: true, rolePlacement: { worker: "build-pc" }, gitAuthorEmail: "nobody" },
+      { machinesEnabled: true, defaultDirectory: "Projects/site" },
+      { machinesEnabled: true, providers: ["clawbox-ai", "mistral"] },
+    ];
+    for (const body of bodies) {
+      const res = await POST(request({ cookie: ownerCookie(), body }));
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect((await res.json()).kind).toBe("invalid");
+    }
+    expect(configSetMany).not.toHaveBeenCalled();
+    expect(configSet).not.toHaveBeenCalled();
+    // Valid, the same switch and placement go in one write.
+    const ok = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, rolePlacement: { worker: "build-pc" }, effort: "high" } }));
+    expect(ok.status).toBe(200);
+    expect(configSetMany).toHaveBeenCalledWith({ coding_agent_machines_enabled: true, coding_agent_role_placement: { worker: "build-pc", reviewer: "local" } });
+  });
+
+  it("leaves Remote machines off when the folder on disk or the local-only AI lock refuses the same body: nothing is written", async () => {
+    vi.mocked(configGet).mockImplementation(async (key: string) => (key === "clawai_plan_tier" ? "flash" : undefined));
+    // A folder outside the home that is not there: its setter would refuse it after the machine write.
+    const missing = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, defaultDirectory: "/nonexistent-clawbox-3655/site" } }));
+    expect([400, 404]).toContain(missing.status);
+    // The lock on: a cloud provider is refused by its setter, after the machine write.
+    cloudAiLock.mockResolvedValue(true);
+    const locked = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, providers: ["anthropic"], provider: "anthropic" } }));
+    expect(locked.status).toBe(400);
+    expect((await locked.json()).kind).toBe("invalid");
+    expect(configSetMany).not.toHaveBeenCalled();
+    expect(configSet).not.toHaveBeenCalled();
+  });
+
+  it("leaves Remote machines off when the folder named is a missing one in the home under a credential folder: nothing is written or made, and a valid missing one still is", async () => {
+    const restoreHome = saveEnv("HOME");
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "cbx-3655-home-"));
+    try {
+      process.env.HOME = home;
+      fs.mkdirSync(path.join(home, ".ssh"));
+      vi.mocked(configGet).mockImplementation(async (key: string) => (key === "clawai_plan_tier" ? "flash" : undefined));
+      const refused = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, defaultDirectory: path.join(home, ".ssh", "work") } }));
+      expect(refused.status).toBe(400);
+      expect((await refused.json()).kind).toBe("invalid");
+      // A name no folder can have (over 255 bytes): its mkdir would fail after the machine write.
+      const long = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, defaultDirectory: path.join(home, "Projects", "я".repeat(128)) } }));
+      expect(long.status).toBe(400);
+      expect((await long.json()).kind).toBe("invalid");
+      expect(configSetMany).not.toHaveBeenCalled();
+      expect(configSet).not.toHaveBeenCalled();
+      expect(fs.existsSync(path.join(home, ".ssh", "work"))).toBe(false);
+      // A missing folder the rules allow is made, and Remote machines go on with it.
+      const made = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, defaultDirectory: path.join(home, "Projects", "new") } }));
+      expect(made.status).toBe(200);
+      expect(fs.statSync(path.join(home, "Projects", "new")).isDirectory()).toBe(true);
+      expect(configSetMany).toHaveBeenCalledWith(expect.objectContaining({ coding_agent_machines_enabled: true }));
+    } finally {
+      restoreHome();
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves Remote machines off when the missing home folder named would be made under a file: nothing is written", async () => {
+    const restoreHome = saveEnv("HOME");
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "cbx-3655-home-"));
+    try {
+      process.env.HOME = home;
+      fs.writeFileSync(path.join(home, "notes.txt"), "a file, not a folder\n");
+      vi.mocked(configGet).mockImplementation(async (key: string) => (key === "clawai_plan_tier" ? "flash" : undefined));
+      const res = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, defaultDirectory: path.join(home, "notes.txt", "new") } }));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ kind: "invalid", error: "The working folder must be a directory." });
+      expect(configSetMany).not.toHaveBeenCalled();
+      expect(configSet).not.toHaveBeenCalled();
+    } finally {
+      restoreHome();
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves Remote machines off for a missing home folder its setter would refuse as it would be made: through a link to a credential folder or out of the home, or in the checkout", async () => {
+    const restoreHome = saveEnv("HOME");
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "cbx-3655-home-"));
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "cbx-3655-out-"));
+    const checkout = (await import("@/lib/config-store")).CONFIG_ROOT;
+    const inCheckout = path.join(checkout, `cbx-3655-new-${process.pid}`);
+    try {
+      process.env.HOME = home;
+      fs.mkdirSync(path.join(home, ".ssh"));
+      fs.symlinkSync(path.join(home, ".ssh"), path.join(home, "keys"));
+      fs.symlinkSync(outside, path.join(home, "out"));
+      vi.mocked(configGet).mockImplementation(async (key: string) => (key === "clawai_plan_tier" ? "flash" : undefined));
+      for (const folder of [path.join(home, "keys", "work"), path.join(home, "out", "work")]) {
+        const res = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, defaultDirectory: folder } }));
+        expect(res.status).toBe(400);
+      }
+      // The checkout, as a folder in the home: its parent stands in for the home.
+      process.env.HOME = path.dirname(checkout);
+      const res = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: true, defaultDirectory: inCheckout } }));
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toMatch(/checkout itself is off limits/);
+      expect(configSetMany).not.toHaveBeenCalled();
+      expect(configSet).not.toHaveBeenCalled();
+      for (const made of [path.join(home, ".ssh", "work"), path.join(outside, "work"), inCheckout]) expect(fs.existsSync(made)).toBe(false);
+    } finally {
+      restoreHome();
+      for (const dir of [home, outside, inCheckout]) fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a Remote machines switch that is not true or false, before any setting in the same body is written", async () => {
+    for (const machinesEnabled of [null, "true", 1]) {
+      const res = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled, effort: "high" } }));
+      expect(res.status, JSON.stringify(machinesEnabled)).toBe(400);
+      expect((await res.json()).kind).toBe("invalid");
+    }
+    expect(setEffort).not.toHaveBeenCalled();
+    expect(configSet).not.toHaveBeenCalled();
+    const off = await POST(request({ cookie: ownerCookie(), body: { machinesEnabled: false } }));
+    expect(off.status).toBe(200);
+    expect(configSetMany).toHaveBeenCalledWith({ coding_agent_machines_enabled: false });
+  });
+
+  it("saves either half through the real validator, the other kept as stored", async () => {
+    const res = await POST(request({ cookie: ownerCookie(), body: { rolePlacement: { worker: "build-pc" } } }));
+    expect(res.status).toBe(200);
+    expect(configSetMany).toHaveBeenCalledWith({ coding_agent_role_placement: { worker: "build-pc", reviewer: "local" } });
+  });
+
+  it("never lets two placement edits of different roles undo each other: each reads, checks and writes in its turn", async () => {
+    // A config store that keeps what is written, and a machine list that answers slowly.
+    const config: Record<string, unknown> = { coding_agent_machines_enabled: true };
+    vi.mocked(configGet).mockImplementation(async (key: string) => config[key]);
+    vi.mocked(configSetMany).mockImplementation(async (entries: Record<string, unknown>) => {
+      Object.assign(config, entries);
+    });
+    const { listMachines } = await import("@/lib/coding-machines");
+    vi.mocked(listMachines).mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return [{ id: "m-build001", name: "build-pc" }] as never;
+    });
+    const { setMachineSettings } = await import("@/lib/coding-agent");
+    await Promise.all([setMachineSettings({ placement: { worker: "auto" } }), setMachineSettings({ placement: { reviewer: "build-pc" } })]);
+    expect(config.coding_agent_role_placement).toEqual({ worker: "auto", reviewer: "build-pc" });
+  });
+
+  it("leaves the placement to the owner: a signed-in member's is 403 owner_only and nothing in the body is written; the owner's is journalled without the name", async () => {
+    const ALICE = { username: "alice", createdAt: "2026-09-27T10:00:00.000Z", sv: "a1b2c3d4e5f60718" };
+    vi.mocked(configGet).mockImplementation(async (key: string) =>
+      key === "clawbox_users" ? [ALICE] : key === "coding_agent_machines_enabled" ? true : key === "clawai_plan_tier" ? "flash" : undefined);
+    const memberCookie = `clawbox_session=${createSessionCookie(3600, SESSION_SECRET, 0, { u: ALICE.username, sv: ALICE.sv })}`;
+    for (const body of [{ rolePlacement: { worker: "auto" } }, { effort: "low", rolePlacement: { reviewer: "build-pc" } }]) {
+      const res = await POST(request({ cookie: memberCookie, body }));
+      expect(res.status, JSON.stringify(body)).toBe(403);
+      expect(await res.json()).toMatchObject({ kind: "owner_only" });
+    }
+    expect(configSetMany).not.toHaveBeenCalled();
+    expect(setEffort).not.toHaveBeenCalled();
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect((await POST(request({ cookie: ownerCookie(), body: { rolePlacement: { worker: "build-pc" } } }))).status).toBe(200);
+      const line = said.mock.calls.flat().join("\n");
+      expect(line).toMatch(/run was changed by the owner/);
+      expect(line).not.toMatch(/build-pc/);
+    } finally {
+      said.mockRestore();
+    }
+  });
+
+  it("says a list of machines it cannot read as that, never as an unknown name; local and auto are still saved", async () => {
+    const { listMachines } = await import("@/lib/coding-machines");
+    vi.mocked(listMachines).mockRejectedValue(new Error("unreadable"));
+    try {
+      const named = await POST(request({ cookie: ownerCookie(), body: { effort: "low", rolePlacement: { worker: "build-pc" } } }));
+      expect(named.status).toBe(409);
+      expect(await named.json()).toEqual({ kind: "not_ready", error: expect.stringMatching(/could not read its list of machines/) });
+      expect(setEffort).not.toHaveBeenCalled();
+      expect(configSetMany).not.toHaveBeenCalled();
+      expect((await POST(request({ cookie: ownerCookie(), body: { rolePlacement: { worker: "auto", reviewer: "local" } } }))).status).toBe(200);
+      expect(configSetMany).toHaveBeenCalledWith({ coding_agent_role_placement: { worker: "auto", reviewer: "local" } });
+    } finally {
+      vi.mocked(listMachines).mockResolvedValue([{ id: "m-build001", name: "build-pc" }] as never);
+    }
+  });
+
+  it("refuses a machine the box has not got, or the planner, BEFORE any setting in the same body is written", async () => {
+    for (const rolePlacement of [{ worker: "gpu-box" }, { planner: "auto" }, "auto"]) {
+      const res = await POST(request({ cookie: ownerCookie(), body: { effort: "low", rolePlacement } }));
+      expect(res.status, JSON.stringify(rolePlacement)).toBe(400);
+      expect((await res.json()).kind).toBe("invalid");
+    }
+    expect(setEffort).not.toHaveBeenCalled();
+    expect(configSet).not.toHaveBeenCalled();
   });
 });
 

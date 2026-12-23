@@ -996,6 +996,25 @@ export async function register() {
     console.error('[instrumentation] Could not load the codex app-server reaper:', err instanceof Error ? err.message : err)
   }
   try {
+    // The coding Machines' EC2 instances (src/lib/coding-machines-ec2.ts),
+    // read back from AWS by this box's tag: once shortly after boot, so an
+    // instance the last server left running is stopped, ended at its lifetime
+    // or ended because its machine is gone — then every EC2_SWEEP_MS. On a box
+    // with no EC2 machine a pass reads the machines file and nothing else; the
+    // AWS SDK is never loaded.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { sweepEc2Machines, EC2_SWEEP_MS } = require('./lib/coding-machines-ec2')
+    const pass = () => {
+      void (sweepEc2Machines() as Promise<void>).catch((err: unknown) => {
+        console.error('[instrumentation] Could not sweep the coding EC2 machines:', err instanceof Error ? err.message : err)
+      })
+    }
+    setTimeout(pass, 60_000).unref()
+    setInterval(pass, EC2_SWEEP_MS as number).unref()
+  } catch (err) {
+    console.error('[instrumentation] Could not load the coding EC2 sweep:', err instanceof Error ? err.message : err)
+  }
+  try {
     // The long work Settings started (src/lib/background-tasks.ts) is read at
     // boot, not at the first request that asks: a root step left running by
     // the last server is adopted, and installs left queued behind it move on

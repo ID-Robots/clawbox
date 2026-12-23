@@ -179,7 +179,7 @@ function run(call: string, opts: { user?: string; env?: Record<string, string>; 
       MODES: modesLog,
       REAL_CHMOD: realPath("chmod"),
       ...opts.env,
-    },
+    } as unknown as NodeJS.ProcessEnv,
   });
   const events = fs.existsSync(eventsLog)
     ? fs

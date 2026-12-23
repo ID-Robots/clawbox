@@ -13,12 +13,22 @@ import {
   copyProject,
   countLineChanges,
   diffTrees,
-  loadTasks,
+  loadTasks as loadTasksJs,
   runCheck,
   summarize,
-  taskRow,
+  taskRow as taskRowJs,
 } from "../../../scripts/bench/lib/coding-set.mjs";
-import * as codingSet from "../../../scripts/bench/scenarios/coding-set.mjs";
+import * as codingSetJs from "../../../scripts/bench/scenarios/coding-set.mjs";
+
+// Typed views of the untyped bench modules: the .mjs default values (`= null`) make TS infer
+// parameter types the tests' arguments do not fit, and the scenario's result is a union where
+// the skipped branch has no details. Same runtime functions and values; only the types change.
+const loadTasks = loadTasksJs as unknown as (dir?: string, ids?: string | string[] | null) => ReturnType<typeof loadTasksJs>;
+const taskRow = taskRowJs as unknown as (args: { task: object } & Record<string, unknown>) => ReturnType<typeof taskRowJs>;
+type CodingSetRan = Extract<Awaited<ReturnType<typeof codingSetJs.run>>, { details: unknown }>;
+const codingSet = codingSetJs as unknown as Omit<typeof codingSetJs, "run"> & {
+  run: (...args: Parameters<typeof codingSetJs.run>) => Promise<CodingSetRan & { skipped?: string }>;
+};
 
 // The bench's coding task set (scripts/bench/coding-tasks/, driven by
 // scripts/bench/scenarios/coding-set.mjs) scores a change to the Coding Agent

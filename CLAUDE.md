@@ -118,6 +118,7 @@ The area files under `docs/agents/` (moved verbatim out of this file on 2026-10-
 - [settings.md](docs/agents/settings.md) — read this when you touch `SettingsApp.tsx` or a panel it hosts.
 - [coding-agent.md](docs/agents/coding-agent.md) — read this when you touch `coding-agent/*` routes, `src/lib/coding-*`, `project-*` or anything a coding run or team does on the box.
 - [coding-agent-ui.md](docs/agents/coding-agent-ui.md) — read this when you touch the Coding Agent app's components (`CodingAgent*`, `CodingRun*`, `CodingTeam*`).
+- [coding-machines.md](docs/agents/coding-machines.md) — read this when you touch the coding Machines (SSH hosts, EC2, the cloud budget, placement, remote team runs): `coding-machines*.ts`, `coding-agent/machines/*` or `coding_machine_*`.
 - [memory-shard.md](docs/agents/memory-shard.md) — read this when you touch the memory embedder, `clawkeep/memory/*` or the Memory Shard app.
 - [prime-radiant.md](docs/agents/prime-radiant.md) — read this when you touch `src/lib/prime-radiant/`, `prime-radiant/*` or the Prime Radiant app.
 - [clawdle.md](docs/agents/clawdle.md) — read this when you touch `src/lib/clawdle/`, the `clawdle/*` routes, the Clawdle app (`ClawdleApp.tsx`, `src/components/clawdle/`, its chat card), `mcp/tools/clawdle.ts` or a hand-off into Clawdle (Screenshot's Edit, Files' Annotate, the Create planner).

@@ -73,7 +73,19 @@ of them kept failing.
     history, media, commit identity — through `GET/POST
     coding-agent/settings`, which admits the bearer for exactly that set and
     refuses the owner's consent surfaces by name; `coding-settings-patch.ts`
-    in coding-agent.md),
+    in coding-agent.md; `worker_machine` / `reviewer_machine` post
+    `rolePlacement`), `coding_machine_list`, `coding_machine_add`,
+    `coding_machine_remove`, `coding_machine_test` (`mcp/tools/coding-machines.ts`,
+    TASK-3655: the SSH hosts and EC2 configurations a team's workers and
+    reviewers may run on, through `coding-agent/machines/*`, owner cookie or
+    bearer, except adding a machine, which is the owner's session alone —
+    `coding_machine_add` adds nothing and says so; no answer carries a key; `coding_team_run` takes `machines`, the
+    team's placement over the owner's; all of it is behind the owner's
+    Remote machines switch, off by default (`coding_settings_set`'s
+    `machines_enabled`, which the assistant may only turn off): off, the list, remove and test tools, `machines` and
+    `worker_machine` / `reviewer_machine` answer CONFLICT `machines_off` with
+    the next step to turn it on in Settings → Coding Agent; see
+    [coding-machines.md](coding-machines.md)),
     `coding_secret_list`
     (registered only while the owner's switch is on
     and the `claude-ds` harness is ready — probed at startup, and unlike

@@ -258,6 +258,8 @@ const PROBE_GATED_COMMON = [
   // or resume, and its routes refuse the call anyway.
   "coding_run_list", "coding_agent_resume", "coding_project_status",
   "coding_team_run", "coding_team_status", "coding_team_stop",
+  // The machines a team may run on (TASK-3655): the team's own gate.
+  "coding_machine_list", "coding_machine_add", "coding_machine_remove", "coding_machine_test",
   // Publishing a project to the ClawBox Store: a project is the coding
   // agent's, so the tool is behind the same switch.
   "app_publish",

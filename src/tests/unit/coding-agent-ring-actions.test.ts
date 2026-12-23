@@ -28,7 +28,7 @@ vi.mock("@/lib/route-auth", async () => {
   const actual = await vi.importActual<typeof import("@/lib/route-auth")>("@/lib/route-auth");
   return { ...actual, requireSession: vi.fn(async () => null) };
 });
-vi.mock("@/lib/owner-session", () => ({ hasPersonSession: vi.fn(async () => true) }));
+vi.mock("@/lib/owner-session", () => ({ hasOwnerSession: vi.fn(async () => true), hasPersonSession: vi.fn(async () => true) }));
 // The Telegram leg of the team's notice is switched off by the environment,
 // so this test is about the desktop leg alone.
 vi.mock("@/lib/harness", () => ({ getActiveHarness: vi.fn(async () => "openclaw"), getEdition: vi.fn(() => "openclaw") }));
