@@ -389,6 +389,9 @@ const CHROME_FILES = [
   // The components it downloads, by version, and its extensions: programs, with files of any kind.
   /^((ActorSafetyLists|AmountExtractionHeuristicRegexes|AutofillStates|CaptchaProviders|CertificateRevocation|CookieReadinessList|Crowd Deny|FileTypePolicies|FirstPartySetsPreloaded|hyphen-data|IwaKeyDistribution|MaskedDomainListPreloaded|MEIPreload|OnDeviceHeadSuggestModel|OpenCookieDatabase|OptGuide\w+|OptGuidePredictionModels\/\w+|OptimizationGuideModelsManifest|OptimizationHints|OriginTrials|PKIMetadata|PlusAddressBlocklist|PrivacySandboxAttestationsPreloaded|ProbabilisticRevealTokenRegistry|RecoveryImproved|SafetyTips|SODA|SODALanguagePacks\/[\w-]+|SSLErrorAssistant|Subresource Filter\/Unindexed Rules|TpcdMetadata|TranslateKit(\/\w+)?|TrustTokenKeyCommitments|WasmTtsEngine|WidevineCdm|ZxcvbnData|screen_ai)|Extensions\/[a-p]{32})\/\d[\d._]*\/.+$/,
   /^[A-Z][^/]*\/([^/]+\/)?\d[\d._]*\/(manifest\.(json|fingerprint)|_metadata\/verified_contents\.json|LICENSE(\.txt)?)$/,
+  // What it adds in use, seen in profiles of months: a file it was still writing when it was stopped, quota marks, a site's blobs, crash reports.
+  /^([^/]+\/)*\.(com\.google\.Chrome|org\.chromium\.Chromium)(\.[A-Z][\w ]*)?\.\w{6}$/,
+  /^(File System\/\d+\/[tp]\/\.usage|WebStorage\/\d+\/FileSystem\/[tp]\/\.usage|IndexedDB\/[^/]+\.indexeddb\.blob\/[0-9a-f]+\/[0-9a-f]{2}\/[0-9a-f]+|DNR Extension Rules\/[a-p]{32}\/rules\.(json|fbs)|Web Applications\/Manifest Resources\/[a-p]{32}\/Shortcuts Menu Icons\/(Monochrome\/)?\d+\/\d+\.png|Crash Reports\/(new|pending|completed)\/[0-9a-f-]{36}\.meta|CdmStorage\.db(-journal)?|Search Logos\/((dark_)?logo|metadata)|engine_allowlist\.bf|feedv\d+\/streamdb\/(LOCK|LOG(\.old)?|CURRENT|MANIFEST-\d+|\d{6}\.(log|ldb)))$/,
 ];
 
 /** Is `rel`, a path in a browser's profile, one of the browser's own files? */

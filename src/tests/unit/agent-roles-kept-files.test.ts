@@ -784,7 +784,7 @@ it("Hermes: nothing among its sign-ins, sessions and browser profiles is ever co
   // Also where only the browser's or Hermes' own names are around it, and in a profile the browser had for one use.
   files.push(
     "browser-profile/chrome/Default/finance/plan.md", "bot-desktop/browser-profile/Default/invoices.html", "chrome-debug/Default/market-research.html", "chrome-debug/Default/Finance/2026/plan.md", "chrome-debug/Default/Cache/prices.json",
-    "chrome-debug/ZxcvbnData/orders.csv", "chrome-debug/Default/Extensions/list.txt", "chrome-debug/Default/sales.db", "chrome-debug/Default/invoices", "chrome-debug/Default/Cache/invoices", "cache/browser/chromium/0123456789abcdef-1/Default/plan.md", "cache/browser/prices.csv",
+    "chrome-debug/ZxcvbnData/orders.csv", "chrome-debug/Default/Extensions/list.txt", "chrome-debug/Default/sales.db", "chrome-debug/Default/invoices", "chrome-debug/Default/Cache/invoices", "chrome-debug/Default/.com.google.Chrome.notes", "chrome-debug/Default/IndexedDB/plan", "chrome-debug/Default/Search Logos/prices.csv", "chrome-debug/Crash Reports/completed/invoices.meta", "cache/browser/chromium/0123456789abcdef-1/Default/plan.md", "cache/browser/prices.csv",
     "bot-desktop/xdg/plan.md", "bot-desktop/xdg/.local-share/Trash/files/plan.xml", "sessions/q4-invoices.json", "sessions/notes.jsonl", "sessions/saved/hermes_conversation_plan.json", "mcp-tokens/invoices.json", "pairing/invoices.json",
     "platforms/pairing/invoices-pending.json", "a2a_conversations/plan.jsonl", "weixin/accounts/plan.json", "google_chat_user_tokens/plan.json", "whatsapp/session/session-plan.json", "state-snapshots/20261223-101500-x/invoices.csv", "backend_migration/legacy-plan.md",
   );
@@ -820,7 +820,11 @@ it("Hermes: a role that chatted, ran a job, used the browser and made a picture 
     ...["Local State", "Last Version", "Variations", "DevToolsActivePort", "chrome_shutdown_ms.txt", "component_crx_cache/metadata.json", "Default/Cookies", "Default/Preferences", "Default/README",
       "Default/heavy_ad_intervention_opt_out.db", "Dictionaries/en-US-10-2.bdic", "optimization_guide_model_store/24/E6DC/7FDA/vocab_en-us.txt", "extensions_crx_cache/metadata.json", "WasmTtsEngine/20261221.1/offscreen.html", "Subresource Filter/Unindexed Rules/9.74.0/LICENSE.txt", "NewComponent/7/manifest.json",
       "Default/Service Worker/CacheStorage/379f1cbab5b08b6fc9e08681e42d8be311441c88/index.txt", "Default/Local Storage/leveldb/000003.log", "Default/chrome_cart_db/LOG.old", "Default/Accounts Data/000005.ldb", "ZxcvbnData/3/passwords.txt",
-      "Default/Extensions/nmmhkkegccagdldgiimedpiccmgmieda/1.0.0.6_0/_locales/bg/messages.json", "Default/Extensions/nmmhkkegccagdldgiimedpiccmgmieda/1.0.0.6_0/README.md"].map((f) => `bot-desktop/browser-profile/${f}`),
+      "Default/Extensions/nmmhkkegccagdldgiimedpiccmgmieda/1.0.0.6_0/_locales/bg/messages.json", "Default/Extensions/nmmhkkegccagdldgiimedpiccmgmieda/1.0.0.6_0/README.md",
+      // And after months of use.
+      ".com.google.Chrome.Local State.00bXZX", "Default/.com.google.Chrome.0EbdQC", "Default/.com.google.Chrome.Network Persistent State.a1B2c3", "Default/File System/001/t/.usage", "Default/WebStorage/12/FileSystem/t/.usage",
+      "Default/IndexedDB/https_example.com_0.indexeddb.blob/1/0c/c1a", "Default/DNR Extension Rules/nmmhkkegccagdldgiimedpiccmgmieda/rules.json", "Default/Web Applications/Manifest Resources/nmmhkkegccagdldgiimedpiccmgmieda/Shortcuts Menu Icons/Monochrome/0/96.png",
+      "Crash Reports/completed/0a1b2c3d-3466-41d9-930f-0123456789ab.meta", "Default/CdmStorage.db", "Default/Search Logos/dark_logo", "Default/engine_allowlist.bf", "Default/feedv2/streamdb/LOG.old"].map((f) => `bot-desktop/browser-profile/${f}`),
   ];
   left.forEach((rel) => write(rel, "api_key: placeholder-value\n"));
   const work = ["cache/generated/images/image_20261223_151216_bf6e10ee.png", "cron/output/1e4997bbfba1/2026-12-23_15-12-14.md", "memories/MEMORY.md"];
