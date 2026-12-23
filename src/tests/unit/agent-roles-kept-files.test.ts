@@ -15,6 +15,7 @@ vi.mock("@/lib/openclaw-config", () => ({
     return box.openclaw;
   },
   openclawIsAbsent: () => false,
+  GatewayNotReadyError: class extends Error {},
   readConfigStrict: async () => structuredClone(box.config),
   runOpenclawConfigSetBatch: async (batch: Array<readonly string[]>) => {
     for (const [p, json] of batch) {
