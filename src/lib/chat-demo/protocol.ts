@@ -17,11 +17,12 @@ export type DemoCommand =
 
 export type DemoReport =
   | { demo: "report"; scene: string; run: string; at: number; total: number; label: string; state: "playing" | "paused" | "done" }
+  | { demo: "ready"; run: string }
   | { demo: "host"; run: string; text: string };
 
 export function isDemoMessage(value: unknown): value is DemoCommand | DemoReport {
   const kind = (value as { demo?: unknown } | null)?.demo;
-  return kind === "command" || kind === "report" || kind === "host";
+  return kind === "command" || kind === "report" || kind === "ready" || kind === "host";
 }
 
 export function readDemoView(params: URLSearchParams): DemoView {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isDemoMessage, type DemoCommand, type DemoHarness, type DemoSurface, type DemoTheme, type DemoView } from "@/lib/chat-demo/protocol";
+import { isDemoMessage, readDemoView, type DemoCommand, type DemoView } from "@/lib/chat-demo/protocol";
 import { ALL_SCENES, SCENES, sceneById, sceneFits } from "@/lib/chat-demo/scenes";
 import "./chat-demo.css";
 
@@ -62,7 +62,7 @@ export default function ChatDemo() {
     const params = new URLSearchParams(window.location.search);
     const named = params.get("scene");
     const start = setTimeout(() => {
-      if (named) open(named, { harness: (params.get("harness") as DemoHarness) || "openclaw", theme: (params.get("theme") as DemoTheme) || "dark", surface: (params.get("surface") as DemoSurface) || "popup", locale: params.get("locale") || "en" });
+      if (named) open(named, readDemoView(params));
     }, 0);
     return () => clearTimeout(start);
   }, [open]);
@@ -74,11 +74,16 @@ export default function ChatDemo() {
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || event.source !== frame.current?.contentWindow || !isDemoMessage(event.data)) return;
       if (event.data.demo === "host") setHost(event.data.text);
+      // Pressed while the scene was still loading, when nothing listened yet.
+      if (event.data.demo === "ready" && event.data.run === String(run)) {
+        send({ demo: "command", do: "speed", speed });
+        if (paused) send({ demo: "command", do: "pause" });
+      }
       if (event.data.demo === "report" && event.data.run === String(run)) setProgress(event.data);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [run]);
+  }, [run, paused, speed, send]);
 
   useEffect(() => {
     if (!everything || paused || progress.state !== "done") return;
@@ -104,7 +109,7 @@ export default function ChatDemo() {
       <nav className="demo-list" ref={list} aria-label="Scenes" data-open={narrow || undefined}>
         <header>
           <h1>Chat events</h1>
-          <p>{ALL_SCENES.length} scenes. Scripted, invented, and nothing leaves this page.</p>
+          <p>{ALL_SCENES.length} scenes. Scripted and invented. Nothing leaves this page, except Play on a video card: that opens YouTube&apos;s player.</p>
           <button type="button" className="demo-primary" onClick={() => { setNarrow(false); if (everything) setEverything(false); else everythingFrom(0); }}>
             {everything ? `Playing ${index + 1} of ${ALL_SCENES.length}. Stop after this one` : "Play everything"}
           </button>

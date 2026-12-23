@@ -1387,10 +1387,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       return next;
     })
   }, [])
-  const { toolCalls, applyToolEvent, clearToolCalls } = useChatToolCalls()
-  // What the socket's handlers read: the steps of the turn on screen.
-  const toolCallsRef = useRef(toolCalls)
-  useEffect(() => { toolCallsRef.current = toolCalls }, [toolCalls])
+  const { toolCalls, toolCallsRef, applyToolEvent, clearToolCalls } = useChatToolCalls()
   useEffect(() => {
     if (sending && (streaming || toolCalls.length > 0)) setTurnHeardFrom(true)
   }, [sending, streaming, toolCalls])
@@ -6971,7 +6968,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         // so the transport's stable `id` is handed over under that name, and
         // `detail` (a shell step's command) is what names the app it reached.
         else if (event.kind === 'tool' && runIdRef.current === idempotencyKey) {
-          applyToolEvent({ toolCallId: event.id, name: event.name, phase: event.phase, detail: event.detail })
+          applyToolEvent({ toolCallId: event.id, name: event.name, phase: event.phase, detail: event.detail, status: event.status })
           if (isCodingAgentTool(event.name)) (isCodingStartTool(event.name) ? nudgeCodingAgent : refreshCodingAgent)()
           if (isClawdleTool(event.name)) nudgeClawdleCards()
           // Remember that this turn asked to send mail. Noted on `start` as

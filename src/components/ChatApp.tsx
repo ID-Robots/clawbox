@@ -364,10 +364,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
   const [startingUp, setStartingUp] = useState(false)
   // The send is held while a trial's claim sets up ClawBox AI (dispatchSend).
   const [clawaiGettingReady, setClawaiGettingReady] = useState(false)
-  const { toolCalls, applyToolEvent, clearToolCalls } = useChatToolCalls()
-  // What the socket's handlers read: the steps of the turn on screen.
-  const toolCallsRef = useRef(toolCalls)
-  useEffect(() => { toolCallsRef.current = toolCalls }, [toolCalls])
+  const { toolCalls, toolCallsRef, applyToolEvent, clearToolCalls } = useChatToolCalls()
   // The coding cards — one per run of its own, one per team, live then
   // settled — and the Create card over the composer, the SAME host the mascot
   // chat renders (src/components/CodingChatCards.tsx). This page is the
@@ -1803,7 +1800,7 @@ function ChatApp({ chatUser = null, onThinkingChange, hideHeader = false, onPhon
           // `applyToolEvent` reads `toolCallId`, so the transport's stable `id`
           // is handed over under that name, and `detail` (a shell step's
           // command) is what names the app the step reached.
-          applyToolEvent({ toolCallId: event.id, name: event.name, phase: event.phase, detail: event.detail })
+          applyToolEvent({ toolCallId: event.id, name: event.name, phase: event.phase, detail: event.detail, status: event.status })
           if (isCodingAgentTool(event.name)) (isCodingStartTool(event.name) ? nudgeCodingCards : refreshCodingCards)()
           if (isClawdleTool(event.name)) nudgeClawdleCards()
         } else if (event.kind === 'clarify' && runIdRef.current === idempotencyKey) {

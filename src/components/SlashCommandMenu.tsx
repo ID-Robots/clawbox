@@ -79,6 +79,8 @@ export default function SlashCommandMenu({
 }: SlashCommandMenuProps) {
   const [coords, setCoords] = useState<Coords | null>(null)
   const popoverRef = useRef<HTMLDivElement>(null)
+  // Where the visible part began before a pinch (`visibleArea`).
+  const seenTopRef = useRef(0)
 
   // Measured from the anchor every time the list changes shape, and again on
   // scroll and resize — the mascot chat is a window the owner drags.
@@ -91,7 +93,8 @@ export default function SlashCommandMenu({
       const left = Math.max(MARGIN, Math.min(rect.left, window.innerWidth - width - MARGIN))
       // Measured against what is seen: with the keyboard up, `innerHeight`
       // still counts the part it covers, and the menu opened below, under it.
-      const seen = window.visualViewport ? visibleArea(window.visualViewport, window.innerHeight, 0) : null
+      const seen = window.visualViewport ? visibleArea(window.visualViewport, window.innerHeight, seenTopRef.current) : null
+      seenTopRef.current = seen?.top ?? 0
       const spaceAbove = rect.top - (seen?.top ?? 0) - MARGIN - GAP
       const spaceBelow = (seen?.bottom ?? window.innerHeight) - rect.bottom - MARGIN - GAP
       // A composer sits at the BOTTOM of a chat, so the menu opens UPWARD —
