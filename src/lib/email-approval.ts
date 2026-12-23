@@ -497,7 +497,7 @@ export async function settlePrompt(prompt: ApprovalPrompt, approve: boolean): Pr
     const dropped = claimPendingIfUnchanged(prompt.draftId, prompt.fingerprint);
     if (!dropped.ok) {
       // Gone may be an Approvals send still on the wire: kept, so a refusal does not put it back.
-      if (dropped.reason === "gone") rejectWhileSending(prompt.draftId);
+      if (dropped.reason === "gone") rejectWhileSending(prompt.draftId, prompt.fingerprint);
       const text =
         dropped.reason === "gone"
           ? staleTapAnswer(prompt.draftId)
@@ -761,7 +761,7 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
     if (!claim.ok) {
       if (claim.reason === "changed") return refused(409, "changed", "That draft changed after it was shown, so it was not deleted.");
       // Gone may be an approve still on the wire: kept, so a refusal does not put it back.
-      rejectWhileSending(entry.id);
+      rejectWhileSending(entry.id, entry.fingerprint);
       return { ok: true, already: true };
     }
     // Not resolveSent's duplicate sweep: nothing was delivered, so nothing is
@@ -780,7 +780,7 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
   const { approveQueuedDraft } = await import("@/lib/email-pending-settle");
   // Held from before the claim until the put-back below is decided: a Reject
   // that finds the draft out of the queue meanwhile is kept, not lost.
-  const sending = holdWhileSending(entry.id);
+  const sending = holdWhileSending(entry.id, entry.fingerprint);
   const claimedAt = Date.now();
   try {
     const settled = await approveQueuedDraft(entry, settings);
@@ -828,10 +828,10 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice): Promise<Ap
         // back no draft, as the batch route does) and the owner can send it again
         // from Approvals or Settings. Its chat button was retired before the send
         // and is not posted again.
-        restorePending(settled.draft);
+        const saved = restorePending(settled.draft);
         // Waiting again, so no ending: Settings would show it as both queued and "Not sent".
         forgetFailedOutcome(settled.draft.id);
-        return refused(502, "send_failed", `Not sent: ${settled.error} The draft is back in the queue.`);
+        return refused(502, "send_failed", `Not sent: ${settled.error} The draft is back in the queue.${saved ? "" : " This ClawBox could not save it there, so a restart would lose it: free some storage, or copy its text now."}`);
     }
   } finally {
     sending.release();

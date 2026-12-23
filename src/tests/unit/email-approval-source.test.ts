@@ -417,6 +417,60 @@ describe("email-send: the SMTP approval queue", () => {
     expect((await source.listEmailApprovals(OWNER)).map((r) => r.id)).toEqual([row.id]);
   });
 
+  it("keeps a refused draft waiting when the queue file cannot be written, says so, and saves it with the next write", async () => {
+    const { SmtpError } = await import("@/lib/smtp-client");
+    const file = path.join(root, "data", "email-pending.json");
+    const draft = queue(["a@example.com"], "Hello", "Words with no other copy.");
+    const [row] = await source.listEmailApprovals(OWNER);
+    mockSend.mockImplementationOnce(async () => {
+      // The claim was written; nothing after it can be.
+      fs.mkdirSync(`${file}.tmp`);
+      throw new SmtpError("auth", "535 authentication failed");
+    });
+
+    const answer = await source.answerEmailApproval("email-send", row.id, "approve", OWNER);
+    expect(answer).toMatchObject({ ok: false, status: 502, code: "send_failed" });
+    expect(answer.ok === false && answer.error).toContain("could not save it there");
+    expect(JSON.parse(fs.readFileSync(file, "utf-8"))).toEqual([]);
+    expect(await source.listEmailApprovals(OWNER)).toEqual([row]);
+    // Through another route bundle's copy too.
+    vi.resetModules();
+    expect((await import("@/lib/email-pending")).getPending(draft.id)).toEqual(draft);
+
+    fs.rmdirSync(`${file}.tmp`);
+    const next = queue(["b@example.com"], "Another", "Body.");
+    expect(JSON.parse(fs.readFileSync(file, "utf-8")).map((d: { id: string }) => d.id)).toEqual([draft.id, next.id]);
+    expect(await source.answerEmailApproval("email-send", row.id, "approve", OWNER)).toEqual({ ok: true, already: false });
+    expect(pending.listPending().map((d) => d.id)).toEqual([next.id]);
+  });
+
+  it("forgets a draft it could not save when the account is disconnected", async () => {
+    const draft = queue(["a@example.com"], "Hello", "Body.");
+    const claimed = pending.claimPending(draft.id)!;
+    const tmp = path.join(root, "data", "email-pending.json.tmp");
+    fs.mkdirSync(tmp);
+    expect(pending.restorePending(claimed)).toBe(false);
+    pending.clearPending();
+    expect(pending.listPending()).toEqual([]);
+  });
+
+  it("puts a refused draft back when the Reject that came in meanwhile named another version of it", async () => {
+    const { SmtpError } = await import("@/lib/smtp-client");
+    const draft = queue(["a@example.com"], "Hello", "Body.");
+    const [row] = await source.listEmailApprovals(OWNER);
+    const other = "0".repeat(32);
+    mockSend.mockImplementationOnce(async () => {
+      await source.answerEmailApproval("email-send", `${draft.id}.${other}`, "reject", OWNER);
+      await postPending({ action: "reject_batch", drafts: [{ id: draft.id, fingerprint: other }] });
+      await source.settlePrompt({ handle: "h", draftId: draft.id, fingerprint: other, createdAt: Date.now(), messages: [] }, false);
+      throw new SmtpError("auth", "535 authentication failed");
+    });
+
+    const answer = await source.answerEmailApproval("email-send", row.id, "approve", OWNER);
+    expect(answer.ok === false && answer.error).toContain("The draft is back in the queue");
+    expect(pending.getPending(draft.id)).toEqual(draft);
+  });
+
   it("says why an e-mail too long to show whole can only be rejected here, and refuses its approve unsent", async () => {
     const draft = queue(["a@example.com"], "Hello", "x".repeat(16_500));
     const [row] = await source.listEmailApprovals(OWNER);

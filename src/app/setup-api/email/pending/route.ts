@@ -248,7 +248,7 @@ async function rejectBatch(raw: unknown): Promise<NextResponse> {
     const claim = claimPendingIfUnchanged(entry.id, entry.fingerprint);
     if (!claim.ok) {
       // Gone may be an Approvals send still on the wire: kept, so a refusal does not put it back.
-      if (claim.reason === "gone") rejectWhileSending(entry.id);
+      if (claim.reason === "gone") rejectWhileSending(entry.id, entry.fingerprint);
       results.push(
         claim.reason === "gone"
           ? whatBecameOf(entry.id)

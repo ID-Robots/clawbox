@@ -238,7 +238,28 @@ export function draftContentKey(message: { to: string[]; subject: string; body: 
   return createHash("sha256").update(canonical, "utf8").digest("hex").slice(0, 32);
 }
 
+/**
+ * Drafts put back after a refused send while the queue file could not be written
+ * (a full disk): still waiting, and their text has no other copy. Every read of
+ * the queue includes them and the next write that lands saves them. Until then
+ * they are in memory only. On globalThis, like `recentlySent`.
+ */
+const UNSAVED_KEY = Symbol.for("clawbox.email-pending.unsaved");
+
+function unsaved(): PendingEmail[] {
+  return (globalThis as unknown as Record<symbol, PendingEmail[] | undefined>)[UNSAVED_KEY] ?? [];
+}
+
+function setUnsaved(drafts: PendingEmail[]): void {
+  (globalThis as unknown as Record<symbol, PendingEmail[] | undefined>)[UNSAVED_KEY] = drafts;
+}
+
 function readAll(): PendingEmail[] {
+  const saved = readSaved();
+  return [...saved, ...unsaved().filter((d) => !saved.some((s) => s.id === d.id))];
+}
+
+function readSaved(): PendingEmail[] {
   try {
     if (!fs.existsSync(PENDING_PATH)) return [];
     const parsed: unknown = JSON.parse(fs.readFileSync(PENDING_PATH, "utf-8"));
@@ -276,6 +297,8 @@ function writeAll(drafts: PendingEmail[]): void {
     // best-effort; a failed chmod must not break the queue
   }
   fs.renameSync(tmp, PENDING_PATH);
+  // `drafts` came from `readAll`, so what was unsaved is in the file now, or was taken out of the queue.
+  setUnsaved([]);
 }
 
 /**
@@ -570,13 +593,23 @@ export function claimPendingIfUnchanged(id: string, fingerprint: string): ClaimR
  *
  * `id` and `createdAt` come back untouched, so the draft fingerprints exactly
  * as it did before — an approval card still on screen stays valid.
+ *
+ * False when the queue file could not be written: the draft is waiting again,
+ * but only in memory (`unsaved`) until a later write lands.
  */
-export function restorePending(draft: PendingEmail): void {
+export function restorePending(draft: PendingEmail): boolean {
   const drafts = readAll();
   // Already there: nothing to do, and re-adding would duplicate the draft in
   // the owner's queue.
-  if (drafts.some((d) => d.id === draft.id)) return;
-  writeAll([...drafts, draft]);
+  if (drafts.some((d) => d.id === draft.id)) return true;
+  try {
+    writeAll([...drafts, draft]);
+    return true;
+  } catch (err) {
+    console.error("[email/pending] could not save a draft put back:", err instanceof Error ? err.message : err);
+    setUnsaved([...unsaved(), draft]);
+    return false;
+  }
 }
 
 /**
@@ -591,21 +624,21 @@ export function restorePending(draft: PendingEmail): void {
  * and a restart ends every send in flight. On `globalThis`, like
  * `recentlySent`: a Reject may come through another route bundle's copy.
  */
-type SendHolds = Map<string, { holds: number; rejected: boolean }>;
+type SendHolds = Map<string, { holds: number; rejects: (string | null)[] }>;
 const HOLDS_KEY = Symbol.for("clawbox.email-pending.send-holds");
 
 function sendHolds(): SendHolds {
   return ((globalThis as unknown as Record<symbol, SendHolds | undefined>)[HOLDS_KEY] ??= new Map());
 }
 
-/** Hold `id` from before its claim until the put-back is decided; `release` in a finally. */
-export function holdWhileSending(id: string): { readonly rejected: boolean; release(): void } {
-  const entry = sendHolds().get(id) ?? { holds: 0, rejected: false };
+/** Hold `id`, as the version `fingerprint` names, from before its claim until the put-back is decided; `release` in a finally. */
+export function holdWhileSending(id: string, fingerprint: string): { readonly rejected: boolean; release(): void } {
+  const entry = sendHolds().get(id) ?? { holds: 0, rejects: [] };
   entry.holds += 1;
   sendHolds().set(id, entry);
   return {
     get rejected() {
-      return entry.rejected;
+      return entry.rejects.some((rejected) => rejected === null || rejected === fingerprint);
     },
     release() {
       entry.holds -= 1;
@@ -614,10 +647,14 @@ export function holdWhileSending(id: string): { readonly rejected: boolean; rele
   };
 }
 
-/** A Reject that found `id` out of the queue: kept if a send holds it, so a refusal cannot put it back. */
-export function rejectWhileSending(id: string): void {
+/**
+ * A Reject that found `id` out of the queue: kept if a send holds it, so a refusal
+ * cannot put it back. One that names a version (`fingerprint`) counts for that
+ * version only, as it would for a draft still queued.
+ */
+export function rejectWhileSending(id: string, fingerprint: string | null = null): void {
   const entry = sendHolds().get(id);
-  if (entry) entry.rejected = true;
+  entry?.rejects.push(fingerprint);
 }
 
 /** Reject. Returns false when there was nothing with that id. */
@@ -631,6 +668,7 @@ export function removePending(id: string): boolean {
 
 /** Used when the account is disconnected — drafts for a dead account are noise. */
 export function clearPending(): void {
+  setUnsaved([]);
   try {
     if (fs.existsSync(PENDING_PATH)) fs.unlinkSync(PENDING_PATH);
   } catch {
