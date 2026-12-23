@@ -16,11 +16,17 @@
 // password file that is a regular file of that user, and no symlink anywhere
 // the server follows. A file that fails is skipped; it is never an error for
 // the others.
+//
+// This file is in the server build (src/lib/vnc-screens.ts imports it), so
+// `path` comes from ./runtime-path.js and every fs call carries a
+// turbopackIgnore hint: Turbopack turns an fs call whose path it can only
+// partly resolve into a glob over the project — `data/` included, where a
+// coding run's venv symlink fails the build (TASK-1102, runtime-path.js).
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 const fs = require("fs");
 const os = require("os");
-const path = require("path");
+const path = require("./runtime-path.js");
 
 /** The box's own screen, always first, and never a file in the folder. */
 const MAIN_SCREEN_ID = "main";
@@ -94,15 +100,15 @@ function trusted(st) {
 function readTrusted(file, maxBytes, strictMode) {
   let fd = null;
   try {
-    fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-    const st = fs.fstatSync(fd);
+    fd = fs.openSync(/* turbopackIgnore: true */ file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const st = fs.fstatSync(/* turbopackIgnore: true */ fd);
     if (!st.isFile() || st.size > maxBytes || !(strictMode ? trusted(st) : ownedByServer(st))) return null;
-    return fs.readFileSync(fd, "utf-8");
+    return fs.readFileSync(/* turbopackIgnore: true */ fd, "utf-8");
   } catch {
     return null;
   } finally {
     if (fd !== null) {
-      try { fs.closeSync(fd); } catch { /* already closed */ }
+      try { fs.closeSync(/* turbopackIgnore: true */ fd); } catch { /* already closed */ }
     }
   }
 }
@@ -111,7 +117,7 @@ function readTrusted(file, maxBytes, strictMode) {
 function passwordFileOk(file) {
   if (typeof file !== "string" || file.length === 0 || file.length > 512 || file.includes("\0") || !path.isAbsolute(file)) return false;
   try {
-    const st = fs.lstatSync(file);
+    const st = fs.lstatSync(/* turbopackIgnore: true */ file);
     return st.isFile() && !st.isSymbolicLink() && ownedByServer(st);
   } catch {
     return false;
@@ -163,13 +169,13 @@ function readScreens(options = {}) {
   const dir = options.dir || screensDir(env);
   const now = options.now === undefined ? Date.now() : options.now;
   try {
-    const st = fs.lstatSync(dir);
+    const st = fs.lstatSync(/* turbopackIgnore: true */ dir);
     if (!st.isDirectory() || !trusted(st)) return [];
   } catch {
     return [];
   }
   let names;
-  try { names = fs.readdirSync(dir); } catch { return []; }
+  try { names = fs.readdirSync(/* turbopackIgnore: true */ dir); } catch { return []; }
   const blocked = ownPorts(env, options.reservedPorts || []);
   const screens = [];
   for (const name of names.sort()) {
