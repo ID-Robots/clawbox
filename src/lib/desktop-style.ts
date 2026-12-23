@@ -19,7 +19,9 @@ import type { UISettings } from "@/components/SettingsApp";
 /** The second round (TASK-3837): each lives in its own folder, src/components/desk/styles/<id>. */
 export const SECOND_STYLE_IDS = ["glass", "clay", "chrome", "station", "neon", "pixel", "aurora", "comic", "sticker", "shell",
   // The desktop as it is, better made: src/components/desk/styles/_current holds what these four share.
-  "polish", "jewel", "noir", "porcelain"] as const;
+  "polish", "jewel", "noir", "porcelain",
+  // The new interface in today's colours (TASK-3907), beside Jewel.
+  "classic"] as const;
 export type SecondStyleId = (typeof SECOND_STYLE_IDS)[number];
 export const DESKTOP_STYLE_IDS = ["keycap", "cutout", "drafting", ...SECOND_STYLE_IDS] as const;
 export type DesktopStyleId = (typeof DESKTOP_STYLE_IDS)[number];
@@ -39,7 +41,7 @@ export interface DesktopStylePack extends DesktopStyleChoice {
 }
 
 /** The looks whose apps are drawn in today's ClawBox colours. */
-const CLASSIC_COLOURS: ReadonlySet<DesktopStyleId> = new Set(["polish"]);
+const CLASSIC_COLOURS: ReadonlySet<DesktopStyleId> = new Set(["classic"]);
 
 let active: DesktopStylePack | null = null;
 const listeners = new Set<() => void>();

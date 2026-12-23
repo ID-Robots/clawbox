@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ComponentType } from "react";
 import { DemoBox, demoBrowser } from "@/lib/chat-demo/backend";
 import { Director } from "@/lib/chat-demo/director";
 import { mockWindowFor } from "@/components/desk-mockup/MockWindow";
+import { appsBox } from "@/lib/holiday-demo/apps-box";
 import { settingsBox } from "@/lib/holiday-demo/settings-box";
 import { setPageReplySource } from "@/lib/chat-reply-suggestions";
 import { resolveChatTheme, useChatTheme, writeChatTheme } from "@/lib/chat-theme";
@@ -35,11 +36,12 @@ function raise(ask: DemoAsk) {
   const box = new DemoBox(harness);
   demoBrowser.microphone = "granted";
   demoBrowser.autoplay = true;
-  // Settings has its own box; while a scene plays, the scene's box is the one that is right.
-  installOneBox(box, locale, scene === FREE ? settingsBox({ state: ask.box ?? "calm", person: ask.who ?? "owner", locale, harness, monitors: ask.monitors === "2" }) : undefined);
+  // Every app is the real one, on the pretend box; Settings has a box of its own. While a scene plays,
+  // the scene's box is the one that is right, and the windows beside the chat hold samples.
+  installOneBox(box, locale, ...(scene === FREE ? [settingsBox({ state: ask.box ?? "calm", person: ask.who ?? "owner", locale, harness, monitors: ask.monitors === "2" }), appsBox(harness)] as const : []));
   document.documentElement.dataset.demoLocale = locale;
   writeChatTheme(ask.theme);
-  setMockWindowContent((app, settings) => (app.type === "settings" && settings ? <DemoSettings ui={settings} /> : ask.real ? null : mockWindowFor(app)));
+  setMockWindowContent((app, settings) => (app.type === "settings" && settings ? <DemoSettings ui={settings} /> : scene === FREE ? null : mockWindowFor(app)));
   setPageReplySource(box.replies);
   layOut(box);
   scene.prepare?.(box);

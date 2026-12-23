@@ -173,6 +173,7 @@ const nextConfig: NextConfig = {
     "*": ["data/**", "**/data/webapps/**", "**/data/code-projects/**", ".git/**"],
   },
   outputFileTracingIncludes: {
+    "/holiday-demo/vault": ["./vault/src/ui/index.html", "./vault/src/ui/app.css"],
     "/setup-api/pets/thumb": [
       "./node_modules/@img/sharp-libvips-linux*/lib/**",
       "./node_modules/@img/sharp-linux*/lib/**",

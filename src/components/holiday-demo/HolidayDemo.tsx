@@ -14,7 +14,7 @@ import "./holiday-demo.css";
  * itself, with the same choices behind one small button.
  */
 
-const LOOKS: [DemoLook, string][] = [["current", "Current"], ["jewel", "Jewel"]];
+const LOOKS: [DemoLook, string][] = [["current", "Today"], ["classic", "New, classic colours"], ["jewel", "New, Jewel"]];
 const THEMES: [DemoTheme, string][] = [["dark", "Dark"], ["light", "Light"]];
 const SCREENS: [DemoScreen, string][] = [["desktop", "Desktop"], ["phone", "Phone"]];
 const SCRIPTED = "Demo: invented data, scripted answers.";
