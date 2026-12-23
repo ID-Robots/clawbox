@@ -29,7 +29,8 @@ export type DecisionClosedReason = (typeof DECISION_CLOSED_REASONS)[number];
 export const DECISION_ASKED_BY = ["box", "agent"] as const;
 export type DecisionAskedBy = (typeof DECISION_ASKED_BY)[number];
 
-export const DECISION_ANSWER_BY = ["owner", "assistant"] as const;
+/** `user`: a user of this box the owner picked to answer decisions (TASK-3892), always with their name. */
+export const DECISION_ANSWER_BY = ["owner", "user", "assistant"] as const;
 export type DecisionAnswerBy = (typeof DECISION_ANSWER_BY)[number];
 
 export const DECISION_ANSWER_VIA = ["app", "desktop", "telegram", "assistant"] as const;
@@ -303,7 +304,7 @@ export function parseDecisionEntry(raw: unknown): DecisionEntry | null {
     ? {
       choiceId: a.choiceId,
       text: typeof a.text === "string" ? a.text : null,
-      by: a.by === "assistant" ? "assistant" : "owner",
+      by: a.by === "assistant" || a.by === "user" ? a.by : "owner",
       via: isDecisionAnswerVia(a.via) ? a.via : "app",
       name: typeof a.name === "string" ? a.name : null,
       at: num(a.at)!,

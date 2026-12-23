@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { answerApproval, listApprovals } from "@/lib/approvals-center";
+import { mayAnswerDecisions } from "@/lib/clawbox-users";
 import { closeStaleDecisions, getRun } from "@/lib/coding-agent";
 import { DecisionError, answerDecision, getDecision, listDecisions } from "@/lib/coding-decisions";
 import type { DecisionEntry } from "@/lib/coding-decision-state";
@@ -8,6 +9,7 @@ import { verifyAssistantMcpBearer } from "@/lib/mcp-token";
 import { personSession } from "@/lib/owner-session";
 import { ownerOnlyResponse, requireSession } from "@/lib/route-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import type { SessionIdentity } from "@/lib/session-identity";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +28,8 @@ const STATUS_FOR: Record<DecisionError["code"], number> = {
  * first. The owner's cookie or the MCP bearer: the assistant may read it —
  * the OPEN entries only, whatever it asks for, and never the owner's typed
  * words: those are not the bearer's to read. A signed-in user who is not the
- * owner reads the same, and so does a coding run's own token (mcp-token.ts).
+ * owner reads the same, picked to answer or not, and so does a coding run's
+ * own token (mcp-token.ts). `canAnswer`: whether POST takes this person's answer.
  *
  * &approvals=1 (TASK-3701) adds { approvals, approvalsFailed }: what the
  * other agents wait on (src/lib/approvals-center.ts), newest first, and the
@@ -50,12 +53,18 @@ export async function GET(request: Request) {
   // What nobody can act on any more is closed first — from the box's own records, no network.
   await closeStaleDecisions();
   const decisions = listDecisions({ status: owner ? raw : "open", limit });
+  // Who may answer is the server's word: the owner, and a user the owner picked (POST).
+  const canAnswer = person !== null && await personMayAnswer(person);
   if (person && person.isOwner && params.get("approvals") === "1") {
     const { approvals, failed } = await listApprovals(person);
-    return NextResponse.json({ decisions, approvals, approvalsFailed: failed, canAnswer: owner });
+    return NextResponse.json({ decisions, approvals, approvalsFailed: failed, canAnswer });
   }
-  // Who may answer is the server's word: only the owner's own session does (POST).
-  return NextResponse.json({ decisions: owner ? decisions : decisions.map(withoutTypedText), canAnswer: owner });
+  return NextResponse.json({ decisions: owner ? decisions : decisions.map(withoutTypedText), canAnswer });
+}
+
+/** The owner, or a user on the owner's list as it stands now (settings/decision-answerers). */
+async function personMayAnswer(person: SessionIdentity): Promise<boolean> {
+  return person.isOwner || await mayAnswerDecisions(person.username);
 }
 
 /**
@@ -65,6 +74,10 @@ export async function GET(request: Request) {
  */
 function withoutTypedText(entry: DecisionEntry): DecisionEntry {
   return entry.answer?.text ? { ...entry, answer: { ...entry.answer, text: null } } : entry;
+}
+
+function noSuchDecision(): NextResponse {
+  return NextResponse.json({ error: "There is no such decision in the inbox.", code: "not_found" }, { status: 404 });
 }
 
 /** What the bearer may answer on any entry: these move nothing the owner started. */
@@ -88,8 +101,12 @@ function agentStarted(entry: DecisionEntry): boolean {
  * `already: true` when it was answered before: nothing runs a second time. A
  * failed effect comes back as an OPEN entry with `outcome.ok === false`.
  *
- * WHO. The signed-in OWNER answers, `via` "desktop" or "app" (the default); a
- * signed-in user who is not the owner is 403 `owner_only`. The MCP bearer —
+ * WHO. The signed-in OWNER answers, `via` "desktop" or "app" (the default), and
+ * so does a signed-in user the owner PICKED (settings/decision-answerers,
+ * TASK-3892): every choice of an open entry, recorded under their own name. The
+ * list is read on every answer, so one taken off it is refused at once; a closed
+ * entry is not theirs to read, so it answers them `not_found`. Any other
+ * signed-in user is 403 `owner_only`. The MCP bearer —
  * the assistant — answers only with `userAsked: true`, its word that the owner
  * told it to, and is recorded as the assistant. A coding run holds a token of
  * its own (mcp-token.ts) and answers nothing here, with that word or without
@@ -107,7 +124,7 @@ function agentStarted(entry: DecisionEntry): boolean {
  * was no longer pending there. ONLY the owner's signed-in session: the MCP
  * bearer is 403 `owner_only` whatever it says (`userAsked` included — the
  * assistant and every coding run hold that one bearer), and so is a signed-in
- * user who is not the owner. A refusal of the source comes back with its own
+ * user who is not the owner, picked for decisions or not. A refusal of the source comes back with its own
  * status and code.
  */
 export async function POST(request: Request) {
@@ -130,7 +147,8 @@ export async function POST(request: Request) {
   if (!id) return NextResponse.json({ error: "A decision id is required.", code: "invalid" }, { status: 400 });
 
   const person = await personSession(request);
-  if (person && !person.isOwner) return ownerOnlyResponse();
+  if (person && !(await personMayAnswer(person))) return ownerOnlyResponse();
+  const picked = person !== null && !person.isOwner;
   // Allow-listed: without the owner's session only the ASSISTANT's bearer goes
   // on. A coding run's token is refused even if its file is rotated between
   // the session check and this one.
@@ -147,11 +165,9 @@ export async function POST(request: Request) {
     );
   }
   const entry = getDecision(id);
-  if (!entry) {
-    return NextResponse.json({ error: "There is no such decision in the inbox.", code: "not_found" }, { status: 404 });
-  }
+  if (!entry || (picked && entry.status !== "open")) return noSuchDecision();
   // "Merge it anyway" waives the automatic review pass: an exception only the
-  // owner makes, whoever started the work. So is a clean loop's "Merge now":
+  // owner makes, or a user they picked, whoever started the work. So is a clean loop's "Merge now":
   // it is asked only because the owner's merge switch is off, which kept that
   // merge for the owner.
   if (!person && entry.status === "open" && (entry.reason === "reviewUnvouched" || entry.reason === "reviewClean") && body.choice === "mergeNow") {
@@ -172,13 +188,16 @@ export async function POST(request: Request) {
     );
   }
   const who = person
-    ? { by: "owner" as const, via: body.via === "desktop" ? "desktop" as const : "app" as const, name: person.username }
+    ? { by: picked ? "user" as const : "owner" as const, via: body.via === "desktop" ? "desktop" as const : "app" as const, name: person.username }
     : { by: "assistant" as const, via: "assistant" as const, name: null };
   try {
     const { entry: answered, already } = await answerDecision(id, { choiceId: body.choice, text: body.text }, who);
-    // The bearer never gets the owner's typed words back — not on an entry the
-    // owner already closed, nor on one an earlier failed answer re-opened.
-    return NextResponse.json({ decision: person ? answered : withoutTypedText(answered), already });
+    // Answered by someone else meanwhile: closed, so not a picked user's to read.
+    if (picked && already) return noSuchDecision();
+    // Only the owner gets typed words back: the bearer and a picked user never
+    // do — not on an entry the owner already closed, nor on one an earlier
+    // failed answer re-opened.
+    return NextResponse.json({ decision: person?.isOwner ? answered : withoutTypedText(answered), already });
   } catch (err) {
     if (err instanceof DecisionError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: STATUS_FOR[err.code] });
