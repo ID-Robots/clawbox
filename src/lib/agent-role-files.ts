@@ -12,9 +12,10 @@
  *     the runtime keeps for itself (`skip`), credentials ({@link holdsSecret}),
  *     and links — a link is neither followed nor kept, nor is a hard link to a
  *     file outside the role's folder: that file stays where it is. A file that
- *     is one only by what is written in it may be work of the owner's: it is
- *     named first ({@link RoleFilesToConfirmError}), and the uninstall goes on
- *     only once exactly those were confirmed.
+ *     is one only by what is written in it may be work of the owner's, and so
+ *     may one that lies among the runtime's sign-ins (`signIns`): it is named
+ *     first ({@link RoleFilesToConfirmError}), and the uninstall goes on only
+ *     once exactly those were confirmed.
  *   * Nothing of the role or the owner is removed here. A complete, verified
  *     copy is made first, in a new hidden folder beside the final one, and gets
  *     its final name in one rename; only then may the caller remove the role.
@@ -90,8 +91,10 @@ export interface RoleFiles {
   home: string;
   /** The files the install wrote, by their path in `home`, with their sha256 then. */
   installed: Readonly<Record<string, string>>;
-  /** Is this path in `home` the runtime's own (a folder: with all it holds)? */
-  skip: (rel: string) => boolean | Promise<boolean>;
+  /** Is this file or `folder` in `home` the runtime's own (a folder: with all it holds)? */
+  skip: (rel: string, folder: boolean) => boolean | Promise<boolean>;
+  /** Is this path in a folder the runtime keeps sign-ins, sessions or a browser's profile in? Nothing there is kept: what is not its own is named first. */
+  signIns?: (rel: string) => boolean;
   /** The other folders the uninstall removes: a file linked into both is the role's. */
   alsoRemoved?: readonly string[];
   /** The files the owner confirmed are deleted, as {@link RoleFilesToConfirmError} named them. */
@@ -128,23 +131,24 @@ async function filesToKeep(files: RoleFiles): Promise<{ own: string[]; byText: s
   const walk = async (dir: string): Promise<void> => {
     for (const entry of await fsp.readdir(path.join(files.home, dir), { withFileTypes: true })) {
       const rel = dir ? `${dir}/${entry.name}` : entry.name;
-      if ((!entry.isDirectory() && !entry.isFile()) || (await files.skip(rel))) continue;
+      if ((!entry.isDirectory() && !entry.isFile()) || (await files.skip(rel, entry.isDirectory()))) continue;
+      const signIn = files.signIns?.(rel) ?? false;
       if (entry.isDirectory()) {
-        if (!isSecretFolder(rel)) await walk(rel);
+        if (signIn || !isSecretFolder(rel)) await walk(rel);
         continue;
       }
       const file = path.join(files.home, rel);
       if (files.installed[rel] !== undefined && files.installed[rel] === (await fileHash(file))) continue;
-      let secret = await holdsSecret(files.home, rel);
+      let secret = signIn ? "text" : await holdsSecret(files.home, rel);
       const { dev, ino, nlink } = await fsp.lstat(file);
       if (secret !== "name" && nlink > 1) {
         linked ??= await namesByInode([files.home, ...(files.alsoRemoved ?? [])]);
         const names = linked.get(`${dev}:${ino}`) ?? [];
         // It has a name outside the role's folders: it stays there.
         if (names.length < nlink) continue;
-        for (const name of names) {
+        for (const name of signIn ? [] : names) {
           const [dir, at] = isInside(name, files.home) ? [files.home, path.relative(files.home, name)] : [path.dirname(name), path.basename(name)];
-          const by = inSecretFolder(at) ? "name" : await holdsSecret(dir, at);
+          const by = dir === files.home && files.signIns?.(at) ? "text" : inSecretFolder(at) ? "name" : await holdsSecret(dir, at);
           if (secret !== "name" && by) secret = by;
         }
       }

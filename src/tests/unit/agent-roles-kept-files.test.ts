@@ -668,7 +668,7 @@ it("Hermes: keeps the role's memory, its jobs' output, its pictures and its own 
   for (const rel of [
     "state.db", "state.db-wal", "sessions/a.json", "logs/agent.log", "cron/jobs.json", "cache/model_catalog.json", "gateway_state.json", "google_token.json", "auth.json.bak",
     "backups/hermes-backup-2026-12-23.zip", "webapp/session-token", "desktop/interrupted_turns.json", "desktop/interrupted_turns.json.lock",
-    "auth.lock", "config.yaml.lock", "cache/images/index.json.lock", "work/.sync.lock", "work/serve.pid", "hook_outputs/a.txt", "shared-state.db", "gateway.parked", "gateway-connection-tokens.json", "google_chat_user_token.json",
+    "auth.lock", "config.yaml.lock", "cache/images/index.json.lock", "work/.sync.lock", "work/serve.pid", "hook_outputs/s1/0123456789abcdef0123456789abcdef.txt", "shared-state.db", "gateway.parked", "gateway-connection-tokens.json", "google_chat_user_token.json",
     "mcp-tokens/docs.json", "memories/MEMORY.md.lock", "skills/.usage.json", "skills/office/DESCRIPTION.md", "home/.gitconfig", ".hermes_history", "models_dev_cache.json", "platforms/pairing/a.json",
   ]) write(rel);
   // Shipped by Hermes and unchanged (tools/skills_sync.py dir_hash: md5 over each path and its bytes), and one that was changed since.
@@ -678,4 +678,137 @@ it("Hermes: keeps the role's memory, its jobs' output, its pictures and its own 
   write("skills/.bundled_manifest", `edited:${"0".repeat(32)}\nnotion:${shipped}\n`);
   await uninstallRoleFromHermes(ROLE.id, hermes);
   expect(filesIn(path.join(kept(), NAME()))).toEqual([...theirs].sort());
+});
+
+// Hermes keeps its own files in folders of the profile the role works in too. By what is in it, not by its name, is such a folder's file the role's.
+const hermesRole = async () => {
+  const hermes = path.join(root, "home", ".hermes");
+  await installRoleOnHermes(ROLE, NEEDS, [], hermes);
+  const profile = path.join(hermes, "profiles", ROLE_AGENT);
+  return {
+    profile,
+    write: (rel: string, text = "date,net\n2026-12-23,12.50\n") => {
+      fs.mkdirSync(path.dirname(path.join(profile, rel)), { recursive: true });
+      fs.writeFileSync(path.join(profile, rel), text);
+    },
+    uninstall: (confirmed?: string[]) => uninstallRoleFromHermes(ROLE.id, hermes, confirmed),
+  };
+};
+/** What Hermes writes in each folder, under the names the pinned version gives (src/lib/agent-roles-hermes.ts names the modules). */
+const HEX = "0123456789abcdef0123456789abcdef";
+const HERMES_WRITES = [
+  "logs/agent.log.1", "logs/gateway-exit-diag.log", "logs/action-doctor.log", "logs/hermes-update.action_id", "logs/curator/20261223-101500/REPORT.md",
+  "logs/update_receipts/latest.json", "logs/process-results/proc_0a1b.json", "logs/request_dump_s1_20261223_101500_1.json",
+  "state/gateway.heartbeat", "state/rich_sent_index.json", "runtime/active_sessions.json", "runtime/active_sessions.lock", `runtime/bot_live_delivery/${HEX}.json`,
+  "gateway/dead_targets.json", "gateway/discord_message_recovery.db-wal", "cron/jobs.json", "cron/executions.db-shm", "cron/ticker_heartbeat", "cron/.tick.lock",
+  "desktop/interrupted_turns.json", "pending/memory/21dff388.json", `pending_messages/pending-${HEX}.json`, "pastes/paste_1_101500.txt", "pastes/pending.json",
+  `hook_outputs/s1/${HEX}.txt`, "exec_spill/stdout-0123456789ab.txt", "worker-outboxes/admission-worker-1/pending.json", "moa-traces/s1.jsonl",
+  "spawn-trees/s1/_index.jsonl", "terminal-sessions/tty-dev-pts-3", "disk-cleanup/tracked.json", "source-checks/0a1b2c.json", "plugin-update-checks/last-run",
+  "checkpoints/store/HEAD", "checkpoints/store/objects/1a/602d9b", "checkpoints/.last_prune", "kanban/current", "kanban/boards/shop/board.json", "bot_relay/roster.json",
+  "bin/uv", "gateway-service/Hermes.cmd", "bootstrap-cache/install-main.sh", "lsp/node_modules/pyright/README.md", "lsp/bin/gopls", "node_modules/.package-lock.json",
+  "photon/sidecar/index.mjs", "photon/sidecar/README.md", "plugin-data/cua/state.db", "telemetry/shared_metrics/metrics.sqlite3", "sandboxes/docker/t1/home/.bash_history",
+  "home/.config/gh/hosts.yml", "backups/pre-update-2026-12-23.zip", "backups/config/config.yaml.good.20261223-101500", "webapp/native-sign-in-tokens.json",
+  "cache/model_catalog.json", "cache/audio/tts_20261223.mp3", "cache/documents/doc_0123456789ab_offer.csv", "cache/web/example.com-2dce0a4c50.md", "cache/exec/stdout-0123456789ab.txt",
+  "cache/delegation/live/d1/task-0.log", "cache/spillover/call_1.txt", "cache/scratch/hermes_kernel_ab/tools.py", "cache/scratch/tmpab12cd34.csv", "cache/uv/archive-v0/a/b/METADATA",
+  "cache/scratch/hermes-dm-a1.txt", "cache/default-plugins.placed-photon", "cache/left-core-honcho.failed", "cache/vision/temp_image_01234567-89ab-cdef-0123-456789abcdef.img", "cache/video/temp_video_01234567-89ab-cdef-0123-456789abcdef.mp4", "cron/.jobs_ab12cd34.tmp",
+  "audio_cache/audio_0123456789ab.ogg", "auth/google_oauth.json", "sessions/s1.jsonl", "sessions/sessions.json", "a2a_conversations/c1.jsonl",
+  "state-snapshots/20261223-101500-x/state.db", "mcp-tokens/docs.client.json", "vault/vault.json.enc", "vault/vault.key", "pairing/telegram-approved.json",
+  "platforms/pairing/_rate_limits.json", "platforms/whatsapp/session/creds.json", "whatsapp/session/pre-key-1.json", "matrix/store/crypto.db", "weixin/accounts/a.json",
+  "proxy/ca.key", "proxy/mappings.json", "backend_migration/env.bak", `desktop-ssh/${HEX}/backend.lock.json`, "google_chat_user_tokens/me.json",
+  "bot-desktop/launcher.log", "bot-desktop/browser-profile/Default/Cookies", "browser-profile/chrome/Local State", "chrome-debug/Default/Login Data",
+  "chrome-debug/ZxcvbnData/3/passwords.txt", "chrome-debug/Default/Extensions/a/1.0/readme.txt",
+];
+/** Its folders that hold sign-ins, sessions or a browser's profile. */
+const SIGN_INS = [
+  "auth", "sessions", "session-exports", "a2a_conversations", "state-snapshots", "mcp-tokens", "vault", "pairing", "platforms", "matrix", "whatsapp", "whatsapp_cloud",
+  "weixin", "proxy", "backend_migration", "desktop-ssh", "google_chat_user_tokens", "google_chat_user_oauth_pending", "bot-desktop", "browser-profile", "browser-profiles", "browser_profiles", "browser_auth", "chrome-debug",
+];
+
+it.each(["pending", "logs", "state", "bin", "vault", "kanban", "whatsapp", "matrix", "proxy", "gateway", "platforms", "runtime", "notes", "desktop", "cache"])(
+  "Hermes: a work file in a folder called %s is kept, or named before it is deleted",
+  async (folder) => {
+    const { profile, write, uninstall } = await hermesRole();
+    const file = `${folder}/invoices.csv`;
+    write(file);
+    if (SIGN_INS.includes(folder)) {
+      await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesToConfirmError", files: [file] });
+      expect(fs.existsSync(path.join(profile, file))).toBe(true);
+      await uninstall([file]);
+      expect(fs.existsSync(kept())).toBe(false);
+    } else {
+      await uninstall();
+      expect(filesIn(path.join(kept(), NAME()))).toEqual([file]);
+    }
+    expect(fs.existsSync(profile)).toBe(false);
+  },
+);
+
+it("Hermes: a work file beside Hermes' own in any of its folders is kept or named; Hermes' own are neither", async () => {
+  const { write, uninstall } = await hermesRole();
+  HERMES_WRITES.forEach((rel) => write(rel, "password: placeholder-value\n"));
+  const folders = [...new Set([...HERMES_WRITES.map((rel) => rel.split("/")[0]), "image_cache", "price_cache", "session-exports"])];
+  const [named, own] = [true, false].map((signIn) => folders.filter((f) => SIGN_INS.includes(f) === signIn).map((f) => `${f}/2026/invoices.csv`).sort());
+  // Also where it cannot say all it fills the folder with, and in a job's or a picture's.
+  own.push("cache/generated/images/chart.png", "cache/scratch/report.xlsx", "cache/browser-use/workspace/s1/prices.csv", "sandboxes/docker/t1/workspace/plan.md", "kanban/workspaces/t1/draft.md", "cron/plan.md");
+  // Nor is a name that only begins like one of Hermes' its own.
+  own.push("pending_messages/budget.json", "logs/request_dump_notes.json", "cache/default-plugins-budget.xlsx", "cache/video/intro.mp4", "cache/scratch/hermes-plan.md", "cron/.notes.md", "desktop/interrupted_turns.notes.md");
+  named.push("chrome-debug/orders.txt", "browser-profile/chrome/Default/orders.pdf");
+  [...named, ...own].forEach((rel) => write(rel, "date,net\n"));
+  await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesToConfirmError", files: [...named].sort() });
+  expect(fs.existsSync(kept())).toBe(false);
+  await uninstall(named);
+  expect(filesIn(path.join(kept(), NAME()))).toEqual([...own].sort());
+});
+
+it("Hermes: nothing among its sign-ins, sessions and browser profiles is ever copied, whatever it is called; what is not its own is named", async () => {
+  const { profile, write, uninstall } = await hermesRole();
+  const files = SIGN_INS.map((folder) => `${folder}/notes/plan.md`);
+  files.push("vault/passwords.csv", "mcp-tokens/secrets/shop.txt");
+  files.forEach((rel) => write(rel, "A plan.\n"));
+  write("ledger.csv");
+  // One of them under a second name elsewhere, and a session of Hermes'.
+  fs.linkSync(path.join(profile, "vault", "passwords.csv"), path.join(profile, "copy.csv"));
+  write("whatsapp/session/session-1.json", "{}");
+  fs.linkSync(path.join(profile, "whatsapp", "session", "session-1.json"), path.join(profile, "chat.json"));
+  files.push("copy.csv", "chat.json");
+  await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesToConfirmError", files: [...files].sort() });
+  await uninstall(files);
+  expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv"]);
+});
+
+it("Hermes: a role that chatted, ran a job, used the browser and made a picture is removed without a question, and only its own work is kept", async () => {
+  const { profile, write, uninstall } = await hermesRole();
+  // The files the pinned version left in a profile after exactly that.
+  const left = [
+    "backups/config/config.yaml.good.20261223-151044", "cache/audio/audio_b2491c9f3783.ogg", "cache/browser/chromium-records/.holders.lock", "cache/delegation/subagent-summary-0-20261223_151217_263927.txt",
+    "cache/documents/doc_9bd3c740723b_invoice may.csv", "cache/exec/stdout-51f605621b2b.txt", "cache/local_endpoint_probes.json", "cache/model_catalog.json", "cache/oauth_heal_clean.json",
+    "cache/openrouter_curated_catalog.json", "cache/plugin-catalog.json", "cache/plugin_toolset_keys.json", "cache/reasoning_caps.json", "cache/schema_columns.json",
+    "cache/scratch/hermes_kernel_z8f3bvb6/hermes_kernel_runner.py", "cache/scratch/hermes-snap-2792f9a840ad.sh", "cache/scratch/.last_prune", "cache/scratch/uv-38912854478f33d7.lock",
+    "cache/terminal-output/out-1798031479-14215-b820.log", "cache/web/example.com-2dce0a4c50.md", "channel_directory.json", "checkpoints/store/config", "checkpoints/store/HEAD",
+    "checkpoints/store/hooks/pre-commit.sample", "checkpoints/store/indexes/1c6f5b82d5876ae4", "checkpoints/store/objects/1a/602d9bd07ce5272ddaa64e21da12dbca2b8c9f", "checkpoints/store/projects/1c6f5b82d5876ae4.json",
+    "context_length_cache.yaml", "context_length_cache.yaml.lock", "cron/executions.db", "cron/executions.db-shm", "cron/executions.db-wal", "cron/.fire-8f6563fab0b356b2b79ecd37a92cd0c2.lock", "cron/jobs.json",
+    "cron/.jobs.lock", "cron/notepad.db", "cron/ticker_heartbeat", "cron/ticker_last_success", "cron/.tick.lock", "cron/usage_audit.jsonl", "desktop/interrupted_turns.json", "gateway.lock", "gateway.pid", "gateway.sock.path",
+    "gateway-starts.log", "gateway_state.json", `hook_outputs/s1/${HEX}.txt`, "log_hash_salt", "logs/agent.log", "logs/errors.log", "logs/gateway-exit-diag.log", "logs/gateway_faulthandler.log", "logs/gateway.log",
+    "logs/gateway-stdio.log", "logs/scratch-prune.log", "logs/update_receipts/latest.json", `logs/update_receipts/pm_20261223T131113Z-plugin-check-14215-${HEX}.json`, "logs/update_receipts/.pm-write.lock",
+    "memories/MEMORY.md.lock", "pending/memory/21dff388.json", "plugin-update-checks/last-run", "plugin-update-checks/results.json", "projects.db", "runtime/active_sessions.json", "runtime/active_sessions.lock",
+    "runtime/bot_live_delivery/.lock", "skills/.bundled_manifest", ".skills_prompt_snapshot.json", "state/dashboard_clients.heartbeat", "state.db", "state.db.fts_rebuild.lock", "state.db.quarantine.lock", "state.db-shm",
+    "state.db-wal", "state/gateway.heartbeat", "state/gateway.lifecycle.json", "state-snapshots/20261223-131218-x/manifest.json", "state-snapshots/20261223-131218-x/cron/jobs.json",
+    // A browser's own profile, as it lays it out.
+    ...["Local State", "Last Version", "Variations", "DevToolsActivePort", "chrome_shutdown_ms.txt", "component_crx_cache/metadata.json", "Default/Cookies", "Default/Preferences", "Default/README",
+      "Default/heavy_ad_intervention_opt_out.db", "Dictionaries/en-US-10-2.bdic", "optimization_guide_model_store/24/E6DC/7FDA/vocab_en-us.txt", "ZxcvbnData/3/passwords.txt",
+      "Default/Extensions/nmmh/1.0.0.6_0/_locales/bg/messages.json", "Default/Extensions/nmmh/1.0.0.6_0/README.md"].map((f) => `bot-desktop/browser-profile/${f}`),
+  ];
+  left.forEach((rel) => write(rel, "api_key: placeholder-value\n"));
+  const work = ["cache/generated/images/image_20261223_151216_bf6e10ee.png", "cron/output/1e4997bbfba1/2026-12-23_15-12-14.md", "memories/MEMORY.md"];
+  work.forEach((rel) => write(rel, "The owner likes tea.\n"));
+  expect(await uninstall()).toBe(`Documents/Agent roles/${NAME()}`);
+  expect(filesIn(path.join(kept(), NAME()))).toEqual(work);
+  expect(fs.existsSync(profile)).toBe(false);
+});
+
+it("Hermes: a package npm put in the profile is not kept, another file in node_modules is", async () => {
+  const { write, uninstall } = await hermesRole();
+  for (const rel of ["package.json", "node_modules/left-pad/package.json", "node_modules/left-pad/README.md", "node_modules/@acme/shop/package.json", "node_modules/invoices/2026.csv"]) write(rel, "{}");
+  await uninstall();
+  expect(filesIn(path.join(kept(), NAME()))).toEqual(["node_modules/invoices/2026.csv", "package.json"]);
 });
