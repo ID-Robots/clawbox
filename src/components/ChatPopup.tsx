@@ -783,8 +783,12 @@ const SIZE_STORAGE_KEY = 'clawbox-chat-size'
 // then replaced by the box's answer — plus two things that are this browser's
 // own: which tab it has open, and the closes the box has not confirmed yet.
 type ChatTab = ChatTabRecord
-/** What a tab was left with: its composer, its run and its transcript, put back when it is shown again. */
-interface TabStash { input: string; queuedSends: QueuedSend[]; attachments: ChatAttachment[]; runId: string | null; voiceTurnKey: string | null; askedTurnKey: string | null; turn?: TurnLine | null; messages?: ChatMessage[] }
+/**
+ * What a tab was left with: its composer, its run and its transcript, put back when it is shown again.
+ * `held`: no read has said yet whether that run still goes on, so its queue goes on waiting for one.
+ */
+interface TabStash { input: string; queuedSends: QueuedSend[]; attachments: ChatAttachment[]; runId: string | null; voiceTurnKey: string | null; askedTurnKey: string | null; turn?: TurnLine | null; held?: boolean; messages?: ChatMessage[] }
+const heldTurn = (from: TabStash) => ({ runId: from.runId, voiceTurnKey: from.voiceTurnKey, askedTurnKey: from.askedTurnKey, turn: from.turn, held: true })
 /**
  * A tab's composer on its way from a window or the split's second chat back to
  * the main chat (TASK-3880), which shows it again from its own stash: the
@@ -1771,7 +1775,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // no effect at all before.
   // The zone a drop would snap the chat to, and the monitor it would land on.
   const [snapPreview, setSnapPreview] = useState<SnapTarget | null>(null)
-  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
+  const dragRef = useRef<{ pointerId: number; startX: number; startY: number; origX: number; origY: number } | null>(null)
   // A drag took the entrance burst off this opening of the chat (see
   // onDragStart); cleared when the chat closes, so the next open bursts.
   const burstTakenByDragRef = useRef(false)
@@ -2188,9 +2192,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const onDragStart = useCallback((e: React.PointerEvent) => {
     e.preventDefault()
     const el = popupRef.current
-    if (!el) return
+    // One pointer owns the drag: another finger neither restarts, moves nor ends it.
+    const { pointerId } = e
+    if (!el || (dragRef.current && dragRef.current.pointerId !== pointerId)) return
+    dragEndRef.current?.()
     const rect = el.getBoundingClientRect()
-    dragRef.current = { startX: e.clientX, startY: e.clientY, origX: rect.left, origY: rect.top }
+    dragRef.current = { pointerId, startX: e.clientX, startY: e.clientY, origX: rect.left, origY: rect.top }
     // The size being dragged: a snapped window takes its old one back on the first move.
     let box = { w: rect.width, h: rect.height }
     // Where it stood before any snap: kept across a drag out and a snap back in.
@@ -2209,7 +2216,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     let shownStrip: HTMLElement | null = null
     const onMove = (ev: PointerEvent) => {
       const d = dragRef.current
-      if (!d) return
+      if (!d || ev.pointerId !== pointerId) return
       // A snapped or filled window dragged away by its header gets its old size
       // back under the pointer, as an app window does (ChromeWindow). A press
       // that barely moves — a click, half a double-click — leaves it as it is.
@@ -2275,6 +2282,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       if (shownTarget) setSnapPreview(null)
     }
     const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return
       detach()
       // Let go over the main chat's strip: the tab goes back to it. A click on a
       // header that lies over the strip is no drag.
@@ -2320,7 +2328,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // anchored `left` over a popup the drag had given a `top` and
     // `bottom: auto`, and the chat landed half in one place and half in the
     // other. Committing the place it stands closes both.
-    const onCancel = () => {
+    const onCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return
       detach()
       if (moved) setPos(moved)
     }
@@ -2451,8 +2460,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     return stored && storedTabs.tabs.some(tb => tb.key === stored.session) ? stored : null
   })
   const splitRef = useRef(split)
-  // Whether two chats still fit follows the window while a split is up.
-  const splitViewport = useViewportSize(isOpen && split !== null)
+  // Whether two chats fit follows the window while a split is up, or can be offered.
+  const splitViewport = useViewportSize(isOpen && (split !== null || (panelMode && !pinned && !mobile)))
   const commitSplit = useCallback((next: ChatSplit | null) => {
     splitRef.current = next
     setSplit(next)
@@ -2876,9 +2885,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // a useEffect when status flips to 'connected' so the user can type and
   // hit Enter before the gateway is ready without seeing a hard error.
   // All of them are the tab on screen's: no other can be opened while the
-  // gateway is away. A tab that goes takes its own with it, or they would be
-  // sent into the conversation shown next.
+  // gateway is away. A tab that goes takes its own with it. Each goes to the
+  // conversation it was typed in: a window handed back meanwhile is shown at
+  // the same hello.
   const pendingSendsRef = useRef<Array<{
+    sessionKey: string
     text: string
     attachments: ChatAttachment[]
     idempotencyKey: string
@@ -4986,7 +4997,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // The status line of a run left going rides with it too: its clock counts
     // from when the turn started, not from when the owner came back (TASK-2494).
     const turn = sendingRef.current && turnLineRef.current.startedAt > 0 ? { ...turnLineRef.current, verb: turnVerbRef.current } : null
-    if (oldKey) tabStashRef.current.set(oldKey, { input, queuedSends, attachments, runId: runIdRef.current, voiceTurnKey: voiceTurnKeyRef.current, askedTurnKey: askedTurnKeyRef.current, turn, messages: messagesRef.current })
+    if (oldKey) tabStashRef.current.set(oldKey, { input, queuedSends, attachments, runId: runIdRef.current, voiceTurnKey: voiceTurnKeyRef.current, askedTurnKey: askedTurnKeyRef.current, turn, messages: messagesRef.current, ...(!sendingRef.current && handedRunRef.current ? heldTurn(handedRunRef.current) : {}) })
     voiceTurnKeyRef.current = null
     // Rides with the tab for the same reason: a question typed in THIS tab and
     // still running is owed its clip when the owner comes back, and a single
@@ -5064,7 +5075,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // exactly as if the owner had never left.
     const stillRunning = busyKeysRef.current.has(key)
     // One this chat does not follow (Hermes says so in the read below) is asked about first.
-    setQueueHeld(!stillRunning && Boolean(handed?.turn))
+    const waits = !stillRunning && Boolean(handed ? handed.turn : stash?.held)
+    setQueueHeld(waits)
+    // Kept until that read answers, for a tab that is left or moved before it does.
+    handedRunRef.current = waits && adapter.attachLiveTurn && stash ? stash : null
     if (stillRunning) {
       resumeRun(stash)
     }
@@ -5113,7 +5127,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         setMessages(prev => [...prev, { role: 'system', text: storedError, timestamp: Date.now() }])
       }
     }
-  }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen, pinned, placeOf, focusPlace, commitSplit, mobile, onTabGoneProp, resumeRun, previewOwner])
+  }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen, pinned, placeOf, focusPlace, commitSplit, mobile, onTabGoneProp, resumeRun, previewOwner, adapter])
   useEffect(() => { switchSessionRef.current = switchSession }, [switchSession])
   // A tab handed back while it answers goes on being busy here, as one this chat
   // left mid-run is: Stop, and a composer that queues. Marked as it arrives, so
@@ -7033,12 +7047,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
      * painting, the same Stop, the same endings.
      */
     attach = false,
+    /** The conversation it was typed in, when that may not be the one on screen any more. */
+    keyAtSend = sessionKeyRef.current,
   ) => {
     // The conversation this turn belongs to. A harness that answers on this
     // promise rather than on a keyed event stream needs it remembered: the
     // owner may be in another tab by the time the reply lands, and painting
-    // it there would put one conversation inside another.
-    const keyAtSend = sessionKeyRef.current
+    // it there would put one conversation inside another (`keyAtSend`).
     if (!attach) {
       // Tell the box this is where the owner is now, so the phone (or the
       // desktop) they pick up next opens this conversation (TASK-1364). Best
@@ -7472,7 +7487,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // no socket is never "not connected yet", so parking its turns would hold
     // them forever waiting for a status change that has already happened.
     if (caps.hasLiveConnection && status !== 'connected') {
-      pendingSendsRef.current.push({ text, attachments: sendAttachments, idempotencyKey })
+      pendingSendsRef.current.push({ sessionKey: sessionKeyRef.current, text, attachments: sendAttachments, idempotencyKey })
       return
     }
     void dispatchTurn(text, sendAttachments, idempotencyKey)
@@ -7775,7 +7790,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       pendingSendsRef.current = []
       void (async () => {
         for (const q of queue) {
-          await dispatchTurn(q.text, q.attachments, q.idempotencyKey)
+          // Typed before the first hello, it had no key yet: it is the one that hello opened.
+          await dispatchTurn(q.text, q.attachments, q.idempotencyKey, false, q.sessionKey || undefined)
         }
       })()
     } else if (status === 'error') {
@@ -8457,6 +8473,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         askedTurnKey: askedTurnKeyRef.current,
         turn: sendingRef.current && turnLineRef.current.startedAt > 0 ? { ...turnLineRef.current, verb: turnVerbRef.current } : null,
         messages: messagesRef.current,
+        ...(!sendingRef.current && handedRunRef.current ? heldTurn(handedRunRef.current) : {}),
       }
     }
   })
@@ -8840,9 +8857,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // in the new chat, not left behind the one that leaves.
   const carryComposer = (key: string) => {
     // One handed back by a half or a window and not opened here since is the newest there is.
-    const own = activeTabKeyRef.current === key ? composerRef.current() : composerHandoffs.get(key) ?? tabStashRef.current.get(key)
+    const back = composerHandoffs.get(key)
+    const own = activeTabKeyRef.current === key ? composerRef.current() : back ?? tabStashRef.current.get(key)
     tabStashRef.current.delete(key)
-    if (own && (own.input || own.attachments.length > 0 || own.queuedSends.length > 0)) handOverComposer(key, own)
+    if (own && (own.held || (own === back && own.turn) || own.input || own.attachments.length > 0 || own.queuedSends.length > 0)) handOverComposer(key, own)
     else composerHandoffs.delete(key)
   }
   // The main chat leaves the tab it just gave away, without keeping a second copy of its composer.
@@ -8852,9 +8870,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // Stashed on the way out, before the switch waits for anything.
     tabStashRef.current.delete(key)
   }
+  // Asked again at the drop: while the drag was on its way the strip may have lost
+  // the tab, the line may have dropped, or a message may have gone out in it.
+  const canPlace = (key: string) => status === 'connected' && tabsRef.current.some(tb => tb.key === key)
+    && !busyKeysRef.current.has(key) && !(activeTabKeyRef.current === key && sendingRef.current)
   const placeInSplit = (key: string, side: SplitSide) => {
-    // A tab the strip lost while the drag was on its way is not placed.
-    if (!tabsRef.current.some(tb => tb.key === key)) return
+    if (!canPlace(key)) return
     carryComposer(key)
     // The split first: the switch to main below must not find the tab in two places.
     commitSplit({ session: key, side, ratio: DEFAULT_SPLIT_RATIO })
@@ -8862,7 +8883,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   }
   const dropTab = (key: string, outcome: { kind: 'split'; side: SplitSide } | { kind: 'window'; at: { x: number; y: number } }) => {
     if (outcome.kind === 'split') { placeInSplit(key, outcome.side); return }
-    if (!tabsRef.current.some(tb => tb.key === key)) return
+    if (!canPlace(key)) return
     carryComposer(key)
     const entry = tabs.find(tb => tb.key === key)
     onOpenInWindow?.(key, entry ? tabLabel(entry) : '', outcome.at)

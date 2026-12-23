@@ -345,6 +345,30 @@ describe("two chats in the docked panel", () => {
       await waitFor(() => expect(stored()).toEqual({ session: LISBON, side: "below", ratio: 0.5 }));
     });
 
+    it.each([["the chat", 1000, 500], ["the desktop", 300, 300]] as const)("a tab let go over %s after the line dropped and a message was typed in it stays here, and the message goes out in it", async (_where, x, y) => {
+      window.localStorage.setItem(TABS_KEY, JSON.stringify({ ...JSON.parse(STRIP), active: LISBON }));
+      const onOpenInWindow = vi.fn();
+      mount({ onOpenInWindow });
+      await screen.findByText(LISBON_TEXT);
+      const box = composer(mainRoot());
+      await waitFor(() => expect(box.disabled).toBe(false));
+      dragTab(LISBON, [[900, 60], [x, y]], false);
+      await screen.findByTestId("chat-drop-plate");
+      down = true;
+      await act(async () => { for (const ws of [...sockets]) ws.onclose?.(); });
+      fireEvent.change(box, { target: { value: "typed while offline" } });
+      fireEvent.keyDown(box, { key: "Enter" });
+      await settle();
+      pointer("pointerup", window, x, y);
+      await settle();
+      expect(popups()).toHaveLength(1);
+      expect(onOpenInWindow).not.toHaveBeenCalled();
+      expect(tabEl(LISBON).getAttribute("aria-selected")).toBe("true");
+      down = false;
+      await waitFor(() => expect(frames("chat.send")).toHaveLength(1), { timeout: 15_000 });
+      expect(params(frames("chat.send")[0])).toMatchObject({ sessionKey: LISBON, message: "typed while offline" });
+    });
+
     it("a drop back on the strip cancels; a drop on the desktop opens the tab's own window at that point", async () => {
       const onOpenInWindow = vi.fn();
       mount({ onOpenInWindow });
@@ -1330,6 +1354,24 @@ describe("two chats in the docked panel", () => {
       await waitFor(() => expect(sentTo("chat.abort", LISBON)).toHaveLength(1));
     });
 
+    it("a message the main chat holds for the connection goes to its own conversation, not to the tab handed back meanwhile", async () => {
+      const view = render(desk({ windowed: [LISBON], onBackToMain: vi.fn() }));
+      await ready();
+      const box = composer(mainRoot());
+      down = true;
+      await act(async () => { for (const ws of [...sockets]) ws.onclose?.(); });
+      fireEvent.change(box, { target: { value: "for main" } });
+      fireEvent.keyDown(box, { key: "Enter" });
+      await settle();
+      fireEvent.click(within(windowRoot()).getByTestId("chat-window-back"));
+      view.rerender(desk({ window: false, windowed: [], openTab: { key: LISBON, seq: 1 } }));
+      await settle();
+      down = false;
+      await waitFor(() => expect(frames("chat.send")).toHaveLength(1), { timeout: 15_000 });
+      expect(params(frames("chat.send")[0])).toMatchObject({ sessionKey: MAIN, message: "for main" });
+      expect(tabEl(LISBON).getAttribute("aria-selected")).toBe("true");
+    });
+
     it("opens the main chat on the tab when the chat was closed", async () => {
       const view = render(desk({ isOpen: false, windowed: [LISBON], onBackToMain: vi.fn() }));
       await within(windowRoot()).findByText(LISBON_TEXT);
@@ -1367,6 +1409,28 @@ describe("two chats in the docked panel", () => {
       expect(onBackToMain).toHaveBeenCalledTimes(1);
       expect(onBackToMain).toHaveBeenCalledWith(LISBON);
       expect(strip.hasAttribute("data-drop-target")).toBe(false);
+    });
+
+    it("another finger neither moves the window's drag, nor ends it, nor sends the window back", async () => {
+      const onBackToMain = vi.fn();
+      render(desk({ windowed: [LISBON], onBackToMain }));
+      await ready();
+      const strip = within(mainRoot()).getByTestId("chat-tabs");
+      const header = within(windowRoot()).getByTestId("chat-header");
+      const other = (type: string, target: Element | Window) => act(() => { fireEvent(target, new PointerEvent(type, { bubbles: true, cancelable: true, clientX: 900, clientY: 30, button: 0, pointerType: "touch", pointerId: 2 })); });
+      pointer("pointerdown", header, 300, 300);
+      pointer("pointermove", window, 320, 320);
+      other("pointerdown", header);
+      other("pointermove", window);
+      expect(strip.hasAttribute("data-drop-target")).toBe(false);
+      other("pointerup", window);
+      other("pointercancel", window);
+      expect(onBackToMain).not.toHaveBeenCalled();
+      // The first finger's drag is still on, and ends where it lets go.
+      pointer("pointermove", window, 900, 30);
+      expect(strip.hasAttribute("data-drop-target")).toBe(true);
+      pointer("pointerup", window, 900, 30);
+      expect(onBackToMain).toHaveBeenCalledTimes(1);
     });
 
     it("a plain click on the header of a window lying over the chat's strip does not send it back", async () => {
