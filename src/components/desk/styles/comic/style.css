@@ -130,6 +130,8 @@ html[data-desk="comic"] [data-window-controls] button:hover { background: #18c5f
 /* The chat wears the same title bar, in either theme of its own. */
 html[data-desk="comic"] .chat-surface[data-chat-window] .chat-header { --chat-ink: #0b0a14; --chat-ink-2: #0b0a14; --chat-ink-3: #3b3347; --chat-bar: #ffd21f; color: #0b0a14; background: var(--cm-yellow) !important; border-bottom: 3px solid var(--cm-ink) !important; }
 html[data-desk="comic"] .chat-surface .chat-user { box-shadow: 0 0 0 2px var(--cm-ink); }
+/* The lettering is too wide for a file's name in its cell. */
+html[data-desk="comic"] [data-desk-part="files"] [role="option"] .text-xs { font-family: "Hanken Grotesk", system-ui, sans-serif; font-weight: 500; letter-spacing: -0.025em; }
 /* A white page needs its ink line on paper. */
 html[data-desk="comic"] .dg-sheet { stroke: var(--cm-ink); stroke-width: 1.2; }
 html[data-desk="comic"] [data-testid="uninstall-dialog"] { border: 3px solid var(--cm-ink); border-radius: 8px 18px 9px 20px / 18px 8px 20px 9px; }

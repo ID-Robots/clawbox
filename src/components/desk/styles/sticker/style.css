@@ -83,7 +83,7 @@ html[data-desk="sticker"] [data-desk-part="tray"] button:hover { background: #ff
 html[data-desk="sticker"] [data-desk-part="tray"] button:active { rotate: 0deg; box-shadow: 0 0 0 2px var(--stk-plum) inset, 0 0 0 3px #ffffff, 0 1px 1px 1px rgba(10, 4, 16, 0.3); }
 html[data-desk="sticker"] [data-desk-part="tray"] button span { color: var(--stk-plum) !important; }
 html[data-desk="sticker"] [data-desk-part="tray"] button[class*="bg-red-500"] span { color: #ffffff !important; }
-html[data-desk="sticker"] [data-desk-part="launcher"] { border-radius: 22px 22px 38px 22px; }
+html[data-desk="sticker"][data-desk][data-desk-theme] [data-desk-part="launcher"][data-desk-part] { border-width: 9px !important; border-radius: 22px 22px 38px 22px; }
 html[data-desk="sticker"] [data-desk-part="launcher"] > .sticky { background: var(--stk-ground), var(--dk-plate) !important; border-radius: 14px 14px 0 0; }
 html[data-desk="sticker"] [data-desk-part="launcher"] input { height: 42px; background: #ffffff; color: var(--stk-plum); border: 2.5px solid var(--stk-plum); border-radius: 21px; box-shadow: 0 0 0 3px #ffffff, 0 3px 5px 2px rgba(10, 4, 16, 0.3); font-size: 15px; }
 html[data-desk="sticker"] [data-desk-part="launcher"] input::placeholder { color: #75506f; opacity: 1; }
