@@ -11,7 +11,7 @@ const FITS = ["fill", "fit", "center"] as const;
 const sentence = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 /** Language first: it is what a new owner looks for. Then the picture, the screensaver and the crab. */
-export default function Appearance({ titleId, ui, state }: PageProps) {
+export default function Appearance({ titleId, ui, state, block }: PageProps) {
   const { t } = state;
   const { locale, setLocale } = useT();
   const saver = ui.screensaver;
@@ -24,7 +24,7 @@ export default function Appearance({ titleId, ui, state }: PageProps) {
       <PageHeader id={titleId} title={t("set.look")} about={t("set.look.about")} />
       <Section id="set-language">
         <Row label={t("settings.language")} labelId="settings-language-label" icon="translate" stack>
-          <Picker id="settings-language-button" labelId="settings-language-label" value={locale} onPick={(code) => setLocale(code as Locale)} options={LANGUAGES.map((one) => ({ id: one.code, label: one.label, mark: one.flag }))} />
+          <Picker key={block === "set-language" ? "asked" : "shut"} startOpen={block === "set-language"} id="settings-language-button" labelId="settings-language-label" value={locale} onPick={(code) => setLocale(code as Locale)} options={LANGUAGES.map((one) => ({ id: one.code, label: one.label, mark: one.flag }))} />
         </Row>
       </Section>
 

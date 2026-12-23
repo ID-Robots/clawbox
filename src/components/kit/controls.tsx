@@ -144,8 +144,8 @@ function useAway(open: boolean, close: (refocus: boolean) => void) {
 }
 
 /** A long list to choose one from, with something to see on each row (a flag, a picture). */
-export function Picker<T extends string>({ id, labelId, options, value, onPick }: { id: string; labelId: string; options: readonly { id: T; label: string; mark?: ReactNode }[]; value: T; onPick: (id: T) => void }) {
-  const [active, setActive] = useState(-1);
+export function Picker<T extends string>({ id, labelId, options, value, onPick, startOpen }: { /** Somebody came here for exactly this: the list is open already. */ startOpen?: boolean; id: string; labelId: string; options: readonly { id: T; label: string; mark?: ReactNode }[]; value: T; onPick: (id: T) => void }) {
+  const [active, setActive] = useState(() => (startOpen ? Math.max(0, options.findIndex((one) => one.id === value)) : -1));
   const open = active >= 0;
   const chosen = options.find((one) => one.id === value) ?? options[0];
   const close = (refocus: boolean) => { setActive(-1); if (refocus) document.getElementById(id)?.focus(); };
