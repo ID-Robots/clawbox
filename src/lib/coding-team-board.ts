@@ -689,6 +689,17 @@ export function saveBoard(board: TeamBoard): void {
   fs.renameSync(tmp, file);
 }
 
+/** True only when the board's file is certainly not there (an unreadable one is not "gone"). */
+export function boardFileGone(id: string): boolean {
+  if (!TEAM_ID_RE.test(id)) return false;
+  try {
+    fs.statSync(boardPath(id));
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === "ENOENT";
+  }
+}
+
 export function loadBoard(id: string): TeamBoard | null {
   if (!TEAM_ID_RE.test(id)) return null;
   try {

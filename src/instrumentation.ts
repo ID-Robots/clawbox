@@ -558,6 +558,14 @@ export async function register() {
         } catch (err) {
           console.error('[instrumentation] Could not resume the pull request watches:', err instanceof Error ? err.message : err)
         }
+        // Inbox entries nobody can act on any more close now (what the
+        // previous version left open too), and a slow look at pull requests
+        // merged by hand keeps them closing.
+        try {
+          codingAgent.watchStaleDecisions()
+        } catch (err) {
+          console.error('[instrumentation] Could not start the stale inbox entry sweep:', err instanceof Error ? err.message : err)
+        }
         // The Anthropic account pool (TASK-902): its first read migrates a
         // legacy key into the secret store and arms the limit-reset wake, and
         // a run left waiting for a reset that passed while the box was down is

@@ -933,6 +933,143 @@ describe("a run that gives up, and what then", () => {
     expect(open()).toEqual([]);
     expect(store.listDecisions({ status: "closed" })[0]).toMatchObject({ runId: run.id, closedReason: "superseded" });
   });
+
+  describe("an entry nobody can act on any more closes by itself (TASK-3886)", () => {
+    type Rec = Record<string, unknown> & { id: string };
+    const runsFile = () => path.join(root, "data", "coding-agent-runs.json");
+    /** Change the records on disk as another process or the old version left them, and read them afresh. */
+    async function editRuns(fn: (runs: Rec[]) => void): Promise<void> {
+      const runs = JSON.parse(fs.readFileSync(runsFile(), "utf-8")) as Rec[];
+      fn(runs);
+      fs.writeFileSync(runsFile(), JSON.stringify(runs));
+      // Dropped AFTER the write: the next read of the records is of the file as edited.
+      await lib._resetCodingAgentStateForTests();
+    }
+    const entryOf = (id: string) => store.getDecision(id)!;
+    const later = (run: Rec, over: Record<string, unknown>): Rec => ({ ...run, id: "run-later00001", startedAt: Date.now() + 1_000, ...over });
+    const noteGithub = () => github.readPullRequest.mockResolvedValue({ state: "MERGED", mergeable: "UNKNOWN", checks: { total: 0, passed: 0, failed: 0, pending: 0 }, noChecks: true, isDraft: false, labels: [], base: "beta" });
+
+    async function cappedRun() {
+      const run = await gaveUp(99);
+      const entry = await capStopped(run.id);
+      return { run, entry };
+    }
+
+    it("still actionable: the run gave up at its cap, its folder is there, nothing carried it on — the entry stays open and no network is touched", async () => {
+      const { entry } = await cappedRun();
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id).status).toBe("open");
+      expect(github.readPullRequest).not.toHaveBeenCalled();
+    });
+
+    it("1a: the run is no longer in the state the answer needs, its folder is gone, or the run is gone", async () => {
+      const { run, entry } = await cappedRun();
+      const deliverable = open().find((e) => e.reason === "deliverableMissing")!;
+      // Its fix-round stop cleared: One more round has nothing to give.
+      await editRuns((runs) => { (runs.find((r) => r.id === run.id)!.fixRounds as { stop: unknown }).stop = null; });
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+      // Its folder gone with nothing to bring it back from: Try again cannot resume it.
+      fs.rmSync(projectDir, { recursive: true, force: true });
+      await editRuns(() => {});
+      await lib.closeStaleDecisions();
+      expect(entryOf(deliverable.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+      expect(store.listDecisions({ status: "closed" })).toHaveLength(2);
+    });
+
+    it("1a: a run whose entry waits for words it can no longer hear closes it; a run that can still be told does not", async () => {
+      const { run } = await cappedRun();
+      const asked = store.openDecision(state.runQuestionDecision({ runId: run.id, projectId: null, text: "Which branch?" }))!;
+      await lib.closeStaleDecisions();
+      expect(entryOf(asked.id).status).toBe("open");
+      await editRuns((runs) => { Object.assign(runs.find((r) => r.id === run.id)!, { status: "failed", resumable: false, sessionId: null }); });
+      await lib.closeStaleDecisions();
+      expect(entryOf(asked.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    });
+
+    it("1b: a pull request the record says is merged closes the entry without a network call; one merged by hand on GitHub closes it from the slow check", async () => {
+      const { run, entry } = await cappedRun();
+      const pr = { phase: "blocked", number: 7, url: "https://example.test/pull/7", branch: "clawbox/x", base: "beta", checks: { total: 0, passed: 0, failed: 0, pending: 0 }, detail: null, startedAt: Date.now(), endedAt: Date.now(), reviewOk: true, foundBy: null };
+      await editRuns((runs) => { runs.find((r) => r.id === run.id)!.pr = pr; });
+      // A request never asks GitHub; unreachable GitHub says nothing.
+      await lib.closeStaleDecisions();
+      expect(github.readPullRequest).not.toHaveBeenCalled();
+      github.readPullRequest.mockResolvedValueOnce({ error: "gh is not signed in" });
+      await lib.checkDecisionPullRequests();
+      expect(entryOf(entry.id).status).toBe("open");
+      // Looked at slowly: not again within the limit.
+      noteGithub();
+      await lib.checkDecisionPullRequests();
+      expect(entryOf(entry.id).status).toBe("open");
+      expect(github.readPullRequest).toHaveBeenCalledTimes(1);
+      // The record itself says merged: closed at once, no read.
+      await editRuns((runs) => { (runs.find((r) => r.id === run.id)!.pr as { phase: string }).phase = "merged"; });
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    });
+
+    it("1b: GitHub says merged or closed — the slow check closes the entry", async () => {
+      const { run, entry } = await cappedRun();
+      const pr = { phase: "blocked", number: 7, url: "https://example.test/pull/7", branch: "clawbox/x", base: "beta", checks: { total: 0, passed: 0, failed: 0, pending: 0 }, detail: null, startedAt: Date.now(), endedAt: Date.now(), reviewOk: true, foundBy: null };
+      await editRuns((runs) => { runs.find((r) => r.id === run.id)!.pr = pr; });
+      noteGithub();
+      await lib.checkDecisionPullRequests();
+      expect(github.readPullRequest).toHaveBeenCalledTimes(1);
+      expect(entryOf(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    });
+
+    it("1c: a later run that resumed it, or was forked from its branch, carried the work on; an acceptance checker or a failed start did not", async () => {
+      const { run, entry } = await cappedRun();
+      const rec = (id: string) => (JSON.parse(fs.readFileSync(runsFile(), "utf-8")) as Rec[]).find((r) => r.id === id)!;
+      await editRuns((runs) => {
+        const origin = runs.find((r) => r.id === run.id)!;
+        runs.push(later(origin, { id: "run-checker0001", resumedFrom: run.id, acceptanceOf: run.id }));
+        runs.push(later(origin, { id: "run-failed00001", resumedFrom: run.id, status: "failed" }));
+      });
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id).status).toBe("open");
+      await editRuns((runs) => {
+        const origin = rec(run.id);
+        runs.push(later(origin, { resumedFrom: run.id }));
+      });
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    });
+
+    it("1c: a new run forked from the run's branch carries the work on", async () => {
+      const { run } = await cappedRun();
+      const forked = store.openDecision(state.runQuestionDecision({ runId: run.id, projectId: null, text: "Which branch?" }))!;
+      await editRuns((runs) => {
+        const origin = runs.find((r) => r.id === run.id)!;
+        origin.worktree = { path: String(origin.directory), branch: "clawbox/run-capped", base: "beta", project: String(origin.directory), removed: false, branchRemoved: false, result: null };
+        runs.push(later(origin, { worktree: { ...(origin.worktree as object), branch: "clawbox/run-later", base: "clawbox/run-capped" } }));
+      });
+      await lib.closeStaleDecisions();
+      expect(entryOf(forked.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+    });
+
+    it("unknown stays open: an unreadable runs file says nothing about a run", async () => {
+      const { entry } = await cappedRun();
+      await lib._resetCodingAgentStateForTests();
+      fs.writeFileSync(runsFile(), "{ not json");
+      await lib.closeStaleDecisions();
+      expect(entryOf(entry.id).status).toBe("open");
+    });
+
+    it("an answer being carried out is never closed under it: its run's other entries stay open while it runs", async () => {
+      const { run, entry } = await cappedRun();
+      const asked = store.openDecision(state.runQuestionDecision({ runId: run.id, projectId: null, text: "Which branch?" }))!;
+      // The cap's entry is claimed (answered, no outcome yet) — its effect is on its way.
+      const file = path.join(root, "data", "coding-decisions.json");
+      const list = JSON.parse(fs.readFileSync(file, "utf-8")) as Array<Record<string, unknown>>;
+      Object.assign(list.find((e) => e.id === entry.id)!, { status: "closed", closedReason: "answered", closedAt: Date.now(), answer: { choiceId: "anotherRound", text: null, by: "owner", via: "app", name: null, at: Date.now() }, outcome: null });
+      fs.writeFileSync(file, JSON.stringify(list));
+      await editRuns((runs) => { Object.assign(runs.find((r) => r.id === run.id)!, { status: "failed", resumable: false, sessionId: null }); });
+      await lib.closeStaleDecisions();
+      expect(entryOf(asked.id).status).toBe("open");
+      expect(entryOf(entry.id)).toMatchObject({ status: "closed", closedReason: "answered" });
+    });
+  });
 });
 
 describe("a run's question to the assistant", () => {

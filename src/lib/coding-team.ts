@@ -102,6 +102,7 @@ import {
   readTokenBreakdown,
   resolveWorkingDirectory,
   runChainOpen,
+  decisionRun,
   runMessageRevision,
   RUN_IDLE_TIMEOUT_MS,
   SlotsFullError,
@@ -210,6 +211,7 @@ import {
   teamAgents,
   teamMetrics,
   TEAM_ID_RE,
+  boardFileGone,
   waitingOn,
   type Actor,
   type ReviewMode,
@@ -1175,6 +1177,47 @@ export async function reopenTeam(id: string, why: string, prepare?: (board: Team
   return snapshot(board);
 }
 
+
+/** `answerTeamDecision`'s own refusals, shared with `teamDecisionGone`: what a team's board must still say for an answer to be carried out. */
+function teamPrPhaseRefusal(id: string, board: TeamBoard, phase: TeamPr["phase"]): string | null {
+  return board.pr?.phase === phase ? null : `Team ${id}'s pull request no longer waits on this answer.`;
+}
+function teamQuestionRefusal(run: { status: CodingRun["status"] } | null, runId: string | null): string | null {
+  return !run || isSettled(run.status) ? `Run ${runId ?? "?"} has finished; there is nobody left to tell.` : null;
+}
+function rejectedTasksAsked(board: TeamBoard, asked: readonly string[]): string[] {
+  return board.tasks.filter((t) => t.status === "rejected" && (!asked.length || asked.includes(t.task_id))).map((t) => t.task_id);
+}
+function fixCapTask(board: TeamBoard): TeamBoard["tasks"][number] | undefined {
+  const stop = board.fixCap;
+  return stop?.taskId ? board.tasks.find((t) => t.task_id === stop.taskId) : undefined;
+}
+
+/**
+ * Whether an open entry of a team can no longer be acted on — true only when
+ * the board says so (its file is gone, or no longer shows the wait the answer
+ * needs, by the checks `answerTeamDecision` makes). A team at work, an
+ * unreadable board and a wait this does not know are not.
+ */
+export function teamDecisionGone(entry: DecisionEntry): boolean {
+  const id = entry.teamId;
+  if (!id || !TEAM_ID_RE.test(id)) return false;
+  if (boardFileGone(id)) return true;
+  const board = loadBoard(id);
+  if (!board || live.has(id) || sweeping.has(id)) return false;
+  switch (entry.reason) {
+    case "teamQuestion": {
+      const run = entry.runId ? decisionRun(entry.runId) : undefined;
+      return run === null || (!!run && teamQuestionRefusal(run, entry.runId) !== null);
+    }
+    case "teamPrGreen": return teamPrPhaseRefusal(id, board, "green") !== null;
+    case "teamPrLeftOpen": return teamPrPhaseRefusal(id, board, "left_open") !== null;
+    case "teamCiRoundsOut": return teamPrPhaseRefusal(id, board, "failed") !== null;
+    case "teamTaskRejected": return rejectedTasksAsked(board, String(entry.params.taskIds ?? "").split("/").filter(Boolean)).length === 0;
+    case "teamFixRoundsOut": return !board.fixCap || !fixCapTask(board);
+    default: return false;
+  }
+}
 /**
  * The answer to one of a team's inbox entries (coding-decision-effects.ts):
  *  - teamQuestion, reply: the words go to the run that asked, as a message;
@@ -1194,13 +1237,15 @@ export async function answerTeamDecision(entry: DecisionEntry, revision: number 
   const choice = entry.answer?.choiceId;
   if (!id || !choice) return { ok: false, detail: "The decision names no coding team." };
   const pr = (board: TeamBoard, phase: TeamPr["phase"]): TeamPr => {
-    if (board.pr?.phase !== phase) throw new CodingAgentError("invalid", `Team ${id}'s pull request no longer waits on this answer.`);
+    const refused = teamPrPhaseRefusal(id, board, phase);
+    if (refused || !board.pr) throw new CodingAgentError("invalid", refused ?? "");
     return board.pr;
   };
   switch (`${entry.reason}:${choice}`) {
     case "teamQuestion:reply": {
       const run = entry.runId ? getRun(entry.runId) : null;
-      if (!run || isSettled(run.status)) return { ok: false, detail: `Run ${entry.runId ?? "?"} has finished; there is nobody left to tell.` };
+      const finished = teamQuestionRefusal(run, entry.runId);
+      if (!run || finished) return { ok: false, detail: finished };
       const message = decisionMessageForRun(entry);
       if (!message) return { ok: false, detail: "There is nothing to tell the run." };
       // Overtaken by a message to the run after this answer was claimed (tellRun's rule).
@@ -1228,7 +1273,7 @@ export async function answerTeamDecision(entry: DecisionEntry, revision: number 
       const asked = String(entry.params.taskIds ?? "").split("/").filter(Boolean);
       let offered: string[] = [];
       await reopenTeam(id, "Offering its rejected tasks once more, on the owner's answer", (board, bus) => {
-        offered = board.tasks.filter((t) => t.status === "rejected" && (!asked.length || asked.includes(t.task_id))).map((t) => t.task_id);
+        offered = rejectedTasksAsked(board, asked);
         if (!offered.length) throw new CodingAgentError("invalid", `Team ${id} has no rejected task left to offer again.`);
         for (const taskId of offered) {
           const task = board.tasks.find((t) => t.task_id === taskId);
@@ -1243,7 +1288,7 @@ export async function answerTeamDecision(entry: DecisionEntry, revision: number 
       let cap = 0;
       await reopenTeam(id, "One more fix round, on the owner's answer", (board, bus) => {
         const stop = board.fixCap;
-        const task = stop?.taskId ? board.tasks.find((t) => t.task_id === stop.taskId) : undefined;
+        const task = fixCapTask(board);
         if (!stop || !task) throw new CodingAgentError("invalid", `Team ${id} no longer waits at the fix-round cap.`);
         taskId = task.task_id;
         // The stop's own count: a reviewer's refused rejection is on the task's too.

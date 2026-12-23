@@ -551,6 +551,30 @@ describe("the team's pull request", () => {
     expect(github.mergePullRequest).toHaveBeenCalledTimes(1);
   });
 
+  it("green: stays open while its board still shows the wait; closes when the board shows the pull request merged by hand, or the team is gone (TASK-3886)", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue(GREEN);
+    const id = await start("Build it and open a PR");
+    await finished(id, 1);
+    const [entry] = openEntries();
+    expect(entry.reason).toBe("teamPrGreen");
+    expect(team.teamDecisionGone(entry)).toBe(false);
+    // An unreadable board says nothing.
+    const { loadBoard, saveBoard } = await import("@/lib/coding-team-board");
+    const file = path.join(root, "data", "coding-team", `${id}.json`);
+    const raw = fs.readFileSync(file, "utf8");
+    fs.writeFileSync(file, "{ not json");
+    expect(team.teamDecisionGone(entry)).toBe(false);
+    fs.writeFileSync(file, raw);
+    // Merged by hand: the board's own record of the pull request moved on.
+    const board = loadBoard(id)!;
+    saveBoard({ ...board, pr: { ...board.pr!, phase: "merged" } });
+    expect(team.teamDecisionGone(entry)).toBe(true);
+    // The board gone altogether.
+    fs.rmSync(file);
+    expect(team.teamDecisionGone(entry)).toBe(true);
+  });
+
   it("green but now carrying a hold label: the merge the box refuses stays refused, and the entry is open again", async () => {
     outcomes = [{ summary: PLAN }];
     github.readPullRequest.mockResolvedValue(GREEN);

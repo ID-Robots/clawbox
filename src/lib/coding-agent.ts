@@ -407,9 +407,11 @@ import {
   fixRoundsOutDecision,
   reviewDecision,
   reviewDecisionKey,
+  type DecisionEntry,
   type ReviewDecisionReason,
 } from "@/lib/coding-decision-state";
-import { openDecision, supersedeDecisions } from "@/lib/coding-decisions";
+import { listDecisions, openDecision, supersedeDecisions, supersedeUnactionable } from "@/lib/coding-decisions";
+import { runCanBeTold } from "@/lib/coding-decision-effects";
 import {
   completionNudge,
   describeDeliverable,
@@ -12594,6 +12596,14 @@ function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_o
   }));
 }
 
+/** What stops `answerReviewDecision` from acting on a run, or null — also what closes an entry nobody can answer (`decisionIsGone`). */
+function reviewAnswerRefusal(run: CodingRun | null | undefined, runId: string): string | null {
+  if (!run?.review) return `Run ${runId} has no review loop.`;
+  if (isReviewPending(run.review)) return `The review loop of run ${runId} is already going.`;
+  if (run.review.state === "merged") return "The pull request is already merged.";
+  return null;
+}
+
 /**
  * An answer from the decision inbox to a run's ended review loop — the
  * owner's own buttons, pressed for them (coding-decision-effects.ts):
@@ -12615,9 +12625,8 @@ function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_o
  */
 export async function answerReviewDecision(runId: string, choice: string): Promise<{ ok: boolean; detail: string | null }> {
   const run = loadRuns().find((r) => r.id === runId);
-  if (!run?.review) return { ok: false, detail: `Run ${runId} has no review loop.` };
-  if (isReviewPending(run.review)) return { ok: false, detail: `The review loop of run ${runId} is already going.` };
-  if (run.review.state === "merged") return { ok: false, detail: "The pull request is already merged." };
+  const refused = reviewAnswerRefusal(run, runId);
+  if (refused || !run?.review) return { ok: false, detail: refused };
   const prNumber = run.review.prNumber;
 
   if (choice === "mergeNow") {
@@ -13129,6 +13138,14 @@ function noteFixCapDecision(origin: CodingRun): void {
  */
 const capAnswerLaunching = new Set<string>();
 
+/** What stops `answerFixCapDecision` from acting on a run, or null — also what closes an entry nobody can answer (`decisionIsGone`). */
+function fixCapRefusal(run: CodingRun | null | undefined, runId: string): string | null {
+  if (!run) return `There is no coding run ${runId} any more.`;
+  if (!run.fixRounds?.stop) return `Run ${runId} is no longer stopped at the fix-round cap.`;
+  if (run.status !== "gave_up" && run.status !== "paused") return `Run ${runId} is ${run.status}, so it cannot be resumed for one more round.`;
+  return null;
+}
+
 /**
  * The answer "One more round" to a `fixRoundsOut` entry (coding-decision-effects.ts):
  * exactly ONE fix round more for a run the cap stopped with no review loop.
@@ -13140,11 +13157,10 @@ const capAnswerLaunching = new Set<string>();
  */
 export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean; detail: string | null }> {
   const run = loadRuns().find((r) => r.id === runId);
-  if (!run) return { ok: false, detail: `There is no coding run ${runId} any more.` };
+  const refused = fixCapRefusal(run, runId);
+  if (refused || !run?.fixRounds?.stop) return { ok: false, detail: refused };
   const before = run.fixRounds;
-  const stop = before?.stop;
-  if (!before || !stop) return { ok: false, detail: `Run ${runId} is no longer stopped at the fix-round cap.` };
-  if (run.status !== "gave_up" && run.status !== "paused") return { ok: false, detail: `Run ${runId} is ${run.status}, so it cannot be resumed for one more round.` };
+  const stop = before.stop!;
   const max = before.used + 1;
   // How it waited, for a launch that never started (below).
   const waited = { status: run.status, error: run.error, completedAt: run.completedAt, resumable: run.resumable, pauseReason: run.pauseReason, pr: run.pr };
@@ -13197,6 +13213,119 @@ export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean
   }
   console.error(`[coding-agent] ${runId} given one more fix round from the decision inbox (${max} in all)`);
   return { ok: true, detail: `Run ${runId} has one more fix round (${max} in all) and was resumed.` };
+}
+
+/**
+ * The run an inbox entry names: null when it is certainly gone, undefined when
+ * that cannot be told — an empty or unreadable runs file reads as no runs at
+ * all, which says nothing about this one.
+ */
+export function decisionRun(runId: string): CodingRun | null | undefined {
+  const run = loadRuns().find((r) => r.id === runId) ?? readOlderRun(runId);
+  if (run) return run;
+  return loadRuns().length > 0 ? null : undefined;
+}
+
+/** A run that is starting, working or finishing: where it is going, an answer may be what moves it. */
+function runInMotion(run: CodingRun): boolean {
+  return run.status === "running" || run.status === "queued" || run.status === "finishing"
+    || runsInFinishSteps.has(run.id) || capAnswerLaunching.has(run.id);
+}
+
+/** A later run that took this run's work on: it resumed it, or forked from its branch. A checker or a review pass of it does not. */
+function laterRunCarriedOn(run: CodingRun, entry: DecisionEntry): boolean {
+  const branches = [run.worktree?.branch, run.pr?.branch].filter((b): b is string => typeof b === "string" && b !== "");
+  return loadRuns().some((r) => r.id !== run.id
+    && r.startedAt >= entry.createdAt
+    && !r.acceptanceOf && !r.reviewOf
+    && r.status !== "failed" && r.status !== "stopped"
+    && (r.resumedFrom === run.id || (!!r.worktree?.base && branches.includes(r.worktree.base))));
+}
+
+/**
+ * Whether an open entry of a run can no longer be acted on — true only when it
+ * is certain. The conditions are the ones its effect checks itself
+ * (coding-decision-effects.ts): `fixCapRefusal`, `reviewAnswerRefusal`,
+ * `resumableInPlace`, `runCanBeTold`, and a run's folder. Unknown is false.
+ */
+function decisionIsGone(entry: DecisionEntry): boolean {
+  if (!entry.runId) return false;
+  const run = decisionRun(entry.runId);
+  if (run === undefined) return false;
+  if (run === null) return true;
+  if (runInMotion(run)) return false;
+  if (laterRunCarriedOn(run, entry)) return true;
+  const folderGone = !run.multiFolder && !fs.existsSync(run.directory) && (!run.worktree || run.worktree.branchRemoved === true);
+  if (entry.effect === "reviewLoop") return run.pr?.phase === "merged" || reviewAnswerRefusal(run, run.id) !== null;
+  if (entry.effect === "resumeRun") {
+    if (entry.reason === "fixRoundsOut") return run.pr?.phase === "merged" || fixCapRefusal(run, run.id) !== null || folderGone;
+    return !resumableInPlace(run.status, false) || folderGone;
+  }
+  if (entry.effect === "tellRun") return !runCanBeTold(run) || folderGone;
+  return false;
+}
+
+/**
+ * Close the open entries nobody can act on any more (supersedeUnactionable):
+ * at the events that make it so, when the open list is read, and on the slow
+ * sweep below. Reads the box's own records only — no network. Never throws.
+ */
+export async function closeStaleDecisions(): Promise<void> {
+  try {
+    const open = listDecisions({ status: "open", limit: 1_000 });
+    if (!open.length) return;
+    const team = open.some((e) => e.teamId) ? await import("@/lib/coding-team") : null;
+    supersedeUnactionable((e) => (e.teamId ? team?.teamDecisionGone(e) === true : decisionIsGone(e)));
+  } catch (err) {
+    console.error("[coding-agent] could not close the stale inbox entries:", err instanceof Error ? err.message : err);
+  }
+}
+
+const DECISION_PR_SWEEP_MS = 10 * 60_000;
+const DECISION_PR_LOOK_MS = 30 * 60_000;
+const DECISION_PR_READS = 3;
+const decisionPrLooks = new Map<string, number>();
+let decisionSweepTimer: ReturnType<typeof setInterval> | null = null;
+
+/**
+ * A pull request merged or closed by hand on GitHub: nothing polls the pull
+ * request of a run that stopped at a cap, so this reads those few — at most
+ * DECISION_PR_READS runs per sweep, each at most every DECISION_PR_LOOK_MS —
+ * and closes the entries of the ones GitHub says are over (a team's pull
+ * request likewise). A read that fails
+ * says nothing. Never from a request.
+ */
+export async function checkDecisionPullRequests(): Promise<void> {
+  let reads = 0;
+  for (const entry of listDecisions({ status: "open", limit: 1_000 })) {
+    if (reads >= DECISION_PR_READS) return;
+    // A run's entry about its pull request, or a team's.
+    const teamPr = entry.teamId !== null && ["teamPrGreen", "teamPrLeftOpen", "teamCiRoundsOut"].includes(entry.reason);
+    if (!teamPr && (entry.teamId || !entry.runId || !(entry.effect === "reviewLoop" || entry.reason === "fixRoundsOut"))) continue;
+    const run = entry.runId && !teamPr ? loadRuns().find((r) => r.id === entry.runId) : undefined;
+    const board = teamPr ? (await import("@/lib/coding-team-board")).loadBoard(entry.teamId!) : null;
+    const owner = run ?? board;
+    const number = run ? run.review?.prNumber ?? run.pr?.number ?? null : board?.pr?.number ?? null;
+    const looked = run ? run.id : entry.teamId;
+    if (!owner || !looked || number === null || (run && runInMotion(run))) continue;
+    if (Date.now() - (decisionPrLooks.get(looked) ?? 0) < DECISION_PR_LOOK_MS) continue;
+    decisionPrLooks.set(looked, Date.now());
+    reads += 1;
+    const snapshot = await readPullRequest(run ? projectDirectoryOf(run) : board!.directory, number);
+    if ("error" in snapshot || (snapshot.state !== "MERGED" && snapshot.state !== "CLOSED")) continue;
+    supersedeUnactionable((e) => (run
+      ? e.runId === run.id && !e.teamId && (e.effect === "reviewLoop" || e.reason === "fixRoundsOut")
+      : e.teamId === entry.teamId && ["teamPrGreen", "teamPrLeftOpen", "teamCiRoundsOut"].includes(e.reason)));
+  }
+}
+
+/** Boot: clean what the old version left open, then keep looking slowly. Once; the timer never holds the process open. */
+export function watchStaleDecisions(): void {
+  if (decisionSweepTimer) return;
+  const sweep = () => { void closeStaleDecisions().then(checkDecisionPullRequests).catch(() => { /* the next sweep looks again */ }); };
+  sweep();
+  decisionSweepTimer = setInterval(sweep, DECISION_PR_SWEEP_MS);
+  decisionSweepTimer.unref?.();
 }
 
 /**
@@ -17855,6 +17984,7 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
     persist(true);
     // The record is what the lists show from here: the announcement steps aside.
     endCodingStart(run.id);
+    void closeStaleDecisions();
     console.error(`[coding-agent] ${run.id} started by ${run.source} in ${run.directory}${waited >= 0 ? " from the queue" : ""}`);
     startProjectIcon(run);
     try {
@@ -18691,6 +18821,11 @@ interface AcceptanceFixRound {
   draft?: boolean;
 }
 
+/** The statuses `resumeRun` takes on in place (and, for the box's own acceptance round, a completed one). */
+function resumableInPlace(status: CodingRunStatus, acceptanceRound: boolean): boolean {
+  return status === "paused" || status === "gave_up" || (acceptanceRound && status === "completed");
+}
+
 /**
  * `automatic` is the BOX resuming a run that was waiting for an Anthropic
  * limit to reset (TASK-902) — not the owner pressing Resume. So it is not an
@@ -18711,7 +18846,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
   // that session is the one thing that helps. It is the only other status this
   // accepts, and the card's Resume button on a `gave_up` run is this call.
   // ...and a completed one the box hands its failed acceptance checks back to.
-  const resumable = (status: CodingRunStatus) => status === "paused" || status === "gave_up" || (fix !== null && status === "completed");
+  const resumable = (status: CodingRunStatus) => resumableInPlace(status, fix !== null);
   if (!resumable(run.status)) {
     throw new CodingAgentError("invalid", "Only a paused run, or one that gave up, can be resumed in place. Start a new run instead.");
   }
