@@ -267,8 +267,9 @@ export interface CodingDecisionInboxProps {
 
 type Note = "already" | "failed";
 
-/** The clock a read's issue and an answer's return are compared on. */
-export const readClock = () => performance.now();
+let ticks = 0;
+/** The order a read's issue and an answer's return are compared in: counted, as two times off a coarse clock can be equal. */
+export const readClock = () => ++ticks;
 
 /** A row answered from this inbox: it leaves the list, and this line stands in for it. */
 interface ApprovalDone {

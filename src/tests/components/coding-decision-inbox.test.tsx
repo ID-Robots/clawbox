@@ -75,6 +75,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const entries = () => screen.getAllByTestId("coding-decision-entry");
@@ -441,6 +442,8 @@ describe("the inbox's approval rows", () => {
   });
 
   it("draws a draft again that was back in its queue before any read missed it: by a read issued after the answer, never by an older one", async () => {
+    // A clock too coarse to tell the read from the answer.
+    vi.spyOn(performance, "now").mockReturnValue(1_000);
     const reads: ((r: Response) => void)[] = [];
     vi.stubGlobal("fetch", vi.fn(async (_input: string | URL, init?: RequestInit) =>
       init?.method === "POST" ? json({ answered: true, already: true }) : new Promise<Response>((resolve) => { reads.push(resolve); })));
