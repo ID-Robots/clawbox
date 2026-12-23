@@ -19,7 +19,6 @@ import { UI_LANGUAGE_READ } from "@/lib/ui-language-read";
 import { languageFor, setUserLanguage } from "@/lib/user-language";
 import { readOrgMode } from "@/lib/org-mode-server";
 import { MAX_USER_PREFERENCES, setUserPreferences, userPreferencesFor } from "@/lib/user-preferences";
-import { SECURITY_SCAN_FLAG_PREF } from "@/lib/security-scan-flag";
 
 export const dynamic = "force-dynamic";
 
@@ -297,20 +296,6 @@ export async function POST(req: Request) {
     if (writesInstalled && !(await (await import("@/lib/owner-session")).hasPersonSession(req))) {
       return NextResponse.json(
         { error: "Installed apps can only be changed from a signed-in person's own session", code: "owner_only" },
-        { status: 403 },
-      );
-    }
-    // The security scan switch (TASK-3477) is what the daily timer obeys with
-    // its own credential, so it is written by exactly whom the scan route
-    // admits: the owner's own browser on this box's pages. Another signed-in
-    // user and the agent's bearer are refused, the whole request with them.
-    if (
-      Object.prototype.hasOwnProperty.call(body, SECURITY_SCAN_FLAG_PREF)
-      && !((await (await import("@/lib/owner-session")).hasOwnerSession(req))
-        && (await import("@/lib/same-origin")).isSameOriginRequest(req))
-    ) {
-      return NextResponse.json(
-        { error: "Only the box owner can switch the security scan", code: "owner_only" },
         { status: 403 },
       );
     }
