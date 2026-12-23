@@ -10,7 +10,7 @@ import { isSetupApiPath } from "@/lib/clawbox-namespaces";
 import { UPDATE_LOCK_HEADER, UPDATE_LOCK_KEY, UPDATING_PAGE } from "@/lib/update-lock";
 import { UI_LANGUAGE_READ } from "@/lib/ui-language-read";
 import { isAllowedHostHeader, isTunnelRequest, systemHostLabel } from "@/lib/host-allowlist";
-import { USERS_CONFIG_KEY, identityFromClaims, parseUserRegistry, registryVersions } from "@/lib/session-identity";
+import { PAIRED_DEVICES_CONFIG_KEY, USERS_CONFIG_KEY, identityFromClaims, pairedDeviceIds, parseUserRegistry, registryVersions } from "@/lib/session-identity";
 import type { SessionIdentity } from "@/lib/session-identity";
 import { ownerUsername } from "@/lib/owner-username";
 import {
@@ -54,6 +54,8 @@ interface ConfigSnapshot {
   // version their cookie must carry. Removing a user drops the entry, which is
   // what revokes their sessions here.
   users: ReadonlyMap<string, string>;
+  /** The phones paired by QR code that are still listed (TASK-3703). */
+  devices: ReadonlySet<string>;
   /** The owner shares OpenClaw with every signed-in user (src/lib/non-owner-scope.ts). */
   openclawShared: boolean;
   /** An organisation box: a user gets Chat, Files and their own Settings (src/lib/org-mode.ts). */
@@ -104,6 +106,7 @@ function readConfigCached(): ConfigSnapshot {
       "pref:installed_meta"?: unknown;
       [UPDATE_LOCK_KEY]?: unknown;
       [USERS_CONFIG_KEY]?: unknown;
+      [PAIRED_DEVICES_CONFIG_KEY]?: unknown;
       [OPENCLAW_SHARED_KEY]?: unknown;
       [ORG_MODE_KEY]?: unknown;
     };
@@ -118,6 +121,7 @@ function readConfigCached(): ConfigSnapshot {
       updateInProgress: parsed[UPDATE_LOCK_KEY] === true,
       publicWebapps: publicWebappIds(parsed["pref:installed_meta"]),
       users: registryVersions(parseUserRegistry(parsed[USERS_CONFIG_KEY], ownerUsername())),
+      devices: pairedDeviceIds(parsed[PAIRED_DEVICES_CONFIG_KEY]),
       openclawShared: openclawSharedFrom(parsed[OPENCLAW_SHARED_KEY]),
       orgMode: orgModeFrom(parsed[ORG_MODE_KEY]),
     };
@@ -146,6 +150,7 @@ function readConfigCached(): ConfigSnapshot {
       // No non-owner can sign in on a box whose config cannot be read: fail
       // closed to "only the owner exists".
       users: NO_USERS,
+      devices: new Set<string>(),
       // Closed like the users: an unreadable switch shares nothing.
       openclawShared: false,
       // A home box: no user can sign in on an unreadable config anyway (users
@@ -275,11 +280,6 @@ const PRE_AUTH_API_PATHS = new Set([
   // it through pre-auth keeps the timer working on a freshly-booted
   // device before the user has logged in (or after they've logged out).
   "/setup-api/portal/heartbeat-tick",
-  // The daily kick of ClawKeep's security scan from clawbox-security-scan.timer
-  // (curl on loopback, like the heartbeat). The handler starts a scan only for
-  // a request carrying the per-install internal token and answers 401 to
-  // anything else, so pre-auth here is not anonymous.
-  "/setup-api/clawkeep/security-scan/tick",
 ]);
 
 // A trial VM's doors (TASK-3117, docs/agents/trial-vm.md), public only on a box
@@ -375,6 +375,10 @@ const PUBLIC_EXACT = new Set([
   // charge forever and the desktop kept showing the previous build. The file
   // is public by nature (it is what every visitor already holds).
   "/sw.js",
+  // The push-only worker a paired phone registers for notifications
+  // (TASK-3704): a browser fetches it for its update check without asking
+  // whether it is signed in, like /sw.js.
+  "/push-sw.js",
   "/favicon.ico",
   "/favicon.svg",
   "/favicon-32.png",
@@ -563,7 +567,8 @@ async function verifySessionCookie(cookie: string, expectedGen: number): Promise
     if (typeof data.exp !== "number" || data.exp <= Math.floor(Date.now() / 1000)) return null;
     // Reject cookies from before the last password change (session revocation).
     if ((typeof data.gen === "number" ? data.gen : 0) !== expectedGen) return null;
-    return identityFromClaims(data as Record<string, unknown>, ownerUsername(), readConfigCached().users);
+    const facts = readConfigCached();
+    return identityFromClaims(data as Record<string, unknown>, ownerUsername(), facts.users, facts.devices);
   } catch {
     return null;
   }
@@ -766,6 +771,7 @@ export async function proxy(request: NextRequest) {
           sessionGen: currentSessionGeneration(),
           owner: ownerUsername(),
           users: readConfigCached().users,
+          devices: readConfigCached().devices,
         });
         if (who && !who.isOwner && readConfigCached().orgMode) return ownerOnly();
         if (who) return passToAppProxy(request);

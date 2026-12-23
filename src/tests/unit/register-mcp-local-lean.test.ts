@@ -137,8 +137,30 @@ d("register-mcp.sh — the staff guard", () => {
     expect(fs.readFileSync(path.join(dir, "org-staff-policy.json"), "utf-8")).toBe(fs.readFileSync(path.join(REPO, "config/org-staff-policy.json"), "utf-8"));
     expect(JSON.parse(fs.readFileSync(path.join(dir, "clawbox-paths.json"), "utf-8"))).toEqual({ attachments: path.join(REPO, "data/chat-media/chat-attachments"), mediaOwners: path.join(REPO, "data/chat-media-owners.json") });
     const enabled = (readConfig().plugins as { enabled: string[] }).enabled;
-    expect(enabled).toEqual(["clawai", "clawbox_email_directives", LEAN, STAFF]);
+    expect(enabled).toEqual(["clawai", "clawbox_email_directives", LEAN, STAFF, "clawbox_spend_cap"]);
     expect(r.stdout).toContain(`enabled the ${STAFF} plugin`);
+  });
+});
+
+// The spend-cap gate (scripts/hermes-plugins/clawbox_spend_cap, TASK-3706):
+// installed by the same boot with where ClawBox keeps the caps and the bearer
+// recorded beside it, and enabled after the staff guard.
+d("register-mcp.sh — the spend-cap gate", () => {
+  const SPEND = "clawbox_spend_cap";
+
+  it("installs the plugin with ClawBox's paths beside it, and enables it", () => {
+    fs.writeFileSync(configPath, "plugins:\n  enabled:\n    - clawai\n");
+    const r = run();
+    expect(r.status).toBe(0);
+    const dir = path.join(pluginsDir, SPEND);
+    expect(fs.readdirSync(dir).sort()).toEqual(["__init__.py", "clawbox-paths.json", "plugin.yaml", "spend_cap.py"]);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "clawbox-paths.json"), "utf-8"))).toEqual({
+      caps: path.join(REPO, "data/agent-spend-caps.json"),
+      token: path.join(REPO, "data/.mcp-token"),
+      apiBase: expect.stringMatching(/^http:\/\//),
+    });
+    expect((readConfig().plugins as { enabled: string[] }).enabled.at(-1)).toBe(SPEND);
+    expect(r.stdout).toContain(`enabled the ${SPEND} plugin`);
   });
 });
 

@@ -69,7 +69,9 @@ import CodingTeamPage, { isTeamActive, TEAM_STATUS_TONE, type TeamView } from ".
 import { mergeSlimRuns, mergeSlimTeams, runsSettledSinceHeld, teamsSettledSinceHeld } from "@/lib/coding-agent-slim";
 import CodingProjectMcpServersCard from "./CodingProjectMcpServersCard";
 import CodingProjectFinishStepsCard from "./CodingProjectFinishStepsCard";
+import CodingProjectProofPackCard from "./CodingProjectProofPackCard";
 import CodingRunFinishSteps from "./CodingRunFinishSteps";
+import CodingRunProofPack, { type ProofPackView } from "./CodingRunProofPack";
 import CodingProjectFoldersCard from "./CodingProjectFoldersCard";
 import CodingAgentLiveAgents, { RunAgentsDiagram } from "./CodingAgentLiveAgents";
 import CodingDecisionInbox, { DECISIONS_ROUTE, readDecisionList } from "./CodingDecisionInbox";
@@ -233,6 +235,10 @@ interface Run {
   attempts?: RunAttempt[];
   /** The project's finish steps as the box last ran them (src/lib/coding-finish-steps.ts). Absent on an older server and where none ran. */
   finishSteps?: FinishStepsRecord | null;
+  /** The box's proof pack (src/lib/coding-proof-pack.ts) on a full read of a
+   *  settled run: the pack, or why there is none. Absent from the slim poll
+   *  and on an older server; CodingRunProofPack reads it then. */
+  proofPack?: ProofPackView | null;
   /** What the owner (or the assistant) has told this run while it works, and
    *  whether the harness has had each of them yet. Absent on a server that
    *  predates the queue, which is why the card reads it defensively. */
@@ -1198,6 +1204,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
         // The dispatcher also parks the id on `window` for a cold open; this
         // window is up, so take it back rather than leave it for a later mount.
         takePendingCodingRun();
+        // A team still waiting for the lists would replace the run once they are in.
+        setPendingTeamId(null);
         setOpenRunId(id);
         setOpenTeamId(null);
         setPage("home");
@@ -3332,6 +3340,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                   CI with Fix CI. */}
               {!working && summaryCard}
               {!working && run.finishSteps && <CodingRunFinishSteps record={run.finishSteps} />}
+              {/* The box's proof pack: every section, and why one is missing. */}
+              {!working && isSettled(run.status) && <CodingRunProofPack key={`proof-${run.id}`} runId={run.id} pack={run.proofPack} />}
               {!working && deliverableCard(run)}
               {!working && acceptanceCard(run)}
               {!working && reviewCard(run)}
@@ -3860,19 +3870,24 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                 </div>
               )}
               {/* Activity · Files · Changes. A team is a row in Activity and
-                  a page of its own (CodingTeamPage) — no Team tab. */}
-              <CodingProjectWorkspace
-                key={`workspace-${projectQuery}`}
-                query={projectQuery}
-                initialTab={workspaceTab?.directory === p.directory ? workspaceTab.tab : undefined}
-                initialRef={workspaceTab?.directory === p.directory ? workspaceTab.ref ?? null : null}
-                live={projectLive}
-                fill
-                directory={p.directory}
-                filesDirectory={!standalone && p.kind === "folder" ? p.directory : undefined}
-                activityLive={projectLive || teamLive !== null}
-                activity={<div className="pt-1" data-testid="coding-agent-project-runs">{activityList}</div>}
-              />
+                  a page of its own (CodingTeamPage) — no Team tab. It fills
+                  what the page leaves, but never less than a usable pane: the
+                  folded cards below scroll the page instead of squeezing the
+                  Files tree to nothing. */}
+              <div className="flex-1 min-h-[22rem] flex flex-col">
+                <CodingProjectWorkspace
+                  key={`workspace-${projectQuery}`}
+                  query={projectQuery}
+                  initialTab={workspaceTab?.directory === p.directory ? workspaceTab.tab : undefined}
+                  initialRef={workspaceTab?.directory === p.directory ? workspaceTab.ref ?? null : null}
+                  live={projectLive}
+                  fill
+                  directory={p.directory}
+                  filesDirectory={!standalone && p.kind === "folder" ? p.directory : undefined}
+                  activityLive={projectLive || teamLive !== null}
+                  activity={<div className="pt-1" data-testid="coding-agent-project-runs">{activityList}</div>}
+                />
+              </div>
               {/* What earlier runs here learned (src/lib/coding-run-notes.ts),
                   read-only — every run and team role reads it, runs add to it,
                   and a change is asked for in the chat, where the assistant
@@ -3927,6 +3942,10 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                   (src/lib/coding-finish-steps.ts): detected here, edited and
                   added to by the owner. Folded, and read only when unfolded. */}
               <CodingProjectFinishStepsCard key={`finish-${p.folder}`} project={p.folder} />
+              {/* What the box keeps of every finished run here and what a
+                  pull request carries of it (src/lib/coding-proof-pack.ts).
+                  Folded, and read only when unfolded. */}
+              <CodingProjectProofPackCard key={`proof-${p.kind}-${p.folder}`} project={p.folder} kind={p.kind} />
               {/* The repositories this project's runs get a copy of each of
                   (TASK-2757, src/lib/project-folders.ts): its own folder, and
                   any other project folder added here. Folder projects only. */}

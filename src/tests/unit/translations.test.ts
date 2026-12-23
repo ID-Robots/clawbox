@@ -107,6 +107,8 @@ describe("translations", () => {
         "cloudProviders",
         // Settings → System → Cluster: a Workstation's Sparks and its engine (TASK-2670).
         "cluster",
+        // Settings → AI Providers → Spend per agent, its caps and their notices (TASK-3707, TASK-3706).
+        "agentSpend",
         // The desktop's corner card for long work Settings started (background tasks).
         "backgroundTasks",
         "clawaiUsage",

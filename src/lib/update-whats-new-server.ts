@@ -338,6 +338,65 @@ async function readHighlights(
 /** Versions GitHub had nothing for, and when it last said so. */
 const githubMisses = new Map<string, number>();
 
+/** `4.5.1` (or `v4.4.2-3-gabc`, read by its release) → [4, 5, 1]; null for anything else. */
+function releaseNumber(version: string): number[] | null {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+function compareRelease(a: number[], b: number[]): number {
+  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+}
+
+/** A release's notes file in the top of the tree, as `git show <ref>:` lists it. */
+const NOTES_FILE = /^RELEASE-NOTES-(\d+\.\d+\.\d+)\.md$/;
+
+/**
+ * The Highlights titles of every release a box on `current` gets on its way to
+ * `target` (TASK-3817): each `RELEASE-NOTES-<v>.md` with current < v <= target
+ * on the ref the updater syncs to, newest release first, a title said once, at
+ * most `max`. The target's own file need not be there yet (a branch whose
+ * notes are not written). Null when no release before the target is in that
+ * range (the box is one release behind: the target's notes alone are the
+ * news) or git cannot say.
+ */
+export async function readHighlightTitlesSince(
+  current: string,
+  target: string,
+  max: number,
+  sources: UpdateWhatsNewSources = DEFAULT_SOURCES,
+): Promise<string[] | null> {
+  const from = releaseNumber(current);
+  const to = releaseNumber(target);
+  if (!from || !to) return null;
+  const upstreamRef = await sources.upstream().catch(() => null);
+  const ref = channelOf(upstreamRef) ? upstreamRef : null;
+  if (!ref) return null;
+  // `git show <ref>:` lists the top of the tree, where the notes live.
+  const tree = await sources.gitShow(ref, "").catch(() => null);
+  const versions = (tree ?? "")
+    .split("\n")
+    .map((line) => NOTES_FILE.exec(line.trim())?.[1])
+    .filter((v): v is string => !!v)
+    .map((v) => ({ v, n: releaseNumber(v) as number[] }))
+    .filter(({ n }) => compareRelease(n, from) > 0 && compareRelease(n, to) <= 0)
+    .sort((a, b) => compareRelease(b.n, a.n));
+  if (!versions.some(({ n }) => compareRelease(n, to) < 0)) return null;
+  const titles: string[] = [];
+  const seen = new Set<string>();
+  for (const { v } of versions) {
+    const notes = await sources.gitShow(ref, `RELEASE-NOTES-${v}.md`).catch(() => null);
+    for (const { title } of parseReleaseHighlights(notes, MAX_HIGHLIGHTS, MEDIA_BASE)) {
+      const key = title.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      titles.push(title.trim());
+      if (titles.length >= max) return titles;
+    }
+  }
+  return titles.length ? titles : null;
+}
+
 async function compute(sources: UpdateWhatsNewSources): Promise<UpdateWhatsNew> {
   const target = await resolveTarget(sources);
   const cached = await readCache();

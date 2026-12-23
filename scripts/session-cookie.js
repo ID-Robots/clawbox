@@ -15,6 +15,8 @@
 //   `u` = registered user  → that user, while the registry lists them with the
 //                            same session version `sv`
 //   anything else          → nobody
+//   a `pd` claim (a phone paired by QR code, TASK-3703) → nobody unless
+//                            `paired_devices` still lists that device id
 //
 // Every function fails closed and never throws — this runs inside the
 // `upgrade` listener, where an uncaught throw would take the whole server down.
@@ -28,6 +30,9 @@ const os = require("os");
 const USERNAME_RE = /^[a-z_][a-z0-9_-]{0,31}$/;
 const SV_RE = /^[0-9a-f]{8,64}$/;
 const USERS_CONFIG_KEY = "clawbox_users";
+const PAIRED_DEVICES_CONFIG_KEY = "paired_devices";
+const DEVICE_ID_RE = /^[0-9a-f]{32}$/;
+const NO_DEVICES = new Set();
 
 /** The owner's Linux username — src/lib/owner-username.ts's rule. */
 function ownerUsername() {
@@ -59,8 +64,20 @@ function parseUserRegistry(raw, owner) {
   return users;
 }
 
+/** config.json's `paired_devices` → Set(device id), well-formed ids only. */
+function pairedDeviceIds(raw) {
+  const ids = new Set();
+  if (!Array.isArray(raw)) return ids;
+  for (const item of raw) {
+    const id = typeof item === "object" && item !== null ? item.id : undefined;
+    if (typeof id === "string" && DEVICE_ID_RE.test(id)) ids.add(id);
+  }
+  return ids;
+}
+
 /** A verified payload → `{ username, isOwner }`, or null. */
-function identityFromClaims(claims, owner, users) {
+function identityFromClaims(claims, owner, users, devices = NO_DEVICES) {
+  if (claims.pd !== undefined && (typeof claims.pd !== "string" || !devices.has(claims.pd))) return null;
   const u = claims.u;
   if (u === undefined) return { username: owner, isOwner: true };
   if (typeof u !== "string") return null;
@@ -79,7 +96,7 @@ function identityFromClaims(claims, owner, users) {
  * (scripts/upgrade-session-watch.js).
  *
  * @param {string | undefined} cookieHeader
- * @param {{ secret?: string, sessionGen: number, users: Map<string, string>, owner: string }} facts
+ * @param {{ secret?: string, sessionGen: number, users: Map<string, string>, devices?: Set<string>, owner: string }} facts
  * @returns {{ username: string, isOwner: boolean, exp: number } | null}
  */
 function sessionFromCookieHeader(cookieHeader, facts) {
@@ -105,7 +122,7 @@ function sessionFromCookieHeader(cookieHeader, facts) {
     if (typeof data.exp !== "number" || data.exp <= Math.floor(Date.now() / 1000)) return null;
     // Reject cookies from before the last password change (session revocation).
     if ((typeof data.gen === "number" ? data.gen : 0) !== facts.sessionGen) return null;
-    const identity = identityFromClaims(data, facts.owner, facts.users);
+    const identity = identityFromClaims(data, facts.owner, facts.users, facts.devices);
     return identity ? { ...identity, exp: data.exp } : null;
   } catch {
     return null;
@@ -116,7 +133,7 @@ function sessionFromCookieHeader(cookieHeader, facts) {
  * Verify the cookie in a raw `Cookie` header and say who it speaks for.
  *
  * @param {string | undefined} cookieHeader
- * @param {{ secret?: string, sessionGen: number, users: Map<string, string>, owner: string }} facts
+ * @param {{ secret?: string, sessionGen: number, users: Map<string, string>, devices?: Set<string>, owner: string }} facts
  * @returns {{ username: string, isOwner: boolean } | null}
  */
 function sessionIdentityFromCookieHeader(cookieHeader, facts) {
@@ -126,8 +143,10 @@ function sessionIdentityFromCookieHeader(cookieHeader, facts) {
 
 module.exports = {
   USERS_CONFIG_KEY,
+  PAIRED_DEVICES_CONFIG_KEY,
   ownerUsername,
   parseUserRegistry,
+  pairedDeviceIds,
   identityFromClaims,
   sessionFromCookieHeader,
   sessionIdentityFromCookieHeader,

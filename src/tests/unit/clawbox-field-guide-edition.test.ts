@@ -227,6 +227,18 @@ describe("the field guide is fenced, and the fences are well formed", () => {
       expect(whole.length, `${edition} (install ${install})`).toBeLessThan(FIELD_GUIDE_MAX_CHARS);
     }
   });
+
+  it("answers \"which app styles are there?\" on every box: all 20, with name and feel (TASK-3482)", async () => {
+    const { APP_STYLES } = await import("@/lib/app-styles");
+    expect(APP_STYLES).toHaveLength(20);
+    for (const [edition, install] of BOXES) {
+      const result = await widestServer(edition, install).get("clawbox_context").handler({});
+      const whole = result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
+      expect(whole).toContain("## ClawBox app styles");
+      expect(whole).not.toContain("#1a1a2e");
+      for (const style of APP_STYLES) expect(whole).toContain(`- ${style.id} — ${style.name}: ${style.feel}`);
+    }
+  });
 });
 
 describe("the Hermes guide describes a Hermes box", () => {

@@ -69,6 +69,8 @@ function mintAppToken({ secret, appId, sessionGen, claims, now = Date.now() }) {
   const body = { a: appId, exp, gen: sessionGen };
   if (typeof claims.u === "string") body.u = claims.u;
   if (typeof claims.sv === "string") body.sv = claims.sv;
+  // A paired phone's window dies with its Revoke (TASK-3703), like its cookie.
+  if (typeof claims.pd === "string") body.pd = claims.pd;
   const payload = Buffer.from(JSON.stringify(body)).toString("base64url");
   return `${payload}.${sign(secret, payload)}`;
 }
@@ -79,7 +81,7 @@ function mintAppToken({ secret, appId, sessionGen, claims, now = Date.now() }) {
  * change, or one whose user is gone. Never throws.
  *
  * @param {string} token
- * @param {{ secret?: string, appId: string, sessionGen: number, owner: string, users: ReadonlyMap<string, string>, now?: number }} facts
+ * @param {{ secret?: string, appId: string, sessionGen: number, owner: string, users: ReadonlyMap<string, string>, devices?: ReadonlySet<string>, now?: number }} facts
  * @returns {{ username: string, isOwner: boolean, exp: number } | null}
  */
 function verifyAppToken(token, facts) {
@@ -96,7 +98,7 @@ function verifyAppToken(token, facts) {
     const nowS = Math.floor((facts.now ?? Date.now()) / 1000);
     if (typeof claims.exp !== "number" || claims.exp <= nowS) return null;
     if (claims.gen !== facts.sessionGen) return null;
-    const identity = identityFromClaims(claims, facts.owner, facts.users);
+    const identity = identityFromClaims(claims, facts.owner, facts.users, facts.devices);
     return identity ? { ...identity, exp: claims.exp } : null;
   } catch {
     return null;

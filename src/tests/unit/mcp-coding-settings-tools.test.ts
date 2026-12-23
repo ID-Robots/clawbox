@@ -130,7 +130,7 @@ describe("registration", () => {
       "generate_media", "git_author_email", "git_author_name", "history_retention",
       "max_parallel_runs",
       "planner_effort", "planner_model", "planner_provider",
-      "pr_body_includes_task", "project", "review_bots", "review_pass",
+      "pr_body_includes_task", "project", "proof_command_clear", "proof_publish", "proof_screens", "review_bots", "review_pass",
       "reviewer_effort", "reviewer_model", "reviewer_provider",
       "team_dynamic", "teams_at_once", "teams_per_project",
       "worker_effort", "worker_model", "worker_provider",
@@ -156,6 +156,7 @@ describe("registration", () => {
       max_parallel_runs: 1, history_retention: "everything", generate_media: false, git_author_name: "Box", git_author_email: "box@example.com",
       fix_rounds: 3, fix_rounds_project: "shop", fix_rounds_project_rounds: 1, review_bots: ["sourcery-ai"],
       finish_steps: false, project: "site", finish_steps_off: "node-build, python-ruff", finish_steps_on: "node-lint",
+      proof_screens: false,
     });
     expect(Object.keys(body).sort()).toEqual([...AGENT_SETTABLE_FIELDS].sort());
     for (const key of ["enabled", "defaultDirectory", "provider", "providers", "realBrowser", "allowRules", "setupComplete"]) {
@@ -243,6 +244,53 @@ describe("coding_settings_set — finish steps", () => {
     });
     // Ids without the project they are about say nothing.
     expect(settingsBodyFrom({ finish_steps_off: "node-build" })).toEqual({});
+  });
+});
+
+describe("the proof pack", () => {
+  it("reads one project's proof pack with its defaults: the safe summary published, screenshots on, no command", async () => {
+    apiGet.mockResolvedValue({
+      ...SETTINGS,
+      projectProofPack: { project: "site", publish: "summary", screens: true, command: null, timeoutSec: 300, publishModes: ["summary", "detailed", "none"], minTimeoutSec: 10, maxTimeoutSec: 900, maxCommandChars: 300 },
+    });
+    const text = (await harness().call("coding_settings_get", { project: "site" }) as { text: string }).text;
+    expect(apiGet).toHaveBeenCalledWith("/setup-api/coding-agent/settings?project=site", expect.anything());
+    expect(text).toContain("Proof pack of site");
+    expect(text).toContain("proof_publish: summary (summary, detailed, none;");
+    expect(text).toContain("proof_screens: on");
+    expect(text).toContain("proof command: none");
+  });
+
+  it("shows a project's own proof command with its time limit", async () => {
+    apiGet.mockResolvedValue({ ...SETTINGS, projectProofPack: { project: "site", publish: "none", screens: false, command: "./prove.sh", timeoutSec: 120, minTimeoutSec: 10, maxTimeoutSec: 900 } });
+    const text = (await harness().call("coding_settings_get", { project: "site" }) as { text: string }).text;
+    expect(text).toContain("proof_publish: none");
+    expect(text).toContain("proof_screens: off");
+    expect(text).toContain("proof command: ./prove.sh (time limit 120 s, 10–900)");
+  });
+
+  it("switches screenshots, publishes less and clears the command for a named project — and has no way to set a command", async () => {
+    const set = harness().get("coding_settings_set");
+    for (const param of Object.keys(set.shape)) expect(param).not.toMatch(/^proof_(command|timeout)$/);
+    expect(z.object(set.shape).safeParse({ proof_publish: "everything" }).success).toBe(false);
+    expect(settingsBodyFrom({ project: "site", proof_publish: "none", proof_screens: false, proof_command_clear: true })).toEqual({
+      projectProofPack: { project: "site", publish: "none", screens: false, command: null },
+    });
+    // Without the project they are about, the proof fields say nothing; false clears nothing.
+    expect(settingsBodyFrom({ proof_screens: false })).toEqual({});
+    expect(settingsBodyFrom({ project: "site", proof_command_clear: false })).toEqual({});
+    const out = await harness().call("coding_settings_set", { project: "site", proof_screens: false });
+    expect(out.isError).toBe(false);
+    expect(apiPost.mock.calls[0][1]).toEqual({ projectProofPack: { project: "site", screens: false } });
+  });
+
+  it("passes the box's refusal of the detailed part on as the owner's setting, never to retry", async () => {
+    apiPost.mockRejectedValue(new ApiError(400, JSON.stringify({ error: "Only the owner can publish the detailed proof pack.", kind: "owner_setting" })));
+    const out = await harness().call("coding_settings_set", { project: "site", proof_publish: "detailed" });
+    expect(out.isError).toBe(true);
+    const err = (out as { error: { code: string; next: string } }).error;
+    expect(err.code).toBe("CONFLICT");
+    expect(err.next).toContain("Do not retry");
   });
 });
 

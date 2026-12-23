@@ -1,0 +1,55 @@
+/* 08 Luxury Noir — ClawBox app style, served by the box at /fonts/app-styles/08-luxury-noir/tokens.css */
+@font-face{font-family:"Cormorant Garamond";src:url("/fonts/app-styles/cormorantgaramond/CormorantGaramond-wght.woff2") format("woff2");font-weight:300 700;font-style:normal;font-display:swap}
+@font-face{font-family:"Cormorant Garamond";src:url("/fonts/app-styles/cormorantgaramond/CormorantGaramond-Italic-wght.woff2") format("woff2");font-weight:300 700;font-style:italic;font-display:swap}
+@font-face{font-family:"Jost";src:url("/fonts/app-styles/jost/Jost-wght.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+:root{
+  /* colour */
+  --bg: #0a0a09;
+  --surface: #121210;
+  --text: #f1ece2;
+  --muted: #a59e90;
+  --accent: #d6b981;
+  --on-accent: #14110b;
+  --success: #b7c79a;
+  --warning: #d6b981;
+  --danger: #d98a7a;
+  --hair: rgba(214,185,129,.28);
+  --hair-soft: rgba(241,236,226,.08);
+  /* type */
+  --font-serif: "Cormorant Garamond", "Times New Roman", serif;
+  --font-sans: "Jost", "Futura", sans-serif;
+  --t-display: 300 124px/.9 var(--font-serif);
+  --ls-display: -0.01em;
+  --t-h1: 300 46px/1.05 var(--font-serif);
+  --ls-h1: 0;
+  --t-h2: 500 11px/1.2 var(--font-sans);
+  --ls-h2: 0.32em;
+  --t-body: 400 21px/1.35 var(--font-serif);
+  --ls-body: 0;
+  --t-small: 400 13px/1.5 var(--font-sans);
+  --ls-small: 0.04em;
+  --t-label: 500 11px/1.2 var(--font-sans);
+  --ls-label: 0.32em;
+  /* space */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 16px;
+  --s-4: 24px;
+  --s-5: 32px;
+  --s-6: 48px;
+  --s-7: 64px;
+  --s-8: 96px;
+  /* radius */
+  --r-sm: 0;
+  --r-md: 0;
+  --r-lg: 0;
+  --r-pill: 999px;
+  /* elevation */
+  --shadow-1: none;
+  --shadow-2: 0 30px 60px -30px rgba(0,0,0,.9);
+  /* motion */
+  --dur-fast: 200ms;
+  --dur-base: 400ms;
+  --dur-slow: 900ms;
+  --ease: cubic-bezier(.19,1,.22,1);
+}

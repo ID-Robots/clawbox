@@ -157,3 +157,21 @@ describe("the webapp document Content-Security-Policy", () => {
     expect(entry.headers.find(h => h.key === "X-Content-Type-Options")?.value).toBe("nosniff");
   });
 });
+
+describe("the ClawBox app styles' tree (TASK-3482)", () => {
+  // A webapp runs with an opaque origin, so its font loads are CORS requests
+  // with `Origin: null`; without this header Chrome drops every font of the
+  // kit (checked in Google Chrome: the same font loads with it and fails
+  // without it, under a sandboxed document's `font-src 'self'`).
+  it("answers any origin, on that tree only, and leaves the CSP to the desktop entry", async () => {
+    const groups = (await nextConfig.headers!()) as HeaderGroup[];
+    const acao = groups.filter(g => g.headers.some(h => h.key === "Access-Control-Allow-Origin"));
+    expect(acao.map(g => [g.source, g.headers])).toEqual([
+      ["/fonts/app-styles/:path*", [{ key: "Access-Control-Allow-Origin", value: "*" }]],
+    ]);
+    expect(covers("/fonts/app-styles/:path*", "/fonts/app-styles/intertight/InterTight-wght.woff2")).toBe(true);
+    expect(covers("/fonts/app-styles/:path*", "/fonts/JetBrainsMono-Regular.woff2")).toBe(false);
+    expect(covers("/fonts/app-styles/:path*", "/setup-api/webapps")).toBe(false);
+    expect((await directives()).get("font-src")).toBe("'self'");
+  });
+});

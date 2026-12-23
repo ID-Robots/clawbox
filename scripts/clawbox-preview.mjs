@@ -66,9 +66,32 @@ import fsp from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
+
+/**
+ * The ClawBox app styles' font URLs (/fonts/app-styles/…, src/lib/app-styles.ts)
+ * are the box's own origin's, which serves the kit; on this port they would
+ * 404. A folder without such a file gets the kit's, from the checkout this
+ * script sits in, so the preview paints the fonts the box will.
+ */
+const KIT_URL = "/fonts/app-styles/";
+const KIT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "public", "fonts", "app-styles");
+
+/** The real path of a /fonts/app-styles/… file in the kit, or null. */
+async function kitFile(rel) {
+  const clean = path.posix.normalize(rel);
+  if (!clean.startsWith(KIT_URL)) return null;
+  try {
+    const kit = await fsp.realpath(KIT_DIR);
+    const real = await fsp.realpath(path.join(kit, clean.slice(KIT_URL.length)));
+    return real.startsWith(kit + path.sep) && (await fsp.stat(real)).isFile() ? real : null;
+  } catch {
+    return null;
+  }
+}
 
 const DEFAULTS = {
   ttl: 900,
@@ -382,12 +405,14 @@ function serveStatic(root) {
     // only thing that may be served is what is actually inside the folder.
     const target = path.resolve(root, `.${path.posix.normalize(rel)}`);
     if (target !== root && !target.startsWith(root + path.sep)) return send(403, "Forbidden");
-    let file = target;
+    // The folder's own file wins; one it lacks under /fonts/app-styles/ is the kit's.
+    const kit = await fsp.stat(target).then(() => null, () => kitFile(rel));
+    let file = kit ?? target;
     try {
       const stat = await fsp.stat(file);
       if (stat.isDirectory()) file = path.join(file, "index.html");
       const real = await fsp.realpath(file);
-      if (real !== root && !real.startsWith(root + path.sep)) return send(403, "Forbidden");
+      if (real !== kit && real !== root && !real.startsWith(root + path.sep)) return send(403, "Forbidden");
       const body = await fsp.readFile(real);
       const type = MIME[path.extname(real).toLowerCase()] ?? "application/octet-stream";
       res.writeHead(200, { "content-type": type, "content-length": body.length, "cache-control": "no-store" });

@@ -150,6 +150,18 @@ describe("auth", () => {
       expect(data.exp).toBeLessThanOrEqual(nowSec + duration + 1);
     });
 
+    it("signs a given expiry instant verbatim, reading no clock of its own (TASK-3792)", () => {
+      const clock = vi.spyOn(Date, "now");
+      try {
+        const cookie = auth.createSessionCookie(600, secret, 2, { u: "clawbox", pd: "c".repeat(32) }, 1_900_000_123);
+        const data = JSON.parse(Buffer.from(cookie.split(".")[0], "base64url").toString());
+        expect(data).toEqual({ exp: 1_900_000_123, gen: 2, u: "clawbox", pd: "c".repeat(32) });
+        expect(clock).not.toHaveBeenCalled();
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
     it("produces different cookies for different durations", () => {
       const cookie1 = auth.createSessionCookie(3600, secret);
       const cookie2 = auth.createSessionCookie(7200, secret);

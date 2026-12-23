@@ -1463,7 +1463,7 @@ function ChromeDesktopInner() {
     busy: clawkeepBusy,
     restoring: clawkeepRestoring,
     refusal: clawkeepRefusal,
-    scanRunning: clawkeepScanRunning,
+    repairRunning: clawkeepRepairRunning,
   } = useClawkeepShieldStatus(boxApis);
 
   // Memoized with the wallpaper layers below, which take it as a dependency.
@@ -1829,9 +1829,13 @@ function ChromeDesktopInner() {
   useEffect(() => {
     if (ownerOnlyNoticeShown.current || !setupChecked || setupRequired) return;
     const url = new URL(window.location.href);
-    if (url.searchParams.get("notice") !== OWNER_ONLY_NOTICE) return;
-    const message = t("users.ownerOnlyPage");
-    if (message === "users.ownerOnlyPage") return;
+    // `?notice=paired`: a phone just paired by QR code (TASK-3703) is invited
+    // to add the box to its home screen.
+    const notice = url.searchParams.get("notice");
+    const key = notice === OWNER_ONLY_NOTICE ? "users.ownerOnlyPage" : notice === "paired" ? "remoteControl.pair.addToHomeScreen" : null;
+    if (!key) return;
+    const message = t(key);
+    if (message === key) return;
     ownerOnlyNoticeShown.current = true;
     url.searchParams.delete("notice");
     window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
@@ -5257,7 +5261,7 @@ function ChromeDesktopInner() {
         }}
         // ClawKeep (backups) is the owner's on an organisation box: no shield.
         onClawKeepShieldClick={orgMember ? undefined : openClawKeepOrAiProvider}
-        clawkeepStatus={{ protection: clawkeepProtection, unconfigured: clawkeepUnconfigured, busy: clawkeepBusy, restoring: clawkeepRestoring, refusal: clawkeepRefusal, scanRunning: clawkeepScanRunning }}
+        clawkeepStatus={{ protection: clawkeepProtection, unconfigured: clawkeepUnconfigured, busy: clawkeepBusy, restoring: clawkeepRestoring, refusal: clawkeepRefusal, repairRunning: clawkeepRepairRunning }}
         onPowerClick={() => {
           setLauncherOpen(false);
           setTrayOpen((prev) => !prev);

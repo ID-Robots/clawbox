@@ -246,4 +246,70 @@ describe("mcp-token", () => {
       expect(verifyMcpBearer(`Bearer ${token.slice(0, 16)}`)).toBe(false);
     });
   });
+
+  describe("a coding run's own token (TASK-3780)", () => {
+    it("is minted by a spawn, taken for every route, and told apart from the assistant's", async () => {
+      const { getMcpToken, ensureMcpRunTokenFile, isMcpRunBearer, verifyMcpBearer, verifyAssistantMcpBearer } = await loadModule(tmpDir);
+      const assistant = getMcpToken();
+      const runTokenPath = path.join(tmpDir, "data", ".mcp-run-token");
+      // No run yet: no run token, and nothing a run might present is taken.
+      expect(isMcpRunBearer(`Bearer ${"r".repeat(64)}`)).toBe(false);
+      expect(fs.existsSync(runTokenPath)).toBe(false);
+
+      expect(ensureMcpRunTokenFile()).toBe(runTokenPath);
+      const run = fs.readFileSync(runTokenPath, "utf-8");
+      expect(run).toMatch(/^[0-9a-f]{64}$/);
+      expect(run).not.toBe(assistant);
+      expect(fs.statSync(runTokenPath).mode & 0o777).toBe(0o600);
+      // Minted once: the next spawn reuses it, leaving no temp file beside it.
+      ensureMcpRunTokenFile();
+      expect(fs.readFileSync(runTokenPath, "utf-8")).toBe(run);
+      expect(fs.readdirSync(path.join(tmpDir, "data")).sort()).toEqual([".mcp-run-token", ".mcp-token"]);
+
+      expect(verifyMcpBearer(`Bearer ${run}`)).toBe(true);
+      expect(verifyMcpBearer(`Bearer ${assistant}`)).toBe(true);
+      expect(isMcpRunBearer(`Bearer ${run}`)).toBe(true);
+      expect(isMcpRunBearer(`Bearer ${assistant}`)).toBe(false);
+      expect(verifyAssistantMcpBearer(`Bearer ${assistant}`)).toBe(true);
+      expect(verifyAssistantMcpBearer(`Bearer ${run}`)).toBe(false);
+    });
+
+    it("follows the file, not a copy of this module's: a token replaced on disk is the one taken", async () => {
+      const { ensureMcpRunTokenFile, isMcpRunBearer } = await loadModule(tmpDir);
+      const runTokenPath = ensureMcpRunTokenFile();
+      const first = fs.readFileSync(runTokenPath, "utf-8");
+      expect(isMcpRunBearer(`Bearer ${first}`)).toBe(true);
+      const second = "f".repeat(64);
+      fs.writeFileSync(`${runTokenPath}.new`, second, { mode: 0o600 });
+      fs.renameSync(`${runTokenPath}.new`, runTokenPath);
+      expect(isMcpRunBearer(`Bearer ${second}`)).toBe(true);
+      expect(isMcpRunBearer(`Bearer ${first}`)).toBe(false);
+      // A token that is not one (cut short) is replaced whole by the next spawn.
+      fs.writeFileSync(runTokenPath, "short");
+      ensureMcpRunTokenFile();
+      expect(fs.readFileSync(runTokenPath, "utf-8")).toMatch(/^[0-9a-f]{64}$/);
+    });
+
+    it("a run's MCP server reads only the file it is pointed at — never data/.mcp-token or an inherited CLAWBOX_MCP_TOKEN", async () => {
+      fs.mkdirSync(path.join(tmpDir, "data"), { recursive: true });
+      fs.writeFileSync(path.join(tmpDir, "data", ".mcp-token"), "a".repeat(64));
+      const runFile = path.join(tmpDir, "data", ".mcp-run-token");
+      const saved = { root: process.env.CLAWBOX_ROOT, file: process.env.CLAWBOX_MCP_TOKEN_FILE, token: process.env.CLAWBOX_MCP_TOKEN };
+      process.env.CLAWBOX_ROOT = tmpDir;
+      process.env.CLAWBOX_MCP_TOKEN_FILE = runFile;
+      process.env.CLAWBOX_MCP_TOKEN = "b".repeat(64);
+      try {
+        vi.resetModules();
+        const absent = await import("../../../mcp/lib/api");
+        expect(absent.apiToken()).toEqual({ token: "", source: "none" });
+        fs.writeFileSync(runFile, "c".repeat(64), { mode: 0o600 });
+        expect(absent.apiToken()).toEqual({ token: "c".repeat(64), source: "file" });
+      } finally {
+        for (const [key, value] of [["CLAWBOX_ROOT", saved.root], ["CLAWBOX_MCP_TOKEN_FILE", saved.file], ["CLAWBOX_MCP_TOKEN", saved.token]] as const) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+    });
+  });
 });

@@ -245,6 +245,9 @@ describe("gateway wire contract", () => {
     ["refused alone", { code: "INVALID_REQUEST", message: "Error: Session preparation changed; retry." }, false],
     ["refused and broadcast", { code: "UNAVAILABLE", message: "The original absent session no longer has its prepared creation source" }, true],
     ["session store not ready", { code: "UNAVAILABLE", message: "SessionMutationFactsUnavailableError: Session access facts are unavailable; retry after session storage is ready. <- Error: Session sharing acquisition is no longer current" }, false],
+    // TASK-3710: a new box's first chat, sent at once after setup.
+    ["session changed before the send", { code: "INVALID_REQUEST", message: "SessionMutationAuthorizationChangedError: session changed before chat.send; retry the request" }, false],
+    ["session changed before the send, and broadcast", { code: "INVALID_REQUEST", message: "SessionMutationAuthorizationChangedError: session changed before chat.send; retry the request" }, true],
   ])("sends the opener again when the core says the session preparation changed (%s)", async (_label, error, broadcast) => {
     history = [];
     sendRefusals = [{ error, broadcast }];

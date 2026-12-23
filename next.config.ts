@@ -375,6 +375,16 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      {
+        // The ClawBox app styles (public/fonts/app-styles/, src/lib/app-styles.ts).
+        // A webapp runs with an opaque origin, so its font loads are CORS
+        // requests with `Origin: null`: without this header the browser drops
+        // every font and the page falls back to a system face. The tree is
+        // public files only (fonts under their licences, the styles' CSS and
+        // rules), already served without a session by proxy step 2a.
+        source: "/fonts/app-styles/:path*",
+        headers: [{ key: "Access-Control-Allow-Origin", value: "*" }],
+      },
     ];
   },
 };

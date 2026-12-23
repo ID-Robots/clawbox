@@ -1,0 +1,56 @@
+/* 20 Sunset Dark — ClawBox app style, served by the box at /fonts/app-styles/20-sunset-dark/tokens.css */
+@font-face{font-family:"Bricolage Grotesque";src:url("/fonts/app-styles/bricolagegrotesque/BricolageGrotesque-opsz-wdth-wght.woff2") format("woff2");font-weight:200 800;font-style:normal;font-stretch:75% 100%;font-display:swap}
+:root{
+  /* colour */
+  --bg: #1b1115;
+  --surface: #26181e;
+  --surface-2: #341f27;
+  --text: #fbede4;
+  --muted: #c8a9a6;
+  --accent: #ffae52;
+  --coral: #ff7657;
+  --plum: #b34a7d;
+  --on-accent: #2a1307;
+  --success: #f4c26b;
+  --warning: #ff9a5c;
+  --danger: #ff6b6b;
+  --line: rgba(251,237,228,.09);
+  --sunset: linear-gradient(120deg,#ffae52,#ff7657 50%,#b34a7d);
+  /* type */
+  --font-ui: "Bricolage Grotesque", system-ui, sans-serif;
+  --t-display: 700 92px/.95 var(--font-ui);
+  --ls-display: -0.03em;
+  --t-h1: 700 52px/1 var(--font-ui);
+  --ls-h1: -0.035em;
+  --t-h2: 600 18px/1.2 var(--font-ui);
+  --ls-h2: -0.01em;
+  --t-body: 400 16px/1.45 var(--font-ui);
+  --ls-body: 0;
+  --t-small: 400 14px/1.4 var(--font-ui);
+  --ls-small: 0;
+  --t-num: 700 40px/1 var(--font-ui);
+  --ls-num: -0.03em;
+  /* space */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 40px;
+  --s-8: 56px;
+  /* radius */
+  --r-sm: 12px;
+  --r-md: 18px;
+  --r-lg: 26px;
+  --r-pill: 999px;
+  /* elevation */
+  --shadow-1: 0 1px 0 rgba(255,255,255,.04) inset;
+  --shadow-2: 0 24px 60px -24px rgba(0,0,0,.8);
+  --shadow-glow: 0 10px 30px -8px rgba(255,140,80,.55);
+  /* motion */
+  --dur-fast: 140ms;
+  --dur-base: 240ms;
+  --dur-slow: 600ms;
+  --ease: cubic-bezier(.22,.8,.3,1);
+}

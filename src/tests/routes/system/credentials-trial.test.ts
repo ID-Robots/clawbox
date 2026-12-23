@@ -7,6 +7,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installSessionFixture, type SessionFixture } from "@/tests/helpers/session";
 import fs from "fs/promises";
+import crypto from "crypto";
+import { writeFileSync } from "node:fs";
+import path from "path";
 
 vi.mock("@/lib/root-step-runner", () => ({
   ROOT_STEP_LAUNCHER: "/usr/local/libexec/clawbox/clawbox-run-root-step.sh",
@@ -18,16 +21,22 @@ vi.mock("fs/promises", () => ({
 }));
 vi.mock("@/lib/config-store", () => ({
   set: vi.fn(),
+  // The unspent phone-pairing codes are cleared through it (TASK-3703).
+  setMany: vi.fn(),
   get: vi.fn(async (key: string) => key === "password_configured"),
   DATA_DIR: "/test/data",
 }));
-vi.mock("@/lib/auth", () => ({
+vi.mock("@/lib/auth", async () => ({
   getSystemUsername: vi.fn(() => "clawbox"),
   PASSWORD_CONTROL_CHAR_RE: /[\r\n\x00-\x1f\x7f]/,
   isSafePasswordChars: (s: string) => !/[\r\n\x00-\x1f\x7f]/.test(s),
   verifyPassword: vi.fn(async () => true),
   bumpSessionGeneration: vi.fn(async () => 1),
-  getSessionSigningSecret: vi.fn(async () => "test-secret"),
+  // The fixture's own secret and the real check, so the route's read of the
+  // caller's claims (TASK-3703) verifies the fixture cookie.
+  getSessionSigningSecret: vi.fn(async () => process.env.SESSION_SECRET ?? "test-secret"),
+  getSessionGeneration: vi.fn(async () => 0),
+  readSessionClaims: (await vi.importActual<typeof import("@/lib/auth")>("@/lib/auth")).readSessionClaims,
   createSessionCookie: vi.fn(() => "reissued.cookie"),
 }));
 vi.mock("@/lib/trial", () => ({
@@ -101,5 +110,28 @@ describe("POST /setup-api/system/credentials on a trial VM", () => {
     expect(res.status).toBe(401);
     expect(verifyPassword).toHaveBeenCalledWith("guess");
     expect(startRootStep).not.toHaveBeenCalled();
+  });
+
+  // TASK-3703: a phone paired by QR code is an owner session that Revoke ends,
+  // but a password it chose would outlive the Revoke. Setting the first
+  // password with no current one stays the trial link's session's alone.
+  it("refuses a paired phone's session: 403 paired_device, nothing written", async () => {
+    const pd = "d".repeat(32);
+    writeFileSync(path.join(session.root, "data", "config.json"), JSON.stringify({
+      password_configured: true,
+      setup_complete: true,
+      session_generation: 0,
+      paired_devices: [{ id: pd, username: "clawbox", name: "", pairedAt: "", lastSeen: "" }],
+    }));
+    const payload = Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600, gen: 0, pd })).toString("base64url");
+    const sig = crypto.createHmac("sha256", process.env.SESSION_SECRET!).update(payload).digest("hex");
+
+    const res = await post(request({ password: "phone-chosen-password" }, { Cookie: `clawbox_session=${payload}.${sig}` }));
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: "paired_device" });
+    expect(startRootStep).not.toHaveBeenCalled();
+    expect(fs.writeFile).not.toHaveBeenCalled();
+    expect(set).not.toHaveBeenCalledWith("password_configured_at", expect.any(String));
   });
 });
