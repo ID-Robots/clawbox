@@ -666,6 +666,8 @@ export const es: Record<string, string> = {
   "codingAgent.openaiSignOutFailed": "No se pudo cerrar la sesión de ChatGPT.",
   "codingAgent.openaiCancel": "Cancelar",
   "codingAgent.openaiBothNote": "Las ejecuciones usan la clave de API guardada; la sesión de ChatGPT solo se usa cuando no hay ninguna clave guardada.",
+  "codingAgent.openaiViaProviders": "usa el inicio de sesión de ChatGPT de Ajustes → Proveedores",
+  "codingAgent.openaiProvidersNote": "Las ejecuciones usan el inicio de sesión de ChatGPT de Ajustes → Proveedores, así que no hace falta iniciar sesión otra vez. Cierra la sesión de ChatGPT allí para dejar de usarlo. Una clave guardada aquí, o un inicio de sesión de ChatGPT hecho aquí, tiene prioridad.",
   "codingAgent.runProvider": "pagado por {provider}",
 
   "codingAgent.effortLabel": "Esfuerzo",

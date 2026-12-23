@@ -205,9 +205,14 @@ import {
   codexHome,
   ensureCodexHome,
   getOpenAIConnection,
+  hasCodexLogin,
   noteOpenAILimit,
+  OPENAI_SHARED_SIGNIN_CONFIG_KEY,
   openAILimitedUntil,
   readOpenAIKey,
+  refreshSharedChatGPT,
+  setSharedChatGPT,
+  sharedChatGPTExpired,
   type OpenAISource,
 } from "@/lib/coding-openai";
 import { DATA_DIR_PUBLIC_SUBTREES, isInside, isProtectedFilePath, PROTECTED_HOME_DIRS } from "@/lib/file-guard";
@@ -2701,9 +2706,9 @@ export interface CodingHarnessReadiness {
   anthropicSource: AnthropicSource | null;
   /** Is the Codex CLI an `openai` run needs where install.sh puts it? */
   codexInstalled: boolean;
-  /** Has the owner's own OpenAI access — a saved key or a ChatGPT sign-in for coding runs? */
+  /** Has the owner's own OpenAI access — a saved key, a ChatGPT sign-in for coding runs, or the shared one from Settings → Providers? */
   openaiConnected: boolean;
-  /** Which of the two an `openai` run would use, or null. Never the credential. */
+  /** Which of the three an `openai` run would use, or null. Never the credential. */
   openaiSource: OpenAISource | null;
   /**
    * Whether `setpriv` is here to strip the web server's inherited network
@@ -4855,10 +4860,18 @@ async function trialClawaiFailed(): Promise<boolean> {
 
 /** Why an `openai` run cannot start, in the owner's words. */
 const OPENAI_MISSING =
-  "Your OpenAI account is not connected. Open the Coding Agent app → Settings and save an OpenAI API key, or sign in with ChatGPT there.";
+  "Your OpenAI account is not connected. Open the Coding Agent app → Settings and save an OpenAI API key, or sign in with ChatGPT there. On the OpenClaw edition, a ChatGPT sign-in in Settings → Providers counts too.";
 
 const CODEX_MISSING =
   "The Codex CLI that OpenAI runs use is not installed on this ClawBox. Run: sudo bash install.sh --step codex_cli";
+
+/**
+ * An `openai` run on the shared ChatGPT sign-in whose access token has run out.
+ * Not "sign in again": OpenClaw renews the token only when the chat uses it
+ * (sharedChatGPTExpired), and the next start copies the renewed one.
+ */
+const OPENAI_SHARED_EXPIRED =
+  "The access token of the ChatGPT sign-in from Settings → Providers ran out while the chat was not using it, and the Coding Agent cannot renew it itself. OpenClaw renews it the next time the chat answers on a ChatGPT model: send the chat one message on a ChatGPT model, then start the run again. If Settings → Providers shows that ChatGPT needs a new sign-in, sign in there instead.";
 
 /**
  * The readiness probe proper, given the config values the caller already read.
@@ -5119,6 +5132,68 @@ export async function connectAnthropicForCoding(): Promise<void> {
     });
   } catch (err) {
     console.warn("[coding-agent] could not connect Anthropic for coding runs:", err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * The owner just signed in to ChatGPT in Settings → Providers (TASK-3850):
+ * coding runs may use that sign-in — an access-token-only copy, the gateway
+ * stays its one holder (coding-openai.ts) — and OpenAI joins the connected
+ * providers. The same add as `connectAnthropicForCoding`: the default provider
+ * and the role pins never move. A Disconnect is undone by nothing but this,
+ * a new sign-in. Never throws; under the local-only AI lock it changes nothing.
+ */
+export async function connectOpenAIForCoding(): Promise<void> {
+  try {
+    if (await cloudAiLockOn()) return;
+    // OpenClaw's sign-in only: Hermes holds its ChatGPT sign-in itself. A dual
+    // box signing in for its OpenClaw while on Hermes is adopted on its first
+    // boot on OpenClaw (adoptSharedChatGPTSignIn): an earlier answer is
+    // cleared, so that boot asks again.
+    const { getActiveHarness } = await import("@/lib/harness");
+    if ((await getActiveHarness()) !== "openclaw") {
+      await configSet(OPENAI_SHARED_SIGNIN_CONFIG_KEY, undefined);
+      return;
+    }
+    await connectedProvidersLock(async () => {
+      const config = await configGetAll();
+      const stored = connectedProvidersFrom(config[CODING_AGENT_CONNECTED_PROVIDERS_CONFIG_KEY], codingProviderFrom(config[CODING_AGENT_PROVIDER_CONFIG_KEY]));
+      if (stored.includes("openai")) return;
+      await configSet(CODING_AGENT_CONNECTED_PROVIDERS_CONFIG_KEY, [...stored, "openai"]);
+    });
+    // Only once OpenAI is on the list: a failed write leaves an undecided
+    // box's adoption to the next boot instead of storing its answer.
+    await setSharedChatGPT(true);
+  } catch (err) {
+    console.warn("[coding-agent] could not connect OpenAI for coding runs:", err instanceof Error ? err.message : err);
+  }
+}
+
+/**
+ * A box signed in to ChatGPT in Settings → Providers before TASK-3850 gets
+ * what a new sign-in gives (`connectOpenAIForCoding`) with no new one — ONCE:
+ * the answer is stored either way, so a Disconnect pressed after it holds
+ * through every restart. Asked of openclaw.json (the profile's entry, never the
+ * credential store) and the provider switch, on OpenClaw only: Hermes holds its
+ * ChatGPT sign-in itself. Unreadable, it stays undecided for the next boot.
+ * Never throws.
+ */
+export async function adoptSharedChatGPTSignIn(): Promise<void> {
+  try {
+    if ((await configGet(OPENAI_SHARED_SIGNIN_CONFIG_KEY)) !== undefined) return;
+    const [{ getActiveHarness }, { readConfigStrict }, { hasChatgptOauthProfile }, { isProviderEnabled }] = await Promise.all([
+      import("@/lib/harness"),
+      import("@/lib/openclaw-config"),
+      import("@/lib/chatgpt-subscription"),
+      import("@/lib/provider-enablement"),
+    ]);
+    if ((await getActiveHarness()) !== "openclaw" || (await cloudAiLockOn())) return;
+    const signedIn = hasChatgptOauthProfile((await readConfigStrict()).auth?.profiles) && (await isProviderEnabled("openai"));
+    if (signedIn) await connectOpenAIForCoding();
+    // Unless a sign-in in Providers answered it while this one read.
+    else if ((await configGet(OPENAI_SHARED_SIGNIN_CONFIG_KEY)) === undefined) await configSet(OPENAI_SHARED_SIGNIN_CONFIG_KEY, false);
+  } catch (err) {
+    console.warn("[coding-agent] could not adopt the ChatGPT sign-in for coding runs:", err instanceof Error ? err.message : err);
   }
 }
 
@@ -15739,7 +15814,16 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
         run.error = `OpenAI turned this run away at its usage limit; it should be back at about ${formatResetClock(resetsAt)}: ${state.codexLimit}`.slice(0, MAX_ERROR_CHARS);
         if (run.sessionId) run.resumable = true;
       } else if (run.status === "failed" && state.codexAuth) {
-        run.error = `OpenAI did not accept this ClawBox's credential (${state.codexAuth}). Reconnect OpenAI in the Coding Agent app → Settings.`.slice(0, MAX_ERROR_CHARS);
+        // On the shared sign-in only the gateway may renew the token: Codex
+        // got an access token alone and does not try (coding-openai.ts). The
+        // copy may be gone by now — taken away at the spawn-time pass because
+        // the gateway's renewal failed — so no key and no own login says it.
+        // A copy still there whose token ran out during the run is not a
+        // refused sign-in: the same words as at the spawn gate.
+        const fix = !runOpenAIKey.has(run.id) && !hasCodexLogin()
+          ? sharedChatGPTExpired() ? OPENAI_SHARED_EXPIRED : "The ChatGPT sign-in from Settings → Providers was refused or has run out: sign in to ChatGPT again in Settings → Providers, or save an OpenAI API key in the Coding Agent app → Settings."
+          : "Reconnect OpenAI in the Coding Agent app → Settings.";
+        run.error = `OpenAI did not accept this ClawBox's credential (${state.codexAuth}). ${fix}`.slice(0, MAX_ERROR_CHARS);
       }
     }
     // ClawBox AI refused the run's MODEL calls because one of its rolling
@@ -19656,6 +19740,17 @@ async function assertCanSpawn(team: RunTeam | null = null, provider?: CodingProv
   // sentence: a resume or a draft's start on a cloud provider keeps the lock's
   // code (TASK-2501); a run on the box's own engine goes on (PR-E).
   await assertCodingAgentUnlocked(provider);
+  // The shared ChatGPT sign-in (TASK-3850) first takes the gateway's freshest
+  // access token, or goes when the gateway's renewal failed: a start, a resume
+  // and a draft's start never begin on a token the gateway has replaced, and a
+  // sign-in that has to be made again is refused here in words. So is a run
+  // whose shared token has expired: OpenClaw has not renewed it while idle.
+  if (provider === "openai") {
+    await refreshSharedChatGPT();
+    if (sharedChatGPTExpired() && (await getOpenAIConnection()).source === "shared") {
+      throw new CodingAgentError("not_ready", OPENAI_SHARED_EXPIRED);
+    }
+  }
   const readiness = await checkReadiness();
   // The provider THIS run will use, when the caller knows it — not the owner's
   // default. `readiness.ready` is the default provider's verdict, and

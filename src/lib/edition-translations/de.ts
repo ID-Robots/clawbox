@@ -670,6 +670,8 @@ export const de: Record<string, string> = {
   "codingAgent.openaiSignOutFailed": "Die Abmeldung von ChatGPT ist fehlgeschlagen.",
   "codingAgent.openaiCancel": "Abbrechen",
   "codingAgent.openaiBothNote": "Läufe verwenden den gespeicherten API-Schlüssel; die ChatGPT-Anmeldung wird nur genutzt, wenn kein Schlüssel gespeichert ist.",
+  "codingAgent.openaiViaProviders": "nutzt die ChatGPT-Anmeldung aus Einstellungen → Anbieter",
+  "codingAgent.openaiProvidersNote": "Läufe nutzen die ChatGPT-Anmeldung aus Einstellungen → Anbieter, eine zweite Anmeldung ist nicht nötig. Melden Sie sich dort von ChatGPT ab, um das zu beenden. Ein hier gespeicherter Schlüssel oder eine hier vorgenommene ChatGPT-Anmeldung hat Vorrang.",
   "codingAgent.runProvider": "bezahlt von {provider}",
 
   "codingAgent.effortLabel": "Aufwand",

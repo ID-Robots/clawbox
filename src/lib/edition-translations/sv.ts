@@ -667,6 +667,8 @@ export const sv: Record<string, string> = {
   "codingAgent.openaiSignOutFailed": "Det gick inte att logga ut från ChatGPT.",
   "codingAgent.openaiCancel": "Avbryt",
   "codingAgent.openaiBothNote": "Körningar använder den sparade API-nyckeln; ChatGPT-inloggningen används bara när ingen nyckel är sparad.",
+  "codingAgent.openaiViaProviders": "använder ChatGPT-inloggningen från Inställningar → Leverantörer",
+  "codingAgent.openaiProvidersNote": "Körningar använder ChatGPT-inloggningen från Inställningar → Leverantörer, så ingen andra inloggning behövs. Logga ut från ChatGPT där för att sluta. En nyckel som sparats här, eller en ChatGPT-inloggning som gjorts här, går först.",
   "codingAgent.runProvider": "betalas av {provider}",
 
   "codingAgent.effortLabel": "Möda",
