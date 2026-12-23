@@ -180,7 +180,7 @@ export function sessionCount(browser?: BrowserKind): number {
 /** The browser process a run owns. The route adds what it needs to drive it. */
 export interface RunBrowser {
   kind: BrowserKind;
-  /** Pages open in it right now, whoever opened them. */
+  /** The run's own pages open in it right now; a tab a site opened by itself is not one. */
   pageCount(): number;
   /** Close the process and remove its profile folder. Safe to call twice. */
   close(): Promise<void>;
@@ -265,7 +265,7 @@ export async function closeRunBrowser(runId: string): Promise<void> {
   await browser.close().catch(() => {});
 }
 
-/** Close the run's browser once no page is left in it. */
+/** Close the run's browser once none of the run's pages is left in it. */
 export async function closeRunBrowserIfIdle(runId: string): Promise<void> {
   const browser = runBrowsers.get(runId);
   if (browser && browser.pageCount() === 0) await closeRunBrowser(runId);

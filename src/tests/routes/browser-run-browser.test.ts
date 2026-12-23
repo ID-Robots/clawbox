@@ -26,12 +26,18 @@ const mocks = vi.hoisted(() => {
   });
   /** One launched browser: its pages, and whether it was closed. */
   const makeContext = (profileDir: string) => {
-    const pages = [makePage()];
+    /** A page that reports itself closed once it was closed, as a real one does. */
+    const openPage = () => {
+      const page = makePage();
+      page.close.mockImplementation(async () => { page.isClosed.mockReturnValue(true); return undefined; });
+      return page;
+    };
+    const pages = [openPage()];
     const context = {
       profileDir,
       pages: vi.fn(() => pages.filter((p) => !p.isClosed())),
       newPage: vi.fn(async () => {
-        const page = makePage();
+        const page = openPage();
         pages.push(page);
         return page;
       }),
@@ -194,20 +200,43 @@ describe("a run's own browser", () => {
     const res = await call({ action: "launch", codingRunId: RUN, url: "http://169.254.169.254/" });
     expect(res.status).toBe(400);
     const [ctx] = mocks.launched;
-    ctx.pages().forEach((p) => p.isClosed.mockReturnValue(true));
-    await sessions.closeRunBrowserIfIdle(RUN);
     expect(ctx.close).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(ctx.profileDir)).toBe(false);
+  });
+
+  it("closes a browser whose only launch failed after it was up", async () => {
+    mocks.launchPersistentContext.mockImplementationOnce(async (profileDir: string, options: Record<string, unknown>) => {
+      const context = Object.assign(mocks.makeContext(profileDir), { options });
+      context.pages()[0].route.mockRejectedValue(new Error("page crashed"));
+      mocks.launched.push(context);
+      return context;
+    });
+    const res = await call({ action: "launch", codingRunId: RUN });
+    expect(res.status).toBe(500);
+    expect(mocks.launched[0].close).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the browser with the run's last session although a site's own tab is still open", async () => {
+    const res = await call({ action: "launch", codingRunId: RUN });
+    const [ctx] = mocks.launched;
+    await ctx.newPage(); // a target="_blank" link: a page no session knows
+    await call({ action: "close", sessionId: res.body.sessionId, codingRunId: RUN });
+    expect(ctx.pages()).toHaveLength(1);
+    expect(ctx.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the browser when its last session idles out", async () => {
+    await call({ action: "launch", codingRunId: RUN });
+    sessions.sweepIdle(Date.now() + sessions.SESSION_TIMEOUT_MS + 1000);
+    await vi.waitFor(() => expect(mocks.launched[0].close).toHaveBeenCalledTimes(1));
   });
 
   it("closes the browser with the run's last session, not before", async () => {
     const one = await call({ action: "launch", codingRunId: RUN });
     const two = await call({ action: "launch", codingRunId: RUN });
     const [ctx] = mocks.launched;
-    const pages = [...ctx.pages()];
     await call({ action: "close", sessionId: one.body.sessionId, codingRunId: RUN });
     expect(ctx.close).not.toHaveBeenCalled();
-    pages[0].isClosed.mockReturnValue(true);
-    pages[1].isClosed.mockReturnValue(true);
     await call({ action: "close", sessionId: two.body.sessionId, codingRunId: RUN });
     expect(ctx.close).toHaveBeenCalledTimes(1);
   });

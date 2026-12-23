@@ -614,17 +614,21 @@ async function startRunBrowser(runId: string): Promise<RunBrowserHandle> {
   }
   // The blank page the browser opens with is the run's first page.
   let spare: import("playwright").Page | undefined = context.pages()[0];
+  // Only the pages handed out count, not a tab the site opened itself: no session
+  // drives or closes that one, so it must not keep the browser and its slot.
+  const handedOut = new Set<import("playwright").Page>();
   // Pages being opened count as open, so a page closing beside them cannot make the browser look idle.
   let opening = 0;
   const handle: RunBrowserHandle = {
     kind: visible ? "desktop" : "headless",
     context,
-    pageCount: () => context.pages().length + opening,
+    pageCount: () => [...handedOut].filter((page) => !page.isClosed()).length + opening,
     newPage: async () => {
       opening += 1;
       try {
         const page = spare && !spare.isClosed() ? spare : await context.newPage();
         spare = undefined;
+        handedOut.add(page);
         return page;
       } finally {
         opening -= 1;
