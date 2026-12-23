@@ -812,6 +812,8 @@ async function answerQueuedDraft(id: string, choice: ApprovalChoice, signal?: Ab
       case "sent":
         return { ok: true, already: false };
       case "gone":
+        // An earlier send lost its answer: not "answered", its ending is unknown.
+        if (getOutcome(entry.id)?.kind === "unconfirmed") return refused(409, "earlier_send_lost", `Nothing was sent now. ${staleTapAnswer(entry.id)}`);
         return { ok: true, already: true };
       case "changed":
         return refused(409, "changed", "That draft changed after it was shown, so it was not sent.");
@@ -893,7 +895,13 @@ async function answerDraftCard(id: string, choice: ApprovalChoice, identity: Ses
   // 404 is the mailbox saying the draft is not there: sent or deleted already.
   if (card.status === 404) return { ok: true, already: true };
   if (card.status !== 200) return refusedBy(card);
-  // Sent, being sent, lost in sending, kept or sent back for changes: answered.
+  // Lost in sending, and nobody has asked again since: whether it went out is
+  // unknown, so an approve is told that, not "answered". No card was made, so
+  // the draft is not listed here again.
+  if (choice === "approve" && card.body.state === "uncertain") {
+    return refused(409, "earlier_send_lost", `Nothing was sent now. ${EARLIER_SEND_LOST_NOTE} To send it after that, use Review again on its card in the chat.`);
+  }
+  // Sent, being sent, lost in sending (a reject), kept or sent back for changes: answered.
   if (card.body.state !== "open" || typeof card.body.token !== "string") return { ok: true, already: true };
   // A click on a row older than its approval sends nothing, as on the card
   // itself: the card made above lists the draft again, to be read first.

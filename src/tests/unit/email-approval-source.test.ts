@@ -511,6 +511,9 @@ describe("email-send: the SMTP approval queue", () => {
 
     expect(await source.answerEmailApproval("email-send", row.id, "approve", OWNER)).toMatchObject({ code: "send_unconfirmed" });
     expect(outcomes.getOutcome(draft.id)).toMatchObject({ kind: "unconfirmed", subject: "Hello", body: "The words the owner approved." });
+    // Pressed again, from a tab that still shows the row: its ending is unknown, so not "answered".
+    expect(await source.answerEmailApproval("email-send", row.id, "approve", OWNER)).toMatchObject({ ok: false, status: 409, code: "earlier_send_lost", error: expect.stringContaining("check your Sent folder") });
+    expect(mockSend).toHaveBeenCalledTimes(1);
     expect(pending.getPending(draft.id)).toBeNull();
     // Only an unconfirmed receipt keeps one.
     outcomes.recordOutcome(draft, "failed", { body: draft.body });
@@ -805,6 +808,19 @@ describe("email-draft: mailbox drafts with an undecided card", () => {
     expect(again).toMatchObject({ detailOpen: true });
     expect(await source.answerEmailApproval("email-draft", again.id, "approve", OWNER)).toEqual({ ok: true, already: false });
     expect(backend.sends).toHaveLength(2);
+  });
+
+  it("says an earlier send was lost, not that the draft was answered, while nobody has asked again", async () => {
+    const minted = await cards.mintCard(OWNER, DRAFT_ID);
+    const [row] = await source.listEmailApprovals(OWNER);
+    backend.loseAnswer = true;
+    await cards.decideCard(OWNER, minted.body.token, "send");
+
+    const answer = await source.answerEmailApproval("email-draft", row.id, "approve", OWNER);
+    expect(answer).toMatchObject({ ok: false, status: 409, code: "earlier_send_lost", error: expect.stringContaining("Check your Sent folder") });
+    expect(answer).not.toMatchObject({ error: expect.stringContaining("listed here again") });
+    expect(backend.sends).toHaveLength(1);
+    expect(await source.listEmailApprovals(OWNER)).toEqual([]);
   });
 
   it("sends nothing from a second card's row when the send was lost from the first one, and still lets it be rejected", async () => {
