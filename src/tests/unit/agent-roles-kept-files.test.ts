@@ -771,6 +771,10 @@ it("Hermes: a work file beside Hermes' own in any of its folders is kept or name
   );
   own.push("pending/invoices/20261223.json", "pending/receipts/20250101.json", "pending/memory/20250101.json", "cache/spillover/invoices1.txt", "cache/spillover/call_invoices1.txt", "state/gateway.loop-tick.reports/2026.csv");
   own.push("pending_messages/budget.json", "logs/request_dump_notes.json", "cache/default-plugins-budget.xlsx", "cache/video/intro.mp4", "cache/scratch/hermes-plan.md", "cron/.notes.md", "desktop/interrupted_turns.notes.md");
+  own.push(
+    "cache/pet-gen/cat/reference-prices.csv", "cache/scratch/hermes-results/invoices.csv", "cache/scratch/hermes_results/invoices.csv", "cache/scratch/hermes_rpc/plan.md", "cache/scratch/hermes-ssh/hosts.csv",
+    "kanban/kanban.db-budget", "cron/executions.db-notes", "state.db-budget.csv", "projects.db.csv", "config.yaml-notes.md",
+  );
   named.push("chrome-debug/orders.txt", "browser-profile/chrome/Default/orders.pdf");
   [...named, ...own].forEach((rel) => write(rel, "date,net\n"));
   await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesToConfirmError", files: [...named].sort() });
@@ -791,6 +795,7 @@ it("Hermes: nothing among its sign-ins, sessions and browser profiles is ever co
     "bot-desktop/xdg/plan.md", "bot-desktop/xdg/.local-share/Trash/files/plan.xml", "sessions/q4-invoices.json", "sessions/notes.jsonl", "sessions/saved/hermes_conversation_plan.json", "mcp-tokens/invoices.json", "pairing/invoices.json",
     "platforms/pairing/invoices-pending.json", "a2a_conversations/plan.jsonl", "weixin/accounts/plan.json", "google_chat_user_tokens/plan.json", "whatsapp/session/session-plan.json", "state-snapshots/20261223-101500-x/invoices.csv", "backend_migration/legacy-plan.md",
   );
+  files.push("chrome-debug/Default/Finance/2026/ledger.dat", "browser-profile/chrome/Default/Finance/2026/manifest.json", "proxy/mappings.json.rotated-20261223/invoices.csv");
   files.push("webapp/billing.csv", "webapp/index.html", "browser-profile/chrome/Default/Quarterly Report", "chrome-debug/Default/Finance/2026/Invoices", "chrome-debug/Default/Cache/Invoices");
   files.forEach((rel) => write(rel, "A plan.\n"));
   // An order with a key a sign-in has too, and a workbook with no ending.
@@ -829,7 +834,7 @@ it("Hermes: a role that chatted, ran a job, used the browser and made a picture 
     "state.db-wal", "state/gateway.heartbeat", "state/gateway.lifecycle.json", "state-snapshots/20261223-131218-x/manifest.json", "state-snapshots/20261223-131218-x/cron/jobs.json",
     // A browser's own profile, as it lays it out.
     ...["Local State", "Last Version", "Variations", "DevToolsActivePort", "chrome_shutdown_ms.txt", "component_crx_cache/metadata.json", "Default/Cookies", "Default/Preferences", "Default/README",
-      "Default/heavy_ad_intervention_opt_out.db", "Dictionaries/en-US-10-2.bdic", "optimization_guide_model_store/24/E6DC/7FDA/vocab_en-us.txt", "extensions_crx_cache/metadata.json", "WasmTtsEngine/20261221.1/offscreen.html", "Subresource Filter/Unindexed Rules/9.74.0/LICENSE.txt", "NewComponent/7/manifest.json",
+      "Default/heavy_ad_intervention_opt_out.db", "Dictionaries/en-US-10-2.bdic", "optimization_guide_model_store/24/E6DC/7FDA/vocab_en-us.txt", "extensions_crx_cache/metadata.json", "WasmTtsEngine/20261221.1/offscreen.html", "Subresource Filter/Unindexed Rules/9.74.0/LICENSE.txt", "Crash Reports/settings.dat",
       "Default/Service Worker/CacheStorage/379f1cbab5b08b6fc9e08681e42d8be311441c88/index.txt", "Default/Local Storage/leveldb/000003.log", "Default/chrome_cart_db/LOG.old", "Default/Accounts Data/000005.ldb", "ZxcvbnData/3/passwords.txt",
       "Default/Extensions/nmmhkkegccagdldgiimedpiccmgmieda/1.0.0.6_0/_locales/bg/messages.json", "Default/Extensions/nmmhkkegccagdldgiimedpiccmgmieda/1.0.0.6_0/README.md",
       // And after months of use.
@@ -838,7 +843,12 @@ it("Hermes: a role that chatted, ran a job, used the browser and made a picture 
       "Crash Reports/completed/0a1b2c3d-3466-41d9-930f-0123456789ab.meta", "Default/CdmStorage.db", "Default/Search Logos/dark_logo", "Default/engine_allowlist.bf", "Default/feedv2/streamdb/LOG.old",
       "Default/AccountBookmarks", "Default/BrowsingTopicsState", "Default/DownloadMetadata.bak", "Profile 1/EncryptedBookmarks2.bak"].map((f) => `bot-desktop/browser-profile/${f}`),
   ];
+  left.push(
+    "state.db.pre-update-emergency-20261223-101500.bak", "state.db.corrupt-1798031479", "config.yaml.good.20261223-151044", "auth.json.corrupt", "kanban/kanban.db.corrupt.0123456789abcdef.bak", "cache/pet-gen/0a1b2c3d4e5f/reference.png",
+    "cache/scratch/hermes-results/toolu_01AbCdEfGhIjKlMnOpQrStUv.txt", "cache/scratch/hermes_rpc/req_000001", "cache/scratch/hermes_rpc/res_000001.tmp", "cache/scratch/hermes-ssh/0123456789abcdef.sock", "proxy/mappings.json.rotated-20261223T101500",
+  );
   left.forEach((rel) => write(rel, "api_key: placeholder-value\n"));
+  write("bot-desktop/browser-profile/NewComponent/7/manifest.json", '{"manifest_version": 2, "name": "api_key: placeholder-value"}');
   const work = ["cache/generated/images/image_20261223_151216_bf6e10ee.png", "cron/output/1e4997bbfba1/2026-12-23_15-12-14.md", "memories/MEMORY.md"];
   work.forEach((rel) => write(rel, "The owner likes tea.\n"));
   expect(await uninstall()).toBe(`Documents/Agent roles/${NAME()}`);

@@ -229,9 +229,8 @@ const HERMES_STATE = new Set([
   "log_hash_salt",
 ]);
 const HERMES_STATE_RES = [
-  // Its databases with their sidecars, the copies it leaves of its stores, its caches, its locks.
-  /^(state|shared-state|hermes_state|response_store|runs_idempotency|kanban|projects|verification_evidence)\.db/,
-  /^(auth\.json|config\.yaml)/,
+  // Its databases, sign-ins and settings with their sidecars and the copies it leaves of them, its caches, its locks.
+  /^((state|shared-state|hermes_state|response_store|runs_idempotency|kanban|projects|verification_evidence)\.db|auth\.json|config\.yaml)([-.](journal|wal|shm|corrupt|malformed|notadb|zeroed|replaced|retired|pre-update-emergency|quarantine|fts_rebuild|repair|good|bak|backup)([-._].*)?)?$/,
   /^google_(token|client_secret|oauth|oauth_pending|chat_\w+)\.json/,
   /^gateway[._-].*\.(json|pid|log|sock|lock)$/,
   /^telegram_flood_cooldown_.*\.json$/,
@@ -271,9 +270,9 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
   // hermes_cli/active_sessions.py, speech/wake_word/listener.py, bots/live_delivery.py, providers/plugin_reload.py.
   runtime: [/^((active_sessions|photon-sidecar)\.json|(active_sessions|wake-word)\.lock|bot_live_delivery\/[0-9a-f]{32,64}\.json|provider-plugins\/(owned|unswept)-[^/]+\/.+)$/],
   // gateway/restart_loop_guard.py, dead_targets.py, plugins/platforms/discord.
-  gateway: [/^(dead_targets|restart_loop|lifecycle_notice_loop|discord_command_sync_state)\.json$|^discord_message_recovery\.db(-\w+)?$/],
+  gateway: [/^(dead_targets|restart_loop|lifecycle_notice_loop|discord_command_sync_state)\.json$|^discord_message_recovery\.db(-(journal|wal|shm))?$/],
   // cron/: jobs.py, executions.py, delivery_queue.py, notepad.py, suggestions.py, scheduler.py, …; what a job wrote (`output/`) stays.
-  cron: [/^((jobs|suggestions)\.json|ticker_(heartbeat|last_success|last_error)|catch_up_occurrences|(executions|deliveries|notepad)\.db(-\w+)?|(usage_audit|inflight_forced_releases)\.jsonl|\.[a-z]+_\w{8}(\.tmp)?|(admissions|bot_chat_pending)\/[0-9a-f]{64}\.json|cancels\/[0-9a-f]{32}\.cancel|external-workers\/[0-9a-f]{32}\.(json|ready|stderr))$/],
+  cron: [/^((jobs|suggestions)\.json|ticker_(heartbeat|last_success|last_error)|catch_up_occurrences|(executions|deliveries|notepad)\.db(-(journal|wal|shm))?|(usage_audit|inflight_forced_releases)\.jsonl|\.[a-z]+_\w{8}(\.tmp)?|(admissions|bot_chat_pending)\/[0-9a-f]{64}\.json|cancels\/[0-9a-f]{32}\.cancel|external-workers\/[0-9a-f]{32}\.(json|ready|stderr))$/],
   // tui_gateway/turn_marker.py: the turns its dashboard has open, written by every chat.
   desktop: [/^(interrupted_turns\.json|\.interrupted_turns_\w{8}\.tmp)$/],
   // approval/write_approval.py; gateway/shutdown_flush.py; tui_gateway/methods_complete.py and hermes_cli/debug.py.
@@ -294,7 +293,7 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
   // agent/checkpoints/manager.py: a bare git repository with its indexes and ledgers.
   checkpoints: [/^(\.last_prune|(store|legacy-[^/]+\/[0-9a-f]+)\/(HEAD|FETCH_HEAD|ORIG_HEAD|HERMES_WORKDIR|config|description|index|packed-refs|shallow|gc\.log|hooks\/[\w-]+\.sample|info\/(exclude|refs|attributes)|objects\/([0-9a-f]{2}\/([0-9a-f]{38}|[0-9a-f]{62}|tmp_obj_\w+)|info\/(packs|commit-graph)|pack\/(pack|tmp|multi-pack-index)[\w.-]*)|(logs\/)?(HEAD|refs\/(hermes\/[0-9a-f]{16}|heads\/(main|master)))|(indexes|ledgers|projects)\/[0-9a-f]{16}(\.json)?))$/],
   // hermes_cli/kanban_db.py: its boards, not the workspaces and attachments of their tasks.
-  kanban: [/^(current|board-exports\/[\w-]+-\d{8}-\d{6}\.tar\.gz|(boards\/[^/]+\/)?(board\.json|kanban\.db(-\w+)?|logs\/t_[0-9a-f]{8}\.log(\.\d+)?))$/],
+  kanban: [/^(current|board-exports\/[\w-]+-\d{8}-\d{6}\.tar\.gz|(boards\/[^/]+\/)?(board\.json|kanban\.db(\.corrupt\.[0-9a-f]{16}\.bak)?(-(journal|wal|shm))?|logs\/t_[0-9a-f]{8}\.log(\.\d+)?))$/],
   bot_relay: [/^(roster\.json|(outbox|claimed|replies)\/[0-9a-f]{32}\.json|locks\/[\w.-]+\.lock)$/],
   // Programs it fetched, its Windows start scripts and its installer.
   bin: [/^(uvx?|lightpanda)(\.exe)?$/],
@@ -307,8 +306,8 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
   // node_modules' own; the packages in it are {@link nodePackage}s.
   node_modules: [NODE_MODULES_OWN_RE],
   // plugins/plugin_storage.py and its one user; hermes_cli/observability/shared_metrics_*.py.
-  "plugin-data": [/^[^/]+\/(data|state)\.(db(-\w+)?|json)$|^hermes-achievements\/scan_(snapshot|checkpoint)\.json$/],
-  telemetry: [/^shared_metrics\/(metrics\.sqlite3(-\w+)?|(process|provider_setup)_markers\/[\w-]+-\d+(-\d+)?\.json[\w.-]*|(pending|recorded)_(installs|updates)\/[\w-]*[0-9a-f]{12}(\.json[\w.-]*)?)$/],
+  "plugin-data": [/^[^/]+\/(data|state)\.(db(-(journal|wal|shm))?|json)$|^hermes-achievements\/scan_(snapshot|checkpoint)\.json$/],
+  telemetry: [/^shared_metrics\/(metrics\.sqlite3(-(journal|wal|shm))?|(process|provider_setup)_markers\/[\w-]+-\d+(-\d+)?\.json[\w.-]*|(pending|recorded)_(installs|updates)\/[\w-]*[0-9a-f]{12}(\.json[\w.-]*)?)$/],
   // terminal_backends/docker.py: a sandbox's home, dot entries as in `home`; its workspace is the role's.
   sandboxes: [/^[^/]+\/[^/]+\/home\/\./],
   // The home its commands run in, when there is one: dot entries are the tools' own settings and sign-ins.
@@ -326,24 +325,24 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
     /^(vision\/(temp_image|inline|converted|computer_use)_[0-9a-f-]{32,36}\.\w+|video\/(temp|terminal)_video_[0-9a-f-]{36}(\.\w+)?|audio\/(audio_[0-9a-f]{12}|tts_\d{8}_\d{6}(_\d+)?)\.\w+|documents\/doc_[0-9a-f]{12}_[^/]+|web\/(extract-index\.json|[\w.-]+-([0-9a-f]{10}|[0-9a-f]{16}\.cache)\.md)|exec\/stdout-[0-9a-f]{12}\.txt|computer_use\/elements_[0-9a-f]{32}\.json)$/,
     /^(delegation\/(subagent-summary-\d+-\d{8}_\d{6}_\d+\.txt|live\/[^/]+\/task-\d+\.log)|terminal-output\/out-\d+-\d+-[0-9a-f]+\.log|blocked-scripts\/blocked-\d+-[0-9a-f]{8}\.sh|pruned\/.+_\d{8}T\d{6}Z_.+\.(txt|json))$/,
     // tools/results.py: a result it put aside, by the id of the tool call. Its own stand-ins, and the ids the models' servers give; one it had to change ends in a hash.
-    /^spillover\/(tool_result|budget_\d+|call(_\d+)*|call_(?=[a-z]*\d)[a-z0-9]{8}|call_([0-9a-f]{12,}|[\w-]{20,})|(toolu|tooluse|fc)_[\w-]{16,}|chatcmpl-tool-[0-9a-f]+|function-call-\d+|(?=[a-zA-Z]*\d)[A-Za-z0-9]{32}|(?=\w*\d)(?=\w*[a-z])(?=\w*[A-Z])(?!\w*[a-z]{4})[A-Za-z0-9]{9}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[\w.-]+_[0-9a-f]{12})(_part\d+)?\.txt$/,
+    /^(spillover|(scratch|terminal)\/hermes-results)\/(tool_result|budget_\d+|call(_\d+)*|call_(?=[a-z]*\d)[a-z0-9]{8}|call_([0-9a-f]{12,}|[\w-]{20,})|(toolu|tooluse|fc)_[\w-]{16,}|chatcmpl-tool-[0-9a-f]+|function-call-\d+|(?=[a-zA-Z]*\d)[A-Za-z0-9]{32}|(?=\w*\d)(?=\w*[a-z])(?=\w*[A-Z])(?!\w*[a-z]{4})[A-Za-z0-9]{9}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[\w.-]+_[0-9a-f]{12})(_part\d+)?\.txt$/,
     // What a program downloads, by its own layout: the tools' modules, pm/packages.py, pm/paths.py.
-    /^(browser\/chromium-records\/(\.holders\.lock|[0-9a-f]{16}-\d+[\w.-]*)|browser-use\/lightpanda\/(http-cache\/.+|[\w-]+\.(json|log))|pet-gen\/[\w-]+\/(draft-\d+|reference[\w-]*)\.\w+|connectors\/[0-9a-f]{16}\/[0-9a-f]{16}\/[\w-]+\.json|project_skill_scans\/[0-9a-f]{16,64}-[\w.-]+\.json|mcp-npx\/[0-9a-f]{16}\/package(-lock)?\.json|plugin_host\/model-providers\/[\w.-]+-[0-9a-f]{12}\.json)$/,
+    /^(browser\/chromium-records\/(\.holders\.lock|[0-9a-f]{16}-\d+[\w.-]*)|browser-use\/lightpanda\/(http-cache\/.+|[\w-]+\.(json|log))|pet-gen\/[0-9a-f]{12}\/(draft-\d+|reference)\.(png|jpe?g|webp|gif)|connectors\/[0-9a-f]{16}\/[0-9a-f]{16}\/[\w-]+\.json|project_skill_scans\/[0-9a-f]{16,64}-[\w.-]+\.json|mcp-npx\/[0-9a-f]{16}\/package(-lock)?\.json|plugin_host\/model-providers\/[\w.-]+-[0-9a-f]{12}\.json)$/,
     /^(piper-voices\/[\w-]+\.onnx(\.json)?|whisper\.cpp\/ggml-[\w.-]+\.bin[\w.-]*|wakewords\/sherpa-onnx-kws-[^/]+(\/.+)?|partials\/[0-9a-f]{32,64}[\w.-]*|uv\/(archive-v\d+\/[\w-]{18,24}\/.+|(wheels|simple|sdists|builds|git|interpreter|environments|binaries|flat-index)-v\d+\/.+|CACHEDIR\.TAG|\.gitignore|\.lock)|pnpm\/(store|cache|state)\/(v\d+|dlx|metadata[\w.-]*|pnpm-state\.json)(\/.+)?)$/,
     // The TMPDIR of its commands (hermes_constants.py `get_scratch_dir`, terminal_backends/local.py): its own temporary files, and folders and files with a name a program was given by chance.
-    /^(scratch|terminal)\/(\.last_prune|shot\.png|hermes-(snap|cwd)-[0-9a-f]{12}\.(sh|txt)|hermes_bg_proc_[0-9a-f]+\.(log|exit)|hermes(-relay)?-dm-[\w-]+\.txt|hermes-bu-owntab-[\w-]+|hermes_voice\/(tts|tts_reply|recording|ack)_[0-9a-f_]+\.\w+|hermes_(rpc|results)\/.+|hermes-(ssh|results)\/.+|uv-[0-9a-f]{16}\.lock|node-compile-cache\/.+|tmp(?=[a-z]*[0-9_])[a-z0-9_]{8}([./].*)?|tmp\.(?=[A-Za-z]*\d)\w{10}(\/.+)?|npm-\d+-[0-9a-f]+(\/.+)?|go-build\d+\/.+|\.(org\.chromium|com\.google)\..+)$/,
+    /^(scratch|terminal)\/(\.last_prune|shot\.png|hermes-(snap|cwd)-[0-9a-f]{12}\.(sh|txt)|hermes_bg_proc_[0-9a-f]+\.(log|exit)|hermes(-relay)?-dm-[\w-]+\.txt|hermes-bu-owntab-[\w-]+|hermes_voice\/(tts|tts_reply|recording|ack)_[0-9a-f_]+\.\w+|hermes_rpc\/(req|res)_\d+(\.tmp)?|uv-[0-9a-f]{16}\.lock|node-compile-cache\/.+|tmp(?=[a-z]*[0-9_])[a-z0-9_]{8}([./].*)?|tmp\.(?=[A-Za-z]*\d)\w{10}(\/.+)?|npm-\d+-[0-9a-f]+(\/.+)?|go-build\d+\/.+|\.(org\.chromium|com\.google)\..+)$/,
     /^(scratch|terminal)\/(hermes[-_](kernel|save|prompt|shrink|sudo|kws|dist_[a-z]+|buzz-media|caf|checkpoint|cmd-stt-[\w-]+|completion|custody|iron-signature|local-stt|npm-cache|plugin-[a-z]+|profile-export|proxy-ca|pty-active|reply|room-input|silk|skills-safe|ssh-bulk|stt(-split|-trim)?|syntax-check|sync-push|tg-(cover|flood)|validate)|pdf_attach|voice_transcode|vc_listen|relay_media|skill_batch|pip-[a-z-]+|matplotlib)[-_.](?=[A-Za-z]*[0-9_])\w{8,10}([./].*)?$/,
   ],
   // Sign-ins, sessions and conversations, in the folders of {@link SIGN_IN_FOLDERS}: hermes_cli/home_data_layout.py `CREDENTIAL_STORE_DIRS`.
   auth: [/^google_oauth\.json$/],
   sessions: [new RegExp(`^(sessions\\.json|(session_)?${SID}\\.jsonl?|request_dump_.+_\\d{8}_\\d{6}_\\d+\\.json|saved\\/hermes_conversation_\\d{8}_\\d{6}\\.json)$`)],
   a2a_conversations: [/^[\w-]+\.jsonl$/],
-  "state-snapshots": [/^\.?\d{8}-\d{6}[^/]*\/(manifest\.json|config\.yaml|\.env|((state|projects|response_store|memory_store|verification_evidence|kanban)|cron\/executions|gateway\/discord_message_recovery)\.db(-\w+)?|(auth|cron\/jobs|gateway_state|channel_directory|channel_aliases|processes|feishu_comment_pairing)\.json|(platforms\/)?pairing\/[\w-]+\.json)$/],
+  "state-snapshots": [/^\.?\d{8}-\d{6}[^/]*\/(manifest\.json|config\.yaml|\.env|((state|projects|response_store|memory_store|verification_evidence|kanban)|cron\/executions|gateway\/discord_message_recovery)\.db(-(journal|wal|shm))?|(auth|cron\/jobs|gateway_state|channel_directory|channel_aliases|processes|feishu_comment_pairing)\.json|(platforms\/)?pairing\/[\w-]+\.json)$/],
   "mcp-tokens": [/^[^/]+\.(json|cimd-off)$/],
   vault: [/^vault\.(json\.enc|key|keyref)$/],
   // gateway/pairing.py; plugins/platforms/matrix, whatsapp (its bridge's session store) and whatsapp_cloud.
   pairing: [/^([\w-]+-(pending|approved)|_rate_limits|_declined)\.json$/],
-  matrix: [/^store\/(crypto\.db(-\w+)?|crypto_store\.pickle|sync_token\.json)$/],
+  matrix: [/^store\/(crypto\.db(-(journal|wal|shm))?|crypto_store\.pickle|sync_token\.json)$/],
   whatsapp: [
     /^(bridge_port|bridge\.log(\.1)?)$/,
     /^session\/((creds|pre-key-\d+|(session|sender-key(-memory)?|lid-mapping|device-list|identity-key|tctoken)-\d[\w.@:+-]*|app-state-sync-(key|version)-[\w.=+-]+)\.json|bridge\.env-fingerprint|\.bridge-token)$/,
@@ -351,7 +350,7 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
   whatsapp_cloud: [/^media\/\d+\.\w+$/],
   weixin: [/^accounts\/[^/]+\.json$/],
   // agent/proxy_sources/iron_proxy.py, hermes_cli/proxy_cli.py; hermes_cli/gateway_migrate_backends_*.py; hermes_cli/windows_ssh_runtime.py; plugins/platforms/google_chat/oauth.py.
-  proxy: [/^(proxy\.yaml|mappings\.json(\.rotated-.+)?|(iron-proxy|audit)\.log|ca\.(crt|key))$/],
+  proxy: [/^(proxy\.yaml|mappings\.json(\.rotated-\d{8}T\d{6})?|(iron-proxy|audit)\.log|ca\.(crt|key))$/],
   backend_migration: [/^((config\.yaml|env)\.bak|launcher-(argv|env)\.json|detach(-ack-[\w-]+|ed-refused)\.json|run\.lock|legacy-[\w@.-]+\.service|[\w@.-]+\.\d+\.migrate)$/],
   "desktop-ssh": [/^[0-9a-f]{32}\/([0-9a-f]{16}\.(token|log)|backend\.lock\.json)$/],
   google_chat_user_tokens: [/^[^/]+\.json$/],
@@ -412,20 +411,22 @@ const CHROME_FILES = [
   new RegExp(`^(Storage\\/([^/]+\\/)*)?${CHROME_NAMES}$`),
   /^((declarative_performance_observer|first_party_sets|heavy_ad_intervention_opt_out)\.db(-(journal|wal|shm))?|[\w-]+\.pma|[0-9a-f-]{36}\.tmp|passkey_enclave_state|trusted_vault\.pb|chrome_shutdown_ms\.txt|Custom Dictionary\.txt(\.backup)?|Google Profile Picture\.png)$/,
   // Its stores: numbered or coded files with no ending, or with one of its own.
-  new RegExp(String.raw`^${CHROME_STORE}(CURRENT|LOCK|LOG|MANIFEST-\d+|data_\d+|f_[0-9a-f]{6}|\d+|[0-9a-f]{8,}(_[0-9a-z]+)?|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|(Session|Tabs)_\d+|(the-real-|temp-)?index|([a-z]+_)*db(-(journal|wal|shm))?|latest-component-updated-widevine-cdm|\d{6}\.(log|ldb)|LOG\.old|(cache|Databases|declarative_performance_observer)\.db(-(journal|wal|shm))?|[^/]+\.(pb|binarypb|tflite|bdic|hyb|journal|baj|baf|dmp|dat|pma|tmp)|[A-Z]\w+\.(bin|store(\.\w+)?))$`),
+  new RegExp(String.raw`^${CHROME_STORE}(CURRENT|LOCK|LOG|MANIFEST-\d+|data_\d+|f_[0-9a-f]{6}|\d+|[0-9a-f]{8,}(_[0-9a-z]+)?|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|(Session|Tabs)_\d+|(the-real-|temp-)?index|([a-z]+_)*db(-(journal|wal|shm))?|latest-component-updated-widevine-cdm|\d{6}\.(log|ldb)|LOG\.old|(cache|Databases|declarative_performance_observer)\.db(-(journal|wal|shm))?|[^/]+\.(pb|binarypb|tflite|bdic|hyb|journal|baj|baf|dmp|pma|tmp)|[A-Z]\w+\.(bin|store(\.\w+)?))$`),
   /^([a-z]+_crx_cache\/metadata\.json|optimization_guide_model_store\/\d+\/[0-9A-F]+\/[0-9A-F]+\/.+|([^/]+\/)*CacheStorage\/([0-9a-f]{40}\/)?index\.txt|NativeMessagingHosts\/\w+(\.\w+){2,}\.json|Avatars\/avatar_\w+\.png|Web Applications\/([^/]+\/)*Icons[^/]*\/[^/]+\.png)$/,
   // The components it downloads, by version, and its extensions: programs, with files of any kind.
   /^((ActorSafetyLists|AmountExtractionHeuristicRegexes|AutofillStates|CaptchaProviders|CertificateRevocation|CookieReadinessList|Crowd Deny|FileTypePolicies|FirstPartySetsPreloaded|hyphen-data|IwaKeyDistribution|MaskedDomainListPreloaded|MEIPreload|OnDeviceHeadSuggestModel|OpenCookieDatabase|OptGuide\w+|OptGuidePredictionModels\/\w+|OptimizationGuideModelsManifest|OptimizationHints|OriginTrials|PKIMetadata|PlusAddressBlocklist|PrivacySandboxAttestationsPreloaded|ProbabilisticRevealTokenRegistry|RecoveryImproved|SafetyTips|SODA|SODALanguagePacks\/[\w-]+|SSLErrorAssistant|Subresource Filter\/Unindexed Rules|TpcdMetadata|TranslateKit(\/\w+)?|TrustTokenKeyCommitments|WasmTtsEngine|WidevineCdm|ZxcvbnData|screen_ai)|Extensions\/[a-p]{32})\/\d[\d._]*\/.+$/,
-  /^[A-Z][^/]*\/([^/]+\/)?\d[\d._]*\/(manifest\.(json|fingerprint)|_metadata\/verified_contents\.json|LICENSE(\.txt)?)$/,
+  /^[A-Z][^/]*\/([^/]+\/)?\d[\d._]*\/(manifest\.fingerprint|_metadata\/verified_contents\.json|LICENSE(\.txt)?)$/,
   // What it adds in use, seen in profiles of months: a file it was still writing when it was stopped, quota marks, a site's blobs, crash reports.
   /^([^/]+\/)*\.(com\.google\.Chrome|org\.chromium\.Chromium)(\.[A-Z][\w ]*)?\.\w{6}$/,
-  /^(File System\/\d+\/[tp]\/\.usage|WebStorage\/\d+\/FileSystem\/[tp]\/\.usage|IndexedDB\/[^/]+\.indexeddb\.blob\/[0-9a-f]+\/[0-9a-f]{2}\/[0-9a-f]+|DNR Extension Rules\/[a-p]{32}\/rules\.(json|fbs)|Web Applications\/Manifest Resources\/[a-p]{32}\/Shortcuts Menu Icons\/(Monochrome\/)?\d+\/\d+\.png|Crash Reports\/(new|pending|completed)\/[0-9a-f-]{36}\.meta|CdmStorage\.db(-journal)?|Search Logos\/((dark_)?logo|metadata)|engine_allowlist\.bf|feedv\d+\/streamdb\/(LOCK|LOG(\.old)?|CURRENT|MANIFEST-\d+|\d{6}\.(log|ldb)))$/,
+  /^(File System\/\d+\/[tp]\/\.usage|WebStorage\/\d+\/FileSystem\/[tp]\/\.usage|IndexedDB\/[^/]+\.indexeddb\.blob\/[0-9a-f]+\/[0-9a-f]{2}\/[0-9a-f]+|DNR Extension Rules\/[a-p]{32}\/rules\.(json|fbs)|Web Applications\/Manifest Resources\/[a-p]{32}\/Shortcuts Menu Icons\/(Monochrome\/)?\d+\/\d+\.png|Crash Reports\/(settings\.dat|(new|pending|completed)\/[0-9a-f-]{36}\.meta)|CdmStorage\.db(-journal)?|Search Logos\/((dark_)?logo|metadata)|engine_allowlist\.bf|feedv\d+\/streamdb\/(LOCK|LOG(\.old)?|CURRENT|MANIFEST-\d+|\d{6}\.(log|ldb)))$/,
 ];
 
 /** Is `file`, at `rel` in a browser's profile, one of the browser's own? */
 async function isChromeFile(file: string, rel: string): Promise<boolean> {
   const inner = rel.replace(/^(Default|Profile \d+|Guest Profile|System Profile)\//, "");
   if (CHROME_FILES.some((re) => re.test(inner))) return true;
+  // A component that is not listed: by the key every manifest of Chrome's has.
+  if (/^[A-Z][^/]*\/([^/]+\/)?\d[\d._]*\/manifest\.json$/.test(inner)) return isRecordOf(file, [["manifest_version"]]);
   if (!CHROME_UNENDED_RE.test(inner)) return false;
   const handle = await fsp.open(file, "r");
   const { buffer, bytesRead } = await handle.read(Buffer.alloc(4096), 0, 4096, 0).finally(() => handle.close());
