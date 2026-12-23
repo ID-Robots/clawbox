@@ -180,7 +180,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
     setChatHint(null);
     let failure: string | null = null;
     let folder: string | undefined;
-    let files: string[] = [];
+    let files: string[] | null = null;
     try {
       const res = await fetch(`${ROLES_ROUTE}/${kind}`, {
         method: 'POST',
@@ -190,7 +190,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
       const data = (await res.json().catch(() => null)) as { ok?: unknown; error?: unknown; kept?: unknown; code?: unknown; files?: unknown } | null;
       if (typeof data?.kept === 'string') folder = data.kept;
       if (data?.code === 'files_to_confirm' && Array.isArray(data.files)) files = data.files.filter(file => typeof file === 'string');
-      if (files.length === 0 && (!res.ok || data?.ok !== true)) {
+      if (!files && (!res.ok || data?.ok !== true)) {
         failure = typeof data?.error === 'string' && data.error ? data.error : t('agentRoles.actionFailed');
       }
     } catch {
@@ -208,7 +208,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
     });
     setKept(prev => ({ ...prev, [role.id]: folder }));
     if (failure) setErrors(prev => ({ ...prev, [role.id]: failure as string }));
-    if (files.length > 0) setToDelete(prev => ({ ...prev, [role.id]: files }));
+    if (files) setToDelete(prev => ({ ...prev, [role.id]: files as string[] }));
   }, [load, t]);
 
   const chat = useCallback((role: AgentRoleListing) => {
@@ -262,7 +262,6 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
 
   const connectionName = (id: ConnectionId) => (id === 'email' ? t('agentRoles.connEmail') : CONNECTION_NAMES[id] ?? id);
 
-  const confirmRole = confirmUninstall ? roles.find(r => r.id === confirmUninstall) ?? null : null;
   // The first that was refused: a second one waits until its dialog is closed.
   const deleteRole = roles.find(r => r.id === Object.keys(toDelete)[0]) ?? null;
   const closeDelete = (id: string) => setToDelete(prev => {
@@ -270,6 +269,13 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
     delete next[id];
     return next;
   });
+  // None of the files that were confirmed is left: asked again without a list.
+  const confirmId = confirmUninstall ?? (deleteRole && toDelete[deleteRole.id].length === 0 ? deleteRole.id : null);
+  const confirmRole = roles.find(r => r.id === confirmId) ?? null;
+  const closeConfirm = (id: string) => {
+    setConfirmUninstall(null);
+    closeDelete(id);
+  };
   const dialog = confirmRole ? (
     <ConfirmDialog
       title={t('agentRoles.confirmTitle', { name: confirmRole.name })}
@@ -277,10 +283,10 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
       tone="danger"
       confirmLabel={t('agentRoles.uninstall')}
       onConfirm={() => {
-        setConfirmUninstall(null);
+        closeConfirm(confirmRole.id);
         void act(confirmRole, 'uninstall');
       }}
-      onCancel={() => setConfirmUninstall(null)}
+      onCancel={() => closeConfirm(confirmRole.id)}
     >
       <p>{t('agentRoles.confirmBody', { name: confirmRole.name })}</p>
       <p className="mt-2">{t('agentRoles.confirmFiles', { folder: KEPT_ROLE_FILES_DIR })}</p>

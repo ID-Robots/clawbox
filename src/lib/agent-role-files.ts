@@ -38,7 +38,7 @@ export class RoleFilesNotKeptError extends Error {
   }
 }
 
-/** These files, by their path in the role's folder, would be deleted for what is written in them, and were not confirmed: nothing was removed. */
+/** These files, by their path in the role's folder, would be deleted for what is written in them, and are not exactly those confirmed (none, when all that were are gone): nothing was removed. */
 export class RoleFilesToConfirmError extends Error {
   constructor(readonly files: string[]) {
     super(`${files.length} file(s) would be deleted because they seem to hold a credential, and that was not confirmed`);
@@ -229,9 +229,9 @@ export async function keepRoleFiles(files: RoleFiles): Promise<string | undefine
     // What an uninstall that was cut off left half-made: it noted it, so it is not the owner's.
     if (noted?.startsWith(partial)) await fsp.rm(path.join(root, noted), { recursive: true, force: true });
     const { own, byText } = await filesToKeep(files);
+    const confirmed = new Set(files.confirmed);
+    if (confirmed.size !== byText.length || !byText.every((rel) => confirmed.has(rel))) throw new RoleFilesToConfirmError(byText);
     if (byText.length > 0) {
-      const confirmed = new Set(files.confirmed);
-      if (confirmed.size !== byText.length || !byText.every((rel) => confirmed.has(rel))) throw new RoleFilesToConfirmError(byText);
       console.log(`[agent-roles] not kept, as the owner confirmed: ${byText.map((rel) => JSON.stringify(rel)).join(", ")} of ${files.id}`);
     }
     const today = dayOf(new Date());

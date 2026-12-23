@@ -98,7 +98,7 @@ export async function POST(req: Request) {
     } catch (err) {
       if (err instanceof Error && err.name === "RoleFilesToConfirmError") {
         const { files } = err as Error & { files: string[] };
-        return roleFailure(409, "files_to_confirm", "Some of the role's files seem to hold a password, a key or a sign-in and would be deleted, so nothing was removed yet. Confirm these files to go on.", false, { files });
+        return roleFailure(409, "files_to_confirm", "Some of the role's files seem to hold a password, a key or a sign-in and would be deleted, so nothing was removed yet. Confirm exactly the files named here to go on.", false, { files });
       }
       console.error(`[agent-roles] could not uninstall ${id}:`, err instanceof Error ? err.message : err);
       if (err instanceof Error && err.name === "RoleRuntimeUnavailableError") {

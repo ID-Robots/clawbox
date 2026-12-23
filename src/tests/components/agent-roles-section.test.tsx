@@ -390,6 +390,25 @@ describe.each(HOSTS)("Agent roles in $name", ({ open }) => {
     ]);
   });
 
+  it("asks again without a list when none of the confirmed files is left", async () => {
+    const lists = [["notes/meeting.md"], []];
+    actionReply = (kind) => {
+      const files = kind === "uninstall" ? lists.shift() : undefined;
+      return files ? reply(409, { ok: false, code: "files_to_confirm", error: "Confirm.", retryable: false, files }) : null;
+    };
+    await open();
+    const el = await section();
+    fireEvent.click(within(el).getByTestId("agent-role-card-research"));
+    fireEvent.click(await within(el).findByTestId("agent-role-uninstall-research"));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Uninstall" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete and uninstall" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Uninstall" }));
+    expect(await within(el).findByTestId("agent-role-install-research")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(el).queryByTestId("agent-role-error-research")).toBeNull();
+    expect(posts.map((p) => p.body)).toEqual([{ id: "research" }, { id: "research", deleteFiles: ["notes/meeting.md"] }, { id: "research" }]);
+  });
+
   it("keeps the dialog that is open when another role's uninstall is refused too; that one asks after it", async () => {
     roles = roles.map((r) => ({ ...r, installed: true }));
     const answers: Record<string, (r: Reply) => void> = {};

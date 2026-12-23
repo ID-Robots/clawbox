@@ -261,12 +261,13 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     await madeFiles();
     write(`work/${name}`, text);
     // By its name it is one: not asked about.
-    if (name !== "login.txt") {
+    const asked = name !== "login.txt";
+    if (asked) {
       await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesToConfirmError", files: [`work/${name}`] });
       expect(installed()).toBe(true);
       expect(fs.readFileSync(path.join(home(), "work", name), "utf-8")).toBe(text);
     }
-    await uninstall([`work/${name}`]);
+    await uninstall(asked ? [`work/${name}`] : undefined);
     expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv", "notes/receipts.md"]);
   });
 
@@ -337,9 +338,15 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     for (const [line] of vi.mocked(console.log).mock.calls) expect(String(line)).not.toContain("placeholder1");
   });
 
-  it("goes on when none of the confirmed files is left to delete", async () => {
+  it("refuses a confirmation again when none of its files is left, and goes on without one", async () => {
     await madeFiles();
-    expect(await uninstall(["notes/meeting.md"])).toBe(answered(NAME()));
+    const before = filesIn(home());
+    await expect(uninstall(["notes/meeting.md"])).rejects.toMatchObject({ name: "RoleFilesToConfirmError", files: [] });
+    expect(filesIn(home())).toEqual(before);
+    expect(fs.existsSync(kept())).toBe(false);
+    expect(installed()).toBe(true);
+    expect(await uninstall()).toBe(answered(NAME()));
+    expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv", "notes/receipts.md"]);
     expect(fs.existsSync(home())).toBe(false);
   });
 
