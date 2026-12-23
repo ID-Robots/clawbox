@@ -27,19 +27,28 @@ async function readList(res: Response): Promise<Answerer[] | null> {
 /**
  * Coding Agent settings → "Who else may answer decisions" (TASK-3892): the
  * box's other users, a switch each. The route answers the owner alone, so
- * anyone else sees no card; neither does an owner with no other users.
+ * anyone else sees no card; neither does an owner with no other users. A list
+ * that could not be read says so, with Try again.
  */
 export default function CodingDecisionAnswerersCard() {
   const { t } = useT();
   const [users, setUsers] = useState<Answerer[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  /** Bumped by Try again; `unread`: the last read failed. */
+  const [attempt, setAttempt] = useState(0);
+  const [unread, setUnread] = useState(false);
 
   useEffect(() => {
     let live = true;
-    void fetch(ROUTE, { cache: "no-store" }).then(readList).then((list) => { if (live) setUsers(list); }, () => {});
+    // 403 is "not the owner": nothing to show. Anything else without a list is a failed read.
+    void fetch(ROUTE, { cache: "no-store" }).then(async (res) => (res.status === 403 ? [] : readList(res))).catch(() => null).then((list) => {
+      if (!live) return;
+      setUsers(list);
+      setUnread(list === null);
+    });
     return () => { live = false; };
-  }, []);
+  }, [attempt]);
 
   const save = async ({ username, createdAt }: Answerer, allowed: boolean) => {
     setBusy(username);
@@ -54,6 +63,19 @@ export default function CodingDecisionAnswerersCard() {
     else setFailed(true);
   };
 
+  if (unread) {
+    return (
+      <div className={CARD} data-testid="coding-decision-answerers-unread">
+        <span className="text-xs font-medium text-[var(--text-secondary)]">{t("codingAgent.decisionAnswerers.title")}</span>
+        <div className="mt-1.5 flex items-center gap-3 text-xs text-red-300" role="alert">
+          <span>{t("codingAgent.decisionAnswerers.readFailed")}</span>
+          <button type="button" onClick={() => setAttempt((n) => n + 1)} data-testid="coding-decision-answerers-retry" className="rounded-md bg-white/[0.06] px-2 py-0.5 text-xs text-[var(--text-secondary)] hover:bg-white/10 hover:text-white cursor-pointer">
+            {t("codingAgent.decisions.retry")}
+          </button>
+        </div>
+      </div>
+    );
+  }
   if (!users?.length) return null;
   return (
     <div className={CARD} data-testid="coding-decision-answerers">

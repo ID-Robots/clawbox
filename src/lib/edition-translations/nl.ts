@@ -2515,6 +2515,7 @@ export const nl: Record<string, string> = {
   "codingAgent.decisionAnswerers.title": "Wie er nog meer beslissingen mag beantwoorden",
   "codingAgent.decisionAnswerers.hint": "Iemand die je inschakelt, kan elke open beslissing beantwoorden vanuit de eigen aanmelding, net als jij. Dat geldt ook voor het mergen van code.",
   "codingAgent.decisionAnswerers.failed": "De personen die beslissingen mogen beantwoorden, konden niet worden opgeslagen.",
+  "codingAgent.decisionAnswerers.readFailed": "De personen die beslissingen mogen beantwoorden, konden nu niet worden gelezen.",
 
   // Scheduled-job alerts (en-job-alerts.ts)
   "jobAlerts.title": "Meldingen over geplande taken",

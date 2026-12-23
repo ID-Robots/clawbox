@@ -1541,6 +1541,7 @@ const table: Record<string, string> = {
   "codingAgent.createPrBusy": "正在创建…",
   "codingAgent.decisionAnswerers.failed": "无法保存可以答复决定的用户。",
   "codingAgent.decisionAnswerers.hint": "你开启的用户可以用自己的登录答复所有待处理的决定，与你相同，其中包括合并代码。",
+  "codingAgent.decisionAnswerers.readFailed": "暂时无法读取可以答复决定的用户。",
   "codingAgent.decisionAnswerers.title": "还有谁可以答复决定",
   "codingAgent.decisions.agentAsks": "一个编码运行问你：",
   "codingAgent.decisions.agentAsksRun": "运行 {run} 问你：",

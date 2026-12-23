@@ -1541,6 +1541,7 @@ const table: Record<string, string> = {
   "codingAgent.createPrBusy": "Öppnar…",
   "codingAgent.decisionAnswerers.failed": "Det gick inte att spara vilka som får besvara beslut.",
   "codingAgent.decisionAnswerers.hint": "En person du slår på kan besvara alla öppna beslut från sin egen inloggning, precis som du. Det omfattar även att slå samman kod.",
+  "codingAgent.decisionAnswerers.readFailed": "Det gick inte att läsa vilka som får besvara beslut just nu.",
   "codingAgent.decisionAnswerers.title": "Vilka fler som får besvara beslut",
   "codingAgent.decisions.agentAsks": "En kodkörning frågar dig:",
   "codingAgent.decisions.agentAsksRun": "Körningen {run} frågar dig:",

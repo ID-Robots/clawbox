@@ -1594,4 +1594,5 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.decisionAnswerers.title": "Who else may answer decisions",
   "codingAgent.decisionAnswerers.hint": "A person you switch on can answer every open decision from their own login, as you can. This includes merging code.",
   "codingAgent.decisionAnswerers.failed": "The people who may answer decisions could not be saved.",
+  "codingAgent.decisionAnswerers.readFailed": "The people who may answer decisions could not be read just now.",
 };

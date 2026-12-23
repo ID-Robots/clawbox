@@ -47,4 +47,19 @@ describe("CodingDecisionAnswerersCard", () => {
       unmount();
     }
   });
+
+  it.each(["an error page", "no connection"])("says the list could not be read (%s), and Try again reads it", async (how) => {
+    let broken = true;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      if (!broken) return json({ users: [{ username: "alice", createdAt: CREATED, allowed: true }] });
+      if (how === "no connection") throw new TypeError("Failed to fetch");
+      return json({ error: "boom" }, 500);
+    }));
+    render(<CodingDecisionAnswerersCard />);
+    expect(await screen.findByTestId("coding-decision-answerers-unread")).toHaveTextContent(translations.en["codingAgent.decisionAnswerers.readFailed"]);
+    broken = false;
+    fireEvent.click(screen.getByTestId("coding-decision-answerers-retry"));
+    await waitFor(() => expect(sw("alice")).toHaveAttribute("aria-checked", "true"));
+    expect(screen.queryByTestId("coding-decision-answerers-unread")).toBeNull();
+  });
 });

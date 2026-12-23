@@ -2511,6 +2511,7 @@ export const sv: Record<string, string> = {
   "codingAgent.decisionAnswerers.title": "Vilka fler som får besvara beslut",
   "codingAgent.decisionAnswerers.hint": "En person du slår på kan besvara alla öppna beslut från sin egen inloggning, precis som du. Det omfattar även att slå samman kod.",
   "codingAgent.decisionAnswerers.failed": "Det gick inte att spara vilka som får besvara beslut.",
+  "codingAgent.decisionAnswerers.readFailed": "Det gick inte att läsa vilka som får besvara beslut just nu.",
 
   // Scheduled-job alerts (en-job-alerts.ts)
   "jobAlerts.title": "Varningar för schemalagda jobb",

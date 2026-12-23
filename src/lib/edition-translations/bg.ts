@@ -2501,6 +2501,7 @@ export const bg: Record<string, string> = {
   "codingAgent.decisionAnswerers.title": "Кой още може да отговаря на решенията",
   "codingAgent.decisionAnswerers.hint": "Човек, когото включите, може да отговаря на всяко отворено решение от собствения си вход, както и вие. Това включва и сливане на код.",
   "codingAgent.decisionAnswerers.failed": "Списъкът с хората, които могат да отговарят на решенията, не можа да бъде запазен.",
+  "codingAgent.decisionAnswerers.readFailed": "Хората, които могат да отговарят на решенията, не можаха да бъдат прочетени в момента.",
 
   // Scheduled-job alerts (en-job-alerts.ts)
   "jobAlerts.title": "Известия за планирани задачи",

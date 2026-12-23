@@ -1541,6 +1541,7 @@ const table: Record<string, string> = {
   "codingAgent.createPrBusy": "Openen…",
   "codingAgent.decisionAnswerers.failed": "De personen die beslissingen mogen beantwoorden, konden niet worden opgeslagen.",
   "codingAgent.decisionAnswerers.hint": "Iemand die je inschakelt, kan elke open beslissing beantwoorden vanuit de eigen aanmelding, net als jij. Dat geldt ook voor het mergen van code.",
+  "codingAgent.decisionAnswerers.readFailed": "De personen die beslissingen mogen beantwoorden, konden nu niet worden gelezen.",
   "codingAgent.decisionAnswerers.title": "Wie er nog meer beslissingen mag beantwoorden",
   "codingAgent.decisions.agentAsks": "Een coderun vraagt je:",
   "codingAgent.decisions.agentAsksRun": "Run {run} vraagt je:",

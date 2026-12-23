@@ -1541,6 +1541,7 @@ const table: Record<string, string> = {
   "codingAgent.createPrBusy": "Ouverture…",
   "codingAgent.decisionAnswerers.failed": "La liste des personnes pouvant répondre aux décisions n'a pas pu être enregistrée.",
   "codingAgent.decisionAnswerers.hint": "Une personne que vous activez peut répondre à toutes les décisions ouvertes depuis sa propre session, comme vous. Cela comprend la fusion de code.",
+  "codingAgent.decisionAnswerers.readFailed": "La liste des personnes pouvant répondre aux décisions n'a pas pu être lue pour le moment.",
   "codingAgent.decisionAnswerers.title": "Qui d'autre peut répondre aux décisions",
   "codingAgent.decisions.agentAsks": "Une exécution de code vous demande :",
   "codingAgent.decisions.agentAsksRun": "L'exécution {run} vous demande :",

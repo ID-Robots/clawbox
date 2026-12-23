@@ -2514,6 +2514,7 @@ export const de: Record<string, string> = {
   "codingAgent.decisionAnswerers.title": "Wer außerdem Entscheidungen beantworten darf",
   "codingAgent.decisionAnswerers.hint": "Wen Sie einschalten, der kann jede offene Entscheidung mit der eigenen Anmeldung beantworten, genau wie Sie. Dazu gehört auch das Mergen von Code.",
   "codingAgent.decisionAnswerers.failed": "Die Personen, die Entscheidungen beantworten dürfen, konnten nicht gespeichert werden.",
+  "codingAgent.decisionAnswerers.readFailed": "Die Personen, die Entscheidungen beantworten dürfen, konnten gerade nicht gelesen werden.",
 
   // Scheduled-job alerts (en-job-alerts.ts)
   "jobAlerts.title": "Warnungen zu geplanten Aufgaben",

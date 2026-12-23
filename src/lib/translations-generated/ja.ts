@@ -1541,6 +1541,7 @@ const table: Record<string, string> = {
   "codingAgent.createPrBusy": "作成中…",
   "codingAgent.decisionAnswerers.failed": "判断に回答できる人を保存できませんでした。",
   "codingAgent.decisionAnswerers.hint": "オンにした人は、自分のログインから、あなたと同じようにすべての未回答の判断に回答できます。コードのマージも含まれます。",
+  "codingAgent.decisionAnswerers.readFailed": "判断に回答できる人を読み込めませんでした。",
   "codingAgent.decisionAnswerers.title": "ほかに判断へ回答できる人",
   "codingAgent.decisions.agentAsks": "コーディング実行からの質問:",
   "codingAgent.decisions.agentAsksRun": "実行 {run} からの質問:",

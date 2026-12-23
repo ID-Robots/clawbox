@@ -2515,6 +2515,7 @@ export const ja: Record<string, string> = {
   "codingAgent.decisionAnswerers.title": "ほかに判断へ回答できる人",
   "codingAgent.decisionAnswerers.hint": "オンにした人は、自分のログインから、あなたと同じようにすべての未回答の判断に回答できます。コードのマージも含まれます。",
   "codingAgent.decisionAnswerers.failed": "判断に回答できる人を保存できませんでした。",
+  "codingAgent.decisionAnswerers.readFailed": "判断に回答できる人を読み込めませんでした。",
 
   // Scheduled-job alerts (en-job-alerts.ts)
   "jobAlerts.title": "スケジュールジョブのアラート",

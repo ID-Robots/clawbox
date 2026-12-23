@@ -2523,6 +2523,7 @@ export const zh: Record<string, string> = {
   "codingAgent.decisionAnswerers.title": "还有谁可以答复决定",
   "codingAgent.decisionAnswerers.hint": "你开启的用户可以用自己的登录答复所有待处理的决定，与你相同，其中包括合并代码。",
   "codingAgent.decisionAnswerers.failed": "无法保存可以答复决定的用户。",
+  "codingAgent.decisionAnswerers.readFailed": "暂时无法读取可以答复决定的用户。",
 
   // Scheduled-job alerts (en-job-alerts.ts)
   "jobAlerts.title": "计划任务提醒",

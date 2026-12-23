@@ -2510,6 +2510,7 @@ export const es: Record<string, string> = {
   "codingAgent.decisionAnswerers.title": "Quién más puede responder a las decisiones",
   "codingAgent.decisionAnswerers.hint": "La persona que actives podrá responder a todas las decisiones abiertas desde su propia sesión, igual que tú. Esto incluye fusionar código.",
   "codingAgent.decisionAnswerers.failed": "No se pudo guardar quién puede responder a las decisiones.",
+  "codingAgent.decisionAnswerers.readFailed": "No se pudo leer quién puede responder a las decisiones en este momento.",
 
   // Scheduled-job alerts (en-job-alerts.ts)
   "jobAlerts.title": "Avisos de tareas programadas",
