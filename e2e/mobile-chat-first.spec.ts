@@ -717,9 +717,9 @@ for (const { locale, viewport } of [
       const fieldBox = (await field.boundingBox())!;
       expect(stopBox.y).toBeGreaterThanOrEqual(fieldBox.y + fieldBox.height - 0.5);
       // In ink with a dark glyph, not Send's accent (docs/design/chat.md, "The composer").
-      await expect(stop).toHaveCSS("background-color", "rgb(237, 241, 247)");
+      await expect(stop).toHaveCSS("background-color", "rgb(245, 248, 255)");
       await expect(stop).toHaveCSS("background-image", "none");
-      await expect(stop).toHaveCSS("color", "rgb(12, 17, 25)");
+      await expect(stop).toHaveCSS("color", "rgb(15, 25, 57)");
 
       // The microphone rides the same row (TASK-1003), right before Stop — so
       // the row reads … → microphone → Stop, and there is no row of its own

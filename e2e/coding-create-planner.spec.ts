@@ -57,9 +57,10 @@ test("the + tile opens the Create planner as a window, and Create hands the plan
   const moved = (await win.boundingBox())!;
   expect(Math.round(moved.x)).toBe(Math.round(before.x - 60));
   expect(Math.round(moved.y)).toBe(Math.round(before.y + 30));
-  await page.mouse.move(moved.x + moved.width - 3, moved.y + moved.height - 3);
+  // Inside the corner's curve: outside it the press is the desktop's.
+  await page.mouse.move(moved.x + moved.width - 7, moved.y + moved.height - 7);
   await page.mouse.down();
-  await page.mouse.move(moved.x + moved.width - 63, moved.y + moved.height - 43, { steps: 6 });
+  await page.mouse.move(moved.x + moved.width - 67, moved.y + moved.height - 47, { steps: 6 });
   await page.mouse.up();
   const resized = (await win.boundingBox())!;
   expect(Math.round(resized.width)).toBe(Math.round(moved.width - 60));
