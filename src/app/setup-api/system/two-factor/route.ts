@@ -165,6 +165,9 @@ export async function POST(request: Request) {
       try {
         await clearPairingTokens();
         gen = await bumpSessionGeneration();
+        // Right after the sessions ended: a phone paired again since then
+        // stays. Before the sync: this rewrites config.json too.
+        await forgetPairedDevices(null, pd).catch(() => undefined);
         await syncSessionGeneration();
       } catch (err) {
         console.error("[two-factor] could not end the other sessions:", err instanceof Error ? err.message : err);
@@ -188,8 +191,6 @@ export async function POST(request: Request) {
         }
         return json({ error: "The box could not sign the other sessions out, so two-factor sign-in stays off. Try again.", code: "sessions_not_ended" }, 500);
       }
-      // Right after the sessions ended: a phone paired again since then stays.
-      await forgetPairedDevices(null, pd).catch(() => undefined);
       await recordAudit({ event: "two_factor", actor: owner, detail: { on: true, remote: isTunnelRequest(request.headers) } }, request);
       for (const bucket of buckets) await recordSuccess(bucket.key);
       // Re-signing this browser is best effort, as in system/credentials: the

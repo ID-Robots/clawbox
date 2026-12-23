@@ -210,6 +210,8 @@ describe("/setup-api/system/two-factor", () => {
       synced.push("bump");
       return 1;
     });
+    // It rewrites config.json too, and a phone paired after the bump stays.
+    vi.mocked(forgetPairedDevices).mockImplementation(async () => void synced.push("forget"));
     const enable = async () => {
       const { secret } = await (await route.POST(req("POST", { action: "begin", password: "right" }))).json();
       return route.POST(req("POST", { action: "enable", code: totp(base32Decode(secret), Date.now()) }));
@@ -223,7 +225,7 @@ describe("/setup-api/system/two-factor", () => {
       refuse = false;
       synced.length = 0;
       expect((await enable()).status).toBe(200);
-      expect(synced.slice(synced.indexOf("bump"))).toEqual(["bump", fs.realpathSync(CONFIG), fs.realpathSync(dataDir)]);
+      expect(synced.slice(synced.indexOf("bump"))).toEqual(["bump", "forget", fs.realpathSync(CONFIG), fs.realpathSync(dataDir)]);
     } finally {
       spy.mockRestore();
     }

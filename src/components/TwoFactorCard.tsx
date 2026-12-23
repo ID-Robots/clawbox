@@ -63,7 +63,10 @@ export default function TwoFactorCard() {
         if (!live) return;
         if (d) {
           setLoadFailed(false);
-          setStatus({ enabled: d.enabled === true, unreadable: d.unreadable === true, recoveryLeft: d.recoveryLeft, command: d.command });
+          const enabled = d.enabled === true;
+          setStatus({ enabled, unreadable: d.unreadable === true, recoveryLeft: d.recoveryLeft, command: d.command });
+          // Another tab changed it: a form for the other state has no buttons left.
+          setStep((s) => ((enabled ? s === "password" || s === "scan" : s === "off") ? "idle" : s));
         } else if (r.status >= 500) setLoadFailed(true);
         else setHidden(true);
       })
@@ -239,7 +242,7 @@ export default function TwoFactorCard() {
       {!status.enabled && step === "idle" && (
         <>
           <p className="text-[11px] text-[var(--text-muted)] opacity-60 mb-3 leading-relaxed">{t("settings.twoFactor.offNote")}</p>
-          <button type="button" onClick={() => { setMessage(null); setStep("password"); }} className={PRIMARY} data-testid="two-factor-turn-on">
+          <button type="button" onClick={() => { reset(); setMessage(null); setStep("password"); }} className={PRIMARY} data-testid="two-factor-turn-on">
             {t("settings.twoFactor.turnOn")}
           </button>
         </>
@@ -300,7 +303,7 @@ export default function TwoFactorCard() {
               {t("settings.twoFactor.recoveryLeft", { count: String(status.recoveryLeft) })}
             </p>
           )}
-          <button type="button" onClick={() => { setMessage(null); setStep("off"); }} className={SECONDARY} data-testid="two-factor-turn-off">
+          <button type="button" onClick={() => { reset(); setMessage(null); setStep("off"); }} className={SECONDARY} data-testid="two-factor-turn-off">
             {t("settings.twoFactor.turnOff")}
           </button>
         </div>

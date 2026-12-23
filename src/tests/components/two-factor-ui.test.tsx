@@ -234,6 +234,28 @@ describe("TwoFactorCard", () => {
     expect(screen.queryByTestId("two-factor-turn-off")).toBeNull();
   });
 
+  it.each([true, false])("goes back to its buttons when another tab changed it under an open form (on now: %s)", async (on) => {
+    let land: (answer: unknown) => void = () => undefined;
+    let gets = 0;
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return on ? answer({ body: { success: true, enabled: false } }) : answer({ body: { code: "already_on" }, status: 409 });
+      gets += 1;
+      return gets === 1 ? answer({ body: { enabled: on, unreadable: false } }) : new Promise((resolve) => { land = resolve; });
+    }));
+    const { container } = render(<TwoFactorCard />);
+    const password = () => container.querySelector<HTMLInputElement>("#two-factor-password")!;
+    fireEvent.click(await screen.findByTestId(on ? "two-factor-turn-off" : "two-factor-turn-on"));
+    fireEvent.change(password(), { target: { value: "right" } });
+    if (on) fireEvent.change(container.querySelector("#two-factor-code")!, { target: { value: "123456" } });
+    fireEvent.click(on ? screen.getByTestId("two-factor-confirm-off") : screen.getByText("settings.twoFactor.continue"));
+    // The other form is opened before the read lands, and the read says the other tab changed it back.
+    fireEvent.click(await screen.findByTestId(on ? "two-factor-turn-on" : "two-factor-turn-off"));
+    fireEvent.change(password(), { target: { value: "typed" } });
+    land(await answer({ body: { enabled: on, unreadable: false } }));
+    fireEvent.click(await screen.findByTestId(on ? "two-factor-turn-off" : "two-factor-turn-on"));
+    expect(password().value).toBe("");
+  });
+
   it("names the on-box command when its state cannot be read", async () => {
     stub({ get: [{ body: { enabled: true, unreadable: true, command: "sudo rm -f /data/two-factor.json" } }], post: [] });
     render(<TwoFactorCard />);
