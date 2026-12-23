@@ -1478,7 +1478,7 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.approvals.answerFailed": "The answer did not go through. Please try again.",
   "codingAgent.approvals.answerUnconfirmed": "The answer may have gone through, but it was not confirmed. Check the list again before you answer a second time.",
   "codingAgent.approvals.sourcesFailed": "Could not be read just now, so something may still be waiting there: {sources}",
-  "codingAgent.approvals.sourceName.openclawExec": "OpenClaw command approvals",
+  "codingAgent.approvals.sourceName.openclawExec": "OpenClaw approvals",
   "codingAgent.approvals.sourceName.hermesExec": "Hermes command approvals",
   "codingAgent.approvals.sourceName.emailSend": "emails waiting to be sent",
   "codingAgent.approvals.sourceName.emailDraft": "email drafts",

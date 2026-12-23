@@ -1431,7 +1431,7 @@ const table: Record<string, string> = {
   "codingAgent.approvals.sourceName.emailDraft": "邮件草稿",
   "codingAgent.approvals.sourceName.emailSend": "等待发送的邮件",
   "codingAgent.approvals.sourceName.hermesExec": "Hermes 命令审批",
-  "codingAgent.approvals.sourceName.openclawExec": "OpenClaw 命令审批",
+  "codingAgent.approvals.sourceName.openclawExec": "OpenClaw 审批",
   "codingAgent.approvals.sourcesFailed": "暂时无法读取，那里可能仍有等待的事项：{sources}",
   "codingAgent.approvals.subtitle": "智能体等待你处理的所有事项。只有登录这台 ClawBox 的你可以在这里答复。",
   "codingAgent.approvals.wants.emailDraft": "请求批准此草稿：",

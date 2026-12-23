@@ -1431,7 +1431,7 @@ const table: Record<string, string> = {
   "codingAgent.approvals.sourceName.emailDraft": "bozze di email",
   "codingAgent.approvals.sourceName.emailSend": "email in attesa di invio",
   "codingAgent.approvals.sourceName.hermesExec": "approvazioni di comandi Hermes",
-  "codingAgent.approvals.sourceName.openclawExec": "approvazioni di comandi OpenClaw",
+  "codingAgent.approvals.sourceName.openclawExec": "approvazioni OpenClaw",
   "codingAgent.approvals.sourcesFailed": "Non è stato possibile leggere ora, quindi qualcosa potrebbe essere ancora in attesa lì: {sources}",
   "codingAgent.approvals.subtitle": "Tutto ciò per cui un agente aspetta te. Solo tu, con l'accesso a questo ClawBox, puoi rispondere qui.",
   "codingAgent.approvals.wants.emailDraft": "Vuole che approvi questa bozza:",

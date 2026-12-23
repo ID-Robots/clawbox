@@ -1431,7 +1431,7 @@ const table: Record<string, string> = {
   "codingAgent.approvals.sourceName.emailDraft": "чернови на имейли",
   "codingAgent.approvals.sourceName.emailSend": "имейли, чакащи изпращане",
   "codingAgent.approvals.sourceName.hermesExec": "одобрения на команди в Hermes",
-  "codingAgent.approvals.sourceName.openclawExec": "одобрения на команди в OpenClaw",
+  "codingAgent.approvals.sourceName.openclawExec": "одобрения в OpenClaw",
   "codingAgent.approvals.sourcesFailed": "Не можа да бъде прочетено в момента, затова там може още нещо да чака: {sources}",
   "codingAgent.approvals.subtitle": "Всичко, за което агент чака вас. Само вие, влезли в този ClawBox, можете да отговорите тук.",
   "codingAgent.approvals.wants.emailDraft": "Иска одобрение на тази чернова:",

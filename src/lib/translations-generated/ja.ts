@@ -1431,7 +1431,7 @@ const table: Record<string, string> = {
   "codingAgent.approvals.sourceName.emailDraft": "メールの下書き",
   "codingAgent.approvals.sourceName.emailSend": "送信待ちのメール",
   "codingAgent.approvals.sourceName.hermesExec": "Hermes のコマンド承認",
-  "codingAgent.approvals.sourceName.openclawExec": "OpenClaw のコマンド承認",
+  "codingAgent.approvals.sourceName.openclawExec": "OpenClaw の承認",
   "codingAgent.approvals.sourcesFailed": "現在読み取れないため、まだ待っているものがあるかもしれません: {sources}",
   "codingAgent.approvals.subtitle": "エージェントがあなたを待っているものすべて。この ClawBox にサインインしているあなただけが、ここで回答できます。",
   "codingAgent.approvals.wants.emailDraft": "この下書きの承認を求めています:",

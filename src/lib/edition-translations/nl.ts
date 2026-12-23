@@ -2407,7 +2407,7 @@ export const nl: Record<string, string> = {
   "codingAgent.approvals.answerFailed": "Het antwoord kwam niet door. Probeer het opnieuw.",
   "codingAgent.approvals.answerUnconfirmed": "Het antwoord is misschien aangekomen, maar niet bevestigd. Bekijk de lijst opnieuw voordat je nog eens antwoordt.",
   "codingAgent.approvals.sourcesFailed": "Kon nu niet worden gelezen, dus daar kan nog iets wachten: {sources}",
-  "codingAgent.approvals.sourceName.openclawExec": "goedkeuringen van OpenClaw-opdrachten",
+  "codingAgent.approvals.sourceName.openclawExec": "OpenClaw-goedkeuringen",
   "codingAgent.approvals.sourceName.hermesExec": "goedkeuringen van Hermes-opdrachten",
   "codingAgent.approvals.sourceName.emailSend": "e-mails die wachten om verstuurd te worden",
   "codingAgent.approvals.sourceName.emailDraft": "e-mailconcepten",

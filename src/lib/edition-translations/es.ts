@@ -2402,7 +2402,7 @@ export const es: Record<string, string> = {
   "codingAgent.approvals.answerFailed": "La respuesta no llegó. Inténtalo de nuevo.",
   "codingAgent.approvals.answerUnconfirmed": "Puede que la respuesta haya llegado, pero no se confirmó. Revisa la lista de nuevo antes de responder otra vez.",
   "codingAgent.approvals.sourcesFailed": "No se pudo leer ahora mismo, así que puede que algo siga esperando allí: {sources}",
-  "codingAgent.approvals.sourceName.openclawExec": "aprobaciones de comandos de OpenClaw",
+  "codingAgent.approvals.sourceName.openclawExec": "aprobaciones de OpenClaw",
   "codingAgent.approvals.sourceName.hermesExec": "aprobaciones de comandos de Hermes",
   "codingAgent.approvals.sourceName.emailSend": "correos pendientes de envío",
   "codingAgent.approvals.sourceName.emailDraft": "borradores de correo",

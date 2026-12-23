@@ -2407,7 +2407,7 @@ export const ja: Record<string, string> = {
   "codingAgent.approvals.answerFailed": "回答を送れませんでした。もう一度お試しください。",
   "codingAgent.approvals.answerUnconfirmed": "回答は届いた可能性がありますが、確認できませんでした。もう一度答える前に、一覧を確認してください。",
   "codingAgent.approvals.sourcesFailed": "現在読み取れないため、まだ待っているものがあるかもしれません: {sources}",
-  "codingAgent.approvals.sourceName.openclawExec": "OpenClaw のコマンド承認",
+  "codingAgent.approvals.sourceName.openclawExec": "OpenClaw の承認",
   "codingAgent.approvals.sourceName.hermesExec": "Hermes のコマンド承認",
   "codingAgent.approvals.sourceName.emailSend": "送信待ちのメール",
   "codingAgent.approvals.sourceName.emailDraft": "メールの下書き",

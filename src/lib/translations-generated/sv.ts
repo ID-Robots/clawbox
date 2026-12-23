@@ -1431,7 +1431,7 @@ const table: Record<string, string> = {
   "codingAgent.approvals.sourceName.emailDraft": "e-postutkast",
   "codingAgent.approvals.sourceName.emailSend": "e-post som väntar på att skickas",
   "codingAgent.approvals.sourceName.hermesExec": "kommandogodkännanden i Hermes",
-  "codingAgent.approvals.sourceName.openclawExec": "kommandogodkännanden i OpenClaw",
+  "codingAgent.approvals.sourceName.openclawExec": "godkännanden i OpenClaw",
   "codingAgent.approvals.sourcesFailed": "Kunde inte läsas just nu, så något kan fortfarande vänta där: {sources}",
   "codingAgent.approvals.subtitle": "Allt som en agent väntar på dig för. Bara du, inloggad på den här ClawBox, kan svara här.",
   "codingAgent.approvals.wants.emailDraft": "Vill att du godkänner det här utkastet:",

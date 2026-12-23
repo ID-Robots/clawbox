@@ -2403,7 +2403,7 @@ export const sv: Record<string, string> = {
   "codingAgent.approvals.answerFailed": "Svaret gick inte fram. Försök igen.",
   "codingAgent.approvals.answerUnconfirmed": "Svaret kan ha gått fram, men det bekräftades inte. Kontrollera listan igen innan du svarar en gång till.",
   "codingAgent.approvals.sourcesFailed": "Kunde inte läsas just nu, så något kan fortfarande vänta där: {sources}",
-  "codingAgent.approvals.sourceName.openclawExec": "kommandogodkännanden i OpenClaw",
+  "codingAgent.approvals.sourceName.openclawExec": "godkännanden i OpenClaw",
   "codingAgent.approvals.sourceName.hermesExec": "kommandogodkännanden i Hermes",
   "codingAgent.approvals.sourceName.emailSend": "e-post som väntar på att skickas",
   "codingAgent.approvals.sourceName.emailDraft": "e-postutkast",
