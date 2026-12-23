@@ -681,6 +681,8 @@ export const zh: Record<string, string> = {
   "codingAgent.openaiSignOutFailed": "无法退出 ChatGPT 登录。",
   "codingAgent.openaiCancel": "取消",
   "codingAgent.openaiBothNote": "运行使用已保存的 API 密钥；只有在没有保存密钥时才使用 ChatGPT 登录。",
+  "codingAgent.openaiViaProviders": "正在使用 设置 → 提供商 中的 ChatGPT 登录",
+  "codingAgent.openaiProvidersNote": "运行使用 设置 → 提供商 中的 ChatGPT 登录，无需再次登录。要停止，请在那里退出 ChatGPT。在这里保存的密钥或在这里完成的 ChatGPT 登录优先使用。",
   "codingAgent.runProvider": "由 {provider} 支付",
 
   "codingAgent.effortLabel": "思考强度",

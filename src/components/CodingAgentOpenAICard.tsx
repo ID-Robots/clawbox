@@ -31,7 +31,8 @@ export interface OpenAIState {
   connected: boolean;
   hasKey: boolean;
   hasLogin: boolean;
-  source: "key" | "chatgpt" | null;
+  /** `shared`: the ChatGPT sign-in from Settings → Providers (TASK-3850). */
+  source: "key" | "chatgpt" | "shared" | null;
   status: "connected" | "disconnected" | "limited";
   limitedUntil: number | null;
   codexInstalled: boolean;
@@ -240,6 +241,7 @@ export default function CodingAgentOpenAICard({ onChanged }: {
     }
     if (state?.source === "key") return <span className="text-[11px] text-emerald-400" data-testid="coding-agent-openai-state" data-status="connected">{t("codingAgent.openaiViaKey")}</span>;
     if (state?.source === "chatgpt") return <span className="text-[11px] text-emerald-400" data-testid="coding-agent-openai-state" data-status="connected">{t("codingAgent.openaiViaChatgpt")}</span>;
+    if (state?.source === "shared") return <span className="text-[11px] text-emerald-400" data-testid="coding-agent-openai-state" data-status="connected">{t("codingAgent.openaiViaProviders")}</span>;
     return <span className="text-[11px] text-[var(--text-muted)]" data-testid="coding-agent-openai-state" data-status="disconnected">{t("codingAgent.openaiOff")}</span>;
   };
 
@@ -346,6 +348,10 @@ export default function CodingAgentOpenAICard({ onChanged }: {
       {/* Both are there: which one a run uses, so removing one is not a surprise. */}
       {read && state?.hasKey && state.hasLogin && (
         <p className="mt-2 text-[11px] text-[var(--text-muted)]" data-testid="coding-agent-openai-both-note">{t("codingAgent.openaiBothNote")}</p>
+      )}
+      {/* The gateway's sign-in, shared: where it is ended, and what goes first. */}
+      {read && state?.source === "shared" && (
+        <p className="mt-2 text-[11px] text-[var(--text-muted)]" data-testid="coding-agent-openai-providers-note">{t("codingAgent.openaiProvidersNote")}</p>
       )}
 
       {note && <StatusMessage type="info" message={note} />}

@@ -183,6 +183,8 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.openaiSignOutFailed": "Could not sign out of ChatGPT.",
   "codingAgent.openaiCancel": "Cancel",
   "codingAgent.openaiBothNote": "Runs use the saved API key; the ChatGPT sign-in is used only when no key is saved.",
+  "codingAgent.openaiViaProviders": "using the ChatGPT sign-in from Settings → Providers",
+  "codingAgent.openaiProvidersNote": "Runs use the ChatGPT sign-in from Settings → Providers, so no second sign-in is needed. Sign out of ChatGPT there to stop that. A key saved here, or a ChatGPT sign-in made here, goes first.",
   "codingAgent.runProvider": "paid for by {provider}",
 
   // Real Claude Code settings: --effort, and whether the Task tool is in

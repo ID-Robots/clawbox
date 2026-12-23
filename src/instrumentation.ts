@@ -566,6 +566,11 @@ export async function register() {
         codingAgent.armAnthropicAccounts().catch((err: unknown) => {
           console.error('[instrumentation] Could not arm the Anthropic account pool:', err instanceof Error ? err.message : err)
         })
+        // A ChatGPT sign-in made in Settings → Providers before TASK-3850
+        // serves coding runs too, decided once (adoptSharedChatGPTSignIn).
+        // The device's own account only, like the repairs above: it runs the
+        // credential mirror, which writes ~/.codex. Never rejects.
+        if (onDeviceAccount) void codingAgent.adoptSharedChatGPTSignIn()
         // The run queue and the team queue are on disk: what waited when the
         // last server went starts now, in its turn, once the reconciliation
         // has said which runs still hold a slot. Own catches, like the rest.
