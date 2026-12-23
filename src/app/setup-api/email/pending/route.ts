@@ -63,7 +63,7 @@ import {
 import { retireChatPrompt } from "@/lib/email-approval";
 // The per-draft step of `approve_batch`, shared with the Approvals view.
 import { approveQueuedDraft } from "@/lib/email-pending-settle";
-import { hasPersonSession } from "@/lib/owner-session";
+import { hasOwnerSession, hasPersonSession } from "@/lib/owner-session";
 import { sendMail, SmtpError } from "@/lib/smtp-client";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
@@ -87,7 +87,12 @@ export async function GET(request: Request) {
     // Both halves in one answer, deliberately: a surface that read the queue
     // and the receipts in two requests could see a draft in neither, and would
     // render the one state that is never true — nothing at all.
-    return NextResponse.json({ pending: listPending(), outcomes: listOutcomes() });
+    //
+    // The text an unconfirmed send's receipt keeps is the owner's alone: every
+    // other signed-in user gets the same receipts without it.
+    const owner = await hasOwnerSession(request);
+    const outcomes = listOutcomes().map(({ body, ...receipt }) => (owner && body !== undefined ? { ...receipt, body } : receipt));
+    return NextResponse.json({ pending: listPending(), outcomes });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Could not read the approval queue" },
