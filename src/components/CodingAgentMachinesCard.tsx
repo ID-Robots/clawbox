@@ -184,7 +184,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
   const [results, setResults] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [confirming, setConfirming] = useState<string | null>(null);
   /** The machine whose removal the box refused for the work it keeps: the next confirm discards that work. */
-  const [keptAsk, setKeptAsk] = useState<string | null>(null);
+  const [keptAsk, setKeptAsk] = useState<{ id: string; text: string } | null>(null);
   const [form, setForm] = useState<"ssh" | "ec2" | null>(null);
   const [ssh, setSsh] = useState(EMPTY_SSH);
   const [probe, setProbe] = useState<HostKeyProbe | null>(null);
@@ -280,7 +280,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
   };
 
   /** One write: the spinner, the refusal, and nothing else — each caller says what a success means. */
-  const run = async (which: string, url: string, init: RequestInit, onRefused?: (kind: unknown) => void): Promise<Record<string, unknown> | null> => {
+  const run = async (which: string, url: string, init: RequestInit, onRefused?: (kind: unknown, text: string) => void): Promise<Record<string, unknown> | null> => {
     setBusy(which);
     setError(null);
     setNotice(null);
@@ -289,7 +289,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
       if (!r.ok) {
         setError(refusal(r.data));
         if (r.data?.kind === "host_key_mismatch") setProbe(null);
-        onRefused?.(r.data?.kind);
+        onRefused?.(r.data?.kind, refusal(r.data));
         return null;
       }
       return r.data ?? {};
@@ -385,10 +385,12 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
     setConfirming(null);
     setKeptAsk(null);
     // Work kept on its instance: the box says so, and Remove asks once more — that second confirm discards it.
-    const data = await run(`remove:${m.id}`, `${BASE}?id=${encodeURIComponent(m.id)}${keptAsk === m.id ? "&discardKept=1" : ""}`, { method: "DELETE" }, (kind) => {
+    const data = await run(`remove:${m.id}`, `${BASE}?id=${encodeURIComponent(m.id)}${keptAsk?.id === m.id ? "&discardKept=1" : ""}`, { method: "DELETE" }, (kind, text) => {
       if (kind !== "kept_work") return;
       setConfirming(m.id);
-      setKeptAsk(m.id);
+      // Said in the confirm itself: the card's error is cleared by any other action while the discard stays armed.
+      setKeptAsk({ id: m.id, text });
+      setError(null);
     });
     if (!data) return;
     setResults((r) => {
@@ -553,6 +555,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
                 {asking && (
                   <div className="mt-2 flex flex-wrap items-center gap-2" data-testid="coding-agent-machine-remove-ask">
                     <p className="w-full text-[11px] text-[var(--text-secondary)]">{t("codingAgent.machines.removeAsk", { name: m.name })}</p>
+                    {keptAsk?.id === m.id && <p className="w-full text-[11px] text-red-300 break-words" role="alert" data-testid="coding-agent-machine-remove-kept">{keptAsk.text}</p>}
                     <button type="button" onClick={() => void remove(m)} disabled={busy !== null} data-testid="coding-agent-machine-remove-confirm" className={BTN_DANGER}>
                       {t("codingAgent.machines.removeConfirm")}
                     </button>

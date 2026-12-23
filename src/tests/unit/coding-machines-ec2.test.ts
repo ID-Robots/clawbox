@@ -1349,6 +1349,73 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(stateOf(instance.InstanceId)).toBe("stopped");
   });
 
+  /** Only the kept list cannot be written, the holds file next to it can. Answers what ends it. */
+  function keptListUnwritable(): () => void {
+    const file = path.join(root, "data", ec2.KEPT_WORK_FILE_NAME);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const rename = fs.renameSync;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (to === file) throw Object.assign(new Error("EIO"), { code: "EIO" });
+      rename(from, to);
+    });
+    return () => {
+      spy.mockRestore();
+      warn.mockRestore();
+    };
+  }
+
+  it("keeps an instance whose kept work could not be written to its list, released and then restarted before any sweep: stopped, never terminated, at its lifetime's end", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const instance = aws.state.instances[0];
+    const id = instance.InstanceId;
+    const file = path.join(root, "data", ec2.KEPT_WORK_FILE_NAME);
+    const writable = keptListUnwritable();
+    try {
+      expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+      await ec2.ec2Release(MACHINE, holder);
+      // Nor does another task's acquire replace the hold that alone tells of it.
+      expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "busy" });
+      await restart();
+    } finally {
+      writable();
+    }
+    expect(fs.existsSync(file)).toBe(false);
+    // What a removal asks first, before anything else was read.
+    expect(ec2.ec2KeepsWork(MACHINE.id)).toBe(true);
+    instance.Tags = instance.Tags.map((t) => (t.Key === "clawbox-launched-at" ? { ...t, Value: new Date(Date.now() - 9 * HOUR).toISOString() } : t));
+    aws.state.calls = [];
+    await ec2.sweepEc2Machines();
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("stopped");
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).kept).toEqual([{ holder, machineId: MACHINE.id, instanceId: id }]);
+    // Harvested later: under the usual rules again, after another restart too.
+    expect((await ec2.ec2Acquire(MACHINE, holder)).ok).toBe(true);
+    expect(ec2.ec2KeepWork(MACHINE.id, holder, false)).toBe(false);
+    await ec2.ec2Release(MACHINE, holder);
+    await restart();
+    expect(ec2.ec2KeepsWork(MACHINE.id)).toBe(false);
+    await ec2.sweepEc2Machines();
+    expect(stateOf(id)).toBe("terminated");
+  });
+
+  it("hands the machine to another task again once the kept list could be written", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    const writable = keptListUnwritable();
+    try {
+      expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+      await ec2.ec2Release(MACHINE, holder);
+    } finally {
+      writable();
+    }
+    // The acquire writes the list first: the kept instance stays its holder's, this task gets a new one.
+    expect((await ec2.ec2Acquire(MACHINE, "run-b")).ok).toBe(true);
+    expect(JSON.parse(fs.readFileSync(path.join(root, "data", ec2.KEPT_WORK_FILE_NAME), "utf8")).kept).toEqual([{ holder, machineId: MACHINE.id, instanceId: id }]);
+    expect(aws.state.instances).toHaveLength(2);
+  });
+
   it.skipIf(process.getuid?.() === 0)("writes a kept-work list whose write failed again at the next sweep, so a restart still keeps the instance", async () => {
     const holder = "coding-team:team-abcdefgh-t1-1";
     await ec2.ec2Acquire(MACHINE, holder);

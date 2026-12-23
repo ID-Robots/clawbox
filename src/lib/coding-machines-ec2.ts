@@ -149,7 +149,7 @@ interface Ec2State {
   /** The last write of KEPT_PATH failed: written again by every sweep until it is (sweepEc2Machines), so a restart finds what memory holds. */
   keptUnsaved: boolean;
   /** machine id → who holds which instance, as last written to HOLDS_PATH (this server's, and one a server that died left); read once (holds). */
-  holds: Map<string, { holder: string; instanceId: string }> | null;
+  holds: Map<string, Hold> | null;
   /** HOLDS_PATH is there but could not be read: read again at each look, never written over, and a machine nothing is known of counts as held (unknownHold). */
   holdsUnreadable: boolean;
   /** Machines whose hold ended while HOLDS_PATH could not be read: the file's rows for them are not brought back. */
@@ -189,6 +189,8 @@ function keptWork(): Map<string, { machineId: string; instanceId: string }> {
   if (st.keptRead) return st.kept;
   st.keptRead = true;
   readKeptWork();
+  // With what only a hold tells of (Hold.kept).
+  holds();
   return st.kept;
 }
 
@@ -253,8 +255,10 @@ function forgetKept(match: (k: { machineId: string; instanceId: string }, holder
 
 /** Who holds which instance, written at each acquire and release: a restart does not end a run (it is reattached), so what `st.held` forgets is not lost with it. */
 const HOLDS_PATH = path.join(DATA_DIR, "coding-machines-holds.json");
+/** `kept`: the holder let it go while KEPT_PATH could not say that it keeps work (ec2Release): this row says it. */
+type Hold = { holder: string; instanceId: string; kept?: true };
 
-function holds(): Map<string, { holder: string; instanceId: string }> {
+function holds(): Map<string, Hold> {
   if (st.holds && !st.holdsUnreadable) return st.holds;
   const again = st.holdsUnreadable;
   const all = (st.holds ??= new Map());
@@ -264,7 +268,12 @@ function holds(): Map<string, { holder: string; instanceId: string }> {
       const { holder, machineId, instanceId } = row;
       if (typeof holder === "string" && HOLDER_TEXT_RE.test(holder) && typeof machineId === "string" && MACHINE_ID_RE.test(machineId) && typeof instanceId === "string" && INSTANCE_ID_RE.test(instanceId)) {
         // What this server wrote meanwhile is newer than the file.
-        if (!all.has(machineId) && !st.holdsCleared.has(machineId)) all.set(machineId, { holder, instanceId });
+        if (all.has(machineId) || st.holdsCleared.has(machineId)) continue;
+        all.set(machineId, { holder, instanceId, ...(row.kept === true ? { kept: true as const } : {}) });
+        if (row.kept === true && !st.kept.has(holder)) {
+          st.kept.set(holder, { machineId, instanceId });
+          st.keptUnsaved = true;
+        }
       }
     }
     st.holdsUnreadable = false;
@@ -287,7 +296,7 @@ const unknownHold = (machineId: string): boolean => !holds().has(machineId) && s
 const leftHold = (machineId: string) => (st.held.has(machineId) ? undefined : holds().get(machineId));
 
 /** A machine's hold is `hold` (null: none), written back (0600, temp file + rename): logged, never thrown. */
-function setHold(machineId: string, hold: { holder: string; instanceId: string } | null): void {
+function setHold(machineId: string, hold: Hold | null): void {
   const all = holds();
   if (!hold && st.holdsUnreadable) st.holdsCleared.add(machineId);
   if (hold) all.set(machineId, hold);
@@ -296,11 +305,11 @@ function setHold(machineId: string, hold: { holder: string; instanceId: string }
   if (!st.holdsUnreadable) writeHolds(all);
 }
 
-function writeHolds(all: ReadonlyMap<string, { holder: string; instanceId: string }>): void {
+function writeHolds(all: ReadonlyMap<string, Hold>): void {
   const tmp = untraced(`${HOLDS_PATH}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`);
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    const rows = [...all].map(([machineId, h]) => ({ holder: h.holder, machineId, instanceId: h.instanceId }));
+    const rows = [...all].map(([machineId, h]) => ({ holder: h.holder, machineId, instanceId: h.instanceId, ...(h.kept ? { kept: true } : {}) }));
     fs.writeFileSync(tmp, `${JSON.stringify({ version: 1, holds: rows }, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(tmp, HOLDS_PATH);
   } catch {
@@ -329,6 +338,14 @@ export function ec2LeftHeld(machineId: string): boolean {
   if (unknownHold(machineId)) return true;
   const left = leftHold(machineId);
   return left !== undefined && !isKept(left.instanceId);
+}
+
+/** Whether the work an instance keeps is on disk only as its machine's hold: the kept list could not be written (tried once more here), or cannot be read. */
+function keptOnlyByHold(machineId: string): boolean {
+  const hold = holds().get(machineId);
+  if (!hold || !isKept(hold.instanceId)) return false;
+  if (st.keptUnsaved) saveKeptWork();
+  return st.keptUnsaved || st.keptUnreadable;
 }
 
 /** Whether an instance is held or kept for this holder (by this server or one that died): a later acquire hands it that one, never another. */
@@ -1205,7 +1222,8 @@ async function acquireNow(machine: Ec2Machine, holder: string, heldOnly: boolean
   try {
     const instances = await reconcile(s, machine, now, null);
     // Asked after the sweep, which forgets a hold whose instance has ended.
-    if (!own && ec2LeftHeld(machine.id)) return refuse("busy");
+    // Nor is a hold replaced that alone tells a restart of the work its instance keeps.
+    if (!own && (ec2LeftHeld(machine.id) || keptOnlyByHold(machine.id))) return refuse("busy");
     const entries = (await readLedgerOrNull()) ?? [];
     // The instance that keeps this holder's work not brought back (ec2KeepWork): the only one it is handed, whatever its life left.
     // Likewise the one a server that died left this holder holding: a new instance would not have its run's work.
@@ -1313,7 +1331,13 @@ export async function ec2Release(machine: Ec2Machine, holder: string): Promise<{
   return onMachine(machine.id, async () => {
     const held = st.held.get(machine.id);
     if (!held || held.holder !== holder) return { ok: true as const };
-    dropHold(machine.id);
+    if (keptOnlyByHold(machine.id)) {
+      // Let go here, but its hold stays on disk and says that it keeps work: a restart keeps it by that.
+      st.held.delete(machine.id);
+      setHold(machine.id, { ...held, kept: true });
+    } else {
+      dropHold(machine.id);
+    }
     const now = Date.now();
     await noted(ledgerFreed(held.instanceId, now, now));
     if ((await cloudBudgetStatus(now)).level === "capped") {
@@ -1373,6 +1397,9 @@ export function ec2KeepWork(machineId: string, holder: string, keep: boolean): b
     // Cleared while the list cannot be read: its row there must not come back once it can.
     if (st.keptUnreadable) st.keptCleared.add(holder);
     if (kept.delete(holder)) saveKeptWork();
+    // Nor does a hold that said it for the list (ec2Release) bring it back.
+    const left = leftHold(machineId);
+    if (left?.kept && left.holder === holder) dropHold(machineId);
     return false;
   }
   // On disk before the holder lets the instance go: a restart keeps it kept.

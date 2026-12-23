@@ -369,7 +369,7 @@ describe("the Machines card", () => {
     const PLAIN = "/setup-api/coding-agent/machines?id=m-cloud001";
     fireEvent.click(within(cloud).getByTestId("coding-agent-machine-remove"));
     fireEvent.click(within(cloud).getByTestId("coding-agent-machine-remove-confirm"));
-    expect(await screen.findByTestId("coding-agent-machines-error")).toHaveTextContent("keeps work that was not brought back");
+    expect(await within(cloud).findByTestId("coding-agent-machine-remove-kept")).toHaveTextContent("keeps work that was not brought back");
     expect(screen.getAllByTestId("coding-agent-machine-row")).toHaveLength(2);
     // Cancelled: the next removal is a plain one again.
     fireEvent.click(await within(cloud).findByTestId("coding-agent-machine-remove-cancel"));
@@ -378,6 +378,11 @@ describe("the Machines card", () => {
     await waitFor(() => expect(deletes()).toEqual([PLAIN, PLAIN]));
     // Confirmed a second time: discarded.
     const again = await within(cloud).findByTestId("coding-agent-machine-remove-confirm");
+    await waitFor(() => expect(again).toBeEnabled());
+    // A test in between clears the card's messages, never the warning the armed discard goes with.
+    fireEvent.click(within(cloud).getByTestId("coding-agent-machine-test"));
+    await within(cloud).findByTestId("coding-agent-machine-test-result");
+    expect(within(cloud).getByTestId("coding-agent-machine-remove-kept")).toHaveTextContent("keeps work that was not brought back");
     await waitFor(() => expect(again).toBeEnabled());
     fireEvent.click(again);
     await waitFor(() => expect(deletes()).toEqual([PLAIN, PLAIN, `${PLAIN}&discardKept=1`]));
