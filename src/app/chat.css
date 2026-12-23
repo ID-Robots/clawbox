@@ -11,20 +11,20 @@
    keep the look they have.
    ───────────────────────────────────────────────────────────────────────── */
 :root {
-  --chat-ground: #0c1119;
-  --chat-bar: #0c1119;
-  --chat-raised: #151c28;
-  --chat-raised-2: #1d2635;
-  --chat-well: #070b12;
+  --chat-ground: #0f1939;
+  --chat-bar: #0f1939;
+  --chat-raised: #1a2443;
+  --chat-raised-2: #212b49;
+  --chat-well: #0a1128;
   --chat-fill-1: rgba(255, 255, 255, 0.035);
   --chat-fill-2: rgba(255, 255, 255, 0.065);
   --chat-fill-3: rgba(255, 255, 255, 0.115);
   --chat-line: rgba(255, 255, 255, 0.085);
   --chat-line-2: rgba(255, 255, 255, 0.17);
-  --chat-ink: #edf1f7;
-  --chat-ink-2: #b6c0cf;
-  --chat-ink-3: #8d99ac;
-  --chat-ink-4: #5c6778;
+  --chat-ink: #f5f8ff;
+  --chat-ink-2: #d8e0f9;
+  --chat-ink-3: #b0bee9;
+  --chat-ink-4: #66749f;
 
   --chat-accent: #f97316;
   --chat-accent-hover: #fb8634;
@@ -34,7 +34,7 @@
   --chat-accent-tint: rgba(249, 115, 22, 0.18);
   --chat-accent-edge: rgba(249, 115, 22, 0.36);
   --chat-focus: #f97316;
-  --chat-user: #2b1e17;
+  --chat-user: #382b36;
   --chat-user-ink: #fbeee4;
 
   --chat-ok: #2fbfa5;
@@ -57,7 +57,7 @@
   --chat-info-tint: rgba(120, 160, 220, 0.18);
   --chat-info-edge: rgba(120, 160, 220, 0.32);
 
-  --chat-shadow: 0 24px 64px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--chat-line);
+  --chat-shadow: 0 0 0 1px rgba(126, 162, 255, 0.42), 0 12px 28px -8px rgba(0, 0, 0, 0.5), 0 40px 80px -20px rgba(0, 0, 0, 0.7);
   --chat-shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45);
 
   /* The one reading size, and what steps off it. */
@@ -114,7 +114,7 @@
   --chat-info-tint: rgba(44, 76, 130, 0.12);
   --chat-info-edge: rgba(44, 76, 130, 0.26);
 
-  --chat-shadow: 0 24px 64px rgba(17, 27, 46, 0.22), 0 0 0 1px var(--chat-line);
+  --chat-shadow: 0 0 0 1px rgba(44, 76, 190, 0.32), 0 24px 64px rgba(17, 27, 46, 0.22);
   --chat-shadow-pop: 0 12px 32px rgba(17, 27, 46, 0.18);
 }
 .chat-surface { color-scheme: dark; color: var(--chat-ink); }

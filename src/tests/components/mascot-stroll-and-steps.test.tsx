@@ -527,8 +527,7 @@ describe("the mascot's context menu", () => {
     fireEvent.contextMenu(root(container)!);
     const menu = document.querySelector('[data-testid="mascot-context-menu"]') as HTMLElement;
     expect(menu).not.toBeNull();
-    expect(menu.className).toContain("bg-[#2d2d2d]");
-    expect(menu.className).not.toMatch(/backdrop-blur/);
-    expect(menu.getAttribute("style") ?? "").not.toMatch(/backdrop/);
+    expect(menu).toHaveClass("desk-menu");
+    expect(menu.outerHTML).not.toMatch(/backdrop/);
   });
 });

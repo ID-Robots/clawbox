@@ -45,8 +45,8 @@ test("store supports searching, viewing details, and installing an app", async (
   await icon.dispatchEvent("contextmenu");
   const menu = page.getByTestId("desktop-context-menu");
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("button", { name: /Open in new tab/i })).toHaveCount(0);
-  await menu.getByRole("button", { name: /Uninstall/i }).click();
+  await expect(menu.getByRole("menuitem", { name: /Open in new tab/i })).toHaveCount(0);
+  await menu.getByRole("menuitem", { name: /Uninstall/i }).click();
 
   const dialog = page.getByRole("dialog", { name: /Uninstall Weather Deck\?/ });
   await expect(dialog).toBeVisible();
@@ -105,5 +105,5 @@ test("a webapp opened from the desktop never runs in the desktop's origin", asyn
   // A webapp keeps "Open in new tab"; only skills lose it.
   await icon.dispatchEvent("contextmenu");
   const menu = page.getByTestId("desktop-context-menu");
-  await expect(menu.getByRole("button", { name: /Open in new tab/i })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: /Open in new tab/i })).toBeVisible();
 });

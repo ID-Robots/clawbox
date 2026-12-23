@@ -1,5 +1,6 @@
 "use client";
 
+import "../../desktop.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import dynamic from "next/dynamic";

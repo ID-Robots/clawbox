@@ -11,6 +11,7 @@ import path from "path";
  * assertion per rule, each naming the way it failed on the box.
  */
 const src = fs.readFileSync(path.join(process.cwd(), "src/app/page.tsx"), "utf8");
+const deskCss = fs.readFileSync(path.join(process.cwd(), "src/app/desktop.css"), "utf8");
 
 describe("the docked chat's layout", () => {
   it("persists the last width the chat had while it was OPEN", () => {
@@ -165,8 +166,9 @@ describe("installed app icons", () => {
     // nothing. The launcher, the shelf and the phone header showed bare
     // coloured discs, two of them the same orange.
     expect(src).not.toMatch(/app\.type === "installed" && app\.storeApp/);
-    // The window icon, the launcher tile, the shelf entry and the phone header.
-    expect(src.match(/InstalledAppIcon appId=\{app\.storeApp\.id\}/g)?.length).toBeGreaterThanOrEqual(4);
+    // The launcher tile, the shelf entry and the Recents card, all through AppTile.
+    expect(src.match(/<AppTile id=\{app\.id\} own=\{app\.storeApp\}/g)).toHaveLength(3);
+    expect(src).toMatch(/<InstalledAppIcon appId=\{own\.id\} iconUrl=\{own\.iconUrl\}/);
   });
 });
 
@@ -174,7 +176,8 @@ describe("the top-right notices", () => {
   it("stand in the corner whatever the chat does, and take turns with it in the stacking order", () => {
     // They used to step aside — beside the docked panel, left of the floating
     // popup — and so jumped every time the chat was opened, docked, resized
-    // or dragged (TASK-2129). Nothing about the chat is in their place now.
+    // or dragged (TASK-2129). Only a chat's header moves them now, and only
+    // down, under itself (TASK-3837, desktop-notice-layer.test.tsx).
     expect(src).not.toMatch(/noticeRightInset|noticeColumnInset|chatFloatingRect/);
     expect(src).toMatch(/right: NOTICE_MARGIN \+ mainIns\.right,/);
     // Whether they or the chat are seen is the focus order's business.
@@ -188,7 +191,7 @@ describe("the top-right notices", () => {
     // The column's top is the same margin, below the laptop's kiosk bar while
     // that bar is up and a trial box's banner (each 0 everywhere else), and on
     // the main monitor's own top over a row of monitors (0 everywhere else).
-    expect(src).toMatch(/const noticeTop = NOTICE_MARGIN \+ kioskBarInset \+ trialBannerInset \+ mainIns\.top;/);
+    expect(src).toMatch(/const noticeCorner = NOTICE_MARGIN \+ kioskBarInset \+ trialBannerInset \+ mainIns\.top;/);
     expect(src).toMatch(/top: noticeTop,/);
   });
 
@@ -273,9 +276,11 @@ describe("desktop icon labels", () => {
   it("wraps a long word instead of clipping it mid-word", () => {
     // German "Einstellungen" is 100px wide in an 80px box: line-clamp-2 cut it
     // to "Einstellung", with no ellipsis to say so.
-    const labels = src.match(/text-\[13px\] leading-tight text-white font-semibold text-center [^"]*/g) ?? [];
-    expect(labels.length).toBe(2);
-    for (const label of labels) expect(label).toContain("break-words");
+    // The owner's apps, the built-in ones and the "+" tile, one rule.
+    expect(src.match(/className="desk-icon-name"/g)).toHaveLength(3);
+    const rule = /\.desk-icon-name \{([^}]*)\}/.exec(deskCss)?.[1];
+    expect(rule).toContain("overflow-wrap: break-word;");
+    expect(rule).toContain("-webkit-line-clamp: 2;");
   });
 });
 

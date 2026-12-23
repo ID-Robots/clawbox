@@ -502,11 +502,13 @@ describe("a touch held on a desktop icon", () => {
     await waitFor(() => iconWrapper("invoices"));
     const buttons = Array.from(document.querySelectorAll<HTMLElement>("[data-desktop-icon-id] > button"));
     const pictures = Array.from(document.querySelectorAll<HTMLImageElement>("[data-desktop-icon-id] img"));
-    // Not vacuous: an installed app's picture (InstalledAppIcon) and a
-    // built-in's (the crab, AppIcon) are both on the grid.
+    // Not vacuous: an installed app's picture (InstalledAppIcon) is on the
+    // grid. A built-in's (the crab) is an image inside the tile's drawing,
+    // which no browser drags or offers a menu for.
     expect(buttons.length).toBeGreaterThan(2);
     expect(iconWrapper("invoices").querySelector("img")?.getAttribute("src")).toBe("/setup-api/apps/icon/invoices");
-    expect(iconWrapper("desktop-clawbox").querySelector("img")?.getAttribute("src")).toBe("/clawbox-crab.png");
+    expect(iconWrapper("desktop-clawbox").querySelector("svg image")?.getAttribute("href")).toBe("/clawbox-crab.png");
+    expect(iconWrapper("desktop-clawbox").querySelector("img")).toBeNull();
     // On the button, because the property is inherited: it reaches the
     // picture and the label alike.
     for (const button of buttons) expect(button.classList.contains("[-webkit-touch-callout:none]")).toBe(true);
@@ -564,12 +566,12 @@ describe("the rubber-band selection", () => {
 
     // Reaching an icon selects it: that IS something to draw.
     act(() => { window.dispatchEvent(new PointerEvent("pointermove", { clientX: 250, clientY: 250 })); });
-    await waitFor(() => expect(iconWrapper("desktop-files").querySelector("button")!.className).toContain("ring-2"));
+    await waitFor(() => expect(iconWrapper("desktop-files").querySelector("button")).toHaveAttribute("data-selected", "true"));
     expect(iconMeasures).toBe(measured);
 
     act(() => { window.dispatchEvent(new PointerEvent("pointerup", { clientX: 250, clientY: 250 })); });
     await waitFor(() => expect(screen.queryByTestId("desktop-marquee")).toBeNull());
-    expect(iconWrapper("desktop-files").querySelector("button")!.className).toContain("ring-2");
+    expect(iconWrapper("desktop-files").querySelector("button")).toHaveAttribute("data-selected", "true");
   });
 
   it("takes the band down when the system cancels the gesture, and stretches it to no later touch", async () => {

@@ -1,0 +1,205 @@
+/* ─────────────────────────────────────────────────────────────────────────
+   The desktop shell's look (TASK-3837): sapphire-dark lacquer, one light from
+   above, orange for what is chosen. Icons, launcher, shelf, power menu, context
+   menus, window frames, notices, the shell's dialogs and the phone's home.
+   docs/agents/desktop.md, "The look", says what is where and why.
+
+   Loaded by the two pages that draw the shell's parts (app/page.tsx and
+   app/app/[id]/page.tsx), so it is in the head and there is no first paint
+   without it. Everything here is unlayered and so stands over the Tailwind
+   utilities on the same element.
+
+   No backdrop blur and no free-running animation: a box pays for both on every
+   frame (scripts/perf/desktop-perf.mjs).
+   ───────────────────────────────────────────────────────────────────────── */
+
+/* Inter (OFL, src/assets/fonts/inter-desk-OFL.txt): Latin, Greek and Cyrillic,
+   weights 400–700, cut from the app styles' copy, which is six times the size.
+   Imported from the source tree, so its address carries its hash and it is
+   cached for good. Any other script falls to the system's font. */
+@font-face {
+  font-family: "Inter Desk";
+  src: url("../assets/fonts/inter-desk.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+/* The local face shown until it is here, at Inter's width and height: the swap moves nothing. */
+@font-face {
+  font-family: "Inter Desk Fallback";
+  src: local("Arial"), local("Liberation Sans");
+  size-adjust: 107.12%;
+  ascent-override: 90.44%;
+  descent-override: 22.52%;
+  line-gap-override: 0%;
+}
+
+:root {
+  --dk-font: "Inter Desk", "Inter Desk Fallback", system-ui, sans-serif;
+  --dk-plate: #0f1939;
+  --dk-plate-2: #0a1128;
+  --dk-edge: rgba(126, 162, 255, 0.36);
+  --dk-line: rgba(126, 162, 255, 0.18);
+  --dk-ink: #f5f8ff;
+  --dk-ink-2: #c0cdf4;
+  --dk-ink-3: #98a8d8;
+  --dk-accent: #ff8429;
+  --dk-danger: #ff9a96;
+  --dk-hover: rgba(245, 248, 255, 0.1);
+  --dk-top: rgba(190, 210, 255, 0.24);
+  /* A sheet of the shell: a glow at its foot, a fine light along its top. */
+  --dk-sheet: radial-gradient(120% 90% at 50% 112%, rgba(52, 88, 232, 0.4), rgba(52, 88, 232, 0) 70%), linear-gradient(#16234f, #0b132e);
+  --dk-shadow: inset 0 1px 0 rgba(198, 214, 255, 0.32), 0 2px 6px rgba(1, 3, 18, 0.45), 0 28px 56px -12px rgba(1, 3, 20, 0.85), 0 0 60px -14px rgba(64, 104, 255, 0.4);
+  /* The chosen row: orange lacquer. */
+  --dk-row: radial-gradient(90% 130% at 50% 118%, #ea5a08, rgba(234, 90, 8, 0) 72%), linear-gradient(#cc4703, #a83300);
+  --dk-row-edge: inset 0 0 0 1px rgba(255, 178, 118, 0.62), inset 0 1px 0 rgba(255, 226, 200, 0.45), 0 4px 16px -4px rgba(255, 96, 10, 0.65);
+  /* A button of the shell. */
+  --dk-key: linear-gradient(rgba(140, 172, 255, 0.26), rgba(96, 132, 255, 0.13));
+  --dk-key-lit: linear-gradient(rgba(140, 172, 255, 0.4), rgba(96, 132, 255, 0.24));
+  --dk-key-edge: inset 0 0 0 1px rgba(150, 180, 255, 0.28), inset 0 1px 0 rgba(214, 226, 255, 0.3);
+}
+
+/* The product's own tokens (globals.css) in the same font and sapphire, so the
+   inside of Settings, the Store, ClawKeep and every other app follows its frame,
+   and so do the chat's type and the sheets the apps put on the body. Only on the pages that load this file: setup
+   and sign-in keep theirs. `html` outranks globals.css whichever comes first. */
+html:root {
+  --font-body: var(--dk-font);
+  --bg-deep: var(--dk-plate);
+  --bg-deep-veil: rgba(15, 25, 57, 0.4);
+  --bg-surface: #141f42;
+  --bg-elevated: #1b2750;
+  --text-primary: var(--dk-ink);
+  --text-secondary: var(--dk-ink-2);
+  --text-muted: var(--dk-ink-3);
+  --border-subtle: var(--dk-line);
+  --surface-card: rgba(20, 31, 66, 0.75);
+  --surface-card-strong: rgba(20, 31, 66, 0.9);
+}
+
+/* The whites the shell's parts are written in, in the look's own ink. */
+:is(.desk-menu, .desk-tray, .desk-launcher, .desk-shelf, .desk-recents, .desk-sheet, .desktop-notice-stack) {
+  .text-white\/90, .text-white\/85, .text-white\/80 { color: var(--dk-ink); }
+  .text-white\/75, .text-white\/70, .text-white\/60 { color: var(--dk-ink-2); }
+  .text-white\/50, .text-white\/40 { color: var(--dk-ink-3); }
+}
+
+/* ── App icons (components/DesktopAppIcon.tsx) ──────────────────────────── */
+.app-icon { position: relative; display: block; width: 100%; height: 100%; }
+.app-icon > svg { position: relative; display: block; width: 100%; height: 100%; overflow: visible; }
+/* The glow under a tile, in the tile's own colour: a box shadow, which a resting desktop paints once. */
+.app-icon::before { content: ""; position: absolute; inset: 1px; border-radius: 28.6%; pointer-events: none; }
+.app-icon:is([data-shape="tile"], [data-shape="launcher"])::before { box-shadow: 0 1px 2px rgba(0, 0, 12, 0.7), 0 5px 22px -1px color-mix(in srgb, var(--app-glow) 66%, transparent), 0 12px 24px -8px rgba(0, 0, 12, 0.7); }
+.app-icon[data-shape="shelf"]::before { box-shadow: 0 1px 2px rgba(0, 0, 12, 0.6), 0 2px 10px -1px color-mix(in srgb, var(--app-glow) 55%, transparent); }
+.app-icon:is([data-shape="launcher"], [data-shape="shelf"])::before { border-radius: 50%; }
+.app-icon-symbol { transform-origin: 28px 28px; }
+.app-icon:is([data-shape="tile"], [data-shape="launcher"]) .app-icon-symbol { filter: drop-shadow(0 1px 1px color-mix(in srgb, var(--app-shade) 80%, transparent)) drop-shadow(0 0 5px color-mix(in srgb, var(--app-lift) 60%, transparent)); }
+.app-icon[data-shape="launcher"] .app-icon-symbol { transform: scale(1.02); }
+.app-icon[data-shape="shelf"] .app-icon-symbol { transform: scale(1.12); }
+.app-icon[data-shape="mark"] .app-icon-symbol { transform: scale(1.55); }
+
+/* The owner's own apps are pictures on a colour: the same light and shadow over them. */
+.desk-own-tile { position: relative; box-shadow: 0 1px 2px rgba(0, 0, 12, 0.7), 0 8px 20px -4px rgba(90, 130, 255, 0.45), 0 12px 24px -8px rgba(0, 0, 12, 0.7); }
+.desk-own-tile::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0) 45%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 0 0 1px rgba(255, 255, 255, 0.12); pointer-events: none; }
+
+/* ── The desktop's icons ────────────────────────────────────────────────── */
+/* No taller than its 110 px cell, so two chosen neighbours' frames stand apart;
+   its name has nearly the cell's width, for the languages that need it. */
+.desk-icon { min-width: 80px; display: flex; flex-direction: column; align-items: center; gap: 9px; padding: 6px 4px 5px; border-radius: 16px; cursor: pointer; user-select: none; }
+.desk-icon[data-selected="true"] { background: color-mix(in srgb, var(--dk-accent) 16%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--dk-accent) 70%, transparent); }
+.desk-tile { width: 56px; height: 56px; border-radius: 16px; display: flex; align-items: center; justify-content: center; }
+.desk-tile, .desk-launcher-tile { transition: translate 160ms cubic-bezier(0.2, 0.7, 0.2, 1), scale 160ms cubic-bezier(0.2, 0.7, 0.2, 1); }
+button:is(:hover, :focus-visible) > :is(.desk-tile, .desk-launcher-tile) { translate: 0 -2px; scale: 1.05; }
+button:active > :is(.desk-tile, .desk-launcher-tile) { translate: 0 0; scale: 0.96; transition-duration: 60ms; }
+.desk-tile-add { border: 1px solid rgba(255, 178, 118, 0.85); color: #ffd2ac; background: radial-gradient(75% 60% at 50% 100%, rgba(255, 122, 24, 0.75), rgba(255, 96, 10, 0) 100%), rgba(58, 16, 0, 0.62); box-shadow: inset 0 1px 0 rgba(255, 226, 200, 0.4), 0 6px 20px -4px rgba(255, 96, 10, 0.5); }
+/* Two lines at the most, and always the room of two. */
+.desk-icon-name { max-width: 92px; min-height: 32px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; hyphens: auto; font-size: 12.5px; font-weight: 600; letter-spacing: -0.005em; line-height: 16px; text-align: center; color: #ffffff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 0 8px rgba(0, 0, 0, 0.75); }
+.desk-ghost { border: 2px dashed var(--dk-accent); border-radius: 16px; background: color-mix(in srgb, var(--dk-accent) 16%, transparent); }
+
+/* ── Focus ──────────────────────────────────────────────────────────────── */
+.desk-icon:focus-visible, :is(.desk-shelf, .desk-tray, .desk-launcher, .desk-titlebar) button:focus-visible { outline: 2px solid var(--dk-accent); outline-offset: 1px; }
+/* Inside the tile: the launcher's scrolling page cuts off anything around it. */
+.desk-launcher button:focus-visible { outline-offset: -2px; }
+
+/* ── Context menus (lib/use-desk-menu.ts gives them their keys) ─────────── */
+.desk-menu { min-width: 232px; padding: 6px; color: var(--dk-ink); background: var(--dk-sheet); border: 1px solid var(--dk-edge); border-radius: 14px; box-shadow: var(--dk-shadow); font-size: 13.5px; font-weight: 500; letter-spacing: -0.005em; scrollbar-width: thin; outline: none; }
+.desk-menu > button { min-height: 36px; padding: 0 12px 0 10px; gap: 12px; border-radius: 9px; font-size: inherit; line-height: 1.25; color: var(--dk-ink); background: transparent; cursor: pointer; outline: none; transition: none; }
+.desk-menu > button.text-red-400 { color: var(--dk-danger); }
+.desk-menu > button:disabled { opacity: 0.45; cursor: default; }
+.desk-menu > button > .material-symbols-rounded { font-size: 18px !important; /* over the size each row gives its glyph inline */ }
+.desk-menu > button:not(.text-red-400) > .material-symbols-rounded { color: var(--dk-ink-2) !important; /* the Files menu colours its glyphs inline */ }
+.desk-menu > div:not(.border-t) { padding: 7px 11px 6px; font-size: 12px; color: var(--dk-ink-3); }
+.desk-menu > div.border-b { border-color: var(--dk-line); margin-bottom: 5px; }
+.desk-menu > div.border-t { margin: 6px 10px; border-color: var(--dk-line); }
+.desk-menu .ml-auto { font-family: inherit; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--dk-ink-3); }
+/* One row is lit: the one under the pointer, else the one the keyboard is on. */
+.desk-menu > button:not(:disabled):is(:hover, .desk-menu:not(:has(> button:hover)) > :is(:focus, [tabindex="0"])) {
+  background: var(--dk-row); box-shadow: var(--dk-row-edge); color: #ffffff;
+  > .material-symbols-rounded { color: #ffffff !important; }
+  .ml-auto { color: inherit; opacity: 0.8; }
+  &.text-red-400 { background: linear-gradient(#d3322f, #b51f22); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28); }
+  &:active { filter: brightness(0.94); }
+}
+@media (max-width: 767px) {
+  .desk-menu { min-width: 250px; font-size: 15px; }
+  .desk-menu > button { min-height: 44px; }
+}
+
+/* ── Power menu ─────────────────────────────────────────────────────────── */
+.desk-tray { border: 1px solid var(--dk-edge); border-radius: 18px; background: var(--dk-sheet); box-shadow: var(--dk-shadow); }
+:is(.desk-tray, .desk-launcher) :is(.border-b, .border-t) { border-color: var(--dk-line); }
+.desk-key { height: 42px; border-radius: 11px; background: var(--dk-key); box-shadow: var(--dk-key-edge); cursor: pointer; }
+.desk-key:hover { background: var(--dk-key-lit); }
+/* Armed: the second press does it. */
+.desk-key[data-armed="restart"] { background: #ffc73a; box-shadow: none; }
+.desk-key[data-armed="restart"] span { color: #241a00; }
+.desk-key[data-armed="shutdown"] { background: #d92f2c; box-shadow: none; }
+.desk-key[data-armed="shutdown"] span { color: #ffffff; }
+
+/* ── Launcher ───────────────────────────────────────────────────────────── */
+/* Opaque: the desktop's labels would read through it, and a blur is not an option. */
+.desk-launcher { border: 1px solid var(--dk-edge); border-bottom: 0; border-radius: 24px 24px 0 0; background: var(--dk-sheet); box-shadow: var(--dk-shadow); }
+.desk-launcher > .sticky { background: #16234f; border-radius: 23px 23px 0 0; }
+.desk-launcher input { color: var(--dk-ink); font-weight: 500; background: rgba(3, 7, 28, 0.6); border: 1px solid rgba(126, 162, 255, 0.42); box-shadow: inset 0 1px 4px rgba(0, 0, 14, 0.7); transition: border-color 120ms, box-shadow 120ms; }
+.desk-launcher input::placeholder { color: var(--dk-ink-3); opacity: 1; }
+.desk-launcher input:focus { border-color: var(--dk-accent); box-shadow: inset 0 1px 4px rgba(0, 0, 14, 0.7), 0 0 0 3px color-mix(in srgb, var(--dk-accent) 24%, transparent); }
+.desk-launcher .text-xs { font-size: 12.5px; font-weight: 500; letter-spacing: -0.005em; }
+.desk-launcher-tile { width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+.desk-launcher .bg-white\/70 { background: var(--dk-accent); }
+.desk-launcher .bg-white\/25 { background: var(--dk-ink-3); }
+
+/* ── Shelf (its fill is ChromeShelf's SHELF_FILL) ───────────────────────── */
+.desk-shelf .bg-white\/10:not(button) { background: var(--dk-line); }
+.desk-shelf [data-crab-platform] { border-radius: 12px; }
+/* Up from the mark that says the app is running. */
+.desk-shelf-tile { width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; transform: translateY(-3px) scale(0.95); }
+.desk-running { width: 4px; height: 4px; border-radius: 2px; background: var(--dk-ink-2); }
+.desk-running[data-front="true"] { height: 3px; background: linear-gradient(90deg, #ffc37a, #ff6a13); box-shadow: 0 0 10px 1px rgba(255, 116, 24, 0.9); }
+.desk-running[data-front="true"]:only-child { width: 18px; }
+.desk-shelf [data-testid="shelf-tray-button"] { font-variant-numeric: tabular-nums; }
+.desk-launcher-key { width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--dk-key); box-shadow: var(--dk-key-edge); }
+button:hover > .desk-launcher-key { background: var(--dk-key-lit); }
+.desk-shelf [data-phone-nav] .bg-white\/70 { background: var(--dk-ink-2); }
+.desk-tooltip { padding: 4px 8px; font-size: 12.5px; font-weight: 500; color: var(--dk-ink); background: var(--dk-sheet); border: 1px solid var(--dk-edge); border-radius: 9px; box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.6); }
+
+/* ── Windows: the frame's colours are lib/window-chrome.ts, one for each tone ─ */
+.desk-titlebar button { width: 28px; height: 28px; }
+
+/* ── Files, the shell's own window onto the box ─────────────────────────── */
+.desk-files { --bg-surface: var(--dk-plate-2); --coral-bright: var(--dk-accent); }
+.desk-files [role="option"] { border-radius: 12px; }
+/* A file's type keeps its colour and gains the same light from above. */
+.desk-files [role="option"] .material-symbols-rounded { background: linear-gradient(color-mix(in srgb, currentColor 68%, #ffffff) 12%, currentColor 50%, color-mix(in srgb, currentColor 80%, #000000) 92%); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+
+/* ── Notices, and the shell's dialogs ───────────────────────────────────── */
+.desk-sheet, .desktop-notice-stack [role="status"] { color: var(--dk-ink); background: var(--dk-sheet); border: 1px solid var(--dk-edge); border-radius: 16px; box-shadow: var(--dk-shadow); }
+.desk-sheet :is(h2, h3) { font-family: inherit; }
+.desk-sheet button:focus-visible, .desktop-notice-stack button:focus-visible { outline: 2px solid var(--dk-accent); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .desk-menu, .desk-tray { animation: desk-in 130ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .desk-tile, .desk-launcher-tile { transition: none; }
+  button:is(:hover, :focus-visible, :active) > :is(.desk-tile, .desk-launcher-tile) { translate: none; scale: none; }
+}
+@keyframes desk-in { from { opacity: 0; scale: 0.97; } }

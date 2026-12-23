@@ -63,3 +63,28 @@ export function noticeLayerZIndex(order: NoticeLayerOrder): number {
   // Its own slot: above every window raised before it, under every one since.
   return order.slot;
 }
+
+/** A box on the screen, in CSS pixels. */
+export interface ScreenBox { left: number; top: number; right: number; bottom: number }
+
+/** The air between a chat's header and the column under it. */
+const UNDER_HEADER_GAP = 8;
+
+/**
+ * Where the column starts, given the headers of the chats that are open.
+ *
+ * Its corner never changes, but a chat's header can stand in it — docked to the
+ * right, or floating where the popup opens — and then the "Update available"
+ * card lay over the chat's +, dock and close buttons for its thirty seconds.
+ * The column starts under such a header instead: over the conversation, as it
+ * already does on a phone, and over none of the chat's controls.
+ */
+export function noticeTopUnderHeaders(top: number, column: { left: number; right: number; height: number }, headers: readonly ScreenBox[]): number {
+  let from = top;
+  // Top down: clear of one header, the column may reach the next.
+  for (const header of [...headers].sort((a, b) => a.top - b.top)) {
+    const beside = header.right <= column.left || header.left >= column.right;
+    if (!beside && header.bottom > from && header.top < from + column.height) from = header.bottom + UNDER_HEADER_GAP;
+  }
+  return from;
+}

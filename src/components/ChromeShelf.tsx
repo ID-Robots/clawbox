@@ -16,6 +16,7 @@ import BatteryIndicator from "./BatteryIndicator";
 import { PhoneNavHandle } from "./PhoneGestureLayer";
 import { PHONE_HANDLE_PX } from "@/lib/phone-gestures";
 import { usePortrait } from "@/lib/use-portrait";
+import { useDeskMenu } from "@/lib/use-desk-menu";
 
 /** The reasons that put a shield in an at-risk state. `ok` is not among them. */
 type AtRiskReason = Exclude<ProtectionReason, "ok">;
@@ -28,29 +29,25 @@ type AtRiskReason = Exclude<ProtectionReason, "ok">;
  * beneath — re-blurred the WHOLE bar, at the rate the change ran: measured as
  * 1920x162 of damage per frame for a resting crab where 154x154 would do, and
  * 1920x56 at 60 Hz for the pulse. A plain fill is redrawn only where something
- * moved. 0.8 is the fill that reads closest to the glass over the built-in
- * wallpapers (compared pixel by pixel in Chromium): the bar's brightness moves
- * by under 3/255, and the wallpaper's own detail now shows through faintly,
- * where the blur used to smear it. kiosk/extension/bar.js wears the same fill
- * on the desktop (kiosk-extension.test.ts).
+ * moved, and a gradient is as plain as a colour: sapphire, darker toward the
+ * foot, with a glow in the middle (TASK-3837). kiosk/extension/bar.js wears the
+ * same fill on the desktop (kiosk-extension.test.ts).
  */
-const SHELF_FILL = "rgba(17, 24, 39, 0.8)";
+const SHELF_FILL = "radial-gradient(46% 190% at 50% 130%, rgba(66, 106, 255, 0.42), rgba(66, 106, 255, 0)), linear-gradient(rgba(22, 36, 88, 0.9), rgba(7, 12, 34, 0.94))";
 
 /**
  * The phone bar's fill, more opaque than the shelf's. On a phone the icon grid
  * scrolls UNDER the bar (its scroll area is the whole screen, padded 56 px at
  * the bottom; in landscape a row can sit under it before any scrolling), and
- * at the shelf's 0.8 the tiles and their white labels showed through sharp:
+ * at the shelf's old 0.8 the tiles and their white labels showed through sharp:
  * faint but readable text, where the blur used to leave only a soft glow.
  * 0.93 is where a label's brightest step (17.9/255) meets the glass's own
  * strongest glow (17.8/255) — measured in Chromium over the four built-in
- * wallpapers, with the grid at every offset of a row, portrait and landscape.
- * There the tiles show through less than the glass's glows did, and the bar
- * is on average 4.5/255 darker than the glass (2.8 at 0.8). 0.9 still left
- * the labels 40% brighter than anything the glass let through; anything more
- * opaque only darkens the bar further from the glass's tone.
+ * wallpapers, with the grid at every offset of a row, portrait and landscape —
+ * so no part of this fill goes under it. 0.9, the top of the shelf's, still
+ * left the labels 40% brighter than anything the glass let through.
  */
-const PHONE_BAR_FILL = "rgba(17, 24, 39, 0.93)";
+const PHONE_BAR_FILL = "linear-gradient(rgba(22, 36, 88, 0.95), rgba(7, 12, 34, 0.97))";
 
 /**
  * THE ROOM A BAR HAS, NOT THE DEVICE IT IS ON.
@@ -274,6 +271,8 @@ export default function ChromeShelf({
   const { t } = useT();
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; app: ShelfApp } | null>(null);
   const [shelfMenu, setShelfMenu] = useState<{ x: number; y: number } | null>(null);
+  const ctxMenuRef = useDeskMenu(ctxMenu);
+  const shelfMenuRef = useDeskMenu(shelfMenu);
   const openedAt = useRef(0);
   const isFullscreen = useIsFullscreen();
   const canFullscreen = useCanRequestFullscreen();
@@ -517,25 +516,23 @@ export default function ChromeShelf({
       title={app.name}
       aria-label={app.name}
     >
-      <div className="w-10 h-10 flex items-center justify-center">{app.icon}</div>
+      {app.icon}
 
       {/* Active indicator dot(s) */}
       {app.isOpen && (
-        <div className="absolute bottom-0.5 left-1/2 -translate-x-1/2 flex items-center gap-0.5">
+        <div className="absolute -bottom-px left-1/2 -translate-x-1/2 flex items-center gap-[3px]">
           {(app.windowCount ?? 1) > 1 ? (
             Array.from({ length: Math.min(app.windowCount ?? 1, 4) }).map((_, i) => (
               <div
                 key={i}
-                className={`h-1 w-1.5 rounded-full transition-all ${
-                  app.isActive ? "bg-white" : "bg-white/60"
-                }`}
+                className="desk-running"
+                data-front={app.isActive || undefined}
               />
             ))
           ) : (
             <div
-              className={`h-1 rounded-full transition-all ${
-                app.isActive ? "w-4 bg-white" : "w-1.5 bg-white/60"
-              }`}
+              className="desk-running"
+              data-front={app.isActive || undefined}
             />
           )}
         </div>
@@ -628,7 +625,7 @@ export default function ChromeShelf({
           reads it on OpenClaw: the crab keeps the desktop floor. */}
       <div
         data-mascot-ground
-        className="fixed bottom-0 left-0 right-0 flex items-center justify-center px-2"
+        className="desk-shelf fixed bottom-0 left-0 right-0 flex items-center justify-center px-2"
         style={{
           // On the main monitor when the desktop is spread over several.
           ...(mainIns ? { left: mainIns.left, right: mainIns.right, bottom: mainIns.bottom } : {}),
@@ -643,9 +640,10 @@ export default function ChromeShelf({
           // A flat tint, not frosted glass (see SHELF_FILL), and a more opaque
           // one on a phone, where the icon grid scrolls under the bar.
           background: isMobile ? PHONE_BAR_FILL : SHELF_FILL,
-          borderTop: "1px solid rgba(255, 255, 255, 0.1)",
+          borderTop: "1px solid rgba(1, 3, 18, 0.8)",
+          boxShadow: "inset 0 1px 0 rgba(190, 210, 255, 0.24)",
           // Under a full-screen app the handle strip is see-through, no hairline.
-          ...(isMobile && phoneAppOpen ? { background: "transparent", borderTop: "none" } : {}),
+          ...(isMobile && phoneAppOpen ? { background: "transparent", borderTop: "none", boxShadow: "none" } : {}),
         }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -676,7 +674,7 @@ export default function ChromeShelf({
                 aria-label={t("shelf.appLauncher")}
                 data-testid="shelf-launcher-button"
               >
-                <div className="w-9 h-9 rounded-full flex items-center justify-center bg-gradient-to-br from-white/20 to-white/5 border border-white/10">
+                <div className="desk-launcher-key">
                   <span className="material-symbols-rounded text-white/80" style={{ fontSize: 20 }}>apps</span>
                 </div>
               </button>
@@ -719,7 +717,7 @@ export default function ChromeShelf({
           aria-label={t("shelf.appLauncher")}
           data-testid="shelf-launcher-button"
         >
-          <div className="w-10 h-10 rounded-full flex items-center justify-center bg-gradient-to-br from-white/20 to-white/5 border border-white/10">
+          <div className="desk-launcher-key">
             <span className="material-symbols-rounded text-white/80" style={{ fontSize: 22 }}>apps</span>
           </div>
         </button>
@@ -768,7 +766,7 @@ export default function ChromeShelf({
         <div
           data-testid="shelf-tooltip"
           aria-hidden="true"
-          className="fixed px-2 py-1 bg-[#1e2939] text-white text-xs rounded pointer-events-none whitespace-nowrap border border-white/10"
+          className="desk-tooltip fixed pointer-events-none whitespace-nowrap"
           style={{
             zIndex: DESKTOP_LAYERS.shelf,
             left: appTip.x,
@@ -780,12 +778,13 @@ export default function ChromeShelf({
         </div>
       )}
 
-      {/* Shelf context menu. No backdrop blur under its fill: #2d2d2d is
-          opaque, so the blur could not be seen, and it was still a render pass
-          re-run whenever anything beneath it moved — the crab, a pet. */}
+      {/* Shelf context menu. No backdrop blur under its fill, which is opaque:
+          it could not be seen, and it was still a render pass re-run whenever
+          anything beneath it moved — the crab, a pet. */}
       {ctxMenu && (
         <div
-          className="fixed min-w-[180px] py-1 bg-[#2d2d2d] rounded-lg shadow-2xl border border-white/10 text-sm text-white/90"
+          ref={ctxMenuRef}
+          className="desk-menu fixed"
           style={{
             zIndex: DESKTOP_LAYERS.menu,
             left: Math.min(ctxMenu.x, window.innerWidth - 200),
@@ -805,7 +804,7 @@ export default function ChromeShelf({
             onClick={() => { onAppClick(ctxMenu.app.id); setCtxMenu(null); }}
             className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
           >
-            <span className="text-base">▶️</span> {ctxMenu.app.isOpen ? t("shelf.focus") : t("shelf.open")}
+            <span className="material-symbols-rounded">open_in_new</span> {ctxMenu.app.isOpen ? t("shelf.focus") : t("shelf.open")}
           </button>
 
           {/* New Window — only if app is already open, and never for a web
@@ -815,7 +814,7 @@ export default function ChromeShelf({
               onClick={() => { onNewWindow(ctxMenu.app.id); setCtxMenu(null); }}
               className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
             >
-              <span className="text-base">🪟</span> {t("shelf.newWindow")}
+              <span className="material-symbols-rounded">select_window</span> {t("shelf.newWindow")}
             </button>
           )}
 
@@ -841,14 +840,14 @@ export default function ChromeShelf({
               onClick={() => { if (onUnpinApp) onUnpinApp(ctxMenu.app.id); setCtxMenu(null); }}
               className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
             >
-              <span className="text-base">📌</span> {t("shelf.unpinFromShelf")}
+              <span className="material-symbols-rounded">keep_off</span> {t("shelf.unpinFromShelf")}
             </button>
           ) : (
             <button
               onClick={() => { if (onPinApp) onPinApp(ctxMenu.app.id); setCtxMenu(null); }}
               className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
             >
-              <span className="text-base">📌</span> {t("shelf.pinToShelf")}
+              <span className="material-symbols-rounded">keep</span> {t("shelf.pinToShelf")}
             </button>
           )}
 
@@ -860,7 +859,7 @@ export default function ChromeShelf({
                 onClick={() => { onCloseApp(ctxMenu.app.id); setCtxMenu(null); }}
                 className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3 text-red-400"
               >
-                <span className="text-base">✕</span> {t("shelf.close")}
+                <span className="material-symbols-rounded">close</span> {t("shelf.close")}
               </button>
             </>
           )}
@@ -871,7 +870,8 @@ export default function ChromeShelf({
           blur behind it either (see the menu above). */}
       {shelfMenu && (
         <div
-          className="fixed min-w-[180px] py-1 bg-[#2d2d2d] rounded-lg shadow-2xl border border-white/10 text-sm text-white/90"
+          ref={shelfMenuRef}
+          className="desk-menu fixed"
           style={{
             zIndex: DESKTOP_LAYERS.menu,
             left: Math.min(shelfMenu.x, window.innerWidth - 200),

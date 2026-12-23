@@ -259,26 +259,26 @@ describe("ChromeShelf", () => {
     expect(screen.queryByText(EN["shelf.unpinFromShelf"])).not.toBeInTheDocument();
   });
 
-  it("draws its bar as a flat tint and its menus with no blur under their opaque fill", () => {
+  it("draws its bar as a plain fill and its menus with no blur under theirs", () => {
     // A backdrop blur on the bar was redone over the WHOLE bar whenever
     // anything changed under any part of it — the mascot standing on it, the
-    // shield's pulse, a window beneath. The menus are opaque, so a blur under
-    // them could never be seen at all.
+    // shield's pulse, a window beneath. The menus are opaque (desktop.css), so
+    // a blur under them could never be seen at all.
     const { container } = render(<ChromeShelf {...baseProps} onShelfSettings={vi.fn()} />);
     const bar = container.querySelector("[data-mascot-ground]") as HTMLElement;
-    expect(bar.style.background).toBe("rgba(17, 24, 39, 0.8)");
+    expect(bar.style.background).toContain("linear-gradient(rgba(22, 36, 88, 0.9), rgba(7, 12, 34, 0.94))");
     expect(bar.getAttribute("style")).not.toMatch(/backdrop/);
 
     fireEvent.contextMenu(screen.getByTestId("shelf-app-settings"));
     const appMenu = screen.getByText(EN["shelf.unpinFromShelf"]).closest("div.fixed") as HTMLElement;
-    expect(appMenu.className).toContain("bg-[#2d2d2d]");
-    expect(appMenu.className).not.toMatch(/backdrop-blur/);
+    expect(appMenu).toHaveClass("desk-menu");
+    expect(appMenu.outerHTML).not.toMatch(/backdrop/);
     fireEvent.keyDown(window, { key: "Escape" });
 
     fireEvent.contextMenu(bar);
     const shelfMenu = screen.getByText(EN["shelf.shelfSettings"]).closest("div.fixed") as HTMLElement;
-    expect(shelfMenu.className).toContain("bg-[#2d2d2d]");
-    expect(shelfMenu.className).not.toMatch(/backdrop-blur/);
+    expect(shelfMenu).toHaveClass("desk-menu");
+    expect(shelfMenu.outerHTML).not.toMatch(/backdrop/);
   });
 });
 
@@ -494,14 +494,16 @@ describe("the phone bar", () => {
   it("fills the phone bar more opaquely than the desktop shelf, so the icons scrolling under it do not read through", () => {
     // The phone's icon grid scrolls UNDER the bar. At the shelf's 0.8 the
     // tiles and their white labels showed through sharp — readable ghost
-    // text, where the old blur left only a glow — so the phone bar is 0.93.
+    // text, where the old blur left only a glow — so the phone bar is nowhere
+    // under 0.93.
     const { container } = render(<ChromeShelf {...baseProps} />);
     const bar = container.querySelector("[data-mascot-ground]") as HTMLElement;
     expect(screen.getByTestId("shelf-phone-nav")).toBeInTheDocument();
-    expect(bar.style.background).toBe("rgba(17, 24, 39, 0.93)");
+    const alphas = () => [...bar.style.background.matchAll(/rgba\([^)]*, ([\d.]+)\)/g)].map((m) => Number(m[1]));
+    expect(alphas()).toEqual([0.95, 0.97]);
     expect(bar.getAttribute("style")).not.toMatch(/backdrop/);
     // The same hairline as the desktop shelf.
-    expect(bar.style.borderTop).toBe("1px solid rgba(255, 255, 255, 0.1)");
+    expect(bar.style.borderTop).toBe("1px solid rgba(1, 3, 18, 0.8)");
 
     // A phone in landscape is the phone bar too.
     act(() => {
@@ -509,7 +511,7 @@ describe("the phone bar", () => {
       Object.defineProperty(window, "innerHeight", { value: 375, configurable: true });
       window.dispatchEvent(new Event("resize"));
     });
-    expect(bar.style.background).toBe("rgba(17, 24, 39, 0.93)");
+    expect(alphas()).toEqual([0.95, 0.97]);
 
     // Widened past the phone layout, it is the desktop shelf again, at the
     // shelf's own fill (the one kiosk/extension/bar.js copies).
@@ -519,7 +521,7 @@ describe("the phone bar", () => {
       window.dispatchEvent(new Event("resize"));
     });
     expect(screen.queryByTestId("shelf-phone-nav")).not.toBeInTheDocument();
-    expect(bar.style.background).toBe("rgba(17, 24, 39, 0.8)");
+    expect(bar.style.background).toContain("linear-gradient(rgba(22, 36, 88, 0.9), rgba(7, 12, 34, 0.94))");
   });
 
   it("draws the chat button on a portrait phone too — the way back to the chat from the desktop", () => {

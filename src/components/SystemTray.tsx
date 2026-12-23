@@ -307,17 +307,7 @@ function SystemTray({
         data-testid="system-tray"
         style={{ transformOrigin: "bottom right", ...(mainIns ? { right: 8 + mainIns.right, bottom: 64 + mainIns.bottom } : {}) }}
       >
-        <div
-          className="rounded-xl overflow-hidden"
-          style={{
-            // No backdrop blur, and a fill that much more opaque — the
-            // launcher's panel, for its reason (ChromeLauncher.tsx): 5% of a
-            // blurred desktop cost a pass over everything beneath on every
-            // frame the mascot moved; 2% of a sharp one is not seen.
-            background: "rgba(17, 24, 39, 0.98)",
-            border: "1px solid rgba(255, 255, 255, 0.1)",
-          }}
-        >
+        <div className="desk-tray overflow-hidden">
           {/* Date and time */}
           <TrayClock />
 
@@ -360,18 +350,16 @@ function SystemTray({
             <div className="grid grid-cols-2 gap-2">
               <button
                 onClick={() => handlePower("restart")}
-                className={`flex items-center justify-center gap-2 h-10 rounded-lg transition-colors cursor-pointer ${
-                  confirmAction === "restart" ? "bg-yellow-500/30 hover:bg-yellow-500/40" : "bg-white/10 hover:bg-white/15"
-                }`}
+                data-armed={confirmAction === "restart" ? "restart" : undefined}
+                className="desk-key flex items-center justify-center gap-2 px-2"
               >
                 <span className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 16 }}>restart_alt</span>
                 <span className="text-sm text-white/80 whitespace-nowrap">{confirmAction === "restart" ? t("tray.confirm") : t("tray.restart")}</span>
               </button>
               <button
                 onClick={() => handlePower("shutdown")}
-                className={`flex items-center justify-center gap-2 h-10 rounded-lg transition-colors cursor-pointer ${
-                  confirmAction === "shutdown" ? "bg-red-500/30 hover:bg-red-500/40" : "bg-white/10 hover:bg-white/15"
-                }`}
+                data-armed={confirmAction === "shutdown" ? "shutdown" : undefined}
+                className="desk-key flex items-center justify-center gap-2 px-2"
               >
                 <span className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 16 }}>power_settings_new</span>
                 <span className="text-sm text-white/80 whitespace-nowrap">{confirmAction === "shutdown" ? t("tray.confirm") : t("tray.shutDown")}</span>
@@ -388,7 +376,7 @@ function SystemTray({
                 announceSessionSwitch("logout");
                 window.location.replace("/login");
               }}
-              className="flex items-center justify-center gap-2 h-10 rounded-lg transition-colors cursor-pointer bg-white/10 hover:bg-white/15 w-full"
+              className="desk-key flex items-center justify-center gap-2 w-full"
             >
               <span className="material-symbols-rounded text-white/70 shrink-0" style={{ fontSize: 16 }}>{showUser ? "switch_account" : "lock"}</span>
               <span className="text-sm text-white/80">{showUser ? t("tray.switchUser") : t("tray.lock")}</span>

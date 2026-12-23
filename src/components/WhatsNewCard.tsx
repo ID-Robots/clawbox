@@ -194,7 +194,7 @@ export default function WhatsNewCard({ state, onDismiss, onEngage }: WhatsNewCar
         tabIndex={-1}
         onPointerDown={engage}
         onKeyDown={engage}
-        className="flex w-full max-w-[34rem] max-h-full flex-col overflow-hidden rounded-2xl border border-orange-400/25 bg-[var(--bg-elevated)] shadow-2xl outline-none animate-in zoom-in-95 fade-in duration-200"
+        className="flex w-full max-w-[34rem] max-h-full flex-col overflow-hidden desk-sheet outline-none animate-in zoom-in-95 fade-in duration-200"
         data-testid="whats-new-card"
       >
         <div className="flex shrink-0 items-start gap-3 px-4 pt-3.5 pb-2.5 sm:px-5">

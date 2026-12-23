@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { noticeLayerZIndex, PHONE_WINDOW_LAYER, type NoticeLayerOrder } from "@/lib/notice-layer";
+import { noticeLayerZIndex, noticeTopUnderHeaders, PHONE_WINDOW_LAYER, type NoticeLayerOrder } from "@/lib/notice-layer";
 import { DESKTOP_GAP, DESKTOP_LAYERS, MIN_DOCKED_CHAT_WIDTH } from "@/lib/window-snap";
 
 /**
@@ -74,5 +74,30 @@ describe("the corner the column stands in", () => {
     expect(vw - COLUMN.margin - COLUMN.width).toBeGreaterThanOrEqual(chatLeft);
     expect(vw - COLUMN.margin).toBeLessThanOrEqual(vw - DESKTOP_GAP);
     expect(COLUMN.margin).toBeGreaterThanOrEqual(DESKTOP_GAP);
+  });
+});
+
+describe("the column under a chat's header", () => {
+  const column = { left: 1104, right: 1424, height: 170 };
+  const header = (left: number, top: number, width = 420) => ({ left, top, right: left + width, bottom: top + 46 });
+
+  it("starts below a header that stands in its corner", () => {
+    // Docked right, and floating where the popup opens.
+    expect(noticeTopUnderHeaders(16, column, [header(1008, 12)])).toBe(66);
+    expect(noticeTopUnderHeaders(16, column, [header(912, 50, 520)])).toBe(104);
+  });
+
+  it("keeps the corner for a chat beside it, below it, or none", () => {
+    expect(noticeTopUnderHeaders(16, column, [])).toBe(16);
+    expect(noticeTopUnderHeaders(16, column, [header(12, 12)])).toBe(16);
+    expect(noticeTopUnderHeaders(16, column, [header(1008, 400)])).toBe(16);
+  });
+
+  it("clears the second of two chats too, whichever is given first", () => {
+    expect(noticeTopUnderHeaders(16, column, [header(1000, 90), header(1008, 12)])).toBe(144);
+  });
+
+  it("does not move for an empty column", () => {
+    expect(noticeTopUnderHeaders(16, { ...column, height: 0 }, [header(1008, 20)])).toBe(16);
   });
 });

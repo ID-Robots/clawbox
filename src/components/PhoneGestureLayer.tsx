@@ -160,7 +160,7 @@ export default function PhoneGestureLayer({ onBack }: { onBack: () => void }) {
             width: INDICATOR_PX,
             height: INDICATOR_PX,
             zIndex: EDGE_LAYER + 1,
-            background: swipe.armed ? "rgba(255, 255, 255, 0.95)" : "rgba(17, 24, 39, 0.9)",
+            background: swipe.armed ? "rgba(255, 255, 255, 0.95)" : "rgba(22, 35, 79, 0.95)",
             color: swipe.armed ? "#111827" : "rgba(255, 255, 255, 0.85)",
             border: "1px solid rgba(255, 255, 255, 0.2)",
             transform: `scale(${0.75 + 0.25 * swipe.progress})`,

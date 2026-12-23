@@ -33,7 +33,6 @@ const SHELF_HEIGHT = 56;
 
 interface ChromeWindowProps {
   title: string;
-  icon?: ReactNode;
   children: ReactNode;
   appId?: string;
   defaultWidth?: number;
@@ -858,7 +857,7 @@ function ChromeWindow({
       style={{
         ...windowStyle,
         zIndex,
-        borderRadius: flush ? 0 : 8,
+        borderRadius: flush ? 0 : 14,
         boxShadow: isActive ? palette.shadow : palette.shadowInactive,
         opacity: 1,
         transition: snapped && !isDragging
@@ -873,11 +872,10 @@ function ChromeWindow({
     >
       {/* Title bar — ChromeOS style */}
       <div
-        className="flex items-center h-9 px-2 cursor-default select-none shrink-0"
+        className="desk-titlebar flex items-center h-9 px-2 cursor-default select-none shrink-0"
         style={{
           background: isActive ? palette.titleBar : palette.titleBarInactive,
           borderBottom: `1px solid ${palette.hairline}`,
-          borderRadius: flush ? 0 : "8px 8px 0 0",
         }}
         onMouseDown={handleDragStart}
         onTouchStart={handleDragStart}
@@ -888,7 +886,7 @@ function ChromeWindow({
       >
         {/* Left: title */}
         <div className="flex items-center gap-2 min-w-0 flex-1">
-          <span className={`text-xs font-medium truncate ${isActive ? palette.titleClass : palette.titleInactiveClass}`}>{title}</span>
+          <span className={`pl-1.5 text-[13px] font-semibold truncate ${isActive ? palette.titleClass : palette.titleInactiveClass}`}>{title}</span>
         </div>
 
         {/* The app's own controls (window-chrome.ts), left of the window's. */}
@@ -944,10 +942,11 @@ function ChromeWindow({
           <div className="absolute left-0 top-2 bottom-2 w-1 cursor-w-resize" onMouseDown={(e) => handleResizeStart("l", e)} onTouchStart={(e) => handleResizeStart("l", e)} />
           <div className="absolute right-0 top-2 bottom-2 w-1 cursor-e-resize" onMouseDown={(e) => handleResizeStart("r", e)} onTouchStart={(e) => handleResizeStart("r", e)} />
           {/* Corners */}
-          <div className="absolute top-0 left-0 w-3 h-3 cursor-nw-resize" onMouseDown={(e) => handleResizeStart("tl", e)} onTouchStart={(e) => handleResizeStart("tl", e)} />
+          <div className="absolute top-0 left-0 w-4 h-4 cursor-nw-resize" onMouseDown={(e) => handleResizeStart("tl", e)} onTouchStart={(e) => handleResizeStart("tl", e)} />
+          {/* Smaller than the other corners: this one lies over the Close button. */}
           <div className="absolute top-0 right-0 w-3 h-3 cursor-ne-resize" onMouseDown={(e) => handleResizeStart("tr", e)} onTouchStart={(e) => handleResizeStart("tr", e)} />
-          <div className="absolute bottom-0 left-0 w-3 h-3 cursor-sw-resize" onMouseDown={(e) => handleResizeStart("bl", e)} onTouchStart={(e) => handleResizeStart("bl", e)} />
-          <div className="absolute bottom-0 right-0 w-3 h-3 cursor-se-resize" onMouseDown={(e) => handleResizeStart("br", e)} onTouchStart={(e) => handleResizeStart("br", e)} />
+          <div className="absolute bottom-0 left-0 w-4 h-4 cursor-sw-resize" onMouseDown={(e) => handleResizeStart("bl", e)} onTouchStart={(e) => handleResizeStart("bl", e)} />
+          <div className="absolute bottom-0 right-0 w-4 h-4 cursor-se-resize" onMouseDown={(e) => handleResizeStart("br", e)} onTouchStart={(e) => handleResizeStart("br", e)} />
         </>
       )}
 

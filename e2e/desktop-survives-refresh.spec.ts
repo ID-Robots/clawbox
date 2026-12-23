@@ -145,7 +145,7 @@ test("windows and running terminals come back where they were after a refresh", 
   await page.getByTestId("app-launcher").getByRole("button", { name: "Terminal" }).click();
   await expect(page.getByTestId("chrome-window-terminal")).toHaveCount(1);
   await page.getByTestId("shelf-app-terminal").click({ button: "right" });
-  await page.getByRole("button", { name: "New Window" }).click();
+  await page.getByRole("menuitem", { name: "New Window" }).click();
   await expect(page.getByTestId("chrome-window-terminal")).toHaveCount(2);
   await openLauncher(page);
   await page.getByTestId("app-launcher").getByRole("button", { name: "Files" }).click();

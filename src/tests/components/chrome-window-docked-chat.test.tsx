@@ -54,7 +54,7 @@ describe("a window beside a docked chat", () => {
     const el = screen.getByTestId("chrome-window-terminal");
     expect(el).not.toHaveAttribute("data-dock-fill");
     expect(el.style.width).toBe("800px");
-    expect(el.style.borderRadius).toBe("8px");
+    expect(el.style.borderRadius).toBe("14px");
     expect(screen.getByRole("button", { name: "window.maximize" })).toBeInTheDocument();
   });
 

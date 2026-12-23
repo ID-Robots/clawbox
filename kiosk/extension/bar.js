@@ -127,8 +127,8 @@
     .home .word { font-weight: 700; font-size: 14px; letter-spacing: -0.01em;
       background: linear-gradient(135deg, #f97316 0%, #ea580c 100%); -webkit-background-clip: text; background-clip: text;
       -webkit-text-fill-color: transparent; color: var(--coral-bright); }
-    .bar.desktop { background: rgba(17, 24, 39, 0.8);
-      border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
+    .bar.desktop { background: radial-gradient(46% 190% at 50% 130%, rgba(66, 106, 255, 0.42), rgba(66, 106, 255, 0)), linear-gradient(rgba(22, 36, 88, 0.9), rgba(7, 12, 34, 0.94));
+      border-bottom: 1px solid rgba(1, 3, 18, 0.8); }
     .bar.desktop .home { background: rgba(249,115,22,0.14); cursor: default; }
     .bar.desktop .home::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--coral-bright); }
     .bar.desktop { grid-template-columns: minmax(0, 1fr) auto; }

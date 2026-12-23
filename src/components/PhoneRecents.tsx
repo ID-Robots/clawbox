@@ -411,12 +411,12 @@ export default function PhoneRecents({ open, windows, onSwitch, onClose, onDismi
       aria-modal="true"
       aria-label={t("shelf.recents")}
       tabIndex={-1}
-      className="fixed inset-0 flex flex-col outline-none"
+      className="desk-recents fixed inset-0 flex flex-col outline-none"
       style={{
         // Over every window and the home grid, under the bar: the handle and
         // the recents button stay reachable while it is up.
         zIndex: DESKTOP_LAYERS.shelf - 1,
-        background: "rgba(8, 10, 14, 0.86)",
+        background: "rgba(10, 17, 40, 0.94)",
         paddingTop: "env(safe-area-inset-top)",
         paddingBottom: `calc(${PHONE_HANDLE_PX}px + env(safe-area-inset-bottom))`,
       }}

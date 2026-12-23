@@ -614,8 +614,8 @@ export default function TerminalTabs({ initialCommand, pasteCommand, runCommand,
           role="menu"
           data-terminal-tab-menu
           data-testid="terminal-tab-menu"
-          className="fixed min-w-[200px] py-1.5 rounded-xl shadow-2xl border border-[var(--border-subtle)] text-sm text-[var(--text-primary)]"
-          style={{ left: tabMenu.x, top: tabMenu.y, zIndex: DESKTOP_LAYERS.menu, background: "var(--bg-elevated)", backdropFilter: "blur(16px)" }}
+          className="desk-menu fixed"
+          style={{ left: tabMenu.x, top: tabMenu.y, zIndex: DESKTOP_LAYERS.menu }}
           onKeyDown={onTabMenuKeyDown}
         >
           <button type="button" role="menuitem" data-testid="terminal-tab-menu-rename" className={TAB_MENU_ITEM} onClick={() => { const id = tabMenu.id; closeTabMenu(); setState((prev) => selectTab(prev, id)); setRenamingId(id); }}>

@@ -10,6 +10,7 @@ import { useKioskBarInset } from "@/lib/kiosk-bar-inset";
 import { useTrialBannerInset } from "@/lib/trial-banner";
 import { openInKiosk } from "@/lib/kiosk-tabs-client";
 import { dispatchOpenApp } from "@/lib/ui-events";
+import { useDeskMenu } from "@/lib/use-desk-menu";
 
 // The Files and Documents groups ask the box, so they wait for the typing to
 // pause, and a query that has changed since drops the request it made.
@@ -142,7 +143,7 @@ const RESULT_ROW = "w-full flex items-center gap-3 px-2 py-1.5 rounded-lg text-l
 interface LauncherApp {
   id: string;
   name: string;
-  color: string;
+  /** The app's whole tile, disc and all. */
   icon: ReactNode;
   isPinned?: boolean;
 }
@@ -204,6 +205,7 @@ function ChromeLauncher({
   const [currentPage, setCurrentPage] = useState(0);
   const [animationState, setAnimationState] = useState<"closed" | "opening" | "open" | "closing">("closed");
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; app: LauncherApp } | null>(null);
+  const ctxMenuRef = useDeskMenu(ctxMenu);
   const searchRef = useRef<HTMLInputElement>(null);
   const prevOpenRef = useRef(isOpen);
   const ctxOpenedAt = useRef(0);
@@ -445,22 +447,13 @@ function ChromeLauncher({
             focus scrolls to) instead of pushing the bar off the top. */}
         <div
           ref={boxRef}
-          className="rounded-t-2xl overflow-y-auto overflow-x-hidden overscroll-contain scroll-pt-[72px]"
+          className="desk-launcher overflow-y-auto overflow-x-hidden overscroll-contain scroll-pt-[72px]"
           style={{
             maxHeight: `calc(100dvh - ${56 + barInset + (onMain ? onMain.ins.bottom + onMain.ins.top : 0)}px)`,
-            // No backdrop blur: at 0.95 the blurred desktop was 5% of what the
-            // panel shows, and the blur cost a pass over everything beneath it
-            // on every frame anything there moved — the mascot always does.
-            // Without it the desktop shows through SHARP, so the fill is made
-            // that much more opaque that an icon's label under the panel stays
-            // below what the eye picks out (2% of it, against 5% blurred).
-            background: "rgba(17, 24, 39, 0.98)",
-            border: "1px solid rgba(255, 255, 255, 0.1)",
-            borderBottom: "none",
           }}
         >
           {/* Search bar — it stays in view while the panel scrolls. */}
-          <div className="p-4 pb-3 sticky top-0 z-10" style={{ background: "rgb(17, 24, 39)" }}>
+          <div className="p-4 pb-3 sticky top-0 z-10">
             <div className="relative">
               <span className="material-symbols-rounded absolute left-3 top-1/2 -translate-y-1/2 text-white/40" style={{ fontSize: 20 }}>search</span>
               <input
@@ -495,7 +488,7 @@ function ChromeLauncher({
                     openInKiosk(`https://clawbox.com/store?q=${encodeURIComponent(query)}`);
                   }
                 }}
-                className="w-full h-11 pl-10 pr-4 bg-white/5 border border-white/10 rounded-full text-white placeholder-white/40 text-sm focus:outline-none focus:border-white/20 focus:bg-white/10 transition-colors"
+                className="w-full h-11 pl-10 pr-4 rounded-full text-sm focus:outline-none"
               />
             </div>
           </div>
@@ -523,15 +516,10 @@ function ChromeLauncher({
                     ctxOpenedAt.current = Date.now();
                     setCtxMenu({ x: e.clientX, y: e.clientY, app });
                   }}
-                  className="flex flex-col items-center gap-2 p-3 rounded-xl hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer group"
+                  className="flex flex-col items-center gap-2 p-3 rounded-2xl hover:bg-white/10 active:bg-white/15 transition-colors cursor-pointer"
                 >
                   {/* App icon */}
-                  <div
-                    className="w-12 h-12 rounded-full flex items-center justify-center shadow-lg group-hover:scale-105 transition-transform"
-                    style={{ backgroundColor: app.color }}
-                  >
-                    {app.icon}
-                  </div>
+                  {app.icon}
                   {/* App name */}
                   <span className="text-xs text-white/80 text-center w-full">
                     {app.name}
@@ -613,7 +601,8 @@ function ChromeLauncher({
           blur could not be seen — it only cost a pass over what lay beneath. */}
       {ctxMenu && (
         <div
-          className="fixed min-w-[180px] py-1 bg-[#2d2d2d] rounded-lg shadow-2xl border border-white/10 text-sm text-white/90"
+          ref={ctxMenuRef}
+          className="desk-menu fixed"
           style={{
             left: Math.min(ctxMenu.x, window.innerWidth - 200),
             top: Math.min(ctxMenu.y, window.innerHeight - 150),
@@ -630,7 +619,7 @@ function ChromeLauncher({
             onClick={() => handleAppClick(ctxMenu.app.id)}
             className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
           >
-            <span className="text-base">▶️</span> {t("launcher.open")}
+            <span className="material-symbols-rounded">open_in_new</span> {t("launcher.open")}
           </button>
 
           {ctxMenu.app.isPinned ? (
@@ -638,14 +627,14 @@ function ChromeLauncher({
               onClick={() => { if (onUnpinApp) onUnpinApp(ctxMenu.app.id); }}
               className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
             >
-              <span className="text-base">📌</span> {t("launcher.unpinFromShelf")}
+              <span className="material-symbols-rounded">keep_off</span> {t("launcher.unpinFromShelf")}
             </button>
           ) : (
             <button
               onClick={() => { if (onPinApp) onPinApp(ctxMenu.app.id); }}
               className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
             >
-              <span className="text-base">📌</span> {t("launcher.pinToShelf")}
+              <span className="material-symbols-rounded">keep</span> {t("launcher.pinToShelf")}
             </button>
           )}
 
@@ -657,7 +646,7 @@ function ChromeLauncher({
               onClick={() => { onAddToDesktop(ctxMenu.app.id); handleClose(); }}
               className="w-full px-4 py-2 text-left hover:bg-white/10 flex items-center gap-3"
             >
-              <span className="text-base">🖥️</span> {t("launcher.addToDesktop")}
+              <span className="material-symbols-rounded">desktop_windows</span> {t("launcher.addToDesktop")}
             </button>
           )}
         </div>

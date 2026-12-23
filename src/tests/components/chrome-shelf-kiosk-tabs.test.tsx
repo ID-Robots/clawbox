@@ -67,7 +67,7 @@ describe("ChromeShelf and the kiosk's pages", () => {
 
   it("gives Web one dot per open page, like an app's windows", () => {
     render(<ChromeShelf {...base} apps={[app("web", "Web", { isOpen: true, isPinned: false, windowCount: 3, external: true })]} />);
-    const dots = screen.getByTestId("shelf-app-web").querySelectorAll("div.rounded-full.h-1");
+    const dots = screen.getByTestId("shelf-app-web").querySelectorAll(".desk-running");
     expect(dots).toHaveLength(3);
   });
 
