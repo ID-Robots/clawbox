@@ -897,7 +897,7 @@ function closeFrameSanitizer() {
 // not handled here: it never touches this socket, noVNC answers the server's
 // challenge itself with the password the page was handed over the gated route.
 const screenWss = new WebSocket.Server({ noServer: true, maxPayload: 4 * 1024 * 1024 });
-/** What may wait in memory for a browser that reads slower than the screen draws. */
+/** What may wait in memory for a side that reads slower than the other one sends. */
 const SCREEN_MAX_BUFFERED = 4 * 1024 * 1024;
 
 function bridgeScreenSocket(req, socket, head, gate, auth) {
@@ -934,7 +934,13 @@ function bridgeScreenSocket(req, socket, head, gate, auth) {
     });
     // The VNC server went away or never answered: the picture ends, the app says so.
     vnc.on("error", () => clientWs.terminate());
-    clientWs.on("message", (data) => { if (spoken) vnc.write(data); });
+    clientWs.on("message", (data) => {
+      if (!spoken) return;
+      // A VNC server that stopped reading: the picture ends. Pausing the browser's
+      // side instead would also hide its close.
+      if (vnc.writableLength > SCREEN_MAX_BUFFERED) return clientWs.terminate();
+      vnc.write(data);
+    });
     clientWs.on("close", end);
     clientWs.on("error", end);
   });

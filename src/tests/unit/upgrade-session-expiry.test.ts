@@ -46,6 +46,9 @@ const chattyHeard: string[] = [];
 /** A VNC server whose greeting comes in two pieces and that, once asked, sends FLOOD_BYTES at once. */
 let flood: net.Server;
 let floodSocket: net.Socket | null = null;
+/** A VNC server that greets and then never reads what it is sent. */
+let stalled: net.Server;
+let stalledSocket: net.Socket | null = null;
 const FLOOD_BYTES = 96 * 1024 * 1024;
 const VNC_BANNER = "RFB 003.008\n";
 /** Upstream sockets the stand-ins accepted, to see the proxy tear them down too. */
@@ -275,6 +278,14 @@ beforeAll(async () => {
   });
   await new Promise<void>((resolve) => flood.listen(0, "127.0.0.1", resolve));
   registerScreen("flood", (flood.address() as net.AddressInfo).port);
+  stalled = net.createServer((socket) => {
+    stalledSocket = socket;
+    socket.write(VNC_BANNER);
+    socket.pause();
+    socket.on("error", () => {});
+  });
+  await new Promise<void>((resolve) => stalled.listen(0, "127.0.0.1", resolve));
+  registerScreen("stalled", (stalled.address() as net.AddressInfo).port);
   port = await freePort();
   if (makeCertificate(path.join(root, "data", "certs"))) tlsPort = await freePort();
   server = spawn(process.execPath, [path.join(root, "production-server.js")], {
@@ -315,6 +326,8 @@ afterAll(async () => {
   await new Promise((r) => vncScreen?.close(r));
   await new Promise((r) => chatty?.close(r));
   await new Promise((r) => flood?.close(r));
+  stalledSocket?.destroy(); // it never reads, so it never sees the other side go
+  await new Promise((r) => stalled?.close(r));
   if (root) fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -548,6 +561,16 @@ describe("an extra screen's picture", () => {
     ws.resume();
     await vi.waitFor(() => expect(got).toBe(FLOOD_BYTES), { timeout: 15_000 });
     ws.close();
+  });
+
+  it("ends the picture of a VNC server that stopped reading, rather than keep what the browser sends", async () => {
+    const ws = await openScreen("?screen=stalled", owner());
+    const closed = closedWithin(ws, 10_000);
+    for (let i = 0; i < 64 && ws.readyState === WebSocket.OPEN; i++) {
+      ws.send(Buffer.alloc(1024 * 1024));
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(await closed).not.toBeNull();
   });
 
   it("leaves the box's own screen to websockify, with or without the main id", async () => {

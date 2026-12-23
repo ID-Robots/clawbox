@@ -5,6 +5,9 @@ import path from "path";
 import { createRequire } from "module";
 import { execFileSync } from "child_process";
 
+// One case makes a FIFO with the real mkfifo.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
 // The extra VNC screens a box registers (scripts/vnc-screens.js, TASK-3885): one
 // small JSON file each, read by the web server and by the upgrade proxy. A file
 // that is not exactly as documented is skipped — never an error for the rest.

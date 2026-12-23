@@ -22,6 +22,7 @@ import { personSession } from "@/lib/owner-session";
 import { readOrgModeStrict } from "@/lib/org-mode-server";
 import { ownerOnlyResponse, sessionRequiredResponse } from "@/lib/route-auth";
 import { readDesktopBrowserConfig } from "@/lib/desktop-browser-config";
+import { portOwnerPid } from "@/lib/cdp-probe";
 import { isPortOpen } from "@/lib/port-probe";
 import { runWindowPages } from "@/lib/browser-sessions";
 import { findClawboxBrowserPids } from "@/lib/process-match";
@@ -141,11 +142,16 @@ async function pagesOnPort(port: number): Promise<ScreenTab[] | null> {
 
 /**
  * The pages a screen shows. The assistant's own hidden browser can hold the main
- * port while the desktop's is closed (browser/manage's `agentBrowsing`): its
- * pages are on no screen, so they are neither listed nor brought forward.
+ * port while the desktop's is closed, or open without remote debugging
+ * (browser/manage's `agentBrowsing` and `noRemoteDebugging`): its pages are on no
+ * screen, so they are neither listed nor brought forward. Hence the process that
+ * LISTENS on the port must be the desktop browser's; one that cannot be told is not.
  */
 async function pagesOnScreen(screenId: string, port: number): Promise<ScreenTab[] | null> {
-  if (screenId === MAIN_SCREEN_ID && (await findClawboxBrowserPids(await readDesktopBrowserConfig())).length === 0) return null;
+  if (screenId === MAIN_SCREEN_ID) {
+    const [desktop, listener] = await Promise.all([findClawboxBrowserPids(await readDesktopBrowserConfig()), portOwnerPid(port)]);
+    if (listener === null || !desktop.includes(listener)) return null;
+  }
   return pagesOnPort(port);
 }
 

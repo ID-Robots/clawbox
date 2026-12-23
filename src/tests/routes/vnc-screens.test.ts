@@ -18,6 +18,8 @@ const h = vi.hoisted(() => ({
   orgMode: vi.fn(async (): Promise<boolean | null> => false),
   mainCdp: 0,
   desktopPids: [4242] as number[],
+  /** The process listening on the main port, as `ss` names it. */
+  portOwner: 4242 as number | null,
   runPages: [] as Array<{ id: string; runId: string; page: unknown }>,
 }));
 vi.mock("@/lib/owner-session", () => ({ personSession: h.person }));
@@ -25,6 +27,7 @@ vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: h.orgMode }));
 vi.mock("@/lib/mcp-token", () => ({ verifyMcpBearer: (value: string) => value === "Bearer agent-token" }));
 vi.mock("@/lib/desktop-browser-config", () => ({ readDesktopBrowserConfig: async () => ({ cdpPort: h.mainCdp }) }));
 vi.mock("@/lib/process-match", () => ({ findClawboxBrowserPids: async () => h.desktopPids }));
+vi.mock("@/lib/cdp-probe", () => ({ portOwnerPid: async () => h.portOwner }));
 vi.mock("@/lib/browser-sessions", () => ({ runWindowPages: () => h.runPages }));
 
 interface Cdp {
@@ -151,6 +154,7 @@ beforeEach(() => {
   h.orgMode.mockResolvedValue(false);
   h.runPages = [];
   h.desktopPids = [4242];
+  h.portOwner = 4242;
   main.activated.length = 0;
   extra.activated.length = 0;
   vi.stubEnv("CLAWBOX_SCREENS_DIR", path.join(root, "screens"));
@@ -258,8 +262,13 @@ describe("the tabs", () => {
     ]);
   });
 
-  it("neither lists nor activates the pages of a hidden browser that holds the main port while the desktop's is closed", async () => {
-    h.desktopPids = [];
+  it.each([
+    ["the desktop's is closed", [], 5151],
+    ["the desktop's is open without remote debugging", [4242], 5151],
+    ["nobody can say who listens", [4242], null],
+  ])("neither lists nor activates the pages of a hidden browser that holds the main port while %s", async (_when, pids, owner) => {
+    h.desktopPids = pids;
+    h.portOwner = owner;
     const r = await routes();
     expect((await (await r.tabs(get("/tabs", "?screen=main"))).json()).tabs).toEqual([]);
     expect((await r.activate(post("/activate", { screen: "main", tab: "MPAGE1" }))).status).toBe(404);
