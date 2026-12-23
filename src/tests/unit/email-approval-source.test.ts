@@ -334,6 +334,41 @@ describe("email-send: the SMTP approval queue", () => {
     expect(sends).toBe(2);
   });
 
+  it("does not put a refused draft back when its twin was sent and a later identical e-mail, no twin of it, was sent after that", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { SmtpError } = await import("@/lib/smtp-client");
+      const start = new Date("2026-12-23T09:00:00Z").getTime();
+      const queuedAt = (ms: number) => {
+        vi.setSystemTime(start + ms);
+        return queue(["a@example.com"], "Hello", "The same words.");
+      };
+      const approve = (draft: ReturnType<typeof queue>) =>
+        source.answerEmailApproval("email-send", `${draft.id}.${pending.draftFingerprint(draft)}`, "approve", OWNER);
+      const refused = queuedAt(0);
+      let twinId = "";
+      mockSend.mockImplementationOnce(async () => {
+        // On the wire from 4:58. Its twin is queued at 4:59 and sent; an identical
+        // third, queued past the five minutes of the first, is sent after it.
+        const twin = queuedAt(299_000);
+        twinId = twin.id;
+        expect(await approve(twin)).toEqual({ ok: true, already: false });
+        expect(await approve(queuedAt(300_001))).toEqual({ ok: true, already: false });
+        throw new SmtpError("auth", "535 authentication failed");
+      });
+
+      vi.setSystemTime(start + 298_000);
+      const answer = await approve(refused);
+      expect(answer).toMatchObject({ ok: false, status: 502, code: "send_failed" });
+      expect(pending.listPending()).toEqual([]);
+      expect(answer.ok === false && answer.error).not.toContain("The draft is back in the queue");
+      expect(outcomes.getOutcome(refused.id)).toMatchObject({ kind: "duplicate", sentAs: twinId });
+      expect(mockSend).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("never puts back a draft whose send may have reached the mail server", async () => {
     const { SmtpError } = await import("@/lib/smtp-client");
     mockSend.mockRejectedValueOnce(new SmtpError("network", "connection reset after DATA"));

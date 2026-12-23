@@ -447,25 +447,33 @@ export function dropDuplicatesOf(draft: PendingEmail): PendingEmail[] {
  * (email-outcomes.ts): the twin may be approved from a route bundle, or the
  * Telegram poller, holding another copy of this module.
  */
-type SentRecord = Map<string, { id: string; createdAt: number; at: number }>;
+type SentRecord = { key: string; id: string; createdAt: number; at: number };
 const SENT_KEY = Symbol.for("clawbox.email-pending.recently-sent");
 
-function recentlySentMap(): SentRecord {
-  const g = globalThis as unknown as Record<symbol, SentRecord | undefined>;
-  return (g[SENT_KEY] ??= new Map());
+function recentlySent(): SentRecord[] {
+  return (globalThis as unknown as Record<symbol, SentRecord[] | undefined>)[SENT_KEY] ?? [];
 }
 
+/**
+ * Every send is kept, not only the last of its words: a later identical one may
+ * have been queued too far from the refused draft to be its twin. A record can
+ * only cover a send that was claimed before it, so it goes once none of those
+ * can still be running (the SMTP client's own time limits end one inside this).
+ */
 function noteSent(key: string, draft: PendingEmail): void {
-  const recentlySent = recentlySentMap();
   const now = Date.now();
-  for (const [k, sent] of recentlySent) if (sent.at < now - 2 * DEDUPE_WINDOW_MS) recentlySent.delete(k);
-  recentlySent.set(key, { id: draft.id, createdAt: draft.createdAt, at: now });
+  (globalThis as unknown as Record<symbol, SentRecord[] | undefined>)[SENT_KEY] = [
+    ...recentlySent().filter((sent) => sent.at >= now - 2 * DEDUPE_WINDOW_MS),
+    { key, id: draft.id, createdAt: draft.createdAt, at: now },
+  ];
 }
 
 /** The id of a twin of `draft` (`dropDuplicatesOf`'s rule) sent at or after `since`, or null. */
 export function twinSentSince(draft: PendingEmail, since: number): string | null {
-  const sent = recentlySentMap().get(draftContentKey(draft));
-  return sent && sent.id !== draft.id && sent.at >= since && Math.abs(sent.createdAt - draft.createdAt) < DEDUPE_WINDOW_MS ? sent.id : null;
+  const key = draftContentKey(draft);
+  return recentlySent().find(
+    (sent) => sent.key === key && sent.id !== draft.id && sent.at >= since && Math.abs(sent.createdAt - draft.createdAt) < DEDUPE_WINDOW_MS,
+  )?.id ?? null;
 }
 
 /** Newest first — the owner wants to see what just arrived. */
