@@ -183,3 +183,51 @@ describe("browser_screenshot inside a run", () => {
     expect(calls("screenshot").filter((b) => b.describe === true && b.sessionId === "browser-7")).toHaveLength(1);
   });
 });
+
+describe("browser_open again", () => {
+  const order = () => apiPost.mock.calls.map(([, body]) => `${body.action} ${body.sessionId ?? ""}`.trim());
+  /** Every launch gets a session of its own, unless the device refuses it. */
+  function device(launches: boolean) {
+    let n = 0;
+    apiPost.mockImplementation(async (_route: string, body: { action: string; url?: string }) => {
+      if (body.action === "launch") {
+        if (!launches) throw new Error("API 500");
+        return { sessionId: `browser-${++n}`, url: body.url, browser: "desktop" };
+      }
+      return { ok: true, url: "http://127.0.0.1:3000/", title: "Page", screenshot: PNG, description: "A page.", browser: "desktop" };
+    });
+  }
+
+  it("inside a run, closes the old page only after the new one is open", async () => {
+    device(true);
+    const h = browserTools();
+    await h.call("browser_open", { url: "http://127.0.0.1:3000/login" });
+    apiPost.mockClear();
+    expect((await h.call("browser_open", { url: "http://127.0.0.1:3000/" })).isError).toBe(false);
+    expect(order()).toEqual(["launch", "close browser-1", "screenshot browser-2"]);
+  });
+
+  it("inside a run, keeps the old page when the new one cannot open", async () => {
+    device(true);
+    const h = browserTools();
+    await h.call("browser_open", { url: "http://127.0.0.1:3000/login" });
+    device(false);
+    apiPost.mockClear();
+    expect((await h.call("browser_open", { url: "http://127.0.0.1:3000/" })).isError).toBe(true);
+    expect(calls("close")).toHaveLength(0);
+    apiPost.mockClear();
+    expect((await h.call("browser_screenshot")).isError).toBe(false);
+    expect(calls("screenshot").at(-1)?.sessionId).toBe("browser-1");
+  });
+
+  it("outside a run, still closes first: the shared headless browser would reuse that very page", async () => {
+    delete process.env.CLAWBOX_RUN_DIR;
+    delete process.env.CLAWBOX_RUN_ARTIFACTS_DIR;
+    device(true);
+    const h = browserTools();
+    await h.call("browser_open", { url: "http://127.0.0.1:3000/login" });
+    apiPost.mockClear();
+    await h.call("browser_open", { url: "http://127.0.0.1:3000/" });
+    expect(order().slice(0, 2)).toEqual(["close browser-1", "launch"]);
+  });
+});
