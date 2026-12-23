@@ -208,12 +208,14 @@ export function useChatTabDrag({ zones, onDrop, words }: {
     if (stop.current || (e.pointerType === 'mouse' && e.button !== 0)) return
     const startX = e.clientX
     const startY = e.clientY
-    const pointerType = e.pointerType
+    const { pointerType, pointerId } = e
     let dragging = false
     const bodyStyle = document.body.style
     const before = { cursor: bodyStyle.cursor, userSelect: bodyStyle.userSelect }
 
+    // The finger that took the tab is the drag's; another one on the screen is not.
     const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return
       if (!dragging) {
         if (!passedDragThreshold(ev.clientX - startX, ev.clientY - startY, pointerType)) return
         dragging = true
@@ -244,10 +246,11 @@ export function useChatTabDrag({ zones, onDrop, words }: {
       if (drop && (outcome.kind === 'split' || outcome.kind === 'window')) onDropRef.current(key, outcome)
     }
     const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return
       if (dragging) last.current = { x: ev.clientX, y: ev.clientY, outcome: tabDropOutcome(ev.clientX, ev.clientY, zonesRef.current()) }
       end(true)
     }
-    const onCancel = () => end(false)
+    const onCancel = (ev: PointerEvent) => { if (ev.pointerId === pointerId) end(false) }
     // Escape ends the drag and is the drag's alone: the chat closes on it too,
     // and a key that cancels a gesture must not also close the window it is in.
     const onKey = (ev: KeyboardEvent) => {

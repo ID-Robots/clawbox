@@ -2221,8 +2221,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     }
     const onUp = (ev: PointerEvent) => {
       detach()
-      // Let go over the main chat's strip: the tab goes back to it.
-      if (backToMainRef.current && mainStripAt(ev.clientX, ev.clientY)) {
+      // Let go over the main chat's strip: the tab goes back to it. A click on a
+      // header that lies over the strip is no drag.
+      if (Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) >= 4 && backToMainRef.current && mainStripAt(ev.clientX, ev.clientY)) {
         backToMainRef.current()
         return
       }
@@ -8652,7 +8653,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // The tab's composer goes where the tab goes: its draft and files are shown
   // in the new chat, not left behind the one that leaves.
   const carryComposer = (key: string) => {
-    const own = activeTabKeyRef.current === key ? composerRef.current() : tabStashRef.current.get(key)
+    // One handed back by a half or a window and not opened here since is the newest there is.
+    const own = activeTabKeyRef.current === key ? composerRef.current() : composerHandoffs.get(key) ?? tabStashRef.current.get(key)
     tabStashRef.current.delete(key)
     if (own && (own.input || own.attachments.length > 0 || own.queuedSends.length > 0)) composerHandoffs.set(key, own)
     else composerHandoffs.delete(key)

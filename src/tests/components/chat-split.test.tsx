@@ -264,6 +264,21 @@ describe("two chats in the docked panel", () => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
 
+    it("another finger neither moves the drag nor ends it", async () => {
+      mount();
+      await screen.findByText(MAIN_TEXT);
+      dragTab(LISBON, [[900, 60], [1000, 500]], false);
+      const plate = await screen.findByTestId("chat-drop-plate");
+      expect(plate.style.top).toBe("356px");
+      const other = (type: string) => act(() => { fireEvent(window, new PointerEvent(type, { bubbles: true, cancelable: true, clientX: 1000, clientY: 200, pointerType: "touch", pointerId: 2 })); });
+      other("pointermove");
+      expect(plate.style.top).toBe("356px");
+      other("pointerup");
+      expect(popups()).toHaveLength(1);
+      pointer("pointerup", window, 1000, 500);
+      await waitFor(() => expect(stored()).toEqual({ session: LISBON, side: "below", ratio: 0.5 }));
+    });
+
     it("a drop back on the strip cancels; a drop on the desktop opens the tab's own window at that point", async () => {
       const onOpenInWindow = vi.fn();
       mount({ onOpenInWindow });
@@ -604,6 +619,20 @@ describe("two chats in the docked panel", () => {
       await waitFor(() => expect(composer(paneRoot()!).value).toBe("left behind in Lisbon"));
     });
 
+    it("a half closed with a draft, its tab dragged straight out again: the draft is still with it", async () => {
+      putSplit(LISBON, "below");
+      mount();
+      await screen.findByText(LISBON_TEXT);
+      fireEvent.change(composer(paneRoot()!), { target: { value: "draft for Lisbon" } });
+      await settle();
+      fireEvent.click(within(paneRoot()!).getByTestId("chat-popup-close"));
+      await waitFor(() => expect(popups()).toHaveLength(1));
+
+      dragTab(LISBON, [[900, 60], [1000, 500]]);
+      await waitFor(() => expect(popups()).toHaveLength(2));
+      await waitFor(() => expect(composer(paneRoot()!).value).toBe("draft for Lisbon"));
+    });
+
     describe("when the split has no room", () => {
       const resizeTo = (height: number) => {
         Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
@@ -711,6 +740,23 @@ describe("two chats in the docked panel", () => {
         expect(stored()).toBeNull();
       } finally {
         Object.defineProperty(window, "innerHeight", { configurable: true, value: height });
+      }
+    });
+
+    it("is offered once the browser window is made tall enough, with nothing else happening in the chat", async () => {
+      const height = window.innerHeight;
+      try {
+        Object.defineProperty(window, "innerHeight", { value: 520, configurable: true });
+        window.localStorage.setItem(TABS_KEY, JSON.stringify({ ...JSON.parse(STRIP), active: LISBON }));
+        mount();
+        await screen.findByText(LISBON_TEXT);
+        await settle();
+        expect(screen.getByTestId("chat-split-below").getAttribute("aria-disabled")).toBe("true");
+        // An edge dragged by hand: many resizes, the last one the tall one.
+        for (const value of [530, 540, 550, 900]) act(() => { Object.defineProperty(window, "innerHeight", { value, configurable: true }); fireEvent(window, new Event("resize")); });
+        await waitFor(() => expect(screen.getByTestId("chat-split-below").getAttribute("aria-disabled")).toBeNull());
+      } finally {
+        Object.defineProperty(window, "innerHeight", { value: height, configurable: true });
       }
     });
 
@@ -867,6 +913,19 @@ describe("two chats in the docked panel", () => {
       expect(onBackToMain).toHaveBeenCalledTimes(1);
       expect(onBackToMain).toHaveBeenCalledWith(LISBON);
       expect(strip.hasAttribute("data-drop-target")).toBe(false);
+    });
+
+    it("a plain click on the header of a window lying over the chat's strip does not send it back", async () => {
+      const onBackToMain = vi.fn();
+      render(desk({ windowed: [LISBON], onBackToMain }));
+      await ready();
+      const header = within(windowRoot()).getByTestId("chat-header");
+      pointer("pointerdown", header, 900, 30);
+      pointer("pointerup", window, 900, 30);
+      pointer("pointerdown", header, 900, 30);
+      pointer("pointermove", window, 901, 31);
+      pointer("pointerup", window, 901, 31);
+      expect(onBackToMain).not.toHaveBeenCalled();
     });
 
     it("a window that goes away in the middle of a drag takes the drag with it: letting go over the strip sends nothing back", async () => {
