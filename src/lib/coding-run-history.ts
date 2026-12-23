@@ -391,7 +391,7 @@ export function readOlderRunRecord(runId: string): unknown {
 /** Whether an older run has a file at all, readable or not. */
 export function olderRunFileThere(runId: string): boolean {
   const file = olderRecordPath(runId);
-  return !!file && fs.existsSync(file);
+  return !!file && fs.existsSync(/* turbopackIgnore: true */ file);
 }
 
 /** Forget an older run's record and index entry (not its evidence — the caller decides that). */
