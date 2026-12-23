@@ -123,7 +123,7 @@ function isSecretFolder(rel: string): boolean {
 }
 
 /** Is the file `rel` taken for a credential by its name or its folder's alone? */
-export function isSecretByName(rel: string): boolean {
+function isSecretByName(rel: string): boolean {
   const names = namesOf(path.basename(rel));
   if (inSecretFolder(rel) || secretName(names) || IN_TOKENS_RE.test(rel)) return true;
   return isProtectedResolvedPath(`/${rel}`) && !names.some((n) => TEMPLATE_RE.test(n));

@@ -129,7 +129,7 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uninstall, template, untouched, installed }) => {
+describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ runtime, home, install, uninstall, template, untouched, installed }) => {
   const write = (rel: string, text: string) => {
     fs.mkdirSync(path.dirname(path.join(home(), rel)), { recursive: true });
     fs.writeFileSync(path.join(home(), rel), text);
@@ -217,7 +217,7 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     // The runtime's own session stores.
     fs.mkdirSync(path.join(box.openclaw, "agents", ROLE_AGENT, "sessions"), { recursive: true });
     fs.writeFileSync(path.join(box.openclaw, "agents", ROLE_AGENT, "sessions", "a.jsonl"), "{}");
-    write(".openclaw/workspace-state.json", "{}");
+    if (runtime === "OpenClaw") write(".openclaw/workspace-state.json", "{}");
     await uninstall([...byName, "work/deploy_key_work", "work/server.key", "work/service-account.json", "work/site/.git/config"]);
     expect(filesIn(path.join(kept(), NAME()))).toEqual([
       "ledger.csv", "notes/receipts.md", "work/.env.example", "work/design-tokens.json", "work/site/.git/HEAD", "work/ssh-brief.md", "work/token-usage.md",
@@ -713,6 +713,8 @@ it("Hermes: keeps the role's memory, its jobs' output, its pictures and its own 
     "google_ads.csv", "gateway-notes.md", "expenses.log", "backups/books.csv", "tools/convert.py",
     "desktop/plan.md", "yarn.lock", "work/Cargo.lock", "work/package-lock.json",
     "memories/MEMORY.md", "memories/USER.md", "cron/output/job1/2026-12-23.md", "cache/images/chart.png", "skills/my-skill/SKILL.md", "skills/office/edited/SKILL.md", "workspace/plan.md", "home/draft.txt",
+    // Hidden, and not one Hermes writes: a project the role works on.
+    ".gitignore", ".github/workflows/ci.yml", ".git/HEAD", ".git/objects/1a/602d9bd07ce5272ddaa64e21da12dbca2b8c9f", ".hermes.md", ".notes/plan.md", ".update_plan.md",
   ];
   theirs.forEach((rel) => write(rel));
   for (const rel of [
@@ -880,7 +882,7 @@ it("Hermes: a role that chatted, ran a job, used the browser and made a picture 
     "gateway-starts.log", "gateway_state.json", `hook_outputs/s1/${HEX}.txt`, "log_hash_salt", "logs/agent.log", "logs/errors.log", "logs/gateway-exit-diag.log", "logs/gateway_faulthandler.log", "logs/gateway.log",
     "logs/gateway-stdio.log", "logs/scratch-prune.log", "logs/update_receipts/latest.json", `logs/update_receipts/pm_20261223T131113Z-plugin-check-14215-${HEX}.json`, "logs/update_receipts/.pm-write.lock",
     "memories/MEMORY.md.lock", "pending/memory/21dff388.json", "plugin-update-checks/last-run", "plugin-update-checks/results.json", "projects.db", "runtime/active_sessions.json", "runtime/active_sessions.lock",
-    "runtime/bot_live_delivery/.lock", "skills/.bundled_manifest", ".skills_prompt_snapshot.json", "state/dashboard_clients.heartbeat", "state.db", "state.db.fts_rebuild.lock", "state.db.quarantine.lock", "state.db-shm",
+    "runtime/bot_live_delivery/.lock", "skills/.bundled_manifest", ".skills_prompt_snapshot.json", ".hermes_history", ".restart_last_processed.json", ".restart_failure_counts", ".clean_shutdown", ".chat_mutes.json", ".update_check", ".update_pending.claimed.json", ".gateway-planned-stop.json", ".no-bundled-skills", ".mcp-discovery.lock", "state/dashboard_clients.heartbeat", "state.db", "state.db.fts_rebuild.lock", "state.db.quarantine.lock", "state.db-shm",
     "state.db-wal", "state/gateway.heartbeat", "state/gateway.lifecycle.json", "state-snapshots/20261223-131218-x/manifest.json", "state-snapshots/20261223-131218-x/cron/jobs.json",
     // A browser's own profile, as it lays it out.
     ...["Local State", "Last Version", "Variations", "DevToolsActivePort", "chrome_shutdown_ms.txt", "component_crx_cache/metadata.json", "Default/Cookies", "Default/Preferences", "Default/README",

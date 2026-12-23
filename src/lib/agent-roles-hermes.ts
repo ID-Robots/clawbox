@@ -41,7 +41,6 @@ import yaml from "js-yaml";
 import path from "@/lib/runtime-path";
 import { hermesHome } from "@/lib/hermes-env";
 import { roleAgentId, safeRoleId, safeRoleSkillName, type AgentRole, type AgentRoleNeeds } from "@/lib/agent-roles";
-import { isSecretByName } from "@/lib/agent-role-secrets";
 import { findAgentRole, holdRoleTurn, installedRoleRecord, roleSoulMarkdown, withRoleLock } from "@/lib/agent-roles-server";
 
 type Json = Record<string, unknown>;
@@ -439,15 +438,28 @@ async function isChromeFile(file: string, rel: string): Promise<boolean> {
   return bytesRead === 0 || (head.includes(0) && !/^(PK\x03\x04|%PDF|\xd0\xcf|\x89PNG|\xff\xd8\xff)/.test(head.toString("latin1")));
 }
 
-/** The hidden sign-ins Hermes has at the top of a profile: hermes_cli/home_data_layout.py `HOME_ENV_FILES` (hermes_cli/config.py `_write_env_lines` and profiles.py `_STORE_COPY_RE` for their copies), agent/anthropic_credentials.py, gateway/hosted_room_peer.py. */
-const HERMES_HIDDEN_SIGN_IN_RE = /^\.(env(\.bak([-.][\dtz.-]+)?|_\w{8}\.tmp)?|op\.env|anthropic_oauth\.json|room-link-grant-secret)$/i;
+/**
+ * The hidden files Hermes keeps at the top of a profile, by the names the pinned version writes; any other is the
+ * role's or the owner's (`.git/`, `.github/`, `.gitignore`). Its sign-ins: hermes_cli/home_data_layout.py
+ * `HOME_ENV_FILES` (hermes_cli/config.py `_write_env_lines` and profiles.py `_STORE_COPY_RE` for their copies),
+ * agent/anthropic_credentials.py, gateway/hosted_room_peer.py. Its marks and histories: gateway/run*.py, status.py,
+ * slash_commands.py, drain_control.py, chat_mute.py, restart_notice.py; hermes_cli/config.py, prune_advisor.py,
+ * update_cmd_git.py, backup_keep_host.py, data_cleanup.py; agent/prompt_builder.py. And the marker of ours.
+ */
+const HERMES_HIDDEN_RE = new RegExp(`^\\.(${[
+  String.raw`env(\.bak([-.][\dtz.-]+)?|_\w{8}\.tmp)?|op\.env|anthropic_oauth\.json(\.hermes-spent-rotations\.json)?|copilot_jwt\.json|room-link-grant-secret`,
+  String.raw`hermes_history|skills_prompt_snapshot\.json|no-bundled-skills|install_method|container-mode|managed|chat_mutes\.json|clean_shutdown|drain_request\.json`,
+  String.raw`gateway-(launchd-unsupported|planned-stop\.json|takeover\.json)|restart_(failure_counts|(last_processed|notify|pending)\.json)|multiplex_opt_out_rewritten`,
+  String.raw`update_(check|exit_code|output\.txt|pending(\.claimed)?\.json|prompt\.json|response)|skip_upstream_prompt|hermes-(update-in-progress|data-removed|owner-handback)|hermes-runtime\/.+`,
+  String.raw`auto_prune_(estimate|prompt)\.json|codex_gpt55_autoraise_notice|scratch_tip_shown|config\.yaml\.keep-host|keep-host-profiles\.json|SOUL\.md\.\w{8}\.seed`,
+  String.raw`clawbox-role\.json(\.tmp-.+)?`,
+].join("|")})$`, "i");
 
 /** Is `rel`, a file or a `folder` in the role's profile `home`, Hermes' own rather than one the role or the owner made? A folder: with all it holds. */
 async function isHermesState(home: string, rel: string, folder: boolean): Promise<boolean> {
   const name = path.basename(rel);
   if (name === "__pycache__") return true;
-  // What else is hidden at the top of a profile is its own too, but for a file called after a credential.
-  if (rel.startsWith(".") && !folder && (HERMES_HIDDEN_SIGN_IN_RE.test(rel) || !isSecretByName(rel))) return true;
+  if (!folder && HERMES_HIDDEN_RE.test(rel)) return true;
   if (folder) return /^(home|skills|sandboxes\/[^/]+\/[^/]+\/home)\/\.[^/]+$/.test(rel);
   if (HERMES_LOCK_RE.test(name)) return true;
   if (!rel.includes("/")) return HERMES_STATE.has(rel) || HERMES_TOP_LOCK_RE.test(rel) || HERMES_STATE_RES.some((re) => re.test(rel));
