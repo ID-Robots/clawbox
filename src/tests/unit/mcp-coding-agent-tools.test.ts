@@ -1453,6 +1453,21 @@ describe("a change the fix-round cap stopped (TASK-3448)", () => {
     expect(text).toContain("tell the user it needs them");
   });
 
+  it("is the assistant's to decide on when the box asked it instead of the owner (TASK-3924)", async () => {
+    const stop = { source: "checker", rounds: 2, max: 2, openPoint: "GET /health answers 404.", taskId: null, at: 1 };
+    const capped = { ...RUN, status: "gave_up", source: "agent", resumable: true, fixRounds: { used: 2, max: 2, bySource: { checker: 2 }, stop } };
+    apiGet.mockResolvedValue({ run: { ...capped, capWake: { at: 1, told: true } } });
+    const yours = await harness().call("coding_agent_status", { run_id: RUN.id });
+    if (yours.isError) throw new Error("status failed");
+    expect(yours.text).toContain("you decide: one more round with coding_agent_resume, or leave it as it is");
+    expect(yours.text).not.toMatch(/tell the user it needs them|If they ask you to press Resume/);
+    // No mark: the owner was asked, and it reads as before.
+    apiGet.mockResolvedValue({ run: capped });
+    const owners = await harness().call("coding_agent_status", { run_id: RUN.id });
+    if (owners.isError) throw new Error("status failed");
+    expect(owners.text).toContain("tell the user it needs them");
+  });
+
   it("says nothing for a change still counting, or one nothing sent back", () => {
     expect(describeFixCap({ used: 1, max: 2, bySource: { review_loop: 1 }, stop: null })).toBeNull();
     expect(describeFixCap(null)).toBeNull();

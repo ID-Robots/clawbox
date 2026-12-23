@@ -371,6 +371,7 @@ import {
   FIX_ROUND_SOURCES,
   fixCapDetail,
   fixCapSentence,
+  capStopIsAssistants,
   fixCapStop,
   isFixRoundProject,
   isFixRoundSource,
@@ -2083,6 +2084,13 @@ export interface CodingRun {
    * own record carries none. Absent on a run nothing ever sent back.
    */
   fixRounds?: FixRounds | null;
+  /**
+   * The cap stop the ASSISTANT decides on instead of the owner
+   * (`askAssistantAtCap`): the ending it is about (`completedAt`), and whether
+   * its chat has been told. Not told by the next boot: a restart cut the notice
+   * off, and the owner is asked after all. Null when the owner is the one asked.
+   */
+  capWake?: { at: number; told: boolean } | null;
   /** Things Claude Code wanted to do and was not allowed to. */
   permissionDenials: number;
   /**
@@ -5854,6 +5862,10 @@ function normalizeRun(raw: CodingRun): CodingRun {
     // reason it does not recognise.
     review: parseReviewLoop((raw as { review?: unknown }).review),
     fixRounds: parseFixRounds((raw as { fixRounds?: unknown }).fixRounds),
+    capWake: (() => {
+      const w = (raw as { capWake?: { at?: unknown; told?: unknown } | null }).capWake;
+      return w && typeof w.at === "number" ? { at: w.at, told: w.told === true } : null;
+    })(),
     reviewLoopOf: typeof (raw as { reviewLoopOf?: unknown }).reviewLoopOf === "string"
       ? (raw as { reviewLoopOf: string }).reviewLoopOf
       : null,
@@ -12903,6 +12915,8 @@ function noteReviewDecision(run: CodingRun, state: "clean" | "merged" | "needs_o
   // round re-arms the loop. A finish step's or a checker's stop is answered by
   // resuming the run (`fixRoundsOut`), whatever loop it had.
   if (stop && stop.source !== "review_loop") {
+    // The assistant's own run: it is asked when the run ends (askAssistantAtCap).
+    if (capStopIsAssistants(run)) return;
     openDecision(fixRoundsOutDecision({ runId: run.id, projectId: run.projectId, rounds: stop.rounds, max: stop.max }));
     return;
   }
@@ -13427,7 +13441,8 @@ export async function recordFixRound(runId: string, input: { source: FixRoundSou
   if (isReviewPending(origin.review)) settleReview(origin, "needs_owner", detail, "reviewRoundsOut");
   else {
     persist(true);
-    noteFixCapDecision(origin);
+    // The assistant's own run: it is asked when the run ends (askAssistantAtCap).
+    if (!capStopIsAssistants(origin)) noteFixCapDecision(origin);
   }
   console.error(`[coding-agent] ${origin.id} stopped at the fix-round cap (${decision.rounds} of ${decision.max}, ${input.source})`);
   return { action: "stop", rounds: decision.rounds, max: decision.max, detail };
@@ -13450,6 +13465,29 @@ function noteFixCapDecision(origin: CodingRun): void {
     return;
   }
   openDecision(fixRoundsOutDecision({ runId: origin.id, projectId: origin.projectId, rounds: stop.rounds, max: stop.max }));
+}
+
+/**
+ * Tell the ASSISTANT that its own run stopped at the cap, in place of the
+ * owner's entry and notices (TASK-3924). Where no chat could be told — none
+ * asked for the run, or the send failed — the owner is asked as before.
+ */
+function askAssistantAtCap(run: CodingRun): void {
+  const at = run.completedAt ?? Date.now();
+  run.capWake = { at, told: false };
+  persist(true);
+  void announceCodingAgent(cloneRun(run)).catch((err: unknown) => {
+    console.error("[coding-agent] announce failed:", err instanceof Error ? err.message : err);
+  }).then((told) => settleCapWake(run.id, at, told === true));
+}
+
+/** The end of `askAssistantAtCap`, or of one a restart cut off. A run resumed meanwhile has no stop left to ask about. */
+function settleCapWake(runId: string, at: number, told: boolean): void {
+  const run = loadRuns().find((r) => r.id === runId);
+  if (!run || run.capWake?.at !== at || run.capWake.told) return;
+  if (!told) noteFixCapDecision(run);
+  run.capWake = told ? { at, told } : null;
+  persist(true);
 }
 
 /**
@@ -13699,6 +13737,8 @@ export async function checkDecisionPullRequests(): Promise<void> {
 /** Boot: clean what the old version left open, then keep looking slowly. Once; the timer never holds the process open. */
 export function watchStaleDecisions(): void {
   if (decisionSweepTimer) return;
+  // A cap stop whose notice to the assistant the restart cut off: the owner is asked.
+  for (const run of loadRuns()) if (run.capWake) settleCapWake(run.id, run.capWake.at, false);
   const sweep = () => { void closeStaleDecisions().then(checkDecisionPullRequests).catch(() => { /* the next sweep looks again */ }); };
   sweep();
   decisionSweepTimer = setInterval(sweep, DECISION_PR_SWEEP_MS);
@@ -14850,7 +14890,8 @@ async function giveUpOnChecks(origin: CodingRun, finished: CodingRun, failed: Re
   pushProgress(origin, RUNNER_STEP.finished(origin.status));
   persist(true);
   console.error(`[coding-agent] ${origin.id} gave up: acceptance checks still failing (${failed.map((f) => f.id).join(", ")})`);
-  announceGatedRun(origin);
+  if (capStopIsAssistants(origin)) askAssistantAtCap(origin);
+  else announceGatedRun(origin);
   // The decision inbox: a missed deliverable is still giveUp's "try again?",
   // now that the checker judges it — unless the cap's stop opened its own entry.
   if (!origin.team && !origin.reviewLoopOf && !origin.fixRounds?.stop && failed.some((f) => f.id === DELIVERABLE_CHECK_ID)) {
@@ -19564,6 +19605,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     // stop is over, and so is its entry; the cap stays (TASK-3449).
     const capStopped = gaveUp && !!run.fixRounds?.stop;
     if (capStopped && run.fixRounds) run.fixRounds = { ...run.fixRounds, stop: null };
+    run.capWake = null;
     if (!automatic) openAttempt(run);
     if (fix?.draft && run.acceptance) run.acceptance.draftTurn = "running";
     // The box's own resume after a limit carries the paused turn on as it was:
