@@ -50,6 +50,12 @@ function load(complete: (request: Record<string, unknown>) => Promise<unknown>) 
 const params = { instructions: SUGGESTION_INSTRUCTIONS, input: "[]", timeoutMs: 8_000 };
 
 describe("clawbox-reply-suggestions", () => {
+  it("answers the box's own connection only: an ordinary operator does not pass its switch, lock and cap by", () => {
+    const register = vi.fn();
+    plugin.register({ registerGatewayMethod: register } as never);
+    expect(register).toHaveBeenCalledWith("clawbox.replySuggestions", expect.any(Function), { scope: "operator.admin" });
+  });
+
   it("registers under its manifest's id and makes one isolated call that dies with its caller", async () => {
     expect(plugin.id).toBe(manifest.id);
     const complete = vi.fn<(request: Record<string, unknown>) => Promise<unknown>>(async () => ({ text: "[]" }));

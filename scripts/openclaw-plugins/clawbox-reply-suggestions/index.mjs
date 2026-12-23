@@ -91,7 +91,9 @@ const plugin = {
       } catch (err) {
         respond(false, undefined, { code: "UNAVAILABLE", message: String(err?.code ?? "LLM_COMPLETION_FAILED") });
       }
-    }, { scope: "operator.write" });
+      // The box's own connection has this scope, and an ordinary operator does not:
+      // the switch, the local-only lock and the spending cap are asked by the box.
+    }, { scope: "operator.admin" });
   },
 };
 

@@ -108,7 +108,7 @@ const stems = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{N}]+
 ]));
 
 /** The act itself with its ending, and the words that name nothing: what is left says what the act is done to. */
-const NOT_A_TARGET = new RegExp(`(?:${RISKY.source})\\p{sc=Cyrillic}*|(?<!\\p{L})(?:yes|no|ok|okay|sure|please|now|go|ahead|confirm|the|an?|my|your|our|it|this|that|these|those|them|all|every|whole|entire|and|then|to|for|of|in|on|from|with|me|да|не|добре|ок|моля|сега|потвърждавам|го|я|ги|ми|си|това|този|тази|тези|всички|всичко|целия|цялата|цялото|и|после|на|за|от|във?|със?|до|към)(?!\\p{L})|\\p{sc=Hiragana}+|请|把|全部|所有|这个|那个|这些|那些|一下|现在|好的|是的|确认|確認`, "giu");
+const NOT_A_TARGET = new RegExp(`(?:${RISKY.source})\\p{sc=Cyrillic}*|(?<!\\p{L})(?:yes|no|ok|okay|sure|please|now|go|ahead|confirm|can|could|would|will|you|i|just|the|an?|my|your|our|it|this|that|these|those|them|all|every|whole|entire|and|then|to|for|of|in|on|from|with|me|да|не|добре|може|можеш|можете|би|ли|ок|моля|сега|потвърждавам|го|я|ги|ми|си|това|този|тази|тези|всички|всичко|целия|цялата|цялото|и|после|на|за|от|във?|със?|до|към)(?!\\p{L})|\\p{sc=Hiragana}+|请|把|全部|所有|这个|那个|这些|那些|一下|现在|好的|是的|确认|確認`, "giu");
 const targets = (text: string) => stems(text.replace(NOT_A_TARGET, " "));
 
 /** The owner reads the label and sends `send`: the two have to say the same thing. */

@@ -89,6 +89,7 @@ it("drops a label that names the act but another target", () => {
   for (const [label, send] of [
     ["Delete draft", "Please delete the old draft."], ["Yes, delete it", "Yes, delete the old draft."], ["Approve", "Approve the budget."],
     ["Изтрий черновата", "Да, изтрий старата чернова."], ["Да, изпрати го", "Да, изпрати писмото до Мария."], ["Одобрявам", "Одобрявам бюджета."],
+    ["Can you send it", "Please send the summary."], ["Може ли да го изпратиш?", "Моля, изпрати обобщението."],
     ["删除草稿", "请把旧的草稿删除"], ["确认删除", "确认删除这个草稿"], ["下書きを削除", "古い下書きを削除してください"],
   ]) expect(one(send, label), label).toHaveLength(1);
 });

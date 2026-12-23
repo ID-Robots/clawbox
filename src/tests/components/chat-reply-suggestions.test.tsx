@@ -153,6 +153,8 @@ describe("what comes before a suggested reply", () => {
     await screen.findByTestId("chat-approval");
     expect(bubbles()).toEqual([]);
     fireEvent.click(document.querySelector('[data-decision="allow-once"]')!);
+    // Pressed, and not answered yet: still the owner's decision on its way.
+    expect(bubbles()).toEqual([]);
     await waitFor(() => expect(bubbles()).toEqual(LABELS));
     expect(box.turns).toHaveLength(0);
   });

@@ -8324,7 +8324,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     open: isOpen,
     busy: sending || !!streaming || queuedSends.length > 0,
     aside: isBootstrappingHistory || status === 'error' || reloadingSkill || restoreState !== null
-      || clarifies.length > 0 || questions.some(card => card.status === 'pending' && card.expiresAtMs > questionNow) || actionableApprovals.length > 0
+      || clarifies.length > 0 || questions.some(card => card.status === 'pending' && card.expiresAtMs > questionNow) || approvals.some(card => card.status === 'pending' && card.expiresAtMs > approvalNow)
       || emailBatches.some(card => card.status !== 'settled') || draftWaiting
       || longChat.offer !== null || longChat.shorteningSince > 0 || generatingImage || drawing
       || input.trim() !== '' || attachments.length > 0 || uploadTracker.uploads.length > 0 || voice.state !== 'idle',

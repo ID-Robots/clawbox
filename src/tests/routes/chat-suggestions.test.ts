@@ -1,3 +1,4 @@
+import { forgetChatRequests } from "@/lib/user-limits";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -28,6 +29,7 @@ const box = vi.hoisted(() => ({
   hermes: vi.fn(),
   read: vi.fn(),
   staff: false,
+  limits: { chatPerMinute: 0, chatPerHour: 0 },
 }));
 
 vi.mock("@/lib/owner-session", () => ({ personSession: async () => box.person }));
@@ -41,6 +43,7 @@ vi.mock("@/lib/hermes-config-cache", () => ({
   hermesConfigReadPending: (key: string) => key === box.unread,
 }));
 vi.mock("@/lib/agent-spend-caps-server", () => ({ checkSpendGate: box.gate }));
+vi.mock("@/lib/user-limits-server", () => ({ readUserLimits: async () => box.limits }));
 vi.mock("@/lib/hermes-clawai", () => ({ CLAWAI_PROVIDER: "clawai" }));
 vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: async () => box.staff }));
 vi.mock("@/lib/hermes-dashboard-rpc", () => ({ dashboardRpc: box.hermes }));
@@ -97,7 +100,8 @@ async function offered(): Promise<unknown> {
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
-  Object.assign(box, { person: OWNER, harness: "openclaw", pref: 1, locked: false, primary: "deepseek/deepseek-v4-flash", hermesProvider: "clawai", history: answer(), live: false, staff: false, titler: LINKED, unread: "", agentModel: undefined });
+  Object.assign(box, { person: OWNER, harness: "openclaw", pref: 1, locked: false, primary: "deepseek/deepseek-v4-flash", hermesProvider: "clawai", history: answer(), live: false, staff: false, titler: LINKED, unread: "", agentModel: undefined, limits: { chatPerMinute: 0, chatPerHour: 0 } });
+  forgetChatRequests();
   box.gate.mockResolvedValue({ allowed: true });
   box.transcript = [
     { role: "user", text: "Plan my launch", timestamp: 1_800_000_000_000 },
@@ -165,6 +169,22 @@ describe("one call per finished answer", () => {
     page.abort();
     expect((await asked).body).toEqual({ suggestions: [] });
     expect(signal!.aborted).toBe(true);
+  });
+
+  it("keeps a call Hermes is already running for whoever comes back, rather than pay for a second", async () => {
+    box.harness = "hermes";
+    let finish = (_: unknown) => {};
+    box.hermes.mockImplementation(() => new Promise((ok) => { finish = ok; }));
+    const page = new AbortController();
+    const left = ask({}, page.signal);
+    await vi.waitFor(() => expect(box.hermes).toHaveBeenCalledTimes(1));
+    page.abort();
+    const back = ask();
+    await new Promise((r) => setTimeout(r, 50));
+    finish({ text: JSON.stringify(GOOD) });
+    expect((await left).body).toEqual({ suggestions: [] });
+    expect((await back).body).toEqual({ suggestions: GOOD });
+    expect(box.hermes).toHaveBeenCalledTimes(1);
   });
 
   it("drops suggestions for an answer that is no longer the newest", async () => {
@@ -280,13 +300,25 @@ describe("no call at all", () => {
   it("from what another account answered earlier in the chat, on OpenClaw", async () => {
     box.history = [
       { role: "user", content: "Read my private notes" },
-      { role: "assistant", content: [{ type: "text", text: "The notes say: secret garden." }], provider: "anthropic", stopReason: "stop" },
+      // The same name can be another account: an own DeepSeek key, before ClawBox AI.
+      { role: "assistant", content: [{ type: "text", text: "The notes say: secret garden." }], provider: "deepseek", stopReason: "stop" },
       ...answer(),
     ];
     expect((await ask()).body).toEqual({ suggestions: GOOD });
     const input = JSON.stringify(box.model.mock.calls.at(-1));
     expect(input).toContain("Plan my launch");
     expect(input).not.toMatch(/private notes|secret garden/);
+  });
+
+  it("for a member who has used up the owner's chat limit for them, and never for the owner", async () => {
+    box.limits = { chatPerMinute: 1, chatPerHour: 0 };
+    for (const [person, second] of [[ALICE, []], [OWNER, GOOD]] as const) {
+      box.person = person;
+      box.history = answer();
+      expect((await ask()).body, person.username).toEqual({ suggestions: GOOD });
+      box.history = answer({ __openclaw: { runId: "a2" } });
+      expect((await ask({ answerId: "a2" })).body, person.username).toEqual({ suggestions: second });
+    }
   });
 
   it("when the page shows another answer than the newest, or cannot say which", async () => {

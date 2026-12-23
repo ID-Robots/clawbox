@@ -48,6 +48,8 @@ import {
   type ReplySuggestion,
   type SuggestionTurn,
 } from "@/lib/reply-suggestions";
+import { admitChatRequest } from "@/lib/user-limits";
+import { readUserLimits } from "@/lib/user-limits-server";
 
 /** The model's whole budget: suggestions that come later than this are no longer wanted. */
 export const SUGGESTION_TIMEOUT_MS = 10_000;
@@ -151,16 +153,17 @@ async function newestOpenClawAnswer(sessionKey: string | null): Promise<Finished
   if (last?.role !== "assistant" || last.stopReason !== "stop") return null;
   // The run that wrote it: the one name the live answer's last frame has as well.
   const meta = last.__openclaw as { runId?: unknown } | undefined;
-  // The call runs on the default agent's account. A chat can be on another one
-  // for a while (its own model, a fallback, a model on the box): nothing up to
-  // the last answer from there goes out, and that answer itself gets none.
+  // The call runs on the default agent's account. An answer from another one
+  // (the chat's own model, a fallback, a model on the box) gets none. And only
+  // the last exchange goes out, as on Hermes: an earlier one can be from another
+  // account of the same name, an own DeepSeek key before ClawBox AI.
   const account = accountOf((await openclawModelRef(await openclawDefaultAgentId())).split("/")[0]);
-  const elsewhere = rows.findLastIndex((row) => row.role === "assistant" && accountOf(row.provider) !== account);
+  const asked = rows.findLastIndex((row) => row.role === "user");
   return {
     id: typeof meta?.runId === "string" ? meta.runId : "",
-    provider: elsewhere === rows.length - 1 ? "" : String(last.provider),
+    provider: accountOf(last.provider) === account ? String(last.provider) : "",
     // "toolUse" is the assistant's word on the way to an answer, not an answer.
-    turns: rows.slice(elsewhere + 1).flatMap((row) => ((row.role === "user" || row.role === "assistant") && row.stopReason !== "toolUse"
+    turns: rows.slice(Math.max(asked, 0)).flatMap((row) => ((row.role === "user" || row.role === "assistant") && row.stopReason !== "toolUse"
       ? [{ role: row.role, text: extractText(row) }]
       : [])),
   };
@@ -211,7 +214,7 @@ async function askModel(harness: Harness, input: string, signal: AbortSignal): P
 interface Ask {
   answerId: string;
   result: Promise<ReplySuggestion[]>;
-  /** Pages waiting for it; when the last one leaves, the call is dropped. */
+  /** Pages waiting for it; when the last one leaves, a call that can be stopped is. */
   waiting: number;
   cancel: AbortController;
 }
@@ -255,6 +258,8 @@ export async function replySuggestionsFor(
     const chat = `${harness}:${key ?? ""}`;
     let ask = asks.get(chat);
     if (ask?.answerId !== answer.id || ask.cancel.signal.aborted) {
+      // A member's calls are counted by the owner's chat limits, beside their messages.
+      if (!principal.isOwner && !admitChatRequest(`${principal.username} suggestions`, await readUserLimits()).ok) return [];
       ask?.cancel.abort();
       const cancel = new AbortController();
       ask = {
@@ -270,7 +275,9 @@ export async function replySuggestionsFor(
 
     const mine = ask;
     mine.waiting += 1;
-    const leave = () => { if (--mine.waiting === 0) mine.cancel.abort(); };
+    // Hermes runs a call it was handed to the end, wanted or not: it is kept for
+    // whoever comes back to this answer, rather than paid for again.
+    const leave = () => { if (--mine.waiting === 0 && harness !== "hermes") mine.cancel.abort(); };
     signal.addEventListener("abort", leave, { once: true });
     const suggestions = await mine.result;
     signal.removeEventListener("abort", leave);
