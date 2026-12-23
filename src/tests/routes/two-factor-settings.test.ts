@@ -177,6 +177,36 @@ describe("/setup-api/system/two-factor", () => {
     expect(res.headers.get("set-cookie")).toBeNull();
   });
 
+  // Root removes through any mode: the read-only directory is the test's only lever.
+  it.skipIf(process.getuid?.() === 0)("says it is on and hands out the codes when it could not be turned off again either", async () => {
+    const { secret } = await (await route.POST(req("POST", { action: "begin", password: "right" }))).json();
+    vi.mocked(bumpSessionGeneration).mockImplementation(async () => {
+      fs.chmodSync(dataDir, 0o500);
+      throw new Error("read-only");
+    });
+    try {
+      const res = await route.POST(req("POST", { action: "enable", code: totp(base32Decode(secret), Date.now()) }));
+      expect(res.status).toBe(500);
+      const data = await res.json();
+      expect(data.code).toBe("on_sessions_not_ended");
+      expect(data.recoveryCodes).toHaveLength(10);
+      expect(fs.existsSync(FILE)).toBe(true);
+    } finally {
+      fs.chmodSync(dataDir, 0o700);
+    }
+  });
+
+  it("refuses a JSON body that is not an object", async () => {
+    for (const body of ["null", "1", '"begin"', "[]"]) {
+      const res = await route.POST(new Request(`${ORIGIN}/setup-api/system/two-factor`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", origin: ORIGIN, host: "clawbox.local" },
+        body,
+      }));
+      expect(res.status, body).toBe(400);
+    }
+  });
+
   it("names the on-box command when the state cannot be read", async () => {
     fs.writeFileSync(FILE, "garbage");
     const status = await (await route.GET(req("GET"))).json();

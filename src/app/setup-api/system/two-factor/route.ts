@@ -101,7 +101,9 @@ export async function POST(request: Request) {
 
   let body: { action?: unknown; password?: unknown; code?: unknown };
   try {
-    body = await request.json();
+    const parsed: unknown = await request.json();
+    if (typeof parsed !== "object" || parsed === null) return json({ error: "Invalid JSON" }, 400);
+    body = parsed;
   } catch {
     return json({ error: "Invalid JSON" }, 400);
   }
@@ -154,7 +156,21 @@ export async function POST(request: Request) {
       gen = await bumpSessionGeneration();
     } catch (err) {
       console.error("[two-factor] could not end the other sessions:", err instanceof Error ? err.message : err);
-      await disableTwoFactor().catch(() => undefined);
+      try {
+        await disableTwoFactor();
+      } catch (undo) {
+        // It is on, so the owner gets the recovery codes and is told the rest.
+        console.error("[two-factor] could not turn it off again:", undo instanceof Error ? undo.message : undo);
+        await recordAudit({ event: "two_factor", actor: owner, detail: { on: true, remote: isTunnelRequest(request.headers) } }, request);
+        return json(
+          {
+            error: "Two-factor sign-in is on, but the box could not sign the other sessions out. Save the recovery codes, then turn it off and on again.",
+            code: "on_sessions_not_ended",
+            recoveryCodes: result.recoveryCodes,
+          },
+          500,
+        );
+      }
       return json({ error: "The box could not sign the other sessions out, so two-factor sign-in stays off. Try again.", code: "sessions_not_ended" }, 500);
     }
     await recordAudit({ event: "two_factor", actor: owner, detail: { on: true, remote: isTunnelRequest(request.headers) } }, request);
@@ -193,9 +209,9 @@ export async function POST(request: Request) {
       await padResponseTime(startedAt);
       return worst > 0 ? lockoutResponse(worst) : json({ error: "Incorrect password", code: "bad_password" }, 401);
     }
-    const second = await checkSecondFactor(code);
+    const second = await checkSecondFactor(code, Date.now(), true);
     if (second === "unreadable") return unreadableResponse();
-    if (second === "write_failed") return json({ error: "The box could not record the code. Try again.", code: "write_failed" }, 500);
+    if (second === "write_failed") return json({ error: "The box could not turn two-factor sign-in off.", code: "write_failed" }, 500);
     if (second === "bad") {
       const worst = await charge();
       await recordAudit({ event: "two_factor", actor: owner, detail: { code: true, locked: worst > 0, remote: isTunnelRequest(request.headers) } }, request);
@@ -204,11 +220,6 @@ export async function POST(request: Request) {
     }
     for (const bucket of buckets) await recordSuccess(bucket.key);
     if (second !== "off") {
-      try {
-        await disableTwoFactor();
-      } catch {
-        return json({ error: "The box could not turn two-factor sign-in off.", code: "write_failed" }, 500);
-      }
       await recordAudit(
         { event: "two_factor", actor: owner, detail: { on: false, remote: isTunnelRequest(request.headers), ...(second === "recovery" ? { recovery: true } : {}) } },
         request,

@@ -116,6 +116,7 @@ export const fr: Record<string, string> = {
   "settings.twoFactor.badCode": "Ce code est incorrect ou a déjà servi. Vérifiez l’heure de votre téléphone et réessayez.",
   "settings.twoFactor.expired": "Cette configuration a expiré. Recommencez.",
   "settings.twoFactor.failed": "La connexion à deux facteurs n’a pas pu être modifiée.",
+  "settings.twoFactor.onNotEnded": "La connexion à deux facteurs est activée, mais d’autres navigateurs et téléphones associés sont peut-être encore connectés. Enregistrez ces codes, puis désactivez-la et réactivez-la.",
   "settings.twoFactor.unreadable": "La connexion à deux facteurs est activée, mais ses réglages sont illisibles : la connexion refuse donc le mot de passe seul. Sur la box elle-même (SSH ou console locale), exécutez : {command}",
   "settings.security.updateSuccess": "Mot de passe modifié. Utilisez le nouveau mot de passe à votre prochaine connexion ou en SSH.",
   "settings.security.trialPasswordHint": "Cette ClawBox n'a pas encore de mot de passe à vous. Choisissez-en un pour vous reconnecter plus tard ; c'est aussi le mot de passe pour SSH et sudo.",

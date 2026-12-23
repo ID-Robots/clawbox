@@ -42,6 +42,7 @@ export default function TwoFactorCard() {
   const { t } = useT();
   const [status, setStatus] = useState<Status | null>(null);
   const [hidden, setHidden] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [step, setStep] = useState<Step>("idle");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
@@ -57,14 +58,17 @@ export default function TwoFactorCard() {
   useEffect(() => {
     let live = true;
     fetch(URL_, { cache: "no-store" })
-      .then((r) => (r.ok ? (r.json() as Promise<Status>) : null))
-      .then((d) => {
+      .then(async (r) => {
+        const d = r.ok ? ((await r.json()) as Status) : null;
         if (!live) return;
-        if (!d) setHidden(true);
-        else setStatus({ enabled: d.enabled === true, unreadable: d.unreadable === true, recoveryLeft: d.recoveryLeft, command: d.command });
+        if (d) {
+          setLoadFailed(false);
+          setStatus({ enabled: d.enabled === true, unreadable: d.unreadable === true, recoveryLeft: d.recoveryLeft, command: d.command });
+        } else if (r.status >= 500) setLoadFailed(true);
+        else setHidden(true);
       })
       .catch(() => {
-        if (live) setHidden(true);
+        if (live) setLoadFailed(true);
       });
     return () => {
       live = false;
@@ -109,7 +113,9 @@ export default function TwoFactorCard() {
 
   const enable = async () => {
     const { ok, data } = await post({ action: "enable", code });
-    if (!ok) {
+    // On, but the other sessions were not ended: the codes are shown all the same.
+    if (data.code === "on_sessions_not_ended") setMessage({ type: "error", key: "settings.twoFactor.onNotEnded" });
+    else if (!ok) {
       setCode("");
       if (data.code === "no_setup") reset();
       return;
@@ -152,7 +158,17 @@ export default function TwoFactorCard() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  if (hidden || !status) return null;
+  if (hidden) return null;
+  if (loadFailed) {
+    return (
+      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 space-y-2" data-testid="two-factor-card">
+        <h3 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">{t("settings.twoFactor.title")}</h3>
+        <StatusMessage type="error" message={t("remoteControl.loadFailed")} />
+        <button type="button" onClick={() => setReads((n) => n + 1)} className={SECONDARY} data-testid="two-factor-retry">{t("chat.retry")}</button>
+      </div>
+    );
+  }
+  if (!status) return null;
 
   const passwordField = (onEnter: () => void) => (
     <div className={INPUT_BOX}>
@@ -223,7 +239,7 @@ export default function TwoFactorCard() {
           {passwordField(() => { if (password && !busy) void begin(); })}
           <div className="flex gap-2">
             <button type="button" onClick={begin} disabled={busy || !password} className={PRIMARY}>{t("settings.twoFactor.continue")}</button>
-            <button type="button" onClick={reset} className={SECONDARY}>{t("cancel")}</button>
+            <button type="button" onClick={reset} disabled={busy} className={SECONDARY}>{t("cancel")}</button>
           </div>
         </div>
       )}
@@ -246,7 +262,7 @@ export default function TwoFactorCard() {
           <p className="text-[11px] text-[var(--text-muted)] opacity-60 leading-relaxed">{t("settings.twoFactor.sessionsNote")}</p>
           <div className="flex gap-2">
             <button type="button" onClick={enable} disabled={busy || !code.trim()} className={PRIMARY} data-testid="two-factor-confirm">{t("settings.twoFactor.confirm")}</button>
-            <button type="button" onClick={reset} className={SECONDARY}>{t("cancel")}</button>
+            <button type="button" onClick={reset} disabled={busy} className={SECONDARY}>{t("cancel")}</button>
           </div>
         </div>
       )}
@@ -288,7 +304,7 @@ export default function TwoFactorCard() {
             <button type="button" onClick={disable} disabled={busy || !password || !code.trim()} className={PRIMARY} data-testid="two-factor-confirm-off">
               {t("settings.twoFactor.turnOff")}
             </button>
-            <button type="button" onClick={reset} className={SECONDARY}>{t("cancel")}</button>
+            <button type="button" onClick={reset} disabled={busy} className={SECONDARY}>{t("cancel")}</button>
           </div>
         </div>
       )}

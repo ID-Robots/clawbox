@@ -7823,8 +7823,8 @@ const FILE_TOOLS = ["Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep"] as 
 //
 // two-factor.json is the key of the owner's two-factor sign-in
 // (src/lib/two-factor.ts). Named because turning it on, possibly while a run
-// is already working, creates it.
-const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".mcp-run-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "two-factor.json", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", PROOF_PACKS_SUBTREE, SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME];
+// is already working, creates it; .tmp is the same key while it is written.
+const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".mcp-run-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "two-factor.json", "two-factor.json.tmp", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", PROOF_PACKS_SUBTREE, SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME];
 
 /**
  * Entries of the harness's state directories (`HARNESS_STATE_SUBTREES`) that

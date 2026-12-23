@@ -122,6 +122,7 @@ export const settingsSecurityEn: Record<string, string> = {
   "settings.twoFactor.badCode": "That code is not right or was already used. Check the time on your phone and try again.",
   "settings.twoFactor.expired": "This setup has expired. Start again.",
   "settings.twoFactor.failed": "Two-factor sign-in could not be changed.",
+  "settings.twoFactor.onNotEnded": "Two-factor sign-in is on, but other browsers and paired phones may still be signed in. Save these codes, then turn it off and on again.",
   "settings.twoFactor.unreadable": "Two-factor sign-in is on, but its settings cannot be read, so the sign-in refuses the password alone. On the box itself (SSH or a local console), run: {command}",
   "settings.security.updateSuccess": "Password updated. Use the new password next time you sign in or SSH.",
   "settings.security.trialPasswordHint": "This ClawBox has no password of yours yet. Choose one to sign in again later; it is also the password for SSH and sudo.",

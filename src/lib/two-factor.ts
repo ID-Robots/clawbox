@@ -183,8 +183,16 @@ async function writeState(data: TwoFactorState): Promise<void> {
   const file = twoFactorPath();
   await fs.mkdir(path.dirname(file), { recursive: true });
   const tmp = untraced(`${file}.tmp`);
-  await fs.writeFile(tmp, JSON.stringify(data), { mode: 0o600 });
-  await fs.chmod(tmp, 0o600);
+  const handle = await fs.open(tmp, "w", 0o600);
+  try {
+    await handle.chmod(0o600);
+    await handle.writeFile(JSON.stringify(data));
+    // On disk before the rename: a power cut must not leave an empty file,
+    // which reads as unreadable and shuts the owner out.
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
   await fs.rename(tmp, file);
 }
 
@@ -198,9 +206,11 @@ export type SecondFactorResult = "totp" | "recovery" | "bad" | "off" | "unreadab
 /**
  * Check a 6-digit code or a recovery code and spend it. "write_failed" when
  * the spend could not be written: a code that cannot be marked used is not
- * accepted.
+ * accepted. With `turnOff` a right code removes the file instead, in the same
+ * turn of the lock: what goes is the setup the code was right for, never one
+ * made since.
  */
-export function checkSecondFactor(code: string, nowMs = Date.now()): Promise<SecondFactorResult> {
+export function checkSecondFactor(code: string, nowMs = Date.now(), turnOff = false): Promise<SecondFactorResult> {
   return serialized(async () => {
     const read = await readTwoFactor();
     if (read.state !== "on") return read.state;
@@ -224,7 +234,8 @@ export function checkSecondFactor(code: string, nowMs = Date.now()): Promise<Sec
     }
     if (!next) return "bad";
     try {
-      await writeState(next);
+      if (turnOff) await fs.rm(twoFactorPath(), { force: true });
+      else await writeState(next);
     } catch {
       return "write_failed";
     }
@@ -289,7 +300,7 @@ export function confirmSetup(code: string, nowMs = Date.now()): Promise<ConfirmR
   });
 }
 
-/** Turn it off: the file goes. The caller has checked the password and a code. */
+/** Undo a turn-on that could not be finished: the file goes. */
 export function disableTwoFactor(): Promise<void> {
   return serialized(async () => {
     pending().current = null;

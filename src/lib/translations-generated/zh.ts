@@ -4896,6 +4896,7 @@ const table: Record<string, string> = {
   "settings.twoFactor.offHint": "请输入密码，以及应用中的 6 位验证码或一个恢复码。",
   "settings.twoFactor.offNote": "如果手机和恢复码都丢失了，只能在设备本机上通过 SSH 或本地控制台将其关闭。通过二维码配对的手机无需验证码。",
   "settings.twoFactor.on": "已开启",
+  "settings.twoFactor.onNotEnded": "两步登录已开启，但其他浏览器和已配对的手机可能仍处于登录状态。请保存这些恢复代码，然后将其关闭再重新开启。",
   "settings.twoFactor.recoveryHint": "每个恢复码可代替 6 位验证码登录一次。恢复码只在此时显示：请复制或下载，并妥善保存。",
   "settings.twoFactor.recoveryLeft": "剩余恢复码：{count}",
   "settings.twoFactor.recoveryTitle": "恢复码",

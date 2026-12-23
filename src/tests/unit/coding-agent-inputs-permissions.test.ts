@@ -129,7 +129,7 @@ describe("the inputs tree", () => {
     // rules may already have been computed.
     const lib = await import("@/lib/coding-agent");
     const rules = lib.fileDenyRules();
-    for (const file of ["secrets.json", "secrets-audit.log", "two-factor.json"]) {
+    for (const file of ["secrets.json", "secrets-audit.log", "two-factor.json", "two-factor.json.tmp"]) {
       for (const tool of ["Read", "Grep"]) {
         expect(deniedFor(rules, tool, pathMod.join(root, "data", file)), `${tool} ${file}`).toBe(true);
       }

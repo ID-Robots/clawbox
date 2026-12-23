@@ -112,6 +112,7 @@ export const sv: Record<string, string> = {
   "settings.twoFactor.badCode": "Koden stämmer inte eller har redan använts. Kontrollera tiden i telefonen och försök igen.",
   "settings.twoFactor.expired": "Den här inställningen har gått ut. Börja om.",
   "settings.twoFactor.failed": "Tvåstegsinloggningen kunde inte ändras.",
+  "settings.twoFactor.onNotEnded": "Tvåstegsinloggningen är på, men andra webbläsare och parade telefoner kan fortfarande vara inloggade. Spara koderna och slå sedan av och på den igen.",
   "settings.twoFactor.unreadable": "Tvåstegsinloggning är på, men dess inställningar kan inte läsas, så inloggningen nekar enbart lösenord. Kör på själva boxen (SSH eller en lokal konsol): {command}",
   "settings.security.updateSuccess": "Lösenordet har uppdaterats. Använd det nya lösenordet nästa gång du loggar in eller använder SSH.",
   "settings.security.trialPasswordHint": "Den här ClawBoxen har inget lösenord från dig än. Välj ett så att du kan logga in igen senare; det är också lösenordet för SSH och sudo.",

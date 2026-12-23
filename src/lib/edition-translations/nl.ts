@@ -116,6 +116,7 @@ export const nl: Record<string, string> = {
   "settings.twoFactor.badCode": "Die code klopt niet of is al gebruikt. Controleer de tijd op je telefoon en probeer het opnieuw.",
   "settings.twoFactor.expired": "Deze instelling is verlopen. Begin opnieuw.",
   "settings.twoFactor.failed": "Inloggen in twee stappen kon niet worden gewijzigd.",
+  "settings.twoFactor.onNotEnded": "Inloggen in twee stappen staat aan, maar andere browsers en gekoppelde telefoons zijn mogelijk nog ingelogd. Bewaar deze codes en zet het daarna uit en weer aan.",
   "settings.twoFactor.unreadable": "Inloggen in twee stappen staat aan, maar de instellingen ervan zijn niet leesbaar, dus het inloggen weigert het wachtwoord alleen. Voer op de box zelf (SSH of een lokale console) uit: {command}",
   "settings.security.updateSuccess": "Wachtwoord gewijzigd. Gebruik het nieuwe wachtwoord de volgende keer dat je inlogt of SSH gebruikt.",
   "settings.security.trialPasswordHint": "Deze ClawBox heeft nog geen wachtwoord van jou. Kies er een om later opnieuw in te loggen; het is ook het wachtwoord voor SSH en sudo.",

@@ -127,6 +127,7 @@ export const it: Record<string, string> = {
   "settings.twoFactor.badCode": "Il codice non è corretto o è già stato usato. Controlla l’ora del telefono e riprova.",
   "settings.twoFactor.expired": "Questa configurazione è scaduta. Ricomincia.",
   "settings.twoFactor.failed": "Impossibile modificare l’accesso in due passaggi.",
+  "settings.twoFactor.onNotEnded": "L’accesso in due passaggi è attivo, ma altri browser e telefoni abbinati potrebbero essere ancora connessi. Salva questi codici, poi disattivalo e riattivalo.",
   "settings.twoFactor.unreadable": "L’accesso in due passaggi è attivo, ma le sue impostazioni non si possono leggere, quindi l’accesso rifiuta la sola password. Sul dispositivo stesso (SSH o console locale) esegui: {command}",
   "settings.security.updateSuccess": "Password aggiornata. Usa la nuova password al prossimo accesso o via SSH.",
   "settings.security.trialPasswordHint": "Questo ClawBox non ha ancora una tua password. Scegline una per accedere di nuovo in seguito; è anche la password per SSH e sudo.",

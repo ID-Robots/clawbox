@@ -4896,6 +4896,7 @@ const table: Record<string, string> = {
   "settings.twoFactor.offHint": "Geben Sie Ihr Passwort und einen 6-stelligen Code aus der App oder einen Wiederherstellungscode ein.",
   "settings.twoFactor.offNote": "Sind Telefon und Wiederherstellungscodes beide verloren, lässt sie sich nur auf der Box selbst ausschalten, per SSH oder lokaler Konsole. Ein per QR-Code gekoppeltes Telefon braucht keinen Code.",
   "settings.twoFactor.on": "An",
+  "settings.twoFactor.onNotEnded": "Die Zwei-Faktor-Anmeldung ist eingeschaltet, aber andere Browser und gekoppelte Telefone sind möglicherweise noch angemeldet. Speichern Sie diese Codes und schalten Sie sie dann aus und wieder ein.",
   "settings.twoFactor.recoveryHint": "Jeder Code meldet Sie einmal anstelle des 6-stelligen Codes an. Sie werden nur jetzt angezeigt: Kopieren oder laden Sie sie herunter und bewahren Sie sie sicher auf.",
   "settings.twoFactor.recoveryLeft": "Verbleibende Wiederherstellungscodes: {count}",
   "settings.twoFactor.recoveryTitle": "Wiederherstellungscodes",

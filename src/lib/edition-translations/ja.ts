@@ -118,6 +118,7 @@ export const ja: Record<string, string> = {
   "settings.twoFactor.badCode": "コードが正しくないか、すでに使用されています。電話の時刻を確認してもう一度お試しください。",
   "settings.twoFactor.expired": "この設定は期限切れです。最初からやり直してください。",
   "settings.twoFactor.failed": "2 段階サインインを変更できませんでした。",
+  "settings.twoFactor.onNotEnded": "2 段階サインインはオンですが、ほかのブラウザーやペアリングした電話がサインインしたままの可能性があります。これらのコードを保存してから、いったんオフにして再度オンにしてください。",
   "settings.twoFactor.unreadable": "2 段階サインインはオンですが、その設定を読み取れないため、サインインはパスワードだけを受け付けません。ボックス本体で (SSH またはローカルコンソール) 次を実行してください: {command}",
   "settings.security.updateSuccess": "パスワードを変更しました。次回のログインや SSH では新しいパスワードを使用してください。",
   "settings.security.trialPasswordHint": "この ClawBox にはまだあなたのパスワードがありません。あとで再びログインできるよう設定してください。SSH と sudo のパスワードにもなります。",

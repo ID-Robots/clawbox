@@ -58,10 +58,6 @@ export async function GET(request: NextRequest) {
   } catch {
     // below: no token, no sign-in
   }
-  // The link is a password-free sign-in: once the owner has turned two-factor
-  // sign-in on (TASK-3114), or its state cannot be read, it is not one any
-  // more. /login asks for the password and the code; the token is not spent.
-  if ((await readTwoFactor()).state !== "off") return redirect("/login");
   // The cookie first: a token is never spent on a sign-in that could not be made.
   const username = ownerUsername();
   let cookie: string;
@@ -70,6 +66,12 @@ export async function GET(request: NextRequest) {
   } catch {
     return redirect("/login");
   }
+  // The link is a password-free sign-in: once the owner has turned two-factor
+  // sign-in on (TASK-3114), or its state cannot be read, it is not one any
+  // more. /login asks for the password and the code; the token is not spent.
+  // Read after the session generation above: turning it on writes its state
+  // before it ends the other sessions, so a cookie that outlives that sees it on.
+  if ((await readTwoFactor()).state !== "off") return redirect("/login");
   const use = await consumeTrialLoginToken(token);
   if (!use) return redirect("/login");
   await recordAudit(

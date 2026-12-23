@@ -4896,6 +4896,7 @@ const table: Record<string, string> = {
   "settings.twoFactor.offHint": "Ange ditt lösenord och en sexsiffrig kod från appen, eller en återställningskod.",
   "settings.twoFactor.offNote": "Om både telefonen och återställningskoderna går förlorade kan den bara stängas av på själva boxen, via SSH eller en lokal konsol. En telefon som parats med QR-kod behöver ingen kod.",
   "settings.twoFactor.on": "På",
+  "settings.twoFactor.onNotEnded": "Tvåstegsinloggningen är på, men andra webbläsare och parade telefoner kan fortfarande vara inloggade. Spara koderna och slå sedan av och på den igen.",
   "settings.twoFactor.recoveryHint": "Varje kod loggar in dig en gång i stället för den sexsiffriga koden. De visas bara nu: kopiera eller ladda ner dem och förvara dem säkert.",
   "settings.twoFactor.recoveryLeft": "Återställningskoder kvar: {count}",
   "settings.twoFactor.recoveryTitle": "Återställningskoder",

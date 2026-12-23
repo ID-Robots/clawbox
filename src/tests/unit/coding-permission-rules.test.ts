@@ -170,6 +170,7 @@ describe("the floor: what no rule may ever reach", () => {
       "//home/clawbox/clawbox/data/secrets-audit.log",
       // The key of the owner's two-factor sign-in (TASK-3114).
       "//home/clawbox/clawbox/data/two-factor.json",
+      "//home/clawbox/clawbox/data/two-factor.json.tmp",
     ];
     for (const spec of paths) {
       expect(verdict(`Read(${spec})`, [], context()), spec).toBe("protected");

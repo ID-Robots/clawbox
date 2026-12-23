@@ -127,6 +127,7 @@ export const zh: Record<string, string> = {
   "settings.twoFactor.badCode": "验证码不正确或已被使用。请检查手机上的时间后重试。",
   "settings.twoFactor.expired": "此设置已过期。请重新开始。",
   "settings.twoFactor.failed": "无法更改两步登录。",
+  "settings.twoFactor.onNotEnded": "两步登录已开启，但其他浏览器和已配对的手机可能仍处于登录状态。请保存这些恢复代码，然后将其关闭再重新开启。",
   "settings.twoFactor.unreadable": "两步登录已开启，但无法读取其设置，因此登录会拒绝仅凭密码。请在设备本机（SSH 或本地控制台）上运行：{command}",
   "settings.security.updateSuccess": "密码已更新。下次登录或使用 SSH 时请使用新密码。",
   "settings.security.trialPasswordHint": "这台 ClawBox 还没有你设置的密码。请设置一个，以便日后再次登录；它也是 SSH 和 sudo 的密码。",

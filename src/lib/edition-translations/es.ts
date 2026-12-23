@@ -111,6 +111,7 @@ export const es: Record<string, string> = {
   "settings.twoFactor.badCode": "Ese código no es correcto o ya se usó. Comprueba la hora de tu teléfono y vuelve a intentarlo.",
   "settings.twoFactor.expired": "Esta configuración ha caducado. Empieza de nuevo.",
   "settings.twoFactor.failed": "No se pudo cambiar el inicio de sesión en dos pasos.",
+  "settings.twoFactor.onNotEnded": "El inicio de sesión en dos pasos está activado, pero otros navegadores y teléfonos emparejados pueden seguir con la sesión iniciada. Guarda estos códigos y luego desactívalo y vuelve a activarlo.",
   "settings.twoFactor.unreadable": "El inicio de sesión en dos pasos está activado, pero no se puede leer su configuración, así que el inicio de sesión rechaza la contraseña sola. En la propia caja (SSH o una consola local), ejecuta: {command}",
   "settings.security.updateSuccess": "Contraseña actualizada. Usa la nueva contraseña la próxima vez que inicies sesión o entres por SSH.",
   "settings.security.trialPasswordHint": "Este ClawBox aún no tiene una contraseña tuya. Elige una para volver a iniciar sesión más tarde; también es la contraseña de SSH y sudo.",

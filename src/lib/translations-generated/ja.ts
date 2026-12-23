@@ -4896,6 +4896,7 @@ const table: Record<string, string> = {
   "settings.twoFactor.offHint": "パスワードと、アプリの 6 桁のコードまたはリカバリーコードを入力してください。",
   "settings.twoFactor.offNote": "電話とリカバリーコードの両方をなくした場合は、ボックス本体 (SSH またはローカルコンソール) でしかオフにできません。QR コードでペアリングした電話にはコードは不要です。",
   "settings.twoFactor.on": "オン",
+  "settings.twoFactor.onNotEnded": "2 段階サインインはオンですが、ほかのブラウザーやペアリングした電話がサインインしたままの可能性があります。これらのコードを保存してから、いったんオフにして再度オンにしてください。",
   "settings.twoFactor.recoveryHint": "各コードは 6 桁のコードの代わりに 1 回だけサインインに使えます。表示されるのは今だけです。コピーまたはダウンロードして、安全な場所に保管してください。",
   "settings.twoFactor.recoveryLeft": "残りのリカバリーコード: {count}",
   "settings.twoFactor.recoveryTitle": "リカバリーコード",

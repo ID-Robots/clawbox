@@ -4896,6 +4896,7 @@ const table: Record<string, string> = {
   "settings.twoFactor.offHint": "Introduce tu contraseña y un código de 6 dígitos de la app, o un código de recuperación.",
   "settings.twoFactor.offNote": "Si pierdes a la vez el teléfono y los códigos de recuperación, solo se puede desactivar en la propia caja, por SSH o desde una consola local. Un teléfono emparejado con código QR no necesita código.",
   "settings.twoFactor.on": "Activado",
+  "settings.twoFactor.onNotEnded": "El inicio de sesión en dos pasos está activado, pero otros navegadores y teléfonos emparejados pueden seguir con la sesión iniciada. Guarda estos códigos y luego desactívalo y vuelve a activarlo.",
   "settings.twoFactor.recoveryHint": "Cada código te permite entrar una vez en lugar del código de 6 dígitos. Solo se muestran ahora: cópialos o descárgalos y guárdalos en un lugar seguro.",
   "settings.twoFactor.recoveryLeft": "Códigos de recuperación restantes: {count}",
   "settings.twoFactor.recoveryTitle": "Códigos de recuperación",

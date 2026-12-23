@@ -144,6 +144,15 @@ describe("checkSecondFactor", () => {
     expect(fs.readFileSync(FILE, "utf-8")).toBe(before);
   });
 
+  it("turning off spends the code and removes the file in one turn, so a second request finds it off", async () => {
+    writeOn();
+    expect(await checkSecondFactor("zzzzz-zzzzz", T0, true)).toBe("bad");
+    expect(fs.existsSync(FILE)).toBe(true);
+    const results = await Promise.all([checkSecondFactor(totp(KEY, T0), T0, true), checkSecondFactor("abcde-12345", T0, true)]);
+    expect(results).toEqual(["totp", "off"]);
+    expect(fs.existsSync(FILE)).toBe(false);
+  });
+
   it("calls a file it cannot open unreadable", async () => {
     fs.mkdirSync(FILE);
     try {

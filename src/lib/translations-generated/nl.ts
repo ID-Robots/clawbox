@@ -4896,6 +4896,7 @@ const table: Record<string, string> = {
   "settings.twoFactor.offHint": "Voer je wachtwoord in en een 6-cijferige code uit de app, of een herstelcode.",
   "settings.twoFactor.offNote": "Zijn de telefoon en de herstelcodes allebei kwijt, dan kan het alleen op de box zelf worden uitgezet, via SSH of een lokale console. Een telefoon die met een QR-code is gekoppeld, heeft geen code nodig.",
   "settings.twoFactor.on": "Aan",
+  "settings.twoFactor.onNotEnded": "Inloggen in twee stappen staat aan, maar andere browsers en gekoppelde telefoons zijn mogelijk nog ingelogd. Bewaar deze codes en zet het daarna uit en weer aan.",
   "settings.twoFactor.recoveryHint": "Elke code laat je één keer inloggen in plaats van de 6-cijferige code. Ze worden alleen nu getoond: kopieer of download ze en bewaar ze op een veilige plek.",
   "settings.twoFactor.recoveryLeft": "Resterende herstelcodes: {count}",
   "settings.twoFactor.recoveryTitle": "Herstelcodes",

@@ -115,6 +115,7 @@ export const de: Record<string, string> = {
   "settings.twoFactor.badCode": "Dieser Code stimmt nicht oder wurde schon verwendet. Prüfen Sie die Uhrzeit auf Ihrem Telefon und versuchen Sie es erneut.",
   "settings.twoFactor.expired": "Diese Einrichtung ist abgelaufen. Beginnen Sie von vorn.",
   "settings.twoFactor.failed": "Die Zwei-Faktor-Anmeldung konnte nicht geändert werden.",
+  "settings.twoFactor.onNotEnded": "Die Zwei-Faktor-Anmeldung ist eingeschaltet, aber andere Browser und gekoppelte Telefone sind möglicherweise noch angemeldet. Speichern Sie diese Codes und schalten Sie sie dann aus und wieder ein.",
   "settings.twoFactor.unreadable": "Die Zwei-Faktor-Anmeldung ist aktiv, aber ihre Einstellungen können nicht gelesen werden, daher lehnt die Anmeldung das Passwort allein ab. Führen Sie auf der Box selbst (SSH oder lokale Konsole) aus: {command}",
   "settings.security.updateSuccess": "Passwort geändert. Verwenden Sie das neue Passwort bei der nächsten Anmeldung oder SSH-Verbindung.",
   "settings.security.trialPasswordHint": "Diese ClawBox hat noch kein Passwort von Ihnen. Wählen Sie eines, um sich später wieder anzumelden; es gilt auch für SSH und sudo.",

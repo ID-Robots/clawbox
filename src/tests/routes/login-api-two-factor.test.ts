@@ -42,7 +42,7 @@ const audit = vi.hoisted(() => ({ record: vi.fn(async () => {}), actor: vi.fn(as
 vi.mock("@/lib/audit-log", () => ({ recordAudit: audit.record, auditActorOf: audit.actor }));
 
 import * as config from "@/lib/config-store";
-import { createSessionCookie, getSessionSigningSecret, verifyPassword } from "@/lib/auth";
+import { createSessionCookie, getSessionSigningSecret, getSystemUsername, verifyPassword } from "@/lib/auth";
 import { checkUserPassword, findUser } from "@/lib/clawbox-users";
 import { checkLockout, recordFailure, recordSuccess } from "@/lib/login-rate-limit";
 import { base32Decode, base32Encode, totp } from "@/lib/two-factor";
@@ -82,6 +82,7 @@ describe("/login-api with two-factor sign-in on", () => {
     vi.mocked(config.get).mockResolvedValue(true as never);
     vi.mocked(createSessionCookie).mockReturnValue("session.cookie");
     vi.mocked(getSessionSigningSecret).mockResolvedValue("secret");
+    vi.mocked(getSystemUsername).mockReturnValue("clawbox");
     vi.mocked(verifyPassword).mockImplementation(async (p: string) => p === "right");
     vi.mocked(findUser).mockResolvedValue(null);
     vi.mocked(checkLockout).mockResolvedValue({ locked: false, retryAfterSeconds: 0 });
@@ -113,6 +114,7 @@ describe("/login-api with two-factor sign-in on", () => {
     expect(recordSuccess).not.toHaveBeenCalled();
     expect(recordFailure).toHaveBeenCalledWith("cf:203.0.113.7", { maxLockMs: undefined });
     expect(recordFailure).toHaveBeenCalledWith("global", { maxLockMs: 300000 });
+    expect(recordFailure).toHaveBeenCalledWith("user:clawbox", { maxLockMs: 300000 });
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ event: "login_failed", detail: expect.objectContaining({ code: true }) }), expect.anything());
   });
 

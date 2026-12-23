@@ -4896,6 +4896,7 @@ const table: Record<string, string> = {
   "settings.twoFactor.offHint": "Saisissez votre mot de passe et un code à 6 chiffres de l’application, ou un code de récupération.",
   "settings.twoFactor.offNote": "Si le téléphone et les codes de récupération sont tous deux perdus, elle ne peut être désactivée que sur la box elle-même, en SSH ou depuis une console locale. Un téléphone associé par code QR n’a pas besoin de code.",
   "settings.twoFactor.on": "Activée",
+  "settings.twoFactor.onNotEnded": "La connexion à deux facteurs est activée, mais d’autres navigateurs et téléphones associés sont peut-être encore connectés. Enregistrez ces codes, puis désactivez-la et réactivez-la.",
   "settings.twoFactor.recoveryHint": "Chaque code vous connecte une fois à la place du code à 6 chiffres. Ils ne s’affichent que maintenant : copiez-les ou téléchargez-les et gardez-les en lieu sûr.",
   "settings.twoFactor.recoveryLeft": "Codes de récupération restants : {count}",
   "settings.twoFactor.recoveryTitle": "Codes de récupération",

@@ -4896,6 +4896,7 @@ const table: Record<string, string> = {
   "settings.twoFactor.offHint": "Enter your password and a 6-digit code from the app, or a recovery code.",
   "settings.twoFactor.offNote": "If the phone and the recovery codes are both lost, it can only be turned off on the box itself, over SSH or a local console. A phone paired by QR code needs no code.",
   "settings.twoFactor.on": "On",
+  "settings.twoFactor.onNotEnded": "Two-factor sign-in is on, but other browsers and paired phones may still be signed in. Save these codes, then turn it off and on again.",
   "settings.twoFactor.recoveryHint": "Each code signs you in once in place of the 6-digit code. They are shown only now: copy or download them and keep them somewhere safe.",
   "settings.twoFactor.recoveryLeft": "Recovery codes left: {count}",
   "settings.twoFactor.recoveryTitle": "Recovery codes",

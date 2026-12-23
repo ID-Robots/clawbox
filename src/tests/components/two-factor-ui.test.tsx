@@ -100,6 +100,35 @@ describe("TwoFactorCard", () => {
     expect(container.querySelector("[data-testid=two-factor-card]")).toBeNull();
   });
 
+  it("says a failed read of its state and tries again on a click", async () => {
+    stub({ get: [{ body: {}, status: 500 }, { body: { enabled: false, unreadable: false } }], post: [] });
+    render(<TwoFactorCard />);
+    fireEvent.click(await screen.findByTestId("two-factor-retry"));
+    expect(await screen.findByTestId("two-factor-turn-on")).toBeTruthy();
+    expect(screen.queryByTestId("two-factor-retry")).toBeNull();
+  });
+
+  it("cannot be cancelled while a request is on its way, and shows the codes when it is on but the other sessions were not ended", async () => {
+    stub({
+      get: [{ body: { enabled: false, unreadable: false } }],
+      post: [
+        { body: { secret: "ABCDEFGHIJKLMNOP", uri: "otpauth://totp/ClawBox%3Aowner?secret=ABCDEFGHIJKLMNOP&issuer=ClawBox" } },
+        { body: { code: "on_sessions_not_ended", recoveryCodes: ["aaaaa-bbbbb"] }, status: 500 },
+      ],
+    });
+    const { container } = render(<TwoFactorCard />);
+    fireEvent.click(await screen.findByTestId("two-factor-turn-on"));
+    fireEvent.change(container.querySelector("#two-factor-password")!, { target: { value: "right" } });
+    fireEvent.click(screen.getByText("settings.twoFactor.continue"));
+    expect((screen.getByText("cancel") as HTMLButtonElement).disabled).toBe(true);
+    await screen.findByTestId("two-factor-qr");
+    fireEvent.change(container.querySelector("#two-factor-code")!, { target: { value: "123456" } });
+    fireEvent.click(screen.getByTestId("two-factor-confirm"));
+    expect(await screen.findByText("aaaaa-bbbbb")).toBeTruthy();
+    expect(screen.getByText("settings.twoFactor.onNotEnded")).toBeTruthy();
+    expect(screen.getByTestId("two-factor-state").textContent).toBe("settings.twoFactor.on");
+  });
+
   it("turns on: password, QR code and key, one code, then the recovery codes once", async () => {
     const posts = stub({
       get: [{ body: { enabled: false, unreadable: false } }, { body: { enabled: true, unreadable: false, recoveryLeft: 10 } }],
