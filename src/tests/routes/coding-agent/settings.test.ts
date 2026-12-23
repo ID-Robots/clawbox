@@ -532,6 +532,20 @@ describe("each settable field round-trips through the enable route's own setter"
     expect(stored.roles).toEqual({});
   });
 
+  it("refuses a coding run's own bearer a placement (403 owner_only, nothing written): later teams would run there; the rest of the set stays open to it", async () => {
+    const { ensureMcpRunTokenFile } = await import("@/lib/mcp-token");
+    const run = { bearer: fs.readFileSync(ensureMcpRunTokenFile(), "utf8").trim() };
+    expect(run.bearer).not.toBe(MCP_TOKEN);
+    for (const body of [{ rolePlacement: { worker: "build-pc" } }, { effort: "low", rolePlacement: { reviewer: "auto" } }]) {
+      const res = await POST(post(body, run));
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ kind: "owner_only" });
+    }
+    for (const setter of everySetter()) expect(setter).not.toHaveBeenCalled();
+    expect(stored.placement).toEqual({ worker: "local", reviewer: "local" });
+    expect((await POST(post({ effort: "low" }, run))).status).toBe(200);
+  });
+
   it("sets where a team's workers and reviewers run, either half alone, and refuses a machine the box has not got (TASK-3655)", async () => {
     let res = await POST(post({ rolePlacement: { worker: "build-pc" } }, agent()));
     expect(res.status).toBe(200);

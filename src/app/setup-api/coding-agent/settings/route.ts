@@ -7,7 +7,7 @@ import {
   OwnerSettingError,
   readCodingSettings,
 } from "@/lib/coding-settings-patch";
-import { verifyMcpBearer } from "@/lib/mcp-token";
+import { isMcpRunBearer, verifyMcpBearer } from "@/lib/mcp-token";
 import { personSession } from "@/lib/owner-session";
 import { isSameOriginRequest } from "@/lib/same-origin";
 
@@ -32,7 +32,8 @@ export const dynamic = "force-dynamic";
  *        `invalid` with the enable route's own sentence on a bad value; 400
  *        `owner_setting`, naming the Settings page, on a field the assistant
  *        may never change; 409 `machines_off` for a `rolePlacement` while
- *        Remote machines are off and the body does not turn them on),
+ *        Remote machines are off and the body does not turn them on; 403
+ *        `owner_only` for a `rolePlacement` on a coding run's own bearer),
  *        applied through the enable route's setters, then answered as
  *        { changed, transcripts, settings } with the set re-read.
  *
@@ -87,6 +88,11 @@ export async function POST(request: Request) {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: "Invalid request body", kind: "invalid" }, { status: 400 });
+  }
+  // Where later teams' runs go — which host gets the code and the credentials,
+  // or what EC2 spends — is no coding run's own to change (the Machines routes' rule).
+  if (body && typeof body === "object" && "rolePlacement" in body && isMcpRunBearer(request.headers.get("authorization")) && !(await personSession(request))) {
+    return NextResponse.json({ error: "Where the coding team's workers and reviewers run is the owner's or the assistant's to change, never a coding run's.", kind: "owner_only" }, { status: 403 });
   }
   try {
     // Who moved the knob — for the journal, and for what only the owner may

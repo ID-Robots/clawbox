@@ -361,6 +361,44 @@ describe("a machine lost under a worker", () => {
     expect(t2Task).not.toContain("already on your branch");
   });
 
+  it("makes the checkout anew when its dependency was reopened and done again while it was being sent", async () => {
+    // t3 works beside them: its end is what lets the team take the reopened t1 up again while t2's checkout still travels.
+    outcomes = [{ summary: JSON.stringify([
+      { task_description: "Scaffold index.html", files_hint: ["index.html"] },
+      { task_description: "Wire app.js", depends_on: ["t1"], files_hint: ["app.js"] },
+      { task_description: "Write docs.md", files_hint: ["docs.md"] },
+    ]) }];
+    let endT3!: () => void;
+    const t3Over = new Promise<void>((resolve) => { endT3 = resolve; });
+    const settle = runner.waitForRun.getMockImplementation()!;
+    runner.waitForRun.mockImplementation(async (id: string) => {
+      const of = runs.get(id)?.team as { role?: string; taskId?: string } | null | undefined;
+      if (of?.role === "worker" && of.taskId === "t3") await t3Over;
+      return settle(id);
+    });
+    let boardId = "";
+    let doneAgain: unknown = null;
+    remote.sendCheckout.mockImplementation(async (input: { checkout: { path: string } }) => {
+      if (doneAgain === null && input.checkout.path.endsWith("/t2-1")) {
+        liveBus(boardId).send({ kind: "system" }, CI_REOPEN);
+        endT3();
+        const t1 = () => team.getTeam(boardId)!.tasks[0];
+        for (let i = 0; i < 1000 && !(t1().attempts === 2 && t1().review?.verdict === "accepted"); i++) await new Promise((r) => setTimeout(r, 5));
+        doneAgain = { attempts: t1().attempts, status: t1().status, verdict: t1().review?.verdict };
+      }
+      return { ok: true, name: "sent" };
+    });
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    boardId = board.id;
+    const done = await finished(board.id);
+    expect(doneAgain).toEqual({ attempts: 2, status: "complete", verdict: "accepted" });
+    expect(done.status).toBe("done");
+    // The first checkout has nothing of the second t1: given back, nothing started in it, and made again.
+    expect(plumbing.addWorkerWorktree.mock.calls.filter((c) => c[2] === "t2")).toHaveLength(2);
+    expect(workers().filter((s) => (s.team as { taskId: string }).taskId === "t2")).toHaveLength(1);
+    expect(plumbing.removeWorktree).toHaveBeenCalledWith(PROJECT, `${PROJECT}/.clawbox/worktrees/t2-1`, { dropBranch: `clawbox/${board.id}-t2-1` });
+  });
+
   it("holds the attempt its dependency was reopened under while its machine loss was handled, and re-offers nothing", async () => {
     outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }, { status: "failed", error: "Connection to 203.0.113.7 closed by remote host.", exitCode: 255 }];
     let boardId = "";
@@ -614,6 +652,28 @@ describe("a reviewer on a coding machine", () => {
     expect(remote.sendCheckout).not.toHaveBeenCalled();
     expect(done.runs.find((r) => r.role === "reviewer" && r.id !== "run-00000003")?.placementNote).toBe("machine_lost");
     expect(done.tasks[0].review?.verdict).toBe("accepted");
+  });
+
+  it("closes a review's workspace on its machine too when the restart closes the team", async () => {
+    const { createBoard, postTask, saveBoard } = await import("@/lib/coding-team-board");
+    const dir = path.join(root, "site");
+    fs.mkdirSync(path.join(dir, ".clawbox/worktrees/review-t1-1"), { recursive: true });
+    const b = createBoard({ goal: "Build it", projectId: null, directory: dir, source: "owner" }, { kind: "owner" });
+    const t1 = postTask(b, { kind: "planner" }, { task_description: "Scaffold index.html", files_hint: ["index.html"] });
+    b.status = "working";
+    b.branch = `clawbox/${b.id}`;
+    b.base = "main";
+    Object.assign(t1, { status: "complete", result: "index done", attempts: 1, worktree: null, branch: null, assigned_to: "run-00000002", reviewRunId: "run-00000003" });
+    b.runs.push({ id: "run-00000002", role: "worker", taskId: "t1" }, { id: "run-00000003", role: "reviewer", taskId: "t1", machine: BUILD.name }, { id: "run-00000004", role: "reviewer", taskId: "t1", machine: BUILD.name });
+    saveBoard(b);
+    runs.set("run-00000002", { id: "run-00000002", status: "completed", summary: "index done", directory: dir });
+    // The reviewer and its re-ask, in the one workspace there.
+    for (const id of ["run-00000003", "run-00000004"]) runs.set(id, { id, status: "completed", summary: "looks fine", machine: BUILD, directory: dir });
+    team.claimOrphanedTeams();
+    expect(await team.closeOrphanedTeams()).toBe(1);
+    const folder = path.join(dir, ".clawbox/worktrees/review-t1-1");
+    expect(remote.closeCheckout.mock.calls.map((c) => c[0])).toEqual([expect.objectContaining({ machine: BUILD, checkout: { path: folder }, bringBack: false, runIds: ["run-00000003", "run-00000004"] })]);
+    expect(plumbing.removeWorktree).toHaveBeenCalledWith(dir, folder);
   });
 
   it("checks a task again on the box when the restart interrupted its checker and the checker's machine was lost", async () => {

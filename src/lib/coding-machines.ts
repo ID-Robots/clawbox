@@ -793,12 +793,13 @@ export async function removeMachine(idOrName: unknown): Promise<Machine & { warn
   const machine = await getMachine(idOrName);
   if (!machine) throw new MachineError("not_found", "There is no such machine.");
   return serialised(async () => {
-    // A restart forgets the holders, not the run (it is reattached): a live or paused run placed here counts as in use too.
-    if (state.holders.has(machine.id) || state.removing.has(machine.id) || (await runOnMachine(machine.id))) {
-      throw new MachineError("busy", `"${machine.name}" is in use by a run; remove it once that run is over.`);
-    }
+    const inUse = () => new MachineError("busy", `"${machine.name}" is in use by a run; remove it once that run is over.`);
+    if (state.holders.has(machine.id) || state.removing.has(machine.id)) throw inUse();
+    // Before the first await: an acquire during the look below is refused, never claimed under the removal.
     state.removing.add(machine.id);
     try {
+      // A restart forgets the holders, not the run (it is reattached): a live or paused run placed here counts as in use too.
+      if (await runOnMachine(machine.id)) throw inUse();
       // A list with a row it cannot read refuses BEFORE anything is ended or deleted.
       await readMachines(true);
       let warning: string | undefined;
@@ -1063,8 +1064,9 @@ export type AcquireResult = { ok: true; target: SshTarget } | { ok: false; reaso
 /**
  * Hand a machine to one holder (a run, a task). A second holder is refused
  * `busy` until the first releases it; the same holder asking again gets it again.
+ * `heldOnly`: of an EC2 machine, the instance held or kept for this holder, or nothing.
  */
-export async function acquireMachine(id: string, holder: string): Promise<AcquireResult> {
+export async function acquireMachine(id: string, holder: string, heldOnly = false): Promise<AcquireResult> {
   const clean = machineIdFrom(id);
   if (!clean) return { ok: false, reason: "not_found" };
   if (typeof holder !== "string" || !holder.trim() || holder.length > MAX_HOLDER_CHARS) return { ok: false, reason: "invalid_holder" };
@@ -1088,7 +1090,7 @@ export async function acquireMachine(id: string, holder: string): Promise<Acquir
   const claim: Claim = current ?? { holder, ec2: machine.kind === "ec2" ? machine : null };
   state.holders.set(machine.id, claim);
   if (machine.kind === "ssh") return { ok: true, target: sshTargetOf(machine) };
-  const started = await ec2Acquire(machine, holder);
+  const started = await ec2Acquire(machine, holder, heldOnly);
   if (!started.ok) {
     // Its own new claim only, and only while no acquire answered ok on it: a
     // holder asking again keeps the machine it held.

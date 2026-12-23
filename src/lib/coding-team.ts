@@ -1653,9 +1653,17 @@ async function closeOrphanedTeam(board: TeamBoard, sweep: { stopRequested: boole
     // A task's shell reviewer worked in a throwaway checkout of the team
     // branch: the folder goes once its run has settled; the branch stays.
     for (const task of board.tasks) {
-      if (!task.reviewRunId || unsettled.has(task.reviewRunId)) continue;
+      if (!task.reviewRunId) continue;
+      // Its re-ask, cast after it for the same task, worked in the same workspace (adoptReview).
+      const first = board.runs.findIndex((r) => r.id === task.reviewRunId);
+      const runIds = [task.reviewRunId, ...board.runs.slice(first + 1).filter((r) => first >= 0 && r.role === "reviewer" && r.taskId === task.task_id).map((r) => r.id)];
+      if (runIds.some((id) => unsettled.has(id))) continue;
       const checkout = path.join(board.directory, WORKTREES_DIR, `review-${task.task_id}-${task.attempts}`);
-      if (fs.existsSync(checkout)) await removeWorktree(board.directory, checkout);
+      if (!fs.existsSync(checkout)) continue;
+      // A review on a CODING MACHINE: its workspace there goes too, and the machine is let go.
+      const reviewedOn = placedMachineFrom(getRun(task.reviewRunId)?.machine);
+      if (reviewedOn) await closeOnMachine(board, reviewedOn, { path: checkout }, { bringBack: false, runIds });
+      await removeWorktree(board.directory, checkout);
     }
   }
 
@@ -3089,6 +3097,10 @@ async function workTask(team: LiveTeam, task: TeamTask, source: CodingRunSource,
   // Its own worktree and branch, when the team has a branch to fork from.
   let directory = board.directory;
   let worktree: { path: string; branch: string } | null = null;
+  // The attempts of what it depends on, as its checkout is made: one more by the
+  // time it starts means a dependency was reopened and done again meanwhile.
+  const builtOn = (): string => task.depends_on.map((id) => board.tasks.find((t) => t.task_id === id)?.attempts ?? 0).join();
+  const base = builtOn();
   if (board.branch) {
     // After a coding machine was lost under the task, from the lost attempt's
     // branch when its commits came back (coding-machines-remote.ts).
@@ -3108,7 +3120,7 @@ async function workTask(team: LiveTeam, task: TeamTask, source: CodingRunSource,
     return false;
   }
   const current = board.tasks.find((t) => t.task_id === task.task_id);
-  if (!current || current.status !== "pending" || waitingOn(board, current).length > 0) {
+  if (!current || current.status !== "pending" || waitingOn(board, current).length > 0 || builtOn() !== base) {
     if (worktree) await removeWorktree(board.directory, worktree.path, { dropBranch: worktree.branch });
     return false;
   }
@@ -3119,9 +3131,10 @@ async function workTask(team: LiveTeam, task: TeamTask, source: CodingRunSource,
   // Checked again after every wait before a start (the checkout's transfer, a
   // failed remote start's close): Stop, or a reopened dependency, may have
   // come meanwhile — and a run not started yet has no id they could stop.
+  // A dependency done AGAIN meanwhile is not in the checkout: it is made anew.
   const stillWanted = (): boolean => {
     const now = board.tasks.find((t) => t.task_id === task.task_id);
-    return !team.stopRequested && !!now && now.status === "pending" && waitingOn(board, now).length === 0;
+    return !team.stopRequested && !!now && now.status === "pending" && waitingOn(board, now).length === 0 && builtOn() === base;
   };
   const giveBack = async (): Promise<void> => {
     if (worktree) await removeWorktree(board.directory, worktree.path, team.stopRequested ? {} : { dropBranch: worktree.branch });

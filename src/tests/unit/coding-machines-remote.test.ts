@@ -362,7 +362,7 @@ describe("closing a checkout", () => {
     // A later harvest: that machine acquired again under the workspace's holder, the work brought home, the workspace wiped.
     answer = inner;
     expect(await remote.closeCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: wt, bringBack: true })).toEqual({ reached: true, commits: 1, detail: null });
-    expect(machines.acquireMachine.mock.calls).toEqual([[MACHINE.id, holder], [MACHINE.id, holder]]);
+    expect(machines.acquireMachine.mock.calls).toEqual([[MACHINE.id, holder], [MACHINE.id, holder, true]]);
     expect(sshCalls("harvest")).toHaveLength(2);
     expect(sshCalls("wipe")).toHaveLength(1);
     expect(ec2.ec2KeepWork).toHaveBeenLastCalledWith(MACHINE.id, holder, false);
@@ -380,7 +380,7 @@ describe("closing a checkout", () => {
     ec2.ec2Holds.mockImplementation((machineId, who) => machineId === MACHINE.id && who === holder);
     cameBack(1);
     expect(await remote.closeCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: worktree(), bringBack: true })).toEqual({ reached: true, commits: 1, detail: null });
-    expect(machines.acquireMachine.mock.calls).toEqual([[MACHINE.id, holder]]);
+    expect(machines.acquireMachine.mock.calls).toEqual([[MACHINE.id, holder, true]]);
     expect(sshCalls("harvest")).toHaveLength(1);
     expect(sshCalls("wipe")).toHaveLength(1);
     expect(ec2.ec2KeepWork).toHaveBeenLastCalledWith(MACHINE.id, holder, false);
@@ -398,7 +398,7 @@ describe("closing a checkout", () => {
     // A pause: the run's processes are ended on that instance.
     answer = () => ({ code: 0, stdout: "CBM:stopped\n" });
     expect(await remote.stopRemoteRun({ id: "run-pause002", machine: MACHINE, team: { id: "team-abcdefgh" }, directory: wt.path, provider: "anthropic" })).toBe(true);
-    expect(machines.acquireMachine.mock.calls).toEqual([[MACHINE.id, holder]]);
+    expect(machines.acquireMachine.mock.calls).toEqual([[MACHINE.id, holder, true]]);
     expect(spawned.some((s) => (s.argv[s.argv.length - 1] ?? "").includes("clawbox-stop"))).toBe(true);
     // The close: the machine answers and the work could not be committed there — kept, instance and all.
     cameBack(1);

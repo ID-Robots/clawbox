@@ -719,6 +719,73 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(ops("RunInstances")).toEqual([]);
   });
 
+  it("does not take a holds file it cannot read for an empty one: no other holder and no removal gets the machine, the file is not written over, and it is read again once it can be", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    const first = await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    const file = path.join(root, "data", "coding-machines-holds.json");
+    const good = fs.readFileSync(file, "utf8");
+    fs.writeFileSync(file, "{ not json");
+    await restart();
+    aws.state.calls = [];
+    expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "busy" });
+    expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "busy" });
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(ops("RunInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("running");
+    expect(fs.readFileSync(file, "utf8")).toBe("{ not json");
+    // Readable again, in the same server: the holder is known, and handed its own instance.
+    fs.writeFileSync(file, good);
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(true);
+    expect(await ec2.ec2Acquire(MACHINE, holder)).toEqual(first);
+    expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "busy" });
+  });
+
+  it("frees a machine whose holds file stays unreadable once it has no instance left, and brings no ended hold back when the file can be read again", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const old = aws.state.instances[0];
+    const file = path.join(root, "data", "coding-machines-holds.json");
+    const good = fs.readFileSync(file, "utf8");
+    fs.writeFileSync(file, "{ not json");
+    await restart();
+    old.Tags.find((t) => t.Key === "clawbox-launched-at")!.Value = new Date(Date.now() - 9 * HOUR).toISOString();
+    expect((await ec2.ec2Acquire(MACHINE, "run-b")).ok).toBe(true);
+    expect(stateOf(old.InstanceId)).toBe("terminated");
+    expect(fs.readFileSync(file, "utf8")).toBe("{ not json");
+    fs.writeFileSync(file, good);
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).holds).toEqual([{ holder: "run-b", machineId: MACHINE.id, instanceId: aws.state.instances[1].InstanceId }]);
+  });
+
+  it("hands a holder that asks twice at once its one instance both times, in its last hour too, and never terminates it", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    const first = await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    await restart();
+    aws.state.instances[0].Tags.find((t) => t.Key === "clawbox-launched-at")!.Value = new Date(Date.now() - 7.5 * HOUR).toISOString();
+    aws.state.calls = [];
+    // A pause's stop and the team's close, both right after a restart.
+    expect(await Promise.all([ec2.ec2Acquire(MACHINE, holder, true), ec2.ec2Acquire(MACHINE, holder, true)])).toEqual([first, first]);
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(ops("RunInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("running");
+  });
+
+  it("launches nothing for a harvest whose instance a sweep just before it found ended", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    await restart();
+    aws.state.instances[0].State.Name = "terminated";
+    aws.state.calls = [];
+    // Asked while the hold stood; the sweep queued before it forgets the hold first.
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(true);
+    await ec2.sweepEc2Machines();
+    expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
+    expect(await ec2.ec2Acquire(MACHINE, holder, true)).toEqual({ ok: false, reason: "aws_failed" });
+    expect(ops("RunInstances")).toEqual([]);
+  });
+
   it("forgets the hold on an instance AWS no longer lists once AWS says it is ended, so its holder is not refused for good", async () => {
     const holder = "coding-team:team-abcdefgh-t1-1";
     await ec2.ec2Acquire(MACHINE, holder);

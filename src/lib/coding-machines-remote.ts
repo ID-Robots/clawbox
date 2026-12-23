@@ -553,7 +553,7 @@ async function targetFor(machineId: string, name: string): Promise<SshTarget | n
   if (known && known.machineId === machineId && !known.kept) return known.target;
   const machine = await getMachine(machineId).catch(() => null);
   if (!machine || (machine.kind !== "ssh" && !(known?.kept && known.machineId === machine.id) && !ec2Holds(machine.id, remoteHolder(name)))) return null;
-  const acquired = await acquireMachine(machine.id, remoteHolder(name));
+  const acquired = await acquireMachine(machine.id, remoteHolder(name), machine.kind === "ec2");
   if (!acquired.ok) return null;
   state.targets.set(name, { machineId: machine.id, holder: remoteHolder(name), target: acquired.target });
   return acquired.target;

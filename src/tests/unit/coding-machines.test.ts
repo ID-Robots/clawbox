@@ -565,7 +565,7 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     expect(lib.isMachineFree(view.id)).toBe(true);
     ec2.ec2Acquire.mockResolvedValueOnce({ ok: true, target: { ...TARGET, machineId: view.id } });
     expect(await lib.acquireMachine(view.id, "run-a")).toEqual({ ok: true, target: { ...TARGET, machineId: view.id } });
-    expect(ec2.ec2Acquire).toHaveBeenLastCalledWith(expect.objectContaining({ id: view.id, kind: "ec2" }), "run-a");
+    expect(ec2.ec2Acquire).toHaveBeenLastCalledWith(expect.objectContaining({ id: view.id, kind: "ec2" }), "run-a", false);
     expect(lib.isMachineFree(view.id)).toBe(false);
     expect(await lib.acquireMachine(view.id, "run-b")).toEqual({ ok: false, reason: "busy" });
     expect(await lib.releaseMachine(view.id, "run-a")).toBe(true);
@@ -822,6 +822,17 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     await expect(lib.removeMachine(cloud.id)).rejects.toMatchObject({ kind: "busy" });
     await expect(lib.removeMachine(host.id)).rejects.toMatchObject({ kind: "busy" });
     expect(ec2.runOnMachine.mock.calls.slice(-2)).toEqual([[cloud.id], [host.id]]);
+    // An acquire while the removal still looks for a run: refused, never claimed under the removal.
+    let answer!: (live: boolean) => void;
+    ec2.runOnMachine.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const removal = lib.removeMachine(host.id);
+    await vi.waitFor(() => expect(answer).toBeTypeOf("function"));
+    expect(await lib.acquireMachine(host.id, "run-late")).toEqual({ ok: false, reason: "not_found" });
+    answer(true);
+    await expect(removal).rejects.toMatchObject({ kind: "busy" });
+    // Refused: the machine is free to use again.
+    expect(await lib.acquireMachine(host.id, "run-late")).toMatchObject({ ok: true });
+    expect(await lib.releaseMachine(host.id, "run-late")).toBe(true);
     expect(ec2.ec2Forget).not.toHaveBeenCalled();
     expect((await lib.machineViews()).map((m) => m.name).sort()).toEqual(["build-pc", "cloud"]);
     expect(await secrets.listDeviceSecretNames("@coding-machines")).toHaveLength(3);
