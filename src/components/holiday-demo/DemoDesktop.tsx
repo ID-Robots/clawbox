@@ -39,7 +39,7 @@ function raise(ask: DemoAsk) {
   installOneBox(box, locale, scene === FREE ? settingsBox({ state: ask.box ?? "calm", person: ask.who ?? "owner", locale, harness, monitors: ask.monitors === "2" }) : undefined);
   document.documentElement.dataset.demoLocale = locale;
   writeChatTheme(ask.theme);
-  setMockWindowContent((app, settings) => (app.type === "settings" && settings ? <DemoSettings ui={settings} /> : mockWindowFor(app)));
+  setMockWindowContent((app, settings) => (app.type === "settings" && settings ? <DemoSettings ui={settings} /> : ask.real ? null : mockWindowFor(app)));
   setPageReplySource(box.replies);
   layOut(box);
   scene.prepare?.(box);
