@@ -1204,6 +1204,9 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
     await ec2.ec2Release(MACHINE, holder);
     await restart();
+    // What a removal asks before it ends anything: this machine's instance keeps work, no other's.
+    expect(ec2.ec2KeepsWork(MACHINE.id)).toBe(true);
+    expect(ec2.ec2KeepsWork("m-other001")).toBe(false);
     instance.Tags = instance.Tags.map((t) => (t.Key === "clawbox-launched-at" ? { ...t, Value: new Date(Date.now() - 9 * HOUR).toISOString() } : t));
     aws.state.calls = [];
     await ec2.sweepEc2Machines();

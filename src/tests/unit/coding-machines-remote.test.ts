@@ -167,6 +167,20 @@ describe("sending a checkout", () => {
     expect(machines.releaseMachine).toHaveBeenCalledWith(MACHINE.id, "coding-team:team-abcdefgh-t1-1");
   });
 
+  it("asks once more right before the branch leaves the box: no longer allowed, nothing is sent and the machine is released", async () => {
+    const remote = await import("@/lib/coding-machines-remote");
+    answer = (s) => (path.basename(s.bin) === "git" ? (fs.writeFileSync(s.argv[s.argv.indexOf("create") + 1], "B"), { code: 0 }) : { code: 0, stdout: "CBM:wiped\n" });
+    const mayLeave = vi.fn(async () => {
+      // After the acquire, which may have taken minutes.
+      expect(machines.acquireMachine).toHaveBeenCalledTimes(1);
+      return false;
+    });
+    expect(await remote.sendCheckout({ machine: MACHINE, teamId: "team-abcdefgh", checkout: worktree() }, mayLeave)).toMatchObject({ ok: false, note: "not_remote_capable" });
+    expect(mayLeave).toHaveBeenCalledTimes(1);
+    expect(sshCalls("clone")).toEqual([]);
+    expect(machines.releaseMachine).toHaveBeenCalledWith(MACHINE.id, "coding-team:team-abcdefgh-t1-1");
+  });
+
   it("sends nothing to a machine someone else holds", async () => {
     const remote = await import("@/lib/coding-machines-remote");
     machines.acquireMachine.mockResolvedValue({ ok: false, reason: "busy" });

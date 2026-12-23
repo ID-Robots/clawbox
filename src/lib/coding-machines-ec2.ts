@@ -1352,6 +1352,11 @@ export async function ec2Release(machine: Ec2Machine, holder: string): Promise<{
  * (KEPT_PATH) before the release, so a restart keeps it.
  * Answers whether an EC2 instance now keeps the work.
  */
+/** Whether an instance of this machine keeps work not brought back, or may (the kept list cannot be read): removing the machine ends it. */
+export function ec2KeepsWork(machineId: string): boolean {
+  return [...keptWork().values()].some((k) => k.machineId === machineId) || st.keptUnreadable;
+}
+
 /** A removed machine's kept work and hold, forgotten — once its removal is done (coding-machines.ts removeMachine). */
 export function ec2ForgetKept(machineId: string): void {
   forgetKept((k) => k.machineId === machineId);

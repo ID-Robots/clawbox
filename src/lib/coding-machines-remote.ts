@@ -509,9 +509,11 @@ export type SendResult = { ok: true; name: string } | { ok: false; note: Placeme
 /**
  * Acquire the machine and put the checkout's branch on it, cloned into a fresh
  * workspace. Nothing is left behind on a refusal: the workspace is wiped and
- * the machine released.
+ * the machine released. `mayLeave` is asked last, right before the branch
+ * leaves the box: acquiring can take minutes (an EC2 start), and what the
+ * caller decided on may have changed meanwhile.
  */
-export async function sendCheckout(input: { machine: PlacedMachine; teamId: string; checkout: { path: string; branch: string } }): Promise<SendResult> {
+export async function sendCheckout(input: { machine: PlacedMachine; teamId: string; checkout: { path: string; branch: string } }, mayLeave: () => Promise<boolean> = async () => true): Promise<SendResult> {
   const machine = placedMachineFrom(input.machine);
   const name = remoteWorkspaceName(input.teamId, input.checkout.path);
   if (!machine || !name || !BRANCH_RE.test(input.checkout.branch)) return { ok: false, note: "not_remote_capable", detail: "this checkout cannot be named on a machine" };
@@ -523,6 +525,7 @@ export async function sendCheckout(input: { machine: PlacedMachine; teamId: stri
   try {
     const bundled = await gitIn(input.checkout.path, ["bundle", "create", file, `refs/heads/${input.checkout.branch}`]);
     if (bundled.code !== 0) return { ok: false, note: "machine_lost", detail: "the branch could not be bundled" };
+    if (!(await mayLeave())) return { ok: false, note: "not_remote_capable", detail: "this run may no longer leave the box" };
     const result = await overSsh(acquired.target, ["sh", "-c", CLONE_SCRIPT, "clawbox-clone", name, input.checkout.branch, "/.clawbox/", ...GENERATED_ARTIFACT_EXCLUDES], { stdinFile: file, timeoutMs: SEND_TIMEOUT_MS });
     if (result.code !== 0 || !result.stdout.includes("CBM:sent")) {
       return { ok: false, note: "machine_lost", detail: result.timedOut ? "sending the branch timed out" : "the machine did not take the branch" };

@@ -535,6 +535,27 @@ describe("Remote machines switched off while a checkout travels", () => {
 });
 
 describe("a run that cannot be sent", () => {
+  it("hands the send a last question that says no once the role's engine is the box's own (the local-only AI lock) or Remote machines are off", async () => {
+    outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];
+    const answers: boolean[] = [];
+    remote.sendCheckout.mockImplementation(async (_input: unknown, mayLeave: () => Promise<boolean>) => {
+      answers.push(await mayLeave());
+      runner.remoteCapableRole.mockResolvedValue(false);
+      answers.push(await mayLeave());
+      runner.remoteCapableRole.mockResolvedValue(true);
+      runner.getMachinesEnabled.mockResolvedValueOnce(false);
+      answers.push(await mayLeave());
+      return { ok: false, note: "not_remote_capable", detail: "" };
+    });
+    const board = await team.startTeam({ goal: "Build it", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(answers.slice(0, 3)).toEqual([true, false, false]);
+    expect(remote.closeCheckout).not.toHaveBeenCalled();
+    expect(workers().every((s) => !("machine" in s))).toBe(true);
+    expect(done.runs.filter((r) => r.role === "worker").map((r) => r.placementNote)).toEqual(["not_remote_capable", "not_remote_capable"]);
+  });
+
   it("stays on the box as not_remote_capable when its credential cannot travel — nothing is acquired or sent", async () => {
     runner.remoteCapableRole.mockResolvedValue(false);
     outcomes = [{ summary: PLAN }, { summary: "index done", filesTouched: ["index.html"] }, { summary: "app done", filesTouched: ["app.js"] }];

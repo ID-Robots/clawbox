@@ -190,7 +190,7 @@ export function registerCodingMachineTools(reg: Registrar, ctx: Pick<McpContext,
 
   reg.tool(
     "coding_machine_remove",
-    "Remove a coding machine and its stored keys, when the user asks to. Refused while a run is using it.",
+    "Remove a coding machine and its stored keys, when the user asks to. Refused while a run is using it, or while its EC2 instance keeps work that was not brought back (the owner's to discard, in Settings).",
     { machine: zText(40, "The machine's name or id, as coding_machine_list shows it.") },
     { editions: ["openclaw", "hermes"], readOnly: false, destructive: true },
     async ({ machine }: { machine: string }) => {

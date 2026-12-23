@@ -75,6 +75,7 @@ let machines: Record<string, unknown>[];
 let budget: Budget;
 let listStatus: number;
 let removeWarning: string | undefined;
+let keptWork: boolean;
 
 function stub() {
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL, init?: RequestInit) => {
@@ -109,9 +110,11 @@ function stub() {
       return json({ test, message: "English sentence from the box", machine: { ...m, lastTest: test } });
     }
     if (url.startsWith("/setup-api/coding-agent/machines?id=") && method === "DELETE") {
-      const id = decodeURIComponent(url.split("id=")[1]);
+      const query = new URL(url, "http://localhost").searchParams;
+      const id = query.get("id")!;
       const m = machines.find((x) => x.id === id)!;
       if (m.busy) return json({ error: "busy", kind: "busy" }, 409);
+      if (keptWork && query.get("discardKept") !== "1") return json({ error: `"${m.name}" keeps work that was not brought back.`, kind: "kept_work" }, 409);
       machines = machines.filter((x) => x.id !== id);
       return json({ removed: { id, name: m.name }, ...(removeWarning ? { warning: removeWarning } : {}) });
     }
@@ -125,6 +128,7 @@ beforeEach(() => {
   budget = { ...OK_BUDGET };
   listStatus = 200;
   removeWarning = undefined;
+  keptWork = false;
   stub();
 });
 
@@ -355,6 +359,29 @@ describe("the Machines card", () => {
     fireEvent.click(within(build).getByTestId("coding-agent-machine-remove-confirm"));
     expect(await screen.findByTestId("coding-agent-machines-error")).toHaveTextContent(t("codingAgent.machines.error.busy"));
     expect(screen.getAllByTestId("coding-agent-machine-row")).toHaveLength(1);
+  });
+
+  it("asks once more before it discards work a machine keeps, and a cancel in between starts over", async () => {
+    keptWork = true;
+    render(<CodingAgentMachinesCard />);
+    const cloud = await row("cloud-1");
+    const deletes = () => calls.filter((c) => c.method === "DELETE").map((c) => c.url);
+    const PLAIN = "/setup-api/coding-agent/machines?id=m-cloud001";
+    fireEvent.click(within(cloud).getByTestId("coding-agent-machine-remove"));
+    fireEvent.click(within(cloud).getByTestId("coding-agent-machine-remove-confirm"));
+    expect(await screen.findByTestId("coding-agent-machines-error")).toHaveTextContent("keeps work that was not brought back");
+    expect(screen.getAllByTestId("coding-agent-machine-row")).toHaveLength(2);
+    // Cancelled: the next removal is a plain one again.
+    fireEvent.click(await within(cloud).findByTestId("coding-agent-machine-remove-cancel"));
+    fireEvent.click(within(cloud).getByTestId("coding-agent-machine-remove"));
+    fireEvent.click(within(cloud).getByTestId("coding-agent-machine-remove-confirm"));
+    await waitFor(() => expect(deletes()).toEqual([PLAIN, PLAIN]));
+    // Confirmed a second time: discarded.
+    const again = await within(cloud).findByTestId("coding-agent-machine-remove-confirm");
+    await waitFor(() => expect(again).toBeEnabled());
+    fireEvent.click(again);
+    await waitFor(() => expect(deletes()).toEqual([PLAIN, PLAIN, `${PLAIN}&discardKept=1`]));
+    await waitFor(() => expect(screen.getAllByTestId("coding-agent-machine-row").map((r) => r.getAttribute("data-name"))).toEqual(["build-1"]));
   });
 
   it("says an EC2 machine removed with instances nobody could end as a warning, never as a plain removal", async () => {

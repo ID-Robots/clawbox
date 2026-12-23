@@ -183,6 +183,8 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
   const [notice, setNotice] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, { ok: boolean; text: string }>>({});
   const [confirming, setConfirming] = useState<string | null>(null);
+  /** The machine whose removal the box refused for the work it keeps: the next confirm discards that work. */
+  const [keptAsk, setKeptAsk] = useState<string | null>(null);
   const [form, setForm] = useState<"ssh" | "ec2" | null>(null);
   const [ssh, setSsh] = useState(EMPTY_SSH);
   const [probe, setProbe] = useState<HostKeyProbe | null>(null);
@@ -278,7 +280,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
   };
 
   /** One write: the spinner, the refusal, and nothing else — each caller says what a success means. */
-  const run = async (which: string, url: string, init: RequestInit): Promise<Record<string, unknown> | null> => {
+  const run = async (which: string, url: string, init: RequestInit, onRefused?: (kind: unknown) => void): Promise<Record<string, unknown> | null> => {
     setBusy(which);
     setError(null);
     setNotice(null);
@@ -287,6 +289,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
       if (!r.ok) {
         setError(refusal(r.data));
         if (r.data?.kind === "host_key_mismatch") setProbe(null);
+        onRefused?.(r.data?.kind);
         return null;
       }
       return r.data ?? {};
@@ -380,7 +383,13 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
 
   const remove = async (m: MachineView) => {
     setConfirming(null);
-    const data = await run(`remove:${m.id}`, `${BASE}?id=${encodeURIComponent(m.id)}`, { method: "DELETE" });
+    setKeptAsk(null);
+    // Work kept on its instance: the box says so, and Remove asks once more — that second confirm discards it.
+    const data = await run(`remove:${m.id}`, `${BASE}?id=${encodeURIComponent(m.id)}${keptAsk === m.id ? "&discardKept=1" : ""}`, { method: "DELETE" }, (kind) => {
+      if (kind !== "kept_work") return;
+      setConfirming(m.id);
+      setKeptAsk(m.id);
+    });
     if (!data) return;
     setResults((r) => {
       const next = { ...r };
@@ -524,7 +533,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
                     </button>
                     <button
                       type="button"
-                      onClick={() => setConfirming(asking ? null : m.id)}
+                      onClick={() => { setConfirming(asking ? null : m.id); setKeptAsk(null); }}
                       disabled={locked}
                       aria-label={t("codingAgent.machines.removeOne", { name: m.name })}
                       aria-expanded={asking}
@@ -547,7 +556,7 @@ export default function CodingAgentMachinesCard({ onMachines, enabled = true, to
                     <button type="button" onClick={() => void remove(m)} disabled={busy !== null} data-testid="coding-agent-machine-remove-confirm" className={BTN_DANGER}>
                       {t("codingAgent.machines.removeConfirm")}
                     </button>
-                    <button type="button" onClick={() => setConfirming(null)} data-testid="coding-agent-machine-remove-cancel" className={BTN_QUIET}>
+                    <button type="button" onClick={() => { setConfirming(null); setKeptAsk(null); }} data-testid="coding-agent-machine-remove-cancel" className={BTN_QUIET}>
                       {t("codingAgent.machines.cancel")}
                     </button>
                   </div>

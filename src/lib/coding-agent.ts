@@ -3604,18 +3604,28 @@ export async function getRolePlacement(): Promise<RolePlacement> {
   return rolePlacementFrom(await configGet(CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY));
 }
 
-/** The machine names a placement may name, as stored now — none when the store cannot be read. */
-async function placeableMachineNames(): Promise<string[]> {
-  return (await listMachines().catch(() => [])).map((m) => m.name);
+/**
+ * A placement edit against what is stored now. A list of machines that cannot
+ * be read is said as that (`not_ready`), never as a name that is not one:
+ * `local` and `auto` need no list and are saved, a name is not.
+ */
+async function checkedRolePlacement(patch: unknown): Promise<ReturnType<typeof applyRolePlacementPatch>> {
+  const [current, machines] = [await getRolePlacement(), await listMachines().catch(() => null)];
+  const checked = applyRolePlacementPatch(current, patch, (machines ?? []).map((m) => m.name));
+  if (!checked.ok && !machines && applyRolePlacementPatch(current, patch).ok) {
+    throw new CodingAgentError("not_ready", "This ClawBox could not read its list of machines; try again.");
+  }
+  return checked;
 }
 
 /**
  * Why a placement edit would be refused, or null: either half alone, each
  * `local`, `auto` or the name of a machine this box has — the same check
- * `setRolePlacement` makes, without a write.
+ * `setRolePlacement` makes, without a write. Throws `not_ready` for a name
+ * while the list of machines cannot be read.
  */
 export async function checkRolePlacementPatch(patch: unknown): Promise<string | null> {
-  const checked = applyRolePlacementPatch(await getRolePlacement(), patch, await placeableMachineNames());
+  const checked = await checkedRolePlacement(patch);
   return checked.ok ? null : checked.error;
 }
 
@@ -3647,7 +3657,7 @@ export function setMachineSettings(input: { enabled?: unknown; placement?: unkno
       saved.enabled = input.enabled;
     }
     if ("placement" in input) {
-      const next = applyRolePlacementPatch(await getRolePlacement(), input.placement, await placeableMachineNames());
+      const next = await checkedRolePlacement(input.placement);
       if (!next.ok) throw new CodingAgentError("invalid", next.error);
       entries[CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY] = next.value;
       saved.placement = next.value;

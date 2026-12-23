@@ -646,16 +646,19 @@ async function sendToMachine(board: TeamBoard, role: PlacedRole, placed: TeamPla
   if (!placed.machine) return placed;
   const onBox = (note: PlacementNote): TeamPlacement => ({ machine: null, note, release: placed.release });
   if (!checkout || board.inputs?.length || !(await remoteCapableRole(role).catch(() => false))) return onBox("not_remote_capable");
-  const sent = await sendCheckout({ machine: placed.machine, teamId: board.id, checkout }).catch((): { ok: false; note: PlacementNote } => ({ ok: false, note: "machine_lost" }));
-  if (!sent.ok) return onBox(sent.note);
+  // Asked again right before the branch leaves the box: the local-only AI lock
+  // may have gone on (the role's engine is the box's own then), or Remote
+  // machines off, while the machine was acquired.
+  const mayLeave = async () => (await getMachinesEnabled().catch(() => false)) && (await remoteCapableRole(role).catch(() => false));
+  const sent = await sendCheckout({ machine: placed.machine, teamId: board.id, checkout }, mayLeave).catch((): { ok: false; note: PlacementNote } => ({ ok: false, note: "machine_lost" }));
   // The owner may have switched Remote machines off while the checkout
   // travelled: off means nothing starts on a machine — the checkout there goes
   // back, and the run starts on the box, the start it always was.
   if (!(await getMachinesEnabled().catch(() => false))) {
-    await closeOnMachine(board, placed.machine, checkout, { bringBack: false });
+    if (sent.ok) await closeOnMachine(board, placed.machine, checkout, { bringBack: false });
     return { machine: null, note: null, release: placed.release };
   }
-  return placed;
+  return sent.ok ? placed : onBox(sent.note);
 }
 
 /** The end of a run's checkout on its machine (coding-machines-remote.ts closeCheckout); never throws. */

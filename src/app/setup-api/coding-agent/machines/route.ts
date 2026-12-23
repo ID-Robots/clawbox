@@ -25,6 +25,9 @@ export const dynamic = "force-dynamic";
  *        The id only, never a name: a name resolved on each request would let a
  *        repeated DELETE remove a same-name machine added after the first.
  *
+ *        409 `kept_work` while an EC2 instance keeps work that was not brought
+ *        back: `&discardKept=1` removes it all the same, the owner's session alone.
+ *
  * WHO: the owner's browser session or the MCP bearer (`admitMachines`); a POST
  * (adding a machine) is the owner's session alone, the agent gets 403
  * `owner_only` — it may list and remove machines, never add one.
@@ -73,10 +76,15 @@ export async function POST(request: Request) {
 export async function DELETE(request: Request) {
   const refused = await admitMachines(request);
   if (refused) return refused;
-  const id = new URL(request.url).searchParams.get("id");
+  const query = new URL(request.url).searchParams;
+  const id = query.get("id");
   if (!id || !MACHINE_ID_RE.test(id)) return machineRefusal("Name the machine to remove by its id (?id=m-…), as the list shows it.", "invalid", 400, { field: "id" });
+  const discardKept = query.get("discardKept") === "1";
+  if (discardKept && !(await personSession(request))?.isOwner) {
+    return machineRefusal("Only the box owner can discard work a machine keeps, in Settings -> Coding Agent -> Machines.", "owner_only", 403);
+  }
   try {
-    const removed = await removeMachine(id);
+    const removed = await removeMachine(id, { discardKept });
     return machineAnswer({ removed: { id: removed.id, name: removed.name }, ...(removed.warning ? { warning: removed.warning } : {}) });
   } catch (err) {
     return machineFailure(err, "remove the machine");
