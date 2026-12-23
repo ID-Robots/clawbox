@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import crypto from "crypto";
 import fs from "fs";
+import fsp from "fs/promises";
 import path from "path";
 
 // Two-factor sign-in (TASK-3114): the TOTP maths against RFC 6238's own
@@ -284,9 +285,27 @@ describe("a power cut", () => {
 
   it("stays off when a turn-on landed but could not be synced", async () => {
     sync.fail = true;
+    sync.calls.length = 0;
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { secret } = beginSetup("clawbox", T0);
     expect(await confirmSetup(totp(base32Decode(secret), T0), T0)).toEqual({ ok: false, code: "write_failed" });
     expect(await readTwoFactor()).toEqual({ state: "off" });
+    // The removal is synced as well as the write.
+    expect(sync.calls).toEqual([dataDir, dataDir]);
+    log.mockRestore();
+  });
+
+  it("is on, with its codes, when a turn-on that could not be synced cannot be removed either", async () => {
+    sync.fail = true;
+    const rm = vi.spyOn(fsp, "rm").mockRejectedValue(Object.assign(new Error("EROFS"), { code: "EROFS" }));
+    const { secret } = beginSetup("clawbox", T0);
+    const done = await confirmSetup(totp(base32Decode(secret), T0), T0);
+    rm.mockRestore();
+    sync.fail = false;
+    expect(done.ok).toBe(true);
+    if (!done.ok) return;
+    expect((await readTwoFactor()).state).toBe("on");
+    expect(await checkSecondFactor(done.recoveryCodes[0], T0)).toBe("recovery");
   });
 });
 

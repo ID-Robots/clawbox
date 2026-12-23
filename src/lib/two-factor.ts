@@ -352,8 +352,10 @@ export function confirmSetup(code: string, nowMs = Date.now()): Promise<ConfirmR
     } catch {
       // It was off when this turn began, so a file here is this write's own,
       // landed but not synced: it goes, or it would be on with no codes shown.
-      await fs.rm(twoFactorPath(), { force: true }).catch(() => undefined);
-      return { ok: false, code: "write_failed" };
+      // One that cannot be removed IS on, so the turn-on goes through and the
+      // owner gets the codes.
+      const removed = await removeState().then(() => true, () => false);
+      if (removed || (await readTwoFactor()).state !== "on") return { ok: false, code: "write_failed" };
     }
     pending().current = null;
     const undo = () =>

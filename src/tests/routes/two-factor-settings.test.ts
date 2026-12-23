@@ -123,6 +123,8 @@ describe("/setup-api/system/two-factor", () => {
     expect(clearPairingTokens).toHaveBeenCalled();
     expect(bumpSessionGeneration).toHaveBeenCalled();
     expect(forgetPairedDevices).toHaveBeenCalledWith(null, undefined);
+    // Before anything else is written: a phone paired again since then stays.
+    expect(vi.mocked(forgetPairedDevices).mock.invocationCallOrder[0]).toBeLessThan(audit.record.mock.invocationCallOrder.at(-1)!);
     expect(createSessionCookie).toHaveBeenCalledWith(expect.any(Number), "secret", 1, { u: "clawbox" }, expect.any(Number));
     expect(on.headers.get("set-cookie")).toContain("clawbox_session=reissued.cookie");
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ event: "two_factor", detail: expect.objectContaining({ on: true }) }), expect.anything());
@@ -187,23 +189,40 @@ describe("/setup-api/system/two-factor", () => {
     expect(res.headers.get("set-cookie")).toBeNull();
   });
 
-  it("a turn-on that failed late leaves the setup another session turned on meanwhile", async () => {
-    const first = (await (await route.POST(req("POST", { action: "begin", password: "right" }))).json()).secret as string;
-    let failBump!: (err: Error) => void;
-    vi.mocked(bumpSessionGeneration).mockImplementationOnce(() => new Promise((_, reject) => { failBump = reject; }));
-    const late = route.POST(req("POST", { action: "enable", code: totp(base32Decode(first), Date.now()) }));
+  it.each([true, false])("a turn-off from another session waits for a turn-on under way (sessions ended: %s)", async (ended) => {
+    const { secret } = await (await route.POST(req("POST", { action: "begin", password: "right" }))).json();
+    let endSessions!: () => void;
+    vi.mocked(bumpSessionGeneration).mockImplementationOnce(() => new Promise((resolve, reject) => {
+      endSessions = () => (ended ? resolve(1) : reject(new Error("config.json is read-only")));
+    }));
+    const order: string[] = [];
+    const on = route.POST(req("POST", { action: "enable", code: totp(base32Decode(secret), Date.now()) })).finally(() => order.push("on"));
     await vi.waitFor(() => expect(bumpSessionGeneration).toHaveBeenCalled());
+    const off = route.POST(req("POST", { action: "disable", password: "right", code: totp(base32Decode(secret), Date.now() + 30_000) })).finally(() => order.push("off"));
+    // Long enough for a turn-off that does not wait to have removed the file.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(order).toEqual([]);
+    expect(fs.existsSync(FILE)).toBe(true);
 
-    const off = await route.POST(req("POST", { action: "disable", password: "right", code: totp(base32Decode(first), Date.now() + 30_000) }));
-    expect(off.status).toBe(200);
-    const second = (await (await route.POST(req("POST", { action: "begin", password: "right" }))).json()).secret as string;
-    expect((await route.POST(req("POST", { action: "enable", code: totp(base32Decode(second), Date.now()) }))).status).toBe(200);
+    endSessions();
+    const answer = await on;
+    expect(answer.status).toBe(ended ? 200 : 500);
+    expect((await answer.json()).recoveryCodes?.length).toBe(ended ? 10 : undefined);
+    expect((await off).status).toBe(200);
+    expect(order).toEqual(["on", "off"]);
+    expect(fs.existsSync(FILE)).toBe(false);
+  });
 
-    failBump(new Error("config.json is read-only"));
-    const res = await late;
-    expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: expect.any(String), code: "already_on" });
-    expect(JSON.parse(fs.readFileSync(FILE, "utf-8")).secret).toBe(second);
+  it("a turn-on from a session that another turn-on ended meanwhile does not go on", async () => {
+    const { secret } = await (await route.POST(req("POST", { action: "begin", password: "right" }))).json();
+    vi.mocked(bumpSessionGeneration).mockImplementationOnce(async () => {
+      vi.mocked(cookieClaims).mockResolvedValue(null);
+      return 1;
+    });
+    const enable = () => route.POST(req("POST", { action: "enable", code: totp(base32Decode(secret), Date.now()) }));
+    const [first, second] = await Promise.all([enable(), enable()]);
+    expect([first.status, second.status]).toEqual([200, 401]);
+    expect(second.headers.get("set-cookie")).toBeNull();
   });
 
   // Root removes through any mode: the read-only directory is the test's only lever.

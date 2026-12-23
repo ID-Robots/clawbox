@@ -6,7 +6,9 @@ import { padResponseTime, recordFailure, recordSuccess, SHARED_BUCKET_MAX_LOCK_M
 import { cookieClaims, hasOwnerSession } from "@/lib/owner-session";
 import { checkReproveLockout, lockoutBuckets, lockoutResponse, reproveOwnerPassword } from "@/lib/password-reprove";
 import { clearPairingTokens, forgetPairedDevices } from "@/lib/phone-pairing";
+import { processStore } from "@/lib/process-store";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { createSerialLock } from "@/lib/serial-lock";
 import { attemptSecondFactor, beginSetup, confirmSetup, readTwoFactor, twoFactorOffCommand } from "@/lib/two-factor";
 
 export const dynamic = "force-dynamic";
@@ -35,6 +37,16 @@ const NO_STORE = { "Cache-Control": "no-store" };
 
 function json(body: unknown, status = 200): NextResponse {
   return NextResponse.json(body, { status, headers: NO_STORE });
+}
+
+/**
+ * One turn-on or turn-off at a time, a turn-on up to its answer: a turn-off
+ * from another session waits until the other sessions are ended and the
+ * recovery codes are on their way, so the codes are never those of a setup
+ * that was already gone.
+ */
+function oneChange<T>(task: () => Promise<T>): Promise<T> {
+  return processStore("two-factor-change", () => ({ run: createSerialLock() })).run(task);
 }
 
 /** Same as /login's: Secure only over HTTPS (the tunnel), or the cookie never comes back. */
@@ -127,77 +139,81 @@ export async function POST(request: Request) {
   }
 
   if (verb === "enable") {
-    // The caller's own claims, read while they still verify (before the bump
-    // below): the re-issued cookie keeps a paired phone's device and the
-    // expiry this session already had.
-    const claims = await cookieClaims(request);
-    if (!claims) return json({ error: "Authentication required" }, 401);
-    const result = await confirmSetup(code);
-    if (!result.ok) {
-      if (result.code === "unreadable") return unreadableResponse();
-      if (result.code === "already_on") return json({ error: "Two-factor sign-in is already on.", code: "already_on" }, 409);
-      if (result.code === "no_setup") return json({ error: "This setup has expired. Start again.", code: "no_setup" }, 409);
-      if (result.code === "write_failed") return json({ error: "The box could not save two-factor sign-in.", code: "write_failed" }, 500);
-      const worst = await charge();
-      return worst > 0
-        ? lockoutResponse(worst)
-        : json({ error: "That code is not right. Check the time on your phone and try again.", code: "bad_code" }, 400);
-    }
-
-    // Every other session ends and this one stays, as an owner's password
-    // change does (system/credentials): unspent pairing codes go, then the
-    // generation moves. On only if that worked: otherwise it is turned off
-    // again and the owner is told, so no session from before stays signed in
-    // behind a second factor the owner believes is guarding it.
-    const pd = typeof claims.pd === "string" ? claims.pd : undefined;
-    let gen: number;
-    try {
-      await clearPairingTokens();
-      gen = await bumpSessionGeneration();
-    } catch (err) {
-      console.error("[two-factor] could not end the other sessions:", err instanceof Error ? err.message : err);
-      try {
-        // Only this request's own setup: one turned on since then stays.
-        if ((await result.undo()) === "replaced") {
-          return json({ error: "Two-factor sign-in was set up again from another session, and that setup is on.", code: "already_on" }, 409);
-        }
-      } catch (undo) {
-        // It is on, so the owner gets the recovery codes and is told the rest.
-        console.error("[two-factor] could not turn it off again:", undo instanceof Error ? undo.message : undo);
-        await recordAudit({ event: "two_factor", actor: owner, detail: { on: true, remote: isTunnelRequest(request.headers) } }, request);
-        return json(
-          {
-            error: "Two-factor sign-in is on, but the box could not sign the other sessions out. Save the recovery codes, then turn it off and on again.",
-            code: "on_sessions_not_ended",
-            recoveryCodes: result.recoveryCodes,
-          },
-          500,
-        );
+    return oneChange(async () => {
+      // The caller's own claims, read while they still verify (before the bump
+      // below): the re-issued cookie keeps a paired phone's device and the
+      // expiry this session already had. Read in this turn: a session that a
+      // turn-on before it ended does not go on.
+      const claims = await cookieClaims(request);
+      if (!claims) return json({ error: "Authentication required" }, 401);
+      const result = await confirmSetup(code);
+      if (!result.ok) {
+        if (result.code === "unreadable") return unreadableResponse();
+        if (result.code === "already_on") return json({ error: "Two-factor sign-in is already on.", code: "already_on" }, 409);
+        if (result.code === "no_setup") return json({ error: "This setup has expired. Start again.", code: "no_setup" }, 409);
+        if (result.code === "write_failed") return json({ error: "The box could not save two-factor sign-in.", code: "write_failed" }, 500);
+        const worst = await charge();
+        return worst > 0
+          ? lockoutResponse(worst)
+          : json({ error: "That code is not right. Check the time on your phone and try again.", code: "bad_code" }, 400);
       }
-      return json({ error: "The box could not sign the other sessions out, so two-factor sign-in stays off. Try again.", code: "sessions_not_ended" }, 500);
-    }
-    await recordAudit({ event: "two_factor", actor: owner, detail: { on: true, remote: isTunnelRequest(request.headers) } }, request);
-    for (const bucket of buckets) await recordSuccess(bucket.key);
-    await forgetPairedDevices(null, pd).catch(() => undefined);
-    // Re-signing this browser is best effort, as in system/credentials: the
-    // codes are shown whatever happens, two-factor sign-in is on now.
-    const res = json({ success: true, recoveryCodes: result.recoveryCodes });
-    try {
-      const now = Math.floor(Date.now() / 1000);
-      const exp = typeof claims.exp === "number" ? claims.exp : now;
-      const seconds = Math.max(1, exp - now);
-      const cookie = createSessionCookie(seconds, await getSessionSigningSecret(), gen, { u: owner, ...(pd ? { pd } : {}) }, now + seconds);
-      res.cookies.set("clawbox_session", cookie, {
-        httpOnly: true,
-        sameSite: "lax",
-        path: "/",
-        maxAge: seconds,
-        secure: requestIsHttps(request),
-      });
-    } catch (err) {
-      console.error("[two-factor] could not re-sign this session:", err instanceof Error ? err.message : err);
-    }
-    return res;
+
+      // Every other session ends and this one stays, as an owner's password
+      // change does (system/credentials): unspent pairing codes go, then the
+      // generation moves. On only if that worked: otherwise it is turned off
+      // again and the owner is told, so no session from before stays signed in
+      // behind a second factor the owner believes is guarding it.
+      const pd = typeof claims.pd === "string" ? claims.pd : undefined;
+      let gen: number;
+      try {
+        await clearPairingTokens();
+        gen = await bumpSessionGeneration();
+      } catch (err) {
+        console.error("[two-factor] could not end the other sessions:", err instanceof Error ? err.message : err);
+        try {
+          // Only this request's own setup: one turned on since then stays.
+          if ((await result.undo()) === "replaced") {
+            return json({ error: "Two-factor sign-in was set up again from another session, and that setup is on.", code: "already_on" }, 409);
+          }
+        } catch (undo) {
+          // It is on, so the owner gets the recovery codes and is told the rest.
+          console.error("[two-factor] could not turn it off again:", undo instanceof Error ? undo.message : undo);
+          await recordAudit({ event: "two_factor", actor: owner, detail: { on: true, remote: isTunnelRequest(request.headers) } }, request);
+          return json(
+            {
+              error: "Two-factor sign-in is on, but the box could not sign the other sessions out. Save the recovery codes, then turn it off and on again.",
+              code: "on_sessions_not_ended",
+              recoveryCodes: result.recoveryCodes,
+            },
+            500,
+          );
+        }
+        return json({ error: "The box could not sign the other sessions out, so two-factor sign-in stays off. Try again.", code: "sessions_not_ended" }, 500);
+      }
+      // Right after the sessions ended: a phone paired again since then stays.
+      await forgetPairedDevices(null, pd).catch(() => undefined);
+      await recordAudit({ event: "two_factor", actor: owner, detail: { on: true, remote: isTunnelRequest(request.headers) } }, request);
+      for (const bucket of buckets) await recordSuccess(bucket.key);
+      // Re-signing this browser is best effort, as in system/credentials: the
+      // codes are shown whatever happens, two-factor sign-in is on now.
+      const res = json({ success: true, recoveryCodes: result.recoveryCodes });
+      try {
+        const now = Math.floor(Date.now() / 1000);
+        const exp = typeof claims.exp === "number" ? claims.exp : now;
+        const seconds = Math.max(1, exp - now);
+        const cookie = createSessionCookie(seconds, await getSessionSigningSecret(), gen, { u: owner, ...(pd ? { pd } : {}) }, now + seconds);
+        res.cookies.set("clawbox_session", cookie, {
+          httpOnly: true,
+          sameSite: "lax",
+          path: "/",
+          maxAge: seconds,
+          secure: requestIsHttps(request),
+        });
+      } catch (err) {
+        console.error("[two-factor] could not re-sign this session:", err instanceof Error ? err.message : err);
+      }
+      return res;
+    });
   }
 
   if (verb === "disable") {
@@ -212,7 +228,7 @@ export async function POST(request: Request) {
       await padResponseTime(startedAt);
       return worst > 0 ? lockoutResponse(worst) : json({ error: "Incorrect password", code: "bad_password" }, 401);
     }
-    const { second, retryAfterSeconds } = await attemptSecondFactor(code, buckets, true);
+    const { second, retryAfterSeconds } = await oneChange(() => attemptSecondFactor(code, buckets, true));
     if (second === "locked") {
       await padResponseTime(startedAt);
       return lockoutResponse(retryAfterSeconds);
