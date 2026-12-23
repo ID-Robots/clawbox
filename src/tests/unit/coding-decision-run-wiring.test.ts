@@ -754,6 +754,7 @@ describe("a run that gives up, and what then", () => {
       "#!/usr/bin/env bash",
       'STDIN="$(head -n 1)"',
       `printf '%s\\n' "$*" >> "${path.join(base, "argv.log")}"`,
+      `printf '%s\\n' "$STDIN" >> "${path.join(base, "stdin.log")}"`,
       `echo x >> "${counter}"`,
       `COUNT=$(wc -l < "${counter}")`,
       `if [ "$COUNT" -ge ${n} ]; then printf 'content\\n' > "${path.join(projectDir, "app.js")}"; fi`,
@@ -764,6 +765,9 @@ describe("a run that gives up, and what then", () => {
 
   /** The harness's arguments, one line per launch. */
   const argvLog = (): string[] => fs.readFileSync(path.join(base, "argv.log"), "utf-8").split("\n").filter(Boolean);
+
+  /** What each launch was told, one line per launch. */
+  const stdinLog = (): string[] => fs.readFileSync(path.join(base, "stdin.log"), "utf-8").split("\n").filter(Boolean);
 
   async function settledForGood(id: string, calls: number) {
     await vi.waitFor(() => {
@@ -825,6 +829,17 @@ describe("a run that gives up, and what then", () => {
     expect(argvLog()).toHaveLength(2);
     expect(argvLog()[0]).not.toContain("--resume");
     expect(argvLog()[1]).toContain("--resume sess-wiring-1");
+    expect(stdinLog()[1]).toContain("The owner resumed this run themselves.");
+  });
+
+  it("tryAgain by a user the owner picked: the run is told who resumed it, and never that the owner did (TASK-3892)", async () => {
+    const run = await gaveUp(2);
+    const { entry: done } = await store.answerDecision(open()[0].id, { choiceId: "tryAgain" }, { by: "user", via: "app", name: "alice" });
+    expect(done.outcome?.ok).toBe(true);
+    await settledForGood(run.id, 2);
+    expect(stdinLog()[1]).toContain("alice resumed this run themselves.");
+    expect(stdinLog()[1]).not.toMatch(/the owner resumed|resumed by the owner/i);
+    expect(JSON.stringify(lib.getRun(run.id)?.progress)).toContain("Resumed by alice");
   });
 
   it("the owner's own Resume answers it too: the entry is superseded", async () => {

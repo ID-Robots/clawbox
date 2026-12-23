@@ -13500,7 +13500,7 @@ export async function answerFixCapDecision(runId: string, answerer = "the owner"
   capAnswerLaunching.add(runId);
   try {
     // A resume that found the run no longer waiting (stopped meanwhile) answers without throwing.
-    const resumed = await resumeRun(runId);
+    const resumed = await resumeRun(runId, { answerer });
     if (resumed.status !== "running") return giveBack(`it is ${resumed.status}.`);
     // The spawn returned, but the harness may still not start (its "error"
     // comes after): then the run settles failed, and is put back as below.
@@ -19373,8 +19373,8 @@ function singleFlight(id: string, transition: () => Promise<CodingRun>): Promise
  * where the transcript left off. Runs through the same gates a start does —
  * the owner's switch, readiness, the capability drop, one run at a time.
  */
-export function resumeRun(id: string, opts: { automatic?: boolean; acceptanceFix?: AcceptanceFixRound } = {}): Promise<CodingRun> {
-  return singleFlight(id, () => resumeRunOnce(id, opts.automatic === true, opts.acceptanceFix ?? null));
+export function resumeRun(id: string, opts: { automatic?: boolean; acceptanceFix?: AcceptanceFixRound; answerer?: string } = {}): Promise<CodingRun> {
+  return singleFlight(id, () => resumeRunOnce(id, opts.automatic === true, opts.acceptanceFix ?? null, opts.answerer));
 }
 
 /**
@@ -19401,9 +19401,10 @@ function resumableInPlace(status: CodingRunStatus, acceptanceRound: boolean): bo
  * limit to reset (TASK-902) — not the owner pressing Resume. So it is not an
  * attempt of theirs (the attempt count stays what it was), the permission rules
  * the run was started with stay frozen, and the run is told the limit reset
- * rather than that somebody resumed it.
+ * rather than that somebody resumed it. `answerer`: whose answer in the decision
+ * inbox resumed it, as the run is told.
  */
-async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRound | null = null): Promise<CodingRun> {
+async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRound | null = null, answerer = "the owner"): Promise<CodingRun> {
   // The pause's own settle first — its commit and what it decides about the
   // worktree — for the reason `startRun` waits for a resumed run's (see there).
   await waitForRunSettled(id);
@@ -19578,9 +19579,10 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
       run.acceptance.fixRounds += 1;
       run.acceptance.state = "fixing";
     }
+    const byOwner = answerer === "the owner";
     pushProgress(run, fix
       ? (fix.draft ? RUNNER_STEP.acceptanceDraftRound(fix.round.round, fix.round.max) : RUNNER_STEP.acceptanceFixRound(fix.round.round, fix.round.max))
-      : automatic ? RUNNER_STEP.resumedAfterLimit : RUNNER_STEP.resumedByOwner);
+      : automatic ? RUNNER_STEP.resumedAfterLimit : byOwner ? RUNNER_STEP.resumedByOwner : RUNNER_STEP.resumedBy(answerer));
     persist(true);
     console.error(`[coding-agent] ${run.id} resumed ${fix?.draft ? "to write its acceptance checks" : `from ${fix ? "failed acceptance checks" : gaveUp ? "giving up" : automatic ? "waiting for an Anthropic limit to reset" : "pause"}`}`);
     // Resumed, however it came about: its "try again?" is answered.
@@ -19605,12 +19607,12 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
       : fix
         ? `${fix.nudge}${evidenceNote(run, "\n\n")}`
       : failedOnChecks.length
-        ? `${acceptanceNudge(failedOnChecks)}\n\nThe owner resumed this run themselves.${evidenceNote(run)}`
+        ? `${acceptanceNudge(failedOnChecks)}\n\n${byOwner ? "The owner" : answerer} resumed this run themselves.${evidenceNote(run)}`
       : missing && deliverable
-        ? `${completionNudge(deliverable, missing)}\n\nThe owner resumed this run themselves.${evidenceNote(run)}`
+        ? `${completionNudge(deliverable, missing)}\n\n${byOwner ? "The owner" : answerer} resumed this run themselves.${evidenceNote(run)}`
         : automatic
           ? `You were paused because every Anthropic account on this ClawBox had reached its usage limit. The limit has reset and you are resumed in the same session. Continue the task where the transcript leaves off; do not start over.${evidenceNote(run)}`
-          : `You were ${gaveUp ? "stopped short and have been resumed by the owner" : "paused by the owner and are now resumed"} in the same session. Continue the task where the transcript leaves off; do not start over.${evidenceNote(run)}`;
+          : `You were ${gaveUp ? `stopped short and have been resumed by ${answerer}` : `paused by the owner and are now resumed${byOwner ? "" : ` by ${answerer}`}`} in the same session. Continue the task where the transcript leaves off; do not start over.${evidenceNote(run)}`;
     spawnOrSettle(run, run.sessionId, tools, { effort: run.effort, maxTurns: run.maxTurns }, continuation);
     return cloneRun(run);
   } finally {

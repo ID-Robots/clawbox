@@ -153,6 +153,7 @@ describe("what a pick opens in the decision inbox", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ already: false, decision: { status: "closed", answer: { by: "user", via: "desktop", name: "alice" }, outcome: { ok: true } } });
     expect(engine.resumeRun).toHaveBeenCalledTimes(1);
+    expect(engine.resumeRun).toHaveBeenCalledWith(RUN, { answerer: "alice" });
     // The record keeps it, across the file.
     expect(store.getDecision(entry.id)?.answer).toMatchObject({ by: "user", name: "alice" });
 

@@ -73,7 +73,7 @@ export function runCanBeTold(run: { status: DecisionRunStatus; resumable: boolea
   return holdsResumableSession(run.status) || takesFollowUpTurn(run);
 }
 
-export async function tellRun(runId: string, message: string, byAssistant = false, revision: number | null = null): Promise<DecisionEffectResult> {
+export async function tellRun(runId: string, message: string, byAssistant = false, revision: number | null = null, answerer = "the owner"): Promise<DecisionEffectResult> {
   const lib = await import("@/lib/coding-agent");
   const run = lib.getRun(runId);
   if (!run) return failed(`There is no coding run ${runId} any more.`);
@@ -99,7 +99,7 @@ export async function tellRun(runId: string, message: string, byAssistant = fals
     const held = await stopHold();
     if (held) return { ok: true, detail: `Queued for run ${runId}, but it was not resumed: ${held}` };
     try {
-      await lib.resumeRun(runId);
+      await lib.resumeRun(runId, { answerer });
       return { ok: true, detail: `Sent to run ${runId}, and the run was resumed.` };
     } catch (err) {
       // The words are on the run's record and go with its next start; answering
@@ -178,14 +178,14 @@ export async function runDecisionEffect(entry: DecisionEntry, ctx: { revision?: 
         }
         if (choice !== "tryAgain") return failed(`"${choice}" does nothing for this decision.`);
         const lib = await import("@/lib/coding-agent");
-        const run = await lib.resumeRun(entry.runId);
+        const run = await lib.resumeRun(entry.runId, { answerer: decisionAnswererName(entry.answer) });
         return { ok: true, detail: `Run ${run.id} was resumed.` };
       }
       case "tellRun": {
         if (!entry.runId) return failed("The decision names no run.");
         const message = decisionMessageForRun(entry);
         if (!message) return failed("There is nothing to tell the run.");
-        return await tellRun(entry.runId, message, entry.answer?.by === "assistant", ctx.revision ?? null);
+        return await tellRun(entry.runId, message, entry.answer?.by === "assistant", ctx.revision ?? null, decisionAnswererName(entry.answer));
       }
       case "team": {
         if (!entry.teamId) return failed("The decision names no coding team.");
