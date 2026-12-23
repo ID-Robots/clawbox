@@ -1438,6 +1438,7 @@ export const fr: Record<string, string> = {
   "codingAgent.planner.clawdleOfferAttach": "Joindre l'esquisse",
   // Live activity: what is running on the box right now, with Stop (TASK-3702).
   "app.liveActivity": "Activité en direct",
+  "app.approvals": "Approbations",
   "desktop.liveActivity.title": "En cours",
   "desktop.liveActivity.subtitle": "Réponses du chat, tâches en arrière-plan, exécutions de code et automatisations sur cette ClawBox.",
   "desktop.liveActivity.loading": "Lecture de ce qui est en cours…",
@@ -2909,6 +2910,7 @@ export const it: Record<string, string> = {
   "codingAgent.planner.clawdleOfferAttach": "Allega lo schizzo",
   // Live activity: what is running on the box right now, with Stop (TASK-3702).
   "app.liveActivity": "Attività in tempo reale",
+  "app.approvals": "Approvazioni",
   "desktop.liveActivity.title": "In esecuzione ora",
   "desktop.liveActivity.subtitle": "Risposte della chat, attività in background, esecuzioni di codice e automazioni su questo ClawBox.",
   "desktop.liveActivity.loading": "Lettura di ciò che è in esecuzione…",
@@ -4380,6 +4382,7 @@ export const ja: Record<string, string> = {
   "codingAgent.planner.clawdleOfferAttach": "スケッチを添付",
   // Live activity: what is running on the box right now, with Stop (TASK-3702).
   "app.liveActivity": "ライブアクティビティ",
+  "app.approvals": "承認",
   "desktop.liveActivity.title": "実行中",
   "desktop.liveActivity.subtitle": "この ClawBox のチャット応答、バックグラウンドジョブ、コーディング実行、自動化。",
   "desktop.liveActivity.loading": "実行中の処理を読み込んでいます…",

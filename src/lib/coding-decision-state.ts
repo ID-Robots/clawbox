@@ -327,6 +327,139 @@ export function parseDecisionEntry(raw: unknown): DecisionEntry | null {
   };
 }
 
+// ── The other agents' approvals (TASK-3701) ─────────────────────────────────
+//
+// The Approvals app shows the inbox above together with every action another
+// agent waits on: an OpenClaw or Hermes exec, an e-mail to send or a draft to
+// approve. Those are NOT inbox entries: each keeps its own store and rules,
+// and src/lib/approvals-center.ts lists them as rows through one adapter per
+// source and sends an answer back through that source's own decide path.
+
+export const APPROVAL_SOURCES = ["openclaw-exec", "hermes-exec", "email-send", "email-draft"] as const;
+export type ApprovalSource = (typeof APPROVAL_SOURCES)[number];
+
+export const APPROVAL_CHOICES = ["approve", "reject"] as const;
+export type ApprovalChoice = (typeof APPROVAL_CHOICES)[number];
+
+/** What an OpenClaw request is (the gateway's approval kinds): only an `exec` runs a command. */
+export const APPROVAL_REQUEST_KINDS = ["exec", "plugin", "system-agent"] as const;
+export type ApprovalRequestKind = (typeof APPROVAL_REQUEST_KINDS)[number];
+
+export const isApprovalSource = (v: unknown): v is ApprovalSource => isOneOf(APPROVAL_SOURCES, v);
+export const isApprovalChoice = (v: unknown): v is ApprovalChoice => isOneOf(APPROVAL_CHOICES, v);
+
+/** One action an agent waits on, as its source lists it. */
+export interface ApprovalRow {
+  source: ApprovalSource;
+  /** The source's own id: what its decide path is answered with. */
+  id: string;
+  /** Who asks — the agent's name or id as the source knows it; "" when it does not. */
+  agent: string;
+  /**
+   * What it wants to do, in one line as the source words it: an exec's
+   * command as it would run (shown whole — its own line breaks are kept,
+   * never folded), an e-mail's recipient and subject.
+   */
+  action: string;
+  /** More of it — the working folder, a message's body — or null. */
+  detail: string | null;
+  /** When it was asked, ms since the epoch. */
+  createdAt: number;
+  /** When the source gives up on it unanswered, or null. */
+  expiresAt: number | null;
+  /**
+   * An OpenClaw row's request kind: a `plugin` or `system-agent` request runs
+   * no command and is never shown as one. Absent on the other sources (a
+   * Hermes row is always a command).
+   */
+  kind?: ApprovalRequestKind;
+  /** The detail holds facts an approve covers (a payment's amount, a message's recipients): the view draws it unfolded. */
+  detailOpen?: true;
+  /**
+   * False when the owner cannot be shown all of what Approve would allow — a
+   * mailbox draft that could not be read just now, a command or text longer
+   * than the view shows — so the view offers Reject only. Absent means it may
+   * be approved.
+   */
+  approvable?: false;
+}
+
+/**
+ * What an answer came to. `already`: it was no longer pending in its source —
+ * answered elsewhere (a chat card, Telegram, the terminal) or expired — so
+ * nothing ran a second time. A refusal carries the HTTP status and the code
+ * the route answers with.
+ */
+export type ApprovalAnswer =
+  | { ok: true; already: boolean }
+  | { ok: false; status: number; code: string; error: string };
+
+/** A source id: one token of printable characters. */
+export const APPROVAL_ID_RE = /^[^\s\u0000-\u001f\u007f]{1,200}$/;
+export const MAX_APPROVAL_AGENT_CHARS = 80;
+/**
+ * Room for a long command; anything past it is cut with a visible "…", never
+ * silently — and a row cut anywhere may only be rejected from the view: an
+ * approve must never cover text the owner was not shown.
+ */
+export const MAX_APPROVAL_ACTION_CHARS = 8_000;
+/** Room for the detail of a whole 8,000-character command: the command again, with its facts or reason. */
+export const MAX_APPROVAL_DETAIL_CHARS = 16_000;
+
+/**
+ * Characters that show as nothing or reorder the text around them: controls
+ * (not tab or line feed), bidi overrides and isolates, zero-width spaces, tags.
+ * The joiners and direction marks that ordinary text in many scripts needs stay.
+ */
+const HIDDEN_CHARS_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b\u2028-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/gu;
+
+/** The text as the view shows it: a hidden character is spelled out (`\u{202E}`), as OpenClaw's own approval text does, never dropped. */
+function keptPlain(v: string): string {
+  return v
+    .replace(/\r\n?/g, "\n")
+    .replace(HIDDEN_CHARS_RE, (c) => `\\u{${c.codePointAt(0)!.toString(16).toUpperCase()}}`)
+    .trim();
+}
+
+/** Whether the view shows this text whole (`parseApprovalRow` cuts nothing of it). */
+export function shownWhole(text: string, max: number): boolean {
+  return keptPlain(text).length <= max;
+}
+
+/** Text that keeps its line breaks and tabs: nothing else that is not plain text, bounded with a visible cut. */
+function keptText(v: unknown, max: number): string {
+  if (typeof v !== "string") return "";
+  const text = keptPlain(v);
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** A row as an adapter or the route hands it over, read defensively: a damaged one is dropped rather than shown half. */
+export function parseApprovalRow(raw: unknown): ApprovalRow | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (!isApprovalSource(r.source)) return null;
+  if (typeof r.id !== "string" || !APPROVAL_ID_RE.test(r.id)) return null;
+  const createdAt = num(r.createdAt);
+  if (createdAt === null) return null;
+  const action = keptText(r.action, MAX_APPROVAL_ACTION_CHARS);
+  if (!action) return null;
+  const detail = keptText(r.detail, MAX_APPROVAL_DETAIL_CHARS);
+  const cut = !shownWhole(r.action as string, MAX_APPROVAL_ACTION_CHARS)
+    || (typeof r.detail === "string" && !shownWhole(r.detail, MAX_APPROVAL_DETAIL_CHARS));
+  return {
+    source: r.source,
+    id: r.id,
+    agent: oneLine(r.agent, MAX_APPROVAL_AGENT_CHARS),
+    action,
+    detail: detail || null,
+    createdAt,
+    expiresAt: num(r.expiresAt),
+    ...(isOneOf(APPROVAL_REQUEST_KINDS, r.kind) ? { kind: r.kind } : {}),
+    ...(r.detailOpen === true ? { detailOpen: true as const } : {}),
+    ...(r.approvable === false || cut ? { approvable: false as const } : {}),
+  };
+}
+
 // ── The single run's entries ────────────────────────────────────────────────
 //
 // Built here rather than inline in the run engine so the words are in one

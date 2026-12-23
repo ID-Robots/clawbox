@@ -81,6 +81,7 @@ const APP_DESCRIPTIONS: Record<string, Omit<DesktopApp, "id">> = {
   screenshot: { name: "Screenshot", description: "Capture the ClawBox desktop or a region of it, annotate the picture, save it into the Screenshots folder" },
   "live-activity": { name: "Live activity", description: "What is running on the box right now (chat turns, background jobs, coding runs, automations), with Stop. The owner's only" },
   clawdle: { name: "Clawdle", description: "The shared scratchpad canvas the owner and you draw on together, live (the clawdle_* tools draw on it)" },
+  approvals: { name: "Approvals", description: "Everything an agent waits on the owner for (coding decisions, command and email approvals), with Approve and Reject. The owner's only: you can open it for them, never answer there" },
 };
 
 /**

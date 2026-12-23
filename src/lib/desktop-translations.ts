@@ -1507,6 +1507,8 @@ export const desktopTranslations: Record<Locale, Record<string, string>> = {
     "codingAgent.planner.clawdleOfferAttach": "Attach the sketch",
     // Live activity: what is running on the box right now, with Stop (TASK-3702).
     "app.liveActivity": "Live activity",
+    // Approvals: every action an agent waits on the owner for (TASK-3701).
+    "app.approvals": "Approvals",
     "desktop.liveActivity.title": "Running now",
     "desktop.liveActivity.subtitle": "Chat turns, background jobs, coding runs and automations on this ClawBox.",
     "desktop.liveActivity.loading": "Reading what is running…",
