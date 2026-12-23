@@ -782,7 +782,7 @@ interface TabStash { input: string; queuedSends: QueuedSend[]; attachments: Chat
  * unsent text and the staged files must not be lost to the move.
  */
 const composerHandoffs = new Map<string, TabStash>()
-/** Tabs deleted while the split showed them: their second chat leaves nothing behind. */
+/** Tabs deleted while the split or a window showed them: that chat leaves nothing behind. */
 const endedSplitTabs = new Set<string>()
 const TABS_STORAGE_KEY = 'clawbox-chat-tabs'
 /** Set once the owner dismisses the insecure-origin voice notice (TASK-2058). */
@@ -2407,6 +2407,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const onTabGone = useCallback((key: string) => {
     onTabGoneProp?.(key)
     composerHandoffs.delete(key)
+    if (windowedRef.current?.includes(key)) endedSplitTabs.add(key)
     if (splitRef.current?.session === key) {
       endedSplitTabs.add(key)
       commitSplit(null)
@@ -8314,14 +8315,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       messages: messagesRef.current,
     })
   })
-  // The split's second chat hands its composer over however it goes away: its
-  // own X or Esc, the divider, or the room for it running out.
-  const isPane = !!paneBox
+  // The split's second chat and a tab's own window hand their composer over
+  // however they go away: their X or Esc, the divider, or no room for them.
   useLayoutEffect(() => () => {
-    if (!isPane || !windowSession) return
+    if (!windowSession) return
     if (endedSplitTabs.delete(windowSession)) return
     composerHandoffs.set(windowSession, composerRef.current())
-  }, [isPane, windowSession])
+  }, [windowSession])
   const leave = onClose
   // Back to the main chat: the window closes and the chat shows this tab with
   // the composer this window holds — unsent text, staged files, queued sends.
@@ -8633,6 +8633,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     paneSessionRef.current = paneSession
     if (was && was !== paneSession) adoptRun(was)
   }, [paneSession, adoptRun])
+  // Nor is a window's answer lost with it, however the window was closed.
+  const adoptedWindowsRef = useRef(windowedSessions)
+  useLayoutEffect(() => {
+    const were = adoptedWindowsRef.current
+    adoptedWindowsRef.current = windowedSessions
+    for (const key of were ?? []) if (!windowedSessions?.includes(key)) adoptRun(key)
+  }, [windowedSessions, adoptRun])
   // The second chat's own X, Esc or divider: only the split ends. The owner's
   // place is the main chat's composer.
   const closeSplitPane = useCallback(() => {
@@ -9161,8 +9168,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       : panelMode ? (dockSide === 'left' ? r.right + DESKTOP_GAP : Math.max(VIEWPORT_MARGIN, leftOf))
       : leftOf >= VIEWPORT_MARGIN ? leftOf : r.right + DESKTOP_GAP
     const at = r ? clampFloatingRect({ x, y: r.top, width: size.w, height: size.h }, VIEWPORT_MARGIN) : null
+    carryComposer(activeTabKey)
     onOpenInWindow(activeTabKey, activeTabLabel, at)
-    void switchSession(mainSessionKey)
+    leaveTab(activeTabKey)
   }
   const shownSessionKey = activeTabKey ?? mainSessionKey
   // The coding cards this tab draws: the runs and teams asked for from it. A

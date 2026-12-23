@@ -188,6 +188,18 @@ describe("chat tabs in windows of their own, on the desktop", () => {
     expect(JSON.parse(screen.getByTestId("chat-main-stub").getAttribute("data-open-tab")!)).toEqual({ key: SINTRA, seq: 2 });
   });
 
+  it("on a phone-size screen no tab counts as being in a window: none is drawn there", async () => {
+    render(<ChromeDesktop />);
+    const main = await screen.findByTestId("chat-main-stub");
+    fireEvent.click(within(main).getByText("open lisbon"));
+    await waitFor(() => expect(chatWindows()).toHaveLength(1));
+
+    Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+    fireEvent(window, new Event("resize"));
+    await waitFor(() => expect(chatWindows()).toHaveLength(0));
+    expect(JSON.parse(screen.getByTestId("chat-main-stub").getAttribute("data-windowed") ?? "[]")).toEqual([]);
+  });
+
   it("cascades a window the chat places where another of its windows already opened", async () => {
     render(<ChromeDesktop />);
     const main = await screen.findByTestId("chat-main-stub");

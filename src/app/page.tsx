@@ -5102,7 +5102,8 @@ function ChromeDesktopInner() {
           tabletPanelWidth={isTablet ? tabletChatWidth : undefined}
           onOpenInWindow={openChatWindow}
           onTabGone={closeChatWindow}
-          windowedSessions={chatWindowSessions}
+          // A phone draws no windows: there every tab is the chat's own.
+          windowedSessions={isMobile ? undefined : chatWindowSessions}
           openTab={chatOpenTab}
         />
       )}

@@ -891,15 +891,57 @@ describe("two chats in the docked panel", () => {
       expect(strip.hasAttribute("data-drop-target")).toBe(false);
     });
 
-    it("the plain X is unchanged: the window closes, and the tab stays on the strip", async () => {
+    it("the plain X closes only the window: the tab stays on the strip, with what was typed in the window", async () => {
       const onClose = vi.fn();
       const onBackToMain = vi.fn();
-      render(desk({ windowed: [LISBON], onClose, onBackToMain }));
+      const view = render(desk({ windowed: [LISBON], onClose, onBackToMain }));
       await ready();
+      fireEvent.change(composer(windowRoot()), { target: { value: "typed in the window" } });
+      await settle();
       fireEvent.click(within(windowRoot()).getByTestId("chat-popup-close"));
       expect(onClose).toHaveBeenCalledTimes(1);
       expect(onBackToMain).not.toHaveBeenCalled();
-      expect(tabEl(LISBON)).toBeTruthy();
+
+      view.rerender(desk({ window: false, windowed: [] }));
+      await waitFor(() => expect(popups()).toHaveLength(1));
+      // The main chat stays where it was; the draft is there when the tab is opened.
+      expect(tabEl(LISBON).getAttribute("aria-selected")).toBe("false");
+      expect(composer(mainRoot()).value).toBe("");
+      fireEvent.click(tabEl(LISBON));
+      await within(mainRoot()).findByText(LISBON_TEXT);
+      await waitFor(() => expect(composer(mainRoot()).value).toBe("typed in the window"));
+    });
+
+    it("a window closed by its X while it answers: its tab stays busy with Stop", async () => {
+      const view = render(desk({ windowed: [LISBON] }));
+      await ready();
+      fireEvent.change(composer(windowRoot()), { target: { value: "long question" } });
+      fireEvent.keyDown(composer(windowRoot()), { key: "Enter" });
+      await waitFor(() => expect(within(windowRoot()).getByTestId("chat-stop")).toBeTruthy());
+      await settle();
+      view.rerender(desk({ window: false, windowed: [] }));
+      await waitFor(() => expect(within(tabEl(LISBON)).getByTestId("chat-tab-busy")).toBeTruthy());
+      fireEvent.click(tabEl(LISBON));
+      await waitFor(() => expect(within(mainRoot()).getByTestId("chat-stop")).toBeTruthy());
+    });
+
+    it("Open in new window takes the tab's draft along, and the window's X brings it back", async () => {
+      window.localStorage.setItem(TABS_KEY, JSON.stringify({ ...JSON.parse(STRIP), active: LISBON }));
+      const view = render(desk({ window: false }));
+      await screen.findByText(LISBON_TEXT);
+      await waitFor(() => expect(composer(mainRoot()).disabled).toBe(false));
+      fireEvent.change(composer(mainRoot()), { target: { value: "typed before the window" } });
+      await settle();
+      fireEvent.click(within(mainRoot()).getByRole("button", { name: "Open in new window" }));
+      view.rerender(desk({ windowed: [LISBON] }));
+      await ready();
+      await waitFor(() => expect(composer(windowRoot()).value).toBe("typed before the window"));
+
+      view.rerender(desk({ window: false, windowed: [] }));
+      await waitFor(() => expect(popups()).toHaveLength(1));
+      fireEvent.click(tabEl(LISBON));
+      await within(mainRoot()).findByText(LISBON_TEXT);
+      await waitFor(() => expect(composer(mainRoot()).value).toBe("typed before the window"));
     });
   });
 
