@@ -19,7 +19,8 @@
 // the SDK's prepared completion, which lets the caller finish the request.
 //
 // It takes the two texts and answers the model's. What may be asked, on which
-// model, and what of the answer may be shown is the box's to decide.
+// provider, and what of the answer may be shown is the box's to decide: a call
+// whose model turns out to be on another provider than the box named is refused.
 
 const PLUGIN_ID = "clawbox-reply-suggestions";
 const MAX_CHARS = 24_000;
@@ -79,8 +80,10 @@ const plugin = {
         const { resolveDefaultAgentId, resolveDefaultModelForAgent } = await import("openclaw/plugin-sdk/agent-runtime");
         const cfg = api.runtime.config.current();
         const agentId = resolveDefaultAgentId(cfg);
+        const { provider } = resolveDefaultModelForAgent({ cfg, agentId });
+        if (provider !== String(params?.provider).trim().toLowerCase()) throw Object.assign(new Error(), { code: "PROVIDER_NOT_APPROVED" });
         const deadline = AbortSignal.timeout(timeoutMs);
-        const result = resolveDefaultModelForAgent({ cfg, agentId }).provider === "deepseek"
+        const result = provider === "deepseek"
           ? await completeOnDeepSeek({ cfg, agentId, instructions, input, signal: client?.connectionSignal ? AbortSignal.any([client.connectionSignal, deadline]) : deadline })
           // A model that cannot switch its thinking off refuses the level before any call is made.
           : await ask({ reasoning: "off" }).catch((err) => {

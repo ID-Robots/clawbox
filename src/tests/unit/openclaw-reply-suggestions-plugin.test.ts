@@ -47,7 +47,7 @@ function load(complete: (request: Record<string, unknown>) => Promise<unknown>) 
     return respond.mock.calls[0];
   };
 }
-const params = { instructions: SUGGESTION_INSTRUCTIONS, input: "[]", timeoutMs: 8_000 };
+const params = { instructions: SUGGESTION_INSTRUCTIONS, input: "[]", timeoutMs: 8_000, get provider() { return sdk.provider; } };
 
 describe("clawbox-reply-suggestions", () => {
   it("answers the box's own connection only: an ordinary operator does not pass its switch, lock and cap by", () => {
@@ -103,6 +103,15 @@ describe("clawbox-reply-suggestions", () => {
     expect(await load(complete)(params)).toEqual([false, undefined, { code: "UNAVAILABLE", message: "LLM_COMPLETION_FAILED" }]);
     expect(service).toHaveBeenCalledTimes(1);
     expect(complete).not.toHaveBeenCalled();
+  });
+
+  it("refuses, without a call, when the agent's model is on another provider than the box approved", async () => {
+    const complete = vi.fn();
+    for (const provider of ["deepseek", undefined]) expect(await load(complete)({ ...params, provider })).toEqual([false, undefined, { code: "UNAVAILABLE", message: "PROVIDER_NOT_APPROVED" }]);
+    sdk.provider = "deepseek";
+    expect((await load(complete)({ ...params, provider: "openai" }))[0]).toBe(false);
+    expect(complete).not.toHaveBeenCalled();
+    expect(service).not.toHaveBeenCalled();
   });
 
   it("refuses an empty or oversized request without a call", async () => {

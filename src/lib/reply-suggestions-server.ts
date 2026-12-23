@@ -36,7 +36,7 @@ import { hermesConfigGet, hermesConfigReadPending } from "@/lib/hermes-config-ca
 import { dashboardRpc } from "@/lib/hermes-dashboard-rpc";
 import { staffHermesProfilePaths } from "@/lib/hermes-staff-profile";
 import { readConfig } from "@/lib/openclaw-config";
-import { openclawDefaultAgentId } from "@/lib/openclaw-default-agent";
+import { openclawDefaultAgentId, rosterModel } from "@/lib/openclaw-default-agent";
 import { gatewayWsCall, gatewayWsSessionCall } from "@/lib/openclaw-gateway-ws";
 import { readOrgModeStrict } from "@/lib/org-mode-server";
 import { normalizeProviderId } from "@/lib/provider-status";
@@ -99,9 +99,10 @@ async function oneshotIsClawboxAi(): Promise<boolean> {
 
 /** The model the call runs on in OpenClaw: the default agent's own, else the box's. */
 async function openclawModelRef(agentId: string): Promise<string> {
-  const agents = (await readConfig()).agents as { defaults?: { model?: unknown }; entries?: Record<string, { model?: unknown }> } | undefined;
+  const cfg = await readConfig();
+  const defaults = (cfg.agents as { defaults?: { model?: unknown } } | undefined)?.defaults;
   const primary = (model: unknown) => (typeof model === "string" ? model : (model as { primary?: string } | undefined)?.primary);
-  return primary(agents?.entries?.[agentId]?.model) || primary(agents?.defaults?.model) || "";
+  return primary(rosterModel(cfg, agentId)) || primary(defaults?.model) || "";
 }
 
 /** Whether the box's chat is on an account the call may use: any cloud one on OpenClaw, ClawBox AI on Hermes. */
@@ -112,14 +113,14 @@ async function accountMaySuggest(harness: Harness): Promise<boolean> {
 }
 
 /**
- * Whether the owner's spending cap lets the call go. Asked here because
- * neither harness does it for this call: the caps' plugins see an agent's turns.
+ * The provider the owner's spending cap lets the call go to, or null. Asked here
+ * because neither harness does it for this call: the caps' plugins see an agent's turns.
  */
-async function capAllows(harness: Harness): Promise<boolean> {
-  if (harness === "hermes") return (await checkSpendGate({ runtime: harness, agentId: "default", provider: CLAWAI_PROVIDER })).allowed;
+async function capAllows(harness: Harness): Promise<string | null> {
+  if (harness === "hermes") return (await checkSpendGate({ runtime: harness, agentId: "default", provider: CLAWAI_PROVIDER })).allowed ? CLAWAI_PROVIDER : null;
   const agentId = await openclawDefaultAgentId();
   const [provider, ...model] = (await openclawModelRef(agentId)).split("/");
-  return (await checkSpendGate({ runtime: harness, agentId, provider, model: model.join("/") })).allowed;
+  return (await checkSpendGate({ runtime: harness, agentId, provider, model: model.join("/") })).allowed ? provider : null;
 }
 
 /** The same for one answer, by the provider that wrote it; empty is one the call's own account did not write. One not proven to be ClawBox AI on Hermes could be the owner's own key: no. */
@@ -193,7 +194,8 @@ async function newestHermesAnswer(key: string, principal: ChatPrincipal): Promis
 
 /** One model call, or null: a cap is reached, or the harness did not answer. */
 async function askModel(harness: Harness, input: string, signal: AbortSignal): Promise<string | null> {
-  if (!(await capAllows(harness)) || signal.aborted) return null;
+  const provider = await capAllows(harness);
+  if (!provider || signal.aborted) return null;
   if (harness === "hermes") {
     const answer = await dashboardRpc(
       "llm.oneshot",
@@ -205,7 +207,8 @@ async function askModel(harness: Harness, input: string, signal: AbortSignal): P
   }
   const answer = await gatewayWsCall(
     "clawbox.replySuggestions",
-    { instructions: SUGGESTION_INSTRUCTIONS, input, timeoutMs: SUGGESTION_TIMEOUT_MS },
+    // The gateway finds the model by itself: it refuses when that is on another provider than the cap was asked about.
+    { instructions: SUGGESTION_INSTRUCTIONS, input, provider, timeoutMs: SUGGESTION_TIMEOUT_MS },
     { timeoutMs: SUGGESTION_TIMEOUT_MS + 1_000, signal },
   );
   return typeof answer.text === "string" ? answer.text : null;
@@ -255,11 +258,15 @@ export async function replySuggestionsFor(
     const input = suggestionInput(answer.turns);
     if (!input) return [];
 
+    // Read before the look-up: from there to `asks.set` nothing waits, so two pages cannot both miss.
+    const limits = principal.isOwner ? null : await readUserLimits();
+    if (signal.aborted) return [];
+
     const chat = `${harness}:${key ?? ""}`;
     let ask = asks.get(chat);
     if (ask?.answerId !== answer.id || ask.cancel.signal.aborted) {
       // A member's calls are counted by the owner's chat limits, beside their messages.
-      if (!principal.isOwner && !admitChatRequest(`${principal.username} suggestions`, await readUserLimits()).ok) return [];
+      if (limits && !admitChatRequest(`${principal.username} suggestions`, limits).ok) return [];
       ask?.cancel.abort();
       const cancel = new AbortController();
       ask = {

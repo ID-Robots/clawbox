@@ -21,6 +21,7 @@ const box = vi.hoisted(() => ({
   titler: {} as Record<string, string>,
   unread: "",
   agentModel: undefined as unknown,
+  legacyRoster: false,
   gate: vi.fn(),
   history: [] as Array<Record<string, unknown>>,
   transcript: [] as Array<Record<string, unknown>>,
@@ -47,8 +48,8 @@ vi.mock("@/lib/user-limits-server", () => ({ readUserLimits: async () => box.lim
 vi.mock("@/lib/hermes-clawai", () => ({ CLAWAI_PROVIDER: "clawai" }));
 vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: async () => box.staff }));
 vi.mock("@/lib/hermes-dashboard-rpc", () => ({ dashboardRpc: box.hermes }));
-vi.mock("@/lib/openclaw-config", () => ({ readConfig: async () => ({ agents: { defaults: { model: { primary: box.primary } }, entries: { main: { model: box.agentModel } } } }) }));
-vi.mock("@/lib/openclaw-default-agent", () => ({ openclawDefaultAgentId: async () => "main" }));
+vi.mock("@/lib/openclaw-config", () => ({ readConfig: async () => ({ agents: { defaults: { model: { primary: box.primary } }, ...(box.legacyRoster ? { list: [{ id: "Main", model: box.agentModel }] } : { entries: { main: { model: box.agentModel } } }) } }) }));
+vi.mock("@/lib/openclaw-default-agent", async (original) => ({ ...(await original<typeof import("@/lib/openclaw-default-agent")>()), openclawDefaultAgentId: async () => "main" }));
 vi.mock("@/lib/openclaw-gateway-ws", () => ({
   gatewayWsCall: box.model,
   gatewayWsSessionCall: async (_method: string, key: string | null) => {
@@ -100,7 +101,7 @@ async function offered(): Promise<unknown> {
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
-  Object.assign(box, { person: OWNER, harness: "openclaw", pref: 1, locked: false, primary: "deepseek/deepseek-v4-flash", hermesProvider: "clawai", history: answer(), live: false, staff: false, titler: LINKED, unread: "", agentModel: undefined, limits: { chatPerMinute: 0, chatPerHour: 0 } });
+  Object.assign(box, { person: OWNER, harness: "openclaw", pref: 1, locked: false, primary: "deepseek/deepseek-v4-flash", hermesProvider: "clawai", history: answer(), live: false, staff: false, titler: LINKED, unread: "", agentModel: undefined, legacyRoster: false, limits: { chatPerMinute: 0, chatPerHour: 0 } });
   forgetChatRequests();
   box.gate.mockResolvedValue({ allowed: true });
   box.transcript = [
@@ -149,6 +150,14 @@ describe("one call per finished answer", () => {
     box.history = answer({ __openclaw: { id: "m2", runId: "a2" } });
     await ask({ answerId: "a2" });
     expect(box.model).toHaveBeenCalledTimes(2);
+  });
+
+  it("is shared by two pages of one member too, and counted once", async () => {
+    box.person = ALICE;
+    box.limits = { chatPerMinute: 1, chatPerHour: 0 };
+    const both = await Promise.all([ask(), ask()]);
+    expect(both.map((page) => page.body.suggestions)).toEqual([GOOD, GOOD]);
+    expect(box.model).toHaveBeenCalledTimes(1);
   });
 
   it("waits a moment for an answer the gateway has not filed yet", async () => {
@@ -278,6 +287,11 @@ describe("no call at all", () => {
     box.agentModel = { primary: "openrouter/vendor/model" };
     box.history = answer({ provider: "openrouter", __openclaw: { runId: "a2" } });
     await none({ answerId: "a2" });
+    expect(box.gate).toHaveBeenLastCalledWith({ runtime: "openclaw", agentId: "main", provider: "openrouter", model: "vendor/model" });
+    box.gate.mockClear();
+    box.legacyRoster = true;
+    box.history = answer({ provider: "openrouter", __openclaw: { runId: "a4" } });
+    await none({ answerId: "a4" });
     expect(box.gate).toHaveBeenLastCalledWith({ runtime: "openclaw", agentId: "main", provider: "openrouter", model: "vendor/model" });
     box.gate.mockRejectedValue(new Error("unreadable"));
     box.history = answer({ provider: "openrouter", __openclaw: { runId: "a3" } });
