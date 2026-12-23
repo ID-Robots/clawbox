@@ -51,13 +51,13 @@ export default function DemoVault() {
     if (begun) return;
     begun = true;
     const vault = pretendVault();
-    window.fetch = async (input, init) => {
+    window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input), location.href);
       const path = /\/api\/ui\/(.+)$/.exec(url.pathname)?.[1] ?? "";
       let body: Record<string, unknown> = {};
       try { body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>; } catch { /* no body */ }
       return vault(path, init?.method ?? "GET", url.searchParams, body);
-    };
+    }) as typeof fetch;
     const hint = document.createElement("p");
     hint.className = "muted small";
     hint.textContent = "Demo: any six characters open it.";
