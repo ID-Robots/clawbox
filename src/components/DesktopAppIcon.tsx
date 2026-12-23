@@ -32,14 +32,33 @@ const SCALE: Readonly<Record<string, number>> = { settings: 1.34, files: 1.32, c
 /** Where a symbol looks centred, against where its box is. */
 const NUDGE: Readonly<Record<string, readonly [number, number]>> = { "memory-shard": [0, 1], store: [0, -0.4], "hermes-skills": [0.8, -0.8], clawkeep: [0, 0.3] };
 
-/** The apps drawn as artwork keep it. */
-function artwork(id: string, clip: string): ReactNode | null {
+/**
+ * OpenClaw's crab, still. Its file, public/openclaw-logo.svg, is the same
+ * drawing afloat: as an image it moves for as long as it is on the page, and
+ * one such icon on the desktop cost 60 style recalcs a second at rest.
+ */
+const Crab = ({ paint }: { paint: string }) => (
+  <svg x={10.5} y={10} width={35} height={35} viewBox="0 0 120 120" fill="none">
+    <linearGradient id={paint} x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stopColor="#ff4d4d" /><stop offset="100%" stopColor="#991b1b" /></linearGradient>
+    <g fill={`url(#${paint})`}>
+      <path d="M60 10C30 10 15 35 15 55C15 75 30 95 45 100L45 110L55 110L55 100C55 100 60 102 65 100L65 110L75 110L75 100C90 95 105 75 105 55C105 35 90 10 60 10Z" />
+      <path d="M20 45C5 40 0 50 5 60C10 70 20 65 25 55C28 48 25 45 20 45Z" />
+      <path d="M100 45C115 40 120 50 115 60C110 70 100 65 95 55C92 48 95 45 100 45Z" />
+    </g>
+    <path d="M45 15Q35 5 30 8M75 15Q85 5 90 8" stroke="#ff4d4d" strokeWidth="3" strokeLinecap="round" />
+    <g fill="#050810"><circle cx="45" cy="35" r="6" /><circle cx="75" cy="35" r="6" /></g>
+    <g fill="#00e5cc"><circle cx="46" cy="34" r="2.5" /><circle cx="76" cy="34" r="2.5" /></g>
+  </svg>
+);
+
+/** The apps drawn as artwork keep it; `own` is an id of this copy's. */
+function artwork(id: string, own: string): ReactNode | null {
   switch (id) {
     case "clawbox": return <image href="/clawbox-crab.png" x={7.5} y={7.5} width={41} height={41} />;
     case "coding": return <image href="/coding-agent.png" x={8} y={6.5} width={40} height={40} />;
     case "browser": return <image href="/agent-browser-flat-globe.png" x={2} y={2} width={52} height={52} />;
-    case "openclaw": return <image href="/openclaw-logo.svg" x={10.5} y={10} width={35} height={35} />;
-    case "hermes": return <><clipPath id={clip}><rect x={11} y={11} width={34} height={34} rx={8} /></clipPath><image href="/hermes-agent.png" x={11} y={11} width={34} height={34} clipPath={`url(#${clip})`} /></>;
+    case "openclaw": return <Crab paint={own} />;
+    case "hermes": return <><clipPath id={own}><rect x={11} y={11} width={34} height={34} rx={8} /></clipPath><image href="/hermes-agent.png" x={11} y={11} width={34} height={34} clipPath={`url(#${own})`} /></>;
     case "chrome": return <svg x={11} y={11} width={34} height={34}><GoogleChromeIcon className="" /></svg>;
     case "prime-radiant": return <svg x={9.5} y={9.5} width={37} height={37}><PrimeRadiantIcon className="" /></svg>;
     default: return null;
@@ -67,7 +86,7 @@ export default function DesktopAppIcon({ id, shape }: { id: string; shape: AppIc
   const url = (part: string) => `url(#${g}${part})`;
   const round = shape === "launcher" || shape === "shelf";
   const outline = round ? DISC : SQUARE;
-  const drawn = artwork(id, `${g}clip`);
+  const drawn = artwork(id, `${g}art`);
   const [dx, dy] = NUDGE[id] ?? [0, 0];
   return (
     <span className="app-icon" data-app={id} data-shape={shape} aria-hidden="true" style={{ "--app-glow": light[2], "--app-lift": light[1], "--app-shade": shade } as CSSProperties}>

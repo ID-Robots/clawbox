@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import DesktopAppIcon from "@/components/DesktopAppIcon";
@@ -40,6 +42,18 @@ describe("DesktopAppIcon", () => {
     for (const el of container.querySelectorAll("[fill^='url('], [stroke^='url(']")) {
       const ref = /url\(#(.*)\)/.exec(el.getAttribute("fill")?.startsWith("url") ? el.getAttribute("fill")! : el.getAttribute("stroke")!)![1];
       expect(ids).toContain(ref);
+    }
+  });
+
+  // public/openclaw-logo.svg floats and snaps its claws for ever: drawn as a
+  // tile's picture it kept a resting desktop at 60 style recalcs a second.
+  it("puts no picture on a tile that moves by itself", () => {
+    for (const { id } of apps) {
+      for (const image of draw(id).querySelectorAll("image")) {
+        const href = image.getAttribute("href")!;
+        expect(href, id).toMatch(/\.png$/);
+        expect(fs.existsSync(path.join(process.cwd(), "public", href)), href).toBe(true);
+      }
     }
   });
 
