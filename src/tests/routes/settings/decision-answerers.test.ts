@@ -25,6 +25,7 @@ vi.mock("@/lib/coding-team", () => ({ ownerStopRefusal: vi.fn(() => null) }));
 
 const MCP_TOKEN = "mcp-bearer-token-for-the-agent-0123456789";
 const RUN = "run-ab12cd34";
+const CREATED = "2026-12-01T10:00:00.000Z";
 const SV = { alice: "a1b2c3d4e5f60718", bob: "b1b2c3d4e5f60718" };
 type User = keyof typeof SV;
 type Headers = Record<string, string>;
@@ -47,7 +48,7 @@ const req = (route: string, who: Headers, body?: unknown) => new Request(`http:/
 });
 const readList = (who: Headers) => list.GET(req("settings/decision-answerers", who));
 const pick = (who: Headers, username: string, allowed: boolean, over: Headers = {}) =>
-  list.POST(req("settings/decision-answerers", { ...who, ...over }, { username, allowed }));
+  list.POST(req("settings/decision-answerers", { ...who, ...over }, { username, createdAt: CREATED, allowed }));
 const read = async (who: Headers) =>
   (await inbox.GET(req("coding-agent/decisions?status=all", who))).json() as Promise<{ decisions: Array<{ id: string }>; canAnswer: boolean }>;
 const answer = (who: Headers, body: Record<string, unknown>) => inbox.POST(req("coding-agent/decisions", who, body));
@@ -89,24 +90,24 @@ beforeEach(() => {
   fs.rmSync(data("audit-log.jsonl"), { force: true });
   configure({
     org_mode: false,
-    clawbox_users: (Object.keys(SV) as User[]).map((username) => ({ username, createdAt: "2026-12-01T10:00:00.000Z", sv: SV[username] })),
+    clawbox_users: (Object.keys(SV) as User[]).map((username) => ({ username, createdAt: CREATED, sv: SV[username] })),
   });
 });
 
 describe("who may read and change the list", () => {
   it("the owner's session: nobody is picked by default, a pick is stored and audited, an unknown name changes nothing", async () => {
-    expect(await (await readList(as.owner)).json()).toEqual({ users: [{ username: "alice", allowed: false }, { username: "bob", allowed: false }] });
+    expect(await (await readList(as.owner)).json()).toEqual({ users: [{ username: "alice", createdAt: CREATED, allowed: false }, { username: "bob", createdAt: CREATED, allowed: false }] });
 
     const picked = await pick(as.owner, "alice", true);
     expect(picked.status).toBe(200);
-    expect(await picked.json()).toEqual({ users: [{ username: "alice", allowed: true }, { username: "bob", allowed: false }] });
+    expect(await picked.json()).toEqual({ users: [{ username: "alice", createdAt: CREATED, allowed: true }, { username: "bob", createdAt: CREATED, allowed: false }] });
     const audit = fs.readFileSync(data("audit-log.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as unknown);
     expect(audit).toEqual([expect.objectContaining({ event: "decision_answerers", target: "alice", detail: { on: true } })]);
 
     expect((await pick(as.owner, "carol", true)).status).toBe(404);
-    expect((await list.POST(req("settings/decision-answerers", as.owner, { username: "bob", allowed: "yes" }))).status).toBe(400);
+    expect((await list.POST(req("settings/decision-answerers", as.owner, { username: "bob", createdAt: CREATED, allowed: "yes" }))).status).toBe(400);
     expect((await pick(as.owner, "bob", true, { Origin: "https://elsewhere.example" })).status).toBe(403);
-    expect(await (await readList(as.owner)).json()).toEqual({ users: [{ username: "alice", allowed: true }, { username: "bob", allowed: false }] });
+    expect(await (await readList(as.owner)).json()).toEqual({ users: [{ username: "alice", createdAt: CREATED, allowed: true }, { username: "bob", createdAt: CREATED, allowed: false }] });
   });
 
   it("nobody else: a picked user, another user, the assistant's bearer, a run's token and no session are 403", async () => {
@@ -119,6 +120,13 @@ describe("who may read and change the list", () => {
       }
     }
     expect(config().clawbox_users).toEqual(before);
+  });
+
+  it("a page left open: a write for an account removed since is 404, and the new account of that name stays unpicked", async () => {
+    configure({ clawbox_users: [{ username: "alice", createdAt: "2026-12-02T10:00:00.000Z", sv: SV.alice }] });
+    expect((await pick(as.owner, "alice", true)).status).toBe(404);
+    expect((await list.POST(req("settings/decision-answerers", as.owner, { username: "alice", allowed: true }))).status).toBe(400);
+    expect((await read(as.alice)).canAnswer).toBe(false);
   });
 
   it("lists nobody on an organisation box, whose users have no Coding Agent", async () => {
@@ -186,7 +194,7 @@ describe("what a pick opens in the decision inbox", () => {
 
   it("a list that cannot be read is nobody: a mark that is not the box's own, or a file that does not parse", async () => {
     const entry = openDeliverable();
-    configure({ clawbox_users: [{ username: "alice", createdAt: "2026-12-01T10:00:00.000Z", sv: SV.alice, answersDecisions: "yes" }] });
+    configure({ clawbox_users: [{ username: "alice", createdAt: CREATED, sv: SV.alice, answersDecisions: "yes" }] });
     expect((await answer(as.alice, { id: entry.id, choice: "tryAgain" })).status).toBe(403);
 
     const whole = fs.readFileSync(data("config.json"), "utf8");

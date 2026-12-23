@@ -19,9 +19,10 @@ import type { ClawboxUserRecord } from "@/lib/session-identity";
  * ClawBox's own pages as well. Never a picked user, another user, the agent's
  * MCP bearer or a coding run's token: nobody lets themselves in.
  *
- * GET → `{ users: [{ username, allowed }] }`. Empty on an organisation box,
+ * GET → `{ users: [{ username, createdAt, allowed }] }`. Empty on an organisation box,
  * where nobody but the owner has the Coding Agent (src/lib/org-mode.ts).
- * POST `{ username, allowed: true|false }` answers the same body.
+ * POST `{ username, createdAt, allowed: true|false }` answers the same body;
+ * `createdAt` as the list gave it: an account made since under that name is 404.
  */
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -31,7 +32,7 @@ function refuse(status: number, code: string, error: string): NextResponse {
 }
 
 const body = (users: ClawboxUserRecord[]) => ({
-  users: users.map((u) => ({ username: u.username, allowed: u.answersDecisions === true })),
+  users: users.map((u) => ({ username: u.username, createdAt: u.createdAt, allowed: u.answersDecisions === true })),
 });
 
 export async function GET(req: Request) {
@@ -49,14 +50,14 @@ export async function POST(req: Request) {
     return refuse(403, "cross_origin", "Who may answer decisions can only be changed from this ClawBox's own pages.");
   }
 
-  const parsed = (await req.json().catch(() => null)) as { username?: unknown; allowed?: unknown } | null;
-  if (typeof parsed?.username !== "string" || typeof parsed.allowed !== "boolean") {
-    return refuse(400, "bad_body", "Name a user, and allowed: true or false.");
+  const parsed = (await req.json().catch(() => null)) as { username?: unknown; createdAt?: unknown; allowed?: unknown } | null;
+  if (typeof parsed?.username !== "string" || typeof parsed.createdAt !== "string" || typeof parsed.allowed !== "boolean") {
+    return refuse(400, "bad_body", "Name a user and their createdAt, and allowed: true or false.");
   }
 
   let users: ClawboxUserRecord[] | null;
   try {
-    users = await setMayAnswerDecisions(parsed.username, parsed.allowed);
+    users = await setMayAnswerDecisions(parsed.username, parsed.createdAt, parsed.allowed);
   } catch (err) {
     console.error("[decision-answerers] the change could not be saved:", readFailureKind(err));
     return refuse(500, "store_write_failed", "The change could not be saved — the ClawBox settings file could not be written. Nothing was changed.");

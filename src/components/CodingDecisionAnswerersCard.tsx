@@ -10,6 +10,8 @@ const ROUTE = "/setup-api/settings/decision-answerers";
 
 interface Answerer {
   username: string;
+  /** Which account of that name: sent back with a change. */
+  createdAt: string;
   allowed: boolean;
 }
 
@@ -18,7 +20,7 @@ async function readList(res: Response): Promise<Answerer[] | null> {
   if (!res.ok) return null;
   const users = ((await res.json().catch(() => null)) as { users?: unknown } | null)?.users;
   return Array.isArray(users)
-    ? users.filter((u): u is Answerer => typeof u?.username === "string" && typeof u.allowed === "boolean")
+    ? users.filter((u): u is Answerer => typeof u?.username === "string" && typeof u.createdAt === "string" && typeof u.allowed === "boolean")
     : null;
 }
 
@@ -39,13 +41,13 @@ export default function CodingDecisionAnswerersCard() {
     return () => { live = false; };
   }, []);
 
-  const save = async (username: string, allowed: boolean) => {
+  const save = async ({ username, createdAt }: Answerer, allowed: boolean) => {
     setBusy(username);
     setFailed(false);
     const list = await fetch(ROUTE, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, allowed }),
+      body: JSON.stringify({ username, createdAt, allowed }),
     }).then(readList).catch(() => null);
     setBusy(null);
     if (list) setUsers(list);
@@ -57,16 +59,16 @@ export default function CodingDecisionAnswerersCard() {
     <div className={CARD} data-testid="coding-decision-answerers">
       <span className="text-xs font-medium text-[var(--text-secondary)]">{t("codingAgent.decisionAnswerers.title")}</span>
       <p className="mt-1.5 text-[11px] text-[var(--text-muted)] leading-relaxed">{t("codingAgent.decisionAnswerers.hint")}</p>
-      {users.map(({ username, allowed }) => (
-        <div key={username} className="flex items-center justify-between gap-4 mt-3">
-          <span className="min-w-0 truncate text-xs text-[var(--text-primary)]">{username}</span>
+      {users.map((user) => (
+        <div key={user.username} className="flex items-center justify-between gap-4 mt-3">
+          <span className="min-w-0 truncate text-xs text-[var(--text-primary)]">{user.username}</span>
           <Switch
-            checked={allowed}
-            busy={busy === username}
+            checked={user.allowed}
+            busy={busy === user.username}
             disabled={busy !== null}
-            label={username}
-            testId={`coding-decision-answerer-${username}`}
-            onChange={(next) => void save(username, next)}
+            label={user.username}
+            testId={`coding-decision-answerer-${user.username}`}
+            onChange={(next) => void save(user, next)}
           />
         </div>
       ))}

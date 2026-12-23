@@ -7,6 +7,7 @@ import CodingDecisionAnswerersCard from "@/components/CodingDecisionAnswerersCar
 
 vi.mock("@/lib/i18n", () => ({ useT: () => ({ locale: "en", t: (key: string) => translations.en[key] ?? key }) }));
 
+const CREATED = "2026-12-01T10:00:00.000Z";
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const sw = (name: string) => screen.getByTestId(`coding-decision-answerer-${name}`);
 
@@ -17,9 +18,9 @@ describe("CodingDecisionAnswerersCard", () => {
     const posts: unknown[] = [];
     let status = 200;
     vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method !== "POST") return json({ users: [{ username: "alice", allowed: false }, { username: "bob", allowed: false }] });
+      if (init?.method !== "POST") return json({ users: [{ username: "alice", createdAt: CREATED, allowed: false }, { username: "bob", createdAt: CREATED, allowed: false }] });
       posts.push(JSON.parse(String(init.body)));
-      return json(status === 200 ? { users: [{ username: "alice", allowed: true }, { username: "bob", allowed: false }] } : { code: "store_write_failed" }, status);
+      return json(status === 200 ? { users: [{ username: "alice", createdAt: CREATED, allowed: true }, { username: "bob", createdAt: CREATED, allowed: false }] } : { code: "store_write_failed" }, status);
     }));
     render(<CodingDecisionAnswerersCard />);
     expect(await screen.findByTestId("coding-decision-answerers")).toHaveTextContent(/includes merging code/);
@@ -27,7 +28,7 @@ describe("CodingDecisionAnswerersCard", () => {
     fireEvent.click(sw("alice"));
     await waitFor(() => expect(sw("alice")).toHaveAttribute("aria-checked", "true"));
     expect(sw("bob")).toHaveAttribute("aria-checked", "false");
-    expect(posts).toEqual([{ username: "alice", allowed: true }]);
+    expect(posts).toEqual([{ username: "alice", createdAt: CREATED, allowed: true }]);
 
     status = 500;
     fireEvent.click(sw("alice"));

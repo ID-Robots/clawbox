@@ -270,14 +270,18 @@ export async function mayAnswerDecisions(username: string): Promise<boolean> {
   }
 }
 
-/** Pick a user to answer decisions, or take them off. The users now, or null for a name the registry does not hold. */
-export async function setMayAnswerDecisions(username: string, allowed: boolean): Promise<ClawboxUserRecord[] | null> {
+/**
+ * Pick a user to answer decisions, or take them off. `createdAt` is the account
+ * the owner saw: one made since under the same name is not it. The users now,
+ * or null when the registry does not hold that account.
+ */
+export async function setMayAnswerDecisions(username: string, createdAt: string, allowed: boolean): Promise<ClawboxUserRecord[] | null> {
   return withUsersLock(async () => {
     // Unreadable is not "no users": written over, it would erase them.
     const { value, known } = await getKnown(USERS_CONFIG_KEY);
     if (!known) throw new Error("the user registry could not be read");
     const users = parseUserRegistry(value, getSystemUsername());
-    if (!users.some((u) => u.username === username)) return null;
+    if (!users.some((u) => u.username === username && u.createdAt === createdAt)) return null;
     const next = users.map((u): ClawboxUserRecord => (u.username === username
       ? { username: u.username, createdAt: u.createdAt, sv: u.sv, ...(allowed ? { answersDecisions: true } : {}) }
       : u));
