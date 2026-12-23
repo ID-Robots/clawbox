@@ -2439,6 +2439,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // for that conversation.
     const shown = activeTabKeyRef.current
     const shownGone = shown !== null && gone.includes(shown)
+    if (shownGone) pendingSendsRef.current = []
     const follow = pickFollowTarget(shownGone ? mainSessionKeyRef.current : sessionKeyRef.current)
     if (follow !== null) void switchSessionRef.current(follow, { auto: true })
     else if (shownGone) void switchSessionRef.current(mainSessionKeyRef.current, { auto: true })
@@ -2619,6 +2620,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // Sends queued while the WS handshake hasn't completed yet. Drained by
   // a useEffect when status flips to 'connected' so the user can type and
   // hit Enter before the gateway is ready without seeing a hard error.
+  // All of them are the tab on screen's: no other can be opened while the
+  // gateway is away. A tab that goes takes its own with it, or they would be
+  // sent into the conversation shown next.
   const pendingSendsRef = useRef<Array<{
     text: string
     attachments: ChatAttachment[]
@@ -4865,6 +4869,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // owner's conversation back on disk and the picture billed against a
     // conversation that no longer exists.
     drawingRef.current.get(key)?.abort()
+    if (key === activeTabKeyRef.current) pendingSendsRef.current = []
     // Likewise a send of THIS tab still waiting for a starting gateway: it
     // must not reach the conversation this close is about to delete.
     startingWaitsRef.current.get(key)?.abort()
