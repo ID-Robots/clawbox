@@ -143,7 +143,7 @@ function Tile({ id, look }: { id: string; look: Look }) {
   const [nx, ny] = NUDGE[id] ?? [0, 0];
   const light: Hue = LIGHTS[id] ?? HUES[id];
   return (
-    <span className="desk-app desk-app-now" data-app={id} data-art={own ? "" : undefined} aria-hidden="true" style={{ "--h2": light[1], "--h3": light[2], "--h4": HUES[id][3], "--h5": HUES[id][4], "--l4": light[3] } as React.CSSProperties}>
+    <span className="desk-app desk-app-now" data-app={id} data-art={own ? "" : undefined} aria-hidden="true" style={{ "--h2": light[1], "--h3": light[2], "--h4": PALE.has(id) ? "#1d3a66" : HUES[id][3], "--h5": HUES[id][4], "--l4": light[3] } as React.CSSProperties}>
       <svg viewBox="0 0 56 56" focusable="false">
         <defs>{defs}{!own && <linearGradient id={`${g}i`} gradientUnits="userSpaceOnUse" x1={-3} y1={-9} x2={3} y2={look === "noir" ? 12 : 9}>{stops(ink(look, id))}</linearGradient>}</defs>
         {coats}
