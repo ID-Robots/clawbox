@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import { localAiFirst, type CloudProvidersView } from "@/lib/cloud-providers";
 import { notifyProvidersChanged } from "@/lib/ui-events";
 import { CloudRecommendContext } from "@/components/cloud-recommend-context";

@@ -1,6 +1,6 @@
 "use client";
 
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import type { ProviderConnectionState, ProviderCredentialLane } from "@/lib/provider-status";
 
 /**

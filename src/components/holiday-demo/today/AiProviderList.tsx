@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import AIProviderIcon from "@/components/AIProviderIcon";
 import AnthropicAccountsCard from "@/components/AnthropicAccountsCard";
 import ClawboxAiUsageCard from "@/components/ClawboxAiUsageCard";

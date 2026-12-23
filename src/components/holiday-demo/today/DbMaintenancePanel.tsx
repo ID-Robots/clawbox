@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { formatBytes } from "@/lib/format-bytes";
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 
 // Settings → System → Agent databases: OpenClaw's per-agent SQLite databases,
 // how big they are, which ones the next maintenance run would compact, how the

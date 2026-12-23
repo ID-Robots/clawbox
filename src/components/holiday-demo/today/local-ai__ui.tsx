@@ -1,6 +1,6 @@
 "use client";
 
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import { formatBytes } from "@/lib/format-bytes";
 import { progressPercent, type InstallOutcome, type InstallProgress } from "@/lib/install-stream";
 

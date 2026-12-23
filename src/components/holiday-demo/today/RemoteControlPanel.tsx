@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import StatusMessage from "@/components/StatusMessage";
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import { copyToClipboard } from "@/lib/clipboard";
 
 interface TunnelInfo {

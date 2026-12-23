@@ -13,7 +13,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import StatusMessage from "@/components/StatusMessage";
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import OpenClawSharingCard from "./OpenClawSharingCard";
 import OrgModeCard from "@/components/OrgModeCard";
 import StaffMcpCard from "@/components/StaffMcpCard";

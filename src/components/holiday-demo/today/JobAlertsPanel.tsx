@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 
 // The scheduled-job alerts' card in Settings → Harness (src/lib/job-alerts.ts,
 // docs/design/scheduled-job-alerts.md): the owner's switch — ON by default —,

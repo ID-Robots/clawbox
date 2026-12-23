@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import type { BuildIdentity, DriftCode } from "@/lib/build-identity";
 
 /** Every value this file renders is a string; anything else must not reach React. */

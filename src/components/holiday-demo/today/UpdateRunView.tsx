@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { useTr } from "@/lib/i18n-floor";
+import { useTr } from "./words";
 import {
   describeUpdateFailure,
   shownStepStatus,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import { PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
 
 interface ClawboxAiPitchCardProps {

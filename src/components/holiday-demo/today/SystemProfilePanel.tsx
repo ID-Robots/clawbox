@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import StatusMessage from "@/components/StatusMessage";
 import HelpTip from "@/components/HelpTip";
 import { useRealClawBoxOnly } from "@/components/RealClawBoxOnlyDialog";

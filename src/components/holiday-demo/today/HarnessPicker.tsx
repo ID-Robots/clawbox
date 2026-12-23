@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import { useModalDialog } from "@/hooks/useModalDialog";
 import { PORTAL_DASHBOARD_URL, PORTAL_SUBSCRIBE_URL } from "@/lib/max-subscription";
 import { shellScanEn } from "@/lib/edition-translations/en-shell-scan";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import { formatTokens, formatUsd, type AgentSpend, type SpendReport, type SpendRow, type SpendRuntime, type SpendTotals } from "@/lib/agent-spend";
 import { CAP_FIELDS, NO_CAPS, formatCapAmount, type AgentCaps, type CapCheck, type CapField } from "@/lib/agent-spend-caps";
 

@@ -17,7 +17,7 @@
  * and where it does not there is simply no slider.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import { MONITORS_CHANGED_EVENT, identifyMonitors, type MonitorStatusLike } from "@/lib/desktop-screens";
 import { useDeskScreens } from "@/lib/use-desk-screens";
 import { MONITOR_SCALES, logicalSize, type MonitorMode, type MonitorSetting, type MonitorTransform } from "@/lib/monitors-layout";

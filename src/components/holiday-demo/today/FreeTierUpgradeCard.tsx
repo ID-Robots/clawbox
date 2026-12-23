@@ -1,5 +1,5 @@
 import { PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 
 interface FreeTierUpgradeCardProps {
   /** Feature being gated, used in the headline ("X needs a paid plan"). */

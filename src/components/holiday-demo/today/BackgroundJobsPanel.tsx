@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 
 // The route's shape, DECLARED HERE rather than imported from
 // `@/lib/background-jobs`. That module reads the config and therefore drags

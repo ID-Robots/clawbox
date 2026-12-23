@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 
 // The route's shape, declared here rather than imported, like PathGuardPanel:
 // a client component stays a fetch away from the server graph behind it.

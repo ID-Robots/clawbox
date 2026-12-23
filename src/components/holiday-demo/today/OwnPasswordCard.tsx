@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import { USER_PASSWORD_MAX, USER_PASSWORD_MIN } from "@/lib/username-rules";
 
 // Settings → Account for a signed-in ClawBox user who is not the owner: their

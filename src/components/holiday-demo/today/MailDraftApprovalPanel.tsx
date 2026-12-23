@@ -10,7 +10,7 @@
 // that there is one.
 
 import { useCallback, useEffect, useState } from "react";
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 
 const ROUTE = "/setup-api/email/draft-approval";
 

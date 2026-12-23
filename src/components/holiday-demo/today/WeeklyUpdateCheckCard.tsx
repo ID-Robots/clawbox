@@ -11,8 +11,8 @@
  */
 
 import { useCallback, useEffect, useId, useState } from "react";
-import { useT } from "@/lib/i18n";
-import { useTr } from "@/lib/i18n-floor";
+import { useT } from "./words";
+import { useTr } from "./words";
 import { CARD } from "./UpdateRunView";
 
 /** GET/POST /setup-api/update/weekly-check (the route keeps its own copy of this shape). */

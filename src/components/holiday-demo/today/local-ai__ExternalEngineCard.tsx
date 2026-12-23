@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import { notifyProvidersChanged } from "@/lib/ui-events";
 import { EXTERNAL_ENGINE_DEFAULTS, externalEngineOrigin } from "@/lib/external-engine-shared";
 import { BUTTON, CARD, CardHeading, FOCUS_RING, PRIMARY_BUTTON } from "./local-ai__ui";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import { BUTTON, CARD, CardHeading } from "./local-ai__ui";
 
 /**

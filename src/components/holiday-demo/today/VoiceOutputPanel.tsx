@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import { CLAWAI_PLAN_CHANGED_EVENT, VOICE_SETTINGS_CHANGED_EVENT } from "@/lib/ui-events";
 import { refreshClawboxPlanNow } from "@/lib/use-clawbox-login";
 import SpokenReplyPlayer from "@/components/SpokenReplyPlayer";

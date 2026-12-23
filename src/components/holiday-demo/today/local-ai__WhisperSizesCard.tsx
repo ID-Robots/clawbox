@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatBytes } from "@/lib/format-bytes";
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import { findRunningBackgroundTask } from "@/lib/background-task-client";
 import { WHISPER_SIZE_DOWNLOAD_KIND } from "@/lib/background-task-kinds";
 import { BackgroundTaskInline } from "@/components/BackgroundTaskProgress";

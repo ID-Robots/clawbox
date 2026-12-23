@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { useModalDialog } from "@/hooks/useModalDialog";
-import { useT } from "@/lib/i18n";
-import { useTr } from "@/lib/i18n-floor";
+import { useT } from "./words";
+import { useTr } from "./words";
 import { useBuildIdentity } from "./BuildIdentityPanel";
 import {
   AgentVersions,

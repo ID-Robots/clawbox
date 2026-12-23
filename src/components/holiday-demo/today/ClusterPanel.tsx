@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT } from "@/lib/i18n";
-import { useTr } from "@/lib/i18n-floor";
+import { useT } from "./words";
+import { useTr } from "./words";
 import { formatBytes } from "@/lib/format-bytes";
 import {
   unreachableSparks,

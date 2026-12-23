@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import StatusMessage from "@/components/StatusMessage";
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 import { copyToClipboard } from "@/lib/clipboard";
 import { LINKED_BOXES_CHANGED_EVENT, LINKED_BOXES_URL } from "@/lib/box-switcher";
 import {

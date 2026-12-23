@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 
 // The route's shape, declared here rather than imported: the server module
 // behind it reads config files and spawns processes, and a client component

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { ConfirmDialog } from "@/components/clawkeep-ui";
-import { useT } from "@/lib/i18n";
+import { useT } from "./words";
 
 // The route's shape, declared here rather than imported: the server module
 // behind it spawns gog and writes token files, and a client component must not
