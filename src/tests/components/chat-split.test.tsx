@@ -59,6 +59,8 @@ let starting = false;
 let unanswered = false;
 /** What the gateway says of a session's running turn (`sessionInfo.hasActiveRun`); unsaid otherwise. */
 let running: Record<string, boolean> = {};
+/** The gateway does not answer a read of the conversation, or refuses it. */
+let reads: "held" | "refused" | null = null;
 /** The box's answer to an upload, held back until a test gives it. */
 let upload: Promise<unknown> | null = null;
 /** The gateway answers no new socket. */
@@ -91,6 +93,11 @@ class FakeGatewayWs {
         this.respond(id, { snapshot: { sessionDefaults: { mainSessionKey: MAIN } } });
         return;
       case "chat.history":
+        if (reads === "held") return;
+        if (reads === "refused") {
+          setTimeout(() => this.emit({ type: "res", id, ok: false, error: { code: "INVALID_REQUEST", message: "cannot read it" } }), 0);
+          return;
+        }
         this.respond(id, { messages: histories[String(params.sessionKey)] ?? [], ...(String(params.sessionKey) in running ? { sessionInfo: { hasActiveRun: running[String(params.sessionKey)] } } : {}) });
         return;
       case "chat.send":
@@ -184,6 +191,7 @@ describe("two chats in the docked panel", () => {
     starting = false;
     unanswered = false;
     running = {};
+    reads = null;
     upload = null;
     down = false;
     window.localStorage.clear();
@@ -284,6 +292,21 @@ describe("two chats in the docked panel", () => {
       // The next Escape is the chat's own again.
       act(() => { fireEvent.keyDown(window, { key: "Escape" }); });
       expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("a tab let go over itself after Escape is not opened by it, and the next click on it is", async () => {
+      mount();
+      await screen.findByText(MAIN_TEXT);
+      dragTab(LISBON, [[900, 60], [1000, 500]], false);
+      await screen.findByTestId("chat-tab-drag");
+      act(() => { fireEvent.keyDown(window, { key: "Escape" }); });
+      await settle();
+      pointer("pointerup", tabEl(LISBON), 900, 30);
+      fireEvent.click(tabEl(LISBON));
+      await settle();
+      expect(screen.queryByText(LISBON_TEXT)).toBeNull();
+      fireEvent.click(tabEl(LISBON));
+      await screen.findByText(LISBON_TEXT);
     });
 
     it("another finger neither moves the drag nor ends it", async () => {
@@ -889,6 +912,93 @@ describe("two chats in the docked panel", () => {
         });
         await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(2));
         expect(params(sentTo("chat.send", LISBON)[1]).message).toBe("and then");
+      });
+
+      it.each(["held", "refused"] as const)("a second message waits for the answer when the chat comes back mid-answer and its read is %s", async (how) => {
+        running = { [LISBON]: false };
+        putSplit(LISBON, "below");
+        mount();
+        await screen.findByText(LISBON_TEXT);
+        await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+        fireEvent.change(composer(paneRoot()!), { target: { value: "first question" } });
+        fireEvent.keyDown(composer(paneRoot()!), { key: "Enter" });
+        await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(1));
+        await settle();
+        const runId = params(sentTo("chat.send", LISBON)[0]).idempotencyKey;
+        const follow = async () => {
+          const box = paneRoot()!.querySelector("textarea")!;
+          await waitFor(() => expect(box.disabled).toBe(false));
+          fireEvent.change(box, { target: { value: "and then" } });
+          fireEvent.keyDown(box, { key: "Enter" });
+          await waitFor(() => expect(within(paneRoot()!).getByTestId("chat-queued-send")).toBeTruthy());
+        };
+        // Queued before the chat is put away, or typed once it is back.
+        if (how === "refused") await follow();
+
+        resizeTo(520);
+        await waitFor(() => expect(popups()).toHaveLength(1));
+        running = { [LISBON]: true };
+        reads = how;
+        const before = sentTo("chat.history", LISBON).length;
+        resizeTo(height);
+        await waitFor(() => expect(popups()).toHaveLength(2));
+        await waitFor(() => expect(sentTo("chat.history", LISBON).length).toBeGreaterThan(before));
+        await settle();
+        if (how === "held") await follow();
+        await settle();
+        expect(sentTo("chat.send", LISBON)).toHaveLength(1);
+
+        if (how === "held") {
+          // The line drops; the next read answers.
+          reads = null;
+          await act(async () => { sockets[sockets.length - 1].onclose?.(); });
+          await waitFor(() => expect(within(paneRoot()!).getByTestId("chat-stop")).toBeTruthy(), { timeout: 5000 });
+        }
+        await act(async () => {
+          for (const ws of sockets) ws.emit({ type: "event", event: "chat", payload: { sessionKey: LISBON, runId, state: "final", message: assistantMessage("first answer", 900) } });
+        });
+        await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(2));
+        expect(params(sentTo("chat.send", LISBON)[1]).message).toBe("and then");
+      });
+
+      it("a staged picture put away with its chat is let go when the tab is deleted on another device", async () => {
+        const revoked: string[] = [];
+        upload = Promise.resolve();
+        vi.stubGlobal("URL", class extends URL {
+          static createObjectURL = () => "blob:lisbon";
+          static revokeObjectURL = (url: string) => { revoked.push(url); };
+        });
+        putSplit(LISBON, "below");
+        mount();
+        await screen.findByText(LISBON_TEXT);
+        await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+        fireEvent.change(paneRoot()!.querySelector('input[type="file"]')!, { target: { files: [new File(["x"], "lisbon.png", { type: "image/png" })] } });
+        await waitFor(() => expect(within(paneRoot()!).queryByTestId("chat-attachments")?.querySelector("img")).toBeTruthy());
+        resizeTo(520);
+        await waitFor(() => expect(popups()).toHaveLength(1));
+        expect(revoked).toEqual([]);
+        tabsAnswer = { tabs: [{ key: SINTRA, label: "Sintra day", createdAt: 2, autoLabel: false }] };
+        act(() => { window.dispatchEvent(new Event("focus")); });
+        await waitFor(() => expect(revoked).toEqual(["blob:lisbon"]));
+      });
+
+      it("a shelf made taller by the screen's safe area counts against the room", async () => {
+        const shelf = document.body.appendChild(document.createElement("div"));
+        shelf.setAttribute("data-mascot-ground", "");
+        shelf.getBoundingClientRect = () => ({ height: 76 }) as DOMRect;
+        try {
+          putSplit(LISBON, "below");
+          // Room for two over a 56 px shelf, not over this one.
+          resizeTo(2 * 250 + 8 + 12 + 56 + 10);
+          mount();
+          await screen.findByText(MAIN_TEXT);
+          await settle();
+          expect(popups()).toHaveLength(1);
+          resizeTo(2 * 250 + 8 + 12 + 76 + 10);
+          await waitFor(() => expect(popups()).toHaveLength(2));
+        } finally {
+          shelf.remove();
+        }
       });
 
       it("its tab is an ordinary one meanwhile: choosing it opens it here and ends the split", async () => {
