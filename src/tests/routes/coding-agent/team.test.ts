@@ -191,6 +191,7 @@ describe("POST", () => {
     await POST(req("team", { goal: "Build it", directory: "site" }));
     expect(team.startTeam).toHaveBeenLastCalledWith({ goal: "Build it", projectId: null, directory: "site", source: "agent" });
     hasPersonSession.mockResolvedValueOnce(true);
+    hasOwnerSession.mockResolvedValueOnce(true);
     findChatOrigin.mockClear();
     await POST(req("team", { goal: "Build it", directory: "site" }));
     expect(findChatOrigin).not.toHaveBeenCalled();
@@ -226,6 +227,7 @@ describe("POST", () => {
 
   it("records the owner's cookie as the source", async () => {
     hasPersonSession.mockResolvedValueOnce(true);
+    hasOwnerSession.mockResolvedValueOnce(true);
     await POST(req("team", { goal: "Build it", projectId: "site" }));
     expect(team.startTeam).toHaveBeenCalledWith({ goal: "Build it", projectId: "site", directory: null, source: "owner" });
   });
@@ -415,9 +417,24 @@ describe("POST machines", () => {
     expect(team.startTeam).not.toHaveBeenCalled();
     expect((await POST(req("team", { goal: "Build it on build-pc", directory: "site" }, run))).status).toBe(202);
     expect(team.startTeam).toHaveBeenCalledWith({ goal: "Build it on build-pc", projectId: null, directory: "site", source: "agent", ownerPlacement: true });
-    // A person's own session stays a person's, whatever header came with it.
+    // The owner's own session stays the owner's, whatever header came with it.
     hasPersonSession.mockResolvedValue(true);
+    hasOwnerSession.mockResolvedValue(true);
     expect((await POST(req("team", { goal: "Build it", directory: "site", machines: "auto" }, run))).status).toBe(202);
+  });
+
+  it("refuses any placement from a signed-in user who is not the owner, with a run's bearer or without, and starts their team on the owner's placement alone", async () => {
+    hasPersonSession.mockResolvedValue(true);
+    for (const extra of [{ authorization: RUN_BEARER }, undefined]) {
+      team.startTeam.mockClear();
+      const res = await POST(req("team", { goal: "Build it", directory: "site", machines: "worker=build-pc" }, extra));
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ kind: "owner_only", code: "machines" });
+      expect(team.startTeam).not.toHaveBeenCalled();
+      expect((await POST(req("team", { goal: "Build it on build-pc", directory: "site" }, extra))).status).toBe(202);
+      expect(team.startTeam).toHaveBeenCalledWith({ goal: "Build it on build-pc", projectId: null, directory: "site", source: "owner", ownerPlacement: true });
+    }
+    expect(listMachines).not.toHaveBeenCalled();
   });
 });
 

@@ -780,6 +780,23 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(ops("StopInstances")).toEqual([]);
   });
 
+  it("stops no instance under a live run when only the sweep's first read of the holds file fails", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    const id = aws.state.instances[0].InstanceId;
+    await restart();
+    runs.machines.add(MACHINE.id);
+    const read = fs.readFileSync;
+    let failed = 0;
+    vi.spyOn(fs, "readFileSync").mockImplementation(((file: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+      if (String(file).endsWith("coding-machines-holds.json") && !failed++) throw Object.assign(new Error("EIO"), { code: "EIO" });
+      return (read as (...a: unknown[]) => unknown)(file, ...rest);
+    }) as typeof fs.readFileSync);
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    expect(failed).toBeGreaterThan(1);
+    expect(stateOf(id)).toBe("running");
+    expect(ops("StopInstances")).toEqual([]);
+  });
+
   it("frees a machine whose holds file stays unreadable once it has no instance left, and brings no ended hold back when the file can be read again", async () => {
     const holder = "coding-team:team-abcdefgh-t1-1";
     await ec2.ec2Acquire(MACHINE, holder);

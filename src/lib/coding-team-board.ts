@@ -608,7 +608,7 @@ export interface TeamBoard {
    * decides, as on every board from before machines.
    */
   placement?: Partial<RolePlacement>;
-  /** Asked for by a coding run: only the owner's placement decides, a planner's pin does not — that run wrote the goal the planner reads. */
+  /** Asked for by a coding run, or a signed-in user who is not the owner: only the owner's placement decides, a planner's pin does not — whoever asked wrote the goal the planner reads. */
   ownerPlacement?: true;
   /**
    * The files the team was GIVEN (TASK-3483): absolute paths as the caller

@@ -319,7 +319,7 @@ export interface StartTeamInput {
    * over the owner's placement. Absent: the owner's setting.
    */
   machines?: unknown;
-  /** A coding run asked for this team: the owner's placement alone decides (TeamBoard.ownerPlacement). */
+  /** A coding run, or a user who is not the owner, asked for this team: the owner's placement alone decides (TeamBoard.ownerPlacement). */
   ownerPlacement?: boolean;
   /**
    * The assistant's word that the user asked, in a message after the owner
@@ -608,7 +608,7 @@ const ON_THE_BOX: TeamPlacement = { machine: null, note: null, release: () => {}
 
 /**
  * Where a worker or reviewer of `task` runs (src/lib/coding-machines-placement.ts):
- * the task's pin (none on a team a coding run asked for), else the team's
+ * the task's pin (none on a team of `ownerPlacement`), else the team's
  * override, else the owner's setting. When Remote machines are off, or that is
  * the box — every team while no machine is set — nothing else is read and the start is the one it always was. Never
  * waits, never throws: what could not be read is the box.

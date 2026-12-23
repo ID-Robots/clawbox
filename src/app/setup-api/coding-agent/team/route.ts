@@ -69,8 +69,9 @@ export const dynamic = "force-dynamic";
  *                                 "machines"`; any value while the owner's
  *                                 Remote machines switch is off is 409
  *                                 `machines_off`; any value on a coding
- *                                 run's own bearer is 403 `owner_only`, and
- *                                 the team it starts goes by the owner's
+ *                                 run's own bearer, or from a signed-in user
+ *                                 who is not the owner, is 403 `owner_only`,
+ *                                 and the team they start goes by the owner's
  *                                 placement alone
  *
  * Session-gated like the runs. POST is admitted to the owner's cookie AND
@@ -126,11 +127,13 @@ export async function POST(request: Request) {
   if (body.effort !== undefined && body.effort !== null && !isOfferedEffort(body.effort)) {
     return NextResponse.json({ error: effortRefusal(body.effort), kind: "invalid", code: "effort" }, { status: 400 });
   }
-  // Which host gets the team's code and credentials, or what EC2 spends, is no
-  // coding run's own to choose (the settings route's rule for rolePlacement).
-  const byRun = isMcpRunBearer(request.headers.get("authorization")) && !(await hasPersonSession(request));
-  if (byRun && body.machines !== undefined && body.machines !== null && body.machines !== "") {
-    return NextResponse.json({ error: "Where a coding team's workers and reviewers run is the owner's or the assistant's to choose, never a coding run's. Start the team without `machines`: the owner's placement applies.", kind: "owner_only", code: "machines" }, { status: 403 });
+  // Which host gets the team's code and credentials, or what EC2 spends, is the
+  // owner's or the assistant's to choose (the settings route's rule for
+  // rolePlacement): no coding run's own, and no other user's, whatever bearer came with the cookie.
+  const person = await hasPersonSession(request);
+  const mayPlace = (await hasOwnerSession(request)) || !(person || isMcpRunBearer(request.headers.get("authorization")));
+  if (!mayPlace && body.machines !== undefined && body.machines !== null && body.machines !== "") {
+    return NextResponse.json({ error: "Where a coding team's workers and reviewers run is the owner's or the assistant's to choose, never a coding run's or another user's. Start the team without `machines`: the owner's placement applies.", kind: "owner_only", code: "machines" }, { status: 403 });
   }
   // Refused here, as the effort is; the store is read only when the value names a machine.
   let machines = parseMachinesOverride(body.machines);
@@ -148,7 +151,7 @@ export async function POST(request: Request) {
   const goal = typeof body.goal === "string" ? body.goal : "";
   const projectId = typeof body.projectId === "string" ? body.projectId : null;
   const directory = typeof body.directory === "string" ? body.directory : null;
-  const source = (await hasPersonSession(request)) ? "owner" : "agent";
+  const source = person ? "owner" : "agent";
   // Which of the owner's chats the assistant is answering while it asks — as
   // the run route does, asked now while that turn runs: only that chat draws
   // the team's card (TASK-3059). Never for the owner's own click.
@@ -164,7 +167,7 @@ export async function POST(request: Request) {
       ...(originSessionKey ? { originSessionKey } : {}),
       ...(body.effort !== undefined && body.effort !== null ? { effort: body.effort } : {}),
       ...(machines.value ? { machines: body.machines } : {}),
-      ...(byRun ? { ownerPlacement: true } : {}),
+      ...(mayPlace ? {} : { ownerPlacement: true }),
       ...(body.userAskedAgain === true ? { userAskedAgain: true } : {}),
       // The run route's `inputs`, passed through unvalidated for its reason:
       // each run of the team judges and copies every path on its own.

@@ -883,9 +883,9 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
   const entries = await readLedgerOrNull();
   const capped = (await cloudBudgetStatus(now)).level === "capped";
   const held = st.held.get(machine.id);
-  const hold = held ?? holds().get(machine.id);
-  // Read with `hold`: a holds file that can be read again further down does not make `hold` any newer.
+  // Asked BEFORE `hold` is read: a file that can be read again between the two is then a loaded hold, never neither.
   const holdUnknown = unknownHold(machine.id);
+  const hold = held ?? holds().get(machine.id);
   const left: Instance[] = [];
   const seen = new Set<string>();
   // The machines on the box as they are AFTER the list above: one added since
