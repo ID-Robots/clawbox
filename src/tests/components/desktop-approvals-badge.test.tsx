@@ -224,6 +224,24 @@ describe("the badge's beat", () => {
     expect(screen.getByTestId("counter").getAttribute("data-count")).toBe("0");
   });
 
+  it("keeps the last count of a source that could not be read, while the others count on", async () => {
+    const counted = async (next: typeof view, count: string) => {
+      view = next;
+      await act(async () => { notifyCodingDecisionChanged(); });
+      await waitFor(() => expect(screen.getByTestId("counter").getAttribute("data-count")).toBe(count));
+    };
+    view = { decisions: [OPEN_ENTRY], approvals: [EXEC, MAIL], approvalsFailed: [] };
+    render(<Counter />);
+    await waitFor(() => expect(screen.getByTestId("counter").getAttribute("data-count")).toBe("3"));
+    // The exec was answered, and the e-mail queue could not be read: its one still counts.
+    await counted({ decisions: [OPEN_ENTRY], approvals: [], approvalsFailed: ["email-send"] }, "2");
+    // Nothing else left: still not hidden.
+    await counted({ decisions: [], approvals: [], approvalsFailed: ["email-send"] }, "1");
+    expect(screen.getByTestId("desktop-approvals-badge")).toHaveTextContent("1");
+    // Read again: what it says counts.
+    await counted({ decisions: [], approvals: [], approvalsFailed: [] }, "0");
+  });
+
   it("keeps the last count when a read fails, and reads nothing while it is off", async () => {
     view = { decisions: [OPEN_ENTRY], approvals: [EXEC], approvalsFailed: [] };
     const { unmount } = render(<Counter />);

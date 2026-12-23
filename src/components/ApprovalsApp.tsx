@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
-import type { ApprovalRow, ApprovalSource, DecisionEntry } from "@/lib/coding-decision-state";
+import { APPROVAL_SOURCES, type ApprovalRow, type ApprovalSource, type DecisionEntry } from "@/lib/coding-decision-state";
 import { samePlainData } from "@/lib/same-plain-data";
 import { dispatchOpenApp, dispatchOpenCodingRun, dispatchOpenCodingTeam, notifyCodingDecisionChanged, onCodingDecisionChanged } from "@/lib/ui-events";
 import CodingDecisionInbox, { DECISIONS_ROUTE, readApprovalList, readApprovalSources, readDecisionList } from "./CodingDecisionInbox";
@@ -79,7 +79,8 @@ function useApprovalsBeat(read: () => Promise<void>, enabled: boolean): void {
 /**
  * How many things wait on the owner — the open entries and the approvals — for
  * the desktop's icon, on the app's own beat. 0 while `enabled` is false; a
- * read that fails keeps the last count rather than dropping it to nothing.
+ * read that fails keeps the last count rather than dropping it to nothing, and
+ * a source that could not be read keeps its own.
  */
 export function useApprovalsCount(enabled: boolean): number {
   const [count, setCount] = useState(0);
@@ -87,12 +88,18 @@ export function useApprovalsCount(enabled: boolean): number {
   // one that landed must not put its stale count back.
   const issued = useRef(0);
   const landed = useRef(0);
+  const bySource = useRef<Partial<Record<ApprovalSource, number>>>({});
   const read = useCallback(async () => {
     const mine = ++issued.current;
     const view = await readApprovalsView("open");
     if (!view || mine < landed.current) return;
     landed.current = mine;
-    setCount(view.decisions.filter((d) => d.status === "open").length + (view.approvals?.length ?? 0));
+    let waiting = view.decisions.filter((d) => d.status === "open").length;
+    for (const source of APPROVAL_SOURCES) {
+      if (!view.approvalsFailed.includes(source)) bySource.current[source] = (view.approvals ?? []).filter((row) => row.source === source).length;
+      waiting += bySource.current[source] ?? 0;
+    }
+    setCount(waiting);
   }, []);
   useApprovalsBeat(read, enabled);
   return enabled ? count : 0;
