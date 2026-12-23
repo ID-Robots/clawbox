@@ -1483,7 +1483,7 @@ async function mergeTeamPr(id: string, answerer: string): Promise<{ ok: boolean;
   // Read again: the `gh` calls above took their time.
   const now = live.get(id)?.board ?? loadBoard(id);
   if (now?.pr && now.pr.phase !== "merged") {
-    (live.get(id)?.bus ?? new TeamBus(now)).send(SYSTEM, { type: "pr", pr: { ...now.pr, phase: "merged" }, note: `Merged pull request #${pr.number} on ${answerer}'s answer: every check green.` });
+    (live.get(id)?.bus ?? new TeamBus(now)).send(SYSTEM, { type: "pr", pr: { ...now.pr, phase: "merged" }, note: read.state === "MERGED" ? `Pull request #${pr.number} was already merged on GitHub.` : `Merged pull request #${pr.number} on ${answerer}'s answer: every check green.` });
   }
   return { ok: true, detail: `Pull request #${pr.number} is merged.` };
 }

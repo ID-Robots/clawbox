@@ -562,6 +562,17 @@ describe("the team's pull request", () => {
     expect(team.getTeam(id)!.log.at(-1)?.message).toBe("Merged pull request #41 on alice's answer: every check green.");
   });
 
+  it("green, but merged on GitHub before the answer: the board says so, and credits nobody with the merge (TASK-3892)", async () => {
+    outcomes = [{ summary: PLAN }];
+    github.readPullRequest.mockResolvedValue(GREEN);
+    const id = await start("Build it and open a PR");
+    await finished(id, 1);
+    github.readPullRequest.mockResolvedValue({ ...GREEN, state: "MERGED" });
+    await inbox.answerDecision(openEntries()[0].id, { choiceId: "mergeNow" }, { by: "user", via: "app", name: "alice" });
+    expect(github.mergePullRequest).not.toHaveBeenCalled();
+    expect(team.getTeam(id)!.log.at(-1)?.message).toBe("Pull request #41 was already merged on GitHub.");
+  });
+
   it("green: stays open while its board still shows the wait; closes when the board shows the pull request merged by hand, or the team is gone (TASK-3886)", async () => {
     outcomes = [{ summary: PLAN }];
     github.readPullRequest.mockResolvedValue(GREEN);
