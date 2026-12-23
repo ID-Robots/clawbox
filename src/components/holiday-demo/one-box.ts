@@ -61,7 +61,7 @@ export function installOneBox(box: DemoBox, locale: string, settings?: ReturnTyp
 
 /** Pictures, frames and links are asked for by the browser itself, past `fetch`. */
 function keepAddressesHere(): void {
-  const appPicture = (value: string) => APP_PICTURES[/^\/setup-api\/apps\/icon\/([\w-]+)/.exec(value)?.[1] ?? ""];
+  const appPicture = (value: string) => value.startsWith("/setup-api/pets/thumb") ? "/clawbox-crab.png" : APP_PICTURES[/^\/setup-api\/apps\/icon\/([\w-]+)/.exec(value)?.[1] ?? ""];
   const away = (value: string) => /^https?:/.test(value) && new URL(value).origin !== location.origin;
   const still = URL.createObjectURL(new Blob(["<!doctype html><meta charset=utf-8><body style='margin:0;height:100vh;display:grid;place-items:center;background:#1c2530;color:#dbe3ec;font:15px system-ui'>Demo: the page or video would show here."], { type: "text/html" }));
   const set = Element.prototype.setAttribute;

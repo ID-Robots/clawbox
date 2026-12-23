@@ -198,7 +198,16 @@ export function settingsBox({ state, person, locale, harness, monitors: hasMonit
       case "/setup-api/local-ai/exclusive": if (!get) flags.localOnly = body.enabled === true; return json({ enabled: flags.localOnly, success: true });
       case "/setup-api/local-ai/external": return json({ configured: false, activeHarness: harness, localOnlyMode: false, hermesMinContextWindow: 64000, unsupported: [] });
       case "/setup-api/local-ai/app-keys": return json({ keys: [], ready: true });
-      case "/setup-api/tts": if (!get) { voice = { ...voice, ...body } as typeof voice; await wait(400); } return json(tts());
+      case "/setup-api/tts": {
+        if (get) return json(tts());
+        await wait(400);
+        const on = body.enabled === true;
+        if (body.action === "autoReply" || body.action === "autoPlayAll" || body.action === "shortSpoken") voice = { ...voice, [body.action]: on };
+        else if (body.action === "language") voice = { ...voice, language: String(body.language ?? voice.language) };
+        else if (body.action === "voice") voice = { ...voice, voice: { ...voice.voice, [String(body.engine)]: String(body.voice) } };
+        else if (typeof body.choice === "string" || typeof body.engine === "string") voice = { ...voice, choice: String(body.choice ?? body.engine) };
+        return json(tts());
+      }
       case "/setup-api/tts/install": return stream([{ status: "Getting the voice ready" }, { status: "Almost there" }, { success: true }]);
       case "/setup-api/monitors":
         if (!hasMonitors) return json({ available: false });
@@ -234,9 +243,9 @@ export function settingsBox({ state, person, locale, harness, monitors: hasMonit
       case "/setup-api/setup/reset": await wait(600); return json({ error: "This is the demo: nothing is erased here." }, 403);
       case "/setup-api/system/power": await wait(500); return json({ error: "This is the demo: the box stays on." }, 503);
       case "/setup-api/users": {
-        if (method === "POST") { await wait(1300); const username = String(body.username ?? "").toLowerCase(); if (users.some((one) => one.username === username)) return json({ error: "That name is taken.", code: "exists" }, 409); users = [...users, { username, createdAt: new Date().toISOString() }]; return json({ ok: true, success: true, user: { username } }); }
-        if (method === "DELETE") { await wait(700); const gone = String(body.username ?? url.searchParams.get("username") ?? ""); users = users.filter((one) => one.username !== gone); return json({ ok: true, success: true }); }
-        return json({ owner: { username: "clawbox" }, users, currentUser: "clawbox" });
+        if (method === "POST") { await wait(1300); const username = String(body.username ?? "").toLowerCase(); if (users.some((one) => one.username === username)) return json({ error: "That name is taken.", code: "exists" }, 409); users = [...users, { username, createdAt: new Date().toISOString() }]; return json({ owner: { username: "clawbox" }, users, currentUser: "clawbox", signIn: { available: true } }); }
+        if (method === "DELETE") { await wait(700); const gone = String(body.username ?? url.searchParams.get("username") ?? ""); users = users.filter((one) => one.username !== gone); return json({ owner: { username: "clawbox" }, users, currentUser: "clawbox", signIn: { available: true } }); }
+        return json({ owner: { username: "clawbox" }, users, currentUser: "clawbox", signIn: { available: true } });
       }
       case "/setup-api/settings/staff-mcp": return json({ orgMode: false, harness, staffMcpSupported: true, servers: [], users: users.map((one) => ({ username: one.username, credentials: {} })) });
       case "/setup-api/settings/org-mode": return json({ orgMode: false, canChange: true });
