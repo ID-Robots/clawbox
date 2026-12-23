@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
 import { recordAudit } from "@/lib/audit-log";
-import { bumpSessionGeneration, createSessionCookie, getSessionSigningSecret, getSystemUsername, verifyPassword } from "@/lib/auth";
+import { bumpSessionGeneration, createSessionCookie, getSessionGeneration, getSessionSigningSecret, getSystemUsername, verifyPassword } from "@/lib/auth";
 import { isTunnelRequest } from "@/lib/host-allowlist";
 import { padResponseTime, recordFailure, recordSuccess, SHARED_BUCKET_MAX_LOCK_MS } from "@/lib/login-rate-limit";
 import { cookieClaims, hasOwnerSession } from "@/lib/owner-session";
 import { checkReproveLockout, lockoutBuckets, lockoutResponse, reproveOwnerPassword } from "@/lib/password-reprove";
 import { clearPairingTokens, forgetPairedDevices } from "@/lib/phone-pairing";
 import { isSameOriginRequest } from "@/lib/same-origin";
-import { attemptSecondFactor, beginSetup, confirmSetup, oneSessionChange, readTwoFactor, twoFactorOffCommand } from "@/lib/two-factor";
+import { attemptSecondFactor, beginSetup, confirmSetup, oneSessionChange, readTwoFactor, syncSessionGeneration, twoFactorOffCommand } from "@/lib/two-factor";
 
 export const dynamic = "force-dynamic";
 
@@ -120,10 +120,12 @@ export async function POST(request: Request) {
     const read = await readTwoFactor();
     if (read.state === "unreadable") return unreadableResponse();
     if (read.state === "on") return json({ error: "Two-factor sign-in is already on.", code: "already_on" }, 409);
+    // Read before the password check: one changed meanwhile ends this setup too.
+    const generation = await getSessionGeneration();
     const wrong = await reproveOwnerPassword(password, buckets, startedAt);
     if (wrong) return wrong;
     await padResponseTime(startedAt);
-    return json(beginSetup(owner));
+    return json(beginSetup(owner, generation));
   }
 
   if (verb === "enable") {
@@ -141,7 +143,7 @@ export async function POST(request: Request) {
       // caused it since the check above.
       const lockedSince = await checkReproveLockout(buckets, startedAt);
       if (lockedSince) return lockedSince;
-      const result = await confirmSetup(code);
+      const result = await confirmSetup(code, await getSessionGeneration());
       if (!result.ok) {
         if (result.code === "unreadable") return unreadableResponse();
         if (result.code === "already_on") return json({ error: "Two-factor sign-in is already on.", code: "already_on" }, 409);
@@ -163,6 +165,7 @@ export async function POST(request: Request) {
       try {
         await clearPairingTokens();
         gen = await bumpSessionGeneration();
+        await syncSessionGeneration();
       } catch (err) {
         console.error("[two-factor] could not end the other sessions:", err instanceof Error ? err.message : err);
         try {

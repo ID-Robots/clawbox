@@ -21,6 +21,7 @@ vi.mock("@/lib/auth", () => ({
   verifyPassword: vi.fn(),
   bumpSessionGeneration: vi.fn(),
   createSessionCookie: vi.fn(),
+  getSessionGeneration: vi.fn(),
   getSessionSigningSecret: vi.fn(),
   getSystemUsername: vi.fn(),
 }));
@@ -37,13 +38,14 @@ vi.mock("@/lib/host-allowlist", () => ({ isTunnelRequest: vi.fn(() => false) }))
 const audit = vi.hoisted(() => ({ record: vi.fn(async () => {}) }));
 vi.mock("@/lib/audit-log", () => ({ recordAudit: audit.record }));
 
-import { bumpSessionGeneration, createSessionCookie, getSessionSigningSecret, getSystemUsername, verifyPassword } from "@/lib/auth";
+import { bumpSessionGeneration, createSessionCookie, getSessionGeneration, getSessionSigningSecret, getSystemUsername, verifyPassword } from "@/lib/auth";
 import { checkLockout, recordFailure, recordSuccess } from "@/lib/login-rate-limit";
 import { cookieClaims, hasOwnerSession } from "@/lib/owner-session";
 import { clearPairingTokens, forgetPairedDevices } from "@/lib/phone-pairing";
 import { base32Decode, totp } from "@/lib/two-factor";
 
 const FILE = path.join(dataDir, "two-factor.json");
+const CONFIG = path.join(dataDir, "config.json"); // where the real bump writes
 const ORIGIN = "http://clawbox.local";
 
 function req(method: "GET" | "POST", body?: Record<string, unknown>, headers: Record<string, string> = {}): Request {
@@ -61,6 +63,8 @@ describe("/setup-api/system/two-factor", () => {
     vi.resetModules();
     vi.clearAllMocks();
     fs.rmSync(FILE, { force: true });
+    fs.writeFileSync(CONFIG, "{}");
+    vi.mocked(getSessionGeneration).mockResolvedValue(0);
     vi.mocked(hasOwnerSession).mockResolvedValue(true);
     vi.mocked(cookieClaims).mockResolvedValue({ exp: Math.floor(Date.now() / 1000) + 3600, gen: 0, u: "clawbox" });
     vi.mocked(verifyPassword).mockImplementation(async (p: string) => p === "right");
@@ -187,6 +191,62 @@ describe("/setup-api/system/two-factor", () => {
     expect((await res.json()).code).toBe("sessions_not_ended");
     expect(fs.existsSync(FILE)).toBe(false);
     expect(res.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("answers only once the ended sessions are on disk, file and directory, and stays off when they cannot be", async () => {
+    const probe = await fs.promises.open(CONFIG, "r");
+    const proto = Object.getPrototypeOf(probe) as { sync: (this: { fd: number }) => Promise<void> };
+    await probe.close();
+    const real = proto.sync;
+    const synced: string[] = [];
+    let refuse = false;
+    const spy = vi.spyOn(proto, "sync").mockImplementation(async function (this: { fd: number }) {
+      const file = fs.readlinkSync(`/proc/self/fd/${this.fd}`);
+      if (refuse && file === fs.realpathSync(CONFIG)) throw new Error("EIO");
+      synced.push(file);
+      return real.call(this);
+    });
+    vi.mocked(bumpSessionGeneration).mockImplementation(async () => {
+      synced.push("bump");
+      return 1;
+    });
+    const enable = async () => {
+      const { secret } = await (await route.POST(req("POST", { action: "begin", password: "right" }))).json();
+      return route.POST(req("POST", { action: "enable", code: totp(base32Decode(secret), Date.now()) }));
+    };
+    try {
+      refuse = true;
+      const failed = await enable();
+      expect(failed.status).toBe(500);
+      expect((await failed.json()).code).toBe("sessions_not_ended");
+      expect(fs.existsSync(FILE)).toBe(false);
+      refuse = false;
+      synced.length = 0;
+      expect((await enable()).status).toBe(200);
+      expect(synced.slice(synced.indexOf("bump"))).toEqual(["bump", fs.realpathSync(CONFIG), fs.realpathSync(dataDir)]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("a password change ends a setup begun under the old password, one still being checked included", async () => {
+    const enable = (secret: string) => route.POST(req("POST", { action: "enable", code: totp(base32Decode(secret), Date.now()) }));
+    const before = await (await route.POST(req("POST", { action: "begin", password: "right" }))).json();
+    vi.mocked(getSessionGeneration).mockResolvedValue(1);
+    const res = await enable(before.secret);
+    expect([res.status, (await res.json()).code]).toEqual([409, "no_setup"]);
+
+    // Changed while the old password was being checked.
+    vi.mocked(verifyPassword).mockImplementationOnce(async () => {
+      vi.mocked(getSessionGeneration).mockResolvedValue(2);
+      return true;
+    });
+    const during = await (await route.POST(req("POST", { action: "begin", password: "right" }))).json();
+    expect((await enable(during.secret)).status).toBe(409);
+    expect(fs.existsSync(FILE)).toBe(false);
+
+    const after = await (await route.POST(req("POST", { action: "begin", password: "right" }))).json();
+    expect((await enable(after.secret)).status).toBe(200);
   });
 
   it.each([true, false])("a turn-off from another session waits for a turn-on under way (sessions ended: %s)", async (ended) => {

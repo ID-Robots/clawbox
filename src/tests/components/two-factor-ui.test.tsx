@@ -163,6 +163,22 @@ describe("TwoFactorCard", () => {
     expect(container.querySelector("#two-factor-password")).toBeNull();
   });
 
+  it("offers no second turn-on while it reads the state again after another tab's", async () => {
+    let gets = 0;
+    vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return answer({ body: { code: "already_on" }, status: 409 });
+      gets += 1;
+      return gets === 1 ? answer({ body: { enabled: false, unreadable: false } }) : new Promise(() => {}); // the second read never lands
+    }));
+    const { container } = render(<TwoFactorCard />);
+    fireEvent.click(await screen.findByTestId("two-factor-turn-on"));
+    fireEvent.change(container.querySelector("#two-factor-password")!, { target: { value: "right" } });
+    fireEvent.click(screen.getByText("settings.twoFactor.continue"));
+    await waitFor(() => expect(gets).toBe(2));
+    expect(screen.queryByTestId("two-factor-turn-on")).toBeNull();
+    expect(screen.getByTestId("two-factor-state").textContent).toBe("settings.twoFactor.on");
+  });
+
   it("turns on: password, QR code and key, one code, then the recovery codes once", async () => {
     const posts = stub({
       get: [{ body: { enabled: false, unreadable: false } }, { body: { enabled: true, unreadable: false, recoveryLeft: 10 } }],

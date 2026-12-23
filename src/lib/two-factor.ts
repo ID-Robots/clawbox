@@ -214,6 +214,22 @@ async function removeState(): Promise<void> {
   });
 }
 
+/**
+ * The new session generation on disk (`bumpSessionGeneration` in auth.ts writes
+ * it with a rename that nothing syncs). This module's own file IS synced, so
+ * without this a power cut soon after the turn-on could keep that and lose the
+ * bump, and the sessions it ended would be good again.
+ */
+export async function syncSessionGeneration(): Promise<void> {
+  const handle = await fs.open(path.join(DATA_DIR, "config.json"), "r");
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  await syncDirectory(DATA_DIR);
+}
+
 /** One check or change of the file at a time in this process: a code is spent once. */
 function serialized<T>(task: () => Promise<T>): Promise<T> {
   return processStore("two-factor-lock", () => ({ run: createSerialLock() })).run(task);
@@ -303,6 +319,8 @@ export function attemptSecondFactor(
 
 interface PendingSetup {
   secret: string;
+  /** The session generation the password was proved under. */
+  generation: number;
   expiresAt: number;
 }
 
@@ -316,10 +334,14 @@ export function otpauthUri(secret: string, account: string): string {
   return `otpauth://totp/${label}?secret=${secret}&issuer=ClawBox&algorithm=SHA1&digits=${TOTP_DIGITS}&period=${TOTP_STEP_SECONDS}`;
 }
 
-/** Start a setup: a new key, kept in this process until one correct code turns it on. */
-export function beginSetup(owner: string, nowMs = Date.now()): { secret: string; uri: string } {
+/**
+ * Start a setup: a new key, kept in this process until one correct code turns
+ * it on. `generation` is the session generation from before the password was
+ * checked: a password change since then ends the setup with the sessions.
+ */
+export function beginSetup(owner: string, generation: number, nowMs = Date.now()): { secret: string; uri: string } {
   const secret = base32Encode(crypto.randomBytes(20));
-  pending().current = { secret, expiresAt: nowMs + SETUP_TTL_MS };
+  pending().current = { secret, generation, expiresAt: nowMs + SETUP_TTL_MS };
   return { secret, uri: otpauthUri(secret, `${owner}@${os.hostname()}`) };
 }
 
@@ -337,13 +359,13 @@ export type ConfirmResult =
   | { ok: false; code: "no_setup" | "bad_code" | "already_on" | "unreadable" | "write_failed" };
 
 /** Turn it on with the started setup's key once `code` is right for it. Returns the recovery codes, shown once. */
-export function confirmSetup(code: string, nowMs = Date.now()): Promise<ConfirmResult> {
+export function confirmSetup(code: string, generation: number, nowMs = Date.now()): Promise<ConfirmResult> {
   return serialized(async () => {
     const read = await readTwoFactor();
     if (read.state === "on") return { ok: false, code: "already_on" };
     if (read.state === "unreadable") return { ok: false, code: "unreadable" };
     const setup = pending().current;
-    if (!setup || setup.expiresAt <= nowMs) {
+    if (!setup || setup.expiresAt <= nowMs || setup.generation !== generation) {
       pending().current = null;
       return { ok: false, code: "no_setup" };
     }

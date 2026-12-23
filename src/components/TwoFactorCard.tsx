@@ -97,6 +97,8 @@ export default function TwoFactorCard() {
       // Turned on from another tab: this card's state is old, so it is read again.
       if (data.code === "already_on") {
         reset();
+        // On now, not when the read lands, as in disable() below.
+        setStatus((s) => (s ? { ...s, enabled: true } : s));
         setReads((n) => n + 1);
       }
       return { ok: r.ok, data };

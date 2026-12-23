@@ -177,15 +177,15 @@ describe("checkSecondFactor", () => {
 
 describe("setup", () => {
   it("turns on only after one right code, stores hashes in a 0600 file, and hands out working recovery codes", async () => {
-    const { secret, uri } = beginSetup("clawbox", T0);
+    const { secret, uri } = beginSetup("clawbox", 0, T0);
     expect(uri).toMatch(/^otpauth:\/\/totp\/ClawBox%3Aclawbox%40.+\?secret=[A-Z2-7]+&issuer=ClawBox&algorithm=SHA1&digits=6&period=30$/);
     expect(uri).toContain(`secret=${secret}`);
     expect(await readTwoFactor()).toEqual({ state: "off" });
 
-    expect(await confirmSetup("000000", T0)).toEqual({ ok: false, code: "bad_code" });
+    expect(await confirmSetup("000000", 0, T0)).toEqual({ ok: false, code: "bad_code" });
     expect(await readTwoFactor()).toEqual({ state: "off" });
 
-    const done = await confirmSetup(totp(base32Decode(secret), T0), T0);
+    const done = await confirmSetup(totp(base32Decode(secret), T0), 0, T0);
     expect(done.ok).toBe(true);
     if (!done.ok) return;
     expect(done.recoveryCodes).toHaveLength(10);
@@ -199,14 +199,14 @@ describe("setup", () => {
     expect(await checkSecondFactor(done.recoveryCodes[3], T0)).toBe("recovery");
     expect(await checkSecondFactor(done.recoveryCodes[3], T0)).toBe("bad");
     // A second setup cannot replace a key that is on.
-    beginSetup("clawbox", T0);
-    expect(await confirmSetup(totp(base32Decode(secret), T0), T0)).toEqual({ ok: false, code: "already_on" });
+    beginSetup("clawbox", 0, T0);
+    expect(await confirmSetup(totp(base32Decode(secret), T0), 0, T0)).toEqual({ ok: false, code: "already_on" });
   });
 
   it("expires a setup nobody finished", async () => {
-    const { secret } = beginSetup("clawbox", T0);
+    const { secret } = beginSetup("clawbox", 0, T0);
     const later = T0 + 11 * 60_000;
-    expect(await confirmSetup(totp(base32Decode(secret), later), later)).toEqual({ ok: false, code: "no_setup" });
+    expect(await confirmSetup(totp(base32Decode(secret), later), 0, later)).toEqual({ ok: false, code: "no_setup" });
   });
 
   it("names the one file that is the state in the on-box command", () => {
@@ -215,8 +215,8 @@ describe("setup", () => {
   });
 
   async function turnOn(at: number) {
-    const { secret } = beginSetup("clawbox", at);
-    const done = await confirmSetup(totp(base32Decode(secret), at), at);
+    const { secret } = beginSetup("clawbox", 0, at);
+    const done = await confirmSetup(totp(base32Decode(secret), at), 0, at);
     if (!done.ok) throw new Error(done.code);
     return { secret, ...done };
   }
@@ -242,9 +242,9 @@ describe("setup", () => {
     await expect(first.undo()).rejects.toThrow();
     expect(fs.existsSync(FILE)).toBe(true);
     fs.rmSync(FILE);
-    const { secret } = beginSetup("clawbox", T0);
+    const { secret } = beginSetup("clawbox", 0, T0);
     expect(await first.undo()).toBe("off");
-    expect((await confirmSetup(totp(base32Decode(secret), T0), T0)).ok).toBe(true);
+    expect((await confirmSetup(totp(base32Decode(secret), T0), 0, T0)).ok).toBe(true);
   });
 });
 
@@ -273,8 +273,8 @@ describe("a power cut", () => {
     expect(await readTwoFactor()).toEqual({ state: "off" });
 
     sync.fail = false;
-    const { secret } = beginSetup("clawbox", T0);
-    const done = await confirmSetup(totp(base32Decode(secret), T0), T0);
+    const { secret } = beginSetup("clawbox", 0, T0);
+    const done = await confirmSetup(totp(base32Decode(secret), T0), 0, T0);
     if (!done.ok) throw new Error(done.code);
     sync.fail = true;
     expect(await done.undo()).toBe("off");
@@ -287,8 +287,8 @@ describe("a power cut", () => {
     sync.fail = true;
     sync.calls.length = 0;
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { secret } = beginSetup("clawbox", T0);
-    expect(await confirmSetup(totp(base32Decode(secret), T0), T0)).toEqual({ ok: false, code: "write_failed" });
+    const { secret } = beginSetup("clawbox", 0, T0);
+    expect(await confirmSetup(totp(base32Decode(secret), T0), 0, T0)).toEqual({ ok: false, code: "write_failed" });
     expect(await readTwoFactor()).toEqual({ state: "off" });
     // The removal is synced as well as the write.
     expect(sync.calls).toEqual([dataDir, dataDir]);
@@ -298,8 +298,8 @@ describe("a power cut", () => {
   it("is on, with its codes, when a turn-on that could not be synced cannot be removed either", async () => {
     sync.fail = true;
     const rm = vi.spyOn(fsp, "rm").mockRejectedValue(Object.assign(new Error("EROFS"), { code: "EROFS" }));
-    const { secret } = beginSetup("clawbox", T0);
-    const done = await confirmSetup(totp(base32Decode(secret), T0), T0);
+    const { secret } = beginSetup("clawbox", 0, T0);
+    const done = await confirmSetup(totp(base32Decode(secret), T0), 0, T0);
     rm.mockRestore();
     sync.fail = false;
     expect(done.ok).toBe(true);
