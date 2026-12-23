@@ -163,6 +163,18 @@ describe("installRoleOnHermes", () => {
     }
   });
 
+  it("fails rather than unlinking a working skill when the owner's skills cannot be read", async () => {
+    await installRoleOnHermes(role(), NEEDS, ["himalaya"], root);
+    const realReaddir = fs.promises.readdir.bind(fs.promises) as (...args: unknown[]) => Promise<never>;
+    vi.spyOn(fs.promises, "readdir").mockImplementation((async (dir: unknown, ...rest: unknown[]) => {
+      if (dir === path.join(root, "skills", "email")) throw Object.assign(new Error("EIO: i/o error, scandir"), { code: "EIO" });
+      return realReaddir(dir, ...rest);
+    }) as never);
+    await expect(installRoleOnHermes(role(), NEEDS, ["himalaya"], root)).rejects.toThrow("EIO");
+    vi.mocked(fs.promises.readdir).mockRestore();
+    expect(fs.readdirSync(path.join(home(), "skills"))).toEqual(["himalaya"]);
+  });
+
   it("says so in the log when a skill it was given has no folder to link", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await installRoleOnHermes(role(), NEEDS, ["himalaya", "no-such-skill"], root);

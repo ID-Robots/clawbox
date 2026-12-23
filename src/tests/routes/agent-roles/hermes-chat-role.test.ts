@@ -462,6 +462,8 @@ describe("a role tab's typed reset and Stop name the install the tab was opened 
       ...fakeTurn(),
       run: () => new Promise((_resolve, reject) => {
         signal = req.signal;
+        // Stopped before it began (an early Stop): the signal never fires again.
+        if (req.signal.aborted) return reject(new DOMException("aborted", "AbortError"));
         req.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
       }),
     }));
@@ -580,6 +582,27 @@ describe("a role tab's typed reset and Stop name the install the tab was opened 
       expect(running.signal().aborted).toBe(true);
       await running.res.text();
       expect(held()).toBe(false);
+    });
+
+    it("from an older tab that arrives before that tab's own new turn stops that turn when it comes, and no other", async () => {
+      installResearch();
+      reinstalled();
+      const other = await runningTurn(NEW);
+      const otherSignal = other.signal();
+      const turnId = "5f0f6a52-1d5e-4a55-8f0e-0a3f7a1f2c11";
+      expect((await stop(`&turnId=${turnId}&agent=${AGENT}&install=${OLD}`)).status).toBe(409);
+      const mine = await POST(new Request("http://localhost/setup-api/hermes/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "text/event-stream" },
+        body: JSON.stringify({ message: "Find three more.", agent: AGENT, sessionKey: AGENT, install: OLD, turnId }),
+      }));
+      const said = await Promise.race([mine.text(), new Promise<string>((resolve) => setTimeout(() => resolve("still running"), 1000))]);
+      const otherAborted = otherSignal.aborted;
+      // Both turns end here, also when that one was not stopped.
+      await stop(`&agent=${AGENT}&install=${NEW}`);
+      await other.res.text();
+      expect(said).toContain("event: stopped");
+      expect(otherAborted).toBe(false);
     });
 
     it("whose turn ended while it waited to be admitted is held to the install, and the replacement's turn goes on", async () => {

@@ -102,7 +102,8 @@ const SKILL_WALK_DEPTH = 4;
 /**
  * The owner's skill folders by name: every folder under `<root>/skills` that
  * holds a SKILL.md (a skill folder is a leaf), dot folders skipped, the first
- * of a name kept. Links are not followed.
+ * of a name kept. Links are not followed. A folder that is there and cannot be
+ * read throws: its skills would read as gone, and their links be removed.
  */
 export async function ownerSkillDirs(root: string): Promise<Map<string, string>> {
   const found = new Map<string, string>();
@@ -111,7 +112,8 @@ export async function ownerSkillDirs(root: string): Promise<Map<string, string>>
     let entries: fs.Dirent[];
     try {
       entries = await fsp.readdir(dir, { withFileTypes: true });
-    } catch {
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") throw err;
       return;
     }
     if (depth > 0 && entries.some((e) => e.isFile() && e.name === "SKILL.md")) {

@@ -48,6 +48,7 @@ import {
   hasLiveTurn,
   liveTurnResponse,
   liveTurnResponseFor,
+  holdEarlyStop,
   stopLiveTurns,
   type LiveTurn,
   type LiveTurnFrame,
@@ -1312,7 +1313,12 @@ export async function DELETE(request: Request) {
   const agent = params.get("agent");
   if (agent) {
     const admitted = await admitRoleRequest(request, agent, params.get("install"), () => !turnId || !hasLiveTurn(which.key, turnId));
-    if ("refusal" in admitted) return admitted.refusal;
+    if ("refusal" in admitted) {
+      // Its own turn may still be on its way here (an older tab's message runs on
+      // the install there is): the Stop waits for that one and touches no other.
+      if (turnId && admitted.refusal.status === 409) holdEarlyStop(which.key, turnId);
+      return admitted.refusal;
+    }
     release = admitted.release;
   }
   try {

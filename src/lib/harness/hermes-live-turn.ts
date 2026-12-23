@@ -342,6 +342,16 @@ export async function whenLiveTurnsSettle(sessionKey: string): Promise<void> {
 }
 
 /**
+ * Hold a Stop for the turn it names, which has not reached the registry yet;
+ * nothing that is running is touched (see {@link EARLY_STOP_RETENTION_MS}).
+ */
+export function holdEarlyStop(sessionKey: string, turnId: string, now: number = Date.now()): void {
+  if ((registry().get(sessionKey) ?? []).some((turn) => turn.id === turnId)) return;
+  shared().earlyStops.set(earlyStopKey(sessionKey, turnId), now + EARLY_STOP_RETENTION_MS);
+  pruneEarlyStops(now);
+}
+
+/**
  * The owner's Stop: abort every running turn under `sessionKey` and wait —
  * boundedly — for each to finish writing its own ending down. Returns how many
  * were stopped.
@@ -355,11 +365,7 @@ export async function stopLiveTurns(
   opts: { turnId?: string; waitMs?: number; now?: number } = {},
 ): Promise<number> {
   const turns = registry().get(sessionKey) ?? [];
-  if (opts.turnId && !turns.some((turn) => turn.id === opts.turnId)) {
-    const now = opts.now ?? Date.now();
-    shared().earlyStops.set(earlyStopKey(sessionKey, opts.turnId), now + EARLY_STOP_RETENTION_MS);
-    pruneEarlyStops(now);
-  }
+  if (opts.turnId) holdEarlyStop(sessionKey, opts.turnId, opts.now);
   const running = turns.filter((turn) => !turn.ended);
   if (!running.length) return 0;
   const waitMs = opts.waitMs ?? STOP_SETTLE_TIMEOUT_MS;
