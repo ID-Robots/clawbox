@@ -61,8 +61,8 @@ let unanswered = false;
 let running: Record<string, boolean> = {};
 /** The gateway does not answer a read of the conversation, or refuses it. */
 let reads: "held" | "refused" | null = null;
-/** The reads held back, each refused when called. */
-let heldReads: Array<() => void> = [];
+/** The reads held back, each answered with what it is called with, or refused. */
+let heldReads: Array<(messages?: unknown[]) => void> = [];
 /** The box's answer to an upload, held back until a test gives it. */
 let upload: Promise<unknown> | null = null;
 /** The gateway answers no new socket. */
@@ -97,7 +97,7 @@ class FakeGatewayWs {
       case "chat.history":
         if (reads) {
           const refuse = () => this.emit({ type: "res", id, ok: false, error: { code: "INVALID_REQUEST", message: "cannot read it" } });
-          if (reads === "held") heldReads.push(refuse);
+          if (reads === "held") heldReads.push((messages) => messages ? this.respond(id, { messages }) : refuse());
           else setTimeout(refuse, 0);
           return;
         }
@@ -1010,6 +1010,39 @@ describe("two chats in the docked panel", () => {
         await act(async () => { for (const refuse of heldReads) refuse(); });
         await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(2));
         expect(params(sentTo("chat.send", LISBON)[1]).message).toBe("and then");
+      });
+
+      it("a read that comes back after a later one does not take the finished answer off the screen", async () => {
+        running = { [LISBON]: false };
+        putSplit(LISBON, "below");
+        mount();
+        await screen.findByText(LISBON_TEXT);
+        await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+        fireEvent.change(composer(paneRoot()!), { target: { value: "first question" } });
+        fireEvent.keyDown(composer(paneRoot()!), { key: "Enter" });
+        await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(1));
+        await settle();
+        const runId = String(params(sentTo("chat.send", LISBON)[0]).idempotencyKey);
+        resizeTo(520);
+        await waitFor(() => expect(popups()).toHaveLength(1));
+        reads = "held";
+        resizeTo(height);
+        await waitFor(() => expect(popups()).toHaveLength(2));
+        await waitFor(() => expect(heldReads.length).toBeGreaterThan(0));
+        // What the open read saw: the question, not yet its answer.
+        const early = [...histories[LISBON], { role: "user", content: [{ type: "text", text: "first question" }], timestamp: 900, idempotencyKey: `${runId}:user` }];
+        const late = heldReads.splice(0);
+        reads = null;
+        // The answer is stored, and the read its push asks for comes back first.
+        histories[LISBON] = [...early, assistantMessage("first answer", 901)];
+        await act(async () => {
+          for (const ws of sockets) ws.emit({ type: "event", event: "session.message", payload: { sessionKey: LISBON } });
+        });
+        await within(paneRoot()!).findByText("first answer");
+        await act(async () => { for (const give of late) give(early); });
+        await settle();
+        expect(within(paneRoot()!).getAllByText("first question")).toHaveLength(1);
+        expect(within(paneRoot()!).getAllByText("first answer")).toHaveLength(1);
       });
 
       it("a staged picture put away with its chat is let go when the tab is deleted on another device", async () => {

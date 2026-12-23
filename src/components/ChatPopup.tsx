@@ -131,7 +131,9 @@ import { ChatImagePreview } from '@/components/ChatImagePreview'
 // The live final, the pushed append and the history merge, written once for
 // this chat and the full-page one (TASK-1372).
 import {
+  beginHistoryRead,
   cancelTranscriptReconcile,
+  claimHistoryRead,
   finalAlreadyShownWithMedia,
   finiteMessageTimestamp,
   isAckOnlyReply,
@@ -145,6 +147,7 @@ import {
   withEmptyRunNote,
   withMissedTurnEnd,
   withPushedSpokenReply,
+  type HistoryReadOrder,
   type ReconcileTimer,
 } from '@/lib/chat-transcript-reconcile'
 import { splitEmailRefs, streamingEmailRefsText, dropUnfinishedDirective } from '@/lib/chat-email-refs'
@@ -4601,11 +4604,13 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     setTurnStatus(turn?.status ?? null)
     setTurnHeardFrom(turn?.heardFrom ?? false)
   }, [])
+  const historyReadOrderRef = useRef<HistoryReadOrder>({ issued: 0, applied: 0 })
   const loadHistory = useCallback(async (opts?: { restore?: boolean; change?: { moved: boolean } }) => {
     // A harness with no durable transcript has nothing to replay. Returning
     // before the bootstrap bookkeeping rather than calling and catching keeps
     // the auto-greet honest: there is no history read here that can be "empty".
     if (!caps.canListHistory) return
+    const seq = beginHistoryRead(historyReadOrderRef.current)
     // A RESTORE — the read after a (re)connect, a tab switch, or Try again —
     // is bounded and retried; every other read (the ack-only refetch, the
     // picture poll) stays the single best-effort read it always was.
@@ -4677,6 +4682,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // and the auto-label effect would then name the new tab after it.
       // The new tab runs a read of its own.
       if (sessionKeyRef.current !== keyAtCall) {
+        if (mightAutoGreet) setIsBootstrappingHistory(false)
+        return
+      }
+      // Nor over what a later read has painted, as in the full-page chat: this
+      // one is older, and took the answers stored since back off the screen.
+      if (!claimHistoryRead(historyReadOrderRef.current, seq)) {
         if (mightAutoGreet) setIsBootstrappingHistory(false)
         return
       }
