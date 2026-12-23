@@ -39,6 +39,9 @@ const MAX_FILE_BYTES = 4096;
 const MAX_LABEL_CHARS = 40;
 const MAX_PASSWORD_FILE_BYTES = 512;
 const MAX_PASSWORD_CHARS = 128;
+// VNC authentication keys its challenge with the first eight characters of the
+// password and ignores the rest, so no more than that is ever handed out.
+const VNC_PASSWORD_CHARS = 8;
 const MAX_SCREENS = 16;
 
 /**
@@ -207,7 +210,8 @@ function findScreen(id, options) {
 /**
  * A screen's VNC password, read from its password file now, or null when it has
  * none (or the file stopped being a file the server trusts). x11vnc's own
- * format: the first line; a `__BEGIN_VIEWONLY__` section after it is ignored.
+ * format: the first line, cut to the eight characters VNC authentication uses;
+ * a `__BEGIN_VIEWONLY__` section after it is ignored.
  * The only caller is the route that hands it to a person allowed to watch.
  * @param {Screen} screen
  * @returns {string | null}
@@ -218,7 +222,7 @@ function screenPassword(screen) {
   if (text === null) return null;
   const first = text.split(/\r?\n/, 1)[0];
   if (!first || first === "__BEGIN_VIEWONLY__" || first.length > MAX_PASSWORD_CHARS) return null;
-  return first;
+  return first.slice(0, VNC_PASSWORD_CHARS);
 }
 
 module.exports = { MAIN_SCREEN_ID, readScreens, findScreen, screenPassword, screensDir };

@@ -128,7 +128,7 @@ beforeAll(async () => {
 
   root = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-screens-routes-"));
   passwordFile = path.join(root, "vncpass");
-  fs.writeFileSync(passwordFile, "s3cret-pass\n", { mode: 0o600 });
+  fs.writeFileSync(passwordFile, "s3cret88\n", { mode: 0o600 });
   const dir = path.join(root, "screens");
   fs.mkdirSync(dir, { mode: 0o700 });
   const write = (id: string, data: Record<string, unknown>) =>
@@ -339,7 +339,7 @@ describe("a screen's password", () => {
     const res = await r.password(post("/password", { screen: "demo" }));
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(await res.json()).toEqual({ password: "s3cret-pass" });
+    expect(await res.json()).toEqual({ password: "s3cret88" });
     expect(await (await r.password(post("/password", { screen: "main" }))).json()).toEqual({ password: null });
   });
 

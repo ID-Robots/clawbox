@@ -153,6 +153,14 @@ describe("the screen registry", () => {
       expect(registry.screenPassword(screen)).toBe("hunter22");
     });
 
+    it("gives out no more than the eight characters VNC authentication uses, whatever file it is", () => {
+      const secret = path.join(other, "pass");
+      fs.writeFileSync(secret, `${"0123456789abcdef".repeat(4)}\n`, { mode: 0o600 });
+      put("locked", good("locked", { passwordFile: secret }));
+      const [screen] = registry.readScreens({ dir });
+      expect(registry.screenPassword(screen)).toBe("01234567");
+    });
+
     it("is refused when it is a symlink, a folder, missing or relative — and the screen with it", () => {
       const secret = path.join(other, "pass");
       fs.writeFileSync(secret, "hunter22", { mode: 0o600 });
