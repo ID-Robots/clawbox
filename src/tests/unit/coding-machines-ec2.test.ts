@@ -728,6 +728,7 @@ describe("warm instances, idle stop and lifetime", () => {
     fs.writeFileSync(file, "{ not json");
     await restart();
     aws.state.calls = [];
+    expect(ec2.ec2LeftHeld(MACHINE.id)).toBe(true);
     expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "busy" });
     expect(await ec2.ec2Forget(MACHINE)).toEqual({ ok: false, reason: "busy" });
     expect(ops("TerminateInstances")).toEqual([]);
@@ -739,6 +740,23 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(true);
     expect(await ec2.ec2Acquire(MACHINE, holder)).toEqual(first);
     expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "busy" });
+  });
+
+  it("stops no instance under a live run while the holds file cannot be read — not idle, not for the capped budget — and does once no run is on its machine", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    const id = aws.state.instances[0].InstanceId;
+    fs.writeFileSync(path.join(root, "data", "coding-machines-holds.json"), "{ not json");
+    await restart();
+    runs.machines.add(MACHINE.id);
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    expect(stateOf(id)).toBe("running");
+    await budget.setCloudBudgetConfig({ capEur: 0 });
+    await ec2.sweepEc2Machines(Date.now() + 22 * MIN);
+    expect(stateOf(id)).toBe("running");
+    expect(ops("StopInstances")).toEqual([]);
+    runs.machines.clear();
+    await ec2.sweepEc2Machines(Date.now() + 23 * MIN);
+    expect(stateOf(id)).toBe("stopped");
   });
 
   it("frees a machine whose holds file stays unreadable once it has no instance left, and brings no ended hold back when the file can be read again", async () => {

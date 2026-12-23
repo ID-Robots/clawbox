@@ -574,6 +574,11 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     // Held by a server that died: not free, so a placement takes another machine.
     ec2.ec2LeftHeld.mockReturnValueOnce(true);
     expect(lib.isMachineFree(view.id)).toBe(false);
+    // An SSH host's place never depends on what the EC2 driver could read.
+    ec2.ec2LeftHeld.mockReturnValue(true);
+    expect(lib.isMachineFree(view.id, "ec2")).toBe(false);
+    expect(lib.isMachineFree(view.id, "ssh")).toBe(true);
+    ec2.ec2LeftHeld.mockReturnValue(false);
   });
 
   it("releases an EC2 machine to its driver even when the machines file cannot be read then", async () => {

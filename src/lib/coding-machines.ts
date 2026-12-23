@@ -1138,8 +1138,8 @@ export async function releaseMachine(id: string, holder: string): Promise<boolea
   return true;
 }
 
-/** No one holds the machine (it may still be untested or unhealthy). */
-export function isMachineFree(id: string): boolean {
+/** No one holds the machine (it may still be untested or unhealthy). `kind`: an SSH host is never held by what the EC2 driver knows. */
+export function isMachineFree(id: string, kind?: Machine["kind"]): boolean {
   const clean = machineIdFrom(id);
-  return clean !== null && !state.holders.has(clean) && !state.removing.has(clean) && !ec2LeftHeld(clean);
+  return clean !== null && !state.holders.has(clean) && !state.removing.has(clean) && (kind === "ssh" || !ec2LeftHeld(clean));
 }

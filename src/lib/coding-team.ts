@@ -623,7 +623,7 @@ async function placeTeamRun(board: TeamBoard, role: PlacedRole, task: Pick<TeamT
   const machines = await machineViews().catch(() => []);
   const inUse = liveRunMachineIds();
   // From the decision to the claim nothing awaits: two starts cannot both pass.
-  const decision = placeRun({ ...ask, enabled: true, machines, isFree: (id) => isMachineFree(id) && !inUse.has(id) && !placing.has(id) && !lost.includes(id) });
+  const decision = placeRun({ ...ask, enabled: true, machines, isFree: (id) => isMachineFree(id, machines.find((m) => m.id === id)?.kind) && !inUse.has(id) && !placing.has(id) && !lost.includes(id) });
   if (!decision.machine) return { ...decision, ...(lost.length ? { note: "machine_lost" as const } : {}), release: () => {} };
   const id = decision.machine.id;
   placing.add(id);

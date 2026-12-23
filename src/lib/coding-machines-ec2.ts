@@ -324,8 +324,9 @@ export async function runOnMachine(machineId: string): Promise<boolean> {
   }
 }
 
-/** Whether a server that died left the machine held: that holder's work may be only on its instance (one marked kept is protected by that). Ends with its release, or its instance. */
+/** Whether a server that died left the machine held, or may have (unknownHold): that holder's work may be only on its instance (one marked kept is protected by that). Ends with its release, or its instance. */
 export function ec2LeftHeld(machineId: string): boolean {
+  if (unknownHold(machineId)) return true;
   const left = leftHold(machineId);
   return left !== undefined && !isKept(left.instanceId);
 }
@@ -947,8 +948,8 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
           done();
         }
       }
-      // A hold a server that died left stands while a run on the machine is live or paused: it was reattached.
-      const inUse = held?.instanceId === id || (stopIdle && hold?.instanceId === id && (await runOnMachine(machine.id)));
+      // A hold a server that died left — or may have, on any of them — stands while a run on the machine is live or paused: it was reattached.
+      const inUse = held?.instanceId === id || (stopIdle && (hold?.instanceId === id || unknownHold(machine.id)) && (await runOnMachine(machine.id)));
       if (stopIdle && !inUse) {
         if (uncounted || capped || keeping || now - idleSince >= machine.idleMinutes * MINUTE_MS) {
           if (await mutate(s, "stop", id, machine.id)) {
@@ -1202,7 +1203,7 @@ async function acquireNow(machine: Ec2Machine, holder: string, heldOnly: boolean
   try {
     const instances = await reconcile(s, machine, now, null);
     // Asked after the sweep, which forgets a hold whose instance has ended.
-    if (!own && (ec2LeftHeld(machine.id) || unknownHold(machine.id))) return refuse("busy");
+    if (!own && ec2LeftHeld(machine.id)) return refuse("busy");
     const entries = (await readLedgerOrNull()) ?? [];
     // The instance that keeps this holder's work not brought back (ec2KeepWork): the only one it is handed, whatever its life left.
     // Likewise the one a server that died left this holder holding: a new instance would not have its run's work.
@@ -1381,7 +1382,7 @@ export function ec2KeepWork(machineId: string, holder: string, keep: boolean): b
  */
 export function ec2Forget(machine: Ec2Machine): Promise<{ ok: true } | Ec2Refusal> {
   return onMachine(machine.id, async () => {
-    const left = ec2LeftHeld(machine.id) || unknownHold(machine.id);
+    const left = ec2LeftHeld(machine.id);
     disarmIdleStop(machine.id);
     st.held.delete(machine.id);
     const opened = await openSession(machine);
@@ -1392,7 +1393,7 @@ export function ec2Forget(machine: Ec2Machine): Promise<{ ok: true } | Ec2Refusa
       // Work not brought back may be only on the instance a dead server left held: asked after a sweep, which forgets a hold whose instance has ended.
       if (left) {
         await reconcile(s, machine, now, null);
-        if (ec2LeftHeld(machine.id) || unknownHold(machine.id)) return refuse("busy");
+        if (ec2LeftHeld(machine.id)) return refuse("busy");
       }
       const ended: string[] = [];
       let unconfirmed = 0;
