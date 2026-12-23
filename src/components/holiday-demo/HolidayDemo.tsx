@@ -131,10 +131,11 @@ function OnDesk() {
         <Choice label="Style" options={LOOKS} value={look} onPick={(id) => change({ look: id })} />
         <Choice label="Theme" options={THEMES} value={theme} onPick={(id) => change({ theme: id })} />
         <Choice label="Screen" options={SCREENS} value={screen} onPick={setScreen} />
-        <div className="hd-menu" ref={box}>
+        {/* The chat's scenes are another page's subject: offered only to whoever came for one (?scene=). */}
+        {scene && <div className="hd-menu" ref={box}>
           <div className="desk-studio-group"><button type="button" aria-expanded={menu} aria-pressed={menu} onClick={() => setMenu(!menu)} data-testid="demo-scenes">Chat scenes</button></div>
           {menu && <div className="hd-panel"><SceneList current={scene} onPick={pick} /></div>}
-        </div>
+        </div>}
         <p>{look === "current" && theme === "light" ? "Today's desktop has no light version: only the chat changes. " : ""}{SCRIPTED}</p>
         <NowPlaying ask={ask} progress={progress} onPick={pick} />
       </header>
@@ -163,7 +164,7 @@ function OnPhone() {
           <Choice label="Style" options={LOOKS} value={look} onPick={(id) => change({ look: id })} />
           <Choice label="Theme" options={THEMES} value={theme} onPick={(id) => change({ theme: id })} />
           <NowPlaying ask={ask} progress={progress} onPick={pick} />
-          <SceneList current={scene} onPick={pick} screen="phone" />
+          {scene && <SceneList current={scene} onPick={pick} screen="phone" />}
         </div>
       )}
     </>
