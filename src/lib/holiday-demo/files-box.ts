@@ -1,6 +1,7 @@
 "use client";
 
 import { json, wait, type AppAsk, type AppBox } from "./app-boxes";
+import { heldFile, screenshotAnswers } from "./screenshot-box";
 
 const KB = 1024;
 const MB = 1024 ** 2;
@@ -27,7 +28,7 @@ function tree(): Record<string, Entry[]> {
   const doc = (name: string, size: number, days = 1): Entry => ({ name, type: "file", size: TEXTS[name]?.length ?? size, modified: at(days), text: TEXTS[name] });
   return {
     "": [
-      dir("Desktop"), dir("Documents", 1), dir("Downloads", 0), dir("Pictures", 6), dir("Music", 20), dir("Projects", 1), dir("Screenshots", 0),
+      dir("Desktop"), dir("Documents", 1), dir("Downloads", 0), dir("Pictures", 6), dir("Music", 20), dir("Projects", 1), dir("Recordings", 0), dir("Screenshots", 0),
       doc("budget-2027.xlsx", 48 * KB), doc("kitchen-plan.pdf", 1.2 * MB, 4), doc("notes.md", 0, 0), doc("garden.jpg", 3.9 * MB, 9),
       doc("walkthrough.mp4", 38 * MB, 12), doc("morning-mix.mp3", 7.4 * MB, 30), doc("photos-spring.zip", 214 * MB, 40),
       doc("letter.docx", 32 * KB, 2), doc("greenhouse.py", 0, 0), doc("sensors.json", 0, 0), doc("readings.csv", 0, 1),
@@ -47,7 +48,7 @@ function tree(): Record<string, Entry[]> {
     Projects: [dir("garden-planner", 1), dir("old-experiments", 300)],
     "Projects/garden-planner": [doc("deploy.sh", 0, 8), doc("index.html", 3 * KB, 1), doc("style.css", 2 * KB, 1), doc("config.yaml", 640, 8)],
     "Projects/old-experiments": [],
-    Desktop: [], Screenshots: [doc("screenshot-1.png", 812 * KB, 0)],
+    Desktop: [], Screenshots: [], Recordings: [],
     ".config": [doc("settings.ini", 210, 90)], ".cache": [],
   };
 }
@@ -69,7 +70,7 @@ const parent = (path: string) => (path.includes("/") ? path.slice(0, path.lastIn
 const base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 /** The pretend box's answers for Files: a small home folder that is kept in memory and can be changed. */
-export function filesBox({ state, person }: AppAsk): AppBox {
+export function filesBox({ state, person, ...rest }: AppAsk): AppBox {
   const member = person === "member" || person === "staff";
   let files = tree();
   if (state === "new") files = { "": [...files[""].filter((e) => ["Desktop", "Documents", "Downloads"].includes(e.name))], Desktop: [], Documents: [], Downloads: [] };
@@ -99,7 +100,12 @@ export function filesBox({ state, person }: AppAsk): AppBox {
     for (let n = 2; ; n++) if (!files[dir].some((e) => e.name === `${stem} (${n})${ext}`)) return `${stem} (${n})${ext}`;
   };
 
-  return async ({ method, url, body, raw }) => {
+  const pictures = screenshotAnswers(files, { state, person, ...rest });
+
+  return async (call) => {
+    const { method, url, body, raw } = call;
+    const taken = await pictures(call);
+    if (taken) return taken;
     const { pathname, searchParams: ask } = url;
     if (pathname !== FILES && !pathname.startsWith(`${FILES}/`)) return null;
     await wait(method === "GET" ? 160 : 420);
@@ -168,6 +174,8 @@ export function filesBox({ state, person }: AppAsk): AppBox {
     if (!entry) return json({ error: "Not found" }, 404);
     if (method === "GET") {
       if (ask.get("zip")) return json({ name: `${entry.name}.zip`, ...weigh([path]) });
+      const own = await heldFile(path);
+      if (own) return new Response(own, { headers: { "content-type": own.type } });
       if (/\.(png|jpe?g|webp|gif)$/i.test(entry.name)) return new Response(await picture(), { headers: { "content-type": "image/png" } });
       if (entry.name === "installer.bin" || entry.name.endsWith(".xlsx") || entry.name.endsWith(".docx")) return new Response(new Uint8Array([80, 75, 3, 4, 0, 0, 0, 0]), { headers: { "content-type": "application/octet-stream" } });
       return new Response(entry.text ?? `This is ${entry.name}.\n`, { headers: { "content-type": "text/plain" } });

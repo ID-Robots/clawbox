@@ -1,10 +1,11 @@
 "use client";
 
-import { memo, useEffect, useRef, useState } from "react";
-import { Icon } from "@/components/file-icons";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { openImageInClawdle, prepareBitmap } from "@/components/clawdle/open-image";
+import { Button, Dialog, Icon, Note, Tag } from "@/components/kit";
 import { bitmapToBlob } from "@/components/screenshot/render";
 import { useT } from "@/lib/i18n";
+import { useMobileBack, usePhoneLayout } from "@/lib/mobile-back";
 import { canCopyImages, copyPngToClipboard } from "@/lib/screenshot/clipboard";
 import {
   MAX_SCREENSHOT_BYTES,
@@ -16,6 +17,7 @@ import {
 import { MAX_IMAGE_SIDE, formatSize } from "@/lib/screenshot/geometry";
 import type { SkippedSurface } from "@/lib/screenshot/session";
 import { dispatchOpenApp } from "@/lib/ui-events";
+import "@/components/screenshot/screenshot.css";
 
 /**
  * The Screenshot app's picture view (TASK-1475, TASK-2881): one capture, and
@@ -50,6 +52,8 @@ interface ScreenshotEditorProps {
    * Edit (the standalone page has none).
    */
   canShowInFiles: boolean;
+  /** Said over the picture: another one is waiting. */
+  notice?: ReactNode;
 }
 
 interface Status {
@@ -57,37 +61,7 @@ interface Status {
   text: string;
 }
 
-function ToolButton({
-  icon,
-  label,
-  disabled = false,
-  onClick,
-  testId,
-}: {
-  icon: string;
-  label: string;
-  disabled?: boolean;
-  onClick: () => void;
-  testId?: string;
-}) {
-  return (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      aria-disabled={disabled || undefined}
-      onClick={disabled ? undefined : onClick}
-      data-testid={testId}
-      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition-colors hover:bg-white/[0.08] hover:text-[var(--text-primary)] ${
-        disabled ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-pointer"
-      }`}
-    >
-      <Icon name={icon} size={20} />
-    </button>
-  );
-}
-
-function ScreenshotEditor({ image, onBack, onDirtyChange, onSaved, canUseBrowserCapture, onBrowserCapture, canShowInFiles }: ScreenshotEditorProps) {
+function ScreenshotEditor({ image, onBack, onDirtyChange, onSaved, canUseBrowserCapture, onBrowserCapture, canShowInFiles, notice }: ScreenshotEditorProps) {
   const { t } = useT();
   // A capture that was never saved (nor handed to Clawdle) is the one thing leaving can lose.
   const [kept, setKept] = useState(image.name !== null);
@@ -213,6 +187,8 @@ function ScreenshotEditor({ image, onBack, onDirtyChange, onSaved, canUseBrowser
     if (dirty) setConfirmLeave(true);
     else onBack();
   };
+  // On a phone Back leaves the picture, by the same question, and not the app.
+  useMobileBack(usePhoneLayout(), leave);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     const target = e.target as HTMLElement;
@@ -227,147 +203,62 @@ function ScreenshotEditor({ image, onBack, onDirtyChange, onSaved, canUseBrowser
     new Set(image.skipped.map((surface) => surface.label.trim() || t("screenshot.skippedUnnamed"))),
   );
 
+  const partly = skippedNames.length > 0 || !image.regionApplied || image.scaledDown;
+
   return (
-    <div
-      ref={rootRef}
-      tabIndex={-1}
-      onKeyDown={onKeyDown}
-      className="flex h-full min-h-0 flex-col bg-[var(--bg-deep)] text-[var(--text-primary)] outline-none"
-      data-testid="screenshot-editor"
-    >
-      {/* Actions */}
-      <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1.5">
-        <ToolButton icon="arrow_back" label={t("screenshot.back")} onClick={leave} testId="screenshot-back" />
-        <span className="ml-1 hidden shrink-0 text-xs tabular-nums text-[var(--text-muted)] md:inline" data-testid="screenshot-size">
-          {formatSize(image.bitmap)}
-        </span>
-        <span className="min-w-2 flex-1" />
-        {canShowInFiles && (
-          <button
-            type="button"
-            onClick={() => void edit()}
-            disabled={!!busy}
-            title={t("clawdle.editHint")}
-            className="flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--coral-bright)] px-3 text-sm font-medium text-white hover:brightness-110 disabled:cursor-default disabled:opacity-50"
-            data-testid="screenshot-edit"
-          >
-            <Icon name={busy === "edit" ? "progress_activity" : "draw"} size={18} className={busy === "edit" ? "motion-safe:animate-spin" : ""} />
-            {t("clawdle.edit")}
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => void save("png")}
-          disabled={!!busy}
-          className="flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-white/[0.08] px-3 text-sm text-[var(--text-primary)] hover:bg-white/[0.14] disabled:cursor-default disabled:opacity-50"
-          data-testid="screenshot-save-png"
-        >
-          <Icon name={busy === "png" ? "progress_activity" : "save"} size={18} className={busy === "png" ? "motion-safe:animate-spin" : ""} />
-          {t("screenshot.savePng")}
-        </button>
-        <button
-          type="button"
-          onClick={() => void save("jpg")}
-          disabled={!!busy}
-          className="flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-white/[0.08] px-3 text-sm text-[var(--text-primary)] hover:bg-white/[0.14] disabled:cursor-default disabled:opacity-50"
-          data-testid="screenshot-save-jpg"
-        >
-          {busy === "jpg" && <Icon name="progress_activity" size={18} className="motion-safe:animate-spin" />}
-          {t("screenshot.saveJpg")}
-        </button>
-        <ToolButton icon="download" label={t("screenshot.download")} disabled={!!busy} onClick={() => void download()} testId="screenshot-download" />
-        <ToolButton icon="content_copy" label={t("screenshot.copy")} disabled={!!busy} onClick={() => void copy()} testId="screenshot-copy" />
+    <div ref={rootRef} tabIndex={-1} onKeyDown={onKeyDown} className="k k-frame ss-one" data-testid="screenshot-editor">
+      <div className="ss-bar">
+        <Button kind="quiet" only icon="arrow_back" onClick={leave} title={t("screenshot.back")} aria-label={t("screenshot.back")} testId="screenshot-back" />
+        <div className="ss-name">
+          <strong>{image.name ?? t("screenshot.newPicture")}</strong>
+          {dirty && <Tag tone="warn">{t("screenshot.unsavedTag")}</Tag>}
+          <small data-testid="screenshot-size">{formatSize(image.bitmap)}</small>
+        </div>
+        {/* One of the two is what to do next: keep a picture nobody has saved, or draw on one that is safe. */}
+        <Button kind={dirty ? "main" : "key"} icon="save" busy={busy === "png"} disabled={!!busy} onClick={() => void save("png")} testId="screenshot-save-png">{t(dirty ? "screenshot.savePng" : "screenshot.saveCopy")}</Button>
+        {canShowInFiles && <Button kind={dirty ? "key" : "main"} icon="draw" busy={busy === "edit"} disabled={!!busy} onClick={() => void edit()} title={t("clawdle.editHint")} testId="screenshot-edit">{t("clawdle.edit")}</Button>}
+        <Button kind="quiet" busy={busy === "jpg"} disabled={!!busy} onClick={() => void save("jpg")} testId="screenshot-save-jpg">{t("screenshot.saveJpg")}</Button>
+        <Button kind="quiet" only icon="content_copy" busy={busy === "copy"} disabled={!!busy} onClick={() => void copy()} title={t("screenshot.copy")} aria-label={t("screenshot.copy")} testId="screenshot-copy" />
+        <Button kind="quiet" only icon="download" busy={busy === "download"} disabled={!!busy} onClick={() => void download()} title={t("screenshot.download")} aria-label={t("screenshot.download")} testId="screenshot-download" />
       </div>
 
-      {confirmLeave && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm" role="alertdialog" data-testid="screenshot-discard">
-          <Icon name="warning" size={18} color="#fbbf24" />
-          <span className="min-w-0 flex-1">{t("screenshot.discardConfirm")}</span>
-          <button type="button" onClick={onBack} className="cursor-pointer rounded-lg bg-red-500/80 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-500" data-testid="screenshot-discard-yes">
-            {t("screenshot.discard")}
-          </button>
-          <button type="button" onClick={() => setConfirmLeave(false)} className="cursor-pointer rounded-lg bg-white/[0.08] px-3 py-1.5 text-sm hover:bg-white/[0.14]">
-            {t("screenshot.keepEditing")}
-          </button>
-        </div>
-      )}
-
-      {noticeOpen && (skippedNames.length > 0 || !image.regionApplied || image.scaledDown) && (
-        <div className="flex shrink-0 items-start gap-2 border-b border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm" role="status" data-testid="screenshot-notice">
-          <Icon name="info" size={18} color="#fbbf24" className="mt-0.5 shrink-0" />
-          <div className="min-w-0 flex-1 space-y-1">
-            {skippedNames.length > 0 && (
-              <p>
-                {t("screenshot.skippedNotice", { names: skippedNames.join(", ") })}{" "}
-                {!canUseBrowserCapture && <span className="text-[var(--text-secondary)]">{t("screenshot.skippedNoRetry")}</span>}
-              </p>
-            )}
+      {notice && <div className="ss-says-bar">{notice}</div>}
+      {noticeOpen && partly && (
+        <div className="ss-says-bar">
+          <Note
+            tone="warn" testId="screenshot-notice"
+            action={<>
+              {skippedNames.length > 0 && canUseBrowserCapture && <Button small onClick={onBrowserCapture} testId="screenshot-retry-browser">{t("screenshot.skippedRetry")}</Button>}
+              <Button small kind="quiet" onClick={() => setNoticeOpen(false)}>{t("screenshot.dismiss")}</Button>
+            </>}
+          >
+            {skippedNames.length > 0 && <p>{t("screenshot.skippedNotice", { names: skippedNames.join(", ") })}{!canUseBrowserCapture && ` ${t("screenshot.skippedNoRetry")}`}</p>}
             {!image.regionApplied && <p>{t("screenshot.regionNotApplied")}</p>}
             {image.scaledDown && <p>{t("screenshot.scaledDown", { max: MAX_IMAGE_SIDE })}</p>}
-            {skippedNames.length > 0 && canUseBrowserCapture && (
-              <button
-                type="button"
-                onClick={onBrowserCapture}
-                className="cursor-pointer rounded-lg bg-white/[0.1] px-3 py-1.5 text-sm hover:bg-white/[0.18]"
-                data-testid="screenshot-retry-browser"
-              >
-                {t("screenshot.skippedRetry")}
-              </button>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => setNoticeOpen(false)}
-            title={t("screenshot.dismiss")}
-            aria-label={t("screenshot.dismiss")}
-            className="cursor-pointer rounded-md p-1 text-[var(--text-secondary)] hover:bg-white/[0.08] hover:text-[var(--text-primary)]"
-          >
-            <Icon name="close" size={18} />
-          </button>
+          </Note>
         </div>
       )}
 
-      {/* The picture */}
-      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#0b0f17] p-4" data-testid="screenshot-viewport">
-        <canvas
-          ref={canvasRef}
-          aria-label={t("clawdle.capturePreview")}
-          data-testid="screenshot-canvas"
-          className="block max-h-full max-w-full object-contain shadow-[0_0_0_1px_rgba(255,255,255,0.08),0_12px_40px_rgba(0,0,0,0.5)]"
-        />
+      <div className="ss-stage" data-testid="screenshot-viewport">
+        <canvas ref={canvasRef} role="img" aria-label={t("clawdle.capturePreview")} data-testid="screenshot-canvas" />
       </div>
 
       {status && (
-        <div
-          className={`flex shrink-0 items-center gap-2 border-t px-3 py-2 text-sm ${
-            status.kind === "error" ? "border-red-500/30 bg-red-500/10 text-red-200" : "border-emerald-500/30 bg-emerald-500/10 text-emerald-100"
-          }`}
-          role={status.kind === "error" ? "alert" : "status"}
-          data-testid="screenshot-status"
-        >
-          <Icon name={status.kind === "error" ? "error" : "check_circle"} size={18} className="shrink-0" />
-          <span className="min-w-0 flex-1">{status.text}</span>
-          {status.kind === "saved" && canShowInFiles && (
-            <button
-              type="button"
-              onClick={() => dispatchOpenApp("files", { forceNew: true, meta: { path: SCREENSHOTS_DIR } })}
-              className="shrink-0 cursor-pointer rounded-lg bg-white/[0.1] px-3 py-1.5 text-sm hover:bg-white/[0.18]"
-              data-testid="screenshot-show-in-files"
-            >
-              {t("screenshot.showInFiles")}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setStatus(null)}
-            title={t("screenshot.dismiss")}
-            aria-label={t("screenshot.dismiss")}
-            className="shrink-0 cursor-pointer rounded-md p-1 hover:bg-white/[0.08]"
-          >
-            <Icon name="close" size={18} />
-          </button>
+        <div className="ss-foot" data-tone={status.kind === "error" ? "bad" : "good"} role={status.kind === "error" ? "alert" : "status"} data-testid="screenshot-status">
+          <Icon name={status.kind === "error" ? "error" : "check_circle"} />
+          <span>{status.text}</span>
+          {status.kind === "saved" && canShowInFiles && <Button small icon="folder_open" onClick={() => dispatchOpenApp("files", { forceNew: true, meta: { path: SCREENSHOTS_DIR } })} testId="screenshot-show-in-files">{t("screenshot.showInFiles")}</Button>}
+          <Button kind="quiet" small only icon="close" onClick={() => setStatus(null)} title={t("screenshot.dismiss")} aria-label={t("screenshot.dismiss")} />
         </div>
       )}
+
+      <Dialog
+        open={confirmLeave && dirty} onClose={() => setConfirmLeave(false)} alert title={t("screenshot.discardConfirm")} testId="screenshot-discard"
+        actions={<>
+          <Button onClick={() => setConfirmLeave(false)}>{t("screenshot.keepEditing")}</Button>
+          <Button kind="danger" onClick={onBack} testId="screenshot-discard-yes">{t("screenshot.discard")}</Button>
+        </>}
+      />
     </div>
   );
 }

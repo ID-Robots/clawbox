@@ -7,6 +7,7 @@ import { installMockBox, mockToast } from "@/components/desk-mockup/mock-box";
 import type { settingsBox } from "@/lib/holiday-demo/settings-box";
 import type { AppBox } from "@/lib/holiday-demo/app-boxes";
 import { ON_THE_BOX } from "@/lib/holiday-demo/store-box";
+import { heldAddress } from "@/lib/holiday-demo/screenshot-box";
 
 /**
  * One pretend box for the whole desktop (TASK-3849). The desktop mockup and the
@@ -25,6 +26,8 @@ const taken = () => ({ fetch: window.fetch, Socket: window.WebSocket as unknown 
 
 export function installOneBox(box: DemoBox, locale: string, settings?: ReturnType<typeof settingsBox>, apps?: AppBox): void {
   const native = window.fetch;
+  const nativeClick = HTMLAnchorElement.prototype.click;
+  const screen = { Recorder: window.MediaRecorder, devices: navigator.mediaDevices };
   // The chat's first: it also swaps localStorage for one in memory, so the
   // mockup clears and fills that and never the visitor's own.
   installDemoBox(box);
@@ -63,11 +66,30 @@ export function installOneBox(box: DemoBox, locale: string, settings?: ReturnTyp
   const terminal = (url: string) => url.includes("terminal-ws") || url.includes(":3006");
   put("WebSocket", Object.assign(function DemoLine(url: string) { return new (terminal(String(url)) ? desk : chat).Socket(url); }, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }));
   put("EventSource", Object.assign(function DemoStream(url: string) { return new (String(url).includes("/setup-api/clawdle/") ? chat : desk).Events(url); }, { CONNECTING: 0, OPEN: 1, CLOSED: 2 }));
-  keepAddressesHere();
+  recordTheScreen(screen.Recorder, screen.devices);
+  keepAddressesHere(locale === "bg", nativeClick);
+}
+
+/** The chat's pretend microphone stays the chat's; a video of the screen is a real one, made by this browser. */
+function recordTheScreen(Real: typeof MediaRecorder | undefined, devices: MediaDevices | undefined): void {
+  if (!Real || typeof devices?.getDisplayMedia !== "function") return;
+  const Voice = window.MediaRecorder;
+  const recorder = function (stream: MediaStream, options?: MediaRecorderOptions) { return stream.getVideoTracks?.().length ? new Real(stream, options) : new Voice(stream, options); };
+  Object.defineProperty(window, "MediaRecorder", { configurable: true, writable: true, value: Object.assign(recorder, { isTypeSupported: (type: string) => Real.isTypeSupported(type) }) });
+  const pretend = navigator.mediaDevices as MediaDevices | undefined;
+  if (!pretend) return;
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: {
+      getDisplayMedia: (options?: DisplayMediaStreamOptions) => devices.getDisplayMedia(options),
+      // Silence, but a real sound track, so a video with the microphone on is made too.
+      getUserMedia: async (options?: MediaStreamConstraints) => { await pretend.getUserMedia(options); return new AudioContext().createMediaStreamDestination().stream; },
+    },
+  });
 }
 
 /** Pictures, frames and links are asked for by the browser itself, past `fetch`. */
-function keepAddressesHere(): void {
+function keepAddressesHere(bg: boolean, nativeClick: () => void): void {
   // A picture on somebody else's server is not asked for: it fails here, and the page draws what it draws then.
   const appPicture = (value: string): string | undefined => /^https?:/.test(value) && new URL(value).origin !== location.origin ? "data:," : value.startsWith("/setup-api/pets/thumb") ? "/clawbox-crab.png" : APP_PICTURES[/^\/setup-api\/apps\/icon\/([\w-]+)/.exec(value)?.[1] ?? ""];
   const away = (value: string) => /^https?:/.test(value) && new URL(value).origin !== location.origin;
@@ -75,17 +97,29 @@ function keepAddressesHere(): void {
   const set = Element.prototype.setAttribute;
   Element.prototype.setAttribute = function (name: string, value: string) {
     const address = String(value);
+    const held = name === "src" && (this instanceof HTMLImageElement || this instanceof HTMLMediaElement) ? heldAddress(address) : undefined;
+    if (held instanceof Promise) { void held.then((ready) => set.call(this, name, ready)); return; }
+    if (held) { set.call(this, name, held); return; }
     set.call(this, name, name !== "src" ? value : this instanceof HTMLImageElement ? appPicture(address) ?? value : this instanceof HTMLIFrameElement && away(address) ? still : value);
   };
   const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
-  if (src?.set) Object.defineProperty(HTMLImageElement.prototype, "src", { ...src, set(this: HTMLImageElement, value: string) { src.set?.call(this, appPicture(String(value)) ?? value); } });
+  if (src?.set) Object.defineProperty(HTMLImageElement.prototype, "src", { ...src, set(this: HTMLImageElement, value: string) { const held = heldAddress(String(value)); src.set?.call(this, typeof held === "string" ? held : appPicture(String(value)) ?? value); } });
 
+  const opens = (what: string) => mockToast(bg ? `Демо: това отваря ${what} в нов раздел.` : `Demo: this opens ${what} in a new tab.`);
+  const leaves = (link: HTMLAnchorElement) => {
+    const { host, pathname, searchParams } = new URL(link.href);
+    const name = link.download || (searchParams.get("path") ?? "").split("/").pop();
+    if (link.download || pathname.startsWith("/setup-api/")) mockToast(bg ? `Демо: това изтегля ${name || "файла"}.` : `Demo: this downloads ${name || "the file"}.`);
+    else opens(host === location.host ? pathname : host);
+  };
+  // What the page made itself (a picture just taken) really is downloaded.
+  const here = (link: HTMLAnchorElement) => /^(?:blob|data|javascript):/.test(link.href);
+  HTMLAnchorElement.prototype.click = function () { if (here(this)) nativeClick.call(this); else leaves(this); };
+  window.open = (url) => { opens(String(url ?? (bg ? "страница" : "a page"))); return null; };
   document.addEventListener("click", (event) => {
     const link = (event.target as Element | null)?.closest?.("a[href]");
-    if (!(link instanceof HTMLAnchorElement) || /^(?:blob|data|javascript):/.test(link.href)) return;
+    if (!(link instanceof HTMLAnchorElement) || here(link)) return;
     event.preventDefault();
-    const { host, pathname } = new URL(link.href);
-    const name = link.download || decodeURIComponent(new URL(link.href).searchParams.get("path") ?? "").split("/").pop();
-    mockToast(link.download || pathname.startsWith("/setup-api/") ? `Demo: this downloads ${name || "the file"}.` : `Demo: this opens ${host === location.host ? pathname : host} in a new tab.`);
+    leaves(link);
   }, true);
 }

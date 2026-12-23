@@ -75,12 +75,16 @@ const fetchStub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Pr
 
 async function mountApp() {
   const { default: ScreenshotApp } = await import("@/components/ScreenshotApp");
-  return render(<ScreenshotApp />);
+  const view = render(<ScreenshotApp />);
+  // How a picture is taken is behind a line of its own.
+  fireEvent.click(screen.getByTestId("screenshot-how"));
+  return view;
 }
 
 const browserButton = () => screen.getByRole("button", { name: "Browser" });
 const builtInButton = () => screen.getByRole("button", { name: "Built-in" });
-const hideBox = () => screen.getByRole("checkbox", { name: "Hide this window while capturing" }) as HTMLInputElement;
+const hideBox = () => screen.getByRole("switch", { name: "Hide this window while capturing" });
+const hides = () => hideBox().getAttribute("aria-checked") === "true";
 const preferenceReads = () => fetchStub.mock.calls.filter(([url, init]) =>
   String(url).startsWith("/setup-api/preferences") && (init?.method ?? "GET") === "GET").length;
 
@@ -103,13 +107,13 @@ describe("the Screenshot app's capture options", () => {
     const first = await mountApp();
     // Defaults until a saved value arrives: Built-in, hide on.
     expect(builtInButton().getAttribute("aria-pressed")).toBe("true");
-    expect(hideBox().checked).toBe(true);
+    expect(hides()).toBe(true);
     await waitFor(() => expect(preferenceReads()).toBeGreaterThan(0));
 
     fireEvent.click(browserButton());
     fireEvent.click(hideBox());
     expect(browserButton().getAttribute("aria-pressed")).toBe("true");
-    expect(hideBox().checked).toBe(false);
+    expect(hides()).toBe(false);
 
     // The choice reached the store, under a name the route accepts.
     await waitFor(() => expect(store.get(KEY)).toEqual({ engine: "display", hideWindow: false, microphone: false }));
@@ -121,7 +125,7 @@ describe("the Screenshot app's capture options", () => {
     await mountApp();
     await waitFor(() => expect(browserButton().getAttribute("aria-pressed")).toBe("true"));
     expect(builtInButton().getAttribute("aria-pressed")).toBe("false");
-    expect(hideBox().checked).toBe(false);
+    expect(hides()).toBe(false);
   });
 
   it("ignores a saved value it does not recognise and keeps the defaults", async () => {
@@ -130,14 +134,14 @@ describe("the Screenshot app's capture options", () => {
     await waitFor(() => expect(preferenceReads()).toBeGreaterThan(0));
     await act(async () => { await Promise.resolve(); });
     expect(builtInButton().getAttribute("aria-pressed")).toBe("true");
-    expect(hideBox().checked).toBe(true);
+    expect(hides()).toBe(true);
   });
 
   it("captures with Built-in where the browser's capture is missing, and keeps the saved Browser choice", async () => {
     supported.value = false;
     store.set(KEY, { engine: "display", hideWindow: false });
     await mountApp();
-    await waitFor(() => expect(hideBox().checked).toBe(false));
+    await waitFor(() => expect(hides()).toBe(false));
     // No engine switch is offered, and the delay that only Built-in has is.
     expect(screen.queryByRole("button", { name: "Browser" })).toBeNull();
     expect(screen.getByRole("group", { name: "Delay" })).toBeTruthy();

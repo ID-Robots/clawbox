@@ -36,6 +36,8 @@
 .k-bar[data-tone="good"] .k-bar-piece { background: var(--k-fill-good); } .k-bar[data-tone="warn"] .k-bar-piece { background: var(--k-fill-warn); }
 
 /* What a page is searched and narrowed with. */
+/* Two or three words side by side stay on their line; the row under them wraps instead. */
+.k-app .k-row-side .k-seg > button { white-space: nowrap; }
 .k-tools { display: flex; align-items: center; gap: 8px; }
 .k-tools > .k-search { flex: 1; min-width: 0; }
 .k-search-busy { display: grid; margin-inline: 11px -4px; color: var(--k-ink-3); }
