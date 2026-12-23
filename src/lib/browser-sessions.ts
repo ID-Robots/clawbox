@@ -19,7 +19,14 @@
  * In memory on purpose, like the page handles themselves: a web-server restart
  * takes the CDP connection with it, so there is nothing for a persisted record
  * to refer to.
+ *
+ * A coding run that launches with its own `codingRunId` gets a browser PROCESS
+ * of its own too (see "A run's own browser" below), kept beside its sessions so
+ * that the same call that closes the pages ends the process.
  */
+import fs from "fs";
+import os from "os";
+import path from "./runtime-path";
 
 /** The little of a Playwright Page this module needs — see the route for the rest. */
 export interface SessionPage {
@@ -57,6 +64,8 @@ export interface BrowserSession<P extends SessionPage = SessionPage> {
   codingRunId: string | null;
   /** The browser this page is actually in — see BrowserKind. */
   browser: BrowserKind;
+  /** The page lives in the run's own browser process, not in a browser shared with anybody. */
+  inRunBrowser: boolean;
 }
 
 const sessions = new Map<string, BrowserSession>();
@@ -79,15 +88,19 @@ export function openSession<P extends SessionPage>(
   runId: string | null,
   browser: BrowserKind,
   codingRunId: string | null = null,
+  inRunBrowser = false,
 ): string {
   const id = `browser-${++sessionCounter}`;
-  sessions.set(id, { page, lastActivity: Date.now(), runId, codingRunId, browser });
+  sessions.set(id, { page, lastActivity: Date.now(), runId, codingRunId, browser, inRunBrowser });
   return id;
 }
 
 /** Forget a session WITHOUT closing its page — for a page that is already gone. */
 export function dropSession(id: string): void {
+  const session = sessions.get(id);
   sessions.delete(id);
+  // Its tab is already gone: a run's browser with no page left goes too.
+  if (session?.inRunBrowser && session.runId) void closeRunBrowserIfIdle(session.runId);
 }
 
 /** The live session for an id, or null. Does NOT stamp the activity clock. */
@@ -107,6 +120,7 @@ export async function closeSession(id: string): Promise<boolean> {
   if (!session) return false;
   sessions.delete(id);
   await session.page.close().catch(() => {});
+  if (session.inRunBrowser && session.runId) await closeRunBrowserIfIdle(session.runId);
   return true;
 }
 
@@ -120,7 +134,11 @@ export async function closeSession(id: string): Promise<boolean> {
 export async function closeSessionsForRun(runId: string): Promise<number> {
   const mine = [...sessions.entries()].filter(([, session]) => session.runId === runId);
   for (const [id] of mine) sessions.delete(id);
+  // The run's own browser goes with it — also one still being launched. Taken
+  // before anything is awaited: a run resumed meanwhile may have a new one.
+  const browserClosed = closeRunBrowser(runId);
   await Promise.all(mine.map(([, session]) => session.page.close().catch(() => {})));
+  await browserClosed;
   return mine.length;
 }
 
@@ -131,7 +149,9 @@ export function sweepIdle(now = Date.now()): string[] {
     if (now - session.lastActivity <= SESSION_TIMEOUT_MS) continue;
     stale.push(id);
     sessions.delete(id);
-    void session.page.close().catch(() => {});
+    void session.page.close().catch(() => {}).then(() => {
+      if (session.inRunBrowser && session.runId) return closeRunBrowserIfIdle(session.runId);
+    });
   }
   return stale;
 }
@@ -145,12 +165,195 @@ export function sweepIdle(now = Date.now()): string[] {
 export function sessionCount(browser?: BrowserKind): number {
   if (!browser) return sessions.size;
   let n = 0;
-  for (const session of sessions.values()) if (session.browser === browser) n += 1;
+  // A run's own browser is closed with the run: it never keeps the shared one up.
+  for (const session of sessions.values()) if (session.browser === browser && !session.inRunBrowser) n += 1;
   return n;
 }
+
+// ---- A run's own browser ------------------------------------------------
+//
+// Until now every run, the assistant and the owner shared ONE browser: its
+// cookies, its storage, its window and its focus. A launch that names its
+// `codingRunId` now gets a browser process of that run only, on an empty
+// temporary profile, and it ends with the run (settled, stopped, paused), with
+// its last page, or with the web server. Anything over the memory cap — or
+// that cannot start — is answered with the shared browser, as before.
+
+/** The browser process a run owns. The route adds what it needs to drive it. */
+export interface RunBrowser {
+  kind: BrowserKind;
+  /** The run's own pages open in it right now; a tab a site opened by itself is not one. */
+  pageCount(): number;
+  /** Close the process and remove its profile folder. Safe to call twice. */
+  close(): Promise<void>;
+}
+
+/** The run ended while its browser was still starting; nothing was left running. */
+export class RunEndedError extends Error {
+  constructor() {
+    super("Coding run is not active");
+    this.name = "RunEndedError";
+  }
+}
+
+const runBrowsers = new Map<string, RunBrowser>();
+const runLaunches = new Map<string, { promise: Promise<RunBrowser | null>; ended: boolean }>();
+/** Browsers and launches no run has any more whose process may still be there: each keeps its place under the cap. */
+const retiring = new Set<object>();
+
+/**
+ * How many run browsers may be open at once, from the box's memory: one per
+ * 5 GiB, at most six. An 8 GB board (7.4 GiB seen) gets 1, 16 GB gets 3, 32 GB
+ * and up get 6, and under 5 GiB none (every run keeps the shared browser).
+ */
+export function runBrowserCap(totalBytes = os.totalmem()): number {
+  return Math.max(0, Math.min(6, Math.floor(totalBytes / 2 ** 30 / 5)));
+}
+
+/**
+ * The run's browser: the one it has, the one it is already starting (two first
+ * launches of a run share one process), or a new one from `start`. Answers null
+ * when the run must use the shared browser instead — over the cap, or `start`
+ * failed. Throws RunEndedError when the run ended while it was starting.
+ */
+export async function acquireRunBrowser<B extends RunBrowser>(
+  runId: string,
+  start: () => Promise<B>,
+  cap = runBrowserCap(),
+): Promise<B | null> {
+  const held = runBrowsers.get(runId);
+  if (held) return held as B;
+  const pending = runLaunches.get(runId);
+  if (pending) return pending.promise as Promise<B | null>;
+  if (runBrowsers.size + runLaunches.size + retiring.size >= cap) {
+    console.log(`[Browser] run browser: over the cap of ${cap}; the run uses the shared browser`);
+    return null;
+  }
+  const launch = { ended: false, promise: null as unknown as Promise<RunBrowser | null> };
+  runLaunches.set(runId, launch);
+  launch.promise = (async () => {
+    try {
+      const browser = await start();
+      if (launch.ended) {
+        await browser.close().catch(() => {});
+        throw new RunEndedError();
+      }
+      runBrowsers.set(runId, browser);
+      return browser;
+    } catch (err) {
+      if (err instanceof RunEndedError) throw err;
+      // The run ended while it was starting: the caller must not fall back to
+      // the shared browser for a run that no longer exists.
+      if (launch.ended) throw new RunEndedError();
+      console.warn("[Browser] run browser did not start; the run uses the shared browser:", err instanceof Error ? err.message : err);
+      return null;
+    } finally {
+      if (runLaunches.get(runId) === launch) runLaunches.delete(runId);
+      retiring.delete(launch);
+    }
+  })();
+  return launch.promise as Promise<B | null>;
+}
+
+/** Forget a run browser that has already exited by itself (not a close). */
+export function forgetRunBrowser(runId: string, browser: RunBrowser): void {
+  if (runBrowsers.get(runId) === browser) runBrowsers.delete(runId);
+}
+
+/** Close a run's browser, and mark one still starting so it closes the moment it is up. */
+export async function closeRunBrowser(runId: string): Promise<void> {
+  const launching = runLaunches.get(runId);
+  if (launching) {
+    launching.ended = true;
+    // Not the next launch's to join: a resumed run starts its own.
+    runLaunches.delete(runId);
+    retiring.add(launching);
+  }
+  const browser = runBrowsers.get(runId);
+  if (!browser) return;
+  runBrowsers.delete(runId);
+  retiring.add(browser);
+  await browser.close().catch(() => {});
+  retiring.delete(browser);
+}
+
+/** Close the run's browser once none of the run's pages is left in it. */
+export async function closeRunBrowserIfIdle(runId: string): Promise<void> {
+  const browser = runBrowsers.get(runId);
+  if (browser && browser.pageCount() === 0) await closeRunBrowser(runId);
+}
+
+const PROFILE_PREFIX = "clawbox-run-browser-";
+// On globalThis: a reloaded module (dev) must not stack another exit handler.
+const global = globalThis as { __clawboxRunBrowserProfiles?: Set<string> };
+const exitHookInstalled = global.__clawboxRunBrowserProfiles !== undefined;
+const liveProfiles = (global.__clawboxRunBrowserProfiles ??= new Set<string>());
+
+/**
+ * A new empty profile folder for a run's browser. The server's pid is in the
+ * name so the next start can tell a folder a crashed server left behind.
+ */
+export async function makeRunBrowserProfileDir(): Promise<string> {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), `${PROFILE_PREFIX}${process.pid}-`));
+  liveProfiles.add(dir);
+  return dir;
+}
+
+/** Remove a profile folder made by makeRunBrowserProfileDir. */
+export async function removeRunBrowserProfileDir(dir: string): Promise<void> {
+  try {
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    liveProfiles.delete(dir);
+  } catch (err) {
+    // Still listed, so the server's exit tries again.
+    console.warn("[Browser] a run browser's profile folder could not be removed yet:", err instanceof Error ? err.message : err);
+  }
+}
+
+/** Profile folders of server processes that no longer exist (a crash, a SIGKILL). */
+export function sweepStaleRunBrowserProfiles(): number {
+  let removed = 0;
+  let names: string[];
+  try {
+    names = fs.readdirSync(os.tmpdir());
+  } catch {
+    return 0;
+  }
+  for (const name of names) {
+    const match = new RegExp(`^${PROFILE_PREFIX}(\\d+)-`).exec(name);
+    if (!match) continue;
+    const pid = Number(match[1]);
+    try {
+      process.kill(pid, 0);
+      continue; // alive: not ours to remove
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ESRCH") continue;
+    }
+    try {
+      fs.rmSync(path.join(os.tmpdir(), name), { recursive: true, force: true });
+      removed += 1;
+    } catch { /* left for the next start */ }
+  }
+  return removed;
+}
+
+// A run browser exits with the server (its pipe closes), but its profile folder
+// does not: remove the ones this server made on a normal exit, and the ones a
+// crashed server left on the next start.
+if (!exitHookInstalled) {
+  process.on("exit", () => {
+    for (const dir of liveProfiles) {
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* swept on the next start */ }
+    }
+  });
+}
+sweepStaleRunBrowserProfiles();
 
 /** Test hook: forget every session without touching the (mocked) pages. */
 export function _resetBrowserSessionsForTests(): void {
   sessions.clear();
   sessionCounter = 0;
+  runBrowsers.clear();
+  runLaunches.clear();
+  retiring.clear();
 }
