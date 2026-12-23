@@ -116,6 +116,7 @@ import {
   keepsOlderRuns,
   olderRunIndex,
   readModelRole,
+  olderRunFileThere,
   readOlderRunRecord,
   releaseHarnessTranscripts,
   removeOlderRun,
@@ -13300,12 +13301,12 @@ export async function answerFixCapDecision(runId: string): Promise<{ ok: boolean
 /**
  * The run an inbox entry names: null when it is certainly gone, undefined when
  * that cannot be told — an empty or unreadable runs file reads as no runs at
- * all, which says nothing about this one.
+ * all, which says nothing about this one, nor does an older run's damaged file.
  */
 export function decisionRun(runId: string): CodingRun | null | undefined {
   const run = loadRuns().find((r) => r.id === runId) ?? readOlderRun(runId);
   if (run) return run;
-  return loadRuns().length > 0 ? null : undefined;
+  return loadRuns().length > 0 && !olderRunFileThere(runId) ? null : undefined;
 }
 
 /** A run that is starting, working or finishing: where it is going, an answer may be what moves it. */

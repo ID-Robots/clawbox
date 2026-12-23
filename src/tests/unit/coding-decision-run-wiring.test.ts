@@ -248,6 +248,31 @@ describe("a review loop that ends waiting on the owner", () => {
     expect(lib.getRun(RUN_ID)?.pr?.phase).toBe("blocked");
   });
 
+  it.each(["record", "MERGED", "CLOSED"])("Merge now stays while its pull request is open and closes once it is over: %s (TASK-3886)", async (how) => {
+    review.readReviewSnapshot.mockResolvedValue(snap());
+    await boot();
+    await settle({}, "clean");
+    const [entry] = open();
+    github.readPullRequest.mockResolvedValue({ state: "OPEN" });
+    await lib.closeStaleDecisions();
+    await lib.checkDecisionPullRequests();
+    expect(github.readPullRequest).toHaveBeenCalledWith(home, PR_NUMBER, "github.com/o/r");
+    expect(store.getDecision(entry.id)!.status).toBe("open");
+    if (how === "record") {
+      const file = path.join(root, "data", "coding-agent-runs.json");
+      const runs = JSON.parse(fs.readFileSync(file, "utf-8"));
+      runs[0].pr.phase = "merged";
+      fs.writeFileSync(file, JSON.stringify(runs));
+      await lib._resetCodingAgentStateForTests();
+      await lib.closeStaleDecisions();
+    } else {
+      github.readPullRequest.mockResolvedValue({ state: how });
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31 * 60_000);
+      try { await lib.checkDecisionPullRequests(); } finally { clock.mockRestore(); }
+    }
+    expect(store.getDecision(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
+  });
+
   it("out of rounds: capped / reviewRoundsOut, one more round first", async () => {
     review.readReviewSnapshot.mockResolvedValue(snap({ checks: [{ name: "build", state: "fail", url: null }] }));
     await boot();
@@ -1138,6 +1163,14 @@ describe("a run that gives up, and what then", () => {
       await lib.closeStaleDecisions();
       expect(entryOf(entry.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
       expect(entryOf(asked.id).status).toBe("open");
+      // Its file damaged says nothing about it; its file gone does.
+      const file = (fs.readdirSync(path.join(root, "data"), { recursive: true }) as string[]).find((f) => f.endsWith(`${run.id}.json`) && fs.readFileSync(path.join(root, "data", f), "utf-8").includes("sessionId"))!;
+      fs.writeFileSync(path.join(root, "data", file), "{ not json");
+      await lib.closeStaleDecisions();
+      expect(entryOf(asked.id).status).toBe("open");
+      fs.rmSync(path.join(root, "data", file));
+      await lib.closeStaleDecisions();
+      expect(entryOf(asked.id)).toMatchObject({ status: "closed", closedReason: "superseded" });
     });
 
     it("an answer a restart cut off (no outcome, a day old) does not keep its run's other entries open for good", async () => {
