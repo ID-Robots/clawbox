@@ -134,7 +134,7 @@ async function writeFileAtomically(target: string, contents: string): Promise<vo
  */
 const DIRECTORY_SYNC_REFUSALS = new Set(["EISDIR", "EPERM", "EINVAL", "ENOTSUP", "EBADF", "EACCES"]);
 
-async function syncDirectory(dir: string): Promise<void> {
+export async function syncDirectory(dir: string): Promise<void> {
   let handle: Awaited<ReturnType<typeof fs.open>>;
   try {
     handle = await fs.open(dir, "r");

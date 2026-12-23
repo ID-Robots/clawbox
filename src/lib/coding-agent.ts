@@ -7898,7 +7898,11 @@ const FILE_TOOLS = ["Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep"] as 
 // .mcp-run-token is a run's own bearer (mcp-token.ts): its MCP server reads it,
 // its shell may not — the token opens every /setup-api route, not just the
 // tools the run was given. Named because the first spawn mints it.
-const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".mcp-run-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", PROOF_PACKS_SUBTREE, SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME];
+//
+// two-factor.json is the key of the owner's two-factor sign-in
+// (src/lib/two-factor.ts). Named because turning it on, possibly while a run
+// is already working, creates it; .tmp is the same key while it is written.
+const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".mcp-run-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "two-factor.json", "two-factor.json.tmp", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", PROOF_PACKS_SUBTREE, SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME];
 
 /**
  * Entries of the harness's state directories (`HARNESS_STATE_SUBTREES`) that
