@@ -915,8 +915,9 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     ec2.ec2Forget.mockClear();
     ec2.ec2Forget.mockResolvedValueOnce({ ok: true });
     const both = await Promise.allSettled([lib.removeMachine(view.id), lib.removeMachine(view.id)]);
-    expect(both[0]).toMatchObject({ status: "fulfilled" });
-    expect(both[1]).toMatchObject({ status: "rejected", reason: { kind: "not_found" } });
+    // Either one may get its turn first.
+    expect(both.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(both.find((r) => r.status === "rejected")).toMatchObject({ reason: { kind: "not_found" } });
     expect(ec2.ec2Forget).toHaveBeenCalledTimes(1);
   });
 
