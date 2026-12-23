@@ -707,14 +707,14 @@ export async function listOpenDraftApprovals(
 }
 
 /**
- * The draft a card of this person's was made for, or null when the ledger
- * holds no such card of theirs (aged out, or never theirs). Throws when the
- * ledger cannot be read.
+ * The draft a card of this person's was made for, and whether that card has
+ * expired, or null when the ledger holds no such card of theirs (aged out, or
+ * never theirs). Throws when the ledger cannot be read.
  */
-export function cardDraftId(identity: SessionIdentity, cardId: string): string | null {
+export function cardDraft(identity: SessionIdentity, cardId: string): { draftId: string; expired: boolean } | null {
   if (!CARD_ID_RE.test(cardId)) return null;
   const card = readLedger().find((entry) => entry.c === cardId);
-  return card && card.u === identity.username ? card.d : null;
+  return card && card.u === identity.username ? { draftId: card.d, expired: Date.now() >= card.exp } : null;
 }
 
 // ── answering a card ───────────────────────────────────────────────────────

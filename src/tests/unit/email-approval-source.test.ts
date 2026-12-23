@@ -756,6 +756,26 @@ describe("email-draft: mailbox drafts with an undecided card", () => {
     expect(backend.sends).toEqual([]);
   });
 
+  it("sends nothing from a row whose approval has expired, and lists the draft again to be read first", async () => {
+    await cards.mintCard(OWNER, DRAFT_ID);
+    const [row] = await source.listEmailApprovals(OWNER);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(row.expiresAt!);
+    try {
+      expect(await source.answerEmailApproval("email-draft", row.id, "approve", OWNER)).toMatchObject({ ok: false, status: 410, code: "expired" });
+      // Pressing the same old row again changes nothing.
+      expect(await source.answerEmailApproval("email-draft", row.id, "approve", OWNER)).toMatchObject({ ok: false, code: "expired" });
+      expect(backend.sends).toEqual([]);
+      const [again] = await source.listEmailApprovals(OWNER);
+      expect(again.id).not.toBe(row.id);
+      expect(await source.answerEmailApproval("email-draft", again.id, "approve", OWNER)).toEqual({ ok: true, already: false });
+      expect(backend.sends).toHaveLength(1);
+      // Sent since: the old row says it was answered, not that it expired.
+      expect(await source.answerEmailApproval("email-draft", row.id, "approve", OWNER)).toEqual({ ok: true, already: true });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("refuses a draft the assistant revised after it was shown", async () => {
     await cards.mintCard(OWNER, DRAFT_ID);
     const [row] = await source.listEmailApprovals(OWNER);

@@ -866,7 +866,7 @@ async function answerDraftCard(id: string, choice: ApprovalChoice, identity: Ses
   if (ref[3] && choice === "approve") {
     return refused(409, "no_preview", "ClawBox could not show this draft, so it was not sent. Open Approvals again to read it first.");
   }
-  const { cardDraftId, decideCard, mintCard } = await import("@/lib/mail-draft-approval");
+  const { cardDraft, decideCard, mintCard } = await import("@/lib/mail-draft-approval");
   const refusedBy = (answer: { status: number; body: Record<string, unknown> }) =>
     refused(
       answer.status,
@@ -874,23 +874,28 @@ async function answerDraftCard(id: string, choice: ApprovalChoice, identity: Ses
       typeof answer.body.error === "string" ? answer.body.error : "ClawBox could not answer this draft.",
     );
 
-  let draftId: string | null;
+  let shown: ReturnType<typeof cardDraft>;
   try {
-    draftId = cardDraftId(identity, ref[1]);
+    shown = cardDraft(identity, ref[1]);
   } catch {
     return refused(503, "unavailable", "ClawBox could not check this approval right now. Nothing was sent.");
   }
   // A card the ledger no longer holds was answered and aged out long ago.
-  if (!draftId) return { ok: true, already: true };
+  if (!shown) return { ok: true, already: true };
 
   // The card for the version this row showed, and no other: a draft the
   // assistant revised since is refused as `changed` before any card is made.
-  const card = await mintCard(identity, draftId, { expectHash: ref[2] });
+  const card = await mintCard(identity, shown.draftId, { expectHash: ref[2] });
   // 404 is the mailbox saying the draft is not there: sent or deleted already.
   if (card.status === 404) return { ok: true, already: true };
   if (card.status !== 200) return refusedBy(card);
   // Sent, being sent, lost in sending, kept or sent back for changes: answered.
   if (card.body.state !== "open" || typeof card.body.token !== "string") return { ok: true, already: true };
+  // A click on a row older than its approval sends nothing, as on the card
+  // itself: the card made above lists the draft again, to be read first.
+  if (choice === "approve" && shown.expired) {
+    return refused(410, "expired", "This approval expired, so nothing was sent. The draft is listed here again: read it, then approve it.");
+  }
   // The row's own rule, asked again: this view's room is smaller than the card's.
   if (choice === "approve" && !draftShownWhole(card.body.draft as DraftView)) return refused(409, "too_long_to_show", DRAFT_TOO_LONG_NOTE);
 
