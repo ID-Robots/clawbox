@@ -168,7 +168,7 @@ export async function runDecisionEffect(entry: DecisionEntry, ctx: { revision?: 
       case "reviewLoop": {
         if (!entry.runId) return failed("The decision names no run.");
         const lib = await import("@/lib/coding-agent");
-        return await lib.answerReviewDecision(entry.runId, choice);
+        return await lib.answerReviewDecision(entry.runId, choice, decisionAnswererName(entry.answer));
       }
       case "resumeRun": {
         if (!entry.runId) return failed("The decision names no run.");

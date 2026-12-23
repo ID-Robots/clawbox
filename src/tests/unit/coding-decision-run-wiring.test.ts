@@ -364,14 +364,19 @@ describe("a review loop that ends waiting on the owner", () => {
     expect(first).toMatchObject({ kind: "capped", reason: "reviewRoundsOut", params: { round: 2, maxRounds: 2 } });
     expect(first.choices.map((c) => c.id)).toEqual(["anotherRound", "leave"]);
 
-    const { entry: done } = await store.answerDecision(first.id, { choiceId: "anotherRound" }, OWNER);
+    // By a user the owner picked: the round's run is told their name (TASK-3892).
+    const { entry: done } = await store.answerDecision(first.id, { choiceId: "anotherRound" }, { by: "user", via: "app", name: "alice" });
     expect(done.outcome?.ok).toBe(true);
     // The next finding goes back once — one review round — and the one after stops again, with a fresh entry.
     await vi.waitFor(() => { expect(open().map((e) => e.params)).toEqual([{ prNumber: PR_NUMBER, round: 3, maxRounds: 3, base: "beta" }]); }, { timeout: 25_000, interval: 50 });
     const run = lib.getRun(RUN_ID)!;
     expect(run.review?.maxRounds).toBe(3);
     expect(run.fixRounds).toMatchObject({ used: 3, max: 3, bySource: { finish_step: 1, review_loop: 2 }, stop: { source: "review_loop", rounds: 3, max: 3 } });
-    expect(lib.listRuns().filter((r) => r.reviewLoopOf === RUN_ID)).toHaveLength(1);
+    const rounds = lib.listRuns().filter((r) => r.reviewLoopOf === RUN_ID);
+    expect(rounds).toHaveLength(1);
+    expect(rounds[0].task).toContain("alice, whom the owner lets answer, gave it this round.");
+    // That round's alone: the next one is not hers.
+    expect(run.review?.anotherRoundBy ?? null).toBeNull();
     expect(open()[0].id).not.toBe(first.id);
     expect(store.getDecision(first.id)).toMatchObject({ status: "closed", closedReason: "answered" });
   });

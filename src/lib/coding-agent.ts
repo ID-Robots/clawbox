@@ -12945,7 +12945,7 @@ function reviewAnswerRefusal(run: CodingRun | null | undefined, runId: string): 
  * A loop that watches again takes the pull request back into its pending
  * phase, so its next ending settles it the way the first one did.
  */
-export async function answerReviewDecision(runId: string, choice: string): Promise<{ ok: boolean; detail: string | null }> {
+export async function answerReviewDecision(runId: string, choice: string, answerer = "the owner"): Promise<{ ok: boolean; detail: string | null }> {
   const run = loadRuns().find((r) => r.id === runId);
   const refused = reviewAnswerRefusal(run, runId);
   if (refused || !run?.review) return { ok: false, detail: refused };
@@ -12995,6 +12995,7 @@ export async function answerReviewDecision(runId: string, choice: string): Promi
       detail: null,
       // Its own merge, when it comes, is bound to the head its checks were read on.
       rearmedByAnswer: true,
+      anotherRoundBy: choice === "anotherRound" && answerer !== "the owner" ? answerer : null,
     };
     if (run.pr) run.pr = { ...run.pr, phase: "review", detail: null, endedAt: null };
     persist(true);
@@ -13291,6 +13292,7 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"st
     // one of the two readers has never seen this branch.
     fresh: fixPath.mode === "fresh",
     reviewBots: snapshot.reviewBots,
+    givenBy: live.review.anotherRoundBy,
   });
 
   try {
@@ -13318,6 +13320,7 @@ async function startFixRun(runId: string, snapshot: ReviewSnapshot): Promise<"st
         roundStartedAt: Date.now(),
         fixMode: fixPath.mode,
         fixDetail: fixPath.detail,
+        anotherRoundBy: null,
       };
       // One more round against the change's cap (TASK-3448). A record from
       // before the count starts it from the loop's own rounds.

@@ -344,7 +344,7 @@ describe("answering", () => {
     expect(engine.answerReviewDecision).not.toHaveBeenCalled();
     // The owner's own Merge now merges.
     expect((await post({ id: clean.id, choice: "mergeNow" })).status).toBe(200);
-    expect(engine.answerReviewDecision).toHaveBeenCalledWith("run-zz99yy88", "mergeNow");
+    expect(engine.answerReviewDecision).toHaveBeenCalledWith("run-zz99yy88", "mergeNow", "the owner");
   });
 
   it("holds the bearer's answer that would set held work going again to the owner's stop, as the resume route does; the owner's own answer is not held", async () => {
