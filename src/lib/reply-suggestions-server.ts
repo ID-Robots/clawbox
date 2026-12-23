@@ -39,6 +39,7 @@ import { readConfig } from "@/lib/openclaw-config";
 import { openclawDefaultAgentId } from "@/lib/openclaw-default-agent";
 import { gatewayWsCall, gatewayWsSessionCall } from "@/lib/openclaw-gateway-ws";
 import { readOrgModeStrict } from "@/lib/org-mode-server";
+import { normalizeProviderId } from "@/lib/provider-status";
 import {
   REPLY_SUGGESTIONS_PREF,
   SUGGESTION_INSTRUCTIONS,
@@ -119,9 +120,9 @@ async function capAllows(harness: Harness): Promise<boolean> {
   return (await checkSpendGate({ runtime: harness, agentId, provider, model: model.join("/") })).allowed;
 }
 
-/** The same for one answer, by the provider that wrote it. One not proven to be ClawBox AI on Hermes could be the owner's own key: no. */
+/** The same for one answer, by the provider that wrote it; empty is one the call's own account did not write. One not proven to be ClawBox AI on Hermes could be the owner's own key: no. */
 const answerMaySuggest = (harness: Harness, provider: string) =>
-  (harness === "hermes" ? provider === CLAWAI_PROVIDER : !isLocalAiModelRef(`${provider}/model`));
+  (harness === "hermes" ? provider === CLAWAI_PROVIDER : !!provider && !isLocalAiModelRef(`${provider}/model`));
 
 /** Whether a chat on this box can have suggestions at all: what the page asks before it keeps room for them. */
 export async function replySuggestionsOffered(harness: Harness): Promise<boolean> {
@@ -130,6 +131,12 @@ export async function replySuggestionsOffered(harness: Harness): Promise<boolean
   } catch {
     return false;
   }
+}
+
+/** The account behind a provider's name. A Claude sign-in files its answers under a surface of its own. */
+function accountOf(provider: unknown): string | null {
+  const id = normalizeProviderId(typeof provider === "string" ? provider : null);
+  return id === "claude-cli" ? "anthropic" : id;
 }
 
 async function newestOpenClawAnswer(sessionKey: string | null): Promise<FinishedAnswer | null> {
@@ -144,11 +151,16 @@ async function newestOpenClawAnswer(sessionKey: string | null): Promise<Finished
   if (last?.role !== "assistant" || last.stopReason !== "stop") return null;
   // The run that wrote it: the one name the live answer's last frame has as well.
   const meta = last.__openclaw as { runId?: unknown } | undefined;
+  // The call runs on the default agent's account. A chat can be on another one
+  // for a while (its own model, a fallback, a model on the box): nothing up to
+  // the last answer from there goes out, and that answer itself gets none.
+  const account = accountOf((await openclawModelRef(await openclawDefaultAgentId())).split("/")[0]);
+  const elsewhere = rows.findLastIndex((row) => row.role === "assistant" && accountOf(row.provider) !== account);
   return {
     id: typeof meta?.runId === "string" ? meta.runId : "",
-    provider: typeof last.provider === "string" ? last.provider : "",
+    provider: elsewhere === rows.length - 1 ? "" : String(last.provider),
     // "toolUse" is the assistant's word on the way to an answer, not an answer.
-    turns: rows.flatMap((row) => ((row.role === "user" || row.role === "assistant") && row.stopReason !== "toolUse"
+    turns: rows.slice(elsewhere + 1).flatMap((row) => ((row.role === "user" || row.role === "assistant") && row.stopReason !== "toolUse"
       ? [{ role: row.role, text: extractText(row) }]
       : [])),
   };

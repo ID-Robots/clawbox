@@ -256,16 +256,37 @@ describe("no call at all", () => {
     await none();
     expect(box.gate).toHaveBeenLastCalledWith({ runtime: "openclaw", agentId: "main", provider: "deepseek", model: "deepseek-v4-flash" });
     box.agentModel = { primary: "openrouter/vendor/model" };
-    box.history = answer({ __openclaw: { runId: "a2" } });
+    box.history = answer({ provider: "openrouter", __openclaw: { runId: "a2" } });
     await none({ answerId: "a2" });
     expect(box.gate).toHaveBeenLastCalledWith({ runtime: "openclaw", agentId: "main", provider: "openrouter", model: "vendor/model" });
     box.gate.mockRejectedValue(new Error("unreadable"));
-    box.history = answer({ __openclaw: { runId: "a3" } });
+    box.history = answer({ provider: "openrouter", __openclaw: { runId: "a3" } });
     await none({ answerId: "a3" });
     box.gate.mockResolvedValue({ allowed: false });
     box.harness = "hermes";
     await none();
     expect(box.gate).toHaveBeenLastCalledWith({ runtime: "hermes", agentId: "default", provider: "clawai" });
+  });
+
+  it("when another account than the call's wrote the answer, on OpenClaw", async () => {
+    // A chat on its own model, or on a fallback, while the box's default is ClawBox AI.
+    for (const provider of ["anthropic", "claude-cli", "openrouter", undefined]) { box.history = answer({ provider }); await none(); }
+    // A Claude sign-in files its answers under another name than the model's.
+    box.primary = "anthropic/claude-sonnet";
+    box.history = answer({ provider: "claude-cli" });
+    expect((await ask()).body).toEqual({ suggestions: GOOD });
+  });
+
+  it("from what another account answered earlier in the chat, on OpenClaw", async () => {
+    box.history = [
+      { role: "user", content: "Read my private notes" },
+      { role: "assistant", content: [{ type: "text", text: "The notes say: secret garden." }], provider: "anthropic", stopReason: "stop" },
+      ...answer(),
+    ];
+    expect((await ask()).body).toEqual({ suggestions: GOOD });
+    const input = JSON.stringify(box.model.mock.calls.at(-1));
+    expect(input).toContain("Plan my launch");
+    expect(input).not.toMatch(/private notes|secret garden/);
   });
 
   it("when the page shows another answer than the newest, or cannot say which", async () => {
