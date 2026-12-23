@@ -33,6 +33,7 @@ vi.mock("@/lib/config-store", async (importOriginal) => {
 vi.mock("@/lib/pending-actions", () => ({ pushPendingAction: vi.fn(async () => ({ id: "x", ts: 1 })) }));
 vi.mock("@/lib/owner-telegram", () => ({ notifyOwnerTelegram: vi.fn(async () => undefined) }));
 vi.mock("@/lib/coding-agent", () => ({
+  closeStaleDecisions: vi.fn(async () => undefined),
   getRun: vi.fn(() => null),
   queueRunMessage: vi.fn(),
   resumeRun: vi.fn(),
@@ -147,6 +148,7 @@ describe("listing the approvals", () => {
     expect(body.decisions).toEqual([]);
     expect(body.approvals).toEqual([MAIL, EXEC]);
     expect(body.approvalsFailed).toEqual([]);
+    expect(body.canAnswer).toBe(true);
     // Each adapter was asked as the owner.
     expect(vi.mocked(exec.adapter.list).mock.calls[0][0]).toMatchObject({ isOwner: true });
   });
@@ -163,7 +165,7 @@ describe("listing the approvals", () => {
       const res = await get("?status=all&approvals=1", auth);
       expect(res.status).toBe(200);
       const body = await res.json();
-      expect(body).toEqual({ decisions: [] });
+      expect(body).toEqual({ decisions: [], canAnswer: false });
       expect(JSON.stringify(body)).not.toContain("rm -rf");
     }
     expect(exec.adapter.list).not.toHaveBeenCalled();
@@ -172,7 +174,7 @@ describe("listing the approvals", () => {
 
   it("asks no adapter without approvals=1", async () => {
     const body = await (await get("?status=all", "cookie")).json();
-    expect(body).toEqual({ decisions: [] });
+    expect(body).toEqual({ decisions: [], canAnswer: true });
     expect(exec.adapter.list).not.toHaveBeenCalled();
   });
 });

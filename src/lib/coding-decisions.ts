@@ -90,14 +90,18 @@ function readAll(strict = false): DecisionEntry[] {
 }
 
 /**
+ * An answer whose effect is still running (no outcome yet). A day bounds it: a
+ * claim a restart left without an outcome is not running any more.
+ */
+const inFlight = (e: DecisionEntry) => e.status === "closed" && !!e.answer && !e.outcome && Date.now() - e.answer.at < 24 * 60 * 60_000;
+
+/**
  * Keep every open entry, every claim whose effect has no outcome yet (answered,
  * or marked superseded while it runs), and the newest closed ones. A claim
  * pruned mid-effect would be put back by a failed effect as it was claimed —
  * `answered` — and re-opened, its wait over or not (answerDecision).
  */
 function prune(list: DecisionEntry[]): DecisionEntry[] {
-  // A day bounds it: a claim a restart left without an outcome still ages out.
-  const inFlight = (e: DecisionEntry) => e.status === "closed" && !!e.answer && !e.outcome && Date.now() - e.answer.at < 24 * 60 * 60_000;
   const closed = list
     .filter((e) => e.status === "closed" && !inFlight(e))
     .sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))
@@ -373,6 +377,41 @@ export function supersedeDecisions(match: { runId?: string; teamId?: string; key
     return closed;
   } catch (err) {
     console.error("[coding-decisions] could not supersede entries:", err instanceof Error ? err.message : err);
+    return [];
+  }
+}
+
+/**
+ * Close the open entries whose answer can no longer be carried out — `gone`
+ * says so, and only when it is certain: false, or a throw, leaves the entry
+ * open. Read, judged and written in the one synchronous step an answer's claim
+ * is made in, so an answer is never claimed on an entry this closes, nor
+ * closed under one. An entry whose run or wait has an answer being carried
+ * out right now is left alone. Answers what it closed. Never throws.
+ */
+export function supersedeUnactionable(gone: (entry: DecisionEntry) => boolean): DecisionEntry[] {
+  try {
+    const closed = mutate((list) => {
+      const now = Date.now();
+      const claimed = list.filter(inFlight);
+      const hit: DecisionEntry[] = [];
+      for (const e of list) {
+        if (e.status !== "open") continue;
+        if (claimed.some((c) => c.key === e.key || (!!c.runId && c.runId === e.runId) || (!!c.teamId && c.teamId === e.teamId))) continue;
+        let dead = false;
+        try { dead = gone(clone(e)); } catch { /* unknown: it stays open */ }
+        if (!dead) continue;
+        e.status = "closed";
+        e.closedAt = now;
+        e.closedReason = "superseded";
+        hit.push(clone(e));
+      }
+      return { changed: hit.length > 0, value: hit };
+    });
+    for (const e of closed) void announceDecisionClosed(e);
+    return closed;
+  } catch (err) {
+    console.error("[coding-decisions] could not close the entries nobody can act on:", err instanceof Error ? err.message : err);
     return [];
   }
 }

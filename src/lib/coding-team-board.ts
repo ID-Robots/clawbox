@@ -33,6 +33,8 @@ import { clampFixRounds, fixCapStop, parseFixCapStop, type FixCapStop, type FixR
 import { CODING_PROVIDERS, isCodingProvider, type CodingProvider } from "@/lib/coding-provider";
 import { isSettledTeamStatus, type TeamStatus } from "@/lib/coding-team-status";
 import { MODEL_ROLES, type ModelRole } from "@/lib/coding-role-models";
+import { isPlacement, isPlacementNote, PLACEMENT_WORDS, placementOverrideFrom, type Placement, type PlacementNote, type RolePlacement } from "@/lib/coding-machines-placement";
+import { MACHINE_ID_RE } from "@/lib/coding-machines-shape";
 import path, { untraced } from "@/lib/runtime-path";
 import { randomBytes } from "crypto";
 import { DATA_DIR } from "@/lib/config-store";
@@ -294,6 +296,26 @@ export interface TeamTask {
    */
   reviewReoffers: number;
   /**
+   * The planner's pin: where this task's worker and reviewer run — `local`,
+   * `auto` or a machine's name (src/lib/coding-machines-placement.ts) —
+   * stronger than the team's and the owner's placement. Absent: no pin, as
+   * on every task before machines.
+   */
+  machine?: Placement;
+  /**
+   * The coding machines that were LOST under this task's workers
+   * (`reopenAfterMachineLoss`, src/lib/coding-machines-remote.ts): each id one
+   * attempt re-offered without counting against the task's two tries; its
+   * next worker avoids them, and after MAX_MACHINE_LOSSES runs on the box.
+   * `branch` is the lost attempt's branch when commits came back on it — the
+   * next attempt starts from it, so no commit is lost — null once taken.
+   * `lastReview` is the review an attempt before the lost one was rejected
+   * with: the loss's own notes never take its place (`machineLossNotes`), and
+   * `notedAt` is when the loss wrote its notes, to tell them from a newer review.
+   * Absent on a task no machine ever dropped.
+   */
+  machineLoss?: MachineLoss;
+  /**
    * How many times the OWNER offered the task once more after its two tries
    * (`reofferRejected`, an answer in the decision inbox): each gives it one
    * more try. Absent until the first.
@@ -330,8 +352,8 @@ export interface TaskHold {
 }
 
 /** A task's attempts that count toward its two tries — its holds are not its own failures. */
-export function countedAttempts(task: Pick<TeamTask, "attempts" | "holds"> & { ciReoffers?: number; budgetReoffers?: number; reviewReoffers?: number; ownerReoffers?: number }): number {
-  return Math.max(0, task.attempts - (task.holds ?? 0) - (task.ciReoffers ?? 0) - (task.budgetReoffers ?? 0) - (task.reviewReoffers ?? 0) - (task.ownerReoffers ?? 0));
+export function countedAttempts(task: Pick<TeamTask, "attempts" | "holds"> & { ciReoffers?: number; budgetReoffers?: number; reviewReoffers?: number; ownerReoffers?: number; machineLoss?: { machines: readonly string[] } }): number {
+  return Math.max(0, task.attempts - (task.holds ?? 0) - (task.ciReoffers ?? 0) - (task.budgetReoffers ?? 0) - (task.reviewReoffers ?? 0) - (task.ownerReoffers ?? 0) - (task.machineLoss?.machines.length ?? 0));
 }
 
 /**
@@ -429,6 +451,14 @@ export interface TeamRunRef {
   provider?: CodingProvider;
   model?: string | null;
   modelRole?: ModelRole;
+  /**
+   * Where the run was placed (src/lib/coding-machines-placement.ts): the NAME
+   * of the coding machine it went to, or — on the box although something else
+   * was asked for — why (`placementNote`). Both absent for a run on the box
+   * by choice, and on a board from before machines.
+   */
+  machine?: string;
+  placementNote?: PlacementNote;
 }
 
 /** A model id as a run ref keeps it: what a record could carry, never a page of text. */
@@ -454,7 +484,7 @@ export interface TeamAgents {
 export interface LogEntry {
   ts: number;
   actor: Actor;
-  type: "team_created" | "task" | "status_update" | "result" | "review" | "alert" | "team_status" | "message" | "shape" | "retire" | "final_review" | "note" | "hold" | "ci" | "budget" | "pr" | "repo_map" | "fix_cap";
+  type: "team_created" | "task" | "status_update" | "result" | "review" | "alert" | "team_status" | "message" | "shape" | "retire" | "final_review" | "note" | "hold" | "ci" | "budget" | "pr" | "repo_map" | "fix_cap" | "machine";
   task_id?: string;
   message: string;
   payload?: Record<string, unknown>;
@@ -571,6 +601,15 @@ export interface TeamBoard {
    * ultracode runs at xhigh).
    */
   effort?: CodingEffort;
+  /**
+   * Where this team's workers and reviewers run, as its start ASKED
+   * (`coding_team_run` `machines`): either half, over the owner's placement
+   * (src/lib/coding-machines-placement.ts). Absent when the owner's setting
+   * decides, as on every board from before machines.
+   */
+  placement?: Partial<RolePlacement>;
+  /** Asked for by a coding run, or a signed-in user who is not the owner: only the owner's placement decides, a planner's pin does not — whoever asked wrote the goal the planner reads. */
+  ownerPlacement?: true;
   /**
    * The files the team was GIVEN (TASK-3483): absolute paths as the caller
    * named them, read by `readInputPaths`. The orchestrator hands them to every
@@ -689,6 +728,17 @@ export function saveBoard(board: TeamBoard): void {
   fs.renameSync(tmp, file);
 }
 
+/** True only when the board's file is certainly not there (an unreadable one is not "gone"). */
+export function boardFileGone(id: string): boolean {
+  if (!TEAM_ID_RE.test(id)) return false;
+  try {
+    fs.statSync(boardPath(id));
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === "ENOENT";
+  }
+}
+
 export function loadBoard(id: string): TeamBoard | null {
   if (!TEAM_ID_RE.test(id)) return null;
   try {
@@ -792,6 +842,9 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
           // A ref from before 2026-10-30 may say `bulk`: that was a worker's run.
           const modelRole = ref.modelRole === "bulk" ? "worker" : ref.modelRole;
           if ((MODEL_ROLES as readonly unknown[]).includes(modelRole)) run.modelRole = modelRole as ModelRole;
+          // Where it ran: a machine's name, or why it stayed on the box — each re-read on its own.
+          if (isPlacement(ref.machine) && !(PLACEMENT_WORDS as readonly unknown[]).includes(ref.machine)) run.machine = ref.machine;
+          if (isPlacementNote(ref.placementNote)) run.placementNote = ref.placementNote;
           return [run];
         })
       : [],
@@ -811,6 +864,9 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     // Re-read, never trusted: a level this box does not offer is dropped, and
     // the team runs on the owner's setting as a board without one does.
     ...(isOfferedEffort(b.effort) ? { effort: b.effort } : {}),
+    // Re-read the same way: the halves that are placements, or none.
+    ...(placementOverrideFrom(b.placement) ? { placement: placementOverrideFrom(b.placement)! } : {}),
+    ...(b.ownerPlacement === true ? { ownerPlacement: true as const } : {}),
     // Re-read through the same reader as the caller's list: bounded, absolute paths only.
     ...(readInputPaths(b.inputs).length ? { inputs: readInputPaths(b.inputs) } : {}),
     lastLeadAt: typeof b.lastLeadAt === "number" && Number.isFinite(b.lastLeadAt) && b.lastLeadAt > 0 ? b.lastLeadAt : 0,
@@ -966,6 +1022,10 @@ function normalizeTask(raw: unknown): TeamTask | null {
     reviewReoffers: typeof t.reviewReoffers === "number" && Number.isInteger(t.reviewReoffers) && t.reviewReoffers >= 0 ? t.reviewReoffers : 0,
     ...(typeof t.ownerReoffers === "number" && Number.isInteger(t.ownerReoffers) && t.ownerReoffers > 0 ? { ownerReoffers: t.ownerReoffers } : {}),
     ...(typeof t.fixRoundCap === "number" && Number.isInteger(t.fixRoundCap) && t.fixRoundCap > 0 ? { fixRoundCap: t.fixRoundCap } : {}),
+    // The planner's pin, only as a placement: anything else reads as no pin.
+    ...(isPlacement(t.machine) ? { machine: t.machine } : {}),
+    // The machines lost under it, re-read: ids in their shape, a branch of the team's or none.
+    ...(machineLossFrom(t.machineLoss) ? { machineLoss: machineLossFrom(t.machineLoss)! } : {}),
     // Read as strictly as a run's: a board from before the field, or a record
     // that is not what the box wrote, is a task with no list.
     acceptance: parseRunAcceptance(t.acceptance),
@@ -1024,7 +1084,7 @@ export const MAX_HOLD_REASON_CHARS = 600;
 
 // ─── Mutations (every one role-checked and logged) ───────────────────────────
 
-export function createBoard(input: { goal: string; projectId: string | null; directory: string; folderProject?: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null; fixRoundCap?: number; inputs?: readonly string[] }, actor: Actor): TeamBoard {
+export function createBoard(input: { goal: string; projectId: string | null; directory: string; folderProject?: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null; placement?: Partial<RolePlacement> | null; ownerPlacement?: boolean; fixRoundCap?: number; inputs?: readonly string[] }, actor: Actor): TeamBoard {
   if (actor.kind !== "owner" && actor.kind !== "system") {
     throw new BoardAccessError(actor, "create", `Only the owner starts a team; ${describeActor(actor)} may not.`);
   }
@@ -1054,6 +1114,8 @@ export function createBoard(input: { goal: string; projectId: string | null; dir
     singleRun: false,
     dynamic: input.dynamic === true,
     ...(input.effort ? { effort: input.effort } : {}),
+    ...(placementOverrideFrom(input.placement) ? { placement: placementOverrideFrom(input.placement)! } : {}),
+    ...(input.ownerPlacement ? { ownerPlacement: true as const } : {}),
     ...(input.inputs?.length ? { inputs: [...input.inputs] } : {}),
     lastLeadAt: 0,
     finalReview: null,
@@ -1119,7 +1181,7 @@ export function setRepoMap(board: TeamBoard, actor: Actor, raw: unknown): RepoMa
 export function postTask(
   board: TeamBoard,
   actor: Actor,
-  input: { task_description: string; depends_on?: string[]; files_hint?: string[]; origin?: "plan" | "lead"; note?: string; acceptance?: RunAcceptance | null },
+  input: { task_description: string; depends_on?: string[]; files_hint?: string[]; origin?: "plan" | "lead"; note?: string; machine?: string; acceptance?: RunAcceptance | null },
 ): TeamTask {
   if (actor.kind !== "planner") throw new BoardAccessError(actor, "post_task", `Only the planner posts tasks; ${describeActor(actor)} may not.`);
   if (board.tasks.length >= MAX_TEAM_TASKS) throw new Error(`A team holds at most ${MAX_TEAM_TASKS} tasks.`);
@@ -1155,6 +1217,8 @@ export function postTask(
     ciReoffers: 0,
     budgetReoffers: 0,
     reviewReoffers: 0,
+    // The planner's pin, only when it gave one that is a placement.
+    ...(isPlacement(input.machine) ? { machine: input.machine } : {}),
     // Read again, not taken as sent: only the record the box writes goes on the board.
     acceptance: parseRunAcceptance(input.acceptance ?? null),
     created_at: now,
@@ -1170,7 +1234,7 @@ export function postTask(
     message: origin === "lead"
       ? `Task ${task.task_id} added by the lead: ${firstLine(description)}${note ? ` — ${firstLine(note, 200)}` : ""}`
       : `Task ${task.task_id} posted: ${firstLine(description)}`,
-    payload: { depends_on, files_hint: task.files_hint, ...(origin === "lead" ? { origin, note } : {}) },
+    payload: { depends_on, files_hint: task.files_hint, ...(task.machine ? { machine: task.machine } : {}), ...(origin === "lead" ? { origin, note } : {}) },
   });
   return task;
 }
@@ -1487,6 +1551,84 @@ export function reopenAfterStop(board: TeamBoard, actor: Actor, taskId: string, 
   task.assigned_to = null;
   task.updated_at = now;
   append(board, { ts: now, actor, type: "budget", task_id: taskId, message: `Task ${taskId} re-offered after the team stopped its worker: ${firstLine(notes)}` });
+  return task;
+}
+
+/** A worker's branch (`clawbox/team-<id>-<task>-<attempt>`), the only kind a lost attempt leaves. */
+const WORKER_BRANCH_RE = /^clawbox\/team-[a-z0-9]{8}-[a-z0-9][a-z0-9-]{0,80}$/;
+
+/** `TeamTask.machineLoss`. */
+export interface MachineLoss {
+  machines: string[];
+  branch: string | null;
+  lastReview?: string;
+  notedAt?: number;
+}
+
+const MAX_LAST_REVIEW_CHARS = 2_000;
+
+/** `TeamTask.machineLoss` as a board keeps it, or null. */
+export function machineLossFrom(raw: unknown): MachineLoss | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as { machines?: unknown; branch?: unknown; lastReview?: unknown; notedAt?: unknown };
+  const machines = Array.isArray(r.machines) ? r.machines.filter((m): m is string => typeof m === "string" && MACHINE_ID_RE.test(m)).slice(0, 8) : [];
+  if (machines.length === 0) return null;
+  return {
+    machines,
+    branch: typeof r.branch === "string" && WORKER_BRANCH_RE.test(r.branch) ? r.branch : null,
+    ...(typeof r.lastReview === "string" && r.lastReview.trim() ? { lastReview: r.lastReview.slice(0, MAX_LAST_REVIEW_CHARS) } : {}),
+    ...(typeof r.notedAt === "number" && Number.isFinite(r.notedAt) ? { notedAt: r.notedAt } : {}),
+  };
+}
+
+/**
+ * A machine loss's notes for the next worker: why the attempt was lost, then —
+ * when an attempt before it was rejected — that review, still to be addressed:
+ * the next worker reads both (coding-team.ts `workerTask`), never only the loss.
+ */
+export function machineLossNotes(why: string, lastReview: string | undefined): string {
+  return lastReview ? `${why}\n\nThe review of an attempt before it rejected the work, and it still applies:\n${lastReview}` : why;
+}
+
+/**
+ * The coding MACHINE a worker ran on was LOST under it — the connection
+ * dropped or timed out (src/lib/coding-machines-remote.ts) — and the system
+ * offers the task again: back to pending with the why as its notes, never
+ * against the task's two tries (`machineLoss`; the orchestrator re-offers at
+ * most MAX_MACHINE_LOSSES times, then runs it on the box). `branch` is the
+ * lost attempt's own when its commits came back: the next attempt starts
+ * from it. Its next worker reads the why as "a previous attempt was rejected".
+ */
+export function reopenAfterMachineLoss(board: TeamBoard, actor: Actor, taskId: string, machineId: string, branch: string | null, notes: string): TeamTask {
+  if (actor.kind !== "system") throw new BoardAccessError(actor, "machine_reopen", `Only the system re-offers a task its machine dropped; ${describeActor(actor)} may not.`);
+  const task = requireTask(board, taskId);
+  if (task.status !== "in_progress") throw new Error(`Task ${taskId} is ${task.status}; only a task at work is re-offered after its machine was lost.`);
+  if (!MACHINE_ID_RE.test(machineId)) throw new Error("A machine loss names the machine's id.");
+  const now = Date.now();
+  // The review the task stood under before this loss: a reviewer's (or a
+  // re-offer's) rejection is kept, never replaced by the loss's own notes —
+  // which an earlier loss wrote when its `notedAt` is that review's time (a
+  // newer review comes a whole attempt later, so never at that time).
+  const earlier = task.machineLoss;
+  // A board from before `notedAt` overwrote the review with the loss's notes: told by their opening words.
+  const ownNotes = (review: { notes: string; at: number }) =>
+    earlier !== undefined && (earlier.notedAt !== undefined ? earlier.notedAt === review.at : review.notes.startsWith("The coding machine the previous worker"));
+  // A fresh rejection (not the loss's own notes) is the one that applies now;
+  // anything else — the loss's notes, a hold that cleared the review — keeps the earlier one.
+  const lastReview = task.review?.verdict === "rejected" && !ownNotes(task.review)
+    ? task.review.notes.slice(0, MAX_LAST_REVIEW_CHARS)
+    : earlier?.lastReview;
+  task.review = { verdict: "rejected", notes: machineLossNotes(notes.slice(0, 2_000), lastReview), at: now };
+  task.machineLoss = {
+    machines: [...(earlier?.machines ?? []), machineId],
+    branch: branch && WORKER_BRANCH_RE.test(branch) ? branch : null,
+    ...(lastReview ? { lastReview } : {}),
+    notedAt: now,
+  };
+  task.status = "pending";
+  task.assigned_to = null;
+  task.updated_at = now;
+  append(board, { ts: now, actor, type: "machine", task_id: taskId, message: `Task ${taskId} re-offered after its machine was lost: ${firstLine(notes)}`, payload: { machine: machineId, branch: task.machineLoss.branch } });
   return task;
 }
 

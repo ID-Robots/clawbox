@@ -10,7 +10,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@/tests/helpers
 import { translations } from "@/lib/translations";
 import ApprovalsApp from "@/components/ApprovalsApp";
 import { notifyCodingDecisionChanged } from "@/lib/ui-events";
-import CodingDecisionInbox, { readApprovalList } from "@/components/CodingDecisionInbox";
+import CodingDecisionInbox, { CodingDecisionNotice, readApprovalList, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
 import type { ApprovalRow, DecisionEntry } from "@/lib/coding-decision-state";
 
 const t = (key: string, params?: Record<string, string | number>) => {
@@ -262,6 +262,70 @@ describe("the decision inbox", () => {
     expect(await screen.findByTestId("coding-decision-failed")).toHaveTextContent(translations.en["codingAgent.decisions.answerFailed"]);
     expect(screen.getByTestId("coding-decision-choice-mergeNow")).not.toBeDisabled();
     expect(entries()[0]).toHaveAttribute("data-status", "open");
+  });
+
+  it("a user who may not answer sees the entry without buttons or reply box, and one line that the owner answers it (TASK-3886)", () => {
+    render(<CodingDecisionInbox decisions={[entry(), entry({ id: "dec-aaaa0002", key: "question:run-k3x9q2ab", reason: "runQuestion", askedBy: "agent", freeText: true, choices: [{ id: "reply", label: "Reply" }, { id: "leave", label: "Leave it" }], effect: "tellRun" })]} canAnswer={false} />);
+    expect(entries()).toHaveLength(2);
+    expect(screen.queryByTestId("coding-decision-choice-mergeNow")).toBeNull();
+    expect(screen.queryByTestId("coding-decision-reply")).toBeNull();
+    const lines = screen.getAllByTestId("coding-decision-owner-answers");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toHaveTextContent(translations.en["codingAgent.decisions.ownerAnswers"]);
+  });
+
+  it("a refused answer says why: owner only, no longer open, or the general text (TASK-3886)", async () => {
+    answers.push(() => json({ error: "Only the box owner can do this.", code: "owner_only" }, 403));
+    answers.push(() => json({ error: "There is no such decision in the inbox.", code: "not_found" }, 404));
+    answers.push(() => json({ error: "boom" }, 500));
+    render(<CodingDecisionInbox decisions={[entry()]} />);
+    fireEvent.click(screen.getByTestId("coding-decision-choice-mergeNow"));
+    expect(await screen.findByTestId("coding-decision-failed")).toHaveTextContent(translations.en["codingAgent.decisions.answerOwnerOnly"]);
+    fireEvent.click(screen.getByTestId("coding-decision-choice-mergeNow"));
+    await waitFor(() => expect(screen.getByTestId("coding-decision-failed")).toHaveTextContent(translations.en["codingAgent.decisions.answerNotOpen"]));
+    fireEvent.click(screen.getByTestId("coding-decision-choice-mergeNow"));
+    await waitFor(() => expect(screen.getByTestId("coding-decision-failed")).toHaveTextContent(translations.en["codingAgent.decisions.answerFailed"]));
+  });
+
+  it("the desktop card of a user who may not answer has no buttons and says the owner answers it; a refusal shows its reason (TASK-3886)", async () => {
+    const view: DecisionNoticeView = {
+      decisionId: "dec-aaaa0001", reason: "reviewClean", params: { prNumber: 12, round: 1, maxRounds: 3 }, runId: "run-k3x9q2ab", teamId: null, projectId: "site",
+      askedBy: "box", choices: [{ id: "mergeNow", label: "Merge now", recommended: true }, { id: "leave", label: "Leave it open" }], message: "Merge it now?",
+    };
+    const { unmount } = render(<CodingDecisionNotice notice={view} canAnswer={false} onAnswered={() => {}} onOpen={() => {}} onDismiss={() => {}} />);
+    expect(screen.queryByTestId("coding-decision-notice-choice-mergeNow")).toBeNull();
+    expect(screen.getByTestId("coding-decision-notice-owner-answers")).toHaveTextContent(translations.en["codingAgent.decisions.ownerAnswers"]);
+    unmount();
+    answers.push(() => json({ error: "Only the box owner can do this.", code: "owner_only" }, 403));
+    render(<CodingDecisionNotice notice={view} onAnswered={() => {}} onOpen={() => {}} onDismiss={() => {}} />);
+    fireEvent.click(screen.getByTestId("coding-decision-notice-choice-mergeNow"));
+    expect(await screen.findByTestId("coding-decision-notice-failed")).toHaveTextContent(translations.en["codingAgent.decisions.answerOwnerOnly"]);
+  });
+
+  it("the desktop card of an entry the box closed meanwhile goes, and says why (TASK-3886)", async () => {
+    const view: DecisionNoticeView = {
+      decisionId: "dec-aaaa0001", reason: "reviewClean", params: { prNumber: 12, round: 1, maxRounds: 3 }, runId: "run-k3x9q2ab", teamId: null, projectId: "site",
+      askedBy: "box", choices: [{ id: "mergeNow", label: "Merge now", recommended: true }], message: "Merge it now?",
+    };
+    const onAnswered = vi.fn();
+    const toasts: string[] = [];
+    const onToast = (e: Event) => toasts.push((e as CustomEvent<{ message: string }>).detail.message);
+    window.addEventListener("clawbox:toast", onToast);
+    answers.push(() => json({ decision: { ...entry(), status: "closed", closedAt: NOW, closedReason: "superseded" }, already: true }));
+    render(<CodingDecisionNotice notice={view} onAnswered={onAnswered} onOpen={() => {}} onDismiss={() => {}} />);
+    fireEvent.click(screen.getByTestId("coding-decision-notice-choice-mergeNow"));
+    await waitFor(() => expect(onAnswered).toHaveBeenCalledWith("dec-aaaa0001"));
+    window.removeEventListener("clawbox:toast", onToast);
+    expect(toasts).toEqual([translations.en["codingAgent.decisions.answerNotOpen"]]);
+  });
+
+  it("an entry the box closed (nobody can act on it) is said as that when the answer arrives late, not as someone's answer (TASK-3886)", async () => {
+    const open = entry();
+    answers.push(() => json({ decision: { ...open, status: "closed", closedAt: NOW, closedReason: "superseded" }, already: true }));
+    render(<CodingDecisionInbox decisions={[open]} />);
+    fireEvent.click(screen.getByTestId("coding-decision-choice-mergeNow"));
+    expect(await screen.findByTestId("coding-decision-not-open")).toHaveTextContent(translations.en["codingAgent.decisions.answerNotOpen"]);
+    expect(screen.queryByTestId("coding-decision-already")).toBeNull();
   });
 
   it("shows a closed entry's choice, who answered and where, and when; a superseded one says so", () => {

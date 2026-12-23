@@ -31,6 +31,7 @@ vi.mock("@/lib/pending-actions", () => ({ pushPendingAction: vi.fn(async () => (
 // A new entry's chat notice never leaves the test for a real bot.
 vi.mock("@/lib/owner-telegram", () => ({ notifyOwnerTelegram: vi.fn(async () => undefined) }));
 const engine = vi.hoisted(() => ({
+  closeStaleDecisions: vi.fn(async () => {}),
   getRun: vi.fn(),
   queueRunMessage: vi.fn(),
   resumeRun: vi.fn(),
@@ -136,6 +137,25 @@ describe("listing the inbox", () => {
     // The owner still reads the closed ones.
     const own = (await (await get("?status=closed", "cookie")).json()).decisions as Array<{ id: string }>;
     expect(own.map((d) => d.id)).toEqual([asked.id]);
+  });
+});
+
+describe("who may answer, and what nobody can act on any more (TASK-3886)", () => {
+  it("says canAnswer to the owner and not to a signed-in user who is not the owner, nor to the bearer", async () => {
+    openDeliverable();
+    expect((await (await get("", "cookie")).json()).canAnswer).toBe(true);
+    const cookie = await userCookie();
+    const other = await route.GET(new Request("http://localhost/setup-api/coding-agent/decisions", { headers: { host: "localhost", Cookie: cookie } }));
+    expect((await other.json()).canAnswer).toBe(false);
+    expect((await (await get("", "bearer")).json()).canAnswer).toBe(false);
+  });
+
+  it("closes what nobody can act on before it lists, from the box's own records", async () => {
+    const entry = openDeliverable();
+    engine.closeStaleDecisions.mockImplementationOnce(async () => { store.supersedeDecisions({ key: entry.key }); });
+    expect((await (await get("", "cookie")).json()).decisions).toEqual([]);
+    expect(engine.closeStaleDecisions).toHaveBeenCalled();
+    expect((await (await get("?status=closed", "cookie")).json()).decisions[0]).toMatchObject({ id: entry.id, closedReason: "superseded" });
   });
 });
 

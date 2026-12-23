@@ -516,3 +516,50 @@ describe("coding_team_run effort", () => {
     expect(route).toMatchObject({ code: "BAD_ARGUMENT", message: expect.stringMatching(/Unknown effort/), next: expect.stringMatching(/low, medium, high, xhigh, max, ultracode/) });
   });
 });
+
+/** `machines` (TASK-3655): where the team's runs go, sent only when named, and where each run went in the status. */
+describe("coding_team_run machines and where each run went", () => {
+  it("sends a named placement as given and nothing when none was named", async () => {
+    apiPost.mockResolvedValue({ started: true, team: { ...TEAM, status: "planning", tasks: [] } });
+    await ok("coding_team_run", { goal: "Build it", directory: "invoice", machines: "worker=build-pc,reviewer=local" });
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/team", { goal: "Build it", directory: "invoice", machines: "worker=build-pc,reviewer=local" }, expect.anything());
+    await ok("coding_team_run", { goal: "Build it", directory: "invoice" });
+    expect(apiPost).toHaveBeenLastCalledWith("/setup-api/coding-agent/team", { goal: "Build it", directory: "invoice" }, expect.anything());
+  });
+
+  it("turns the route's refusal of a placement into advice on the machines, not on the folder", async () => {
+    apiPost.mockRejectedValueOnce(new ApiError(400, JSON.stringify({ error: "worker: \"gpu-box\" is not one of this box's machines (build-pc).", kind: "invalid", code: "machines" })));
+    const route = await refused("coding_team_run", { goal: "g", directory: "invoice", machines: "worker=gpu-box" });
+    expect(route).toMatchObject({ code: "BAD_ARGUMENT", message: expect.stringMatching(/gpu-box/), next: expect.stringMatching(/coding_machine_list/) });
+  });
+
+  it("turns a placement refused while Remote machines are off into CONFLICT that sends the user to Settings -> Coding Agent", async () => {
+    apiPost.mockRejectedValueOnce(new ApiError(409, JSON.stringify({ error: "Remote machines are off on this ClawBox.", kind: "machines_off", code: "machines_off" })));
+    const route = await refused("coding_team_run", { goal: "g", directory: "invoice", machines: "auto" });
+    expect(route).toMatchObject({ code: "CONFLICT", message: "Remote machines are off on this ClawBox.", next: expect.stringMatching(/turns on Remote machines in Settings -> Coding Agent/) });
+  });
+
+  it("tells a coding run whose placement was refused to leave machines out", async () => {
+    apiPost.mockRejectedValueOnce(new ApiError(403, JSON.stringify({ error: "never a coding run's", kind: "owner_only", code: "machines" })));
+    expect(await refused("coding_team_run", { goal: "g", directory: "invoice", machines: "auto" })).toMatchObject({ code: "CONFLICT", next: expect.stringMatching(/Leave machines out/) });
+  });
+
+  it("names the machine a run went to, or why it stayed on the box, the task's pin and the team's own placement", async () => {
+    apiGet.mockResolvedValueOnce({
+      team: {
+        ...TEAM,
+        placement: { worker: "auto" },
+        tasks: [{ ...TEAM.tasks[0], reviewRunId: "run-00000004", machine: "gpu-box" }, TEAM.tasks[1]],
+        runs: [
+          { id: "run-00000002", role: "worker", taskId: "t1", machine: "gpu-box" },
+          { id: "run-00000004", role: "reviewer", taskId: "t1", placementNote: "machine_busy" },
+          { id: "run-00000003", role: "worker", taskId: "t2" },
+        ],
+      },
+    });
+    const text = await ok("coding_team_status", { team_id: TEAM.id, log: 0 });
+    expect(text).toContain("Machines: workers auto (this team's own placement).");
+    expect(text).toContain("- t1 [complete, accepted] — Scaffold index.html — pinned to gpu-box — worker run-00000002 on gpu-box — reviewer run-00000004 on this box: its machine was busy with another task");
+    expect(text).toContain("- t2 [in_progress] — Wire app.js — worker run-00000003 — after t1");
+  });
+});

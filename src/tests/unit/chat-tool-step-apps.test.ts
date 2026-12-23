@@ -114,6 +114,10 @@ const TOOL_ROWS: [wire: string, label: string, brand: ToolBrand][] = [
   ["clawbox__coding_team_status", "Coding Agent Status", "coding"],
   ["clawbox__coding_team_stop", "Coding Agent Stop", "coding"],
   ["mcp__clawbox__team_message", "Coding Agent Message", "coding"],
+  ["clawbox__coding_machine_list", "Coding Agent List", "coding"],
+  ["clawbox__coding_machine_add", "Coding Agent Create", "coding"],
+  ["mcp__clawbox__coding_machine_remove", "Coding Agent Remove", "coding"],
+  ["clawbox__coding_machine_test", "Coding Agent Check", "coding"],
   ["clawbox__anthropic_accounts", "Coding Agent", "coding"],
   // Agent Browser — ClawBox's own browser tools only
   ["clawbox__browser_open", "Agent Browser Open", "browser"],

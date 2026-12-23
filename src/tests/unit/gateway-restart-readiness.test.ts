@@ -509,7 +509,7 @@ describe("restartGateway when the restart outlives its client", () => {
     const { restartGateway } = await load();
     const { DEFAULT_REPAIR_DEPS } = await import("@/lib/gateway-repair");
     const order: string[] = [];
-    let stopThrough: (() => void) | null = null;
+    let stopThrough = null as (() => void) | null;
     execFileMock.mockImplementation((_cmd: string, args: string[], _opts: unknown, cb: ExecCallback) => {
       if (args.includes("stop")) {
         order.push("stop asked");
@@ -546,7 +546,7 @@ describe("restartGateway when the restart outlives its client", () => {
     const { restartGateway } = await load();
     const { DEFAULT_REPAIR_DEPS } = await import("@/lib/gateway-repair");
     let restarts = 0;
-    let restartThrough: (() => void) | null = null;
+    let restartThrough = null as (() => void) | null;
     execFileMock.mockImplementation((_cmd: string, args: string[], _opts: unknown, cb: ExecCallback) => {
       if (args.includes("restart")) {
         restarts += 1;

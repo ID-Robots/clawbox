@@ -422,7 +422,7 @@ describe("truncation", () => {
     expect(out.isError).toBe(false);
     const text = out.isError ? "" : out.text;
     expect(text.length).toBeLessThanOrEqual(DOCS_READ_MAX_CHARS);
-    expect(text).toMatch(/…\[truncated: this page goes on for [\d,]+ more characters\. Read one part at a time with docs_read .*\+\d+ more\.\]$/s);
+    expect(text).toMatch(/…\[truncated: this page goes on for [\d,]+ more characters\. Read one part at a time with docs_read [\s\S]*\+\d+ more\.\]$/);
     expect(text).not.toContain("narrow the query");
     // The heading list itself never outgrows its own cap.
     const page = loadDocsIndex(roots).find((p) => p.path === "support/wide-and-deep-page-with-a-long-path-name")!;

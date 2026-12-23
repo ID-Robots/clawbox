@@ -558,6 +558,14 @@ export async function register() {
         } catch (err) {
           console.error('[instrumentation] Could not resume the pull request watches:', err instanceof Error ? err.message : err)
         }
+        // Inbox entries nobody can act on any more close now (what the
+        // previous version left open too), and a slow look at pull requests
+        // merged by hand keeps them closing.
+        try {
+          codingAgent.watchStaleDecisions()
+        } catch (err) {
+          console.error('[instrumentation] Could not start the stale inbox entry sweep:', err instanceof Error ? err.message : err)
+        }
         // The Anthropic account pool (TASK-902): its first read migrates a
         // legacy key into the secret store and arms the limit-reset wake, and
         // a run left waiting for a reset that passed while the box was down is
@@ -986,6 +994,25 @@ export async function register() {
     }
   } catch (err) {
     console.error('[instrumentation] Could not load the codex app-server reaper:', err instanceof Error ? err.message : err)
+  }
+  try {
+    // The coding Machines' EC2 instances (src/lib/coding-machines-ec2.ts),
+    // read back from AWS by this box's tag: once shortly after boot, so an
+    // instance the last server left running is stopped, ended at its lifetime
+    // or ended because its machine is gone — then every EC2_SWEEP_MS. On a box
+    // with no EC2 machine a pass reads the machines file and nothing else; the
+    // AWS SDK is never loaded.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { sweepEc2Machines, EC2_SWEEP_MS } = require('./lib/coding-machines-ec2')
+    const pass = () => {
+      void (sweepEc2Machines() as Promise<void>).catch((err: unknown) => {
+        console.error('[instrumentation] Could not sweep the coding EC2 machines:', err instanceof Error ? err.message : err)
+      })
+    }
+    setTimeout(pass, 60_000).unref()
+    setInterval(pass, EC2_SWEEP_MS as number).unref()
+  } catch (err) {
+    console.error('[instrumentation] Could not load the coding EC2 sweep:', err instanceof Error ? err.message : err)
   }
   try {
     // The long work Settings started (src/lib/background-tasks.ts) is read at
