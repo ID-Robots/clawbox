@@ -105,6 +105,17 @@ describe("what it refuses before drawing", () => {
 });
 
 describe("changing and restoring", () => {
+  it("takes an app installed before ids had a length limit", async () => {
+    const old = "x".repeat(80);
+    const config = path.join(session.root, "data", "config.json");
+    fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(fs.readFileSync(config, "utf8")), "pref:installed_apps": [old] }));
+    const id = `installed-${old}`;
+    expect((await draw(id)).status).toBe(200);
+    expect((await get(`?id=${id}`)).status).toBe(200);
+    expect((await send("DELETE", { id })).status).toBe(200);
+    expect(filesOf("custom-icons")).toEqual([]);
+  });
+
   it("draws a small PNG with the owner's words, serves it under a versioned URL, replaces it, and restores", async () => {
     const res = await draw("settings", "a blue rocket");
     expect(res.status).toBe(200);

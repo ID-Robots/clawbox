@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@/tests/helpers/test-ut
 import ChromeDesktop from "@/app/page";
 import StandaloneAppPage from "@/app/app/[id]/page";
 import { resetHarnessCache } from "@/lib/client-harness";
+import { mobileBackDepth, runMobileBack } from "@/lib/mobile-back";
 import { _resetSessionUserForTest } from "@/lib/use-session-user";
 
 // "Change icon" in the menu of one desktop icon (TASK-3925): who is offered it,
@@ -27,6 +28,8 @@ let isOwner = true;
 let icons: Record<string, number> = {};
 let drawings: { body: Record<string, unknown>; signal: AbortSignal; finish: (status: number, body: unknown) => void }[] = [];
 let restoreFails = false;
+/** When set, a restore answers only once this has its resolver called, in the order the test picks. */
+let heldRestores: (() => void)[] | null = null;
 
 const answer = (body: unknown, status = 200) => ({
   ok: status < 400, status, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body),
@@ -45,6 +48,9 @@ const fetchStub = vi.fn(async (input: unknown, init?: RequestInit) => {
       if (restoreFails) return answer({ code: "failed" }, 500);
       icons = { ...icons };
       delete icons[JSON.parse(String(init.body)).id];
+      const now = answer({ icons });
+      const held = heldRestores;
+      if (held) return new Promise((resolve) => held.push(() => resolve(now)));
     }
     return answer({ icons });
   }
@@ -67,6 +73,7 @@ beforeEach(() => {
   icons = {};
   drawings = [];
   restoreFails = false;
+  heldRestores = null;
   // `mockReset` between cases keeps the implementation a vi.fn was made with.
   vi.stubGlobal("fetch", fetchStub);
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -175,6 +182,16 @@ describe("the dialog", () => {
     await waitFor(() => expect(screen.queryByTestId("change-icon-dialog")).toBeNull());
     expect(drawings[0].signal.aborted).toBe(true);
   });
+
+  it("closes on the phone's Back, before anything under it", async () => {
+    vi.stubGlobal("innerWidth", 390);
+    render(<ChromeDesktop />);
+    await openDialog("desktop-settings");
+    await waitFor(() => expect(mobileBackDepth()).toBe(1));
+    act(() => { expect(runMobileBack()).toBe(true); });
+    expect(screen.queryByTestId("change-icon-dialog")).toBeNull();
+    expect(mobileBackDepth()).toBe(0);
+  });
 });
 
 describe("restoring", () => {
@@ -193,6 +210,35 @@ describe("restoring", () => {
     fireEvent.click(await screen.findByTestId("ctx-restore-icon"));
     await waitFor(() => expect(pictureOf("desktop-settings")).toBeNull());
   });
+
+  it("keeps both originals when two answers land in the other order", async () => {
+    icons = { settings: 7, "installed-settings": 8 };
+    render(<ChromeDesktop />);
+    await waitFor(() => expect(pictureOf("desktop-settings")).toBe(customUrl("settings")));
+    heldRestores = [];
+    for (const id of ["desktop-settings", "settings"]) {
+      await openMenu(id);
+      fireEvent.click(await screen.findByTestId("ctx-restore-icon"));
+    }
+    await waitFor(() => expect(heldRestores).toHaveLength(2));
+    const [first, second] = heldRestores;
+    await act(async () => second());
+    await act(async () => first());
+    expect(pictureOf("desktop-settings")).toBeNull();
+    expect(pictureOf("settings")).toBe("/setup-api/apps/icon/settings");
+  });
+});
+
+describe("a picture that does not load", () => {
+  it("leaves the original on the desktop, and Restore in the menu", async () => {
+    icons = { settings: 7 };
+    render(<ChromeDesktop />);
+    await waitFor(() => expect(pictureOf("desktop-settings")).toBe(customUrl("settings")));
+    fireEvent.error(tile("desktop-settings")!.querySelector("img")!);
+    await waitFor(() => expect(pictureOf("desktop-settings")).toBeNull());
+    await openMenu("desktop-settings");
+    expect(await screen.findByTestId("ctx-restore-icon")).toBeInTheDocument();
+  });
 });
 
 describe("the app's own page", () => {
@@ -200,5 +246,7 @@ describe("the app's own page", () => {
     icons = { terminal: 5 };
     render(<StandaloneAppPage />);
     await waitFor(() => expect(screen.getByTestId("standalone-title-bar").querySelector("img")?.getAttribute("src")).toBe(customUrl("terminal")));
+    fireEvent.error(screen.getByTestId("standalone-title-bar").querySelector("img")!);
+    await waitFor(() => expect(screen.getByTestId("standalone-title-bar").querySelector("img")?.getAttribute("src")).toContain("clawbox-logo"));
   });
 });

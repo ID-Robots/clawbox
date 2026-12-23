@@ -421,10 +421,12 @@ function AppIcon({ id, size = "w-6 h-6" }: { id: string; size?: string }) {
 
   // The owner's own picture ("Change icon") fills the tile, as an installed
   // app's does. One that is gone was restored elsewhere: ask for the list.
+  // Until then, and for one that did not load, the original is drawn.
   const custom = useCustomIcon(id);
-  if (custom) {
+  const [failedIcon, setFailedIcon] = useState<string>();
+  if (custom && custom !== failedIcon) {
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={custom} alt="" draggable={false} className="w-full h-full object-cover rounded-[inherit]" onError={() => { void loadCustomIcons(); }} />;
+    return <img src={custom} alt="" draggable={false} className="w-full h-full object-cover rounded-[inherit]" onError={() => { setFailedIcon(custom); void loadCustomIcons(); }} />;
   }
 
   // The two pictures below are never drag sources, for the reason

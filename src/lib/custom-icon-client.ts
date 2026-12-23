@@ -41,7 +41,8 @@ export async function loadCustomIcons(): Promise<void> {
   try {
     const res = await fetch(ROUTE, { cache: "no-store" });
     const body = res.ok ? await res.json() : null;
-    if (asked === changes) show(body?.icons);
+    if (asked !== changes) return await loadCustomIcons();
+    show(body?.icons);
   } catch {
     // The icons on screen stay; the next look at the page asks again.
   }
@@ -59,7 +60,7 @@ export function useLoadCustomIcons(enabled: boolean): void {
 }
 
 /** Null when it worked, else the route's code for why not. */
-async function change(init: { method: "POST" | "DELETE"; body: object; signal?: AbortSignal }): Promise<string | null> {
+async function change(init: { method: "POST" | "DELETE"; body: { id: string }; signal?: AbortSignal }): Promise<string | null> {
   try {
     const res = await fetch(ROUTE, {
       method: init.method,
@@ -70,7 +71,11 @@ async function change(init: { method: "POST" | "DELETE"; body: object; signal?: 
     const body = await res.json().catch(() => null);
     if (!res.ok || !body?.icons) return typeof body?.code === "string" ? body.code : "failed";
     changes += 1;
-    show(body.icons);
+    // This icon only: two answers can land in the other order, and the older list would undo the newer change.
+    const { id } = init.body;
+    const next = { ...icons };
+    delete next[id];
+    show(Object.hasOwn(body.icons, id) ? { ...next, [id]: body.icons[id] } : next);
     return null;
   } catch {
     return "failed";

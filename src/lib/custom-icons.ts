@@ -3,7 +3,7 @@ import fsp from "fs/promises";
 import path from "@/lib/runtime-path";
 import { DATA_DIR, get as configGet } from "@/lib/config-store";
 import { apps } from "@/lib/desktop-apps";
-import { MAX_APP_ID_CHARS, safeAppId } from "@/lib/webapp-icon";
+import { safeAppId } from "@/lib/webapp-icon";
 
 /**
  * The pictures the owner had drawn for a desktop icon ("Change icon"). SERVER
@@ -29,7 +29,8 @@ export function customIconPath(id: string): string {
 
 /** The desktop id, rebuilt, when it names a built-in or an app installed right now; else null. */
 export async function knownDesktopAppId(value: unknown): Promise<string | null> {
-  const id = safeAppId(value, INSTALLED_PREFIX.length + MAX_APP_ID_CHARS);
+  // No length bound: the lists below decide, and an app installed before ids had one still counts.
+  const id = safeAppId(value, Number.POSITIVE_INFINITY);
   if (!id) return null;
   if (!id.startsWith(INSTALLED_PREFIX)) return apps.some((app) => app.id === id) ? id : null;
   const installed = await configGet("pref:installed_apps");

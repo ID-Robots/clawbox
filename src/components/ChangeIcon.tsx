@@ -5,6 +5,7 @@ import { useModalDialog } from "@/hooks/useModalDialog";
 import { drawCustomIcon, restoreOriginalIcon, useCustomIcon } from "@/lib/custom-icon-client";
 import { MAX_ICON_PROMPT_CHARS } from "@/lib/desktop-apps";
 import { useT } from "@/lib/i18n";
+import { useMobileBack, usePhoneLayout } from "@/lib/mobile-back";
 import { DESKTOP_LAYERS } from "@/lib/window-snap";
 
 /** The route's codes with a sentence of their own; anything else is "could not be drawn". */
@@ -51,6 +52,7 @@ export function ChangeIconDialog({ appId, appName, color, icon, onClose }: {
   const { t } = useT();
   const titleId = useId();
   const panelRef = useModalDialog<HTMLDivElement>({ onClose });
+  useMobileBack(usePhoneLayout(), onClose);
   const [prompt, setPrompt] = useState("");
   const [drawing, setDrawing] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
