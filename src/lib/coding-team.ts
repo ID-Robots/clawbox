@@ -95,7 +95,9 @@ import {
   MAX_TEAM_WORKERS,
   MAX_WAIT_MS,
   noteTeamMessageSent,
+  folderProjectFor,
   OwnerStoppedTeamError,
+  proofProjectFor,
   queueRunMessage,
   readTokenBreakdown,
   resolveWorkingDirectory,
@@ -119,6 +121,7 @@ import {
   type TeamsPerProjectMode,
 } from "@/lib/coding-agent";
 import { announceCodingTeam } from "@/lib/coding-agent-notify";
+import { publicProofSections } from "@/lib/coding-proof-pack-run";
 import { effortRefusal, isOfferedEffort } from "@/lib/coding-effort";
 import { isCodingProvider, type CodingProvider } from "@/lib/coding-provider";
 import { MODEL_ROLES, type ModelRole } from "@/lib/coding-role-models";
@@ -564,6 +567,8 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
   }
   const effort = isOfferedEffort(input.effort) ? input.effort : null;
   const { directory, projectId } = await resolveWorkingDirectory({ projectId: input.projectId ?? null, directory: input.directory ?? null });
+  // The project the team starts in, kept on its board for its pull request's proof blocks.
+  const folderProject = await folderProjectFor({ projectId, directory }, null);
   if (input.source === "agent" && input.userAskedAgain !== true) {
     const held = ownerStopRefusal({ directory, text: goal });
     if (held) throw held;
@@ -597,7 +602,7 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
 
   // The owner's team is created in the owner's name; the assistant's by the
   // system on its behalf — the audit says which, and the routes gate on it.
-  const board = createBoard({ goal, projectId, directory, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, fixRoundCap, inputs: readInputPaths(input.inputs) }, input.source === "owner" ? OWNER : SYSTEM);
+  const board = createBoard({ goal, projectId, directory, folderProject, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, fixRoundCap, inputs: readInputPaths(input.inputs) }, input.source === "owner" ? OWNER : SYSTEM);
   if ("wait" in turn) {
     setTeamStatus(board, SYSTEM, "queued", turn.wait);
     saveBoard(board);
@@ -4720,7 +4725,7 @@ async function teamPullRequest(team: LiveTeam, asked: boolean): Promise<{ kind: 
   };
   let pr: TeamPr;
   if (!board.pr) {
-    const opened = await openPullRequest({ directory: board.directory, branch: board.branch, base: board.base, title: teamPrTitle(board), body: teamPrBody(board, await getPrBodyIncludesTask()) });
+    const opened = await openPullRequest({ directory: board.directory, branch: board.branch, base: board.base, title: teamPrTitle(board), body: teamPrBody(board, await getPrBodyIncludesTask(), await teamProofSections(board)) });
     if (team.stopRequested) return null;
     if (!opened.ok) return { kind: "failed", detail: asked ? `The goal asks for a pull request, and it could not be opened: ${opened.detail}` : `The team's pull request could not be opened: ${opened.detail}` };
     const now = Date.now();
@@ -4908,17 +4913,38 @@ function teamPrTitle(board: TeamBoard): string {
  * for what a pull request carries of the task (`getPrBodyIncludesTask`, as a
  * single run's) leaves out the goal and the tasks' descriptions, its words.
  */
-function teamPrBody(board: TeamBoard, taskMode: PrBodyTaskMode): string {
+function teamPrBody(board: TeamBoard, taskMode: PrBodyTaskMode, proofs: readonly string[] = []): string {
   const withTask = taskMode !== "none";
   const tasks = board.tasks
     .filter((t) => t.status === "complete")
     .map((t) => `- ${t.task_id}${withTask ? `: ${firstLine(t.task_description, 160)}` : ""}${t.result ? ` — ${firstLine(t.result, 200)}` : ""}`);
-  return [
+  const lines = [
     ...(withTask ? [`Opened by ClawBox's coding team \`${board.id}\` for this goal:`, "", `> ${firstLine(board.goal, 600)}`] : [`Opened by ClawBox's coding team \`${board.id}\`.`]),
     "",
     "Tasks, each accepted:",
     ...tasks,
-  ].join("\n");
+  ];
+  // The public part of each accepted task's run's proof pack, as the project publishes it.
+  const body = [...lines, ...proofs.flatMap((p) => ["", p])].join("\n");
+  // Optional proof never costs the team its pull request: past the cap, one line says where the packs are.
+  if (body.length <= TEAM_PR_BODY_MAX_CHARS) return body;
+  return [...lines, "", "The accepted tasks' proof packs are left out: together they are too long for this description. Each is on its run's page in the Coding Agent app."].join("\n");
+}
+
+/** Where a team's pull request body stops taking proof blocks: GitHub refuses a body past 65,536 characters. */
+const TEAM_PR_BODY_MAX_CHARS = 60_000;
+
+/** The public part of the proof pack of each accepted task's run, ready for GitHub (publicProofSections). */
+async function teamProofSections(board: TeamBoard): Promise<string[]> {
+  try {
+    const runIds = board.tasks.filter((t) => t.status === "complete" && t.assigned_to).map((t) => t.assigned_to as string);
+    if (!runIds.length) return [];
+    const project = await proofProjectFor({ id: board.id, projectId: board.projectId ?? null, directory: board.copyOf ?? board.directory, folderProject: board.folderProject }).catch(() => null);
+    return await publicProofSections(runIds, project);
+  } catch {
+    // A pull request without its proof blocks is still the team's pull request.
+    return [];
+  }
 }
 
 /** Is `taskId` still the finished result its reviewer is reading — not held, not reopened, since? */

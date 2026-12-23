@@ -495,6 +495,8 @@ export interface TeamBoard {
   goal: string;
   projectId: string | null;
   directory: string;
+  /** The folder project the team started in, as CodingRun.folderProject says it for a run (its folder's path): what its pull request's proof blocks are published under. Absent for a code project, a folder in no project, and a board from before. */
+  folderProject?: string;
   /**
    * The project folder, on a team that works in a copy of its own: started
    * while another team worked in that folder, with teams per project set to
@@ -763,6 +765,7 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     goal: b.goal,
     projectId: typeof b.projectId === "string" ? b.projectId : null,
     directory: b.directory,
+    ...(typeof b.folderProject === "string" && path.isAbsolute(b.folderProject) ? { folderProject: b.folderProject } : {}),
     ...(typeof b.copyOf === "string" ? { copyOf: b.copyOf } : {}),
     source: b.source === "agent" ? "agent" : "owner",
     ...(isChatOriginKey(b.originSessionKey) ? { originSessionKey: b.originSessionKey } : {}),
@@ -1021,7 +1024,7 @@ export const MAX_HOLD_REASON_CHARS = 600;
 
 // ─── Mutations (every one role-checked and logged) ───────────────────────────
 
-export function createBoard(input: { goal: string; projectId: string | null; directory: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null; fixRoundCap?: number; inputs?: readonly string[] }, actor: Actor): TeamBoard {
+export function createBoard(input: { goal: string; projectId: string | null; directory: string; folderProject?: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null; fixRoundCap?: number; inputs?: readonly string[] }, actor: Actor): TeamBoard {
   if (actor.kind !== "owner" && actor.kind !== "system") {
     throw new BoardAccessError(actor, "create", `Only the owner starts a team; ${describeActor(actor)} may not.`);
   }
@@ -1034,6 +1037,7 @@ export function createBoard(input: { goal: string; projectId: string | null; dir
     goal,
     projectId: input.projectId,
     directory: input.directory,
+    ...(input.folderProject ? { folderProject: input.folderProject } : {}),
     source: input.source,
     ...(isChatOriginKey(input.originSessionKey) ? { originSessionKey: input.originSessionKey } : {}),
     status: "planning",
