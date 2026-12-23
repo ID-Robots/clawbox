@@ -302,9 +302,10 @@ export function speakFailureIsNewest(
  *   waiting to hear a project plan they never asked out loud for, and on a
  *   cold Kokoro that is the most expensive text on this surface to speak.
  */
-type QueuedSend = { id: string; text: string; attachments: ChatAttachment[]; voice?: boolean; asked?: boolean }
+// `runKey`: a send that already has its key (one handed over before the box took it), asked again under it.
+type QueuedSend = { id: string; text: string; attachments: ChatAttachment[]; voice?: boolean; asked?: boolean; runKey?: string }
 /** Where a turn came from — see QueuedSend. */
-type TurnOrigin = { voice?: boolean; asked?: boolean }
+type TurnOrigin = { voice?: boolean; asked?: boolean; runKey?: string }
 // The server gives its upstream two minutes. Leave enough room for the upload
 // and response body, while still guaranteeing that a browser-side stall ends
 // in the existing retry UI instead of spinning forever.
@@ -2707,6 +2708,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   const startingWaitsRef = useRef(new Map<string, AbortController>())
   // Nor does a send outlive the chat that made it.
   useEffect(() => () => { for (const wait of startingWaitsRef.current.values()) wait.abort() }, [])
+  // The send in such a wait right now, between two tries: the box has not taken it.
+  const waitingSendRef = useRef<{ text: string; attachments: ChatAttachment[]; idempotencyKey: string } | null>(null)
   // The sends a restart refused, waiting for the next hello (dispatchTurn).
   const reconnectWaitsRef = useRef(new ReconnectWaits())
   // The runs a restart cut: such a turn is never sent again by itself, and its
@@ -4843,6 +4846,9 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       if (!opts?.auto) focusPlace(key)
       return
     }
+    // A phone draws no windows, but a window may be waiting for a wide screen:
+    // a tab shown here is not in it any more.
+    if (mobile) onTabGoneProp?.(key)
     // A composer sent back from a window or the split's second chat is the
     // tab's own again: its draft and files are shown with it.
     const handed = composerHandoffs.get(key)
@@ -5009,13 +5015,15 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         setMessages(prev => [...prev, { role: 'system', text: storedError, timestamp: Date.now() }])
       }
     }
-  }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen, pinned, placeOf, focusPlace, commitSplit])
+  }, [input, queuedSends, attachments, clearTranscript, endImageWait, loadHistory, wsRequest, markActiveSeen, pinned, placeOf, focusPlace, commitSplit, mobile, onTabGoneProp])
   useEffect(() => { switchSessionRef.current = switchSession }, [switchSession])
   // A tab handed back while it answers goes on being busy here, as one this chat
   // left mid-run is: Stop, and a composer that queues. Marked as it arrives, so
   // the run's end clears it. A harness whose restore attaches to the live turn
   // (`attachTurn`) finds it by itself, and a mark would keep it from doing so.
   const adoptRun = useCallback((key: string) => {
+    // A message still to be sent goes out when the tab is opened: its dot says so.
+    if (composerHandoffs.get(key)?.queuedSends.length) setUnreadKeys(prev => new Set(prev).add(key))
     if (adapter.attachLiveTurn || !composerHandoffs.get(key)?.turn) return
     busyKeysRef.current.add(key)
     setBusyKeys(new Set(busyKeysRef.current))
@@ -7014,7 +7022,10 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         try {
           await waitForTrialClawai(true, {
             signal: startingWait.signal,
-            onWaiting: () => { if (runIdRef.current === idempotencyKey) setTurnStatus(gettingReady) },
+            onWaiting: () => {
+              waitingSendRef.current = { text, attachments: sendAttachments, idempotencyKey }
+              if (runIdRef.current === idempotencyKey) setTurnStatus(gettingReady)
+            },
           })
         } catch (err) {
           if (startingWaitsRef.current.get(keyAtSend) === startingWait) startingWaitsRef.current.delete(keyAtSend)
@@ -7025,7 +7036,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       }
       result = attach
         ? await (adapter.attachLiveTurn?.(onEvent) ?? Promise.resolve(null))
-        : await retryWhileAgentStarting(() => adapter.sendTurn({
+        : await retryWhileAgentStarting(() => { waitingSendRef.current = null; return adapter.sendTurn({
           text,
           attachments: sendAttachments,
           idempotencyKey,
@@ -7041,9 +7052,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
           // none at all, so a failed seeding fetch cannot silently override the
           // device's own reasoning effort with "medium".
           reasoning: hermesReasoningKnownRef.current ? hermesReasoningRef.current : '',
-        }, onEvent), {
+        }, onEvent) }, {
           signal: startingWait.signal,
-          onWaiting: () => { if (runIdRef.current === idempotencyKey) setTurnStatus(startingUp) },
+          onWaiting: () => {
+            waitingSendRef.current = { text, attachments: sendAttachments, idempotencyKey }
+            if (runIdRef.current === idempotencyKey) setTurnStatus(startingUp)
+          },
           // A gateway going down for a restart: the next hello is what the send waits for.
           ...(caps.hasLiveConnection ? {
             reconnected: (signal?: AbortSignal) => reconnectWaitsRef.current.next(signal),
@@ -7316,7 +7330,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       .map(a => `📎 ${a.name}`)
       .join('\n')
     const displayText = [fileNames, text].filter(Boolean).join('\n')
-    const idempotencyKey = uuid()
+    const idempotencyKey = origin.runKey ?? uuid()
     // Stamped onto the bubble, not just sent with the request: it is how the
     // reconcile recognises the server's copy of this exact turn. Text cannot
     // do that job here — `displayText` carries the 📎 filenames while the
@@ -7523,7 +7537,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     if (sending || sendingRef.current || queuedSends.length === 0) return
     const [next, ...rest] = queuedSends
     setQueuedSends(rest)
-    startRun(next.text, next.attachments, { voice: next.voice === true, asked: next.asked === true })
+    startRun(next.text, next.attachments, { voice: next.voice === true, asked: next.asked === true, runKey: next.runKey })
   }, [sending, queuedSends, startRun])
 
   const cancelQueuedSend = useCallback((id: string) => {
@@ -8305,16 +8319,34 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // back to the tab's stash, and its run is still the box's to finish.
   const composerRef = useRef<() => TabStash>(() => ({ input: '', queuedSends: [], attachments: [], runId: null, voiceTurnKey: null, askedTurnKey: null }))
   useEffect(() => {
-    composerRef.current = () => ({
-      input,
-      queuedSends,
-      attachments,
-      runId: runIdRef.current,
-      voiceTurnKey: voiceTurnKeyRef.current,
-      askedTurnKey: askedTurnKeyRef.current,
-      turn: sendingRef.current && turnLineRef.current.startedAt > 0 ? { ...turnLineRef.current, verb: turnVerbRef.current } : null,
-      messages: messagesRef.current,
-    })
+    composerRef.current = () => {
+      // A send the box has not taken yet ends with this window: it goes back
+      // as the first queued one, under its own key, and not as a run.
+      const run = windowSession && sendingRef.current ? runIdRef.current : null
+      const unsent = run ? [...pendingSendsRef.current, waitingSendRef.current].find(q => q?.idempotencyKey === run) : undefined
+      if (unsent) {
+        const item: QueuedSend = {
+          id: uuid(),
+          text: unsent.text,
+          // Their thumbnails were released when it was sent.
+          attachments: unsent.attachments.map(a => ({ ...a, previewUrl: undefined })),
+          voice: voiceTurnKeyRef.current === run,
+          asked: askedTurnKeyRef.current === run,
+          runKey: unsent.idempotencyKey,
+        }
+        return { input, queuedSends: [item, ...queuedSends], attachments, runId: null, voiceTurnKey: null, askedTurnKey: null, messages: messagesRef.current.filter(m => m.idempotencyKey !== run) }
+      }
+      return {
+        input,
+        queuedSends,
+        attachments,
+        runId: runIdRef.current,
+        voiceTurnKey: voiceTurnKeyRef.current,
+        askedTurnKey: askedTurnKeyRef.current,
+        turn: sendingRef.current && turnLineRef.current.startedAt > 0 ? { ...turnLineRef.current, verb: turnVerbRef.current } : null,
+        messages: messagesRef.current,
+      }
+    }
   })
   // The split's second chat and a tab's own window hand their composer over
   // however they go away: their X or Esc, the divider, or no room for them.

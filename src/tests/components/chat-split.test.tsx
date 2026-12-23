@@ -53,6 +53,10 @@ function assistantMessage(text: string, timestamp: number) {
 }
 
 let histories: Record<string, unknown[]> = {};
+/** The gateway refuses every send as one that is still starting. */
+let starting = false;
+/** The gateway answers no new socket. */
+let down = false;
 const sent: Array<Record<string, unknown>> = [];
 const sockets: FakeGatewayWs[] = [];
 
@@ -65,7 +69,8 @@ class FakeGatewayWs {
 
   constructor(public url: string) {
     sockets.push(this);
-    setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } }), 0);
+    if (down) setTimeout(() => this.onclose?.(), 0);
+    else setTimeout(() => this.emit({ type: "event", event: "connect.challenge", payload: { nonce: "n" } }), 0);
   }
 
   send(raw: string) {
@@ -83,6 +88,10 @@ class FakeGatewayWs {
         this.respond(id, { messages: histories[String(params.sessionKey)] ?? [] });
         return;
       case "chat.send":
+        if (starting) {
+          setTimeout(() => this.emit({ type: "res", id, ok: false, error: { code: "UNAVAILABLE", retryable: true, message: "gateway starting; retry shortly", details: { reason: "startup-sidecars" } } }), 0);
+          return;
+        }
         this.respond(id, { runId: params.idempotencyKey, status: "started" });
         return;
       default:
@@ -164,6 +173,8 @@ describe("two chats in the docked panel", () => {
     sent.length = 0;
     sockets.length = 0;
     tabsAnswer = {};
+    starting = false;
+    down = false;
     window.localStorage.clear();
     window.localStorage.setItem(TABS_KEY, STRIP);
     resetHarnessCache();
@@ -582,6 +593,56 @@ describe("two chats in the docked panel", () => {
       expect(within(mainRoot()).queryByTestId("chat-stop")).toBeNull();
     });
 
+    it("a half closed while its message still waits for a starting gateway: the message is not lost, and goes out once", async () => {
+      putSplit(LISBON, "below");
+      mount();
+      await screen.findByText(LISBON_TEXT);
+      await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+      starting = true;
+      fireEvent.change(composer(paneRoot()!), { target: { value: "not taken yet" } });
+      fireEvent.keyDown(composer(paneRoot()!), { key: "Enter" });
+      await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(1));
+      await settle();
+      const key = params(sentTo("chat.send", LISBON)[0]).idempotencyKey;
+      fireEvent.click(within(paneRoot()!).getByTestId("chat-popup-close"));
+      await waitFor(() => expect(paneRoot()).toBeNull());
+      // Nothing answers it, so the tab is not shown as answering; its dot says there is something in it.
+      expect(within(tabEl(LISBON)).queryByTestId("chat-tab-busy")).toBeNull();
+      expect(within(tabEl(LISBON)).getByTestId("chat-tab-unread")).toBeTruthy();
+
+      starting = false;
+      fireEvent.click(tabEl(LISBON));
+      await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(2));
+      // The same send, so a gateway that did take the first one answers it once.
+      expect(params(sentTo("chat.send", LISBON)[1])).toMatchObject({ message: "not taken yet", idempotencyKey: key });
+      await waitFor(() => expect(within(mainRoot()).getAllByText("not taken yet")).toHaveLength(1));
+      await settle();
+      expect(sentTo("chat.send", LISBON)).toHaveLength(2);
+    });
+
+    it("a half closed while its message waits for the connection: the message is not lost", async () => {
+      putSplit(LISBON, "below");
+      mount();
+      await screen.findByText(LISBON_TEXT);
+      await waitFor(() => expect(composer(paneRoot()!).disabled).toBe(false));
+      // Its placeholder changes while the line is down.
+      const box = composer(paneRoot()!);
+      down = true;
+      await act(async () => { for (const ws of [...sockets]) ws.onclose?.(); });
+      expect(box.disabled).toBe(false);
+      fireEvent.change(box, { target: { value: "typed while offline" } });
+      fireEvent.keyDown(box, { key: "Enter" });
+      await settle();
+      expect(sentTo("chat.send", LISBON)).toHaveLength(0);
+      fireEvent.click(within(paneRoot()!).getByTestId("chat-popup-close"));
+      await waitFor(() => expect(paneRoot()).toBeNull());
+      down = false;
+      await waitFor(() => expect(composer(mainRoot()).disabled).toBe(false), { timeout: 15_000 });
+      fireEvent.click(tabEl(LISBON));
+      await waitFor(() => expect(sentTo("chat.send", LISBON)).toHaveLength(1));
+      expect(params(sentTo("chat.send", LISBON)[0]).message).toBe("typed while offline");
+    });
+
     it("a draft typed in the tab here goes with it into the split, and comes back with it", async () => {
       window.localStorage.setItem(TABS_KEY, JSON.stringify({ ...JSON.parse(STRIP), active: LISBON }));
       mount();
@@ -982,6 +1043,15 @@ describe("two chats in the docked panel", () => {
       await waitFor(() => expect(within(tabEl(LISBON)).getByTestId("chat-tab-busy")).toBeTruthy());
       fireEvent.click(tabEl(LISBON));
       await waitFor(() => expect(within(mainRoot()).getByTestId("chat-stop")).toBeTruthy());
+    });
+
+    it("a windowed tab opened here on a phone-size screen gives its window up, so it is not in two places when the screen is wide again", async () => {
+      const onTabGone = vi.fn();
+      render(<ChatPopup isOpen onClose={() => {}} mobile onOpenInWindow={vi.fn()} onTabGone={onTabGone} />);
+      await screen.findByText(MAIN_TEXT);
+      fireEvent.click(tabEl(LISBON));
+      await screen.findByText(LISBON_TEXT);
+      expect(onTabGone).toHaveBeenCalledWith(LISBON);
     });
 
     it("Open in new window takes the tab's draft along, and the window's X brings it back", async () => {
