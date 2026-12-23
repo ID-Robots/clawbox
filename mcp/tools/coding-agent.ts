@@ -1744,7 +1744,9 @@ function decisionClosedSentence(d: DecisionEntry): string {
   const at = new Date((failed ? d.closedAt : d.answer?.at) ?? d.closedAt ?? d.createdAt).toISOString();
   if (failed) return `Decision ${d.id} was already closed at ${at}: the work it held moved on. An earlier answer to it was not carried out.`;
   if (!d.answer) return `Decision ${d.id} was already closed at ${at} without an answer: the work it held moved on.`;
-  const who = d.answer.by === "assistant" ? "the assistant, on the owner's word," : d.answer.name ? `the owner (${d.answer.name})` : "the owner";
+  const who = d.answer.by === "assistant" ? "the assistant, on the owner's word,"
+    : d.answer.by === "user" ? `${d.answer.name ?? "another user"}, whom the owner lets answer,`
+      : d.answer.name ? `the owner (${d.answer.name})` : "the owner";
   const label = d.choices.find((c) => c.id === d.answer?.choiceId)?.label ?? d.answer.choiceId;
   return `Decision ${d.id} was already answered by ${who} ${VIA_WORDS[d.answer.via] ?? ""} at ${at}: "${label}".`.replace(/ {2,}/g, " ");
 }

@@ -1637,9 +1637,9 @@ export function reopenAfterMachineLoss(board: TeamBoard, actor: Actor, taskId: s
  * said so (the decision inbox, coding-team.ts `reopenTeam`): back to pending
  * with one more try (`ownerReoffers`), its last review kept so its next worker
  * reads why it was rejected. The owner's alone — nothing else moves a task out
- * of `rejected`.
+ * of `rejected`. `by`: whose answer it was, as the log names them.
  */
-export function reofferRejected(board: TeamBoard, actor: Actor, taskId: string): TeamTask {
+export function reofferRejected(board: TeamBoard, actor: Actor, taskId: string, by = "the owner"): TeamTask {
   if (actor.kind !== "owner") throw new BoardAccessError(actor, "owner_reopen", `Only the owner offers a rejected task once more; ${describeActor(actor)} may not.`);
   const task = requireTask(board, taskId);
   if (task.status !== "rejected") throw new Error(`Task ${taskId} is ${task.status}; only a task rejected after its tries is offered once more.`);
@@ -1648,7 +1648,7 @@ export function reofferRejected(board: TeamBoard, actor: Actor, taskId: string):
   task.status = "pending";
   task.assigned_to = null;
   task.updated_at = now;
-  append(board, { ts: now, actor, type: "task", task_id: taskId, message: `Task ${taskId} offered once more by the owner after its tries` });
+  append(board, { ts: now, actor, type: "task", task_id: taskId, message: `Task ${taskId} offered once more by ${by} after its tries` });
   return task;
 }
 

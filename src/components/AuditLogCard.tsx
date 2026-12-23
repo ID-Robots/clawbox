@@ -42,7 +42,7 @@ const MAX = 1000;
 /** The events the log can hold, each with its own line (`users.audit.event.<camelCased event>`). */
 const EVENTS = new Set([
   "login", "login_failed", "logout", "user_create", "user_remove", "user_password_reset", "password_change",
-  "owner_password_change", "org_mode", "openclaw_sharing", "user_limits", "factory_reset", "update_start", "harness_swap",
+  "owner_password_change", "org_mode", "openclaw_sharing", "user_limits", "decision_answerers", "factory_reset", "update_start", "harness_swap",
   "two_factor",
 ]);
 
@@ -105,7 +105,7 @@ export default function AuditLogCard() {
   const detail = (e: Entry): string => {
     const d = e.detail ?? {};
     const parts: string[] = [];
-    if (kindOf(e) === "org_mode" || kindOf(e) === "openclaw_sharing" || kindOf(e) === "two_factor") {
+    if (kindOf(e) === "org_mode" || kindOf(e) === "openclaw_sharing" || kindOf(e) === "decision_answerers" || kindOf(e) === "two_factor") {
       if (typeof d.on === "boolean") parts.push(t(d.on ? "users.audit.on" : "users.audit.off"));
     } else if (kindOf(e) === "user_limits") {
       const n = (k: string) => (typeof d[k] === "number" ? (d[k] as number) : null);

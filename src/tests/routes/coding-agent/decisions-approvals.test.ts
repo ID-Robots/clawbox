@@ -256,6 +256,22 @@ describe("who may answer: the owner's signed-in session alone", () => {
     expect(exec.adapter.answer).not.toHaveBeenCalled();
   });
 
+  it("refuses a user the owner picked to answer decisions (TASK-3892) as well, and shows them no rows", async () => {
+    const configPath = path.join(session.root, "data", "config.json");
+    const config = JSON.parse(fs.readFileSync(configPath, "utf8")) as { clawbox_users: object[] };
+    fs.writeFileSync(configPath, JSON.stringify({ ...config, clawbox_users: config.clawbox_users.map((u) => ({ ...u, answersDecisions: true })) }));
+
+    expect(await (await get("?status=all&approvals=1", "user")).json()).toEqual({ decisions: [], canAnswer: true });
+    for (const body of [{ source: "openclaw-exec", id: EXEC.id, choice: "approve" }, { source: "email-send", id: MAIL.id, choice: "reject" }]) {
+      const res = await post(body, "user");
+      expect(res.status).toBe(403);
+      expect((await res.json()).code).toBe("owner_only");
+    }
+    expect(exec.adapter.list).not.toHaveBeenCalled();
+    expect(exec.adapter.answer).not.toHaveBeenCalled();
+    expect(mail.adapter.answer).not.toHaveBeenCalled();
+  });
+
   it("refuses the owner's cookie from another site 403 cross_origin, and calls no adapter", async () => {
     const res = await post({ source: "openclaw-exec", id: EXEC.id, choice: "approve" }, "cookie", "https://elsewhere.example");
     expect(res.status).toBe(403);

@@ -196,7 +196,7 @@ import { pushBranch, readFailedCheckLogs, readReviewSnapshot } from "@/lib/codin
 import { isLive, isSettled } from "@/lib/coding-agent-status";
 import { listDecisions, openDecision, supersedeDecisions } from "@/lib/coding-decisions";
 import { teamFixRoundsOutDecision, teamPrDecision, teamQuestionDecision, teamTasksDecision, teamUnlandedDecision, type DecisionEntry, type OpenDecisionInput } from "@/lib/coding-decision-state";
-import { decisionMessageForRun, overtakenReply } from "@/lib/coding-decision-effects";
+import { decisionAnswererName, decisionMessageForRun, overtakenReply } from "@/lib/coding-decision-effects";
 import { isProtectedMergeBase } from "@/lib/coding-review-state";
 import {
   allComplete,
@@ -1362,6 +1362,8 @@ export async function answerTeamDecision(entry: DecisionEntry, revision: number 
   const id = entry.teamId;
   const choice = entry.answer?.choiceId;
   if (!id || !choice) return { ok: false, detail: "The decision names no coding team." };
+  const answerer = decisionAnswererName(entry.answer);
+  const giver = answerer === "the owner" ? "The owner" : answerer;
   const pr = (board: TeamBoard, phase: TeamPr["phase"]): TeamPr => {
     const refused = teamPrPhaseRefusal(id, board, phase);
     if (refused || !board.pr) throw new CodingAgentError("invalid", refused ?? "");
@@ -1381,30 +1383,30 @@ export async function answerTeamDecision(entry: DecisionEntry, revision: number 
       return { ok: true, detail: sent.delivered ? `Sent to run ${run.id}.` : `Queued for run ${run.id}; it reads it when its current turn ends.` };
     }
     case "teamPrGreen:mergeNow":
-      return mergeTeamPr(id);
+      return mergeTeamPr(id, answerer);
     case "teamPrLeftOpen:checkAgain":
       // Watch only: nothing local to send, and the branch on GitHub may be newer.
-      await reopenTeam(id, "Watching its pull request again, on the owner's answer", (board) => { board.pr = { ...pr(board, "left_open"), watchOnly: true, rearmedByAnswer: true }; });
+      await reopenTeam(id, `Watching its pull request again, on ${answerer}'s answer`, (board) => { board.pr = { ...pr(board, "left_open"), watchOnly: true, rearmedByAnswer: true }; });
       return { ok: true, detail: `Team ${id} is watching its pull request again.` };
     case "teamCiRoundsOut:anotherRound":
-      await reopenTeam(id, "One more round of fixes for its pull request, on the owner's answer", (board, bus) => {
+      await reopenTeam(id, `One more round of fixes for its pull request, on ${answerer}'s answer`, (board, bus) => {
         const open = pr(board, "failed");
         // The tasks the failure points at get their round from the cap too.
         for (const task of ciSuspects(board.tasks, open.failure?.files ?? [])) grantFixRound(board, task, task.rejections);
         const cap = Math.max(open.maxCiRounds ?? MAX_TEAM_CI_ROUNDS, open.ciRounds + 1);
-        bus.send(SYSTEM, { type: "pr", pr: { ...open, maxCiRounds: cap, rearmedByAnswer: true }, note: `The owner gave pull request #${open.number} one more round of fixes (${cap} in all).` });
+        bus.send(SYSTEM, { type: "pr", pr: { ...open, maxCiRounds: cap, rearmedByAnswer: true }, note: `${giver} gave pull request #${open.number} one more round of fixes (${cap} in all).` });
       });
       return { ok: true, detail: `Team ${id} has one more round for its pull request.` };
     case "teamTaskRejected:tryAgain": {
       const asked = String(entry.params.taskIds ?? "").split("/").filter(Boolean);
       let offered: string[] = [];
-      await reopenTeam(id, "Offering its rejected tasks once more, on the owner's answer", (board, bus) => {
+      await reopenTeam(id, `Offering its rejected tasks once more, on ${answerer}'s answer`, (board, bus) => {
         offered = rejectedTasksAsked(board, asked);
         if (!offered.length) throw new CodingAgentError("invalid", `Team ${id} has no rejected task left to offer again.`);
         for (const taskId of offered) {
           const task = board.tasks.find((t) => t.task_id === taskId);
           if (task) grantFixRound(board, task, task.rejections);
-          bus.send(OWNER, { type: "owner_reopen", task_id: taskId });
+          bus.send(OWNER, { type: "owner_reopen", task_id: taskId, by: answerer });
         }
       });
       return { ok: true, detail: `Team ${id} is back at work on ${offered.join(", ")}.` };
@@ -1412,7 +1414,7 @@ export async function answerTeamDecision(entry: DecisionEntry, revision: number 
     case "teamFixRoundsOut:anotherRound": {
       let taskId = "";
       let cap = 0;
-      await reopenTeam(id, "One more fix round, on the owner's answer", (board, bus) => {
+      await reopenTeam(id, `One more fix round, on ${answerer}'s answer`, (board, bus) => {
         const stop = board.fixCap;
         const task = fixCapTask(board);
         if (!stop || !task) throw new CodingAgentError("invalid", `Team ${id} no longer waits at the fix-round cap.`);
@@ -1423,11 +1425,11 @@ export async function answerTeamDecision(entry: DecisionEntry, revision: number 
         board.fixCap = null;
         // Its pull request's next merge is bound to the head its checks read, as the other answers' are.
         if (board.pr) board.pr = { ...board.pr, rearmedByAnswer: true };
-        bus.send(SYSTEM, { type: "note", task_id: taskId, text: `The owner gave task ${taskId} one more fix round (${cap} in all).` });
+        bus.send(SYSTEM, { type: "note", task_id: taskId, text: `${giver} gave task ${taskId} one more fix round (${cap} in all).` });
         // Offered again the way it was refused: a rejected task by the owner's
         // reopen, a final review's findings by their re-offer. A failing check
         // needs nothing here — the team reads its pull request again.
-        if (task.status === "rejected") bus.send(OWNER, { type: "owner_reopen", task_id: taskId });
+        if (task.status === "rejected") bus.send(OWNER, { type: "owner_reopen", task_id: taskId, by: answerer });
         else if (task.status === "complete" && board.finalReview?.verdict === "rejected") {
           bus.send(SYSTEM, { type: "final_reopen", task_id: taskId, notes: finalFixNotes(board.finalReview.notes) });
         }
@@ -1446,7 +1448,7 @@ export async function answerTeamDecision(entry: DecisionEntry, revision: number 
  * green, a conflict or a draft (`decideMerge`). Recorded the way the team's
  * own merge is.
  */
-async function mergeTeamPr(id: string): Promise<{ ok: boolean; detail: string | null }> {
+async function mergeTeamPr(id: string, answerer: string): Promise<{ ok: boolean; detail: string | null }> {
   if (live.has(id) || sweeping.has(id)) return { ok: false, detail: `Team ${id} is at work again; its pull request is its own to merge.` };
   const board = loadBoard(id);
   const pr = board?.pr;
@@ -1481,7 +1483,7 @@ async function mergeTeamPr(id: string): Promise<{ ok: boolean; detail: string | 
   // Read again: the `gh` calls above took their time.
   const now = live.get(id)?.board ?? loadBoard(id);
   if (now?.pr && now.pr.phase !== "merged") {
-    (live.get(id)?.bus ?? new TeamBus(now)).send(SYSTEM, { type: "pr", pr: { ...now.pr, phase: "merged" }, note: `Merged pull request #${pr.number} on the owner's answer: every check green.` });
+    (live.get(id)?.bus ?? new TeamBus(now)).send(SYSTEM, { type: "pr", pr: { ...now.pr, phase: "merged" }, note: read.state === "MERGED" ? `Pull request #${pr.number} was already merged on GitHub.` : `Merged pull request #${pr.number} on ${answerer}'s answer: every check green.` });
   }
   return { ok: true, detail: `Pull request #${pr.number} is merged.` };
 }
