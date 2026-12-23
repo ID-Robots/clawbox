@@ -36,6 +36,12 @@ let port = 0;
 let tlsPort = 0;
 let gateway: WebSocketServer;
 let terminal: WebSocketServer;
+/** Stands in for websockify, the remote desktop's own socket. */
+let novnc: WebSocketServer;
+/** Stands in for an extra screen's VNC server (TASK-3885): speaks first, then echoes. */
+let vncScreen: net.Server;
+let vncScreenPort = 0;
+const VNC_BANNER = "RFB 003.008\n";
 /** Upstream sockets the stand-ins accepted, to see the proxy tear them down too. */
 const upstreams: WebSocket[] = [];
 
@@ -92,10 +98,10 @@ let configWrites = 0;
 
 type Dialled = { ws: WebSocket; first: Promise<string>; status?: undefined } | { ws?: undefined; status: number };
 
-function dial(pathname: string, cookie?: string, scheme: "ws" | "wss" = "ws"): Promise<Dialled> {
+function dial(pathname: string, cookie?: string, scheme: "ws" | "wss" = "ws", headers: Record<string, string> = {}): Promise<Dialled> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`${scheme}://127.0.0.1:${scheme === "wss" ? tlsPort : port}${pathname}`, {
-      headers: cookie ? { cookie: `clawbox_session=${cookie}` } : {},
+      headers: { ...(cookie ? { cookie: `clawbox_session=${cookie}` } : {}), ...headers },
       rejectUnauthorized: false,
     });
     // Listened for from the start: the first frame can arrive in the same
@@ -221,6 +227,28 @@ beforeAll(async () => {
 
   gateway = await echoServer();
   terminal = await echoServer();
+  novnc = await echoServer();
+  vncScreen = net.createServer((socket) => {
+    socket.write(VNC_BANNER);
+    socket.on("data", (chunk) => socket.write(chunk));
+    socket.on("error", () => {});
+  });
+  await new Promise<void>((resolve) => vncScreen.listen(0, "127.0.0.1", resolve));
+  vncScreenPort = (vncScreen.address() as net.AddressInfo).port;
+  // The registry the web server reads (scripts/vnc-screens.js): the server's
+  // own user's folder, one file per screen.
+  const screensDir = path.join(root, ".cache", "clawbox", "screens");
+  fs.mkdirSync(screensDir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(screensDir, 0o700);
+  const registerScreen = (id: string, vncPort: number) =>
+    fs.writeFileSync(path.join(screensDir, `${id}.json`), JSON.stringify({ id, label: `Screen ${id}`, display: ":121", vncPort, cdpPort: vncPort + 1 }), { mode: 0o600 });
+  registerScreen("demo", vncScreenPort);
+  // A screen whose VNC server is not there: its file stays, its picture cannot open.
+  const closed = net.createServer();
+  await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
+  const closedPort = (closed.address() as net.AddressInfo).port;
+  await new Promise((r) => closed.close(r));
+  registerScreen("dead", closedPort);
   port = await freePort();
   if (makeCertificate(path.join(root, "data", "certs"))) tlsPort = await freePort();
   server = spawn(process.execPath, [path.join(root, "production-server.js")], {
@@ -233,6 +261,7 @@ beforeAll(async () => {
       HTTPS_PORT: String(tlsPort),
       GATEWAY_PORT: String((gateway.address() as net.AddressInfo).port),
       TERMINAL_WS_PORT: String((terminal.address() as net.AddressInfo).port),
+      NOVNC_WS_PORT: String((novnc.address() as net.AddressInfo).port),
       CLAWBOX_ROOT: root,
       CLAWBOX_OPENCLAW_HOME: path.join(root, ".openclaw"),
       CLAWBOX_USER: OWNER,
@@ -256,6 +285,8 @@ afterAll(async () => {
   }
   await new Promise((r) => gateway?.close(r));
   await new Promise((r) => terminal?.close(r));
+  await new Promise((r) => novnc?.close(r));
+  await new Promise((r) => vncScreen?.close(r));
   if (root) fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -447,5 +478,87 @@ describe("an organisation box and another ClawBox user's sockets", () => {
     expect(await echoes(ws, "before")).toBe(true);
     writeConfig(0, false, true);
     expect(await closedWithin(ws, RECHECK_MS * 20)).not.toBeNull();
+  });
+});
+
+// The Agent Browser's picture of an extra screen (TASK-3885): `/novnc-ws?screen=<id>`
+// is bridged to the VNC server the registry names — by id only, under the Remote
+// Desktop's own rule — while `/novnc-ws` with no id (or `main`) is still
+// websockify's, byte for byte.
+describe("an extra screen's picture", () => {
+  const owner = () => mint(nowS() + 600);
+  const carol = () => mint(nowS() + 600, { u: USER, sv: USER_SV });
+
+  afterEach(() => writeConfig(0));
+
+  /** An admitted screen socket, once the VNC server's banner has come through. */
+  async function openScreen(query: string, cookie: string, scheme: "ws" | "wss" = "ws"): Promise<WebSocket> {
+    const result = await dial(`/novnc-ws${query}`, cookie, scheme);
+    if (!result.ws) throw new Error(`upgrade of ${query} was refused with ${result.status}`);
+    const banner = await Promise.race([result.first, new Promise<string>((r) => setTimeout(() => r("(nothing within 5 s)"), 5_000))]);
+    if (banner !== VNC_BANNER) throw new Error(`no VNC banner through ${scheme}: ${banner}`);
+    return result.ws;
+  }
+
+  it("bridges the owner's socket to the screen's VNC server, both ways", async () => {
+    const ws = await openScreen("?screen=demo", owner());
+    expect(await echoes(ws, "pointer event")).toBe(true);
+    ws.close();
+  });
+
+  it("leaves the box's own screen to websockify, with or without the main id", async () => {
+    for (const pathname of ["/novnc-ws", "/novnc-ws?screen=main"]) {
+      const ws = await open(pathname, owner());
+      expect(await echoes(ws, "main screen")).toBe(true);
+      ws.close();
+    }
+  });
+
+  it("refuses an id the registry does not list, a malformed one, and a screen with no id", async () => {
+    for (const query of ["?screen=nope", "?screen=../demo", "?screen=DEMO", "?screen=", "?screen=demo.json"]) {
+      expect((await dial(`/novnc-ws${query}`, owner())).status, query).toBe(404);
+    }
+  });
+
+  it("refuses a caller with no session, an expired one, and the assistant's bearer alone", async () => {
+    expect((await dial("/novnc-ws?screen=demo")).status).toBe(401);
+    expect((await dial("/novnc-ws?screen=demo", mint(nowS() - 5))).status).toBe(401);
+    expect((await dial("/novnc-ws?screen=demo", undefined, "ws", { authorization: "Bearer agent-token" })).status).toBe(401);
+  });
+
+  it("admits another ClawBox user on a home box and closes their picture when the owner turns organisation mode on", async () => {
+    const ws = await openScreen("?screen=demo", carol());
+    expect(await echoes(ws, "still allowed")).toBe(true);
+    writeConfig(0, false, true);
+    expect(await closedWithin(ws, RECHECK_MS * 20)).not.toBeNull();
+  });
+
+  it("refuses a member of staff on an organisation box — for an extra screen as for the main one", async () => {
+    writeConfig(0, false, true);
+    expect((await dial("/novnc-ws?screen=demo", carol())).status).toBe(403);
+    expect((await dial("/novnc-ws?screen=nope", carol())).status).toBe(403);
+    const ws = await openScreen("?screen=demo", owner());
+    expect(await echoes(ws, "the owner's")).toBe(true);
+    ws.close();
+  });
+
+  it("ends the picture with the session, like every gated socket", async () => {
+    const ws = await openScreen("?screen=demo", mint(nowS() + 2));
+    expect(await echoes(ws, "signed in")).toBe(true);
+    expect(await closedWithin(ws, 6_000)).not.toBeNull();
+  });
+
+  it("closes the socket of a screen whose VNC server is not there", async () => {
+    const result = await dial("/novnc-ws?screen=dead", owner());
+    expect(result.ws, "the upgrade itself is admitted").toBeDefined();
+    expect(await closedWithin(result.ws!, 5_000)).not.toBeNull();
+  });
+
+  it("does the same over HTTPS, where the proxy relays frames itself", async ({ skip }) => {
+    if (!tlsPort) skip();
+    const ws = await openScreen("?screen=demo", owner(), "wss");
+    expect(await echoes(ws, "over tls")).toBe(true);
+    ws.close();
+    expect((await dial("/novnc-ws?screen=nope", owner(), "wss")).status).toBe(404);
   });
 });
