@@ -249,6 +249,7 @@ import {
   MAX_SECRETS,
   recordRunSecretsHanded,
   releaseRunSecretNames,
+  freeRunSecrets,
   releaseRunSecrets,
   resolveSecretsForRun,
   SECRET_INJECT_CONFIG_KEY,
@@ -8951,14 +8952,14 @@ function isRunGoing(runId: string): boolean {
  * the owner limited to it go from the store, with their audit line. Tracked
  * settle work: the store write is asynchronous and must not be lost to a reset.
  */
-function endRunSecrets(run: CodingRun): void {
+function endRunSecrets(run: CodingRun, neverStarted = false): void {
   runSecretScopes.delete(run.id);
   runSecretExpiry.delete(run.id);
   // A run on a coding machine: its connection (the key's temp folder, the
   // token) goes with it. Kept until here so a respawn of the same stretch —
   // the transient retry, an account switch — still reaches the machine.
   forgetRemoteSpawn(run.id);
-  trackSettleWork(releaseRunSecrets((runId) => runId === run.id));
+  trackSettleWork(neverStarted ? freeRunSecrets(run.id) : releaseRunSecrets((runId) => runId === run.id));
 }
 
 /** What one spawn's environment carries of the owner's secrets: names and scopes, never a value. */
@@ -11560,14 +11561,17 @@ async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reas
       captureScreens: PROOF_SCREENS,
     };
     const checker = run.acceptanceOf !== null;
+    // A run on a coding machine: its work is still there when its pack is written (closeCheckout comes after
+    // the settle), and the checkout here is at its starting revision.
+    const away: ProofAbsent | null = run.machine ? { status: "not_applicable", reason: `the run worked on ${run.machine.name}: its work was not on this ClawBox yet when this pack was written (a worker's commits are on the team's branch)` } : null;
     const pack = await collectProofPack(run, {
       complete: opts.complete,
       reason: opts.reason ?? null,
       project: await proofProjectFor(run).catch(() => null),
       finishSteps: await proofFinishStepsAbsent(run, opts.ended),
       acceptance: checker ? { status: "not_applicable", reason: `an acceptance checker's answer is on the run it checked (${run.acceptanceOf})` } : null,
-      diff: checker || run.readOnly ? { status: "not_applicable", reason: checker ? "an acceptance checker changes nothing" : "a read-only run changes nothing" } : null,
-      heavy,
+      diff: checker || run.readOnly ? { status: "not_applicable", reason: checker ? "an acceptance checker changes nothing" : "a read-only run changes nothing" } : away,
+      heavy: "status" in heavy ? heavy : away ?? heavy,
     });
     if (!writeProofPack(pack)) return false;
     if (run.proofPending && !opts.keepMark) {
@@ -19297,6 +19301,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     const live = loadRuns().find((r) => r.id === id);
     if (!live || live !== run || !resumable(run.status)) {
       dropRunSecrets(run.id);
+      forgetRemoteSpawn(run.id);
       runSecretScopes.delete(run.id);
       runSecretExpiry.delete(run.id);
       // Only what THIS resolve claimed: the copies a stopped run's own settle
@@ -19325,6 +19330,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
       run.secretNames = secretNamesBefore;
       run.anthropicAccount = accountBefore;
       dropRunSecrets(run.id);
+      forgetRemoteSpawn(run.id);
       runSecretScopes.delete(run.id);
       runSecretExpiry.delete(run.id);
       // Only what THIS resolve claimed: `endRunSecrets` would take the paused
@@ -20239,8 +20245,10 @@ function spawnOrSettle(
     // Nothing settles this run through finishRun either, so the tab a previous
     // attempt of the same record opened is closed here.
     cleanupRunResources(run, null);
-    // …and a run that never started has ended: its one-run copies go too.
-    endRunSecrets(run);
+    // …and a run that never started has ended: its one-run copies go too — but
+    // those of a new run placed on a coding machine, which the team starts again
+    // as another run: that one is handed them.
+    endRunSecrets(run, run.machine != null && resumeSessionId === null && !continuingRecord && !live.has(run.id));
     // …and neither does the aftermath run, which is where a run's copy of the
     // project is normally decided. A run that never started left nothing on
     // its branch, so this removes both — but not an acceptance fix round's:

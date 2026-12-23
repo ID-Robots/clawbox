@@ -941,6 +941,66 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(stateOf("i-0aaaaaaaaaaaaaaa2")).toBe("terminated");
   });
 
+  it("ends no held instance, and none that keeps work, because the ledger with its host key is gone: stopped once let go", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    // The owner deletes a corrupt ledger: every instance is without a known host key.
+    fs.rmSync(path.join(root, "data", "coding-machines-ledger.json"));
+    await ec2.sweepEc2Machines();
+    expect(stateOf(id)).toBe("running");
+    expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+    await ec2.ec2Release(MACHINE, holder);
+    await ec2.sweepEc2Machines();
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(id)).toBe("stopped");
+    // The work came back: ended like any other without a known host key.
+    ec2.ec2KeepWork(MACHINE.id, holder, false);
+    await ec2.sweepEc2Machines();
+    expect(stateOf(id)).toBe("terminated");
+  });
+
+  it("never ends an instance whose work a close marks kept while the sweep describes it again before the terminate", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    await ec2.ec2Acquire(MACHINE, holder);
+    const instance = aws.state.instances[0];
+    instance.Tags = instance.Tags.map((t) => (t.Key === "clawbox-launched-at" ? { ...t, Value: new Date(Date.now() - 9 * HOUR).toISOString() } : t));
+    aws.state.hook = (op, input) => {
+      if (op !== "DescribeInstances" || !input.InstanceIds) return;
+      aws.state.hook = null;
+      expect(ec2.ec2KeepWork(MACHINE.id, holder, true)).toBe(true);
+    };
+    await ec2.sweepEc2Machines();
+    expect(aws.state.hook).toBeNull();
+    expect(ops("TerminateInstances")).toEqual([]);
+    await ec2.ec2Release(MACHINE, holder);
+    await ec2.sweepEc2Machines();
+    expect(ops("TerminateInstances")).toEqual([]);
+    expect(stateOf(instance.InstanceId)).toBe("stopped");
+  });
+
+  it("goes on with the other instances when AWS refuses one its terminate or its stop", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    const first = aws.state.instances[0].InstanceId;
+    expect(ec2.ec2KeepWork(MACHINE.id, "run-a", true)).toBe(true);
+    await ec2.ec2Release(MACHINE, "run-a");
+    await ec2.ec2Acquire(MACHINE, "run-b");
+    const second = aws.state.instances[1].InstanceId;
+    await ec2.ec2Release(MACHINE, "run-b");
+    ec2.ec2KeepWork(MACHINE.id, "run-a", false);
+    // Protected in the AWS console, say.
+    aws.state.hook = (op, input) => {
+      if ((op === "StopInstances" || op === "TerminateInstances") && input.InstanceIds![0] === first) throw Object.assign(new Error("no"), { name: "OperationNotPermitted", $metadata: { httpStatusCode: 400 } });
+    };
+    await ec2.sweepEc2Machines(Date.now() + HOUR);
+    expect([stateOf(first), stateOf(second)]).toEqual(["running", "stopped"]);
+    await ec2.sweepEc2Machines(Date.now() + 9 * HOUR);
+    expect([stateOf(first), stateOf(second)]).toEqual(["running", "terminated"]);
+    // Still counted: it still costs.
+    expect([...budget.liveLedgerInstances(await budget.readCloudLedger()).keys()]).toEqual([first]);
+    expect(logs.some((l) => l.includes(`terminate of ${first} failed: OperationNotPermitted`))).toBe(true);
+  });
+
   it("never takes the instance of a machine added while the sweep ran for an orphan", async () => {
     const added = { ...MACHINE, id: "m-added001", name: "added" };
     const tags = [
@@ -1294,6 +1354,17 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(ops("TerminateInstances")).toEqual([]);
     expect(stateOf(instance.InstanceId)).toBe("stopped");
     expect(fs.readFileSync(file, "utf8")).toBe("{ not json");
+  });
+
+  it("hands no warm instance to another holder while the kept-work list cannot be read: it may keep someone's work", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    await ec2.ec2Release(MACHINE, "run-a");
+    fs.writeFileSync(path.join(root, "data", ec2.KEPT_WORK_FILE_NAME), "{ not json");
+    await restart();
+    aws.state.calls = [];
+    expect((await ec2.ec2Acquire(MACHINE, "run-b")).ok).toBe(true);
+    expect(ops("RunInstances")).toHaveLength(1);
+    expect(ops("TerminateInstances")).toEqual([]);
   });
 
   it.skipIf(process.getuid?.() === 0)("reads a kept-work list again at a sweep once it can be read, keeping the holds kept in memory meanwhile", async () => {

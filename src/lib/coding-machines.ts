@@ -813,7 +813,8 @@ export async function removeMachine(idOrName: unknown, opts: { discardKept?: str
         new MachineError("kept_work", `${opts.discardKept ? "The work it keeps has changed since you were asked. " : ""}"${machine.name}" keeps, or may keep, work of a run that was not brought back, and it is only on its EC2 instance: removing the machine ends that instance and the work is gone. Copy it off first, or the box owner confirms the removal again in Settings -> Coding Agent -> Machines to discard it.`, null, ec2KeptDigest(machine.id));
       if (machine.kind === "ec2" && ec2KeepsWork(machine.id) && opts.discardKept !== ec2KeptDigest(machine.id)) throw keepsWork();
       // A list with a row it cannot read refuses BEFORE anything is ended or deleted.
-      await readMachines(true);
+      // Gone from it: another removal had its turn before this one.
+      if (!(await readMachines(true)).some((m) => m.id === machine.id)) throw new MachineError("not_found", "There is no such machine.");
       let warning: string | undefined;
       if (machine.kind === "ec2") {
         // Its instances go before its AWS keys do: afterwards nothing could end them.

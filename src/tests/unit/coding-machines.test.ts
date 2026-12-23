@@ -910,6 +910,16 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     }
   });
 
+  it("answers a removal that waited behind another one of the same machine that it is gone, with no warning about its instances", async () => {
+    const view = await addCloud();
+    ec2.ec2Forget.mockClear();
+    ec2.ec2Forget.mockResolvedValueOnce({ ok: true });
+    const both = await Promise.allSettled([lib.removeMachine(view.id), lib.removeMachine(view.id)]);
+    expect(both[0]).toMatchObject({ status: "fulfilled" });
+    expect(both[1]).toMatchObject({ status: "rejected", reason: { kind: "not_found" } });
+    expect(ec2.ec2Forget).toHaveBeenCalledTimes(1);
+  });
+
   it("removes a machine whose AWS keys AWS refuses: nothing could end its instances anyway", async () => {
     await addCloud();
     ec2.ec2Forget.mockResolvedValueOnce({ ok: false, reason: "aws_auth" });

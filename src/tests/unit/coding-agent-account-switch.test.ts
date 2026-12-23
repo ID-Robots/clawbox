@@ -863,4 +863,57 @@ describe("a run on a coding machine (TASK-3655)", () => {
     // No second harness in that workspace while the first may still run there.
     expect(calls()).toHaveLength(1);
   });
+
+  it("says in its proof pack that the work was not on the box yet, instead of reading the checkout at its starting revision", async () => {
+    installRemote(["ok"]);
+    makeProject("site");
+    writeConfig({ ...JSON.parse(fs.readFileSync(path.join(root, "data", "config.json"), "utf-8")), coding_agent_project_proof_pack: { site: { command: "echo proved here" } } });
+    await pool.addApiKeyAccount({ label: "Work", key: KEY_A });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic", team, machine: MACHINE });
+    expect((await settled(started.id)).status).toBe("completed");
+    const pack = (await import("@/lib/coding-proof-pack-run")).readProofPack(started.id)!;
+    expect(pack.complete).toBe(true);
+    expect(pack.screens.status).not.toBe("present");
+    for (const part of [pack.diff, pack.custom]) expect(part).toMatchObject({ status: "not_applicable", reason: expect.stringContaining("build-pc") });
+  });
+
+  it("gives its one-run secrets back when it never started there: the run on the box in its place is handed them", async () => {
+    installRemote(["ok"]);
+    makeProject("site");
+    await pool.addApiKeyAccount({ label: "Work", key: KEY_A });
+    writeConfig({ ...JSON.parse(fs.readFileSync(path.join(root, "data", "config.json"), "utf-8")), coding_agent_inject_secrets: true });
+    const secrets = await import("@/lib/project-secrets");
+    await secrets.importSecret({ name: "ONE_RUN_TOKEN", value: "one-run-value-000000", scope: "@box", source: "hermes", expiresAt: "run" });
+    await secrets.setSecretInject({ name: "ONE_RUN_TOKEN", scope: "@box", inject: true });
+    machineStore.acquireMachine.mockResolvedValue({ ok: false, reason: "unreachable" });
+    await expect(lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic", team, machine: MACHINE })).rejects.toThrow(/could not be reached|not ready|connection/i);
+    const local = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic", team });
+    expect((await settled(local.id)).secretNames).toEqual(["ONE_RUN_TOKEN"]);
+    // Spent by the run that was handed it, as ever.
+    const next = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic", team });
+    expect((await settled(next.id)).secretNames).toEqual([]);
+  });
+
+  it("keeps no prepared connection when the local-only lock refuses its resume", async () => {
+    installRemote(["hang", "ok"]);
+    makeProject("site");
+    await pool.addApiKeyAccount({ label: "Work", key: KEY_A });
+    const started = await lib.startRun({ task: "build", projectId: "site", source: "owner", provider: "anthropic", team, machine: MACHINE });
+    await vi.waitFor(() => expect(lib.getRun(started.id)?.sessionId).toBe(SESSION), { timeout: 10_000 });
+    lib.pauseRun(started.id);
+    expect((await lib.waitForRun(started.id, 20_000))?.status).toBe("paused");
+    const { remoteSpawnOf } = await import("@/lib/coding-machines-remote");
+    // The owner turns the lock on while the connection is being prepared.
+    const cleanup = vi.fn();
+    const connect = machineStore.sshCommand.getMockImplementation()!;
+    machineStore.sshCommand.mockImplementation(async (...args: unknown[]) => {
+      const file = path.join(root, "data", "config.json");
+      fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf-8")), ai_cloud_lock: true }));
+      return { ...(await connect(...args)), cleanup };
+    });
+    await expect(lib.resumeRun(started.id)).rejects.toThrow(/local-only AI/i);
+    expect(lib.getRun(started.id)?.status).toBe("paused");
+    expect(remoteSpawnOf(started.id)).toBeNull();
+    expect(cleanup).toHaveBeenCalled();
+  });
 });

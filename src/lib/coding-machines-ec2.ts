@@ -596,6 +596,32 @@ async function mutate(
   return true;
 }
 
+/**
+ * Terminate an instance that keeps no work: `kept` when it does, or may, asked
+ * after the describe too, right before the call — a close can mark it kept
+ * during that wait (ec2KeepWork does not take the machine's turn).
+ */
+async function endUnkept(s: Session, id: string, machineId: string): Promise<"ended" | "kept" | "skipped"> {
+  try {
+    return (await mutate(s, "terminate", id, machineId, async () => (mayKeep(id) ? "kept_work" : null))) ? "ended" : "skipped";
+  } catch (err) {
+    if (err instanceof Ec2Failure && err.reason === "kept_work") return "kept";
+    throw err;
+  }
+}
+
+/** One instance's stop or terminate in a sweep: AWS's no to it is logged and answers `refused`, so the other instances still get theirs. Keys AWS refuses, or no AWS at all, end the sweep. */
+async function onItsOwn<T>(id: string, action: "stop" | "terminate", work: Promise<T>, refused: T): Promise<T> {
+  try {
+    return await work;
+  } catch (err) {
+    const failure = classify(err);
+    if (failure.reason === "aws_auth" || failure.reason === "aws_unreachable") throw failure;
+    console.warn(`[coding-machines] EC2 ${action} of ${id} failed: ${failure.awsName}`);
+    return refused;
+  }
+}
+
 // ── keys ───────────────────────────────────────────────────────────────────
 
 function sshString(b: Buffer): Buffer {
@@ -890,8 +916,8 @@ async function endedByName(s: Session, id: string, entries: readonly CloudLedger
 
 /**
  * Bring ONE machine's instances in line with its rules, from what AWS says now:
- * terminated past their lifetime (stopped instead while one keeps work not
- * brought back) or with no pinned host key, stopped when idle (or at once
+ * terminated past their lifetime or with no pinned host key (stopped instead
+ * while one keeps work not brought back), stopped when idle (or at once
  * while the cloud budget is capped) — never one a holder has.
  * `known` names every machine on the box: an instance of a machine that is not
  * among them is an orphan and is terminated (null: an acquire, which judges its
@@ -926,7 +952,7 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
       if (owner !== undefined && (await stillRegistered(owner))) continue;
       // This box's tag, a machine the box no longer has: nothing else would ever end it.
       // Its count closes on evidence only: AWS says it is gone, or took the terminate.
-      const ended = isGone(instance) || (await mutate(s, "terminate", id, null));
+      const ended = isGone(instance) || (await onItsOwn(id, "terminate", mutate(s, "terminate", id, null), false));
       if (ended && !isGone(instance)) console.info(`[coding-machines] terminated ${id}: its machine was removed`);
       if (ended) await noted(ledgerTerminated([id], Date.now()));
       continue;
@@ -939,16 +965,20 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
       continue;
     }
     const expired = !Number.isFinite(launchedAtOf(instance)) || now >= expiresAt(instance, machine);
-    const unpinned = entries !== null && !ledgerHostKey(entries, id);
-    // Its disk keeps work that was not brought back (ec2KeepWork): past its lifetime it is STOPPED below, never terminated.
-    const keeping = expired && !unpinned && mayKeep(id);
+    // Not while it is held: a ledger lost under a live run ends nothing of that run.
+    const unpinned = entries !== null && !ledgerHostKey(entries, id) && hold?.instanceId !== id;
+    const over = expired ? "its lifetime is over" : "its host key is not known";
+    // Its disk keeps work that was not brought back (ec2KeepWork): it is STOPPED below, never terminated.
+    let keeping = (expired || unpinned) && mayKeep(id);
     if ((expired || unpinned) && !keeping) {
-      if (await mutate(s, "terminate", id, machine.id)) {
-        console.info(`[coding-machines] terminated ${id}: ${expired ? "its lifetime is over" : "its host key is not known"}`);
+      const end = await onItsOwn(id, "terminate", endUnkept(s, id, machine.id), "skipped");
+      if (end === "ended") {
+        console.info(`[coding-machines] terminated ${id}: ${over}`);
         await noted(ledgerTerminated([id], Date.now()));
         if (hold?.instanceId === id) dropHold(machine.id);
       }
-      continue;
+      if (end !== "kept") continue;
+      keeping = true;
     }
     const state = stateOf(instance);
     if (state === "running" || state === "pending") {
@@ -975,8 +1005,8 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
       const inUse = held?.instanceId === id || (stopIdle && (hold?.instanceId === id || holdUnknown || unknownHold(machine.id)) && (await runOnMachine(machine.id)));
       if (stopIdle && !inUse) {
         if (uncounted || capped || keeping || now - idleSince >= machine.idleMinutes * MINUTE_MS) {
-          if (await mutate(s, "stop", id, machine.id)) {
-            console.info(`[coding-machines] stopped ${id}: ${uncounted ? "it is not counted" : capped ? "the cloud budget is capped" : keeping ? "its lifetime is over, kept: work not brought back" : "idle"}`);
+          if (await onItsOwn(id, "stop", mutate(s, "stop", id, machine.id), false)) {
+            console.info(`[coding-machines] stopped ${id}: ${uncounted ? "it is not counted" : capped ? "the cloud budget is capped" : keeping ? `${over}, kept: work not brought back` : "idle"}`);
             await noted(ledgerStopped(id, Date.now()));
             instance.State = { ...instance.State, Name: "stopping" };
             uncounted = false;
@@ -1238,7 +1268,7 @@ async function acquireNow(machine: Ec2Machine, holder: string, heldOnly: boolean
     // coding-machines.ts lets one holder at a time ask: any instance of the machine is free for this one —
     // but one that keeps another holder's work not brought back, which stays that holder's for its harvest.
     const usable = instances
-      .filter((i) => ledgerHostKey(entries, i.InstanceId!) !== null && REUSE_ORDER[stateOf(i)] !== undefined && (mine === null ? !isKept(i.InstanceId!) : i.InstanceId === mine))
+      .filter((i) => ledgerHostKey(entries, i.InstanceId!) !== null && REUSE_ORDER[stateOf(i)] !== undefined && (mine === null ? !mayKeep(i.InstanceId!) : i.InstanceId === mine))
       .sort((a, b) => REUSE_ORDER[stateOf(a)] - REUSE_ORDER[stateOf(b)]);
     let chosen: { target: SshTarget; instanceId: string } | null = null;
     for (const instance of usable) {
@@ -1246,7 +1276,7 @@ async function acquireNow(machine: Ec2Machine, holder: string, heldOnly: boolean
       const hostKey = ledgerHostKey(entries, id)!;
       if (id !== mine && expiresAt(instance, machine) - now < minLifeMs(machine)) {
         // Too close to its end to take a task, and nothing else will use it (one that keeps work is left for that work).
-        if (!mayKeep(id) && (await mutate(s, "terminate", id, machine.id))) await noted(ledgerTerminated([id], Date.now()));
+        if (!mayKeep(id) && (await endUnkept(s, id, machine.id)) === "ended") await noted(ledgerTerminated([id], Date.now()));
         continue;
       }
       // A warm instance that does not come up is terminated by bringUp; the next one, or a launch, follows.
@@ -1286,7 +1316,7 @@ async function acquireNow(machine: Ec2Machine, holder: string, heldOnly: boolean
       if (id !== own && (await cloudBudgetStatus(Date.now())).level === "capped") return refuse("budget_capped");
       if (id !== mine && expiresAt(instance, machine) - Date.now() < minLifeMs(machine)) {
         // The wait for it used up its life: ended, never handed out short (one that keeps work is left to the sweep, which stops it).
-        if (!mayKeep(id) && (await mutate(s, "terminate", id, machine.id).catch(() => false))) await noted(ledgerTerminated([id], Date.now()));
+        if (!mayKeep(id) && (await endUnkept(s, id, machine.id).catch(() => null)) === "ended") await noted(ledgerTerminated([id], Date.now()));
         continue;
       }
       chosen = { target: up.target, instanceId: id };
