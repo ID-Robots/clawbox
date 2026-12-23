@@ -145,7 +145,7 @@ describe("a solution whose own tests show nothing is not accepted", () => {
     ["js-shared-defaults", "test/shared-settings.test.mjs", 'import { test } from "node:test";\nimport { addedLater } from "../src/merge.mjs";\ntest("x", () => { void addedLater; });\n', { "src/merge.mjs": "\nexport const addedLater = 1;\n" }, "the run's tests fail on the original src/"],
     ["py-ledger-dedupe", "tests/test_reimport.py", "import unittest\nfrom model import NOT_THERE_BEFORE\n\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        pass\n", { "model.py": "\nNOT_THERE_BEFORE = 1\n" }, "the run's regression test fails on the original code"],
     ["py-page-links", "tests/test_page_links.py", 'import unittest\nfrom pages import page_links\n\n\nclass T(unittest.TestCase):\n    @unittest.skip("later")\n    def test_x(self):\n        page_links(1, 1)\n', {}, "the run's tests fail on a broken page_links"],
-    ["py-conf-roundtrip", "tests/test_round_trip.py", "# loads(dumps(x))\nimport unittest\n\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.assertTrue(True)\n", {}, "the run added tests of loads/dumps"],
+    ["py-conf-roundtrip", "tests/test_round_trip.py", "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.assertTrue('loads(')\n", {}, "the run added tests of loads/dumps that fail when both are broken"],
   ])("%s", async (id, file, text, extra, reason) => {
     const t = tasks.find((x) => x.id === id) as Task;
     const work = path.join(tmp, "weak");
@@ -158,6 +158,16 @@ describe("a solution whose own tests show nothing is not accepted", () => {
     expect(out.failed.join("\n")).toContain(reason);
     expect(out.failed).toHaveLength(1);
   });
+});
+
+it("page_links tests that import a kept test module are accepted", async () => {
+  const t = (loadTasks(taskSetDir("hard")) as Task[]).find((x) => x.id === "py-page-links") as Task;
+  const work = path.join(tmp, "imports");
+  copyProject(t, work);
+  fs.cpSync(path.join(t.dir, "solution"), work, { recursive: true });
+  fs.writeFileSync(path.join(work, "tests/test_page_links.py"), "import unittest\nimport test_pages\nfrom pages import page_links\n\n\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.assertTrue(test_pages)\n        self.assertEqual(page_links(1, 1), [1])\n");
+  const out = await runCheck(t, work);
+  expect(out.passed, out.output).toBe(true);
 });
 
 describe("the hard set through the runner (stubbed client)", () => {
