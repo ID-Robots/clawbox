@@ -1,8 +1,8 @@
 # Desktop
 
-**Apps in the new look** are built from `src/components/kit/` (settings.md, "How it is built since TASK-3907"; `src/components/settings/` is the example to copy).
-
 The desktop shell: windows, shelf, launcher, tray, mascot and pets, notices and toasts, monitor mode, battery, desktop state, screenshots, the x64 desktop session and the performance suite. Read it when you touch `page.tsx`, `Chrome*`, `Mascot.tsx`, `desktop-*`, `monitors*`, `visible-interval.ts` or any desktop poll.
+
+**Apps in the new look** are built from `src/components/kit/` (settings.md, "How it is built since TASK-3907"; `src/components/settings/` is the example to copy).
 
 ## Setup API Routes (`src/app/setup-api/`)
 
