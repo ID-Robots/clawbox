@@ -49,6 +49,9 @@ export default function Frame({ label, groups, current, onPick, search, found, n
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   // A new page starts at its top.
   useEffect(() => { if (main.current) main.current.scrollTop = 0; }, [pageKey]);
+  // The lit row is always in sight, also when a link or the search went there.
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => { nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest" }); }, [current, found]);
   const Region = asPage ? "main" : "section";
   const item = (one: NavItem) => (
     <button key={one.id} type="button" className="k-nav-item" aria-current={!narrow && one.id === current ? "page" : undefined} onClick={() => onPick(one.id)} data-testid={`${testId}-nav-${one.id}`}>
@@ -61,7 +64,7 @@ export default function Frame({ label, groups, current, onPick, search, found, n
   const list = (
     <div className="k-side">
       {search && <div className="k-side-top">{narrow && <h2 className="k-title" style={{ marginBottom: 14 }}>{label}</h2>}{search}</div>}
-      <nav className="k-nav" aria-label={label}>
+      <nav className="k-nav" aria-label={label} ref={nav}>
         {found ?? groups.map((group) => {
           const open = !group.folded || unfolded.has(group.id) || group.items.some((one) => one.id === current && !narrow);
           return (

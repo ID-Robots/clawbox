@@ -3,7 +3,7 @@
 import { QRCodeSVG } from "qrcode.react";
 import { BackgroundTaskInline } from "@/components/BackgroundTaskProgress";
 import TelegramConfiguringOverlay from "@/components/TelegramConfiguringOverlay";
-import { Button, ButtonLink, Buttons, Field, Loading, Note, Pad, Row, SecretField, Section, State, Status, Steps, Switch, Tag, Verdict } from "@/components/kit";
+import { Button, ButtonLink, Buttons, Field, Loading, Note, Pad, Row, SecretField, Section, State, Status, Steps, Switch, Verdict } from "@/components/kit";
 import type { PageProps } from "../SettingsPage";
 import { between } from "../words";
 import { ChannelTop } from "./Channels";
@@ -51,7 +51,7 @@ export default function Telegram(props: PageProps) {
           </Section>
 
           <Section title={t("set.telegram.people")} about={t("set.telegram.peopleAbout")}>
-            {tg.tgApproved.map((one) => <Row key={one.id} icon="person" label={one.name || one.id} help={one.name ? one.id : undefined}><Tag tone="good">{t("set.telegram.works")}</Tag></Row>)}
+            {tg.tgApproved.map((one) => <Row key={one.id} icon="person" label={one.name || one.id} help={one.name ? one.id : undefined} />)}
             {tg.tgApproved.length === 0 && <Row label={<span style={{ color: "var(--k-ink-3)" }}>{t("settings.pairingNoApproved")}</span>} />}
             {tg.tgPending?.map((one, i) => (
               <Row key={one.code || one.id || i} icon="person_add" label={one.name || one.id || one.code || `#${i + 1}`} help={t("settings.pairingPending")}>

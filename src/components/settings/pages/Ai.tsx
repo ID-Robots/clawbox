@@ -45,6 +45,7 @@ export default function Ai({ page, titleId, state, go, links, sessionUser, block
                 <I18nProvider>
                   <AIModelsStep
                     embedded
+                    startExpanded={asked === 0 && aiProvider?.connected !== false}
                     providerIds={["clawai", "openai", "anthropic", "google", "openrouter", "xai"]}
                     defaultProviderId="clawai"
                     currentProviderId={aiProvider?.provider ?? null}

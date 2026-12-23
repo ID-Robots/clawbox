@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
+import { Fold, Pad } from "./kit";
 
 const ROUTE = "/setup-api/email/draft-approval";
 
@@ -209,13 +210,9 @@ export default function MailDraftApprovalPanel() {
     "w-full px-4 py-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06] text-sm text-[var(--text-primary)] outline-none focus:border-[var(--coral-bright)]/50 disabled:opacity-60 disabled:cursor-not-allowed";
 
   return (
-    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5" data-testid="settings-email-draft-approval">
-      <div className="flex items-center gap-2 mb-2">
-        <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }} aria-hidden="true">outgoing_mail</span>
-        <h3 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">{t("settings.email.draftApproval.title")}</h3>
-      </div>
-      <p className="text-xs text-[var(--text-secondary)] mb-4">{t("settings.email.draftApproval.desc")}</p>
-
+    <Fold keep icon="outgoing_mail" title={t("settings.email.draftApproval.title")} about={snapshot.enabled ? t("settings.email.draftApproval.enabled") : undefined} testId="settings-email-draft-approval" buttonTestId="settings-email-draft-approval-open">
+      <Pad>
+      <p className="k-small">{t("settings.email.draftApproval.desc")}</p>
       <div className="space-y-3">
         <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-4 py-3.5">
           <label className="flex items-start gap-3 cursor-pointer">
@@ -323,6 +320,7 @@ export default function MailDraftApprovalPanel() {
           {note?.text}
         </p>
       </div>
-    </div>
+      </Pad>
+    </Fold>
   );
 }

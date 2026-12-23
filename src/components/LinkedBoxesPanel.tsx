@@ -245,7 +245,6 @@ export default function LinkedBoxesPanel() {
   return (
     <div className="max-w-2xl space-y-5" data-testid="linked-boxes-panel">
       <div>
-        <h3 className="text-lg font-semibold text-[var(--text-primary)] mb-1">{t("settings.linkedBoxes.title")}</h3>
         <p className="text-sm text-[var(--text-muted)]">{t("settings.linkedBoxes.intro")}</p>
       </div>
 

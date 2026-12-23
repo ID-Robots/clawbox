@@ -76,6 +76,8 @@ interface AIModelsStepProps {
   providerSelectionRequest?: number;
   title?: string;
   description?: string;
+  /** Start with every provider to choose from, not only the recommended one: Settings opens this to add another. */
+  startExpanded?: boolean;
   configureScope?: "primary" | "local";
   testId?: string;
 }
@@ -332,6 +334,7 @@ export default function AIModelsStep({
   providerSelectionRequest = 0,
   title,
   description,
+  startExpanded = false,
   configureScope = "primary",
   testId = "setup-step-ai-models",
 }: AIModelsStepProps) {
@@ -398,7 +401,7 @@ export default function AIModelsStep({
   const [authMode, setAuthMode] = useState<AuthMode>(
     () => allowedProviders.find((provider) => provider.id === resolvedDefaultProvider)?.authOptions[0]?.mode ?? "local",
   );
-  const [showMoreProviders, setShowMoreProviders] = useState(false);
+  const [showMoreProviders, setShowMoreProviders] = useState(startExpanded);
   const [availableOAuth, setAvailableOAuth] = useState<string[] | null>(null);
   // Device edition — on a Hermes edition this step doesn't apply (Hermes manages
   // its own providers/models), so we show a short Hermes panel instead.

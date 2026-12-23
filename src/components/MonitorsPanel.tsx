@@ -615,7 +615,6 @@ export default function MonitorsPanel() {
   return (
     <div className="space-y-5" data-testid="monitors-panel">
       <div>
-        <h3 className="text-lg font-semibold text-[var(--text-primary)]">{t("settings.monitors.title")}</h3>
         <p className="text-sm text-[var(--text-secondary)] mt-1 leading-relaxed">{t("settings.monitors.intro")}</p>
       </div>
 
@@ -905,7 +904,6 @@ export function ViewedMonitors({ status }: { status: MonitorStatusLike | null })
   return (
     <div className="space-y-5" data-testid="monitors-viewed">
       <div>
-        <h3 className="text-lg font-semibold text-[var(--text-primary)]">{t("settings.monitors.title")}</h3>
         <p className="text-sm text-[var(--text-secondary)] mt-1 leading-relaxed">{t("settings.monitors.viewedElsewhere")}</p>
       </div>
       {on.length > 0 && (

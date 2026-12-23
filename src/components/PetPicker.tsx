@@ -210,7 +210,7 @@ export default function PetPicker() {
   const brandChoice = brandSlug && brandRow?.installed && gallery.edition === 'dual' ? brandSlug : null
 
   return (
-    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5">
+    <div className="k-pad">
       {/* Wraps, and the heading does not. With the link taking the end of this
           row, a long translated title had nowhere to go but onto two lines:
           German's "Maskottchen-Begleiter" broke at its own hyphen and left
