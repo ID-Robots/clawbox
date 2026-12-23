@@ -28,6 +28,8 @@ const backend = vi.hoisted(() => ({
   enabled: true,
   /** The mail service is not answering reads. */
   down: false,
+  /** The mail service takes the next send, and its answer is lost. */
+  loseAnswer: false,
   mailbox: {} as Record<string, Record<string, Record<string, unknown>>>,
   sends: [] as { user: string; draftId: string; hash: string }[],
 }));
@@ -50,6 +52,10 @@ vi.mock("@/lib/mail-draft-backend", async (importOriginal) => {
     }),
     sendDraft: vi.fn(async (_config: unknown, user: string, draftId: string, hash: string) => {
       backend.sends.push({ user, draftId, hash });
+      if (backend.loseAnswer) {
+        backend.loseAnswer = false;
+        return { ok: false, reason: "unreachable" };
+      }
       delete backend.mailbox[user]?.[draftId];
       return { ok: true };
     }),
@@ -110,6 +116,7 @@ beforeEach(async () => {
   };
   backend.sends = [];
   backend.down = false;
+  backend.loseAnswer = false;
   vi.resetModules();
   vi.clearAllMocks();
   // Registered after the reset, so every test reads the account through its own CLAWBOX_ROOT.
@@ -774,6 +781,46 @@ describe("email-draft: mailbox drafts with an undecided card", () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it("sends nothing from a row older than a lost send, whoever was warned about it in another tab; the row listed again carries the warning", async () => {
+    const minted = await cards.mintCard(OWNER, DRAFT_ID);
+    const [row] = await source.listEmailApprovals(OWNER);
+    expect(row.detail).not.toContain("may have gone out already");
+    // The chat card's own Send: the mail service took it, and its answer never came.
+    backend.loseAnswer = true;
+    const lost = await cards.decideCard(OWNER, minted.body.token, "send");
+    expect(lost.body).toMatchObject({ kind: "send_uncertain" });
+    // Another tab is warned, and asks again.
+    expect((await cards.mintCard(OWNER, DRAFT_ID, { reopen: true, acknowledged: lost.body.uncertainty })).body.state).toBe("open");
+
+    for (let press = 0; press < 2; press += 1) {
+      expect(await source.answerEmailApproval("email-draft", row.id, "approve", OWNER)).toMatchObject({ ok: false, status: 409, code: "earlier_send_lost" });
+    }
+    expect(backend.sends).toHaveLength(1);
+
+    const [again] = await source.listEmailApprovals(OWNER);
+    expect(again.id).not.toBe(row.id);
+    expect(again.detail).toMatch(/^An earlier send of this draft lost the mail service's answer.*Check your Sent folder/);
+    expect(again).toMatchObject({ detailOpen: true });
+    expect(await source.answerEmailApproval("email-draft", again.id, "approve", OWNER)).toEqual({ ok: true, already: false });
+    expect(backend.sends).toHaveLength(2);
+  });
+
+  it("sends nothing from a second card's row when the send was lost from the first one, and still lets it be rejected", async () => {
+    const first = await cards.mintCard(OWNER, DRAFT_ID);
+    // Close to its expiry, so the next look gets a card of its own.
+    const later = Date.now() + 29 * 60_000;
+    expect((await cards.mintCard(OWNER, DRAFT_ID, { now: later })).body.token).not.toBe(first.body.token);
+    const [row] = await source.listEmailApprovals(OWNER);
+    backend.loseAnswer = true;
+    const lost = await cards.decideCard(OWNER, first.body.token, "send");
+    await cards.mintCard(OWNER, DRAFT_ID, { reopen: true, acknowledged: lost.body.uncertainty });
+    expect(await source.answerEmailApproval("email-draft", row.id, "approve", OWNER)).toMatchObject({ ok: false, code: "earlier_send_lost" });
+    expect(backend.sends).toHaveLength(1);
+    expect(await source.answerEmailApproval("email-draft", row.id, "reject", OWNER)).toEqual({ ok: true, already: false });
+    expect(backend.sends).toHaveLength(1);
+    expect(await source.listEmailApprovals(OWNER)).toEqual([]);
   });
 
   it("refuses a draft the assistant revised after it was shown", async () => {

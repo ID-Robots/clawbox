@@ -681,12 +681,16 @@ function sendRow(draft: PendingEmailView): ApprovalRow {
 /** Said in the row of a mailbox draft longer than the view shows, and when one is approved anyway. */
 const DRAFT_TOO_LONG_NOTE = "This draft is too long to show here in full, so it cannot be sent from here: send it from your mail app, or reject it here.";
 
+/** Leads the row of a draft an earlier Send of which lost its answer: approving it may mail it twice. */
+const EARLIER_SEND_LOST_NOTE = "An earlier send of this draft lost the mail service's answer, so it may have gone out already. Check your Sent folder before you approve it.";
+
 const draftAction = (view: DraftView) => oneLine(`Send e-mail draft to ${view.to.join(", ")} — ${view.subject}`);
 
 /** The whole draft as the row shows it: everyone it goes to, and all it says. */
-function draftDetail(view: DraftView): string {
+function draftDetail(view: DraftView, earlierSendLost: boolean): string {
   const list = (label: string, values: readonly string[]) => (values.length ? [`${label}: ${values.join(", ")}`] : []);
   return [
+    ...(earlierSendLost ? [EARLIER_SEND_LOST_NOTE, ""] : []),
     ...(view.from ? [`From: ${view.from}`] : []),
     ...list("To", view.to),
     ...list("Cc", view.cc),
@@ -700,15 +704,15 @@ function draftDetail(view: DraftView): string {
 }
 
 /** Whether the row shows all of the draft: the mailbox's preview cut nothing, and neither does this view. */
-function draftShownWhole(view: DraftView): boolean {
+function draftShownWhole(view: DraftView, earlierSendLost: boolean): boolean {
   return !view.bodyTruncated && !view.headerTruncated
     && shownWhole(draftAction(view), MAX_APPROVAL_ACTION_CHARS)
-    && shownWhole(draftDetail(view), MAX_APPROVAL_DETAIL_CHARS);
+    && shownWhole(draftDetail(view, earlierSendLost), MAX_APPROVAL_DETAIL_CHARS);
 }
 
 function draftRow(entry: OpenDraftApproval): ApprovalRow {
   const view = entry.view;
-  const whole = view !== null && draftShownWhole(view);
+  const whole = view !== null && draftShownWhole(view, entry.earlierSendLost);
   return {
     source: "email-draft",
     id: `${entry.cardId}.${entry.hash}${view ? "" : UNREAD_SUFFIX}`,
@@ -717,7 +721,7 @@ function draftRow(entry: OpenDraftApproval): ApprovalRow {
     // Unfolded: a Cc or Bcc is named nowhere else, and Approve mails them too.
     detailOpen: true,
     detail: view
-      ? `${whole ? "" : `${DRAFT_TOO_LONG_NOTE}\n`}${draftDetail(view)}`
+      ? `${whole ? "" : `${DRAFT_TOO_LONG_NOTE}\n`}${draftDetail(view, entry.earlierSendLost)}`
       : "ClawBox could not read this draft from the mail service just now, so it cannot be sent from here. Open Approvals again to read it.",
     createdAt: entry.createdAt,
     expiresAt: entry.expiresAt,
@@ -896,8 +900,20 @@ async function answerDraftCard(id: string, choice: ApprovalChoice, identity: Ses
   if (choice === "approve" && shown.expired) {
     return refused(410, "expired", "This approval expired, so nothing was sent. The draft is listed here again: read it, then approve it.");
   }
+  // Nor does a click on a row from before a Send of this draft lost its answer:
+  // the card made above may be another tab's, given out after that warning,
+  // and this click's row did not carry it. Read again here: the loss may be
+  // newer than the first read. One after this read stops the card itself.
+  try {
+    shown = cardDraft(identity, ref[1]) ?? shown;
+  } catch {
+    return refused(503, "unavailable", "ClawBox could not check this approval right now. Nothing was sent.");
+  }
+  if (choice === "approve" && shown.lostSince) {
+    return refused(409, "earlier_send_lost", `Nothing was sent now. ${EARLIER_SEND_LOST_NOTE} It is listed here again.`);
+  }
   // The row's own rule, asked again: this view's room is smaller than the card's.
-  if (choice === "approve" && !draftShownWhole(card.body.draft as DraftView)) return refused(409, "too_long_to_show", DRAFT_TOO_LONG_NOTE);
+  if (choice === "approve" && !draftShownWhole(card.body.draft as DraftView, shown.earlierSendLost)) return refused(409, "too_long_to_show", DRAFT_TOO_LONG_NOTE);
 
   const decided = await decideCard(identity, card.body.token, choice === "approve" ? "send" : "keep");
   if (decided.status === 200) return { ok: true, already: false };

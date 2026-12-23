@@ -661,6 +661,8 @@ export interface OpenDraftApproval {
   expiresAt: number;
   /** The draft as the backend holds it now; null when the backend did not answer. */
   view: DraftView | null;
+  /** An earlier Send of this draft lost its answer: it may have gone out already. */
+  earlierSendLost: boolean;
 }
 
 /**
@@ -691,7 +693,8 @@ export async function listOpenDraftApprovals(
   }
   const rows = await Promise.all(
     [...newest.values()].map(async (card): Promise<OpenDraftApproval | null> => {
-      const base = { cardId: card.c, draftId: card.d, createdAt: card.iat, expiresAt: card.exp };
+      const earlierSendLost = newestLoss(cards, card.u, card.d, now) !== null;
+      const base = { cardId: card.c, draftId: card.d, createdAt: card.iat, expiresAt: card.exp, earlierSendLost };
       const fetched = await fetchDraft(config, identity.username, card.d);
       if (!fetched.ok) return fetched.reason === "not_found" ? null : { ...base, hash: card.h, view: null };
       // The draft moved on since that card, and its current version was already
@@ -707,14 +710,23 @@ export async function listOpenDraftApprovals(
 }
 
 /**
- * The draft a card of this person's was made for, and whether that card has
- * expired, or null when the ledger holds no such card of theirs (aged out, or
- * never theirs). Throws when the ledger cannot be read.
+ * The draft a card of this person's was made for, whether that card has
+ * expired, and whether a Send of the draft lost its answer: at all
+ * (`earlierSendLost`), and after this card was made (`lostSince`), which
+ * whoever looks at this card was not told. Null when the ledger holds no such
+ * card of theirs (aged out, or never theirs). Throws when it cannot be read.
  */
-export function cardDraft(identity: SessionIdentity, cardId: string): { draftId: string; expired: boolean } | null {
+export function cardDraft(
+  identity: SessionIdentity,
+  cardId: string,
+): { draftId: string; expired: boolean; earlierSendLost: boolean; lostSince: boolean } | null {
   if (!CARD_ID_RE.test(cardId)) return null;
-  const card = readLedger().find((entry) => entry.c === cardId);
-  return card && card.u === identity.username ? { draftId: card.d, expired: Date.now() >= card.exp } : null;
+  const now = Date.now();
+  const cards = readLedger();
+  const card = cards.find((entry) => entry.c === cardId);
+  if (!card || card.u !== identity.username) return null;
+  const loss = newestLoss(cards, card.u, card.d, now);
+  return { draftId: card.d, expired: now >= card.exp, earlierSendLost: loss !== null, lostSince: loss !== null && loss > card.iat };
 }
 
 // ── answering a card ───────────────────────────────────────────────────────

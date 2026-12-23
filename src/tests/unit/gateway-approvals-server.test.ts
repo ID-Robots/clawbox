@@ -328,6 +328,18 @@ describe("answerOpenclawExecApproval", () => {
     expect(await lib.answerOpenclawExecApproval("exec-edge", "approve")).toEqual({ ok: true, already: false });
   });
 
+  it("draws the gateway's warning, and why a command is too long to approve here, unfolded", async () => {
+    approvals = [
+      execApproval("exec-warned", { request: { command: "make install", warningText: "Runs outside the sandbox" } }),
+      execApproval("exec-long", { request: { command: "x".repeat(8_001) } }),
+      execApproval("exec-plain"),
+    ];
+    const byId = new Map((await lib.listOpenclawExecApprovals()).map((row) => [row.id, row]));
+    expect(byId.get("exec-warned")).toMatchObject({ detailOpen: true, detail: expect.stringContaining("Warning: Runs outside the sandbox") });
+    expect(byId.get("exec-long")).toMatchObject({ detailOpen: true, approvable: false, detail: expect.stringContaining("too long to show here in full") });
+    expect(byId.get("exec-plain")).not.toHaveProperty("detailOpen");
+  });
+
   it("bounds the context around a whole command, so the view never cuts a detail the answer path would still approve", async () => {
     const edge = "x".repeat(8_000);
     approvals = [

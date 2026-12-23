@@ -327,6 +327,8 @@ function toApprovalRow(row: ReportedRow): ApprovalRow {
     agent: agentLabel(row),
     action,
     detail: lines.filter(Boolean).join("\n\n"),
+    // Drawn unfolded: why Hermes asks, and why there is no Approve, are not left behind a click.
+    ...(row.description || !row.complete ? { detailOpen: true as const } : {}),
     createdAt: row.createdAt,
     expiresAt: row.expiresAt,
     // The cut is this module's, to the view's own length: say it, so no Approve is drawn.

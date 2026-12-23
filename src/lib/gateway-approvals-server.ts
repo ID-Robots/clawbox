@@ -189,8 +189,9 @@ function rowOf(kind: ApprovalKind, raw: unknown): ApprovalRow | null {
     expiresAt: finite(entry.expiresAtMs),
     // Only an exec runs a command; the view shows the others as the request they are.
     kind,
-    // Drawn unfolded: an approve covers them, so they are not left behind a click.
-    ...(covered?.length === 0 ? {} : { detailOpen: true as const }),
+    // Drawn unfolded: what an approve covers, the gateway's warning about the
+    // command, and why there is no Approve are not left behind a click.
+    ...(covered?.length === 0 && whole && !(kind === "exec" && text(request.warningText)) ? {} : { detailOpen: true as const }),
     ...(whole && covered ? {} : { approvable: false as const }),
   };
 }
