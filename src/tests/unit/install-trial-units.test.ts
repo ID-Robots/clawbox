@@ -64,7 +64,7 @@ function run({ trialImage, srcHasTrial, failOn = "" }: { trialImage: boolean; sr
   ].join(NL);
   const r = spawnSync("bash", ["-c", script], {
     encoding: "utf-8",
-    env: { PATH: `${path.join(dir, "bin")}:${process.env.PATH}` },
+    env: { PATH: `${path.join(dir, "bin")}:${process.env.PATH}` } as unknown as NodeJS.ProcessEnv,
   });
   const file = path.join(dir, "calls");
   return { status: r.status ?? -1, calls: fs.existsSync(file) ? readFileSync(file, "utf-8").trim().split(NL) : [] };

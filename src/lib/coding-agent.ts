@@ -72,7 +72,7 @@ import os from "os";
 import path, { untraced } from "@/lib/runtime-path";
 import { CAPABILITY_DROP_ARGS, CAPABILITY_DROP_COMMAND, SETPRIV_PATH } from "@/lib/capability-drop";
 import { randomBytes } from "crypto";
-import { CONFIG_ROOT, DATA_DIR, get as configGet, getAll as configGetAll, set as configSet, setMany as configSetMany } from "@/lib/config-store";
+import { CONFIG_ROOT, DATA_DIR, get as configGet, getAll as configGetAll, getKnownSync as configGetKnownSync, set as configSet, setMany as configSetMany } from "@/lib/config-store";
 import { ensureMcpRunTokenFile } from "@/lib/mcp-token";
 import { APP_STYLES, DEFAULT_APP_STYLE_ID } from "@/lib/app-styles";
 import { ARTIFACT_RUN_ID_RE, artifactsDir, ensureArtifactsDir, PROOF_PACKS_SUBTREE, pruneArtifacts, removeArtifacts, writeRunReport, type PrunedArtifact } from "@/lib/coding-agent-artifacts";
@@ -179,6 +179,7 @@ import {
   lockedProviderRefusal,
   providersUnderLock,
   DEFAULT_OPENAI_MODEL,
+  ECONOMY_MODELS,
   type CodingProvider,
 } from "@/lib/coding-provider";
 // The local-only AI lock (TASK-2501), read by its stored value and FAILING
@@ -248,6 +249,7 @@ import {
   MAX_SECRETS,
   recordRunSecretsHanded,
   releaseRunSecretNames,
+  freeRunSecrets,
   releaseRunSecrets,
   resolveSecretsForRun,
   SECRET_INJECT_CONFIG_KEY,
@@ -258,6 +260,7 @@ import {
   type ResolvedRunSecrets,
 } from "@/lib/project-secrets";
 import { appendSecretAudit, SECRETS_AUDIT_FILE_NAME } from "@/lib/secrets-audit";
+import { MACHINES_FILE_NAME } from "@/lib/coding-machines-shape";
 import { forgetRunSecrets, redactForRun, redactSecrets, registerRunSecrets, runSecretsOf, type RunSecret } from "@/lib/secret-redact";
 import { CLAWBOX_READ_ONLY_TOOLS, RUN_READ_PROFILE } from "@/lib/clawbox-run-read-tools";
 import { CLAWBOX_READ_ONLY_ENTRY, isProjectScope, resolveRunMcpPlan, type RunMcpPlan } from "@/lib/project-mcp-servers";
@@ -360,7 +363,7 @@ import {
   worktreeHasChanges,
   type MergeHomeBlocker,
 } from "@/lib/coding-run-worktree";
-import { worktreeHintFor, worktreeHintText, worktreeProject } from "@/lib/coding-worktree-paths";
+import { toFolderPaths, worktreeHintFor, worktreeHintText, worktreeProject } from "@/lib/coding-worktree-paths";
 import { classifyFolders } from "@/lib/coding-folder-kind";
 import {
   countFixRound,
@@ -530,6 +533,32 @@ import {
   type ModelRole,
   type RoleModels,
 } from "@/lib/coding-role-models";
+import {
+  applyRolePlacementPatch,
+  CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY,
+  CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY,
+  MACHINES_OFF_KIND,
+  MACHINES_OFF_REFUSAL,
+  placedMachineFrom,
+  rolePlacementFrom,
+  type PlacedMachine,
+  type RolePlacement,
+} from "@/lib/coding-machines-placement";
+import { listMachines } from "@/lib/coding-machines";
+import {
+  envBlock,
+  forgetRemoteSpawn,
+  prepareRemoteSpawn,
+  remoteClaudeArgs,
+  remoteRunEnv,
+  remoteSpawnCommand,
+  remoteSpawnOf,
+  REMOTE_LOST_EXIT,
+  REMOTE_NOT_READY,
+  REMOTE_RUN_BRIEF,
+  stopRemoteRun,
+  type RemoteCredential,
+} from "@/lib/coding-machines-remote";
 import {
   appendRunMessage,
   noteStreamInputRefused,
@@ -1033,6 +1062,12 @@ export const CODING_AGENT_RESET_KEYS = [
   // the placeholder underneath it.
   CODING_AGENT_GIT_NAME_CONFIG_KEY,
   CODING_AGENT_GIT_EMAIL_CONFIG_KEY,
+  // Remote machines (TASK-3655): the switch is consent for runs to leave the
+  // box, and the placement says where they go — both settings, so "start over"
+  // turns the switch off and the roles back to the box. The machines and their
+  // keys are things the owner added, and stay.
+  CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY,
+  CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY,
   // The CONSENT for handing a run the owner's stored secrets, so "start over"
   // withdraws it. The SECRETS themselves are deliberately not cleared — they
   // are credentials the owner pasted, and the same reasoning applies as to the
@@ -1906,6 +1941,13 @@ export interface CodingRun {
    * record from before the field.
    */
   modelRole: ModelRole | null;
+  /**
+   * The coding machine this run was PLACED on (src/lib/coding-machines-placement.ts):
+   * a team's worker or reviewer the owner's placement sent off the box. Absent
+   * (or null) for a run on the box — every run that is not a team's, every run
+   * while no machine is set, and a record from before the field.
+   */
+  machine?: PlacedMachine | null;
   /**
    * The Anthropic ACCOUNT — an id in the box's pool (src/lib/anthropic-accounts.ts)
    * — the run's current process is on. Null for a ClawBox AI run and for a
@@ -2905,6 +2947,10 @@ export interface CodingAgentStatus {
   roleModels: ReturnType<typeof roleModelsView>;
   /** What each of those roles resolves to right now, whether its provider can run, and what it costs — see TeamRoleModelMap. */
   roleModelMap: TeamRoleModelMap;
+  /** The owner's Remote machines switch — OFF unless it is exactly `true` (src/lib/coding-machines-placement.ts). */
+  machinesEnabled: boolean;
+  /** Where a team's workers and reviewers run: local, auto or a machine's name (src/lib/coding-machines-placement.ts). */
+  rolePlacement: RolePlacement;
   /** Folders in the default project folder the assistant may work in. */
   projectFolders: string[];
   /** The step ceiling a writing run gets — DEFAULT_MAX_TURNS, a safety net
@@ -2989,6 +3035,12 @@ export interface StartRunInput {
   freshSession?: boolean;
   /** Internal: set only by a coding team, for its planner and its workers. */
   team?: RunTeam | null;
+  /**
+   * Internal: the coding machine a team's placement chose for this run
+   * (coding-team.ts `placeTeamRun`), kept as CodingRun.machine. Absent or
+   * null: the box, as every run before machines.
+   */
+  machine?: PlacedMachine | null;
   /**
    * Internal: the role whose provider, model and effort a run WITHOUT `team`
    * starts on — a team's plan folded into one ordinary run is its worker.
@@ -3084,7 +3136,7 @@ export interface RunTeam {
  * the first reset time in its sentence, so a queue waits instead of spending
  * an attempt on a run that would only be refused upstream.
  */
-export type CodingAgentErrorKind = "disabled" | "not_ready" | "busy" | "invalid" | "not_found" | "limited";
+export type CodingAgentErrorKind = "disabled" | "not_ready" | "busy" | "invalid" | "not_found" | "limited" | typeof MACHINES_OFF_KIND;
 
 /**
  * Thrown by startRun/stopRun; the routes map `kind` to a status code.
@@ -3274,6 +3326,48 @@ async function existingAncestorInside(target: string, home: string): Promise<boo
   }
 }
 
+/**
+ * A folder in the home that is not there yet, judged by resolveWorkingDirectory's
+ * home, checkout and credential rules BEFORE anything is made: as the folder it would be once made
+ * (the real path of the nearest ancestor that exists, then the missing rest).
+ * Throws the same refusal; a folder that exists, or one outside the home, is
+ * left to resolveWorkingDirectory.
+ */
+export async function refuseProtectedNewFolder(directory: string): Promise<void> {
+  const target = path.resolve(directory);
+  const home = path.resolve(homeDir());
+  if (!target.startsWith(home + path.sep) || fs.existsSync(target)) return;
+  const realHome = await fs.promises.realpath(home).catch(() => home);
+  const rest: string[] = [];
+  let probe = target;
+  let real: string | null = null;
+  while (real === null) {
+    try {
+      real = await fs.promises.realpath(probe);
+    } catch {
+      const parent = path.dirname(probe);
+      if (parent === probe) return;
+      rest.unshift(path.basename(probe));
+      probe = parent;
+    }
+  }
+  // Longer than a file name may be: mkdir would fail once the request's other settings are saved.
+  if (rest.some((name) => Buffer.byteLength(name) > 255)) throw new CodingAgentError("invalid", "A folder name in the working folder's path is too long.");
+  // The nearest part that exists is where the folder would be made: a file cannot hold one.
+  // untraced: `real` can still be null to the build's reading, and a stat it traces walks data/ (runtime-path.ts).
+  if (!(await fs.promises.stat(untraced(real))).isDirectory()) throw new CodingAgentError("invalid", "The working folder must be a directory.");
+  const made = path.join(real, ...rest);
+  if (!isInside(made, realHome)) throw new CodingAgentError("invalid", "The working folder must be inside the ClawBox home directory.");
+  const checkout = await fs.promises.realpath(CONFIG_ROOT).catch(() => path.resolve(CONFIG_ROOT));
+  const realProjects = path.join(checkout, "data", "code-projects");
+  if (isInside(made, checkout) && !(isInside(made, realProjects) && made !== realProjects)) {
+    throw new CodingAgentError("invalid", "The ClawBox OS checkout itself is off limits. Use a code project or another folder in the home directory.");
+  }
+  if (isProtectedFilePath(made) || DENIED_HOME_SUBTREES.some((sub) => isInside(made, path.join(realHome, sub)))) {
+    throw new CodingAgentError("invalid", "That folder holds credentials or ClawBox's own state and cannot be a working folder.");
+  }
+}
+
 /** The owner's project folder: the one they chose, else ~/Projects. Never null. */
 export async function getDefaultDirectory(): Promise<string> {
   return defaultDirectoryFrom(await configGet(CODING_AGENT_DIR_CONFIG_KEY));
@@ -3321,6 +3415,8 @@ export async function setDefaultDirectory(directory: string | null): Promise<str
   // fresh box does not have, and "that folder does not exist" is a strange
   // thing to tell someone who just accepted the folder the device proposed.
   // Fenced to the owner's home: outside it, a missing folder is still an error.
+  // One the rules below would refuse is never made at all.
+  await refuseProtectedNewFolder(directory.trim());
   await ensureDirectoryInsideHome(directory.trim());
   const { directory: resolved } = await resolveWorkingDirectory({ directory, asDefault: true });
   await configSet(CODING_AGENT_DIR_CONFIG_KEY, resolved);
@@ -3494,6 +3590,95 @@ export async function setRoleModels(patch: unknown): Promise<RoleModels> {
 export async function checkRoleModelsPatch(patch: unknown): Promise<string | null> {
   const checked = applyRoleModelsPatch(await getRoleModels(), patch);
   return checked.ok ? null : checked.error;
+}
+
+/** The owner's Remote machines switch: OFF unless it is exactly `true` (src/lib/coding-machines-placement.ts). */
+export async function getMachinesEnabled(): Promise<boolean> {
+  return (await configGet(CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY)) === true;
+}
+
+/** Off keeps the saved machines: nothing is deleted, nothing is placed on them. */
+export async function setMachinesEnabled(on: unknown): Promise<boolean> {
+  if (typeof on !== "boolean") throw new CodingAgentError("invalid", "The remote machines switch must be true or false.");
+  await configSet(CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY, on);
+  return on;
+}
+
+/**
+ * Where a team's workers and reviewers run (src/lib/coding-machines-placement.ts):
+ * `local`, `auto` or a machine's name per role; both `local` on a box that
+ * never chose. Its own key, not a half of the role models: the local-only lock
+ * strips a role's provider, and `roleModelsFrom` drops a half it does not know.
+ */
+export async function getRolePlacement(): Promise<RolePlacement> {
+  return rolePlacementFrom(await configGet(CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY));
+}
+
+/**
+ * A placement edit against what is stored now. A list of machines that cannot
+ * be read is said as that (`not_ready`), never as a name that is not one:
+ * `local` and `auto` need no list and are saved, a name is not.
+ */
+async function checkedRolePlacement(patch: unknown): Promise<ReturnType<typeof applyRolePlacementPatch>> {
+  const [current, machines] = [await getRolePlacement(), await listMachines().catch(() => null)];
+  const checked = applyRolePlacementPatch(current, patch, (machines ?? []).map((m) => m.name));
+  if (!checked.ok && !machines && applyRolePlacementPatch(current, patch).ok) {
+    throw new CodingAgentError("not_ready", "This ClawBox could not read its list of machines; try again.");
+  }
+  return checked;
+}
+
+/**
+ * Why a placement edit would be refused, or null: either half alone, each
+ * `local`, `auto` or the name of a machine this box has — the same check
+ * `setRolePlacement` makes, without a write. Throws `not_ready` for a name
+ * while the list of machines cannot be read.
+ */
+export async function checkRolePlacementPatch(patch: unknown): Promise<string | null> {
+  const checked = await checkedRolePlacement(patch);
+  return checked.ok ? null : checked.error;
+}
+
+export async function setRolePlacement(patch: unknown): Promise<RolePlacement> {
+  return (await setMachineSettings({ placement: patch })).placement!;
+}
+
+/** The machine settings' writes, one after another (every route's module shares it, like the runs). */
+const machineSettingsTurn = processStore<{ chain: Promise<unknown> }>("coding-agent-machine-settings", () => ({ chain: Promise.resolve() }));
+
+/**
+ * The Remote machines switch and/or where a team's workers and reviewers run,
+ * in ONE config write after the placement was checked: a placement refused (a
+ * machine removed meanwhile, a list that could not be read) leaves the switch
+ * as it was. Each call reads, checks and writes in its turn, so two edits of
+ * different roles never write back the other's stale half. A placement alone
+ * is refused `machines_off` while the switch is off — read in that turn, so an
+ * owner's switch-off that came first is never written over by a placement the
+ * route let through before it.
+ */
+export function setMachineSettings(input: { enabled?: unknown; placement?: unknown }): Promise<{ enabled?: boolean; placement?: RolePlacement }> {
+  const work = async () => {
+    if ("placement" in input && !("enabled" in input) && !(await getMachinesEnabled())) throw new CodingAgentError(MACHINES_OFF_KIND, MACHINES_OFF_REFUSAL);
+    const entries: Record<string, unknown> = {};
+    const saved: { enabled?: boolean; placement?: RolePlacement } = {};
+    if ("enabled" in input) {
+      if (typeof input.enabled !== "boolean") throw new CodingAgentError("invalid", "The remote machines switch must be true or false.");
+      entries[CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY] = input.enabled;
+      saved.enabled = input.enabled;
+    }
+    if ("placement" in input) {
+      const next = await checkedRolePlacement(input.placement);
+      if (!next.ok) throw new CodingAgentError("invalid", next.error);
+      entries[CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY] = next.value;
+      saved.placement = next.value;
+    }
+    if (Object.keys(entries).length > 0) await configSetMany(entries);
+    return saved;
+  };
+  const turn = machineSettingsTurn;
+  const next = turn.chain.then(work, work);
+  turn.chain = next.then(() => undefined, () => undefined);
+  return next;
 }
 
 /**
@@ -5373,6 +5558,9 @@ export async function getCodingAgentStatus(): Promise<CodingAgentStatus> {
     roleModels: roleModelsView(roleModelsFrom(config[CODING_AGENT_ROLE_MODELS_CONFIG_KEY])),
     // Off the same snapshot and the readiness above: no second probe per poll.
     roleModelMap: roleModelMapFrom(config, readiness, locked),
+    machinesEnabled: config[CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY] === true,
+    // Both "local" on a box that never chose: every run on the box.
+    rolePlacement: rolePlacementFrom(config[CODING_AGENT_ROLE_PLACEMENT_CONFIG_KEY]),
     projectFolders,
     // The ceiling a writing run gets — a safety net the panel no longer
     // edits (SCA3), so no range travels with it.
@@ -5520,6 +5708,8 @@ function normalizeRun(raw: CodingRun): CodingRun {
     requestedModel: normalizeRequestedModel(raw.provider, raw.requestedModel),
     // Null on a record from before the field, a solo run's, or a hand edit.
     modelRole: readModelRole((raw as { modelRole?: unknown }).modelRole),
+    // Only where a team placed it off the box, and only as this build writes it.
+    ...(placedMachineFrom(raw.machine) ? { machine: placedMachineFrom(raw.machine) } : {}),
     anthropicAccount: typeof raw.anthropicAccount === "string" && /^[0-9a-f]{8}$/.test(raw.anthropicAccount) ? raw.anthropicAccount : null,
     accountSwitches: normalizeAccountSwitches((raw as { accountSwitches?: unknown }).accountSwitches),
     summary: typeof raw.summary === "string" ? raw.summary : null,
@@ -6107,6 +6297,8 @@ interface LiveRun {
    * Null until a pause is requested; see requestEnd and finishRun.
    */
   pauseReason: CodingPauseReason | null;
+  /** A pause's stop of the run's processes on its machine, not answered yet (requestEnd, TASK-3655). */
+  remoteStopPending?: boolean;
   timedOut: boolean;
   sawResult: boolean;
   /** The first init has been seen; any later one is the CLI continuing. */
@@ -7220,6 +7412,16 @@ export function runningCount(): number {
   return loadRuns().filter((r) => isLive(r.status)).length;
 }
 
+/**
+ * The coding machines a run still at work — or paused, which a resume picks up
+ * where it was — was placed on: one task per machine (coding-machines-placement.ts).
+ */
+export function liveRunMachineIds(): Set<string> {
+  const ids = new Set<string>();
+  for (const r of loadRuns()) if (r.machine && (isLive(r.status) || r.status === "paused")) ids.add(r.machine.id);
+  return ids;
+}
+
 /** The run executing right now, or null. (The record itself, not a clone: internal.) */
 function activeRun(): CodingRun | null {
   return loadRuns().find((r) => isLive(r.status)) ?? null;
@@ -7894,6 +8096,16 @@ const FILE_TOOLS = ["Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep"] as 
 // a run that could write it, or plant it as a link before the first pack makes
 // it, could vouch for itself. Named for the stream logs' reason.
 //
+// coding-machines.json is the coding Machines list (src/lib/coding-machines.ts):
+// every host a run may be sent to, its user and its pinned host key. The keys
+// themselves are in secrets.json; named because the first machine creates it.
+// coding-machines-ledger.json is the cloud budget's ledger
+// (src/lib/coding-machines-budget.ts): it also keeps the pinned host keys of
+// the EC2 instances the box started, so no run may write it before it exists.
+// coding-machines-kept.json names the instances that keep work not brought
+// back (coding-machines-ec2.ts): a run that emptied it would let the sweep end one.
+// coding-machines-holds.json names who holds which instance (same file): one a run changed would let the sweep stop the instance of a live run.
+//
 // .mcp-run-token is a run's own bearer (mcp-token.ts): its MCP server reads it,
 // its shell may not — the token opens every /setup-api route, not just the
 // tools the run was given. Named because the first spawn mints it.
@@ -7901,7 +8113,7 @@ const FILE_TOOLS = ["Read", "Edit", "Write", "NotebookEdit", "Glob", "Grep"] as 
 // two-factor.json is the key of the owner's two-factor sign-in
 // (src/lib/two-factor.ts). Named because turning it on, possibly while a run
 // is already working, creates it; .tmp is the same key while it is written.
-const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".mcp-run-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "two-factor.json", "two-factor.json.tmp", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", PROOF_PACKS_SUBTREE, SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME];
+const DATA_SECRET_FILES = ["config.json", "kv.json", ".mcp-token", ".mcp-run-token", ".session-secret", "email-pending.json", "email-outcomes.json", "email-approval-prompts.json", "two-factor.json", "two-factor.json.tmp", "coding-agent-runs.json", "coding-agent-streams", "coding-agent-history", "coding-agent-archive", PROOF_PACKS_SUBTREE, SECRETS_FILE_NAME, SECRETS_AUDIT_FILE_NAME, MACHINES_FILE_NAME, "coding-machines-ledger.json", "coding-machines-kept.json", "coding-machines-holds.json"];
 
 /**
  * Entries of the harness's state directories (`HARNESS_STATE_SUBTREES`) that
@@ -8742,10 +8954,14 @@ function isRunGoing(runId: string): boolean {
  * the owner limited to it go from the store, with their audit line. Tracked
  * settle work: the store write is asynchronous and must not be lost to a reset.
  */
-function endRunSecrets(run: CodingRun): void {
+function endRunSecrets(run: CodingRun, neverStarted = false): void {
   runSecretScopes.delete(run.id);
   runSecretExpiry.delete(run.id);
-  trackSettleWork(releaseRunSecrets((runId) => runId === run.id));
+  // A run on a coding machine: its connection (the key's temp folder, the
+  // token) goes with it. Kept until here so a respawn of the same stretch —
+  // the transient retry, an account switch — still reaches the machine.
+  forgetRemoteSpawn(run.id);
+  trackSettleWork(neverStarted ? freeRunSecrets(run.id) : releaseRunSecrets((runId) => runId === run.id));
 }
 
 /** What one spawn's environment carries of the owner's secrets: names and scopes, never a value. */
@@ -8813,6 +9029,10 @@ async function prepareRunSecrets(run: CodingRun): Promise<ResolvedRunSecrets> {
   await prepareRunMcp(run, project);
   // …and who its own commits are authored as.
   await prepareRunGitIdentity(run);
+  // …and, for a team's run placed on a coding machine, its connection there
+  // (coding-machines-remote.ts) — before the redaction table, which arms the
+  // ClawBox AI token such a run is handed. Nothing at all for a run on the box.
+  await prepareRemoteSpawn(run);
   registerRunRedaction(run.id, run.acceptanceOf);
   run.secretNames = resolved.names;
   if (resolved.names.length > 0) pushProgress(run, RUNNER_STEP.secretsInjected(resolved.names));
@@ -8970,7 +9190,13 @@ async function prepareRunAccount(run: CodingRun): Promise<void> {
   armCodingSwapConsumer();
   let prepared: PreparedAccount | null = null;
   try {
-    ({ prepared } = await prepareAccount({ fallback: true, exclude: store.anthropicAuthTrail?.get(run.id)?.refused, model: runModelOf(run) }));
+    // A run on a coding machine takes its credential with it: a Claude Code
+    // sign-in on the box cannot travel, so the pool's sign-ins are passed over.
+    const refused = store.anthropicAuthTrail?.get(run.id)?.refused;
+    const exclude = run.machine
+      ? new Set([...(refused ?? []), ...(await readAccounts()).filter((a) => a.kind === "login").map((a) => a.id)])
+      : refused;
+    ({ prepared } = await prepareAccount({ fallback: true, exclude, model: runModelOf(run) }));
   } catch (err) {
     console.error(`[coding-agent] ${run.id}: the Anthropic account pool could not be read:`, err instanceof Error ? err.message : err);
   }
@@ -9014,6 +9240,10 @@ function registerRunRedaction(runId: string, acceptanceOf?: string | null): void
   if (account?.credential.secret) list.push({ name: "ANTHROPIC_ACCOUNT", value: account.credential.secret });
   const openaiKey = runOpenAIKey.get(runId);
   if (openaiKey) list.push({ name: "OPENAI_API_KEY", value: openaiKey });
+  // A run on a coding machine is handed the ClawBox AI token itself (the
+  // wrapper on the box reads it from the config and never hands it over).
+  const proxyToken = remoteSpawnOf(runId)?.proxy?.token;
+  if (proxyToken) list.push({ name: "CLAWBOX_AI_TOKEN", value: proxyToken });
   // Every env and header value of the project's MCP servers: the run holds
   // them through its config file, and one it echoes must not reach the record.
   list.push(...(runMcpPlan.get(runId)?.secrets ?? []));
@@ -11343,14 +11573,17 @@ async function writeRunProofPack(run: CodingRun, opts: { complete: boolean; reas
       captureScreens: PROOF_SCREENS,
     };
     const checker = run.acceptanceOf !== null;
+    // A run on a coding machine: its work is still there when its pack is written (closeCheckout comes after
+    // the settle), and the checkout here is at its starting revision.
+    const away: ProofAbsent | null = run.machine ? { status: "not_applicable", reason: `the run worked on ${run.machine.name}: its work was not on this ClawBox yet when this pack was written (a worker's commits are on the team's branch)` } : null;
     const pack = await collectProofPack(run, {
       complete: opts.complete,
       reason: opts.reason ?? null,
       project: await proofProjectFor(run).catch(() => null),
       finishSteps: await proofFinishStepsAbsent(run, opts.ended),
       acceptance: checker ? { status: "not_applicable", reason: `an acceptance checker's answer is on the run it checked (${run.acceptanceOf})` } : null,
-      diff: checker || run.readOnly ? { status: "not_applicable", reason: checker ? "an acceptance checker changes nothing" : "a read-only run changes nothing" } : null,
-      heavy,
+      diff: checker || run.readOnly ? { status: "not_applicable", reason: checker ? "an acceptance checker changes nothing" : "a read-only run changes nothing" } : away,
+      heavy: "status" in heavy ? heavy : away ?? heavy,
     });
     if (!writeProofPack(pack)) return false;
     if (run.proofPending && !opts.keepMark) {
@@ -14047,6 +14280,11 @@ function draftRoundSettle(run: CodingRun): boolean {
 /** The builder's acceptance instruction for its next spawn, or null — none when the feature is off for it, none for a checker. */
 function acceptanceBriefOf(run: CodingRun): string | null {
   if (!run.acceptance || run.acceptanceOf !== null || run.readOnly) return null;
+  // A run on a coding machine has no evidence folder (REMOTE_RUN_BRIEF) and its
+  // argv names nothing of the box's: it works to a list it was handed, and is
+  // never asked to draft one there — the draft could not reach the box, and a
+  // run without one carries on without a list, as on the box.
+  if (run.machine && run.acceptance.checks.length === 0) return null;
   // A team's worker still drafts its list up front: the team takes it from the
   // worker's evidence folder for the task's reviewer (coding-team.ts), and a
   // team's run never reaches the settle that asks for one.
@@ -14981,6 +15219,15 @@ export async function waitForRunHome(runId: string, timeoutMs: number = RUN_SETT
       id = pass.id;
     }
     const a = loadRuns().find((r) => r.id === runId)?.acceptance;
+    // A draft round handed to the builder's own session (startDraftRound) and
+    // not started yet: the record still reads completed while the hand-off —
+    // the resume's slot, folder and secrets — holds the chain open. Waited for
+    // until it has started, or could not and carried the chain on; then looked
+    // at again. Taken as over, a team's single run was judged still landing.
+    if (a?.draftTurn === "pending" && acceptanceDeciding.has(runId) && left() > 0) {
+      while (acceptanceDeciding.has(runId) && left() > 0) await wait(Math.min(left(), 100));
+      continue;
+    }
     if (!a || (a.state !== "checking" && a.state !== "fixing") || left() <= 0) {
       // A verdict already in: the checker's own settle (the pull request, the
       // deliverable gate, the copies) may still be going — joined, bounded.
@@ -15342,7 +15589,12 @@ function accountSwitchContinuation(run: CodingRun, why: AccountTrouble["kind"] =
       : "the Anthropic account this run was using reached its usage limit";
   return `Your previous turn was cut off because ${cause}.`
     + " ClawBox has moved the run to another Anthropic account; the session, the folder, the branch and everything you have done are unchanged."
-    + ` Continue the task exactly where the transcript leaves off — do not start over and do not repeat work that is already done. Your evidence folder is ${artifactsDir(run.id)}.`;
+    + ` Continue the task exactly where the transcript leaves off — do not start over and do not repeat work that is already done.${evidenceNote(run)}`;
+}
+
+/** A continuation's sentence naming the run's evidence folder; none for a run on a coding machine, which has none (REMOTE_RUN_BRIEF). */
+function evidenceNote(run: Pick<CodingRun, "id" | "machine">, lead = " "): string {
+  return run.machine ? "" : `${lead}Your evidence folder is ${artifactsDir(run.id)}.`;
 }
 
 /**
@@ -15422,6 +15674,8 @@ async function continueOnAnotherAccount(
   // the pool knows? Null when the pool could not be read at all.
   let otherAccountOk: boolean | null = null;
   try {
+    // A run on a coding machine never goes on with a sign-in: it cannot travel (prepareRunAccount).
+    if (run.machine) for (const account of await readAccounts()) if (account.kind === "login") exclude.add(account.id);
     const answer = await prepareAccount({ exclude, prefer: prefer ? { id: prefer, refused: held } : null, model: limitModelOf(run, why.kind === "limit" ? why.found : null) });
     prepared = answer.prepared;
     if (prefer && prepared?.account.id !== prefer) {
@@ -15438,6 +15692,20 @@ async function continueOnAnotherAccount(
     console.error(`[coding-agent] ${run.id}: the Anthropic account pool could not be read:`, err instanceof Error ? err.message : err);
   }
   if (run.status !== "running" || live.has(run.id)) return;
+
+  // A run on a coding machine whose process the BOX ended (a swap's move, the
+  // owner's test limit), or whose ssh itself was lost (REMOTE_LOST_EXIT) after
+  // its harness said it was refused or limited: its ssh is gone, its harness
+  // there may not be. Never a second one in that workspace — it ends as a
+  // machine lost, and its team ends what is left of it there, brings its work
+  // back and offers it again. (RUN_SCRIPT also ends an earlier process in the
+  // workspace before it starts one.)
+  if (run.machine && (state.accountMove || state.simulatedLimit || exitCode === REMOTE_LOST_EXIT)) {
+    // No machine name in it: a name can read as a transient failure (`isTransientFailure`), whose retry would start it there again.
+    state.forcedAccountFailure = `The run was moved off its Anthropic account and is not started again where its first process may still be running: handled as if ${REMOTE_NOT_READY}.`;
+    finishRun(run, state, exitCode);
+    return;
+  }
 
   // The local-only AI lock (TASK-2501) went on while this run waited for an
   // account: no new process is started on a cloud model. The run ends failed,
@@ -15753,6 +16021,11 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // Why, recorded at the gesture — see requestEnd. `?? owner` covers a
       // pause signalled by a path that never went through requestEnd.
       run.pauseReason = state.pauseReason ?? { kind: "owner" };
+      // Its ssh ended before the stop on its machine answered (requestEnd).
+      if (state.remoteStopPending && run.machine) {
+        state.remoteStopPending = false;
+        pushProgress(run, `Paused, but its processes on ${run.machine.name} are not confirmed stopped yet: they may still be working there until the stop answers.`);
+      }
     } else if (state.endRequested === "stop") {
       run.status = "stopped";
       run.error = run.error ?? "Stopped before it finished.";
@@ -15928,7 +16201,10 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
         // below read the status. `null` — the pool has not been read since
         // boot — goes the slow way, which settles the pause itself if it must.
         const another = run.anthropicAccount ? anotherAccountLikely(run.anthropicAccount, Date.now(), limitModelOf(run, accountLimit)) : false;
-        if (another === false) {
+        // Never a pause for a run on a coding machine the box's test limit ended, or
+        // whose ssh was lost: its resume would start it again where its first process
+        // may still run. The continuation ends it as a machine lost (continueOnAnotherAccount).
+        if (another === false && !(run.machine && (state.simulatedLimit || exitCode === REMOTE_LOST_EXIT))) {
           const resetsAt = earliestAccountReset(run.anthropicAccount, accountLimit.until, limitModelOf(run, accountLimit));
           run.status = "paused";
           run.resumable = true;
@@ -16049,7 +16325,7 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     }
     runContextReply.set(run.id, maxReplyTokens);
     try {
-      spawnOrSettle(run, run.sessionId, state.tools, state.settings, contextRecoveryContinuation(artifactsDir(run.id)), true);
+      spawnOrSettle(run, run.sessionId, state.tools, state.settings, contextRecoveryContinuation(run.machine ? null : artifactsDir(run.id)), true);
       // A model has answered this run — a million tokens of it — so the
       // harness-fault verdict must judge the carry-on with the stretch before
       // it, as it does the transient retry's (TASK-1320): a refusal before the
@@ -16102,6 +16378,10 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
     // does: the harness never started, so nothing happened that a second
     // attempt could trip over — and this one goes without the flag.
     && (isTransientFailure(run.error) || state.scopeRefused || state.streamInputRefused)
+    // A coding machine that DROPPED the run (ssh's own exit) is the team's to
+    // place again (coding-team.ts finishWork), never this retry's: it would
+    // go back to the same dead machine.
+    && !(run.machine && exitCode === REMOTE_LOST_EXIT)
     // An outgrown window is never a blink, and its numbers may hold a "503".
     && !contextOverflowed
     && run.filesTouched.length === 0
@@ -16199,7 +16479,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
   // Claude Code's harness only: a Codex run that could not get an answer is
   // OpenAI's or the Codex CLI's to explain, and a fault recorded for it would
   // refuse every Claude run on the box for nothing.
-  const harnessVerdict = run.status === "failed" && !runsOnCodex(run.provider)
+  // Nor a run on a coding machine: its harness is that machine's, not this box's.
+  const harnessVerdict = run.status === "failed" && !runsOnCodex(run.provider) && !run.machine
     ? classifyHarnessFailure(run.error, { tokensUsed: spawnTokens, sawModelAnswer: state.sawModelAnswer })
     : null;
   if (harnessVerdict === "run_failure") {
@@ -16215,7 +16496,8 @@ function finishRun(run: CodingRun, state: LiveRun, exitCode: number | null): voi
       // that should be in the log rather than inferred from behaviour.
       console.warn("[coding-agent] could not persist the harness fault:", err instanceof Error ? err.message : err);
     });
-  } else if (run.status === "completed") {
+  } else if (run.status === "completed" && !run.machine) {
+    // A run on a coding machine proves that machine's harness, not this box's.
     // The only proof that matters. A box that was refusing runs because of a
     // fault is plainly working now, so the fault goes rather than waiting out
     // its clock.
@@ -16629,6 +16911,49 @@ function writeCodexRules(runId: string): void {
   }
 }
 
+/**
+ * A run on a coding machine (coding-machines-remote.ts): its own argv as it
+ * makes sense there — output format, permission mode, step cap, effort, brief
+ * (with the remote note), session — and nothing that names the box: no MCP
+ * config, no hooks, no evidence folder, no CPU budget or run-notes channel,
+ * no browser block. Its tool rules are the command fences alone; the file
+ * deny rules are about the box's own stores.
+ */
+function remoteRunArgs(runArgs: RunArgsOptions): string[] {
+  const effort = runArgs.provider && runArgs.effort ? effortOnProvider(runArgs.provider, runArgs.effort) : runArgs.effort;
+  const tail = runArgs.readOnly
+    ? { allowed: [...READ_ONLY_TOOLS.split(","), ...READ_ONLY_GIT_RULES], disallowed: READ_ONLY_BASH_DENYLIST }
+    : { allowed: ["Bash(*)", ...(effort === ULTRACODE_EFFORT ? [WORKFLOW_TOOL] : []), TMP_READ_RULE], disallowed: [...BASH_KILL_DENYLIST, ...(runArgs.run?.team ? TEAM_MERGE_DENYLIST : [])] };
+  // No app styles brief either: it tells the run to fetch the kit from the box's own loopback.
+  const local = buildRunArgs({ ...runArgs, mcp: null, hookSettings: null, cpuBudget: null, lessonChannel: false, visual: false, appStyles: false, allowRules: [] });
+  return remoteClaudeArgs(local, tail, REMOTE_RUN_BRIEF);
+}
+
+/**
+ * The env block of a run on a coding machine — what scripts/claude-ds would
+ * export for its provider, with the commit identity and the owner's secrets
+ * exactly as this spawn's own environment carries them. Throws (with
+ * REMOTE_NOT_READY, so the team re-places it) when the credential cannot
+ * travel: a Claude Code sign-in, no ClawBox AI token.
+ */
+function remoteRunEnvBlock(run: CodingRun, runEnv: Record<string, string>, credential: AnthropicCredential | null, proxy: { baseUrl: string; token: string } | null): string {
+  let travel: RemoteCredential | null = null;
+  if (run.provider === "anthropic" && credential?.secret && (credential.kind === "api_key" || credential.kind === "oauth")) travel = { kind: credential.kind, secret: credential.secret };
+  else if (run.provider === "clawbox-ai" && proxy) travel = { kind: "proxy", baseUrl: proxy.baseUrl, token: proxy.token };
+  if (!travel) throw new Error(`The run's ${run.provider} credential cannot travel to ${run.machine?.name ?? "its machine"}, so ${REMOTE_NOT_READY}.`);
+  const pass: Record<string, string> = {};
+  // The reply cap of a context recovery (buildRunEnv's maxReplyTokens) travels too: without it the compaction fails again.
+  for (const name of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "CLAUDE_CODE_MAX_OUTPUT_TOKENS"]) if (runEnv[name]) pass[name] = runEnv[name];
+  for (const [name, value] of Object.entries(runSecretEnv.get(run.id) ?? {})) if (runEnv[name] === value) pass[name] = value;
+  return envBlock(remoteRunEnv({
+    credential: travel,
+    model: runEnv.CLAUDE_DS_MODEL || defaultModelForProvider(run.provider) || ECONOMY_MODELS["clawbox-ai"],
+    smallModel: runEnv.CLAUDE_DS_SMALL_MODEL || ECONOMY_MODELS["clawbox-ai"],
+    effort: runEnv.CLAUDE_DS_EFFORT ?? null,
+    pass,
+  }));
+}
+
 function spawnRun(
   run: CodingRun,
   resumeSessionId: string | null,
@@ -16658,6 +16983,19 @@ function spawnRun(
   const reviewedSeparately = run.reviewPass || run.reviewOf !== null || run.acceptanceOf !== null || run.team !== null;
   // An `openai` run is the Codex CLI, not Claude Code (src/lib/coding-codex.ts).
   const codex = runsOnCodex(run.provider);
+  // A team's run PLACED ON A CODING MACHINE (coding-machines-remote.ts): the
+  // same process plumbing, with `ssh` to its workspace there as the process.
+  // Its connection was prepared on the async path (prepareRunSecrets); without
+  // one it never starts — least of all on the box, in a worktree that is not
+  // where its work is.
+  const remote = run.machine ? remoteSpawnOf(run.id) : null;
+  if (run.machine && (!remote || codex)) throw new Error(`The run was placed on ${run.machine.name}, but ${REMOTE_NOT_READY}.`);
+  // Remote machines switched off since the team's check (the secrets and the
+  // history policy were read in between): nothing starts there — the team
+  // gives the checkout back and starts the run on the box.
+  if (run.machine && configGetKnownSync(CODING_AGENT_MACHINES_ENABLED_CONFIG_KEY).value !== true) {
+    throw new Error(`Remote machines were switched off before the run started on ${run.machine.name}: handled as if ${REMOTE_NOT_READY}.`);
+  }
   // Streaming input unless this box's harness has been caught refusing the
   // flag (coding-run-messages.ts). It is what keeps the harness's stdin open
   // for the life of the run, so a message the owner sends at minute three can
@@ -16679,7 +17017,8 @@ function spawnRun(
   // clock, which is how a settle — or the next server, after a restart —
   // finds the clock from the unit on the record (commandClockOfUnit).
   const spawnToken = Date.now().toString(36);
-  const hookSettings = codex ? null : spawnHookSettings(run, spawnToken);
+  // Nor on a machine: its hooks are scripts on the box.
+  const hookSettings = codex || remote ? null : spawnHookSettings(run, spawnToken);
   run.midTurn = hookSettings !== null && hookSettings.inbox;
   // The CPU budget frozen at start; a record from before it existed gets the
   // lone-run figure rather than none.
@@ -16696,7 +17035,7 @@ function spawnRun(
   // 0600 file the harness reads at start; the settle deletes it. A run whose
   // project ticked nothing has no plan, writes nothing and keeps today's argv.
   removeRunMcpConfigs(run.id);
-  const mcpPlan = run.readOnly ? undefined : runMcpPlan.get(run.id);
+  const mcpPlan = run.readOnly || remote ? undefined : runMcpPlan.get(run.id);
   const runMcp: RunMcpArgs | null = mcpPlan && !codex
     ? {
         configFile: writeRunMcpConfig(run.id, buildRunMcpFileConfig({ id: run.id, directory: run.directory, media: run.media, team: run.team, readOnly: run.readOnly, ...(run.provider === "anthropic" ? { seesImages: true } : {}) }, mcpPlan, { visual: runHoldsVisualTools(run.visual), solo: !run.team && !run.readOnly })),
@@ -16707,9 +17046,20 @@ function spawnRun(
     : null;
   const runArgs: RunArgsOptions = { resumeSessionId, maxTurns: settings.maxTurns, effort: settings.effort, readOnly: run.readOnly, extraBrief: run.extraBrief, experience: run.experienceBrief, reviewedSeparately, draftPullRequests, allowRules: run.allowRules, provider: run.provider, streamInput, hookSettings: hookSettings?.json ?? null, cpuBudget, runNotes, lessonChannel: !run.readOnly && !run.acceptanceOf && runNotesHaveRoom(projectNotes), appStyles: run.visual === true || /\bapps?\b/i.test(run.task) || APP_STYLE_NAMED_RE.test(run.task), run: { id: run.id, directory: run.directory, media: run.media, team: run.team }, visual: run.visual, pullRequestMentioned: mentionsPullRequest(run.task), mcp: runMcp, acceptance: acceptanceBriefOf(run), noEdits: run.acceptanceOf !== null };
   if (codex) writeCodexRules(run.id);
+  // On a machine: the run's own argv as it makes sense there, behind ssh.
+  // Its copy of the project there is the folder it starts in (REMOTE_RUN_BRIEF),
+  // at a path the box does not know: the box's paths of the project — and of a
+  // worktree of it, the run's own — in its argv (the brief, its acceptance
+  // checks) and its task are said relative to that folder.
+  const onMachine = (text: string): string => (remote ? toFolderPaths(text, worktreeProject(run.directory) ?? run.directory, ".") : text);
+  const remoteSsh = remote ? remoteSpawnCommand(run.id, remoteRunArgs(runArgs).map(onMachine)) : null;
+  if (remote && !remoteSsh) throw new Error(`The run was placed on ${run.machine?.name}, but ${REMOTE_NOT_READY}.`);
   const dropped = codex
     ? buildCodexSpawnArgv(tools.setprivPath, buildCodexRunArgs({ ...runArgs, model: run.requestedModel ?? defaultModelForProvider(run.provider) ?? DEFAULT_OPENAI_MODEL, readOnlyTools: mcpPlan?.readOnlyTools === true }))
-    : buildSpawnArgv(tools.setprivPath, buildRunArgs(runArgs));
+    : remoteSsh
+      // The same capability drop in front of ssh as in front of the wrapper.
+      ? { bin: tools.setprivPath, argv: [...CAPABILITY_DROP_ARGS, remoteSsh.bin, ...remoteSsh.argv] }
+      : buildSpawnArgv(tools.setprivPath, buildRunArgs(runArgs));
   // One evidence path everywhere — env, MCP config and --add-dir must never
   // disagree about where it is. Creation is best-effort: the MCP layer also
   // mkdirs lazily, so a failure here degrades evidence, never the run.
@@ -16753,11 +17103,17 @@ function spawnRun(
   // once the child's fate is known — see auditRunHandOff.
   const handOff = runHandOffOf(run.id);
   let child: ChildProcess;
+  // A run on a machine: its credential, its commit identity and the owner's
+  // secrets as the env block its bootstrap reads off stdin (never argv, never
+  // a file there) — and ssh's own environment for the process here.
+  let remoteBlock: string | null = null;
   try {
+    if (remoteSsh) remoteBlock = remoteRunEnvBlock(run, runEnv, account?.credential ?? null, remote?.proxy ?? null);
     // Inside the `try`: the handoff can throw (a full disk, a folder it cannot
     // make), and the `finally` must still close the two logs opened above. The
     // settle path takes any file it did write (removeCredentialHandoffs).
-    if (account) runEnv.CLAUDE_DS_ANTHROPIC_CREDENTIAL_FILE = writeCredentialHandoff(run.id, account.credential);
+    if (account && !remoteSsh) runEnv.CLAUDE_DS_ANTHROPIC_CREDENTIAL_FILE = writeCredentialHandoff(run.id, account.credential);
+    const spawnEnv: Record<string, string> = remoteSsh ? { ...(remoteSsh.env as Record<string, string>) } : runEnv;
     // An `openai` run on the owner's saved key: the one variable `codex exec`
     // authenticates with. Codex keeps it from the commands the run starts
     // (shell_environment_policy, coding-codex.ts) and the redaction table holds
@@ -16779,7 +17135,7 @@ function spawnRun(
       // `scopeEnv` adds the one variable systemd-run needs from a SYSTEM service
       // — the user runtime dir it composes the bus address from — and nothing
       // else: the run's environment is still built from scratch, not inherited.
-      env: (unit ? scopeEnv(runEnv) : runEnv) as NodeJS.ProcessEnv,
+      env: (unit ? scopeEnv(spawnEnv) : spawnEnv) as NodeJS.ProcessEnv,
       detached: true,
       // `spawn` dups these into the child before it returns, which is why the
       // `finally` below may close this process's copies at once.
@@ -16954,15 +17310,19 @@ function spawnRun(
   // file names up front opens them rather than globbing for them. Said even
   // when nothing was staged, because "you were given nothing" is what stops a
   // run hunting for a picture the assistant only meant to generate.
-  const inputsNote = runInputsNote(run);
-  const firstTurn = stdinText ?? (resumeSessionId
-    ? `${run.task}\n\n[ClawBox harness: this continuation is a NEW run. Its evidence folder is ${artifactsDir(run.id)} — save screenshots and report.md there, not in any previous run's folder. ${inputsNote}]`
-    : `${run.task}\n\n[ClawBox harness: ${folderListing(run.directory)} ${multiFolderNote(run)}${inputsNote}]`);
+  // A run on a machine has neither folder (REMOTE_RUN_BRIEF): neither is named to it.
+  const inputsNote = remote ? "" : runInputsNote(run);
+  const firstTurn = onMachine(stdinText ?? (resumeSessionId
+    ? `${run.task}\n\n[ClawBox harness: this continuation is a NEW run.${remote ? "" : ` Its evidence folder is ${artifactsDir(run.id)} — save screenshots and report.md there, not in any previous run's folder. ${inputsNote}`}]`
+    : `${run.task}\n\n[ClawBox harness: ${`${folderListing(run.directory)} ${multiFolderNote(run)}${inputsNote}`.trimEnd()}]`));
   try {
     child.stdin?.on("error", () => {
       // EPIPE when the wrapper dies before reading the task; `exit` reports it.
       state.stdinOpen = false;
     });
+    // A run on a machine: its env block goes first on the same pipe, read and
+    // exported by the bootstrap there, which then execs Claude Code on the rest.
+    if (remoteBlock !== null) child.stdin?.write(remoteBlock);
     if (streamInput) {
       // One JSON line, and the pipe stays open. The CLI answers the turn and
       // then waits for more — which is what `afterTurn` closes, once there is
@@ -17821,7 +18181,11 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       // simply finished — and continuing it is what carries the built-up context
       // into a follow-up ("fix these review findings", the automatic review
       // pass). A stopped run, or a failure that is not a ceiling, starts fresh.
-      resumeSessionId = input.freshSession === true
+      // A run that ran on a coding machine left its session THERE: continued
+      // on the box (no team placement carried forward, as a team's re-ask
+      // does), it starts a fresh session — the box cannot resume that one.
+      const sessionLeftOnMachine = placedMachineFrom(previous.machine) !== null && !(input.team && placedMachineFrom(input.machine));
+      resumeSessionId = input.freshSession === true || sessionLeftOnMachine
         ? null
         : previous.resumable || previous.status === "completed" ? previous.sessionId : null;
       inherited = { provider: previous.provider, model: previous.requestedModel };
@@ -17923,6 +18287,8 @@ export async function startRun(input: StartRunInput): Promise<CodingRun> {
       reviewRound: typeof input.reviewRound === "number" && input.reviewRound > 0 ? Math.floor(input.reviewRound) : null,
       team: input.team ?? null,
       modelRole,
+      // A team's placement (coding-team.ts); the spawn does not read it yet.
+      machine: input.team ? placedMachineFrom(input.machine) : null,
       readOnly: input.readOnly === true,
       extraBrief: typeof input.extraBrief === "string" && input.extraBrief.trim() ? input.extraBrief.trim() : null,
       cpuBudget,
@@ -18306,6 +18672,30 @@ async function ownerOrRoleProvider(role: ModelRole | null): Promise<CodingProvid
   return resolveRoleRun(role, owner, defaultModelForProvider(owner), DEFAULT_EFFORT, await getRunRoleModels()).provider;
 }
 
+/**
+ * Whether a team's `role` can run on a coding machine (coding-machines-remote.ts):
+ * its provider's credential must be able to TRAVEL there by environment —
+ * the ClawBox AI token, or an Anthropic API key or account token in the pool.
+ * A Claude Code sign-in on the box, the box's own engine and the Codex CLI
+ * cannot: such a run stays on the box (`not_remote_capable`), decided before
+ * a machine is acquired. Never throws.
+ */
+export async function remoteCapableRole(role: ModelRole): Promise<boolean> {
+  try {
+    const provider = await ownerOrRoleProvider(role);
+    if (provider === "clawbox-ai") {
+      const token = await configGet("clawai_token");
+      return typeof token === "string" && token.trim().length > 0;
+    }
+    if (provider === "anthropic") {
+      return (await readAccounts()).some((a) => a.status !== "revoked" && a.status !== "expired" && (a.kind === "api_key" || a.kind === "oauth"));
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 async function readRunSettings(): Promise<RunSettings> {
   const [provider, effort, maxTurns, generateImages, generateAudio, reviewPass, allowRules, locked, acceptance, acceptanceMinFiles] = await Promise.all([
     getCodingProvider(), getEffort(), getMaxTurns(), getGenerateImages(), getGenerateAudio(), getReviewPass(),
@@ -18395,6 +18785,8 @@ function newRunRecord(fields: {
   team?: RunTeam | null;
   /** The role the settings were resolved for — a team's run, or a team's plan folded into one run. */
   modelRole?: ModelRole | null;
+  /** The coding machine a team placed the run on; absent or null on the box. */
+  machine?: PlacedMachine | null;
   readOnly?: boolean;
   extraBrief?: string | null;
   cpuBudget?: number | null;
@@ -18422,6 +18814,8 @@ function newRunRecord(fields: {
     provider: fields.settings.provider,
     requestedModel: fields.settings.model,
     modelRole: fields.modelRole ?? null,
+    // Written only for a run placed off the box: a run on the box is the record it always was.
+    ...(fields.machine ? { machine: { id: fields.machine.id, name: fields.machine.name } } : {}),
     // Chosen at each spawn from the pool (prepareRunSecrets), not here.
     anthropicAccount: null,
     accountSwitches: [],
@@ -18643,6 +19037,29 @@ function requestEnd(run: CodingRun, state: LiveRun, kind: "stop" | "pause"): voi
   // shutting down. finishRun applies it if the pause is what actually lands.
   if (kind === "pause") state.pauseReason = takePauseReason(state);
   pushProgress(run, kind === "stop" ? RUNNER_STEP.stopRequested : RUNNER_STEP.pauseRequested);
+  if (kind === "pause" && run.machine) {
+    // A run on a coding machine (TASK-3655) — one the last web server started
+    // too: its processes THERE are ended first, and the pause lands as its ssh
+    // then ends. One that could not be ended there is said in its feed — its
+    // next start, harvest or wipe there ends it — and its ssh is ended anyway:
+    // a pause (the local-only AI lock's too) never leaves the run's process on
+    // the box going.
+    // Its ssh may end on its own before the stop answers: the pause then lands
+    // saying the processes there are not confirmed stopped (finishRun), and
+    // this says how it ended.
+    const where = run.machine.name;
+    state.remoteStopPending = true;
+    trackSettleWork(stopRemoteRun(run).then((stopped) => {
+      const landed = state.remoteStopPending === false;
+      state.remoteStopPending = undefined;
+      if (!stopped) pushProgress(run, `Its processes on ${where} could not be stopped there: they may still be working until the run is resumed, closed or wiped there.`);
+      else if (landed) pushProgress(run, `Its processes on ${where} are stopped there now.`);
+      if (live.get(run.id) === state) endProcess(state);
+      persist();
+    }));
+    persist();
+    return;
+  }
   endProcess(state);
   persist();
 }
@@ -19083,6 +19500,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     const live = loadRuns().find((r) => r.id === id);
     if (!live || live !== run || !resumable(run.status)) {
       dropRunSecrets(run.id);
+      forgetRemoteSpawn(run.id);
       runSecretScopes.delete(run.id);
       runSecretExpiry.delete(run.id);
       // Only what THIS resolve claimed: the copies a stopped run's own settle
@@ -19111,6 +19529,7 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
       run.secretNames = secretNamesBefore;
       run.anthropicAccount = accountBefore;
       dropRunSecrets(run.id);
+      forgetRemoteSpawn(run.id);
       runSecretScopes.delete(run.id);
       runSecretExpiry.delete(run.id);
       // Only what THIS resolve claimed: `endRunSecrets` would take the paused
@@ -19183,14 +19602,14 @@ async function resumeRunOnce(id: string, automatic = false, fix: AcceptanceFixRo
     const continuation = !run.sessionId
       ? undefined
       : fix
-        ? `${fix.nudge}\n\nYour evidence folder is ${artifactsDir(run.id)}.`
+        ? `${fix.nudge}${evidenceNote(run, "\n\n")}`
       : failedOnChecks.length
-        ? `${acceptanceNudge(failedOnChecks)}\n\nThe owner resumed this run themselves. Your evidence folder is ${artifactsDir(run.id)}.`
+        ? `${acceptanceNudge(failedOnChecks)}\n\nThe owner resumed this run themselves.${evidenceNote(run)}`
       : missing && deliverable
-        ? `${completionNudge(deliverable, missing)}\n\nThe owner resumed this run themselves. Your evidence folder is ${artifactsDir(run.id)}.`
+        ? `${completionNudge(deliverable, missing)}\n\nThe owner resumed this run themselves.${evidenceNote(run)}`
         : automatic
-          ? `You were paused because every Anthropic account on this ClawBox had reached its usage limit. The limit has reset and you are resumed in the same session. Continue the task where the transcript leaves off; do not start over. Your evidence folder is ${artifactsDir(run.id)}.`
-          : `You were ${gaveUp ? "stopped short and have been resumed by the owner" : "paused by the owner and are now resumed"} in the same session. Continue the task where the transcript leaves off; do not start over. Your evidence folder is ${artifactsDir(run.id)}.`;
+          ? `You were paused because every Anthropic account on this ClawBox had reached its usage limit. The limit has reset and you are resumed in the same session. Continue the task where the transcript leaves off; do not start over.${evidenceNote(run)}`
+          : `You were ${gaveUp ? "stopped short and have been resumed by the owner" : "paused by the owner and are now resumed"} in the same session. Continue the task where the transcript leaves off; do not start over.${evidenceNote(run)}`;
     spawnOrSettle(run, run.sessionId, tools, { effort: run.effort, maxTurns: run.maxTurns }, continuation);
     return cloneRun(run);
   } finally {
@@ -20025,8 +20444,10 @@ function spawnOrSettle(
     // Nothing settles this run through finishRun either, so the tab a previous
     // attempt of the same record opened is closed here.
     cleanupRunResources(run, null);
-    // …and a run that never started has ended: its one-run copies go too.
-    endRunSecrets(run);
+    // …and a run that never started has ended: its one-run copies go too — but
+    // those of a new run placed on a coding machine, which the team starts again
+    // as another run: that one is handed them.
+    endRunSecrets(run, run.machine != null && resumeSessionId === null && !continuingRecord && !live.has(run.id));
     // …and neither does the aftermath run, which is where a run's copy of the
     // project is normally decided. A run that never started left nothing on
     // its branch, so this removes both — but not an acceptance fix round's:
