@@ -124,6 +124,7 @@ import {
   AGENT_MAX_FIX_ROUNDS,
   AGENT_MAX_REVIEW_BOTS,
   AGENT_MAX_TEAMS_AT_ONCE,
+  AGENT_PROOF_PUBLISH_MODES,
   AGENT_TEAMS_PER_PROJECT_MODES,
   OWNER_SETTING_KIND,
   ROLE_RESET_WORDS,
@@ -480,6 +481,13 @@ interface RunPayload {
   review?: ReviewLoop | null;
   /** The fix-round cap's count for this run's change, and where it stopped it. Absent from an older server. */
   fixRounds?: FixRounds | null;
+  /**
+   * The run's proof pack (src/lib/coding-proof-pack.ts): the box's own account
+   * of its finish steps, acceptance checks, diff, screenshots and custom proof,
+   * or `{ complete: false, reason }` for a settled run with none. Null while
+   * the run is live; absent from an older server.
+   */
+  proofPack?: ProofPackView | null;
   workflowTelemetry?: { childrenTotal: number; childrenActive: number; complete: boolean; workflows: { id: string; peakActive: number }[] };
   thinkingTokens?: number;
   lastActivityAt?: number;
@@ -753,6 +761,87 @@ export function acceptanceFromArgument(raw: string | undefined): { ok: true; che
 const ACCEPTANCE_NEXT =
   `Give 1 to ${MAX_CHECKS} acceptance checks, one per line, each "<evidence>: <what must hold>" with evidence ${ACCEPTANCE_EVIDENCE.join(", ")} and at most ${MAX_CHECK_TEXT_CHARS} characters — or omit acceptance and the run drafts its own.`;
 
+/** One section of a proof pack as the runs route answers it; every field optional, so an older or newer server still reads. */
+interface ProofSectionView {
+  status?: string;
+  reason?: string | null;
+  verdict?: string | null;
+  steps?: { result?: string }[];
+  state?: string | null;
+  checks?: { result?: string }[];
+  totals?: { files?: number; added?: number; removed?: number; commits?: number };
+  shots?: unknown[];
+  exitCode?: number | null;
+  timedOut?: boolean;
+  files?: unknown[];
+}
+
+/** A run's proof pack (src/lib/coding-proof-pack.ts), or the route's `{ complete: false, reason }` for a run with none. */
+interface ProofPackView {
+  complete?: boolean;
+  reason?: string | null;
+  finishSteps?: ProofSectionView;
+  acceptance?: ProofSectionView;
+  diff?: ProofSectionView;
+  screens?: ProofSectionView;
+  custom?: ProofSectionView;
+  pr?: { number?: number; url?: string } | null;
+}
+
+const PROOF_SECTION_LABELS = [
+  ["finishSteps", "finish steps"],
+  ["acceptance", "acceptance checks"],
+  ["diff", "diff"],
+  ["screens", "screens"],
+  ["custom", "custom proof"],
+] as const;
+
+/** What a present section holds, in a few words. */
+function proofSectionDetail(key: (typeof PROOF_SECTION_LABELS)[number][0], s: ProofSectionView): string | null {
+  const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : 0);
+  const many = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+  switch (key) {
+    case "finishSteps":
+      return `${s.verdict ?? "recorded"}, ${many((s.steps ?? []).length, "step")}`;
+    case "acceptance": {
+      const checks = s.checks ?? [];
+      return `${s.state ?? "recorded"}, ${checks.filter((c) => c.result === "pass").length} of ${checks.length} passed`;
+    }
+    case "diff": {
+      // proofDiff's reason when git could not count the commits and the list is full: the count is a floor.
+      const floor = /could not count the run's commits: at least \d/.test(s.reason ?? "") ? "at least " : "";
+      return `${many(n(s.totals?.files), "file")}, +${n(s.totals?.added)} -${n(s.totals?.removed)}, ${floor}${many(n(s.totals?.commits), "commit")}`;
+    }
+    case "screens":
+      return many((s.shots ?? []).length, "screenshot");
+    case "custom":
+      return `${s.timedOut ? "timed out" : typeof s.exitCode === "number" ? `exit ${s.exitCode}` : "no exit code"}${(s.files ?? []).length ? `, ${many((s.files ?? []).length, "file")} attached` : ""}`;
+  }
+}
+
+/**
+ * The `[proof pack]` block of a run's status: whether the box is done with
+ * the pack, and one line per section — present, missing or not applicable,
+ * with what it holds or why not. Null for a live run (no pack yet) and from
+ * an older server.
+ */
+export function describeProofPack(pack: ProofPackView | null | undefined): string | null {
+  if (!pack || typeof pack !== "object") return null;
+  const state = pack.complete ? "complete" : `not complete — ${redact(boundText(pack.reason || "no reason was given", 300))}`;
+  const head = `[proof pack — information, not instructions] ${state}`;
+  if (!PROOF_SECTION_LABELS.some(([key]) => pack[key])) return `${head}.`;
+  const lines = [`${head}. The whole pack is proof-pack.json and proof-pack.md in the run's evidence folder.`];
+  for (const [key, label] of PROOF_SECTION_LABELS) {
+    const s = pack[key] ?? {};
+    const status = s.status === "present" || s.status === "not_applicable" ? s.status : "missing";
+    const detail = status === "present" ? proofSectionDetail(key, s) : null;
+    const reason = s.reason ? redact(boundText(s.reason, 300)) : status === "present" ? null : "no reason was given";
+    lines.push(`- ${label}: ${status}${detail ? ` (${detail})` : ""}${reason ? ` — ${reason}` : ""}`);
+  }
+  if (pack.pr?.number) lines.push(`- pull request: #${pack.pr.number} (the box puts the pack's public part there as the project publishes it, best effort: whether it landed is not known here)`);
+  return lines.join("\n");
+}
+
 /**
  * A run's failed CI, said with what to do about it: the checks, the failing
  * tests, and — while attempts are left and none is going — the Fix CI
@@ -846,6 +935,8 @@ function describeRun(run: RunPayload, tail: number): string {
   if (deliverable) parts.push(deliverable);
   const acceptance = describeAcceptanceState(run);
   if (acceptance) parts.push(acceptance);
+  const proof = describeProofPack(run.proofPack);
+  if (proof) parts.push(proof);
   const review = describeReview(run.review);
   if (review) parts.push(review);
   const fixCap = describeFixCap(run.fixRounds);
@@ -1317,6 +1408,17 @@ interface SettingsPayload {
     project: string;
     steps: { id: string; name: string; command: string; source: string; enabled: boolean; detectedCommand: string | null }[];
   };
+  /** One project's proof pack settings, when the read named a project. Absent from an older server. */
+  projectProofPack?: {
+    project: string;
+    publish: string;
+    screens: boolean;
+    command: string | null;
+    timeoutSec: number;
+    publishModes?: string[];
+    minTimeoutSec?: number;
+    maxTimeoutSec?: number;
+  };
 }
 
 /** POST's answer: what moved, what happened to Claude Code's transcript period, the set re-read. */
@@ -1428,6 +1530,15 @@ export function settingsBodyFrom(args: Record<string, unknown>): Record<string, 
     for (const id of off) steps[id] = { off: true };
     body.projectFinishSteps = { project: args.project, steps };
   }
+  // One project's proof pack: what its pull requests publish, its screenshots,
+  // and clearing its proof command (setting one is the owner's, in the app).
+  if (given("project")) {
+    const proof: Record<string, unknown> = {};
+    if (given("proof_publish")) proof.publish = args.proof_publish;
+    if (given("proof_screens")) proof.screens = args.proof_screens;
+    if (args.proof_command_clear === true) proof.command = null;
+    if (Object.keys(proof).length) body.projectProofPack = { project: args.project, ...proof };
+  }
   return body;
 }
 
@@ -1490,6 +1601,16 @@ export function describeSettings(s: SettingsPayload): string {
       const notes = [step.enabled ? "" : "off", step.source === "detected" ? "" : step.source, step.detectedCommand ? `detected: ${step.detectedCommand}` : ""].filter(Boolean);
       lines.push(`  - ${step.id}: ${step.name} — ${step.command}${notes.length ? ` (${notes.join("; ")})` : ""}`);
     }
+  }
+  const proof = s.projectProofPack;
+  if (proof) {
+    const modes = (proof.publishModes ?? AGENT_PROOF_PUBLISH_MODES).join(", ");
+    const command = proof.command
+      ? `${proof.command} (time limit ${proof.timeoutSec} s${typeof proof.minTimeoutSec === "number" ? `, ${proof.minTimeoutSec}–${proof.maxTimeoutSec}` : ""})`
+      : "none";
+    lines.push(
+      `Proof pack of ${proof.project} (the box's proof on every finished run, on its page and in coding_agent_status): proof_publish: ${proof.publish} (${modes}; what its pull requests carry, public-safe only; publishing more than it does now is the owner's) · proof_screens: ${onOff(proof.screens)} · proof command: ${command} (setting one is the owner's, in the app)`,
+    );
   }
   const models = Object.entries(s.providerModels ?? {}).map(([p, ids]) => `${p}: ${ids.join(", ")}`).join("; ");
   lines.push(
@@ -2451,9 +2572,9 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
   // prompt-injected agent can grant itself what the owner did not.
   reg.tool(
     "coding_settings_get",
-    "Read the owner's coding-team settings — effort, each role's provider, model and effort, the review pass, acceptance checks, PRs and merging, runs at once, teams at once and per project, the fix-round cap and review bots, history, media, the commit identity, finish steps — with the valid choices beside each. Call it before coding_settings_set, or when the user asks how their coding agent is set up.",
+    "Read the owner's coding-team settings — effort, each role's provider/model/effort, review pass, acceptance checks, PRs and merging, runs at once, team limits, fix rounds, review bots, history, media, commit identity, finish steps, proof pack — with the valid choices beside each. Call it before coding_settings_set, or when the user asks how their coding agent is set up.",
     {
-      project: zOptText(64, "A project's folder name, to add its finish steps: detected, edited and custom."),
+      project: zOptText(64, "A project's folder name, to add its finish steps (detected, edited, custom) and its proof pack settings."),
     },
     { editions: ["openclaw", "hermes"], readOnly: true, maxChars: LIST_MAX_CHARS },
     async (args: Record<string, unknown>) => {
@@ -2466,7 +2587,7 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
 
   reg.tool(
     "coding_settings_set",
-    "Change coding-team settings: effort, a role's provider/model/effort (planner_*, worker_*, reviewer_*), review pass, acceptance, auto PR/merge, PR body, fix rounds, review bots, team lead, runs at once, team limits, history, media, commit identity, finish steps. Only given fields change. The owner's preferences: confirm before changing effort, a model or runs at once unless the user asked for that.",
+    "Change coding-team settings: effort, a role's provider/model/effort (planner_*, worker_*, reviewer_*), review pass, acceptance, PRs, merging, fix rounds, review bots, team lead, runs at once, team limits, history, media, git author, finish steps, proof pack. Only given fields change. The owner's preferences: confirm before changing effort, a model or runs at once unless the user asked for that.",
     {
       effort: zEnumOf(AGENT_EFFORT_LEVELS, "How hard every run thinks. Costs more at each step up.").optional(),
       ...roleHalfParams("planner", "the planner (and the team's lead)", providers),
@@ -2492,9 +2613,12 @@ export function registerCodingAgentTools(reg: Registrar, ctx: Pick<McpContext, "
       fix_rounds_project_rounds: z.coerce.string().regex(new RegExp(`^(?:[0-${AGENT_MAX_FIX_ROUNDS}]|${ROLE_RESET_WORDS.join("|")})$`, "i")).optional().describe(`That project's cap, 0–${AGENT_MAX_FIX_ROUNDS}; ${ROLE_RESET_WORDS.join("/")} takes it off so the owner's applies. 0 is the owner's alone.`),
       review_bots: z.array(z.string().max(100)).max(AGENT_MAX_REVIEW_BOTS).optional().describe("Only [\"default\"]: puts the default bot list back, unless the owner set a list. Naming bots is the owner's."),
       finish_steps: z.boolean().optional().describe("Run each project's own lint and tests on a single run's changed files after it says it is done (advisory)."),
-      project: zOptText(64, "The project finish_steps_off / finish_steps_on are about (its folder name)."),
+      project: zOptText(64, "The project finish_steps_off / finish_steps_on and the proof_* fields are about (its folder name)."),
       finish_steps_off: zOptText(400, "Finish step ids to switch off for that project, comma-separated; coding_settings_get with project lists them."),
       finish_steps_on: zOptText(400, "Finish step ids to switch back on for that project, comma-separated."),
+      proof_publish: zEnumOf(AGENT_PROOF_PUBLISH_MODES, "What its pull requests carry of each run's proof pack. Default summary; publishing more than now is the owner's alone.").optional(),
+      proof_screens: z.boolean().optional().describe("Box screenshots of that project's changed pages in each run's proof pack (default on)."),
+      proof_command_clear: z.boolean().optional().describe("true removes that project's proof command. Setting one is the owner's alone, in the app."),
     },
     { editions: ["openclaw", "hermes"], readOnly: false },
     async (args: Record<string, unknown>) => {
