@@ -16,7 +16,7 @@
  * (coding-decision-state.ts) and its case here.
  */
 import type { DecisionEntry } from "@/lib/coding-decision-state";
-import { holdsResumableSession } from "@/lib/coding-agent-status";
+import { holdsResumableSession, type CodingRunStatus as DecisionRunStatus } from "@/lib/coding-agent-status";
 
 export interface DecisionEffectResult {
   ok: boolean;
@@ -56,6 +56,16 @@ export function overtakenReply(runId: string): DecisionEffectResult {
   return { ok: true, detail: `Not sent: run ${runId} was told something else after this answer was given, which closed its question.` };
 }
 
+/** An ended run whose session takes a follow-up turn (`tellRun`'s second way to carry words to a run). */
+function takesFollowUpTurn(run: { status: DecisionRunStatus; resumable: boolean; sessionId: string | null }): boolean {
+  return (run.resumable || run.status === "completed") && !!run.sessionId && run.status !== "running";
+}
+
+/** Whether `tellRun` can still carry words to the run: it holds its session, or an ended one takes a follow-up turn. */
+export function runCanBeTold(run: { status: DecisionRunStatus; resumable: boolean; sessionId: string | null }): boolean {
+  return holdsResumableSession(run.status) || takesFollowUpTurn(run);
+}
+
 export async function tellRun(runId: string, message: string, byAssistant = false, revision: number | null = null): Promise<DecisionEffectResult> {
   const lib = await import("@/lib/coding-agent");
   const run = lib.getRun(runId);
@@ -92,7 +102,7 @@ export async function tellRun(runId: string, message: string, byAssistant = fals
   }
   // A completed run is not `resumable`, yet its session takes a follow-up turn
   // (startOrQueueRun with resumeRunId continues it), as a resumable one's does.
-  if ((run.resumable || run.status === "completed") && run.sessionId && run.status !== "running") {
+  if (takesFollowUpTurn(run)) {
     if (tellOnly) return failed(`Run ${runId} has ended; only the owner can carry it on with a follow-up turn.`);
     const held = await stopHold();
     if (held) return failed(held);

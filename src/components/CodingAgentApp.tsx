@@ -708,6 +708,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   const [decisions, setDecisions] = useState<DecisionEntry[]>([]);
   /** How the last read of the inbox went: "none waiting" is said only after one that worked. */
   const [decisionsRead, setDecisionsRead] = useState<"pending" | "ok" | "failed">("pending");
+  // Whether the signed-in user may answer, as the decisions route says (see readDecisions).
+  const [canAnswerDecisions, setCanAnswerDecisions] = useState(true);
   /** The entry the desktop's card handed off, marked on the inbox face. */
   const [focusDecisionId, setFocusDecisionId] = useState<string | null>(null);
   /**
@@ -777,10 +779,11 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
     const stale = () => seq < decisionReads.current.applied;
     return fetch(`${DECISIONS_ROUTE}?status=all`, { cache: "no-store" }).then(async (r) => {
       if (!r.ok) { if (!stale()) setDecisionsRead("failed"); return; }
-      const data = await r.json().catch(() => null) as { decisions?: unknown } | null;
+      const data = await r.json().catch(() => null) as { decisions?: unknown; canAnswer?: unknown } | null;
       if (!Array.isArray(data?.decisions)) { if (!stale()) setDecisionsRead("failed"); return; }
       if (stale()) return;
       decisionReads.current.applied = seq;
+      if (!stale()) setCanAnswerDecisions(data.canAnswer !== false);
       const next = readDecisionList(data.decisions);
       setDecisions((prev) => (samePlainData(prev, next) ? prev : next));
       setDecisionsRead("ok");
@@ -2595,6 +2598,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
           <CodingDecisionInbox
             decisions={decisions}
             readState={decisionsRead}
+            canAnswer={canAnswerDecisions}
             onRetry={() => { void readDecisions(); }}
             focusId={focusDecisionId}
             onAnswered={(entry) => setDecisions((prev) => prev.map((d) => (d.id === entry.id ? entry : d)))}

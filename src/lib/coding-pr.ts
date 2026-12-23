@@ -382,12 +382,12 @@ export async function openProjectPullRequest(directory: string): Promise<Project
   return { ok: true, number: opened.number, url: opened.url, branch, base, existing: false };
 }
 
-/** Read a PR's current state. */
-export async function readPullRequest(dir: string, number: number): Promise<PrSnapshot | { error: string }> {
+/** Read a PR's current state. `repo` (HOST/OWNER/REPO): read there, whatever repository `dir` selects, and also when `dir` is gone. */
+export async function readPullRequest(dir: string, number: number, repo?: string): Promise<PrSnapshot | { error: string }> {
   const viewed = await run(
     "gh",
-    ["pr", "view", String(number), "--json", "state,mergeable,statusCheckRollup,isDraft,labels,baseRefName"],
-    path.resolve(dir),
+    ["pr", "view", String(number), ...(repo ? ["-R", repo] : []), "--json", "state,mergeable,statusCheckRollup,isDraft,labels,baseRefName"],
+    repo ? os.homedir() : path.resolve(dir),
   );
   if (!ok(viewed)) {
     return { error: failureDetail(viewed, `Reading pull request #${number}`, "Try again.") };
