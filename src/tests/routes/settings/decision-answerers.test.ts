@@ -129,6 +129,21 @@ describe("who may read and change the list", () => {
     expect((await read(as.alice)).canAnswer).toBe(false);
   });
 
+  it("a registry that cannot be read is a failed read, not a box without users", async () => {
+    const whole = fs.readFileSync(data("config.json"), "utf8");
+    fs.writeFileSync(data("config.json"), "{ not json");
+    try {
+      const res = await readList(as.owner);
+      expect(res.status).toBe(500);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(await res.json()).toEqual({ error: expect.any(String), code: "store_read_failed" });
+    } finally {
+      fs.writeFileSync(data("config.json"), whole);
+    }
+    configure({ clawbox_users: undefined });
+    expect(await (await readList(as.owner)).json()).toEqual({ users: [] });
+  });
+
   it("lists nobody on an organisation box, whose users have no Coding Agent", async () => {
     configure({ org_mode: true });
     expect(await (await readList(as.owner)).json()).toEqual({ users: [] });

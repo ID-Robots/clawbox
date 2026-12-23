@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 
 import { recordAudit } from "@/lib/audit-log";
-import { listUsers, setMayAnswerDecisions } from "@/lib/clawbox-users";
+import { listUsersStrict, setMayAnswerDecisions } from "@/lib/clawbox-users";
 import { readFailureKind } from "@/lib/config-store";
 import { readOrgMode } from "@/lib/org-mode-server";
 import { personSession } from "@/lib/owner-session";
@@ -20,7 +20,8 @@ import type { ClawboxUserRecord } from "@/lib/session-identity";
  * MCP bearer or a coding run's token: nobody lets themselves in.
  *
  * GET → `{ users: [{ username, createdAt, allowed }] }`. Empty on an organisation box,
- * where nobody but the owner has the Coding Agent (src/lib/org-mode.ts).
+ * where nobody but the owner has the Coding Agent (src/lib/org-mode.ts); 500 when
+ * the registry could not be read, never an empty list for it.
  * POST `{ username, createdAt, allowed: true|false }` answers the same body;
  * `createdAt` as the list gave it: an account made since under that name is 404.
  */
@@ -38,7 +39,12 @@ const body = (users: ClawboxUserRecord[]) => ({
 export async function GET(req: Request) {
   const who = await personSession(req);
   if (!who?.isOwner) return refuse(403, "owner_only", "Only the box owner can see who may answer decisions.");
-  return NextResponse.json(body((await readOrgMode()) ? [] : await listUsers()), { headers: NO_STORE });
+  if (await readOrgMode()) return NextResponse.json(body([]), { headers: NO_STORE });
+  try {
+    return NextResponse.json(body(await listUsersStrict()), { headers: NO_STORE });
+  } catch {
+    return refuse(500, "store_read_failed", "The box's users could not be read. Try again in a moment.");
+  }
 }
 
 export async function POST(req: Request) {

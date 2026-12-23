@@ -227,6 +227,13 @@ export async function listUsers(): Promise<ClawboxUserRecord[]> {
   return parseUserRegistry(await get(USERS_CONFIG_KEY), getSystemUsername());
 }
 
+/** {@link listUsers} for a caller that must not take an unreadable store for "no other users": throws instead. */
+export async function listUsersStrict(): Promise<ClawboxUserRecord[]> {
+  const { value, known } = await getKnown(USERS_CONFIG_KEY);
+  if (!known) throw new Error("the user registry could not be read");
+  return parseUserRegistry(value, getSystemUsername());
+}
+
 export async function findUser(username: string): Promise<ClawboxUserRecord | null> {
   return (await listUsers()).find((u) => u.username === username) ?? null;
 }
@@ -281,9 +288,7 @@ export async function mayAnswerDecisions(username: string): Promise<boolean> {
 export async function setMayAnswerDecisions(username: string, createdAt: string, allowed: boolean): Promise<ClawboxUserRecord[] | null> {
   return withUsersLock(async () => {
     // Unreadable is not "no users": written over, it would erase them.
-    const { value, known } = await getKnown(USERS_CONFIG_KEY);
-    if (!known) throw new Error("the user registry could not be read");
-    const users = parseUserRegistry(value, getSystemUsername());
+    const users = await listUsersStrict();
     if (!users.some((u) => u.username === username && u.createdAt === createdAt)) return null;
     const next = users.map((u): ClawboxUserRecord => (u.username === username
       ? { username: u.username, createdAt: u.createdAt, sv: u.sv, ...(allowed ? { answersDecisions: true } : {}) }
