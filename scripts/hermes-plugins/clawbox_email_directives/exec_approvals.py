@@ -136,9 +136,9 @@ def _text(value, limit: int = MAX_TEXT) -> str:
 
 
 def _complete(data: dict) -> bool:
-    """The whole command fits the view, so the owner sees what an approval runs."""
-    command = data.get("command")
-    return isinstance(command, str) and len(command) <= MAX_COMMAND
+    """The whole command and Hermes' reason fit the view, so the owner sees what an approval runs, and why it was asked."""
+    command, reason = data.get("command"), data.get("description")
+    return isinstance(command, str) and len(command) <= MAX_COMMAND and (not isinstance(reason, str) or len(reason) <= MAX_TEXT)
 
 
 def _session_platform() -> str:

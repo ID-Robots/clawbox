@@ -190,7 +190,7 @@ describe("answerHermesExecApproval", () => {
   });
 
   it("a command, or its reason, too long only once its hidden characters are spelled out may be rejected, never approved", async () => {
-    for (const long of [{ command: `echo ${"\u200b".repeat(1_500)}` }, { description: "\u200b".repeat(3_000) }]) {
+    for (const long of [{ command: `echo ${"\u200b".repeat(1_500)}` }, { description: "\u200b".repeat(3_000) }, { description: "y".repeat(4_001) }]) {
       reportHermesExecApprovals({ origin: GATEWAY, rows: [row(long)] });
       const [listed] = await listHermesExecApprovals();
       expect(listed.approvable).toBe(false);
@@ -435,6 +435,20 @@ d("exec_approvals.py (the Hermes plugin)", () => {
     // Longer than the view shows: cut, and said so.
     expect(rows[2]).toMatchObject({ complete: false });
     expect(rows[2].command).toHaveLength(8_000);
+  });
+
+  it("a reason longer than it reports makes the row incomplete, and its approve is never carried out", () => {
+    const out = plugin<{ rows: Array<Record<string, unknown>>; results: Array<Record<string, unknown>>; calls: unknown }>(
+      [
+        "gate._gateway_queues[KEY][0]['description'] = 'y' * 4001",
+        "rows = x.snapshot(2000.0)",
+        "results = x.resolve([{'id': 'r1', 'choice': 'once', 'attempt': 'a1'}, {'id': 'r1', 'choice': 'deny', 'attempt': 'a2'}])",
+        "print(json.dumps({'rows': rows, 'results': results, 'calls': calls}))",
+      ].join("\n"),
+    );
+    expect(out.rows[0]).toMatchObject({ id: "r1", complete: false });
+    expect(out.results.map((r) => r.resolved)).toEqual([false, true]);
+    expect(out.calls).toEqual([["agent:main:telegram:dm:42", "deny", "r1"]]);
   });
 
   it("carries out only `once` and `deny`, with Hermes' resolve keyed on the exact request", () => {

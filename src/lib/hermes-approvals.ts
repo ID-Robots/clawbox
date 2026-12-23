@@ -202,14 +202,15 @@ function parseRow(value: unknown): ReportedRow | null {
   const command = full.slice(0, MAX_COMMAND);
   if (!REQUEST_ID_RE.test(id) || createdAt === null || !command.trim()) return null;
   const platform = text(row.platform, 40).toLowerCase();
-  const description = text(row.description).trim();
+  const reason = typeof row.description === "string" ? row.description : "";
+  const description = text(reason).trim();
   return {
     id,
     platform: PLATFORM_RE.test(platform) ? platform : "",
     profile: text(row.profile, 64).trim(),
     command,
     // Measured as the view draws it: hidden characters are spelled out there, and take more room.
-    complete: row.complete !== false && full.length <= MAX_COMMAND
+    complete: row.complete !== false && full.length <= MAX_COMMAND && reason.length <= MAX_TEXT
       && shownWhole(full, MAX_APPROVAL_ACTION_CHARS)
       && shownWhole(`Reason: ${description}\n\n${full}`, MAX_APPROVAL_DETAIL_CHARS),
     description,
@@ -310,7 +311,7 @@ function agentLabel(row: ReportedRow): string {
 }
 
 /** Said in the row of a command cut to fit (see `MAX_COMMAND`). */
-const INCOMPLETE_NOTE = "This command is too long to show here in full: approve it in the chat that asked, or reject it here.";
+const INCOMPLETE_NOTE = "This command, or its reason, is too long to show here in full: approve it in the chat that asked, or reject it here.";
 
 /**
  * `action` is the command exactly as it will run, line breaks and all — the
