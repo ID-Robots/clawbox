@@ -161,5 +161,6 @@ export function currentIcon(look: Look) {
 
 /** The shell's glyphs stay the ones it has: the same Material Symbols, in the look's ink. */
 export function currentGlyph(name: string, size: number): ReactNode | null {
-  return deskGlyph("keycap", name, size) ? <span className="material-symbols-rounded" style={{ fontSize: size }}>{name}</span> : null;
+  // "open" is the shell's own name for a play sign: the font has no such glyph and would write the word.
+  return deskGlyph("keycap", name, size) ? <span className="material-symbols-rounded" style={{ fontSize: size }}>{name === "open" ? "play_arrow" : name}</span> : null;
 }
