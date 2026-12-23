@@ -335,7 +335,7 @@ const table: Record<string, string> = {
   "browser.runningNoDebugging": "Igång utan fjärrfelsökning",
   "browser.screens.ended": "Skärmen ”{label}” har avslutats. Huvudskärmen visas.",
   "browser.screens.label": "Skärm",
-  "browser.screens.live": "live",
+  "browser.screens.live": "aktiv",
   "browser.screens.main": "Huvudskärm",
   "browser.screens.until": "till {time}",
   "browser.settings.autoOpenHint": "Avstängt visar appen skärmen och väntar på att du trycker på Öppna.",

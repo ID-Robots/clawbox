@@ -335,7 +335,7 @@ const table: Record<string, string> = {
   "browser.runningNoDebugging": "Läuft ohne Remote-Debugging",
   "browser.screens.ended": "Der Bildschirm „{label}“ wurde beendet. Der Hauptbildschirm wird angezeigt.",
   "browser.screens.label": "Bildschirm",
-  "browser.screens.live": "live",
+  "browser.screens.live": "aktiv",
   "browser.screens.main": "Hauptbildschirm",
   "browser.screens.until": "bis {time}",
   "browser.settings.autoOpenHint": "Aus bedeutet: Die App zeigt den Bildschirm und wartet, bis Sie auf Öffnen drücken.",

@@ -2043,7 +2043,7 @@ export const de: Record<string, string> = {
   "browser.moveBrowsing": "Hierher holen",
   "browser.screens.label": "Bildschirm",
   "browser.screens.main": "Hauptbildschirm",
-  "browser.screens.live": "live",
+  "browser.screens.live": "aktiv",
   "browser.screens.until": "bis {time}",
   "browser.screens.ended": "Der Bildschirm „{label}“ wurde beendet. Der Hauptbildschirm wird angezeigt.",
   "browser.tabs.label": "Offene Tabs",

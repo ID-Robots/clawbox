@@ -335,7 +335,7 @@ const table: Record<string, string> = {
   "browser.runningNoDebugging": "Actief zonder externe foutopsporing",
   "browser.screens.ended": "Het scherm “{label}” is beëindigd. Het hoofdscherm wordt getoond.",
   "browser.screens.label": "Scherm",
-  "browser.screens.live": "live",
+  "browser.screens.live": "actief",
   "browser.screens.main": "Hoofdscherm",
   "browser.screens.until": "tot {time}",
   "browser.settings.autoOpenHint": "Uit betekent dat de app het scherm toont en wacht tot je op Openen drukt.",
