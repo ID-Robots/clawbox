@@ -345,6 +345,14 @@ describe("the inbox's approval rows", () => {
     expect(screen.queryByTestId("coding-decision-none")).toBeNull();
   });
 
+  it("draws a detail unfolded when an approve covers what it says", () => {
+    const pay = approval({ id: "plugin-pay", kind: "plugin", action: "Pay an invoice", detail: "Pay an invoice\nScope: 1250.00 EUR Acme Ltd", detailOpen: true });
+    render(<CodingDecisionInbox decisions={[]} approvals={readApprovalList([pay])} approvalsFailed={[]} />);
+    const detail = screen.getByTestId("approval-detail");
+    expect(detail.hasAttribute("open")).toBe(true);
+    expect(detail).toHaveTextContent("Scope: 1250.00 EUR Acme Ltd");
+  });
+
   it("shows an OpenClaw plugin's or system agent's request as the request it is, never as a command; OpenClaw and Hermes execs keep the command label", () => {
     const plugin = approval({ id: "plugin-1", kind: "plugin", action: "Post to the team channel: Send the weekly summary", createdAt: NOW - 10_000 });
     const system = approval({ id: "system-1", kind: "system-agent", action: "Restart the gateway: apply the new model", createdAt: NOW - 20_000 });

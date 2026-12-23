@@ -536,7 +536,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
               <div data-testid="approval-action" className="mt-1 whitespace-pre-wrap break-words text-sm font-semibold text-[var(--text-primary)]">{row.action}</div>
             )}
             {row.detail && (
-              <details data-testid="approval-detail" className="mt-2 text-xs">
+              <details data-testid="approval-detail" open={row.detailOpen === true} className="mt-2 text-xs">
                 <summary className="cursor-pointer select-none text-[var(--text-muted)] hover:text-[var(--text-secondary)]">{t("codingAgent.approvals.detail")}</summary>
                 <div className={`${INSET_SURFACE} mt-1 px-3 py-2 whitespace-pre-wrap break-words text-[var(--text-secondary)]`}>{row.detail}</div>
               </details>

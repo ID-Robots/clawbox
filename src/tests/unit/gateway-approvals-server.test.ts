@@ -386,3 +386,69 @@ describe("answerOpenclawExecApproval", () => {
     expect(connects).toEqual([]);
   });
 });
+
+describe("what an approve covers besides the title and description: scope and plugin detail", () => {
+  /** A plugin request as the pinned core keeps it: the same scope and detail on the request and on the record. */
+  function scoped(id: string, facts: Record<string, unknown>): FakeApproval {
+    const base = pluginApproval(id);
+    return { ...base, request: { ...base.request, ...facts }, presentation: { ...base.presentation, ...facts } };
+  }
+  const PAYMENT = { kind: "payment", amount: "1250.00", currency: "EUR", target: "Acme Ltd" };
+
+  it.each([
+    ["payment", { scope: PAYMENT }, ["Scope: 1250.00 EUR Acme Ltd"]],
+    [
+      "message-send",
+      { scope: { kind: "message-send", target: "email", recipientCount: 7, recipients: ["ivan@example.com", "maria@example.com"], audience: "external" } },
+      ["Scope: email · 7 recipient(s) · external · ivan@example.com, maria@example.com, +5 more"],
+    ],
+    ["external-post", { scope: { kind: "external-post", target: "Company page", visibility: "public" } }, ["Scope: Company page · public"]],
+    [
+      "standing-grant",
+      { scope: { kind: "standing-grant", automation: "Nightly report", command: "make report", expiresInDays: 30 } },
+      ["Scope: Nightly report · make report · for 30 day(s)"],
+    ],
+    ["plugin detail", { detail: "Invoice 42\nto a new account" }, ["Details: Invoice 42\nto a new account"]],
+  ])("shows a request's %s on its row, unfolded, and approves what was shown", async (_name, facts, shown) => {
+    approvals = [scoped("plugin-s", facts)];
+    const { parseApprovalRow } = await import("@/lib/coding-decision-state");
+    const row = parseApprovalRow((await lib.listOpenclawExecApprovals())[0])!;
+    for (const line of shown) expect(row.detail).toContain(line);
+    expect(row).toMatchObject({ detailOpen: true });
+    expect(row).not.toHaveProperty("approvable");
+    expect(await lib.answerOpenclawExecApproval("plugin-s", "approve")).toEqual({ ok: true, already: false });
+    expect(approvals[0]).toMatchObject({ status: "allowed", decision: "allow-once" });
+  });
+
+  it("shows an exec request's scope too", async () => {
+    const base = execApproval("exec-s");
+    approvals = [{ ...base, request: { ...base.request, scope: PAYMENT }, presentation: { ...base.presentation, scope: PAYMENT } }];
+    expect((await lib.listOpenclawExecApprovals())[0]).toMatchObject({ detailOpen: true, detail: expect.stringContaining("Scope: 1250.00 EUR Acme Ltd") });
+  });
+
+  it.each([
+    ["a payment the row carried nothing of", { scope: PAYMENT }, {}],
+    ["another amount than the row showed", { scope: PAYMENT }, { scope: { ...PAYMENT, amount: "12.50" } }],
+    ["recipients the row did not name", { scope: { kind: "message-send", target: "email", recipientCount: 1, recipients: ["ivan@example.com"] } }, { scope: { kind: "message-send", target: "email", recipientCount: 1 } }],
+    ["a plugin detail the row carried nothing of", { detail: "Invoice 42" }, {}],
+    ["a detail too long to show whole", { detail: "d".repeat(16_300) }, { detail: "d".repeat(16_300) }],
+    ["a scope this build cannot word", { scope: { kind: "file-share", target: "everyone" } }, { scope: { kind: "file-share", target: "everyone" } }],
+  ])("refuses to approve %s, unresolved; Reject still works", async (_name, native, listed) => {
+    const base = pluginApproval("plugin-s");
+    approvals = [{ ...base, request: { ...base.request, ...listed }, presentation: { ...base.presentation, ...native } }];
+    expect(await lib.answerOpenclawExecApproval("plugin-s", "approve")).toMatchObject({ ok: false, status: 409, code: "details_not_shown" });
+    expect(seen.map((s) => s.method)).not.toContain("approval.resolve");
+    expect(approvals[0].status).toBe("pending");
+    expect(await lib.answerOpenclawExecApproval("plugin-s", "reject")).toEqual({ ok: true, already: false });
+    expect(approvals[0]).toMatchObject({ status: "denied", decision: "deny" });
+  });
+
+  it("offers only Reject for a row whose detail or scope it cannot show, and says so first", async () => {
+    approvals = [scoped("plugin-long", { detail: "d".repeat(16_300) }), scoped("plugin-odd", { scope: { kind: "file-share", target: "everyone" } })];
+    const rows = Object.fromEntries((await lib.listOpenclawExecApprovals()).map((row) => [row.id, row]));
+    expect(rows["plugin-long"].approvable).toBe(false);
+    expect(rows["plugin-long"].detail!.split("\n")[0]).toContain("too long to show here in full");
+    expect(rows["plugin-odd"].approvable).toBe(false);
+    expect(rows["plugin-odd"].detail!.split("\n")[0]).toContain("cannot be shown here");
+  });
+});

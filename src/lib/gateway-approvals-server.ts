@@ -30,8 +30,8 @@
 // No auth here: the route that calls these admits the owner's session only.
 
 import crypto from "crypto";
-import { APPROVAL_ID_RE, MAX_APPROVAL_ACTION_CHARS, shownWhole, type ApprovalAnswer, type ApprovalChoice, type ApprovalRow } from "@/lib/coding-decision-state";
-import { readApproval, type ApprovalDecision, type ApprovalKind } from "@/lib/gateway-approvals";
+import { APPROVAL_ID_RE, MAX_APPROVAL_ACTION_CHARS, MAX_APPROVAL_DETAIL_CHARS, shownWhole, type ApprovalAnswer, type ApprovalChoice, type ApprovalRow } from "@/lib/coding-decision-state";
+import { readApproval, scopeFacts, type ApprovalDecision, type ApprovalKind } from "@/lib/gateway-approvals";
 import { getActiveHarness } from "@/lib/harness";
 import {
   GatewayRpcError,
@@ -111,13 +111,29 @@ function approvalIdOf(rowId: string): string | null {
 }
 
 /**
+ * What an approve covers besides the command or the description: the request's
+ * scope (a payment's amount, a message's recipients, …) and a plugin's extra
+ * detail, as the native card shows them. The pinned core keeps both on the
+ * request the list hands over (`plugin.approval.request`, `exec.approval.request`)
+ * and builds `approval.get`'s presentation from that same request, so the row
+ * and the record read alike. Null: a scope this build cannot word.
+ */
+function coveredFacts(kind: ApprovalKind, from: Record<string, unknown>): string[] | null {
+  const scope = asRecord(from.scope);
+  const facts = scopeFacts(scope).filter(Boolean);
+  if (scope && facts.length === 0) return null;
+  const detail = kind === "plugin" ? text(from.detail) : "";
+  return [...facts.map((fact) => `Scope: ${fact}`), ...(detail ? [`Details: ${detail}`] : [])];
+}
+
+/**
  * One pending entry as a row, or null for one with no usable id or time — the
  * entries the CLI's own reader skips.
  *
  * `action` is what the CLI's table summarises — the command for an exec
  * request, the title and description otherwise — kept exactly as it will run,
  * line breaks and all: the view shows it whole. `detail` is the command again
- * with the facts the request carries.
+ * with the facts the request carries, those an approve covers first.
  */
 function rowOf(kind: ApprovalKind, raw: unknown): ApprovalRow | null {
   const entry = asRecord(raw);
@@ -145,6 +161,8 @@ function rowOf(kind: ApprovalKind, raw: unknown): ApprovalRow | null {
     if (headline) lines.push(headline);
     if (command) lines.push(`Command: ${bounded(command, 4_000)}`);
   }
+  const covered = coveredFacts(kind, request);
+  lines.push(...(covered ?? []));
   const facts: Array<[string, unknown]> = [
     ["Folder", request.cwd ?? plan?.cwd],
     ["Host", request.host],
@@ -157,8 +175,10 @@ function rowOf(kind: ApprovalKind, raw: unknown): ApprovalRow | null {
 
   const what = kind === "exec" ? command || headline : headline || (command ? `Command: ${command}` : "");
   // Longer than the view shows: it may only be rejected here (see `TOO_LONG_NOTE`).
-  const whole = shownWhole(what, MAX_APPROVAL_ACTION_CHARS);
+  const whole = shownWhole(what, MAX_APPROVAL_ACTION_CHARS)
+    && (!covered?.length || shownWhole(lines.join("\n"), MAX_APPROVAL_DETAIL_CHARS));
   if (!whole) lines.unshift(TOO_LONG_NOTE);
+  if (!covered) lines.unshift(NOT_SHOWN_NOTE);
   return {
     source: "openclaw-exec",
     id: rowIdOf(id),
@@ -169,7 +189,9 @@ function rowOf(kind: ApprovalKind, raw: unknown): ApprovalRow | null {
     expiresAt: finite(entry.expiresAtMs),
     // Only an exec runs a command; the view shows the others as the request they are.
     kind,
-    ...(whole ? {} : { approvable: false as const }),
+    // Drawn unfolded: an approve covers them, so they are not left behind a click.
+    ...(covered?.length === 0 ? {} : { detailOpen: true as const }),
+    ...(whole && covered ? {} : { approvable: false as const }),
   };
 }
 
@@ -179,6 +201,9 @@ function rowOf(kind: ApprovalKind, raw: unknown): ApprovalRow | null {
  * did not see. The chat card and Terminal show it whole.
  */
 const TOO_LONG_NOTE = "This request is too long to show here in full: approve it in the chat or in Terminal, or reject it here.";
+
+/** Said in the row of a request whose scope this view cannot show, and when one is approved anyway. */
+const NOT_SHOWN_NOTE = "This request has details that cannot be shown here: answer it in the chat or in Terminal, or reject it here.";
 
 async function readPending(): Promise<ApprovalRow[]> {
   if ((await getActiveHarness()) !== "openclaw") return [];
@@ -205,6 +230,17 @@ async function pendingIdOf(rowId: string): Promise<string | null> {
     }
   }
   return null;
+}
+
+/** Whether the pending entry's row shows exactly these facts, none of them cut. Throws when the gateway cannot be asked. */
+async function rowShows(kind: ApprovalKind, id: string, native: string[]): Promise<boolean> {
+  const method = LIST_METHODS.find(([k]) => k === kind)![1];
+  const list = await gatewayWsCallPayload(method, {}, { timeoutMs: LIST_TIMEOUT_MS });
+  if (!Array.isArray(list)) throw new Error(`${method} did not answer with a list`);
+  const entry = asRecord(list.find((e) => asRecord(e)?.id === id));
+  const row = rowOf(kind, entry);
+  return row !== null && row.approvable !== false
+    && coveredFacts(kind, asRecord(entry?.request) ?? {})?.join("\n") === native.join("\n");
 }
 
 /** The read in flight, shared by every caller that asks while it runs. */
@@ -301,6 +337,16 @@ export async function answerOpenclawExecApproval(rowId: string, choice: Approval
   const shown = card.kind === "exec" ? card.detail : card.headline && card.detail ? `${card.headline}: ${card.detail}` : card.headline || card.detail;
   if (decision !== "deny" && !shownWhole(shown, MAX_APPROVAL_ACTION_CHARS)) {
     return refused(409, "too_long_to_show", TOO_LONG_NOTE);
+  }
+  // The record's scope and extra detail, which the native card shows: approved
+  // from here only when the row showed the same, whole.
+  const native = coveredFacts(card.kind, asRecord(record?.presentation) ?? {});
+  if (decision !== "deny" && native?.length !== 0) {
+    try {
+      if (!native || !(await rowShows(card.kind, id, native))) return refused(409, "details_not_shown", NOT_SHOWN_NOTE);
+    } catch (err) {
+      return gatewayRefusal(err, false);
+    }
   }
 
   let result: Record<string, unknown>;

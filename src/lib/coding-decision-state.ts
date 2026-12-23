@@ -372,6 +372,8 @@ export interface ApprovalRow {
    * Hermes row is always a command).
    */
   kind?: ApprovalRequestKind;
+  /** The detail holds facts an approve covers (a payment's amount, a message's recipients): the view draws it unfolded. */
+  detailOpen?: true;
   /**
    * False when the owner cannot be shown all of what Approve would allow — a
    * mailbox draft that could not be read just now, a command or text longer
@@ -441,6 +443,7 @@ export function parseApprovalRow(raw: unknown): ApprovalRow | null {
     createdAt,
     expiresAt: num(r.expiresAt),
     ...(isOneOf(APPROVAL_REQUEST_KINDS, r.kind) ? { kind: r.kind } : {}),
+    ...(r.detailOpen === true ? { detailOpen: true as const } : {}),
     ...(r.approvable === false || cut ? { approvable: false as const } : {}),
   };
 }
