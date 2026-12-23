@@ -490,6 +490,12 @@ async function deleteAgentThroughGateway(agentId: string): Promise<boolean | "re
   }
 }
 
+/** One edit of the roster, as the config's own. */
+async function writeToRoster(write: RoleRosterWrite): Promise<void> {
+  const { runOpenclawConfigSetBatch } = await import("@/lib/openclaw-config");
+  await runOpenclawConfigSetBatch([[write.path, JSON.stringify(write.value), "--json"]]);
+}
+
 /**
  * Put a role's agent that was just taken out of the roster back as `config`, the
  * one read before that, has it: through the gateway, which refuses a plain write
@@ -498,7 +504,7 @@ async function deleteAgentThroughGateway(agentId: string): Promise<boolean | "re
  */
 async function putBackInRoster(config: unknown, agentId: string, workspace: string): Promise<void> {
   try {
-    const { readConfigStrict, runOpenclawConfigSetBatch } = await import("@/lib/openclaw-config");
+    const { readConfigStrict } = await import("@/lib/openclaw-config");
     const agents = (config as { agents: { list?: unknown; entries?: Json } }).agents;
     const isIts = (item: unknown) => isRecord(item) && String(item.id ?? "").toLowerCase() === agentId;
     const listed = Array.isArray(agents.list) ? agents.list.find(isIts) : undefined;
@@ -513,7 +519,7 @@ async function putBackInRoster(config: unknown, agentId: string, workspace: stri
     const now: unknown = await readConfigStrict();
     const list = isRecord(now) && isRecord(now.agents) && Array.isArray(now.agents.list) ? now.agents.list : [];
     const write = listed ? { path: "agents.list", value: [...list.filter((item) => !isIts(item)), listed] } : { path: entryPath(key), value: entry };
-    await runOpenclawConfigSetBatch([[write.path, JSON.stringify(write.value), "--json"]]);
+    await writeToRoster(write);
     console.log(`[agent-roles] put ${agentId} back into the roster: its files could not be kept`);
   } catch (err) {
     console.error(`[agent-roles] could not put ${agentId} back into the roster:`, err instanceof Error ? err.message : err);
@@ -532,7 +538,7 @@ async function putBackInRoster(config: unknown, agentId: string, workspace: stri
 export async function uninstallRoleFromOpenclaw(id: string): Promise<string | undefined> {
   const safe = safeRoleId(id);
   if (!safe) throw new Error(`Not an agent role id: ${JSON.stringify(id)}`);
-  const { OPENCLAW_HOME, openclawIsAbsent, readConfigStrict, runOpenclawConfigSetBatch, runOpenclawConfigUnset } = await import("@/lib/openclaw-config");
+  const { OPENCLAW_HOME, openclawIsAbsent, readConfigStrict, runOpenclawConfigUnset } = await import("@/lib/openclaw-config");
   if (openclawIsAbsent()) throw new RoleRuntimeUnavailableError("OpenClaw is not installed on this ClawBox.");
   const agentId = roleAgentId(safe);
   const config: unknown = await readConfigStrict();
@@ -558,7 +564,7 @@ export async function uninstallRoleFromOpenclaw(id: string): Promise<string | un
   if (!deleted) {
     for (const write of planRoleUninstall(config, agentId)) {
       if (write.value === undefined) await runOpenclawConfigUnset(write.path);
-      else await runOpenclawConfigSetBatch([[write.path, JSON.stringify(write.value), "--json"]]);
+      else await writeToRoster(write);
     }
   }
   // A withdrawal the running gateway has not applied is not live yet: the role's
