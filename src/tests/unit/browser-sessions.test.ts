@@ -14,6 +14,7 @@ import {
   closeSessionsForRun,
   getSession,
   openSession,
+  runWindowPages,
   SESSION_TIMEOUT_MS,
   sessionCount,
   sweepIdle,
@@ -106,6 +107,20 @@ describe("browser sessions", () => {
     const headless = openSession(page(), "run-abc12345", "headless");
     expect(getSession(desktop)?.browser).toBe("desktop");
     expect(getSession(headless)?.browser).toBe("headless");
+  });
+
+  it("names only the pages of runs' own visible browsers, and looking keeps none of them alive", () => {
+    const visible = page();
+    const id = openSession(visible, "run-abc12345", "desktop", "run-abc12345", true);
+    openSession(page(), "run-abc12345", "headless", "run-abc12345", true);
+    openSession(page(), "run-abc12345", "desktop", "run-abc12345", false);
+    openSession(page(), null, "desktop", null, true);
+    const before = getSession(id)!.lastActivity;
+    vi.spyOn(Date, "now").mockReturnValue(before + 60_000);
+    const listed = runWindowPages();
+    vi.mocked(Date.now).mockRestore();
+    expect(listed).toEqual([{ id, runId: "run-abc12345", page: visible }]);
+    expect(getSession(id)!.lastActivity).toBe(before);
   });
 
   it("hands out an id per page and takes it back on close", async () => {
