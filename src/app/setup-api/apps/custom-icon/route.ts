@@ -3,7 +3,7 @@ import { knownDesktopAppId, listCustomIcons, readCustomIcon, removeCustomIcon, s
 import { MAX_ICON_PROMPT_CHARS } from "@/lib/desktop-apps";
 import { ClawaiImageError, generateClawaiImageBytes } from "@/lib/harness/clawai-images";
 import { requireSession } from "@/lib/route-auth";
-import { buildIconPrompt, GenerationSlotBusy, isPng, shrinkIcon, withGenerationSlot } from "@/lib/webapp-icon";
+import { buildIconPrompt, GenerationSlotBusy, shrinkIcon, withGenerationSlot } from "@/lib/webapp-icon";
 
 export const dynamic = "force-dynamic";
 
@@ -74,8 +74,8 @@ export async function POST(request: Request) {
       () => generateClawaiImageBytes(prompt, { signal: request.signal }),
       { maxWaiting: MAX_WAITING_PICTURES, priority: "request" },
     );
-    const icon = await shrinkIcon(bytes);
-    if (!isPng(icon)) throw new Error("the picture was not a PNG");
+    // Decoded whole or refused: a cut-off picture never replaces the old icon.
+    const icon = await shrinkIcon(bytes, undefined, { strict: true });
     // Cancelled or uninstalled while it was drawn: the old icon stays.
     if (request.signal.aborted) return refuse("Stopped.", "stopped", 499);
     if (!(await knownDesktopAppId(id))) return refuse("The app was uninstalled.", "unknown_app", 409);

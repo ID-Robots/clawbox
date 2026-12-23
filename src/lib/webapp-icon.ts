@@ -613,13 +613,17 @@ const ICON_PX = 256;
  *
  * `alpha` keeps an alpha channel in the PNG even when the picture is opaque
  * (the image model's are): an ICO's PNG image has to be RGBA (project-icon.ts).
+ *
+ * `strict` throws instead of handing the bytes back, for a caller about to
+ * replace a good icon: bytes that cannot be decoded may still start like a PNG.
  */
-export async function shrinkIcon(bytes: Buffer, size: number = ICON_PX, opts: { alpha?: boolean } = {}): Promise<Buffer> {
+export async function shrinkIcon(bytes: Buffer, size: number = ICON_PX, opts: { alpha?: boolean; strict?: boolean } = {}): Promise<Buffer> {
   try {
     const { default: sharp } = await import("sharp");
     const resized = sharp(bytes).resize(size, size, { fit: "cover" });
     return await (opts.alpha ? resized.ensureAlpha() : resized).png({ compressionLevel: 9 }).toBuffer();
-  } catch {
+  } catch (err) {
+    if (opts.strict) throw err;
     return bytes;
   }
 }

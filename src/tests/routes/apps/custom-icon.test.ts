@@ -189,6 +189,23 @@ describe("a failure keeps the icon that was there and says why", () => {
     await failsWith(500, "failed");
   });
 
+  // Through the generator's own reading of the answer, which looks at the first bytes only.
+  it.each<[string, (png: Buffer) => Buffer]>([
+    ["only the PNG signature", (png) => png.subarray(0, 8)],
+    ["only the PNG header", (png) => png.subarray(0, 33)],
+    ["a picture that breaks off", (png) => png.subarray(0, png.length / 2)],
+    ["a picture with damaged data", (png) => Buffer.from(png.map((byte, at) => (at === png.length >> 1 ? byte ^ 0xff : byte)))],
+  ])("%s, answered as a success", async (_what, broken) => {
+    const { generateClawaiImageBytes } = await vi.importActual<typeof import("@/lib/harness/clawai-images")>("@/lib/harness/clawai-images");
+    const { setMany } = await import("@/lib/config-store");
+    await setMany({ clawai_token: "test-token" });
+    const b64_json = broken(await picture("#0000ff")).toString("base64");
+    const fetchImpl = vi.fn(async () => Response.json({ data: [{ b64_json }] }));
+    mocks.generate.mockImplementation((prompt: string) => generateClawaiImageBytes(prompt, { fetchImpl }));
+    await failsWith(500, "failed");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it("a disk that will not take the file", async () => {
     vi.spyOn((await import("fs/promises")).default, "rename").mockRejectedValue(Object.assign(new Error("no space"), { code: "ENOSPC" }));
     await failsWith(500, "failed");
