@@ -24,6 +24,7 @@ import { ownerOnlyResponse, sessionRequiredResponse } from "@/lib/route-auth";
 import { readDesktopBrowserConfig } from "@/lib/desktop-browser-config";
 import { isPortOpen } from "@/lib/port-probe";
 import { runWindowPages } from "@/lib/browser-sessions";
+import { findClawboxBrowserPids } from "@/lib/process-match";
 import { MAIN_SCREEN_ID, findScreen, readScreens, screenPassword } from "../../scripts/vnc-screens.js";
 
 export { MAIN_SCREEN_ID };
@@ -138,6 +139,16 @@ async function pagesOnPort(port: number): Promise<ScreenTab[] | null> {
   return tabs;
 }
 
+/**
+ * The pages a screen shows. The assistant's own hidden browser can hold the main
+ * port while the desktop's is closed (browser/manage's `agentBrowsing`): its
+ * pages are on no screen, so they are neither listed nor brought forward.
+ */
+async function pagesOnScreen(screenId: string, port: number): Promise<ScreenTab[] | null> {
+  if (screenId === MAIN_SCREEN_ID && (await findClawboxBrowserPids(await readDesktopBrowserConfig())).length === 0) return null;
+  return pagesOnPort(port);
+}
+
 interface RunPage {
   title(): Promise<string>;
   url(): string;
@@ -169,7 +180,7 @@ function within<T>(work: Promise<T>, fallback: T): Promise<T> {
 export async function listTabs(screenId: string): Promise<ScreenTab[] | null> {
   const port = await cdpPortOf(screenId);
   if (port === null) return null;
-  const own = (await pagesOnPort(port)) ?? [];
+  const own = (await pagesOnScreen(screenId, port)) ?? [];
   return screenId === MAIN_SCREEN_ID ? [...own, ...(await runTabs())] : own;
 }
 
@@ -197,7 +208,7 @@ export async function activateTab(screenId: string, tabId: string): Promise<Acti
       return "failed";
     }
   }
-  const tab = (await pagesOnPort(port))?.find((t) => t.id === tabId);
+  const tab = (await pagesOnScreen(screenId, port))?.find((t) => t.id === tabId);
   if (!tab) return "unknown_tab";
   try {
     const res = await fetch(`http://127.0.0.1:${port}/json/activate/${encodeURIComponent(tab.id)}`, {

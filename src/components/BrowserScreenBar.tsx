@@ -76,6 +76,8 @@ export default function BrowserScreenBar({ screen, onScreen }: BrowserScreenBarP
         const data = await listRes.json() as { screens?: ScreenInfo[] };
         if (Array.isArray(data.screens)) list = data.screens;
       }
+      // Asked again after the body: the person may have chosen another screen meanwhile.
+      if (asked !== screenRef.current) return;
       if (list) {
         // Labels are kept past the screen: the notice that it ended names it.
         for (const s of list) labels.current.set(s.id, s.label);
@@ -117,9 +119,9 @@ export default function BrowserScreenBar({ screen, onScreen }: BrowserScreenBarP
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ screen, tab: tab.id }),
       });
-      if (!res.ok && res.status !== 404) setActivateFailed(true);
+      if (!res.ok && res.status !== 404 && screenRef.current === screen) setActivateFailed(true);
     } catch {
-      setActivateFailed(true);
+      if (screenRef.current === screen) setActivateFailed(true);
     }
     await refresh();
   };
@@ -140,6 +142,7 @@ export default function BrowserScreenBar({ screen, onScreen }: BrowserScreenBarP
             value={screen}
             onChange={(e) => {
               setEnded(null);
+              setActivateFailed(false);
               onScreen(e.target.value);
             }}
             aria-label={t("browser.screens.label")}

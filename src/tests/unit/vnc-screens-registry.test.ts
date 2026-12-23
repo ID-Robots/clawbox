@@ -3,6 +3,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { createRequire } from "module";
+import { execFileSync } from "child_process";
 
 // The extra VNC screens a box registers (scripts/vnc-screens.js, TASK-3885): one
 // small JSON file each, read by the web server and by the upgrade proxy. A file
@@ -120,6 +121,8 @@ describe("the screen registry", () => {
     fs.writeFileSync(real, JSON.stringify(good("linked")), { mode: 0o600 });
     fs.symlinkSync(real, path.join(dir, "linked.json"));
     fs.mkdirSync(path.join(dir, "folder.json"));
+    // Nobody writes to it: a plain open would wait for ever.
+    execFileSync("mkfifo", ["-m", "600", path.join(dir, "pipe.json")]);
     put("ok", good("ok"));
     expect(ids()).toEqual(["ok"]);
   });

@@ -13,9 +13,9 @@
 // until it has been checked: the id's alphabet, integer ports in the
 // unprivileged range that are not one of ClawBox's own services, the folder
 // and the file owned by the server's user and not writable by anybody else, a
-// password file that is a regular file of that user, and no symlink anywhere
-// the server follows. A file that fails is skipped; it is never an error for
-// the others.
+// password file that is a regular file of that user, and neither the folder, a
+// screen's file nor a password file itself a symlink. A file that fails is
+// skipped; it is never an error for the others.
 //
 // This file is in the server build (src/lib/vnc-screens.ts imports it), so
 // `path` comes from ./runtime-path.js and every fs call carries a
@@ -103,7 +103,8 @@ function trusted(st) {
 function readTrusted(file, maxBytes, strictMode) {
   let fd = null;
   try {
-    fd = fs.openSync(/* turbopackIgnore: true */ file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    // O_NONBLOCK: opening a FIFO must not hold the server up before fstat refuses it.
+    fd = fs.openSync(/* turbopackIgnore: true */ file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     const st = fs.fstatSync(/* turbopackIgnore: true */ fd);
     if (!st.isFile() || st.size > maxBytes || !(strictMode ? trusted(st) : ownedByServer(st))) return null;
     return fs.readFileSync(/* turbopackIgnore: true */ fd, "utf-8");

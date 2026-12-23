@@ -17,12 +17,14 @@ const h = vi.hoisted(() => ({
   person: vi.fn(async (): Promise<{ username: string; isOwner: boolean } | null> => null),
   orgMode: vi.fn(async (): Promise<boolean | null> => false),
   mainCdp: 0,
+  desktopPids: [4242] as number[],
   runPages: [] as Array<{ id: string; runId: string; page: unknown }>,
 }));
 vi.mock("@/lib/owner-session", () => ({ personSession: h.person }));
 vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: h.orgMode }));
 vi.mock("@/lib/mcp-token", () => ({ verifyMcpBearer: (value: string) => value === "Bearer agent-token" }));
 vi.mock("@/lib/desktop-browser-config", () => ({ readDesktopBrowserConfig: async () => ({ cdpPort: h.mainCdp }) }));
+vi.mock("@/lib/process-match", () => ({ findClawboxBrowserPids: async () => h.desktopPids }));
 vi.mock("@/lib/browser-sessions", () => ({ runWindowPages: () => h.runPages }));
 
 interface Cdp {
@@ -148,6 +150,7 @@ beforeEach(() => {
   h.person.mockResolvedValue(OWNER);
   h.orgMode.mockResolvedValue(false);
   h.runPages = [];
+  h.desktopPids = [4242];
   main.activated.length = 0;
   extra.activated.length = 0;
   vi.stubEnv("CLAWBOX_SCREENS_DIR", path.join(root, "screens"));
@@ -253,6 +256,16 @@ describe("the tabs", () => {
       { id: "MPAGE1", title: "Docs", url: "https://example.org/docs", front: true, run: false },
       { id: "MPAGE2", title: "https://example.com/", url: "https://example.com/", front: false, run: false },
     ]);
+  });
+
+  it("neither lists nor activates the pages of a hidden browser that holds the main port while the desktop's is closed", async () => {
+    h.desktopPids = [];
+    const r = await routes();
+    expect((await (await r.tabs(get("/tabs", "?screen=main"))).json()).tabs).toEqual([]);
+    expect((await r.activate(post("/activate", { screen: "main", tab: "MPAGE1" }))).status).toBe(404);
+    expect(main.activated).toEqual([]);
+    // An extra screen's browser is its own.
+    expect((await (await r.tabs(get("/tabs", "?screen=demo"))).json()).tabs).toHaveLength(2);
   });
 
   it("lists a coding run's visible pages on the main screen, marked, and not on an extra one", async () => {

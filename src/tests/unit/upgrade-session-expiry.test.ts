@@ -43,6 +43,10 @@ let vncScreen: net.Server;
 let vncScreenPort = 0;
 let chatty: net.Server;
 const chattyHeard: string[] = [];
+/** A VNC server whose greeting comes in two pieces and that, once asked, sends FLOOD_BYTES at once. */
+let flood: net.Server;
+let floodSocket: net.Socket | null = null;
+const FLOOD_BYTES = 96 * 1024 * 1024;
 const VNC_BANNER = "RFB 003.008\n";
 /** Upstream sockets the stand-ins accepted, to see the proxy tear them down too. */
 const upstreams: WebSocket[] = [];
@@ -259,6 +263,18 @@ beforeAll(async () => {
   });
   await new Promise<void>((resolve) => chatty.listen(0, "127.0.0.1", resolve));
   registerScreen("chatty", (chatty.address() as net.AddressInfo).port);
+  flood = net.createServer((socket) => {
+    floodSocket = socket;
+    socket.setNoDelay(true);
+    socket.write(VNC_BANNER.slice(0, 2));
+    setTimeout(() => socket.write(VNC_BANNER.slice(2)), 150);
+    socket.on("data", () => {
+      for (let sent = 0; sent < FLOOD_BYTES; sent += 1024 * 1024) socket.write(Buffer.alloc(1024 * 1024));
+    });
+    socket.on("error", () => {});
+  });
+  await new Promise<void>((resolve) => flood.listen(0, "127.0.0.1", resolve));
+  registerScreen("flood", (flood.address() as net.AddressInfo).port);
   port = await freePort();
   if (makeCertificate(path.join(root, "data", "certs"))) tlsPort = await freePort();
   server = spawn(process.execPath, [path.join(root, "production-server.js")], {
@@ -298,6 +314,7 @@ afterAll(async () => {
   await new Promise((r) => novnc?.close(r));
   await new Promise((r) => vncScreen?.close(r));
   await new Promise((r) => chatty?.close(r));
+  await new Promise((r) => flood?.close(r));
   if (root) fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -514,6 +531,22 @@ describe("an extra screen's picture", () => {
   it("bridges the owner's socket to the screen's VNC server, both ways", async () => {
     const ws = await openScreen("?screen=demo", owner());
     expect(await echoes(ws, "pointer event")).toBe(true);
+    ws.close();
+  });
+
+  it("waits for a greeting that arrives in pieces, and holds the screen back while the browser does not read", async () => {
+    // openScreen has seen the whole banner, sent as "RF" and the rest.
+    const ws = await openScreen("?screen=flood", owner());
+    let got = 0;
+    ws.on("message", (data) => { got += (data as Buffer).length; });
+    ws.send("go");
+    ws.pause();
+    await new Promise((r) => setTimeout(r, 1_500));
+    // What is still with the VNC server is not in the web server's memory.
+    expect(floodSocket!.writableLength).toBeGreaterThan(FLOOD_BYTES / 2);
+    // …and all of it comes once the browser reads again.
+    ws.resume();
+    await vi.waitFor(() => expect(got).toBe(FLOOD_BYTES), { timeout: 15_000 });
     ws.close();
   });
 

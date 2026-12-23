@@ -897,6 +897,8 @@ function closeFrameSanitizer() {
 // not handled here: it never touches this socket, noVNC answers the server's
 // challenge itself with the password the page was handed over the gated route.
 const screenWss = new WebSocket.Server({ noServer: true, maxPayload: 4 * 1024 * 1024 });
+/** What may wait in memory for a browser that reads slower than the screen draws. */
+const SCREEN_MAX_BUFFERED = 4 * 1024 * 1024;
 
 function bridgeScreenSocket(req, socket, head, gate, auth) {
   screenWss.handleUpgrade(req, socket, head, (clientWs) => {
@@ -906,16 +908,25 @@ function bridgeScreenSocket(req, socket, head, gate, auth) {
     // browser's DevTools port, say) is never reached. Ten seconds of silence
     // end the picture too.
     let spoken = false;
+    let greeting = Buffer.alloc(0);
     const silent = setTimeout(() => vnc.destroy(), 10_000);
     const end = () => { clearTimeout(silent); vnc.destroy(); };
     endWsWithSession(clientWs, req, auth.identity, end, sessionWatchFor(gate, auth.identity));
     vnc.on("data", (chunk) => {
       if (!spoken) {
-        if (chunk.length < 4 || chunk.toString("latin1", 0, 4) !== "RFB ") return clientWs.terminate();
+        // TCP may deliver the greeting in pieces: judged once four bytes are here.
+        greeting = Buffer.concat([greeting, chunk]);
+        if (greeting.length < 4) return;
+        if (greeting.toString("latin1", 0, 4) !== "RFB ") return clientWs.terminate();
         spoken = true;
         clearTimeout(silent);
+        chunk = greeting;
       }
-      if (clientWs.readyState === WebSocket.OPEN) clientWs.send(chunk, { binary: true });
+      if (clientWs.readyState !== WebSocket.OPEN) return;
+      clientWs.send(chunk, { binary: true }, () => {
+        if (clientWs.bufferedAmount <= SCREEN_MAX_BUFFERED) vnc.resume();
+      });
+      if (clientWs.bufferedAmount > SCREEN_MAX_BUFFERED) vnc.pause();
     });
     vnc.on("close", () => {
       clearTimeout(silent);

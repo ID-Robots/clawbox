@@ -89,6 +89,13 @@ let fetchMock: ReturnType<typeof vi.fn>;
 /** The titles of the tabs drawn, without the icon's glyph name. */
 const names = (tabs: HTMLElement[]) => tabs.map((t) => t.querySelector("span.truncate")?.textContent);
 
+/** Another answer for the addresses that contain `needle`; null leaves the box's own. */
+function answerWith(needle: string, answer: (url: string) => unknown) {
+  const own = fetchMock.getMockImplementation() as typeof fetch;
+  fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) =>
+    (String(input).includes(needle) ? await answer(String(input)) : null) ?? own(input, init));
+}
+
 const calls = (needle: string, method?: string) =>
   fetchMock.mock.calls.filter(([url, init]) => String(url).includes(needle) && (!method || (init as RequestInit | undefined)?.method === method));
 
@@ -246,15 +253,57 @@ describe("a box with a second screen", () => {
   });
 
   it("goes back too when only the tabs answer 404 for the screen", async () => {
-    const { findByTestId, queryByTestId } = render(<BrowserApp />);
-    fireEvent.change(await findByTestId("browser-screen-picker"), { target: { value: "demo" } });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { findByTestId } = render(<BrowserApp />);
+    const picker = await findByTestId("browser-screen-picker") as HTMLSelectElement;
+    fireEvent.change(picker, { target: { value: "demo" } });
     await waitFor(() => expect(MockRFB.instances).toHaveLength(2));
     // The list still names it (a stale read) but the tabs route no longer does.
-    delete box.tabs.demo;
-    box.screens = [MAIN];
-    fireEvent.change(await findByTestId("browser-screen-picker"), { target: { value: "demo" } });
+    answerWith("/screens/tabs?screen=demo", () => json({ code: "screen_gone" }, 404));
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
     expect(await findByTestId("browser-screens-notice")).toHaveTextContent("has ended");
-    expect(queryByTestId("browser-screen-picker")).toBeNull();
+    expect(picker.value).toBe("main");
+    expect([...picker.options].map((o) => o.value)).toEqual(["main", "demo"]);
+  });
+
+  it("stays on the screen the person chose while a list without the one they left was still being read", async () => {
+    const desk2 = { ...DEMO, id: "desk2", label: "Desk two" };
+    box.screens = [MAIN, DEMO, desk2];
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { findByTestId, queryByTestId } = render(<BrowserApp />);
+    const picker = await findByTestId("browser-screen-picker") as HTMLSelectElement;
+    fireEvent.change(picker, { target: { value: "demo" } });
+    await waitFor(() => expect(MockRFB.instances).toHaveLength(2));
+
+    // The next poll's list has arrived, its body has not.
+    let body!: (value: unknown) => void;
+    const reading = vi.fn(() => new Promise((resolve) => { body = resolve; }));
+    let held = false;
+    answerWith("/setup-api/vnc/screens", (url) => {
+      if (held || !url.endsWith("/screens")) return null;
+      held = true;
+      return { ...json(null), json: reading };
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_100); });
+    expect(reading).toHaveBeenCalled();
+    fireEvent.change(picker, { target: { value: "desk2" } });
+    await act(async () => { body({ screens: [MAIN, desk2] }); });
+
+    expect(picker.value).toBe("desk2");
+    expect(queryByTestId("browser-screens-notice")).toBeNull();
+  });
+
+  it("does not show one screen's failed tab click on the screen chosen after it", async () => {
+    const { findByTestId, findAllByTestId, queryByTestId } = render(<BrowserApp />);
+    const picker = await findByTestId("browser-screen-picker");
+    let answer!: (value: unknown) => void;
+    answerWith("/screens/activate", () => new Promise((resolve) => { answer = resolve; }));
+    fireEvent.click((await findAllByTestId("browser-tab"))[1]);
+    await waitFor(() => expect(answer).toBeDefined());
+    fireEvent.change(picker, { target: { value: "demo" } });
+    await act(async () => { answer(json({ code: "activate_failed" }, 502)); });
+    expect(names(await findAllByTestId("browser-tab"))).toEqual(["Second desk"]);
+    expect(queryByTestId("browser-screens-notice")).toBeNull();
   });
 });
 
@@ -283,7 +332,7 @@ describe("polling", () => {
 
 describe("watching an extra screen in the Remote Desktop's view", () => {
   const connect = (rfb: MockRFB) => act(() => {
-    rfb.addEventListener.mock.calls.find(([type]: [string]) => type === "connect")?.[1]?.();
+    rfb.addEventListener.mock.calls.find((call) => call[0] === "connect")?.[1]?.();
   });
 
   it("has no paste button and no paste bridge — the bridge writes the box's own display", async () => {
