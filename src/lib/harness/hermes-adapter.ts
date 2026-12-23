@@ -788,6 +788,7 @@ export class HermesAdapter implements HarnessAdapter {
         signal: AbortSignal.timeout(STOP_TIMEOUT_MS),
       });
       if (!res.ok) console.warn("[hermes-adapter] the box did not take the Stop:", res.status);
+      if (!tab.agent) return false;
       const answer = await readJsonBody(res);
       return answer.roleChanged === true || (res.status === 409 && answer.code === "role_changed");
     } catch {
