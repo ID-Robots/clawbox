@@ -352,6 +352,72 @@ describe.each(HOSTS)("Agent roles in $name", ({ open }) => {
     await waitFor(() => expect(within(el).queryByTestId("agent-role-kept-research")).toBeNull());
   });
 
+  it("names the files that would be deleted for what is in them: Cancel changes nothing, a confirm sends exactly those, a changed list asks again", async () => {
+    const lists = [["notes/meeting.md", "scripts/import.py"], ["notes/meeting.md", "scripts/import.py"], ["notes/late.md"]];
+    actionReply = (kind) => {
+      const files = kind === "uninstall" ? lists.shift() : undefined;
+      return files ? reply(409, { ok: false, code: "files_to_confirm", error: "Confirm these files to go on.", retryable: false, files }) : null;
+    };
+    await open();
+    const el = await section();
+    fireEvent.click(within(el).getByTestId("agent-role-card-research"));
+    const ask = async () => {
+      fireEvent.click(await within(el).findByTestId("agent-role-uninstall-research"));
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Uninstall" }));
+      return screen.findByTestId("agent-role-delete-files-research");
+    };
+    const named = (list: HTMLElement) => within(list).getAllByRole("listitem").map((item) => item.textContent);
+
+    expect(named(await ask())).toEqual(["notes/meeting.md", "scripts/import.py"]);
+    expect(screen.getByRole("dialog")).toHaveTextContent("Uninstalling deletes them:");
+    expect(within(el).queryByTestId("agent-role-error-research")).toBeNull();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(posts.map((p) => p.body)).toEqual([{ id: "research" }]);
+    expect(within(el).getByTestId("agent-role-uninstall-research")).not.toBeDisabled();
+
+    posts = [];
+    await ask();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete and uninstall" }));
+    await waitFor(() => expect(named(screen.getByTestId("agent-role-delete-files-research"))).toEqual(["notes/late.md"]));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete and uninstall" }));
+    expect(await within(el).findByTestId("agent-role-install-research")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(posts.map((p) => p.body)).toEqual([
+      { id: "research" },
+      { id: "research", deleteFiles: ["notes/meeting.md", "scripts/import.py"] },
+      { id: "research", deleteFiles: ["notes/late.md"] },
+    ]);
+  });
+
+  it("keeps the dialog that is open when another role's uninstall is refused too; that one asks after it", async () => {
+    roles = roles.map((r) => ({ ...r, installed: true }));
+    const answers: Record<string, (r: Reply) => void> = {};
+    actionReply = (_kind, id) => new Promise<Reply>((resolve) => { answers[id] = resolve; });
+    const refuse = (id: string) => answers[id](reply(409, { ok: false, code: "files_to_confirm", error: "Confirm.", retryable: false, files: [`${id}.md`] }));
+    await open();
+    const el = await section();
+    // The last of the list first.
+    const ids = roles.map((r) => r.id).reverse();
+    for (const id of ids) {
+      fireEvent.click(await within(el).findByTestId(`agent-role-card-${id}`));
+      fireEvent.click(await within(el).findByTestId(`agent-role-uninstall-${id}`));
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Uninstall" }));
+      await waitFor(() => expect(answers[id]).toBeDefined());
+      fireEvent.click(within(el).getByRole("button", { name: /All agent roles/ }));
+    }
+    refuse(ids[0]);
+    await screen.findByTestId(`agent-role-delete-files-${ids[0]}`);
+    const readsBefore = listReads;
+    refuse(ids[1]);
+    await waitFor(() => expect(listReads).toBeGreaterThan(readsBefore));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByTestId(`agent-role-delete-files-${ids[0]}`)).toHaveTextContent(`${ids[0]}.md`);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByTestId(`agent-role-delete-files-${ids[1]}`)).toHaveTextContent(`${ids[1]}.md`);
+  });
+
   it("shows the route's error when an uninstall fails", async () => {
     actionReply = (kind) => kind === "uninstall"
       ? reply(500, { ok: false, code: "uninstall_failed", error: "The agent could not be removed. Try again.", retryable: true })

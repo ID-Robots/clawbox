@@ -89,7 +89,7 @@ const RUNTIMES = [
     runtime: "OpenClaw",
     home: () => path.join(root, "home", ".openclaw", "roles", ROLE.id),
     install: () => installRoleOnOpenclaw(ROLE, NEEDS, []),
-    uninstall: () => uninstallRoleFromOpenclaw(ROLE.id),
+    uninstall: (confirmed?: string[]) => uninstallRoleFromOpenclaw(ROLE.id, confirmed),
     template: "USER.md",
     untouched: ["IDENTITY.md", "SOUL.md"],
     installed: () => ROLE_AGENT in box.config.agents.entries,
@@ -98,7 +98,7 @@ const RUNTIMES = [
     runtime: "Hermes",
     home: () => path.join(root, "home", ".hermes", "profiles", ROLE_AGENT),
     install: () => installRoleOnHermes(ROLE, NEEDS, [], path.join(root, "home", ".hermes")),
-    uninstall: () => uninstallRoleFromHermes(ROLE.id, path.join(root, "home", ".hermes")),
+    uninstall: (confirmed?: string[]) => uninstallRoleFromHermes(ROLE.id, path.join(root, "home", ".hermes"), confirmed),
     template: "SOUL.md",
     untouched: ["config.yaml"],
     installed: () => fs.existsSync(path.join(root, "home", ".hermes", "profiles", ROLE_AGENT, ".clawbox-role.json")),
@@ -218,7 +218,8 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     fs.mkdirSync(path.join(box.openclaw, "agents", ROLE_AGENT, "sessions"), { recursive: true });
     fs.writeFileSync(path.join(box.openclaw, "agents", ROLE_AGENT, "sessions", "a.jsonl"), "{}");
     write(".openclaw/workspace-state.json", "{}");
-    await uninstall();
+    // Those by name or place are not asked about; those only by their text are.
+    await uninstall(["work/deploy_key_work", "work/server.key", "work/service-account.json", "work/site/.git/config"]);
     expect(filesIn(path.join(kept(), NAME()))).toEqual([
       "ledger.csv", "notes/receipts.md", "work/.env.example", "work/design-tokens.json", "work/site/.git/HEAD", "work/ssh-brief.md", "work/token-usage.md",
     ]);
@@ -256,10 +257,16 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     ["request.txt", "GET /orders\nAuthorization: Bearer placeholder-value-1\n"],
     ["call.sh", "curl -H \"Authorization: Basic cGxhY2Vob2xkZXI=\" https://example.com\n"],
     ["brief.md", `Use ${["sk", "ant", "abcdefghijklmnopqrstuvwxyz"].join("-")} for it.\n`],
-  ])("does not keep a file with a sign-in filled in: %s", async (name, text) => {
+  ])("does not keep a file with a sign-in filled in, and deletes it only once it is confirmed: %s", async (name, text) => {
     await madeFiles();
     write(`work/${name}`, text);
-    await uninstall();
+    // By its name it is one: not asked about.
+    if (name !== "login.txt") {
+      await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesToConfirmError", files: [`work/${name}`] });
+      expect(installed()).toBe(true);
+      expect(fs.readFileSync(path.join(home(), "work", name), "utf-8")).toBe(text);
+    }
+    await uninstall([`work/${name}`]);
     expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv", "notes/receipts.md"]);
   });
 
@@ -287,6 +294,53 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     write(`work/${name}`, text);
     await uninstall();
     expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv", "notes/receipts.md", `work/${name}`]);
+  });
+
+  it("refuses to delete work files for a line in them until exactly those are confirmed; a changed list is refused again", async () => {
+    await madeFiles();
+    write("notes/meeting.md", "# The bank\nA decision.\n- Password: placeholder1\n");
+    write("scripts/import.py", "db = \"postgres://me:placeholder1@host/db\"\n");
+    fs.appendFileSync(path.join(home(), template), "Password: placeholder1\n");
+    write("credentials.csv", "placeholder");
+    // A second name of one that is a credential by its place, and one of a file that stays elsewhere.
+    write("secrets/bank.txt", "Password: placeholder1\n");
+    fs.linkSync(path.join(home(), "secrets", "bank.txt"), path.join(home(), "bank.txt"));
+    write("tokens/google.txt", "Password: placeholder1\n");
+    fs.linkSync(path.join(home(), "tokens", "google.txt"), path.join(home(), "google-too.txt"));
+    fs.writeFileSync(path.join(root, "elsewhere.txt"), "Password: placeholder1\n");
+    fs.linkSync(path.join(root, "elsewhere.txt"), path.join(home(), "elsewhere.txt"));
+    const roster = structuredClone(box.config);
+    const refusedWith = async (confirmed: string[] | undefined, files: string[]) => {
+      const before = filesIn(home());
+      const refusal = await uninstall(confirmed).then(() => null, (err: Error & { files?: string[] }) => err);
+      expect(refusal).toMatchObject({ name: "RoleFilesToConfirmError", files });
+      expect(String(refusal)).not.toContain("placeholder1");
+      expect(filesIn(home())).toEqual(before);
+      expect(fs.existsSync(kept())).toBe(false);
+      expect(installed()).toBe(true);
+      expect(box.config).toEqual(roster);
+    };
+    const files = ["notes/meeting.md", "scripts/import.py", template].sort();
+    await refusedWith(undefined, files);
+    await refusedWith(files.slice(1), files);
+    await refusedWith([...files, "ledger.csv"], files);
+    // One more since they were confirmed, and another in place of one.
+    write("notes/late.md", "Password: placeholder1\n");
+    await refusedWith(files, [...files, "notes/late.md"].sort());
+    fs.rmSync(path.join(home(), "notes", "meeting.md"));
+    const now = ["notes/late.md", "scripts/import.py", template].sort();
+    await refusedWith(files, now);
+    expect(await uninstall([...now].reverse())).toBe(answered(NAME()));
+    expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv", "notes/receipts.md"]);
+    expect(fs.existsSync(home())).toBe(false);
+    expect(fs.readFileSync(path.join(root, "elsewhere.txt"), "utf-8")).toBe("Password: placeholder1\n");
+    for (const [line] of vi.mocked(console.log).mock.calls) expect(String(line)).not.toContain("placeholder1");
+  });
+
+  it("goes on when none of the confirmed files is left to delete", async () => {
+    await madeFiles();
+    expect(await uninstall(["notes/meeting.md"])).toBe(answered(NAME()));
+    expect(fs.existsSync(home())).toBe(false);
   });
 
   it("never overwrites: a folder of that name stays, the files go to a new one", async () => {
@@ -452,6 +506,21 @@ it("OpenClaw: a file the role made while it was withdrawn is kept too", async ()
   const answer = await uninstallRoleFromOpenclaw(ROLE.id);
   expect(filesIn(path.join(root, "home", answer!))).toEqual(["late.csv", "ledger.csv"]);
   expect(fs.readdirSync(kept())).toEqual([NAME()]);
+});
+
+it("OpenClaw: a file with a password line made while the role was withdrawn is asked about, the role back in the roster", async () => {
+  await installRoleOnOpenclaw(ROLE, NEEDS, []);
+  const workspace = path.join(box.openclaw, "roles", ROLE.id);
+  fs.writeFileSync(path.join(workspace, "ledger.csv"), "x");
+  const before = structuredClone(box.config);
+  box.onWithdraw = () => fs.writeFileSync(path.join(workspace, "late.md"), "Password: placeholder1\n");
+  await expect(uninstallRoleFromOpenclaw(ROLE.id)).rejects.toMatchObject({ name: "RoleFilesToConfirmError", files: ["late.md"] });
+  expect(box.config).toEqual(before);
+  expect(filesIn(workspace)).toEqual(expect.arrayContaining(["late.md", "ledger.csv"]));
+  await uninstallRoleFromOpenclaw(ROLE.id, ["late.md"]);
+  expect(fs.readdirSync(kept())).toEqual([NAME()]);
+  expect(filesIn(path.join(kept(), NAME()))).toEqual(["ledger.csv"]);
+  expect(fs.existsSync(workspace)).toBe(false);
 });
 
 it.each(["entries", "list"] as const)("OpenClaw: when a file made while the role was withdrawn cannot be kept, the role is back in the roster (%s), and asked again there is one folder", async (shape) => {

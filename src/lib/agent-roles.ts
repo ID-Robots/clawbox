@@ -40,7 +40,7 @@
  *     → { runtime: "openclaw" | "hermes", roles: AgentRoleListing[] }
  *   POST /setup-api/agent-roles/install   { id }
  *     → { ok: true, id, agentId, needs: AgentRoleNeeds }
- *   POST /setup-api/agent-roles/uninstall { id }
+ *   POST /setup-api/agent-roles/uninstall { id, deleteFiles? }
  *     → { ok: true, id, removed: true, kept? } — `kept` names the folder (as the
  *     Files app shows it, under {@link KEPT_ROLE_FILES_DIR}) the files the role
  *     or the owner made in the role's folder were put in; absent when there were none
@@ -50,6 +50,10 @@
  *   that name exists that ClawBox did not make — on uninstall, one whose
  *   marker no longer names the role: nothing removed, the record kept),
  *   409 role_busy (Hermes: a turn of the role's chat is running; retryable),
+ *   409 files_to_confirm (uninstall: `files`, by their path in the role's folder,
+ *   seem to hold a credential by what is written in them and would be deleted:
+ *   nothing was removed; asked again with exactly those in `deleteFiles` it goes
+ *   on, and a list that changed since is answered the same way),
  *   500 files_not_kept (those files could not be put aside: none was removed;
  *   retryable), 500 install_failed /
  *   uninstall_failed / list_failed (retryable).

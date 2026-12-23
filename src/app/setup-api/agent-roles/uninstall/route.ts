@@ -20,7 +20,10 @@ import {
  * from the ACTIVE runtime and nothing else (TASK-3711): `{ ok, id, removed:
  * true, kept? }`, `kept` the folder in the owner's Documents its files were put
  * in, when it had any (src/lib/agent-role-files.ts). When they cannot be put
- * there: 500 `files_not_kept`, none of them removed, asking again tries again. A role whose file is gone can still be removed while it is
+ * there: 500 `files_not_kept`, none of them removed, asking again tries again.
+ * Files that would be deleted only for what is written in them are named first:
+ * 409 `files_to_confirm` with `files`, nothing removed, until the request names
+ * exactly those in `deleteFiles`. A role whose file is gone can still be removed while it is
  * recorded. The owner's own browser only. A Hermes profile whose marker does
  * not name the role is left, recorded: 409 `profile_conflict`. A record that
  * changed while the request waited for the lock is left: 409 `role_changed`.
@@ -31,8 +34,11 @@ import {
 export async function POST(req: Request) {
   const refused = await roleOwnerRefusal(req, true);
   if (refused) return refused;
+  const copy = req.clone();
   const id = await roleIdOfBody(req);
   if (!id) return roleFailure(400, "invalid_role_id", "That is not an agent role id.", false);
+  const { deleteFiles } = (await copy.json()) as { deleteFiles?: unknown };
+  const confirmed = Array.isArray(deleteFiles) ? deleteFiles.filter((file) => typeof file === "string") : [];
 
   let runtime: AgentRoleRuntime;
   let installedAt: number;
@@ -67,7 +73,7 @@ export async function POST(req: Request) {
       }
       if (runtime === "openclaw") {
         const { uninstallRoleFromOpenclaw } = await import("@/lib/agent-roles-openclaw");
-        kept = await uninstallRoleFromOpenclaw(id);
+        kept = await uninstallRoleFromOpenclaw(id, confirmed);
       } else {
         // No longer installed for chat, compress and session size BEFORE a
         // profile its marker proves is taken apart: a removal cut short leaves
@@ -75,9 +81,9 @@ export async function POST(req: Request) {
         // finishes it. A profile left as it is leaves the record as it is.
         const { installedRoleHermesProfile, uninstallRoleFromHermes } = await import("@/lib/agent-roles-hermes");
         if (await installedRoleHermesProfile(id)) await recordRoleInstalled(id, { ...record, removing: true });
-        const gone = await uninstallRoleFromHermes(id).catch(async (err: unknown) => {
-          // Its files could not be put aside, so nothing was taken apart: it stays as installed as it was.
-          if (err instanceof Error && err.name === "RoleFilesNotKeptError") await recordRoleInstalled(id, record);
+        const gone = await uninstallRoleFromHermes(id, undefined, confirmed).catch(async (err: unknown) => {
+          // Its files could not be put aside, or are to be confirmed, so nothing was taken apart: it stays as installed as it was.
+          if (err instanceof Error && (err.name === "RoleFilesNotKeptError" || err.name === "RoleFilesToConfirmError")) await recordRoleInstalled(id, record);
           throw err;
         });
         if (!gone) {
@@ -90,6 +96,10 @@ export async function POST(req: Request) {
       await recordRoleRemoved(id, runtime);
       return roleAnswer({ ok: true, id, removed: true, ...(kept ? { kept } : {}) });
     } catch (err) {
+      if (err instanceof Error && err.name === "RoleFilesToConfirmError") {
+        const { files } = err as Error & { files: string[] };
+        return roleFailure(409, "files_to_confirm", "Some of the role's files seem to hold a password, a key or a sign-in and would be deleted, so nothing was removed yet. Confirm these files to go on.", false, { files });
+      }
       console.error(`[agent-roles] could not uninstall ${id}:`, err instanceof Error ? err.message : err);
       if (err instanceof Error && err.name === "RoleRuntimeUnavailableError") {
         return roleFailure(503, "runtime_unavailable", "The assistant is not installed on this ClawBox yet.", true);

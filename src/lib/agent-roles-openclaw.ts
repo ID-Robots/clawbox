@@ -537,8 +537,9 @@ async function putBackInRoster(config: unknown, agentId: string, workspace: stri
  * before the roster is changed, so a failure leaves the role as it was. Looked
  * at once more when nothing writes there any more, for a file made or changed
  * since; when that one cannot be kept, the role is put back into the roster.
+ * `confirmed`: the files the owner confirmed are deleted (`RoleFilesToConfirmError`).
  */
-export async function uninstallRoleFromOpenclaw(id: string): Promise<string | undefined> {
+export async function uninstallRoleFromOpenclaw(id: string, confirmed: readonly string[] = []): Promise<string | undefined> {
   const safe = safeRoleId(id);
   if (!safe) throw new Error(`Not an agent role id: ${JSON.stringify(id)}`);
   const { OPENCLAW_HOME, openclawIsAbsent, readConfigStrict, runOpenclawConfigUnset } = await import("@/lib/openclaw-config");
@@ -556,6 +557,7 @@ export async function uninstallRoleFromOpenclaw(id: string): Promise<string | un
       // The core's own state in a workspace.
       skip: (rel) => rel === ".openclaw" || rel === "openclaw-workspace-state.json",
       alsoRemoved: [path.join(OPENCLAW_HOME, "agents", agentId)],
+      confirmed,
       kept,
       note: (folder) => writeFile0600(seedRecordFile(OPENCLAW_HOME, safe), JSON.stringify({ files, kept: folder })),
     });

@@ -419,8 +419,8 @@ export async function availableRoleRuntime(runtime: AgentRoleRuntime): Promise<A
 const NO_STORE = { "Cache-Control": "no-store" };
 
 /** A route failure in the roles API's one shape. */
-export function roleFailure(status: number, code: string, error: string, retryable: boolean): NextResponse {
-  return NextResponse.json({ ok: false, code, error, retryable }, { status, headers: NO_STORE });
+export function roleFailure(status: number, code: string, error: string, retryable: boolean, more: Record<string, unknown> = {}): NextResponse {
+  return NextResponse.json({ ok: false, code, error, retryable, ...more }, { status, headers: NO_STORE });
 }
 
 /** A route success, never cached. */

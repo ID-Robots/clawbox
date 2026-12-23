@@ -470,7 +470,8 @@ async function unlinkLinksIn(dir: string): Promise<void> {
 /**
  * Remove a role's profile: only when its marker names that role. The files the
  * role or the owner made in it are put aside first (`keepRoleFiles`; when they
- * cannot be, it throws and nothing is removed). The links
+ * cannot be, or one of them that would be deleted is not `confirmed`, it throws
+ * and nothing is removed). The links
  * go next, each as a link, so nothing they point at is touched. Answers
  * whether the role's profile is gone: the folder its files are kept in, or true
  * when it had none, once it is removed or when nothing
@@ -488,7 +489,7 @@ async function unlinkLinksIn(dir: string): Promise<void> {
  * restarted. So when the dashboard held a file in the profile, it is restarted
  * (the shared bounce) once the profile's files are gone, before its marker goes.
  */
-export async function uninstallRoleFromHermes(id: string, root: string = hermesHome()): Promise<boolean | string> {
+export async function uninstallRoleFromHermes(id: string, root: string = hermesHome(), confirmed: readonly string[] = []): Promise<boolean | string> {
   const paths = await installedRoleHermesProfile(id, root);
   if (!paths) {
     const at = roleHermesProfilePaths(id, root);
@@ -520,6 +521,7 @@ export async function uninstallRoleFromHermes(id: string, root: string = hermesH
     home: paths.home,
     installed: marker.files ?? {},
     skip: async (rel) => isHermesState(rel) || (await bundled(rel)),
+    confirmed,
     kept: marker.kept,
     note: (folder) => writeMarker(paths.home, { ...marker, kept: folder }),
   });

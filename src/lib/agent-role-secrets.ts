@@ -122,11 +122,11 @@ export function isSecretFolder(rel: string): boolean {
   return isProtectedResolvedPath(`/${rel}`) || SECRET_FOLDER_RE.test(path.basename(rel));
 }
 
-/** Does the regular file `rel` in `home` hold a credential? */
-export async function holdsSecret(home: string, rel: string): Promise<boolean> {
+/** Does the regular file `rel` in `home` hold a credential: by its "name" or place, or only by its "text"? */
+export async function holdsSecret(home: string, rel: string): Promise<"name" | "text" | false> {
   const names = namesOf(path.basename(rel));
-  if (secretName(names) || IN_TOKENS_RE.test(rel)) return true;
-  if (isProtectedResolvedPath(`/${rel}`) && !names.some((n) => TEMPLATE_RE.test(n))) return true;
+  if (secretName(names) || IN_TOKENS_RE.test(rel)) return "name";
+  if (isProtectedResolvedPath(`/${rel}`) && !names.some((n) => TEMPLATE_RE.test(n))) return "name";
   const handle = await fsp.open(path.join(home, rel), constants.O_RDONLY | constants.O_NOFOLLOW);
   let text: string;
   try {
@@ -135,6 +135,6 @@ export async function holdsSecret(home: string, rel: string): Promise<boolean> {
   } finally {
     await handle.close();
   }
-  if (/(^|\/)\.git\/(.*\/)?config$/i.test(rel) && /extraheader|https?:\/\/[^\s/]+@/i.test(text)) return true;
-  return secretText(names, text);
+  if (/(^|\/)\.git\/(.*\/)?config$/i.test(rel) && /extraheader|https?:\/\/[^\s/]+@/i.test(text)) return "text";
+  return secretText(names, text) && "text";
 }

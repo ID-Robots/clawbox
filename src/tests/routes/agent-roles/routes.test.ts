@@ -235,7 +235,7 @@ describe.each(["openclaw", "hermes"] as const)("install and uninstall on %s", (r
     const res = await uninstall({ id: "customer-support" });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, id: "customer-support", removed: true });
-    expect(remover()).toHaveBeenCalledWith("customer-support");
+    expect(remover().mock.lastCall![0]).toBe("customer-support");
     expect(box.store.agent_roles).toEqual({});
     expect((await uninstall({ id: "customer-support" })).status).toBe(409);
   });
@@ -325,6 +325,20 @@ describe.each(["openclaw", "hermes"] as const)("the files a role made, on %s", (
     expect(box.store.agent_roles).toEqual(before);
     expect(await roleInstalledOn("customer-support", runtime)).toBe(true);
     expect((await uninstall({ id: "customer-support" })).status).toBe(200);
+    expect(box.store.agent_roles).toEqual({});
+  });
+
+  it("files that would be deleted for their text are named, the role stays installed as it was, and it goes on with the files that were confirmed", async () => {
+    const before = structuredClone(box.store.agent_roles);
+    const { RoleFilesToConfirmError } = await import("@/lib/agent-role-files");
+    remover().mockRejectedValueOnce(new RoleFilesToConfirmError(["notes/meeting.md"]));
+    const res = await uninstall({ id: "customer-support" });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ ok: false, code: "files_to_confirm", retryable: false, files: ["notes/meeting.md"], error: expect.stringContaining("nothing was removed yet") });
+    expect(box.store.agent_roles).toEqual(before);
+    expect(await roleInstalledOn("customer-support", runtime)).toBe(true);
+    expect((await uninstall({ id: "customer-support", deleteFiles: ["notes/meeting.md"] })).status).toBe(200);
+    expect(remover().mock.lastCall!.at(-1)).toEqual(["notes/meeting.md"]);
     expect(box.store.agent_roles).toEqual({});
   });
 });
@@ -660,13 +674,13 @@ describe("a role on both runtimes of one box", () => {
     await install({ id: "customer-support" });
     const res = await uninstall({ id: "customer-support" });
     expect(await res.json()).toEqual({ ok: true, id: "customer-support", removed: true });
-    expect(uninstallHermes).toHaveBeenCalledWith("customer-support");
+    expect(uninstallHermes).toHaveBeenCalledWith("customer-support", undefined, []);
     expect(box.store.agent_roles).toEqual({ "customer-support": { openclaw: expect.objectContaining({ runtime: "openclaw" }) } });
     expect(await listedInstalled()).toBe(false);
     box.harness = "openclaw";
     expect(await listedInstalled()).toBe(true);
     expect((await uninstall({ id: "customer-support" })).status).toBe(200);
-    expect(uninstallOpenclaw).toHaveBeenCalledWith("customer-support");
+    expect(uninstallOpenclaw).toHaveBeenCalledWith("customer-support", []);
     expect(box.store.agent_roles).toEqual({});
   });
 

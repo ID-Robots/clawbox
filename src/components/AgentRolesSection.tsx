@@ -127,6 +127,8 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
   /** Per role, the folder its last uninstall put its files in (src/lib/agent-role-files.ts). */
   const [kept, setKept] = useState<Record<string, string | undefined>>({});
   const [confirmUninstall, setConfirmUninstall] = useState<string | null>(null);
+  /** Per role, the files its uninstall would delete for what is written in them: refused until the owner confirms exactly these. */
+  const [toDelete, setToDelete] = useState<Record<string, string[]>>({});
   /** A role whose Chat found no chat on this page to open (the standalone store page). */
   const [chatHint, setChatHint] = useState<string | null>(null);
   const rootRef = useRef<HTMLElement | null>(null);
@@ -167,7 +169,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
     void fetchListing().then(answer => apply(seq, answer));
   }, [apply]);
 
-  const act = useCallback(async (role: AgentRoleListing, kind: Busy) => {
+  const act = useCallback(async (role: AgentRoleListing, kind: Busy, deleteFiles?: string[]) => {
     setBusy(prev => ({ ...prev, [role.id]: kind }));
     setErrors(prev => {
       if (!(role.id in prev)) return prev;
@@ -178,15 +180,17 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
     setChatHint(null);
     let failure: string | null = null;
     let folder: string | undefined;
+    let files: string[] = [];
     try {
       const res = await fetch(`${ROLES_ROUTE}/${kind}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: role.id }),
+        body: JSON.stringify({ id: role.id, deleteFiles }),
       });
-      const data = (await res.json().catch(() => null)) as { ok?: unknown; error?: unknown; kept?: unknown } | null;
+      const data = (await res.json().catch(() => null)) as { ok?: unknown; error?: unknown; kept?: unknown; code?: unknown; files?: unknown } | null;
       if (typeof data?.kept === 'string') folder = data.kept;
-      if (!res.ok || data?.ok !== true) {
+      if (data?.code === 'files_to_confirm' && Array.isArray(data.files)) files = data.files.filter(file => typeof file === 'string');
+      if (files.length === 0 && (!res.ok || data?.ok !== true)) {
         failure = typeof data?.error === 'string' && data.error ? data.error : t('agentRoles.actionFailed');
       }
     } catch {
@@ -204,6 +208,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
     });
     setKept(prev => ({ ...prev, [role.id]: folder }));
     if (failure) setErrors(prev => ({ ...prev, [role.id]: failure as string }));
+    if (files.length > 0) setToDelete(prev => ({ ...prev, [role.id]: files }));
   }, [load, t]);
 
   const chat = useCallback((role: AgentRoleListing) => {
@@ -258,7 +263,14 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
   const connectionName = (id: ConnectionId) => (id === 'email' ? t('agentRoles.connEmail') : CONNECTION_NAMES[id] ?? id);
 
   const confirmRole = confirmUninstall ? roles.find(r => r.id === confirmUninstall) ?? null : null;
-  const dialog = confirmRole && (
+  // The first that was refused: a second one waits until its dialog is closed.
+  const deleteRole = roles.find(r => r.id === Object.keys(toDelete)[0]) ?? null;
+  const closeDelete = (id: string) => setToDelete(prev => {
+    const next = { ...prev };
+    delete next[id];
+    return next;
+  });
+  const dialog = confirmRole ? (
     <ConfirmDialog
       title={t('agentRoles.confirmTitle', { name: confirmRole.name })}
       icon="delete"
@@ -273,6 +285,31 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
       <p>{t('agentRoles.confirmBody', { name: confirmRole.name })}</p>
       <p className="mt-2">{t('agentRoles.confirmFiles', { folder: KEPT_ROLE_FILES_DIR })}</p>
       <p className="mt-2">{t('agentRoles.confirmChats')}</p>
+    </ConfirmDialog>
+  ) : deleteRole && (
+    <ConfirmDialog
+      // A dialog of its own: focus goes into it anew.
+      key={`delete-${deleteRole.id}`}
+      title={t('agentRoles.confirmTitle', { name: deleteRole.name })}
+      icon="delete"
+      tone="danger"
+      confirmLabel={t('agentRoles.deleteConfirm')}
+      onConfirm={() => {
+        closeDelete(deleteRole.id);
+        void act(deleteRole, 'uninstall', toDelete[deleteRole.id]);
+      }}
+      onCancel={() => closeDelete(deleteRole.id)}
+    >
+      <p>{t('agentRoles.deleteFiles')}</p>
+      <ul
+        tabIndex={0}
+        aria-label={t('agentRoles.deleteFiles')}
+        data-testid={`agent-role-delete-files-${deleteRole.id}`}
+        className={`max-h-[30vh] overflow-y-auto list-none px-3 py-2 space-y-1 rounded-lg border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] ${FOCUS_RING}`}
+      >
+        {toDelete[deleteRole.id].map(file => <li key={file} className="break-words">{file}</li>)}
+      </ul>
+      {!deleteRole.removing && <p>{t('agentRoles.deleteSave', { name: deleteRole.name })}</p>}
     </ConfirmDialog>
   );
 
