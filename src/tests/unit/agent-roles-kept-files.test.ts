@@ -835,7 +835,8 @@ it("Hermes: a role that chatted, ran a job, used the browser and made a picture 
       // And after months of use.
       ".com.google.Chrome.Local State.00bXZX", "Default/.com.google.Chrome.0EbdQC", "Default/.com.google.Chrome.Network Persistent State.a1B2c3", "Default/File System/001/t/.usage", "Default/WebStorage/12/FileSystem/t/.usage",
       "Default/IndexedDB/https_example.com_0.indexeddb.blob/1/0c/c1a", "Default/DNR Extension Rules/nmmhkkegccagdldgiimedpiccmgmieda/rules.json", "Default/Web Applications/Manifest Resources/nmmhkkegccagdldgiimedpiccmgmieda/Shortcuts Menu Icons/Monochrome/0/96.png",
-      "Crash Reports/completed/0a1b2c3d-3466-41d9-930f-0123456789ab.meta", "Default/CdmStorage.db", "Default/Search Logos/dark_logo", "Default/engine_allowlist.bf", "Default/feedv2/streamdb/LOG.old"].map((f) => `bot-desktop/browser-profile/${f}`),
+      "Crash Reports/completed/0a1b2c3d-3466-41d9-930f-0123456789ab.meta", "Default/CdmStorage.db", "Default/Search Logos/dark_logo", "Default/engine_allowlist.bf", "Default/feedv2/streamdb/LOG.old",
+      "Default/AccountBookmarks", "Default/BrowsingTopicsState", "Default/DownloadMetadata.bak", "Profile 1/EncryptedBookmarks2.bak"].map((f) => `bot-desktop/browser-profile/${f}`),
   ];
   left.forEach((rel) => write(rel, "api_key: placeholder-value\n"));
   const work = ["cache/generated/images/image_20261223_151216_bf6e10ee.png", "cron/output/1e4997bbfba1/2026-12-23_15-12-14.md", "memories/MEMORY.md"];
