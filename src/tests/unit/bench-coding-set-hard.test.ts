@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   TASKS_DIR,
   TASK_SETS,
@@ -23,6 +23,8 @@ import * as codingSet from "../../../scripts/bench/scenarios/coding-set.mjs";
 // accepts the reference solution in its own solution/ folder, the folder a
 // run is given holds neither solution/ nor hidden/, and the default set is
 // the same ten tasks as before.
+
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 }); // every case runs real node/python processes
 
 const BENCH = fileURLToPath(new URL("../../../scripts/bench/clawbox-bench.mjs", import.meta.url));
 const HARD_IDS = [

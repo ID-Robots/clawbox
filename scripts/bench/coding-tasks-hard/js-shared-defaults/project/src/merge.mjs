@@ -19,6 +19,7 @@ export function deepMerge(target, ...sources) {
   for (const src of sources) {
     if (!isPlainObject(src)) continue;
     for (const [key, value] of Object.entries(src)) {
+      if (key === "__proto__" || key === "constructor") continue; // never a setting
       if (value === undefined) continue;
       if (isPlainObject(value) && isPlainObject(target[key])) {
         deepMerge(target[key], value);
