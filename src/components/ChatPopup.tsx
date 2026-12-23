@@ -2712,14 +2712,11 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
   // Read at send time, exactly as the refs behind it always were: a header pill
   // changed mid-run therefore applies to the NEXT turn, never retroactively to
   // the one in flight.
-  const hermesContext = useCallback(() => {
+  const roleTabIdentity = useCallback((key: string) => {
     // A Hermes key names no agent: a role's tab carries its own (TASK-3711).
-    const agent = tabsRef.current.find(tb => tb.key === sessionKeyRef.current)?.agent
-    const install = agent ? tabInstallsRef.current.get(sessionKeyRef.current) ?? roleInstallsRef.current.get(agent) : undefined
+    const agent = tabsRef.current.find(tb => tb.key === key)?.agent
+    const install = agent ? tabInstallsRef.current.get(key) ?? roleInstallsRef.current.get(agent) : undefined
     return {
-      devicePairing: hermesDeviceRef.current,
-      modelsReady: hermesScopeReadyRef.current,
-      sessionKey: sessionKeyRef.current,
       ...(agent ? { agent } : {}),
       ...(install !== undefined ? { install } : {}),
       ...(agent && install === undefined
@@ -2727,6 +2724,12 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
         : {}),
     }
   }, [loadRoles])
+  const hermesContext = useCallback(() => ({
+    devicePairing: hermesDeviceRef.current,
+    modelsReady: hermesScopeReadyRef.current,
+    sessionKey: sessionKeyRef.current,
+    ...roleTabIdentity(sessionKeyRef.current),
+  }), [roleTabIdentity])
   // Stable by construction — see HarnessWiring. Everything that moves is read
   // through a ref inside these callbacks, so the object itself never changes
   // and the adapter keeps one identity for the life of the resolved harness.
@@ -4902,6 +4905,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     // lives in sendingRef alone. Decide BEFORE switching away, which resets
     // both.
     const running = busyKeysRef.current.has(key) || (sessionKeyRef.current === key && sendingRef.current)
+    // Likewise whose chat it is: read while the tab is still in the list.
+    const role = roleTabIdentity(key)
     const remaining = tabs.filter(tb => tb.key !== key)
     // Closed on EVERY device, not just this one: the box keeps the key as
     // closed, so no other browser's cached copy can bring the tab back.
@@ -4933,7 +4938,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       // switchSession marks the key busy on the way out when its run is
       // live; the tab is gone now, so the mark must go too.
       if (busyKeysRef.current.delete(key)) setBusyKeys(new Set(busyKeysRef.current))
-      await adapter.deleteSession(key, { running })
+      await adapter.deleteSession(key, { running, ...role })
       noteConversationModel(key)
     }
     if (sessionKeyRef.current === key) {
@@ -4947,7 +4952,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       void dispose()
     }
     setDroppedStashes(n => n + 1)
-  }, [tabs, switchSession, adapter, markTabsDirty, noteConversationModel, onTabGone])
+  }, [tabs, switchSession, adapter, markTabsDirty, noteConversationModel, onTabGone, roleTabIdentity])
 
   // A new tab is named after the first thing the owner says in it, once —
   // and everywhere: the name goes to the box with the next sync, and a tab

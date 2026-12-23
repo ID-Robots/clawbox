@@ -226,6 +226,27 @@ describe("stopping a turn", () => {
     expect(calls.filter((c) => c.method === "DELETE").map((c) => c.url)[0]).toBe("/setup-api/hermes/chat?sessionKey=desktop-other0000000");
   });
 
+  // The tab is closed AFTER another one is on screen: the context names that one.
+  const ROLE_TAB = { running: false, agent: "clawbox-role-research", install: 1700000000000 };
+  const CLOSE_STOP = "/setup-api/hermes/chat?sessionKey=desktop-abc123def456&agent=clawbox-role-research&install=1700000000000";
+  const CLOSE_CLEAR = "/setup-api/chat/history?sessionKey=desktop-abc123def456";
+
+  it("closing an old role tab names its own agent and install, and the reinstalled role's transcript stays when the box says so", async () => {
+    const { adapter, calls } = makeAdapter((call) => (isStop(call) ? json({ error: "installed again", code: "role_changed" }, 409) : json({ ok: true })), { agent: "clawbox-role-other", install: 9 });
+    await adapter.deleteSession("desktop-abc123def456", ROLE_TAB);
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([`DELETE ${CLOSE_STOP}`]);
+  });
+
+  it.each([
+    ["the role's current install", 200, { stopped: 1 }],
+    ["a role that was uninstalled", 404, { code: "role_not_installed" }],
+    ["another refusal", 409, { code: "invalid_session_key" }],
+  ])("closing the tab of %s deletes its transcript as before", async (_of, status, answer) => {
+    const { adapter, calls } = makeAdapter((call) => (isStop(call) ? json(answer, status) : json({ ok: true })));
+    await adapter.deleteSession("desktop-abc123def456", ROLE_TAB);
+    expect(calls.map((c) => c.url)).toEqual([CLOSE_STOP, CLOSE_CLEAR]);
+  });
+
   it("stops on the box before the transcript of a closed tab is deleted", async () => {
     const { adapter, calls, setKey } = makeAdapter((call, init) => {
       if (isStop(call) || call.method === "DELETE") return json({ ok: true, stopped: 1 });

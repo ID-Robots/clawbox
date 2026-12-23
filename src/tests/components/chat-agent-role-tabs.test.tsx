@@ -431,6 +431,40 @@ describe("a role chat on Hermes", () => {
     expect(box.chatPosts[2]).toMatchObject({ message: "/reset", agent: ROLE.agentId, install: 1_700_000_900_000 });
   });
 
+  it.each([
+    ["keeps the transcript when the role was installed again since", true],
+    ["deletes the transcript otherwise", false],
+  ])("closing a role's tab names that tab's agent and install, and %s", async (_what, changed) => {
+    installRoles();
+    const base = globalThis.fetch;
+    const stops: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "DELETE" && url.startsWith("/setup-api/hermes/chat?")) {
+        stops.push(url);
+        const payload = changed ? { code: "role_changed", error: "installed again" } : { stopped: 0 };
+        return { ok: !changed, status: changed ? 409 : 200, json: async () => payload };
+      }
+      return base(input, init);
+    }));
+    await mountHermesChat(box);
+    await openRole();
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    await settle(50);
+    const key = activeTab()!.getAttribute("data-session-key")!;
+    if (changed) {
+      roleInstall = 1_700_000_900_000;
+      await act(async () => { window.dispatchEvent(new CustomEvent(AGENT_ROLES_CHANGED_EVENT)); });
+      await settle(50);
+    }
+    // The tab on screen: the chat moves to its neighbour before the tab is disposed of.
+    fireEvent.click(within(activeTab()!.parentElement!).getByTestId("chat-tab-close"));
+    await waitFor(() => expect(stops).toEqual([`/setup-api/hermes/chat?sessionKey=${key}&agent=${ROLE.agentId}&install=1700000000000`]));
+    await settle(50);
+    expect(tabs()).toHaveLength(1);
+    expect(box.deletedKeys).toEqual(changed ? [] : [key]);
+  });
+
   it("keeps sending the agent after a reload before the box has answered, and from the tab's own window", async () => {
     installRoles();
     await mountHermesChat(box);

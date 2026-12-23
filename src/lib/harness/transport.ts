@@ -447,6 +447,16 @@ export interface HistoryPage {
 
 export type HarnessStatus = "idle" | "connecting" | "connected" | "error";
 
+/** Whose chat an agent role's tab on Hermes is (TASK-3711); empty for every other tab. */
+export interface RoleTabIdentity {
+  /** The role's agent, `clawbox-role-<id>`. */
+  agent?: string;
+  /** The install of that role the tab was opened on. */
+  install?: number;
+  /** Reads that install, while the tab has not been told it yet. */
+  readInstall?: () => Promise<number | undefined>;
+}
+
 /**
  * The adapter.
  *
@@ -558,9 +568,10 @@ export interface HarnessAdapter {
    * run if `running`, then delete its transcript. Best effort and never
    * rejects — a closed tab cannot be reopened, so nothing waits on the answer,
    * and a session that refuses deletion mid-run simply stays until its
-   * transport's own cleanup. Never the main session.
+   * transport's own cleanup. Never the main session. An agent role's tab also
+   * says whose it was: by now another tab is the one on screen.
    */
-  deleteSession(key: string, opts: { running: boolean }): Promise<void>;
+  deleteSession(key: string, opts: { running: boolean } & RoleTabIdentity): Promise<void>;
 
   /**
    * Newest-last. Returns an empty page for a fresh chat rather than throwing
