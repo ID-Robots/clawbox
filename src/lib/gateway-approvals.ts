@@ -150,15 +150,18 @@ function asSeverity(value: unknown): ApprovalSeverity {
 }
 
 /** The blast-radius facts the owner declared, as lines a person can read. */
-function scopeFacts(scope: Record<string, unknown> | null): string[] {
+export function scopeFacts(scope: Record<string, unknown> | null): string[] {
   if (!scope) return [];
   const target = asText(scope.target);
   switch (scope.kind) {
     case "message-send": {
       const count = typeof scope.recipientCount === "number" ? scope.recipientCount : null;
       const audience = asText(scope.audience);
+      // The core names a few of them and counts the rest, as its own summary does.
+      const named = Array.isArray(scope.recipients) ? scope.recipients.map(asText).filter(Boolean) : [];
+      const more = count !== null && named.length > 0 && count > named.length ? [`+${count - named.length} more`] : [];
       return [
-        [target, count === null ? "" : `${count} recipient(s)`, audience].filter(Boolean).join(" · "),
+        [target, count === null ? "" : `${count} recipient(s)`, audience, [...named, ...more].join(", ")].filter(Boolean).join(" · "),
       ].filter(Boolean);
     }
     case "payment":
@@ -166,7 +169,11 @@ function scopeFacts(scope: Record<string, unknown> | null): string[] {
     case "external-post":
       return [[target, asText(scope.visibility)].filter(Boolean).join(" · ")];
     case "standing-grant":
-      return [[asText(scope.automation), asText(scope.command)].filter(Boolean).join(" · ")];
+      return [[
+        asText(scope.automation),
+        asText(scope.command),
+        typeof scope.expiresInDays === "number" ? `for ${scope.expiresInDays} day(s)` : "until revoked",
+      ].filter(Boolean).join(" · ")];
     default:
       return [];
   }

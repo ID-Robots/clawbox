@@ -479,6 +479,8 @@ describe("a run", () => {
     expect(argv).toContain(`Read(/${path.join(home, ".ssh")}/**)`);
     expect(argv).toContain(`Write(/${path.join(root, "data", "config.json")})`);
     expect(argv).toContain(`Read(/${path.join(root, "data", ".mcp-token")})`);
+    // The Hermes plugin's reporter secret, denied by name before it is first minted.
+    expect(argv).toContain(`Read(/${path.join(root, "data", ".hermes-approvals-token")})`);
     expect(argv).not.toContain(`Write(/${path.join(root, "data")}/**)`);
     const denyRules = argv.slice(argv.indexOf("--disallowedTools") + 1);
     expect(lib.denyRulesCover(denyRules, run.directory)).toBe(false);

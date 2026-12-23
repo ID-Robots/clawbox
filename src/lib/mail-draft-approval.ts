@@ -523,11 +523,15 @@ function acknowledgedLoss(value: unknown): number | null {
  * with the current identifier instead of a card. A loss that appears while
  * this request reads the draft is answered the same way, even when another
  * tab has already been warned about it and opened a card since.
+ *
+ * `expectHash` is the version a caller already showed the person (the
+ * Approvals view): a draft whose content moved since is refused as `changed`,
+ * and no card is made for words they did not read.
  */
 export async function mintCard(
   identity: SessionIdentity,
   draftId: unknown,
-  opts: { reopen?: boolean; acknowledged?: unknown; now?: number } = {},
+  opts: { reopen?: boolean; acknowledged?: unknown; now?: number; expectHash?: string } = {},
 ): Promise<ApprovalAnswer> {
   const now = opts.now ?? Date.now();
   if (!isDraftId(draftId)) return refusal(400, "invalid_draft", "That is not a draft id.");
@@ -555,6 +559,9 @@ export async function mintCard(
   const fetched = await fetchDraft(active.config, identity.username, draftId);
   if (!fetched.ok) return fetched.reason === "not_found" ? GONE() : backendRefusal(fetched.reason);
   const hash = fetched.draft.hash;
+  if (opts.expectHash !== undefined && hash !== opts.expectHash) {
+    return refusal(409, "changed", "The draft changed after it was shown, so nothing was done. Review the current version.");
+  }
   const view: DraftView = draftView(fetched.draft);
 
   // EVERYTHING FROM HERE IS SYNCHRONOUS, and reads the ledger afresh. The
@@ -638,6 +645,88 @@ export async function mintCard(
     status: 200,
     body: { state: "open", token: issueToken(key, card), expiresAt: card.exp, draft: view },
   };
+}
+
+// ── the drafts waiting on a person ─────────────────────────────────────────
+
+/** One draft a person has an undecided card for, as the Approvals view lists it. */
+export interface OpenDraftApproval {
+  /** The newest open card's id: short, unlike a mailbox's draft ids. */
+  cardId: string;
+  draftId: string;
+  /** The version shown: the backend's when it answered, else the card's. */
+  hash: string;
+  /** When the newest open card for it was made. */
+  createdAt: number;
+  expiresAt: number;
+  /** The draft as the backend holds it now; null when the backend did not answer. */
+  view: DraftView | null;
+  /** An earlier Send of this draft lost its answer: it may have gone out already. */
+  earlierSendLost: boolean;
+}
+
+/**
+ * The drafts this person has an open, unexpired card for — the newest card per
+ * draft, and none whose draft another card has sent, is sending or lost the
+ * answer to sending (`sendBlocker`). The backend cannot list drafts, so the
+ * ledger is the list; each draft is then read from the backend to show it, and
+ * one the mailbox no longer holds is left out.
+ *
+ * Empty when the feature is off. Throws when its settings or the ledger cannot
+ * be read: a list that could not look is not a list with nothing in it.
+ */
+export async function listOpenDraftApprovals(
+  identity: SessionIdentity,
+  opts: { now?: number } = {},
+): Promise<OpenDraftApproval[]> {
+  const { config, known } = await readDraftApprovalConfig();
+  if (!known) throw new Error("ClawBox could not read the e-mail draft approval settings.");
+  if (!draftApprovalActive(config)) return [];
+  const now = opts.now ?? Date.now();
+  const cards = readLedger();
+  const newest = new Map<string, CardEntry>();
+  for (const card of cards) {
+    if (card.u !== identity.username || card.state !== "open" || card.exp <= now) continue;
+    if (sendBlocker(cards, card, now) !== null) continue;
+    const kept = newest.get(card.d);
+    if (!kept || card.iat > kept.iat) newest.set(card.d, card);
+  }
+  const rows = await Promise.all(
+    [...newest.values()].map(async (card): Promise<OpenDraftApproval | null> => {
+      const earlierSendLost = newestLoss(cards, card.u, card.d, now) !== null;
+      const base = { cardId: card.c, draftId: card.d, createdAt: card.iat, expiresAt: card.exp, earlierSendLost };
+      const fetched = await fetchDraft(config, identity.username, card.d);
+      if (!fetched.ok) return fetched.reason === "not_found" ? null : { ...base, hash: card.h, view: null };
+      // The draft moved on since that card, and its current version was already
+      // kept or sent back from another card with none open since: answered, as
+      // `mintCard` would say, so not listed again on every look.
+      const current = cards.filter((other) => other.u === identity.username && other.d === card.d && other.h === fetched.draft.hash);
+      const asked = current.some((other) => other.state === "open" && other.exp > now);
+      if (!asked && current.some((other) => other.state === "kept" || other.state === "revised")) return null;
+      return { ...base, hash: fetched.draft.hash, view: draftView(fetched.draft) };
+    }),
+  );
+  return rows.filter((row): row is OpenDraftApproval => row !== null);
+}
+
+/**
+ * The draft a card of this person's was made for, whether that card has
+ * expired, and whether a Send of the draft lost its answer: at all
+ * (`earlierSendLost`), and after this card was made (`lostSince`), which
+ * whoever looks at this card was not told. Null when the ledger holds no such
+ * card of theirs (aged out, or never theirs). Throws when it cannot be read.
+ */
+export function cardDraft(
+  identity: SessionIdentity,
+  cardId: string,
+): { draftId: string; expired: boolean; earlierSendLost: boolean; lostSince: boolean } | null {
+  if (!CARD_ID_RE.test(cardId)) return null;
+  const now = Date.now();
+  const cards = readLedger();
+  const card = cards.find((entry) => entry.c === cardId);
+  if (!card || card.u !== identity.username) return null;
+  const loss = newestLoss(cards, card.u, card.d, now);
+  return { draftId: card.d, expired: now >= card.exp, earlierSendLost: loss !== null, lostSince: loss !== null && loss > card.iat };
 }
 
 // ── answering a card ───────────────────────────────────────────────────────

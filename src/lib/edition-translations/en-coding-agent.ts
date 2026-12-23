@@ -1591,4 +1591,34 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.decisions.noticeOpen": "Open the inbox",
   "codingAgent.decisions.noticeAnswered": "Answered: {choice}",
   "codingAgent.decisions.noticeAlready": "Already answered: {choice}",
+  // The Approvals app (TASK-3701): the inbox above with every other action an
+  // agent waits on — an OpenClaw or Hermes command, an email to send, a draft —
+  // as rows with Approve and Reject. `source.email` is a row's chip (OpenClaw
+  // and Hermes are shown as themselves); `sourceName.*` name a source that
+  // could not be read, inside `sourcesFailed`; `badge` is the desktop icon's
+  // count, read out. `wants.request` heads an OpenClaw plugin's or system
+  // agent's request, which runs no command.
+  "codingAgent.approvals.subtitle": "Everything an agent waits on you for. Only you, signed in on this ClawBox, can answer here.",
+  "codingAgent.approvals.noneOpen": "Nothing is waiting on you. When an agent asks to run a command or send an email, or a coding run needs your decision, it appears here.",
+  "codingAgent.approvals.source.email": "Email",
+  "codingAgent.approvals.wants.exec": "Wants to run this command:",
+  "codingAgent.approvals.wants.emailSend": "Wants to send this email:",
+  "codingAgent.approvals.wants.emailDraft": "Wants this draft approved:",
+  "codingAgent.approvals.wants.request": "Wants your approval for this:",
+  "codingAgent.approvals.detail": "Details",
+  "codingAgent.approvals.approve": "Approve",
+  "codingAgent.approvals.reject": "Reject",
+  "codingAgent.approvals.approving": "Approving…",
+  "codingAgent.approvals.rejecting": "Rejecting…",
+  "codingAgent.approvals.approved": "Approved",
+  "codingAgent.approvals.rejected": "Rejected",
+  "codingAgent.approvals.answeredElsewhere": "Already answered elsewhere, so nothing was done twice.",
+  "codingAgent.approvals.answerFailed": "The answer did not go through. Please try again.",
+  "codingAgent.approvals.answerUnconfirmed": "The answer may have gone through, but it was not confirmed. Check the list again before you answer a second time.",
+  "codingAgent.approvals.sourcesFailed": "Could not be read just now, so something may still be waiting there: {sources}",
+  "codingAgent.approvals.sourceName.openclawExec": "OpenClaw approvals",
+  "codingAgent.approvals.sourceName.hermesExec": "Hermes command approvals",
+  "codingAgent.approvals.sourceName.emailSend": "emails waiting to be sent",
+  "codingAgent.approvals.sourceName.emailDraft": "email drafts",
+  "codingAgent.approvals.badge": "{count} waiting on you",
 };
