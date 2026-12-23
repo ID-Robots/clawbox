@@ -8,7 +8,7 @@ import { asksForChannel } from "../map";
 import type { SettingsContext } from "./context";
 
 /** Telegram: the bot, who may write to it, the live progress. Moved as it was from SettingsApp (TASK-3907). */
-export function useTelegram({ t, reads, page, channels }: SettingsContext & { channels: ChannelReads }) {
+export function useTelegram({ t, reads, later, page, channels }: SettingsContext & { channels: ChannelReads }) {
   const { claimChannelRead, markChannelSettled, unsettleChannel } = channels;
   /* ── Telegram ── */
   const [tgToken, setTgToken] = useState("");
@@ -103,11 +103,11 @@ export function useTelegram({ t, reads, page, channels }: SettingsContext & { ch
   // claiming the question is unanswerable while it is being asked. The other
   // three status effects below do the same, for the same reason.
   useEffect(() => {
-    if (!reads || !asksForChannel(page, "telegram")) return;
+    if (!reads || !later || !asksForChannel(page, "telegram")) return;
     unsettleChannel("telegram");
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the read this effect starts; moved as it was
     refreshTelegramStatus();
-  }, [reads, page, refreshTelegramStatus, unsettleChannel]);
+  }, [reads, later, page, refreshTelegramStatus, unsettleChannel]);
 
   // Pane-only detail — the approved list and the streaming toggle have no
   // reader on the hub, so the hub must not pay for them.

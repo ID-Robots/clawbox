@@ -120,7 +120,7 @@ function parseChatApprovalState(d: unknown): ChatApprovalState {
 }
 
 /** The assistant's mailbox: the account, what it may do with it, and the mails that wait for a yes. Moved as it was from SettingsApp (TASK-3907). */
-export function useEmail({ t, reads, page, channels }: SettingsContext & { channels: ChannelReads }) {
+export function useEmail({ t, reads, later, page, channels }: SettingsContext & { channels: ChannelReads }) {
   const { claimChannelRead, markChannelSettled, unsettleChannel } = channels;
   /* ── Email (SMTP) ── */
   // Gmail's submission endpoint, used only to prefill the form. The device
@@ -255,11 +255,11 @@ export function useEmail({ t, reads, page, channels }: SettingsContext & { chann
   // The status the hub's dot and the pane's card both read. Unsettle-then-read,
   // as on the Telegram effect above.
   useEffect(() => {
-    if (!reads || !asksForChannel(page, "email")) return;
+    if (!reads || !later || !asksForChannel(page, "email")) return;
     unsettleChannel("email");
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the read this effect starts; moved as it was
     refreshEmailStatus();
-  }, [reads, page, refreshEmailStatus, unsettleChannel]);
+  }, [reads, later, page, refreshEmailStatus, unsettleChannel]);
 
   // Pane-only detail — the approvals strip and the chat-approval bot.
   useEffect(() => {

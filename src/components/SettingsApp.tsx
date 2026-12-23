@@ -114,21 +114,24 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
   // The Cluster page is the OWNER's alone and only on a box with a cluster to
   // show (a Workstation with its other Sparks configured): nobody but a settled
   // owner asks the cluster route. The route refuses the others whatever is drawn.
-  const [clusterAvailable, clusterGone] = useClusterAvailable(reads && owner);
+  const [rest, setRest] = useState(false);
+  const later = rest || !(asked === "home" || (narrow && atList));
+  const [clusterAvailable, clusterGone] = useClusterAvailable(reads && owner && later);
 
   // Does this box have a monitor session to arrange (monitor mode)? Asked once;
   // every box without one answers `available: false` and has no such page. A
   // deep link to it waits for the answer, and an answer that never comes is a no.
   const [monitorsAvailable, setMonitorsAvailable] = useState<boolean | null>(null);
+  const askMonitors = reads && (later || monitorsAsked);
   useEffect(() => {
-    if (!reads) return;
+    if (!askMonitors) return;
     let alive = true;
     fetch("/setup-api/monitors", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((body: { available?: boolean } | null) => { if (alive) setMonitorsAvailable(body?.available === true); })
       .catch(() => { if (alive) setMonitorsAvailable(false); });
     return () => { alive = false; };
-  }, [reads]);
+  }, [askMonitors]);
   useEffect(() => {
     if (!monitorsAsked || monitorsAvailable === null) return;
     setMonitorsAsked(false);
@@ -154,7 +157,14 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
 
   // The phone's list says what Home says, so while it is up Home is what is asked for.
   const onScreen: PageId = narrow && atList ? "home" : page;
-  const state = useSettingsState({ t, tr, reads, page: onScreen, list: narrow && atList, gate: realOnly.gate });
+  const state = useSettingsState({ t, tr, reads, page: onScreen, list: narrow && atList, later, gate: realOnly.gate });
+  // Home first says how the box is; what else Settings wants to know waits for that, at the most four seconds.
+  const told = (narrow && atList) || state.figures.stats !== null || state.figures.statsFailed;
+  useEffect(() => {
+    if (rest || !reads) return;
+    const timer = setTimeout(() => setRest(true), later ? 0 : told ? 200 : 4_000);
+    return () => clearTimeout(timer);
+  }, [rest, reads, later, told]);
   const versions = useVersions(sessionUser === undefined ? null : !nonOwner);
 
   // Remote Control needs a ClawBox account, so the tunnel can be claimed.

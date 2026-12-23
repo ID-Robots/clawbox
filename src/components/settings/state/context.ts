@@ -11,6 +11,12 @@ export interface SettingsContext {
   page: PageId;
   /** The phone's list of pages is up: it draws none of the box's figures, so nobody asks for them. */
   list: boolean;
+  /**
+   * What the first look does not need may be asked now. On Home that is once the
+   * box has said how it is (or not, after a while): the chat apps, the pages only
+   * some boxes have. Everywhere else it is so from the start.
+   */
+  later: boolean;
   /** On a trial box: opens "only on the real ClawBox" and answers true; elsewhere false. */
   gate: (what: "network") => boolean;
 }

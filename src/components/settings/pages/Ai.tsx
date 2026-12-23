@@ -10,6 +10,7 @@ import { CloudProvidersSettings } from "@/components/CloudProvidersPanel";
 import LocalAiPanel from "@/components/LocalAiPanel";
 import { Button, Buttons, Fold, Icon, PageHeader, Row, Section, Status, Tabs, Verdict, tabPanel } from "@/components/kit";
 import { CHAT_MODEL_STATE_EVENT, notifyProvidersChanged } from "@/lib/ui-events";
+import { needsInternet } from "../state/use-online";
 import type { PageProps } from "../SettingsPage";
 
 const ONLINE_AI = ["clawai", "openai", "anthropic", "google", "openrouter", "xai"];
@@ -20,7 +21,7 @@ const ONLINE_AI = ["clawai", "openai", "anthropic", "google", "openrouter", "xai
  * same place: the list of AIs, then the one that was chosen, and nothing else.
  */
 export default function Ai({ page, titleId, state, go, links, sessionUser, block }: PageProps) {
-  const { t, ai: { aiProvider, setAiProvider } } = state;
+  const { t, online, ai: { aiProvider, setAiProvider } } = state;
   const base = useId();
   const onBox = page === "localAi";
   const asked = links.offerRequest + links.providerRequest;
@@ -41,6 +42,7 @@ export default function Ai({ page, titleId, state, go, links, sessionUser, block
   const start = () => { setSaid(null); setWanted(true); };
   const choosing = useCallback((chosen: boolean) => { if (chosen) setWanted(true); }, []);
   const provider = aiProvider?.provider ?? null;
+  const cutOff = online === false && needsInternet(provider);
   return (
     <>
       {connecting && <button type="button" className="k-back set-back" onClick={leave} data-testid="settings-ai-back"><Icon name="chevron_left" />{t("set.connect.back")}</button>}
@@ -57,7 +59,7 @@ export default function Ai({ page, titleId, state, go, links, sessionUser, block
           {!connecting && aiProvider?.connected && (
             <Section testId="settings-ai-now">
               <Row wrap label={<span style={{ fontSize: 16 }}>{aiProvider.providerLabel ?? aiProvider.provider}</span>} help={aiProvider.model ? <span className="k-mono">{aiProvider.model.split("/").pop()}</span> : undefined} mark={<AIProviderIcon provider={provider ?? "clawai"} size={34} />}>
-                <Status tone={refused ? "bad" : "good"}>{t(refused ? "settings.providers.needsReauth" : "set.ai.answers")}</Status>
+                <Status tone={refused || cutOff ? "bad" : "good"}>{t(refused ? "settings.providers.needsReauth" : cutOff ? "set.ai.cutOff" : "set.ai.answers")}</Status>
                 {refused && <Button small kind="main" onClick={links.offerClawai}>{t("set.connect.signIn")}</Button>}
                 {!refused && provider && provider !== "clawai" && ONLINE_AI.includes(provider) && <Button small kind="quiet" onClick={() => links.selectProvider(provider)}>{t("settings.providers.changeModel")}</Button>}
               </Row>

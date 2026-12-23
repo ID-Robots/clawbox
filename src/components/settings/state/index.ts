@@ -13,6 +13,7 @@ import { useDiscord } from "./use-discord";
 import { useEmail } from "./use-email";
 import { useFactoryReset } from "./use-factory-reset";
 import { useNetwork } from "./use-network";
+import { useOnline } from "./use-online";
 import { useOwnerPassword } from "./use-owner-password";
 import { useTelegram } from "./use-telegram";
 import { useWhatsapp } from "./use-whatsapp";
@@ -26,11 +27,12 @@ export type ChannelState = "connected" | "silent" | "not-configured" | "unknown"
  * beside this one and asks the box only while a page shows it.
  */
 export function useSettingsState(context: SettingsContext) {
-  const { t, page, reads } = context;
+  const { t, page, reads, later } = context;
   const channels = useChannelReads();
   const network = useNetwork(context);
   const ownerPassword = useOwnerPassword(context);
   const ai = useAiStatus(context);
+  const online = useOnline(context);
   const figures = useBoxFigures(context);
   const telegram = useTelegram({ ...context, channels });
   const email = useEmail({ ...context, channels });
@@ -66,7 +68,7 @@ export function useSettingsState(context: SettingsContext) {
     if (every || subjects.has("whatsapp")) void refreshWhatsapp();
     if (every || subjects.has("discord")) void refreshDiscordStatus();
   }, [refreshTelegramStatus, refreshPairing, refreshEmailStatus, refreshWhatsapp, refreshDiscordStatus]);
-  const { running: channelJob } = useSettingsJobs(CHANNEL_SETUP_GROUP, { enabled: reads, onEnded: onChannelJobsEnded });
+  const { running: channelJob } = useSettingsJobs(CHANNEL_SETUP_GROUP, { enabled: reads && later, onEnded: onChannelJobsEnded });
   const jobFor = (id: ChannelId): SettingsJob | null => (channelJob?.subject === id ? channelJob : null);
 
   // Read when the list of chat apps or one of them is on screen — the two
@@ -110,6 +112,6 @@ export function useSettingsState(context: SettingsContext) {
     return dcBotName || t("settings.botConnected");
   };
 
-  return { ...context, channels, network, ownerPassword, ai, figures, telegram, email, whatsapp, discord, reset, jobFor, channelState, channelWord };
+  return { ...context, channels, online, network, ownerPassword, ai, figures, telegram, email, whatsapp, discord, reset, jobFor, channelState, channelWord };
 }
 export type SettingsState = ReturnType<typeof useSettingsState>;

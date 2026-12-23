@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Bar, Button, Fold, Gauge, Loading, Note, Pad, PageHeader, Row, Section, Segments, State } from "@/components/kit";
+import { durationWords } from "@/lib/duration";
 import { useT } from "@/lib/i18n";
 import type { PageProps } from "../SettingsPage";
 import { diskFigure, formatBytes, formatLoad, localeFixed } from "../figures";
@@ -42,7 +43,7 @@ export default function Health({ titleId, state, go, canGo }: PageProps) {
         {memory.swap.total > 0 && <Row label={t("set.health.swap")} help={t("settings.percentUsed", { percent: memory.swap.percent })} value={`${formatBytes(memory.swap.used, locale)} / ${formatBytes(memory.swap.total, locale)}`} />}
         {stats.gpu != null && <Row label={t("set.health.graphics")} value={`${stats.gpu.usage}%`} />}
         {disks.map((one) => <Row key={one.mountpoint} testId="settings-resource-storage" label={<>{t("set.health.disk1")} <span className="k-mono">{one.mountpoint}</span></>} help={`${one.usePercent}% · ${t("settings.freeAmount", { amount: diskFigure(one.avail, locale) })}`} value={`${diskFigure(one.used, locale)} / ${diskFigure(one.size, locale)}`} />)}
-        <Row label={t("set.health.running")} value={stats.overview.uptime} />
+        <Row label={t("set.health.running")} value={durationWords(stats.overview.uptime, locale)} />
       </Section>
 
       {/* Each of these costs the box something to answer (a `ps`, a second look at /proc/stat), so it is asked for only while it is open. */}

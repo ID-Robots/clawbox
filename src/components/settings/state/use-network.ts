@@ -15,7 +15,7 @@ const REBOOT_PROBE_TIMEOUT_MS = 2_500;
 const REBOOT_HARD_REDIRECT_MS = 45_000;
 
 /** The box on the network: Wi-Fi, the saved networks, its own hotspot, and the name it answers to. Moved as it was from SettingsApp (TASK-3907). */
-export function useNetwork({ t, reads, gate }: SettingsContext) {
+export function useNetwork({ t, reads, page, gate }: SettingsContext) {
   /* ── WiFi ── */
   const [ssid, setSsid] = useState("");
   const [wifiPass, setWifiPass] = useState("");
@@ -104,8 +104,11 @@ export function useNetwork({ t, reads, gate }: SettingsContext) {
       console.warn("[SettingsApp] refreshSavedNetworks failed:", err);
     }
   };
+  // Only the Internet page draws them. Once: what is typed there is not to be written over on the next visit.
+  const [onPage, setOnPage] = useState(false);
+  if (reads && page === "wifi" && !onPage) setOnPage(true);
   // eslint-disable-next-line react-hooks/set-state-in-effect -- the read this effect starts; moved as it was
-  useEffect(() => { if (reads) void refreshSavedNetworks(); }, [reads]);
+  useEffect(() => { if (onPage) void refreshSavedNetworks(); }, [onPage]);
   const updateSavedPassword = async (name: string) => {
     if (gate("network")) return;
     if (savedNewPassword.length < 8 || savedNewPassword.length > 63) {
@@ -231,7 +234,6 @@ export function useNetwork({ t, reads, gate }: SettingsContext) {
     fetch("/setup-api/wifi/ethernet").then(r => r.json()).then(d => {
       setEthernet({ connected: !!d.connected, iface: d.iface ?? null });
     }).catch(() => {});
-    loadHotspotStatus(true);
     fetch("/setup-api/system/hostname").then(r => r.json()).then(d => {
       if (d.hostname) {
         setHostname(d.hostname);
@@ -239,7 +241,8 @@ export function useNetwork({ t, reads, gate }: SettingsContext) {
       }
       if (typeof d.ipv4 === "string") setIpv4(d.ipv4);
     }).catch(() => {});
-  }, [reads, loadHotspotStatus]);
+  }, [reads]);
+  useEffect(() => { if (onPage) loadHotspotStatus(true); }, [onPage, loadHotspotStatus]);
 
   const saveHostname = async () => {
     const name = hostnameInput.trim().toLowerCase().replace(/\.local$/, "");

@@ -47,7 +47,7 @@ interface WhatsappPairSnapshot {
 }
 
 /** WhatsApp: linking the phone, who may write, bot or self-chat. Moved as it was from SettingsApp (TASK-3907). */
-export function useWhatsapp({ t, reads, page, channels }: SettingsContext & { channels: ChannelReads }) {
+export function useWhatsapp({ t, reads, later, page, channels }: SettingsContext & { channels: ChannelReads }) {
   const { claimChannelRead, markChannelSettled, unsettleChannel } = channels;
   /* ── WhatsApp ──
    *
@@ -101,11 +101,11 @@ export function useWhatsapp({ t, reads, page, channels }: SettingsContext & { ch
 
   // Unsettle-then-read, as on the Telegram effect above.
   useEffect(() => {
-    if (!reads || !asksForChannel(page, "whatsapp")) return;
+    if (!reads || !later || !asksForChannel(page, "whatsapp")) return;
     unsettleChannel("whatsapp");
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the read this effect starts; moved as it was
     refreshWhatsapp();
-  }, [reads, page, refreshWhatsapp, unsettleChannel]);
+  }, [reads, later, page, refreshWhatsapp, unsettleChannel]);
 
   const saveWhatsapp = useCallback(
     async (payload: { allowedUsers?: string[]; mode?: "bot" | "self-chat"; enabled?: boolean }) => {

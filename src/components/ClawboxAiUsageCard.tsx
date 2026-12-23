@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { durationWords } from "@/lib/duration";
 import { useT } from "@/lib/i18n";
 import { formatFreesUpAt } from "@/lib/clawai-allowance";
 import {
@@ -109,7 +110,7 @@ export default function ClawboxAiUsageCard() {
     return (
       <div className="set-stack" data-testid="clawai-usage-card" data-shape="legacy">
         <CardHeader title={t("clawaiUsage.title")} plan={usage.plan} planLabel={planLabel} />
-        <Meter name={t("clawaiUsage.legacyTitle")} percent={legacy.percentUsed} over={legacy.isOverLimit} value={t("clawaiUsage.percentUsed", { percent: legacy.percentUsed })} back={legacy.resetIn ? t("clawaiUsage.legacyResetsIn", { time: legacy.resetIn }) : null} />
+        <Meter name={t("clawaiUsage.legacyTitle")} percent={legacy.percentUsed} over={legacy.isOverLimit} value={t("clawaiUsage.percentUsed", { percent: legacy.percentUsed })} back={legacy.resetIn ? t("clawaiUsage.legacyResetsIn", { time: durationWords(legacy.resetIn, locale) }) : null} />
         {legacy.isOverLimit && <Note tone="bad" live={false}>{t("clawaiUsage.legacyOverLimit")}</Note>}
       </div>
     );

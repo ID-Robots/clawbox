@@ -58,7 +58,7 @@ function toDiscordMembers(value: unknown): DiscordMemberOption[] {
 }
 
 /** Discord: the bot, its invitation, who may write. Moved as it was from SettingsApp (TASK-3907). */
-export function useDiscord({ t, reads, page, channels }: SettingsContext & { channels: ChannelReads }) {
+export function useDiscord({ t, reads, later, page, channels }: SettingsContext & { channels: ChannelReads }) {
   const { claimChannelRead, markChannelSettled, unsettleChannel } = channels;
   /* ── Discord ── */
   // Three things can leave a Discord bot configured and silent, and only the
@@ -162,11 +162,11 @@ export function useDiscord({ t, reads, page, channels }: SettingsContext & { cha
 
   // Unsettle-then-read, as on the Telegram effect above.
   useEffect(() => {
-    if (!reads || !asksForChannel(page, "discord")) return;
+    if (!reads || !later || !asksForChannel(page, "discord")) return;
     unsettleChannel("discord");
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the read this effect starts; moved as it was
     refreshDiscordStatus();
-  }, [reads, page, refreshDiscordStatus, unsettleChannel]);
+  }, [reads, later, page, refreshDiscordStatus, unsettleChannel]);
 
   useEffect(() => {
     if (page !== "discord") return;

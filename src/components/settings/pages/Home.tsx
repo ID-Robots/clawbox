@@ -1,36 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { Button, Gem, PageHeader, Row, Section, Status, type GemTone, type Tone } from "@/components/kit";
+import { durationWords } from "@/lib/duration";
+import { useT } from "@/lib/i18n";
+import { needsInternet } from "../state/use-online";
 import type { PageProps } from "../SettingsPage";
 import { CHANNEL_IDS, PAGE_NAME, type PageId } from "../map";
 
 interface Need { id: string; tone: "warn" | "bad"; title: string; help: string; does: string; page: PageId; at?: string }
 
-/** Is the box online? Asked once when Home opens; null while nobody has answered. */
-function useOnline(reads: boolean): boolean | null {
-  const [online, setOnline] = useState<boolean | null>(null);
-  useEffect(() => {
-    if (!reads) return;
-    let alive = true;
-    fetch("/setup-api/network/internet", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (alive && typeof d?.online === "boolean") setOnline(d.online); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [reads]);
-  return online;
-}
-
 /** How the box is, what waits for the owner, and the way to what people look for most. */
 export default function Home({ titleId, state, go, canGo, versions }: PageProps) {
-  const { t, reads, ai: { aiProvider }, network, figures: { stats, statsFailed }, email: { emailStatus }, channelState } = state;
-  const online = useOnline(reads);
+  const { t, reads, online, ai: { aiProvider }, network, figures: { stats, statsFailed }, email: { emailStatus }, channelState } = state;
   const disk = stats?.storage?.find((one) => one.mountpoint === "/")?.usePercent ?? 0;
   const memory = stats?.memory?.usedPercent ?? 0;
   const heat = stats?.temperature?.value ?? 0;
   const connected = CHANNEL_IDS.filter((id) => ["connected", "silent"].includes(channelState(id)));
   const silent = connected.filter((id) => channelState(id) === "silent");
+  const { locale } = useT();
+  // An online AI is no answer without the internet; one in the box is.
+  const cutOff = online === false && aiProvider?.connected === true && needsInternet(aiProvider.provider);
   const refused = aiProvider?.provider === "clawai" && aiProvider.clawaiTokenRejected === true;
 
   const needs: Need[] = [];
@@ -48,12 +37,12 @@ export default function Home({ titleId, state, go, canGo, versions }: PageProps)
   const looking = !reads || (!stats && !statsFailed) || aiProvider === null;
   const gem: GemTone = online === false ? "bad" : needs.length ? "warn" : looking ? "busy" : statsFailed ? "warn" : "good";
   const headline = online === false ? t("set.home.offline") : needs.length === 1 ? t("set.home.one") : needs.length ? t("set.home.many", { n: needs.length }) : looking ? t("set.home.busy") : statsFailed ? t("set.noAnswer") : t("set.home.good");
-  const about = online === false ? t("set.home.offlineAbout") : needs.length ? t("set.home.needsAbout") : looking ? undefined : statsFailed ? t("set.noAnswerHint") : stats ? t("set.home.uptime", { time: stats.overview.uptime }) : t("set.home.goodAbout");
+  const about = online === false ? t("set.home.offlineAbout") : needs.length ? t("set.home.needsAbout") : looking ? undefined : statsFailed ? t("set.noAnswerHint") : stats ? t("set.home.uptime", { time: durationWords(stats.overview.uptime, locale) }) : t("set.home.goodAbout");
 
   const network1 = network.connectedSSID ?? (network.ethernet.connected ? t("set.home.wired") : null);
   const strained = disk >= 90 || memory >= 90 || heat > 80;
   const facts: { id: string; name: string; says: string; tone?: Tone; page: PageId }[] = [
-    { id: "ai", name: t("set.home.ai"), page: "ai", says: aiProvider === null ? t("set.home.checking") : aiProvider.connected ? aiProvider.providerLabel ?? aiProvider.model ?? "" : t("set.home.noneYet"), tone: aiProvider === null ? undefined : aiProvider.connected && !refused ? "good" : "bad" },
+    { id: "ai", name: t("set.home.ai"), page: "ai", says: aiProvider === null ? t("set.home.checking") : cutOff ? t("set.home.aiCutOff", { name: aiProvider.providerLabel ?? aiProvider.model ?? "" }) : aiProvider.connected ? aiProvider.providerLabel ?? aiProvider.model ?? "" : t("set.home.noneYet"), tone: aiProvider === null ? undefined : aiProvider.connected && !refused && !cutOff ? "good" : "bad" },
     { id: "internet", name: t("set.home.internet"), page: "wifi", says: online === false ? t("set.home.offlineShort") : network1 ?? (network.networkKnown ? t("set.home.offlineShort") : t("set.home.checking")), tone: online === false ? "bad" : network1 ? "good" : undefined },
     { id: "chats", name: t("set.home.chats"), page: "channels", says: connected.length ? connected.map((id) => t(PAGE_NAME[id])).join(", ") : CHANNEL_IDS.some((id) => channelState(id) === "unknown") ? t("set.home.checking") : CHANNEL_IDS.some((id) => channelState(id) === "unreachable") ? t("set.home.noAnswer") : t("set.home.noneYet"), tone: silent.length ? "warn" : connected.length ? "good" : undefined },
     { id: "health", name: t("set.home.health"), page: "system", says: stats ? (disk >= 90 || memory >= 90 ? t("set.home.full") : strained || (stats.cpu?.usage ?? 0) >= 85 ? t("set.home.strained") : t("set.home.calm")) : statsFailed ? t("set.home.noAnswer") : t("set.home.checking"), tone: stats ? (strained ? "warn" : "good") : undefined },
