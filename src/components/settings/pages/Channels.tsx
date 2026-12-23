@@ -46,7 +46,7 @@ export default function Channels({ titleId, state, go }: PageProps) {
                   )}
                 </div>
                 {repair && (
-                  <div className="k-host" style={{ padding: "0 18px 14px" }}>
+                  <div style={{ padding: "0 18px 14px" }}>
                     <PluginRepairNotice repair={repair} onRepaired={() => {
                       // The row goes FIRST: the device has verified the repair, and the read
                       // right after a gateway restart is exactly the one that fails.

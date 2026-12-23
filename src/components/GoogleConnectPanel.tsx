@@ -2,9 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { ConfirmDialog } from "@/components/clawkeep-ui";
 import { useT } from "@/lib/i18n";
-import { Button, ButtonLink, Note, Pad, Row, Section, Status } from "./kit";
+import { Button, ButtonLink, Dialog, Note, Pad, Row, Section, Status } from "./kit";
 
 // The route's shape, declared here rather than imported: the server module
 // behind it spawns gog and writes token files, and a client component must not
@@ -172,27 +171,11 @@ export default function GoogleConnectPanel() {
           : <Button small busy={busy} disabled={!status.configured || status.ownClient} onClick={() => void connect()} testId="google-connect-connect">{t(busy ? "settings.googleConnect.working" : "settings.googleConnect.connect")}</Button>}
       </Row>
       {failed !== null && <Pad><Note tone="bad" testId="google-connect-failed">{t("settings.googleConnect.failed")}{failed ? ` ${failed}` : ""}</Note></Pad>}
-      {confirmDisconnect !== null && (
-        <ConfirmDialog
-          title={t("settings.googleConnect.disconnect")}
-          body={(
-            <>
-              <p className="mb-2 font-medium" data-testid="google-connect-disconnect-account">
-                {t("settings.googleConnect.connectedAs", { email: confirmDisconnect })}
-              </p>
-              <p id="google-connect-disconnect-warning" data-testid="google-connect-disconnect-warning">{t("settings.googleConnect.disconnectWarning")}</p>
-            </>
-          )}
-          describedBy="google-connect-disconnect-warning"
-          confirmLabel={t("settings.googleConnect.disconnect")}
-          danger
-          onCancel={() => setConfirmDisconnect(null)}
-          onConfirm={() => {
-            setConfirmDisconnect(null);
-            void disconnect(confirmDisconnect);
-          }}
-        />
-      )}
+      <Dialog open={confirmDisconnect !== null} onClose={() => setConfirmDisconnect(null)} describedBy="google-connect-disconnect-warning" title={t("settings.googleConnect.disconnect")}
+        actions={<><Button onClick={() => setConfirmDisconnect(null)}>{t("cancel")}</Button><Button kind="danger" onClick={() => { const email = confirmDisconnect; setConfirmDisconnect(null); if (email !== null) void disconnect(email); }}>{t("settings.googleConnect.disconnect")}</Button></>}>
+        <p data-testid="google-connect-disconnect-account"><strong>{t("settings.googleConnect.connectedAs", { email: confirmDisconnect ?? "" })}</strong></p>
+        <p id="google-connect-disconnect-warning" data-testid="google-connect-disconnect-warning">{t("settings.googleConnect.disconnectWarning")}</p>
+      </Dialog>
     </Section>
   );
 }

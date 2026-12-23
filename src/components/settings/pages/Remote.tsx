@@ -15,7 +15,7 @@ export default function Remote({ titleId, state, onSignIn }: PageProps) {
       <PageHeader id={titleId} title={t("set.remote")} about={t("set.remote.about")} />
       {login.loading ? <Loading label={t("settings.loadingRemote")} />
         : !login.loggedIn ? <State icon="travel_explore" title={tr("remoteControl.signInTitle", "Sign in to use Remote Control")} action={<Button kind="main" icon="open_in_new" onClick={onSignIn}>{tr("login.openPortal", "Open ClawBox Portal")}</Button>}>{tr("remoteControl.signInBody", "Remote Control needs your ClawBox account so the portal can publish a secure tunnel back to this device.")}</State>
-          : <div className="k-host">{login.tier === null ? <FreeTierUpgradeCard featureName={t("remoteControl.upgrade.featureName")} description={t("remoteControl.upgrade.description")} /> : <RemoteControlPanel />}</div>}
+          : login.tier === null ? <FreeTierUpgradeCard featureName={t("remoteControl.upgrade.featureName")} description={t("remoteControl.upgrade.description")} /> : <RemoteControlPanel />}
     </>
   );
 }

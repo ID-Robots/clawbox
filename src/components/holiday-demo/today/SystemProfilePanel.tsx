@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useT } from "./words";
 import StatusMessage from "@/components/StatusMessage";
 import HelpTip from "@/components/HelpTip";
-import { useRealClawBoxOnly } from "@/components/RealClawBoxOnlyDialog";
+import { useRealClawBoxOnly } from "./RealClawBoxOnlyDialog";
 
 /**
  * Settings → System → Desktop environment + Performance mode (TASK-455).

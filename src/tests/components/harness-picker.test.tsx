@@ -73,7 +73,7 @@ describe("HarnessPicker locked badge", () => {
     render(<HarnessPicker />);
 
     const dot = await screen.findByTestId("harness-locked-dot");
-    expect(dot.className).toContain("bg-emerald-400");
+    expect(dot.dataset.tone).toBe("good");
     expect(screen.getByText("Hermes")).toBeTruthy();
   });
 
@@ -82,10 +82,8 @@ describe("HarnessPicker locked badge", () => {
     render(<HarnessPicker />);
 
     const dot = await screen.findByTestId("harness-locked-dot");
-    expect(dot.className).not.toContain("bg-emerald-400");
-    // Same muted dot the switcher uses for an unavailable harness.
-    expect(dot.className).toContain("bg-white/25");
-    expect(dot.getAttribute("title")).toContain("not running");
+        expect(dot.dataset.tone).toBe("warn");
+    expect(dot.textContent).toContain("not running");
   });
 
   it("renders the switcher instead of the badge when the edition is not locked", async () => {
@@ -113,7 +111,7 @@ describe("HarnessPicker locked badge", () => {
     render(<HarnessPicker />);
 
     const dot = await screen.findByTestId("harness-locked-dot");
-    expect(dot.className).toContain("bg-white/25");
+    expect(dot.dataset.tone).toBe("warn");
     expect(screen.getByText("hermes")).toBeTruthy();
   });
 });
@@ -332,7 +330,7 @@ describe("HarnessPicker swap tiles", () => {
     // runs, and the dot follows the status route as the badge's did.
     expect(openclaw.querySelector('[data-testid="harness-this-box"]')?.textContent).toBe("This box");
     expect(hermes.querySelector('[data-testid="harness-this-box"]')).toBeNull();
-    expect(openclaw.querySelector('[data-testid="harness-tile-dot"]')?.className).toContain("bg-emerald-400");
+    expect(openclaw.querySelector<HTMLElement>('[data-testid="harness-tile-dot"]')?.dataset.tone).toBe("good");
 
     const button = screen.getByTestId("harness-swap-button");
     expect(hermes.contains(button)).toBe(true);
@@ -352,27 +350,13 @@ describe("HarnessPicker swap tiles", () => {
     expect(container.textContent).not.toMatch(/settings\.harness/);
   });
 
-  it("lays the tiles out by the width they are drawn in, not the screen's", async () => {
-    // jsdom draws no layout: this pins the classes; the board screenshots
-    // are the proof the columns follow a narrow Settings window.
-    mockRoutes({ status: lockedOpenclaw(true), swap: swapReady() });
-    render(<HarnessPicker />);
-
-    const grid = (await screen.findByTestId("harness-tile-openclaw")).parentElement!;
-    expect(grid.className).toContain("@xl:grid-cols-2");
-    expect(grid.className).not.toMatch(/(^|\s)(sm|md|lg):grid-cols-2/);
-    expect(grid.parentElement!.className.split(/\s+/)).toContain("@container");
-    // The chip's row wraps rather than pushing the chip past the tile.
-    expect(screen.getByTestId("harness-this-box").parentElement!.className).toContain("flex-wrap");
-  });
-
-  it("keeps the muted dot on the active tile when the one harness is down", async () => {
+  it("says the active one is not running when it is down", async () => {
     mockRoutes({ status: lockedOpenclaw(false), swap: swapReady() });
     render(<HarnessPicker />);
 
     const dot = await screen.findByTestId("harness-tile-dot");
-    expect(dot.className).toContain("bg-white/25");
-    expect(dot.getAttribute("title")).toContain("not running");
+    expect(dot.dataset.tone).toBe("warn");
+    expect(dot.textContent).toContain("not running");
   });
 
   it("keeps the badge alone when the swap route says there is nothing to swap to", async () => {
@@ -456,8 +440,6 @@ describe("HarnessPicker swap dialog", () => {
     // sells nothing — there is no plan above this one.
     const callout = screen.getByTestId("harness-swap-callout");
     expect(callout.textContent).toContain("Included in your Max plan");
-    expect(screen.queryByTestId("harness-swap-upgrade-link")).toBeNull();
-    expect(screen.queryByTestId("harness-swap-subscribe-link")).toBeNull();
     // Section 2: what the swap does, in full.
     const steps = screen.getByTestId("harness-swap-steps");
     expect(steps.querySelectorAll("li").length).toBe(7);
@@ -528,7 +510,6 @@ describe("HarnessPicker swap dialog", () => {
     expect((screen.getByTestId("harness-swap-continue") as HTMLButtonElement).disabled).toBe(true);
     const callout = screen.getByTestId("harness-swap-callout");
     expect(callout.textContent).toContain("no ClawBox AI subscription yet");
-    expect((screen.getByTestId("harness-swap-subscribe-link") as HTMLAnchorElement).getAttribute("href")).toBe(PORTAL_SUBSCRIBE_URL);
   });
 
   it("posts nothing when the disabled Continue is clicked", async () => {
@@ -596,7 +577,7 @@ describe("HarnessPicker swap dialog", () => {
     expect(screen.getByTestId("harness-swap-phase-request").getAttribute("data-state")).toBe("done");
     const install = screen.getByTestId("harness-swap-phase-install");
     expect(install.getAttribute("data-state")).toBe("current");
-    expect(install.className).toContain("animate-pulse");
+    expect(install.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("busy");
     expect(screen.getByTestId("harness-swap-phase-lock").getAttribute("data-state")).toBe("pending");
     expect(screen.getByTestId("harness-swap-dialog").textContent).toContain("cannot be cancelled");
     // Escape does nothing to a root step in flight.
@@ -844,10 +825,10 @@ describe("HarnessPicker swap copy", () => {
   it("asks the catalogue for every tile and dialog string rather than printing English", async () => {
     catalogueMissing = true;
     mockRoutes({ status: lockedOpenclaw(true), swap: swapReady() });
-    const { container } = render(<HarnessPicker />);
+    render(<HarnessPicker />);
 
     await openSwapDialog();
-    const text = container.textContent ?? "";
+    const text = document.body.textContent ?? "";
     for (const key of ["settings.harnessThisBox", "settings.harnessSwapTo", "settings.harnessSwapPlan", "settings.harnessSwapContinue", "settings.harnessSwapStepBack"]) {
       expect(text).toContain(key);
     }

@@ -46,7 +46,7 @@ export default function Email(props: PageProps) {
   return (
     <div data-testid="settings-section-email" className="set-stack">
       <ChannelTop {...props} title={t("settings.email")} about={t("set.email.about")} />
-      <div className="k-host"><BackgroundTaskInline taskId={job?.id ?? null} testId="settings-channel-job-email" /></div>
+      <BackgroundTaskInline taskId={job?.id ?? null} testId="settings-channel-job-email" />
 
       {unknown && <Loading label={t("set.loading")} rows={2} />}
       {emailStatus === null && !unknown && <State icon="cloud_off" title={t("set.noAnswer")} action={<Button onClick={() => { channels.unsettleChannel("email"); void mail.refreshEmailStatus(); }}>{t("set.tryAgain")}</Button>}>{t("set.noAnswerHint")}</State>}
@@ -174,7 +174,7 @@ export default function Email(props: PageProps) {
       )}
       {/* The send service an e-mail draft goes out through, on a person's press in the chat.
           Independent of the account above; the owner's alone (it draws nothing for anyone else). */}
-      <div className="k-host"><MailDraftApprovalPanel /></div>
+      <MailDraftApprovalPanel />
     </div>
   );
 }

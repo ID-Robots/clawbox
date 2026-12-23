@@ -16,10 +16,12 @@ test("mobile Settings renders account and password confirmation overlays", async
 
   await page.goto("/app/settings");
   await page.getByTestId("settings-nav-remote").click();
+  await page.getByRole("button", { name: "Open ClawBox Portal" }).click();
   await expect(page.getByRole("dialog", { name: "Sign in to use Remote Control" })).toBeVisible();
   await page.getByRole("button", { name: "Maybe later" }).click();
 
-  // The box's password has a page of its own; signing in was not wanted, so the list is up again.
+  // The box's password has a page of its own.
+  await page.getByTestId("settings-back").click();
   await page.getByTestId("settings-nav-password").click();
   await page.getByPlaceholder("Current password").fill("existing-password");
   await page.getByRole("button", { name: "Next" }).click();

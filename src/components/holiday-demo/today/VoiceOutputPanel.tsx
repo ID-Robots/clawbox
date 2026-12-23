@@ -15,7 +15,7 @@ import { cloudVoicesFor, LOCAL_VOICES, SAMPLE_MAX_CHARS, sampleSentence, VOICE_L
 import { findRunningBackgroundTask, followBackgroundTask, notifyBackgroundTaskStarted, readTaskStream } from "@/lib/background-task-client";
 import { KOKORO_INSTALL_KIND } from "@/lib/background-task-kinds";
 import { BackgroundTaskInline } from "@/components/BackgroundTaskProgress";
-import { useRealClawBoxOnly } from "@/components/RealClawBoxOnlyDialog";
+import { useRealClawBoxOnly } from "./RealClawBoxOnlyDialog";
 
 /**
  * Settings → Voice: three dropdowns and a sentence to hear.

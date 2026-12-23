@@ -24,7 +24,7 @@ export function Button({ kind = "key", icon, busy, small, tone, only, testId, ch
     </button>
   );
 }
-export function ButtonLink({ kind = "key", icon, small, testId, children, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & Pick<ButtonProps, "kind" | "icon" | "small" | "testId">) {
+export function ButtonLink({ kind = "key", icon, small, testId, children, ...rest }: AnchorHTMLAttributes<HTMLAnchorElement> & Pick<ButtonProps, "kind" | "icon" | "small" | "testId"> & { ref?: Ref<HTMLAnchorElement> }) {
   return <a target="_blank" rel="noopener noreferrer" {...rest} className="k-btn" data-kind={kind} data-small={small ? "" : undefined} data-testid={testId}>{icon && <Icon name={icon} />}{children}</a>;
 }
 export function Buttons({ children }: { children: ReactNode }) {

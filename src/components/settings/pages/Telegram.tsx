@@ -18,7 +18,7 @@ export default function Telegram(props: PageProps) {
   return (
     <>
       <ChannelTop {...props} title={t("settings.telegram")} about={t("set.telegram.about")} />
-      <div className="k-host"><BackgroundTaskInline taskId={job?.id ?? null} testId="settings-channel-job-telegram" /></div>
+      <BackgroundTaskInline taskId={job?.id ?? null} testId="settings-channel-job-telegram" />
 
       {tg.tgConfigured === null && !tg.tgConfiguring && (channelState("telegram") === "unreachable"
         ? <State icon="cloud_off" title={t("set.noAnswer")} action={<Button onClick={() => { channels.unsettleChannel("telegram"); void tg.refreshTelegramStatus(); }}>{t("set.tryAgain")}</Button>}>{t("set.noAnswerHint")}</State>
@@ -80,7 +80,7 @@ export default function Telegram(props: PageProps) {
         <Section title={tg.tgReconfigure ? t("settings.reconfigureBot") : t("set.telegram.makeTitle")}>
           <Pad>
             {tg.tgConfiguring && (
-              <div className="k-host" style={{ position: "relative", minHeight: 240 }}>
+              <div>
                 <TelegramConfiguringOverlay
                   waitFor={tg.tgConfigurePromise}
                   onDone={() => { tg.setTgConfiguring(false); tg.setTgConfigurePromise(undefined); void tg.refreshTelegramStatus(); }}

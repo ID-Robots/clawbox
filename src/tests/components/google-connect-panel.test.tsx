@@ -143,7 +143,7 @@ describe("GoogleConnectPanel", () => {
     // The warning is the dialog's accessible description, announced with the focused Disconnect.
     expect(screen.getByRole("dialog", { description: "settings.googleConnect.disconnectWarning" })).toBeTruthy();
     expect(posted()).toBe(false);
-    fireEvent.click(within(screen.getByRole("dialog")).getByText("clawkeep.cancel"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByText("cancel"));
     expect(screen.queryByTestId("google-connect-disconnect-warning")).toBeNull();
     expect(posted()).toBe(false);
     fireEvent.click(screen.getByTestId("google-connect-disconnect"));

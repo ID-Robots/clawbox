@@ -16,7 +16,7 @@ import WhisperSizesCard from "./local-ai__WhisperSizesCard";
 import SttEndpointCard from "./local-ai__SttEndpointCard";
 import ExternalEngineCard from "./local-ai__ExternalEngineCard";
 import AppKeysCard from "./local-ai__AppKeysCard";
-import { useRealClawBoxOnly } from "@/components/RealClawBoxOnlyDialog";
+import { useRealClawBoxOnly } from "./RealClawBoxOnlyDialog";
 import { EXTERNAL_ENGINE_PROVIDER } from "@/lib/external-engine-shared";
 
 /**

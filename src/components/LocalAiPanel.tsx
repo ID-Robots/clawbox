@@ -8,7 +8,6 @@ import type { LocalModelEntry, LocalModelsSnapshot, RunState } from "@/lib/local
 import { fetchBackgroundTasks, followBackgroundTask, isLiveTask, notifyBackgroundTaskStarted, readTaskStream } from "@/lib/background-task-client";
 import { EMBED_MODEL_DOWNLOAD_KIND, KOKORO_INSTALL_KIND, LLAMACPP_INSTALL_KIND, WHISPER_ENGINE_INSTALL_KIND } from "@/lib/background-task-kinds";
 import { isConfigBusyPayload } from "@/lib/config-conflict";
-import { ConfirmDialog } from "@/components/clawkeep-ui";
 import { BackgroundTaskInline, queuedLine } from "@/components/BackgroundTaskProgress";
 import EmbeddingModelCard from "@/components/local-ai/EmbeddingModelCard";
 import WhisperSizesCard from "@/components/local-ai/WhisperSizesCard";
@@ -17,7 +16,7 @@ import ExternalEngineCard from "@/components/local-ai/ExternalEngineCard";
 import AppKeysCard from "@/components/local-ai/AppKeysCard";
 import { useRealClawBoxOnly } from "@/components/RealClawBoxOnlyDialog";
 import { EXTERNAL_ENGINE_PROVIDER } from "@/lib/external-engine-shared";
-import { Button, Icon, Loading, Menu, Note, Row, Section, Status, Switch, Tag, type Tone } from "./kit";
+import { Button, Dialog, Icon, Loading, Menu, Note, Row, Section, Status, Switch, Tag, type Tone } from "./kit";
 
 /**
  * Settings → Local AI: a plain inventory of everything that runs on the box
@@ -818,27 +817,14 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
         const name = rowText(t, "localModels.name", confirm.entry.nameCode, confirm.entry.params, confirm.entry.name);
         const { entry, action } = confirm;
         return (
-          <ConfirmDialog
-            title={t("localModels.uninstall.title", { name })}
-            body={(
-              <div data-testid="local-ai-uninstall-dialog">
-                <p>{t("localModels.uninstall.body", { name })}</p>
-                {/* Gemma is the one model install.sh caches on every box, so a
-                    removal here lasts until the next update — said before the
-                    button, not discovered after it. */}
-                {entry.id === "llamacpp" && (
-                  <p className="mt-2" data-testid="local-ai-uninstall-gemma-note">{t("localModels.uninstall.gemmaNote")}</p>
-                )}
-              </div>
-            )}
-            confirmLabel={t("localModels.uninstall.confirm")}
-            danger
-            onCancel={() => setConfirm(null)}
-            onConfirm={() => {
-              setConfirm(null);
-              void runAction(entry, action);
-            }}
-          />
+          <Dialog open onClose={() => setConfirm(null)} title={t("localModels.uninstall.title", { name })}
+            actions={<><Button onClick={() => setConfirm(null)}>{t("cancel")}</Button><Button kind="danger" onClick={() => { setConfirm(null); void runAction(entry, action); }}>{t("localModels.uninstall.confirm")}</Button></>}>
+            <div data-testid="local-ai-uninstall-dialog">
+              <p>{t("localModels.uninstall.body", { name })}</p>
+              {/* Gemma is the one model install.sh caches on every box, so a removal here lasts until the next update — said before the button. */}
+              {entry.id === "llamacpp" && <p className="k-small" data-testid="local-ai-uninstall-gemma-note">{t("localModels.uninstall.gemmaNote")}</p>}
+            </div>
+          </Dialog>
         );
       })()}
       {realOnlyDialog}

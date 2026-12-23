@@ -24,7 +24,7 @@ export default function Discord(props: PageProps) {
   return (
     <>
       <ChannelTop {...props} title={t("settings.discord")} about={t("set.discord.about")} />
-      <div className="k-host"><BackgroundTaskInline taskId={job?.id ?? null} testId="settings-channel-job-discord" /></div>
+      <BackgroundTaskInline taskId={job?.id ?? null} testId="settings-channel-job-discord" />
       {dc.dcConfigured === null && (channelState("discord") === "unreachable"
         ? <State icon="cloud_off" title={t("set.noAnswer")} action={<Button onClick={() => { channels.unsettleChannel("discord"); void dc.refreshDiscordStatus(); }}>{t("set.tryAgain")}</Button>}>{t("set.noAnswerHint")}</State>
         : <Loading label={t("set.loading")} rows={2} />)}

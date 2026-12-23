@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Bar, Button, Loading, Note, Pad, Row, Section, Status, Tag } from "@/components/kit";
 import { useT } from "@/lib/i18n";
 import { useTr } from "@/lib/i18n-floor";
 import { formatBytes } from "@/lib/format-bytes";
@@ -134,74 +135,24 @@ export function useClusterAvailable(active: boolean): [boolean, () => void] {
   return [active && available, gone];
 }
 
-function levelColor(percent: number): string {
-  return percent >= 90 ? "#ef4444" : percent >= 70 ? "#f97316" : percent >= 50 ? "#eab308" : "#06b6d4";
-}
-
-function temperatureColor(celsius: number): string {
-  return celsius > 80 ? "#ef4444" : celsius > 60 ? "#f97316" : "#22d3ee";
-}
-
 function fixed(n: number, digits: number, locale: string): string {
   return n.toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false });
 }
 
 /** A labelled figure with a bar under it; `percent` null draws the "n/a" and an empty bar. */
-function Meter({
-  label,
-  value,
-  percent,
-  color,
-  hint,
-  testId,
-}: {
-  label: string;
-  value: string;
-  percent: number | null;
-  color?: string;
-  hint?: string;
-  testId?: string;
-}) {
-  const pct = percent === null ? 0 : Math.min(100, Math.max(0, percent));
+function Meter({ label, value, percent, warm = 90, hint, testId }: { label: string; value: string; percent: number | null; /** From here on it is worth a look. */ warm?: number; hint?: string; testId?: string }) {
   return (
-    <div className="mb-3 last:mb-0" data-testid={testId} title={hint}>
-      <div className="flex items-center justify-between gap-3 mb-1.5">
-        <span className="text-xs text-[var(--text-muted)] min-w-0 truncate">{label}</span>
-        <span className="text-xs font-mono font-semibold text-[var(--text-secondary)] shrink-0">{value}</span>
-      </div>
-      <div
-        className="w-full h-2 rounded-full bg-white/[0.06] overflow-hidden"
-        role="progressbar"
-        aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent === null ? undefined : pct}
-        aria-valuetext={value}
-      >
-        <div
-          className="h-full rounded-full transition-all duration-700"
-          style={{ width: `${pct}%`, backgroundColor: color ?? levelColor(pct) }}
-        />
-      </div>
+    <div className="set-meter" data-testid={testId}>
+      <p><span>{label}</span><span>{value}</span></p>
+      <Bar percent={percent} label={label} said={value} tone={percent !== null && percent >= warm ? "warn" : undefined} />
+      {hint && <p className="k-small">{hint}</p>}
     </div>
   );
 }
 
 function StatusBadge({ online, label, testId }: { online: boolean; label: string; testId?: string }) {
-  return (
-    <span
-      className="inline-flex items-center gap-1.5 text-[11px] font-semibold shrink-0"
-      style={{ color: online ? "#22c55e" : "#ef4444" }}
-      data-testid={testId}
-      data-online={online ? "true" : "false"}
-    >
-      <span className="inline-block w-2 h-2 rounded-full" style={{ backgroundColor: online ? "#22c55e" : "#ef4444" }} aria-hidden="true" />
-      {label}
-    </span>
-  );
+  return <span data-testid={testId} data-online={online ? "true" : "false"}><Status tone={online ? "good" : "bad"}>{label}</Status></span>;
 }
-
-const CARD = "rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5";
 
 function SparkCardView({ spark, locale }: { spark: SparkCard; locale: string }) {
   const tr = useTr();
@@ -221,30 +172,24 @@ function SparkCardView({ spark, locale }: { spark: SparkCard; locale: string }) 
     : tr("cluster.memory", "Memory");
 
   return (
-    <section className={CARD} data-testid={`cluster-spark-${spark.id}`} aria-label={spark.hostname}>
-      <div className="flex items-center gap-2 mb-4">
-        <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }} aria-hidden="true">dns</span>
-        <h3 className="text-sm font-semibold font-mono text-[var(--text-primary)] min-w-0 truncate" title={spark.hostname}>{spark.hostname}</h3>
-        {spark.local && (
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--coral-bright)]/80 bg-orange-500/10 px-1.5 py-0.5 rounded-md shrink-0" data-testid={`cluster-spark-${spark.id}-local`}>
-            {tr("cluster.thisBox", "This Spark")}
-          </span>
-        )}
-        <span className="ml-auto">
-          <StatusBadge
-            online={spark.online}
-            label={spark.online ? tr("cluster.online", "Online") : tr("cluster.offline", "Offline")}
-            testId={`cluster-spark-${spark.id}-status`}
-          />
-        </span>
+    <section className="k-plate" data-testid={`cluster-spark-${spark.id}`} aria-label={spark.hostname}>
+      <Pad>
+      <div className="set-ends">
+        <h3 className="k-row-label k-mono">{spark.hostname}</h3>
+        {spark.local && <span data-testid={`cluster-spark-${spark.id}-local`}><Tag>{tr("cluster.thisBox", "This Spark")}</Tag></span>}
+        <StatusBadge
+          online={spark.online}
+          label={spark.online ? tr("cluster.online", "Online") : tr("cluster.offline", "Offline")}
+          testId={`cluster-spark-${spark.id}-status`}
+        />
       </div>
 
       {!spark.online || !f ? (
-        <p className="text-xs text-[var(--text-muted)]" data-testid={`cluster-spark-${spark.id}-failure`}>
+        <p className="k-small" data-testid={`cluster-spark-${spark.id}-failure`}>
           {failureText[spark.failure ?? "failed"] ?? failureText.failed}
         </p>
       ) : (
-        <>
+        <div className="set-meters">
           <Meter
             label={tr("cluster.cpu", "CPU")}
             value={f.cpuPercent === null ? na : `${f.cpuPercent}%`}
@@ -276,7 +221,7 @@ function SparkCardView({ spark, locale }: { spark: SparkCard; locale: string }) 
             label={tr("cluster.temperature", "Temperature")}
             value={f.temperatureC === null ? na : `${fixed(f.temperatureC, 1, locale)} °C`}
             percent={f.temperatureC}
-            color={f.temperatureC === null ? undefined : temperatureColor(f.temperatureC)}
+            warm={80}
             testId={`cluster-spark-${spark.id}-temperature`}
           />
           <Meter
@@ -285,19 +230,15 @@ function SparkCardView({ spark, locale }: { spark: SparkCard; locale: string }) 
             percent={f.disk ? f.disk.percent : null}
             testId={`cluster-spark-${spark.id}-disk`}
           />
-        </>
+        </div>
       )}
+      </Pad>
     </section>
   );
 }
 
-function EngineRow({ label, value, testId }: { label: string; value: string; testId: string }) {
-  return (
-    <div className="flex items-center justify-between gap-3 py-1.5 text-xs" data-testid={testId}>
-      <span className="text-[var(--text-muted)]">{label}</span>
-      <span className="font-mono font-semibold text-[var(--text-secondary)]">{value}</span>
-    </div>
-  );
+function EngineRow({ label, value, testId }: { label: string; value: ReactNode; testId: string }) {
+  return <Row label={label} value={value} testId={testId} />;
 }
 
 function EngineCardView({ engine, locale }: { engine: EngineView; locale: string }) {
@@ -316,37 +257,29 @@ function EngineCardView({ engine, locale }: { engine: EngineView; locale: string
   const m = engine.metrics;
 
   return (
-    <section className={CARD} data-testid="cluster-engine" aria-label={tr("cluster.engine", "Engine")}>
-      <div className="flex items-center gap-2 mb-3">
-        <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }} aria-hidden="true">hub</span>
-        <h3 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">{tr("cluster.engine", "Engine")}</h3>
-        {engine.configured && !engine.unread && engine.gate && (
-          <span className="ml-auto">
-            <StatusBadge
-              online={engine.gate.online}
-              label={engine.gate.online ? tr("cluster.online", "Online") : tr("cluster.offline", "Offline")}
-              testId="cluster-engine-gate"
-            />
-          </span>
-        )}
-      </div>
-
+    <Section testId="cluster-engine" title={tr("cluster.engine", "Engine")} action={engine.configured && !engine.unread && engine.gate && (
+      <StatusBadge
+        online={engine.gate.online}
+        label={engine.gate.online ? tr("cluster.online", "Online") : tr("cluster.offline", "Offline")}
+        testId="cluster-engine-gate"
+      />
+    )}>
       {engine.unread === "unreadable" ? (
-        <p className="text-xs text-[var(--text-muted)]" data-testid="cluster-engine-unreadable">
+        <Pad><p className="k-small" data-testid="cluster-engine-unreadable">
           {tr("cluster.engineUnreadable", "This box could not read its AI engine settings, so the engine is not shown.")}
-        </p>
+        </p></Pad>
       ) : engine.unread === "changing" ? (
-        <p className="text-xs text-[var(--text-muted)]" data-testid="cluster-engine-changing">
+        <Pad><p className="k-small" data-testid="cluster-engine-changing">
           {tr("cluster.engineChanging", "The AI settings are being changed right now, so the engine was not read. Its load shows again once that is done.")}
-        </p>
+        </p></Pad>
       ) : engine.unread === "unbound" ? (
-        <p className="text-xs text-[var(--text-muted)]" data-testid="cluster-engine-unbound">
+        <Pad><p className="k-small" data-testid="cluster-engine-unbound">
           {tr("cluster.engineUnbound", "The saved API key does not belong to the saved engine, so it was not sent. Save the engine again under Settings → Local AI → External engine.")}
-        </p>
+        </p></Pad>
       ) : !engine.configured ? (
-        <p className="text-xs text-[var(--text-muted)]" data-testid="cluster-engine-none">
+        <Pad><p className="k-small" data-testid="cluster-engine-none">
           {tr("cluster.engineNone", "No AI engine is set up. Add one under Settings → Local AI → External engine.")}
-        </p>
+        </p></Pad>
       ) : (
         <>
           {engine.model && <EngineRow label={tr("cluster.engineModel", "Model")} value={engine.model} testId="cluster-engine-model" />}
@@ -358,9 +291,9 @@ function EngineCardView({ engine, locale }: { engine: EngineView; locale: string
             testId="cluster-engine-gate-row"
           />
           {engine.gate && !engine.gate.online && engine.gate.reason && (
-            <p className="text-[11px] text-[var(--text-muted)] mb-1" data-testid="cluster-engine-reason">
+            <Pad><p className="k-small" data-testid="cluster-engine-reason">
               {reasonText[engine.gate.reason] ?? reasonText.bad_response}
-            </p>
+            </p></Pad>
           )}
           <EngineRow label={tr("cluster.engineActive", "Active requests")} value={count(m?.active)} testId="cluster-engine-active" />
           <EngineRow label={tr("cluster.engineQueued", "Queued requests")} value={count(m?.queued)} testId="cluster-engine-queued" />
@@ -372,13 +305,13 @@ function EngineCardView({ engine, locale }: { engine: EngineView; locale: string
             testId="cluster-engine-tokens"
           />
           {m && !m.available && engine.gate?.online && (
-            <p className="text-[11px] text-[var(--text-muted)] mt-1" data-testid="cluster-engine-no-metrics">
+            <Pad><p className="k-small" data-testid="cluster-engine-no-metrics">
               {tr("cluster.engineNoMetrics", "The engine publishes no metrics this page can read, so its load shows n/a.")}
-            </p>
+            </p></Pad>
           )}
         </>
       )}
-    </section>
+    </Section>
   );
 }
 
@@ -391,15 +324,7 @@ function UnreachableBanner({ sparks }: { sparks: SparkCard[] }) {
     ? tr("cluster.warnOne", "1 Spark is unreachable: {names}. Its figures are not shown.", { names })
     : tr("cluster.warnMany", "{count} Sparks are unreachable: {names}. Their figures are not shown.", { count: sparks.length, names });
   return (
-    <div
-      className="flex items-start gap-2 p-3 rounded-xl border"
-      style={{ backgroundColor: "rgba(239,68,68,0.10)", borderColor: "rgba(239,68,68,0.35)", color: "#fca5a5" }}
-      role="alert"
-      data-testid="cluster-unreachable-banner"
-    >
-      <span className="material-symbols-rounded shrink-0" style={{ fontSize: 18 }} aria-hidden="true">warning</span>
-      <span className="text-xs leading-relaxed" data-testid="cluster-unreachable-text">{text}</span>
-    </div>
+    <Note tone="bad" testId="cluster-unreachable-banner"><p data-testid="cluster-unreachable-text">{text}</p></Note>
   );
 }
 
@@ -471,44 +396,20 @@ export default function ClusterPanel({ onUnavailable }: {
   const down = snapshot ? unreachableSparks(snapshot.sparks) : [];
 
   return (
-    <div className="space-y-4" data-testid="cluster-panel">
-      {failed && (
-        <div
-          className="flex items-center gap-2 p-3 rounded-xl border text-xs"
-          style={{ backgroundColor: "rgba(239,68,68,0.10)", borderColor: "rgba(239,68,68,0.35)", color: "#fca5a5" }}
-          role="alert"
-          data-testid="cluster-load-failed"
-        >
-          <span className="material-symbols-rounded shrink-0" style={{ fontSize: 16 }} aria-hidden="true">error</span>
-          {tr("cluster.loadFailed", "The cluster status could not be read.")}
-        </div>
-      )}
-
-      {!snapshot && !failed && (
-        <div className="flex items-center justify-center gap-3 py-8" data-testid="cluster-loading">
-          <div className="spinner" role="status" aria-label={tr("cluster.loading", "Reading the cluster…")} />
-        </div>
-      )}
-
+    <div className="set-stack" data-testid="cluster-panel">
+      {failed && <Note tone="bad" testId="cluster-load-failed">{tr("cluster.loadFailed", "The cluster status could not be read.")}</Note>}
+      {!snapshot && !failed && <div data-testid="cluster-loading"><Loading label={tr("cluster.loading", "Reading the cluster…")} /></div>}
       {snapshot && (
         <>
           <UnreachableBanner sparks={down} />
-          <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
-            <span>{tr("cluster.updated", "Updated {time}", { time: new Date(snapshot.generatedAt).toLocaleTimeString(locale) })}</span>
-            <button
-              type="button"
-              onClick={() => void read()}
-              className="p-1 rounded hover:bg-white/10 transition-colors cursor-pointer bg-transparent border-none"
-              title={tr("cluster.refresh", "Refresh now")}
-              aria-label={tr("cluster.refresh", "Refresh now")}
-            >
-              <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 14 }} aria-hidden="true">refresh</span>
-            </button>
-          </div>
-          <div className="grid gap-4" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))" }} data-testid="cluster-sparks">
-            {snapshot.sparks.map((spark) => (
-              <SparkCardView key={spark.id} spark={spark} locale={locale} />
-            ))}
+          <div>
+            <div className="set-ends set-gap">
+              <span className="k-small">{tr("cluster.updated", "Updated {time}", { time: new Date(snapshot.generatedAt).toLocaleTimeString(locale) })}</span>
+              <Button only small kind="quiet" icon="refresh" onClick={() => void read()}>{tr("cluster.refresh", "Refresh now")}</Button>
+            </div>
+            <div className="set-sparks" data-testid="cluster-sparks">
+              {snapshot.sparks.map((spark) => <SparkCardView key={spark.id} spark={spark} locale={locale} />)}
+            </div>
           </div>
           <EngineCardView engine={snapshot.engine} locale={locale} />
         </>

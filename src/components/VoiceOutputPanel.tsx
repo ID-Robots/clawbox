@@ -16,7 +16,7 @@ import { findRunningBackgroundTask, followBackgroundTask, notifyBackgroundTaskSt
 import { KOKORO_INSTALL_KIND } from "@/lib/background-task-kinds";
 import { BackgroundTaskInline } from "@/components/BackgroundTaskProgress";
 import { useRealClawBoxOnly } from "@/components/RealClawBoxOnlyDialog";
-import { Button, Note, Pad, Row, Section, Select, Status, Switch } from "./kit";
+import { Button, Loading, Note, Pad, Row, Section, Select, Status, Switch } from "./kit";
 
 /**
  * Settings → Voice: three dropdowns and a sentence to hear.
@@ -186,9 +186,6 @@ const PLAN_FOLLOW_RECHECK_MS = 5_000;
  * voice change answers in a few seconds; this is the backstop, not the wait.
  */
 const WRITE_ANSWER_MS = 15_000;
-
-const CARD = "rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5";
-const MUTED = "text-xs text-[var(--text-muted)]";
 
 export default function VoiceOutputPanel({ active }: { active: boolean }) {
   const { t } = useT();
@@ -572,16 +569,7 @@ export default function VoiceOutputPanel({ active }: { active: boolean }) {
   }, [refusalText, t]);
 
   if (!status) {
-    return (
-      <div className="max-w-2xl space-y-3" data-testid="voice-output-loading">
-        {[0, 1].map(i => (
-          <div key={i} className={`${CARD} animate-pulse`}>
-            <div className="h-3 w-40 rounded bg-white/[0.08]" />
-            <div className="h-2 w-64 rounded bg-white/[0.06] mt-3" />
-          </div>
-        ))}
-      </div>
-    );
+    return <div data-testid="voice-output-loading"><Loading label={t("loading")} /></div>;
   }
 
   const engineById = (id: VoiceEngineId) => status.engines.find(e => e.id === id) ?? null;
@@ -625,17 +613,9 @@ export default function VoiceOutputPanel({ active }: { active: boolean }) {
   };
 
   return (
-    <div className="max-w-2xl space-y-4" data-testid="voice-panel">
-      {error && (
-        <div role="alert" className="rounded-xl border border-red-500/20 bg-red-500/[0.06] px-4 py-3 text-sm text-red-300">
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div role="status" data-testid="voice-fallback-notice" className="rounded-xl border border-amber-500/20 bg-amber-500/[0.06] px-4 py-3 text-sm text-amber-200">
-          {notice}
-        </div>
-      )}
+    <div className="set-stack" data-testid="voice-panel">
+      {error && <Note tone="bad">{error}</Note>}
+      {notice && <Note tone="warn" testId="voice-fallback-notice">{notice}</Note>}
 
       <Section title={t("set.voice.which")}>
         <Row stack label={t("settings.voice.speakFrom")}>
@@ -661,37 +641,19 @@ export default function VoiceOutputPanel({ active }: { active: boolean }) {
 
       <Section title={<label htmlFor="voice-sample-text">{t("settings.voice.hearIt")}</label>}>
         <Pad>
-        <textarea
-          id="voice-sample-text"
-          data-testid="voice-sample-text"
-          className="w-full rounded-lg border border-white/10 bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] resize-y min-h-[4.5rem]"
-          maxLength={SAMPLE_MAX_CHARS}
-          value={text}
-          onChange={(e) => setSample(e.target.value)}
-        />
-        <div className="flex items-center justify-between gap-3">
-          <span className={MUTED}>{text.length}/{SAMPLE_MAX_CHARS}</span>
-          <button
-            type="button"
-            data-testid="voice-play"
-            disabled={disabled || !canSpeak || !text.trim()}
-            aria-busy={busy === "play"}
-            onClick={() => { if (canSpeak) void play(source, voice, text); }}
-            className="rounded-xl bg-[var(--coral-bright)] px-4 py-2 text-sm font-semibold text-white cursor-pointer disabled:opacity-50 shrink-0"
-          >
+        <div className="k-box"><textarea id="voice-sample-text" data-testid="voice-sample-text" maxLength={SAMPLE_MAX_CHARS} value={text} onChange={(e) => setSample(e.target.value)} /></div>
+        <div className="set-ends">
+          <span className="k-small">{text.length}/{SAMPLE_MAX_CHARS}</span>
+          <Button icon="play_arrow" busy={busy === "play"} disabled={disabled || !canSpeak || !text.trim()} onClick={() => { if (canSpeak) void play(source, voice, text); }} testId="voice-play">
             {busy === "play" ? t("settings.voice.speakingFor", { seconds: speakingFor }) : t("settings.voice.play")}
-          </button>
+          </Button>
         </div>
-        {busy === "play" && source === "local" && speakingFor >= WARMING_AFTER_SECONDS && (
-          <p role="status" className={MUTED} data-testid="voice-local-warming">
-            {t("settings.voice.localWarming")}
-          </p>
-        )}
+        {busy === "play" && source === "local" && speakingFor >= WARMING_AFTER_SECONDS && <p role="status" className="k-small" data-testid="voice-local-warming">{t("settings.voice.localWarming")}</p>}
 
         {/* Keyed by the URL so each clip gets its own element — a reused one
             keeps the previous decode and will not start the new sound. */}
         {clipUrl && (
-          <div className="space-y-1">
+          <div>
             {/* The same player a spoken reply gets in the chat — one
                 component, so the two surfaces cannot drift into offering
                 different controls for the same sound. `autoPlay` is this
@@ -709,7 +671,7 @@ export default function VoiceOutputPanel({ active }: { active: boolean }) {
               onError={() => setError(t("settings.voice.error.playerFailed"))}
             />
             {autoplayBlocked && (
-              <p className={MUTED} data-testid="voice-autoplay-blocked">
+              <p className="k-small" data-testid="voice-autoplay-blocked">
                 {t("settings.voice.autoplayBlocked")}
               </p>
             )}

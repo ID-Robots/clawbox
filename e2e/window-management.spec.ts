@@ -13,6 +13,8 @@ test("chrome windows can maximize and restore", async ({ page }) => {
     },
   });
 
+  // Room to grow into: Settings opens 720 high, which fills the default test screen.
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/");
   await expect(page.getByTestId("desktop-root")).toBeVisible();
 

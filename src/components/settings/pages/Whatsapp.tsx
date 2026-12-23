@@ -23,7 +23,7 @@ export default function Whatsapp(props: PageProps) {
     /* `tabIndex={-1}` is not a tab stop; it is somewhere for focus to land when "Try again" replaces itself. */
     <div className="set-stack" data-testid="settings-section-whatsapp" ref={whatsappPaneRef} tabIndex={-1} style={{ outline: "none" }}>
       <ChannelTop {...props} title={t("settings.whatsapp")} about={t("set.whatsapp.about")} />
-      <div className="k-host"><BackgroundTaskInline taskId={job?.id ?? null} testId="settings-channel-job-whatsapp" /></div>
+      <BackgroundTaskInline taskId={job?.id ?? null} testId="settings-channel-job-whatsapp" />
 
       {/* Upstream's ban risk, before anything else: the one thing to know before linking a number. */}
       <Note tone="warn" live={false} title={t("settings.whatsappRiskTitle")}>{t("settings.whatsappRiskBody")}</Note>

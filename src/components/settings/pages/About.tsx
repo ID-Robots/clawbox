@@ -29,7 +29,7 @@ export default function About({ titleId, state, go, canGo, versions, sessionUser
         {/* The engine this box actually runs: the Hermes edition ships no OpenClaw at all, `dual` has both. */}
         {shipsOpenclaw(info) && <Row label="OpenClaw" value={cleanVersion(info?.openclaw.current) ?? t("settings.notInstalled")} />}
         {info?.hermes && <Row label="Hermes" value={info.hermes.current ?? t("settings.notInstalled")} />}
-        <div className="k-host set-lines"><BuildIdentityRows identity={identity} /></div>
+        <BuildIdentityRows identity={identity} />
         <Row label={t("settings.runtime")} value="Next.js + Bun" />
         <Row label={t("settings.platform")} value={stats ? `${stats.overview.arch} ${stats.overview.platform}` : "…"} />
       </Section>

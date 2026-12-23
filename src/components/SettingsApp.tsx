@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import ClawBoxLoginModal, { type ClawBoxLoginFeature } from "./ClawBoxLoginModal";
 import { useClusterAvailable } from "./ClusterPanel";
 import { useRealClawBoxOnly } from "./RealClawBoxOnlyDialog";
-import { Button, Frame, Icon, useNarrow, type NavItem } from "./kit";
+import { Button, Frame, Icon, useNarrow, type NavItem, InKit } from "./kit";
 import { CHANNEL_IDS, FINDINGS, NAV, PAGE_ICON, PAGE_IDS, PAGE_NAME, isChannel, navOf, search, type Finding, type PageId } from "./settings/map";
 import SettingsPage from "./settings/SettingsPage";
 import { useDeepLinks } from "./settings/state/use-deep-links";
@@ -288,7 +288,8 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
 
   const titleId = useId();
   return (
-    <>
+    // What Settings shares with the desktop and the first set-up is drawn in the kit here.
+    <InKit value={true}>
       <Frame
         frameRef={frame} label={t("set.title")} groups={groups} current={navOf(page)} asPage={asPage} titleId={titleId} pageKey={page} testId="settings"
         onPick={(id) => { const next = PAGE_IDS.find((one) => one === id); if (next) go(next); }}
@@ -302,6 +303,6 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
       </Frame>
       <ClawBoxLoginModal open={login.open} feature={login.feature} onClose={() => setLogin((was) => ({ ...was, open: false }))} />
       {realOnly.dialog}
-    </>
+    </InKit>
   );
 }

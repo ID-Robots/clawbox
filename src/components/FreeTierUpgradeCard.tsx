@@ -1,4 +1,5 @@
 import { PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
+import { ButtonLink, State, useInKit } from "@/components/kit";
 import { useT } from "@/lib/i18n";
 
 interface FreeTierUpgradeCardProps {
@@ -16,6 +17,16 @@ interface FreeTierUpgradeCardProps {
  */
 export default function FreeTierUpgradeCard({ featureName, description }: FreeTierUpgradeCardProps) {
   const { t } = useT();
+  const inKit = useInKit();
+  // One way there, not two: the free month and the plan are the same page of the portal.
+  if (inKit) {
+    return (
+      <State icon="workspace_premium" title={t("upgradeCard.needsPaidPlan", { feature: featureName })}
+        action={<ButtonLink kind="main" icon="open_in_new" href={PORTAL_DASHBOARD_URL}>{t("upgradeCard.subscribeButton")}</ButtonLink>}>
+        {description} {t("upgradeCard.trialBannerHeadline")} {t("upgradeCard.trialBannerSubtitle")}
+      </State>
+    );
+  }
   return (
     <div className="max-w-xl flex flex-col gap-3">
       {/* Trial promo banner — kept in English to match the portal's

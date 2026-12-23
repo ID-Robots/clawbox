@@ -8,7 +8,7 @@ import { WHISPER_SIZE_DOWNLOAD_KIND } from "@/lib/background-task-kinds";
 import { BackgroundTaskInline } from "@/components/BackgroundTaskProgress";
 import { BUTTON, CARD, CardHeading, DiskNote, InstallOutcomeView, InstallProgressView, PRIMARY_BUTTON } from "./local-ai__ui";
 import { describeRefusal, useStreamedInstall } from "@/components/local-ai/use-streamed-install";
-import { useRealClawBoxOnly } from "@/components/RealClawBoxOnlyDialog";
+import { useRealClawBoxOnly } from "./RealClawBoxOnlyDialog";
 
 /**
  * Settings → Local AI → the size this box transcribes with.

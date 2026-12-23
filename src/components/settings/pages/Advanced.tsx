@@ -64,7 +64,7 @@ export function ClusterPage({ titleId, state: { t }, onClusterGone }: PageProps)
     <>
       <PageHeader id={titleId} title={t("set.cluster")} about={t("set.cluster.about")} />
       {/* When the box says it has no cluster after all, the page goes and Health opens. */}
-      <div className="k-host"><ClusterPanel onUnavailable={onClusterGone} /></div>
+      <ClusterPanel onUnavailable={onClusterGone} />
     </>
   );
 }

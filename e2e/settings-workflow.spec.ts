@@ -190,6 +190,8 @@ test("settings covers home, AI and its box tab, chat apps, voice, internet, look
   await settingsWindow.getByRole("button", { name: "Guest Network" }).click();
   await settingsWindow.getByPlaceholder("Enter WiFi password").fill("guest-pass");
   await settingsWindow.getByRole("button", { name: /Connect$/ }).last().click();
+  // The box says where it can be found now, and waits for an OK.
+  await page.getByTestId("wifi-connected-dialog").getByRole("button", { name: "OK" }).click();
   await expect(settingsWindow.getByText("Guest Network").first()).toBeVisible();
 
   // ── Look and language
@@ -323,6 +325,9 @@ test("settings names the local engine the box actually runs", async ({ page }) =
       telegram_configured: false,
     },
   });
+
+  // The box answers on its own engine: the status route names it, as the providers' does.
+  await page.route("**/setup-api/ai-models/status", (route) => route.fulfill({ json: { connected: true, provider: "ollama", providerLabel: "Ollama Local", model: "ollama/llama3.2:3b", clawaiConfigured: false } }));
 
   await page.goto("/");
   await expect(page.getByTestId("desktop-root")).toBeVisible();

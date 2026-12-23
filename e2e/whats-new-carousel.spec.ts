@@ -355,7 +355,7 @@ test.describe("the update screen's What's new showcase", () => {
 
   // TASK-2146: the run used to be drawn in Settings' 672 px pane first, the
   // showcase squeezed into it, and then again full screen a few seconds later.
-  test("Settings → System Update hands a running update to the update screen: never drawn in its pane", async ({ page }) => {
+  test("Settings → Updates hands a running update to the update screen: never drawn in its pane", async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     // Every run view drawn on a page other than /updating, from the first paint on.
     await page.addInitScript(() => {
@@ -367,7 +367,7 @@ test.describe("the update screen's What's new showcase", () => {
     });
     await mockRun(page);
     await page.goto("/app/settings");
-    await page.getByRole("button", { name: "System Update" }).first().click();
+    await page.getByTestId("settings-nav-update").click();
     // A moment of the full-screen loader, then the update screen.
     await expect(page.getByTestId("update-handover")).toBeVisible();
     await page.waitForURL("**/updating", { timeout: 15_000 });
