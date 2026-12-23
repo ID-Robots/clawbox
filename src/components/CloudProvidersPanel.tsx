@@ -5,7 +5,7 @@ import { useT } from "@/lib/i18n";
 import { localAiFirst, type CloudProvidersView } from "@/lib/cloud-providers";
 import { notifyProvidersChanged } from "@/lib/ui-events";
 import { CloudRecommendContext } from "./cloud-recommend-context";
-import { Note, Pad, Row, Section, Switch } from "./kit";
+import { Button, Fold, InKit, Note, Pad, Row, Section, Switch, Tag, useInKit } from "./kit";
 
 // Settings → AI providers and the setup wizard's AI step on a box whose AI is
 // the owner's own (TASK-2497; the rule is src/lib/cloud-providers.ts):
@@ -65,6 +65,16 @@ function localChoiceName(view: CloudProvidersView): string | null {
 function LocalChoiceCard({ view, onOpenLocalAi }: { view: CloudProvidersView; onOpenLocalAi?: () => void }) {
   const { t } = useT();
   const name = localChoiceName(view);
+  if (useInKit()) {
+    return (
+      <Section testId="cloud-providers-local-choice">
+        <Row icon={view.externalEngine ? "lan" : "memory"} label={name ?? t("cloudProviders.localAi")} help={name ? t(view.externalEngine ? "cloudProviders.externalEngineHint" : "cloudProviders.localModelHint") : t("cloudProviders.noLocalAi")} wrap>
+          {name && <><Tag>{t("cloudProviders.default")}</Tag><Tag tone="good">{t("recommended")}</Tag></>}
+          {onOpenLocalAi && <Button small kind={name ? "quiet" : "main"} onClick={onOpenLocalAi} testId="cloud-providers-open-local-ai">{t("cloudProviders.openLocalAi")}</Button>}
+        </Row>
+      </Section>
+    );
+  }
   return (
     <div
       className="rounded-xl border border-[var(--coral-bright)]/40 bg-[var(--coral-tint)]/30 p-4"
@@ -205,37 +215,18 @@ export function CloudProvidersSettings({
   }
   if (only && !view.hidden) return <CloudRecommendContext.Provider value={false}>{children}</CloudRecommendContext.Provider>;
   return (
-    <>
+    <InKit value={true}>
       <LocalChoiceCard view={view} onOpenLocalAi={onOpenLocalAi} />
       {view.hidden ? (
-        <p className="text-xs text-[var(--text-muted)] leading-relaxed" data-testid="cloud-providers-hidden-note">
-          {t("cloudProviders.hiddenNote")}
-        </p>
+        <p className="k-small" data-testid="cloud-providers-hidden-note">{t("cloudProviders.hiddenNote")}</p>
       ) : (
-        <div className="rounded-xl border border-white/10" data-testid="cloud-providers-optional">
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls="cloud-providers-optional-body"
-            onClick={() => setOpen((v) => !v)}
-            className="w-full flex items-center gap-2 px-4 py-3 bg-transparent border-none cursor-pointer text-left"
-            data-testid="cloud-providers-optional-toggle"
-          >
-            <span className="material-symbols-rounded text-[var(--text-muted)]" style={{ fontSize: 20 }} aria-hidden="true">
-              {open ? "expand_less" : "expand_more"}
-            </span>
-            <span className="text-sm font-medium text-[var(--text-primary)]">{t("cloudProviders.optionalSection")}</span>
-          </button>
-          {/* Mounted only while open: the cards poll the box and the portal. */}
-          {open && (
-            <div id="cloud-providers-optional-body" className="px-4 pb-4 space-y-5">
-              <CloudRecommendContext.Provider value={false}>{children}</CloudRecommendContext.Provider>
-            </div>
-          )}
-        </div>
+        // In the page only while open: what is in it asks the box and the portal.
+        <Fold title={t("cloudProviders.optionalSection")} open={open} onToggle={setOpen} testId="cloud-providers-optional" buttonTestId="cloud-providers-optional-toggle" panelId="cloud-providers-optional-body">
+          <div className="k-pad set-stack"><CloudRecommendContext.Provider value={false}>{children}</CloudRecommendContext.Provider></div>
+        </Fold>
       )}
       {hideSwitch}
-    </>
+    </InKit>
   );
 }
 

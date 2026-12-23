@@ -186,9 +186,9 @@ export function Picker<T extends string>({ id, labelId, options, value, onPick, 
   );
 }
 
-export interface MenuItem { id: string; label: string; icon?: string; tone?: "bad"; disabled?: boolean; testId?: string; onPick: () => void }
+export interface MenuItem { id: string; label: string; /** Why it is off, or what it does. */ note?: string; icon?: string; tone?: "bad"; disabled?: boolean; testId?: string; onPick: () => void }
 /** What can be done with one row, behind three dots. */
-export function Menu({ label, items, testId, disabled }: { label: string; items: readonly MenuItem[]; testId?: string; disabled?: boolean }) {
+export function Menu({ label, items, testId, disabled, busy }: { label: string; items: readonly MenuItem[]; testId?: string; disabled?: boolean; /** Off for as long as something runs, but it keeps the focus it has. */ busy?: boolean }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = (refocus: boolean) => { setOpen(false); if (refocus) trigger.current?.focus(); };
@@ -203,10 +203,10 @@ export function Menu({ label, items, testId, disabled }: { label: string; items:
   };
   return (
     <div style={{ position: "relative" }} ref={box}>
-      <button ref={trigger} type="button" className="k-btn" data-kind="quiet" data-only="" data-small="" aria-label={label} aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)} data-testid={testId}><Icon name="more_horiz" /></button>
+      <button ref={trigger} type="button" className="k-btn" data-kind="quiet" data-only="" data-small="" aria-label={label} aria-haspopup="menu" aria-expanded={open} disabled={disabled} aria-disabled={busy || undefined} onClick={() => { if (!busy) setOpen(!open); }} data-testid={testId}><Icon name="more_horiz" /></button>
       {open && (
         <div role="menu" aria-label={label} className="k-pop" style={{ insetInlineEnd: 0, marginTop: 4 }} onKeyDown={keys}>
-          {items.map((item) => <button key={item.id} type="button" role="menuitem" tabIndex={-1} data-tone={item.tone} disabled={item.disabled} data-testid={item.testId} onClick={() => { close(true); item.onPick(); }}>{item.icon && <Icon name={item.icon} />}{item.label}</button>)}
+          {items.map((item) => <button key={item.id} type="button" role="menuitem" tabIndex={-1} data-tone={item.tone} disabled={item.disabled} data-testid={item.testId} onClick={() => { close(true); item.onPick(); }}>{item.icon && <Icon name={item.icon} />}{item.note ? <span>{item.label}<span className="k-pop-note">{item.note}</span></span> : item.label}</button>)}
         </div>
       )}
     </div>

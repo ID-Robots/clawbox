@@ -1,5 +1,5 @@
 /* What only Settings needs beside the kit (src/components/kit/kit.css). */
-.set-stack > * + * { margin-top: 24px; }
+.set-stack.set-stack > * + * { margin-top: 24px; }
 .set-stack > :empty { display: none; }
 .set-rows > * + * { border-top: 1px solid var(--k-line); }
 
@@ -52,8 +52,8 @@
 /* Connecting an AI: a page of its own, with the way back above its title. */
 .set-back { margin: -8px 0 0 -6px; }
 .set-back + .k-head { margin-top: 8px !important; }
-.set-connect > * + * { margin-top: 18px; }
-.set-connect .set-stack > * + *, .k-pad .set-stack > * + * { margin-top: 14px; }
+.set-connect.set-connect > * + * { margin-top: 18px; }
+.k-pad .set-stack.set-stack > * + *, .set-under .set-stack.set-stack > * + * { margin-top: 14px; }
 .set-connect p { max-width: 60ch; }
 .set-code { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; padding: 8px 8px 8px 18px; border-radius: 12px; background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-well-edge), var(--k-well-in); }
 .set-code > .k-mono { font-size: 22px; font-weight: 640; letter-spacing: 0.08em; user-select: all; }
@@ -73,6 +73,34 @@
 .set-gone .k-i { color: var(--k-good); }
 .set-gap { margin-bottom: 8px; } .set-gap-top { margin-top: 24px; }
 @container k-main (max-width: 520px) { .set-under { padding-inline-start: 18px; } }
+
+.set-meter > * + * { margin-top: 7px; }
+.set-meter > p { display: flex; justify-content: space-between; align-items: baseline; gap: 4px 14px; flex-wrap: wrap; }
+.set-meter > p > :last-child { color: var(--k-ink-2); }
+.set-meter > .k-small:empty { display: none; }
+.set-meters { display: grid; gap: 16px; margin-top: 12px; }
+.set-pairs > div { display: flex; justify-content: space-between; gap: 14px; padding: 6px 0; }
+.set-pairs dd { color: var(--k-ink-2); text-align: end; }
+.set-caps { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px 16px; }
+.set-spend td:first-child { white-space: normal; overflow-wrap: anywhere; color: var(--k-ink); vertical-align: top; }
+.set-spend :is(td, th) { width: auto !important; padding-inline-start: 10px; }
+.set-spend :is(td, th):first-child { width: 36% !important; padding-inline-start: 0; }
+.set-spend td { color: var(--k-ink) !important; vertical-align: top; }
+
+.set-order > li { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; }
+.set-order > li + li { border-top: 1px solid var(--k-line); }
+.set-order > li > div:nth-child(2) { flex: 1; min-width: 0; }
+.set-order-at { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--k-key); box-shadow: var(--k-key-edge); font-size: 12.5px; font-weight: 620; }
+.set-order-at[data-on] { background: var(--k-chosen); box-shadow: var(--k-chosen-edge); color: #ffffff; }
+.set-flush .k-pick { padding-inline: 0; } .set-flush .k-pick:hover { background: none !important; }
+.set-inner { padding-top: 16px; border-top: 1px solid var(--k-line); }
+
+/* A part of the box's own AI: what it does, what does it, and its switch. */
+.set-part { display: flex; align-items: flex-start; gap: 14px; padding: 13px 18px; }
+.set-part > .k-i { margin-top: 1px; color: var(--k-ink-3); font-size: 21px; }
+.set-part > div:nth-child(2) { flex: 1 1 200px; min-width: 0; }
+.set-part-do { display: flex; align-items: center; justify-content: flex-end; gap: 8px 12px; flex-wrap: wrap; max-width: 46%; }
+@container k-main (max-width: 470px) { .set-part { flex-wrap: wrap; } .set-part-do { flex: 1 1 100%; max-width: none; justify-content: flex-start; padding-inline-start: 35px; } }
 
 /* Health */
 .set-gauges { display: grid; grid-template-columns: repeat(4, 1fr); padding: 6px 8px 4px; }

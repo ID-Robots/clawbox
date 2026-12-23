@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { formatBytes } from "@/lib/format-bytes";
 import { dispatchOpenApp, onStandaloneAppPage, notifyProvidersChanged } from "@/lib/ui-events";
@@ -9,7 +9,6 @@ import { fetchBackgroundTasks, followBackgroundTask, isLiveTask, notifyBackgroun
 import { EMBED_MODEL_DOWNLOAD_KIND, KOKORO_INSTALL_KIND, LLAMACPP_INSTALL_KIND, WHISPER_ENGINE_INSTALL_KIND } from "@/lib/background-task-kinds";
 import { isConfigBusyPayload } from "@/lib/config-conflict";
 import { ConfirmDialog } from "@/components/clawkeep-ui";
-import { BUTTON, FOCUS_RING as PANEL_FOCUS_RING, PRIMARY_BUTTON } from "@/components/local-ai/ui";
 import { BackgroundTaskInline, queuedLine } from "@/components/BackgroundTaskProgress";
 import EmbeddingModelCard from "@/components/local-ai/EmbeddingModelCard";
 import WhisperSizesCard from "@/components/local-ai/WhisperSizesCard";
@@ -18,7 +17,7 @@ import ExternalEngineCard from "@/components/local-ai/ExternalEngineCard";
 import AppKeysCard from "@/components/local-ai/AppKeysCard";
 import { useRealClawBoxOnly } from "@/components/RealClawBoxOnlyDialog";
 import { EXTERNAL_ENGINE_PROVIDER } from "@/lib/external-engine-shared";
-import { Fold, Row, Section, Switch } from "./kit";
+import { Button, Icon, Loading, Menu, Note, Row, Section, Status, Switch, Tag, type Tone } from "./kit";
 
 /**
  * Settings → Local AI: a plain inventory of everything that runs on the box
@@ -62,23 +61,11 @@ const RUN_LABEL_KEY: Record<RunState, string> = {
   "not-on-this-edition": "localModels.run.notOnThisEdition",
 };
 
-const RUN_TONE: Record<RunState, string> = {
-  running: "bg-cyan-500/10 text-cyan-300 border-cyan-400/20",
-  idle: "bg-white/[0.06] text-[var(--text-secondary)] border-white/10",
-  "on-demand": "bg-white/[0.06] text-[var(--text-secondary)] border-white/10",
-  "not-installed": "bg-amber-500/10 text-amber-300 border-amber-400/20",
-  "not-on-this-edition": "bg-white/[0.06] text-[var(--text-secondary)] border-white/10",
-};
+const RUN_TONE: Partial<Record<RunState, Tone>> = { running: "good", "not-installed": "warn" };
 
 const RUN_STATES = Object.keys(RUN_LABEL_KEY) as RunState[];
 const KINDS = GROUPS.map((g) => g.kind);
 const CONTROLS = ["none", "user-unit", "system-unit"];
-
-// The keyboard ring every focusable control here shows — the same outline
-// the wizard's buttons use, so a keyboard user sees one ring across the app.
-// Defined beside the install cards' own styles so the panel and the cards it
-// mounts cannot show two different rings.
-const FOCUS_RING = PANEL_FOCUS_RING;
 
 /** Every field the render reads, checked before the payload is trusted. */
 function isEntry(value: unknown): value is LocalModelEntry {
@@ -301,17 +288,13 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
   const [backgroundRows, setBackgroundRows] = useState<ReadonlyMap<string, string>>(() => new Map());
   // Tasks this mount already followed, so a re-read never follows one twice.
   const followedTasksRef = useRef(new Set<string>());
-  const [menuFor, setMenuFor] = useState<string | null>(null);
-  const [focusedItem, setFocusedItem] = useState(0);
   // The Uninstall waiting on the owner's yes. The action is kept with the
   // row, so a dialog opened over one engine cannot run another's removal.
   const [confirm, setConfirm] = useState<{ entry: LocalModelEntry; action: Action } | null>(null);
   // An action takes seconds; the poll must not overwrite any row mid-flight.
   const pendingRef = useRef(new Set<string>());
   const snapshotRef = useRef<LocalModelsSnapshot | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
   // Each row's "more" button, so a closing menu can hand focus back to it.
-  const triggerRefs = useRef(new Map<string, HTMLButtonElement>());
 
   const applySnapshot = useCallback((next: LocalModelsSnapshot) => {
     snapshotRef.current = next;
@@ -420,74 +403,8 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
     return () => clearInterval(timer);
   }, [active, edition, refresh, refreshRoles]);
 
-  // The menu closes on a click anywhere else or on Escape, like any menu.
-  // Escape hands focus back to the button that opened it — the item that had
-  // focus is about to unmount, and focus falling to <body> loses the owner's
-  // place. A click elsewhere does not: focus belongs to what was clicked.
-  useEffect(() => {
-    if (!menuFor) return;
-    const onDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuFor(null);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      triggerRefs.current.get(menuFor)?.focus();
-      setMenuFor(null);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [menuFor]);
-
-  // Opening puts focus on the first item; the arrows move it (roving
-  // tabindex, the pattern the Files app's context menu uses).
-  useEffect(() => {
-    if (!menuFor) return;
-    const items = menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]');
-    items?.[focusedItem]?.focus();
-  }, [menuFor, focusedItem]);
-
-  const openMenu = (id: string) => {
-    setFocusedItem(0);
-    setMenuFor(id);
-  };
-
-  const onMenuKeyDown = (e: React.KeyboardEvent, id: string, count: number) => {
-    switch (e.key) {
-      case "ArrowDown":
-        e.preventDefault();
-        setFocusedItem((i) => (i + 1) % count);
-        break;
-      case "ArrowUp":
-        e.preventDefault();
-        setFocusedItem((i) => (i - 1 + count) % count);
-        break;
-      case "Home":
-        e.preventDefault();
-        setFocusedItem(0);
-        break;
-      case "End":
-        e.preventDefault();
-        setFocusedItem(count - 1);
-        break;
-      case "Tab":
-        // Tabbing out closes the menu. Focus goes back to the button first so
-        // the browser's own Tab carries on from there, not from a node that
-        // no longer exists.
-        triggerRefs.current.get(id)?.focus();
-        setMenuFor(null);
-        break;
-    }
-  };
-
-  const runAction = useCallback(async (entry: LocalModelEntry, action: Action, from: "menu" | "row" = "row") => {
-    // The item just activated unmounts with the menu; its button stays. A
-    // row button keeps its own focus.
-    if (from === "menu") triggerRefs.current.get(entry.id)?.focus();
-    setMenuFor(null);
+  // One change to one part. The menu gives its button the focus back by itself.
+  const runAction = useCallback(async (entry: LocalModelEntry, action: Action) => {
     if (!action.follows && entry.kind !== "embedding" && ON_DEVICE_STARTS.has(action.id) && realOnlyGate("localAi")) return;
     pendingRef.current.add(entry.id);
     setPending((p) => new Set(p).add(entry.id));
@@ -798,263 +715,28 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
 
   if (!snapshot) {
     return (
-      <div className="max-w-2xl space-y-3" data-testid="local-ai-loading">
-        {loadFailed && (
-          <div role="alert" className="rounded-xl border border-amber-500/20 bg-amber-500/[0.06] px-4 py-3 text-sm text-amber-200" data-testid="local-ai-load-failed">
-            {t("settings.localAi.loadFailed")}
-          </div>
-        )}
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5 motion-safe:animate-pulse">
-            <div className="h-3 w-40 rounded bg-white/[0.08]" />
-            <div className="h-2 w-64 rounded bg-white/[0.06] mt-3" />
-          </div>
-        ))}
+      <div className="set-stack" data-testid="local-ai-loading">
+        {loadFailed && <Note tone="warn" testId="local-ai-load-failed">{t("settings.localAi.loadFailed")}</Note>}
+        <Loading label={t("settings.checking")} rows={4} />
       </div>
     );
   }
 
+  const extras = GROUPS.map((group) => {
+    const entries = snapshot.models.filter((m) => m.kind === group.kind);
+    if (entries.length === 0) return null;
+    return <Fragment key={group.kind}>{cardFor(group.kind, entries)}{group.kind === "stt" && <SttEndpointCard onChanged={afterInstall} refreshSignal={sttVersion} />}</Fragment>;
+  });
+
   return (
-    <div className="max-w-2xl space-y-4" data-testid="local-ai-panel">
-      {error && (
-        <div role="alert" className="rounded-xl border border-red-500/20 bg-red-500/[0.06] px-4 py-3 text-sm text-red-300">
-          {error}
-        </div>
-      )}
-      {/* Mounted in every state: a live region that appears along with its text
-          announces a node insertion, which assistive tech may drop — and this
-          sentence is the only thing saying the change landed. Chrome is
-          conditional, the node is not.
-          `sr-only` when empty, not "": this parent is `space-y-4`, whose
-          `> * + *` gives an empty in-flow div a 1 rem margin AND another to the
-          block after it — a permanent gap on every visit in the normal state.
-          Out of flow it costs nothing, and the node and its text stay in the
-          accessibility tree, which is the whole point of mounting it. */}
-      <div
-        role="status"
-        aria-live="polite"
-        data-testid="local-ai-notice"
-        className={notice
-          ? "rounded-xl border border-amber-500/20 bg-amber-500/[0.06] px-4 py-3 text-sm text-amber-200"
-          : "sr-only"}
-      >
-        {notice ?? ""}
-      </div>
-      {snapshot.unavailable.length > 0 && (
-        <div className="rounded-xl border border-amber-500/20 bg-amber-500/[0.06] px-4 py-3 text-sm text-amber-200" data-testid="local-ai-unavailable">
-          {t("localModels.unavailable", { list: snapshot.unavailable.map((id) => unavailableName(id, t)).join(", ") })}
-        </div>
-      )}
+    <div className="set-stack" data-testid="local-ai-panel">
+      {error && <Note tone="bad">{error}</Note>}
+      {/* In the page in every state: a live region that appears together with its text may not be
+          read out, and this sentence is the only thing saying the change landed. */}
+      <div role="status" aria-live="polite" data-testid="local-ai-notice" data-tone="warn" className={notice ? "k-note" : "sr-only"}>{notice ?? ""}</div>
+      {snapshot.unavailable.length > 0 && <Note tone="warn" live={false} testId="local-ai-unavailable">{t("localModels.unavailable", { list: snapshot.unavailable.map((id) => unavailableName(id, t)).join(", ") })}</Note>}
 
-      {GROUPS.map((group) => {
-        const entries = snapshot.models.filter((m) => m.kind === group.kind);
-        if (entries.length === 0) return null;
-        return (
-          <section key={group.kind} data-testid={`local-ai-group-${group.kind}`}>
-            <div className="k-sec-head"><h3 className="k-sec-title">{t(group.titleKey)}</h3></div>
-            <ul className="k-plate">
-              {entries.map((entry) => {
-                const role = roleFor(entry);
-                const controls = controlsFor(entry);
-                const actions = controls.menu;
-                const busy = pending.has(entry.id);
-                const disk = formatBytes(entry.diskBytes);
-                const memory = formatBytes(entry.memoryBytes);
-                const open = menuFor === entry.id;
-                const name = rowText(t, "localModels.name", entry.nameCode, entry.params, entry.name);
-                // On a cloud VM the memory row's "Set it up" would point at a
-                // download the box refuses: it says why there is none instead.
-                const detail = entry.kind === "embedding" && embedNotOffered && !isCloudEmbedding(entry)
-                  ? t("localModels.embed.unavailable.cloudVm")
-                  : rowText(t, "localModels.detail", entry.detailCode, entry.params, entry.detail);
-                return (
-                  <li key={entry.id} className="k-panel-row relative flex items-center gap-3 px-4 py-3" aria-busy={busy} data-testid={`local-model-${entry.id}`}>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-semibold text-[var(--text-primary)]">{name}</span>
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full border ${RUN_TONE[entry.running]}`}>
-                          {t(RUN_LABEL_KEY[entry.running])}
-                        </span>
-                        {role && (
-                          <span
-                            data-testid={`local-model-role-${entry.id}`}
-                            className={`text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
-                              role === "primary"
-                                ? "text-[var(--coral-bright)] border-[var(--coral-bright)]/40"
-                                : "text-[var(--text-secondary)] border-white/15"
-                            }`}
-                          >
-                            {t(role === "primary" ? "localModels.role.primary" : "localModels.role.fallback")}
-                          </span>
-                        )}
-                      </div>
-                      {/* Wraps rather than truncates: on a phone the memory
-                          figure is the last thing on the line, and an ellipsis
-                          there hid the one number the row carries. Secondary,
-                          not muted: the figures must not be the dimmest text
-                          in the row (muted fails AA on the card). */}
-                      <p className="text-xs text-[var(--text-secondary)] mt-0.5 break-words">
-                        {[entry.runtimeCode && rowText(t, "localModels.runtime", entry.runtimeCode, entry.params, entry.runtime), disk && t("localModels.disk", { size: disk }), memory && t("localModels.memoryInUse", { size: memory })].filter(Boolean).join(" · ")}
-                      </p>
-                      <p className="text-xs text-[var(--text-secondary)] mt-1">{detail}</p>
-                      {controls.uninstall?.blockedKey && (
-                        <p
-                          id={`local-model-blocked-${entry.id}`}
-                          className="text-xs text-[var(--text-secondary)] mt-1"
-                          data-testid={`local-model-blocked-${entry.id}`}
-                        >
-                          {t(controls.uninstall.blockedKey)}
-                        </p>
-                      )}
-                      {busy && (entry.id in queuedRows || progress[entry.id]) && (
-                        <p className="text-xs text-[var(--text-secondary)] mt-1 break-words" data-testid={`local-model-progress-${entry.id}`}>
-                          {entry.id in queuedRows ? queuedLine(t, queuedRows[entry.id]) : progress[entry.id]}
-                        </p>
-                      )}
-                      {busy && backgroundRows.has(entry.id) && (
-                        <>
-                          <p className="text-xs text-[var(--text-secondary)] mt-0.5" data-testid={`local-model-background-${entry.id}`}>
-                            {t("backgroundTasks.closeHint")}
-                          </p>
-                          <BackgroundTaskInline
-                            taskId={backgroundRows.get(entry.id) ?? null}
-                            testId={`local-model-task-${entry.id}`}
-                            showHeadline={false}
-                            showHint={false}
-                          />
-                        </>
-                      )}
-                    </div>
-
-                    {busy && (
-                      <span className="material-symbols-rounded motion-safe:animate-spin text-[var(--text-secondary)]" style={{ fontSize: 18 }} aria-hidden="true">
-                        progress_activity
-                      </span>
-                    )}
-
-                    {/* The row's own verbs, then the role menu. aria-disabled
-                        rather than disabled while the action runs, so a
-                        keyboard user is not dropped to <body> for the seconds
-                        it takes. */}
-                    <div className="k-panel-side flex items-center gap-2 shrink-0 flex-wrap justify-end">
-                      {entry.managedBy === "clawkeep" && (
-                        // The index this row embeds for is managed in Memory
-                        // Shard now; ClawKeep only keeps a card pointing there.
-                        // Opening ClawKeep would cost the owner a second click
-                        // to reach the thing they were sent to manage. On the
-                        // standalone page there is no desktop to open a window
-                        // into, so the button navigates there instead.
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (onStandaloneAppPage()) window.location.assign("/app/memory-shard");
-                            else dispatchOpenApp("memory-shard");
-                          }}
-                          className={BUTTON}
-                          data-testid={`local-model-manage-${entry.id}`}
-                        >
-                          {t("localModels.menu.manageInMemoryShard")}
-                        </button>
-                      )}
-                      {controls.install && (
-                        <button
-                          type="button"
-                          aria-disabled={busy}
-                          onClick={() => { if (!busy && controls.install) void runAction(entry, controls.install); }}
-                          className={`${PRIMARY_BUTTON} aria-disabled:opacity-50 aria-disabled:cursor-default`}
-                          data-testid={`local-model-action-${entry.id}-install`}
-                        >
-                          {t(controls.install.labelKey)}
-                        </button>
-                      )}
-                      {controls.toggle && (
-                        <button
-                          type="button"
-                          aria-disabled={busy}
-                          onClick={() => { if (!busy && controls.toggle) void runAction(entry, controls.toggle); }}
-                          className={`${BUTTON} aria-disabled:opacity-50 aria-disabled:cursor-default`}
-                          data-testid={`local-model-action-${entry.id}-${controls.toggle.id}`}
-                        >
-                          {t(controls.toggle.labelKey)}
-                        </button>
-                      )}
-                      {controls.uninstall && (
-                        <button
-                          type="button"
-                          aria-disabled={busy || !!controls.uninstall.blockedKey}
-                          aria-describedby={controls.uninstall.blockedKey ? `local-model-blocked-${entry.id}` : undefined}
-                          title={controls.uninstall.blockedKey ? t(controls.uninstall.blockedKey) : undefined}
-                          onClick={() => {
-                            if (!busy && controls.uninstall && !controls.uninstall.blockedKey) setConfirm({ entry, action: controls.uninstall });
-                          }}
-                          className={`${BUTTON} text-red-300 aria-disabled:opacity-50 aria-disabled:cursor-default`}
-                          data-testid={`local-model-action-${entry.id}-uninstall`}
-                        >
-                          {t(controls.uninstall.labelKey)}
-                        </button>
-                      )}
-                      {actions.length > 0 && (
-                        <div className="relative shrink-0" ref={open ? menuRef : undefined}>
-                          {/* aria-disabled, not disabled: the button keeps
-                              focus through the seconds the action takes, so
-                              a keyboard user is not dropped to <body>. */}
-                          <button
-                            type="button"
-                            ref={(el) => {
-                              if (el) triggerRefs.current.set(entry.id, el);
-                              else triggerRefs.current.delete(entry.id);
-                            }}
-                            aria-label={t("localModels.menu.more", { name })}
-                            aria-haspopup="menu"
-                            aria-expanded={open}
-                            aria-disabled={busy}
-                            onClick={() => {
-                              if (busy) return;
-                              if (open) setMenuFor(null);
-                              else openMenu(entry.id);
-                            }}
-                            data-testid={`local-model-menu-${entry.id}`}
-                            className={`w-8 h-8 rounded-lg border border-white/10 text-[var(--text-secondary)] hover:bg-white/5 aria-disabled:opacity-50 aria-disabled:cursor-default flex items-center justify-center ${FOCUS_RING}`}
-                          >
-                            <span className="material-symbols-rounded" style={{ fontSize: 18 }} aria-hidden="true">more_horiz</span>
-                          </button>
-                          {open && (
-                            <div
-                              role="menu"
-                              aria-label={t("localModels.menu.more", { name })}
-                              onKeyDown={(e) => onMenuKeyDown(e, entry.id, actions.length)}
-                              className="absolute right-0 top-9 z-20 min-w-[12rem] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shadow-2xl py-1"
-                            >
-                              {actions.map((action, i) => (
-                                <button
-                                  key={action.id}
-                                  type="button"
-                                  role="menuitem"
-                                  tabIndex={i === focusedItem ? 0 : -1}
-                                  onClick={() => void runAction(entry, action, "menu")}
-                                  data-testid={`local-model-action-${entry.id}-${action.id}`}
-                                  className={`w-full text-left px-3 py-2 text-sm hover:bg-white/[0.06] ${FOCUS_RING} focus-visible:-outline-offset-2 ${
-                                    action.destructive ? "text-red-300" : "text-[var(--text-primary)]"
-                                  }`}
-                                >
-                                  {t(action.labelKey)}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        );
-      })}
-
-      {/* Local-only mode is OpenClaw's fallback-chain machinery; Hermes has no
-          equivalent, so the switch is not offered there. */}
+      {/* Local-only mode is OpenClaw's; Hermes has nothing like it, so the switch is not offered there. */}
       {edition !== "hermes" && roles.llm != null && (
         <Section>
           <Row label={t("localModels.localOnly.title")} help={t("localModels.localOnly.hint")}>
@@ -1063,24 +745,74 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
         </Section>
       )}
 
-      <Fold keep icon="tune" title={t("set.localAi.more")} about={t("set.localAi.moreAbout")} buttonTestId="local-ai-more">
-        <div className="k-pad set-stack">
-          {GROUPS.map((group) => {
-            const entries = snapshot.models.filter((m) => m.kind === group.kind);
-            const card = entries.length === 0 ? null : cardFor(group.kind, entries);
-            // The owner's own speech server (TASK-2501 PR-D), whether or not Whisper is on the box:
-            // it is the engine a box without one transcribes with under the local-only AI lock.
-            const speech = group.kind === "stt" && entries.length > 0 && <SttEndpointCard onChanged={afterInstall} refreshSignal={sttVersion} />;
-            return card || speech ? <div key={group.kind} className="set-stack">{card}{speech}</div> : null;
-          })}
-          {/* The owner's own OpenAI-compatible server as Local AI (TASK-2376), on
-              both editions. */}
-          <ExternalEngineCard onChanged={afterInstall} />
+      {/* The four things the box can do by itself, each with the part that does it. */}
+      <Section title={t("set.localAi.parts")}>
+        {GROUPS.map((group) => {
+          const entries = snapshot.models.filter((m) => m.kind === group.kind);
+          if (entries.length === 0) return null;
+          return (
+            <ul key={group.kind} className="set-rows" data-testid={`local-ai-group-${group.kind}`} aria-label={t(group.titleKey)}>
+              {entries.map((entry) => {
+                const role = roleFor(entry);
+                const { install, toggle, uninstall, menu } = controlsFor(entry);
+                const busy = pending.has(entry.id);
+                const disk = formatBytes(entry.diskBytes);
+                const memory = formatBytes(entry.memoryBytes);
+                const name = rowText(t, "localModels.name", entry.nameCode, entry.params, entry.name);
+                const detail = entry.kind === "embedding" && embedNotOffered && !isCloudEmbedding(entry)
+                  ? t("localModels.embed.unavailable.cloudVm")
+                  : rowText(t, "localModels.detail", entry.detailCode, entry.params, entry.detail);
+                const figures = [entry.runtimeCode && rowText(t, "localModels.runtime", entry.runtimeCode, entry.params, entry.runtime), disk && t("localModels.disk", { size: disk }), memory && t("localModels.memoryInUse", { size: memory })].filter(Boolean).join(" · ");
+                const more = [
+                  ...menu.map((action) => ({ id: action.id, label: t(action.labelKey), tone: action.destructive ? "bad" as const : undefined, testId: `local-model-action-${entry.id}-${action.id}`, onPick: () => void runAction(entry, action) })),
+                  ...(uninstall ? [{ id: "uninstall", label: t(uninstall.labelKey), tone: "bad" as const, disabled: !!uninstall.blockedKey, note: uninstall.blockedKey ? t(uninstall.blockedKey) : undefined, testId: `local-model-action-${entry.id}-uninstall`, onPick: () => setConfirm({ entry, action: uninstall }) }] : []),
+                ];
+                return (
+                  <li key={entry.id} className="set-part" aria-busy={busy} data-testid={`local-model-${entry.id}`}>
+                    <Icon name={group.icon} />
+                    <div>
+                      <span className="k-row-label">{t(group.titleKey)}</span>
+                      <span className="k-row-help">{name}{role && <span data-testid={`local-model-role-${entry.id}`}> <Tag>{t(role === "primary" ? "localModels.role.primary" : "localModels.role.fallback")}</Tag></span>}</span>
+                      <span className="k-row-help">{detail}</span>
+                      {figures && <span className="k-row-help">{figures}</span>}
+                      {busy && (entry.id in queuedRows || progress[entry.id]) && (
+                        <p className="k-row-help" data-testid={`local-model-progress-${entry.id}`}>{entry.id in queuedRows ? queuedLine(t, queuedRows[entry.id]) : progress[entry.id]}</p>
+                      )}
+                      {busy && backgroundRows.has(entry.id) && (
+                        <>
+                          <p className="k-row-help" data-testid={`local-model-background-${entry.id}`}>{t("backgroundTasks.closeHint")}</p>
+                          <BackgroundTaskInline taskId={backgroundRows.get(entry.id) ?? null} testId={`local-model-task-${entry.id}`} showHeadline={false} showHint={false} />
+                        </>
+                      )}
+                    </div>
+                    <div className="set-part-do">
+                      {/* Beside a switch only what the switch does not say: "On" and asleep read as a contradiction, and the line under the name explains it. */}
+                      {(busy || !toggle || entry.running === "running" || entry.running === "not-installed") && <Status tone={busy ? "busy" : RUN_TONE[entry.running]}>{t(RUN_LABEL_KEY[entry.running])}</Status>}
+                      {entry.managedBy === "clawkeep" && (
+                        <Button small kind="quiet" testId={`local-model-manage-${entry.id}`} onClick={() => { if (onStandaloneAppPage()) window.location.assign("/app/memory-shard"); else dispatchOpenApp("memory-shard"); }}>{t("localModels.menu.manageInMemoryShard")}</Button>
+                      )}
+                      {/* aria-disabled, not disabled, while it runs: the focus stays where it was pressed. */}
+                      {install && <Button small aria-disabled={busy || undefined} testId={`local-model-action-${entry.id}-install`} onClick={() => { if (!busy) void runAction(entry, install); }}>{t(install.labelKey)}</Button>}
+                      {toggle && (
+                        <button type="button" role="switch" className="k-switch" aria-checked={toggle.id === "disable"} aria-label={`${t(group.titleKey)}: ${name}`} title={t(toggle.labelKey)} aria-disabled={busy || undefined} data-testid={`local-model-action-${entry.id}-${toggle.id}`} onClick={() => { if (!busy) void runAction(entry, toggle); }} />
+                      )}
+                      {more.length > 0 && <Menu label={t("localModels.menu.more", { name })} busy={busy} testId={`local-model-menu-${entry.id}`} items={more} />}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          );
+        })}
+      </Section>
 
-          {/* Each app's own key to the box's local model, its use, and Revoke (TASK-3509). */}
-          <AppKeysCard />
-        </div>
-      </Fold>
+      <Section title={t("set.localAi.more")} testId="local-ai-more">
+        {extras}
+        {/* The owner's own OpenAI-compatible server as Local AI (TASK-2376), on both editions. */}
+        <ExternalEngineCard onChanged={afterInstall} />
+        {/* Each app's own key to the box's local model, its use, and Revoke (TASK-3509). */}
+        <AppKeysCard />
+      </Section>
 
       {confirm && (() => {
         const name = rowText(t, "localModels.name", confirm.entry.nameCode, confirm.entry.params, confirm.entry.name);

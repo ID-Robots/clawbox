@@ -41,7 +41,7 @@ export function settingsBox({ state, person, locale, harness, monitors: hasMonit
   const trouble = state === "trouble";
   const owner = person === "owner" || person === "trial";
   const hermes = harness === "hermes";
-  const flags: Record<string, boolean> = { toolsOn: true, guard: true, computerUse: false, sharing: false, alerts: true, dbNightly: true, weekly: true, desktop: true, performance: false, localOnly: false };
+  const flags: Record<string, boolean> = { toolsOn: true, guard: true, computerUse: false, sharing: false, alerts: true, dbNightly: true, weekly: true, desktop: true, performance: false, localOnly: false, backToFirst: true };
   const prefs: Body = { ui_language: locale, ui_linked_boxes: true };
   let hostname = "clawbox";
   let wifi: string | null = trouble ? null : "Garden House";
@@ -70,7 +70,7 @@ export function settingsBox({ state, person, locale, harness, monitors: hasMonit
   ];
   let defaultProvider = "clawai";
   let off: string[] = [];
-  const signedIn = new Set(["clawai", "openai"]);
+  const signedIn = new Set(["clawai", "openai", "anthropic"]);
   let google: Body = { configured: true, connected: false, email: null, scopes: [], pending: false, runtimes: { openclaw: !hermes, hermes }, ownClient: false };
   let mailDraft: Body = { enabled: false, endpoint: "", authHeader: "Authorization", hasAuth: false, active: false };
   let boxes = [{ name: "Workshop", url: "https://workshop.example.com" }];
@@ -113,6 +113,24 @@ export function settingsBox({ state, person, locale, harness, monitors: hasMonit
       ...(processes ? { processes: list, processesByMemory: [...list].sort((a, b) => b.mem - a.mem) } : {}), timestamp: Date.now(),
     };
   };
+  const later = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+  const used = (use: number, limit: number, hours: number) => ({ used: use, limit, percentUsed: Math.round((use / limit) * 100), isOverLimit: use >= limit, resetAt: later(hours), unavailable: false });
+  const allowance = () => ({
+    shape: "weekly", plan: "pro", tierDisplayName: "Pro", weekly: used(3_400_000, 8_000_000, 62), burst: used(310_000, 1_200_000, 3),
+    meters: { images: used(12, 60, 62), speechSeconds: used(1500, 7200, 62), audioSeconds: used(6300, 7200, 62) },
+    credits: { balanceCents: 400, usedThisWeekCents: 0, currency: "EUR", canBuy: true, unavailable: false }, billingInterval: "month",
+    legacy: { percentUsed: 0, resetIn: null, isOverLimit: false, tier: null, tierDisplayName: null, buckets: null },
+  });
+  let claude = [
+    { id: "a1", label: "Work", email: "work@example.com", kind: "oauth", status: "ok", limitedUntil: null, usage: { sessionPercent: 38, weeklyPercent: 61, models: [], extraUsage: null } },
+    { id: "a2", label: "Home", email: "home@example.com", kind: "oauth", status: "limited", limitedUntil: Date.now() + 5_400_000, usage: { sessionPercent: 100, weeklyPercent: 82, models: [], extraUsage: null } },
+    { id: "a3", label: "Spare key", email: null, kind: "api_key", status: "ok", limitedUntil: null },
+  ];
+  const claudePool = () => ({
+    accounts: claude.map((one, i) => ({ ...one, priority: i + 1, active: one.id === claude.find((c) => c.status === "ok")?.id })),
+    health: { total: claude.length, healthy: claude.filter((c) => c.status === "ok").length, limited: 1, allLimited: false, nextResetAt: null },
+    activeAccountId: claude.find((c) => c.status === "ok")?.id ?? null, loginAvailable: false, returnToPrimary: flags.backToFirst, lastSwap: null, gateway: { following: true, accountId: "a1", label: "Work", available: true },
+  });
   const spend = () => {
     const row = (p: string, model: string, kind: string, calls: number, tokens: number, usd: number | null, credits: number | null) => ({ provider: p, model, kind, calls, input: tokens, output: Math.round(tokens / 6), cacheRead: 0, cacheWrite: 0, unmeasured: 0, usd, credits });
     const total = (rows: ReturnType<typeof row>[]) => ({ calls: rows.reduce((n, r) => n + r.calls, 0), tokens: rows.reduce((n, r) => n + r.input + r.output, 0), usd: rows.reduce((n, r) => n + (r.usd ?? 0), 0), usdComplete: true, credits: rows.reduce((n, r) => n + (r.credits ?? 0), 0), creditsComplete: true });
@@ -188,7 +206,17 @@ export function settingsBox({ state, person, locale, harness, monitors: hasMonit
       case "/setup-api/providers/enabled": { await wait(300); const id = String(body.provider ?? body.id ?? ""); off = body.enabled === false ? [...off, id] : off.filter((one) => one !== id); return json({ success: true, ok: true }); }
       case "/setup-api/providers/sign-out": { await wait(900); signedIn.delete(String(body.provider ?? body.id ?? "")); return json({ success: true, ok: true }); }
       case "/setup-api/settings/cloud-providers": return json({ hidden: false, setting: "auto", autoHidden: false, orgMode: person === "staff", localOnly: flags.localOnly, externalEngine: null, localModel: null });
-      case "/setup-api/anthropic/accounts": return json({ accounts: [], active: null });
+      case "/setup-api/ai-models/usage": return json(signedIn.has("clawai") ? { available: true, timeZone: null, usage: allowance() } : { available: false, reason: "not_connected" });
+      case "/setup-api/anthropic/accounts": {
+        if (!get) {
+          if (body.action === "remove") claude = claude.filter((one) => one.id !== body.id);
+          if (body.action === "rename") claude = claude.map((one) => (one.id === body.id ? { ...one, label: String(body.label) } : one));
+          if (body.action === "reorder") claude = (body.ids as string[]).flatMap((id) => claude.filter((one) => one.id === id));
+          if (body.action === "set_return_to_primary") flags.backToFirst = body.on === true;
+          await wait(400);
+        }
+        return json(claudePool());
+      }
       case "/setup-api/local-models": return json(localModels());
       case "/setup-api/whisper": return json({ installed: true, running: true, active: "base", freeBytes: 20 * GB, reserveBytes: 512 * MB, sizes: [{ id: "tiny", bytes: 78 * MB, cached: false, diskBytes: null }, { id: "base", bytes: 150 * MB, cached: true, diskBytes: 150 * MB }, { id: "small", bytes: 490 * MB, cached: false, diskBytes: null }] });
       case "/setup-api/embed/status": return json({ installed: true, binaryAvailable: true, modelAvailable: true, modelBytes: 640 * MB, model: "qwen3-embedding-0.6b", engine: "llama.cpp" });

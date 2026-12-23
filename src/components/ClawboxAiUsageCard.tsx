@@ -17,6 +17,7 @@ import {
   type ClawaiUsageWindow,
 } from "@/lib/clawai-usage";
 import { PORTAL_DASHBOARD_URL } from "@/lib/max-subscription";
+import { Bar, ButtonLink, Buttons, Note, Tag } from "./kit";
 
 /**
  * Settings → Providers: how much of this box's ClawBox AI allowance is spent,
@@ -49,33 +50,14 @@ const METER_KEY: Record<ClawaiUsageMeter, string> = {
   embeddingsTokens: "clawaiUsage.meterEmbeddings",
 };
 
-const CARD_CLASS = "rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5";
-
-const LINK_BUTTON_CLASS =
-  "inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium no-underline cursor-pointer";
-
-function UsageBar({ percent, over, size, label }: { percent: number; over: boolean; size: "lg" | "sm"; label: string }) {
-  const clamped = Math.max(0, Math.min(100, percent));
-  const tone = over ? "bg-red-500" : clamped >= 80 ? "bg-amber-400" : "bg-orange-500";
+/** One allowance: its name, how much of it is gone, the bar, and when it comes back. */
+function Meter({ name, percent, over, value, back, testId, big }: { name: string; /** Null: there is no limit to draw. */ percent: number | null; over: boolean; value: string; back?: string | null; testId?: string; big?: string }) {
   return (
-    <div
-      role="progressbar"
-      aria-label={label}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={clamped}
-      className={`w-full overflow-hidden rounded-full bg-[var(--bg-deep,rgba(255,255,255,0.08))] ${size === "lg" ? "h-2.5" : "h-1.5"}`}
-    >
-      <div className={`h-full rounded-full transition-[width] duration-500 ${tone}`} style={{ width: `${clamped}%` }} />
+    <div className="set-meter" data-testid={testId}>
+      <p><span className="k-row-label">{name}</span><span>{big ?? value}</span></p>
+      {percent !== null && <Bar percent={percent} tone={over ? "bad" : percent >= 80 ? "warn" : undefined} label={name} />}
+      {(big || back) && <p className="k-small"><span>{big ? value : ""}</span>{back && <span>{back}</span>}</p>}
     </div>
-  );
-}
-
-function OpenInNewIcon() {
-  return (
-    <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 14 }}>
-      open_in_new
-    </span>
   );
 }
 
@@ -103,35 +85,17 @@ export default function ClawboxAiUsageCard() {
     };
   }, []);
 
-  if (!response) {
-    return (
-      <div className={CARD_CLASS} data-testid="clawai-usage-card" aria-busy="true">
-        <p className="text-xs text-[var(--text-muted)]">{t("clawaiUsage.loading")}</p>
-      </div>
-    );
-  }
+  if (!response) return <div data-testid="clawai-usage-card" aria-busy="true"><p className="k-small">{t("clawaiUsage.loading")}</p></div>;
 
   if (!response.available) {
     // No ClawBox AI credential on the box: there is no allowance to describe.
     if (response.reason === "not_connected") return null;
     const refused = response.reason === "refused";
     return (
-      <div className={CARD_CLASS} data-testid="clawai-usage-card">
+      <div className="set-stack" data-testid="clawai-usage-card">
         <CardHeader title={t("clawaiUsage.title")} plan={null} planLabel={null} />
-        <p className="mt-3 text-xs text-[var(--text-muted)] leading-relaxed" data-testid="clawai-usage-unavailable">
-          {refused ? t("clawaiUsage.refused") : t("clawaiUsage.unreachable")}
-        </p>
-        {refused && (
-          <a
-            href={PORTAL_DASHBOARD_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`${LINK_BUTTON_CLASS} mt-3 border border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-white/5`}
-          >
-            <OpenInNewIcon />
-            {t("clawaiUsage.openPortal")}
-          </a>
-        )}
+        <p data-testid="clawai-usage-unavailable">{refused ? t("clawaiUsage.refused") : t("clawaiUsage.unreachable")}</p>
+        {refused && <Buttons><ButtonLink small icon="open_in_new" href={PORTAL_DASHBOARD_URL}>{t("clawaiUsage.openPortal")}</ButtonLink></Buttons>}
       </div>
     );
   }
@@ -143,23 +107,10 @@ export default function ClawboxAiUsageCard() {
   if (usage.shape === "legacy") {
     const { legacy } = usage;
     return (
-      <div className={CARD_CLASS} data-testid="clawai-usage-card" data-shape="legacy">
+      <div className="set-stack" data-testid="clawai-usage-card" data-shape="legacy">
         <CardHeader title={t("clawaiUsage.title")} plan={usage.plan} planLabel={planLabel} />
-        <div className="mt-4 space-y-2">
-          <div className="flex items-baseline justify-between gap-3">
-            <span className="text-sm font-medium text-[var(--text-primary)]">{t("clawaiUsage.legacyTitle")}</span>
-            <span className="text-xs text-[var(--text-secondary)] tabular-nums">
-              {t("clawaiUsage.percentUsed", { percent: legacy.percentUsed })}
-            </span>
-          </div>
-          <UsageBar percent={legacy.percentUsed} over={legacy.isOverLimit} size="lg" label={t("clawaiUsage.legacyTitle")} />
-          {legacy.resetIn && (
-            <p className="text-xs text-[var(--text-muted)]">{t("clawaiUsage.legacyResetsIn", { time: legacy.resetIn })}</p>
-          )}
-          {legacy.isOverLimit && (
-            <p className="text-xs text-red-400">{t("clawaiUsage.legacyOverLimit")}</p>
-          )}
-        </div>
+        <Meter name={t("clawaiUsage.legacyTitle")} percent={legacy.percentUsed} over={legacy.isOverLimit} value={t("clawaiUsage.percentUsed", { percent: legacy.percentUsed })} back={legacy.resetIn ? t("clawaiUsage.legacyResetsIn", { time: legacy.resetIn }) : null} />
+        {legacy.isOverLimit && <Note tone="bad" live={false}>{t("clawaiUsage.legacyOverLimit")}</Note>}
       </div>
     );
   }
@@ -193,154 +144,48 @@ export default function ClawboxAiUsageCard() {
   const burstFreesUp = usage.burst && usage.burst.limit > 0 ? freesUp(usage.burst) : null;
   const meters = CLAWAI_USAGE_METERS.filter((meter) => usage.meters[meter]);
 
+  const drawn = (window: ClawaiUsageWindow) => (!window.unavailable && window.limit > 0 ? window.percentUsed : null);
   return (
-    <div className={CARD_CLASS} data-testid="clawai-usage-card" data-shape="weekly">
+    <div className="set-stack" data-testid="clawai-usage-card" data-shape="weekly">
       <CardHeader title={t("clawaiUsage.title")} plan={usage.plan} planLabel={planLabel} />
-
-      {/* The weekly chat pool: the number that is actually enforced. */}
-      <section className="mt-4 space-y-2" data-testid="clawai-usage-weekly">
-        <div className="flex items-baseline justify-between gap-3">
-          <span className="text-sm font-medium text-[var(--text-primary)]">{t("clawaiUsage.weeklyTitle")}</span>
-          {!usage.weekly.unavailable && usage.weekly.limit > 0 && (
-            <span className="text-xs text-[var(--text-secondary)] tabular-nums">
-              {t("clawaiUsage.percentUsed", { percent: usage.weekly.percentUsed })}
-            </span>
-          )}
-        </div>
-        {!usage.weekly.unavailable && usage.weekly.limit > 0 && (
-          <UsageBar percent={usage.weekly.percentUsed} over={usage.weekly.isOverLimit} size="lg" label={t("clawaiUsage.weeklyTitle")} />
-        )}
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs">
-          <span className="text-[var(--text-secondary)] tabular-nums">{valueFor("tokens", usage.weekly)}</span>
-          {weeklyFreesUp && <span className="text-[var(--text-muted)]">{weeklyFreesUp}</span>}
-        </div>
-      </section>
-
-      {/* The short-term limit over it: a cap on how fast the weekly pool can be spent, not a reserve on top of it. */}
-      {usage.burst && (
-        <section className="mt-4 space-y-1.5" data-testid="clawai-usage-burst">
-          <div className="flex items-baseline justify-between gap-3 text-xs">
-            <span className="font-medium text-[var(--text-secondary)]">{t("clawaiUsage.burstTitle")}</span>
-            <span className="text-[var(--text-muted)] tabular-nums">{valueFor("tokens", usage.burst)}</span>
-          </div>
-          {!usage.burst.unavailable && usage.burst.limit > 0 && (
-            <UsageBar percent={usage.burst.percentUsed} over={usage.burst.isOverLimit} size="sm" label={t("clawaiUsage.burstTitle")} />
-          )}
-          {burstFreesUp && <p className="text-[11px] text-[var(--text-muted)]">{burstFreesUp}</p>}
-        </section>
-      )}
-
+      {/* The weekly chat pool: the number that is actually enforced. The short-term limit is a cap on how fast it can be spent, not a reserve on top. */}
+      <Meter testId="clawai-usage-weekly" name={t("clawaiUsage.weeklyTitle")} percent={drawn(usage.weekly)} over={usage.weekly.isOverLimit} value={valueFor("tokens", usage.weekly)} big={drawn(usage.weekly) === null ? undefined : t("clawaiUsage.percentUsed", { percent: usage.weekly.percentUsed })} back={weeklyFreesUp} />
+      {usage.burst && <Meter testId="clawai-usage-burst" name={t("clawaiUsage.burstTitle")} percent={drawn(usage.burst)} over={usage.burst.isOverLimit} value={valueFor("tokens", usage.burst)} back={burstFreesUp} />}
       {meters.length > 0 && (
-        <section className="mt-5 border-t border-[var(--border-subtle)] pt-4" data-testid="clawai-usage-meters">
-          <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">{t("clawaiUsage.metersTitle")}</h4>
-          <ul className="mt-3 space-y-3">
+        <section data-testid="clawai-usage-meters">
+          <h4 className="k-sec-title">{t("clawaiUsage.metersTitle")}</h4>
+          <div className="set-meters">
             {meters.map((meter) => {
               const window = usage.meters[meter] as ClawaiUsageWindow;
-              const meterFreesUp = window.limit > 0 ? freesUp(window) : null;
-              return (
-                <li key={meter} className="space-y-1" data-testid={`clawai-usage-meter-${meter}`}>
-                  <div className="flex items-baseline justify-between gap-3 text-xs">
-                    <span className="text-[var(--text-primary)]">{t(METER_KEY[meter])}</span>
-                    <span className="text-[var(--text-secondary)] tabular-nums">{valueFor(meter, window)}</span>
-                  </div>
-                  {!window.unavailable && window.limit > 0 && (
-                    <UsageBar percent={window.percentUsed} over={window.isOverLimit} size="sm" label={t(METER_KEY[meter])} />
-                  )}
-                  {meterFreesUp && <p className="text-[11px] text-[var(--text-muted)]">{meterFreesUp}</p>}
-                </li>
-              );
+              return <Meter key={meter} testId={`clawai-usage-meter-${meter}`} name={t(METER_KEY[meter])} percent={drawn(window)} over={window.isOverLimit} value={valueFor(meter, window)} back={window.limit > 0 ? freesUp(window) : null} />;
             })}
-          </ul>
+          </div>
         </section>
       )}
-
       {isPaid && (
-        <section className="mt-5 border-t border-[var(--border-subtle)] pt-4 space-y-2" data-testid="clawai-usage-credits">
-          <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">{t("clawaiUsage.creditsTitle")}</h4>
+        <section className="set-stack" data-testid="clawai-usage-credits">
+          <h4 className="k-sec-title">{t("clawaiUsage.creditsTitle")}</h4>
           {usage.credits && (
-            <dl className="space-y-1 text-xs">
-              <div className="flex items-baseline justify-between gap-3">
-                <dt className="text-[var(--text-primary)]">{t("clawaiUsage.creditsBalance")}</dt>
-                <dd className="text-[var(--text-secondary)] tabular-nums" data-testid="clawai-usage-credits-balance">
-                  {usage.credits.unavailable
-                    ? t("clawaiUsage.notReadable")
-                    : formatCredits(usage.credits.balanceCents, usage.credits.currency, locale)}
-                </dd>
-              </div>
-              <div className="flex items-baseline justify-between gap-3">
-                <dt className="text-[var(--text-primary)]">{t("clawaiUsage.creditsUsedThisWeek")}</dt>
-                <dd className="text-[var(--text-secondary)] tabular-nums" data-testid="clawai-usage-credits-used">
-                  {usage.credits.unavailable
-                    ? t("clawaiUsage.notReadable")
-                    : formatCredits(usage.credits.usedThisWeekCents, usage.credits.currency, locale)}
-                </dd>
-              </div>
+            <dl className="set-pairs">
+              <div><dt>{t("clawaiUsage.creditsBalance")}</dt><dd data-testid="clawai-usage-credits-balance">{usage.credits.unavailable ? t("clawaiUsage.notReadable") : formatCredits(usage.credits.balanceCents, usage.credits.currency, locale)}</dd></div>
+              <div><dt>{t("clawaiUsage.creditsUsedThisWeek")}</dt><dd data-testid="clawai-usage-credits-used">{usage.credits.unavailable ? t("clawaiUsage.notReadable") : formatCredits(usage.credits.usedThisWeekCents, usage.credits.currency, locale)}</dd></div>
             </dl>
           )}
-          <p className="text-[11px] text-[var(--text-muted)]">{t("clawaiUsage.creditsHint")}</p>
-          <a
-            href={PORTAL_CREDITS_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`${LINK_BUTTON_CLASS} btn-gradient text-white`}
-            data-testid="clawai-usage-top-up"
-          >
-            <OpenInNewIcon />
-            {t("clawaiUsage.topUp")}
-          </a>
+          <p className="k-small">{t("clawaiUsage.creditsHint")}</p>
+          <Buttons><ButtonLink small icon="open_in_new" href={PORTAL_CREDITS_URL} testId="clawai-usage-top-up">{t("clawaiUsage.topUp")}</ButtonLink></Buttons>
         </section>
       )}
-
       {isFree && (
-        <section className="mt-5 border-t border-[var(--border-subtle)] pt-4 space-y-2" data-testid="clawai-usage-upgrade">
-          <p className="text-xs text-[var(--text-muted)] leading-relaxed">{t("clawaiUsage.upgradeHint")}</p>
-          <a
-            href={PORTAL_PLANS_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`${LINK_BUTTON_CLASS} btn-gradient text-white`}
-          >
-            <OpenInNewIcon />
-            {t("clawaiUsage.upgrade")}
-          </a>
+        <section className="set-stack" data-testid="clawai-usage-upgrade">
+          <p>{t("clawaiUsage.upgradeHint")}</p>
+          <Buttons><ButtonLink small icon="open_in_new" href={PORTAL_PLANS_URL}>{t("clawaiUsage.upgrade")}</ButtonLink></Buttons>
         </section>
       )}
-
-      {offersYearlyBilling(usage) && (
-        <a
-          href={PORTAL_PLANS_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mt-4 flex items-center gap-1.5 text-xs text-orange-400 hover:text-orange-300 no-underline"
-          data-testid="clawai-usage-yearly-offer"
-        >
-          <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 14 }}>
-            savings
-          </span>
-          {t("clawaiUsage.yearlyOffer", { percent: YEARLY_SAVINGS_PCT })}
-        </a>
-      )}
+      {offersYearlyBilling(usage) && <Buttons><ButtonLink small kind="quiet" icon="savings" href={PORTAL_PLANS_URL} testId="clawai-usage-yearly-offer">{t("clawaiUsage.yearlyOffer", { percent: YEARLY_SAVINGS_PCT })}</ButtonLink></Buttons>}
     </div>
   );
 }
 
 function CardHeader({ title, plan, planLabel }: { title: string; plan: string | null; planLabel: string | null }) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <div className="flex items-center gap-2">
-        <span className="material-symbols-rounded text-orange-400" aria-hidden="true" style={{ fontSize: 18 }}>
-          data_usage
-        </span>
-        <h3 className="text-sm font-semibold text-[var(--text-primary)]">{title}</h3>
-      </div>
-      {planLabel && (
-        <span
-          className="rounded-full border border-[var(--border-subtle)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]"
-          data-plan={plan ?? undefined}
-        >
-          {planLabel}
-        </span>
-      )}
-    </div>
-  );
+  return <p className="set-account-name"><b className="k-sec-title" role="heading" aria-level={3}>{title}</b>{planLabel && <span data-plan={plan ?? undefined}><Tag>{planLabel}</Tag></span>}</p>;
 }
