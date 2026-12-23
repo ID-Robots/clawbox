@@ -17,6 +17,10 @@ const box = vi.hoisted(() => ({
   locked: false,
   primary: "deepseek/deepseek-v4-flash",
   hermesProvider: "clawai",
+  titler: {} as Record<string, string>,
+  unread: "",
+  agentModel: undefined as unknown,
+  gate: vi.fn(),
   history: [] as Array<Record<string, unknown>>,
   transcript: [] as Array<Record<string, unknown>>,
   live: false,
@@ -32,11 +36,15 @@ vi.mock("@/lib/config-store", () => ({ get: async () => box.pref, set: async () 
 vi.mock("@/lib/feature-engine", () => ({ cloudAiLockOn: async () => box.locked }));
 vi.mock("@/lib/harness/hermes-live-turn", () => ({ hasLiveTurn: () => box.live }));
 vi.mock("@/lib/harness/transcript-store", () => ({ readTranscript: async (_n: number, key: string) => { box.read(key); return box.transcript; } }));
-vi.mock("@/lib/hermes-config-cache", () => ({ hermesConfigGet: async () => box.hermesProvider }));
+vi.mock("@/lib/hermes-config-cache", () => ({
+  hermesConfigGet: async (key: string) => (key === "model.provider" ? box.hermesProvider : box.titler[key] ?? ""),
+  hermesConfigReadPending: (key: string) => key === box.unread,
+}));
+vi.mock("@/lib/agent-spend-caps-server", () => ({ checkSpendGate: box.gate }));
 vi.mock("@/lib/hermes-clawai", () => ({ CLAWAI_PROVIDER: "clawai" }));
 vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: async () => box.staff }));
 vi.mock("@/lib/hermes-dashboard-rpc", () => ({ dashboardRpc: box.hermes }));
-vi.mock("@/lib/openclaw-config", () => ({ readConfig: async () => ({ agents: { defaults: { model: { primary: box.primary } } } }) }));
+vi.mock("@/lib/openclaw-config", () => ({ readConfig: async () => ({ agents: { defaults: { model: { primary: box.primary } }, entries: { main: { model: box.agentModel } } } }) }));
 vi.mock("@/lib/openclaw-default-agent", () => ({ openclawDefaultAgentId: async () => "main" }));
 vi.mock("@/lib/openclaw-gateway-ws", () => ({
   gatewayWsCall: box.model,
@@ -56,6 +64,8 @@ const answer = (over: Record<string, unknown> = {}) => [
 
 /** What Hermes files about a chat on ClawBox AI: the kind "custom", and the address it billed. */
 const PROXY = "https://clawbox.com/api/ai";
+/** The setting Hermes' one-shot runs on, as linking ClawBox AI writes it. */
+const LINKED = { "auxiliary.title_generation.provider": "clawai", "providers.clawai.base_url": PROXY };
 type Billed = { provider?: string; url?: string; model?: string; session?: string; task?: string; seen?: number };
 let home = "";
 function bill(rows: Billed[], at = home) {
@@ -87,7 +97,8 @@ async function offered(): Promise<unknown> {
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
-  Object.assign(box, { person: OWNER, harness: "openclaw", pref: 1, locked: false, primary: "deepseek/deepseek-v4-flash", hermesProvider: "clawai", history: answer(), live: false, staff: false });
+  Object.assign(box, { person: OWNER, harness: "openclaw", pref: 1, locked: false, primary: "deepseek/deepseek-v4-flash", hermesProvider: "clawai", history: answer(), live: false, staff: false, titler: LINKED, unread: "", agentModel: undefined });
+  box.gate.mockResolvedValue({ allowed: true });
   box.transcript = [
     { role: "user", text: "Plan my launch", timestamp: 1_800_000_000_000 },
     { role: "assistant", text: "Here is the plan. Shall I draft it?", timestamp: 1_800_000_002_000, model: "deepseek-v4-flash", sessionId: "s1" },
@@ -218,6 +229,43 @@ describe("no call at all", () => {
     }
     fs.rmSync(path.join(home, "state.db"));
     await none();
+  });
+
+  it("on Hermes when its one-shot may go anywhere but ClawBox AI, or that cannot be read", async () => {
+    box.harness = "hermes";
+    const task = "auxiliary.title_generation";
+    const others: Array<Record<string, string>> = [
+      { [`${task}.provider`]: "custom" }, { [`${task}.provider`]: "auto" }, { [`${task}.provider`]: "" },
+      { [`${task}.base_url`]: "https://api.example.com/v1" }, { [`${task}.fallback_chain`]: "- provider: openrouter\n  model: m" },
+      { "providers.clawai.base_url": "https://api.example.com/v1" }, { "providers.clawai.base_url": "" },
+    ];
+    for (const other of others) {
+      box.titler = { ...LINKED, ...other };
+      expect(await offered(), JSON.stringify(other)).toBe(false);
+      await none();
+    }
+    box.titler = LINKED;
+    for (const key of ["base_url", "fallback_chain"]) { box.unread = `${task}.${key}`; await none(); }
+    box.unread = "";
+    box.titler = { ...LINKED, [`${task}.fallback_chain`]: "[]" };
+    expect(await offered()).toBe(true);
+  });
+
+  it("when the owner's spending cap is reached, or cannot be checked, on either harness", async () => {
+    box.gate.mockResolvedValue({ allowed: false, reason: "Daily cap reached." });
+    await none();
+    expect(box.gate).toHaveBeenLastCalledWith({ runtime: "openclaw", agentId: "main", provider: "deepseek", model: "deepseek-v4-flash" });
+    box.agentModel = { primary: "openrouter/vendor/model" };
+    box.history = answer({ __openclaw: { runId: "a2" } });
+    await none({ answerId: "a2" });
+    expect(box.gate).toHaveBeenLastCalledWith({ runtime: "openclaw", agentId: "main", provider: "openrouter", model: "vendor/model" });
+    box.gate.mockRejectedValue(new Error("unreadable"));
+    box.history = answer({ __openclaw: { runId: "a3" } });
+    await none({ answerId: "a3" });
+    box.gate.mockResolvedValue({ allowed: false });
+    box.harness = "hermes";
+    await none();
+    expect(box.gate).toHaveBeenLastCalledWith({ runtime: "hermes", agentId: "default", provider: "clawai" });
   });
 
   it("when the page shows another answer than the newest, or cannot say which", async () => {

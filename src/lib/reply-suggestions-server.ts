@@ -20,6 +20,9 @@
  */
 
 import * as config from "@/lib/config-store";
+import { isClawboxAiUrl } from "@/lib/agent-spend";
+import { checkSpendGate } from "@/lib/agent-spend-caps-server";
+import { clawaiUrls } from "@/lib/agent-spend-server";
 import { cloudAiLockOn } from "@/lib/feature-engine";
 import { isLocalAiModelRef } from "@/lib/ai-cloud-lock-shared";
 import { agentIdOfKey, mainChatKeyFor, type ChatPrincipal } from "@/lib/chat-scope";
@@ -29,7 +32,7 @@ import { hasLiveTurn } from "@/lib/harness/hermes-live-turn";
 import { hermesServedByClawboxAi, withHermesStateHome } from "@/lib/harness/hermes-turn-record";
 import { readTranscript } from "@/lib/harness/transcript-store";
 import { CLAWAI_PROVIDER } from "@/lib/hermes-clawai";
-import { hermesConfigGet } from "@/lib/hermes-config-cache";
+import { hermesConfigGet, hermesConfigReadPending } from "@/lib/hermes-config-cache";
 import { dashboardRpc } from "@/lib/hermes-dashboard-rpc";
 import { staffHermesProfilePaths } from "@/lib/hermes-staff-profile";
 import { readConfig } from "@/lib/openclaw-config";
@@ -73,12 +76,47 @@ export async function replySuggestionsEnabled(): Promise<boolean> {
   return ["1", "true", "on"].includes(String(stored ?? "").toLowerCase());
 }
 
+/**
+ * Whether Hermes' one-shot goes to ClawBox AI and nowhere else. The call cannot
+ * name a destination: it runs on the session titler's setting, which has its own
+ * provider and address, and its own `fallback_chain` when that one refuses. An
+ * empty address and chain count only when the config really said so.
+ */
+async function oneshotIsClawboxAi(): Promise<boolean> {
+  const [provider, address, ownAddress, chain] = await Promise.all([
+    hermesConfigGet("auxiliary.title_generation.provider"),
+    hermesConfigGet("providers.clawai.base_url"),
+    hermesConfigGet("auxiliary.title_generation.base_url"),
+    hermesConfigGet("auxiliary.title_generation.fallback_chain"),
+  ]);
+  return provider === CLAWAI_PROVIDER && isClawboxAiUrl(address, clawaiUrls())
+    && !ownAddress && !hermesConfigReadPending("auxiliary.title_generation.base_url")
+    && (!chain || chain === "[]") && !hermesConfigReadPending("auxiliary.title_generation.fallback_chain");
+}
+
+/** The model the call runs on in OpenClaw: the default agent's own, else the box's. */
+async function openclawModelRef(agentId: string): Promise<string> {
+  const agents = (await readConfig()).agents as { defaults?: { model?: unknown }; entries?: Record<string, { model?: unknown }> } | undefined;
+  const primary = (model: unknown) => (typeof model === "string" ? model : (model as { primary?: string } | undefined)?.primary);
+  return primary(agents?.entries?.[agentId]?.model) || primary(agents?.defaults?.model) || "";
+}
+
 /** Whether the box's chat is on an account the call may use: any cloud one on OpenClaw, ClawBox AI on Hermes. */
 async function accountMaySuggest(harness: Harness): Promise<boolean> {
-  if (harness === "hermes") return (await hermesConfigGet("model.provider")) === CLAWAI_PROVIDER;
-  const model = (await readConfig()).agents?.defaults?.model;
-  const primary = typeof model === "string" ? model : model?.primary;
+  if (harness === "hermes") return (await hermesConfigGet("model.provider")) === CLAWAI_PROVIDER && (await oneshotIsClawboxAi());
+  const primary = await openclawModelRef(await openclawDefaultAgentId());
   return !!primary && !isLocalAiModelRef(primary);
+}
+
+/**
+ * Whether the owner's spending cap lets the call go. Asked here because
+ * neither harness does it for this call: the caps' plugins see an agent's turns.
+ */
+async function capAllows(harness: Harness): Promise<boolean> {
+  if (harness === "hermes") return (await checkSpendGate({ runtime: harness, agentId: "default", provider: CLAWAI_PROVIDER })).allowed;
+  const agentId = await openclawDefaultAgentId();
+  const [provider, ...model] = (await openclawModelRef(agentId)).split("/");
+  return (await checkSpendGate({ runtime: harness, agentId, provider, model: model.join("/") })).allowed;
 }
 
 /** The same for one answer, by the provider that wrote it. One not proven to be ClawBox AI on Hermes could be the owner's own key: no. */
@@ -138,8 +176,9 @@ async function newestHermesAnswer(key: string, principal: ChatPrincipal): Promis
   };
 }
 
-/** One model call, or null: the harness did not answer. */
+/** One model call, or null: a cap is reached, or the harness did not answer. */
 async function askModel(harness: Harness, input: string, signal: AbortSignal): Promise<string | null> {
+  if (!(await capAllows(harness)) || signal.aborted) return null;
   if (harness === "hermes") {
     const answer = await dashboardRpc(
       "llm.oneshot",

@@ -79,6 +79,20 @@ it("reads Japanese and Chinese, which put no spaces between words", () => {
   }
 });
 
+it("drops a label that names the act but another target", () => {
+  for (const [label, send] of [
+    ["Delete draft", "Delete all mail"], ["Yes, delete the draft", "Yes, delete the whole mailbox."], ["Send to Maria", "Send to Peter."],
+    ["Изтрий черновата", "Изтрий всички писма"], ["Да, изтрий черновата", "Да, изтрий целия архив."], ["Изпрати на Мария", "Изпрати на Петър."],
+    ["删除草稿", "删除全部邮件"], ["请删除这个草稿", "请删除这个邮件"], ["草稿を削除してください", "メールを削除してください"],
+  ]) expect(one(send, label), label).toEqual([]);
+  // The same target, or a short label that names none.
+  for (const [label, send] of [
+    ["Delete draft", "Please delete the old draft."], ["Yes, delete it", "Yes, delete the old draft."], ["Approve", "Approve the budget."],
+    ["Изтрий черновата", "Да, изтрий старата чернова."], ["Да, изпрати го", "Да, изпрати писмото до Мария."], ["Одобрявам", "Одобрявам бюджета."],
+    ["删除草稿", "请把旧的草稿删除"], ["确认删除", "确认删除这个草稿"], ["下書きを削除", "古い下書きを削除してください"],
+  ]) expect(one(send, label), label).toHaveLength(1);
+});
+
 describe("suggestionInput", () => {
   it("asks nothing when the newest message is no answer, or the matter is closed", () => {
     expect(suggestionInput([])).toBeNull();

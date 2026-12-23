@@ -107,10 +107,18 @@ const stems = (text: string) => new Set((text.toLowerCase().match(/[\p{L}\p{N}]+
   ...Array.from(w, (_, i) => w.slice(i, i + 2)).filter((pair) => pair.length === 2 && /[\p{sc=Han}\p{sc=Katakana}]/u.test(pair)),
 ]));
 
+/** The act itself with its ending, and the words that name nothing: what is left says what the act is done to. */
+const NOT_A_TARGET = new RegExp(`(?:${RISKY.source})\\p{sc=Cyrillic}*|(?<!\\p{L})(?:yes|no|ok|okay|sure|please|now|go|ahead|confirm|the|an?|my|your|our|it|this|that|these|those|them|all|every|whole|entire|and|then|to|for|of|in|on|from|with|me|да|не|добре|ок|моля|сега|потвърждавам|го|я|ги|ми|си|това|този|тази|тези|всички|всичко|целия|цялата|цялото|и|после|на|за|от|във?|със?|до|към)(?!\\p{L})|\\p{sc=Hiragana}+|请|把|全部|所有|这个|那个|这些|那些|一下|现在|好的|是的|确认|確認`, "giu");
+const targets = (text: string) => stems(text.replace(NOT_A_TARGET, " "));
+
 /** The owner reads the label and sends `send`: the two have to say the same thing. */
 function labelSaysWhatIsSent(label: string, send: string): boolean {
   const named = risks(label);
-  if (!risks(send).every((act) => named.includes(act))) return false;
+  const acts = risks(send);
+  if (!acts.every((act) => named.includes(act))) return false;
+  // "Delete draft" is not "Delete all mail": where both say what it is done to, that has to match too.
+  const [shown, done] = [targets(label), targets(send)];
+  if (acts.length && shown.size && done.size && ![...shown].some((stem) => done.has(stem))) return false;
   const sent = stems(send);
   return [...stems(label)].some((stem) => sent.has(stem));
 }
