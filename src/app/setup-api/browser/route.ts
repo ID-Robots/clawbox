@@ -731,7 +731,8 @@ export async function POST(req: Request) {
       // that. Our own headless browser has no owner to step on, and reusing
       // its one page keeps it from collecting blank tabs.
       const ownPage = Boolean(runId) || kind === "desktop";
-      const page = runBrowser ? await runBrowser.newPage() : ownPage ? await context.newPage() : (context.pages().at(-1) ?? await context.newPage());
+      // A run's browser that cannot open a page (it has died) is dropped, so the next launch starts afresh.
+      const page = runBrowser ? await runBrowser.newPage().catch(async (err) => { await closeRunBrowserIfIdle(requestedRunId!); throw err; }) : ownPage ? await context.newPage() : (context.pages().at(-1) ?? await context.newPage());
       try {
         await installNavGuard(page as unknown as GuardablePage, runId);
         installDownloadCapture(page as unknown as DownloadablePage, runId);

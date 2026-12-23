@@ -41,7 +41,7 @@ const mocks = vi.hoisted(() => {
         pages.push(page);
         return page;
       }),
-      on: vi.fn(),
+      on: vi.fn<(event: string, handler: () => void) => void>(),
       close: vi.fn(async () => undefined),
     };
     return context;
@@ -214,6 +214,29 @@ describe("a run's own browser", () => {
     const res = await call({ action: "launch", codingRunId: RUN });
     expect(res.status).toBe(500);
     expect(mocks.launched[0].close).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops a browser that cannot open a page, and the next launch starts a new one", async () => {
+    mocks.launchPersistentContext.mockImplementationOnce(async (profileDir: string, options: Record<string, unknown>) => {
+      const context = Object.assign(mocks.makeContext(profileDir), { options });
+      await context.pages()[0].close();
+      context.newPage.mockRejectedValue(new Error("browser has been closed"));
+      mocks.launched.push(context);
+      return context;
+    });
+    expect((await call({ action: "launch", codingRunId: RUN })).status).toBe(500);
+    expect(mocks.launched[0].close).toHaveBeenCalledTimes(1);
+    expect((await call({ action: "launch", codingRunId: RUN })).status).toBe(200);
+    expect(mocks.launchPersistentContext).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts a new browser after its window was closed by hand", async () => {
+    await call({ action: "launch", codingRunId: RUN });
+    const [ctx] = mocks.launched;
+    ctx.on.mock.calls.find(([event]) => event === "close")![1]();
+    await vi.waitFor(() => expect(fs.existsSync(ctx.profileDir)).toBe(false));
+    expect((await call({ action: "launch", codingRunId: RUN })).status).toBe(200);
+    expect(mocks.launchPersistentContext).toHaveBeenCalledTimes(2);
   });
 
   it("closes the browser with the run's last session although a site's own tab is still open", async () => {
