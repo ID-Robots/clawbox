@@ -22,7 +22,7 @@ describe("the demo page's switch", () => {
   it("reads its choices back from its own address", () => {
     const ask = { look: "drafting", theme: "light", scene: "approval", run: "3" } as const;
     expect(readAsk(new URLSearchParams(askQuery(ask)))).toEqual(ask);
-    expect(readAsk(new URLSearchParams("look=<b>&theme=x"))).toEqual({ look: "polish", theme: "dark", scene: null, run: "0" });
+    expect(readAsk(new URLSearchParams("look=<b>&theme=x"))).toEqual({ look: "jewel", theme: "dark", scene: null, run: "0" });
   });
 
   it("offers every scene of the chat's demo but the two it names", () => {

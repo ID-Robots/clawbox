@@ -194,9 +194,9 @@ describe("LocalAiPanel", () => {
     renderPanel();
     await screen.findByTestId("local-ai-group-llm");
     await waitFor(() => {
-      expect(screen.getByTestId("local-model-role-llamacpp")).toHaveTextContent(/fallback/i);
-      expect(screen.getByTestId("local-model-role-kokoro")).toHaveTextContent(/primary/i);
-      expect(screen.getByTestId("local-model-role-whisper")).toHaveTextContent(/fallback/i);
+      expect(screen.getByTestId("local-model-role-llamacpp")).toHaveTextContent(/stands in/i);
+      expect(screen.getByTestId("local-model-role-kokoro")).toHaveTextContent(/in use/i);
+      expect(screen.getByTestId("local-model-role-whisper")).toHaveTextContent(/stands in/i);
     });
   });
 
@@ -224,7 +224,7 @@ describe("LocalAiPanel", () => {
   });
 
   /**
-   * TASK-860. "Use as fallback" hands transcription back to the automatic
+   * TASK-860. "Keep it as a stand-in" hands transcription back to the automatic
    * ClawBox AI default, and on a box with no subscription that default is the
    * engine on the box — the same one the row already is. Offered there, the
    * action changes nothing and the row goes on reading "primary" after it, so
@@ -234,7 +234,7 @@ describe("LocalAiPanel", () => {
     stubFetch({ sttCloud: false });
     renderPanel();
     await screen.findByTestId("local-ai-group-llm");
-    await waitFor(() => expect(screen.getByTestId("local-model-role-whisper")).toHaveTextContent(/primary/i));
+    await waitFor(() => expect(screen.getByTestId("local-model-role-whisper")).toHaveTextContent(/in use/i));
 
     // The row's own verbs are untouched — Enable and Uninstall are still there,
     // and it is the role action alone that is gone with nothing to put behind
@@ -249,7 +249,7 @@ describe("LocalAiPanel", () => {
     stubFetch({ sttPrimary: "local" });
     renderPanel();
     await screen.findByTestId("local-ai-group-llm");
-    await waitFor(() => expect(screen.getByTestId("local-model-role-whisper")).toHaveTextContent(/primary/i));
+    await waitFor(() => expect(screen.getByTestId("local-model-role-whisper")).toHaveTextContent(/in use/i));
 
     fireEvent.click(screen.getByTestId("local-model-menu-whisper"));
     fireEvent.click(await screen.findByTestId("local-model-action-whisper-fallback"));
@@ -267,14 +267,14 @@ describe("LocalAiPanel", () => {
     stubFetch({ sttPrimary: "local", sttChain: ["local"] });
     renderPanel();
     await screen.findByTestId("local-ai-group-llm");
-    await waitFor(() => expect(screen.getByTestId("local-model-role-whisper")).toHaveTextContent(/primary/i));
+    await waitFor(() => expect(screen.getByTestId("local-model-role-whisper")).toHaveTextContent(/in use/i));
 
     expect(screen.queryByTestId("local-model-menu-whisper")).not.toBeInTheDocument();
     expect(screen.queryByTestId("local-model-action-whisper-fallback")).not.toBeInTheDocument();
   });
 
   /**
-   * TASK-608. "Use as fallback" on the on-device row posts
+   * TASK-608. "Keep it as a stand-in" on the on-device row posts
    * /setup-api/providers/default, which on OpenClaw restarts the gateway. When
    * the gateway has not bound again inside the route's readiness budget the
    * change IS written and the route answers `ok` with a `warning`.
@@ -297,7 +297,7 @@ describe("LocalAiPanel", () => {
     });
     renderPanel();
     await screen.findByTestId("local-ai-group-llm");
-    await waitFor(() => expect(screen.getByTestId("local-model-role-llamacpp")).toHaveTextContent(/primary/i));
+    await waitFor(() => expect(screen.getByTestId("local-model-role-llamacpp")).toHaveTextContent(/in use/i));
     fireEvent.click(screen.getByTestId("local-model-menu-llamacpp"));
     fireEvent.click(await screen.findByTestId("local-model-action-llamacpp-fallback"));
 
@@ -367,7 +367,7 @@ describe("LocalAiPanel", () => {
     stubFetch({ llmDefault: true });
     renderPanel();
     await screen.findByTestId("local-ai-group-llm");
-    await waitFor(() => expect(screen.getByTestId("local-model-role-llamacpp")).toHaveTextContent(/primary/i));
+    await waitFor(() => expect(screen.getByTestId("local-model-role-llamacpp")).toHaveTextContent(/in use/i));
     // Disable is the row's own button, not a menu item.
     fireEvent.click(screen.getByTestId("local-model-action-llamacpp-disable"));
     await waitFor(() => expect(posts).toContainEqual({ url: "/setup-api/local-ai", body: { action: "disable" } }));
@@ -437,8 +437,8 @@ describe("LocalAiPanel", () => {
       // and the banner's text is resolved ONCE, into state, at click time. So
       // the click has to happen after the copy is live or `t()` would answer
       // with the raw key and the assertion would be about the wrong thing.
-      // The intro is the panel's first translated string.
-      await screen.findByText(/AI that runs on this box/);
+      // The first group's name is the panel's first translated string.
+      await screen.findByText("Thinks and answers");
       const sw = await screen.findByTestId("local-ai-local-only");
       await waitFor(() => expect(sw).toBeEnabled());
       fireEvent.click(sw);
@@ -476,7 +476,7 @@ describe("LocalAiPanel", () => {
     it("names no switch when a ROW action hits the race", async () => {
       // The banner is shared by the Local-only switch and the row actions, and
       // `providers/default` forwards `chat/model`'s config_busy answer
-      // verbatim — so "Use as fallback" reaches this copy on a row that has no
+      // verbatim — so "Keep it as a stand-in" reaches this copy on a row that has no
       // switch on it. The sentence has to be true of both.
       const json = (payload: unknown, code: number) =>
         new Response(JSON.stringify(payload), { status: code, headers: { "content-type": "application/json" } });
@@ -491,7 +491,7 @@ describe("LocalAiPanel", () => {
           : undefined),
       });
       renderPanel();
-      await screen.findByText(/AI that runs on this box/);
+      await screen.findByText("Thinks and answers");
       fireEvent.click(screen.getByTestId("local-model-menu-llamacpp"));
       fireEvent.click(await screen.findByTestId("local-model-action-llamacpp-fallback"));
 

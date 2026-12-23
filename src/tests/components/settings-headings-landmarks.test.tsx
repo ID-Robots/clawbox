@@ -143,6 +143,8 @@ describe("Settings exposes a heading structure and a landmark", () => {
 
   it("gives the standalone page one h1 — its own title — and a main landmark", async () => {
     openSection("appearance", { asPage: true });
+    // The page's own title first: the start page's `main` is on its way out.
+    await screen.findByRole("heading", { level: 2, name: "set.look" });
     const main = await findPanel(true, "set.title");
     const h1s = screen.getAllByRole("heading", { level: 1 });
     expect(h1s).toHaveLength(1);

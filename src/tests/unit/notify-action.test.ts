@@ -12,6 +12,7 @@
 import { readFileSync } from "fs";
 import { join } from "path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toPage } from "@/components/settings/map";
 
 const pushed = vi.hoisted(() => [] as Record<string, unknown>[]);
 vi.mock("@/lib/pending-actions", () => ({
@@ -212,9 +213,9 @@ describe("toastDetailForNotice", () => {
 /**
  * The table names an app and a section by string, and BOTH consumers are
  * lenient: `dispatchOpenApp` on an unknown id opens nothing, and SettingsApp's
- * `toSection()` returns null for an unknown section, which its `apply()` then
+ * `toPage()` returns null for an unknown section, which its `apply()` then
  * ignores. So a rename on either side would leave the toast dismissing itself
- * and landing the owner on Appearance — a silent false success that every
+ * and landing the owner on Home — a silent false success that every
  * test comparing a fixture against the same constant would sail through.
  * These pin the strings to the lists they have to exist in.
  */
@@ -225,23 +226,15 @@ describe("the allowlist points at things that exist", () => {
   });
 
   it("names real Settings sections", () => {
-    // SettingsApp is a client component far too heavy to import here, so its
-    // own SECTIONS list is read from the source — the pattern
-    // desktop-app-names-i18n.test.ts already uses for this kind of cross-file
-    // pin.
-    const src = readFileSync(join(process.cwd(), "src/components/SettingsApp.tsx"), "utf8");
-    const declared = /const SECTIONS = \[([^\]]*)\] as const;/.exec(src);
-    expect(declared, "SettingsApp's SECTIONS list moved — this pin needs updating").not.toBeNull();
-    const sections = new Set([...declared![1].matchAll(/"([^"]+)"/g)].map((m) => m[1]));
-    expect(sections.size).toBeGreaterThan(1);
-    for (const section of Object.keys(NOTIFY_ACTION_TARGETS.settings)) expect(sections).toContain(section);
+    // Where everything in Settings is, is a table without React in it.
+    for (const section of Object.keys(NOTIFY_ACTION_TARGETS.settings)) expect(toPage(section), section).not.toBeNull();
   });
 
   it("homes every focus on an allowlisted pair, and Settings answers each one", () => {
     // Same leniency on the receiving end: SettingsApp ignores a focus it does
     // not compare against, so a rename here would land the owner on Providers
     // with the accounts still folded away and every fixture still green.
-    const src = readFileSync(join(process.cwd(), "src/components/SettingsApp.tsx"), "utf8");
+    const src = readFileSync(join(process.cwd(), "src/components/settings/state/use-deep-links.ts"), "utf8");
     for (const [focus, home] of Object.entries(NOTIFY_ACTION_FOCUS)) {
       expect(Object.keys(NOTIFY_ACTION_TARGETS)).toContain(home.open);
       expect(Object.keys(NOTIFY_ACTION_TARGETS[home.open])).toContain(home.section);

@@ -63,7 +63,7 @@ describe("DbMaintenancePanel", () => {
     expect(screen.getByTestId("db-maintenance-total").textContent).toBe("8.0 GB in 2 databases");
     expect(screen.getByTestId("db-maintenance-db-agent:main").textContent).toContain("Agent main");
     expect(screen.getByTestId("db-maintenance-db-agent:main").textContent).toContain("37% unused");
-    expect(screen.getByTestId("db-maintenance-needs-agent:main").textContent).toBe("Needs compacting");
+    expect(screen.getByTestId("db-maintenance-needs-agent:main").textContent).toBe("Can be made smaller");
     expect(screen.queryByTestId("db-maintenance-needs-state")).toBeNull();
     expect(screen.getByTestId("db-maintenance-last").textContent).toContain("13.0 GB → 8.0 GB, 5.0 GB reclaimed");
     expect(screen.getByTestId("db-maintenance-next")).toBeTruthy();
@@ -115,13 +115,12 @@ describe("DbMaintenancePanel", () => {
         init?.method === "POST" ? base!(url, init) : new Response(JSON.stringify(OFF), { status: 200 }));
     });
 
-    it("shows the switch off, no next check and the time held, and says it is off until turned on", async () => {
+    it("shows the switch off, with neither a time nor a next check to set", async () => {
       render(<DbMaintenancePanel />);
       const toggle = await screen.findByTestId("db-maintenance-schedule-switch");
       expect(toggle.getAttribute("aria-checked")).toBe("false");
       expect(screen.queryByTestId("db-maintenance-next")).toBeNull();
-      expect((screen.getByTestId("db-maintenance-time") as HTMLInputElement).disabled).toBe(true);
-      expect(screen.getByTestId("settings-db-maintenance").textContent).toContain("Off until you turn it on.");
+      expect(screen.queryByTestId("db-maintenance-time")).toBeNull();
       expect((screen.getByTestId("db-maintenance-run") as HTMLButtonElement).disabled).toBe(false);
     });
 

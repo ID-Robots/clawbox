@@ -41,7 +41,7 @@ function stubRoute(rows: Row[], revokeAnswer?: () => Response) {
 /** Rendered, with the English table loaded (the provider loads it after mount). */
 async function renderCard() {
   render(<I18nProvider><AppKeysCard /></I18nProvider>);
-  await screen.findByText("App keys");
+  await screen.findByText("Which apps use it");
 }
 
 afterEach(() => {

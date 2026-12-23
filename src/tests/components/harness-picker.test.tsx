@@ -325,7 +325,7 @@ describe("HarnessPicker swap tiles", () => {
     const hermes = screen.getByTestId("harness-tile-hermes");
     expect(openclaw.querySelector('img[src="/openclaw-logo.svg"]')).not.toBeNull();
     expect(hermes.querySelector('img[src="/hermes-agent.png"]')).not.toBeNull();
-    expect(openclaw.textContent).toContain("The OpenClaw gateway");
+    expect(openclaw.textContent).toContain("Apps, skills and chat apps");
     expect(hermes.textContent).toContain("Hermes agent");
 
     // The chip and the health dot sit on the tile of the harness this box
@@ -851,7 +851,7 @@ describe("HarnessPicker swap copy", () => {
     for (const key of ["settings.harnessThisBox", "settings.harnessSwapTo", "settings.harnessSwapPlan", "settings.harnessSwapContinue", "settings.harnessSwapStepBack"]) {
       expect(text).toContain(key);
     }
-    expect(text).not.toContain("This box");
+    expect(text).not.toContain("The box's own voice");
     expect(text).not.toContain("Switch to Hermes");
   });
 });

@@ -23,11 +23,8 @@ const en = {
   "set.advanced": "Advanced",
   "set.on": "On",
   "set.off": "Off",
-  "set.change": "Change",
-  "set.done": "Done",
   "set.show": "Show",
   "set.hide": "Hide",
-  "set.gotIt": "Got it",
 
   "set.group.assistant": "Your assistant",
   "set.group.desktop": "Your desktop",
@@ -100,7 +97,7 @@ const en = {
   "set.ai.tabs": "Where the AI runs",
   "set.ai.online": "Online",
   "set.ai.onBox": "On this box",
-  "set.ai.now": "Answers you now",
+  "set.ai.now": "The AI that answers you",
   "set.ai.connect": "Connect another AI, or change your plan",
   "set.ai.connectAbout": "ChatGPT, Claude, Gemini and others, with your own account.",
   "set.ai.spend": "What it costs",
@@ -118,12 +115,9 @@ const en = {
   "set.telegram.step1": "Open {link} in Telegram, or scan the code.",
   "set.telegram.step2": "Send it {cmd} and choose a name.",
   "set.telegram.step3": "It answers with a long code. Copy it and paste it here.",
-  "set.telegram.token": "The code from BotFather",
   "set.telegram.people": "Who may write to it",
   "set.telegram.peopleAbout": "A new person gets an 8‑character code from the bot. Type it here to let them in.",
-  "set.telegram.code": "Their code",
   "set.email.about": "Your assistant writes emails for you. You decide what it may do with them.",
-  "set.email.approveMain": "Send it",
   "set.email.waiting": "Waits for your yes",
   "set.email.account": "Your mailbox",
   "set.email.server": "Mail server",
@@ -153,7 +147,6 @@ const en = {
 
   "set.wifi": "Internet",
   "set.wifi.about": "The network the box is on, and the address you open it at.",
-  "set.wifi.now": "Connected to",
   "set.wifi.signal.good": "Strong signal",
   "set.wifi.signal.fair": "Fair signal",
   "set.wifi.signal.weak": "Weak signal",
@@ -208,11 +201,8 @@ const en = {
   "set.health.memoryName": "Memory",
   "set.health.heatName": "Heat",
   "set.health.graphics": "Graphics",
-  "set.health.space": "Space",
   "set.health.disk1": "Disk",
   "set.health.swap": "Spare memory on disk",
-  "set.health.free": "{amount} free of {total}",
-  "set.health.of": "{used} of {total}",
   "set.health.what": "What is keeping it busy",
   "set.health.cores": "Each processor core",
   "set.health.about1": "About this device",
@@ -234,7 +224,6 @@ const en = {
   "set.about": "Help and about",
   "set.about.about": "Where to ask, and what runs in the box.",
   "set.about.help": "Get help",
-  "set.about.community": "Community",
   "set.about.versions": "What runs here",
   "set.about.files": "For support",
 
@@ -304,11 +293,8 @@ const bg: Record<SettingsKey, string> = {
   "set.advanced": "За напреднали",
   "set.on": "Включено",
   "set.off": "Изключено",
-  "set.change": "Промени",
-  "set.done": "Готово",
   "set.show": "Покажи",
   "set.hide": "Скрий",
-  "set.gotIt": "Разбрах",
 
   "set.group.assistant": "Вашият асистент",
   "set.group.desktop": "Вашият десктоп",
@@ -381,7 +367,7 @@ const bg: Record<SettingsKey, string> = {
   "set.ai.tabs": "Къде работи AI",
   "set.ai.online": "Онлайн",
   "set.ai.onBox": "В кутията",
-  "set.ai.now": "Сега ви отговаря",
+  "set.ai.now": "AI, който ви отговаря",
   "set.ai.connect": "Свържи друг AI или смени плана",
   "set.ai.connectAbout": "ChatGPT, Claude, Gemini и други, с ваш собствен акаунт.",
   "set.ai.spend": "Колко струва",
@@ -399,12 +385,9 @@ const bg: Record<SettingsKey, string> = {
   "set.telegram.step1": "Отворете {link} в Telegram или сканирайте кода.",
   "set.telegram.step2": "Изпратете му {cmd} и изберете име.",
   "set.telegram.step3": "Ще отговори с дълъг код. Копирайте го и го поставете тук.",
-  "set.telegram.token": "Кодът от BotFather",
   "set.telegram.people": "Кой може да му пише",
   "set.telegram.peopleAbout": "Новият човек получава от бота код с 8 знака. Въведете го тук, за да го пуснете.",
-  "set.telegram.code": "Неговият код",
   "set.email.about": "Асистентът пише писма вместо вас. Вие решавате какво може да прави с пощата.",
-  "set.email.approveMain": "Изпрати",
   "set.email.waiting": "Чака вашето „да“",
   "set.email.account": "Вашата поща",
   "set.email.server": "Пощенски сървър",
@@ -434,7 +417,6 @@ const bg: Record<SettingsKey, string> = {
 
   "set.wifi": "Интернет",
   "set.wifi.about": "Мрежата, в която е кутията, и адресът, на който се отваря.",
-  "set.wifi.now": "Свързана с",
   "set.wifi.signal.good": "Силен сигнал",
   "set.wifi.signal.fair": "Среден сигнал",
   "set.wifi.signal.weak": "Слаб сигнал",
@@ -489,11 +471,8 @@ const bg: Record<SettingsKey, string> = {
   "set.health.memoryName": "Памет",
   "set.health.heatName": "Топлина",
   "set.health.graphics": "Графика",
-  "set.health.space": "Място",
   "set.health.disk1": "Диск",
   "set.health.swap": "Резервна памет на диска",
-  "set.health.free": "{amount} свободни от {total}",
-  "set.health.of": "{used} от {total}",
   "set.health.what": "Какво я натоварва",
   "set.health.cores": "Всяко ядро на процесора",
   "set.health.about1": "За устройството",
@@ -515,7 +494,6 @@ const bg: Record<SettingsKey, string> = {
   "set.about": "Помощ и информация",
   "set.about.about": "Къде да попитате и какво работи в кутията.",
   "set.about.help": "Помощ",
-  "set.about.community": "Общност",
   "set.about.versions": "Какво работи тук",
   "set.about.files": "За поддръжката",
 
@@ -532,7 +510,7 @@ const bg: Record<SettingsKey, string> = {
 
   "set.find.home": "начало общо статус",
   "set.find.ai": "доставчик доставчици модел chatgpt openai gpt claude anthropic gemini google grok openrouter clawbox ai акаунт абонамент api ключ вход кой изкуствен интелект",
-  "set.find.aiConnect": "мой собствен акаунт chatgpt openai claude gemini свържи доставчик api ключ вход план",
+  "set.find.aiConnect": "мой моя моят собствен акаунт chatgpt openai claude gemini свържи доставчик api ключ вход план",
   "set.find.aiSpend": "цена разход пари кредити лимит токени използване колко",
   "set.find.localAi": "локален gemma llama офлайн частен двигател whisper kokoro инсталирай деинсталирай модел изтегли",
   "set.find.channels": "канали съобщения чат приложения свържи телефон",
@@ -632,6 +610,7 @@ const plainer: Record<string, readonly [en: string, bg: string]> = {
   "settings.voice.autoReply": ["Speak its answers", "Изговаряй отговорите"],
   "settings.voice.autoReplyHint": ["An answer gets a play button. If you asked by voice, it speaks by itself.", "Отговорът получава бутон за слушане. Ако сте питали с глас, говори сам."],
   "settings.voice.autoPlayAll": ["Always speak by itself", "Винаги говори сам"],
+  "settings.voice.autoPlayAllNeedsSpokenReplies": ["Turn on “Speak its answers” first.", "Първо включете „Изговаряй отговорите“."],
   "settings.voice.shortSpoken": ["Say only the main point", "Казвай само основното"],
   "settings.voice.shortSpokenHint": ["It starts to speak sooner. The full answer stays in the chat.", "Започва да говори по-бързо. Целият отговор остава в чата."],
   "settings.voice.source.cloud": ["Online voice", "Онлайн глас"],
@@ -673,7 +652,7 @@ const plainer: Record<string, readonly [en: string, bg: string]> = {
 };
 const plain = (at: 0 | 1) => Object.fromEntries(Object.entries(plainer).map(([key, said]) => [key, said[at]]));
 
-/** Not translated yet: these read English. */
+/** Not translated yet: these read English (the generated tables carry it under every key a language lacks). */
 export const SETTINGS_LOCALES_MISSING: readonly Locale[] = ["de", "es", "fr", "it", "ja", "nl", "sv", "zh"];
 
-export const settingsTranslations: Record<Locale, Record<string, string>> = { en: { ...en, ...plain(0) }, bg: { ...bg, ...plain(1) }, de: en, es: en, fr: en, it: en, ja: en, nl: en, sv: en, zh: en };
+export const settingsTranslations: Record<Locale, Record<string, string>> = { en: { ...en, ...plain(0) }, bg: { ...bg, ...plain(1) }, de: {}, es: {}, fr: {}, it: {}, ja: {}, nl: {}, sv: {}, zh: {} };

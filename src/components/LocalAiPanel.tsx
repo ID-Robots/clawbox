@@ -894,7 +894,7 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
                           not muted: the figures must not be the dimmest text
                           in the row (muted fails AA on the card). */}
                       <p className="text-xs text-[var(--text-secondary)] mt-0.5 break-words">
-                        {[disk && t("localModels.disk", { size: disk }), memory && t("localModels.memoryInUse", { size: memory })].filter(Boolean).join(" · ")}
+                        {[entry.runtimeCode && rowText(t, "localModels.runtime", entry.runtimeCode, entry.params, entry.runtime), disk && t("localModels.disk", { size: disk }), memory && t("localModels.memoryInUse", { size: memory })].filter(Boolean).join(" · ")}
                       </p>
                       <p className="text-xs text-[var(--text-secondary)] mt-1">{detail}</p>
                       {controls.uninstall?.blockedKey && (

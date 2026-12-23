@@ -82,7 +82,6 @@
     { "key": "publicLink.password.legend", "locales": ["it"], "reason": "Italian uses \"Password\"." },
     { "key": "browser.picker.sessionTitle", "locales": ["fr", "sv"], "reason": "\"Session\" is the French and Swedish word." },
     { "key": "browser.picker.title", "locales": ["de", "it", "nl"], "reason": "\"Browser\" is the German, Italian and Dutch word." },
-    { "key": "remoteControl.onlineTitle", "locales": ["de", "it", "nl", "sv"], "reason": "\"Tunnel\" and \"online\" are both the same words in these languages." },
     { "key": "screenshot.toolEllipse", "locales": ["de", "fr"], "reason": "\"Ellipse\" is the German and French word." },
     { "key": "screenshot.toolRect", "locales": ["fr"], "reason": "\"Rectangle\" is the French word." },
     { "key": "screenshot.toolText", "locales": ["de", "sv"], "reason": "\"Text\" is the German and Swedish word." },
@@ -176,12 +175,37 @@
       "reason": "The accessible title of the chat iframe — the product name, and the one the app.openclaw key carries verbatim in all ten locales."
     },
     {
-      "file": "src/components/SettingsApp.tsx",
+      "file": "src/components/settings/pages/Network.tsx",
+      "text": "ClawBox-Setup",
+      "reason": "The real default hotspot name; a translated example would be wrong."
+    },
+    {
+      "file": "src/components/settings/pages/About.tsx",
+      "text": "ClawBox",
+      "reason": "A product name, the same in every language."
+    },
+    {
+      "file": "src/components/settings/pages/About.tsx",
+      "text": "OpenClaw",
+      "reason": "A product name, the same in every language."
+    },
+    {
+      "file": "src/components/settings/pages/About.tsx",
+      "text": "Hermes",
+      "reason": "A product name, the same in every language."
+    },
+    {
+      "file": "src/components/settings/pages/Telegram.tsx",
+      "text": "BotFather",
+      "reason": "The name of Telegram's own bot."
+    },
+    {
+      "file": "src/components/holiday-demo/today/SettingsToday.tsx",
       "text": "ClawBox-Setup",
       "reason": "The default hotspot SSID, shown as the example value — a network name is not translated."
     },
     {
-      "file": "src/components/SettingsApp.tsx",
+      "file": "src/components/holiday-demo/today/SettingsToday.tsx",
       "text": "Next.js + Bun",
       "reason": "The names of the frameworks the box runs, printed in the About card."
     },

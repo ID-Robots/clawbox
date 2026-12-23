@@ -152,11 +152,11 @@ describe("AiProviderList", () => {
     renderList();
     const sw = await screen.findByTestId("ai-provider-switch-clawai");
     expect(sw).toBeDisabled();
-    expect(sw).toHaveAttribute("title", "Make another provider the default first.");
+    expect(sw).toHaveAttribute("title", "To switch this one off, use another one first.");
     // Visible on the row too, not only on hover — a phone has no hover — and
     // the switch names it as its description.
-    expect(screen.getByTestId("ai-provider-locked-hint-clawai")).toHaveTextContent("Make another provider the default first.");
-    expect(sw).toHaveAccessibleDescription("Make another provider the default first.");
+    expect(screen.getByTestId("ai-provider-locked-hint-clawai")).toHaveTextContent("To switch this one off, use another one first.");
+    expect(sw).toHaveAccessibleDescription("To switch this one off, use another one first.");
     expect(screen.queryByTestId("ai-provider-locked-hint-openai")).not.toBeInTheDocument();
     fireEvent.click(sw);
     expect(posts).toEqual([]);
@@ -212,10 +212,10 @@ describe("AiProviderList", () => {
   });
 
   it("shows the box's refusal in its own words", async () => {
-    stubFetch(ROWS.map((r) => ({ ...r, isDefault: false })), { refuse: { status: 409, error: "Make another provider the default first." } });
+    stubFetch(ROWS.map((r) => ({ ...r, isDefault: false })), { refuse: { status: 409, error: "To switch this one off, use another one first." } });
     renderList();
     fireEvent.click(await screen.findByTestId("ai-provider-switch-clawai"));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Make another provider the default first.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("To switch this one off, use another one first.");
   });
 
   // Every string on this card used to be hardcoded English, so a German box

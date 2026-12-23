@@ -182,7 +182,7 @@ describe("AiProviderList — signing out of a provider", () => {
     const locked = await signOutButton("openrouter", "OpenRouter");
     expect(locked).toBeDisabled();
     expect(locked).toHaveAttribute("aria-describedby", "ai-provider-locked-openrouter");
-    expect(screen.getByTestId("ai-provider-locked-hint-openrouter")).toHaveTextContent("Make another provider the default first.");
+    expect(screen.getByTestId("ai-provider-locked-hint-openrouter")).toHaveTextContent("To switch this one off, use another one first.");
     fireEvent.click(locked);
     fireEvent.click(locked);
     expect(box.posts).toEqual([]);
@@ -197,7 +197,7 @@ describe("AiProviderList — signing out of a provider", () => {
     const locked = await signOutButton("clawai", "ClawBox AI");
     expect(locked).toBeDisabled();
     expect(locked).toHaveAttribute("aria-describedby", "ai-provider-locked-clawai");
-    expect(screen.getByTestId("ai-provider-locked-hint-clawai")).toHaveTextContent("Make another provider the default first.");
+    expect(screen.getByTestId("ai-provider-locked-hint-clawai")).toHaveTextContent("To switch this one off, use another one first.");
     fireEvent.click(locked);
     fireEvent.click(locked);
     expect(box.posts).toEqual([]);
@@ -417,7 +417,7 @@ describe("AiProviderList — the sign-out among the row's controls", () => {
     const locked = await signOutButton("openrouter", "OpenRouter");
     expect(locked).toBeDisabled();
     expect(locked).toHaveTextContent(/^Sign out$/);
-    expect(locked).toHaveAttribute("title", "Make another provider the default first.");
+    expect(locked).toHaveAttribute("title", "To switch this one off, use another one first.");
     expect(screen.getByTestId("ai-provider-controls-openrouter")).toContainElement(locked);
   });
 

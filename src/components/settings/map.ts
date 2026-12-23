@@ -94,7 +94,9 @@ export const FINDINGS: readonly Finding[] = [
 ];
 
 /** Words of a question that say nothing about where the answer is. */
-const SMALL_WORDS = new Set("a an the is it my i am me to of in on for with how why which what where do does can change use turn and or от на за в с се си ми е и да не как защо кой коя кое какво къде може искам аз ли смени".split(" "));
+const SMALL_WORDS = new Set("a an the is it my i am me to of in on for with how why which what where do does can and or using box от на за в с се си ми е и да не как защо кой коя кое какво къде може искам аз ли кутия кутията".split(" "));
+/** What to do with a thing, not which thing: every page can be opened and changed. */
+const WEAK_WORDS = new Set("change use turn connect add set open show get see make start stop switch смени промени ползвам ползвай включи изключи свържи добави отвори покажи виж направи".split(" "));
 const words = (text: string) => text.toLowerCase().normalize("NFKC").replace(/[‑–—]/g, "-").split(/[^\p{L}\p{N}.-]+/u).filter(Boolean);
 
 /**
@@ -112,13 +114,14 @@ export function search(query: string, entries: readonly { finding: Finding; labe
     const other = words(text);
     let score = 0;
     for (const word of wanted) {
-      if (name.includes(word)) score += 8;
-      else if (name.some((one) => one.startsWith(word))) score += 6;
-      else if (other.includes(word)) score += 5;
-      else if (other.some((one) => one.startsWith(word))) score += 4;
       // A longer form of a known word ("monitors", "паролата"): the word begins it.
-      else if (word.length > 4 && [...name, ...other].some((one) => one.length > 3 && word.startsWith(one))) score += 3;
-      else if (word.length > 3 && other.some((one) => one.includes(word))) score += 2;
+      const longer = (one: string) => word.length > 4 && one.length > 3 && word.startsWith(one);
+      const hit = name.includes(word) ? 8
+        : name.some((one) => one.startsWith(word) || longer(one)) ? 6
+          : other.includes(word) ? 5
+            : other.some((one) => one.startsWith(word) || longer(one)) ? 4
+              : word.length > 3 && other.some((one) => one.includes(word)) ? 2 : 0;
+      score += WEAK_WORDS.has(word) ? hit / 4 : hit;
     }
     return { finding, score, order };
   });

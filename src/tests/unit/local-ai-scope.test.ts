@@ -23,11 +23,12 @@ function read(file: string): string {
 
 describe("Settings → Local AI stays local", () => {
   it("gives the Local AI section its own on-device panel, not the cloud list", () => {
-    const settings = read("SettingsApp.tsx");
-    const section = /activeSection === "localAi" && \(\s*<LocalAiPanel /.exec(settings);
-    expect(section, "Local AI section not found — was it renamed?").not.toBeNull();
-    // The cloud provider list belongs to Providers; Local AI never lists it.
-    expect(settings).not.toMatch(/activeSection === "localAi"[\s\S]{0,400}<AiProviderList/);
+    const page = read("settings/pages/Ai.tsx");
+    const tab = /\{onBox \? \(([\s\S]*?)\) : \(/.exec(page);
+    expect(tab, "the tab for the AI on this box was not found — was it renamed?").not.toBeNull();
+    expect(tab![1]).toContain("<LocalAiPanel ");
+    // The cloud provider list belongs to the other tab; this one never lists it.
+    expect(tab![1]).not.toContain("<AiProviderList");
   });
 
   it("does not hand the local scope to the Hermes provider panel", () => {
