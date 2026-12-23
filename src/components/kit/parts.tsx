@@ -165,7 +165,7 @@ export function State({ icon, title, children, action, testId, alert }: { icon: 
 // ── Things that open, steps, danger ──
 
 /** What most people never need, one press away. What is inside is not mounted (and asks for nothing) while it is shut. */
-export function Fold({ title, about, icon, children, open: start = false, onToggle, testId, buttonTestId, panelId }: { title: string; about?: string; icon?: string; children: ReactNode; open?: boolean; onToggle?: (open: boolean) => void; testId?: string; buttonTestId?: string; panelId?: string }) {
+export function Fold({ title, about, icon, children, keep, open: start = false, onToggle, testId, buttonTestId, panelId }: { title: string; about?: string; icon?: string; children: ReactNode; /** Mounted all the time, only not drawn while shut: for work it must go on following. */ keep?: boolean; open?: boolean; onToggle?: (open: boolean) => void; testId?: string; buttonTestId?: string; panelId?: string }) {
   const [own, setOwn] = useState(start);
   const open = onToggle ? start : own;
   const auto = useId();
@@ -177,7 +177,7 @@ export function Fold({ title, about, icon, children, open: start = false, onTogg
         <span className="k-row-text"><span className="k-row-label">{title}</span>{about && <span className="k-row-help">{about}</span>}</span>
         <Icon name="expand_more" />
       </button>
-      {open && <div id={id} className="k-fold-body">{children}</div>}
+      {(open || keep) && <div id={id} className="k-fold-body" hidden={!open}>{children}</div>}
     </div>
   );
 }

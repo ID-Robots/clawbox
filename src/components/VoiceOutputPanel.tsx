@@ -16,6 +16,7 @@ import { findRunningBackgroundTask, followBackgroundTask, notifyBackgroundTaskSt
 import { KOKORO_INSTALL_KIND } from "@/lib/background-task-kinds";
 import { BackgroundTaskInline } from "@/components/BackgroundTaskProgress";
 import { useRealClawBoxOnly } from "@/components/RealClawBoxOnlyDialog";
+import { Button, Note, Pad, Row, Section, Select, Status, Switch } from "./kit";
 
 /**
  * Settings → Voice: three dropdowns and a sentence to hear.
@@ -187,9 +188,6 @@ const PLAN_FOLLOW_RECHECK_MS = 5_000;
 const WRITE_ANSWER_MS = 15_000;
 
 const CARD = "rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5";
-const ROW = "flex items-center justify-between gap-4";
-const SELECT = "min-w-[12rem] max-w-[60%] rounded-lg border border-white/10 bg-[var(--bg-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] disabled:opacity-50";
-const LABEL = "text-sm font-medium text-[var(--text-primary)]";
 const MUTED = "text-xs text-[var(--text-muted)]";
 
 export default function VoiceOutputPanel({ active }: { active: boolean }) {
@@ -639,80 +637,30 @@ export default function VoiceOutputPanel({ active }: { active: boolean }) {
         </div>
       )}
 
-      <div className={`${CARD} space-y-4`}>
-        <div className={ROW}>
-          <label htmlFor="voice-source" className={LABEL}>{t("settings.voice.speakFrom")}</label>
-          <select
-            id="voice-source"
-            data-testid="voice-source"
-            className={SELECT}
-            value={source}
-            disabled={disabled}
-            onChange={(e) => chooseSource(e.target.value as VoiceEngineId)}
-          >
-            <option value="cloud" disabled={!cloud?.configured}>
-              {optionLabel(
-                cloud,
-                "settings.voice.source.cloud",
-                followingPlan ? "settings.voice.source.cloudPending" : "settings.voice.source.cloudMissing",
-              )}
-            </option>
-            <option value="local" disabled={!local?.configured}>
-              {optionLabel(local, "settings.voice.source.local", "settings.voice.source.localMissing")}
-            </option>
-          </select>
-        </div>
-        {/* The wait is the openclaw CLI's 8-12 s cold start per write. The
-            select keeps showing the box's answer rather than an optimistic
-            one — the route can refuse — so the wait is named instead. */}
-        {busy === "post" && (
-          <p role="status" aria-busy="true" className={MUTED} data-testid="voice-saving">
-            {writing === "reconcile" ? t("settings.voice.restoringAuto") : t("settings.voice.saving")}
-          </p>
-        )}
-        <div className={ROW}>
-          <label htmlFor="voice-language" className={LABEL}>{t("settings.voice.language")}</label>
-          <select
-            id="voice-language"
-            data-testid="voice-language"
-            className={SELECT}
-            value={status.language}
-            disabled={disabled}
-            onChange={(e) => {
-              setSample(null);
-              clearClip();
-              void post({ action: "language", language: e.target.value });
-            }}
-          >
+      <Section title={t("set.voice.which")}>
+        <Row stack label={t("settings.voice.speakFrom")}>
+          <Select testId="voice-source" id="voice-source" aria-label={t("settings.voice.speakFrom")} value={source} disabled={disabled} onChange={(e) => chooseSource(e.target.value as VoiceEngineId)}>
+            <option value="cloud" disabled={!cloud?.configured}>{optionLabel(cloud, "settings.voice.source.cloud", followingPlan ? "settings.voice.source.cloudPending" : "settings.voice.source.cloudMissing")}</option>
+            <option value="local" disabled={!local?.configured}>{optionLabel(local, "settings.voice.source.local", "settings.voice.source.localMissing")}</option>
+          </Select>
+        </Row>
+        {/* The wait is the openclaw CLI's 8-12 s cold start per write. The list keeps showing the box's
+            answer rather than an optimistic one — the route can refuse — so the wait is named instead. */}
+        {busy === "post" && <Pad><span role="status" aria-busy="true" data-testid="voice-saving"><Status tone="busy">{writing === "reconcile" ? t("settings.voice.restoringAuto") : t("settings.voice.saving")}</Status></span></Pad>}
+        <Row stack label={t("settings.voice.language")}>
+          <Select testId="voice-language" id="voice-language" aria-label={t("settings.voice.language")} value={status.language} disabled={disabled} onChange={(e) => { setSample(null); clearClip(); void post({ action: "language", language: e.target.value }); }}>
             {VOICE_LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
-          </select>
-        </div>
-
-        <div className={ROW}>
-          <label htmlFor="voice-voice" className={LABEL}>{t("settings.voice.voice")}</label>
-          <select
-            id="voice-voice"
-            data-testid="voice-voice"
-            className={SELECT}
-            value={voice}
-            disabled={disabled}
-            onChange={(e) => {
-              clearClip();
-              void post({ action: "voice", engine: source, voice: e.target.value });
-            }}
-          >
+          </Select>
+        </Row>
+        <Row stack label={t("settings.voice.voice")} help={source === "local" && status.language !== "en" ? <span data-testid="voice-local-english-only">{t("settings.voice.localEnglishOnly")}</span> : undefined}>
+          <Select testId="voice-voice" id="voice-voice" aria-label={t("settings.voice.voice")} value={voice} disabled={disabled} onChange={(e) => { clearClip(); void post({ action: "voice", engine: source, voice: e.target.value }); }}>
             {voices.map((v) => <option key={v.id} value={v.id}>{t(v.labelKey)}</option>)}
-          </select>
-        </div>
-        {source === "local" && status.language !== "en" && (
-          <p className={MUTED} data-testid="voice-local-english-only">
-            {t("settings.voice.localEnglishOnly")}
-          </p>
-        )}
-      </div>
+          </Select>
+        </Row>
+      </Section>
 
-      <div className={`${CARD} space-y-3`}>
-        <label htmlFor="voice-sample-text" className={LABEL}>{t("settings.voice.hearIt")}</label>
+      <Section title={<label htmlFor="voice-sample-text">{t("settings.voice.hearIt")}</label>}>
+        <Pad>
         <textarea
           id="voice-sample-text"
           data-testid="voice-sample-text"
@@ -767,110 +715,25 @@ export default function VoiceOutputPanel({ active }: { active: boolean }) {
             )}
           </div>
         )}
-      </div>
+        </Pad>
+      </Section>
 
-      {/* Spoken replies, and the ONLY control for them: the composer's speaker
-          button was taken back out at the owner's word (TASK-782). Off by
-          default. The gateway answers the channels (`tts.auto: "inbound"`);
-          in the desktop chat the reply's clip is made on the box on every
-          harness — asked for by the chat on OpenClaw, attached by the chat
-          route on Hermes — so a typed question's reply has a player here too
-          and a spoken one plays on its own. The hint says exactly that, which
-          is why it is not the one-line label it looks like it could be. */}
-      <div className={`${CARD} space-y-4`}>
-        <div className={ROW}>
-          <div className="min-w-0">
-            <label htmlFor="voice-auto-reply" className={LABEL}>{t("settings.voice.autoReply")}</label>
-            <p className={`${MUTED} mt-0.5`}>{t("settings.voice.autoReplyHint")}</p>
-          </div>
-          <button
-            id="voice-auto-reply"
-            type="button"
-            role="switch"
-            aria-checked={status.autoReply === true}
-            disabled={disabled}
-            onClick={() => void post({ action: "autoReply", enabled: status.autoReply !== true })}
-            data-testid="voice-auto-reply"
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 shrink-0 ${
-              status.autoReply === true ? "bg-[var(--coral-bright)]" : "bg-gray-600"
-            }`}
-          >
-            <span className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${status.autoReply === true ? "translate-x-6" : "translate-x-1"}`} />
-          </button>
-        </div>
-
-        {/* Auto-play, under the switch it depends on and in the same card.
-            That a typed question's reply waits on its player is the DEFAULT,
-            not a rule: on, the chat plays it the moment it exists, exactly
-            as it plays a spoken question's. With spoken replies off there is
-            no clip to play, so the switch is greyed out and says why — and
-            keeps its position, so turning spoken replies back on brings the
-            owner's choice back with it. */}
-        <div className={`${ROW} border-t border-[var(--border-subtle)] pt-4`} data-testid="voice-auto-play-all-row">
-          <div className="min-w-0">
-            <label
-              htmlFor="voice-auto-play-all"
-              className={`${LABEL} ${spokenRepliesOn ? "" : "opacity-60"}`}
-            >
-              {t("settings.voice.autoPlayAll")}
-            </label>
-            <p id="voice-auto-play-all-hint" className={`${MUTED} mt-0.5`} data-testid="voice-auto-play-all-hint">
-              {spokenRepliesOn ? t("settings.voice.autoPlayAllHint") : t("settings.voice.autoPlayAllNeedsSpokenReplies")}
-            </p>
-          </div>
-          <button
-            id="voice-auto-play-all"
-            type="button"
-            role="switch"
-            aria-checked={status.autoPlayAll === true}
-            aria-describedby="voice-auto-play-all-hint"
-            disabled={disabled || !spokenRepliesOn}
-            onClick={() => void post({ action: "autoPlayAll", enabled: status.autoPlayAll !== true })}
-            data-testid="voice-auto-play-all"
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0 ${
-              status.autoPlayAll === true ? "bg-[var(--coral-bright)]" : "bg-gray-600"
-            }`}
-          >
-            <span className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${status.autoPlayAll === true ? "translate-x-6" : "translate-x-1"}`} />
-          </button>
-        </div>
-
-        {/* Short spoken answers, the third switch on spoken replies. Off by
-            default, and off means exactly what the voice did before it
-            existed: the whole reply is spoken. On, the voice says only the
-            main answer, so it starts sooner; the written reply in the chat
-            keeps every word either way. Greyed out under the same rule as
-            auto-play, and for the same reason — with spoken replies off there
-            is nothing spoken to shorten — keeping its position meanwhile. */}
-        <div className={`${ROW} border-t border-[var(--border-subtle)] pt-4`} data-testid="voice-short-spoken-row">
-          <div className="min-w-0">
-            <label
-              htmlFor="voice-short-spoken"
-              className={`${LABEL} ${spokenRepliesOn ? "" : "opacity-60"}`}
-            >
-              {t("settings.voice.shortSpoken")}
-            </label>
-            <p id="voice-short-spoken-hint" className={`${MUTED} mt-0.5`} data-testid="voice-short-spoken-hint">
-              {spokenRepliesOn ? t("settings.voice.shortSpokenHint") : t("settings.voice.autoPlayAllNeedsSpokenReplies")}
-            </p>
-          </div>
-          <button
-            id="voice-short-spoken"
-            type="button"
-            role="switch"
-            aria-checked={status.shortSpoken === true}
-            aria-describedby="voice-short-spoken-hint"
-            disabled={disabled || !spokenRepliesOn}
-            onClick={() => void post({ action: "shortSpoken", enabled: status.shortSpoken !== true })}
-            data-testid="voice-short-spoken"
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0 ${
-              status.shortSpoken === true ? "bg-[var(--coral-bright)]" : "bg-gray-600"
-            }`}
-          >
-            <span className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${status.shortSpoken === true ? "translate-x-6" : "translate-x-1"}`} />
-          </button>
-        </div>
-      </div>
+      {/* Spoken replies, and the ONLY control for them (TASK-782). Off by default. The gateway answers the
+          channels (`tts.auto: "inbound"`); in the desktop chat the reply's clip is made on the box on every
+          harness, so a typed question's reply has a player here too and a spoken one plays on its own.
+          The two under it depend on it: with it off they are greyed, say why, and keep their position. */}
+      <Section title={t("set.voice.when")}>
+        <Row testId="voice-auto-reply-row" label={t("settings.voice.autoReply")} help={<span id="voice-auto-reply-hint">{t("settings.voice.autoReplyHint")}</span>}>
+          <Switch on={status.autoReply === true} label={t("settings.voice.autoReply")} disabled={disabled} testId="voice-auto-reply" describedBy="voice-auto-reply-hint" onChange={(enabled) => void post({ action: "autoReply", enabled })} />
+        </Row>
+        <Row testId="voice-auto-play-all-row" label={t("settings.voice.autoPlayAll")} help={<span id="voice-auto-play-all-hint" data-testid="voice-auto-play-all-hint">{t(spokenRepliesOn ? "settings.voice.autoPlayAllHint" : "settings.voice.autoPlayAllNeedsSpokenReplies")}</span>}>
+          <Switch on={status.autoPlayAll === true} label={t("settings.voice.autoPlayAll")} disabled={disabled || !spokenRepliesOn} testId="voice-auto-play-all" describedBy="voice-auto-play-all-hint" onChange={(enabled) => void post({ action: "autoPlayAll", enabled })} />
+        </Row>
+        {/* Off means the whole reply is spoken. On, the voice says only the main answer and starts sooner; the written reply keeps every word. */}
+        <Row testId="voice-short-spoken-row" label={t("settings.voice.shortSpoken")} help={<span id="voice-short-spoken-hint" data-testid="voice-short-spoken-hint">{t(spokenRepliesOn ? "settings.voice.shortSpokenHint" : "settings.voice.autoPlayAllNeedsSpokenReplies")}</span>}>
+          <Switch on={status.shortSpoken === true} label={t("settings.voice.shortSpoken")} disabled={disabled || !spokenRepliesOn} testId="voice-short-spoken" describedBy="voice-short-spoken-hint" onChange={(enabled) => void post({ action: "shortSpoken", enabled })} />
+        </Row>
+      </Section>
 
       {/* Which VOICE the channels will use, when the box's own cannot reach
           them. Under the switch it qualifies, and only while that switch is on
@@ -880,49 +743,21 @@ export default function VoiceOutputPanel({ active }: { active: boolean }) {
           is already installed has no other route to the fix: the Local AI
           tab's Install only appears on a Kokoro that is missing. */}
       {noVoiceNotes && status.autoReply === true && (
-        <div
-          role="status"
-          data-testid="voice-channel-voice-notes"
-          className="rounded-xl border border-amber-500/20 bg-amber-500/[0.06] px-4 py-3 text-sm text-amber-200 space-y-2"
-        >
+        <Note tone="warn" testId="voice-channel-voice-notes" action={(
+          <Button small busy={installing} testId="voice-channel-voice-notes-fix" onClick={() => { if (!realOnly.gate("localAi")) void installVoiceNotes(); }}>
+            {installing ? t("settings.voice.channelVoiceNotesInstalling", { seconds: installingFor }) : t("settings.voice.channelVoiceNotesFix")}
+          </Button>
+        )}>
           <p>{t("settings.voice.channelVoiceNotes")}</p>
-          {installFailed && (
-            <p data-testid="voice-channel-voice-notes-failed">{t("settings.voice.channelVoiceNotesFailed")}</p>
-          )}
-          <button
-            type="button"
-            data-testid="voice-channel-voice-notes-fix"
-            disabled={installing}
-            aria-busy={installing}
-            onClick={() => { if (!realOnly.gate("localAi")) void installVoiceNotes(); }}
-            className="rounded-lg border border-amber-500/30 px-3 py-1.5 text-xs font-semibold text-amber-100 cursor-pointer disabled:opacity-50"
-          >
-            {installing
-              ? t("settings.voice.channelVoiceNotesInstalling", { seconds: installingFor })
-              : t("settings.voice.channelVoiceNotesFix")}
-          </button>
-          {installing && installTaskId && (
-            <BackgroundTaskInline taskId={installTaskId} testId="voice-channel-voice-notes-task" />
-          )}
-        </div>
+          {installFailed && <p data-testid="voice-channel-voice-notes-failed">{t("settings.voice.channelVoiceNotesFailed")}</p>}
+          {installing && installTaskId && <BackgroundTaskInline taskId={installTaskId} testId="voice-channel-voice-notes-task" />}
+        </Note>
       )}
 
       {/* The one half of speech that really is the gateway's. Said once, at the
           bottom, so the controls above are not framed as unavailable: this box
           speaks in its own chat perfectly well. */}
-      {noChannelSpeech && (
-        <div className={`${CARD} space-y-2`} data-testid="voice-channels-unavailable">
-          <div className="flex items-center gap-2">
-            <span className="material-symbols-rounded text-[var(--text-muted)]" style={{ fontSize: 22 }} aria-hidden="true">
-              voice_over_off
-            </span>
-            <h3 className="font-semibold text-[var(--text-primary)]">{t("settings.voice.channelsUnavailable.title")}</h3>
-          </div>
-          <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-            {t("settings.voice.channelsUnavailable.body")}
-          </p>
-        </div>
-      )}
+      {noChannelSpeech && <Note icon="voice_over_off" live={false} title={t("settings.voice.channelsUnavailable.title")} testId="voice-channels-unavailable">{t("settings.voice.channelsUnavailable.body")}</Note>}
       {realOnly.dialog}
     </div>
   );

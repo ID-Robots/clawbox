@@ -501,16 +501,8 @@ export default function AiProviderList({ showAnthropicAccounts = false, onAnthro
   }, [revealRequest]);
 
   return (
-    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5" data-testid="ai-provider-list">
-      <div className="flex items-center gap-2 mb-1">
-        <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }}>smart_toy</span>
-        <h3 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest">
-          {t("settings.providers.title")}
-        </h3>
-      </div>
-      <p className="text-[11px] text-[var(--text-muted)] mb-4 leading-relaxed">
-        {t("settings.providers.hint")}
-      </p>
+    <div data-testid="ai-provider-list">
+      <div className="k-sec-head"><div><h3 className="k-sec-title">{t("settings.providers.title")}</h3><p className="k-sec-about">{t("settings.providers.hint")}</p></div></div>
 
       {error && (
         <div role="alert" className="mb-3 rounded-xl border border-amber-500/20 bg-amber-500/[0.06] px-3 py-2 text-[11px] text-amber-200">
@@ -610,7 +602,7 @@ export default function AiProviderList({ showAnthropicAccounts = false, onAnthro
            wraps: its controls stay beside the name while the name keeps
            `basis-40` (10 rem) of it, and take a line of their own under it
            when it would not. */
-        <ul className="rounded-xl border border-white/[0.08] overflow-hidden divide-y divide-white/[0.06]">
+        <ul className="k-plate">
           {shown.map(({ row, index, held: isHeld }) => {
             // Where this row is in a sign-out: running (`pending`), just
             // signed out and no longer listed (`leaving`, folding away), or
@@ -692,7 +684,7 @@ export default function AiProviderList({ showAnthropicAccounts = false, onAnthro
                   `provider-sign-out-dim`; the button and its words do not. */}
               <li
                 ref={hasAccounts ? anthropicRowRef : undefined}
-                className={`flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 ${signOutState ? SIGN_OUT_ROW_CLASS[signOutState] : ""}`}
+                className={`flex flex-wrap items-center gap-x-3 gap-y-2 px-[18px] py-3 ${signOutState ? SIGN_OUT_ROW_CLASS[signOutState] : ""}`}
                 data-testid={isHeld ? `ai-provider-held-${row.id}` : `ai-provider-${row.id}`}
                 data-sign-out={signOutState}
                 aria-busy={pending || undefined}

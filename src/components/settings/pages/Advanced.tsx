@@ -10,7 +10,7 @@ import JobAlertsPanel from "@/components/JobAlertsPanel";
 import LinkedBoxesPanel from "@/components/LinkedBoxesPanel";
 import PathGuardPanel from "@/components/PathGuardPanel";
 import SystemProfilePanel from "@/components/SystemProfilePanel";
-import { PageHeader } from "@/components/kit";
+import { PageHeader, Section } from "@/components/kit";
 import type { PageProps } from "../SettingsPage";
 
 /** The engine that runs the assistant, and what it may touch: its tools, the protected files, the screen. */
@@ -20,13 +20,13 @@ export function HarnessPage({ titleId, state: { t } }: PageProps) {
       <PageHeader id={titleId} title={t("set.harness")} about={t("set.harness.about")} />
       <div className="k-host set-stack" data-testid="settings-harness-page">
         <HarnessPicker />
-        <div id="set-may" className="set-stack">
+        <Section id="set-may" title={t("set.harness.may")}>
           <ClawboxMcpPanel />
           {/* Owner-only switch for the protected-path guard (TASK-1661). */}
           <PathGuardPanel />
           {/* Owner-only switch for Hermes' desktop control. Draws nothing unless CLAWBOX_COMPUTER_USE_SETTING=1 (its route is a 404). */}
           <ComputerUsePanel />
-        </div>
+        </Section>
       </div>
     </>
   );

@@ -133,6 +133,10 @@ const en = {
 
   "set.voice": "Voice",
   "set.voice.about": "How your assistant sounds, and when it speaks.",
+  "set.voice.which": "Its voice",
+  "set.voice.when": "When it speaks",
+  "set.localAi.more": "More about these parts",
+  "set.localAi.moreAbout": "Bigger or smaller versions, your own AI server, and who uses it.",
   "set.look": "Look and language",
   "set.look.about": "The language of the box, the picture behind your desktop, and the crab.",
   "set.look.picture": "Picture",
@@ -410,6 +414,10 @@ const bg: Record<SettingsKey, string> = {
 
   "set.voice": "Глас",
   "set.voice.about": "Как звучи асистентът и кога говори.",
+  "set.voice.which": "Гласът му",
+  "set.voice.when": "Кога говори",
+  "set.localAi.more": "Още за тези части",
+  "set.localAi.moreAbout": "По-голям или по-малък вариант, ваш AI сървър и кой го ползва.",
   "set.look": "Изглед и език",
   "set.look.about": "Езикът на кутията, картината зад десктопа и ракът.",
   "set.look.picture": "Картина",
@@ -560,7 +568,84 @@ const bg: Record<SettingsKey, string> = {
   "set.find.cluster": "клъстер spark workstation",
 };
 
+/**
+ * Sentences Settings already had, in plainer words. They stand over the
+ * catalogue's own for English and Bulgarian; the other languages keep the
+ * translation they have, which says the same thing in the older words.
+ */
+const plainer: Record<string, readonly [en: string, bg: string]> = {
+  "settings.providers.title": ["Your AI accounts", "Вашите AI акаунти"],
+  "settings.providers.hint": ["The one in use answers you. One that is switched off keeps its sign-in and is not used.", "Отговаря ви този, който е в употреба. Изключеният пази входа си, но не се използва."],
+  "settings.providers.default": ["In use", "В употреба"],
+  "settings.providers.makeDefault": ["Use this one", "Използвай този"],
+  "settings.providers.lockedHint": ["To switch this one off, use another one first.", "За да го изключите, първо използвайте друг."],
+  "settings.providers.empty": ["No AI is connected yet. Connect one below.", "Още няма свързан AI. Свържете долу."],
+  "cloudProviders.hideTitle": ["Hide online AI", "Скрий онлайн AI"],
+  "localModels.localOnly.title": ["Use only the AI on this box", "Използвай само AI в кутията"],
+  "localModels.localOnly.hint": ["Nothing you write goes to an online AI. Answers are simpler and can be slower.", "Нищо от написаното не отива към онлайн AI. Отговорите са по-прости и може да са по-бавни."],
+  "localModels.group.llm": ["Thinks and answers", "Мисли и отговаря"],
+  "localModels.group.tts": ["Speaks", "Говори"],
+  "localModels.group.stt": ["Listens", "Слуша"],
+  "localModels.group.other": ["Remembers", "Помни"],
+  "localModels.role.primary": ["In use", "В употреба"],
+  "localModels.role.fallback": ["Stands in", "Резерва"],
+  "localModels.menu.makePrimary": ["Use this one", "Използвай този"],
+  "localModels.menu.useAsFallback": ["Keep it as a stand-in", "Дръж го за резерва"],
+  "localModels.external.title": ["AI on another computer of yours", "AI на друг ваш компютър"],
+  "localModels.external.hint": ["If you run an AI server on your own network (vLLM, SGLang, llama.cpp), ClawBox can use it instead of the one in the box.", "Ако имате AI сървър в своята мрежа (vLLM, SGLang, llama.cpp), ClawBox може да ползва него вместо този в кутията."],
+  "localModels.appKeys.title": ["Which apps use it", "Кои приложения го ползват"],
+  "localModels.sttEndpoint.title": ["Your own speech server", "Ваш сървър за реч"],
+  "localModels.embed.title": ["Searching your memory", "Търсене в паметта"],
+  "localModels.whisper.title": ["How well it listens", "Колко добре слуша"],
+  "remoteControl.onlineTitle": ["Your box can be opened from anywhere", "Кутията се отваря отвсякъде"],
+  "remoteControl.onlineDesc": ["Over a private, encrypted connection. Whoever opens it still has to sign in.", "През частна, криптирана връзка. Който я отвори, пак трябва да влезе с парола."],
+  "remoteControl.offTitle": ["Only from your own network", "Само от вашата мрежа"],
+  "remoteControl.offDesc": ["Turn it on to open the box from your phone or any computer, wherever you are.", "Включете го, за да отваряте кутията от телефона или всеки компютър, където и да сте."],
+  "remoteControl.namedUrlLabel": ["Its address", "Нейният адрес"],
+  "remoteControl.tunnelUrlLabel": ["Its address for now", "Адресът ѝ за момента"],
+  "remoteControl.namedUrlDesc": ["This address stays the same.", "Този адрес не се сменя."],
+  "remoteControl.negotiating": ["Opening the way in…", "Отварям пътя навътре…"],
+  "remoteControl.starting": ["Turning on…", "Включвам…"],
+  "remoteControl.start": ["Turn on", "Включи"],
+  "remoteControl.stop": ["Turn off", "Изключи"],
+  "remoteControl.regenerate": ["Get a new address", "Вземи нов адрес"],
+  "remoteControl.addDevice": ["Your boxes in the ClawBox portal", "Кутиите ви в портала на ClawBox"],
+  "remoteControl.tunnelNotInstalled": ["One part is missing", "Липсва една част"],
+  "remoteControl.tunnelInstallDesc": ["The box needs a small program for the private connection. One press installs it.", "Кутията има нужда от малка програма за частната връзка. Инсталира се с едно натискане."],
+  "remoteControl.tunnelInstallButton": ["Install it", "Инсталирай я"],
+  "remoteControl.signInTitle": ["Sign in once with your ClawBox account", "Влезте веднъж с вашия ClawBox акаунт"],
+  "remoteControl.signInBody": ["Then the box gets a private address of its own that works from anywhere.", "Тогава кутията получава собствен частен адрес, който работи отвсякъде."],
+  "users.title": ["Who can sign in", "Кой може да влиза"],
+  "users.addTitle": ["Add a person", "Добавяне на човек"],
+  "users.username": ["Name to sign in with", "Име за вход"],
+  "users.create": ["Add this person", "Добави"],
+  "users.scopeTitle": ["What the others can do", "Какво могат другите"],
+  "users.intro": ["Everyone gets a chat of their own. You decide who is on this list.", "Всеки има свой чат. Вие решавате кой е в този списък."],
+  "users.scopeNote": ["They use the same apps, files and Settings as you. Each has a chat of their own, and nobody sees another's. Your passwords and keys stay hidden from them, and only you can update the box, erase it or change your password. While you share OpenClaw, its console shows everyone every conversation.", "Ползват същите приложения, файлове и настройки като вас. Всеки има свой чат и никой не вижда чуждия. Вашите пароли и ключове остават скрити за тях, и само вие можете да обновите кутията, да я изтриете или да смените паролата си. Докато споделяте OpenClaw, конзолата му показва на всички всички разговори."],
+  "users.trustNote": ["The assistant works for everyone here, so add only people you trust with the box.", "Асистентът работи за всички тук, затова добавяйте само хора, на които имате доверие."],
+  "settings.harnessTitle": ["Engine", "Двигател"],
+  "settings.harnessHint": ["The program that runs your assistant. Both know you; each keeps its own AI accounts.", "Програмата, която движи асистента. И двете ви познават; всяка пази свои AI акаунти."],
+  "settings.harnessTaglineOpenclaw": ["Apps, skills and chat apps", "Приложения, умения и чат"],
+  "settings.mcp.title": ["Use the box: files, apps, browser", "Да ползва кутията: файлове, приложения, браузър"],
+  "settings.pathGuard.title": ["Keep ClawBox's own files safe from it", "Пази файловете на ClawBox от него"],
+  "settings.bgTitle": ["Without being asked", "Без да го молите"],
+  "settings.bgCheckIns": ["Writes to you first", "Пише ви пръв"],
+  "settings.bgMemory": ["Goes over what it remembers", "Преглежда какво помни"],
+  "settings.bgLearning": ["Learns new skills", "Учи нови умения"],
+  "systemProfile.desktopLabel": ["A desktop on the box's own screen", "Десктоп на собствения екран на кутията"],
+  "systemProfile.performanceLabel": ["Always at full speed", "Винаги на пълна скорост"],
+  "systemProfile.performanceHelp": ["Answers start sooner. The box gets warmer and uses more power, also when it rests.", "Отговорите започват по-бързо. Кутията се топли повече и харчи повече ток, и когато почива."],
+  "systemProfile.powerState": ["Now: {profile}, {clocks}", "Сега: {profile}, {clocks}"],
+  "dbMaintenance.title": ["The assistant's records", "Записите на асистента"],
+  "dbMaintenance.help": ["Chats and memory grow over time. A nightly tidy-up gives back space they no longer use; nothing is deleted.", "Чатовете и паметта растат с времето. Нощното подреждане връща излишното място; нищо не се изтрива."],
+  "dbMaintenance.scheduleLabel": ["Tidy up every night", "Подреждай всяка нощ"],
+  "dbMaintenance.scheduleHelp": ["Only while the assistant rests. It stops for a few minutes and starts again by itself.", "Само докато асистентът почива. Спира за няколко минути и тръгва пак сам."],
+  "dbMaintenance.needsCompaction": ["Can be made smaller", "Може да се смали"],
+  "dbMaintenance.runNow": ["Tidy up now", "Подреди сега"],
+};
+const plain = (at: 0 | 1) => Object.fromEntries(Object.entries(plainer).map(([key, said]) => [key, said[at]]));
+
 /** Not translated yet: these read English. */
 export const SETTINGS_LOCALES_MISSING: readonly Locale[] = ["de", "es", "fr", "it", "ja", "nl", "sv", "zh"];
 
-export const settingsTranslations: Record<Locale, Record<string, string>> = { en, bg, de: en, es: en, fr: en, it: en, ja: en, nl: en, sv: en, zh: en };
+export const settingsTranslations: Record<Locale, Record<string, string>> = { en: { ...en, ...plain(0) }, bg: { ...bg, ...plain(1) }, de: en, es: en, fr: en, it: en, ja: en, nl: en, sv: en, zh: en };

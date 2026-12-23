@@ -6,6 +6,7 @@ import { useT } from "@/lib/i18n";
 import { useModalDialog } from "@/hooks/useModalDialog";
 import { PORTAL_DASHBOARD_URL, PORTAL_SUBSCRIBE_URL } from "@/lib/max-subscription";
 import { shellScanEn } from "@/lib/edition-translations/en-shell-scan";
+import { Pad, Section } from "./kit";
 
 interface HarnessEntry {
   id: string;
@@ -917,18 +918,8 @@ export default function HarnessPicker() {
   const inProgressName = tiles ? HARNESS_FACE[tiles.swap.inProgressTarget ?? tiles.target].name : "";
 
   return (
-    <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-5">
-      <div className="flex items-center gap-2 mb-3">
-        <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 18 }}>
-          hub
-        </span>
-        <h3 className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest m-0">
-          {t("settings.harnessTitle")}
-        </h3>
-      </div>
-      <p className="text-xs text-[var(--text-muted)] mb-3">
-        {t("settings.harnessHint")}
-      </p>
+    <Section title={t("settings.harnessTitle")} about={t("settings.harnessHint")}>
+      <Pad>
       {tiles ? (
         <>
           {/* The query container the tiles' columns follow. Its own div, so
@@ -1037,6 +1028,7 @@ export default function HarnessPicker() {
         </div>
       )}
       {error && <p className="text-xs text-red-400 mt-3">{error}</p>}
-    </div>
+      </Pad>
+    </Section>
   );
 }

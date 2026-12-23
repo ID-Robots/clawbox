@@ -5,6 +5,7 @@ import { useT } from "@/lib/i18n";
 import { localAiFirst, type CloudProvidersView } from "@/lib/cloud-providers";
 import { notifyProvidersChanged } from "@/lib/ui-events";
 import { CloudRecommendContext } from "./cloud-recommend-context";
+import { Note, Pad, Row, Section, Switch } from "./kit";
 
 // Settings → AI providers and the setup wizard's AI step on a box whose AI is
 // the owner's own (TASK-2497; the rule is src/lib/cloud-providers.ts):
@@ -141,41 +142,12 @@ function HideCloudSwitch({ view, onChange }: { view: CloudProvidersView; onChang
   }
 
   return (
-    <div className="rounded-xl border border-white/10 p-4" data-testid="cloud-providers-hide">
-      <div className="flex items-start gap-3">
-        <span className="flex-1 min-w-0">
-          <span className="block text-sm font-semibold text-[var(--text-primary)]">{t("cloudProviders.hideTitle")}</span>
-          <span className="block text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">{t("cloudProviders.hideHint")}</span>
-          {view.setting === "auto" && view.autoHidden && (
-            <span className="block text-[11px] text-[var(--text-muted)] mt-1 leading-relaxed" data-testid="cloud-providers-auto">
-              {t("cloudProviders.autoOn")}
-            </span>
-          )}
-          {failed !== null && (
-            <span className="block text-[11px] text-[var(--amber-ink)] mt-1" role="alert" data-testid="cloud-providers-failed">
-              {t("cloudProviders.failed")}
-              {failed ? ` ${failed}` : ""}
-            </span>
-          )}
-        </span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={view.hidden}
-          aria-label={t("cloudProviders.hideTitle")}
-          aria-busy={busy}
-          disabled={busy}
-          data-testid="cloud-providers-hide-switch"
-          onClick={() => void toggle(!view.hidden)}
-          className={`relative shrink-0 w-11 h-6 rounded-full transition-colors cursor-pointer disabled:opacity-50 ${view.hidden ? "bg-[var(--coral-bright)]" : "bg-white/15"}`}
-        >
-          <span
-            className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ${view.hidden ? "left-[22px]" : "left-0.5"}`}
-            aria-hidden="true"
-          />
-        </button>
-      </div>
-    </div>
+    <Section testId="cloud-providers-hide">
+      <Row label={t("cloudProviders.hideTitle")} help={<>{t("cloudProviders.hideHint")}{view.setting === "auto" && view.autoHidden && <span style={{ display: "block" }} data-testid="cloud-providers-auto">{t("cloudProviders.autoOn")}</span>}</>}>
+        <Switch on={view.hidden} label={t("cloudProviders.hideTitle")} busy={busy} testId="cloud-providers-hide-switch" onChange={(hide) => void toggle(hide)} />
+      </Row>
+      {failed !== null && <Pad><Note tone="bad" testId="cloud-providers-failed">{t("cloudProviders.failed")}{failed ? ` ${failed}` : ""}</Note></Pad>}
+    </Section>
   );
 }
 

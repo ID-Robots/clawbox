@@ -18,6 +18,7 @@ import ExternalEngineCard from "@/components/local-ai/ExternalEngineCard";
 import AppKeysCard from "@/components/local-ai/AppKeysCard";
 import { useRealClawBoxOnly } from "@/components/RealClawBoxOnlyDialog";
 import { EXTERNAL_ENGINE_PROVIDER } from "@/lib/external-engine-shared";
+import { Fold, Row, Section, Switch } from "./kit";
 
 /**
  * Settings → Local AI: a plain inventory of everything that runs on the box
@@ -815,8 +816,6 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
 
   return (
     <div className="max-w-2xl space-y-4" data-testid="local-ai-panel">
-      <p className="text-sm text-[var(--text-secondary)]">{t("localModels.intro")}</p>
-
       {error && (
         <div role="alert" className="rounded-xl border border-red-500/20 bg-red-500/[0.06] px-4 py-3 text-sm text-red-300">
           {error}
@@ -847,50 +846,13 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
         </div>
       )}
 
-      {/* Local-only mode is OpenClaw's fallback-chain machinery; Hermes has no
-          equivalent, so the switch is not offered there. */}
-      {edition !== "hermes" && roles.llm != null && (
-        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] px-4 py-3 flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <div className="text-sm font-semibold text-[var(--text-primary)]">{t("localModels.localOnly.title")}</div>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">{t("localModels.localOnly.hint")}</p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-label={t("localModels.localOnly.title")}
-            aria-checked={!!localOnly}
-            aria-busy={localOnly === null}
-            disabled={localOnly === null}
-            onClick={() => void toggleLocalOnly(!localOnly)}
-            data-testid="local-ai-local-only"
-            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 shrink-0 ${FOCUS_RING} focus-visible:outline-offset-2 ${
-              localOnly ? "bg-[var(--coral-bright)]" : "bg-gray-600"
-            }`}
-          >
-            <span className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${localOnly ? "translate-x-6" : "translate-x-1"}`} />
-          </button>
-        </div>
-      )}
-
-      {/* The owner's own OpenAI-compatible server as Local AI (TASK-2376), on
-          both editions. */}
-      <ExternalEngineCard onChanged={afterInstall} />
-
-      {/* Each app's own key to the box's local model, its use, and Revoke (TASK-3509). */}
-      <AppKeysCard />
-
       {GROUPS.map((group) => {
         const entries = snapshot.models.filter((m) => m.kind === group.kind);
         if (entries.length === 0) return null;
-        const card = cardFor(group.kind, entries);
         return (
           <section key={group.kind} data-testid={`local-ai-group-${group.kind}`}>
-            <h3 className="flex items-center gap-2 text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-widest mb-2 px-1">
-              <span className="material-symbols-rounded text-[var(--coral-bright)]" style={{ fontSize: 16 }} aria-hidden="true">{group.icon}</span>
-              {t(group.titleKey)}
-            </h3>
-            <ul className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] divide-y divide-white/[0.06]">
+            <div className="k-sec-head"><h3 className="k-sec-title">{t(group.titleKey)}</h3></div>
+            <ul className="k-plate">
               {entries.map((entry) => {
                 const role = roleFor(entry);
                 const controls = controlsFor(entry);
@@ -900,7 +862,6 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
                 const memory = formatBytes(entry.memoryBytes);
                 const open = menuFor === entry.id;
                 const name = rowText(t, "localModels.name", entry.nameCode, entry.params, entry.name);
-                const runtime = rowText(t, "localModels.runtime", entry.runtimeCode, entry.params, entry.runtime);
                 // On a cloud VM the memory row's "Set it up" would point at a
                 // download the box refuses: it says why there is none instead.
                 const detail = entry.kind === "embedding" && embedNotOffered && !isCloudEmbedding(entry)
@@ -933,9 +894,7 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
                           not muted: the figures must not be the dimmest text
                           in the row (muted fails AA on the card). */}
                       <p className="text-xs text-[var(--text-secondary)] mt-0.5 break-words">
-                        {runtime}
-                        {disk ? ` · ${t("localModels.disk", { size: disk })}` : ""}
-                        {memory ? ` · ${t("localModels.memoryInUse", { size: memory })}` : ""}
+                        {[disk && t("localModels.disk", { size: disk }), memory && t("localModels.memoryInUse", { size: memory })].filter(Boolean).join(" · ")}
                       </p>
                       <p className="text-xs text-[var(--text-secondary)] mt-1">{detail}</p>
                       {controls.uninstall?.blockedKey && (
@@ -1090,14 +1049,38 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
                 );
               })}
             </ul>
-            {card && <div className="mt-3">{card}</div>}
-            {/* The owner's own speech server (TASK-2501 PR-D), whether or not
-                Whisper is on the box: it is the engine a box without one
-                transcribes with under the local-only AI lock. */}
-            {group.kind === "stt" && <div className="mt-3"><SttEndpointCard onChanged={afterInstall} refreshSignal={sttVersion} /></div>}
           </section>
         );
       })}
+
+      {/* Local-only mode is OpenClaw's fallback-chain machinery; Hermes has no
+          equivalent, so the switch is not offered there. */}
+      {edition !== "hermes" && roles.llm != null && (
+        <Section>
+          <Row label={t("localModels.localOnly.title")} help={t("localModels.localOnly.hint")}>
+            <Switch on={!!localOnly} label={t("localModels.localOnly.title")} busy={localOnly === null} testId="local-ai-local-only" onChange={(on) => void toggleLocalOnly(on)} />
+          </Row>
+        </Section>
+      )}
+
+      <Fold keep icon="tune" title={t("set.localAi.more")} about={t("set.localAi.moreAbout")} buttonTestId="local-ai-more">
+        <div className="k-pad set-stack">
+          {GROUPS.map((group) => {
+            const entries = snapshot.models.filter((m) => m.kind === group.kind);
+            const card = entries.length === 0 ? null : cardFor(group.kind, entries);
+            // The owner's own speech server (TASK-2501 PR-D), whether or not Whisper is on the box:
+            // it is the engine a box without one transcribes with under the local-only AI lock.
+            const speech = group.kind === "stt" && entries.length > 0 && <SttEndpointCard onChanged={afterInstall} refreshSignal={sttVersion} />;
+            return card || speech ? <div key={group.kind} className="set-stack">{card}{speech}</div> : null;
+          })}
+          {/* The owner's own OpenAI-compatible server as Local AI (TASK-2376), on
+              both editions. */}
+          <ExternalEngineCard onChanged={afterInstall} />
+
+          {/* Each app's own key to the box's local model, its use, and Revoke (TASK-3509). */}
+          <AppKeysCard />
+        </div>
+      </Fold>
 
       {confirm && (() => {
         const name = rowText(t, "localModels.name", confirm.entry.nameCode, confirm.entry.params, confirm.entry.name);
