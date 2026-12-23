@@ -774,8 +774,11 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   // Reads applied in the order they were ISSUED: an older read landing after a
   // newer one's list never puts its older list back.
   const decisionReads = useRef({ issued: 0, applied: 0 });
+  // And a read that left before a refused answer does not give the buttons back.
+  const answerRefusals = useRef(0);
   const readDecisions = useCallback(() => {
     const seq = ++decisionReads.current.issued;
+    const refusals = answerRefusals.current;
     const stale = () => seq < decisionReads.current.applied;
     return fetch(`${DECISIONS_ROUTE}?status=all`, { cache: "no-store" }).then(async (r) => {
       if (!r.ok) { if (!stale()) setDecisionsRead("failed"); return; }
@@ -783,7 +786,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
       if (!Array.isArray(data?.decisions)) { if (!stale()) setDecisionsRead("failed"); return; }
       if (stale()) return;
       decisionReads.current.applied = seq;
-      if (!stale()) setCanAnswerDecisions(data.canAnswer !== false);
+      if (refusals === answerRefusals.current) setCanAnswerDecisions(data.canAnswer !== false);
       const next = readDecisionList(data.decisions);
       setDecisions((prev) => (samePlainData(prev, next) ? prev : next));
       setDecisionsRead("ok");
@@ -2599,7 +2602,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
             decisions={decisions}
             readState={decisionsRead}
             canAnswer={canAnswerDecisions}
-            onRefused={() => setCanAnswerDecisions(false)}
+            onRefused={() => { answerRefusals.current += 1; setCanAnswerDecisions(false); }}
             onRetry={() => { void readDecisions(); }}
             focusId={focusDecisionId}
             onAnswered={(entry) => setDecisions((prev) => prev.map((d) => (d.id === entry.id ? entry : d)))}

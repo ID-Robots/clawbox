@@ -3446,15 +3446,18 @@ function ChromeDesktopInner() {
   // for each new card, and again if it could not be read; null until it answers
   // (the card then has only Open).
   const [canAnswerDecisions, setCanAnswerDecisions] = useState<boolean | null>(null);
+  // A read that left before a refusal says nothing after it.
+  const answerRefusals = useRef(0);
   const newestDecision = decisionNotices[0]?.decisionId ?? null;
   useEffect(() => {
     if (!newestDecision) return;
     let live = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
     const ask = async () => {
+      const refusals = answerRefusals.current;
       const r = await fetch(`${DECISIONS_ROUTE}?limit=1`, { cache: "no-store" }).catch(() => null);
       const data = r?.ok ? await r.json().catch(() => null) as { canAnswer?: unknown } | null : null;
-      if (!live) return;
+      if (!live || refusals !== answerRefusals.current) return;
       if (typeof data?.canAnswer === "boolean") setCanAnswerDecisions(data.canAnswer);
       else retry = setTimeout(() => void ask(), 3_000);
     };
@@ -4714,7 +4717,7 @@ function ChromeDesktopInner() {
               onOpen={(id) => { handoffCodingDecision(id); openApp("coding"); dismissDecisionNotice(id); }}
               onDismiss={dismissDecisionNotice}
               canAnswer={canAnswerDecisions}
-              onRefused={() => setCanAnswerDecisions(false)}
+              onRefused={() => { answerRefusals.current += 1; setCanAnswerDecisions(false); }}
             />
           ))}
 
