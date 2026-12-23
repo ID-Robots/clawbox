@@ -48,7 +48,7 @@ vi.mock("@/lib/user-limits-server", () => ({ readUserLimits: async () => box.lim
 vi.mock("@/lib/hermes-clawai", () => ({ CLAWAI_PROVIDER: "clawai" }));
 vi.mock("@/lib/org-mode-server", () => ({ readOrgModeStrict: async () => box.staff }));
 vi.mock("@/lib/hermes-dashboard-rpc", () => ({ dashboardRpc: box.hermes }));
-vi.mock("@/lib/openclaw-config", () => ({ readConfig: async () => ({ agents: { defaults: { model: { primary: box.primary } }, ...(box.legacyRoster ? { list: [{ id: "Main", model: box.agentModel }] } : { entries: { main: { model: box.agentModel } } }) } }) }));
+vi.mock("@/lib/openclaw-config", () => ({ readConfig: async () => ({ agents: { defaults: { model: { primary: box.primary }, models: { "openai/gpt-x": {}, "DeepSeek/deepseek-v4-flash": { alias: "Fast" }, "llamacpp/gemma": { alias: "Home" } } }, ...(box.legacyRoster ? { list: [{ id: "Main", model: box.agentModel }] } : { entries: { main: { model: box.agentModel } } }) } }) }));
 vi.mock("@/lib/openclaw-default-agent", async (original) => ({ ...(await original<typeof import("@/lib/openclaw-default-agent")>()), openclawDefaultAgentId: async () => "main" }));
 vi.mock("@/lib/openclaw-gateway-ws", () => ({
   gatewayWsCall: box.model,
@@ -300,6 +300,23 @@ describe("no call at all", () => {
     box.harness = "hermes";
     await none();
     expect(box.gate).toHaveBeenLastCalledWith({ runtime: "hermes", agentId: "default", provider: "clawai" });
+  });
+
+  it("when the cap is reached, however the owner's model is written, on OpenClaw", async () => {
+    for (const [i, written] of ["fast", " FAST ", "DeepSeek/deepseek-v4-flash"].entries()) {
+      box.primary = written;
+      box.gate.mockResolvedValue({ allowed: true });
+      box.history = answer({ __openclaw: { runId: `ok${i}` } });
+      expect((await ask({ answerId: `ok${i}` })).body, written).toEqual({ suggestions: GOOD });
+      expect(box.model.mock.calls.at(-1)?.[1]).toMatchObject({ provider: "deepseek" });
+      box.model.mockClear();
+      box.gate.mockResolvedValue({ allowed: false });
+      box.history = answer({ __openclaw: { runId: `no${i}` } });
+      await none({ answerId: `no${i}` });
+      expect(box.gate).toHaveBeenLastCalledWith({ runtime: "openclaw", agentId: "main", provider: "deepseek", model: "deepseek-v4-flash" });
+    }
+    box.primary = "home";
+    expect(await offered()).toBe(false);
   });
 
   it("when another account than the call's wrote the answer, on OpenClaw", async () => {

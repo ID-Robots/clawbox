@@ -97,12 +97,19 @@ async function oneshotIsClawboxAi(): Promise<boolean> {
     && (!chain || chain === "[]") && !hermesConfigReadPending("auxiliary.title_generation.fallback_chain");
 }
 
-/** The model the call runs on in OpenClaw: the default agent's own, else the box's. */
+/**
+ * The model the call runs on in OpenClaw, as provider/model: the default agent's
+ * own, else the box's. Read as the core reads it: a name with no provider can be
+ * an alias, and a provider's name has no capitals.
+ */
 async function openclawModelRef(agentId: string): Promise<string> {
   const cfg = await readConfig();
-  const defaults = (cfg.agents as { defaults?: { model?: unknown } } | undefined)?.defaults;
+  const defaults = (cfg.agents as { defaults?: { model?: unknown; models?: Record<string, { alias?: string } | undefined> } } | undefined)?.defaults;
   const primary = (model: unknown) => (typeof model === "string" ? model : (model as { primary?: string } | undefined)?.primary);
-  return primary(rosterModel(cfg, agentId)) || primary(defaults?.model) || "";
+  const written = (primary(rosterModel(cfg, agentId)) || primary(defaults?.model) || "").trim();
+  const aliased = written.includes("/") ? undefined
+    : Object.entries(defaults?.models ?? {}).find(([, model]) => model?.alias?.trim().toLowerCase() === written.toLowerCase())?.[0];
+  return (aliased ?? written).replace(/^[^/]+(?=\/)/, (provider) => provider.trim().toLowerCase());
 }
 
 /** Whether the box's chat is on an account the call may use: any cloud one on OpenClaw, ClawBox AI on Hermes. */
