@@ -282,4 +282,18 @@ describe.each(SURFACES)("a dropped connection in $name", ({ name, mount, working
     expect(working()).not.toBeNull();
     expect(screen.queryByText(/No reply came back/)).toBeNull();
   });
+
+  // The full page shows one conversation; only the mascot chat has tabs to close.
+  it.runIf(name === "the mascot chat")("does not send a message held in a tab that was closed into the next one", async () => {
+    await connected();
+    fireEvent.click(screen.getByTestId("chat-new-tab"));
+    await waitFor(() => expect(screen.getAllByTestId("chat-tab")).toHaveLength(2));
+    act(() => { live().drop(); });
+    await say("For a tab that goes");
+    fireEvent.click(screen.getByTestId("chat-tab-close"));
+    await waitFor(() => expect(sent.filter((f) => f.method === "connect")).toHaveLength(2), { timeout: 6_000 });
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    expect(sends()).toEqual([]);
+    expect(working()).toBeNull();
+  });
 });

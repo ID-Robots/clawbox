@@ -132,7 +132,7 @@ export default function ChatDemo() {
           <Choice label="Where" value={view.surface} options={[["popup", "Popup"], ["page", "Full page"], ["phone", "Phone"]]} off={(id) => !!scene.surfaces && !scene.surfaces.includes(id)} onChange={(surface) => change({ surface })} />
           <Choice label="Appearance" value={view.theme} options={[["dark", "Dark"], ["light", "Light"]]} onChange={(theme) => change({ theme })} />
           <label className="demo-locale">Language
-            <select value={view.locale} onChange={(e) => change({ locale: e.target.value })}>
+            <select value={scene.locale ?? view.locale} disabled={!!scene.locale} title={scene.locale ? "This scene is in one language" : undefined} onChange={(e) => change({ locale: e.target.value })}>
               {["en", "bg", "de", "es", "fr", "it", "ja", "nl", "sv", "zh"].map((l) => <option key={l} value={l}>{l}</option>)}
             </select>
           </label>

@@ -1,0 +1,122 @@
+/** The gateway method behind the chat's suggested replies (TASK-3847), as the core would load it. */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import plugin from "../../../scripts/openclaw-plugins/clawbox-reply-suggestions/index.mjs";
+import manifest from "../../../scripts/openclaw-plugins/clawbox-reply-suggestions/openclaw.plugin.json";
+import { SUGGESTION_INSTRUCTIONS } from "@/lib/reply-suggestions";
+
+type Body = Record<string, unknown>;
+const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "ultra", "max"];
+/** The service behind ClawBox AI, as it answered on a box: 422 to an effort it does not know, thinking on unless told otherwise. */
+const service = vi.fn((body: Body) => {
+  if (body.reasoning_effort !== undefined && !EFFORTS.includes(String(body.reasoning_effort))) return { stopReason: "error", errorMessage: "422 unknown variant `off`", content: [] };
+  const off = body.reasoning_effort === "none" || (body.thinking as { type?: string } | undefined)?.type === "disabled";
+  return { stopReason: "stop", content: [...(off ? [] : [{ type: "thinking", thinking: "hm" }]), { type: "text", text: off ? "[]" : "" }], usage: { input: 5, output: 1 } };
+});
+const sdk = vi.hoisted(() => ({ provider: "openai", prepare: vi.fn(), fail: false, signal: undefined as AbortSignal | undefined }));
+vi.mock("openclaw/plugin-sdk/agent-runtime", () => ({
+  resolveDefaultAgentId: () => "main",
+  resolveDefaultModelForAgent: () => ({ provider: sdk.provider, model: "m" }),
+}));
+vi.mock("openclaw/plugin-sdk/simple-completion-runtime", () => ({
+  prepareSimpleCompletionModelForAgent: async (o: unknown) => { sdk.prepare(o); return { model: { id: "m" }, auth: {} }; },
+  completeWithPreparedSimpleCompletionModel: async ({ options }: { options: { maxTokens: number; signal: AbortSignal; onPayload: (body: Body) => void } }) => {
+    sdk.signal = options.signal;
+    const body: Body = { max_completion_tokens: options.maxTokens };
+    options.onPayload(body);
+    const answer = service(body);
+    if (sdk.fail) throw new Error("500");
+    return answer;
+  },
+}));
+/** `llm.complete` of 2026.12.6 on ClawBox AI's model: the level goes out as it is, and a refusal comes back as this code. */
+const coreOnClawboxAi = async (request: Body) => {
+  const answer = service(request.reasoning === undefined ? {} : { reasoning_effort: request.reasoning });
+  const said = answer.content.map((p) => ("text" in p ? p.text : "")).join("");
+  if (answer.stopReason === "error" || !said) throw Object.assign(new Error(answer.errorMessage ?? "empty"), { code: "LLM_COMPLETION_OUTPUT_REJECTED" });
+  return { text: said };
+};
+let cfg = {};
+beforeEach(() => { vi.clearAllMocks(); cfg = {}; Object.assign(sdk, { provider: "openai", fail: false }); });
+
+function load(complete: (request: Record<string, unknown>) => Promise<unknown>) {
+  const methods = new Map<string, (o: Record<string, unknown>) => Promise<void>>();
+  plugin.register({ registerGatewayMethod: (name: string, handler: never) => methods.set(name, handler), runtime: { llm: { complete }, config: { current: () => cfg } } } as never);
+  return async (params: unknown, client?: unknown) => {
+    const respond = vi.fn();
+    await methods.get("clawbox.replySuggestions")!({ params, respond, client });
+    return respond.mock.calls[0];
+  };
+}
+const params = { instructions: SUGGESTION_INSTRUCTIONS, input: "[]", timeoutMs: 8_000, get provider() { return sdk.provider; } };
+
+describe("clawbox-reply-suggestions", () => {
+  it("answers the box's own connection only: an ordinary operator does not pass its switch, lock and cap by", () => {
+    const register = vi.fn();
+    plugin.register({ registerGatewayMethod: register } as never);
+    expect(register).toHaveBeenCalledWith("clawbox.replySuggestions", expect.any(Function), { scope: "operator.admin" });
+  });
+
+  it("registers under its manifest's id and makes one isolated call that dies with its caller", async () => {
+    expect(plugin.id).toBe(manifest.id);
+    const complete = vi.fn<(request: Record<string, unknown>) => Promise<unknown>>(async () => ({ text: "[]" }));
+    const signal = new AbortController().signal;
+    expect((await load(complete)(params, { connectionSignal: signal }))[0]).toBe(true);
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(complete.mock.calls[0][0]).toMatchObject({ systemPrompt: SUGGESTION_INSTRUCTIONS, messages: [{ role: "user", content: "[]" }], signal, execution: { mode: "isolated-agent-runtime", timeoutMs: 8_000 } });
+  });
+
+  it("asks again without the thinking level only when the model refused it", async () => {
+    const refuse = vi.fn(async (request: Record<string, unknown>) => {
+      if ("reasoning" in request) throw Object.assign(new Error("level"), { code: "LLM_ISOLATED_INPUT_REJECTED" });
+      return { text: "[]" };
+    });
+    expect((await load(refuse)(params))[0]).toBe(true);
+    const fail = vi.fn(async () => { throw Object.assign(new Error("secret detail"), { code: "LLM_COMPLETION_FAILED" }); });
+    expect(await load(fail)(params)).toEqual([false, undefined, { code: "UNAVAILABLE", message: "LLM_COMPLETION_FAILED" }]);
+    expect(fail).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers on ClawBox AI, with its thinking off, in one call per ask and one preparation per config", async () => {
+    sdk.provider = "deepseek";
+    const ask = load(coreOnClawboxAi);
+    expect((await ask(params)).slice(0, 2)).toEqual([true, expect.objectContaining({ text: "[]", usage: { input: 5, output: 1 } })]);
+    expect((await ask(params))[0]).toBe(true);
+    expect(service.mock.calls).toEqual(Array(2).fill([{ max_completion_tokens: 1_000, thinking: { type: "disabled" } }]));
+    expect(sdk.prepare).toHaveBeenCalledTimes(1);
+    cfg = {};
+    await ask(params);
+    expect(sdk.prepare).toHaveBeenCalledTimes(2);
+  });
+
+  it("cancels the call on ClawBox AI with its caller", async () => {
+    sdk.provider = "deepseek";
+    const caller = new AbortController();
+    await load(coreOnClawboxAi)(params, { connectionSignal: caller.signal });
+    expect(sdk.signal?.aborted).toBe(false);
+    caller.abort();
+    expect(sdk.signal?.aborted).toBe(true);
+  });
+
+  it("does not ask ClawBox AI again when the call failed", async () => {
+    Object.assign(sdk, { provider: "deepseek", fail: true });
+    const complete = vi.fn(coreOnClawboxAi);
+    expect(await load(complete)(params)).toEqual([false, undefined, { code: "UNAVAILABLE", message: "LLM_COMPLETION_FAILED" }]);
+    expect(service).toHaveBeenCalledTimes(1);
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it("refuses, without a call, when the agent's model is on another provider than the box approved", async () => {
+    const complete = vi.fn();
+    for (const provider of ["deepseek", undefined]) expect(await load(complete)({ ...params, provider })).toEqual([false, undefined, { code: "UNAVAILABLE", message: "PROVIDER_NOT_APPROVED" }]);
+    sdk.provider = "deepseek";
+    expect((await load(complete)({ ...params, provider: "openai" }))[0]).toBe(false);
+    expect(complete).not.toHaveBeenCalled();
+    expect(service).not.toHaveBeenCalled();
+  });
+
+  it("refuses an empty or oversized request without a call", async () => {
+    const complete = vi.fn();
+    for (const bad of [undefined, {}, { ...params, input: "" }, { ...params, input: "x".repeat(24_001) }]) expect((await load(complete)(bad))[0]).toBe(false);
+    expect(complete).not.toHaveBeenCalled();
+  });
+});

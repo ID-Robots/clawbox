@@ -88,6 +88,8 @@ export interface GatewayWsCallOptions {
    * {@link GatewayWsUnavailableError}: the CLI path answers for it.
    */
   requiredCapabilities?: string[];
+  /** Hang up when it aborts: the gateway cancels what this connection asked for. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -258,10 +260,12 @@ async function callAfterHello(
     let settled = false;
     let stage: "connect" | "handshake" | "call" = "connect";
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const onAbort = () => finish(() => reject(new Error(`${method} was cancelled`)));
     const finish = (fn: () => void) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      options.signal?.removeEventListener("abort", onAbort);
       try {
         ws.close();
       } catch {
@@ -274,6 +278,8 @@ async function callAfterHello(
     timer = setTimeout(() => {
       finish(() => reject(new GatewayWsUnavailableError(`gateway ${stage} timed out`)));
     }, CONNECT_TIMEOUT_MS);
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    if (options.signal?.aborted) onAbort();
 
     const send = (frame: Record<string, unknown>) => ws.send(JSON.stringify(frame));
     const connect = () => {

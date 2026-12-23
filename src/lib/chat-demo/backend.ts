@@ -1,6 +1,7 @@
 "use client";
 
 import { applyOps, blankDoc, type ClawdleDoc, type ClawdleOp } from "@/lib/clawdle/model";
+import type { ReplySuggestion, ReplySuggestionEvent, ReplySuggestionSource } from "@/lib/chat-reply-suggestions";
 import type { ChatTabRecord } from "@/lib/chat-tabs";
 import { DEMO_MEDIA, demoPicture, demoVoiceClip } from "./media";
 import type { DemoHarness } from "./protocol";
@@ -121,9 +122,10 @@ export class DemoTurn {
     this.ended = true;
     const media = (reply.media ?? []).map((path) => `MEDIA:${path}`);
     const text = [reply.text, ...media].filter(Boolean).join("\n");
-    this.box.record(this.key, { role: "assistant", text, timestamp: Date.now(), runId: this.runId, reasoning: reply.reasoning, toolCalls: reply.toolCalls, model: reply.model, provider: reply.provider });
+    const answeredAt = Date.now();
+    this.box.record(this.key, { role: "assistant", text, timestamp: answeredAt, runId: this.runId, reasoning: reply.reasoning, toolCalls: reply.toolCalls, model: reply.model, provider: reply.provider });
     if (this.box.harness === "hermes") {
-      this.frame("done", { text, sessionId: `demo-${this.key}`, reasoning: reply.reasoning ?? "", toolCalls: reply.toolCalls ?? [], ...(reply.model ? { model: reply.model } : {}), ...(reply.provider ? { provider: reply.provider } : {}) });
+      this.frame("done", { text, answeredAt, sessionId: `demo-${this.key}`, reasoning: reply.reasoning ?? "", toolCalls: reply.toolCalls ?? [], ...(reply.model ? { model: reply.model } : {}), ...(reply.provider ? { provider: reply.provider } : {}) });
       this.close();
       return;
     }
@@ -216,6 +218,10 @@ export class DemoBox {
     this.hermesModels = { provider: "clawai", current: "deepseek-v4-flash", reasoning: "medium", providers: [{ id: "clawai", name: "ClawBox AI", authenticated: true }, { id: "anthropic", name: "Anthropic", authenticated: true }, { id: "clawlocal", name: "Local AI", authenticated: true }] };
   }
 
+  private replyListeners = new Set<(event: ReplySuggestionEvent) => void>();
+  /** Where a scene's suggested replies come from: the prop both chats take. */
+  readonly replies: ReplySuggestionSource = { subscribe: (listener) => { this.replyListeners.add(listener); return () => { this.replyListeners.delete(listener); }; } };
+
   // ── What scenes do to it ──────────────────────────────────────────────────
 
   record(key: string, row: DemoRow): void {
@@ -227,6 +233,8 @@ export class DemoBox {
     const from = Date.now() - minutesAgo * 60_000;
     rows.forEach((row, i) => this.record(key, { ...row, timestamp: from + i * 20_000 } as DemoRow));
   }
+
+  suggest(suggestions: ReplySuggestion[], key: string = this.mainKey): void { for (const listener of this.replyListeners) listener({ sessionKey: key, suggestions }); }
 
   event(name: string, payload: unknown): void { this.socket?.deliver({ type: "event", event: name, payload }); }
 

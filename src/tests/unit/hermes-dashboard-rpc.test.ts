@@ -134,6 +134,16 @@ describe("dashboardRpc", () => {
     await expect(dashboardRpc("reload.mcp", { confirm: true })).resolves.toBeNull();
   });
 
+  it("returns null and hangs up when the caller aborts", async () => {
+    const cancel = new AbortController();
+    const call = dashboardRpc("llm.oneshot", {}, { signal: cancel.signal });
+    const socket = await latest();
+    socket.open();
+    cancel.abort();
+    expect(await call).toBeNull();
+    expect(socket.closed).toBe(true);
+  });
+
   it("returns null when the socket errors", async () => {
     const call = dashboardRpc("reload.mcp", { confirm: true });
     const socket = await latest();

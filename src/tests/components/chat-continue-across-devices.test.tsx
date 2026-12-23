@@ -481,6 +481,43 @@ describe("carrying a conversation from one device to the other", () => {
     expect(activeTabKey()).toBe(MAIN);
   });
 
+  it("keeps a waiting turn where it was typed when the owner comes back to the window before the gateway does", async () => {
+    await openOn("phone");
+    await screen.findByText(SEED_TEXT);
+    elsewhereSpeaksIn("agent:main:clawbox-0a1b2c3d4e5f", FIRST_WORDS);
+    helloHeld = true;
+    sent.length = 0;
+    act(() => { socket()!.onclose?.(); });
+    await say("Typed while away");
+    await arrive();
+    await waitFor(() => expect(holdHello).not.toBeNull(), { timeout: 8_000 });
+    expect(frames("chat.send")).toHaveLength(0);
+
+    act(() => { holdHello!(); });
+    await waitFor(() => expect(frames("chat.send")).toHaveLength(1));
+    expect(params(frames("chat.send")[0]).sessionKey).toBe(MAIN);
+    await settle(60);
+    expect(activeTabKey()).toBe(MAIN);
+  });
+
+  it("does not send a waiting turn anywhere when its tab was closed on another device", async () => {
+    await openOn("phone");
+    await screen.findByText(SEED_TEXT);
+    const key = await openNewTab();
+    helloHeld = true;
+    sent.length = 0;
+    act(() => { socket()!.onclose?.(); });
+    await say("For a tab that goes");
+    boxClock += 1_000;
+    inventory = mergeTabInventory(inventory, { close: [key] }, boxClock).inventory;
+    await arrive();
+    await waitFor(() => expect(holdHello).not.toBeNull(), { timeout: 8_000 });
+    act(() => { holdHello!(); });
+    await waitFor(() => expect(activeTabKey()).toBe(MAIN));
+    await settle(200);
+    expect(frames("chat.send")).toHaveLength(0);
+  });
+
   it("tells the box about every turn, in the conversation it was sent in", async () => {
     await openOn("desktop");
     await say("hello main");

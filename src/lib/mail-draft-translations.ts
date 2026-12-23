@@ -10,6 +10,8 @@ import type { Locale } from "./i18n";
 
 const en = {
   "chat.emailDraft.title": "Email draft for you to approve",
+  "chat.emailDraft.titleSent": "Email sent",
+  "chat.emailDraft.titleAnswered": "Email draft",
   "chat.emailDraft.loading": "Loading the draft from your mailbox…",
   "chat.emailDraft.from": "From",
   "chat.emailDraft.to": "To",
@@ -82,6 +84,8 @@ type Table = Record<keyof typeof en, string>;
 
 const bg: Table = {
   "chat.emailDraft.title": "Чернова на имейл за вашето одобрение",
+  "chat.emailDraft.titleSent": "Имейлът е изпратен",
+  "chat.emailDraft.titleAnswered": "Чернова на имейл",
   "chat.emailDraft.loading": "Черновата се зарежда от пощенската ви кутия…",
   "chat.emailDraft.from": "От",
   "chat.emailDraft.to": "До",
@@ -152,6 +156,8 @@ const bg: Table = {
 
 const de: Table = {
   "chat.emailDraft.title": "E-Mail-Entwurf zur Freigabe",
+  "chat.emailDraft.titleSent": "E-Mail gesendet",
+  "chat.emailDraft.titleAnswered": "E-Mail-Entwurf",
   "chat.emailDraft.loading": "Der Entwurf wird aus Ihrem Postfach geladen…",
   "chat.emailDraft.from": "Von",
   "chat.emailDraft.to": "An",
@@ -222,6 +228,8 @@ const de: Table = {
 
 const es: Table = {
   "chat.emailDraft.title": "Borrador de correo para que lo apruebes",
+  "chat.emailDraft.titleSent": "Correo enviado",
+  "chat.emailDraft.titleAnswered": "Borrador de correo",
   "chat.emailDraft.loading": "Cargando el borrador desde tu buzón…",
   "chat.emailDraft.from": "De",
   "chat.emailDraft.to": "Para",
@@ -292,6 +300,8 @@ const es: Table = {
 
 const fr: Table = {
   "chat.emailDraft.title": "Brouillon de courriel à approuver",
+  "chat.emailDraft.titleSent": "Courriel envoyé",
+  "chat.emailDraft.titleAnswered": "Brouillon de courriel",
   "chat.emailDraft.loading": "Chargement du brouillon depuis votre boîte aux lettres…",
   "chat.emailDraft.from": "De",
   "chat.emailDraft.to": "À",
@@ -362,6 +372,8 @@ const fr: Table = {
 
 const it: Table = {
   "chat.emailDraft.title": "Bozza di email da approvare",
+  "chat.emailDraft.titleSent": "Email inviata",
+  "chat.emailDraft.titleAnswered": "Bozza di email",
   "chat.emailDraft.loading": "Caricamento della bozza dalla tua casella…",
   "chat.emailDraft.from": "Da",
   "chat.emailDraft.to": "A",
@@ -432,6 +444,8 @@ const it: Table = {
 
 const ja: Table = {
   "chat.emailDraft.title": "承認待ちのメール下書き",
+  "chat.emailDraft.titleSent": "メールを送信しました",
+  "chat.emailDraft.titleAnswered": "メールの下書き",
   "chat.emailDraft.loading": "メールボックスから下書きを読み込んでいます…",
   "chat.emailDraft.from": "差出人",
   "chat.emailDraft.to": "宛先",
@@ -502,6 +516,8 @@ const ja: Table = {
 
 const nl: Table = {
   "chat.emailDraft.title": "E-mailconcept om goed te keuren",
+  "chat.emailDraft.titleSent": "E-mail verzonden",
+  "chat.emailDraft.titleAnswered": "E-mailconcept",
   "chat.emailDraft.loading": "Het concept wordt uit uw mailbox geladen…",
   "chat.emailDraft.from": "Van",
   "chat.emailDraft.to": "Aan",
@@ -572,6 +588,8 @@ const nl: Table = {
 
 const sv: Table = {
   "chat.emailDraft.title": "E-postutkast att godkänna",
+  "chat.emailDraft.titleSent": "E-post skickad",
+  "chat.emailDraft.titleAnswered": "E-postutkast",
   "chat.emailDraft.loading": "Utkastet hämtas från din brevlåda…",
   "chat.emailDraft.from": "Från",
   "chat.emailDraft.to": "Till",
@@ -642,6 +660,8 @@ const sv: Table = {
 
 const zh: Table = {
   "chat.emailDraft.title": "等待你批准的邮件草稿",
+  "chat.emailDraft.titleSent": "邮件已发送",
+  "chat.emailDraft.titleAnswered": "邮件草稿",
   "chat.emailDraft.loading": "正在从你的邮箱加载草稿…",
   "chat.emailDraft.from": "发件人",
   "chat.emailDraft.to": "收件人",

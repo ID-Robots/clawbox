@@ -7,10 +7,11 @@ import { DemoBox, demoBrowser, installDemoBox } from "@/lib/chat-demo/backend";
 import { Director } from "@/lib/chat-demo/director";
 import { isDemoMessage, readDemoView, type DemoReport, type DemoView } from "@/lib/chat-demo/protocol";
 import { improvise, sceneById, sceneFits } from "@/lib/chat-demo/scenes";
+import type { ReplySuggestionSource } from "@/lib/chat-reply-suggestions";
 import { I18nProvider } from "@/lib/i18n";
 import { writeChatTheme } from "@/lib/chat-theme";
 
-interface Stage { view: DemoView; run: string; director: Director; box: DemoBox; fits: boolean; }
+interface Stage { view: DemoView; run: string; director: Director; box: DemoBox; fits: boolean; replies: ReplySuggestionSource | undefined; }
 let staged: Stage | null = null;
 
 /**
@@ -29,7 +30,7 @@ function stage(): Stage | null {
   demoBrowser.microphone = "granted";
   demoBrowser.autoplay = true;
   installDemoBox(box);
-  document.documentElement.dataset.demoLocale = view.locale;
+  document.documentElement.dataset.demoLocale = scene.locale ?? view.locale;
   writeChatTheme(view.theme);
   window.localStorage.setItem("clawbox-chat-size", JSON.stringify({ w: 560, h: 720 }));
   scene.prepare?.(box);
@@ -41,7 +42,7 @@ function stage(): Stage | null {
   director.speed = Math.max(0.25, Number(params.get("speed")) || 1);
   box.onHost = (text) => post({ demo: "host", run, text });
   (window as unknown as { __demoBox: DemoBox }).__demoBox = box;
-  staged = { view, run, director, box, fits: sceneFits(scene, view) };
+  staged = { view, run, director, box, fits: sceneFits(scene, view), replies: scene.book && box.replies };
   return staged;
 }
 
@@ -83,10 +84,10 @@ function Set() {
   return (
     <I18nProvider>
       <div data-testid="demo-stage" style={{ position: "fixed", inset: 0, overflow: "hidden", background: "var(--bg-deep)" }}>
-        {now.view.surface === "page" ? <ChatApp /> : (
+        {now.view.surface === "page" ? <ChatApp replySuggestions={now.replies} /> : (
           <>
             {!phone && <div aria-hidden="true" style={{ position: "absolute", inset: 0, background: "center / cover url(/clawbox-wallpaper.jpeg)" }} />}
-            <ChatPopup isOpen={open} onClose={() => setOpen(false)} mobile={phone} mascotX={50} />
+            <ChatPopup isOpen={open} onClose={() => setOpen(false)} mobile={phone} mascotX={50} replySuggestions={now.replies} />
           </>
         )}
       </div>
