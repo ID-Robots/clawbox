@@ -12,10 +12,10 @@
  *     the runtime keeps for itself (`skip`), credentials ({@link holdsSecret}),
  *     and links — a link is neither followed nor kept, nor is a hard link to a
  *     file outside the role's folder: that file stays where it is. A file that
- *     is one only by what is written in it may be work of the owner's, and so
- *     may one that lies among the runtime's sign-ins (`signIns`): it is named
- *     first ({@link RoleFilesToConfirmError}), and the uninstall goes on only
- *     once exactly those were confirmed.
+ *     is taken for one, by its name, its folder's or what is written in it, may
+ *     be work of the owner's, and so may one that lies among the runtime's
+ *     sign-ins (`signIns`): it is named first ({@link RoleFilesToConfirmError}),
+ *     and the uninstall goes on only once exactly those were confirmed.
  *   * Nothing of the role or the owner is removed here. A complete, verified
  *     copy is made first, in a new hidden folder beside the final one, and gets
  *     its final name in one rename; only then may the caller remove the role.
@@ -28,7 +28,7 @@ import { promises as fsp, constants } from "fs";
 import { createHash } from "crypto";
 import path from "@/lib/runtime-path";
 import { KEPT_ROLE_FILES_DIR } from "@/lib/agent-roles";
-import { holdsSecret, inSecretFolder, isSecretFolder } from "@/lib/agent-role-secrets";
+import { holdsSecret } from "@/lib/agent-role-secrets";
 import { canonicalPath, filesBrowseRoot, isInside, isProtectedFilePath } from "@/lib/file-guard";
 
 /** The role's files could not be put aside: none of them was removed, and the uninstall can be asked again. */
@@ -39,7 +39,7 @@ export class RoleFilesNotKeptError extends Error {
   }
 }
 
-/** These files, by their path in the role's folder, would be deleted for what is written in them, and are not exactly those confirmed (none, when all that were are gone): nothing was removed. */
+/** These files, by their path in the role's folder, would be deleted because they are taken for credentials, and are not exactly those confirmed (none, when all that were are gone): nothing was removed. */
 export class RoleFilesToConfirmError extends Error {
   constructor(readonly files: string[]) {
     super(`${files.length} file(s) would be deleted because they seem to hold a credential, and that was not confirmed`);
@@ -123,37 +123,36 @@ async function namesByInode(dirs: readonly string[]): Promise<Map<string, string
   return names;
 }
 
-/** The files to keep, and those left out only for their text, as paths in `home`. A folder that cannot be read throws: its files would read as none. */
-async function filesToKeep(files: RoleFiles): Promise<{ own: string[]; byText: string[] }> {
+/** The files to keep, and those to name because they are taken for credentials, as paths in `home`. A folder that cannot be read throws: its files would read as none. */
+async function filesToKeep(files: RoleFiles): Promise<{ own: string[]; named: string[] }> {
   const own: string[] = [];
-  const byText: string[] = [];
+  const named: string[] = [];
   let linked: Map<string, string[]> | null = null;
   const walk = async (dir: string): Promise<void> => {
     for (const entry of await fsp.readdir(path.join(files.home, dir), { withFileTypes: true })) {
       const rel = dir ? `${dir}/${entry.name}` : entry.name;
       if ((!entry.isDirectory() && !entry.isFile()) || (await files.skip(rel, entry.isDirectory()))) continue;
-      const signIn = files.signIns?.(rel) ?? false;
       if (entry.isDirectory()) {
-        if (signIn || !isSecretFolder(rel)) await walk(rel);
+        await walk(rel);
         continue;
       }
       const file = path.join(files.home, rel);
       if (files.installed[rel] !== undefined && files.installed[rel] === (await fileHash(file))) continue;
-      let secret = signIn ? "text" : await holdsSecret(files.home, rel);
+      let secret = files.signIns?.(rel) || (await holdsSecret(files.home, rel));
       const { dev, ino, nlink } = await fsp.lstat(file);
-      if (secret !== "name" && nlink > 1) {
-        linked ??= await namesByInode([files.home, ...(files.alsoRemoved ?? [])]);
+      if (nlink > 1) {
+        const removed = [files.home, ...(files.alsoRemoved ?? [])];
+        linked ??= await namesByInode(removed);
         const names = linked.get(`${dev}:${ino}`) ?? [];
         // It has a name outside the role's folders: it stays there.
         if (names.length < nlink) continue;
-        for (const name of signIn ? [] : names) {
-          const [dir, at] = isInside(name, files.home) ? [files.home, path.relative(files.home, name)] : [path.dirname(name), path.basename(name)];
-          const by = dir === files.home && files.signIns?.(at) ? "text" : inSecretFolder(at) ? "name" : await holdsSecret(dir, at);
-          if (secret !== "name" && by) secret = by;
+        for (const name of secret ? [] : names) {
+          const dir = removed.find((folder) => isInside(name, folder))!;
+          const at = path.relative(dir, name);
+          secret ||= (dir === files.home && files.signIns?.(at)) || (await holdsSecret(dir, at));
         }
       }
-      if (secret === "name") console.log(`[agent-roles] not kept, it holds a credential: ${JSON.stringify(rel)} of ${files.id}`);
-      else (secret ? byText : own).push(rel);
+      (secret ? named : own).push(rel);
     }
   };
   const home = await fsp.lstat(files.home).catch((err: unknown) => {
@@ -161,7 +160,7 @@ async function filesToKeep(files: RoleFiles): Promise<{ own: string[]; byText: s
     throw err;
   });
   if (home?.isDirectory()) await walk("");
-  return { own, byText: byText.sort() };
+  return { own, named: named.sort() };
 }
 
 async function sameFile(a: string, b: string): Promise<boolean> {
@@ -232,11 +231,11 @@ export async function keepRoleFiles(files: RoleFiles): Promise<string | undefine
   try {
     // What an uninstall that was cut off left half-made: it noted it, so it is not the owner's.
     if (noted?.startsWith(partial)) await fsp.rm(path.join(root, noted), { recursive: true, force: true });
-    const { own, byText } = await filesToKeep(files);
+    const { own, named } = await filesToKeep(files);
     const confirmed = new Set(files.confirmed);
-    if (confirmed.size !== byText.length || !byText.every((rel) => confirmed.has(rel))) throw new RoleFilesToConfirmError(byText);
-    if (byText.length > 0) {
-      console.log(`[agent-roles] not kept, as the owner confirmed: ${byText.map((rel) => JSON.stringify(rel)).join(", ")} of ${files.id}`);
+    if (confirmed.size !== named.length || !named.every((rel) => confirmed.has(rel))) throw new RoleFilesToConfirmError(named);
+    if (named.length > 0) {
+      console.log(`[agent-roles] not kept, as the owner confirmed: ${named.map((rel) => JSON.stringify(rel)).join(", ")} of ${files.id}`);
     }
     const today = dayOf(new Date());
     let into = noted && !noted.startsWith(partial) && (await fsp.lstat(path.join(root, noted)).catch(() => null))?.isDirectory() ? noted : null;

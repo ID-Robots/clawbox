@@ -127,7 +127,7 @@ export default function AgentRolesSection({ query = '' }: { query?: string }) {
   /** Per role, the folder its last uninstall put its files in (src/lib/agent-role-files.ts). */
   const [kept, setKept] = useState<Record<string, string | undefined>>({});
   const [confirmUninstall, setConfirmUninstall] = useState<string | null>(null);
-  /** Per role, the files its uninstall would delete for what is written in them: refused until the owner confirms exactly these. */
+  /** Per role, the files its uninstall would delete as credentials: refused until the owner confirms exactly these. */
   const [toDelete, setToDelete] = useState<Record<string, string[]>>({});
   /** A role whose Chat found no chat on this page to open (the standalone store page). */
   const [chatHint, setChatHint] = useState<string | null>(null);

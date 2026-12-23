@@ -21,7 +21,7 @@ import {
  * true, kept? }`, `kept` the folder in the owner's Documents its files were put
  * in, when it had any (src/lib/agent-role-files.ts). When they cannot be put
  * there: 500 `files_not_kept`, none of them removed, asking again tries again.
- * Files that would be deleted only for what is written in them are named first:
+ * Files that would be deleted as credentials (by name, folder or text) are named first:
  * 409 `files_to_confirm` with `files`, nothing removed, until the request names
  * exactly those in `deleteFiles`. A role whose file is gone can still be removed while it is
  * recorded. The owner's own browser only. A Hermes profile whose marker does

@@ -112,21 +112,26 @@ function secretText(names: readonly string[], text: string): boolean {
 }
 
 /** Is a folder that `rel` is in one of credentials? */
-export function inSecretFolder(rel: string): boolean {
+function inSecretFolder(rel: string): boolean {
   const dir = path.dirname(rel);
   return dir !== "." && (isSecretFolder(dir) || inSecretFolder(dir));
 }
 
 /** Is all that is in the folder `rel` taken for credentials? */
-export function isSecretFolder(rel: string): boolean {
+function isSecretFolder(rel: string): boolean {
   return isProtectedResolvedPath(`/${rel}`) || SECRET_FOLDER_RE.test(path.basename(rel));
 }
 
-/** Does the regular file `rel` in `home` hold a credential: by its "name" or place, or only by its "text"? */
-export async function holdsSecret(home: string, rel: string): Promise<"name" | "text" | false> {
+/** Is the file `rel` taken for a credential by its name or its folder's alone? */
+export function isSecretByName(rel: string): boolean {
   const names = namesOf(path.basename(rel));
-  if (secretName(names) || IN_TOKENS_RE.test(rel)) return "name";
-  if (isProtectedResolvedPath(`/${rel}`) && !names.some((n) => TEMPLATE_RE.test(n))) return "name";
+  if (inSecretFolder(rel) || secretName(names) || IN_TOKENS_RE.test(rel)) return true;
+  return isProtectedResolvedPath(`/${rel}`) && !names.some((n) => TEMPLATE_RE.test(n));
+}
+
+/** Does the regular file `rel` in `home` hold a credential, by its name, its folder's or its text? Read only when no name says so. */
+export async function holdsSecret(home: string, rel: string): Promise<boolean> {
+  if (isSecretByName(rel)) return true;
   const handle = await fsp.open(path.join(home, rel), constants.O_RDONLY | constants.O_NOFOLLOW);
   let text: string;
   try {
@@ -135,6 +140,6 @@ export async function holdsSecret(home: string, rel: string): Promise<"name" | "
   } finally {
     await handle.close();
   }
-  if (/(^|\/)\.git\/(.*\/)?config$/i.test(rel) && /extraheader|https?:\/\/[^\s/]+@/i.test(text)) return "text";
-  return secretText(names, text) && "text";
+  if (/(^|\/)\.git\/(.*\/)?config$/i.test(rel) && /extraheader|https?:\/\/[^\s/]+@/i.test(text)) return true;
+  return secretText(namesOf(path.basename(rel)), text);
 }

@@ -41,6 +41,7 @@ import yaml from "js-yaml";
 import path from "@/lib/runtime-path";
 import { hermesHome } from "@/lib/hermes-env";
 import { roleAgentId, safeRoleId, safeRoleSkillName, type AgentRole, type AgentRoleNeeds } from "@/lib/agent-roles";
+import { isSecretByName } from "@/lib/agent-role-secrets";
 import { findAgentRole, holdRoleTurn, installedRoleRecord, roleSoulMarkdown, withRoleLock } from "@/lib/agent-roles-server";
 
 type Json = Record<string, unknown>;
@@ -231,7 +232,8 @@ const HERMES_STATE = new Set([
 const HERMES_STATE_RES = [
   // Its databases, sign-ins and settings with their sidecars and the copies it leaves of them, its caches, its locks.
   /^((state|shared-state|hermes_state|response_store|runs_idempotency|kanban|projects|verification_evidence)\.db|auth\.json|config\.yaml)([-.](journal|wal|shm|corrupt|malformed|notadb|zeroed|replaced|retired|pre-update-emergency|quarantine|fts_rebuild|repair|good|bak|backup)([-._].*)?)?$/,
-  /^google_(token|client_secret|oauth|oauth_pending|chat_\w+)\.json/,
+  // skills/productivity/google-workspace (`_secure_storage.py` names the temporary file), plugins/platforms/google_chat/oauth.py.
+  /^google_(token|client_secret|oauth|oauth_pending|chat_user_(token|client_secret|oauth_pending))(\.json|\.tmp\.\d+\.[0-9a-f]{8})$/,
   /^gateway[._-].*\.(json|pid|log|sock|lock)$/,
   /^telegram_flood_cooldown_.*\.json$/,
   /_cache(\.enc)?(\.(json|yaml))?$/,
@@ -314,6 +316,8 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
   home: [/^\./],
   // hermes_cli/backup.py, config_backups.py: archives and settings of the profile, sign-ins and sessions in them.
   backups: [/^((hermes-backup|pre-(update|migration|transfer))-\d{4}-\d\d-\d\d(-\d{6})?(-[0-9a-f]{6})?(\.incomplete)?\.zip|\..+\.zip\.\d+-\d+\.partial|config\/config\.yaml\.[\w-]+\.\d{8}-\d{6})$/],
+  // hermes_cli/profiles.py `PROFILE_CREDENTIAL_PATHS`: the Google Meet plugin's sign-in; the rest of `workspace` is the role's.
+  workspace: [/^meetings\/node_token\.json$/],
   // gateway/webapp_listener.py, hermes_cli/webapp_sign_in.py, webapp_access.py.
   webapp: [/^(session-token|native-sign-in-tokens\.json|sign-in-registration\.json|port-claim\.lock)$/],
   // Hermes' bookkeeping, and the texts it ships for each category.
@@ -338,7 +342,7 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
   sessions: [new RegExp(`^(sessions\\.json|(session_)?${SID}\\.jsonl?|request_dump_.+_\\d{8}_\\d{6}_\\d+\\.json|saved\\/hermes_conversation_\\d{8}_\\d{6}\\.json)$`)],
   a2a_conversations: [/^[\w-]+\.jsonl$/],
   "state-snapshots": [/^\.?\d{8}-\d{6}[^/]*\/(manifest\.json|config\.yaml|\.env|((state|projects|response_store|memory_store|verification_evidence|kanban)|cron\/executions|gateway\/discord_message_recovery)\.db(-(journal|wal|shm))?|(auth|cron\/jobs|gateway_state|channel_directory|channel_aliases|processes|feishu_comment_pairing)\.json|(platforms\/)?pairing\/[\w-]+\.json)$/],
-  "mcp-tokens": [/^[^/]+\.(json|cimd-off)$/],
+  "mcp-tokens": [/^[^/]+\.(json(\.bak)?|cimd-off)$/],
   vault: [/^vault\.(json\.enc|key|keyref)$/],
   // gateway/pairing.py; plugins/platforms/matrix, whatsapp (its bridge's session store) and whatsapp_cloud.
   pairing: [/^([\w-]+-(pending|approved)|_rate_limits|_declined)\.json$/],
@@ -350,7 +354,7 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
   whatsapp_cloud: [/^media\/\d+\.\w+$/],
   weixin: [/^accounts\/[^/]+\.json$/],
   // agent/proxy_sources/iron_proxy.py, hermes_cli/proxy_cli.py; hermes_cli/gateway_migrate_backends_*.py; hermes_cli/windows_ssh_runtime.py; plugins/platforms/google_chat/oauth.py.
-  proxy: [/^(proxy\.yaml|mappings\.json(\.rotated-\d{8}T\d{6})?|(iron-proxy|audit)\.log|ca\.(crt|key))$/],
+  proxy: [/^(proxy\.yaml|mappings\.json(\.rotated-\d{8}T\d{6})?|(iron-proxy|audit)\.log|ca\.(crt|key)|management\.token|iron-proxy\.nonce)$/],
   backend_migration: [/^((config\.yaml|env)\.bak|launcher-(argv|env)\.json|detach(-ack-[\w-]+|ed-refused)\.json|run\.lock|legacy-[\w@.-]+\.service|[\w@.-]+\.\d+\.migrate)$/],
   "desktop-ssh": [/^[0-9a-f]{32}\/([0-9a-f]{16}\.(token|log)|backend\.lock\.json)$/],
   google_chat_user_tokens: [/^[^/]+\.json$/],
@@ -435,10 +439,15 @@ async function isChromeFile(file: string, rel: string): Promise<boolean> {
   return bytesRead === 0 || (head.includes(0) && !/^(PK\x03\x04|%PDF|\xd0\xcf|\x89PNG|\xff\xd8\xff)/.test(head.toString("latin1")));
 }
 
+/** The hidden sign-ins Hermes has at the top of a profile: hermes_cli/home_data_layout.py `HOME_ENV_FILES` (hermes_cli/config.py `_write_env_lines` and profiles.py `_STORE_COPY_RE` for their copies), agent/anthropic_credentials.py, gateway/hosted_room_peer.py. */
+const HERMES_HIDDEN_SIGN_IN_RE = /^\.(env(\.bak([-.][\dtz.-]+)?|_\w{8}\.tmp)?|op\.env|anthropic_oauth\.json|room-link-grant-secret)$/i;
+
 /** Is `rel`, a file or a `folder` in the role's profile `home`, Hermes' own rather than one the role or the owner made? A folder: with all it holds. */
 async function isHermesState(home: string, rel: string, folder: boolean): Promise<boolean> {
   const name = path.basename(rel);
-  if (name === "__pycache__" || rel.startsWith(".")) return true;
+  if (name === "__pycache__") return true;
+  // What else is hidden at the top of a profile is its own too, but for a file called after a credential.
+  if (rel.startsWith(".") && !folder && (HERMES_HIDDEN_SIGN_IN_RE.test(rel) || !isSecretByName(rel))) return true;
   if (folder) return /^(home|skills|sandboxes\/[^/]+\/[^/]+\/home)\/\.[^/]+$/.test(rel);
   if (HERMES_LOCK_RE.test(name)) return true;
   if (!rel.includes("/")) return HERMES_STATE.has(rel) || HERMES_TOP_LOCK_RE.test(rel) || HERMES_STATE_RES.some((re) => re.test(rel));

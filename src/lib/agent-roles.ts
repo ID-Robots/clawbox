@@ -51,7 +51,7 @@
  *   marker no longer names the role: nothing removed, the record kept),
  *   409 role_busy (Hermes: a turn of the role's chat is running; retryable),
  *   409 files_to_confirm (uninstall: `files`, by their path in the role's folder,
- *   seem to hold a credential by what is written in them and would be deleted:
+ *   seem to hold a credential (by name, folder or text) and would be deleted:
  *   nothing was removed; asked again with exactly those in `deleteFiles` it goes
  *   on, and a list that changed since is answered the same way),
  *   500 files_not_kept (those files could not be put aside: none was removed;
