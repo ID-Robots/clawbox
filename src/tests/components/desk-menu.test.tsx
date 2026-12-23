@@ -45,7 +45,7 @@ describe("a context menu of the shell", () => {
     press("s"); expect(on()).toBe("Store");
   });
 
-  it("gives the focus back when it closes, and leaves it alone if something else took it", () => {
+  it("gives the focus back when it closes", () => {
     const open = { x: 1 };
     const { rerender } = render(<Desk open={null} />);
     const icon = screen.getByText("Icon");
@@ -54,6 +54,16 @@ describe("a context menu of the shell", () => {
     press("ArrowDown");
     rerender(<Desk open={null} />);
     expect(document.activeElement).toBe(icon);
+  });
+
+  it("leaves the focus alone if something else took it before the menu closed", () => {
+    const { rerender } = render(<><Desk open={null} /><input aria-label="Dialog" /></>);
+    screen.getByText("Icon").focus();
+    rerender(<><Desk open={{ x: 1 }} /><input aria-label="Dialog" /></>);
+    const dialog = screen.getByLabelText("Dialog");
+    dialog.focus();
+    rerender(<><Desk open={null} /><input aria-label="Dialog" /></>);
+    expect(document.activeElement).toBe(dialog);
   });
 
   it("takes in a row that arrives while it is open", () => {
