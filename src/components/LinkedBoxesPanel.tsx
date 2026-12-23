@@ -264,7 +264,7 @@ export default function LinkedBoxesPanel() {
       {list && (
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-card)] p-2" data-testid="linked-boxes-list">
           <ol className="m-0 list-none p-0">
-            <li className="flex items-center gap-3 rounded-xl px-3 py-2.5" data-testid="linked-boxes-row-1">
+            <li className="k-panel-row flex items-center gap-3 rounded-xl px-3 py-2.5" data-testid="linked-boxes-row-1">
               {slotBadge(1, true)}
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
@@ -282,7 +282,7 @@ export default function LinkedBoxesPanel() {
             {boxes.map((box, i) => {
               const slot = i + 2;
               return (
-                <li key={box.url} className="flex items-center gap-3 rounded-xl px-3 py-2.5 hover:bg-white/[0.03]" data-testid={`linked-boxes-row-${slot}`}>
+                <li key={box.url} className="k-panel-row flex items-center gap-3 rounded-xl px-3 py-2.5 hover:bg-white/[0.03]" data-testid={`linked-boxes-row-${slot}`}>
                   {slotBadge(slot)}
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium text-[var(--text-primary)]">{box.name}</div>

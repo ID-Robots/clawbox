@@ -868,7 +868,7 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
                   ? t("localModels.embed.unavailable.cloudVm")
                   : rowText(t, "localModels.detail", entry.detailCode, entry.params, entry.detail);
                 return (
-                  <li key={entry.id} className="relative flex items-center gap-3 px-4 py-3" aria-busy={busy} data-testid={`local-model-${entry.id}`}>
+                  <li key={entry.id} className="k-panel-row relative flex items-center gap-3 px-4 py-3" aria-busy={busy} data-testid={`local-model-${entry.id}`}>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-sm font-semibold text-[var(--text-primary)]">{name}</span>
@@ -936,7 +936,7 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
                         rather than disabled while the action runs, so a
                         keyboard user is not dropped to <body> for the seconds
                         it takes. */}
-                    <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+                    <div className="k-panel-side flex items-center gap-2 shrink-0 flex-wrap justify-end">
                       {entry.managedBy === "clawkeep" && (
                         // The index this row embeds for is managed in Memory
                         // Shard now; ClawKeep only keeps a card pointing there.

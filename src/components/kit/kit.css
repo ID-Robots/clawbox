@@ -19,7 +19,7 @@
   --k-main: radial-gradient(90% 130% at 50% 122%, #f2660f, rgba(234, 90, 8, 0) 72%), linear-gradient(#cc4703, #a83300); --k-main-edge: inset 0 0 0 1px rgba(255, 178, 118, 0.55), inset 0 1px 0 rgba(255, 226, 200, 0.5), 0 6px 18px -5px rgba(255, 96, 10, 0.6);
   --k-chosen: radial-gradient(90% 130% at 50% 122%, #4c78ff, rgba(76, 120, 255, 0) 74%), linear-gradient(#2c49b4, #203689); --k-chosen-edge: inset 0 0 0 1px rgba(150, 180, 255, 0.55), inset 0 1px 0 rgba(222, 232, 255, 0.42), 0 5px 16px -6px rgba(62, 104, 255, 0.75);
   --k-ruby: radial-gradient(90% 130% at 50% 122%, #ee4a4a, rgba(238, 74, 74, 0) 74%), linear-gradient(#b8222a, #931720); --k-ruby-edge: inset 0 0 0 1px rgba(255, 168, 164, 0.5), inset 0 1px 0 rgba(255, 220, 218, 0.4), 0 6px 18px -6px rgba(240, 50, 60, 0.55);
-  --k-blue: #9db8ff; --k-good: #58e6ab; --k-good-deep: #14a86d; --k-warn: #ffc75c; --k-warn-deep: #e08a00; --k-bad: #ff9f9a; --k-bad-deep: #e5363d; --k-focus: #a9c1ff;
+  --k-blue: #9db8ff; --k-good: #58e6ab; --k-good-deep: #14a86d; --k-warn: #ffc75c; --k-warn-deep: #e08a00; --k-bad: #ffaea9; --k-bad-deep: #e5363d; --k-focus: #a9c1ff;
   --k-good-wash: rgba(46, 214, 146, 0.12); --k-warn-wash: rgba(255, 184, 56, 0.12); --k-bad-wash: rgba(255, 84, 84, 0.12); --k-blue-wash: rgba(110, 148, 255, 0.14);
   --k-pop: linear-gradient(#1a2857, #101a3e); --k-pop-shadow: inset 0 1px 0 var(--k-top), 0 0 0 1px rgba(132, 166, 255, 0.34), 0 28px 60px -14px rgba(0, 2, 20, 0.9); --k-scrim: rgba(2, 4, 16, 0.72);
   color: var(--k-ink); font: 400 14px/1.5 "Inter Desk", system-ui, sans-serif; letter-spacing: -0.006em; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; text-align: start; color-scheme: dark;
@@ -177,6 +177,7 @@ html[data-desk-theme="light"] .k {
 /* ── One of several: side by side, or a list with a word on each ── */
 .k-seg { display: flex; gap: 3px; padding: 3px; border-radius: 12px; background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-line), var(--k-well-in); }
 .k-seg > button { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 4px 12px; border: 0; border-radius: 9px; background: none; color: var(--k-ink-2); font-size: 13px; font-weight: 550; line-height: 1.2; cursor: pointer; }
+@container k-main (max-width: 300px) { .k-seg { flex-wrap: wrap; } .k-seg > button { flex: 1 1 auto; } }
 .k-seg > button:hover { color: var(--k-ink); background: var(--k-over); }
 .k-seg > button:is([aria-pressed="true"], [aria-selected="true"]) { background: var(--k-chosen); box-shadow: var(--k-chosen-edge); color: #ffffff; }
 .k-pick { display: flex; align-items: flex-start; gap: 12px; padding: 11px 18px; cursor: pointer; }
