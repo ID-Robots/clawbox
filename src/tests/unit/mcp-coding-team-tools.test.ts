@@ -539,6 +539,11 @@ describe("coding_team_run machines and where each run went", () => {
     expect(route).toMatchObject({ code: "CONFLICT", message: "Remote machines are off on this ClawBox.", next: expect.stringMatching(/turns on Remote machines in Settings -> Coding Agent/) });
   });
 
+  it("tells a coding run whose placement was refused to leave machines out", async () => {
+    apiPost.mockRejectedValueOnce(new ApiError(403, JSON.stringify({ error: "never a coding run's", kind: "owner_only", code: "machines" })));
+    expect(await refused("coding_team_run", { goal: "g", directory: "invoice", machines: "auto" })).toMatchObject({ code: "CONFLICT", next: expect.stringMatching(/Leave machines out/) });
+  });
+
   it("names the machine a run went to, or why it stayed on the box, the task's pin and the team's own placement", async () => {
     apiGet.mockResolvedValueOnce({
       team: {

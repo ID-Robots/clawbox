@@ -198,7 +198,7 @@ describe("coding_machine_list, _remove, _test", () => {
     // Backslashes in the version lines: printable, and each one two characters in JSON.
     const test = { at: 8.64e15, ok: false, reachable: true, diskFreeMb: Number.MAX_SAFE_INTEGER, git: "\\".repeat(80), node: "\\".repeat(80), claude: "\\".repeat(80), installedClaude: true, failure: "host_key_changed" };
     const machine = (i: number) => ({
-      id: `m-abcd12${String(i).padStart(2, "0")}`, name: `n${"x".repeat(29)}${String(i).padStart(2, "0")}`, kind, user: "u".repeat(32), createdAt: 1, hasKey: true, busy: true, healthy: false, lastTest: test,
+      id: `m-abcd12${String(i).padStart(2, "0")}`, name: `n${"x".repeat(29)}${String(i).padStart(2, "0")}`, kind, user: "u".repeat(32), createdAt: 1, hasKey: false, busy: false, healthy: false, lastTest: test,
       ...(kind === "ec2"
         ? { region: `ap-${"s".repeat(26)}-1`, instanceTypes: Array.from({ length: 8 }, (_, k) => `${"t".repeat(15)}${k}.${"x".repeat(15)}`), ami: `ami-${"0".repeat(17)}`, launchTemplate: "l".repeat(128), volumeGb: 2000, idleMinutes: 1440, ttlHours: 72 }
         : { host: `${"h".repeat(63)}.${"h".repeat(63)}.${"h".repeat(63)}.${"h".repeat(61)}`, port: 65_535, hostKey: "", fingerprint: FINGERPRINT }),

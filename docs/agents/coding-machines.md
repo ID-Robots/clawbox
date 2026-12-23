@@ -42,7 +42,7 @@ The result is stored as `lastTest` (what was found, never what a remote program 
 
 A team's **worker** and **reviewer** runs each have a placement: `local` (this box), `auto` (a free healthy machine) or a machine's name. The planner, the lead and the final review always run on the box; they read the project folder itself.
 
-Order, strongest first (`wantedPlacement`): the planner's **pin** on a task (`TeamTask.machine`; the planner is told to give `local` or a machine's name only where the goal asks for it; a pin holds for that task's worker AND reviewer) > the team's **override** (`coding_team_run` `machines`: `local`, `auto` or a name for both roles, or `worker=<…>,reviewer=<…>`; kept as `TeamBoard.placement`) > the owner's **role setting** (`coding_agent_role_placement`, default `local` for both) > `local`.
+Order, strongest first (`wantedPlacement`): the planner's **pin** on a task (`TeamTask.machine`; the planner is told to give `local` or a machine's name only where the goal asks for it; a pin holds for that task's worker AND reviewer) > the team's **override** (`coding_team_run` `machines`: `local`, `auto` or a name for both roles, or `worker=<…>,reviewer=<…>`; kept as `TeamBoard.placement`) > the owner's **role setting** (`coding_agent_role_placement`, default `local` for both) > `local`. A coding run chooses none of them: on its own bearer a `rolePlacement` and a team's `machines` are 403 `owner_only`, and the pins of a team it started are not used (`TeamBoard.ownerPlacement`), so that team goes by the role setting alone.
 
 `placeRun` decides once, just before the run starts, and never waits:
 

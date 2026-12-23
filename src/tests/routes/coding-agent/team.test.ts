@@ -28,6 +28,9 @@ const findChatOrigin = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/coding-agent-notify", () => ({ findChatOrigin }));
 // The owner's coding machines (TASK-3655): read only when `machines` names one.
 const listMachines = vi.hoisted(() => vi.fn());
+// A coding run's own bearer, told from the assistant's by its text here.
+const RUN_BEARER = "Bearer the-run-token";
+vi.mock("@/lib/mcp-token", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/mcp-token")>()), isMcpRunBearer: (h: string | null) => h === RUN_BEARER }));
 vi.mock("@/lib/coding-machines", () => ({ listMachines }));
 // The owner's Remote machines switch: on unless a case turns it off.
 const getMachinesEnabled = vi.hoisted(() => vi.fn());
@@ -43,10 +46,10 @@ let STOP: (req: Request) => Promise<Response>;
 const BOARD = { id: "team-abcd1234", goal: "g", source: "agent", status: "planning", tasks: [], log: [], alerts: 0, error: null };
 const OWNERS = { ...BOARD, id: "team-owner001", source: "owner" };
 
-function req(path: string, body?: unknown): Request {
+function req(path: string, body?: unknown, extra: Record<string, string> = {}): Request {
   return new Request(`http://localhost/setup-api/coding-agent/${path}`, body === undefined
     ? { headers: { host: "localhost" } }
-    : { method: "POST", headers: { host: "localhost", "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
+    : { method: "POST", headers: { host: "localhost", "content-type": "application/json", ...extra }, body: typeof body === "string" ? body : JSON.stringify(body) });
 }
 
 beforeEach(async () => {
@@ -399,6 +402,22 @@ describe("POST machines", () => {
     expect(listMachines).not.toHaveBeenCalled();
     expect(team.startTeam).not.toHaveBeenCalled();
     expect((await POST(req("team", { goal: "Build it", directory: "site", machines: "" }))).status).toBe(202);
+  });
+
+  it("refuses any placement on a coding run's own bearer with 403 owner_only, and starts its team on the owner's placement alone", async () => {
+    const run = { authorization: RUN_BEARER };
+    for (const machines of ["auto", "worker=build-pc", { reviewer: "build-pc" }, "nowhere"]) {
+      const res = await POST(req("team", { goal: "Build it", directory: "site", machines }, run));
+      expect(res.status, JSON.stringify(machines)).toBe(403);
+      expect(await res.json()).toMatchObject({ kind: "owner_only", code: "machines" });
+    }
+    expect(listMachines).not.toHaveBeenCalled();
+    expect(team.startTeam).not.toHaveBeenCalled();
+    expect((await POST(req("team", { goal: "Build it on build-pc", directory: "site" }, run))).status).toBe(202);
+    expect(team.startTeam).toHaveBeenCalledWith({ goal: "Build it on build-pc", projectId: null, directory: "site", source: "agent", ownerPlacement: true });
+    // A person's own session stays a person's, whatever header came with it.
+    hasPersonSession.mockResolvedValue(true);
+    expect((await POST(req("team", { goal: "Build it", directory: "site", machines: "auto" }, run))).status).toBe(202);
   });
 });
 

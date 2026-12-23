@@ -319,6 +319,8 @@ export interface StartTeamInput {
    * over the owner's placement. Absent: the owner's setting.
    */
   machines?: unknown;
+  /** A coding run asked for this team: the owner's placement alone decides (TeamBoard.ownerPlacement). */
+  ownerPlacement?: boolean;
   /**
    * The assistant's word that the user asked, in a message after the owner
    * stopped a team on this work, for it to start again — the only way past
@@ -606,15 +608,15 @@ const ON_THE_BOX: TeamPlacement = { machine: null, note: null, release: () => {}
 
 /**
  * Where a worker or reviewer of `task` runs (src/lib/coding-machines-placement.ts):
- * the task's pin, else the team's override, else the owner's setting. When
- * Remote machines are off, or that is the box — every team while no machine is
- * set — nothing else is read and the start is the one it always was. Never
+ * the task's pin (none on a team a coding run asked for), else the team's
+ * override, else the owner's setting. When Remote machines are off, or that is
+ * the box — every team while no machine is set — nothing else is read and the start is the one it always was. Never
  * waits, never throws: what could not be read is the box.
  */
 async function placeTeamRun(board: TeamBoard, role: PlacedRole, task: Pick<TeamTask, "machine" | "machineLoss">): Promise<TeamPlacement> {
   if (!(await getMachinesEnabled().catch(() => false))) return ON_THE_BOX;
   const setting = await getRolePlacement().catch(() => DEFAULT_ROLE_PLACEMENT);
-  const ask = { role, setting, override: board.placement ?? null, pin: task.machine ?? null };
+  const ask = { role, setting, override: board.placement ?? null, pin: board.ownerPlacement ? null : (task.machine ?? null) };
   if (wantsLocal(ask)) return ON_THE_BOX;
   // A task a machine was lost under (coding-machines-remote.ts) avoids the
   // machines it lost, and after MAX_MACHINE_LOSSES runs on the box — with the note.
@@ -722,7 +724,7 @@ export async function startTeam(input: StartTeamInput): Promise<TeamView> {
 
   // The owner's team is created in the owner's name; the assistant's by the
   // system on its behalf — the audit says which, and the routes gate on it.
-  const board = createBoard({ goal, projectId, directory, folderProject, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, placement, fixRoundCap, inputs: readInputPaths(input.inputs) }, input.source === "owner" ? OWNER : SYSTEM);
+  const board = createBoard({ goal, projectId, directory, folderProject, source: input.source, originSessionKey: input.originSessionKey, dynamic, effort, placement, ownerPlacement: input.ownerPlacement === true, fixRoundCap, inputs: readInputPaths(input.inputs) }, input.source === "owner" ? OWNER : SYSTEM);
   if ("wait" in turn) {
     setTeamStatus(board, SYSTEM, "queued", turn.wait);
     saveBoard(board);

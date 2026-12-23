@@ -608,6 +608,8 @@ export interface TeamBoard {
    * decides, as on every board from before machines.
    */
   placement?: Partial<RolePlacement>;
+  /** Asked for by a coding run: only the owner's placement decides, a planner's pin does not — that run wrote the goal the planner reads. */
+  ownerPlacement?: true;
   /**
    * The files the team was GIVEN (TASK-3483): absolute paths as the caller
    * named them, read by `readInputPaths`. The orchestrator hands them to every
@@ -853,6 +855,7 @@ function normalizeBoard(raw: unknown): TeamBoard | null {
     ...(isOfferedEffort(b.effort) ? { effort: b.effort } : {}),
     // Re-read the same way: the halves that are placements, or none.
     ...(placementOverrideFrom(b.placement) ? { placement: placementOverrideFrom(b.placement)! } : {}),
+    ...(b.ownerPlacement === true ? { ownerPlacement: true as const } : {}),
     // Re-read through the same reader as the caller's list: bounded, absolute paths only.
     ...(readInputPaths(b.inputs).length ? { inputs: readInputPaths(b.inputs) } : {}),
     lastLeadAt: typeof b.lastLeadAt === "number" && Number.isFinite(b.lastLeadAt) && b.lastLeadAt > 0 ? b.lastLeadAt : 0,
@@ -1070,7 +1073,7 @@ export const MAX_HOLD_REASON_CHARS = 600;
 
 // ─── Mutations (every one role-checked and logged) ───────────────────────────
 
-export function createBoard(input: { goal: string; projectId: string | null; directory: string; folderProject?: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null; placement?: Partial<RolePlacement> | null; fixRoundCap?: number; inputs?: readonly string[] }, actor: Actor): TeamBoard {
+export function createBoard(input: { goal: string; projectId: string | null; directory: string; folderProject?: string; source: TeamSource; originSessionKey?: string | null; dynamic?: boolean; effort?: CodingEffort | null; placement?: Partial<RolePlacement> | null; ownerPlacement?: boolean; fixRoundCap?: number; inputs?: readonly string[] }, actor: Actor): TeamBoard {
   if (actor.kind !== "owner" && actor.kind !== "system") {
     throw new BoardAccessError(actor, "create", `Only the owner starts a team; ${describeActor(actor)} may not.`);
   }
@@ -1101,6 +1104,7 @@ export function createBoard(input: { goal: string; projectId: string | null; dir
     dynamic: input.dynamic === true,
     ...(input.effort ? { effort: input.effort } : {}),
     ...(placementOverrideFrom(input.placement) ? { placement: placementOverrideFrom(input.placement)! } : {}),
+    ...(input.ownerPlacement ? { ownerPlacement: true as const } : {}),
     ...(input.inputs?.length ? { inputs: [...input.inputs] } : {}),
     lastLeadAt: 0,
     finalReview: null,

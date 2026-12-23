@@ -2801,6 +2801,7 @@ const MAX_GOAL_CHARS = 4_000;
 // match wins — after the owner's stop, which is a `busy` too.
 const TEAM_RULES: ErrorRule[] = [
   OWNER_STOPPED_RULE,
+  { status: 403, match: /"code":\s*"machines"/, code: "CONFLICT", message: "A coding run cannot choose where a team runs.", next: "Leave machines out: the owner's placement applies." },
   MACHINES_OFF_RULE,
   {
     status: 409,

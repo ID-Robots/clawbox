@@ -884,6 +884,8 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
   const capped = (await cloudBudgetStatus(now)).level === "capped";
   const held = st.held.get(machine.id);
   const hold = held ?? holds().get(machine.id);
+  // Read with `hold`: a holds file that can be read again further down does not make `hold` any newer.
+  const holdUnknown = unknownHold(machine.id);
   const left: Instance[] = [];
   const seen = new Set<string>();
   // The machines on the box as they are AFTER the list above: one added since
@@ -949,7 +951,7 @@ async function reconcile(s: Session, machine: Ec2Machine, now: number, known: Re
         }
       }
       // A hold a server that died left — or may have, on any of them — stands while a run on the machine is live or paused: it was reattached.
-      const inUse = held?.instanceId === id || (stopIdle && (hold?.instanceId === id || unknownHold(machine.id)) && (await runOnMachine(machine.id)));
+      const inUse = held?.instanceId === id || (stopIdle && (hold?.instanceId === id || holdUnknown || unknownHold(machine.id)) && (await runOnMachine(machine.id)));
       if (stopIdle && !inUse) {
         if (uncounted || capped || keeping || now - idleSince >= machine.idleMinutes * MINUTE_MS) {
           if (await mutate(s, "stop", id, machine.id)) {

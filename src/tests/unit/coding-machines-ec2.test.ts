@@ -759,6 +759,27 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(stateOf(id)).toBe("stopped");
   });
 
+  it("stops no instance under a live run when the holds file can be read again in the middle of the sweep", async () => {
+    await ec2.ec2Acquire(MACHINE, "run-a");
+    const id = aws.state.instances[0].InstanceId;
+    const file = path.join(root, "data", "coding-machines-holds.json");
+    const good = fs.readFileSync(file, "utf8");
+    fs.writeFileSync(file, "{ not json");
+    // Running and not counted: the sweep records its run between its two reads of the holds.
+    await budget.ledgerStopped(id, Date.now());
+    await restart();
+    runs.machines.add(MACHINE.id);
+    const rename = fs.promises.rename;
+    vi.spyOn(fs.promises, "rename").mockImplementation(async (from, to) => {
+      await rename(from, to);
+      if (String(to).endsWith("coding-machines-ledger.json")) fs.writeFileSync(file, good);
+    });
+    await ec2.sweepEc2Machines(Date.now() + 21 * MIN);
+    expect(fs.readFileSync(file, "utf8")).toBe(good);
+    expect(stateOf(id)).toBe("running");
+    expect(ops("StopInstances")).toEqual([]);
+  });
+
   it("frees a machine whose holds file stays unreadable once it has no instance left, and brings no ended hold back when the file can be read again", async () => {
     const holder = "coding-team:team-abcdefgh-t1-1";
     await ec2.ec2Acquire(MACHINE, holder);

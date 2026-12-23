@@ -131,7 +131,7 @@ const MACHINE_LIST_MAX_CHARS = (() => {
     installedClaude: true,
     failure: longest(MACHINE_TEST_FAILURES) as MachineTest["failure"],
   };
-  const base = { id: "m-00000000", name: "n".repeat(32), user: "u".repeat(32), createdAt: 0, lastTest: test, hasKey: true, busy: true, healthy: false };
+  const base = { id: "m-00000000", name: "n".repeat(32), user: "u".repeat(32), createdAt: 0, lastTest: test, hasKey: false, busy: false, healthy: false };
   const ssh: MachineView = { ...base, kind: "ssh", host: "h".repeat(253), port: 65_535, hostKey: "", fingerprint: `SHA256:${"f".repeat(43)}` };
   const ec2: MachineView = {
     ...base,
