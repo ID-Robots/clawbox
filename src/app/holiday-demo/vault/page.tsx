@@ -12,7 +12,7 @@ export default function HolidayDemoVaultPage() {
   requireHolidayDemo();
   const read = (name: string) => fs.readFileSync(/* turbopackIgnore: true */ path.join(process.cwd(), "vault", "src", "ui", name), "utf-8");
   const html = read("index.html");
-  const body = html.slice(html.indexOf("<body>") + 6, html.indexOf("</body>")).replace(/<script[\s\S]*?<\/script>/g, "").replaceAll('src="favicon.png"', 'src="/favicon.png"');
+  const body = html.slice(html.indexOf("<body>") + 6, html.indexOf("</body>")).replace(/<script[\s\S]*?<\/script>/g, "").replaceAll('src="favicon.png"', 'src="/vault-app.png"');
   return (
     <>
       <style dangerouslySetInnerHTML={{ __html: read("app.css") }} />

@@ -115,7 +115,7 @@ html[data-desk-theme="light"] .k {
 .k-row-label { display: block; font-weight: 530; color: var(--k-ink); overflow-wrap: anywhere; }
 .k-row-help { display: block; margin-top: 1px; font-size: 12.5px; line-height: 1.45; color: var(--k-ink-3); overflow-wrap: anywhere; text-wrap: pretty; }
 .k-row-value { min-width: 0; color: var(--k-ink-2); text-align: end; overflow-wrap: anywhere; }
-.k-row > svg { flex: none; }
+.k-row > :first-child:not(.k-row-text) { flex: none; }
 .k-row-side { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex: 0 1 auto; min-width: 0; max-width: 62%; flex-wrap: wrap; }
 .k-row > .k-i { color: var(--k-ink-3); font-size: 21px; }
 .k-row[data-press] { cursor: pointer; transition: background 110ms; }
@@ -135,7 +135,7 @@ html[data-desk-theme="light"] .k {
   .k-row[data-press] > .k-row-text { flex-basis: 100px; }
   .k-row[data-press] > .k-row-side { flex: 1 1 100%; max-width: none; justify-content: flex-start; }
   .k-row[data-press] > .k-i:first-child ~ .k-row-side { padding-inline-start: 39px; }
-  .k-row[data-press] > svg:first-child ~ .k-row-side { padding-inline-start: 44px; }
+  .k-row[data-press] > :first-child:not(.k-row-text, .k-i) ~ .k-row-side { padding-inline-start: 44px; }
   .k-row[data-press] > .k-row-side ~ .k-go { position: absolute; inset-inline-end: 16px; top: calc(50% - 11px); }
   .k-row-side:has(> [data-only] + [data-only]) { flex: none; }
 }

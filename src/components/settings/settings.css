@@ -100,7 +100,7 @@
 .set-part { display: flex; align-items: flex-start; gap: 14px; padding: 13px 18px; }
 .set-part > .k-i { margin-top: 1px; color: var(--k-ink-3); font-size: 21px; }
 .set-part > div:nth-child(2) { flex: 1 1 200px; min-width: 0; }
-.set-part-do { display: flex; align-items: center; justify-content: flex-end; gap: 8px 12px; max-width: 46%; } .set-part-do > * { flex: 0 1 auto; } .set-part-do > :is(.k-switch, :has([data-only]), [data-only]) { flex: none; }
+.set-part-do { display: flex; align-items: center; justify-content: flex-end; gap: 8px 12px; max-width: 46%; } .set-part-do > * { flex: 0 1 auto; } .set-part-do > :is(.k-switch, .k-status, :has([data-only]), [data-only]) { flex: none; }
 @container k-main (max-width: 470px) { .set-part { flex-wrap: wrap; } .set-part-do { flex: 1 1 100%; flex-wrap: wrap; max-width: none; justify-content: flex-start; padding-inline-start: 35px; } }
 
 /* Another box: number, name and address, the keys that jump to it. */

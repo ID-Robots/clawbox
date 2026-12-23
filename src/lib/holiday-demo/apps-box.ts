@@ -60,6 +60,10 @@ export function appsBox(harness: "openclaw" | "hermes") {
     };
   };
 
+  // ── Hermes' skills ──
+  const skills = ([["read-mail", "Read mail", "Goes through the inbox and says what matters.", "builtin"], ["day-plan", "Day plan", "Puts the day in order from your calendar.", "builtin"], ["weather-glance", "Weather Glance", "Ask about the weather anywhere and get it in one line.", "hub"], ["water-herbs", "Water the herbs", "Knows which pot is due, every third day.", "local"]] as const)
+    .map(([id, name, description, origin]) => ({ id, name, description, origin, category: origin === "local" ? "home" : "everyday", source: origin === "hub" ? "official" : origin, installedAt: iso(9 * DAY), enabled: true }));
+
   // ── Memory Shard ──
   let indexed = ago(5 * HOUR);
   let indexing = 0;
@@ -171,6 +175,21 @@ export function appsBox(harness: "openclaw" | "hermes") {
         return json({ total: listing.length, categories: shelves, apps, nextCursor: null, kind: q.get("kind") ?? "all" });
       }
       case "/setup-api/apps/install": case "/setup-api/apps/uninstall": await wait(1200); return json({ success: true, ok: true });
+
+      // Hermes has skills where OpenClaw has the store.
+      case "/setup-api/hermes/skills/installed": return json({ skills, counts: { total: skills.length, builtin: 2, hub: 1, local: 1, incompatible: 0, disabled: 0, unavailable: 0 }, categories: [{ id: "everyday", count: 3 }, { id: "home", count: 1 }] });
+      case "/setup-api/hermes/skills/browse": {
+        const want = (q.get("q") ?? "").toLowerCase();
+        const found = listing.filter((app) => `${app.name} ${app.summary}`.toLowerCase().includes(want)).map((app) => ({ id: app.slug, name: app.name, description: app.summary, source: "official", trust: "official", category: app.category }));
+        const all = (id: string, label: string) => [{ id, label, count: found.length }];
+        return json({ skills: found, page: 1, pageSize: 50, total: found.length, totalPages: 1, hasMore: false, facets: { sources: all("official", "Official"), providers: [], trust: all("official", "Official"), categories: [] }, categoryCoverage: 0, facetScope: "catalog", catalog: { origin: "index", skillCount: listing.length }, degraded: false });
+      }
+      case "/setup-api/hermes/skills/inspect": {
+        const own = skills.find((one) => one.id === q.get("id")), app = listing.find((one) => one.slug === q.get("id"));
+        const name = own?.name ?? app?.name;
+        if (!name) return json({ error: "Not found", code: "not_found" }, 404);
+        return json({ skill: { id: q.get("id"), name, description: own?.description ?? app?.summary, source: own?.source ?? "official", trust: "official", body: "A sample entry of this demo.", bodySource: "disk", bodyTruncated: false, needsRemoteDocs: false, ...(own ? { install: { origin: own.origin, supportDirs: [] } } : {}) } });
+      }
 
       case "/setup-api/coding-agent/status": return json(coding);
       case "/setup-api/coding-agent/runs": { const id = q.get("id"); return json(id ? { run: runs.find((one) => one.id === id) ?? null, runs: runs.filter((one) => one.id === id) } : { runs: q.get("history") ? [] : runs, starting: [] }); }
