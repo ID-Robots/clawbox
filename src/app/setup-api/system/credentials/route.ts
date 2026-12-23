@@ -16,6 +16,7 @@ import { pairedCookieSeconds } from "@/lib/session-identity";
 import { startRootStep } from "@/lib/root-step-runner";
 import { isSameOriginRequest } from "@/lib/same-origin";
 import { trialPasswordPending } from "@/lib/trial";
+import { oneSessionChange } from "@/lib/two-factor";
 
 export const dynamic = "force-dynamic";
 
@@ -171,106 +172,113 @@ export async function POST(request: Request) {
       }
     }
 
-    // Every unspent phone-pairing code ends BEFORE the OS password changes
-    // (TASK-3703): a code made under the old password must not sign a phone in
-    // after it, even when the generation bump below fails or the request is
-    // cut off after the change. Codes that cannot be cleared change nothing; a
-    // code made from here on carries the generation that bump ends.
-    if (passwordAlreadyConfigured) await clearPairingTokens();
+    return await oneSessionChange(async () => {
+      // Checked again in this turn: turning on two-factor sign-in from another
+      // browser may have ended this session since. It changes nothing then, and
+      // gets no new cookie to go on with.
+      if (callerClaims && !(await cookieClaims(request))) return sessionRequiredResponse();
 
-    // Write password to a secure temp file, then delegate to the root
-    // systemd service (clawbox-root-update@chpasswd) since the main
-    // service runs as clawbox with NoNewPrivileges=true.
-    await fs.mkdir(path.dirname(CHPASSWD_INPUT_PATH), { recursive: true });
-    await fs.writeFile(CHPASSWD_INPUT_PATH, chpasswdRecord(getSystemUsername(), password), {
-      mode: 0o600,
-    });
-    try {
-      // Through the root-owned launcher: it clears a previous failure itself
-      // and builds the unit name from a step it validates, so the allow-list
-      // needs one grant for the whole root-step surface instead of a pair per
-      // instance. TASK-539.
-      await startRootStep(CHPASSWD_STEP, { timeoutMs: 30_000 });
-    } catch (err) {
-      // Clean up the input file on failure
-      await fs.unlink(CHPASSWD_INPUT_PATH).catch(() => {});
-      throw err;
-    }
+      // Every unspent phone-pairing code ends BEFORE the OS password changes
+      // (TASK-3703): a code made under the old password must not sign a phone in
+      // after it, even when the generation bump below fails or the request is
+      // cut off after the change. Codes that cannot be cleared change nothing; a
+      // code made from here on carries the generation that bump ends.
+      if (passwordAlreadyConfigured) await clearPairingTokens();
 
-    resetRateLimit("password", ip);
-
-    await set("password_configured", true);
-    await set("password_configured_at", new Date().toISOString());
-    await recordAudit(
-      { event: "owner_password_change", actor: getSystemUsername(), detail: { firstSet: !passwordAlreadyConfigured } },
-      request,
-    );
-
-    // On an actual password change, revoke every session minted under the old
-    // password (bump the generation) — but re-issue the caller's OWN session at
-    // the new generation so a routine change doesn't force-log-out the admin
-    // mid-flow. First-boot setup (no prior password) has no live session, so it
-    // neither bumps nor re-issues.
-    if (passwordAlreadyConfigured) {
-      // A paired phone's cookie keeps its device (TASK-3703), so Revoke still
-      // ends it — read above, while it was still valid, before the bump.
-      const pd = callerClaims?.pd;
-      const gen = await bumpSessionGeneration();
-      // The paired phones were signed out with them: their rows go too, all
-      // but this caller's own, so the list shows who can still sign in.
-      await forgetPairedDevices(null, typeof pd === "string" ? pd : undefined).catch((err) => {
-        console.error("[credentials] could not drop the signed-out paired phones:", err instanceof Error ? err.message : err);
+      // Write password to a secure temp file, then delegate to the root
+      // systemd service (clawbox-root-update@chpasswd) since the main
+      // service runs as clawbox with NoNewPrivileges=true.
+      await fs.mkdir(path.dirname(CHPASSWD_INPUT_PATH), { recursive: true });
+      await fs.writeFile(CHPASSWD_INPUT_PATH, chpasswdRecord(getSystemUsername(), password), {
+        mode: 0o600,
       });
-      // Re-issue is best-effort: the password change already succeeded, so a
-      // failure to mint the replacement cookie must NOT turn into a 500 (that
-      // would log the admin out — the exact outcome we're trying to avoid).
-      // Worst case they just see the login screen, like setup/complete.
+      try {
+        // Through the root-owned launcher: it clears a previous failure itself
+        // and builds the unit name from a step it validates, so the allow-list
+        // needs one grant for the whole root-step surface instead of a pair per
+        // instance. TASK-539.
+        await startRootStep(CHPASSWD_STEP, { timeoutMs: 30_000 });
+      } catch (err) {
+        // Clean up the input file on failure
+        await fs.unlink(CHPASSWD_INPUT_PATH).catch(() => {});
+        throw err;
+      }
+
+      resetRateLimit("password", ip);
+
+      await set("password_configured", true);
+      await set("password_configured_at", new Date().toISOString());
+      await recordAudit(
+        { event: "owner_password_change", actor: getSystemUsername(), detail: { firstSet: !passwordAlreadyConfigured } },
+        request,
+      );
+
+      // On an actual password change, revoke every session minted under the old
+      // password (bump the generation) — but re-issue the caller's OWN session at
+      // the new generation so a routine change doesn't force-log-out the admin
+      // mid-flow. First-boot setup (no prior password) has no live session, so it
+      // neither bumps nor re-issues.
+      if (passwordAlreadyConfigured) {
+        // A paired phone's cookie keeps its device (TASK-3703), so Revoke still
+        // ends it — read above, while it was still valid, before the bump.
+        const pd = callerClaims?.pd;
+        const gen = await bumpSessionGeneration();
+        // The paired phones were signed out with them: their rows go too, all
+        // but this caller's own, so the list shows who can still sign in.
+        await forgetPairedDevices(null, typeof pd === "string" ? pd : undefined).catch((err) => {
+          console.error("[credentials] could not drop the signed-out paired phones:", err instanceof Error ? err.message : err);
+        });
+        // Re-issue is best-effort: the password change already succeeded, so a
+        // failure to mint the replacement cookie must NOT turn into a 500 (that
+        // would log the admin out — the exact outcome we're trying to avoid).
+        // Worst case they just see the login screen, like setup/complete.
+        try {
+          const secret = await getSessionSigningSecret();
+          // A paired phone's replacement ends when the cookie it replaces would;
+          // Max-Age and the signed expiry come from one clock read (TASK-3792).
+          const now = Date.now();
+          const duration = typeof pd === "string" ? pairedCookieSeconds(callerClaims?.exp, now) : remainingSessionSeconds(request, now) ?? 86400;
+          const res = NextResponse.json({ success: true, reauthenticated: true });
+          const identity = typeof pd === "string" ? { u: getSystemUsername(), pd } : undefined;
+          res.cookies.set("clawbox_session", createSessionCookie(duration, secret, gen, identity, Math.floor(now / 1000) + duration), {
+            httpOnly: true,
+            sameSite: "lax",
+            path: "/",
+            maxAge: duration,
+            secure: requestIsHttps(request),
+          });
+          return res;
+        } catch {
+          return NextResponse.json({ success: true });
+        }
+      }
+
+      // First-boot initial set: mint the owner's session here.
+      //
+      // This is what lets the bootstrap allow-list stay as small as it is. The
+      // wizard's remaining steps (AI models, Telegram, setup/complete) and even
+      // the hotspot write CredentialsStep makes immediately after this call now
+      // run authenticated, so none of them needs a pre-auth carve-out — and the
+      // window in which the device answers anything unauthenticated ends the
+      // moment it has an owner. Best-effort, exactly like the re-issue path
+      // above: the password is already set, so failing to mint the cookie must
+      // not 500. Worst case the user sees /login and signs in with the password
+      // they just chose. TASK-443.
       try {
         const secret = await getSessionSigningSecret();
-        // A paired phone's replacement ends when the cookie it replaces would;
-        // Max-Age and the signed expiry come from one clock read (TASK-3792).
-        const now = Date.now();
-        const duration = typeof pd === "string" ? pairedCookieSeconds(callerClaims?.exp, now) : remainingSessionSeconds(request, now) ?? 86400;
-        const res = NextResponse.json({ success: true, reauthenticated: true });
-        const identity = typeof pd === "string" ? { u: getSystemUsername(), pd } : undefined;
-        res.cookies.set("clawbox_session", createSessionCookie(duration, secret, gen, identity, Math.floor(now / 1000) + duration), {
+        const res = NextResponse.json({ success: true, authenticated: true });
+        res.cookies.set("clawbox_session", createSessionCookie(INITIAL_SESSION_SECONDS, secret, 0), {
           httpOnly: true,
           sameSite: "lax",
           path: "/",
-          maxAge: duration,
+          maxAge: INITIAL_SESSION_SECONDS,
           secure: requestIsHttps(request),
         });
         return res;
       } catch {
         return NextResponse.json({ success: true });
       }
-    }
-
-    // First-boot initial set: mint the owner's session here.
-    //
-    // This is what lets the bootstrap allow-list stay as small as it is. The
-    // wizard's remaining steps (AI models, Telegram, setup/complete) and even
-    // the hotspot write CredentialsStep makes immediately after this call now
-    // run authenticated, so none of them needs a pre-auth carve-out — and the
-    // window in which the device answers anything unauthenticated ends the
-    // moment it has an owner. Best-effort, exactly like the re-issue path
-    // above: the password is already set, so failing to mint the cookie must
-    // not 500. Worst case the user sees /login and signs in with the password
-    // they just chose. TASK-443.
-    try {
-      const secret = await getSessionSigningSecret();
-      const res = NextResponse.json({ success: true, authenticated: true });
-      res.cookies.set("clawbox_session", createSessionCookie(INITIAL_SESSION_SECONDS, secret, 0), {
-        httpOnly: true,
-        sameSite: "lax",
-        path: "/",
-        maxAge: INITIAL_SESSION_SECONDS,
-        secure: requestIsHttps(request),
-      });
-      return res;
-    } catch {
-      return NextResponse.json({ success: true });
-    }
+    });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to set password" },

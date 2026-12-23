@@ -219,6 +219,16 @@ function serialized<T>(task: () => Promise<T>): Promise<T> {
   return processStore("two-factor-lock", () => ({ run: createSerialLock() })).run(task);
 }
 
+/**
+ * One change to who stays signed in at a time: turning this on or off, and the
+ * owner's password change (system/credentials). Each checks its caller's
+ * session inside its turn, up to the cookie it hands out, so a session that
+ * one of them ended cannot come back signed in through another under way.
+ */
+export function oneSessionChange<T>(task: () => Promise<T>): Promise<T> {
+  return processStore("two-factor-change", () => ({ run: createSerialLock() })).run(task);
+}
+
 export type SecondFactorResult = "totp" | "recovery" | "bad" | "off" | "unreadable" | "write_failed";
 
 /**

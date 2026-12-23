@@ -129,6 +129,26 @@ describe("TwoFactorCard", () => {
     expect(screen.getByTestId("two-factor-state").textContent).toBe("settings.twoFactor.on");
   });
 
+  it("starts over when the box dropped the setup because the other sessions could not be ended", async () => {
+    stub({
+      get: [{ body: { enabled: false, unreadable: false } }],
+      post: [
+        { body: { secret: "ABCDEFGHIJKLMNOP", uri: "otpauth://totp/ClawBox%3Aowner?secret=ABCDEFGHIJKLMNOP&issuer=ClawBox" } },
+        { body: { code: "sessions_not_ended" }, status: 500 },
+      ],
+    });
+    const { container } = render(<TwoFactorCard />);
+    fireEvent.click(await screen.findByTestId("two-factor-turn-on"));
+    fireEvent.change(container.querySelector("#two-factor-password")!, { target: { value: "right" } });
+    fireEvent.click(screen.getByText("settings.twoFactor.continue"));
+    await screen.findByTestId("two-factor-qr");
+    fireEvent.change(container.querySelector("#two-factor-code")!, { target: { value: "123456" } });
+    fireEvent.click(screen.getByTestId("two-factor-confirm"));
+    expect(await screen.findByTestId("two-factor-turn-on")).toBeTruthy();
+    expect(screen.getByText("settings.twoFactor.failed")).toBeTruthy();
+    expect(screen.queryByTestId("two-factor-qr")).toBeNull();
+  });
+
   it("turns on: password, QR code and key, one code, then the recovery codes once", async () => {
     const posts = stub({
       get: [{ body: { enabled: false, unreadable: false } }, { body: { enabled: true, unreadable: false, recoveryLeft: 10 } }],

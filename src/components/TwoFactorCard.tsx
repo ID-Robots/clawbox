@@ -117,7 +117,8 @@ export default function TwoFactorCard() {
     if (data.code === "on_sessions_not_ended") setMessage({ type: "error", key: "settings.twoFactor.onNotEnded" });
     else if (!ok) {
       setCode("");
-      if (data.code === "no_setup") reset();
+      // Both: the box has dropped this setup, so its QR code is of no use now.
+      if (data.code === "no_setup" || data.code === "sessions_not_ended") reset();
       return;
     }
     setRecoveryCodes(Array.isArray(data.recoveryCodes) ? data.recoveryCodes.filter((c): c is string => typeof c === "string") : []);

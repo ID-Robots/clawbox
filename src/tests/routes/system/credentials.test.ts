@@ -406,6 +406,57 @@ describe("POST /setup-api/system/credentials", () => {
     expect(res.headers.get("set-cookie")).toBeNull();
   });
 
+  it("changes nothing for a session that turning on two-factor sign-in ended meanwhile, and gives it no new cookie (TASK-3114)", async () => {
+    const { get } = await import("@/lib/config-store");
+    vi.mocked(get).mockResolvedValue(true);
+    const { bumpSessionGeneration, getSessionGeneration, verifyPassword } = await import("@/lib/auth");
+    const { clearPairingTokens } = await import("@/lib/phone-pairing");
+    const { oneSessionChange } = await import("@/lib/two-factor");
+    // A turn-on under way: its generation moves after this request was admitted.
+    let endSessions!: () => void;
+    const turnOn = oneSessionChange(() => new Promise<void>((resolve) => { endSessions = resolve; }));
+    const change = credentialsPost(jsonRequest({
+      password: "newsecurepassword123",
+      currentPassword: "oldpassword123",
+    }, { Cookie: session.cookie }));
+    try {
+      await vi.waitFor(() => expect(verifyPassword).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      vi.mocked(getSessionGeneration).mockResolvedValue(1);
+      endSessions();
+      await turnOn;
+      const res = await change;
+
+      expect(res.status).toBe(401);
+      expect(res.headers.get("set-cookie")).toBeNull();
+      expect(clearPairingTokens).not.toHaveBeenCalled();
+      expect(startRootStep).not.toHaveBeenCalled();
+      expect(bumpSessionGeneration).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(getSessionGeneration).mockResolvedValue(0);
+    }
+  });
+
+  it("keeps a two-factor turn-on waiting until the change has ended the other sessions (TASK-3114)", async () => {
+    const { get } = await import("@/lib/config-store");
+    vi.mocked(get).mockResolvedValue(true);
+    const { bumpSessionGeneration } = await import("@/lib/auth");
+    const { oneSessionChange } = await import("@/lib/two-factor");
+    let changed!: () => void;
+    vi.mocked(startRootStep).mockImplementationOnce(() => new Promise<void>((resolve) => { changed = resolve; }));
+    const change = credentialsPost(jsonRequest({
+      password: "newsecurepassword123",
+      currentPassword: "oldpassword123",
+    }, { Cookie: session.cookie }));
+    await vi.waitFor(() => expect(startRootStep).toHaveBeenCalled());
+    const turnOn = oneSessionChange(async () => vi.mocked(bumpSessionGeneration).mock.calls.length);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    changed();
+
+    expect((await change).status).toBe(200);
+    expect(await turnOn).toBe(1);
+  });
+
   it("still changes it for a request with no session cookie at all where test mode admits one (the e2e-install harness)", async () => {
     const { get } = await import("@/lib/config-store");
     vi.mocked(get).mockResolvedValue(true);

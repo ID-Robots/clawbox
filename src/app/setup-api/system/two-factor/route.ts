@@ -6,10 +6,8 @@ import { padResponseTime, recordFailure, recordSuccess, SHARED_BUCKET_MAX_LOCK_M
 import { cookieClaims, hasOwnerSession } from "@/lib/owner-session";
 import { checkReproveLockout, lockoutBuckets, lockoutResponse, reproveOwnerPassword } from "@/lib/password-reprove";
 import { clearPairingTokens, forgetPairedDevices } from "@/lib/phone-pairing";
-import { processStore } from "@/lib/process-store";
 import { isSameOriginRequest } from "@/lib/same-origin";
-import { createSerialLock } from "@/lib/serial-lock";
-import { attemptSecondFactor, beginSetup, confirmSetup, readTwoFactor, twoFactorOffCommand } from "@/lib/two-factor";
+import { attemptSecondFactor, beginSetup, confirmSetup, oneSessionChange, readTwoFactor, twoFactorOffCommand } from "@/lib/two-factor";
 
 export const dynamic = "force-dynamic";
 
@@ -37,16 +35,6 @@ const NO_STORE = { "Cache-Control": "no-store" };
 
 function json(body: unknown, status = 200): NextResponse {
   return NextResponse.json(body, { status, headers: NO_STORE });
-}
-
-/**
- * One turn-on or turn-off at a time, a turn-on up to its answer: a turn-off
- * from another session waits until the other sessions are ended and the
- * recovery codes are on their way, so the codes are never those of a setup
- * that was already gone.
- */
-function oneChange<T>(task: () => Promise<T>): Promise<T> {
-  return processStore("two-factor-change", () => ({ run: createSerialLock() })).run(task);
 }
 
 /** Same as /login's: Secure only over HTTPS (the tunnel), or the cookie never comes back. */
@@ -139,7 +127,10 @@ export async function POST(request: Request) {
   }
 
   if (verb === "enable") {
-    return oneChange(async () => {
+    // Up to its answer: a turn-off from another session waits until the other
+    // sessions are ended and the recovery codes are on their way, so the codes
+    // are never those of a setup that was already gone.
+    return oneSessionChange(async () => {
       // The caller's own claims, read while they still verify (before the bump
       // below): the re-issued cookie keeps a paired phone's device and the
       // expiry this session already had. Read in this turn: a session that a
@@ -228,7 +219,7 @@ export async function POST(request: Request) {
       await padResponseTime(startedAt);
       return worst > 0 ? lockoutResponse(worst) : json({ error: "Incorrect password", code: "bad_password" }, 401);
     }
-    const { second, retryAfterSeconds } = await oneChange(() => attemptSecondFactor(code, buckets, true));
+    const { second, retryAfterSeconds } = await oneSessionChange(() => attemptSecondFactor(code, buckets, true));
     if (second === "locked") {
       await padResponseTime(startedAt);
       return lockoutResponse(retryAfterSeconds);
