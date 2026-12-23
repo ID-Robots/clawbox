@@ -331,6 +331,14 @@ describe("bringing a tab to the front", () => {
     expect(touched).toEqual(["bringToFront"]);
     expect(main.activated).toEqual([]);
   });
+
+  it("answers failed, not never, for a run's page that does not come forward", async () => {
+    const stuck = { title: async () => "Stuck", url: () => "https://example.net/", isClosed: () => false, bringToFront: () => new Promise<void>(() => {}) };
+    h.runPages = [{ id: "browser-5", runId: "run-9", page: stuck }];
+    const res = await (await routes()).activate(post("/activate", { screen: "main", tab: "run:browser-5" }));
+    expect(res.status).toBe(502);
+    expect((await res.json()).code).toBe("activate_failed");
+  });
 });
 
 describe("a screen's password", () => {

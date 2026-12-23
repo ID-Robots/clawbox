@@ -55,7 +55,7 @@ const SCREEN_ID_SHAPE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const TAB_ID_SHAPE = /^[A-Za-z0-9:_-]{1,80}$/;
 const PROBE_TIMEOUT_MS = 800;
 const CDP_TIMEOUT_MS = 2_500;
-const RUN_TITLE_TIMEOUT_MS = 800;
+const RUN_PAGE_TIMEOUT_MS = 800;
 const MAX_TABS = 60;
 
 /**
@@ -147,19 +147,22 @@ interface RunPage {
 
 /** The pages of the coding runs' own visible browsers, which have no debugging port: Playwright holds them. */
 async function runTabs(): Promise<ScreenTab[]> {
-  const tabs: ScreenTab[] = [];
-  for (const { id, page } of runWindowPages()) {
+  const open = runWindowPages().filter(({ page }) => !(page as unknown as RunPage).isClosed());
+  return Promise.all(open.map(async ({ id, page }) => {
     const p = page as unknown as RunPage;
-    if (p.isClosed()) continue;
     // A page that is busy answering a dialog never answers a title: say the address instead.
-    const title = await Promise.race([
-      p.title().catch(() => ""),
-      new Promise<string>((resolve) => setTimeout(() => resolve(""), RUN_TITLE_TIMEOUT_MS).unref?.()),
-    ]);
+    const title = await within(p.title().catch(() => ""), "");
     const url = cap(p.url(), 2048);
-    tabs.push({ id: `run:${id}`, title: cap(title, 200) || url, url, front: false, run: true });
-  }
-  return tabs;
+    return { id: `run:${id}`, title: cap(title, 200) || url, url, front: false, run: true };
+  }));
+}
+
+/** What the promise says, or `fallback` when it has not said it within RUN_PAGE_TIMEOUT_MS. */
+function within<T>(work: Promise<T>, fallback: T): Promise<T> {
+  return Promise.race([
+    work,
+    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), RUN_PAGE_TIMEOUT_MS).unref?.()),
+  ]);
 }
 
 /** The tabs of the browser on a screen, or null when the id names no screen that is up. */
@@ -189,8 +192,7 @@ export async function activateTab(screenId: string, tabId: string): Promise<Acti
     const page = found?.page as unknown as RunPage | undefined;
     if (!page || page.isClosed()) return "unknown_tab";
     try {
-      await page.bringToFront();
-      return "ok";
+      return (await within(page.bringToFront().then(() => true), false)) ? "ok" : "failed";
     } catch {
       return "failed";
     }
