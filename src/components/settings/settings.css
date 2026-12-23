@@ -7,6 +7,7 @@
 .set-hero { display: flex; align-items: center; gap: 26px; padding: 6px 2px 10px; }
 .set-hero > div { flex: 1; min-width: 0; }
 .set-hero .k-title { font-size: 30px; }
+.set-hero .k-btns { margin-top: 14px; }
 .set-facts { display: grid; grid-template-columns: repeat(3, 1fr); }
 .set-facts > li { min-width: 0; border-inline-end: 1px solid var(--k-line); border-block-end: 1px solid var(--k-line); }
 .set-facts > li:nth-child(3n) { border-inline-end: 0; }
@@ -91,7 +92,7 @@
 .set-order > li + li { border-top: 1px solid var(--k-line); }
 .set-order > li > div:nth-child(2) { flex: 1; min-width: 0; }
 .set-order-at { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--k-key); box-shadow: var(--k-key-edge); font-size: 12.5px; font-weight: 620; }
-.set-order-at[data-on] { background: var(--k-on); box-shadow: var(--k-on-edge); color: var(--k-on-mark); }
+.set-order-at[data-on] { background: var(--k-main); box-shadow: inset 0 0 0 1px var(--k-line); color: var(--k-main-ink); }
 .set-flush .k-pick { padding-inline: 0; } .set-flush .k-pick:hover { background: none !important; }
 .set-inner { padding-top: 16px; border-top: 1px solid var(--k-line); }
 
@@ -112,7 +113,7 @@
 .set-bare { min-width: 0; margin: 0; padding: 0; border: 0; }
 .set-screens { position: relative; overflow: hidden; border-radius: 12px; background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-line), var(--k-well-in); }
 .set-screens > button { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 4px; border: 0; border-radius: 9px; background: var(--k-drawn); box-shadow: var(--k-drawn-edge); color: var(--k-drawn-ink); user-select: none; touch-action: none; overflow: hidden; }
-.set-screens > button[aria-pressed="true"] { background: var(--k-chosen); box-shadow: 0 0 0 2px var(--k-solid), 0 0 0 4px var(--k-ring); }
+.set-screens > button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--k-solid), 0 0 0 4px var(--k-ring); }
 .set-screens b { font-size: 24px; font-weight: 660; line-height: 1.05; }
 .set-screens :is(span, small, em) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-style: normal; line-height: 1.35; }
 .set-screens em { padding: 1px 8px; border-radius: 999px; background: var(--k-drawn-tag); font-weight: 580; }

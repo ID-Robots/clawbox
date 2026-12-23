@@ -141,10 +141,10 @@ export function settingsBox({ state, person, locale, harness, monitors: hasMonit
   };
   const model = (over: Body) => ({ kind: "llm", runtime: "llama.cpp", installed: true, enabled: true, running: "idle", diskBytes: null, memoryBytes: null, control: "none", ...over });
   const localModels = () => ({ unavailable: [], models: [
-    model({ id: "llamacpp", name: "Gemma 4", managedBy: "localAi", diskBytes: 3.2 * GB, detail: "Ready. Sleeps until it is needed." }),
-    model({ id: "kokoro", name: "Kokoro", kind: "tts", runtime: "systemd user service", running: "running", control: "user-unit", diskBytes: 0.9 * GB, memoryBytes: 410 * MB, detail: "Speaks on this box." }),
-    model({ id: "whisper", name: "Whisper", kind: "stt", runtime: "systemd user service", running: "running", control: "user-unit", diskBytes: 1.5 * GB, memoryBytes: 380 * MB, detail: "Understands speech on this box." }),
-    model({ id: "embedding", name: "Memory embeddings", kind: "embedding", managedBy: "clawkeep", diskBytes: 640 * MB, detail: "Finds things in your memory on this box." }),
+    model({ id: "llamacpp", name: "Gemma 4", managedBy: "localAi", diskBytes: 3.2 * GB, detail: "Ready. Sleeps until it is needed.", detailCode: "llamacppReady" }),
+    model({ id: "kokoro", name: "Kokoro", kind: "tts", runtime: "systemd user service", running: "running", control: "user-unit", diskBytes: 0.9 * GB, memoryBytes: 410 * MB, detailCode: "kokoroSpeaking", detail: "Speaks on this box." }),
+    model({ id: "whisper", name: "Whisper", kind: "stt", runtime: "systemd user service", running: "running", control: "user-unit", diskBytes: 1.5 * GB, memoryBytes: 380 * MB, detail: "Understands speech on this box.", detailCode: "whisperReady" }),
+    model({ id: "embedding", name: "Memory embeddings", kind: "embedding", managedBy: "clawkeep", diskBytes: 640 * MB, detail: "Finds things in your memory on this box.", detailCode: "embeddingsLocal" }),
   ] });
   const tts = () => {
     const cloud = voice.choice !== "local";

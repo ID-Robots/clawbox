@@ -785,8 +785,8 @@ export default function LocalAiPanel({ active, edition }: { active: boolean; edi
                       )}
                     </div>
                     <div className="set-part-do">
-                      {/* Beside a switch only what the switch does not say: "On" and asleep read as a contradiction, and the line under the name explains it. */}
-                      {(busy || !toggle || entry.running === "running" || entry.running === "not-installed") && <Status tone={busy ? "busy" : RUN_TONE[entry.running]}>{t(RUN_LABEL_KEY[entry.running])}</Status>}
+                      {/* Beside a switch only what the switch does not say: "On" is said twice, "On" and asleep read as a contradiction, and the line under the name explains it. */}
+                      {(busy || !toggle || entry.running === "not-installed") && <Status tone={busy ? "busy" : RUN_TONE[entry.running]}>{t(RUN_LABEL_KEY[entry.running])}</Status>}
                       {entry.managedBy === "clawkeep" && (
                         <Button small kind="quiet" testId={`local-model-manage-${entry.id}`} onClick={() => { if (onStandaloneAppPage()) window.location.assign("/app/memory-shard"); else dispatchOpenApp("memory-shard"); }}>{t("localModels.menu.manageInMemoryShard")}</Button>
                       )}

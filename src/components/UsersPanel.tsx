@@ -133,7 +133,7 @@ export default function UsersPanel() {
   // What the scope note says follows the owner's Organisation mode switch
   // (OrgModeCard reports it once read and on every change).
   const [orgMode, setOrgMode] = useState(false);
-  const { t } = useT();
+  const { t, locale } = useT();
   const [listing, setListing] = useState<UsersListing | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -254,7 +254,7 @@ export default function UsersPanel() {
 
   const formatDate = (iso: string): string => {
     const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+    return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" });
   };
 
 

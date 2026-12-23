@@ -2,6 +2,7 @@
 
 import { BackgroundTaskInline } from "@/components/BackgroundTaskProgress";
 import MailDraftApprovalPanel from "@/components/MailDraftApprovalPanel";
+import { useT } from "@/lib/i18n";
 import { Button, Buttons, Check, Choices, Field, Fold, Loading, Note, Pad, Row, SecretField, Section, State, Status, Steps, Switch, Verdict } from "@/components/kit";
 import type { PageProps } from "../SettingsPage";
 import { GMAIL_IMAP_HOST, type EmailMode } from "../state/use-email";
@@ -17,8 +18,9 @@ type Mail = PageProps["state"]["email"];
 
 /** What became of a draft, each ending in its own words: "not sent" over a deletion or a duplicate would send the owner looking for a fault where there is none. */
 function Ending({ entry, t }: { entry: Mail["emailHandled"][number]; t: PageProps["state"]["t"] }) {
+  const { locale } = useT();
   switch (entry.kind) {
-    case "sent": return <Status tone="good">{t("settings.emailHandledSent", { time: new Date(entry.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) })}</Status>;
+    case "sent": return <Status tone="good">{t("settings.emailHandledSent", { time: new Date(entry.at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) })}</Status>;
     case "rejected": return <Status>{t("settings.emailHandledDeleted")}</Status>;
     case "duplicate": return <Status>{t("settings.emailHandledDuplicate")}</Status>;
     // Never "Not sent": the box handed the message over and never heard back, and a confident "not sent" is how a person sends it twice.

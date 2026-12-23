@@ -115,6 +115,7 @@ html[data-desk-theme="light"] .k {
 .k-row-label { display: block; font-weight: 530; color: var(--k-ink); overflow-wrap: anywhere; }
 .k-row-help { display: block; margin-top: 1px; font-size: 12.5px; line-height: 1.45; color: var(--k-ink-3); overflow-wrap: anywhere; text-wrap: pretty; }
 .k-row-value { min-width: 0; color: var(--k-ink-2); text-align: end; overflow-wrap: anywhere; }
+.k-row > svg { flex: none; }
 .k-row-side { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex: 0 1 auto; min-width: 0; max-width: 62%; flex-wrap: wrap; }
 .k-row > .k-i { color: var(--k-ink-3); font-size: 21px; }
 .k-row[data-press] { cursor: pointer; transition: background 110ms; }
@@ -129,6 +130,14 @@ html[data-desk-theme="light"] .k {
 @container k-main (max-width: 470px) {
   .k-row[data-stack], .k-row[data-wrap] { flex-wrap: wrap; }
   .k-row[data-wrap] .k-row-side { max-width: none; flex: 1 1 100%; justify-content: flex-start; }
+  /* A row that leads on says its state under its name: beside it a word would break in two. */
+  .k-row[data-press]:has(> .k-row-side) { position: relative; flex-wrap: wrap; row-gap: 4px; padding-inline-end: 46px; }
+  .k-row[data-press] > .k-row-text { flex-basis: 100px; }
+  .k-row[data-press] > .k-row-side { flex: 1 1 100%; max-width: none; justify-content: flex-start; }
+  .k-row[data-press] > .k-i:first-child ~ .k-row-side { padding-inline-start: 39px; }
+  .k-row[data-press] > svg:first-child ~ .k-row-side { padding-inline-start: 44px; }
+  .k-row[data-press] > .k-row-side ~ .k-go { position: absolute; inset-inline-end: 16px; top: calc(50% - 11px); }
+  .k-row-side:has(> [data-only] + [data-only]) { flex: none; }
 }
 
 /* ── Buttons: main (one a page), key, quiet, danger ── */
@@ -148,6 +157,8 @@ html[data-desk-theme="light"] .k {
 .k-btn[data-only] .k-i { margin: 0; }
 .k-btn:disabled { cursor: not-allowed; color: var(--k-ink-3); background: var(--k-key); box-shadow: inset 0 0 0 1px var(--k-line); filter: none; }
 .k-btn[data-kind="quiet"]:disabled { background: none; box-shadow: none; }
+/* Narrow, buttons wrap: a quiet one then stands with its word on the edge the others keep. */
+@container k-main (max-width: 470px) { .k-btns > .k-btn[data-kind="quiet"]:not([data-only]), .k-row[data-wrap] .k-row-side > .k-btn[data-kind="quiet"]:first-child:not([data-only]) { margin-inline-start: -10px; } }
 .k-btns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 /* ── Switch ── */
@@ -203,7 +214,8 @@ html[data-desk-theme="light"] .k {
 .k-pick input:checked::after { scale: 1; }
 
 /* ── Status, notes, progress ── */
-.k-status { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--k-ink-2); font-size: 13px; font-weight: 520; text-align: start; overflow-wrap: anywhere; }
+.k-status { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--k-ink-2); font-size: 13px; font-weight: 520; text-align: start; overflow-wrap: break-word; }
+.k-status > span { min-width: 0; }
 .k-status::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--k-dot, var(--k-ink-3)); box-shadow: 0 0 8px var(--k-dot-glow, transparent), var(--k-dot-shine); translate: 0 -0.5px; }
 .k-status[data-tone="good"] { color: var(--k-good); --k-dot: var(--k-good-deep); --k-dot-glow: var(--k-good-deep); }
 .k-status[data-tone="warn"] { color: var(--k-warn); --k-dot: var(--k-warn-deep); --k-dot-glow: var(--k-warn-deep); }

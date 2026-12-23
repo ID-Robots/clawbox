@@ -44,8 +44,8 @@ export default function Whatsapp(props: PageProps) {
       {waStatus?.supported && (
         <>
           <Section title={t("settings.whatsappPairTitle")} testId="whatsapp-pairing">
-            <Row wrap label={paired ? t("settings.whatsappPairedTitle") : t(waStatus.state === "enabled_not_paired" ? "settings.whatsappEnabledNotPaired" : "settings.notConfigured")}
-              help={paired ? (wa.waPairedNumber ? t("settings.whatsappPairedAs", { number: wa.waPairedNumber }) : t(waStatus.receiving ? "settings.whatsappActiveHint" : "settings.whatsappGatewayStopped")) : t(waStatus.state === "not_configured" ? "settings.whatsappNotConfiguredHint" : "settings.whatsappGatewayStopped")}>
+            <Row wrap label={paired ? t("settings.whatsappPairedTitle") : t(waStatus.state === "not_configured" ? "settings.whatsappNotConfiguredHint" : "settings.whatsappGatewayStopped")}
+              help={paired ? (wa.waPairedNumber ? t("settings.whatsappPairedAs", { number: wa.waPairedNumber }) : t(waStatus.receiving ? "settings.whatsappActiveHint" : "settings.whatsappGatewayStopped")) : undefined}>
               <Status tone={waStatus.receiving ? "good" : waStatus.state === "not_configured" ? undefined : "warn"}>{t(waStatus.receiving ? "settings.whatsappActive" : waStatus.state === "paired" ? "settings.whatsappPairedIdle" : waStatus.state === "enabled_not_paired" ? "settings.whatsappEnabledNotPaired" : "settings.notConfigured")}</Status>
             </Row>
             {waStatus.bridgeReady === false && <Pad><Note tone="warn" live={false}>{t("settings.whatsappBridgeMissing")}</Note></Pad>}
