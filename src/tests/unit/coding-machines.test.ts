@@ -78,6 +78,7 @@ const ec2 = vi.hoisted(() => ({
   ec2Test: vi.fn(),
   ec2Forget: vi.fn(),
   ec2ForgetKept: vi.fn(),
+  ec2LeftHeld: vi.fn<(machineId: string) => boolean>(() => false),
   ec2TestMessage: vi.fn(() => "ec2 test message"),
   runOnMachine: vi.fn<(machineId: string) => Promise<boolean>>(async () => false),
 }));
@@ -570,6 +571,9 @@ describe("EC2 machines (the AWS side is src/lib/coding-machines-ec2.ts)", () => 
     expect(await lib.releaseMachine(view.id, "run-a")).toBe(true);
     expect(ec2.ec2Release).toHaveBeenCalledWith(expect.objectContaining({ id: view.id }), "run-a");
     expect(lib.isMachineFree(view.id)).toBe(true);
+    // Held by a server that died: not free, so a placement takes another machine.
+    ec2.ec2LeftHeld.mockReturnValueOnce(true);
+    expect(lib.isMachineFree(view.id)).toBe(false);
   });
 
   it("releases an EC2 machine to its driver even when the machines file cannot be read then", async () => {

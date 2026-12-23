@@ -35,7 +35,7 @@ import { DATA_DIR } from "@/lib/config-store";
 import { processStore } from "@/lib/process-store";
 import { deleteDeviceSecret, listDeviceSecretNames, readDeviceSecret, setDeviceSecret } from "@/lib/project-secrets";
 import { SecretStoreError } from "@/lib/project-secrets-shape";
-import { ec2Acquire, ec2Forget, ec2ForgetKept, ec2Release, ec2Test, ec2TestMessage, runOnMachine } from "@/lib/coding-machines-ec2";
+import { ec2Acquire, ec2Forget, ec2ForgetKept, ec2LeftHeld, ec2Release, ec2Test, ec2TestMessage, runOnMachine } from "@/lib/coding-machines-ec2";
 import {
   AWS_ACCESS_KEY_ID_RE,
   AWS_SECRET_ACCESS_KEY_RE,
@@ -1136,5 +1136,5 @@ export async function releaseMachine(id: string, holder: string): Promise<boolea
 /** No one holds the machine (it may still be untested or unhealthy). */
 export function isMachineFree(id: string): boolean {
   const clean = machineIdFrom(id);
-  return clean !== null && !state.holders.has(clean) && !state.removing.has(clean);
+  return clean !== null && !state.holders.has(clean) && !state.removing.has(clean) && !ec2LeftHeld(clean);
 }

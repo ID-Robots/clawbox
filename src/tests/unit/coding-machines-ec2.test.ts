@@ -520,6 +520,7 @@ describe("a launch", () => {
     await budget.setCloudBudgetConfig({ prices: { instanceHourEur: { "m7i.xlarge": 0.22 }, ebsGbMonthEur: 0.09 } });
     expect((await ec2.ec2Acquire(MACHINE, "run-a")).ok).toBe(true);
     expect(ops("RunInstances").map((c) => c.input.InstanceType)).toEqual(["m7i.xlarge"]);
+    await ec2.ec2Release(MACHINE, "run-a");
 
     aws.state.instances = [];
     aws.state.calls = [];
@@ -644,6 +645,33 @@ describe("warm instances, idle stop and lifetime", () => {
     expect(JSON.parse(fs.readFileSync(file, "utf8")).holds).toEqual([]);
     await restart();
     expect(ec2.ec2Holds(MACHINE.id, holder)).toBe(false);
+  });
+
+  it("hands no other holder an instance a dead server left held: its work may be only there, until its holder lets go or its lifetime ends it", async () => {
+    const holder = "coding-team:team-abcdefgh-t1-1";
+    const first = await ec2.ec2Acquire(MACHINE, holder);
+    const id = aws.state.instances[0].InstanceId;
+    // Its run ended while the server was away: no run is on the machine, and its workspace is not closed yet.
+    await restart();
+    aws.state.calls = [];
+    expect(ec2.ec2LeftHeld(MACHINE.id)).toBe(true);
+    expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "busy" });
+    // Near its lifetime's end too: not terminated to make room for another holder.
+    aws.state.instances[0].Tags.find((t) => t.Key === "clawbox-launched-at")!.Value = new Date(Date.now() - 7.5 * HOUR).toISOString();
+    expect(await ec2.ec2Acquire(MACHINE, "run-b")).toEqual({ ok: false, reason: "busy" });
+    expect(stateOf(id)).toBe("running");
+    expect(ops("RunInstances")).toEqual([]);
+    // The close reaches its instance; let go, the machine is free for the next one.
+    expect(await ec2.ec2Acquire(MACHINE, holder)).toEqual(first);
+    await ec2.ec2Release(MACHINE, holder);
+    expect(ec2.ec2LeftHeld(MACHINE.id)).toBe(false);
+    expect((await ec2.ec2Acquire(MACHINE, "run-b")).ok).toBe(true);
+    // Never closed: the hold ends with its instance's lifetime, in the acquire's own sweep.
+    await restart();
+    const last = aws.state.instances.at(-1)!;
+    last.Tags.find((t) => t.Key === "clawbox-launched-at")!.Value = new Date(Date.now() - 9 * HOUR).toISOString();
+    expect((await ec2.ec2Acquire(MACHINE, "run-c")).ok).toBe(true);
+    expect(stateOf(last.InstanceId)).toBe("terminated");
   });
 
   it("starts the same stopped instance again for a holder a dead server left it, and launches nothing when that instance is gone", async () => {

@@ -300,6 +300,12 @@ export async function runOnMachine(machineId: string): Promise<boolean> {
   }
 }
 
+/** Whether a server that died left the machine held: that holder's work may be only on its instance (one marked kept is protected by that). Ends with its release, or its instance. */
+export function ec2LeftHeld(machineId: string): boolean {
+  const left = leftHold(machineId);
+  return left !== undefined && !isKept(left.instanceId);
+}
+
 /** Whether an instance is held or kept for this holder (by this server or one that died): a later acquire hands it that one, never another. */
 export function ec2Holds(machineId: string, holder: string): boolean {
   return holds().get(machineId)?.holder === holder || keptWork().get(holder)?.machineId === machineId;
@@ -1165,6 +1171,8 @@ async function acquireNow(machine: Ec2Machine, holder: string): Promise<{ ok: tr
   const s = opened.session;
   try {
     const instances = await reconcile(s, machine, now, null);
+    // Asked after the sweep, which forgets a hold whose instance has ended.
+    if (!own && ec2LeftHeld(machine.id)) return refuse("busy");
     const entries = (await readLedgerOrNull()) ?? [];
     // The instance that keeps this holder's work not brought back (ec2KeepWork): the only one it is handed, whatever its life left.
     // Likewise the one a server that died left this holder holding: a new instance would not have its run's work.
