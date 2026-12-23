@@ -76,9 +76,14 @@
 .k-art { --coral-bright: var(--k-ring); --text-muted: var(--k-ink-3); --text-secondary: var(--k-ink-2); --text-primary: var(--k-ink); --border-subtle: var(--k-edge); --fill-1: var(--k-over); --fill-2: var(--k-over); --bg-deep: var(--k-solid); --bg-elevated: var(--k-solid); --bg-surface: var(--k-solid); }
 /* Text written in markdown is drawn by the chat's own renderer, in the kit's colours here. */
 .k-art { --chat-ink: var(--k-ink); --chat-ink-2: var(--k-ink-2); --chat-ink-3: var(--k-ink-3); --chat-line: var(--k-line); --chat-line-2: var(--k-edge); --chat-fill-2: var(--k-over); --chat-well: var(--k-well); --chat-accent-ink: var(--k-blue); --chat-accent-edge: color-mix(in srgb, var(--k-blue) 40%, transparent); --f-mono: ui-monospace, "SFMono-Regular", "DejaVu Sans Mono", monospace; }
+/* The code editor's colours are made for a dark ground; on a light one they are turned over, hue kept. */
+.k .cb-code { --cb-code-ground: var(--k-solid); --text-primary: var(--k-ink); --text-secondary: var(--k-ink); --text-muted: var(--k-ink-3); }
+html[data-desk-theme="light"] .k .cb-code-pre { color: var(--k-on-mark); filter: invert(1) hue-rotate(180deg) brightness(0.8); }
+.k .cb-code-gutter-line { opacity: 1; }
+.k .cb-code-input:focus-visible { outline: none; }
 .k-art svg { display: block; max-width: 100%; }
 .k-stack > * + * { margin-top: 24px; }
 .k-plain { color: var(--k-ink); font-size: 14px; }
 /* kit.css asks for this space and its own reset of <p> takes it away again. */
-.k-scrim .k-dialog > p, .k-scrim .k-dialog > * + :is(p, ul, div, label):not(.k-dialog-foot) { margin-top: 12px; }
+.k-dialog.k-dialog.k-dialog > p, .k-scrim .k-dialog > * + :is(p, ul, div, label):not(.k-dialog-foot) { margin-top: 12px; }
 .k-note > div > * + p { margin-top: 4px; }
