@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Icon } from "./parts";
 
 export interface NavItem { id: string; label: string; icon: string; /** How it is there now, one or two words; drawn on the phone's list, said everywhere. */ note?: string | null; tone?: "warn" | "bad" }
@@ -9,7 +9,7 @@ export interface NavGroup { id: string; label?: string; items: readonly NavItem[
 /** Is there room for the list beside the page? By the window's own width, so a narrow window on a big screen gets the phone's layout too. */
 export function useNarrow(box: RefObject<HTMLElement | null>, under = 620): boolean {
   const [narrow, setNarrow] = useState(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const look = () => { const own = box.current?.clientWidth ?? 0; setNarrow(window.innerWidth < 640 || (own > 0 && own < under)); };
     look();
     window.addEventListener("resize", look);
