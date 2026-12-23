@@ -55,7 +55,7 @@ import path from "@/lib/runtime-path";
 import { get, set } from "@/lib/config-store";
 import { roleAgentId, isRoleAgentId, safeRoleId, type AgentRole, type AgentRoleNeeds } from "@/lib/agent-roles";
 import { findAgentRole, roleSoulMarkdown } from "@/lib/agent-roles-server";
-import { fileHash, keepRoleFiles } from "@/lib/agent-role-files";
+import { fileHash, keepRoleFiles, setAsideChanged } from "@/lib/agent-role-files";
 import { resolveDefaultAgentId, rosterWorkspace } from "@/lib/openclaw-default-agent";
 import { isStaffAgentId, STAFF_MCP_ENTRY_PREFIX } from "@/lib/org-staff-policy";
 
@@ -251,7 +251,8 @@ async function writeFile0600(file: string, content: string): Promise<void> {
 /**
  * Seed a role's workspace: USER.md from the owner's (once: the role's own
  * afterwards), IDENTITY.md and SOUL.md from the role (rewritten on every
- * install, so a new version of the role lands). 0700.
+ * install, so a new version of the role lands; a changed one is set aside
+ * first, `setAsideChanged`). 0700.
  */
 export async function seedRoleWorkspace(dir: string, role: AgentRole, needs: AgentRoleNeeds, ownerWorkspace: string): Promise<void> {
   await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
@@ -428,6 +429,8 @@ export async function installRoleOnOpenclaw(role: AgentRole, needs: AgentRoleNee
     if (writes.length > 0) await runOpenclawConfigSetBatch(writes.map((w) => [w.path, JSON.stringify(w.value), "--json"]));
   };
   const before = await workspaceNames(workspace);
+  const { files: seeded } = await readSeedRecord(OPENCLAW_HOME, role.id);
+  for (const name of ["IDENTITY.md", "SOUL.md"]) await setAsideChanged(path.join(workspace, name), seeded[name]);
   await seedRoleWorkspace(workspace, role, needs, ownerWorkspace);
   await recordSeeded(OPENCLAW_HOME, role.id, before);
   const plan = planRoleInstall(config, input);

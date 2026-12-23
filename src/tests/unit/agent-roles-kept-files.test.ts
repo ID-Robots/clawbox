@@ -168,6 +168,22 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ home, install, uni
     expect(filesIn(path.join(kept(), NAME()))).toEqual(template === "USER.md" ? ["USER.md", "ledger.csv"] : ["ledger.csv"]);
   });
 
+  it("an Update leaves the text the owner changed beside the new one, once, and the uninstall keeps it", async () => {
+    await install();
+    const soul = fs.readFileSync(path.join(home(), "SOUL.md"), "utf-8");
+    for (const rule of ["First rule.\n", "Second rule.\n"]) {
+      fs.appendFileSync(path.join(home(), "SOUL.md"), rule);
+      await install();
+      await install();
+      expect(fs.readFileSync(path.join(home(), "SOUL.md"), "utf-8")).toBe(soul);
+    }
+    expect(filesIn(home()).filter((f) => f.includes("before update"))).toEqual(["SOUL (before update 2).md", "SOUL (before update).md"]);
+    await uninstall();
+    expect(filesIn(path.join(kept(), NAME()))).toEqual(["SOUL (before update 2).md", "SOUL (before update).md"]);
+    expect(fs.readFileSync(path.join(kept(), NAME(), "SOUL (before update).md"), "utf-8")).toBe(`${soul}First rule.\n`);
+    expect(fs.readFileSync(path.join(kept(), NAME(), "SOUL (before update 2).md"), "utf-8")).toBe(`${soul}Second rule.\n`);
+  });
+
   it("never follows a link: what it points at is neither kept nor touched", async () => {
     await madeFiles();
     const outside = path.join(root, "outside");

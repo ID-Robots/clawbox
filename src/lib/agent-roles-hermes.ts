@@ -344,6 +344,8 @@ export async function installRoleOnHermes(
   if (afterRemoval) await letGoOfProfile(paths.profile, await dashboardHoldsProfile(paths.home).catch(() => false));
   await fsp.mkdir(paths.home, { recursive: true, mode: 0o700 });
   await fsp.chmod(paths.home, 0o700).catch(() => undefined);
+  const { setAsideChanged } = await import("@/lib/agent-role-files");
+  await setAsideChanged(path.join(paths.home, "SOUL.md"), (await readMarker(paths.home))?.files?.["SOUL.md"]);
   // The marker first: an install cut short is still one the uninstall can take back.
   const soul = roleHermesSoul(role, needs);
   await writeMarker(paths.home, {

@@ -49,6 +49,28 @@ export async function fileHash(file: string): Promise<string> {
   }
 }
 
+/**
+ * Before an install writes `file` anew: a text that is not what the last one
+ * wrote (`installed`) is the owner's or the role's by now, and stays beside it.
+ */
+export async function setAsideChanged(file: string, installed: string | undefined): Promise<void> {
+  const now = await fileHash(file).catch((err: unknown) => {
+    if (codeOf(err) === "ENOENT" || codeOf(err) === "ELOOP") return null;
+    throw err;
+  });
+  if (now === null || now === installed) return;
+  const { dir, name, ext } = path.parse(file);
+  for (let n = 1; ; n += 1) {
+    const to = path.join(dir, `${name} (before update${n === 1 ? "" : ` ${n}`})${ext}`);
+    try {
+      return await fsp.copyFile(file, to, constants.COPYFILE_EXCL);
+    } catch (err) {
+      if (codeOf(err) !== "EEXIST") throw err;
+      if (await sameFile(file, to)) return;
+    }
+  }
+}
+
 export interface RoleFiles {
   id: string;
   /** The role's display name: the folder is named after it. */
