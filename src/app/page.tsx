@@ -4519,7 +4519,7 @@ function ChromeDesktopInner() {
                 <div className="pointer-events-auto flex items-center gap-2 px-4 pb-3">
                   <button
                     onClick={openUpdateSettings}
-                    className="flex-1 px-3 py-1.5 rounded-md bg-orange-500 hover:bg-orange-600 text-white text-xs font-semibold transition-colors cursor-pointer border-none"
+                    className="flex-1 px-3 py-1.5 rounded-md bg-orange-500 hover:bg-orange-400 text-[#1f1000] text-xs font-semibold transition-colors cursor-pointer border-none"
                   >
                     {t("updateNotification.viewUpdate")}
                   </button>
