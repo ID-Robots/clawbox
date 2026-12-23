@@ -710,7 +710,7 @@ it("Hermes: keeps the role's memory, its jobs' output, its pictures and its own 
   };
   const theirs = [
     // Its folder is where the role works, so names like Hermes' own are the role's unless they are exactly that.
-    "google_ads.csv", "gateway-notes.md", "expenses.log", "backups/books.csv", "tools/convert.py",
+    "google_ads.csv", "gateway-notes.md", "gateway-routes.json", "gateway-costs.json", "price_cache.json", "telegram_flood_cooldown_notes.json", "expenses.log", "backups/books.csv", "tools/convert.py",
     "desktop/plan.md", "yarn.lock", "work/Cargo.lock", "work/package-lock.json",
     "memories/MEMORY.md", "memories/USER.md", "cron/output/job1/2026-12-23.md", "cache/images/chart.png", "skills/my-skill/SKILL.md", "skills/office/edited/SKILL.md", "workspace/plan.md", "home/draft.txt",
     // Hidden, and not one Hermes writes: a project the role works on.

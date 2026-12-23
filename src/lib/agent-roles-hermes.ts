@@ -233,9 +233,9 @@ const HERMES_STATE_RES = [
   /^((state|shared-state|hermes_state|response_store|runs_idempotency|kanban|projects|verification_evidence)\.db|auth\.json|config\.yaml)([-.](journal|wal|shm|corrupt|malformed|notadb|zeroed|replaced|retired|pre-update-emergency|quarantine|fts_rebuild|repair|good|bak|backup)([-._].*)?)?$/,
   // skills/productivity/google-workspace (`_secure_storage.py` names the temporary file), plugins/platforms/google_chat/oauth.py.
   /^google_(token|client_secret|oauth|oauth_pending|chat_user_(token|client_secret|oauth_pending))(\.json|\.tmp\.\d+\.[0-9a-f]{8})$/,
-  /^gateway[._-].*\.(json|pid|log|sock|lock)$/,
-  /^telegram_flood_cooldown_.*\.json$/,
-  /_cache(\.enc)?(\.(json|yaml))?$/,
+  /^gateway(\.(json|pid|lock|sock)|-starts\.log|_(state|voice_mode|migration)\.json|-connections?(-tokens)?\.json(\..+)?)$/,
+  /^telegram_flood_cooldown_\d+\.json$/,
+  /^((bws|op)_cache(\.enc)?|(models_dev|provider_models|ollama_cloud_models|sticker|mcp_schema)_cache)\.json$|^context_length_cache\.yaml$/,
 ];
 /**
  * What it leaves beside any file of its own, at every depth: a process's id or
