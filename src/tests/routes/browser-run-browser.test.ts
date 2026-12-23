@@ -260,6 +260,35 @@ describe("a run's own browser", () => {
     expect(mocks.launchPersistentContext).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["opening its page", "setting its page up"])("says the run is not active when it settled while %s", async (step) => {
+    await call({ action: "launch", codingRunId: RUN });
+    const [ctx] = mocks.launched;
+    let fail!: () => void;
+    const pending = () => new Promise<never>((_resolve, reject) => { fail = () => reject(new Error("browser has been closed")); });
+    if (step === "opening its page") ctx.newPage.mockImplementationOnce(pending);
+    else {
+      const page = mocks.makePage();
+      page.route.mockImplementationOnce(pending);
+      ctx.newPage.mockResolvedValueOnce(page);
+    }
+    const launching = call({ action: "launch", codingRunId: RUN });
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    mocks.getRun.mockImplementation((id: string) => ({ id, status: "completed", directory: os.tmpdir() }));
+    await sessions.closeSessionsForRun(RUN);
+    fail();
+    expect(await launching).toEqual({ status: 400, body: { error: "Coding run is not active" } });
+  });
+
+  it("lets no caller that names no run drive or close a page in a run's own browser", async () => {
+    const { body } = await call({ action: "launch", codingRunId: RUN });
+    const [ctx] = mocks.launched;
+    for (const action of ["screenshot", "close"]) {
+      expect((await call({ action, sessionId: body.sessionId })).status).toBe(403);
+    }
+    expect(ctx.close).not.toHaveBeenCalled();
+    expect((await call({ action: "screenshot", sessionId: body.sessionId, codingRunId: RUN })).status).toBe(200);
+  });
+
   it("starts a new browser after its window was closed by hand", async () => {
     await call({ action: "launch", codingRunId: RUN });
     const [ctx] = mocks.launched;

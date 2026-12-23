@@ -740,7 +740,7 @@ export async function POST(req: Request) {
       // its one page keeps it from collecting blank tabs.
       const ownPage = Boolean(runId) || kind === "desktop";
       // A run's browser that cannot open a page (it has died) is dropped, so the next launch starts afresh.
-      const page = runBrowser ? await runBrowser.newPage().catch(async (err) => { await closeRunBrowserIfIdle(requestedRunId!); throw err; }) : ownPage ? await context.newPage() : (context.pages().at(-1) ?? await context.newPage());
+      const page = runBrowser ? await runBrowser.newPage().catch(async (err) => { await closeRunBrowserIfIdle(requestedRunId!); throw liveBrowserRun(requestedRunId!) ? err : new RunEndedError(); }) : ownPage ? await context.newPage() : (context.pages().at(-1) ?? await context.newPage());
       try {
         await installNavGuard(page as unknown as GuardablePage, runId);
         installDownloadCapture(page as unknown as DownloadablePage, runId);
@@ -772,6 +772,8 @@ export async function POST(req: Request) {
         // Never registered, so nothing would close it: not the page, nor a browser it was the last in.
         if (ownPage) await page.close().catch(() => {});
         if (runBrowser) await closeRunBrowserIfIdle(requestedRunId!);
+        // The run settling closes its browser under this launch: that is no server fault.
+        if (requestedRunId && !liveBrowserRun(requestedRunId)) throw new RunEndedError();
         throw err;
       }
 
@@ -802,8 +804,9 @@ export async function POST(req: Request) {
 
     // Against the id the session was LAUNCHED with, not the run it was tagged
     // with: a page the assistant or the owner opened while this run was live
-    // is not the run's to drive or capture.
-    if (requestedRunId !== undefined && session.codingRunId !== requestedRunId) {
+    // is not the run's to drive or capture. A page in a run's own browser is
+    // only that run's: a request that names no run may not use it either.
+    if ((requestedRunId !== undefined || session.inRunBrowser) && session.codingRunId !== requestedRunId) {
       return NextResponse.json({ error: "Browser session belongs to another run" }, { status: 403 });
     }
     touchSession(sessionId as string);
