@@ -201,12 +201,17 @@ export class RoleProfileConflictError extends Error {
 /**
  * Install (or re-install) a role's profile. `skills` are the role's Hermes
  * skills the box has (presentRoleSkills). Throws when it could not.
+ * `afterRemoval`: the role is recorded as being removed (or a refresh of it was
+ * cut short), so the dashboard may still hold files that are gone and would
+ * refuse the new ones: it is let go of first, as the removal would have done —
+ * `RoleNotLiveError` while that restart is not confirmed.
  */
 export async function installRoleOnHermes(
   role: AgentRole,
   needs: AgentRoleNeeds,
   skills: readonly string[],
   root: string = hermesHome(),
+  afterRemoval = false,
 ): Promise<RoleHermesProfile> {
   const paths = roleHermesProfilePaths(role.id, root);
   if (!paths) throw new Error(`Not an agent role id: ${JSON.stringify(role.id)}`);
@@ -217,6 +222,7 @@ export async function installRoleOnHermes(
     const unclaimed = names?.every((name) => name.startsWith(`${ROLE_MARKER_FILE}.tmp-`)) ?? false;
     if (!unclaimed && marker?.roleId !== role.id) throw new RoleProfileConflictError(paths.profile);
   }
+  if (afterRemoval) await letGoOfProfile(paths.profile, await dashboardHoldsProfile(paths.home).catch(() => false));
   await fsp.mkdir(paths.home, { recursive: true, mode: 0o700 });
   await fsp.chmod(paths.home, 0o700).catch(() => undefined);
   // The marker first: an install cut short is still one the uninstall can take back.

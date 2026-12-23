@@ -22,7 +22,8 @@ import {
  * The owner's own browser only. Failures `{ ok: false, code, error, retryable }`;
  * on Hermes, while a turn of the role's chat runs, 409 `role_busy`; on OpenClaw,
  * when the gateway restart that applies the saved role is refused or does not
- * come back, 503 `not_live` (saved, not live: asking again restarts again).
+ * come back, 503 `not_live` (saved, not live: asking again restarts again); the
+ * same on Hermes, over a role whose removal is still waiting for the dashboard's restart.
  */
 export async function POST(req: Request) {
   const refused = await roleOwnerRefusal(req, true);
@@ -70,7 +71,7 @@ export async function POST(req: Request) {
           // them (an uninstall's removal begins the same way): a new install.
           if (!record.removing) installedAt = record.installedAt;
         }
-        await installRoleOnHermes(role, needs, skills);
+        await installRoleOnHermes(role, needs, skills, undefined, record?.removing);
       }
       const agentId = roleAgentId(role.id);
       await recordRoleInstalled(role.id, { runtime, agentId, version: role.version, installedAt });
@@ -82,7 +83,8 @@ export async function POST(req: Request) {
         return roleFailure(503, "runtime_unavailable", "The assistant is not installed on this ClawBox yet.", true);
       }
       if (name === "RoleNotLiveError") {
-        // Saved in the roster, but the restart that applies it did not come back: not installed yet.
+        // The restart did not come back. OpenClaw: saved in the roster, not installed yet.
+        // Hermes: the removal before it is not finished, and the record still says `removing`.
         return roleFailure(503, "not_live", "The role is saved, but the assistant did not confirm the restart that makes it available yet. Try again in a minute: the assistant is restarted again.", true);
       }
       if (name === "RoleProfileConflictError") {

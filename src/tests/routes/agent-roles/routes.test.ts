@@ -30,6 +30,11 @@ const installHermes = vi.hoisted(() => vi.fn());
 const uninstallHermes = vi.hoisted(() => vi.fn());
 /** The marker check: whether the role's profile is proven ClawBox's. */
 const markedHermes = vi.hoisted(() => vi.fn());
+/** The running Hermes dashboard and its shared restart, for the tests on the real Hermes installer. */
+const dashboardMainPid = vi.hoisted(() => vi.fn());
+const bounceDashboard = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/hermes-dashboard-control", () => ({ hermesDashboardMainPid: dashboardMainPid }));
+vi.mock("@/lib/hermes-bounce-claim", () => ({ bounceHermesDashboardShared: bounceDashboard }));
 
 vi.mock("@/lib/config-store", () => ({
   get: async (key: string) => {
@@ -389,6 +394,64 @@ it("an install over a Hermes role whose removal was cut short makes it installed
   expect(await roleInstalledOn("customer-support", "hermes")).toBe(false);
   expect((await install({ id: "customer-support" })).status).toBe(200);
   expect(await roleInstalledOn("customer-support", "hermes")).toBe(true);
+});
+
+// The real Hermes installer on a real profile folder; this process stands in for the
+// dashboard, which keeps the role's state.db open after its files are gone.
+describe.skipIf(!fs.existsSync("/proc/self/fd"))("a Hermes Update and the dashboard that still holds the profile", () => {
+  const record = () => (box.store.agent_roles as Record<string, Record<string, { removing?: true }>>)["customer-support"].hermes;
+  const profile = () => path.join(box.hermesHome, "profiles", "clawbox-role-customer-support");
+  let fd = -1;
+
+  beforeEach(async () => {
+    box.harness = "hermes";
+    const real = await vi.importActual<typeof import("@/lib/agent-roles-hermes")>("@/lib/agent-roles-hermes");
+    installHermes.mockImplementation(real.installRoleOnHermes);
+    uninstallHermes.mockImplementation(real.uninstallRoleFromHermes);
+    markedHermes.mockImplementation(real.installedRoleHermesProfile);
+    dashboardMainPid.mockReset().mockResolvedValue({ read: true, pid: process.pid });
+    bounceDashboard.mockReset().mockResolvedValue("failed");
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    expect((await install({ id: "customer-support" })).status).toBe(200);
+    fs.writeFileSync(path.join(profile(), "state.db"), "");
+    fd = fs.openSync(path.join(profile(), "state.db"), "r");
+  });
+
+  afterEach(() => {
+    if (fd >= 0) fs.closeSync(fd);
+    fd = -1;
+  });
+
+  it("after an uninstall it did not confirm: restarts it before anything is rebuilt, and is 503 not_live, still being removed, until it does", async () => {
+    expect((await uninstall({ id: "customer-support" })).status).toBe(503);
+    expect(bounceDashboard).toHaveBeenCalledTimes(1);
+    expect(record().removing).toBe(true);
+
+    const refused = await install({ id: "customer-support" });
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toMatchObject({ ok: false, code: "not_live", retryable: true });
+    expect(bounceDashboard).toHaveBeenCalledTimes(2);
+    expect(record().removing).toBe(true);
+    expect(await roleInstalledOn("customer-support", "hermes")).toBe(false);
+    expect(fs.readdirSync(profile())).toEqual([".clawbox-role.json"]);
+
+    // The restart works again: the dashboard lets go, and the role is installed.
+    bounceDashboard.mockImplementation(async () => {
+      fs.closeSync(fd);
+      fd = -1;
+      return "restarted";
+    });
+    expect((await install({ id: "customer-support" })).status).toBe(200);
+    expect(bounceDashboard).toHaveBeenCalledTimes(3);
+    expect(record()).not.toHaveProperty("removing");
+    expect(fs.existsSync(path.join(profile(), "SOUL.md"))).toBe(true);
+  });
+
+  it("of a healthy role never restarts it, although it has the role's state.db open", async () => {
+    expect((await install({ id: "customer-support" })).status).toBe(200);
+    expect(bounceDashboard).not.toHaveBeenCalled();
+    expect(record()).not.toHaveProperty("removing");
+  });
 });
 
 describe("the identity of a Hermes install: what a role tab's reset and Stop name", () => {
