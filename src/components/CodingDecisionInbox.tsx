@@ -627,6 +627,9 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
         {nothingWaiting
           ? <p className="text-sm text-[var(--text-muted)]" data-testid="coding-decision-none">{t(approvals ? "codingAgent.approvals.noneOpen" : "codingAgent.decisions.noneOpen")}</p>
           : open.map(openCard)}
+        {readState === "pending" && shown.length === 0 && liveApprovals.length === 0 && (
+          <p className="text-sm text-[var(--text-muted)]" role="status" data-testid="coding-decision-loading">{t("loading")}</p>
+        )}
       </section>
       {closed.length > 0 && (
         <section className="flex flex-col gap-3" data-testid="coding-decision-closed">

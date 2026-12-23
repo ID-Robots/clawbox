@@ -482,6 +482,16 @@ describe("the inbox's approval rows", () => {
     expect(screen.getByTestId("coding-decision-none")).toHaveTextContent(translations.en["codingAgent.approvals.noneOpen"]);
   });
 
+  it("says it is loading while the first read runs, and never over rows it already has", () => {
+    const { rerender } = render(<CodingDecisionInbox decisions={[]} readState="pending" />);
+    expect(screen.getByTestId("coding-decision-loading")).toHaveTextContent(translations.en["loading"]);
+    expect(screen.queryByTestId("coding-decision-none")).toBeNull();
+    rerender(<CodingDecisionInbox decisions={[]} approvals={[MAIL]} readState="pending" />);
+    expect(screen.queryByTestId("coding-decision-loading")).toBeNull();
+    rerender(<CodingDecisionInbox decisions={[]} approvals={[]} readState="ok" />);
+    expect(screen.queryByTestId("coding-decision-loading")).toBeNull();
+  });
+
   it("leaves the Coding Agent's own inbox as it was when it is given no approvals", () => {
     render(<CodingDecisionInbox decisions={[]} />);
     expect(screen.queryByTestId("approval-row")).toBeNull();
