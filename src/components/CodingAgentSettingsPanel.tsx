@@ -16,6 +16,7 @@ import {
 import { codingModelName } from "@/lib/coding-model-names";
 import StatusMessage from "./StatusMessage";
 import DeviceCodeCard from "./DeviceCodeCard";
+import CodingDecisionAnswerersCard from "./CodingDecisionAnswerersCard";
 import CodingAgentRulesCard from "./CodingAgentRulesCard";
 import CodingAgentSecretsCard from "./CodingAgentSecretsCard";
 import CodingAgentJanitorSection from "./CodingAgentJanitorSection";
@@ -1711,6 +1712,10 @@ export default function CodingAgentSettingsPanel() {
           error={errorIn("history")}
         />
       )}
+
+      {/* Who else may answer the decision inbox. The owner's alone, on a box
+          with other users: the card draws nothing otherwise. */}
+      <CodingDecisionAnswerersCard />
 
       {/* What the owner has allowed a run BEYOND the defaults. Its own card and
           its own route: the list is mostly filled from the other end — "Allow

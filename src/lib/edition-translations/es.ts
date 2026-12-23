@@ -2208,6 +2208,7 @@ export const es: Record<string, string> = {
   "users.audit.event.orgMode": "Modo organización",
   "users.audit.event.openclawSharing": "Compartir OpenClaw con todos los usuarios",
   "users.audit.event.userLimits": "Cambió los límites de los demás usuarios",
+  "users.audit.event.decisionAnswerers": "Cambió quién puede responder a las decisiones de Coding Agent",
   "users.audit.event.factoryReset": "Restablecimiento de fábrica",
   "users.audit.event.updateStart": "Inició una actualización",
   "users.audit.event.harnessSwap": "Cambió el entorno del asistente",
@@ -2386,6 +2387,9 @@ export const es: Record<string, string> = {
   "codingAgent.decisions.noticeOpen": "Abrir la bandeja de entrada",
   "codingAgent.decisions.noticeAnswered": "Respondido: {choice}",
   "codingAgent.decisions.noticeAlready": "Ya respondido: {choice}",
+  "codingAgent.decisionAnswerers.title": "Quién más puede responder a las decisiones",
+  "codingAgent.decisionAnswerers.hint": "La persona que actives podrá responder a todas las decisiones abiertas desde su propia sesión, igual que tú. Esto incluye fusionar código.",
+  "codingAgent.decisionAnswerers.failed": "No se pudo guardar quién puede responder a las decisiones.",
 
   // Scheduled-job alerts (en-job-alerts.ts)
   "jobAlerts.title": "Avisos de tareas programadas",

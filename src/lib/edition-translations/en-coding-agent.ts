@@ -1456,4 +1456,7 @@ export const codingAgentEn: Record<string, string> = {
   "codingAgent.decisions.noticeOpen": "Open the inbox",
   "codingAgent.decisions.noticeAnswered": "Answered: {choice}",
   "codingAgent.decisions.noticeAlready": "Already answered: {choice}",
+  "codingAgent.decisionAnswerers.title": "Who else may answer decisions",
+  "codingAgent.decisionAnswerers.hint": "A person you switch on can answer every open decision from their own login, as you can. This includes merging code.",
+  "codingAgent.decisionAnswerers.failed": "The people who may answer decisions could not be saved.",
 };

@@ -186,6 +186,38 @@ describe("clawbox-users", () => {
     });
   });
 
+  describe("who may answer Coding Agent decisions (TASK-3892)", () => {
+    it("nobody by default; a pick is that user's alone, and survives a password reset", async () => {
+      await lib.createUser("alice", "correct horse");
+      await lib.createUser("bob", "correct horse");
+      expect(await lib.mayAnswerDecisions("alice")).toBe(false);
+      await lib.setMayAnswerDecisions("alice", true);
+      await lib.rotateUserSessionVersion("alice");
+      expect(await lib.mayAnswerDecisions("alice")).toBe(true);
+      expect(await lib.mayAnswerDecisions("bob")).toBe(false);
+      await lib.setMayAnswerDecisions("alice", false);
+      expect(await lib.mayAnswerDecisions("alice")).toBe(false);
+    });
+
+    it("a removed user leaves the list, and a new user of the same name is not picked", async () => {
+      await lib.createUser("alice", "correct horse");
+      await lib.setMayAnswerDecisions("alice", true);
+      await lib.removeUser("alice", { currentUser: "clawbox" });
+      expect(await lib.mayAnswerDecisions("alice")).toBe(false);
+      await lib.createUser("alice", "correct horse");
+      expect(await lib.mayAnswerDecisions("alice")).toBe(false);
+    });
+
+    it("an unknown name and an unreadable list are nobody, and an unreadable list is never written over", async () => {
+      expect(await lib.setMayAnswerDecisions("alice", true)).toBeNull();
+      store.set("clawbox_users", "garbled");
+      expect(await lib.mayAnswerDecisions("alice")).toBe(false);
+      store.set("__unreadable__", true);
+      await expect(lib.setMayAnswerDecisions("alice", true)).rejects.toThrow("could not be read");
+      expect(store.get("clawbox_users")).toBe("garbled");
+    });
+  });
+
   describe("verifyUserPassword", () => {
     it("asks the root-owned helper with the password on stdin, never argv", async () => {
       vi.mocked(spawn).mockImplementation((() => fakeChild(0)) as never);

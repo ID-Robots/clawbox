@@ -2199,6 +2199,7 @@ export const bg: Record<string, string> = {
   "users.audit.event.orgMode": "Режим за организация",
   "users.audit.event.openclawSharing": "Споделяне на OpenClaw с всички потребители",
   "users.audit.event.userLimits": "Променени ограничения за другите потребители",
+  "users.audit.event.decisionAnswerers": "Променено кой може да отговаря на решенията на Coding Agent",
   "users.audit.event.factoryReset": "Възстановяване на фабричните настройки",
   "users.audit.event.updateStart": "Стартирано обновяване",
   "users.audit.event.harnessSwap": "Сменена среда на асистента",
@@ -2377,6 +2378,9 @@ export const bg: Record<string, string> = {
   "codingAgent.decisions.noticeOpen": "Отвори входящите",
   "codingAgent.decisions.noticeAnswered": "Отговорено: {choice}",
   "codingAgent.decisions.noticeAlready": "Вече отговорено: {choice}",
+  "codingAgent.decisionAnswerers.title": "Кой още може да отговаря на решенията",
+  "codingAgent.decisionAnswerers.hint": "Човек, когото включите, може да отговаря на всяко отворено решение от собствения си вход, както и вие. Това включва и сливане на код.",
+  "codingAgent.decisionAnswerers.failed": "Списъкът с хората, които могат да отговарят на решенията, не можа да бъде запазен.",
 
   // Scheduled-job alerts (en-job-alerts.ts)
   "jobAlerts.title": "Известия за планирани задачи",

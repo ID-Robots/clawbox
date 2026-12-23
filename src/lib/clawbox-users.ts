@@ -257,6 +257,36 @@ export async function rotateUserSessionVersion(username: string): Promise<string
 }
 
 /**
+ * Whether the owner picked this user to answer Coding Agent decisions
+ * (TASK-3892). The pick is a mark on the user's OWN record, so removing the
+ * user removes it, an account made later under the name starts without it, and
+ * a registry that cannot be read picks nobody. Never throws.
+ */
+export async function mayAnswerDecisions(username: string): Promise<boolean> {
+  try {
+    return (await findUser(username))?.answersDecisions === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Pick a user to answer decisions, or take them off. The users now, or null for a name the registry does not hold. */
+export async function setMayAnswerDecisions(username: string, allowed: boolean): Promise<ClawboxUserRecord[] | null> {
+  return withUsersLock(async () => {
+    // Unreadable is not "no users": written over, it would erase them.
+    const { value, known } = await getKnown(USERS_CONFIG_KEY);
+    if (!known) throw new Error("the user registry could not be read");
+    const users = parseUserRegistry(value, getSystemUsername());
+    if (!users.some((u) => u.username === username)) return null;
+    const next = users.map((u): ClawboxUserRecord => (u.username === username
+      ? { username: u.username, createdAt: u.createdAt, sv: u.sv, ...(allowed ? { answersDecisions: true } : {}) }
+      : u));
+    await writeRegistry(next);
+    return next;
+  });
+}
+
+/**
  * Does a Linux account OR group of this name exist? `useradd --user-group`
  * creates a same-named group, so a free login name over a taken group name
  * would fail halfway. `null` when getent itself could not answer — the caller

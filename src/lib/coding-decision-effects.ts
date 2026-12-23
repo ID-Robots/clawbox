@@ -15,7 +15,7 @@
  * A module with entries of its own adds its effect to DECISION_EFFECTS
  * (coding-decision-state.ts) and its case here.
  */
-import type { DecisionEntry } from "@/lib/coding-decision-state";
+import type { DecisionAnswer, DecisionEntry } from "@/lib/coding-decision-state";
 import { holdsResumableSession, type CodingRunStatus as DecisionRunStatus } from "@/lib/coding-agent-status";
 
 export interface DecisionEffectResult {
@@ -29,11 +29,18 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** Who gave an answer, as a run or a team's board is told: the owner, or the picked user by name — never called the owner. */
+export function decisionAnswererName(answer: Pick<DecisionAnswer, "by" | "name"> | null): string {
+  return answer?.by === "user" ? answer.name ?? "another user of this box" : "the owner";
+}
+
 /** What the run is told: the owner's words in the box's frame, or the label they chose. */
 export function decisionMessageForRun(entry: DecisionEntry): string | null {
   const answer = entry.answer;
   if (!answer) return null;
-  const from = answer.by === "assistant" ? "the owner, through the assistant" : "the owner";
+  const from = answer.by === "assistant" ? "the owner, through the assistant"
+    : answer.by === "user" ? `${decisionAnswererName(answer)}, whom the owner lets answer`
+      : "the owner";
   if (answer.choiceId === "reply") {
     return answer.text ? `Answer to your question, from ${from}:\n\n${answer.text}` : null;
   }

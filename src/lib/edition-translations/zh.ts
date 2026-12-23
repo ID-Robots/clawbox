@@ -2221,6 +2221,7 @@ export const zh: Record<string, string> = {
   "users.audit.event.orgMode": "组织模式",
   "users.audit.event.openclawSharing": "与所有用户共享 OpenClaw",
   "users.audit.event.userLimits": "修改了其他用户的限制",
+  "users.audit.event.decisionAnswerers": "更改了谁可以答复 Coding Agent 的决定",
   "users.audit.event.factoryReset": "恢复出厂设置",
   "users.audit.event.updateStart": "开始更新",
   "users.audit.event.harnessSwap": "更换了助手的运行时",
@@ -2399,6 +2400,9 @@ export const zh: Record<string, string> = {
   "codingAgent.decisions.noticeOpen": "打开收件箱",
   "codingAgent.decisions.noticeAnswered": "已答复：{choice}",
   "codingAgent.decisions.noticeAlready": "已有答复：{choice}",
+  "codingAgent.decisionAnswerers.title": "还有谁可以答复决定",
+  "codingAgent.decisionAnswerers.hint": "你开启的用户可以用自己的登录答复所有待处理的决定，与你相同，其中包括合并代码。",
+  "codingAgent.decisionAnswerers.failed": "无法保存可以答复决定的用户。",
 
   // Scheduled-job alerts (en-job-alerts.ts)
   "jobAlerts.title": "计划任务提醒",

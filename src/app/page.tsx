@@ -11,7 +11,7 @@ import { attachWebappAiBridge } from "@/lib/webapp-ai-bridge";
 import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
-import { CodingDecisionNotice, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
+import { CodingDecisionNotice, DECISIONS_ROUTE, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
 import { OPEN_SYSTEM_SETTINGS, toastDetailForNotice } from "@/lib/notify-action";
 import { noteBoxClock } from "@/lib/box-clock";
 import { useAutoHide } from "@/lib/use-auto-hide";
@@ -3442,6 +3442,21 @@ function ChromeDesktopInner() {
     [decisionNotices, noticesHeld],
   );
   useAutoHide(decisionNoticeKeys, dismissDecisionNotice);
+  // Whether this person may answer them: the decisions route's word, asked anew
+  // for each new card; null until it answers (the card then has only Open).
+  const [canAnswerDecisions, setCanAnswerDecisions] = useState<boolean | null>(null);
+  const newestDecision = decisionNotices[0]?.decisionId ?? null;
+  useEffect(() => {
+    if (!newestDecision) return;
+    let live = true;
+    void fetch(`${DECISIONS_ROUTE}?limit=1`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { canAnswer?: unknown } | null) => {
+        if (live && typeof data?.canAnswer === "boolean") setCanAnswerDecisions(data.canAnswer);
+      })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [newestDecision]);
 
 
   // The owner-notice ring: `ui:pending-actions` holds an array of
@@ -4694,7 +4709,8 @@ function ChromeDesktopInner() {
               onAnswered={(id) => { dismissDecisionNotice(id); notifyCodingDecisionChanged(); }}
               onOpen={(id) => { handoffCodingDecision(id); openApp("coding"); dismissDecisionNotice(id); }}
               onDismiss={dismissDecisionNotice}
-              canAnswer={isOwner}
+              canAnswer={canAnswerDecisions}
+              onRefused={() => setCanAnswerDecisions(false)}
             />
           ))}
 

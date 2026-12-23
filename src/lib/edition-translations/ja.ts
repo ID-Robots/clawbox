@@ -2213,6 +2213,7 @@ export const ja: Record<string, string> = {
   "users.audit.event.orgMode": "組織モード",
   "users.audit.event.openclawSharing": "OpenClaw を全ユーザーと共有",
   "users.audit.event.userLimits": "ほかのユーザーの上限を変更",
+  "users.audit.event.decisionAnswerers": "Coding Agent の判断に回答できる人を変更",
   "users.audit.event.factoryReset": "工場出荷時の状態にリセット",
   "users.audit.event.updateStart": "アップデートを開始",
   "users.audit.event.harnessSwap": "アシスタントのランタイムを変更",
@@ -2391,6 +2392,9 @@ export const ja: Record<string, string> = {
   "codingAgent.decisions.noticeOpen": "受信箱を開く",
   "codingAgent.decisions.noticeAnswered": "回答しました: {choice}",
   "codingAgent.decisions.noticeAlready": "回答済み: {choice}",
+  "codingAgent.decisionAnswerers.title": "ほかに判断へ回答できる人",
+  "codingAgent.decisionAnswerers.hint": "オンにした人は、自分のログインから、あなたと同じようにすべての未回答の判断に回答できます。コードのマージも含まれます。",
+  "codingAgent.decisionAnswerers.failed": "判断に回答できる人を保存できませんでした。",
 
   // Scheduled-job alerts (en-job-alerts.ts)
   "jobAlerts.title": "スケジュールジョブのアラート",

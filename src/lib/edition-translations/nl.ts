@@ -2213,6 +2213,7 @@ export const nl: Record<string, string> = {
   "users.audit.event.orgMode": "Organisatiemodus",
   "users.audit.event.openclawSharing": "OpenClaw delen met alle gebruikers",
   "users.audit.event.userLimits": "Limieten voor andere gebruikers gewijzigd",
+  "users.audit.event.decisionAnswerers": "Gewijzigd wie beslissingen van Coding Agent mag beantwoorden",
   "users.audit.event.factoryReset": "Fabrieksinstellingen hersteld",
   "users.audit.event.updateStart": "Update gestart",
   "users.audit.event.harnessSwap": "Omgeving van de assistent gewisseld",
@@ -2391,6 +2392,9 @@ export const nl: Record<string, string> = {
   "codingAgent.decisions.noticeOpen": "Inbox openen",
   "codingAgent.decisions.noticeAnswered": "Beantwoord: {choice}",
   "codingAgent.decisions.noticeAlready": "Al beantwoord: {choice}",
+  "codingAgent.decisionAnswerers.title": "Wie er nog meer beslissingen mag beantwoorden",
+  "codingAgent.decisionAnswerers.hint": "Iemand die je inschakelt, kan elke open beslissing beantwoorden vanuit de eigen aanmelding, net als jij. Dat geldt ook voor het mergen van code.",
+  "codingAgent.decisionAnswerers.failed": "De personen die beslissingen mogen beantwoorden, konden niet worden opgeslagen.",
 
   // Scheduled-job alerts (en-job-alerts.ts)
   "jobAlerts.title": "Meldingen over geplande taken",

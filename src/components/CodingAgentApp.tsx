@@ -2599,6 +2599,7 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
             decisions={decisions}
             readState={decisionsRead}
             canAnswer={canAnswerDecisions}
+            onRefused={() => setCanAnswerDecisions(false)}
             onRetry={() => { void readDecisions(); }}
             focusId={focusDecisionId}
             onAnswered={(entry) => setDecisions((prev) => prev.map((d) => (d.id === entry.id ? entry : d)))}

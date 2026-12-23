@@ -2212,6 +2212,7 @@ export const de: Record<string, string> = {
   "users.audit.event.orgMode": "Organisationsmodus",
   "users.audit.event.openclawSharing": "OpenClaw mit allen Personen teilen",
   "users.audit.event.userLimits": "Grenzen für andere Personen geändert",
+  "users.audit.event.decisionAnswerers": "Geändert, wer Entscheidungen des Coding Agent beantworten darf",
   "users.audit.event.factoryReset": "Zurücksetzen auf Werkseinstellungen",
   "users.audit.event.updateStart": "Update gestartet",
   "users.audit.event.harnessSwap": "Laufzeitumgebung des Assistenten gewechselt",
@@ -2390,6 +2391,9 @@ export const de: Record<string, string> = {
   "codingAgent.decisions.noticeOpen": "Posteingang öffnen",
   "codingAgent.decisions.noticeAnswered": "Beantwortet: {choice}",
   "codingAgent.decisions.noticeAlready": "Schon beantwortet: {choice}",
+  "codingAgent.decisionAnswerers.title": "Wer außerdem Entscheidungen beantworten darf",
+  "codingAgent.decisionAnswerers.hint": "Wen Sie einschalten, der kann jede offene Entscheidung mit der eigenen Anmeldung beantworten, genau wie Sie. Dazu gehört auch das Mergen von Code.",
+  "codingAgent.decisionAnswerers.failed": "Die Personen, die Entscheidungen beantworten dürfen, konnten nicht gespeichert werden.",
 
   // Scheduled-job alerts (en-job-alerts.ts)
   "jobAlerts.title": "Warnungen zu geplanten Aufgaben",

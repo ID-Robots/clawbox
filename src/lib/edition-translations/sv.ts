@@ -2209,6 +2209,7 @@ export const sv: Record<string, string> = {
   "users.audit.event.orgMode": "Organisationsläge",
   "users.audit.event.openclawSharing": "Dela OpenClaw med alla användare",
   "users.audit.event.userLimits": "Ändrade gränserna för andra användare",
+  "users.audit.event.decisionAnswerers": "Ändrade vem som får besvara Coding Agents beslut",
   "users.audit.event.factoryReset": "Fabriksåterställning",
   "users.audit.event.updateStart": "Startade en uppdatering",
   "users.audit.event.harnessSwap": "Bytte assistentens körmiljö",
@@ -2387,6 +2388,9 @@ export const sv: Record<string, string> = {
   "codingAgent.decisions.noticeOpen": "Öppna inkorgen",
   "codingAgent.decisions.noticeAnswered": "Besvarat: {choice}",
   "codingAgent.decisions.noticeAlready": "Redan besvarat: {choice}",
+  "codingAgent.decisionAnswerers.title": "Vilka fler som får besvara beslut",
+  "codingAgent.decisionAnswerers.hint": "En person du slår på kan besvara alla öppna beslut från sin egen inloggning, precis som du. Det omfattar även att slå samman kod.",
+  "codingAgent.decisionAnswerers.failed": "Det gick inte att spara vilka som får besvara beslut.",
 
   // Scheduled-job alerts (en-job-alerts.ts)
   "jobAlerts.title": "Varningar för schemalagda jobb",
