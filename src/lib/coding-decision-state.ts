@@ -405,8 +405,19 @@ export const MAX_APPROVAL_ACTION_CHARS = 8_000;
 /** Room for the detail of a whole 8,000-character command: the command again, with its facts or reason. */
 export const MAX_APPROVAL_DETAIL_CHARS = 16_000;
 
+/**
+ * Characters that show as nothing or reorder the text around them: controls
+ * (not tab or line feed), bidi overrides and isolates, zero-width spaces, tags.
+ * The joiners and direction marks that ordinary text in many scripts needs stay.
+ */
+const HIDDEN_CHARS_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b\u2028-\u202e\u2060-\u206f\ufeff\u{e0000}-\u{e007f}]/gu;
+
+/** The text as the view shows it: a hidden character is spelled out (`\u{202E}`), as OpenClaw's own approval text does, never dropped. */
 function keptPlain(v: string): string {
-  return v.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim();
+  return v
+    .replace(/\r\n?/g, "\n")
+    .replace(HIDDEN_CHARS_RE, (c) => `\\u{${c.codePointAt(0)!.toString(16).toUpperCase()}}`)
+    .trim();
 }
 
 /** Whether the view shows this text whole (`parseApprovalRow` cuts nothing of it). */

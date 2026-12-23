@@ -160,6 +160,19 @@ describe("parseApprovalRow", () => {
     expect(parseApprovalRow({ ...row(), approvable: true })).not.toHaveProperty("approvable");
   });
 
+  it("spells out a character the owner would not see, instead of dropping it", () => {
+    const parsed = parseApprovalRow({ ...row(), action: "rm \u202Efdp.txt\u200B \u001b[2K\u{E0041}", detail: "\uFEFFtab\tkept\nline kept" })!;
+    expect(parsed.action).toBe("rm \\u{202E}fdp.txt\\u{200B} \\u{1B}[2K\\u{E0041}");
+    expect(parsed.detail).toBe("\\u{FEFF}tab\tkept\nline kept");
+    expect(parsed).not.toHaveProperty("approvable");
+    // The browser parses the row again: nothing changes.
+    expect(parseApprovalRow(parsed)).toEqual(parsed);
+    // Ordinary text of other scripts keeps the joiners it needs.
+    expect(parseApprovalRow({ ...row(), action: "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645" })!.action).toBe("\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645");
+    // Longer than the view once spelled out: never approved from a cut.
+    expect(parseApprovalRow({ ...row(), action: "\u200B".repeat(2_000) })!.approvable).toBe(false);
+  });
+
   it("cuts an over-long action with a visible mark, never silently", () => {
     const parsed = parseApprovalRow({ ...row(), action: "x".repeat(9_000) })!;
     expect(parsed.action.length).toBe(8_000);
