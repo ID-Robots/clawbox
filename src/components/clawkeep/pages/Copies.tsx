@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Dialog, Field, Fold, Loading, Menu, Pad, PageHeader, Section, State, Tag, type MenuItem } from "@/components/kit";
 import { backupSourceFor } from "@/lib/harness/backup-source";
 import { useT } from "@/lib/i18n";
@@ -19,6 +19,9 @@ export default function Copies({ ck, status, go }: ClawKeepPageProps) {
   const [deleting, setDeleting] = useState<CloudSnapshot | null>(null);
   const working = workingOn(ck.busy, status, ck.nowMs);
   const running = ck.busy !== "" || working !== null;
+  // Pressed on the last copy, the bar at the top would start out of sight.
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (working) bar.current?.scrollIntoView?.({ block: "center" }); }, [working]);
   const total = (copies ?? []).reduce((sum, one) => sum + one.size_bytes, 0);
   const about = copies?.length ? (copies.length === 1 ? t("ck.copies.one", { size: formatBytes(total, locale) }) : t("ck.copies.count", { n: copies.length, size: formatBytes(total, locale) })) : undefined;
   const save = async (name: string, text: string) => { if (await rename(name, text)) setEditing(null); };
@@ -27,7 +30,7 @@ export default function Copies({ ck, status, go }: ClawKeepPageProps) {
     <>
       <PageHeader title={t("ck.nav.copies")} about={t("ck.copies.about")} />
       {/* Going back to a copy is started here, so how far it is stands here too. */}
-      {working && <Progress kind={working} status={status} agent={ck.agent} onReset={ck.onResetStuck} />}
+      {working && <div ref={bar}><Progress kind={working} status={status} agent={ck.agent} onReset={ck.onResetStuck} /></div>}
       {ck.restoreResult && !working && <RestoreDone result={ck.restoreResult} />}
       {failed !== null ? (
         <>

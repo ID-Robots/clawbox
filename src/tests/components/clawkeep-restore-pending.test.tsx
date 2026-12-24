@@ -200,8 +200,16 @@ describe("ClawKeep's restore result card", () => {
     // Deleting the very copy the box is reading was two presses away.
     const answered = vi.mocked(fetch).getMockImplementation()!;
     vi.stubGlobal("fetch", vi.fn((input: unknown) => (String(input).includes("/setup-api/clawkeep/restore") ? new Promise(() => {}) : answered(input as string))));
-    await restore();
-    expect(await screen.findByTestId("clawkeep-progress")).toBeInTheDocument();
+    const shown: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) { shown.push(this); };
+    try {
+      await restore();
+      const progress = await screen.findByTestId("clawkeep-progress");
+      // The page is long, and the press may have been on its last row.
+      expect(shown.some((el) => el.contains(progress))).toBe(true);
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
     for (const more of screen.getAllByRole("button", { name: /^More for/ })) expect(more).toBeDisabled();
   });
 });

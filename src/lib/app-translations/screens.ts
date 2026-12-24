@@ -206,7 +206,7 @@ export const screensWords = words({
   "browser.picker.sessionUnusable": ["Its folder has a space or a quote in its path, which the box cannot use.", "В пътя до папката има интервал или кавичка, а кутията не може с тях."],
   "browser.picker.snapUnusable": ["A snap build: the box cannot start it by itself", "Версия snap: кутията не може да я пусне сама"],
   "browser.picker.title": ["Which browser opens", "Кой браузър се отваря"],
-  "browser.picker.vaultByHandTitle": ["Put ClawBox Vault into Google Chrome, once", "Сложи ClawBox Vault в Google Chrome веднъж"],
+  "browser.picker.vaultByHandTitle": ["Put ClawBox Vault into Google Chrome, once", "Сложете ClawBox Vault в Google Chrome веднъж"],
   "browser.picker.vaultLoaded": ["ClawBox Vault is in this profile.", "ClawBox Vault е в този профил."],
   "browser.picker.vaultPinned": ["Chrome takes an extension only by hand, and keeps it from then on.", "Chrome приема разширение само на ръка и после го пази."],
   "browser.picker.vaultStep1": ["In the browser, open chrome://extensions.", "В браузъра отворете chrome://extensions."],

@@ -177,7 +177,7 @@ export const memoryWords = words({
   "clawkeep.memory.setup.enableFailed": ["Memory Shard could not be turned on. Try again.", "Memory Shard не можа да се включи. Опитайте пак."],
   "localModels.embed.switchHint": ["After a change of model everything is read again. The other model stays until you remove it.", "След смяна на модела всичко се чете отначало. Другият модел остава, докато не го премахнете."],
   "paidGate.signInBody": ["{feature} needs a ClawBox Pro or Max plan. Connect this box to your ClawBox account first.", "{feature} изисква план ClawBox Pro или Max. Първо свържете тази кутия с профила си в ClawBox."],
-  "paidGate.signInTitle": ["Connect your ClawBox account", "Свържи профила си в ClawBox"],
+  "paidGate.signInTitle": ["Connect your ClawBox account", "Свържете профила си в ClawBox"],
   "paidGate.signInKeepsModel": ["This links your subscription only. The box keeps the AI model it uses now.", "Така се свързва само абонаментът ви. Кутията запазва модела, който използва сега."],
   "paidGate.signInButton": ["Link my subscription", "Свържи абонамента ми"],
   "paidGate.memoryShardDescription": ["Your assistant can then answer from your own documents. Included in the Pro and Max plans.", "Тогава асистентът ви може да отговаря по вашите документи. Включено е в плановете Pro и Max."],
