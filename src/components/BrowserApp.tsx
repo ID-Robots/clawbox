@@ -38,6 +38,7 @@ import AgentBrowserIcon from "./AgentBrowserIcon";
 import VNCApp, { type VNCHandle } from "./VNCApp";
 import BrowserSetupWizard from "./BrowserSetupWizard";
 import BrowserSettingsPanel, { type BrowserStatus } from "./BrowserSettingsPanel";
+import BrowserScreenBar, { MAIN_SCREEN } from "./BrowserScreenBar";
 import { BTN_SECONDARY } from "./coding-agent-ui";
 import { openInKiosk } from "@/lib/kiosk-tabs-client";
 
@@ -111,6 +112,10 @@ export default function BrowserApp({ onOpenApp }: BrowserAppProps) {
   const [actionLoading, setActionLoading] = useState<BrowserAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState<"home" | "settings">("home");
+  // The screen being watched: the box's own, or an extra one the box lists
+  // (BrowserScreenBar). Open, Close and Paste belong to the box's own browser.
+  const [screen, setScreen] = useState(MAIN_SCREEN);
+  const onMainScreen = screen === MAIN_SCREEN;
 
   const actionErrorRef = useRef(false);
   // The screen, for the header's Paste to VNC button.
@@ -306,7 +311,7 @@ export default function BrowserApp({ onOpenApp }: BrowserAppProps) {
               the owner clicked. */}
           <AgentBrowserIcon className="w-4 h-4 text-white" />
         </div>
-        {face === "home" ? (
+        {face === "home" ? onMainScreen && (
           <span className="flex items-center gap-2 min-w-0" data-testid="browser-state">
             <span
               aria-hidden="true"
@@ -324,7 +329,7 @@ export default function BrowserApp({ onOpenApp }: BrowserAppProps) {
         <div className="flex-1" />
         {face === "home" && (
           <>
-            {closable ? (
+            {onMainScreen && (closable ? (
               <button
                 type="button"
                 onClick={() => void doAction("close-browser")}
@@ -344,21 +349,24 @@ export default function BrowserApp({ onOpenApp }: BrowserAppProps) {
               >
                 {actionLoading === "open-browser" ? t("browser.opening") : t("browser.openBrowser")}
               </button>
-            )}
+            ))}
             {/* The screen's own paste dialog, opened from here: the button
                 used to float over the picture, apart from every other
-                control. */}
-            <button
-              type="button"
-              onClick={() => vncRef.current?.openPaste()}
-              data-testid="browser-paste"
-              aria-label={t("vnc.pasteToRemote")}
-              title={t("vnc.pasteToRemote")}
-              className={`${HEADER_BTN_SECONDARY} ${HEADER_BTN_ICON}`}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">content_paste</span>
-              <span className={HEADER_LABEL}>{t("vnc.pasteToRemote")}</span>
-            </button>
+                control. The paste bridge writes the box's own display, so an
+                extra screen has none. */}
+            {onMainScreen && (
+              <button
+                type="button"
+                onClick={() => vncRef.current?.openPaste()}
+                data-testid="browser-paste"
+                aria-label={t("vnc.pasteToRemote")}
+                title={t("vnc.pasteToRemote")}
+                className={`${HEADER_BTN_SECONDARY} ${HEADER_BTN_ICON}`}
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">content_paste</span>
+                <span className={HEADER_LABEL}>{t("vnc.pasteToRemote")}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={openVncApp}
@@ -393,7 +401,8 @@ export default function BrowserApp({ onOpenApp }: BrowserAppProps) {
 
       {face === "home" ? (
         <div className="flex-1 min-h-0 flex flex-col">
-          {(error || agentBrowsing || (statusReadable && !canRunBrowser)) && (
+          <BrowserScreenBar screen={screen} onScreen={setScreen} />
+          {onMainScreen && (error || agentBrowsing || (statusReadable && !canRunBrowser)) && (
             <div className="shrink-0 px-5 pt-3 space-y-2">
               {error && (
                 <div className="flex items-start gap-2">
@@ -442,8 +451,8 @@ export default function BrowserApp({ onOpenApp }: BrowserAppProps) {
               virtual desktop is an honest picture of the device, and VNCApp
               carries its own repair path for a screen that is missing. */}
           <div className="relative flex-1 min-h-0 mt-3">
-            <VNCApp ref={vncRef} pasteButton="hidden" />
-            {starting && (
+            <VNCApp key={screen} ref={vncRef} pasteButton="hidden" screen={onMainScreen ? undefined : screen} />
+            {starting && onMainScreen && (
               <div
                 className="absolute top-3 left-3 z-20 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-black/70 backdrop-blur-sm border border-white/10 text-xs text-white/90"
                 data-testid="browser-starting-pill"

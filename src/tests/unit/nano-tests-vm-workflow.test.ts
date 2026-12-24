@@ -110,7 +110,7 @@ function runGate(hcloudToken: string, clawaiTokenSet: "true" | "false") {
     const summary = path.join(dir, "summary");
     fs.writeFileSync(path.join(dir, "step.sh"), runScript("token"));
     const r = childProcess.spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", path.join(dir, "step.sh")], {
-      env: { PATH: process.env.PATH, HCLOUD_TOKEN: hcloudToken, CLAWAI_TOKEN_SET: clawaiTokenSet, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, RUNNER_TEMP: dir },
+      env: { PATH: process.env.PATH, HCLOUD_TOKEN: hcloudToken, CLAWAI_TOKEN_SET: clawaiTokenSet, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, RUNNER_TEMP: dir } as unknown as NodeJS.ProcessEnv,
       encoding: "utf-8", timeout: 20_000,
     });
     const read = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : "");
@@ -520,7 +520,7 @@ describe.skipIf(!canRunSteps)("the model step, run against a stub VM", () => {
         STUB_HOME: path.join(work, "home"),
         STUB_ANSWERS: answersDir,
         ...extra,
-      },
+      } as unknown as NodeJS.ProcessEnv,
       encoding: "utf-8",
       timeout: 25_000,
     });

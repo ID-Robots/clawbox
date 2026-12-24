@@ -16,8 +16,10 @@ import {
 import { codingModelName } from "@/lib/coding-model-names";
 import StatusMessage from "./StatusMessage";
 import DeviceCodeCard from "./DeviceCodeCard";
+import CodingDecisionAnswerersCard from "./CodingDecisionAnswerersCard";
 import CodingAgentRulesCard from "./CodingAgentRulesCard";
 import CodingAgentSecretsCard from "./CodingAgentSecretsCard";
+import CodingAgentMachinesCard from "./CodingAgentMachinesCard";
 import CodingAgentJanitorSection from "./CodingAgentJanitorSection";
 // The toggle lives in its own module now — the secrets card draws one too.
 import Switch from "./CodingAgentSwitch";
@@ -220,6 +222,12 @@ export interface AgentStatus {
    *  an older server answers without it, and the rows then say nothing more
    *  than their two selects. */
   roleModelMap?: Partial<Record<ModelRole, RoleModelMapEntry>>;
+  /** Where a team's workers and reviewers run: "local", "auto" or a machine's
+   *  name (src/lib/coding-machines-placement.ts). Optional: an older server
+   *  answers without it, and no placement select is drawn. */
+  rolePlacement?: { worker: string; reviewer: string };
+  /** The owner's Remote machines switch; absent (an older server) is off. */
+  machinesEnabled?: boolean;
   /** May a run have this box draw pictures (and the box draw the project's
    *  icon and favicon) and speak clips into its project? One switch since
    *  SCA C3. Optional: an older server does not answer with it. ON by
@@ -357,6 +365,8 @@ export default function CodingAgentSettingsPanel() {
   const [pendingWrites, setPendingWrites] = useState(0);
   /** The roles a disconnect put back on their default, named under the providers until the next change. */
   const [rolesReset, setRolesReset] = useState<{ roles: ModelRole[]; provider: CodingProviderId } | null>(null);
+  /** The coding machines' names, as the Machines card read them — what a role's placement may name. Null until it has. */
+  const [machineNames, setMachineNames] = useState<string[] | null>(null);
   const [error, setError] = useState<{ slot: ErrorSlot; message: string } | null>(null);
   // Sign-out is two taps, like clearing history. The offer is taken back on
   // its own after CONFIRM_MS: an armed red button found minutes later is a
@@ -1550,6 +1560,14 @@ export default function CodingAgentSettingsPanel() {
                         provider: providerName(resolved.provider),
                       })
                       : null;
+                    // Where the role runs (TASK-3655): drawn while Remote machines
+                    // are on, once the box has a machine or a role already points away from this box.
+                    const placement = status.machinesEnabled === true ? status.rolePlacement : undefined;
+                    const placed = placement && ((machineNames?.length ?? 0) > 0 || placement.worker !== "local" || placement.reviewer !== "local") ? placement : null;
+                    const where = placed && (role === "worker" || role === "reviewer") ? placed[role] : null;
+                    // A machine the list does not name: gone once the list is
+                    // read, still unknown before (named plainly until then).
+                    const strayMachine = where && where !== "local" && where !== "auto" && !(machineNames ?? []).includes(where) ? where : null;
                     return (
                       <div key={role} className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid={`coding-agent-role-${role}`}>
                         {/* The role and its job on one label line ("Workers:
@@ -1619,6 +1637,31 @@ export default function CodingAgentSettingsPanel() {
                             <option key={level} value={level}>{t(`codingAgent.effort.${level}`)}</option>
                           ))}
                         </select>
+                        {where !== null && (
+                          <div className="w-full flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="text-[11px] text-[var(--text-muted)]">{t("codingAgent.placement.label")}</span>
+                            <select
+                              value={where}
+                              disabled={saving}
+                              aria-label={t("codingAgent.placement.for", { role: roleName })}
+                              data-testid={`coding-agent-role-${role}-placement`}
+                              onChange={(e) => void saveSetting({ rolePlacement: { [role]: e.target.value } }, `rolePlacement.${role}`, t("codingAgent.placement.failed"))}
+                              className={`text-base sm:text-xs ${FIELD} flex-1 min-w-[9rem]`}
+                            >
+                              <option value="local">{t("codingAgent.placement.local")}</option>
+                              <option value="auto">{t("codingAgent.placement.auto")}</option>
+                              {(machineNames ?? []).map((name) => (
+                                <option key={name} value={name}>{name}</option>
+                              ))}
+                              {strayMachine && <option value={strayMachine}>{machineNames ? t("codingAgent.placement.removed", { name: strayMachine }) : strayMachine}</option>}
+                            </select>
+                          </div>
+                        )}
+                        {placed && role === "planner" && (
+                          <p className="w-full text-[10px] text-[var(--text-muted)] leading-relaxed" data-testid="coding-agent-role-planner-placement">
+                            {t("codingAgent.placement.plannerStays")}
+                          </p>
+                        )}
                         {/* What the role starts on right now — the answer the
                             runner gives, so "Default" is never a mystery. */}
                         {about && (
@@ -1712,6 +1755,10 @@ export default function CodingAgentSettingsPanel() {
         />
       )}
 
+      {/* Who else may answer the decision inbox. The owner's alone, on a box
+          with other users: the card draws nothing otherwise. */}
+      <CodingDecisionAnswerersCard />
+
       {/* What the owner has allowed a run BEYOND the defaults. Its own card and
           its own route: the list is mostly filled from the other end — "Allow
           next time" on a refused action, on the run's own page — and this is
@@ -1724,6 +1771,26 @@ export default function CodingAgentSettingsPanel() {
           writes through one chain, and a list with its own add, remove and
           per-row tick does not belong in that chain. */}
       <CodingAgentSecretsCard />
+
+      {/* Where a team's workers and reviewers may run besides this box, and
+          the monthly cloud budget (TASK-3655). Its own card and routes, like
+          the secrets card; it hands the machines' names up for the placement
+          selects in the role rows above. Its switch (Remote machines, off by
+          default) is saved through this panel's chain like every other one. */}
+      <CodingAgentMachinesCard
+        onMachines={setMachineNames}
+        enabled={status?.machinesEnabled === true}
+        toggle={(
+          <Switch
+            checked={status?.machinesEnabled === true}
+            busy={busy === "machinesEnabled"}
+            disabled={!status || saving}
+            label={t("codingAgent.machines.title")}
+            testId="coding-agent-machines-enabled"
+            onChange={(next) => void saveSetting({ machinesEnabled: next }, "machinesEnabled", t("codingAgent.machines.switchFailed"))}
+          />
+        )}
+      />
 
       {/* The owner's own Anthropic account — the credential half of the
           picker above. Drawn on any server that knows the selector at all,

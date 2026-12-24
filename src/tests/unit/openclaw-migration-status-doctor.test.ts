@@ -225,7 +225,7 @@ describe.runIf(spawnSync("python3", ["--version"]).status === 0)("a completed do
   const state = () => path.join(root, "state");
   const helper = (cmd: string, args: string[]) => spawnSync("python3", ["-I", HELPER, cmd,
     "--state-dir", state(), "--config", path.join(state(), "openclaw.json"), "--data-dir", path.join(root, "data"),
-    "--core-pkg", pkg(), ...args], { encoding: "utf-8", env: { PATH: "/usr/bin:/bin", HOME: root } });
+    "--core-pkg", pkg(), ...args], { encoding: "utf-8", env: { PATH: "/usr/bin:/bin", HOME: root } as unknown as NodeJS.ProcessEnv });
   /** The core's CLI as the pre-start may ask it; nothing here needs an answer. */
   const stubBin = () => {
     const bin = path.join(root, "bin", "openclaw");

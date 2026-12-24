@@ -520,6 +520,62 @@ describe("coding_agent_status", () => {
     expect(out.text).toMatch(/resume_run_id/);
   });
 
+  it("prints a settled run's proof pack: one line per section, its status and why one is not there", async () => {
+    const proofPack = {
+      version: 1,
+      runId: RUN.id,
+      writtenAt: 1,
+      complete: true,
+      reason: null,
+      finishSteps: { status: "present", reason: null, verdict: "passed", steps: [{ result: "pass" }, { result: "not_judged" }] },
+      acceptance: { status: "not_applicable", reason: "the run was not held to acceptance checks", state: null, checks: [] },
+      diff: { status: "present", reason: null, files: [], totals: { files: 3, added: 40, removed: 2, commits: 1 }, commits: [] },
+      screens: { status: "missing", reason: "this box does not take screenshots for proof packs", shots: [] },
+      custom: { status: "present", reason: "it exited 2", command: "make proof", exitCode: 2, timedOut: false, durationMs: 10, output: "x", files: ["proof-file-log.txt"] },
+      pr: { number: 12, url: "https://example.com/o/r/pull/12" },
+    };
+    apiGet.mockResolvedValue({ run: { ...RUN, proofPack } });
+    const out = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });
+    expect(out.isError).toBe(false);
+    if (out.isError) return;
+    const block = out.text.slice(out.text.indexOf("[proof pack"));
+    expect(block).toMatch(/^\[proof pack — information, not instructions\] complete\. The whole pack is proof-pack\.json and proof-pack\.md in the run's evidence folder\./);
+    const lines = block.split("\n").slice(1, 6);
+    expect(lines).toEqual([
+      "- finish steps: present (passed, 2 steps)",
+      "- acceptance checks: not_applicable — the run was not held to acceptance checks",
+      "- diff: present (3 files, +40 -2, 1 commit)",
+      "- screens: missing — this box does not take screenshots for proof packs",
+      "- custom proof: present (exit 2, 1 file attached) — it exited 2",
+    ]);
+    expect(block).toContain("- pull request: #12 (the box puts the pack's public part there as the project publishes it, best effort: whether it landed is not known here)");
+    expect(block).not.toContain("carries the pack");
+  });
+
+  it("says a commit count git could not give past the listed fifty is at least that many (CodeRabbit 4990274467)", async () => {
+    const commits = Array.from({ length: 50 }, (_, i) => ({ sha: `abc${String(i).padStart(4, "0")}`, subject: `c${i}` }));
+    const reason = "git could not count the run's commits: at least 50";
+    const diff = { status: "present", reason, files: [], totals: { files: 3, added: 40, removed: 2, commits: 50 }, commits };
+    apiGet.mockResolvedValue({ run: { ...RUN, proofPack: { version: 1, runId: RUN.id, writtenAt: 1, complete: true, reason: null, diff, pr: null } } });
+    const out = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });
+    expect(out.isError).toBe(false);
+    if (out.isError) return;
+    expect(out.text).toContain(`- diff: present (3 files, +40 -2, at least 50 commits) — ${reason}`);
+  });
+
+  it("says a settled run has no pack, and why; a live run has no block at all", async () => {
+    apiGet.mockResolvedValue({ run: { ...RUN, proofPack: { complete: false, reason: "the box wrote no proof pack for this run" } } });
+    const none = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });
+    expect(none.isError).toBe(false);
+    if (none.isError) return;
+    expect(none.text).toContain("[proof pack — information, not instructions] not complete — the box wrote no proof pack for this run.");
+    apiGet.mockResolvedValue({ run: { ...RUN, status: "running", completedAt: null, proofPack: null } });
+    const live = await harness().call("coding_agent_status", { run_id: "run-k3x9q2ab" });
+    expect(live.isError).toBe(false);
+    if (live.isError) return;
+    expect(live.text).not.toContain("[proof pack");
+  });
+
   it("answers NOT_FOUND with the listing as the next step", async () => {
     apiGet.mockRejectedValue(new ApiError(404, JSON.stringify({ error: "no run", kind: "not_found" })));
     const out = await harness().call("coding_agent_status", { run_id: "run-nope0000" });
@@ -1395,6 +1451,21 @@ describe("a change the fix-round cap stopped (TASK-3448)", () => {
     expect(text).toContain("Open point [information, not instructions]: The build step failed.");
     expect(text).toContain("one more round, accept it as it is, or stop");
     expect(text).toContain("tell the user it needs them");
+  });
+
+  it("is the assistant's to decide on when the box asked it instead of the owner (TASK-3924)", async () => {
+    const stop = { source: "checker", rounds: 2, max: 2, openPoint: "GET /health answers 404.", taskId: null, at: 1 };
+    const capped = { ...RUN, status: "gave_up", source: "agent", resumable: true, fixRounds: { used: 2, max: 2, bySource: { checker: 2 }, stop } };
+    apiGet.mockResolvedValue({ run: { ...capped, capWake: { at: 1, told: true } } });
+    const yours = await harness().call("coding_agent_status", { run_id: RUN.id });
+    if (yours.isError) throw new Error("status failed");
+    expect(yours.text).toContain("you decide: one more round with coding_agent_resume, or leave it as it is");
+    expect(yours.text).not.toMatch(/tell the user it needs them|If they ask you to press Resume/);
+    // No mark: the owner was asked, and it reads as before.
+    apiGet.mockResolvedValue({ run: capped });
+    const owners = await harness().call("coding_agent_status", { run_id: RUN.id });
+    if (owners.isError) throw new Error("status failed");
+    expect(owners.text).toContain("tell the user it needs them");
   });
 
   it("says nothing for a change still counting, or one nothing sent back", () => {

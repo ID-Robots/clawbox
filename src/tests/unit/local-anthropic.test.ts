@@ -191,12 +191,12 @@ describe("a Messages request as a Chat Completions body", () => {
       ],
     }, target);
     const blind = turn(TARGET);
-    expect(blind.ok && blind.body.messages.slice(2)).toEqual([
+    expect(blind.ok && (blind.body.messages as unknown[]).slice(2)).toEqual([
       { role: "tool", tool_call_id: "call_1", content: `shot.png\n${PICTURE_NOT_SEEN}` },
       { role: "user", content: "Is it right?" },
     ]);
     const seeing = turn({ ...TARGET, imageInput: true });
-    expect(seeing.ok && seeing.body.messages.slice(2)).toEqual([
+    expect(seeing.ok && (seeing.body.messages as unknown[]).slice(2)).toEqual([
       { role: "tool", tool_call_id: "call_1", content: `shot.png\n${PICTURE_FOLLOWS}` },
       {
         role: "user",

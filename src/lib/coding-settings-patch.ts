@@ -39,6 +39,8 @@
  * HALF-SETTABLE: `acceptanceChecks` and `acceptanceMinFiles` check the
  * assistant's own runs, so it may switch them on or lower the size, while
  * switching them off or raising the size is the owner's (`owner_setting`).
+ * Likewise `machinesEnabled`: the assistant may switch Remote machines OFF;
+ * switching them ON is the owner's (`owner_setting`), like adding a machine.
  *
  * PURE VALIDATION FIRST, then the writes: a patch is checked WHOLE and refused
  * before any setter runs, the way the enable route checks its body, so a body
@@ -47,9 +49,11 @@
 import {
   checkProjectReviewRounds,
   checkRoleModelsPatch,
+  checkRolePlacementPatch,
   CodingAgentError,
   getAcceptanceMinFiles,
   getCodingAgentStatus,
+  getMachinesEnabled,
   getProjectReviewRounds,
   getReviewBots,
   getReviewRounds,
@@ -72,11 +76,13 @@ import {
   setAcceptanceMinFiles,
   setReviewRounds,
   setRoleModels,
+  setMachineSettings,
   setTeamDynamic,
   setTeamsAtOnce,
   setTeamsPerProject,
   MAX_TEAMS_AT_ONCE,
   MIN_TEAMS_AT_ONCE,
+  proofProjectNamed,
   REVIEW_BOTS_REFUSAL,
   resolveWorkingDirectory,
   TEAMS_PER_PROJECT_MODES,
@@ -94,11 +100,23 @@ import {
   type ProjectFinishStepsPatch,
 } from "./coding-finish-steps";
 import { projectFinishStepsPlan, readProjectFinishSteps, setFinishStepsSwitch, setProjectFinishSteps } from "./coding-finish-steps-run";
+import {
+  MAX_PROOF_TIMEOUT_SEC,
+  MIN_PROOF_TIMEOUT_SEC,
+  PROOF_PUBLISH_MODES,
+  PROOF_PUBLISH_RAISE_REFUSAL,
+  raisesProofPublish,
+  readProjectProofPackPatch,
+  type ProjectProofPack,
+  type ProjectProofPackPatch,
+} from "./coding-proof-pack";
+import { readProjectProofPack, setProjectProofPack, type ProofProject } from "./coding-proof-pack-run";
 import { isProjectScope } from "./project-mcp-servers";
 import { CODING_GIT_EMAIL_REFUSAL, CODING_GIT_NAME_REFUSAL, normalizeCodingGitEmail, normalizeCodingGitName } from "./coding-git-identity";
 import { MAX_FIX_ROUNDS, MIN_FIX_ROUNDS } from "./coding-fix-rounds";
 import { DEFAULT_REVIEW_BOTS, normalizeReviewBots } from "./coding-review-state";
 import { PR_BODY_TASK_MODES } from "./coding-pr-body";
+import { MACHINES_OFF_KIND, MACHINES_OFF_REFUSAL } from "./coding-machines-placement";
 import { isCodingProvider, type CodingProvider } from "./coding-provider";
 import { MODEL_ROLES, ROLE_AUTO, ROLE_EFFORT_LEVELS, ROLE_MODEL_TIERS, roleModelOptions } from "./coding-role-models";
 import {
@@ -134,6 +152,10 @@ export interface CodingSettingsView {
   roleModels: CodingAgentStatus["roleModels"];
   /** What each role resolves to right now, and whether its provider can run. */
   roleModelMap: CodingAgentStatus["roleModelMap"];
+  /** The owner's Remote machines switch: off, every run is on the box and a placement is refused. */
+  machinesEnabled: boolean;
+  /** Where a team's workers and reviewers run: local, auto or a machine's name. */
+  rolePlacement: CodingAgentStatus["rolePlacement"];
   /** `auto` resets a half; a role's `model` may also be one of these tiers or a model id of its provider. */
   roleModelTiers: readonly string[];
   /** The levels a role's own `effort` may be pinned to (a planner or reviewer never runs above xhigh). */
@@ -181,6 +203,19 @@ export interface CodingSettingsView {
   finishSteps: boolean;
   /** One project's finish steps — present when the read named a project. */
   projectFinishSteps?: ProjectFinishStepsView;
+  /** One project's proof pack settings — present when the read named a project. */
+  projectProofPack?: ProjectProofPackView;
+}
+
+/** A project's proof pack settings as the settings door shows them, with the choices and bounds beside them. */
+export interface ProjectProofPackView extends ProjectProofPack {
+  project: string;
+  /** Which of a code project and a folder project of that name it is. */
+  kind: ProofProject["kind"];
+  publishModes: readonly string[];
+  minTimeoutSec: number;
+  maxTimeoutSec: number;
+  maxCommandChars: number;
 }
 
 /** A project's finish steps as the settings door shows them: detected, edited, custom, built-in. */
@@ -191,11 +226,34 @@ export interface ProjectFinishStepsView {
   maxCommandChars: number;
 }
 
-/** The settable set as it stands, off one status read — with one project's finish steps when `project` is named. */
-export async function readCodingSettings(project?: string | null): Promise<CodingSettingsView> {
+/**
+ * The settable set as it stands, off one status read — with one project's
+ * finish steps and proof pack when `project` is named (`proofKind`: which
+ * project of that name the proof pack is about, see proofProjectOf).
+ */
+export async function readCodingSettings(project?: string | null, proofKind?: string | null): Promise<CodingSettingsView> {
   const view = settingsViewFrom(await getCodingAgentStatus());
-  if (project) view.projectFinishSteps = await readProjectFinishStepsView(project);
+  if (project) {
+    // The finish steps' read refuses a name that is no project first.
+    view.projectFinishSteps = await readProjectFinishStepsView(project);
+    view.projectProofPack = await readProjectProofPackView(project, proofKind);
+  }
   return view;
+}
+
+/** One project's proof pack settings: the defaults (the safe summary, screenshots on, no command) for a project nobody touched. */
+export async function readProjectProofPackView(project: string, kind?: string | null): Promise<ProjectProofPackView> {
+  if (!isProjectScope(project)) throw new CodingAgentError("invalid", "That is not a project name.");
+  const found = await proofProjectOf(project, kind);
+  return {
+    project,
+    kind: found.kind,
+    ...(await readProjectProofPack(found)),
+    publishModes: PROOF_PUBLISH_MODES,
+    minTimeoutSec: MIN_PROOF_TIMEOUT_SEC,
+    maxTimeoutSec: MAX_PROOF_TIMEOUT_SEC,
+    maxCommandChars: MAX_FINISH_STEP_COMMAND_CHARS,
+  };
 }
 
 /**
@@ -223,6 +281,24 @@ async function projectScopeDirectory(project: string): Promise<string> {
   }
 }
 
+/**
+ * The project a proof pack setting is about, filed as its runs read it
+ * (proofProjectFor): `kind` says which of a code project and a folder project
+ * of that name; without it, the code project when there is one, else the
+ * folder, the way projectScopeDirectory finds the same name.
+ */
+async function proofProjectOf(project: string, kind: unknown): Promise<ProofProject> {
+  if (kind != null && kind !== "codeProject" && kind !== "folder") throw new CodingAgentError("invalid", 'kind is "codeProject" or "folder".');
+  const resolved = kind === "folder" ? await resolveWorkingDirectory({ directory: project })
+    : kind === "codeProject" ? await resolveWorkingDirectory({ projectId: project })
+      : await resolveWorkingDirectory({ projectId: project }).catch((err: unknown) => {
+        if (err instanceof CodingAgentError) return resolveWorkingDirectory({ directory: project });
+        throw err;
+      });
+  // A code project by the id its runs record (a multi-folder project's id resolves to its folder).
+  return resolved.projectId ? proofProjectNamed("codeProject", resolved.projectId) : proofProjectNamed("folder", project);
+}
+
 /** The view cut out of a status the caller already holds (the route re-reads once after a write). */
 export function settingsViewFrom(status: CodingAgentStatus): CodingSettingsView {
   return {
@@ -230,6 +306,8 @@ export function settingsViewFrom(status: CodingAgentStatus): CodingSettingsView 
     effortLevels: status.effortLevels,
     roleModels: status.roleModels,
     roleModelMap: status.roleModelMap,
+    machinesEnabled: status.machinesEnabled,
+    rolePlacement: status.rolePlacement,
     roleModelTiers: ROLE_MODEL_TIERS,
     roleEffortLevels: ROLE_EFFORT_LEVELS,
     connectedProviders: status.connectedProviders,
@@ -273,13 +351,18 @@ export type CodingSettingsPatch = Partial<Record<AgentSettableField, unknown>>;
 
 export type CodingSettingsCheck =
   | { ok: true; patch: CodingSettingsPatch; fields: AgentSettableField[] }
-  | { ok: false; error: string; kind: typeof OWNER_SETTING_KIND | "invalid" };
+  | { ok: false; error: string; kind: typeof OWNER_SETTING_KIND | typeof MACHINES_OFF_KIND | "invalid" };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-const refuse = (error: string, kind: typeof OWNER_SETTING_KIND | "invalid" = "invalid"): CodingSettingsCheck => ({ ok: false, error, kind });
+const refuse = (error: string, kind: typeof OWNER_SETTING_KIND | typeof MACHINES_OFF_KIND | "invalid" = "invalid"): CodingSettingsCheck => ({ ok: false, error, kind });
+
+/** A write's own re-check refusing the assistant the owner's setting: answered as the check's `owner_setting` is. */
+export class OwnerSettingError extends Error {
+  readonly kind = OWNER_SETTING_KIND;
+}
 
 /**
  * What the assistant is told when it names review bots. `invalid`, not
@@ -298,6 +381,8 @@ export const FIX_ROUNDS_OFF_OWNER_REFUSAL =
   "Turning the fix-round cap off (0) is not the assistant's to do: a pull request is then merged once its checks pass, with no review read. The assistant may set 1 or more.";
 
 /** Raising the acceptance size is the owner's: the assistant's runs are what it checks. */
+/** The assistant publishing more of a project's proof pack than it does now. */
+const PROOF_PUBLISH_RAISE_OWNER_REFUSAL = `${PROOF_PUBLISH_RAISE_REFUSAL} ${SETTINGS_PAGE_SENTENCE}`;
 const ACCEPTANCE_SIZE_OWNER_REFUSAL = `Raising the number of changed files a run's own acceptance checks wait for is the owner's alone. ${SETTINGS_PAGE_SENTENCE}`;
 
 /** The sentence a bad switch value gets — the setters' own wording, per switch. */
@@ -308,6 +393,7 @@ const SWITCH_REFUSAL: Readonly<Record<string, string>> = {
   autoMerge: "The merge switch must be true or false.",
   generateMedia: "The media switch must be true or false.",
   teamDynamic: "The team lead switch must be true or false.",
+  machinesEnabled: "The remote machines switch must be true or false.",
   finishSteps: "The finish steps switch must be true or false.",
 };
 
@@ -386,6 +472,11 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     if ("acceptanceMinFiles" in patch && (patch.acceptanceMinFiles as number) > (await getAcceptanceMinFiles())) {
       return refuse(ACCEPTANCE_SIZE_OWNER_REFUSAL, OWNER_SETTING_KIND);
     }
+    // Remote machines on sends a run's checkout and credentials off the box:
+    // the owner's consent, like the machines themselves. Off stays anyone's.
+    if (patch.machinesEnabled === true) {
+      return refuse(`Turning Remote machines on is the owner's alone. ${SETTINGS_PAGE_SENTENCE}`, OWNER_SETTING_KIND);
+    }
   }
   if ("teamsAtOnce" in patch) {
     const teams = patch.teamsAtOnce;
@@ -461,6 +552,13 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
     const refusal = await checkRoleModelsPatch(patch.roleModels);
     if (refusal) return refuse(refusal);
   }
+  if ("rolePlacement" in patch) {
+    // Remote machines off (and not turned on by this patch): no placement at all.
+    if (!("machinesEnabled" in patch ? patch.machinesEnabled === true : await getMachinesEnabled())) return refuse(MACHINES_OFF_REFUSAL, MACHINES_OFF_KIND);
+    // Either half; a name must be one of the machines the owner added.
+    const refusal = await checkRolePlacementPatch(patch.rolePlacement);
+    if (refusal) return refuse(refusal);
+  }
 
   if ("projectFinishSteps" in patch) {
     // One project's steps: `{ project, steps?, custom? }`. A command is the
@@ -485,6 +583,38 @@ export async function checkCodingSettingsPatch(body: unknown, connectedProviders
       return refuse(`A project keeps changes to at most ${MAX_FINISH_STEP_EDITS} finish steps. Put a step back as it was detected before changing another.`);
     }
     patch.projectFinishSteps = { project, patch: read.patch };
+  }
+
+  if ("projectProofPack" in patch) {
+    // One project's proof pack: `{ project, publish?, screens?, command?, timeoutSec? }`.
+    // A command and its time limit are the owner's alone, and so is publishing
+    // more than the project does now (readProjectProofPackPatch says why),
+    // refused to anyone else as the owner's setting they are.
+    const raw = patch.projectProofPack;
+    const project = isPlainObject(raw) ? raw.project : undefined;
+    if (typeof project !== "string" || !isProjectScope(project)) {
+      return refuse("projectProofPack needs the project it is about: { project: \"<name>\", kind?, publish?, screens?, command?, timeoutSec? }.");
+    }
+    const finishFor = (patch.projectFinishSteps as { project?: unknown } | undefined)?.project;
+    if (finishFor !== undefined && finishFor !== project) {
+      return refuse("projectFinishSteps and projectProofPack name different projects. Change one project at a time.");
+    }
+    const read = readProjectProofPackPatch(raw, opts.owner === true);
+    if (!read.ok) return read.ownerOnly ? refuse(`${read.error} ${SETTINGS_PAGE_SENTENCE}`, OWNER_SETTING_KIND) : refuse(read.error);
+    // A project this box does not have is refused here, before anything is written.
+    let proofProject: ProofProject;
+    try {
+      proofProject = await proofProjectOf(project, (raw as { kind?: unknown }).kind);
+    } catch (err) {
+      if (err instanceof CodingAgentError) return refuse(err.message);
+      throw err;
+    }
+    // Publishing more than the project does now is the owner's: the assistant
+    // may lower it (to none) but never raise it back. Checked again as written.
+    if (opts.owner !== true && raisesProofPublish(await readProjectProofPack(proofProject), read.patch)) {
+      return refuse(PROOF_PUBLISH_RAISE_OWNER_REFUSAL, OWNER_SETTING_KIND);
+    }
+    patch.projectProofPack = { project: proofProject, patch: read.patch };
   }
 
   const fields = AGENT_SETTABLE_FIELDS.filter((f) => f in patch);
@@ -512,6 +642,26 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
   const changed: AgentSettableField[] = [];
   let transcripts: HistoryRetentionChange["transcripts"] = [];
 
+  // The switch and the placement in one write, the placement checked first:
+  // one refused changes neither (coding-agent.ts setMachineSettings). First of
+  // all: it is the one setter that can still refuse what the check passed (a
+  // machine removed since, the switch turned off since), and nothing else in
+  // the patch may be saved when it does.
+  if ("machinesEnabled" in patch || "rolePlacement" in patch) {
+    const saved = await setMachineSettings({
+      ...("machinesEnabled" in patch ? { enabled: patch.machinesEnabled } : {}),
+      ...("rolePlacement" in patch ? { placement: patch.rolePlacement } : {}),
+    });
+    if ("machinesEnabled" in patch) {
+      console.error(`[coding-agent] remote machines switched ${saved.enabled ? "on" : "off"} ${by}`);
+      changed.push("machinesEnabled");
+    }
+    if ("rolePlacement" in patch) {
+      // Not the names: a machine's name is the owner's.
+      console.error(`[coding-agent] where the team's workers and reviewers run was changed ${by}`);
+      changed.push("rolePlacement");
+    }
+  }
   const hasName = "gitAuthorName" in patch;
   const hasEmail = "gitAuthorEmail" in patch;
   if (hasName || hasEmail) {
@@ -646,6 +796,7 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     changed.push("finishSteps");
   }
   let project: string | null = null;
+  let proofKind: string | null = null;
   if ("projectFinishSteps" in patch) {
     // Shaped by `checkCodingSettingsPatch`, which is the only way in here.
     const checked = patch.projectFinishSteps as { project: string; patch: ProjectFinishStepsPatch };
@@ -655,6 +806,23 @@ export async function applyCodingSettingsPatch(patch: CodingSettingsPatch, actor
     console.error(`[coding-agent] a project's finish steps were changed ${by}`);
     changed.push("projectFinishSteps");
   }
+  if ("projectProofPack" in patch) {
+    // Shaped by `checkCodingSettingsPatch`, which is the only way in here.
+    const checked = patch.projectProofPack as { project: ProofProject; patch: ProjectProofPackPatch };
+    project = checked.project.name;
+    proofKind = checked.project.kind;
+    // The assistant's rule again, against the mode as stored when it is
+    // written: an owner who turned publishing down meanwhile keeps theirs.
+    if (actor === "owner") await setProjectProofPack(checked.project, checked.patch);
+    else {
+      await setProjectProofPack(checked.project, checked.patch, (stored) => {
+        if (raisesProofPublish(stored, checked.patch)) throw new OwnerSettingError(PROOF_PUBLISH_RAISE_OWNER_REFUSAL);
+      });
+    }
+    // Neither the project nor the command: both are the owner's own.
+    console.error("[coding-agent] a project's proof pack settings were changed %s", logSafe(by));
+    changed.push("projectProofPack");
+  }
 
-  return { changed, transcripts, settings: await readCodingSettings(project) };
+  return { changed, transcripts, settings: await readCodingSettings(project, proofKind) };
 }

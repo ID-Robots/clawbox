@@ -28,7 +28,7 @@ describe("GET /setup-api/update/whats-new", () => {
       version: "4.2.0",
       channel: "beta",
       source: "notes",
-      highlights: [{ title: "Faster updates", body: "Less to download." }],
+      highlights: [{ title: "Faster updates", body: "Less to download.", media: null }],
       releaseUrl: releasePageUrl("4.2.0"),
     };
     vi.mocked(readUpdateWhatsNew).mockResolvedValue(answer);

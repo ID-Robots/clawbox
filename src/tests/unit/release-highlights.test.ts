@@ -34,11 +34,19 @@ const notes = (version: string) =>
   fs.readFileSync(path.join(process.cwd(), `RELEASE-NOTES-${version}.md`), "utf-8");
 
 describe("parseReleaseHighlights on the releases this repo shipped", () => {
-  it("reads the one 4.5.1 highlight the update screen shows while a box installs 4.5.1, text only", () => {
+  it("reads 4.5.1's own highlight first, then the 4.5.0 ones for a box coming from 4.4.x (TASK-3817)", () => {
     const highlights = parseReleaseHighlights(notes("4.5.1"));
-    expect(highlights.map((h) => h.title)).toEqual(["A clean checkout after every update"]);
+    // A box on old code announces the first three titles of the target's notes.
+    expect(highlights.map((h) => h.title)).toEqual([
+      "A clean checkout after every update",
+      "ClawBox on your phone",
+      "One Claude sign-in for the whole box",
+      "Make me an app",
+    ]);
     expect(parseReleaseHighlights(notes("4.5.1"), 100)).toEqual(highlights);
-    // A fix release: no picture or clip to show, so the panel lists it as text.
+    // The 4.5.0 ones word for word, clips included.
+    expect(highlights.slice(1)).toEqual(parseReleaseHighlights(notes("4.5.0")));
+    // The fix release's own: no picture or clip to show, so the panel lists it as text.
     expect(highlights[0].media).toBeNull();
     for (const h of highlights) {
       expect(h.body).not.toBe("");
@@ -190,7 +198,7 @@ describe("parseReleaseHighlights on the releases this repo shipped", () => {
       poster: `https://docs.clawbox.com/whats-new/4.5.0/${slug}.webp`,
       kind: "video",
     });
-    const media = [clip("phone"), { src: "https://docs.clawbox.com/whats-new/4.5.0/one-claude-sign-in.webp", kind: "image" }, clip("make-an-app")];
+    const media: Array<{ src: string; poster?: string; kind: string }> = [clip("phone"), { src: "https://docs.clawbox.com/whats-new/4.5.0/one-claude-sign-in.webp", kind: "image" }, clip("make-an-app")];
     expect(parseReleaseHighlights(notes("4.5.0"), 100)).toEqual(
       WHATS_NEW_HIGHLIGHTS.map((item, i) => ({ title: whatsNewEn[item.title], body: whatsNewEn[item.body], media: media[i] })),
     );

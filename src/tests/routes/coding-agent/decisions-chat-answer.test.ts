@@ -144,7 +144,7 @@ describe("who may call it", () => {
 
       expect(await (await post(tap(`callback_data: ${button(entry, 0)}`))).json()).toEqual({ handled: true, outcome: "answer" });
       await replied();
-      expect(engine.answerReviewDecision).toHaveBeenCalledWith(RUN, "mergeNow");
+      expect(engine.answerReviewDecision).toHaveBeenCalledWith(RUN, "mergeNow", "the owner");
     } finally {
       if (savedRoot === undefined) delete process.env.CLAWBOX_ROOT;
       else process.env.CLAWBOX_ROOT = savedRoot;
@@ -171,7 +171,7 @@ describe("the owner's tap", () => {
       text: `You chose "Merge now" for run ${RUN}. Merged pull request #12.`,
       harness: "openclaw",
     });
-    expect(engine.answerReviewDecision).toHaveBeenCalledWith(RUN, "mergeNow");
+    expect(engine.answerReviewDecision).toHaveBeenCalledWith(RUN, "mergeNow", "the owner");
     const closed = store.getDecision(entry.id);
     expect(closed?.status).toBe("closed");
     expect(closed?.answer).toMatchObject({ choiceId: "mergeNow", by: "owner", via: "telegram", name: "Alex" });

@@ -69,7 +69,9 @@ import CodingTeamPage, { isTeamActive, TEAM_STATUS_TONE, type TeamView } from ".
 import { mergeSlimRuns, mergeSlimTeams, runsSettledSinceHeld, teamsSettledSinceHeld } from "@/lib/coding-agent-slim";
 import CodingProjectMcpServersCard from "./CodingProjectMcpServersCard";
 import CodingProjectFinishStepsCard from "./CodingProjectFinishStepsCard";
+import CodingProjectProofPackCard from "./CodingProjectProofPackCard";
 import CodingRunFinishSteps from "./CodingRunFinishSteps";
+import CodingRunProofPack, { type ProofPackView } from "./CodingRunProofPack";
 import CodingProjectFoldersCard from "./CodingProjectFoldersCard";
 import CodingAgentLiveAgents, { RunAgentsDiagram } from "./CodingAgentLiveAgents";
 import CodingDecisionInbox, { DECISIONS_ROUTE, readDecisionList } from "./CodingDecisionInbox";
@@ -233,6 +235,10 @@ interface Run {
   attempts?: RunAttempt[];
   /** The project's finish steps as the box last ran them (src/lib/coding-finish-steps.ts). Absent on an older server and where none ran. */
   finishSteps?: FinishStepsRecord | null;
+  /** The box's proof pack (src/lib/coding-proof-pack.ts) on a full read of a
+   *  settled run: the pack, or why there is none. Absent from the slim poll
+   *  and on an older server; CodingRunProofPack reads it then. */
+  proofPack?: ProofPackView | null;
   /** What the owner (or the assistant) has told this run while it works, and
    *  whether the harness has had each of them yet. Absent on a server that
    *  predates the queue, which is why the card reads it defensively. */
@@ -702,6 +708,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   const [decisions, setDecisions] = useState<DecisionEntry[]>([]);
   /** How the last read of the inbox went: "none waiting" is said only after one that worked. */
   const [decisionsRead, setDecisionsRead] = useState<"pending" | "ok" | "failed">("pending");
+  // Whether the signed-in user may answer, as the decisions route says (see readDecisions).
+  const [canAnswerDecisions, setCanAnswerDecisions] = useState(true);
   /** The entry the desktop's card handed off, marked on the inbox face. */
   const [focusDecisionId, setFocusDecisionId] = useState<string | null>(null);
   /**
@@ -766,15 +774,19 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
   // Reads applied in the order they were ISSUED: an older read landing after a
   // newer one's list never puts its older list back.
   const decisionReads = useRef({ issued: 0, applied: 0 });
+  // And a read that left before a refused answer does not give the buttons back.
+  const answerRefusals = useRef(0);
   const readDecisions = useCallback(() => {
     const seq = ++decisionReads.current.issued;
+    const refusals = answerRefusals.current;
     const stale = () => seq < decisionReads.current.applied;
     return fetch(`${DECISIONS_ROUTE}?status=all`, { cache: "no-store" }).then(async (r) => {
       if (!r.ok) { if (!stale()) setDecisionsRead("failed"); return; }
-      const data = await r.json().catch(() => null) as { decisions?: unknown } | null;
+      const data = await r.json().catch(() => null) as { decisions?: unknown; canAnswer?: unknown } | null;
       if (!Array.isArray(data?.decisions)) { if (!stale()) setDecisionsRead("failed"); return; }
       if (stale()) return;
       decisionReads.current.applied = seq;
+      if (refusals === answerRefusals.current) setCanAnswerDecisions(data.canAnswer !== false);
       const next = readDecisionList(data.decisions);
       setDecisions((prev) => (samePlainData(prev, next) ? prev : next));
       setDecisionsRead("ok");
@@ -2589,6 +2601,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
           <CodingDecisionInbox
             decisions={decisions}
             readState={decisionsRead}
+            canAnswer={canAnswerDecisions}
+            onRefused={() => { answerRefusals.current += 1; setCanAnswerDecisions(false); }}
             onRetry={() => { void readDecisions(); }}
             focusId={focusDecisionId}
             onAnswered={(entry) => setDecisions((prev) => prev.map((d) => (d.id === entry.id ? entry : d)))}
@@ -3334,6 +3348,8 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                   CI with Fix CI. */}
               {!working && summaryCard}
               {!working && run.finishSteps && <CodingRunFinishSteps record={run.finishSteps} />}
+              {/* The box's proof pack: every section, and why one is missing. */}
+              {!working && isSettled(run.status) && <CodingRunProofPack key={`proof-${run.id}`} runId={run.id} pack={run.proofPack} />}
               {!working && deliverableCard(run)}
               {!working && acceptanceCard(run)}
               {!working && reviewCard(run)}
@@ -3862,19 +3878,24 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                 </div>
               )}
               {/* Activity · Files · Changes. A team is a row in Activity and
-                  a page of its own (CodingTeamPage) — no Team tab. */}
-              <CodingProjectWorkspace
-                key={`workspace-${projectQuery}`}
-                query={projectQuery}
-                initialTab={workspaceTab?.directory === p.directory ? workspaceTab.tab : undefined}
-                initialRef={workspaceTab?.directory === p.directory ? workspaceTab.ref ?? null : null}
-                live={projectLive}
-                fill
-                directory={p.directory}
-                filesDirectory={!standalone && p.kind === "folder" ? p.directory : undefined}
-                activityLive={projectLive || teamLive !== null}
-                activity={<div className="pt-1" data-testid="coding-agent-project-runs">{activityList}</div>}
-              />
+                  a page of its own (CodingTeamPage) — no Team tab. It fills
+                  what the page leaves, but never less than a usable pane: the
+                  folded cards below scroll the page instead of squeezing the
+                  Files tree to nothing. */}
+              <div className="flex-1 min-h-[22rem] flex flex-col">
+                <CodingProjectWorkspace
+                  key={`workspace-${projectQuery}`}
+                  query={projectQuery}
+                  initialTab={workspaceTab?.directory === p.directory ? workspaceTab.tab : undefined}
+                  initialRef={workspaceTab?.directory === p.directory ? workspaceTab.ref ?? null : null}
+                  live={projectLive}
+                  fill
+                  directory={p.directory}
+                  filesDirectory={!standalone && p.kind === "folder" ? p.directory : undefined}
+                  activityLive={projectLive || teamLive !== null}
+                  activity={<div className="pt-1" data-testid="coding-agent-project-runs">{activityList}</div>}
+                />
+              </div>
               {/* What earlier runs here learned (src/lib/coding-run-notes.ts),
                   read-only — every run and team role reads it, runs add to it,
                   and a change is asked for in the chat, where the assistant
@@ -3929,6 +3950,10 @@ export default function CodingAgentApp({ meta }: { meta?: Record<string, string>
                   (src/lib/coding-finish-steps.ts): detected here, edited and
                   added to by the owner. Folded, and read only when unfolded. */}
               <CodingProjectFinishStepsCard key={`finish-${p.folder}`} project={p.folder} />
+              {/* What the box keeps of every finished run here and what a
+                  pull request carries of it (src/lib/coding-proof-pack.ts).
+                  Folded, and read only when unfolded. */}
+              <CodingProjectProofPackCard key={`proof-${p.kind}-${p.folder}`} project={p.folder} kind={p.kind} />
               {/* The repositories this project's runs get a copy of each of
                   (TASK-2757, src/lib/project-folders.ts): its own folder, and
                   any other project folder added here. Folder projects only. */}

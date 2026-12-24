@@ -49,9 +49,11 @@ import { DESKTOP_TRANSCRIPT_KEY } from "@/lib/harness/transcript-key";
 import { notifyOwnerTelegram } from "@/lib/owner-telegram";
 import type { CodingRun } from "@/lib/coding-agent";
 import { ENDED_WITH_LIVE_WORK } from "@/lib/coding-agent-progress";
+import { capStopIsAssistants } from "@/lib/coding-fix-rounds";
 import type { TeamBoard } from "@/lib/coding-team-board";
 import { formatResetClock } from "@/lib/anthropic-limit";
 import { OPEN_ANTHROPIC_ACCOUNTS_SETTINGS } from "@/lib/notify-action";
+import type { CloudBudgetStatus } from "@/lib/coding-machines-budget";
 
 const MAX_TOAST_CHARS = 280;
 
@@ -114,8 +116,8 @@ async function notifyDesktop(run: CodingRun, message: string): Promise<void> {
   }
 }
 
-/** The shared Telegram fan-out (src/lib/owner-telegram.ts), logged as this module's. */
-function notifyTelegram(message: string): Promise<void> {
+/** The shared Telegram fan-out (src/lib/owner-telegram.ts), logged as this module's; true when a message really went out. */
+function notifyTelegram(message: string): Promise<boolean> {
   return notifyOwnerTelegram(message, "coding-agent");
 }
 
@@ -200,8 +202,24 @@ async function notifyPhones(kind: "run" | "team", id: string): Promise<void> {
  * run's completion handler — both of its call sites in coding-agent.ts, the
  * settle and the deliverable gate, which between them see every run that ends
  * through its process end once.
+ *
+ * A run of the assistant's that the fix-round cap stopped is the assistant's
+ * to decide on (TASK-3924): its chat is told and the owner is sent nothing.
+ * Answers true for that alone; when no chat could be told, the owner's legs go
+ * for such a run too, unless it was resumed meanwhile.
  */
-export async function announceCodingAgent(run: CodingRun): Promise<void> {
+export async function announceCodingAgent(run: CodingRun): Promise<true | void> {
+  if (run.status === "gave_up" && capStopIsAssistants(run)) {
+    const told = await notifyOriginChat(run);
+    const { getRun } = await import("@/lib/coding-agent");
+    const now = told ? null : getRun(run.id);
+    // Resumed before its chat's turn was cut off: this stop is over, so there is nothing to ask the owner.
+    const resumed = !!now && now.completedAt !== run.completedAt;
+    if (told || resumed) {
+      await tickRunStep(run);
+      return told || undefined;
+    }
+  }
   const message = buildAnnouncement(run);
   await notifyDesktop(run, message);
   await Promise.all([notifyTelegramUnlessOff(run.id, message), notifyOriginChat(run), tickRunStep(run), notifyPhones("run", run.id)]);
@@ -561,6 +579,11 @@ export function buildChatNotice(run: CodingRun, harness: Harness): { message: st
       ask = `Tell the user it was stopped, and do not start it again unless they ask you to. coding_agent_status for ${run.id} says what it did.`;
       break;
     case "gave_up":
+      if (capStopIsAssistants(run)) {
+        display = `${tag} stopped at the fix-round limit${where} (${counts}).`;
+        ask = `No one else was asked, so you decide: read coding_agent_status for ${run.id}, then give it one more round with coding_agent_resume (run_id "${run.id}", and what to fix as message), or leave it as it is, and tell the user in one line which you chose.`;
+        break;
+      }
       display = `${tag} gave up before finishing${where} (${counts}).`;
       ask = `Read coding_agent_status for ${run.id} and tell the user why, in a few lines.`;
       break;
@@ -657,8 +680,8 @@ async function sendHermesChatNotice(key: string, notice: { message: string; disp
  * same transport the chat's turns used — sent the JSON way, `hermes chat
  * --resume` refused a session the dashboard had opened (SESSION_NOT_OWNED, on
  * a board) — and the open chat follows the turn live. The answer is read to
- * its end: the stream's `done` or `error` frame is the only word on how the
- * turn went, its status being spent on the first byte. A JSON answer is the
+ * its end: the stream's `done`, `stopped` or `error` frame is the only word on
+ * how the turn went, its status being spent on the first byte. A JSON answer is the
  * route's CLI fallback when the dashboard is not up.
  */
 async function hermesChatTurn(body: Record<string, unknown>): Promise<"sent" | "late"> {
@@ -684,6 +707,8 @@ async function hermesChatTurn(body: Record<string, unknown>): Promise<"sent" | "
   for (const block of text.split("\n\n")) {
     const frame = /^event: (\S+)$/m.exec(block)?.[1];
     if (frame === "done") return "sent";
+    // Stopped before it answered: nobody decided, so the notice does not count as told.
+    if (frame === "stopped") throw new Error("the chat's turn was stopped");
     if (frame === "error") throw new Error(`the chat's turn failed${errorOf(parseJson(/^data: (.*)$/m.exec(block)?.[1] ?? ""))}`);
   }
   // Cut off before it said how the turn went: the turn is the box's and goes on.
@@ -704,17 +729,17 @@ function errorOf(data: unknown): string {
   return typeof error === "string" && error ? `: ${error.slice(0, 200)}` : "";
 }
 
-/** The chat leg; never throws. */
-async function notifyOriginChat(run: CodingRun): Promise<void> {
+/** The chat leg; true when the chat has this ending's turn. Never throws. */
+async function notifyOriginChat(run: CodingRun): Promise<boolean> {
   try {
-    if (!CHAT_NOTICE_STATUSES.has(run.status)) return;
+    if (!CHAT_NOTICE_STATUSES.has(run.status)) return false;
     const ending = endingOf(run);
     const origin = claimChatNotice(run.id, ending);
-    if (!origin) return;
+    if (!origin) return false;
     const harness = await getActiveHarness();
     if (harness !== origin.harness) {
       console.info(`[coding-agent] ${run.id} was asked for from a ${origin.harness} chat and the box now runs ${harness}; chat notice not sent`);
-      return;
+      return false;
     }
     // After the settle chain has committed the run's work — see WHEN above. A
     // run that never reached the settle (a queue, a stop on paper) answers at
@@ -731,11 +756,13 @@ async function notifyOriginChat(run: CodingRun): Promise<void> {
       await sendOpenClawChatNotice(key, notice.message, `coding-run-${run.id}-${ending.replace("@", "-")}`);
     } else if ((await sendHermesChatNotice(key ?? DESKTOP_TRANSCRIPT_KEY, notice)) === "late") {
       console.warn(`[coding-agent] the chat's turn about ${run.id} is still running after ${HERMES_TURN_TIMEOUT_MS / 60_000} min; it answers in the chat when it is done`);
-      return;
+      return true;
     }
     console.info(`[coding-agent] told the chat that asked for ${run.id} that it ended ${run.status}`);
+    return true;
   } catch (err) {
     console.error(`[coding-agent] the chat that asked for ${run.id} was not told it ended:`, err instanceof Error ? err.message : err);
+    return false;
   }
 }
 
@@ -890,6 +917,41 @@ export function buildAnthropicLimitNotice(notice: AnthropicLimitNotice, timeZone
   const when = notice.resetAt !== null ? `at ${formatResetClock(notice.resetAt, timeZone)}` : "as soon as one is back";
   return `Every Anthropic account on this ClawBox is at its usage limit.`
     + ` Coding runs and the chat's Claude work are waiting instead of failing, and pick up again ${when}.`;
+}
+
+/**
+ * The coding Machines' monthly cloud budget (TASK-3655,
+ * src/lib/coding-machines-budget.ts) passed 80% of its cap, or the cap — said
+ * once a month, the way the account-limit notices below are: on the owner's
+ * Telegram, and on their desktop, which asks for the pending notice itself
+ * (ToastHost) rather than being pushed one.
+ */
+export function buildCloudBudgetNotice(status: CloudBudgetStatus): string {
+  const eur = (n: number) => `EUR ${n.toFixed(2)}`;
+  const share = status.capEur > 0 ? Math.round((status.spentEur / status.capEur) * 100) : 100;
+  const head = `Coding Agent cloud budget: ${eur(status.spentEur)} of ${eur(status.capEur)} spent in ${status.month} (${share}%).`;
+  if (status.level === "capped") {
+    return `${head} No new EC2 machines start this month; running ones stop once their current task ends. Raise the cap in Coding Agent Settings → Machines.`;
+  }
+  return `${head} Forecast for the month: ${eur(status.forecastEur)}. At the cap no new EC2 machines start. Coding Agent Settings → Machines has the cap and the prices.`;
+}
+
+/**
+ * The notice's Telegram leg: answers whether it reached the owner's chat — no
+ * bot, nobody approved or every send refused is no delivery, and the notice
+ * stays pending. There is no desktop leg to push: the owner-notice ring keeps
+ * an entry for 60 s and nothing acknowledges it, so with no desktop open the
+ * warning was lost while it counted as delivered. The desktop shows the
+ * pending notice next time it is open and acknowledges it
+ * (`pendingCloudBudgetNotice`, `acknowledgeCloudBudgetNotice`).
+ */
+export async function announceCloudBudget(status: CloudBudgetStatus): Promise<boolean> {
+  try {
+    return await notifyTelegram(buildCloudBudgetNotice(status));
+  } catch (err) {
+    console.error("[coding-machines] telegram notice failed:", err instanceof Error ? err.message : err);
+    return false;
+  }
 }
 
 export async function announceAnthropicLimit(notice: AnthropicLimitNotice): Promise<void> {

@@ -12,7 +12,10 @@ import TierUpgradeCelebration from "@/components/TierUpgradeCelebration";
 import WhatsNewCard from "@/components/WhatsNewCard";
 import { OPEN_APP_EVENT, FIX_ERROR_EVENT, CHAT_MESSAGE_EVENT, OPEN_CHAT_EVENT, CHAT_ATTACH_EVENT,notifyCodingRunStarted, handoffCodingRun, type OpenAppDetail, notifyCodingTeamChanged, handoffCodingTeam, openNewAppCard, dispatchOpenApp, handoffCodingDecision, notifyCodingDecisionChanged } from "@/lib/ui-events";
 import { OPEN_AGENT_ROLE_CHAT_EVENT } from "@/lib/agent-roles";
-import { CodingDecisionNotice, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
+import { CodingDecisionNotice, DECISIONS_ROUTE, readDecisionNotice, type DecisionNoticeView } from "@/components/CodingDecisionInbox";
+// Not split off: the desktop reads its count for the icon's badge from the
+// same module, which draws with the decision inbox the desktop already loads.
+import ApprovalsApp, { ApprovalsBadge, useApprovalsCount } from "@/components/ApprovalsApp";
 import { OPEN_SYSTEM_SETTINGS, toastDetailForNotice } from "@/lib/notify-action";
 import { noteBoxClock } from "@/lib/box-clock";
 import { useAutoHide } from "@/lib/use-auto-hide";
@@ -44,6 +47,8 @@ import ToastHost from "@/components/ToastHost";
 import BackgroundTaskCards, { useBackgroundTasks } from "@/components/BackgroundTaskCards";
 import PowerApprovalPrompt, { POWER_APPROVAL_EVENT } from "@/components/PowerApprovalPrompt";
 import InstalledAppIcon from "@/components/InstalledAppIcon";
+import { ChangeIconDialog, ChangeIconMenuItems } from "@/components/ChangeIcon";
+import { loadCustomIcons, useCustomIcon, useLoadCustomIcons } from "@/lib/custom-icon-client";
 import GoogleChromeIcon from "@/components/GoogleChromeIcon";
 import PrimeRadiantIcon from "@/components/PrimeRadiantIcon";
 import { I18nProvider, useT } from "@/lib/i18n";
@@ -415,6 +420,16 @@ function MIcon({ name, className = "", size = 24 }: { name: string; className?: 
 function AppIcon({ id, size = "w-6 h-6" }: { id: string; size?: string }) {
   const px = size.includes("w-6") ? 24 : size.includes("w-5") ? 20 : size.includes("w-4") ? 16 : 24;
 
+  // The owner's own picture ("Change icon") fills the tile, as an installed
+  // app's does. One that is gone was restored elsewhere: ask for the list.
+  // Until then, and for one that did not load, the original is drawn.
+  const custom = useCustomIcon(id);
+  const [failedIcon, setFailedIcon] = useState<string>();
+  if (custom && custom !== failedIcon) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={custom} alt="" draggable={false} className="w-full h-full object-cover rounded-[inherit]" onError={() => { setFailedIcon(custom); void loadCustomIcons(); }} />;
+  }
+
   // The two pictures below are never drag sources, for the reason
   // InstalledAppIcon's is not: a held touch on a draggable image is where iOS
   // starts its own image drag, which cancels the desktop icon's long press.
@@ -657,6 +672,8 @@ const WindowContent = memo(function WindowContent({ app, meta, windowId, termina
       return <ScreenshotApp />;
     case "live_activity":
       return <LiveActivityApp />;
+    case "approvals":
+      return <ApprovalsApp />;
     case "clawdle":
       // `meta` names the canvas (`canvasId`) and `mode: "mini"` the small
       // live view, whose expand control closes it for a full window.
@@ -881,6 +898,7 @@ function ChromeDesktopInner() {
   // is signed in.
   const orgMember = isOrgMember(settledSessionUser);
   const boxApis = ownerApis && viewerKnown && !orgMember;
+  useLoadCustomIcons(boxApis);
   // Which notice cards this person may be shown: "Update available" and
   // What's new are the owner's on every box; the ClawBox AI offer is nobody's
   // on an organisation box. Held (`noticesHeld`) until it is known who this is.
@@ -1464,7 +1482,7 @@ function ChromeDesktopInner() {
     busy: clawkeepBusy,
     restoring: clawkeepRestoring,
     refusal: clawkeepRefusal,
-    scanRunning: clawkeepScanRunning,
+    repairRunning: clawkeepRepairRunning,
   } = useClawkeepShieldStatus(boxApis);
 
   // Memoized with the wallpaper layers below, which take it as a dependency.
@@ -2222,6 +2240,8 @@ function ChromeDesktopInner() {
   // for a route that answers them 403, nor be offered a link it cannot make.
   const publicAppLinks = usePublicAppLinks(boxApis);
   const [publicLinkDialogApp, setPublicLinkDialogApp] = useState<string | null>(null);
+  // The app "Change icon" is open for, by its desktop id.
+  const [changeIconFor, setChangeIconFor] = useState<string | null>(null);
   const refreshPublicAppLinks = publicAppLinks.refresh;
   const ctxMenuAppId = ctxMenu?.appId;
   // The menu shows a link's state, so it asks again each time it opens on an icon.
@@ -2341,6 +2361,9 @@ function ChromeDesktopInner() {
     ]),
     [phonePortrait, visibleDesktopApps, harnessHiddenAppIds],
   );
+  // What waits on the owner, counted on the Approvals icon (TASK-3701) — on
+  // the desktop and the phone's home screen alike, while the icon is there.
+  const approvalsCount = useApprovalsCount(isOwner && setupChecked && !setupRequired && phoneHomeBuiltinIds.includes("approvals"));
   const phoneHomeIds = useMemo(
     () => (!phonePortrait ? allIconIds : [...phoneHomeInstalledIds, ...phoneHomeBuiltinIds.map((id) => `desktop-${id}`)]),
     [phonePortrait, allIconIds, phoneHomeInstalledIds, phoneHomeBuiltinIds],
@@ -3051,6 +3074,7 @@ function ChromeDesktopInner() {
       clearTimeout(timer);
     }
     setInstalledApps((prev) => prev.filter((id) => id !== appId));
+    void loadCustomIcons();
     // Meta and the shelf-pin override go with the app: both used to outlive
     // it, and the meta the desktop kept undid the route's own delete.
     setInstalledMeta((prev) => {
@@ -3456,6 +3480,28 @@ function ChromeDesktopInner() {
     [decisionNotices, noticesHeld],
   );
   useAutoHide(decisionNoticeKeys, dismissDecisionNotice);
+  // Whether this person may answer them: the decisions route's word, asked anew
+  // for each new card, and again if it could not be read; null until it answers
+  // (the card then has only Open).
+  const [canAnswerDecisions, setCanAnswerDecisions] = useState<boolean | null>(null);
+  // A read that left before a refusal says nothing after it.
+  const answerRefusals = useRef(0);
+  const newestDecision = decisionNotices[0]?.decisionId ?? null;
+  useEffect(() => {
+    if (!newestDecision) return;
+    let live = true;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const ask = async () => {
+      const refusals = answerRefusals.current;
+      const r = await fetch(`${DECISIONS_ROUTE}?limit=1`, { cache: "no-store" }).catch(() => null);
+      const data = r?.ok ? await r.json().catch(() => null) as { canAnswer?: unknown } | null : null;
+      if (!live || refusals !== answerRefusals.current) return;
+      if (typeof data?.canAnswer === "boolean") setCanAnswerDecisions(data.canAnswer);
+      else retry = setTimeout(() => void ask(), 3_000);
+    };
+    void ask();
+    return () => { live = false; clearTimeout(retry); };
+  }, [newestDecision]);
 
 
   // The owner-notice ring: `ui:pending-actions` holds an array of
@@ -4708,6 +4754,8 @@ function ChromeDesktopInner() {
               onAnswered={(id) => { dismissDecisionNotice(id); notifyCodingDecisionChanged(); }}
               onOpen={(id) => { handoffCodingDecision(id); openApp("coding"); dismissDecisionNotice(id); }}
               onDismiss={dismissDecisionNotice}
+              canAnswer={canAnswerDecisions}
+              onRefused={() => { answerRefusals.current += 1; setCanAnswerDecisions(false); }}
             />
           ))}
 
@@ -4765,7 +4813,7 @@ function ChromeDesktopInner() {
         {/* Renders the `clawbox:toast` events the pending-action poll above and
             the pairing flow dispatch. Without it ui_notify, `clawbox notify`
             and every server-side owner notice were fired and never shown. */}
-        <ToastHost onArrive={raiseNotices} />
+        <ToastHost onArrive={raiseNotices} budgetNotice={boxApis && settledSessionUser?.isOwner !== false} />
       </div>
       {/* Desktop wallpaper background (see `wallpaperLayers`). */}
       {wallpaperLayers}
@@ -4892,9 +4940,10 @@ function ChromeDesktopInner() {
               >
                 <div
                   className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg ring-1 ring-black/20 transition-transform duration-200 group-hover:scale-105 group-active:scale-95"
-                  style={{ backgroundColor: app.color }}
+                  style={{ backgroundColor: app.color, position: "relative" }}
                 >
                   <AppIcon id={app.id} size="w-7 h-7" />
+                  {app.id === "approvals" && <ApprovalsBadge count={approvalsCount} />}
                 </div>
                 <span className="text-[13px] leading-tight text-white font-semibold text-center line-clamp-2 break-words hyphens-auto max-w-[80px] min-h-[calc(2*13px*1.25)]" style={{ textShadow: "0 1px 4px rgba(0,0,0,1), 0 0 10px rgba(0,0,0,0.8), 0 0 20px rgba(0,0,0,0.4)" }}>
                   {resolveAppName(app)}
@@ -5275,7 +5324,7 @@ function ChromeDesktopInner() {
         }}
         // ClawKeep (backups) is the owner's on an organisation box: no shield.
         onClawKeepShieldClick={orgMember ? undefined : openClawKeepOrAiProvider}
-        clawkeepStatus={{ protection: clawkeepProtection, unconfigured: clawkeepUnconfigured, busy: clawkeepBusy, restoring: clawkeepRestoring, refusal: clawkeepRefusal, scanRunning: clawkeepScanRunning }}
+        clawkeepStatus={{ protection: clawkeepProtection, unconfigured: clawkeepUnconfigured, busy: clawkeepBusy, restoring: clawkeepRestoring, refusal: clawkeepRefusal, repairRunning: clawkeepRepairRunning }}
         onPowerClick={() => {
           setLauncherOpen(false);
           setTrayOpen((prev) => !prev);
@@ -5328,7 +5377,7 @@ function ChromeDesktopInner() {
             left: Math.min(ctxMenu.x, window.innerWidth - 220),
             // Never above the desktop's top (the kiosk bar and a trial box's
             // banner sit there), and as much shorter as that top is low.
-            top: Math.max(kioskBarInset + trialBannerInset, Math.min(ctxMenu.y, window.innerHeight - 400)),
+            top: Math.max(kioskBarInset + trialBannerInset, Math.min(ctxMenu.y, window.innerHeight - 480)),
             maxHeight: `calc(100vh - ${80 + kioskBarInset + trialBannerInset}px)`,
           }}
           onClick={() => setCtxMenu(null)}
@@ -5415,6 +5464,13 @@ function ChromeDesktopInner() {
                 </button>
               )}
               <div className="border-t border-white/10 my-1" />
+              {/* The owner alone: a picture spends the box's daily allowance. */}
+              {sessionUser?.isOwner && (
+                <>
+                  <ChangeIconMenuItems appId={resolvedAppId} onChange={() => setChangeIconFor(resolvedAppId)} />
+                  <div className="border-t border-white/10 my-1" />
+                </>
+              )}
               {ownerApis && !ctxMenu.appId!.startsWith("desktop-") && !!installedMeta[ctxMenu.appId!]?.webappUrl && (
                 <>
                   <PublicLinkMenuItems
@@ -5516,6 +5572,21 @@ function ChromeDesktopInner() {
           )}
         </div>
       )}
+
+      {changeIconFor && (() => {
+        const app = allApps.find((a) => a.id === changeIconFor);
+        return app && (
+          <ChangeIconDialog
+            appId={app.id}
+            appName={resolveAppName(app)}
+            color={app.color}
+            icon={app.storeApp
+              ? <InstalledAppIcon appId={app.storeApp.id} iconUrl={app.storeApp.iconUrl} name={app.storeApp.name} size="w-7 h-7" />
+              : <AppIcon id={app.id} size="w-7 h-7" />}
+            onClose={() => setChangeIconFor(null)}
+          />
+        );
+      })()}
 
       {/* Uninstall confirmation modal. The drop overlay's scrim, for its
           reason: no full-screen blur, one step darker. */}

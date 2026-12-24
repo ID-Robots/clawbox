@@ -306,10 +306,22 @@ describe("coding_agent_resume answers an entry on the user's word", () => {
     if (out.isError) throw new Error(out.error.message);
     expect(out.text).toBe("Decision dec-merge001 was already answered by the owner on Telegram at 2027-01-15T08:01:40.000Z: \"Merge now\". Nothing was changed. Tell the user.");
 
+    // A user the owner picked is named, and not called the owner (TASK-3892).
+    apiPost.mockResolvedValue({ decision: answered({ answer: { choiceId: "mergeNow", text: null, by: "user", via: "app", name: "alice", at: 1_800_000_100_000 } }), already: true });
+    const byUser = await harness().call("coding_agent_resume", { decision_id: "dec-merge001", choice: "leave" });
+    if (byUser.isError) throw new Error(byUser.error.message);
+    expect(byUser.text).toContain("was already answered by alice, whom the owner lets answer, in the Coding Agent app at");
+
     apiPost.mockResolvedValue({ decision: answered({ answer: null, outcome: null, closedReason: "superseded" }), already: true });
     const gone = await harness().call("coding_agent_resume", { decision_id: "dec-merge001", choice: "mergeNow" });
     if (gone.isError) throw new Error(gone.error.message);
     expect(gone.text).toMatch(/^Decision dec-merge001 was already closed at 2027-01-15T08:01:40\.000Z without an answer: the work it held moved on\. Nothing was changed\./);
+
+    // Answered, not carried out, open again, then closed by the box: nobody's answer closed it.
+    apiPost.mockResolvedValue({ decision: answered({ closedReason: "superseded", closedAt: Date.parse("2027-01-15T09:00:00.000Z"), outcome: { ok: false, detail: "A check is red.", at: 1 } }), already: true });
+    const failed = await harness().call("coding_agent_resume", { decision_id: "dec-merge001", choice: "mergeNow" });
+    if (failed.isError) throw new Error(failed.error.message);
+    expect(failed.text).toBe("Decision dec-merge001 was already closed at 2027-01-15T09:00:00.000Z: the work it held moved on. An earlier answer to it was not carried out. Nothing was changed. Tell the user.");
   });
 
   it("an answer whose effect failed comes back as an error, the entry open again", async () => {

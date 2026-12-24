@@ -8,8 +8,13 @@ import {
   MAX_DECISION_ANSWER_CHARS,
   cleanDecisionChoices,
   cleanDecisionParams,
+  isApprovalSource,
   isDecisionReason,
+  parseApprovalRow,
   parseDecisionEntry,
+  type ApprovalChoice,
+  type ApprovalRow,
+  type ApprovalSource,
   type DecisionChoice,
   type DecisionChoiceId,
   type DecisionEntry,
@@ -33,6 +38,14 @@ import { timeAgo } from "./clawkeep-ui";
  * An answer is one POST of { id, choice, text, via } to the decisions route,
  * the buttons held while it is on its way; `already: true` is not an error —
  * the entry was answered before, and the answer on record is what is shown.
+ *
+ * APPROVALS (TASK-3701). The Approvals app hands the inbox the other agents'
+ * waiting actions too — an exec, an e-mail (src/lib/approvals-center.ts) — as
+ * rows above the entries: the source, the agent, what it wants to do (a
+ * command whole, in monospace) and when, with Approve and Reject, one POST of
+ * { source, id, choice } each. A row answered here goes; one answered
+ * elsewhere first goes with a note saying so; a source that could not be read
+ * is said, and then "nothing is waiting" is never claimed.
  */
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
@@ -79,7 +92,16 @@ export function decisionChoiceLabel(t: Translate, choice: Pick<DecisionChoice, "
 
 export type DecisionAnswerResult =
   | { ok: true; decision: DecisionEntry | null; already: boolean }
-  | { ok: false };
+  | { ok: false; code?: string };
+
+/** Why an answer was refused, as the route said: only the owner answers, it is no longer there, or no reason given. */
+type Refusal = "failed" | "ownerOnly" | "notOpen";
+const refusalOf = (code?: string): Refusal => (code === "owner_only" ? "ownerOnly" : code === "not_found" ? "notOpen" : "failed");
+const REFUSAL_TEXT: Record<Refusal, string> = {
+  failed: "codingAgent.decisions.answerFailed",
+  ownerOnly: "codingAgent.decisions.answerOwnerOnly",
+  notOpen: "codingAgent.decisions.answerNotOpen",
+};
 
 /** One answer, to the decisions route. Never throws. */
 export async function postDecisionAnswer(
@@ -94,8 +116,8 @@ export async function postDecisionAnswer(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, choice, text, via }),
     });
-    const data = await res.json().catch(() => null) as { decision?: unknown; already?: unknown } | null;
-    if (!res.ok) return { ok: false };
+    const data = await res.json().catch(() => null) as { decision?: unknown; already?: unknown; code?: unknown } | null;
+    if (!res.ok) return { ok: false, code: typeof data?.code === "string" ? data.code : undefined };
     return { ok: true, decision: parseDecisionEntry(data?.decision), already: data?.already === true };
   } catch {
     return { ok: false };
@@ -107,6 +129,76 @@ export function readDecisionList(raw: unknown): DecisionEntry[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((d) => parseDecisionEntry(d)).filter((d): d is DecisionEntry => d !== null);
 }
+
+/** The route's `approvals`, read defensively, newest first. */
+export function readApprovalList(raw: unknown): ApprovalRow[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((r) => parseApprovalRow(r)).filter((r): r is ApprovalRow => r !== null).sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** The route's `approvalsFailed`: known sources, each once. */
+export function readApprovalSources(raw: unknown): ApprovalSource[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter(isApprovalSource))];
+}
+
+export type ApprovalAnswerResult =
+  | { ok: true; already: boolean }
+  | { ok: false; error: string | null; code: string | null };
+
+/** One approval answer, to the decisions route — the owner's session alone may. Never throws. */
+export async function postApprovalAnswer(source: ApprovalSource, id: string, choice: ApprovalChoice): Promise<ApprovalAnswerResult> {
+  try {
+    const res = await fetch(DECISIONS_ROUTE, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source, id, choice }),
+    });
+    const data = await res.json().catch(() => null) as { answered?: unknown; already?: unknown; error?: unknown; code?: unknown } | null;
+    if (!res.ok || data?.answered !== true) {
+      return { ok: false, error: typeof data?.error === "string" ? data.error.slice(0, 300) : null, code: typeof data?.code === "string" ? data.code : null };
+    }
+    return { ok: true, already: data.already === true };
+  } catch {
+    return { ok: false, error: null, code: null };
+  }
+}
+
+/**
+ * The refusals that do not say the answer failed: it was handed on and its
+ * result never came back (an exec's resolve not confirmed in time, an e-mail
+ * the mail server may have taken, a mailbox draft whose send lost the mail
+ * service's answer), so it may have been applied.
+ */
+const UNCONFIRMED_CODES = new Set(["unconfirmed", "send_unconfirmed", "send_uncertain"]);
+
+/** The chip a row's source is shown with: product names as they are, e-mail in the owner's language. */
+function approvalSourceLabel(t: Translate, source: ApprovalSource): string {
+  if (source === "openclaw-exec") return "OpenClaw";
+  if (source === "hermes-exec") return "Hermes";
+  return t("codingAgent.approvals.source.email");
+}
+
+const APPROVAL_SOURCE_KEY: Record<ApprovalSource, string> = {
+  "openclaw-exec": "openclawExec",
+  "hermes-exec": "hermesExec",
+  "email-send": "emailSend",
+  "email-draft": "emailDraft",
+};
+
+const APPROVAL_GLYPH: Record<ApprovalSource, string> = {
+  "openclaw-exec": "terminal",
+  "hermes-exec": "terminal",
+  "email-send": "outgoing_mail",
+  "email-draft": "drafts",
+};
+
+const isExecSource = (source: ApprovalSource) => source === "openclaw-exec" || source === "hermes-exec";
+
+/** Commands are shown in monospace; an e-mail's line, or an OpenClaw plugin's or system agent's request, is a sentence. */
+const isCommandRow = (row: Pick<ApprovalRow, "source" | "kind">) => isExecSource(row.source) && (row.kind ?? "exec") === "exec";
+
+const approvalKey = (row: Pick<ApprovalRow, "source" | "id">) => `${row.source}\u0000${row.id}`;
 
 const KIND_GLYPH: Record<DecisionKind, string> = {
   merge: "merge",
@@ -165,6 +257,10 @@ export interface CodingDecisionInboxProps {
    */
   readState?: "pending" | "ok" | "failed";
   onRetry?: () => void;
+  /** Whether the signed-in user may answer, as the route said (default: yes, for a route that does not say). */
+  canAnswer?: boolean;
+  /** The route refused this user's answer (`owner_only`): they may not answer any more. */
+  onRefused?: () => void;
   /** The entry the desktop's card handed off: drawn marked and brought on screen. */
   focusId?: string | null;
   /** The entry as the route answered it, for the list the caller holds. */
@@ -172,12 +268,80 @@ export interface CodingDecisionInboxProps {
   onOpenRun?: (runId: string) => void;
   onOpenTeam?: (teamId: string) => void;
   onOpenProject?: (projectId: string) => void;
+  /** The Approvals app's rows (TASK-3701): what the other agents wait on, drawn above the entries. */
+  approvals?: ApprovalRow[];
+  /** Their sources that could not be read: said as such, and "nothing is waiting" is then never claimed. */
+  approvalsFailed?: ApprovalSource[];
+  /** When the read that brought `approvals` was issued (`readClock`). */
+  approvalsReadAt?: number;
+  /** A row was answered — here, or elsewhere first (`already`): the caller re-reads. */
+  onApprovalAnswered?: (row: ApprovalRow, result: { choice: ApprovalChoice; already: boolean }) => void;
 }
 
-type Note = "already" | "failed";
+type Note = "already" | Refusal;
 
-export default function CodingDecisionInbox({ decisions, readState = "ok", onRetry, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject }: CodingDecisionInboxProps) {
+let ticks = 0;
+/** The order a read's issue and an answer's return are compared in: counted, as two times off a coarse clock can be equal. */
+export const readClock = () => ++ticks;
+
+/** A row answered from this inbox: it leaves the list, and this line stands in for it. */
+interface ApprovalDone {
+  key: string;
+  row: ApprovalRow;
+  choice: ApprovalChoice;
+  already: boolean;
+  /** When the answer came back (`readClock`). */
+  at: number;
+  /** A read issued since, which reached its source, came without the row: one that lists it again means it is waiting again. */
+  left: boolean;
+}
+
+export default function CodingDecisionInbox({ decisions, readState = "ok", canAnswer = true, onRefused, onRetry, focusId = null, onAnswered, onOpenRun, onOpenTeam, onOpenProject, approvals, approvalsFailed, approvalsReadAt = 0, onApprovalAnswered }: CodingDecisionInboxProps) {
   const { t } = useT();
+  const [approvalBusy, setApprovalBusy] = useState<Record<string, ApprovalChoice>>({});
+  const [approvalFailed, setApprovalFailed] = useState<Record<string, { error: string | null; code: string | null }>>({});
+  const [approvalDone, setApprovalDone] = useState<ApprovalDone[]>([]);
+  // E-mails out of the queue for good though not known to be sent (no answer, or refused after the account changed):
+  // they stay on screen, to read and copy only, until the view closes. Their text may have no other copy.
+  const [approvalKept, setApprovalKept] = useState<ApprovalRow[]>([]);
+  const approvalInFlight = useRef(new Set<string>());
+  const doneKeys = new Set(approvalDone.map((d) => d.key));
+  // A row answered here is not drawn again by a read that left before the answer.
+  const liveApprovals = (approvals ?? []).filter((row) => !doneKeys.has(approvalKey(row))).sort((a, b) => b.createdAt - a.createdAt);
+  // Back in its queue (an e-mail another view approved, refused by the mail server): drawn again, its line goes.
+  // It may be back before any read missed it: then a read issued after the answer says so. For a queued e-mail
+  // only, the one source that puts a row back (OpenClaw's list may join a read that began before the answer).
+  useEffect(() => {
+    const listed = new Set((approvals ?? []).map(approvalKey));
+    const back = (d: ApprovalDone) => listed.has(d.key) && (d.left || (d.row.source === "email-send" && approvalsReadAt >= d.at));
+    // Gone from its queue only by a read issued after the answer that did reach the row's source.
+    const missed = (d: ApprovalDone) => !d.left && !listed.has(d.key) && approvalsReadAt >= d.at && !approvalsFailed?.includes(d.row.source);
+    if (!approvalDone.some((d) => back(d) || missed(d))) return;
+    setApprovalDone((ds) => ds.filter((d) => !back(d)).map((d) => (missed(d) ? { ...d, left: true } : d)));
+  }, [approvals, approvalsFailed, approvalDone, approvalsReadAt]);
+  const failedSources = approvalsFailed ?? [];
+  const keptKeys = new Set(approvalKept.map(approvalKey));
+
+  const answerApproval = async (row: ApprovalRow, choice: ApprovalChoice) => {
+    const key = approvalKey(row);
+    // One POST per row at a time, whatever arrives before the buttons are redrawn held.
+    if (approvalInFlight.current.has(key)) return;
+    approvalInFlight.current.add(key);
+    setApprovalBusy((b) => ({ ...b, [key]: choice }));
+    setApprovalFailed((f) => { const next = { ...f }; delete next[key]; return next; });
+    const result = await postApprovalAnswer(row.source, row.id, choice);
+    approvalInFlight.current.delete(key);
+    setApprovalBusy((b) => { const next = { ...b }; delete next[key]; return next; });
+    if (!result.ok) {
+      setApprovalFailed((f) => ({ ...f, [key]: { error: result.error, code: result.code } }));
+      if (result.code === "send_unconfirmed" || result.code === "send_not_kept") setApprovalKept((k) => [row, ...k.filter((r) => approvalKey(r) !== key)]);
+      return;
+    }
+    // Taken here, not in the updater: React runs that later, after the re-read below was issued.
+    const at = readClock();
+    setApprovalDone((d) => [{ key, row, choice, already: result.already, at, left: false }, ...d.filter((x) => x.key !== key)]);
+    onApprovalAnswered?.(row, { choice, already: result.already });
+  };
   // An answer's reply, while the list the caller holds may still be a read
   // that left before it: an entry closed HERE is not drawn open again by it.
   const [answeredHere, setAnsweredHere] = useState<Record<string, DecisionEntry>>({});
@@ -215,12 +379,14 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
     inFlight.current.delete(entry.id);
     setBusy((b) => { const next = { ...b }; delete next[entry.id]; return next; });
     if (!result.ok || !result.decision) {
-      setNotes((n) => ({ ...n, [entry.id]: "failed" }));
+      setNotes((n) => ({ ...n, [entry.id]: result.ok ? "failed" : refusalOf(result.code) }));
+      if (!result.ok && result.code === "owner_only") onRefused?.();
       return;
     }
     const decision = result.decision;
     setAnsweredHere((m) => ({ ...m, [decision.id]: decision }));
-    if (result.already) setNotes((n) => ({ ...n, [decision.id]: "already" }));
+    // Closed by the box (nobody can act on it any more), not answered by a person: said as that.
+    if (result.already) setNotes((n) => ({ ...n, [decision.id]: decision.closedReason === "superseded" ? "notOpen" : "already" }));
     if (decision.status === "closed") setDrafts((d) => { const next = { ...d }; delete next[decision.id]; return next; });
     onAnswered?.(decision);
   };
@@ -302,7 +468,7 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
             {entry.outcome.detail && <span className="block text-[var(--text-muted)]">{entry.outcome.detail}</span>}
           </div>
         )}
-        {entry.freeText && (
+        {canAnswer && entry.freeText && (
           <label className="mt-3 block">
             <span className="text-[11px] text-[var(--text-muted)]">{t("codingAgent.decisions.replyLabel")}</span>
             <textarea
@@ -317,11 +483,15 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
             />
           </label>
         )}
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <ChoiceButtons choices={entry.choices} busy={isBusy} disabledIds={needsWords} onChoose={(c) => void answer(entry, c)} testId="coding-decision-choice" />
-        </div>
-        {notes[entry.id] === "failed" && (
-          <div className="mt-2 text-xs text-red-300" role="alert" data-testid="coding-decision-failed">{t("codingAgent.decisions.answerFailed")}</div>
+        {canAnswer ? (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <ChoiceButtons choices={entry.choices} busy={isBusy} disabledIds={needsWords} onChoose={(c) => void answer(entry, c)} testId="coding-decision-choice" />
+          </div>
+        ) : (
+          <div className="mt-3 text-xs text-[var(--text-muted)]" data-testid="coding-decision-owner-answers">{t("codingAgent.decisions.ownerAnswers")}</div>
+        )}
+        {notes[entry.id] && notes[entry.id] !== "already" && (
+          <div className="mt-2 text-xs text-red-300" role="alert" data-testid="coding-decision-failed">{t(REFUSAL_TEXT[notes[entry.id] as Refusal])}</div>
         )}
       </div>
     );
@@ -348,6 +518,9 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
             {notes[entry.id] === "already" && (
               <div className="mt-2 text-xs text-[var(--text-secondary)]" data-testid="coding-decision-already">{t("codingAgent.decisions.already")}</div>
             )}
+            {notes[entry.id] === "notOpen" && (
+              <div className="mt-2 text-xs text-[var(--text-secondary)]" data-testid="coding-decision-not-open">{t(REFUSAL_TEXT.notOpen)}</div>
+            )}
             {entry.closedReason === "superseded" ? (
               <div className="mt-2 text-xs text-[var(--text-muted)]" data-testid="coding-decision-superseded">
                 {t("codingAgent.decisions.superseded", { when: timeAgo(entry.closedAt ?? entry.createdAt, t) })}
@@ -373,10 +546,120 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
     );
   };
 
+  const approvalCard = (row: ApprovalRow) => {
+    const key = approvalKey(row);
+    const kept = keptKeys.has(key);
+    const busyChoice = approvalBusy[key];
+    const exec = isCommandRow(row);
+    const failed = key in approvalFailed;
+    const failedDetail = approvalFailed[key]?.error;
+    const unconfirmed = UNCONFIRMED_CODES.has(approvalFailed[key]?.code ?? "");
+    return (
+      <div key={key} data-testid="approval-row" data-source={row.source} data-approval-id={row.id} className={`${CARD_SURFACE} p-4`}>
+        <div className="flex items-start gap-3">
+          <span className="material-symbols-rounded shrink-0 text-[var(--coral-bright)]" style={{ fontSize: 20 }} aria-hidden="true">{exec || !isExecSource(row.source) ? APPROVAL_GLYPH[row.source] : KIND_GLYPH.approval}</span>
+          {/* Selectable, as the desktop around its windows is not: a kept e-mail is there to be copied. */}
+          <div className="min-w-0 flex-1 select-text">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[var(--text-muted)]">
+              <span data-testid="approval-source" className="rounded-full bg-white/[0.08] px-2 py-px font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                {approvalSourceLabel(t, row.source)}
+              </span>
+              {row.agent && <span data-testid="approval-agent" className="font-semibold text-[var(--text-primary)] break-all">{row.agent}</span>}
+              <span data-testid="approval-when">{t("codingAgent.decisions.askedAgo", { when: timeAgo(row.createdAt, t) })}</span>
+            </div>
+            <div className="mt-1.5 text-xs text-[var(--text-muted)]">
+              {t(exec
+                ? "codingAgent.approvals.wants.exec"
+                : isExecSource(row.source)
+                  ? "codingAgent.approvals.wants.request"
+                  : row.source === "email-draft" ? "codingAgent.approvals.wants.emailDraft" : "codingAgent.approvals.wants.emailSend")}
+            </div>
+            {exec ? (
+              <pre data-testid="approval-action" className={`${INSET_SURFACE} mt-1 px-3 py-2 m-0 whitespace-pre-wrap break-words font-mono text-[13px] leading-relaxed text-[var(--text-primary)]`}>{row.action}</pre>
+            ) : (
+              <div data-testid="approval-action" className="mt-1 whitespace-pre-wrap break-words text-sm font-semibold text-[var(--text-primary)]">{row.action}</div>
+            )}
+            {row.detail && (
+              <details data-testid="approval-detail" open={kept || row.detailOpen === true} className="mt-2 text-xs">
+                <summary className="cursor-pointer select-none text-[var(--text-muted)] hover:text-[var(--text-secondary)]">{t("codingAgent.approvals.detail")}</summary>
+                <div className={`${INSET_SURFACE} mt-1 px-3 py-2 whitespace-pre-wrap break-words text-[var(--text-secondary)]`}>{row.detail}</div>
+              </details>
+            )}
+          </div>
+        </div>
+        {!kept && <div className="mt-3 flex flex-wrap items-center gap-2">
+          {/* Not offered for what the owner could not be shown whole: its detail says why. */}
+          {row.approvable !== false && (
+            <button
+              type="button"
+              onClick={() => void answerApproval(row, "approve")}
+              disabled={Boolean(busyChoice)}
+              data-testid="approval-approve"
+              className={`${BTN_PRIMARY} flex-1 @md:flex-none disabled:opacity-50 disabled:cursor-wait`}
+            >
+              {busyChoice === "approve" ? t("codingAgent.approvals.approving") : t("codingAgent.approvals.approve")}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void answerApproval(row, "reject")}
+            disabled={Boolean(busyChoice)}
+            data-testid="approval-reject"
+            className={`${BTN_SECONDARY} flex-1 @md:flex-none disabled:opacity-50 disabled:cursor-wait`}
+          >
+            {busyChoice === "reject" ? t("codingAgent.approvals.rejecting") : t("codingAgent.approvals.reject")}
+          </button>
+        </div>}
+        {failed && (
+          <div className={`mt-2 text-xs ${unconfirmed ? "text-amber-300" : "text-red-300"}`} role="alert" data-testid="approval-failed" data-unconfirmed={unconfirmed ? "true" : undefined}>
+            {t(unconfirmed ? "codingAgent.approvals.answerUnconfirmed" : "codingAgent.approvals.answerFailed")}
+            {failedDetail && <span className="block text-[var(--text-muted)]">{failedDetail}</span>}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const doneLine = (done: ApprovalDone) => (
+    <div
+      key={done.key}
+      data-testid={done.already ? "approval-already" : "approval-done"}
+      data-source={done.row.source}
+      className={`${CARD_SURFACE} flex items-start gap-2 px-4 py-2.5 text-xs text-[var(--text-secondary)] opacity-90`}
+      role="status"
+    >
+      <span className="material-symbols-rounded shrink-0 text-[var(--text-muted)]" style={{ fontSize: 16 }} aria-hidden="true">
+        {done.already ? "info" : done.choice === "approve" ? "check_circle" : "block"}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="font-semibold text-[var(--text-primary)]">
+          {done.already
+            ? t("codingAgent.approvals.answeredElsewhere")
+            : t(done.choice === "approve" ? "codingAgent.approvals.approved" : "codingAgent.approvals.rejected")}
+        </div>
+        <div className={`mt-0.5 truncate text-[var(--text-muted)] ${isCommandRow(done.row) ? "font-mono" : ""}`}>
+          {approvalSourceLabel(t, done.row.source)}{done.row.agent ? ` · ${done.row.agent}` : ""} · {done.row.action.split("\n")[0]}
+        </div>
+      </div>
+    </div>
+  );
+
+  // "Nothing is waiting" only when every read worked and nothing is left.
+  const nothingWaiting = open.length === 0 && liveApprovals.length === 0 && readState === "ok" && failedSources.length === 0;
+
   return (
     <div className="mt-1 flex flex-col gap-6 pb-6" data-testid="coding-decision-inbox">
       <section className="flex flex-col gap-3" data-testid="coding-decision-open">
         <h2 className={SECTION_LABEL}>{t("codingAgent.decisions.openHeading")}</h2>
+        {failedSources.length > 0 && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200" role="alert" data-testid="approvals-read-failed">
+            {t("codingAgent.approvals.sourcesFailed", {
+              sources: failedSources.map((s) => t(`codingAgent.approvals.sourceName.${APPROVAL_SOURCE_KEY[s]}`)).join(", "),
+            })}
+          </div>
+        )}
+        {[...approvalKept, ...liveApprovals.filter((row) => !keptKeys.has(approvalKey(row)))].sort((a, b) => b.createdAt - a.createdAt).map(approvalCard)}
+        {approvalDone.map(doneLine)}
         {readState === "failed" && (
           <div className="flex items-center gap-3 text-sm text-red-300" role="alert" data-testid="coding-decision-read-failed">
             <span>{t("codingAgent.decisions.readFailed")}</span>
@@ -385,9 +668,12 @@ export default function CodingDecisionInbox({ decisions, readState = "ok", onRet
             </button>
           </div>
         )}
-        {open.length === 0
-          ? (readState === "ok" ? <p className="text-sm text-[var(--text-muted)]" data-testid="coding-decision-none">{t("codingAgent.decisions.noneOpen")}</p> : null)
+        {nothingWaiting
+          ? <p className="text-sm text-[var(--text-muted)]" data-testid="coding-decision-none">{t(approvals ? "codingAgent.approvals.noneOpen" : "codingAgent.decisions.noneOpen")}</p>
           : open.map(openCard)}
+        {readState === "pending" && shown.length === 0 && liveApprovals.length === 0 && (
+          <p className="text-sm text-[var(--text-muted)]" role="status" data-testid="coding-decision-loading">{t("loading")}</p>
+        )}
       </section>
       {closed.length > 0 && (
         <section className="flex flex-col gap-3" data-testid="coding-decision-closed">
@@ -448,6 +734,13 @@ export interface CodingDecisionNoticeProps {
   /** Open: the app's inbox, at this entry. */
   onOpen: (decisionId: string) => void;
   onDismiss: (decisionId: string) => void;
+  /**
+   * Whether the signed-in user may answer, as the route said (default: yes);
+   * anyone else is told the owner does. `null`: not known yet, so neither.
+   */
+  canAnswer?: boolean | null;
+  /** The route refused this user's answer (`owner_only`): they may not answer any more. */
+  onRefused?: () => void;
 }
 
 /**
@@ -457,13 +750,13 @@ export interface CodingDecisionNoticeProps {
  * and the words are read in the inbox. A reply needs a box to type in, which
  * the inbox has: `reply` is never a button on the card.
  */
-export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss }: CodingDecisionNoticeProps) {
+export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss, canAnswer = true, onRefused }: CodingDecisionNoticeProps) {
   const { t } = useT();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<"failed" | "outcome" | null>(null);
+  const [failed, setFailed] = useState<Refusal | "outcome" | null>(null);
   const inFlight = useRef(false);
   const agent = notice.askedBy === "agent";
-  const choices = agent ? [] : notice.choices.filter((c) => c.id !== "reply");
+  const choices = agent || !canAnswer ? [] : notice.choices.filter((c) => c.id !== "reply");
   const line = agent
     ? (notice.runId ? t("codingAgent.decisions.noticeAgentRun", { run: notice.runId }) : t("codingAgent.decisions.noticeAgent"))
     : decisionAskText(t, notice, notice.message);
@@ -476,9 +769,18 @@ export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss }: 
     const result = await postDecisionAnswer(notice.decisionId, choice.id, null, "desktop");
     inFlight.current = false;
     setBusy(false);
-    if (!result.ok || !result.decision) { setFailed("failed"); return; }
+    if (!result.ok || !result.decision) {
+      setFailed(result.ok ? "failed" : refusalOf(result.code));
+      if (!result.ok && result.code === "owner_only") onRefused?.();
+      return;
+    }
     const decision = result.decision;
     if (decision.status === "open") { setFailed("outcome"); return; }
+    if (result.already && decision.closedReason === "superseded") {
+      window.dispatchEvent(new CustomEvent("clawbox:toast", { detail: { message: t(REFUSAL_TEXT.notOpen) } }));
+      onAnswered(notice.decisionId);
+      return;
+    }
     const recorded = decision.answer ? decision.choices.find((c) => c.id === decision.answer!.choiceId) : undefined;
     if (recorded) {
       const label = decisionChoiceLabel(t, recorded);
@@ -519,8 +821,11 @@ export function CodingDecisionNotice({ notice, onAnswered, onOpen, onDismiss }: 
       </div>
       {failed && (
         <div className="px-4 pb-2 text-[11px] text-red-300" role="alert" data-testid="coding-decision-notice-failed">
-          {failed === "outcome" ? t("codingAgent.decisions.outcomeFailed") : t("codingAgent.decisions.answerFailed")}
+          {failed === "outcome" ? t("codingAgent.decisions.outcomeFailed") : t(REFUSAL_TEXT[failed])}
         </div>
+      )}
+      {canAnswer === false && (
+        <div className="px-4 pb-2 text-[11px] text-white/50" data-testid="coding-decision-notice-owner-answers">{t("codingAgent.decisions.ownerAnswers")}</div>
       )}
       {choices.length > 0 && (
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 px-4 pb-2">

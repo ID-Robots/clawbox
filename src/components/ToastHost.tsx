@@ -1,10 +1,12 @@
 "use client";
 
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { screensaverOnScreen } from "@/components/Screensaver";
 import { useT } from "@/lib/i18n";
 import { notifyActionLabel, parseNotifyAction, type NotifyAction } from "@/lib/notify-action";
 import { dispatchOpenSettingsSection } from "@/lib/ui-events";
 import { NOTICE_AUTO_HIDE_MS } from "@/lib/use-auto-hide";
+import { setVisibleInterval } from "@/lib/visible-interval";
 
 /**
  * The desktop's toast surface.
@@ -35,6 +37,12 @@ import { NOTICE_AUTO_HIDE_MS } from "@/lib/use-auto-hide";
  * this list; it used to stand on its own in the bottom-right corner, over the
  * docked chat's composer and, on a phone, over the full-screen chat's input.
  * A toast arriving raises the column (`onArrive`), like any new bubble.
+ *
+ * The owner's desktop also asks the box for the cloud budget notice that
+ * nobody has shown yet (`budgetNotice`, TASK-3655): the ring's entry would be
+ * gone after a minute, so that notice is kept on the box instead, shown here
+ * as an ordinary toast the next time a desktop is open and visible, and
+ * acknowledged once shown.
  */
 
 export const TOAST_EVENT = "clawbox:toast";
@@ -51,12 +59,34 @@ const TOAST_MS = 8_000;
 const ACTIONABLE_TOAST_MS = NOTICE_AUTO_HIDE_MS;
 const MAX_TOASTS = 4;
 const MAX_CHARS = 280;
+const BUDGET_NOTICE_URL = "/setup-api/coding-agent/machines/budget/notice";
+/** How often a visible desktop asks for the pending cloud budget notice, on top of asking when it opens. */
+const BUDGET_NOTICE_POLL_MS = 60_000;
+const BUDGET_NOTICE_TIMEOUT_MS = 15_000;
+/** When a raised notice is looked for on the screen: drawn, and its slide-in over. */
+const BUDGET_NOTICE_DRAWN_MS = 500;
 
 interface Toast {
   id: number;
   message: string;
   /** Where clicking the body goes, or null for a notice that only says something. */
   action: NotifyAction | null;
+  /** The box's cloud budget notice: acknowledged once this very toast was seen. */
+  budget: boolean;
+}
+
+/** Whether a toast raised now would be seen: not in a hidden tab, under the screensaver, or under an app or video in fullscreen. */
+function toastsInSight(): boolean {
+  const full = document.fullscreenElement;
+  return document.visibilityState !== "hidden" && !screensaverOnScreen() && (!full || full === document.documentElement);
+}
+
+/** Whether all of `el` is on the screen: not past its edge, and with nothing over it (looked for at nine points, inside its rounded corners). */
+function onScreen(el: Element | null | undefined): boolean {
+  if (!el) return false;
+  const box = el.getBoundingClientRect();
+  return [box.top + 2, box.top + box.height / 2, box.bottom - 2].every((y) =>
+    [box.left + 16, box.left + box.width / 2, box.right - 16].every((x) => el.contains(document.elementFromPoint(x, y))));
 }
 
 /** Take the owner where the notice points. */
@@ -78,9 +108,10 @@ function openNotifyAction(action: NotifyAction): void {
   }
 }
 
-function ToastHost({ onArrive }: { onArrive?: () => void }) {
+function ToastHost({ onArrive, budgetNotice = false }: { onArrive?: () => void; budgetNotice?: boolean }) {
   const { t } = useT();
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const listRef = useRef<HTMLDivElement>(null);
   // Read at the event rather than subscribed with: the listener stays put.
   const onArriveRef = useRef(onArrive);
   useLayoutEffect(() => {
@@ -94,13 +125,13 @@ function ToastHost({ onArrive }: { onArrive?: () => void }) {
     let seq = 0;
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ message?: unknown; action?: unknown }>).detail;
+      const detail = (event as CustomEvent<{ message?: unknown; action?: unknown; budget?: unknown }>).detail;
       const message = typeof detail?.message === "string" ? detail.message.trim() : "";
       if (!message) return;
       const action = parseNotifyAction(detail?.action);
       seq += 1;
       const id = seq;
-      setToasts((prev) => [...prev.slice(-(MAX_TOASTS - 1)), { id, message: message.slice(0, MAX_CHARS), action }]);
+      setToasts((prev) => [...prev.slice(-(MAX_TOASTS - 1)), { id, message: message.slice(0, MAX_CHARS), action, budget: detail?.budget === true }]);
       const timer = setTimeout(() => {
         timers.delete(timer);
         setToasts((prev) => prev.filter((toast) => toast.id !== id));
@@ -115,10 +146,55 @@ function ToastHost({ onArrive }: { onArrive?: () => void }) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!budgetNotice) return;
+    let stopped = false;
+    let asking = false;
+    const ask = async () => {
+      if (asking) return;
+      asking = true;
+      try {
+        // A request that never settles must not stop the next ask for good.
+        const res = await fetch(BUDGET_NOTICE_URL, { cache: "no-store", signal: AbortSignal.timeout(BUDGET_NOTICE_TIMEOUT_MS) });
+        if (!res.ok) return;
+        const notice = (await res.json())?.notice;
+        if (!notice || typeof notice.message !== "string" || typeof notice.month !== "string" || typeof notice.level !== "string" || typeof notice.capEur !== "number") return;
+        // The page may have gone away, or been hidden or covered, while the box
+        // answered: the notice stays pending and a later tick shows it.
+        if (stopped || !toastsInSight()) return;
+        window.dispatchEvent(new CustomEvent(TOAST_EVENT, { detail: { message: notice.message, budget: true } }));
+        // Drawn below the cards that fill the column, under a dialog, or pushed out
+        // by later toasts, it was not seen: it stays pending and a later tick
+        // shows it again.
+        await new Promise((resolve) => setTimeout(resolve, BUDGET_NOTICE_DRAWN_MS));
+        if (stopped || !toastsInSight() || !onScreen(Array.from(listRef.current?.querySelectorAll("[data-budget-notice]") ?? []).at(-1))) return;
+        // Shown: only now may the box count it so. A refused or lost
+        // acknowledgement leaves it pending, and it is shown again.
+        await fetch(BUDGET_NOTICE_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ month: notice.month, level: notice.level, capEur: notice.capEur }),
+          signal: AbortSignal.timeout(BUDGET_NOTICE_TIMEOUT_MS),
+        });
+      } catch {
+        // The next tick asks again.
+      } finally {
+        asking = false;
+      }
+    };
+    // Not into a hidden tab: nobody would see it, and it would be counted as shown.
+    if (document.visibilityState !== "hidden") void ask();
+    const stop = setVisibleInterval(() => { void ask(); }, BUDGET_NOTICE_POLL_MS);
+    return () => {
+      stopped = true;
+      stop();
+    };
+  }, [budgetNotice]);
+
   if (toasts.length === 0) return null;
 
   return (
-    <div className="flex flex-col gap-3" data-testid="toast-host">
+    <div ref={listRef} className="flex flex-col gap-3" data-testid="toast-host">
       {toasts.map((toast) => {
         const action = toast.action;
         const body = (
@@ -154,6 +230,7 @@ function ToastHost({ onArrive }: { onArrive?: () => void }) {
         return (
           <div
             key={toast.id}
+            data-budget-notice={toast.budget || undefined}
             role="status"
             aria-live="polite"
             className="pointer-events-auto flex items-start rounded-xl bg-[var(--bg-elevated)] border border-white/10 shadow-2xl animate-in slide-in-from-top-2 fade-in duration-300"

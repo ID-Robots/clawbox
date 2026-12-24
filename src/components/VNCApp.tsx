@@ -53,10 +53,18 @@ export interface VNCAppProps {
    * Browser app's single header — through `ref.openPaste()`.
    */
   pasteButton?: "overlay" | "hidden";
+  /**
+   * An extra screen to watch instead of the box's own, by the id the screen
+   * list gave (TASK-3885) — never a port. Fixed for the life of the component:
+   * a host switches screens by mounting it again (`key`). On an extra screen
+   * the paste bridge is off — it writes the box's own display, not this one —
+   * and the repair flow (which reinstalls the box's own VNC) is not offered.
+   */
+  screen?: string;
   ref?: Ref<VNCHandle>;
 }
 
-export default function VNCApp({ viewOnly = false, pasteButton = "overlay", ref }: VNCAppProps = {}) {
+export default function VNCApp({ viewOnly = false, pasteButton = "overlay", screen, ref }: VNCAppProps = {}) {
   const { t } = useT();
   const canvasContainerRef = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<InstanceType<typeof import("@novnc/novnc").default> | null>(null);
@@ -65,6 +73,9 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", ref 
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const [error, setError] = useState<string | null>(null);
   const [vncInfo, setVncInfo] = useState<{ host: string; wsPort: number } | null>(null);
+  // An extra screen's VNC password, handed over by the gated route for this
+  // picture only; the box's own screen has none.
+  const screenPasswordRef = useRef("");
   // Install/repair flow: when the VNC API is unreachable or reports VNC as
   // missing, the user can trigger `install.sh --step vnc_install` by POSTing
   // { step: "vnc_install" } to /setup-api/install/run-step (there is no
@@ -110,7 +121,7 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", ref 
       rfbRef.current.focusOnClick = !viewOnly;
     }
   }, [viewOnly]);
-  useImperativeHandle(ref, () => ({ openPaste: () => { if (!viewOnlyRef.current) openPasteModalRef.current?.(); } }), []);
+  useImperativeHandle(ref, () => ({ openPaste: () => { if (!viewOnlyRef.current && !screen) openPasteModalRef.current?.(); } }), [screen]);
   const writeAndPasteRef = useRef<((text: string) => Promise<boolean>) | null>(null);
   // Same trick for the noVNC `clipboard` event handler — it fires when the
   // guest copies, but the payload is Latin-1-mangled; we use the event as a
@@ -150,6 +161,24 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", ref 
 
   const checkVnc = useCallback(async () => {
     try {
+      if (screen) {
+        // An extra screen has no websockify of its own to check: the server
+        // bridges it. What it needs first is its password, if it has one.
+        const creds = await setupFetch<{ password?: string | null }>("/setup-api/vnc/screens/password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ screen }),
+        });
+        if (!creds) return;
+        if (creds.kind === "error") {
+          setStatus("error");
+          setError(apiError(creds.data) || `VNC check failed (HTTP ${creds.response.status})`);
+          return;
+        }
+        screenPasswordRef.current = creds.data.password ?? "";
+        setVncInfo({ host: window.location.hostname, wsPort: 0 });
+        return;
+      }
       const result = await setupFetch<{ available?: boolean; wsPort?: number; error?: string }>(
         "/setup-api/vnc",
       );
@@ -172,7 +201,7 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", ref 
       setStatus("error");
       setError(err instanceof Error ? err.message : "VNC check failed");
     }
-  }, [setupFetch]);
+  }, [setupFetch, screen]);
 
   useEffect(() => {
     checkVnc();
@@ -239,9 +268,9 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", ref 
         // content), and through the Cloudflare tunnel (only port 80/443
         // exposed there).
         const wsProto = window.location.protocol === "https:" ? "wss" : "ws";
-        const wsUrl = `${wsProto}://${window.location.host}/novnc-ws`;
+        const wsUrl = `${wsProto}://${window.location.host}/novnc-ws${screen ? `?screen=${encodeURIComponent(screen)}` : ""}`;
         rfb = new RFB(canvasContainerRef.current!, wsUrl, {
-          credentials: { password: "" },
+          credentials: { password: screenPasswordRef.current },
         });
 
         rfb.scaleViewport = true;
@@ -297,7 +326,7 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", ref 
         rfbRef.current = null;
       }
     };
-  }, [deactivateVncInput, focusVncSurface, getInputCanvas, vncInfo]);
+  }, [deactivateVncInput, focusVncSurface, getInputCanvas, screen, vncInfo]);
 
   useEffect(() => {
     if (status !== "connected") return;
@@ -349,7 +378,8 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", ref 
         !event.shiftKey &&
         !event.altKey &&
         event.key.toLowerCase() === "v";
-      if (!isPasteShortcut) return;
+      // An extra screen has no paste bridge: the shortcut reaches its own clipboard.
+      if (!isPasteShortcut || screen) return;
       event.preventDefault();
       event.stopPropagation();
       if (!navigator.clipboard?.readText) {
@@ -405,7 +435,7 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", ref 
       observer?.disconnect();
       deactivateVncInput();
     };
-  }, [activateVncInput, deactivateVncInput, focusVncSurface, status]);
+  }, [activateVncInput, deactivateVncInput, focusVncSurface, screen, status]);
 
   // Let noVNC handle keys directly on its canvas. If a keydown bubbles out to
   // the document anyway, focus has drifted or the browser never handed it to
@@ -594,7 +624,7 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", ref 
   const writeAndPaste = useCallback(async (text: string): Promise<boolean> => {
     // View-only never sends the host's clipboard to the guest, whatever
     // shortcut asked — the screen is a picture and the paste is a write.
-    if (viewOnlyRef.current) return false;
+    if (viewOnlyRef.current || screen) return false;
     if (!text) return false;
     try {
       const result = await setupFetch<{ error?: string }>("/setup-api/vnc/clipboard", {
@@ -622,7 +652,7 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", ref 
     rfb.sendKey(0x76, "KeyV", false);
     rfb.sendKey(0xffe3, "ControlLeft", false);
     return true;
-  }, [setupFetch]);
+  }, [setupFetch, screen]);
 
   const sendPaste = useCallback(async () => {
     // Rapid Ctrl+Enter / double-click can re-enter this callback before the
@@ -651,7 +681,8 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", ref 
   // delivers. Tries the modern Clipboard API first (HTTPS / localhost), and
   // falls back to the manual-copy toast on insecure origins.
   const fetchRemoteClipboard = useCallback(async () => {
-    if (authExpiredRef.current) return;
+    // The bridge reads the box's own display: an extra screen's copy is not on it.
+    if (authExpiredRef.current || screen) return;
     if (remoteClipboardInflightRef.current) {
       // Another fetch is already in flight — record that we need a second
       // pass once it resolves so we don't miss the latest selection.
@@ -688,7 +719,7 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", ref 
         setTimeout(() => { void fetchRemoteClipboard(); }, 0);
       }
     }
-  }, [setupFetch]);
+  }, [setupFetch, screen]);
 
   // Keep the late-bound refs pointing at the current callbacks so the
   // Ctrl+V handler (in a useEffect closure declared earlier) can invoke
@@ -771,15 +802,17 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", ref 
             >
               {t("vnc.retryConnection")}
             </button>
-            <button
-              onClick={handleRepairAndReboot}
-              disabled={busy}
-              className="px-4 py-2 btn-gradient rounded-lg text-sm text-white transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2"
-              title={t("vnc.repairTitle")}
-            >
-              <span className="material-symbols-rounded" style={{ fontSize: 16 }}>build</span>
-              {t("vnc.repairButton")}
-            </button>
+            {!screen && (
+              <button
+                onClick={handleRepairAndReboot}
+                disabled={busy}
+                className="px-4 py-2 btn-gradient rounded-lg text-sm text-white transition-colors cursor-pointer disabled:opacity-50 flex items-center gap-2"
+                title={t("vnc.repairTitle")}
+              >
+                <span className="material-symbols-rounded" style={{ fontSize: 16 }}>build</span>
+                {t("vnc.repairButton")}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -792,7 +825,7 @@ export default function VNCApp({ viewOnly = false, pasteButton = "overlay", ref 
       tabIndex={0}
       className="h-full overflow-hidden bg-black relative"
     >
-      {status === "connected" && pasteButton === "overlay" && !viewOnly && (
+      {status === "connected" && pasteButton === "overlay" && !viewOnly && !screen && (
         <button
           type="button"
           onClick={openPasteModal}

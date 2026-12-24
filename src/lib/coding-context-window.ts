@@ -120,13 +120,13 @@ export function planContextRecovery(overflow: ContextOverflow, recoveries: numbe
   return { kind: "resume", maxReplyTokens: reply, attempt: recoveries + 1 };
 }
 
-/** What the resumed session is told. It already holds the task. */
-export function contextRecoveryContinuation(evidenceDir: string): string {
+/** What the resumed session is told. It already holds the task. No evidence folder (null): a run on a coding machine has none. */
+export function contextRecoveryContinuation(evidenceDir: string | null): string {
   return "Your previous request was refused because the conversation had outgrown the model's context window."
     + " ClawBox resumed the same session and it has been compacted into a summary; the folder, the branch and everything you have done are unchanged."
     + " Continue the task exactly where the summary leaves off — do not start over and do not repeat work that is already done."
     + " Keep tool output small from here on: read large files in ranges and cut long command output."
-    + ` Your evidence folder is ${evidenceDir}.`;
+    + (evidenceDir ? ` Your evidence folder is ${evidenceDir}.` : "");
 }
 
 function tokens(n: number): string {

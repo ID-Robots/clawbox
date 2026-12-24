@@ -37,6 +37,8 @@ import {
   FINAL_LANE,
   GEOMETRY,
   GEOMETRY_COMPACT,
+  GEOMETRY_COMPACT_MACHINE,
+  GEOMETRY_MACHINE,
   HELPERS_PER_ROW,
   HELPERS_PER_ROW_COMPACT,
   directionOfKey,
@@ -46,6 +48,7 @@ import {
   runGraph,
   taskProgress,
   teamGraph,
+  teamHasMachines,
   tokensByRole,
   type AgentNode,
   type AgentState,
@@ -251,6 +254,12 @@ export function nodeModelId(n: AgentNode, run: Pick<DiagramRun, "model" | "model
   return runModelId(memberModelFields(cast, run));
 }
 
+/** The coding machine a node's run was placed on (TASK-3655), from the cast list; null on this box. */
+export function nodeMachine(n: AgentNode, cast: { machine?: string | null } | undefined): string | null {
+  if (n.placeholder || n.role === "helper") return null;
+  return typeof cast?.machine === "string" && cast.machine ? cast.machine : null;
+}
+
 function firstLine(text: string, max = 80): string {
   const line = text.split("\n").find((l) => l.trim()) ?? "";
   return line.length > max ? `${line.slice(0, max - 1)}…` : line.trim();
@@ -357,7 +366,13 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
     () => (source.kind === "team" ? teamGraph(source.team, lookup) : runGraph(source.run, { perRow: compact ? HELPERS_PER_ROW_COMPACT : HELPERS_PER_ROW })),
     [source, lookup, compact],
   );
-  const layout = useMemo(() => layoutGraph(graph, compact ? GEOMETRY_COMPACT : GEOMETRY), [graph, compact]);
+  // A team with a run placed on a coding machine keeps a line for the
+  // machine's name under each model (TASK-3655); any other chart is as before.
+  const machines = source.kind === "team" && teamHasMachines(source.team);
+  const layout = useMemo(
+    () => layoutGraph(graph, compact ? (machines ? GEOMETRY_COMPACT_MACHINE : GEOMETRY_COMPACT) : (machines ? GEOMETRY_MACHINE : GEOMETRY)),
+    [graph, compact, machines],
+  );
   // The card's own padding (2rem across) is inside the measured width.
   const room = width - (bare ? 0 : 32) - PANEL_WIDTH - PANEL_GAP;
   const sheet = width > 0 && (width < SHEET_BELOW || room < layout.width);
@@ -485,9 +500,13 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
               const isCurrent = n.key === current;
               const run = n.runId ? lookup(n.runId) : n.role === "run" && source.kind === "run" ? source.run : undefined;
               const label = shortLabel(t, n);
-              const modelId = nodeModelId(n, run, n.runId ? team?.runs?.find((r) => r.id === n.runId) : undefined);
+              const cast = n.runId ? team?.runs?.find((r) => r.id === n.runId) : undefined;
+              const modelId = nodeModelId(n, run, cast);
               const modelName = modelId ? codingModelName(modelId) : null;
-              const named = [label, fullName(t, n, run), t(`codingAgent.diagram.state.${n.state}`), modelName, isCurrent ? t("codingAgent.diagram.name.thisRun") : null].filter(Boolean).join(" — ");
+              // The machine it was placed on (TASK-3655), on its own line
+              // under the model's — the geometry keeps it (GEOMETRY_MACHINE).
+              const machine = nodeMachine(n, cast);
+              const named = [label, fullName(t, n, run), t(`codingAgent.diagram.state.${n.state}`), modelName, machine ? t("codingAgent.diagram.onMachine", { machine }) : null, isCurrent ? t("codingAgent.diagram.name.thisRun") : null].filter(Boolean).join(" — ");
               return (
                 <button
                   key={n.key}
@@ -546,6 +565,12 @@ export default function CodingAgentDiagram({ source, runOf, onOpenRun, onChanged
                   {modelName && (
                     <span className="-mt-1 flex max-w-full justify-center" aria-hidden="true">
                       <CodingModelChip label={modelName} title={modelId} size="xs" testId="coding-agent-node-model" />
+                    </span>
+                  )}
+                  {machine && (
+                    <span className="-mt-1 flex max-w-full items-center justify-center gap-0.5 text-[10px] leading-3 text-sky-300/90" title={machine} aria-hidden="true" data-testid="coding-agent-node-machine">
+                      <span className="material-symbols-rounded shrink-0" style={{ fontSize: 11 }}>dns</span>
+                      <span className="truncate font-mono">{machine}</span>
                     </span>
                   )}
                 </button>
@@ -732,7 +757,10 @@ function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent
   const files = run?.filesTouched ?? [];
   const openTarget = node.runId ?? node.parentRunId ?? null;
   // What this member runs on, from the cast list — the one list of agents.
-  const modelLine = node.runId && team ? memberModelLine(t, team.runs?.find((r) => r.id === node.runId) ?? {}) : undefined;
+  const cast = node.runId && team ? team.runs?.find((r) => r.id === node.runId) : undefined;
+  const modelLine = node.runId && team ? memberModelLine(t, cast ?? {}) : undefined;
+  // And where it runs, when that is a coding machine (TASK-3655).
+  const machine = nodeMachine(node, cast);
 
   const stop = async () => {
     if (!run) return;
@@ -828,12 +856,18 @@ function AgentPanel({ id, node, team, supplied, parentRun, refreshKey, isCurrent
         <p className="mt-1 flex items-start gap-1.5 text-[12.5px] leading-snug text-[var(--text-primary)]" aria-live="polite" data-testid="coding-agent-node-panel-now">{nowLine}</p>
       </div>
 
-      {(run || modelLine) && (
+      {(run || modelLine || machine) && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]" data-testid="coding-agent-node-panel-figures">
           {run && turnsKnown(run) && <span className="rounded-full bg-white/[0.05] px-2 py-0.5" data-testid="coding-agent-node-panel-turns">{t("codingAgent.diagram.turns", { n: run.numTurns ?? 0 })}</span>}
           {run && (run.tokensUsed ?? 0) > 0 && <span className="rounded-full bg-white/[0.05] px-2 py-0.5">{t("codingAgent.team.metricTokens", { n: compactCount(run.tokensUsed ?? 0) })}</span>}
           {run && <span className="rounded-full bg-white/[0.05] px-2 py-0.5">{t("codingAgent.diagram.files", { n: files.length })}</span>}
           {modelLine && <span className="rounded-full bg-white/[0.05] px-2 py-0.5 font-mono" data-testid="coding-agent-node-panel-model">{modelLine}</span>}
+          {machine && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5" data-testid="coding-agent-node-panel-machine">
+              <span className="material-symbols-rounded text-[var(--text-muted)]" style={{ fontSize: 12 }} aria-hidden="true">dns</span>
+              {t("codingAgent.diagram.onMachine", { machine })}
+            </span>
+          )}
         </div>
       )}
 

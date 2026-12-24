@@ -51,6 +51,7 @@ import { DISCORD_INVITE_URL } from "@/lib/community";
 import BackgroundJobsPanel from "./BackgroundJobsPanel";
 import JobAlertsPanel from "./JobAlertsPanel";
 import DbMaintenancePanel from "./DbMaintenancePanel";
+import TwoFactorCard from "./TwoFactorCard";
 import ClawboxMcpPanel from "./ClawboxMcpPanel";
 import PathGuardPanel from "./PathGuardPanel";
 import GoogleConnectPanel from "./GoogleConnectPanel";
@@ -7154,6 +7155,8 @@ export default function SettingsApp({ ui, asPage = false }: SettingsAppProps) {
               {sysPasswordStatus && <div className="mt-3"><StatusMessage type={sysPasswordStatus.type} message={sysPasswordStatus.message} /></div>}
             </div>
             )}
+            {/* Two-factor sign-in for the owner's login, beside the owner's password (TASK-3114). */}
+            {!nonOwner && <TwoFactorCard />}
           </div>
         )}
 

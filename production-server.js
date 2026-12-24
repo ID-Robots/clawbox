@@ -34,6 +34,7 @@ const { createMediaOwners } = require("./scripts/chat-media-owners.js");
 const { staffAgentId } = require("./scripts/org-staff-policy.js");
 const { OPENCLAW_SHARED_KEY, USER_CHAT_WS_PATH, openclawSharedFrom } = require("./scripts/openclaw-sharing.js");
 const { ORG_MODE_KEY, orgModeFrom, orgModeRefusesUpgrade } = require("./scripts/org-mode.js");
+const { MAIN_SCREEN_ID, findScreen } = require("./scripts/vnc-screens.js");
 const { USER_LIMITS_KEY, admitChatRequest, userLimitsFrom } = require("./scripts/user-limits.js");
 
 // Same rule as envPort() in src/lib/port-probe.ts, written out because this
@@ -56,7 +57,10 @@ const IS_DEV = process.env.NODE_ENV === "development";
 // Keep entries in sync with any new WebSocket-only services added behind :80.
 //
 //   /terminal-ws  → xterm/PTY WebSocket (scripts/terminal-server.mjs)
-//   /novnc-ws     → noVNC / websockify for the remote desktop app
+//   /novnc-ws     → noVNC / websockify for the remote desktop app; with
+//                   `?screen=<id>` (the Agent Browser app, TASK-3885) the
+//                   picture of an extra screen registered in
+//                   ~/.cache/clawbox/screens, bridged by this process
 //   /user-chat-ws → the gateway, for a ClawBox user's OWN chat: always relayed
 //                   for a non-owner (see "A ClawBox user's chat" below)
 // `requireAuth` gates the raw single-service sockets (terminal PTY, noVNC) on a
@@ -79,7 +83,7 @@ const IS_DEV = process.env.NODE_ENV === "development";
 // username the PTY server starts the shell AS (scripts/terminal-server.mjs).
 const UPGRADE_ROUTES = [
   { prefix: "/terminal-ws", targetPort: TERMINAL_WS_PORT, stripPrefix: true, requireAuth: true, terminal: true },
-  { prefix: "/novnc-ws", targetPort: NOVNC_WS_PORT, stripPrefix: true, requireAuth: true, sanitizeClose: true },
+  { prefix: "/novnc-ws", targetPort: NOVNC_WS_PORT, stripPrefix: true, requireAuth: true, sanitizeClose: true, screens: true },
   { prefix: USER_CHAT_WS_PATH, targetPort: GATEWAY_PORT, stripPrefix: true, requireAuth: true, gateway: true, userChat: true },
 ];
 
@@ -119,6 +123,16 @@ function resolveAppPort(reqUrl) {
   return resolveRegisteredApp(process.env.CLAWBOX_ROOT || __dirname, m[1]);
 }
 
+/** The `screen` query of a remote-desktop upgrade: an id, or null for the box's own screen. */
+function screenIdOf(reqUrl) {
+  try {
+    const id = new URL(reqUrl, "http://127.0.0.1").searchParams.get("screen");
+    return id === null || id === MAIN_SCREEN_ID ? null : id;
+  } catch {
+    return null;
+  }
+}
+
 function resolveUpgradeTarget(reqUrl) {
   const path = reqUrl.split("?")[0];
   const app = resolveAppPort(path);
@@ -147,6 +161,8 @@ function resolveUpgradeTarget(reqUrl) {
         sanitizeClose: !!r.sanitizeClose,
         gateway: !!r.gateway,
         userChat: !!r.userChat,
+        // The screen a socket asks for, by id only — null for the box's own.
+        screen: r.screens ? screenIdOf(reqUrl) : null,
       };
     }
   }
@@ -261,6 +277,12 @@ function authorizeUpgrade(gate, req) {
   // is their own chat — never the Terminal, the remote desktop or the
   // gateway's Control UI, whether or not the owner shares OpenClaw.
   if (orgModeRefusesUpgrade(gate, identity, readSessionConfig().orgMode)) return { ok: false, status: 403 };
+  if (gate.screen !== null && gate.screen !== undefined) {
+    // An extra screen: the registry decides, the id never builds a path.
+    const screen = findScreen(gate.screen);
+    if (!screen) return { ok: false, status: 404 };
+    return { ok: true, identity, screen };
+  }
   return { ok: true, identity };
 }
 
@@ -454,9 +476,8 @@ function rejectForeignHostUpgrade(socket) {
 
 function rejectUpgrade(socket, status = 401) {
   try {
-    socket.write(status === 403
-      ? "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"
-      : "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+    const line = status === 403 ? "403 Forbidden" : status === 404 ? "404 Not Found" : "401 Unauthorized";
+    socket.write(`HTTP/1.1 ${line}\r\nConnection: close\r\n\r\n`);
   } catch {
     // socket already gone
   }
@@ -864,6 +885,67 @@ function closeFrameSanitizer() {
   });
 }
 
+// ─── An extra screen's picture (TASK-3885) ───
+// The Agent Browser app watches the screens registered in
+// ~/.cache/clawbox/screens (scripts/vnc-screens.js). Each is a plain VNC
+// server on a loopback port with no websockify in front of it, so this process
+// does websockify's one job: a WebSocket on the browser's side, the VNC stream
+// as raw bytes on the other. The browser names only the screen's id; the port
+// is the registry's, resolved by authorizeUpgrade under the Remote Desktop's
+// own rule, and the picture ends with the session like every gated socket
+// (and with organisation mode, for a member of staff). A screen's password is
+// not handled here: it never touches this socket, noVNC answers the server's
+// challenge itself with the password the page was handed over the gated route.
+const screenWss = new WebSocket.Server({ noServer: true, maxPayload: 4 * 1024 * 1024 });
+/** What may wait in memory for a side that reads slower than the other one sends. */
+const SCREEN_MAX_BUFFERED = 4 * 1024 * 1024;
+
+function bridgeScreenSocket(req, socket, head, gate, auth) {
+  screenWss.handleUpgrade(req, socket, head, (clientWs) => {
+    const vnc = net.connect(auth.screen.vncPort, "127.0.0.1");
+    // A VNC server speaks first, with "RFB ": until it has, nothing from the
+    // browser goes through, so a registry port that is some other service (the
+    // browser's DevTools port, say) is never reached. Ten seconds of silence
+    // end the picture too.
+    let spoken = false;
+    let greeting = Buffer.alloc(0);
+    const silent = setTimeout(() => vnc.destroy(), 10_000);
+    const end = () => { clearTimeout(silent); vnc.destroy(); };
+    endWsWithSession(clientWs, req, auth.identity, end, sessionWatchFor(gate, auth.identity));
+    vnc.on("data", (chunk) => {
+      if (!spoken) {
+        // TCP may deliver the greeting in pieces: judged once four bytes are here.
+        greeting = Buffer.concat([greeting, chunk]);
+        if (greeting.length < 4) return;
+        if (greeting.toString("latin1", 0, 4) !== "RFB ") return clientWs.terminate();
+        spoken = true;
+        clearTimeout(silent);
+        chunk = greeting;
+      }
+      if (clientWs.readyState !== WebSocket.OPEN) return;
+      clientWs.send(chunk, { binary: true }, () => {
+        if (clientWs.bufferedAmount <= SCREEN_MAX_BUFFERED) vnc.resume();
+      });
+      if (clientWs.bufferedAmount > SCREEN_MAX_BUFFERED) vnc.pause();
+    });
+    vnc.on("close", () => {
+      clearTimeout(silent);
+      if (clientWs.readyState === WebSocket.OPEN) clientWs.close();
+    });
+    // The VNC server went away or never answered: the picture ends, the app says so.
+    vnc.on("error", () => clientWs.terminate());
+    clientWs.on("message", (data) => {
+      if (!spoken) return;
+      // A VNC server that stopped reading: the picture ends. Pausing the browser's
+      // side instead would also hide its close.
+      if (vnc.writableLength > SCREEN_MAX_BUFFERED) return clientWs.terminate();
+      vnc.write(data);
+    });
+    clientWs.on("close", end);
+    clientWs.on("error", end);
+  });
+}
+
 function attachUpgradeProxy(server) {
   server.on("upgrade", (req, socket, head) => {
     if (!isAllowedUpgrade(req)) {
@@ -878,6 +960,7 @@ function attachUpgradeProxy(server) {
     if (relayedChatUser(gate, auth.identity)) {
       return relayUserChatUpgrade(req, socket, head, url, auth.identity);
     }
+    if (auth.screen) return bridgeScreenSocket(req, socket, head, gate, auth);
     const extraHeaders = terminalHeadersFor(gate, auth.identity);
     const upstream = net.connect(targetPort, "127.0.0.1", () => {
       const hostHeader = `127.0.0.1:${targetPort}`;
@@ -970,6 +1053,7 @@ function startHttpsServer(httpServer) {
       if (relayedChatUser(gate, auth.identity)) {
         return relayUserChatUpgrade(req, socket, head, gate.url, auth.identity);
       }
+      if (auth.screen) return bridgeScreenSocket(req, socket, head, gate, auth);
       wss.handleUpgrade(req, socket, head, (clientWs) => {
         const { targetPort, url } = gate;
         const upstreamUrl = `ws://127.0.0.1:${targetPort}${url}`;

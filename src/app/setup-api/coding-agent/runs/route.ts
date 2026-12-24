@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { clearFinishedRuns, getRun, listOlderRuns, listRuns, MAX_WAIT_MS, runChainOpen, transcriptPath, waitForRun } from "@/lib/coding-agent";
 import { listArtifacts } from "@/lib/coding-agent-artifacts";
+import type { CodingRunStatus } from "@/lib/coding-agent-status";
+import { proofPackView } from "@/lib/coding-proof-pack-run";
 import { runSummaryLine, slimRun } from "@/lib/coding-agent-slim";
 import { listCodingStarts } from "@/lib/coding-run-starts";
 import { hasOwnerSession, hasPersonSession } from "@/lib/owner-session";
@@ -84,8 +86,14 @@ export async function DELETE(request: Request) {
  *  (the app's live preview needs it) and — only when asked (?artifacts=1) —
  *  the evidence-folder listing. Opt-in because listing is a readdir + a stat
  *  per file on every run returned, and this route is polled every 5s by two
- *  UIs, only one of which renders artifacts. */
-function withDerived<T extends { id: string; summary?: string | null; resultText?: string | null } & Parameters<typeof transcriptPath>[0]>(run: T, withArtifacts: boolean) {
+ *  UIs, only one of which renders artifacts.
+ *
+ *  `proofPack` (src/lib/coding-proof-pack.ts) rides with a `?id=` read and
+ *  with `?artifacts=1`, never with the slim poll: the box's own copy of the
+ *  run's pack parsed (never the evidence folder's export a run can write),
+ *  `{ complete: false, reason }` for a settled run that has none, and
+ *  null while the run is live. */
+function withDerived<T extends { id: string; status: CodingRunStatus; summary?: string | null; resultText?: string | null } & Parameters<typeof transcriptPath>[0]>(run: T, withArtifacts: boolean, withProof = withArtifacts) {
   return {
     ...run,
     transcriptPath: transcriptPath(run),
@@ -93,6 +101,7 @@ function withDerived<T extends { id: string; summary?: string | null; resultText
     // here so the card never parses the result text (a slim read has none).
     summaryLine: runSummaryLine(run),
     ...(withArtifacts ? { artifacts: listArtifacts(run.id) } : {}),
+    ...(withProof ? { proofPack: proofPackView(run) } : {}),
   };
 }
 
@@ -116,7 +125,7 @@ export async function GET(request: Request) {
       }
       // `chainOpen`: the run's settle chain (review pass, acceptance checker,
       // a fix round) is still going though its status may read settled.
-      return NextResponse.json({ run: { ...view(withDerived(run, withArtifacts)), chainOpen: runChainOpen(run.id) } });
+      return NextResponse.json({ run: { ...view(withDerived(run, withArtifacts, true)), chainOpen: runChainOpen(run.id) } });
     }
     if (url.searchParams.get("history") === "1") {
       const offsetRaw = Number(url.searchParams.get("offset") ?? "0");
@@ -131,7 +140,7 @@ export async function GET(request: Request) {
     const limitRaw = Number(url.searchParams.get("limit") ?? String(DEFAULT_LIMIT));
     const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(Math.floor(limitRaw), MAX_LIMIT)) : DEFAULT_LIMIT;
     return NextResponse.json({
-      runs: listRuns(limit).map((run) => view(withDerived(slim ? slimRun(run) : run, withArtifacts))),
+      runs: listRuns(limit).map((run) => view(withDerived(slim ? slimRun(run) : run, withArtifacts, withArtifacts && !slim))),
       // The starts on their way and the ones refused, beside the records and
       // never among them (src/lib/coding-run-starts.ts): what the cards draw
       // as "Starting…" — or the reason — before a record exists.
