@@ -71,7 +71,8 @@ export function Detail({ folder, multi, away, doings, onClear }: { folder: Folde
         [t("files.inside"), String(visible.length)],
         files.length > visible.length ? [t("files.hidden"), String(files.length - visible.length)] : null,
         path ? [t("files.where"), `~/${path}`] : null,
-        free !== null ? [t("files.free"), formatSize(free)] : null,
+        // The whole box's figure: the owner's to know.
+        free !== null && !folder.memberView ? [t("files.free"), formatSize(free)] : null,
       ]} />}
       {!folder.failed && visible.length > 0 && <p className="fl-hint">{t("files.hint")}</p>}
     </aside>
