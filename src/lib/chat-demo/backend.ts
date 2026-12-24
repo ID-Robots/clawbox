@@ -278,15 +278,18 @@ export class DemoBox {
     window.dispatchEvent(new CustomEvent("clawbox:coding-team-changed"));
   }
 
-  draw(ops: ClawdleOp[]): void {
-    if (!this.canvas) return;
+  draw(ops: ClawdleOp[], actor: "agent" | "owner" = "agent", clientId: string | null = null): unknown[] {
+    const said: unknown[] = [];
+    if (!this.canvas) return said;
     for (const op of ops) {
       const done = applyOps(this.canvas, [op]);
       if (!done.ok) continue;
       this.canvas = done.doc;
       const applied = done.applied[0];
-      for (const stream of this.canvasStreams) stream.deliver("op", { rev: this.canvas.rev, op: applied, actor: "agent" });
+      for (const stream of this.canvasStreams) stream.deliver("op", { rev: this.canvas.rev, op: applied, actor, clientId });
+      said.push(applied);
     }
+    return said;
   }
 
   /** The gateway goes away under an open chat. */
@@ -471,6 +474,10 @@ export class DemoBox {
       case "/setup-api/clawdle": return json({ canvases: this.canvas ? [{ id: this.canvas.id, title: this.canvas.title, presented: { surface: "chat", ts: this.canvasSince } }] : [] });
       case "/setup-api/chat/media": return new Response(null, { headers: { "content-length": "248311" } });
       case "/setup-api/trial": return json({ trial: this.trial, clawai: this.trialClawai });
+    }
+    if (this.canvas && method === "POST" && path === `/setup-api/clawdle/${this.canvas.id}/ops`) {
+      const applied = this.draw(body.ops as ClawdleOp[], "owner", String(body.clientId ?? ""));
+      return json({ rev: this.canvas.rev, applied, canUndo: false, canRedo: false });
     }
     if (this.canvas && path.startsWith(`/setup-api/clawdle/${this.canvas.id}`)) return json({ doc: this.canvas, canUndo: false, canRedo: false });
     this.unanswered.push(`${method} ${path}`);

@@ -71,6 +71,7 @@ describe("BrowserSettingsPanel", () => {
     fireEvent.click(getByTestId("browser-settings-power"));
     expect(props.onAction).toHaveBeenCalledWith("open-browser");
 
+    fireEvent.click(getByTestId("browser-settings-tech"));
     fireEvent.click(getByTestId("browser-settings-install"));
     expect(props.onAction).toHaveBeenCalledWith("install-chromium");
 
@@ -169,7 +170,8 @@ describe("BrowserSettingsPanel", () => {
       browser: { running: true, pid: 4242, cdpReady: true, external: true },
     });
 
-    expect(getByText("CDP :9222")).toBeInTheDocument();
+    fireEvent.click(getByTestId("browser-settings-tech"));
+    expect(getByText("9222")).toBeInTheDocument();
     expect(getByText("/home/clawbox/.config/google-chrome-debug/")).toBeInTheDocument();
     fireEvent.click(getByTestId("browser-settings-power"));
     expect(props.onAction).toHaveBeenCalledWith("open-browser");
@@ -219,7 +221,8 @@ describe("BrowserSettingsPanel", () => {
   });
 
   it("still names ClawBox's own profile on a box that reports none", () => {
-    const { getByText } = renderPanel();
+    const { getByText, getByTestId } = renderPanel();
+    fireEvent.click(getByTestId("browser-settings-tech"));
     expect(getByText("~/.config/clawbox-browser/")).toBeInTheDocument();
   });
 
@@ -235,6 +238,7 @@ describe("BrowserSettingsPanel", () => {
         : json({ ok: true }));
     const { getByTestId } = renderPanel();
 
+    fireEvent.click(getByTestId("browser-settings-screen"));
     const card = getByTestId("browser-settings-vnc-resolution").parentElement as HTMLElement;
     expect(within(card).getByTestId("browser-settings-open-vnc")).toBeInTheDocument();
     const select = within(card).getByRole("combobox", { name: "settings.vncResolution" }) as HTMLSelectElement;
