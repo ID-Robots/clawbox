@@ -75,6 +75,7 @@ vi.mock("@/lib/hermes-model-options", () => ({
 
 import { POST } from "@/app/setup-api/hermes/chat/route";
 import { DashboardStreamQuietError, type DashboardActivity } from "@/lib/hermes-dashboard-turn";
+import { resolveInMediaRoot } from "@/lib/harness/media-root";
 
 /** A turn handle that emits the given fragments and then settles. */
 function fakeTurn(opts: {
@@ -357,6 +358,31 @@ describe("when the box cannot stream", () => {
     await POST(post({ message: "what is this?", imagePaths: ["/home/clawbox/media/a.png"] }));
     expect(openTurnMock).not.toHaveBeenCalled();
     expect(spawnMock).toHaveBeenCalled();
+  });
+
+  // TASK-3951: a photo from the phone's camera is sent with or without a word.
+  it("takes a picture sent without a word, and still refuses an empty message", async () => {
+    readTurnMock.mockResolvedValue({ text: "a red car" });
+    spawnMock.mockImplementation(() => ({
+      stdout: { on: (e: string, cb: (c: Buffer) => void) => e === "data" && cb(Buffer.from("a red car")) },
+      stderr: { on: () => {} },
+      on: (e: string, cb: (code: number) => void) => {
+        if (e === "close") setTimeout(() => cb(0), 0);
+      },
+      kill: () => {},
+    }));
+    const res = await POST(post({ message: "", imagePaths: ["/home/clawbox/media/a.png"] }, "application/json"));
+    expect(res.status).toBe(200);
+    const args = spawnMock.mock.calls[0][1] as string[];
+    expect(args.slice(0, 3)).toEqual(["chat", "-q", ""]);
+    expect(args[args.indexOf("--image") + 1]).toBe("/home/clawbox/media/a.png");
+
+    spawnMock.mockClear();
+    expect((await POST(post({ message: " " }, "application/json"))).status).toBe(400);
+    // The one file it named is no longer on the box: nothing left to ask.
+    vi.mocked(resolveInMediaRoot).mockResolvedValueOnce(null);
+    expect((await POST(post({ message: "", imagePaths: ["/home/clawbox/media/gone.png"] }, "application/json"))).status).toBe(400);
+    expect(spawnMock).not.toHaveBeenCalled();
   });
 
   it("does not stream to a caller that did not ask, but still takes the turn through the dashboard", async () => {

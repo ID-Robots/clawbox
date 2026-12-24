@@ -1336,7 +1336,9 @@ export async function POST(request: Request) {
   }
 
   const message = typeof body.message === "string" ? body.message.trim() : "";
-  if (!message) {
+  const namesFile = [body.imagePaths, body.documentPaths].some((v) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0));
+  // A photo may go out without a word: Hermes takes a picture with no question.
+  if (!message && !namesFile) {
     return NextResponse.json({ error: "message is required" }, { status: 400 });
   }
 
@@ -1396,7 +1398,6 @@ export async function POST(request: Request) {
   // of the model's (the words after it come back as a turn of their own,
   // which is counted then), so it is the one message never counted. One that
   // names a file — even an empty entry — is a turn, and counts.
-  const namesFile = [body.imagePaths, body.documentPaths].some((v) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0));
   const resetOnly = !namesFile && typedResetCommand(message) !== null;
   if (!which.principal.isOwner && !resetOnly) {
     const verdict = admitChatRequest(which.principal.username, await readUserLimits());
@@ -1698,6 +1699,10 @@ export async function POST(request: Request) {
     if (safe && theirs(safe) && !documentPaths.includes(safe) && !imagePaths.includes(safe)) documentPaths.push(safe);
   }
   const documentLines = await hermesDocumentPrompt(documentPaths);
+  // Nothing said, and the file it named is gone.
+  if (!message && !firstImage && !documentLines) {
+    return NextResponse.json({ error: "message is required" }, { status: 400 });
+  }
 
   const promptWithImages = [
     documentLines,
