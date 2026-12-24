@@ -112,7 +112,6 @@ export function useChatCall(options: ChatCallOptions): ChatCall {
     allowed: isOwner,
     engine: readiness?.engine ?? null,
     voice: readiness?.voice ?? DEFAULT_CALL_VOICE,
-    greeting: tr("call.greeting", "Hi! What can I do for you?"),
     host,
   });
 

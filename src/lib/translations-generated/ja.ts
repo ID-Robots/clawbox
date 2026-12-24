@@ -444,7 +444,6 @@ const table: Record<string, string> = {
   "call.error.micLost": "マイクの接続が切れたため、通話を終了しました。",
   "call.error.network": "通話の接続が切れました。",
   "call.error.noEngine": "通話には、ChatGPT へのサインイン、ClawBox AI、または音声入力と音声返信が必要です。「設定」→「音声」で設定してください。",
-  "call.greeting": "こんにちは。何をお手伝いしましょうか。",
   "call.interrupt": "{name}の話を止める",
   "call.minimise": "最小化",
   "call.mute": "ミュート",

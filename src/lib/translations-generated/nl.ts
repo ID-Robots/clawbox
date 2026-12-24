@@ -444,7 +444,6 @@ const table: Record<string, string> = {
   "call.error.micLost": "De microfoon is losgekoppeld, dus het gesprek is beëindigd.",
   "call.error.network": "De verbinding van het gesprek is verbroken.",
   "call.error.noEngine": "Voor bellen heb je een ChatGPT-aanmelding, ClawBox AI, of spraakinvoer en gesproken antwoorden nodig. Stel er een in bij Instellingen → Spraak.",
-  "call.greeting": "Hallo! Wat kan ik voor je doen?",
   "call.interrupt": "{name} onderbreken",
   "call.minimise": "Verkleinen",
   "call.mute": "Dempen",

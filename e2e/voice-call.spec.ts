@@ -1,6 +1,6 @@
 import { expect, test } from "./helpers/coverage";
 import { openChatPopup } from "./helpers/clawbox";
-import { assistantLevel, fakeMicrophone, gatewayEvent, installFakeCallWorld, micTracks, requested, voiceWav } from "./helpers/fake-call";
+import { assistantLevel, fakeMicrophone, gatewayEvent, installFakeCallWorld, micTracks, providerEvent, requested, voiceWav } from "./helpers/fake-call";
 
 /**
  * "Call your assistant" (TASK-3941) in a real browser: the live engine over a
@@ -13,7 +13,7 @@ import { assistantLevel, fakeMicrophone, gatewayEvent, installFakeCallWorld, mic
 const SAID = voiceWav([{ quietMs: 1_500 }, { voiceMs: 1_400 }, { quietMs: 20_000 }]);
 test.use({ launchOptions: { args: fakeMicrophone(SAID) }, permissions: ["microphone"] });
 
-test("a live call from the desktop chat: speaks first, works, mutes, and leaves its card", async ({ page }) => {
+test("a live call from the desktop chat: works, mutes, and leaves its card", async ({ page }) => {
   await installFakeCallWorld(page);
   const offers: Record<string, string>[] = [];
   await page.route("**/plugins/openai/realtime/calls", async (route) => {
@@ -25,10 +25,9 @@ test("a live call from the desktop chat: speaks first, works, mutes, and leaves 
   await page.getByRole("button", { name: "Call Clawby" }).click();
 
   const status = page.getByTestId("call-status");
-  await expect(status).toHaveText("Listening");
+  await expect(status).toHaveText("Say hello");
   expect(offers).toHaveLength(1);
   expect(offers[0]).toMatchObject({ authorization: "Bearer one-use", "content-type": "application/sdp" });
-  await expect.poll(() => requested(page, "talk.client.say")).toEqual([{ sessionKey: "main", voiceSessionId: "vs-1", text: "Hi! What can I do for you?" }]);
   await expect(page.getByTestId("call-card")).toBeVisible();
   // The card opens clear of the chat it was placed from: its header can still be used.
   await page.getByTestId("chat-header").getByRole("button").last().click({ trial: true });
@@ -41,7 +40,8 @@ test("a live call from the desktop chat: speaks first, works, mutes, and leaves 
   await gatewayEvent(page, "agent", { sessionKey: "main", stream: "tool", data: {} });
   await expect(status).toHaveText("Working on it…");
   await gatewayEvent(page, "chat", { sessionKey: "main", state: "final" });
-  await gatewayEvent(page, "talk.event", { voiceSessionId: "vs-1", talkEvent: { type: "output.text.done", payload: { text: "Leave at five past three." } } });
+  await providerEvent(page, { type: "turn.done", turn: { role: "assistant", transcript: "Leave at five past three." } });
+  await expect.poll(() => requested(page, "talk.client.transcript")).toMatchObject([{ sessionKey: "main", voiceSessionId: "vs-1", role: "assistant", text: "Leave at five past three." }]);
 
   await page.getByRole("button", { name: "Mute", exact: true }).click();
   await expect(status).toHaveText("Muted");

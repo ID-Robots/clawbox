@@ -68,22 +68,19 @@ export class FakePeer {
   close() { this.closed = true; this.connectionState = "closed"; }
 }
 
-/** `talk.client.*` as OpenClaw 2026.12.6 answers it. `refuseControl`: the provider will not lend the gateway its control channel. */
-export function fakeTalkGateway({ refuseControl = false }: { refuseControl?: boolean } = {}) {
+/** `talk.client.*` as OpenClaw 2026.12.6 answers it. */
+export function fakeTalkGateway() {
   let sessions = 0;
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const request = vi.fn(async (method: string, params: unknown): Promise<unknown> => {
     const asked = params as Record<string, unknown>;
     calls.push({ method, params: asked });
     if (method === "talk.client.create") {
-      const control = (asked.capabilities as string[]).includes("gateway-control-v1");
-      if (control && refuseControl) throw new Error('Realtime provider "openai" does not support gateway-control-v1 with its configured authentication');
       return {
         provider: "openai", transport: "webrtc", voiceSessionId: `vs-${++sessions}`, clientSecret: `ek_secret_${sessions}`,
-        offerUrl: "/plugins/openai/realtime/calls", ...(control ? { clientControl: { owner: "gateway" } } : {}),
+        offerUrl: "/plugins/openai/realtime/calls",
       };
     }
-    if (method === "talk.client.say") return { accepted: true };
     return { ok: true };
   });
   const of = (method: string) => calls.filter((call) => call.method === method).map((call) => call.params);

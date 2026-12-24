@@ -444,7 +444,6 @@ const table: Record<string, string> = {
   "call.error.micLost": "麦克风已断开，通话已结束。",
   "call.error.network": "通话连接已断开。",
   "call.error.noEngine": "通话需要登录 ChatGPT、使用 ClawBox AI，或启用语音输入和语音回复。请在“设置 → 语音”中进行设置。",
-  "call.greeting": "你好！有什么可以帮你的？",
   "call.interrupt": "打断 {name}",
   "call.minimise": "最小化",
   "call.mute": "静音",

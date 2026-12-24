@@ -15,6 +15,8 @@ export interface FakeCallWindow {
   __sockets: { push(frame: unknown): void; close(): void }[];
   /** How loud the assistant is on the fake line. */
   __level: number;
+  /** The call's own channel to the provider. */
+  __channel: { onopen: (() => void) | null; onmessage: ((message: { data: string }) => void) | null; close(): void } | null;
   __mics: MediaStream[];
   /** Every request over the socket, in order. */
   __requests: { method: string; params: Record<string, unknown> }[];
@@ -32,6 +34,7 @@ export async function installFakeCallWorld(page: Page, readiness: Record<string,
     const w = window as unknown as FakeCallWindow & Record<string, unknown>;
     w.__sockets = [];
     w.__level = 0;
+    w.__channel = null;
     w.__mics = [];
     w.__requests = [];
     class FakeSocket extends EventTarget {
@@ -73,9 +76,8 @@ export async function installFakeCallWorld(page: Page, readiness: Record<string,
             return;
           case "talk.client.create": return ok({
             provider: "openai", transport: "webrtc", voiceSessionId: "vs-1", clientSecret: "one-use",
-            offerUrl: "/plugins/openai/realtime/calls", clientControl: { owner: "gateway" },
+            offerUrl: "/plugins/openai/realtime/calls",
           });
-          case "talk.client.say": return ok({ accepted: true });
           default: return ok({ ok: true });
         }
       }
@@ -86,10 +88,11 @@ export async function installFakeCallWorld(page: Page, readiness: Record<string,
       onconnectionstatechange: (() => void) | null = null;
       ontrack: unknown = null;
       addTrack() {}
-      createDataChannel() { return { close() {} }; }
+      channel: FakeCallWindow["__channel"] = null;
+      createDataChannel() { return (this.channel = w.__channel = { onopen: null, onmessage: null, close() {} }); }
       async createOffer() { return { type: "offer", sdp: "v=0" }; }
       async setLocalDescription() {}
-      async setRemoteDescription() { this.connectionState = "connected"; setTimeout(() => this.onconnectionstatechange?.(), 5); }
+      async setRemoteDescription() { this.connectionState = "connected"; setTimeout(() => { this.onconnectionstatechange?.(); this.channel?.onopen?.(); }, 5); }
       async getStats() { return new Map([["in", { type: "inbound-rtp", kind: "audio", audioLevel: w.__level }]]); }
       close() { this.connectionState = "closed"; }
     };
@@ -114,6 +117,11 @@ export function gatewayEvent(page: Page, event: string, payload: unknown) {
   return page.evaluate(([name, body]) => {
     for (const socket of (window as unknown as FakeCallWindow).__sockets) socket.push({ type: "event", event: name, payload: body });
   }, [event, payload] as const);
+}
+
+/** An event of the provider, on the call's own channel. */
+export function providerEvent(page: Page, event: unknown) {
+  return page.evaluate((body) => { (window as unknown as FakeCallWindow).__channel?.onmessage?.({ data: JSON.stringify(body) }); }, event);
 }
 
 export function assistantLevel(page: Page, level: number) {

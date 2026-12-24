@@ -8,9 +8,9 @@ import { FakeGatewaySocket, FakeMic, FakePeer, fakeTalkGateway } from "@/tests/h
 
 const KEY = "agent:main:main";
 
-function rig(options: { refuseControl?: boolean; answers?: (() => Response)[]; greeting?: string } = {}) {
+function rig(options: { answers?: (() => Response)[] } = {}) {
   const socket = new FakeGatewaySocket();
-  const gateway = fakeTalkGateway(options);
+  const gateway = fakeTalkGateway();
   const peers: FakePeer[] = [];
   const answers = options.answers ?? [];
   const offers: { url: string; init: RequestInit }[] = [];
@@ -24,7 +24,6 @@ function rig(options: { refuseControl?: boolean; answers?: (() => Response)[]; g
   const engine = createOpenclawLiveEngine({
     gateway: gatewayFromSocket(socket as unknown as WebSocket, gateway.request),
     voice: "maple",
-    greeting: options.greeting ?? "Hallo! Was kann ich für dich tun?",
     createPeer: () => { const peer = new FakePeer(); peers.push(peer); return peer as unknown as RTCPeerConnection; },
     fetch: doFetch as unknown as typeof fetch,
   });
@@ -44,15 +43,14 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("opening the line", () => {
-  it("asks for the owner's model, voice and session, with sound only, and posts the offer with the one-use secret", async () => {
+  it("asks for the owner's model, voice and session, holds the control channel itself, and posts the offer with the one-use secret", async () => {
     const call = rig();
     await call.start();
     expect(call.gateway.of("talk.client.create")).toEqual([{
       sessionKey: KEY, provider: "openai", model: "gpt-live-1.1-codex", voice: "maple", mode: "realtime", transport: "webrtc",
-      brain: "agent-consult", capabilities: ["voice-transcript", "gateway-control-v1"],
+      brain: "agent-consult", capabilities: ["voice-transcript"],
     }]);
-    // The gateway refuses an offer with a data channel while it holds the control channel itself.
-    expect(call.peers[0].channel).toBeNull();
+    expect(call.peers[0].channel).not.toBeNull();
     expect(call.peers[0].added).toEqual(call.mic.tracks);
     expect(call.offers).toHaveLength(1);
     expect(call.offers[0].url).toBe("https://box.example/plugins/openai/realtime/calls");
@@ -60,46 +58,11 @@ describe("opening the line", () => {
     expect(call.states()).toEqual(["listening"]);
   });
 
-  it("has the assistant speak first, in the owner's language", async () => {
+  it("leaves the first word to the owner", async () => {
     const call = rig();
     await call.start();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(call.gateway.of("talk.client.say")).toEqual([{ sessionKey: KEY, voiceSessionId: "vs-1", text: "Hallo! Was kann ich für dich tun?" }]);
-    expect(call.events).toContainEqual({ t: "greeting", spoken: true });
-    // The gateway files this kind of call's transcript itself.
-    expect(call.gateway.of("talk.client.transcript")).toEqual([]);
-  });
-
-  it("leaves the first word to the owner when the greeting is refused", async () => {
-    const call = rig();
-    const answer = call.gateway.request.getMockImplementation()!;
-    call.gateway.request.mockImplementation(async (method, params) => {
-      if (method === "talk.client.say") throw new Error("Realtime voice speech control is not ready");
-      return answer(method, params);
-    });
-    await call.start();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(call.events).toContainEqual({ t: "greeting", spoken: false });
-    expect(call.states()).toEqual(["listening"]);
-  });
-
-  it.each([
-    ["the gateway will not hold the control channel", { refuseControl: true }, 1],
-    ["the provider refuses an offer without one", { answers: [() => new Response("bad offer", { status: 400 })] }, 2],
-  ])("holds the channel itself when %s", async (_why, options, offers) => {
-    const call = rig(options);
-    await call.start();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(call.gateway.of("talk.client.create").map((params) => params.capabilities)).toEqual([
-      ["voice-transcript", "gateway-control-v1"], ["voice-transcript"],
-    ]);
-    expect(call.offers).toHaveLength(offers);
-    expect(call.peers.at(-1)!.channel).not.toBeNull();
     expect(call.events).toContainEqual({ t: "greeting", spoken: false });
     expect(call.gateway.of("talk.client.say")).toEqual([]);
-    // A session that was opened and refused is given back: two is all a connection may have.
-    expect(call.gateway.of("talk.client.close")).toHaveLength(offers - 1);
-    expect(call.peers.slice(0, -1).every((peer) => peer.closed)).toBe(true);
   });
 
   it("sends the secret to this ClawBox and nowhere else", async () => {
@@ -127,18 +90,7 @@ describe("opening the line", () => {
   });
 });
 
-describe("while the gateway holds the control channel", () => {
-  it("reads what was said off its own session's talk events", async () => {
-    const call = rig();
-    await call.start();
-    const talk = (voiceSessionId: string, type: string, payload: object) => call.socket.frame("talk.event", { voiceSessionId, talkEvent: { type, payload } });
-    talk("vs-1", "transcript.done", { role: "user", text: "Колко е часът?" });
-    talk("vs-1", "output.text.done", { text: "Шест и десет." });
-    talk("vs-other", "output.text.done", { text: "Somebody else's call." });
-    talk("vs-1", "transcript.done", { role: "user", text: "   " });
-    expect(call.said()).toEqual(["user: Колко е часът?", "assistant: Шест и десет."]);
-  });
-
+describe("events of the gateway", () => {
   it("works while its own conversation's agent does, and not for another's", async () => {
     const call = rig();
     await call.start();
@@ -169,9 +121,9 @@ describe("while the gateway holds the control channel", () => {
   });
 });
 
-describe("while the page holds the control channel", () => {
+describe("events of the provider", () => {
   it("files every finished sentence under the call, in order", async () => {
-    const call = rig({ refuseControl: true });
+    const call = rig();
     await call.start();
     const [peer] = call.peers;
     peer.event({ type: "turn.done", turn: { role: "user", transcript: "Hello" } });
@@ -185,7 +137,7 @@ describe("while the page holds the control channel", () => {
   });
 
   it("works from a delegation to its answer, and passes on how long the call has been", async () => {
-    const call = rig({ refuseControl: true });
+    const call = rig();
     await call.start();
     const [peer] = call.peers;
     peer.event({ type: "delegation.created", item: { target: "client" } });
@@ -196,7 +148,7 @@ describe("while the page holds the control channel", () => {
   });
 
   it("ends the call when the transcript cannot be saved", async () => {
-    const call = rig({ refuseControl: true });
+    const call = rig();
     await call.start();
     call.gateway.request.mockRejectedValueOnce(new Error("Request timeout"));
     call.peers[0].event({ type: "turn.done", turn: { role: "user", transcript: "Hello" } });
@@ -205,7 +157,7 @@ describe("while the page holds the control channel", () => {
   });
 
   it("says goodbye only after the sentences still on their way", async () => {
-    const call = rig({ refuseControl: true });
+    const call = rig();
     await call.start();
     let saved!: () => void;
     call.gateway.request.mockImplementationOnce(() => new Promise((resolve) => { saved = () => resolve({ ok: true }); }));

@@ -444,7 +444,6 @@ const table: Record<string, string> = {
   "call.error.micLost": "The microphone was disconnected, so the call ended.",
   "call.error.network": "The call connection was lost.",
   "call.error.noEngine": "Calls need ChatGPT sign-in, ClawBox AI, or voice input and spoken replies. Set one up in Settings → Voice.",
-  "call.greeting": "Hi! What can I do for you?",
   "call.interrupt": "Interrupt {name}",
   "call.minimise": "Minimise",
   "call.mute": "Mute",

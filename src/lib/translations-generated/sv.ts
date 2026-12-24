@@ -444,7 +444,6 @@ const table: Record<string, string> = {
   "call.error.micLost": "Mikrofonen kopplades från, så samtalet avslutades.",
   "call.error.network": "Samtalets anslutning bröts.",
   "call.error.noEngine": "Samtal kräver inloggning med ChatGPT, ClawBox AI, eller röstinmatning och talade svar. Ställ in något av dem i Inställningar → Röst.",
-  "call.greeting": "Hej! Vad kan jag göra för dig?",
   "call.interrupt": "Avbryt {name}",
   "call.minimise": "Minimera",
   "call.mute": "Stäng av mikrofonen",

@@ -20,17 +20,12 @@ import {
  * and it hands tasks to the agent by itself. There is no barge-in and no tool
  * loop here, on purpose — a second one would fight the first.
  *
- * Two ways to hold the line, tried in this order:
- *
- *  1. GATEWAY CONTROL (`gateway-control-v1`): the gateway keeps the session's
- *     control channel. That is the only way the page may have the assistant
- *     speak first (`talk.client.say`), and the gateway files the transcript
- *     itself. The offer carries sound only — a data channel is refused — and
- *     what is said arrives as `talk.event`.
- *  2. PAGE CONTROL, when the gateway or the provider refuses the first: the
- *     page holds the `oai-events` data channel and files every finished
- *     sentence with `talk.client.transcript`. The assistant then waits to be
- *     spoken to, and the screen says so.
+ * The PAGE holds the control channel (`oai-events`) and files every finished
+ * sentence with `talk.client.transcript`. Not `gateway-control-v1`, although
+ * only that lets the assistant speak first: there OpenClaw 2026.12.6 closes
+ * the whole call when it steers a task whose agent is still starting ("The
+ * active Talk consult backend is no longer current"), 3 of 5 real calls that
+ * asked for work on the box. So the owner speaks first, and the screen says so.
  */
 
 /** The assistant is speaking while its sound is above this; read every 50 ms. */
@@ -46,8 +41,6 @@ const PENDING_WRITES_MS = 5_000;
 export interface OpenclawLiveOptions {
   gateway: CallGateway;
   voice: CallVoice;
-  /** One short sentence in the owner's language, spoken as soon as the line is open. */
-  greeting: string;
   /** Test seams. */
   createPeer?: () => RTCPeerConnection;
   fetch?: typeof fetch;
@@ -64,13 +57,6 @@ export function liveErrorCode(message: string, status?: number): CallErrorCode {
   if (/authentication|unauthori[sz]ed|forbidden/i.test(message) || status === 401 || status === 403) return "auth_failed";
   return "network";
 }
-
-/** Refused because of WHO holds the control channel: worth one try the other way round. */
-function controlRefused(err: unknown): boolean {
-  return err instanceof ControlRefused || /gateway-control|clientcontrol|capabilit/i.test(err instanceof Error ? err.message : "");
-}
-
-class ControlRefused extends Error {}
 
 export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngine {
   const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
@@ -123,7 +109,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     else emit({ t: "closed" });
   };
 
-  /** Page control only: the gateway hears nothing of this call unless the page files it. */
+  /** The gateway hears nothing of this call unless the page files it. */
   const file = (role: "user" | "assistant", text: string) => {
     if (!call) return;
     const params = {
@@ -182,8 +168,6 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
       const talk = record(payload.talkEvent);
       const body = record(talk.payload);
       switch (talk.type) {
-        case "transcript.done": say(body.role ?? "user", body.text); return;
-        case "output.text.done": say("assistant", body.text); return;
         case "session.error": {
           const message = words(body.message);
           providerError = { error: new CallError(liveErrorCode(message), message || undefined), at: Date.now() };
@@ -260,7 +244,7 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     if (stopped || call?.signal.aborted) throw new DOMException("The call was ended.", "AbortError");
   };
 
-  const open = async (gatewayControl: boolean): Promise<void> => {
+  const open = async (): Promise<void> => {
     if (!call) return;
     const { sessionKey, mic, output, signal } = call;
     let created: Record<string, unknown>;
@@ -273,11 +257,10 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
         mode: "realtime",
         transport: "webrtc",
         brain: "agent-consult",
-        capabilities: gatewayControl ? ["voice-transcript", "gateway-control-v1"] : ["voice-transcript"],
+        capabilities: ["voice-transcript"],
       }));
     } catch (err) {
       const message = err instanceof Error ? err.message : "";
-      if (gatewayControl && controlRefused(err)) throw new ControlRefused(message);
       throw new CallError(liveErrorCode(message), message || undefined);
     }
     voiceSessionId = words(created.voiceSessionId) || null;
@@ -299,7 +282,6 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
       signal.addEventListener("abort", () => reject(new DOMException("The call was ended.", "AbortError")), { once: true });
       pc.onconnectionstatechange = () => {
         if (peer !== pc) return;
-        if (pc.connectionState === "connected" && gatewayControl) resolve();
         if (pc.connectionState === "failed") {
           if (live) fail("network", "peer");
           else reject(providerError?.error ?? new CallError("network", "peer"));
@@ -309,12 +291,10 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
         output.srcObject = event.streams[0] ?? new MediaStream([event.track]);
         void output.play()?.catch?.(() => { /* the owner's press on Call allows sound; nothing else to do */ });
       };
-      if (!gatewayControl) {
-        const dc = pc.createDataChannel("oai-events");
-        channel = dc;
-        dc.onopen = () => resolve();
-        dc.onmessage = (message) => onChannelMessage(message.data);
-      }
+      const dc = pc.createDataChannel("oai-events");
+      channel = dc;
+      dc.onopen = () => resolve();
+      dc.onmessage = (message) => onChannelMessage(message.data);
     });
     // Awaited at the end; an early refusal below must not leave it unhandled.
     opened.catch(() => {});
@@ -329,7 +309,6 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
       signal,
     });
     if (!answer.ok) {
-      if (gatewayControl && answer.status === 400) throw new ControlRefused("offer");
       const said = (await answer.text().catch(() => "")).slice(0, 2_000);
       throw new CallError(liveErrorCode(said, answer.status), `offer ${answer.status}`);
     }
@@ -339,19 +318,6 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     watchLevel(pc);
   };
 
-  const greet = async () => {
-    if (!call) return;
-    const text = options.greeting.trim();
-    let spoken = false;
-    if (text) {
-      try {
-        const said = record(await gateway.request("talk.client.say", { sessionKey: call.sessionKey, voiceSessionId, text }));
-        spoken = said.accepted !== false;
-      } catch { /* the screen asks the owner to speak first instead */ }
-    }
-    emit({ t: "greeting", spoken });
-  };
-
   return {
     id: "openclaw-live",
     fullDuplex: true,
@@ -359,25 +325,10 @@ export function createOpenclawLiveEngine(options: OpenclawLiveOptions): CallEngi
     async start(startOptions) {
       call = startOptions;
       offEvents = gateway.onEvent(onGatewayEvent);
-      let gatewayControl = true;
-      try {
-        await open(true);
-      } catch (err) {
-        if (!(err instanceof ControlRefused)) throw err;
-        assertRunning();
-        gatewayControl = false;
-        const refused = voiceSessionId;
-        voiceSessionId = null;
-        releaseLine();
-        // Two sessions at most per connection: the refused one is given back first.
-        await closeSession(refused);
-        assertRunning();
-        await open(false);
-      }
+      await open();
       live = true;
       show();
-      if (gatewayControl) void greet();
-      else emit({ t: "greeting", spoken: false });
+      emit({ t: "greeting", spoken: false });
     },
     setMuted() { /* the shell switches the track off, and that is all the provider needs */ },
     interrupt() { /* the provider hears the owner talk over it */ },

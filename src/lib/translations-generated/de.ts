@@ -444,7 +444,6 @@ const table: Record<string, string> = {
   "call.error.micLost": "Das Mikrofon wurde getrennt, deshalb wurde der Anruf beendet.",
   "call.error.network": "Die Verbindung des Anrufs ist abgebrochen.",
   "call.error.noEngine": "Anrufe brauchen eine ChatGPT-Anmeldung, ClawBox AI oder Spracheingabe und gesprochene Antworten. Richten Sie eines davon unter Einstellungen → Stimme ein.",
-  "call.greeting": "Hallo! Was kann ich für dich tun?",
   "call.interrupt": "{name} unterbrechen",
   "call.minimise": "Verkleinern",
   "call.mute": "Stummschalten",

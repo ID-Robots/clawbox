@@ -22,9 +22,9 @@ const liveTracks = () => mics.flatMap((mic) => mic.tracks).filter((track) => tra
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
 const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
-function setup(overrides: Partial<UseCallOptions> = {}, gatewayOptions: Parameters<typeof fakeTalkGateway>[0] = {}) {
+function setup(overrides: Partial<UseCallOptions> = {}) {
   const socket = new FakeGatewaySocket();
-  const gateway = fakeTalkGateway(gatewayOptions);
+  const gateway = fakeTalkGateway();
   const ended: EndedCall[] = [];
   let sessionKey = "agent:main:main";
   const host: CallHost = {
@@ -34,7 +34,7 @@ function setup(overrides: Partial<UseCallOptions> = {}, gatewayOptions: Paramete
     sendTurn: vi.fn(),
     onEnded: (call) => ended.push(call),
   };
-  const options: UseCallOptions = { allowed: true, engine: "openclaw-live", voice: "cove", greeting: "Hi there.", host, ...overrides };
+  const options: UseCallOptions = { allowed: true, engine: "openclaw-live", voice: "cove", host, ...overrides };
   const hook = renderHook((props: UseCallOptions) => useCall(props), { initialProps: options });
   return {
     ...hook, socket, gateway, ended, options, host,
@@ -280,8 +280,8 @@ describe("a call that is up", () => {
   it("leaves a card with how long it was and what was said, and is idle again after 1.5 s", async () => {
     const rig = setup();
     await rig.press();
-    act(() => rig.socket.frame("talk.event", { voiceSessionId: "vs-1", talkEvent: { type: "transcript.done", payload: { role: "user", text: "What time is it?" } } }));
-    act(() => rig.socket.frame("talk.event", { voiceSessionId: "vs-1", talkEvent: { type: "output.text.done", payload: { text: "Ten past six." } } }));
+    act(() => peers[0].event({ type: "turn.done", turn: { role: "user", transcript: "What time is it?" } }));
+    act(() => peers[0].event({ type: "turn.done", turn: { role: "assistant", transcript: "Ten past six." } }));
     await pass(83_000);
     act(() => rig.result.current.hangUp());
     expect(rig.ended).toHaveLength(1);

@@ -20,6 +20,7 @@ const READY: CallReadiness = {
 let readiness: Partial<CallReadiness> | null;
 let phone = false;
 let mics: FakeMic[];
+let peers: FakePeer[];
 const posted: unknown[] = [];
 const doFetch = vi.fn();
 const getUserMedia = vi.fn();
@@ -28,12 +29,13 @@ beforeEach(() => {
   readiness = {};
   phone = false;
   mics = [];
+  peers = [];
   posted.length = 0;
   Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
   Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
   getUserMedia.mockReset().mockImplementation(async () => { const mic = new FakeMic(); mics.push(mic); return mic; });
   vi.stubGlobal("MediaRecorder", class {});
-  vi.stubGlobal("RTCPeerConnection", FakePeer);
+  vi.stubGlobal("RTCPeerConnection", class extends FakePeer { constructor() { super(); peers.push(this); } });
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: phone && query.includes("max-width"), media: query, addEventListener() {}, removeEventListener() {} }));
   doFetch.mockReset().mockImplementation(async (url: URL | string, init?: RequestInit) => {
     const path = String(url);
@@ -81,11 +83,9 @@ function mountChat(overrides: Partial<ChatCallOptions> = {}, messages: ChatMessa
     openTab: (key: string) => { chat.active = key; view.rerender(<Chat activeKey={key} />); },
     call: async () => {
       fireEvent.click(await screen.findByTestId("chat-call"));
-      await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Listening"));
+      await waitFor(() => expect(screen.getByTestId("call-status").textContent).toBe("Say hello"));
     },
-    hear: (role: "user" | "assistant", text: string) => act(() => socket.frame("talk.event", {
-      voiceSessionId: "vs-1", talkEvent: role === "user" ? { type: "transcript.done", payload: { role, text } } : { type: "output.text.done", payload: { text } },
-    })),
+    hear: (role: "user" | "assistant", text: string) => act(() => peers.at(-1)!.event({ type: "turn.done", turn: { role, transcript: text } })),
   };
 }
 

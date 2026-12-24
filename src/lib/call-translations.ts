@@ -8,9 +8,6 @@ import type { Locale } from "./i18n";
 // a key missing from one language is a compile error before it is a test
 // failure. Keys are camelCase like every other catalogue's, so the engines'
 // snake_case codes reach them through CallParts' table, never by interpolation.
-//
-// `call.greeting` is SPOKEN: the assistant opens a live call with it. One short
-// sentence, no abbreviations.
 
 const en = {
   "call.start": "Call {name}",
@@ -23,7 +20,6 @@ const en = {
   "call.restore": "Back to the call",
   "call.close": "Close",
   "call.interrupt": "Interrupt {name}",
-  "call.greeting": "Hi! What can I do for you?",
   "call.sayHello": "Say hello",
   "call.slowMode": "Simple call: a little slower. Tap the crab to interrupt.",
   "call.status.connecting": "Connecting…",
@@ -73,7 +69,6 @@ const bg: CallTranslations = {
   "call.restore": "Обратно към разговора",
   "call.close": "Затвори",
   "call.interrupt": "Прекъсни {name}",
-  "call.greeting": "Здравей! Какво мога да направя за теб?",
   "call.sayHello": "Кажи здравей",
   "call.slowMode": "Обикновен разговор: малко по-бавен. Докосни рака, за да го прекъснеш.",
   "call.status.connecting": "Свързване…",
@@ -121,7 +116,6 @@ const de: CallTranslations = {
   "call.restore": "Zurück zum Anruf",
   "call.close": "Schließen",
   "call.interrupt": "{name} unterbrechen",
-  "call.greeting": "Hallo! Was kann ich für dich tun?",
   "call.sayHello": "Sag Hallo",
   "call.slowMode": "Einfacher Anruf: etwas langsamer. Tippe auf die Krabbe, um sie zu unterbrechen.",
   "call.status.connecting": "Verbindung wird aufgebaut…",
@@ -169,7 +163,6 @@ const es: CallTranslations = {
   "call.restore": "Volver a la llamada",
   "call.close": "Cerrar",
   "call.interrupt": "Interrumpir a {name}",
-  "call.greeting": "¡Hola! ¿En qué te puedo ayudar?",
   "call.sayHello": "Di hola",
   "call.slowMode": "Llamada sencilla: un poco más lenta. Toca el cangrejo para interrumpirlo.",
   "call.status.connecting": "Conectando…",
@@ -217,7 +210,6 @@ const fr: CallTranslations = {
   "call.restore": "Revenir à l'appel",
   "call.close": "Fermer",
   "call.interrupt": "Interrompre {name}",
-  "call.greeting": "Bonjour ! Que puis-je faire pour toi ?",
   "call.sayHello": "Dis bonjour",
   "call.slowMode": "Appel simple : un peu plus lent. Touche le crabe pour l'interrompre.",
   "call.status.connecting": "Connexion…",
@@ -265,7 +257,6 @@ const it: CallTranslations = {
   "call.restore": "Torna alla chiamata",
   "call.close": "Chiudi",
   "call.interrupt": "Interrompi {name}",
-  "call.greeting": "Ciao! Cosa posso fare per te?",
   "call.sayHello": "Di' ciao",
   "call.slowMode": "Chiamata semplice: un po' più lenta. Tocca il granchio per interromperlo.",
   "call.status.connecting": "Connessione…",
@@ -313,7 +304,6 @@ const ja: CallTranslations = {
   "call.restore": "通話に戻る",
   "call.close": "閉じる",
   "call.interrupt": "{name}の話を止める",
-  "call.greeting": "こんにちは。何をお手伝いしましょうか。",
   "call.sayHello": "話しかけてください",
   "call.slowMode": "シンプル通話：少し時間がかかります。カニをタップすると話を止められます。",
   "call.status.connecting": "接続中…",
@@ -361,7 +351,6 @@ const nl: CallTranslations = {
   "call.restore": "Terug naar het gesprek",
   "call.close": "Sluiten",
   "call.interrupt": "{name} onderbreken",
-  "call.greeting": "Hallo! Wat kan ik voor je doen?",
   "call.sayHello": "Zeg hallo",
   "call.slowMode": "Eenvoudig gesprek: iets langzamer. Tik op de krab om hem te onderbreken.",
   "call.status.connecting": "Verbinden…",
@@ -409,7 +398,6 @@ const sv: CallTranslations = {
   "call.restore": "Tillbaka till samtalet",
   "call.close": "Stäng",
   "call.interrupt": "Avbryt {name}",
-  "call.greeting": "Hej! Vad kan jag göra för dig?",
   "call.sayHello": "Säg hej",
   "call.slowMode": "Enkelt samtal: lite långsammare. Tryck på krabban för att avbryta.",
   "call.status.connecting": "Ansluter…",
@@ -457,7 +445,6 @@ const zh: CallTranslations = {
   "call.restore": "返回通话",
   "call.close": "关闭",
   "call.interrupt": "打断 {name}",
-  "call.greeting": "你好！有什么可以帮你的？",
   "call.sayHello": "打个招呼吧",
   "call.slowMode": "简易通话：稍慢一些。轻点螃蟹即可打断。",
   "call.status.connecting": "正在连接…",

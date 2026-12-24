@@ -57,8 +57,6 @@ export interface UseCallOptions {
   allowed: boolean;
   engine: CallEngineId | null;
   voice: CallVoice;
-  /** What the assistant opens the call with, where it can. */
-  greeting: string;
   host: CallHost;
   /** Test seam. */
   createEngine?: (id: CallEngineId, parts: EngineParts) => CallEngine;
@@ -67,7 +65,6 @@ export interface UseCallOptions {
 export interface EngineParts {
   gateway: CallGateway | null;
   voice: CallVoice;
-  greeting: string;
   host: CallHost;
 }
 
@@ -108,10 +105,10 @@ export function gatewayFromSocket(socket: WebSocket, request: CallHost["request"
   };
 }
 
-function defaultEngine(id: CallEngineId, { gateway, voice, greeting, host }: EngineParts): CallEngine {
+function defaultEngine(id: CallEngineId, { gateway, voice, host }: EngineParts): CallEngine {
   if (id === "openclaw-live") {
     if (!gateway) throw new CallError("network", "no gateway");
-    return createOpenclawLiveEngine({ gateway, voice, greeting });
+    return createOpenclawLiveEngine({ gateway, voice });
   }
   if (id === "simple") {
     return createSimpleCallEngine({
@@ -200,7 +197,7 @@ export function useCall(options: UseCallOptions): CallControls {
 
   const start = useCallback(() => {
     if (callRef.current || phaseRef.current !== "idle") return;
-    const { allowed, engine: engineId, host, voice, greeting, createEngine } = optionsRef.current;
+    const { allowed, engine: engineId, host, voice, createEngine } = optionsRef.current;
     if (!allowed) return;
     setFailure(null);
     if (readCaptureAvailability() === "insecure") { refuse("insecure"); return; }
@@ -296,7 +293,7 @@ export function useCall(options: UseCallOptions): CallControls {
           call.cleanups.push(() => socket.removeEventListener("close", onLost));
         }
         const gateway = socket ? gatewayFromSocket(socket, (method, params) => host.request(method, params)) : null;
-        const built = (createEngine ?? defaultEngine)(engineId, { gateway, voice, greeting, host });
+        const built = (createEngine ?? defaultEngine)(engineId, { gateway, voice, host });
         call.engine = built;
         setFullDuplex(built.fullDuplex);
         built.setMuted(call.muted);
