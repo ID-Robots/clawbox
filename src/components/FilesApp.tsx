@@ -7,7 +7,6 @@ import { useT } from "@/lib/i18n";
 import { overlayMounted, subscribeOverlays } from "@/lib/screenshot/session";
 import { canMoveInto, clickSelection, parentOf, selectAll } from "@/lib/files-selection";
 import { Button, Icon, Loading, State, Working } from "./kit";
-import { formatSize } from "./file-icons";
 import { annotateInClawdle, canAnnotate, entryId, landing, type FileEntry } from "./files/model";
 import { doingsFor } from "./files/doings";
 import { useActions } from "./files/use-actions";
@@ -20,6 +19,7 @@ import { ItemMenu } from "./files/ItemMenu";
 import { Listing } from "./files/Listing";
 import { ChosenOne, Found, Head, Places, SelectionBar, Tools } from "./files/Toolbar";
 import { Viewer } from "./files/Viewer";
+import { useSizes } from "./files/size";
 
 /** The one question that is up, if any. */
 type Asking =
@@ -49,6 +49,7 @@ function useScreenshotReady(): boolean {
  */
 export default function FilesApp({ initialPath = "" }: { initialPath?: string } = {}) {
   const { t } = useT();
+  const formatSize = useSizes();
   const screenshotReady = useScreenshotReady();
   const root = useRef<HTMLDivElement>(null);
   const searchBox = useRef<HTMLInputElement>(null);

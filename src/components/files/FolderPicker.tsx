@@ -3,10 +3,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/lib/i18n";
 import { isInsideOrSame, parentOf } from "@/lib/files-selection";
-import { formatSize } from "@/components/file-icons";
 import { Button, Dialog, Field, Icon, Loading } from "@/components/kit";
 import { isBareName, noteView, placesFor, refusalWords, seenAsMember, topName, type FileEntry } from "./model";
 import { Glyph } from "./Listing";
+import { useSizes } from "./size";
 
 /**
  * Choose a folder: where a selection moves to ("Move to…"), where an upload
@@ -165,6 +165,7 @@ export function FolderPicker({
 // picks another one.
 export function UploadQuestion({ initialDir, showHidden, onCancel, onUpload }: { initialDir: string; showHidden: boolean; onCancel: () => void; onUpload: (files: File[], dir: string) => void }) {
   const { t } = useT();
+  const formatSize = useSizes();
   const inputRef = useRef<HTMLInputElement>(null);
   const [chosen, setChosen] = useState<File[]>([]);
   return (

@@ -67,6 +67,7 @@
   .k-sec-head:has(> .ss-heads) { flex-wrap: wrap; }
   .ss-heads { flex: 1 1 100%; margin-inline: -10px; }
   .ss-heads > .k-btn:last-child { margin-inline-start: auto; }
+  .k .ss-heads > .k-btn:not([data-only]) { padding-inline: 8px; }
 }
 /* One picture brings its own frame, so it asks the frame how wide it is. */
 .ss-one { container: ss-one / inline-size; }

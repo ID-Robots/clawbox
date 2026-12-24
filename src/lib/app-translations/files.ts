@@ -80,7 +80,7 @@ export const filesWords = words({
   "files.uploadedTo": ["Uploaded to {folder}: {ok} of {total}", "Качени в „{folder}“: {ok} от {total}"],
   "files.zipPreparing": ["Preparing {name}…", "Подготвям {name}…"],
   "files.zipStarted": ["Downloading {name}. Files inside: {count}, {size}", "Изтеглям {name}. Файлове вътре: {count}, {size}"],
-  "files.zipTooMany": ["Too many files for one ZIP (the most is {max}). Download a folder inside it instead.", "Твърде много файлове за един ZIP (най-много {max}). Изтегли папка вътре в нея."],
+  "files.zipTooMany": ["Too many files for one ZIP (the most is {max}). Download a folder inside it instead.", "Твърде много файлове за един ZIP (най-много {max}). Изтеглете папка вътре в нея."],
   "files.zipSelectionTooMany": ["Too many files for one ZIP (the most is {max}). Choose fewer.", "Твърде много файлове за един ZIP (най-много {max}). Изберете по-малко."],
   "files.moving": ["Moving: {count}…", "Премествам: {count}…"],
   "files.movedTo": ["Moved to {folder}: {count}", "Преместени в „{folder}“: {count}"],

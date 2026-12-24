@@ -92,7 +92,7 @@ export const screensWords = words({
   "clawdle.createFailed": ["A new canvas could not be made. Try again.", "Ново платно не можа да се създаде. Опитайте отново."],
   "clawdle.exportFailed": ["The picture could not be made. Try again.", "Картината не можа да се създаде. Опитайте отново."],
   "clawdle.copyFailed": ["The picture could not be copied.", "Картината не можа да се копира."],
-  "clawdle.copyUnavailable": ["This browser copies pictures only over a secure address (https). Download it instead.", "Този браузър копира картини само през защитен адрес (https). Изтегли я."],
+  "clawdle.copyUnavailable": ["This browser copies pictures only over a secure address (https). Download it instead.", "Този браузър копира картини само през защитен адрес (https). Изтеглете я."],
   // ── Live Activity ──
   "desktop.liveActivity.subtitle": ["What the box is busy with: answers in the chat, downloads and installs, coding, and what is on a schedule.", "С какво е заета кутията: отговори в чата, изтегляния и инсталации, програмиране и това, което е по график."],
   "desktop.liveActivity.emptyHint": ["When the assistant answers, something installs or a scheduled job starts, it shows here, with a way to stop it.", "Когато асистентът отговаря, нещо се инсталира или започне задача по график, то се вижда тук и може да се спре."],

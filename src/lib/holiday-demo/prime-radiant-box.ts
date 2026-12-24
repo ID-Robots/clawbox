@@ -2,6 +2,7 @@
 
 import { json, wait, type AppAsk, type AppBox } from "./app-boxes";
 import { LEAVES, PEOPLE, type Leaf } from "./prime-radiant-pages";
+import { leafBg } from "./prime-radiant-bg";
 
 /** The pretend box's answers for Prime Radiant: a wiki that can be read, searched, corrected, added to and tidied up, and remembers what was done to it. */
 const HERE = "/setup-api/prime-radiant";
@@ -25,7 +26,7 @@ export function primeRadiantBox({ state, person, locale }: AppAsk): AppBox {
   const bg = locale === "bg";
 
   let made = !fresh;
-  let pages: Leaf[] = fresh ? [] : LEAVES.map((one) => ({ ...one, facts: one.facts.map((f) => ({ ...f })) }));
+  let pages: Leaf[] = fresh ? [] : LEAVES.map((one) => bg ? leafBg(one) : { ...one, facts: one.facts.map((f) => ({ ...f })) });
   const at = (one: Leaf) => born - one.days * DAY;
   const find = (path: string) => pages.find((one) => one.path === path);
   const named = (path: string) => pages.filter((one) => one.links.includes(path) && one.path !== path).map((one) => one.path);

@@ -158,7 +158,7 @@ export const memoryWords = words({
   "clawkeep.memory.setup.introBody": ["Then you can ask “what did the lease say about the deposit?” and get the answer from your own papers. You choose the folders; the box reads them and keeps up by itself.", "Тогава можете да попитате „какво пишеше в договора за депозита?“ и да получите отговор от собствените си документи. Вие избирате папките; кутията ги чете и следи за новото сама."],
   "clawkeep.memory.setup.enable": ["Set it up", "Настрой го"],
   "clawkeep.memory.setup.foldersTitle": ["What should it read?", "Какво да чете?"],
-  "clawkeep.memory.setup.foldersBody": ["Point it at folders with notes and documents. PDF, Word and OpenDocument files are turned into text on the box itself.", "Посочи папки с бележки и документи. PDF, Word и OpenDocument файловете се превръщат в текст на самата кутия."],
+  "clawkeep.memory.setup.foldersBody": ["Point it at folders with notes and documents. PDF, Word and OpenDocument files are turned into text on the box itself.", "Посочете папки с бележки и документи. PDF, Word и OpenDocument файловете се превръщат в текст на самата кутия."],
   "clawkeep.memory.setup.foldersOptional": ["You can also do this later.", "Може и по-късно."],
   "clawkeep.memory.setup.scheduleTitle": ["When should it look for new files?", "Кога да търси нови файлове?"],
   "clawkeep.memory.setup.scheduleBody": ["The box is busier while it looks, so choose an hour when you do not need it.", "Докато преглежда, кутията е по-заета, затова изберете час, в който не ви трябва."],

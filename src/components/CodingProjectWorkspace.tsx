@@ -32,7 +32,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useT } from "@/lib/i18n";
 import type { ChangedFile, ChangeStatus, CommitSummary, FileDiff, GitChanges } from "@/lib/coding-git";
 import type { TreeEntry, TreeFile, TreeListing } from "@/lib/coding-project-tree";
-import { fileIcon, formatSize, Icon } from "./file-icons";
+import { fileIcon, Icon } from "./file-icons";
+import { useSizes } from "./files/size";
 import CodeEditor from "./CodeEditor";
 import { languageForFile } from "@/lib/code-language";
 import { dispatchOpenApp } from "@/lib/ui-events";
@@ -121,6 +122,7 @@ type Node = { path: string; entry: TreeEntry; depth: number };
 
 function FilesPane({ query, directory, filesDirectory }: { query: string; directory?: string; filesDirectory?: string }) {
   const { t } = useT();
+  const formatSize = useSizes();
   const [listings, setListings] = useState<Record<string, TreeListing>>({});
   const [open, setOpen] = useState<Set<string>>(() => new Set([""]));
   const [failed, setFailed] = useState<string | null>(null);

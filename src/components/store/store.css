@@ -1,6 +1,6 @@
 /* The App Store and Hermes Skills (TASK-3907): cards, one app's head. Only --k-* colours. */
 .st-goals { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
-.st-goals > button { display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 10px 14px; border: 0; border-radius: 13px; background: var(--k-plate); box-shadow: var(--k-lift); color: var(--k-ink); font-weight: 560; line-height: 1.3; text-align: start; cursor: pointer; }
+.k .st-goals > button { display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 10px 14px; border: 0; border-radius: 13px; background: var(--k-plate); box-shadow: var(--k-lift); color: var(--k-ink); font-weight: 560; line-height: 1.3; text-align: start; cursor: pointer; }
 .st-goals > button:hover { background: linear-gradient(var(--k-over), var(--k-over)), var(--k-plate); }
 .st-goals .k-i { color: var(--k-blue); font-size: 22px; }
 
@@ -33,7 +33,7 @@
 .st-head { display: flex; align-items: flex-start; gap: 20px; }
 .st-head > div:last-child { flex: 1; min-width: 0; }
 .st-head h2 { outline: none; }
-.st-head .st-do { margin-top: 4px; }
+.st-head .st-do { gap: 8px 18px; margin-top: 4px; }
 .st-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .st-more { display: grid; place-items: center; min-height: 52px; padding-top: 14px; }
 /* What Hermes Skills can be narrowed by: one column a question. */

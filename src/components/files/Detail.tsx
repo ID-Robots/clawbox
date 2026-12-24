@@ -2,12 +2,12 @@
 
 import { useState } from "react";
 import { useT } from "@/lib/i18n";
-import { formatSize } from "@/components/file-icons";
 import { Button, Icon } from "@/components/kit";
 import type { Doing } from "./doings";
 import type { Folder } from "./use-folder";
 import { canPeek, filesUrl, formatDate, kindOf, parentDirOf, topName, type FileEntry } from "./model";
 import { Glyph } from "./Listing";
+import { useSizes } from "./size";
 
 function Known({ facts }: { facts: readonly (readonly [string, string] | null)[] }) {
   return <dl className="fl-known">{facts.map((fact) => fact && <div key={fact[0]}><dt>{fact[0]}</dt><dd>{fact[1]}</dd></div>)}</dl>;
@@ -26,6 +26,7 @@ function Peek({ entry, url }: { entry: FileEntry; url: string }) {
  */
 export function Detail({ folder, multi, away, doings, onClear }: { folder: Folder; /** A file is open over it. */ away: boolean; /** Several, or one on the way to several. */ multi: boolean; doings: readonly Doing[]; onClear: () => void }) {
   const { t, locale } = useT();
+  const formatSize = useSizes();
   const { chosen, path, visible, files, free, shown, relPath } = folder;
   const [entry] = chosen;
   const count = chosen.length;
