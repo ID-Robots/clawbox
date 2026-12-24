@@ -612,13 +612,18 @@ export function checkerTask(input: {
       : "The run reported no changed files.",
     ...(diffText ? [`The run's final diff, its review pass's changes included (git diff ${diff!.base}):\n${diffText}`] : []),
     // Asked here, not in CHECKER_BRIEF: a team's checker is known by that brief's exact words.
-    ...(input.askOutside ? ['In the same JSON object, add "outside": [{"file": "path", "change": "what it changes"}] naming every change in these files that none of the checks covers, a review pass\'s change included — [] when every change is covered. The project\'s favicon.png and favicon.ico are drawn by this device, not by the run: leave them out.'] : []),
+    ...(input.askOutside ? [`In the same JSON object, add "outside": [{"file": "path", "change": "what it changes"}] naming the changes in these files that none of the checks covers, a review pass's change included — at most ${MAX_OUTSIDE} entries, the most important first, and [] when every change is covered. The project's favicon.png and favicon.ico are drawn by this device, not by the run: leave them out.`] : []),
     `The run's task, for context only:\n${quoted}`,
   ].join("\n\n");
 }
 
-/** The longest `{…}` taken for an answer: five checks at MAX_EVIDENCE_CHARS and then some. */
-const MAX_ANSWER_OBJECT_CHARS = 32_000;
+/**
+ * The longest `{…}` taken for an answer: five checks, and every change a
+ * checker may list under `outside` before the record keeps MAX_OUTSIDE of them
+ * (TASK-3930: 285 of them were 47,800 characters, and the run read NOT CHECKED).
+ * MAX_ANSWER_SCAN_CHARS is what bounds the work, whatever this is.
+ */
+const MAX_ANSWER_OBJECT_CHARS = 250_000;
 /** How many characters the scans of one answer read together. */
 const MAX_ANSWER_SCAN_CHARS = 1_000_000;
 

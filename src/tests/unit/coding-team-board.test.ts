@@ -752,6 +752,34 @@ describe("readOnlyDenial", () => {
     ]) expect(lib.readOnlyDenial(action), action).toBe(true);
   });
 
+  // TASK-3930: `git merge-base` was not known, and correct work was done again.
+  it("knows the git subcommands that only read whatever their options are, and none that can write or run something", () => {
+    for (const action of [
+      "Bash: git merge-base --is-ancestor 64da4a67a HEAD; echo \"ancestor: $?\"; git log --oneline | head -3; ls src docs package.json",
+      "Bash: git rev-parse --show-toplevel && git -C /home/clawbox/Projects/site ls-files -m -o --exclude-standard | wc -l",
+      "Bash: git ls-tree -r --name-only HEAD; git name-rev HEAD; git show-ref --heads; git count-objects -v; git check-ignore -v dist; git check-attr -a app.js",
+    ]) expect(lib.readOnlyDenial(action), action).toBe(true);
+    for (const action of [
+      "Bash: git merge-base HEAD beta > base.txt",
+      "Bash: git merge-base --is-ancestor a HEAD && git merge beta",
+      "Bash: git rev-list --output=x HEAD", "Bash: git blame --output=x app.js", "Bash: git shortlog --output=x HEAD",
+      "Bash: git rev-list HEAD", "Bash: git blame app.js",
+      "Bash: git cat-file --textconv HEAD:app.js", "Bash: git describe --dirty", "Bash: git for-each-ref --format=%(signature)",
+      "Bash: git ls-remote --upload-pack=x .", "Bash: git grep -Ox TODO", "Bash: git merge-tree --write-tree a b", "Bash: git update-ref HEAD a",
+    ]) expect(lib.readOnlyDenial(action), action).toBe(false);
+  });
+
+  // Past the kept five only the runner's count speaks for a refusal: it may not take one of these for a look.
+  it("knows file and rg by their options: neither when it writes a file or runs a program", () => {
+    for (const action of ["Bash: file src/app.js", "Bash: file -b --mime-type src/*.png | head", "Bash: rg --hidden TODO src"]) {
+      expect(lib.readOnlyDenial(action), action).toBe(true);
+    }
+    for (const action of [
+      "Bash: file -C -m magic", "Bash: file -bC -m magic", "Bash: file --compile -m magic", "Bash: ls src; file $ARGS",
+      "Bash: rg --hostname-bin ./x TODO", "Bash: rg --hostname-bin=./x TODO",
+    ]) expect(lib.readOnlyDenial(action), action).toBe(false);
+  });
+
   it("calls anything that may write a write: the file tools, a redirection, a writing command, a command it cannot read to the end", () => {
     for (const action of [
       "Write: /home/clawbox/Projects/site/index.html",
