@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useT } from "@/lib/i18n";
 import { MAX_CI_FIX_ATTEMPTS } from "@/lib/coding-ci-limits";
-import { BTN_SECONDARY, INSET_SURFACE } from "./coding-agent-ui";
+import { Button, Fold, Note } from "./kit";
 
 /** A run's failed CI, as the record carries it (src/lib/coding-agent.ts RunCi). */
 export interface RunCiView {
@@ -72,53 +72,25 @@ export default function CodingRunCiCard({
   };
 
   return (
-    <div className={`mt-3 ${INSET_SURFACE} border border-red-400/30 px-4 py-3`} data-testid="coding-agent-run-ci">
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className="material-symbols-rounded text-red-300" style={{ fontSize: 16 }} aria-hidden="true">error</span>
-        <p className="text-xs font-medium text-red-200">{t("codingAgent.ci.title", { n: ci.prNumber })}</p>
-        {canFix && (
-          <button type="button" onClick={() => void fix()} disabled={busy} data-testid="coding-agent-ci-fix" className={`${BTN_SECONDARY} ml-auto`}>
-            <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">build</span>
-            {t("codingAgent.ci.fix", { n: next, max: MAX_CI_FIX_ATTEMPTS })}
-          </button>
+    <Note
+      tone="bad" live={false} title={t("codingAgent.ci.title", { n: ci.prNumber })} testId="coding-agent-run-ci"
+      action={canFix && <Button small icon="build" busy={busy} onClick={() => void fix()} testId="coding-agent-ci-fix">{t("codingAgent.ci.fix", { n: next, max: MAX_CI_FIX_ATTEMPTS })}</Button>}
+    >
+      <div className="co-fold">
+        {ci.tests.length > 0 && (
+          <div data-testid="coding-agent-ci-tests">
+            {t("codingAgent.ci.tests", { n: ci.tests.length })}
+            <ul className="co-names">{ci.tests.map((test) => <li key={test} className="k-mono">{test}</li>)}</ul>
+          </div>
         )}
+        {ci.checks.length > 0 && <p data-testid="coding-agent-ci-checks">{t("codingAgent.ci.checks", { checks: ci.checks.join(", ") })}</p>}
+        {ci.files.length > 0 && <p data-testid="coding-agent-ci-files">{t("codingAgent.ci.files", { files: ci.files.join(", ") })}</p>}
+        {ci.unread.length > 0 && <p>{t("codingAgent.ci.unread", { checks: ci.unread.join(", ") })}</p>}
+        {ci.excerpt && <Fold plain keep title={t("codingAgent.ci.log")}><pre className="co-out" data-testid="coding-agent-ci-log">{ci.excerpt}</pre></Fold>}
+        {ci.fixRunId && <p data-testid="coding-agent-ci-fix-run">{t("codingAgent.ci.fixRun")} {runChip(ci.fixRunId)}</p>}
+        {!ci.fixRunId && next > MAX_CI_FIX_ATTEMPTS && <p data-testid="coding-agent-ci-exhausted">{t("codingAgent.ci.exhausted", { max: MAX_CI_FIX_ATTEMPTS })}</p>}
+        {error && <p role="alert"><strong>{error}</strong></p>}
       </div>
-      {ci.checks.length > 0 && (
-        <p className="mt-1 text-[11px] text-[var(--text-secondary)] break-words" data-testid="coding-agent-ci-checks">
-          {t("codingAgent.ci.checks", { checks: ci.checks.join(", ") })}
-        </p>
-      )}
-      {ci.tests.length > 0 && (
-        <div className="mt-1" data-testid="coding-agent-ci-tests">
-          <p className="text-[11px] text-[var(--text-secondary)]">{t("codingAgent.ci.tests", { n: ci.tests.length })}</p>
-          <ul className="mt-0.5 space-y-0.5 font-mono text-[11px] text-red-200/90">
-            {ci.tests.map((test) => <li key={test} className="break-words">{test}</li>)}
-          </ul>
-        </div>
-      )}
-      {ci.files.length > 0 && (
-        <p className="mt-1 text-[11px] text-[var(--text-secondary)] break-words" data-testid="coding-agent-ci-files">
-          {t("codingAgent.ci.files", { files: ci.files.join(", ") })}
-        </p>
-      )}
-      {ci.unread.length > 0 && (
-        <p className="mt-1 text-[11px] text-amber-300/90">{t("codingAgent.ci.unread", { checks: ci.unread.join(", ") })}</p>
-      )}
-      {ci.excerpt && (
-        <details className="mt-1.5">
-          <summary className="cursor-pointer text-[11px] text-[var(--text-muted)] hover:text-white">{t("codingAgent.ci.log")}</summary>
-          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[10px] text-[var(--text-secondary)]" data-testid="coding-agent-ci-log">{ci.excerpt}</pre>
-        </details>
-      )}
-      {ci.fixRunId && (
-        <p className="mt-1.5 text-[11px] text-[var(--text-secondary)] flex items-center gap-1" data-testid="coding-agent-ci-fix-run">
-          {t("codingAgent.ci.fixRun")} {runChip(ci.fixRunId)}
-        </p>
-      )}
-      {!ci.fixRunId && next > MAX_CI_FIX_ATTEMPTS && (
-        <p className="mt-1.5 text-[11px] text-amber-300/90" data-testid="coding-agent-ci-exhausted">{t("codingAgent.ci.exhausted", { max: MAX_CI_FIX_ATTEMPTS })}</p>
-      )}
-      {error && <p className="mt-1.5 text-[11px] text-red-300" role="alert">{error}</p>}
-    </div>
+    </Note>
   );
 }

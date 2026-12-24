@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTr } from "@/lib/i18n-floor";
 import { SECRET_SCOPE_RE } from "@/lib/project-secrets-shape";
-import { BTN_QUIET, CARD_SURFACE } from "./coding-agent-ui";
+import { Button, Icon, Note, Status } from "./kit";
 
 interface Folder {
   folder: string;
@@ -58,6 +58,7 @@ export default function CodingProjectFoldersCard({ project, candidates }: {
     if (!SECRET_SCOPE_RE.test(project)) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- A counter, not a node: the newest value is the one to move past.
     return () => { scope.current++; };
   }, [load, project]);
 
@@ -91,70 +92,31 @@ export default function CodingProjectFoldersCard({ project, candidates }: {
   const offer = candidates.filter((c) => SECRET_SCOPE_RE.test(c) && !shown.some((f) => f.folder === c));
 
   return (
-    <div className={`mt-2 ${CARD_SURFACE} px-3 py-2`} data-testid="coding-project-folders">
-      <div className="flex items-center gap-2 min-h-[32px]">
-        <span className="material-symbols-rounded text-[var(--text-muted)]" style={{ fontSize: 16 }} aria-hidden="true">folder_copy</span>
-        <span className="text-xs font-semibold text-[var(--text-primary)]">{tr("codingAgent.folders.title", "Folders")}</span>
-        {offer.length > 0 && (
-          <button
-            type="button"
-            onClick={() => setPicking((on) => !on)}
-            disabled={busy || folders === null}
-            aria-expanded={picking}
-            data-testid="coding-project-folders-add"
-            className={`${BTN_QUIET} ml-auto`}
-          >
-            <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">add</span>
-            {tr("codingAgent.folders.add", "Add folder")}
-          </button>
-        )}
-      </div>
-      <ul className="mt-1 space-y-1 text-[11px]" data-testid="coding-project-folders-list">
+    <div className="co-fold" data-testid="coding-project-folders">
+      <p className="k-small">{tr("codingAgent.app.foldersAbout", "A task here gets its own copy of each of these folders, and changes them together.")}</p>
+      {folders === null && !error && <Status tone="busy">{tr("codingAgent.app.reading", "Reading…")}</Status>}
+      <ul className="co-plain" data-testid="coding-project-folders-list">
         {shown.map((f) => (
-          <li key={f.folder} className="flex items-center gap-2 min-h-[28px]" data-testid={`coding-project-folder-${f.folder}`}>
-            <span className="font-mono text-[var(--text-primary)] truncate">{f.folder}</span>
-            {f.base && <span className="text-[var(--text-muted)]">{tr("codingAgent.folders.base", "from {base}", { base: f.base })}</span>}
-            {multi && (
-              <button
-                type="button"
-                onClick={() => void change({ action: "remove", folder: f.folder })}
-                disabled={busy}
-                aria-label={tr("codingAgent.folders.remove", "Remove {folder}", { folder: f.folder })}
-                title={tr("codingAgent.folders.remove", "Remove {folder}", { folder: f.folder })}
-                data-testid={`coding-project-folder-remove-${f.folder}`}
-                className={`${BTN_QUIET} ml-auto`}
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">close</span>
-              </button>
-            )}
+          <li key={f.folder} data-testid={`coding-project-folder-${f.folder}`}>
+            <Icon name="folder" />
+            <span className="co-cut">{f.folder}</span>
+            {f.base && <span className="k-small">{tr("codingAgent.folders.base", "from {base}", { base: f.base })}</span>}
+            {multi && <Button small only kind="quiet" icon="close" disabled={busy} onClick={() => void change({ action: "remove", folder: f.folder })} aria-label={tr("codingAgent.folders.remove", "Remove {folder}", { folder: f.folder })} testId={`coding-project-folder-remove-${f.folder}`} />}
           </li>
         ))}
       </ul>
-      {picking && (
-        <ul className="mt-1 border-t border-white/10 pt-1 space-y-0.5 text-[11px]" data-testid="coding-project-folders-pick">
-          {offer.map((name) => (
-            <li key={name}>
-              <button
-                type="button"
-                onClick={() => void change({ action: "add", folder: name })}
-                disabled={busy}
-                data-testid={`coding-project-folders-pick-${name}`}
-                className={`${BTN_QUIET} w-full justify-start font-mono`}
-              >
-                <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">add</span>
-                {name}
-              </button>
-            </li>
-          ))}
-        </ul>
+      {error && (
+        <Note
+          tone="bad" title={error} testId="coding-project-folders-error"
+          // The list could not be read: nothing may change until it is, and this reads it again.
+          action={folders === null && <Button small icon="refresh" onClick={() => void load()} testId="coding-project-folders-retry">{tr("retry", "Retry")}</Button>}
+        />
       )}
-      {error && <p className="mt-1 text-[11px] text-red-300" role="alert" data-testid="coding-project-folders-error">{error}</p>}
-      {/* The list could not be read: nothing may change until it is, and this reads it again. */}
-      {error && folders === null && (
-        <button type="button" onClick={() => void load()} data-testid="coding-project-folders-retry" className={`${BTN_QUIET} mt-1`}>
-          <span className="material-symbols-rounded" style={{ fontSize: 14 }} aria-hidden="true">refresh</span>
-          {tr("retry", "Retry")}
-        </button>
+      {offer.length > 0 && <Button small icon="add" disabled={busy || folders === null} aria-expanded={picking} onClick={() => setPicking((on) => !on)} testId="coding-project-folders-add">{tr("codingAgent.folders.add", "Add folder")}</Button>}
+      {picking && offer.length > 0 && (
+        <div className="co-offer" role="group" aria-label={tr("codingAgent.folders.add", "Add folder")} data-testid="coding-project-folders-pick">
+          {offer.map((name) => <Button key={name} small kind="quiet" icon="add" disabled={busy} onClick={() => void change({ action: "add", folder: name })} testId={`coding-project-folders-pick-${name}`}>{name}</Button>)}
+        </div>
       )}
     </div>
   );

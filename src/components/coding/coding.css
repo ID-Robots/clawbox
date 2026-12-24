@@ -1,0 +1,309 @@
+/* Coding agent (TASK-3907): the line a run or a team is, a run's page, a project's page. Only --k-* colours. */
+.co-jobs { list-style: none; margin: 0; padding: 0; }
+.co-job + .co-job { border-top: 1px solid var(--k-line); }
+.co-line { position: relative; display: flex; align-items: center; gap: 14px; min-height: 68px; padding: 11px 16px 11px 18px; }
+.co-line:has(.co-open:is(button):hover) { background: var(--k-over); }
+.co-line > .k-i { flex: none; color: var(--k-ink-2); font-size: 22px; }
+.co-says { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.co-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-weight: 600; }
+/* The whole line opens it; what else is on the line sits above that. */
+.co-name .co-open { padding: 0; border: 0; background: none; text-align: left; font-weight: 600; min-height: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.co-name button.co-open { cursor: pointer; }
+.co-name button.co-open::after { content: ""; position: absolute; inset: 0; }
+.co-name button.co-open:focus-visible { outline: none; }
+.co-line:has(.co-open:focus-visible) { outline: 2px solid var(--k-ring); outline-offset: -3px; border-radius: 14px; }
+.co-about { color: var(--k-ink-2); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.co-warn { color: var(--k-warn); }
+.co-bad { color: var(--k-bad); }
+.co-far { display: flex; align-items: center; gap: 10px; color: var(--k-ink-2); font-size: 12px; margin-top: 3px; }
+.co-far > span { flex: 1; max-width: 320px; height: 4px; border-radius: 99px; background: var(--k-well); overflow: hidden; }
+.co-far i { display: block; height: 100%; border-radius: inherit; background: var(--k-ring); transition: width .6s ease; }
+.co-far small { font-size: 12px; white-space: nowrap; }
+.co-side { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.co-side .k-btn, .co-side a { position: relative; z-index: 1; }
+.co-side > .k-i { color: var(--k-ink-3); font-size: 20px; }
+.co-under { padding: 0 18px 12px 54px; }
+.co-chart { padding: 14px 16px; }
+@container k-main (max-width: 560px) {
+  .co-line { flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; padding: 12px 14px; }
+  .co-says { flex-basis: calc(100% - 40px); }
+  .co-side { flex: 1 0 100%; padding-left: 34px; justify-content: flex-start; flex-wrap: wrap; }
+  .co-side > .k-i { display: none; }
+  .co-side > .k-btn { margin-left: auto; }
+  .co-under { padding: 0 14px 12px; }
+}
+/* A picture of a project. */
+.co-mark { position: relative; flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; overflow: hidden; background: var(--k-well); color: var(--k-ink-2); }
+.co-mark .k-i { font-size: 19px; }
+.co-mark[data-big] { width: 48px; height: 48px; border-radius: 14px; }
+.co-mark[data-big] .k-i { font-size: 26px; }
+@media (prefers-reduced-motion: reduce) { .co-far i { transition: none; } }
+/* A question that waits for its answer. */
+.co-ask { display: flex; gap: 14px; padding: 16px 18px; }
+.co-ask + .co-ask { border-top: 1px solid var(--k-line); }
+.co-ask > .k-i { flex: none; margin-top: 1px; color: var(--k-ink-2); font-size: 22px; }
+.co-ask > div { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 10px; }
+.co-ask strong { font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.co-ask p { margin: -4px 0 0; }
+.co-ask .k-field, .co-ask .k-note { width: 100%; }
+.co-ask[data-focused] { outline: 2px solid var(--k-ring); outline-offset: -3px; border-radius: 16px; }
+.co-words { margin: 0; width: 100%; display: grid; gap: 4px; padding: 10px 14px; border-left: 3px solid var(--k-edge); border-radius: 4px 12px 12px 4px; background: var(--k-well); white-space: pre-wrap; overflow-wrap: anywhere; }
+.co-refs { display: flex; flex-wrap: wrap; gap: 6px; margin-left: -10px; }
+.co-answer { display: grid; justify-items: start; gap: 6px; width: 100%; }
+.co-best { margin-left: 8px; font-size: 11.5px; font-weight: 560; }
+.k .co-in { padding: 14px 18px; margin: 0; }
+/* A project's files and changes: the list, and what one of them is, side by side where there is room. */
+.co-work { display: grid; gap: 14px; }
+.co-files { overflow: hidden; }
+.co-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 46px; padding: 7px 10px 7px 16px; border-bottom: 1px solid var(--k-line); font-size: 13px; }
+.co-bar > .k-i { font-size: 18px; color: var(--k-ink-3); }
+.co-bar > .co-cut { flex: 1; }
+.co-cut { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.co-steps { display: flex; gap: 2px; margin-left: auto; }
+.co-panes { display: grid; grid-template-columns: minmax(210px, 300px) minmax(0, 1fr); height: clamp(320px, 56vh, 620px); }
+.co-panes > * { min-width: 0; min-height: 0; overflow: auto; }
+.co-list { border-right: 1px solid var(--k-line); }
+.co-list ul { list-style: none; margin: 0; padding: 6px; }
+.co-view { display: flex; flex-direction: column; }
+.co-to-list { display: none; }
+.co-work .co-leaf { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 32px; padding: 4px 10px; border: 0; border-radius: 9px; background: none; text-align: left; font-size: 13px; cursor: pointer; }
+.co-work .co-leaf:hover { background: var(--k-over); }
+.co-work .co-leaf:is([aria-selected="true"], [aria-current="true"]) { background: var(--k-chosen); color: var(--k-chosen-ink); }
+.co-leaf > .k-i { width: 16px; flex: none; font-size: 16px; color: var(--k-ink-3); }
+.co-leaf > .co-cut { flex: 1; }
+.co-dim { color: var(--k-ink-3); }
+.co-letter { flex: none; width: 14px; font-weight: 650; }
+.co-lines { flex: none; font-size: 12px; }
+.co-lines i { font-style: normal; }
+[data-tone="good"]:is(.co-letter, .co-lines i) { color: var(--k-good); }
+[data-tone="warn"].co-letter { color: var(--k-warn); }
+[data-tone="bad"]:is(.co-letter, .co-lines i) { color: var(--k-bad); }
+.co-diff { margin: 0; padding: 8px 0; font: 12px/1.55 ui-monospace, monospace; }
+.co-diff > div { padding: 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--k-ink-2); }
+.co-diff > [data-diff-line="add"] { background: color-mix(in srgb, var(--k-good) 14%, transparent); color: var(--k-ink); }
+.co-diff > [data-diff-line="del"] { background: color-mix(in srgb, var(--k-bad) 13%, transparent); color: var(--k-ink); }
+.co-diff > [data-diff-line="hunk"] { margin: 6px 0; padding-block: 3px; background: var(--k-well); color: var(--k-ink-3); }
+@container k-main (max-width: 700px) {
+  .co-panes { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .co-panes > * { max-height: 62vh; }
+  .co-panes[data-second] > .co-list, .co-panes:not([data-second]) > .co-view { display: none; }
+  .co-list { border-right: 0; }
+  .co-to-list { display: contents; }
+}
+@media (pointer: coarse) { .k.k .co-work .co-leaf { min-height: 44px; } }
+.co-more { justify-content: center; }
+/* What a fold holds: words, ticks and small forms, one under the other. */
+.co-fold { display: grid; justify-items: start; gap: 12px; padding: 4px 0 2px; }
+.co-fold p { margin: 0; }
+.co-fold > .k-note, .co-fold > ul, .co-fold > form { width: 100%; }
+.co-checks, .co-plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.co-line2 { display: block; }
+.co-edit { padding: 2px 0 8px 32px; display: flex; flex-wrap: wrap; gap: 6px; }
+.co-edit .k-field { flex: 1 1 240px; }
+.co-plain > li { display: flex; align-items: center; gap: 10px; min-height: 38px; }
+.co-plain .k-i { font-size: 18px; color: var(--k-ink-3); }
+.co-add { display: grid; width: 100%; justify-items: start; gap: 10px; padding-top: 14px; border-top: 1px solid var(--k-line); }
+.co-add .k-field { width: 100%; max-width: 440px; }
+.co-offer { display: flex; flex-wrap: wrap; gap: 6px; }
+/* A page of one thing: its blocks, its head, its two or three ways on. */
+.co-head { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 16px; }
+.co-head > div:not(.k-btns) { flex: 1 1 240px; min-width: 0; }
+.co-head .k-title { margin: 0; overflow-wrap: anywhere; }
+.co-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0 0; }
+.co-tags > span:empty { display: none; }
+.co-start { display: flex; flex-wrap: wrap; gap: 8px; }
+.co-after { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; }
+.co-after:empty { display: none; }
+.co-text {
+  min-width: 0; max-width: 100%; line-height: 1.55; overflow-wrap: anywhere;
+  /* The chat's words are drawn by the chat's own renderer: here in this page's colours. */
+  --chat-ink: var(--k-ink); --chat-ink-2: var(--k-ink-2); --chat-ink-3: var(--k-ink-2); --chat-line: var(--k-line); --chat-line-2: var(--k-edge); --chat-fill-2: var(--k-well); --chat-well: var(--k-well); --chat-accent-ink: var(--k-blue); --chat-accent-edge: var(--k-blue);
+}
+.co-stack { display: grid; gap: 24px; min-width: 0; }
+.co-stack > *, .co-page > * { min-width: 0; margin: 0; }
+.co-page { display: grid; gap: 24px; min-width: 0; }
+/* What came of something: a sign, a name, a word. */
+.co-results { list-style: none; margin: 0; padding: 0; }
+.co-results > li { display: flex; align-items: flex-start; gap: 12px; padding: 12px 18px; }
+.co-results > li + li { border-top: 1px solid var(--k-line); }
+.co-results > li > .k-i { flex: none; margin-top: 1px; font-size: 20px; color: var(--k-ink-3); }
+.co-results > li > div { flex: 1; min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.co-results strong { font-weight: 600; }
+.co-results > li[data-tone="good"] > .k-i { color: var(--k-good); }
+.co-results > li[data-tone="warn"] :is(.k-i, .co-result) { color: var(--k-warn); }
+.co-results > li[data-tone="bad"] :is(.k-i, .co-result) { color: var(--k-bad); }
+.co-result { color: var(--k-ink-2); }
+.co-ask-here { display: grid; justify-items: start; gap: 8px; margin-top: 6px; padding: 12px 14px; border-radius: 14px; background: var(--k-well); }
+.co-out { margin: 6px 0 0; max-height: 260px; overflow: auto; padding: 10px 12px; border-radius: 12px; background: var(--k-well); font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.co-names { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.k-note .co-fold { padding: 0; gap: 8px; }
+/* What a run or the chat wrote, as text. */
+.co-text > :first-child { margin-top: 0; }
+.co-text > :last-child { margin-bottom: 0; }
+.co-text :is(h1, h2, h3, h4) { margin: 18px 0 6px; font-size: 14.5px; font-weight: 640; }
+.co-text :is(p, ul, ol, pre, table, blockquote) { margin: 8px 0; }
+.co-text :is(ul, ol) { padding-left: 22px; }
+.co-text ul { list-style: disc; } .co-text ol { list-style: decimal; }
+.co-text img { max-width: 100%; height: auto; border-radius: 12px; }
+.co-text a { color: var(--k-blue); text-decoration: underline; text-underline-offset: 2px; }
+.co-text pre { overflow: auto; padding: 10px 12px; border-radius: 12px; background: var(--k-well); }
+.co-text table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+.co-text tr:is(:last-child, *) > :is(td, th) { padding: 5px 10px; border: 1px solid var(--k-line); text-align: left; }
+/* The steps of a run. */
+.co-steps-list { list-style: none; margin: 0; padding: 6px; max-height: 360px; overflow-y: auto; }
+.co-steps-list .co-step { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 5px 10px; border: 0; border-radius: 10px; background: none; text-align: left; font-size: 13px; cursor: pointer; }
+.co-steps-list .co-step:hover { background: var(--k-over); }
+.co-step > .k-i { flex: none; font-size: 17px; color: var(--k-ink-3); }
+.co-step-says { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.co-steps-list > li[data-full] .co-step { align-items: flex-start; }
+.co-steps-list > li[data-full] .co-step-says { white-space: pre-wrap; overflow-wrap: anywhere; }
+.co-steps-list > li[data-kind="text"]:not([data-full]) .co-step-says { color: var(--k-ink-2); }
+.co-steps-list > li[aria-current] .co-step { background: var(--k-well); }
+.co-steps-list > li[aria-current] .co-step > .k-i { color: var(--k-ring); }
+.co-step time { flex: none; font: 11.5px/1.5 ui-monospace, monospace; color: var(--k-ink-3); }
+.co-step-more { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 2px 10px 10px 37px; padding: 10px 14px; border-radius: 12px; background: var(--k-well); font-size: 12.5px; }
+.co-step-more dt { color: var(--k-ink-3); }
+.co-step-more dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+@media (pointer: coarse) { .k.k .co-steps-list .co-step { min-height: 44px; } }
+/* The whole task, in a window of its own. */
+.co-task { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--k-ground), var(--k-solid); color: var(--k-ink); }
+.co-task-body { flex: 1; min-height: 0; overflow-y: auto; display: grid; align-content: start; gap: 18px; padding: 22px 24px; }
+.co-task-body > * { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.co-task-foot { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 18px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--k-line); }
+/* The files a run made, and the pictures among them. */
+.co-pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; padding: 14px 18px; }
+.co-pics a { display: grid; gap: 6px; min-width: 0; color: var(--k-ink-2); font-size: 12px; text-decoration: none; }
+.co-pics img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: top; border-radius: 12px; border: 1px solid var(--k-line); background: var(--k-picture); }
+.co-pics a:hover span { text-decoration: underline; }
+.co-facts { display: grid; grid-template-columns: minmax(110px, auto) minmax(0, 1fr); gap: 10px 20px; margin: 0; font-size: 13px; }
+.co-facts dt { color: var(--k-ink-3); }
+.co-facts dd { margin: 0; overflow-wrap: anywhere; }
+.co-plan { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.co-plan > li { display: flex; gap: 10px; align-items: flex-start; line-height: 1.45; }
+.co-plan .k-i { flex: none; font-size: 18px; color: var(--k-ink-3); }
+.co-plan > li[data-is="completed"] { color: var(--k-ink-3); }
+.co-plan > li[data-is="completed"] .k-i { color: var(--k-good); }
+.co-plan > li[data-is="in_progress"] .k-i { color: var(--k-ring); }
+.co-now { display: grid; gap: 10px; padding: 16px 18px; }
+.co-now p { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.co-live { overflow: hidden; }
+.co-live-pane { height: 440px; background: var(--k-picture); }
+@container k-main (max-width: 560px) { .co-live-pane { height: 360px; } .co-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; } .co-facts dd { margin-bottom: 10px; } }
+.co-ok { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; }
+.co-ok .k-i { font-size: 20px; color: var(--k-good); }
+.co-check-rows { list-style: none; margin: 0; padding: 0; width: 100%; display: grid; gap: 8px; }
+.co-check-rows > li { display: flex; align-items: center; gap: 8px; }
+.co-check-rows .k-field { flex: 1; }
+.co-check-rows .k-select { flex: none; width: 132px; }
+.co-in-task > li { padding: 8px 0; }
+@container k-main (max-width: 560px) { .co-check-rows > li { flex-wrap: wrap; } .co-check-rows .k-field { flex-basis: calc(100% - 60px); order: 3; } }
+.co-run-head { display: grid; gap: 8px; }
+.co-run-head > * { margin: 0; }
+.co-run-head .co-refs { margin-left: -10px; }
+/* On the page itself, not on a plate: a wash of the colour alone leaves its words too pale in the light theme. */
+.co-run-head .k-tag { background: var(--k-solid); }
+.co-clamp { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
+.k .co-plainlink { padding: 0; border: 0; background: none; min-height: 0; cursor: pointer; }
+.co-id { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.co-plain > .co-clip { flex-wrap: wrap; padding: 6px 0; }
+.co-clip audio { height: 36px; max-width: 100%; margin-left: auto; }
+.co-log { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; font-size: 12.5px; }
+.co-log > li { display: flex; gap: 12px; padding: 6px 0; line-height: 1.45; }
+.co-log > li + li { border-top: 1px solid var(--k-line); }
+.co-log time { flex: none; color: var(--k-ink-3); font-variant-numeric: tabular-nums; }
+.co-log span { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+/* Who works on it, drawn: one round sign for each agent, in the colour of its state. */
+.co-diagram { min-width: 0; display: grid; gap: 14px; }
+.co-legend, .co-figures { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--k-ink-2); }
+.co-legend > li, .co-figures > span { display: inline-flex; align-items: center; gap: 6px; }
+.co-legend .k-i { font-size: 16px; color: var(--co-state); }
+.co-legend b { font-weight: 640; color: var(--k-ink); }
+.co-figures .k-i { font-size: 16px; color: var(--k-ink-3); }
+.co-parts { display: flex; width: 92px; height: 6px; border-radius: 99px; overflow: hidden; background: var(--k-well); }
+.co-diagram-body { display: flex; align-items: flex-start; gap: 16px; }
+.co-diagram[data-layout="sheet"] .co-diagram-body { flex-direction: column; align-items: stretch; }
+.co-diagram-room { flex: 1; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; padding-bottom: 4px; }
+.co-graph { position: relative; margin-inline: auto; }
+.co-graph > svg { position: absolute; inset: 0; overflow: visible; }
+.co-graph svg text { fill: var(--k-ink-2); font: 600 11px/1 ui-monospace, monospace; }
+.co-graph svg text[data-final] { font-family: inherit; }
+.co-graph .co-node { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 0; border: 0; background: none; cursor: pointer; }
+.co-graph .co-node:focus-visible { outline: none; }
+.co-node-face { position: relative; flex: none; display: grid; place-items: center; border-radius: 50%; border: 1.6px solid var(--co-state); background: var(--k-solid); color: var(--k-ink); }
+.co-node[data-state="working"] .co-node-face { background: color-mix(in srgb, var(--co-state) 14%, var(--k-solid)); }
+.co-node[data-placeholder] .co-node-face { border-style: dashed; color: var(--k-ink-3); }
+.co-node:hover .co-node-face { background: var(--k-chosen); }
+.co-node:is([data-selected], :focus-visible) .co-node-face { outline: 2px solid var(--k-ring); outline-offset: 3px; }
+.co-node[data-current]:not([data-selected]) .co-node-face { outline: 1.5px dashed var(--k-ink-3); outline-offset: 4px; }
+.co-node-pulse { position: absolute; inset: -4px; border-radius: 50%; border: 1px solid var(--co-state); opacity: .55; }
+.co-node-state { position: absolute; right: -5px; bottom: -5px; display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: var(--k-solid); color: var(--co-state); }
+.co-node-state .material-symbols-rounded { font-size: 15px; }
+.co-node-name, .co-node-model { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; line-height: 12px; color: var(--k-ink-2); }
+.co-node[data-selected] .co-node-name { color: var(--k-ink); font-weight: 600; }
+.co-node-model { margin-top: -4px; font-size: 10.5px; color: var(--k-ink-3); }
+/* What one of them does right now. */
+.co-agent { flex: none; width: 336px; min-width: 0; display: grid; gap: 14px; padding: 14px 16px; border-radius: 16px; background: var(--k-well); }
+.co-agent[data-sheet] { width: auto; }
+.co-agent > * { min-width: 0; margin: 0; }
+.co-agent-head { display: flex; align-items: flex-start; gap: 12px; }
+.co-agent-head > .co-node-face { width: 34px; height: 34px; }
+.co-agent-head > .co-node-face .k-i { font-size: 18px; }
+.co-agent-head > div { flex: 1; min-width: 0; }
+.co-agent h3 { margin: 0; font-size: 14px; font-weight: 640; line-height: 1.35; overflow-wrap: anywhere; }
+.co-agent-head p { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 3px 0 0; font-size: 12.5px; color: var(--k-ink-2); }
+.co-agent-state { display: inline-flex; align-items: center; gap: 5px; }
+.co-agent-state .k-i { font-size: 16px; color: var(--co-state); }
+.co-agent dl { display: grid; gap: 12px; }
+.co-agent dt { font-size: 12px; color: var(--k-ink-3); }
+.co-agent dd { margin: 2px 0 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.co-agent dd small { display: block; margin-top: 3px; font-size: 12.5px; color: var(--k-ink-2); }
+.co-agent dd small.co-warn { color: var(--k-warn); }
+.co-agent dd ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.co-agent-now { display: flex; align-items: flex-start; gap: 8px; }
+.co-agent-now .k-i { flex: none; margin-top: 1px; font-size: 17px; color: var(--k-ink-3); }
+.co-agent-long { display: block; max-height: 120px; overflow-y: auto; white-space: pre-wrap; }
+.co-agent-figures { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--k-ink-3); }
+.co-agent-do { display: flex; flex-wrap: wrap; gap: 8px; }
+.co-good { color: var(--k-good); }
+/* The settings: folds under one another, a small number, a key with its button, a role with its three choices. */
+.co-folds { display: grid; gap: 10px; }
+.co-block > * + * { border-top: 1px solid var(--k-line); }
+.co-number { width: 104px; }
+.co-key { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 10px; }
+.co-key .k-field { flex: 1 1 240px; max-width: 460px; }
+.co-key > .k-btn { margin-top: 25px; }
+.co-author, .co-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px 14px; width: 100%; align-items: start; }
+.co-author .k-btns { grid-column: 1 / -1; }
+.co-grid2 .k-btns { align-self: end; }
+.co-roles { display: grid; gap: 18px; width: 100%; }
+.co-roles p { margin: 0; }
+/* What needs the whole width stands under its name, not beside it. */
+.k-row[data-stack]:has(> .k-row-side > :is(.co-roles, .co-author)) > .k-row-side { flex-basis: 100%; }
+.co-role-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; margin: 8px 0 5px; }
+.co-role-picks .k-select { width: 100%; }
+.co-rows > li + li { border-top: 1px solid var(--k-line); }
+.co-grow { flex: 1; min-width: 0; }
+.co-sub { margin: 6px 0 0; font-size: 13.5px; font-weight: 640; }
+.co-here { overflow-wrap: anywhere; }
+.co-pick { border: 1px solid var(--k-line); border-radius: 14px; max-height: min(44vh, 340px); overflow-y: auto; }
+.co-pick ul { list-style: none; margin: 0; padding: 6px; }
+.co-code .set-stack { display: grid; gap: 12px; }
+.co-code .set-stack p { margin: 0; }
+/* Settings gives the same card its own steps between the lines, and may or may not be loaded: the gap above is the only one here. */
+.k .co-code .set-stack.set-stack > * + * { margin-top: 0; }
+.co-code .set-code { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.co-code .set-code .k-mono { font-size: 24px; font-weight: 640; letter-spacing: .08em; user-select: all; }
+@container k-main (max-width: 560px) { .co-key > .k-btn { margin-top: 0; } }
+.co-step-of { display: grid; gap: 8px; }
+.co-step-of > * { margin: 0; }
+.co-step-of .k-title { margin-top: 8px; }
+.co-lost { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.k-dialog .co-fold { padding: 0; }
+/* Under a finger: a line's name needs no height of its own (the whole line opens it), and a link within words takes the space around it. */
+@media (pointer: coarse) {
+  .k.k .co-says .co-open { min-height: 0; }
+  .k.k .co-plain .k-link, .k.k .co-tags .k-link, .k.k .co-plainlink { position: relative; min-height: 0; }
+  .k.k .co-plain .k-link::after, .k.k .co-tags .k-link::after, .k.k .co-plainlink::after { content: ""; position: absolute; inset: -12px -4px; }
+  .k.k .co-plain > li { min-height: 46px; }
+  .k.k .co-plain > li > .k-link { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+}

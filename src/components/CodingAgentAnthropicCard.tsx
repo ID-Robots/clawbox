@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
-import StatusMessage from "./StatusMessage";
-import { BTN_SECONDARY, CARD, FIELD } from "./coding-agent-ui";
+import Ask from "./coding/Ask";
+import { Button, Fold, Note, Pad, SecretField, Status } from "./kit";
 
 /**
  * Settings → Coding Agent: the owner's OWN Anthropic account, beside the
- * GitHub card and built the same way — its own route, its own read, its own
+ * account's own row and built the same way as GitHub's — its own route, its own read, its own
  * refusal slot, so a failure here never takes the settings above it down.
  *
  * TWO WAYS IN AND ONLY ONE OF THEM IS OURS. A `claude` login the owner made
@@ -34,13 +34,13 @@ export interface AnthropicState {
   verified?: boolean;
 }
 
-/** How long the two-tap Remove stays armed — the panel's own CONFIRM_MS. */
-const CONFIRM_MS = 5_000;
-
-export default function CodingAgentAnthropicCard({ onChanged }: {
+export default function CodingAgentAnthropicCard({ onChanged, open, onToggle }: {
   /** Fired after a save or a removal, so the panel re-reads readiness: this
    *  card is what decides whether an `anthropic` run may start at all. */
   onChanged?: () => void;
+  /** Opened from outside, by the button beside the account's name. */
+  open?: boolean;
+  onToggle?: (open: boolean) => void;
 }) {
   const { t } = useT();
   const [state, setState] = useState<AnthropicState | null>(null);
@@ -53,25 +53,9 @@ export default function CodingAgentAnthropicCard({ onChanged }: {
   const [busy, setBusy] = useState<"save" | "remove" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [confirmRemove, setConfirmRemove] = useState(false);
-  const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [asking, setAsking] = useState(false);
   const onChangedRef = useRef(onChanged);
   useEffect(() => { onChangedRef.current = onChanged; }, [onChanged]);
-
-  const disarm = useCallback(() => {
-    if (confirmTimer.current) clearTimeout(confirmTimer.current);
-    confirmTimer.current = null;
-    setConfirmRemove(false);
-  }, []);
-  const arm = () => {
-    if (confirmTimer.current) clearTimeout(confirmTimer.current);
-    confirmTimer.current = setTimeout(() => {
-      confirmTimer.current = null;
-      setConfirmRemove(false);
-    }, CONFIRM_MS);
-    setConfirmRemove(true);
-  };
-  useEffect(() => () => { if (confirmTimer.current) clearTimeout(confirmTimer.current); }, []);
 
   /**
    * How many credential writes have STARTED. A read carries the count it was
@@ -102,6 +86,8 @@ export default function CodingAgentAnthropicCard({ onChanged }: {
     }
   }, []);
 
+  // The card has no other moment to ask, and each answer is one render.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
 
   /** The route's own sentence when it sent one — it names the actual refusal. */
@@ -162,93 +148,35 @@ export default function CodingAgentAnthropicCard({ onChanged }: {
     }
   };
 
+  // Nothing is known until a read has answered: "not connected" would be a claim this card is in no position to make.
+  const [tone, says] = !read ? ["busy", "codingAgent.anthropicUnknown"] as const
+    : state?.source === "key" ? ["good", "codingAgent.anthropicViaKey"] as const
+      : state?.source === "login" ? ["good", "codingAgent.anthropicViaLogin"] as const
+        : [undefined, "codingAgent.anthropicOff"] as const;
   return (
-    <div className={CARD} data-testid="coding-agent-anthropic-card">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="material-symbols-rounded text-[var(--text-muted)]" style={{ fontSize: 16 }} aria-hidden="true">key</span>
-          <span className="text-xs text-[var(--text-secondary)]">{t("codingAgent.anthropicTitle")}</span>
-          {!read ? (
-            // Nothing is known yet — the first read is in flight, or it
-            // failed. Either way "not connected" would be a claim about the
-            // owner's account that this card is in no position to make.
-            <span className="text-[11px] text-[var(--text-muted)]" data-testid="coding-agent-anthropic-state">
-              {t("codingAgent.anthropicUnknown")}
-            </span>
-          ) : state?.source === "key" ? (
-            <span className="text-[11px] text-emerald-400" data-testid="coding-agent-anthropic-state">
-              {t("codingAgent.anthropicViaKey")}
-            </span>
-          ) : state?.source === "login" ? (
-            <span className="text-[11px] text-emerald-400" data-testid="coding-agent-anthropic-state">
-              {t("codingAgent.anthropicViaLogin")}
-            </span>
-          ) : (
-            <span className="text-[11px] text-[var(--text-muted)]" data-testid="coding-agent-anthropic-state">
-              {t("codingAgent.anthropicOff")}
-            </span>
-          )}
+    <Fold
+      plain open={open} onToggle={onToggle} icon="key" title={t("codingAgent.anthropicTitle")} testId="coding-agent-anthropic-card" buttonTestId="coding-agent-anthropic-open"
+      about={<span data-testid="coding-agent-anthropic-state">{tone ? <Status tone={tone}>{t(says)}</Status> : t(says)}</span>}
+    >
+      <Pad>
+        <div className="co-fold">
+          <p className="k-small">{t("codingAgent.anthropicHint")}</p>
+          <form className="co-key" onSubmit={(e) => { e.preventDefault(); if (busy === null) void save(); }}>
+            <SecretField
+              label={t("codingAgent.anthropicKeyLabel")} show={t("set.show")} hide={t("set.hide")} placeholder={t("codingAgent.anthropicKeyPlaceholder")}
+              value={draft} onChange={(e) => setDraft(e.target.value)} disabled={busy !== null} error={error} testId="coding-agent-anthropic-key"
+            />
+            <Button type="submit" busy={busy === "save"} disabled={busy !== null || draft.trim() === ""} testId="coding-agent-anthropic-save">{busy === "save" ? t("codingAgent.anthropicSaving") : t("codingAgent.anthropicSave")}</Button>
+          </form>
+          {/* The login the owner made themselves, when there is no key: said, so they know where the access comes from, and that removing a
+              key here would not have ended it. */}
+          {read && state?.hasLogin && !state.hasKey && <p className="k-small" data-testid="coding-agent-anthropic-login-note">{t("codingAgent.anthropicLoginNote")}</p>}
+          {note && <Note testId="coding-agent-anthropic-note">{note}</Note>}
+          {/* Only for the key — a login this card did not make is not this card's to end. */}
+          {read && state?.hasKey && <Button small kind="quiet" busy={busy === "remove"} disabled={busy !== null} onClick={() => setAsking(true)} testId="coding-agent-anthropic-remove">{t("codingAgent.anthropicRemove")}</Button>}
         </div>
-        {/* Only for the key — a login this card did not make is not this
-            card's to end. */}
-        {read && state?.hasKey && (
-          <button
-            type="button"
-            onClick={() => { if (confirmRemove) { disarm(); void remove(); } else arm(); }}
-            onBlur={disarm}
-            disabled={busy !== null}
-            data-testid="coding-agent-anthropic-remove"
-            className={`text-[11px] px-2.5 py-1 rounded-lg border transition-colors disabled:opacity-50 shrink-0 ${
-              confirmRemove
-                ? "border-red-400/40 text-red-300 hover:bg-red-400/10"
-                : "border-white/10 text-[var(--text-muted)] hover:bg-white/5"
-            }`}
-          >
-            {confirmRemove ? t("codingAgent.anthropicRemoveConfirm") : t("codingAgent.anthropicRemove")}
-          </button>
-        )}
-      </div>
-
-      <p className="mt-2 text-[11px] text-[var(--text-muted)] leading-relaxed">
-        {t("codingAgent.anthropicHint")}
-      </p>
-
-      <div className="flex items-center gap-2 mt-2.5">
-        <input
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          aria-label={t("codingAgent.anthropicKeyLabel")}
-          placeholder={t("codingAgent.anthropicKeyPlaceholder")}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") void save(); }}
-          disabled={busy !== null}
-          data-testid="coding-agent-anthropic-key"
-          className={`flex-1 min-w-0 text-base sm:text-xs ${FIELD}`}
-        />
-        <button
-          type="button"
-          onClick={() => void save()}
-          disabled={busy !== null || draft.trim() === ""}
-          data-testid="coding-agent-anthropic-save"
-          className={BTN_SECONDARY}
-        >
-          {busy === "save" ? t("codingAgent.anthropicSaving") : t("codingAgent.anthropicSave")}
-        </button>
-      </div>
-
-      {/* The login the owner made themselves, when there is no key: said so
-          they know where the access is coming from, and that removing a key
-          here would not have ended it. */}
-      {read && state?.hasLogin && !state.hasKey && (
-        <p className="mt-2 text-[11px] text-[var(--text-muted)]" data-testid="coding-agent-anthropic-login-note">
-          {t("codingAgent.anthropicLoginNote")}
-        </p>
-      )}
-
-      {note && <StatusMessage type="info" message={note} />}
-      {error && <StatusMessage type="error" message={error} />}
-    </div>
+      </Pad>
+      <Ask open={asking} title={t("codingAgent.app.removeKeyAsk", { name: "Anthropic" })} yes={t("codingAgent.anthropicRemove")} onNo={() => setAsking(false)} onYes={() => { setAsking(false); void remove(); }} testId="coding-agent-anthropic-remove">{t("codingAgent.app.removeKeyAbout")}</Ask>
+    </Fold>
   );
 }

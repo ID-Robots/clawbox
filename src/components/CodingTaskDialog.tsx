@@ -6,7 +6,8 @@ import { renderText } from "@/lib/chat-markdown";
 import { copyToClipboard } from "@/lib/clipboard";
 import { formatBytes } from "@/lib/format-bytes";
 import PopoutWindow from "./PopoutWindow";
-import { BTN_PRIMARY, BTN_SECONDARY, SECTION_LABEL } from "./coding-agent-ui";
+import { Button, Note, Section } from "./kit";
+import "./coding/coding.css";
 
 /**
  * The files a run was GIVEN, and where they live — as the run record carries
@@ -96,73 +97,31 @@ export default function CodingTaskDialog({ title, task, runId, inputs = null, on
         {/* A window, not a modal (2026-11-01): it moves, resizes, snaps and
             maximizes like every other one, and the desktop behind stays live.
             The window is the (non-modal) dialog, named by the run's title. */}
-        <div
-          data-testid="coding-agent-task-dialog"
-          className="h-full flex flex-col bg-[var(--surface-1,#16171b)]"
-        >
-          <div className="flex items-start gap-3 px-5 pt-4 pb-3 border-b border-white/[0.06]">
-            <div className="min-w-0 flex-1">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">{t("codingAgent.taskDialogTitle")}</p>
-              <h2 id={titleId} className="mt-0.5 text-sm font-semibold text-[var(--text-primary)] break-words">{title}</h2>
-              <p className="mt-0.5 text-[11px] font-mono text-[var(--text-muted)]">{runId}</p>
-            </div>
-          </div>
-          <div
-            className="flex-1 min-h-0 overflow-y-auto px-5 py-4 text-[13px] text-[var(--text-secondary)] leading-relaxed break-words [&_img]:max-w-full [&_h1]:text-sm [&_h1]:font-semibold [&_h1]:text-[var(--text-primary)] [&_h1]:mt-3 [&_h2]:text-[13px] [&_h2]:font-semibold [&_h2]:text-[var(--text-primary)] [&_h2]:mt-3 [&_h3]:font-semibold [&_h3]:text-[var(--text-primary)] [&_h3]:mt-2 [&_p]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:my-1.5 [&_li]:my-0.5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-black/30 [&_pre]:p-2 [&_pre]:my-2 [&_code]:font-mono [&_code]:text-[12px] [&_a]:underline [&_a]:decoration-white/30"
-            data-testid="coding-agent-task-dialog-body"
-          >
-            {renderText(task, t("chat.table"))}
+        <div className="k co-task" data-testid="coding-agent-task-dialog">
+          <div className="co-task-body" data-testid="coding-agent-task-dialog-body">
+            <h2 id={titleId} className="k-title">{title}</h2>
+            <div className="co-text">{renderText(task, t("chat.table"))}</div>
             {hasRunInputs(inputs) && (
-              <div className="mt-4 pt-3 border-t border-white/[0.06]" data-testid="coding-agent-inputs">
-                <p className={SECTION_LABEL}>
-                  {t("codingAgent.inputsTitle")}
-                  {inputFiles.length > 0 && (
-                    <span className="normal-case tracking-normal font-normal text-[var(--text-muted)]">({inputFiles.length})</span>
-                  )}
-                </p>
-                {inputFiles.length > 0 ? (
-                  <ul className="mt-1.5 space-y-1" data-testid="coding-agent-inputs-files">
-                    {inputFiles.map((f) => (
-                      <li key={f.name} className="flex items-baseline gap-2">
-                        <span className="text-[11px] font-mono text-[var(--text-secondary)] break-all">{f.name}</span>
-                        <span className="text-[11px] text-[var(--text-muted)]">{formatBytes(f.bytes, locale)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="mt-1.5 text-[11px] text-[var(--text-muted)]" data-testid="coding-agent-inputs-empty">
-                    {t("codingAgent.inputsEmpty")}
-                  </p>
-                )}
+              <Section title={<>{t("codingAgent.inputsTitle")}{inputFiles.length > 0 && ` (${inputFiles.length})`}</>} testId="coding-agent-inputs">
+                {inputFiles.length > 0
+                  ? <ul className="co-names co-in" data-testid="coding-agent-inputs-files">{inputFiles.map((f) => <li key={f.name}><span className="k-mono">{f.name}</span> <span className="k-small">{formatBytes(f.bytes, locale)}</span></li>)}</ul>
+                  : <p className="co-in k-small" data-testid="coding-agent-inputs-empty">{t("codingAgent.inputsEmpty")}</p>}
                 {refused.length > 0 && (
-                  <div className="mt-2" data-testid="coding-agent-inputs-refused">
-                    <p className="text-[11px] font-medium text-amber-400">{t("codingAgent.inputsRefusedTitle")}</p>
-                    <ul className="mt-1 space-y-1">
-                      {refused.map((r, i) => (
-                        <li key={`${r.name}-${i}`} className="text-[11px] text-[var(--text-muted)] break-all">
-                          <span className="font-mono text-[var(--text-secondary)]">{r.name}</span>
-                          {/* A code this build does not know says nothing rather
-                              than printing the code itself: the owner reads
-                              sentences, and a bare `outside_roots` is not one. */}
-                          {REFUSAL_KEYS[r.code] && <span> — {t(REFUSAL_KEYS[r.code])}</span>}
-                        </li>
-                      ))}
-                    </ul>
+                  <div className="co-in" data-testid="coding-agent-inputs-refused">
+                    <Note tone="warn" live={false} title={t("codingAgent.inputsRefusedTitle")}>
+                      {/* A code this build does not know says nothing rather than printing the code itself. */}
+                      <ul className="co-names">{refused.map((r, i) => <li key={`${r.name}-${i}`}><span className="k-mono">{r.name}</span>{REFUSAL_KEYS[r.code] && <span> — {t(REFUSAL_KEYS[r.code])}</span>}</li>)}</ul>
+                    </Note>
                   </div>
                 )}
-                <p className="mt-2 text-[11px] text-[var(--text-muted)] opacity-70 leading-relaxed break-all">
-                  {t("codingAgent.inputsHint", { folder: inputs.dir, shared: inputs.shared })}
-                </p>
-              </div>
+                <p className="co-in k-small">{t("codingAgent.inputsHint", { folder: inputs.dir, shared: inputs.shared })}</p>
+              </Section>
             )}
+            <p className="k-small k-mono">{runId}</p>
           </div>
-          <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-white/[0.06]">
-            <button type="button" onClick={() => void copy()} data-testid="coding-agent-task-dialog-copy" className={BTN_SECONDARY}>
-              {copied ? t("codingAgent.copied") : t("codingAgent.taskDialogCopy")}
-            </button>
-            <button type="button" onClick={onClose} data-testid="coding-agent-task-dialog-close" className={BTN_PRIMARY}>
-              {t("codingAgent.taskDialogClose")}
-            </button>
+          <div className="co-task-foot">
+            <Button icon={copied ? "check" : "content_copy"} onClick={() => void copy()} testId="coding-agent-task-dialog-copy">{copied ? t("codingAgent.copied") : t("codingAgent.taskDialogCopy")}</Button>
+            <Button kind="main" onClick={onClose} testId="coding-agent-task-dialog-close">{t("codingAgent.taskDialogClose")}</Button>
           </div>
         </div>
     </PopoutWindow>
