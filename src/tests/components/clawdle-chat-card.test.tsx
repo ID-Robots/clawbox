@@ -363,7 +363,7 @@ describe("Clawdle's hand-offs", () => {
     try {
       render(<ClawdleApp meta={{ canvasId: "flow" }} />);
       fireEvent.click(screen.getByTestId("clawdle-ask-chat"));
-      expect(await screen.findByText("The canvas could not be sent to the chat.")).toHaveAttribute("role", "alert");
+      expect(await screen.findByText("The drawing could not be sent to the chat. Try again.")).toHaveAttribute("role", "alert");
       expect(heard.attached).toEqual([]);
       expect(fetchMock.mock.calls.some(([url]) => url === "/setup-api/chat/attachments")).toBe(false);
     } finally {
