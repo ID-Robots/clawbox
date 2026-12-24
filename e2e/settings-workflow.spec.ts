@@ -69,7 +69,8 @@ test("settings covers home, AI and its box tab, chat apps, voice, internet, look
   await expect(localAi.getByTestId("local-ai-group-llm")).toContainText("Thinks and answers");
   const gemmaRow = localAi.getByTestId("local-model-llamacpp");
   await expect(gemmaRow).toContainText("Gemma 4");
-  await expect(gemmaRow.getByText("On", { exact: true })).toBeVisible();
+  // On is said by its switch alone.
+  await expect(gemmaRow.getByRole("switch")).toHaveAttribute("aria-checked", "true");
   // ClawBox AI answers first, so the on-device model is the fallback.
   await expect(gemmaRow.getByTestId("local-model-role-llamacpp")).toHaveText(/Stands in/);
   // Local-only mode is offered once the box has a local model to route to.

@@ -528,10 +528,12 @@ export default function AiProviderList({ showAnthropicAccounts = false, onAnthro
     );
   };
 
+  const unread = !!error && shown.length === 0 && !connectingRow;
   return (
     <InKit value={true}>
       <Section bare testId="ai-provider-list" title={t("settings.providers.title")} about={t("settings.providers.hint")}>
-        {error && <Note tone="warn" testId="ai-provider-read-failed">{t("settings.providers.readError")}</Note>}
+        {/* Never read, there is no last known state to show, and "nothing is connected" would be a guess. */}
+        {error && <Note tone="warn" testId="ai-provider-read-failed">{t(unread ? "set.noAnswer" : "settings.providers.readError")}</Note>}
         {(defaultError || toggleError || strandedSignOutError) && (
           <Note tone="bad">
             {/* Each said: a refusal whose row has gone has nowhere else to be. */}
@@ -555,7 +557,7 @@ export default function AiProviderList({ showAnthropicAccounts = false, onAnthro
 
         {loading || awaitingProbe ? (
           <div data-testid="ai-provider-list-loading"><Loading label={t("settings.checking")} /></div>
-        ) : (
+        ) : unread ? null : (
           <ul className="k-plate">
             {shown.map(({ row, index, held: isHeld }) => {
               // Where this row is in a sign-out: running (`pending`), gone from the box's list and folding away

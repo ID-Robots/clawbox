@@ -242,6 +242,13 @@ describe("AiProviderList", () => {
     expect(await screen.findByText(translations.fr["settings.providers.empty"])).toBeInTheDocument();
   });
 
+  it("does not call a box that never answered one with nothing connected", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 503 })));
+    renderList();
+    expect(await screen.findByTestId("ai-provider-read-failed", undefined, { timeout: 4_000 })).toHaveTextContent(translations.en["set.noAnswer"]);
+    expect(screen.queryByText(translations.en["settings.providers.empty"])).not.toBeInTheDocument();
+  });
+
   // TASK-663. "Nothing is connected yet" and "we have not been able to ask
   // yet" are different sentences, and this list could only say the first one:
   // an unprobed row cannot pass the connected/needs-sign-in filter, so a box
