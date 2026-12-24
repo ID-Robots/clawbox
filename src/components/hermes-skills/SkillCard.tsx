@@ -42,7 +42,7 @@ export function SkillCard({ skill, onOpen, action }: { skill: AnySkill; onOpen: 
         {(mine?.enabled === false || flagged || (mine?.incompatible && mine.platforms)) && (
           <div className="st-flags">
             {/* TASK-452: `enabled` is computed from Hermes' own `skills.disabled`, and this is where it is shown. */}
-            {mine?.enabled === false && <span title={COPY.skillDisabledHelp}><Status tone="warn">{COPY.skillDisabled}</Status></span>}
+            {mine?.enabled === false && <span title={COPY.skillDisabledHelp}><Status>{COPY.skillDisabled}</Status></span>}
             {flagged && <Status tone="warn">{COPY.scanFlagged(mine?.scanFindingCount || 0)}</Status>}
             {mine?.incompatible && mine.platforms && <Status tone="warn">{COPY.platformOnly(mine.platforms.map(platformName))}</Status>}
           </div>

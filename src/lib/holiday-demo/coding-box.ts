@@ -176,7 +176,7 @@ export function codingBox(ask: AppAsk): AppBox {
     if (what === "pause") hold(run, { status: "paused", pauseReason: { kind: "owner" }, resumable: true, subagentsActive: 0, activeSubagents: [], ...wrote(seen(run), "Pause requested", "Paused — resume to continue") });
     else if (what === "resume") begin(id, "Resumed by the owner");
     else if (what === "start") begin(id, run.status === "queued" ? "Started from the queue" : "Started from a draft");
-    else if (what === "stop") hold(run, run.status === "queued" ? { status: "stopped", queued: null, completedAt: Date.now(), ...wrote(run, "Canceled by the owner before it started") } : { status: "stopped", completedAt: Date.now(), resumable: true, subagentsActive: 0, activeSubagents: [], summary: say("Stopped by you. What it had written is still there.", "Спряна от теб. Написаното дотук е там."), ...wrote(seen(run), "Stop requested", "Finished: stopped") });
+    else if (what === "stop") hold(run, run.status === "queued" ? { status: "stopped", queued: null, completedAt: Date.now(), ...wrote(run, "Canceled by the owner before it started") } : { status: "stopped", completedAt: Date.now(), resumable: true, subagentsActive: 0, activeSubagents: [], summary: say("Stopped by you. What it had written is still there.", "Спряна от вас. Написаното дотук е там."), ...wrote(seen(run), "Stop requested", "Finished: stopped") });
     else if (what === "kill") patch(id, { leftover: false, ...wrote(run, "The owner ended what the run had left running") });
     else if (what === "worktree" && run.worktree) patch(id, { worktree: { ...run.worktree, removed: true } });
     else return null;

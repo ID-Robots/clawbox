@@ -1,6 +1,7 @@
 "use client";
 
 import { shownPercent } from "@/components/BackgroundTaskProgress";
+import { codingModelName } from "@/lib/coding-model-names";
 import { useT } from "@/lib/i18n";
 import { boxAge, formatBoxTime } from "@/lib/box-clock";
 import { stopRequestFor, type ActivityKind, type ActivityRow, type ActivitySource } from "@/lib/live-activity";
@@ -31,6 +32,10 @@ const KIND_ICON: Record<ActivityKind, string> = {
 const SOURCES: readonly ActivitySource[] = ["gateway", "hermes", "coding", "teams", "tasks", "automations"];
 const HOW: Record<Exclude<Ended["how"], null>, Tone> = { done: "good", failed: "bad", interrupted: "bad", cancelled: "warn", stopped: "warn" };
 
+/** Who does it, by a name a person knows: a model's id becomes its name, and "main" is only the box's word for its own assistant. */
+const NAMED: Record<string, string> = { clawbox: "ClawBox", hermes: "Hermes", openclaw: "OpenClaw", anthropic: "Anthropic", openai: "OpenAI" };
+const doneBy = (agent: string | null) => agent === null || agent === "main" ? null : NAMED[agent] ?? codingModelName(agent);
+
 export default function LiveActivityApp() {
   const { t, locale } = useT();
   const { load, now, pending, failed, stop, refresh, taskOf, ended } = useActivity();
@@ -60,6 +65,7 @@ export default function LiveActivityApp() {
     const busy = pending.has(row.id);
     const when = row.state === "queued" ? null : started(row.startedAt);
     const task = taskOf(row);
+    const by = doneBy(row.agent);
     const percent = task && row.state === "running" ? shownPercent(task) : null;
     return (
       <li key={row.id}>
@@ -70,8 +76,8 @@ export default function LiveActivityApp() {
               {row.step && <span className="la-step" data-testid="live-activity-step">{row.step}</span>}
               <span>
                 {row.title && <>{L(`kind.${row.kind}`)}</>}
-                {row.agent && <>{row.title && " · "}<span>{row.agent}</span></>}
-                {when && <>{(row.title || row.agent) && " · "}<span>{when}</span></>}
+                {by && <>{row.title && " · "}<span>{by}</span></>}
+                {when && <>{(row.title || by) && " · "}<span>{when}</span></>}
               </span>
               {failed.has(row.id) && <span role="alert"><Status tone="bad">{L("stopFailed")}</Status></span>}
             </span>
@@ -91,7 +97,7 @@ export default function LiveActivityApp() {
     const at = new Date(one.at).toLocaleString(locale, day ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     return (
       <li key={one.id}>
-        <Row icon={KIND_ICON[one.kind]} label={nameOf(one)} help={[one.title && L(`kind.${one.kind}`), one.agent, at].filter(Boolean).join(" · ")} testId="live-activity-ended">
+        <Row icon={KIND_ICON[one.kind]} label={nameOf(one)} help={[one.title && L(`kind.${one.kind}`), doneBy(one.agent), at].filter(Boolean).join(" · ")} testId="live-activity-ended">
           {one.how && <Status tone={HOW[one.how]}>{L(`ended.${one.how}`)}</Status>}
         </Row>
       </li>

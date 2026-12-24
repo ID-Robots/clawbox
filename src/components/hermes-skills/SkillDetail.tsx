@@ -188,7 +188,7 @@ export function SkillDetail({ skill, detail, phase, error, ambiguous, action, in
 
       {/* Anything that changes whether the owner should install it. */}
       {incompatible && platforms?.length ? <Note tone="warn" live={false}>{COPY.platformWarning(platforms)}</Note> : null}
-      {'enabled' in skill && skill.enabled === false && <Note tone="warn" live={false} title={COPY.skillDisabled}>{COPY.skillDisabledHelp}</Note>}
+      {'enabled' in skill && skill.enabled === false && <Note live={false} title={COPY.skillDisabled}>{COPY.skillDisabledHelp}</Note>}
       {trust === 'community' && !('origin' in skill) && <Note tone="warn" live={false}>{COPY.trustHelp('community')}</Note>}
       {error && <Note>{error}</Note>}
 

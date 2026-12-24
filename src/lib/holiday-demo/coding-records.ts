@@ -125,12 +125,12 @@ export function codingRecords({ state, locale }: Pick<AppAsk, "state" | "locale"
     }),
     newRun({
       id: "run-iconset1", ...own.plant, task: say("Draw a small picture for every plant", "Малка рисунка за всяко растение"), status: "stopped", startedAt: now - 3 * DAY, completedAt: now - 3 * DAY + 6 * MIN, numTurns: 12, tokensUsed: 58_000, resumable: true,
-      summary: say("Stopped by you after the first four of eleven plants.", "Спряна от теб след първите четири от единайсет растения."), filesTouched: ["pictures/basil.svg", "pictures/fig.svg", "pictures/mint.svg", "pictures/tomato.svg"],
+      summary: say("Stopped by you after the first four of eleven plants.", "Спряна от вас след първите четири от единайсет растения."), filesTouched: ["pictures/basil.svg", "pictures/fig.svg", "pictures/mint.svg", "pictures/tomato.svg"],
       todos: steps([say("List the plants", "Изброява растенията"), say("Draw them", "Рисува ги"), say("Put them in the list", "Слага ги в списъка")], 1), progress: ["Started with claude-sonnet-5-6", "Read plants.json", "Write pictures/basil.svg", "Write pictures/fig.svg", "Stop requested", "Finished: stopped"], progressAt: spread(now - 3 * DAY, now - 3 * DAY + 6 * MIN, 6),
     }),
     newRun({
       id: "run-barcode1", ...own.pantry, task: say("Read the barcode with the phone's camera", "Чете баркода с камерата на телефона"), status: "failed", startedAt: now - 4 * DAY, completedAt: now - 4 * DAY + 21 * MIN, numTurns: 60, tokensUsed: 402_000, resumable: true,
-      error: say("The camera needs a secure address, and this page is opened without one. The rest is written; try again when the box has a name of its own.", "Камерата иска защитен адрес, а тази страница се отваря без него. Останалото е написано; опитай пак, когато кутията има свое име."),
+      error: say("The camera needs a secure address, and this page is opened without one. The rest is written; try again when the box has a name of its own.", "Камерата иска защитен адрес, а тази страница се отваря без него. Останалото е написано; опитайте пак, когато кутията има свое име."),
       filesTouched: ["scan.js", "index.html"], permissionDenials: 1, deniedActions: ["Bash npm install zebra-scan"], denials: [{ text: "Bash npm install zebra-scan", rule: "Bash(npm install *)", refusal: null }],
       progress: ["Started with claude-sonnet-5-6", "Read index.html", "Write scan.js", "Bash npm install zebra-scan", "Finished: failed"], progressAt: spread(now - 4 * DAY, now - 4 * DAY + 21 * MIN, 5),
     }),
