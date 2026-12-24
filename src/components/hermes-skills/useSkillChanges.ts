@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SkillDangerWarning } from '@/lib/hermes-skill-capabilities';
 import { type HermesSkill, type InstalledHermesSkill, isRemovableOrigin } from '@/lib/hermes-skills';
 import { announceSkillChange } from '@/lib/skill-change-message';
+import { saidBy } from '@/lib/failure-words';
 import { type SkillsCopy, useCopy } from './copy';
 import type { useInstalledSkills } from './useInstalledSkills';
 import type { DetailController } from './useSkillDetail';
@@ -362,7 +363,7 @@ export function useSkillChanges(installed: ReturnType<typeof useInstalledSkills>
         const outcome = outcomeOf(err);
         setProgressAutoClear(
           key,
-          { status: outcome === 'unknown' ? 'unknown' : 'error', message: err instanceof Error ? err.message : COPY.installFailed },
+          { status: outcome === 'unknown' ? 'unknown' : 'error', message: saidBy(err, COPY.installFailed) },
           SAID_FOR_MS,
         );
         setLive(outcome === 'unknown' ? COPY.liveInstallUnknown(skill.name) : COPY.liveInstallFailed(skill.name));
@@ -424,7 +425,7 @@ export function useSkillChanges(installed: ReturnType<typeof useInstalledSkills>
         const outcome = outcomeOf(err);
         setProgressAutoClear(
           key,
-          { status: outcome === 'unknown' ? 'unknown' : 'error', message: err instanceof Error ? err.message : COPY.uninstallFailed },
+          { status: outcome === 'unknown' ? 'unknown' : 'error', message: saidBy(err, COPY.uninstallFailed) },
           SAID_FOR_MS,
         );
         setLive(outcome === 'unknown' ? COPY.liveRemoveUnknown(name) : COPY.liveRemoveFailed(name));

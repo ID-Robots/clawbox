@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { jsonOrError } from "../clawkeep-ui";
-import { sameSchedule, type ClawKeepSchedule, type ScheduleSaveResponse } from "./model";
+import { failureText, sameSchedule, type ClawKeepSchedule, type ScheduleSaveResponse } from "./model";
 
 /** When backups run and how many stay. The draft lives with the app, so going to another page does not lose it. */
 export function useSchedule(schedule: ClawKeepSchedule, onSaved: (next: ScheduleSaveResponse) => void, onError: (message: string | null) => void) {
@@ -30,7 +30,7 @@ export function useSchedule(schedule: ClawKeepSchedule, onSaved: (next: Schedule
     } catch (e) {
       // The switch goes back to what the box is really doing.
       setDraft((current) => ({ ...current, enabled: schedule.enabled }));
-      onError(t("clawkeep.schedule.saveFailed", { error: (e as Error).message }));
+      onError(t("clawkeep.schedule.saveFailed", { error: failureText(e, t) }));
     } finally {
       setSaving(false);
     }

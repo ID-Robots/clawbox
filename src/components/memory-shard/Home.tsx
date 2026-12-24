@@ -47,7 +47,7 @@ export default function Home({ initial, shard, turn, onSettings }: {
       <>
         {top}
         {index.silent
-          ? <State icon="cloud_off" alert title={t("mem.silent")} action={<Button icon="refresh" onClick={() => void index.load()}>{t("mem.tryAgain")}</Button>} testId="memory-shard-silent">{t("mem.silentHelp")}</State>
+          ? <State icon="cloud_off" alert title={t("mem.silent")} action={<Button kind="main" icon="refresh" onClick={() => void index.load()}>{t("mem.tryAgain")}</Button>} testId="memory-shard-silent">{t("mem.silentHelp")}</State>
           : <Loading label={t("clawkeep.memory.loadingIndex")} rows={4} />}
       </>
     );

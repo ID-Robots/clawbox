@@ -100,7 +100,7 @@ describe("what a backup leaves out, and what it carried", () => {
     expect(screen.getByTestId("clawkeep-left-out")).toHaveTextContent("They stay where they are.");
 
     await openWhat();
-    await said("clawkeep-contents-left-out", "The last backup left out 8 such file(s), 20.0 GB in all.");
+    await said("clawkeep-contents-left-out", "Left out of the last backup: 8, 20.0 GB in all.");
   });
 
   it("warns about the snapshot-sized archives the last backup carried", async () => {
@@ -148,8 +148,8 @@ describe("the links a backup skipped", () => {
   it("says the backup finished, and lists the links it skipped", async () => {
     stubFetch(skipped);
     app();
-    await said("clawkeep-skipped-links-summary", "Backup finished · 3 symbolic link(s) skipped");
-    await said("clawkeep-skipped-links", "3 symbolic link(s) point outside the backed-up folders");
+    await said("clawkeep-skipped-links-summary", "Backup finished · shortcuts left out: 3");
+    await said("clawkeep-skipped-links", "Left out: 3. They lead outside the saved folders");
     const card = screen.getByTestId("clawkeep-skipped-links");
     // Informational, not an error: the box is fine and the backup finished.
     expect(card).toHaveAttribute("role", "status");
@@ -160,13 +160,13 @@ describe("the links a backup skipped", () => {
     expect(rows[0]).toHaveTextContent("/home/clawbox/Shared/Exports/catalogue");
     expect(rows[1]).toHaveTextContent("../../../../Shared/notes.txt");
     expect(card).toHaveTextContent("…and 1 more.");
-    expect(card).toHaveTextContent(/keep the file itself inside the backed-up folders/);
+    expect(card).toHaveTextContent(/keep the file itself in the saved folders/);
   });
 
   it("does not call a backup finished while it is still uploading", async () => {
     stubFetch({ ...skipped, lastHeartbeatStatus: "running" });
     app();
-    await said("clawkeep-skipped-links", "3 symbolic link(s)");
+    await said("clawkeep-skipped-links", "Left out: 3");
     expect(screen.queryByTestId("clawkeep-skipped-links-summary")).not.toBeInTheDocument();
   });
 

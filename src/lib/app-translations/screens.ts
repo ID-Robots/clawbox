@@ -3,7 +3,7 @@ import { words } from "./words";
 /** New sentences of the browser, Remote Desktop, Live Activity, Clawdle and System Update, and old keys said more plainly. */
 export const screensWords = words({
   // ── Live Activity ──
-  "desktop.liveActivity.tryAgain": ["Ask again", "Провери пак"],
+  "desktop.liveActivity.tryAgain": ["Try again", "Опитай пак"],
   "desktop.liveActivity.endedTitle": ["Finished lately", "Приключило наскоро"],
   "desktop.liveActivity.ended.done": ["Done", "Готово"],
   "desktop.liveActivity.ended.failed": ["Did not finish", "Не завърши"],

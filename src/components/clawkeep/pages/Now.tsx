@@ -72,7 +72,7 @@ export default function Now({ ck, status, pairing, go }: ClawKeepPageProps) {
             <Button kind="main" icon="backup" disabled={blocked} onClick={() => { void ck.onBackup(name); setName(""); }}>{protection.state === "protected" ? t("clawkeep.backupNow") : t("clawkeep.protectMyOpenclaw", { agent })}</Button>
             {!blocked && status.snapshotCount > 0 && <Button icon="history" onClick={() => go("copies")}>{t("clawkeep.restoreFromSnapshot")}</Button>}
           </>}>
-          <p data-testid={refusal ? "clawkeep-refusal" : undefined}>{refusal ? refusalText(refusal, t) : t(about, { agent, when: timeAgo(status.lastBackupAtMs, t, nowMs) })}</p>
+          <p data-testid={refusal ? "clawkeep-refusal" : undefined}>{refusal ? refusalText(refusal, t, locale) : t(about, { agent, when: timeAgo(status.lastBackupAtMs, t, nowMs) })}</p>
           {name.trim() && <p>{t("ck.name.set", { name: name.trim() })}</p>}
         </Hero>
       )}

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useT } from "@/lib/i18n";
 import { notifyCodingAgentChanged } from "@/lib/ui-events";
+import { saidBy } from "@/lib/failure-words";
 import { Button, Dialog, Note, Pad } from "./kit";
 
 /**
@@ -30,7 +31,7 @@ export default function CodingAgentResetCard({ onReset }: { onReset?: () => void
       notifyCodingAgentChanged();
       onReset?.();
     } catch (err) {
-      setError(err instanceof Error && !(err instanceof TypeError) ? err.message : t("codingAgent.resetFailed"));
+      setError(saidBy(err, t("codingAgent.resetFailed")));
     } finally {
       setBusy(false);
     }

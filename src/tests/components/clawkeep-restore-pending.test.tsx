@@ -100,7 +100,7 @@ describe("ClawKeep's restore result card", () => {
     // The command that would make it worse is not on screen, and neither is
     // the sentence that says the restart could not be done.
     expect(screen.queryByText(/sudo systemctl restart/)).toBeNull();
-    expect(screen.queryByText(/Could not auto-restart/)).toBeNull();
+    expect(screen.queryByText(/did not start again by themselves/)).toBeNull();
   });
 
   it("still prints the manual restart when the restart was actually refused", async () => {
@@ -117,7 +117,7 @@ describe("ClawKeep's restore result card", () => {
     await restore();
 
     await waitFor(
-      () => expect(screen.getByText(/Could not auto-restart/)).toBeTruthy(),
+      () => expect(screen.getByText(/did not start again by themselves/)).toBeTruthy(),
       { timeout: 5000 },
     );
     expect(screen.getByText(/sudo systemctl restart clawbox-gateway.service/)).toBeTruthy();
@@ -142,7 +142,7 @@ describe("ClawKeep's restore result card", () => {
       { timeout: 5000 },
     );
     expect(screen.queryByTestId("clawkeep-restart-pending")).toBeNull();
-    expect(screen.queryByText(/Could not auto-restart/)).toBeNull();
+    expect(screen.queryByText(/did not start again by themselves/)).toBeNull();
   });
 
   it("survives a server that predates restartPending", async () => {
@@ -186,7 +186,7 @@ describe("ClawKeep's restore result card", () => {
 
     const block = await screen.findByTestId("clawkeep-restore-skipped-links", {}, { timeout: 5000 });
     await waitFor(
-      () => expect(block).toHaveTextContent("This snapshot does not include 2 symbolic link(s)"),
+      () => expect(block).toHaveTextContent("Shortcuts that are not in this copy, because they led outside the saved folders or to nothing: 2."),
       { timeout: 5000 },
     );
     expect(block).toHaveTextContent("~/.openclaw/workspace/docs/catalogue");

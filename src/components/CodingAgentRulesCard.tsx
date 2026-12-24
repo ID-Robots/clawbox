@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { onCodingAgentChanged } from "@/lib/ui-events";
 import { ALLOW_RULE_REFUSAL_KEYS, isAllowRuleRefusal, MAX_ALLOW_RULES } from "@/lib/coding-permission-rules";
+import { saidBy } from "@/lib/failure-words";
 import { Button, Field, Note, Pad } from "./kit";
 
 /**
@@ -97,7 +98,7 @@ export default function CodingAgentRulesCard() {
       if (payload) setRules(rulesFrom(payload));
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : fallback);
+      setError(saidBy(err, fallback));
       return false;
     } finally {
       setBusy(false);

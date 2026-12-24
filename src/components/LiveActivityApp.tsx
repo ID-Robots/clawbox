@@ -114,7 +114,7 @@ export default function LiveActivityApp() {
       )}
       {load.state === "loading" ? <Loading label={L("loading")} />
         : load.state === "owner_only" ? <State icon="lock" title={L("ownerOnly")} />
-          : load.state === "failed" ? <State icon="cloud_off" title={L("readFailed")} action={<Button icon="refresh" onClick={() => void refresh()}>{L("tryAgain")}</Button>}>{L("readFailedHint")}</State>
+          : load.state === "failed" ? <State icon="cloud_off" title={L("readFailed")} action={<Button kind="main" icon="refresh" onClick={() => void refresh()}>{L("tryAgain")}</Button>}>{L("readFailedHint")}</State>
             : load.activity.rows.length === 0 ? <State icon="check_circle" title={L("empty")} testId="live-activity-empty">{L("emptyHint")}</State>
               : <Section bare testId="live-activity-now"><ul className="k-plate" aria-label={L("title")}>{load.activity.rows.map(running)}</ul></Section>}
       {load.state === "ready" && ended.length > 0 && <Section bare title={L("endedTitle")} testId="live-activity-finished"><ul className="k-plate">{ended.map(over)}</ul></Section>}

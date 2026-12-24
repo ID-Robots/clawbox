@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { Button, Check, Dialog, Note, SecretField } from "@/components/kit";
 import { useT } from "@/lib/i18n";
+import { failureText } from "./model";
 import type { ClawKeep } from "./use-clawkeep";
 
 const LEAST = 8;
@@ -58,7 +59,7 @@ function SetPassword({ onCancel, onSaved }: { onCancel: () => void; onSaved: () 
       }
       await onSaved();
     } catch (err) {
-      setError((err as Error).message);
+      setError(failureText(err, t));
     } finally {
       setSaving(false);
     }

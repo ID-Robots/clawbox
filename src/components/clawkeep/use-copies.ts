@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { jsonOrError } from "../clawkeep-ui";
-import type { CloudSnapshot } from "./model";
+import { useT } from "@/lib/i18n";
+import { failureText, type CloudSnapshot } from "./model";
 
 const post = (path: string, body: unknown) => fetch(`/setup-api/clawkeep/snapshots/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 /** The copies in the owner's space: read when their page opens, and again after every change. */
 export function useCopies(onError: (message: string | null) => void) {
+  const { t } = useT();
   const [copies, setCopies] = useState<CloudSnapshot[] | null>(null);
   // The list itself did not come: said in its place, with a way to ask again.
   const [failed, setFailed] = useState<string | null>(null);
@@ -34,12 +36,12 @@ export function useCopies(onError: (message: string | null) => void) {
       await load();
       return true;
     } catch (e) {
-      onError((e as Error).message);
+      onError(failureText(e, t));
       return false;
     } finally {
       if (alive.current) setBusyName(null);
     }
-  }, [load, onError]);
+  }, [load, onError, t]);
 
   return {
     copies, failed, busyName, load,

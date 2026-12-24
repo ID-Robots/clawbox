@@ -11,6 +11,7 @@ import PaidFeatureGate, { PAID_GATE_POLL_MS, paidGateFace } from "./PaidFeatureG
 import { isPaidPlan } from "@/lib/paid-plan-gate";
 import { browserErrorText, runBrowserAction } from "@/lib/browser-actions";
 import { useClawboxLogin } from "@/lib/use-clawbox-login";
+import { saidBy } from "@/lib/failure-words";
 import type { AgentStatus, GitHubState } from "./coding/settings-types";
 import { devicePollSeconds } from "./coding/use-settings";
 import "./coding/coding.css";
@@ -154,7 +155,7 @@ export default function CodingAgentSetupWizard({
         interval: devicePollSeconds(data.interval),
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.githubStartFailed"));
+      setError(saidBy(err, t("codingAgent.githubStartFailed")));
     } finally {
       setBusy(null);
     }
@@ -214,7 +215,7 @@ export default function CodingAgentSetupWizard({
       notifyCodingAgentChanged();
       setStep("browser");
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.wizardFinishFailed"));
+      setError(saidBy(err, t("codingAgent.wizardFinishFailed")));
     } finally {
       setBusy(null);
     }
@@ -246,7 +247,7 @@ export default function CodingAgentSetupWizard({
       notifyCodingAgentChanged();
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.wizardBrowserFailed"));
+      setError(saidBy(err, t("codingAgent.wizardBrowserFailed")));
       return false;
     }
   };
@@ -325,7 +326,7 @@ export default function CodingAgentSetupWizard({
       onDone();
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.wizardFinishFailed"));
+      setError(saidBy(err, t("codingAgent.wizardFinishFailed")));
       return false;
     } finally {
       setBusy(null);

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
+import { saidBy } from "@/lib/failure-words";
 import Ask from "./coding/Ask";
 import DeviceCodeCard from "./DeviceCodeCard";
 import { Button, Fold, InKit, Note, Pad, SecretField, Status } from "./kit";
@@ -124,7 +125,7 @@ export default function CodingAgentOpenAICard({ onChanged, open, onToggle }: {
       setNote(next.verified === false ? t("codingAgent.openaiSavedUnchecked") : null);
       onChangedRef.current?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.openaiSaveFailed"));
+      setError(saidBy(err, t("codingAgent.openaiSaveFailed")));
     } finally {
       setBusy(null);
     }
@@ -143,7 +144,7 @@ export default function CodingAgentOpenAICard({ onChanged, open, onToggle }: {
       setRead(true);
       onChangedRef.current?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : fallback);
+      setError(saidBy(err, fallback));
     } finally {
       setBusy(null);
     }
@@ -181,7 +182,7 @@ export default function CodingAgentOpenAICard({ onChanged, open, onToggle }: {
       if (!res.ok) throw new Error(await readError(res, t("codingAgent.openaiSignInFailed")));
       applyLogin(await res.json() as OpenAIState);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("codingAgent.openaiSignInFailed"));
+      setError(saidBy(err, t("codingAgent.openaiSignInFailed")));
     } finally {
       setBusy(null);
     }
