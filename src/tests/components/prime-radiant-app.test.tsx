@@ -524,6 +524,37 @@ describe("PrimeRadiantApp", () => {
     expect(screen.queryByTestId("prime-radiant-repaired")).toBeNull();
   });
 
+  it("keeps the word about the repair for the start page when it comes while another page is open", async () => {
+    status = { ...STATUS, plugin: { state: "needs-write", vault: "/tmp/vault", writes: [{ key: "plugins.entries.memory-wiki.config.render.createBacklinks", value: false }] } };
+    initRepair = { ran: true, cleaned: ["concepts/a.md"], removed: [], commit: "abc1234" };
+    let answer = () => {};
+    const held = new Promise<void>((done) => { answer = done; });
+    const answers = vi.mocked(fetch).getMockImplementation()!;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/init")) await held;
+      return answers(input, init);
+    }));
+    await mount();
+    await openTab("review");
+    await act(async () => { answer(); await held; });
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith("/init"))).toHaveLength(1));
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith("/status")).length).toBeGreaterThanOrEqual(2));
+    expect(window.localStorage.getItem("clawbox.primeRadiant.repairNoticeSeen")).toBeNull();
+    await openTab("home");
+    expect(await screen.findByTestId("prime-radiant-repaired")).toHaveTextContent("Pages cleaned: 1");
+    expect(window.localStorage.getItem("clawbox.primeRadiant.repairNoticeSeen")).toBe("1");
+  });
+
+  it("says that the wiki could not be made when making it answered and it still is not there", async () => {
+    status = { ...STATUS, initialised: false };
+    const answers = vi.mocked(fetch).getMockImplementation()!;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => (
+      String(input).endsWith("/init") ? { ok: true, status: 200, json: async () => ({ created: false }) } as Response : answers(input, init)
+    )));
+    await mount();
+    expect(await screen.findByTestId("prime-radiant-init-failed")).toHaveTextContent(translations.en["primeRadiant.initFailed"]);
+  });
+
   it("says what the repair cleaned when the first open of an existing vault runs it", async () => {
     // Not initialised yet, but the folder already held plugin writes: the
     // first POST init runs the one-time repair, and its answer is not lost.

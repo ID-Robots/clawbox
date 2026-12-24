@@ -18,7 +18,7 @@ function repairNoticeSeen(): boolean {
   }
 }
 
-function rememberRepairNotice(): void {
+export function rememberRepairNotice(): void {
   try {
     window.localStorage.setItem(REPAIR_NOTICE_KEY, "1");
   } catch {
@@ -117,6 +117,12 @@ export function useVault() {
     if (signal?.aborted) return;
     if (!isDrawableStatus(after)) throw new Error("shape");
     setStatus(after);
+    if (!after.initialised) {
+      // Made without a complaint, and still not there: that is "could not be made", and asking again makes it again.
+      setFailedAt("make");
+      setError(null);
+      initRequest.current = null;
+    }
     setPhase(after.initialised ? "ready" : "failed");
     if (after.initialised) announceVaultChanged();
   }, [rewire, noteRepair]);
@@ -137,11 +143,6 @@ export function useVault() {
       .catch((err) => fail(err, ctl.signal));
     return () => ctl.abort();
   }, [settle, fail]);
-
-  // On screen once is enough: never again on this browser.
-  useEffect(() => {
-    if (repaired) rememberRepairNotice();
-  }, [repaired]);
 
   const changed = useCallback(() => {
     setRevision((r) => r + 1);
