@@ -120,6 +120,7 @@ describe("a worktree run's hinted refusals, through the route", () => {
         deniedActions: [`Read: ${project}/styles.css`],
         denials: [{ text: `Read: ${project}/styles.css`, rule: null, refusal: null, worktreePath: "styles.css" }],
         worktreeHints: -4,
+        readOnlyRefusals: 2.5,
       }),
       settledRecord("run-bogus002", { permissionDenials: 0, deniedActions: [], denials: [], worktreeHints: "2" }),
       // Written before a run could be pointed at its worktree.
@@ -127,10 +128,12 @@ describe("a worktree run's hinted refusals, through the route", () => {
     ]));
     const bogus = await readRun("run-bogus001");
     expect(bogus.worktreeHints).toBe(0);
+    expect(bogus).not.toHaveProperty("readOnlyRefusals");
     expect(bogus.denials).toEqual([{ text: `Read: ${project}/styles.css`, rule: null, refusal: null }]);
     expect((await readRun("run-bogus002")).worktreeHints).toBe(0);
     const before = await readRun("run-before01");
     expect(before.worktreeHints).toBe(0);
+    expect(before).not.toHaveProperty("readOnlyRefusals");
     expect((before.denials as Array<Record<string, unknown>>)[0]).not.toHaveProperty("worktreePath");
   });
 

@@ -212,7 +212,7 @@ function fakeRun(input: Record<string, unknown>): Record<string, unknown> {
  * way. Deliberately not called `then` — an object with a `then` field is a
  * thenable, and the fake runner returns these records from an async function.
  */
-let outcomes: Array<Partial<{ acceptance: unknown; status: string; summary: string; resultText: string; error: string; filesTouched: string[]; permissionDenials: number; deniedActions: string[]; denials: Array<{ text: string; rule: string | null; refusal: null; worktreePath?: string; fullText?: string }>; worktreeHints: number; commitError: string | null; tokensUsed: number; tokenBreakdown: TokenBreakdown; model: string; modelsUsed: string[]; resumesAs: Record<string, unknown>; writes: Record<string, string>; worktree: Record<string, unknown> }>>;
+let outcomes: Array<Partial<{ acceptance: unknown; status: string; summary: string; resultText: string; error: string; filesTouched: string[]; permissionDenials: number; deniedActions: string[]; denials: Array<{ text: string; rule: string | null; refusal: null; worktreePath?: string; fullText?: string }>; worktreeHints: number; readOnlyRefusals: number; commitError: string | null; tokensUsed: number; tokenBreakdown: TokenBreakdown; model: string; modelsUsed: string[]; resumesAs: Record<string, unknown>; writes: Record<string, string>; worktree: Record<string, unknown> }>>;
 
 beforeEach(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "coding-team-"));
@@ -1758,6 +1758,67 @@ describe("a team that works", () => {
     // The rule ruled both times: no reviewer ran.
     expect(starts.map((s) => (s.team as { role: string }).role)).toEqual(["planner", "worker", "worker"]);
     expect(done.metrics.readOnlyRefusals).toBe(0);
+  });
+
+  // TASK-3930: finished, correct work was rejected and done again for refusals that only looked.
+  it("notes more refused reads than the record keeps, and a refused look by git merge-base — each task accepted on its first attempt", async () => {
+    const reads = ["a", "b", "c", "d", "e"].map((f) => `Read: /opt/other/${f}.md`);
+    const probe = "Bash: git merge-base --is-ancestor 64da4a67a HEAD; echo \"ancestor: $?\"; git log --oneline | head -3; ls index.html app.js";
+    outcomes = [
+      { summary: PLAN },
+      // Eight refused reads, five kept: the runner counted all eight.
+      { summary: "index done", filesTouched: ["index.html"], permissionDenials: 8, readOnlyRefusals: 8, deniedActions: reads },
+      { summary: "app done", filesTouched: ["app.js"], permissionDenials: 1, deniedActions: [probe] },
+    ];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("done");
+    expect(done.alerts).toBe(0);
+    expect(done.log.filter((e) => e.type === "note").map((e) => [e.task_id, e.message])).toEqual([
+      ["t1", `Worker run-00000002 was refused 8 read-only action(s) outside its folder: ${reads.slice(0, 3).join("; ")}`],
+      ["t2", `Worker run-00000004 was refused 1 read-only action(s) outside its folder: ${probe}`],
+    ]);
+    expect(done.tasks.map((t) => [t.status, t.attempts, t.rejections, t.review?.verdict])).toEqual([["complete", 1, 0, "accepted"], ["complete", 1, 0, "accepted"]]);
+  });
+
+  it("adds the counted reads to the hinted refusals, and still rejects for one refusal in neither count", async () => {
+    const W1 = "/home/clawbox/Projects/site/.clawbox/worktrees/t1-1";
+    const five = ["a", "b", "c", "d", "e"].map((f) => ({ text: `Read: /home/clawbox/Projects/site/${f}`, rule: null, refusal: null, worktreePath: `${W1}/${f}` }));
+    const record = { summary: "index done", filesTouched: ["index.html"], permissionDenials: 9, worktreeHints: 6, deniedActions: five.map((d) => d.text), denials: five };
+    outcomes = [
+      { summary: PLAN },
+      // Nine refusals: six hinted, two that looked — and one that was neither.
+      { ...record, readOnlyRefusals: 2 },
+      { ...record, readOnlyRefusals: 3 },
+      { summary: "app done", filesTouched: ["app.js"] },
+    ];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.log.filter((e) => e.type === "alert").map((e) => e.message)).toEqual([expect.stringMatching(/^ALERT: Worker run-00000002 was refused 9 action\(s\)/)]);
+    expect(done.log.filter((e) => e.type === "note").map((e) => e.message)).toEqual([
+      expect.stringMatching(/^Worker run-00000003 was refused 9 action\(s\) that changed nothing — 6 aimed at the project .*; the rest read-only outside its folder: /),
+    ]);
+    expect(done.tasks[0]).toMatchObject({ status: "complete", attempts: 2, rejections: 1 });
+  });
+
+  it("still rejects for a refused write the record did not keep, and for unkept refusals on a record without the count", async () => {
+    const reads = ["a", "b", "c", "d", "e"].map((f) => `Read: /opt/other/${f}.md`);
+    outcomes = [
+      { summary: PLAN },
+      // Six reads and a write: the write is past the kept five, and only the count shows it.
+      { summary: "index done", filesTouched: ["index.html"], permissionDenials: 7, readOnlyRefusals: 6, deniedActions: reads },
+      // From before the count: the three not kept may have been writes.
+      { summary: "index done", filesTouched: ["index.html"], permissionDenials: 8, deniedActions: reads },
+    ];
+    const board = await team.startTeam({ goal: "g", directory: "site", source: "owner" });
+    const done = await finished(board.id);
+    expect(done.status).toBe("failed");
+    expect(done.log.filter((e) => e.type === "alert").map((e) => e.message)).toEqual([
+      `ALERT: Worker run-00000002 was refused 7 action(s): ${reads.slice(0, 3).join("; ")}`,
+      `ALERT: Worker run-00000003 was refused 8 action(s): ${reads.slice(0, 3).join("; ")}`,
+    ]);
+    expect(done.log.filter((e) => e.type === "note")).toEqual([]);
+    expect(done.tasks[0]).toMatchObject({ status: "rejected", attempts: 2, rejections: 2 });
   });
 
   // Bench, 2026-09-23: a worker wrote its deliverable, then was refused a check

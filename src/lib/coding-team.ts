@@ -3512,7 +3512,8 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
   // a long read-only probe is not an alert for its length. Only when every
   // refusal is judged: the run keeps the first few, and one it did not keep
   // may have been a write — unless the runner counted it among the hinted
-  // ones.
+  // ones, or among those that only looked (TASK-3930: eight refused reads, five
+  // kept, had finished work done again).
   let refusedWrite = false;
   // A file it removed again merged nothing: judged by what it left. The
   // branch's own diff is what merged, a deletion it names included.
@@ -3533,10 +3534,12 @@ async function finishWork(team: LiveTeam, task: TeamTask, source: CodingRunSourc
       const hinted = kept.filter((d) => d.worktreePath);
       const others = kept.filter((d) => !d.worktreePath);
       const hintedCount = Math.max(settled.worktreeHints ?? 0, hinted.length);
-      const judged = kept.length + (hintedCount - hinted.length) >= n;
+      // The reads not kept: those the runner counted, less those kept.
+      const unkeptLooks = Math.max(0, (settled.readOnlyRefusals ?? 0) - others.filter((d) => readOnlyDenial(whole(d))).length);
+      const judged = kept.length + (hintedCount - hinted.length) + unkeptLooks >= n;
       const harness = kept.some((d) => !readOnlyDenial(whole(d)) && harnessStateDenial(whole(d)) && !ownHarnessStateDenial(whole(d), own));
       if (judged && !harness && others.every((d) => readOnlyDenial(whole(d)) || outsideWrite(whole(d)))) {
-        const rest = others.length === 0 ? "" : others.every((d) => readOnlyDenial(whole(d))) ? "read-only" : "reads, or writes";
+        const rest = others.length + unkeptLooks === 0 ? "" : others.every((d) => readOnlyDenial(whole(d))) ? "read-only" : "reads, or writes";
         const what = hintedCount > 0
           ? `action(s) that changed nothing — ${hintedCount} aimed at the project instead of its worktree, each answered with a retry hint at the worktree path${rest ? `; the rest ${rest} outside its folder` : ""}`
           : rest === "read-only" ? "read-only action(s) outside its folder" : "action(s) that changed nothing — reads, or writes outside its folder";

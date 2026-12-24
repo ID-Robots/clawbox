@@ -235,6 +235,48 @@ describe("a worktree run on a harness that takes no streaming input", () => {
   });
 });
 
+describe("the refusals that only looked (TASK-3930)", () => {
+  const reads = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `t_r${i}`, name: "Read", input: { file_path: `/opt/other/${i}.md` } }));
+  const recorded = () => (JSON.parse(fs.readFileSync(path.join(root, "data", "coding-agent-runs.json"), "utf-8")) as Array<Record<string, unknown>>)[0];
+
+  it("are counted over ALL refusals, by their whole text, while the kept list stays at five", async () => {
+    const probe = `git merge-base --is-ancestor a HEAD; ${"ls -la src docs; ".repeat(12)}`;
+    installHarness([
+      ...reads(6),
+      { id: "t_w", name: "Write", input: { file_path: `${project}/x.css`, content: "x" } },
+      { id: "t_long", name: "Bash", input: { command: probe } },
+      { id: "t_long_w", name: "Bash", input: { command: `${probe} rm -rf src` } },
+    ], 1);
+    const run = await lib.startRun({ task: "style it", directory: project, source: "owner" });
+    const settled = await finished(run.id);
+    expect(settled.permissionDenials).toBe(9);
+    // Six reads and the long probe; neither the write nor the probe that ends in one.
+    expect(settled.readOnlyRefusals).toBe(7);
+    expect(settled.denials).toHaveLength(5);
+    expect(settled.deniedActions).toHaveLength(5);
+    expect(recorded().readOnlyRefusals).toBe(7);
+  });
+
+  it("leave out the ones answered with a retry hint, which have their own count", async () => {
+    installHarness([{ id: "t_h", name: "Read", input: { file_path: `${project}/styles.css` } }, ...reads(2)], 2);
+    const run = await lib.startRun({ task: "style it", directory: worktree, source: "owner" });
+    const settled = await finished(run.id);
+    expect([settled.permissionDenials, settled.worktreeHints, settled.readOnlyRefusals]).toEqual([3, 1, 2]);
+  });
+
+  it("add up over a run's segments, as the refusals do", async () => {
+    const result = (n: number) => JSON.stringify({
+      type: "result", subtype: "success", is_error: false, num_turns: 1, result: "Done.", session_id: "sess-hint-1",
+      permission_denials: reads(n).map((c) => ({ tool_name: c.name, tool_use_id: c.id, tool_input: c.input })),
+    });
+    fs.writeFileSync(path.join(binDir, "claude"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(binDir, "claude-ds"), ["#!/usr/bin/env bash", `echo '${INIT}'`, "head -n 1 >/dev/null", `echo '${result(4)}'`, `echo '${result(3)}'`, "exit 0"].join("\n"), { mode: 0o755 });
+    const run = await lib.startRun({ task: "style it", directory: project, source: "owner" });
+    const settled = await finished(run.id);
+    expect([settled.permissionDenials, settled.readOnlyRefusals]).toEqual([7, 7]);
+  });
+});
+
 describe("a run that is not in a worktree", () => {
   it("is never pointed anywhere: its refusals are recorded as they always were", async () => {
     installHarness([{ id: "t_read", name: "Read", input: { file_path: `${project}/styles.css` } }], 1);
