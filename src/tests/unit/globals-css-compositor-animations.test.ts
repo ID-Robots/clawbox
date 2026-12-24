@@ -169,8 +169,10 @@ describe("modal scrims — no backdrop blur over the whole desktop", () => {
   // A full-screen backdrop-filter is redone over the whole viewport on every
   // frame anything beneath it moves, and the mascot always moves. These dim
   // the desktop one step darker instead.
+  it("the kit's own dialog dims, it does not blur", () => {
+    expect(read("components/kit/kit.css")).not.toMatch(/backdrop-filter/);
+  });
   it.each([
-    "components/HarnessPicker.tsx",
     "components/SystemUpdateApp.tsx",
     "components/UpdateHandover.tsx",
     "components/ClawBoxLoginModal.tsx",

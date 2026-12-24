@@ -71,6 +71,7 @@ export const screensWords = words({
   "settings.vncResolutionAsk": ["Change the size of the box's screen?", "Да сменя ли размера на екрана на кутията?"],
   "settings.vncResolutionDo": ["Change it", "Смени го"],
   "settings.vncResolutionSaved": ["Changed. The box's screen has started again.", "Сменено. Екранът на кутията се пусна отново."],
+  "desktop.liveActivity.readFailedHint": ["This page asks again by itself.", "Страницата пита отново сама."],
 }, {
   // ── Clawdle ──
   "clawdle.askInChat": ["Ask about this canvas in the chat", "Питай за това платно в чата"],
@@ -101,7 +102,6 @@ export const screensWords = words({
   "desktop.liveActivity.state.queued": ["Waiting its turn", "Чака ред"],
   "desktop.liveActivity.ownerOnly": ["Only the owner can see what is running on this box.", "Само собственикът вижда какво работи на тази кутия."],
   "desktop.liveActivity.readFailed": ["What is running could not be read", "Не може да се прочете какво работи"],
-  "desktop.liveActivity.readFailedHint": ["This page asks again by itself.", "Страницата пита отново сама."],
   "desktop.liveActivity.stopFailed": ["It could not be stopped. Try again.", "Не можа да се спре. Опитайте отново."],
   "desktop.liveActivity.unavailable": ["No answer just now from: {sources}. What they do is missing from this list.", "Сега не отговарят: {sources}. Това, което правят, липсва в списъка."],
 
