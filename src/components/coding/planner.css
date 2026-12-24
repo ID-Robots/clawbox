@@ -41,3 +41,5 @@
 .pl aside ul { margin-top: 8px; }
 .pl aside .opacity-80 { opacity: 1; margin-top: 6px; }
 .pl aside section > p:first-child { margin-bottom: 8px; }
+/* The number a picture has in the text stands on the picture itself. */
+.pl.k-host [data-testid="coding-agent-planner-image"] > span.rounded[class*="px-"] { background: var(--k-on-picture); color: var(--k-drawn-ink) !important; }
