@@ -38,6 +38,11 @@ export function installOneBox(box: DemoBox, locale: string, settings?: ReturnTyp
   installMockBox("calm");
   const desk = taken();
 
+  // The desktop closes the gaps of icons it does not know yet, and the ones that belong to one engine are
+  // known only once the engine is: told of the icons first, it would send Store and OpenClaw to the end.
+  let engineTold = () => {};
+  const engineKnown = new Promise<void>((go) => { engineTold = () => setTimeout(go, 40); setTimeout(go, 1500); });
+
   const put = (name: string, value: unknown) => Object.defineProperty(window, name, { configurable: true, writable: true, value });
   put("fetch", async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : String(input), location.href);
@@ -52,6 +57,8 @@ export function installOneBox(box: DemoBox, locale: string, settings?: ReturnTyp
       if (said) return said;
     }
     if (here && CHAT.test(url.pathname)) return chat.fetch(input, init);
+    if (here && url.pathname === "/setup-api/harness/active") engineTold();
+    if (here && url.pathname === "/setup-api/preferences" && url.searchParams.has("all")) await engineKnown;
     const said = await desk.fetch(input, init);
     // Three facts both boxes hold: the scene's box is the one that is right.
     const more = !here ? undefined : {
