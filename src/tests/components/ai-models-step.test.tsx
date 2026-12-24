@@ -1188,6 +1188,11 @@ describe("AIModelsStep variants", () => {
         }
       };
 
+      // The rows are on the page before React has run the effect that sets their
+      // timers: on a busy machine the clock below jumped over timers that did
+      // not exist yet, and no row ever moved.
+      await act(async () => {});
+
       // Well past every row timer, with the task still on its first step.
       await act(async () => {
         vi.advanceTimersByTime(60_000);
