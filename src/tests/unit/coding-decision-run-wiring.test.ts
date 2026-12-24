@@ -168,7 +168,7 @@ const open = () => store.listDecisions({ status: "open" });
 
 describe("a review loop that ends waiting on the owner", () => {
   /** A record as the previous server left it: a pull request open, the loop watching. */
-  function record(over: { round?: number; maxRounds?: number; base?: string; reviewOk?: boolean; team?: unknown; roundStartedAt?: number } = {}) {
+  function record(over: { round?: number; maxRounds?: number; base?: string; reviewOk?: boolean; team?: unknown; roundStartedAt?: number; source?: string } = {}) {
     const now = Date.now();
     const prBase = over.base ?? "beta";
     return {
@@ -176,7 +176,7 @@ describe("a review loop that ends waiting on the owner", () => {
       task: "build the thing",
       directory: home,
       projectId: "shop",
-      source: "owner",
+      source: over.source ?? "owner",
       status: "completed",
       startedAt: now - 120_000,
       completedAt: now - 60_000,
@@ -282,6 +282,14 @@ describe("a review loop that ends waiting on the owner", () => {
     const [entry] = open();
     expect(entry).toMatchObject({ kind: "capped", reason: "reviewRoundsOut", params: { round: 3, maxRounds: 3 } });
     expect(entry.choices.map((c) => c.id)).toEqual(["anotherRound", "leave"]);
+  });
+
+  it("out of rounds on a run the assistant started: the entry stays, for only it can give that completed run one more round (TASK-3924)", async () => {
+    review.readReviewSnapshot.mockResolvedValue(snap({ checks: [{ name: "build", state: "fail", url: null }] }));
+    await boot();
+    await settle({ round: 3, maxRounds: 3, source: "agent" }, "needs_owner");
+    expect(open()).toEqual([expect.objectContaining({ kind: "capped", reason: "reviewRoundsOut" })]);
+    await expect(lib.resumeRun(RUN_ID)).rejects.toMatchObject({ kind: "invalid" });
   });
 
   it("the review pass did not vouch for it: approval / reviewUnvouched, leave first", async () => {

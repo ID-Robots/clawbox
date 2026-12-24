@@ -25,7 +25,8 @@ export const POST = runLifecycleRoute({
       const held = ownerStopRefusal(work);
       if (held) return NextResponse.json({ error: held.message, kind: held.kind, code: held.code }, { status: httpStatusForCodingError(held.kind) });
     }
-    const resumed = await resumeRun(id);
+    // The run's history names who resumed it: the assistant's bearer is not the owner.
+    const resumed = await (run ? resumeRun(id, { answerer: "the assistant" }) : resumeRun(id));
     if (work && askedAgain) releaseOwnerStopHold(work);
     return NextResponse.json({ run: resumed }, { status: 202 });
   },
