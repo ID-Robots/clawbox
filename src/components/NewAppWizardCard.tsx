@@ -1305,6 +1305,7 @@ export default function NewAppWizardCard({
         <button
           type="submit"
           data-testid="coding-agent-new-create"
+          data-k="main"
           disabled={uploading}
           className="text-xs px-4 py-1.5 rounded-lg bg-[var(--coral-bright)] text-black font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
         >

@@ -1,0 +1,43 @@
+/*
+ * The window "New task" and "Create app" open (NewAppWizardCard, TASK-3907), standing in the kit: its
+ * markup is still the one the chat and the desktop share, host.css gives it the kit's words and
+ * controls, and this the few parts only it has. Only --k-* colours.
+ */
+.pl { height: 100%; }
+.pl > form { background: var(--k-ground); color: var(--k-ink); }
+.pl aside { background: var(--k-over); }
+/* The two pairs of which one is chosen: New app or Existing project, Write or Preview. */
+.pl [role="group"] { padding: 3px; gap: 2px; border: 0; border-radius: 11px; background: var(--k-well); box-shadow: inset 0 0 0 1px var(--k-line); }
+.pl [role="group"] > button { min-height: 28px; padding: 4px 12px; border-radius: 8px; background: none; color: var(--k-ink-2); font-weight: 560; }
+.pl [role="group"] > button[aria-pressed="true"] { background: var(--k-chosen); box-shadow: var(--k-chosen-edge); color: var(--k-chosen-ink); }
+/* The tools over the text are bare signs until the pointer is on them. */
+.pl [role="toolbar"] > button, .pl [role="toolbar"] > .relative > button { min-height: 32px; border-radius: 9px; background: none; box-shadow: none; color: var(--k-ink-2); }
+.pl.k-host [role="toolbar"] > .relative > button.inline-flex.rounded-md { padding: 5px 9px; background: none; box-shadow: none; color: var(--k-ink-2); font-size: 13px; }
+.pl.k-host [role="toolbar"] > .relative > button.inline-flex.rounded-md:hover { background: var(--k-over); color: var(--k-ink); }
+.pl [role="toolbar"] > button:hover, .pl [role="toolbar"] > .relative > button:hover:not(:disabled), .pl [role="toolbar"] > button[aria-pressed="true"] { background: var(--k-over); color: var(--k-ink); }
+.pl [role="toolbar"] > span { background: var(--k-line); }
+/* The text itself is the page, not a field on it. */
+.pl.k-host form textarea { border-radius: 0; background: none; box-shadow: none; font-size: 14.5px; }
+.pl.k-host form textarea:focus { box-shadow: none; outline: none; }
+.pl label > input, .pl label > select:not(.k-select) { width: 100%; min-height: 40px; font-weight: 400; }
+.pl.k-host form :is(input, select, [data-testid="coding-agent-planner-preview"] pre) { color: var(--k-ink) !important; }
+.pl [data-testid="coding-agent-planner-preview"] pre { background: var(--k-well); }
+.pl aside li > button { min-height: 28px; border-radius: 8px; font-size: 13px; color: var(--k-ink-2); }
+.pl.k-host aside li > button:disabled { background: none !important; box-shadow: none !important; color: var(--k-ink) !important; cursor: default; }
+.pl aside li > button:not(:disabled):hover { background: var(--k-over); color: var(--k-ink); }
+.pl aside [aria-hidden="true"]:not(.material-symbols-rounded) { background: var(--k-well); }
+.pl aside [aria-hidden="true"] > [style*="width"] { background: var(--k-fill); }
+.pl section > .border { border: 0; border-radius: 12px; background: var(--k-plate); box-shadow: inset 0 0 0 1px var(--k-line); padding: 9px 12px; }
+.pl section > .border p { color: var(--k-ink); }
+.pl section > .border p + p { margin-top: 3px; color: var(--k-ink-2); }
+.pl [data-testid="coding-agent-planner-image"] > button[aria-label]:last-child { background: var(--k-on-picture); }
+/* The page's one action. */
+.pl.k-host form > div > button[data-k="main"]:not(:disabled) { background: var(--k-main) !important; box-shadow: var(--k-main-edge) !important; color: var(--k-main-ink) !important; }
+/* On a phone the choice goes under the title instead of squeezing it. */
+.pl form > div:first-child > div:first-child > .flex-1 { flex: 1 0 220px; }
+/* A bar that scrolls sideways cuts the Section menu under it: the tools wrap instead. */
+.pl form [role="toolbar"] { flex-wrap: wrap; overflow: visible; }
+.pl [role="menu"] { z-index: 20; }
+.pl aside ul { margin-top: 8px; }
+.pl aside .opacity-80 { opacity: 1; margin-top: 6px; }
+.pl aside section > p:first-child { margin-bottom: 8px; }

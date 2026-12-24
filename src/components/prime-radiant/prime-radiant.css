@@ -110,6 +110,16 @@
 .pr-runs :is(th, td) { padding: 6px 12px 6px 0; text-align: start; white-space: nowrap; }
 .pr-runs th { color: var(--k-ink-3); font-weight: 550; }
 .pr-runs td { border-top: 1px solid var(--k-line); }
+/* Where five columns do not fit, a run is a short block: what and when, then each figure with its name. */
+@container k-main (max-width: 560px) {
+  .pr-runs thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .pr-runs :is(table, tbody) { display: block; }
+  .pr-runs tr { display: grid; gap: 3px; padding: 10px 0; border-top: 1px solid var(--k-line); }
+  .pr-runs td { padding: 0; border: 0; white-space: normal; }
+  .pr-runs td:first-child { font-weight: 560; }
+  .pr-runs td[data-is] { display: flex; justify-content: space-between; gap: 12px; }
+  .pr-runs td[data-is]::before { content: attr(data-is); color: var(--k-ink-3); }
+}
 
 /* ── The map: the whole page, on a dark sky in both themes ── */
 .pr[data-map] .k-main { overflow: hidden; }

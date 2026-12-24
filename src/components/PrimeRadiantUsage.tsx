@@ -136,7 +136,7 @@ export default function PrimeRadiantUsage({ revision }: { revision: number }) {
                   </thead>
                   <tbody>
                     {summary.byRun.map((r) => (
-                      <tr key={`${r.kind}:${r.runId ?? "none"}`}><td>{t(`primeRadiant.costs.kind.${r.kind}`)}</td><td>{formatWhen(r.firstAt, locale)}</td><td>{n(r.calls)}</td><td>{tok(r.tokensIn)}</td><td>{tok(r.tokensOut)}</td></tr>
+                      <tr key={`${r.kind}:${r.runId ?? "none"}`}><td>{t(`primeRadiant.costs.kind.${r.kind}`)}</td><td>{formatWhen(r.firstAt, locale)}</td><td data-is={t("primeRadiant.costs.calls")}>{n(r.calls)}</td><td data-is={t("primeRadiant.costs.tokensIn")}>{tok(r.tokensIn)}</td><td data-is={t("primeRadiant.costs.tokensOut")}>{tok(r.tokensOut)}</td></tr>
                     ))}
                   </tbody>
                 </table>
