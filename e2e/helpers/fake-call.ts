@@ -160,8 +160,10 @@ export function voiceWav(spans: readonly { quietMs?: number; voiceMs?: number }[
 
 /** Chrome's flags for a microphone that "hears" `wav` once, from the moment the page opens it. */
 export function fakeMicrophone(wav: Buffer): string[] {
-  // One file for every worker and every run: the flag needs a path before any test starts.
-  const file = path.join(os.tmpdir(), "clawbox-e2e-voice.wav");
-  if (!fs.existsSync(file) || !fs.readFileSync(file).equals(wav)) fs.writeFileSync(file, wav);
+  // The flag needs a path before any test starts: a folder of this process's own, gone when it ends.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-e2e-voice-"));
+  process.once("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "voice.wav");
+  fs.writeFileSync(file, wav, { flag: "wx", mode: 0o600 });
   return ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${file}%noloop`];
 }
