@@ -257,6 +257,8 @@ describe("a role chat on OpenClaw", () => {
     await mountGatewayChat(onClose);
     const toggle = await screen.findByTestId("chat-new-tab-roles");
     await waitFor(() => expect(toggle).not.toBeDisabled());
+    // The chat focuses its message box shortly after it opens: not in the middle of what follows.
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveFocus());
     fireEvent.click(toggle);
     await screen.findByTestId("chat-role-research");
     expect(toggle).toHaveAttribute("aria-expanded", "true");
