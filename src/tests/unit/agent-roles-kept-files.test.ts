@@ -971,36 +971,83 @@ it("Hermes: the sign-ins it keeps in a profile raise no question; a file of the 
   expect(fs.existsSync(profile)).toBe(false);
 });
 
-it("Hermes: a hidden work file in home/ or skills/ is kept, or named before it is deleted; what Hermes and the tools write there is neither", async () => {
+const ID22 = "4LgfljfTmvKwrB-vPyIzU";
+it("Hermes: a hidden or visible work file in home/ or skills/ is kept, or named before it is deleted; what Hermes and the tools write there is neither", async () => {
   const { write, uninstall } = await hermesRole();
   const own = [
     "home/.notes.txt", "home/.notes.lock", "notes/plan.md.lock", "notes/walk.pid", "home/.project/plan.md", "home/.local/bin/import.sh", "home/.cache/plan.md", "home/.npm/plan.md", "home/visible.txt", "sandboxes/docker/t1/home/.notes.txt",
     "skills/.drafts/idea.md", "skills/.notes.md", "skills/.drafts/DESCRIPTION.md", "skills/.git/HEAD", "skills/.hub/plan.md", "skills/.hub/index-cache/plan.json", "skills/.hub/quarantine/plan.md", "skills/.locks/plan.md", "skills/.curator_backups/plan.md",
     // A skill of the role's that Hermes only moved away.
     "skills/.archive/invoices/SKILL.md", "skills/.restore-backups/official-optional-20261223-101500/office/invoices/SKILL.md", ".curator_backups/plan.md",
+    // Called, or put, much like what Hermes or a tool keeps there.
+    "home/work/requirements.prod.lock", "home/work/.sync.lock", "home/work/serve.pid", "work/requirements.prod.lock", "home/work/__pycache__/budget.csv", "sandboxes/docker/t1/home/work/requirements.prod.lock",
+    "home/.cache/uv/reports-v1/budget.csv", "home/.cache/uv/wheels-v5/budget.csv", "home/.cache/uv/simple-v16/pypi/budget.csv", "home/.cache/uv/environments-v2/shop/budget.csv", "home/.cache/uv/sdists-v9/pypi/shop/1.0/src/budget.csv",
+    `home/.cache/uv/archive-v0/${ID22}/budget.csv`, `home/.cache/uv/archive-v0/${ID22}/six.dist-info/budget.csv`, "home/.local/lib/python3.12/site-packages/budget.csv", "home/.local/lib/python3.12/site-packages/six/budget.csv",
+    "home/.cache/pip/http/budget.csv", "home/.cache/pip/wheels/budget.csv", "home/.cache/pip/selfcheck/budget.csv", "home/.npm/_cacache/tmp/budget.csv", "home/.npm/_cacache/content-v2/budget.csv", "home/.npm/_prebuilds/budget.csv",
+    "home/.npm/_npx/8f497369b2d6166e/budget.csv", "home/.npm/_npx/8f497369b2d6166e/node_modules/invoices/budget.csv", "home/.cache/pnpm/v3/budget.csv", "home/.cache/pnpm/metadata/budget.json", "home/.cache/pnpm/dlx/budget.csv", "home/.cache/node-gyp/24.0.0/budget.csv",
+    "home/.cache/node/corepack/v1/budget.csv", "home/.cache/ms-playwright/chromium-1200/budget.csv", "home/.cache/ms-playwright/.links/budget.csv", "home/.cache/huggingface/hub/budget.csv", "home/.cache/huggingface/datasets/sales/budget.csv", "home/.cache/huggingface/hub/models--acme--shop/snapshots/budget.csv",
+    "home/.cache/gh/2026/budget.csv", "home/.cargo/registry/budget.csv", "home/.cargo/git/db/budget.csv", "home/.rustup/toolchains/budget.csv", "home/.rustup/update-hashes/budget.csv", "home/.bun/install/cache/budget.csv", "home/.bun/install/global/budget.csv",
+    "skills/.drafts/api/requirements.dev.lock", "skills/my-skill/uv.dev.lock", "skills/custom/DESCRIPTION.md", "skills/apple/DESCRIPTION.md", "skills/my-skill/__pycache__/budget.csv", "skills/.locks/plan.dev.lock",
+    "skills/.hub/index-cache/my_project_notes.json", "skills/.hub/index-cache/clawhub_search_notes.json", "skills/.hub/index-cache/my_order_list.json", "skills/.hub/quarantine/invoices-20261223/invoices/budget.csv",
+    // What Hermes shipped, with a file of the role's in it, is the role's as a whole.
+    "skills/office/slides/__pycache__/budget.csv", "skills/office/slides/SKILL.md",
   ];
   // Taken for a credential, or among the settings and sign-ins of a tool and not clearly one of its files.
   const named = [
     "home/.secrets/shop.txt", "home/.env", "home/.bashrc", "home/.config/notes.md", "home/.config/gh/plan.md", "home/.ssh/hosts.csv", "home/.ssh/config", "home/.ssh/authorized_keys", "home/.pgpass", "home/.pypirc", "home/.config/himalaya/config.toml", "home/.aws/plan.md", "home/.local/share/ideas/plan.md", "home/.config/google-chrome/Default/plan.md",
     "sandboxes/docker/t1/home/.config/plan.md", "skills/.drafts/token.txt",
+    "home/.local/share/uv/tools/shop/budget.csv", "home/.local/share/uv/python/budget.csv", "home/.local/share/pnpm/global/5/budget.csv", "home/.local/share/pnpm/store/v10/budget.csv", "home/.config/notes.dev.lock",
   ];
   [...own, ...named].forEach((rel) => write(rel, "my own work\n"));
+  write("skills/.hub/index-cache/my_order_list.json", '[{"name": "Ivan Ivanov", "source": "shop"}]');
   for (const rel of [
-    "home/.gitconfig", "home/.bash_history", "home/.config/gh/hosts.yml", "home/.config/gcloud/configurations/config_default", "home/.config/google-chrome/Default/Cookies", "home/.ssh/known_hosts", "home/.gnupg/pubring.kbx",
-    "home/.npm/_cacache/index-v5/00/ee/0a1b", "home/.npm/_npx/8f497369b2d6166e/node_modules/yargs/README.md", "home/.npm/_logs/2026-12-23T10_15_00_123Z-debug-0.log", "home/.npm/_update-notifier-last-checked",
-    "home/.cache/pip/http-v2/0/a/b/c/d/0ab", "home/.cache/uv/archive-v0/4LgfljfTmvKwrB-vPyIzU/six.py", "home/.cache/uv/CACHEDIR.TAG", "home/.local/lib/python3.12/site-packages/six.py", "sandboxes/docker/t1/home/.cache/uv/simple-v16/pypi/six.rkyv",
+    "home/.gitconfig", "home/.bash_history", "home/.config/gh/hosts.yml", "home/.config/gcloud/configurations/config_default", "home/.config/google-chrome/Default/Cookies", "home/.ssh/known_hosts", "home/.gnupg/pubring.kbx", "home/.gnupg/pubring.db.lock",
+    // As npm, pip, uv, pnpm and the others left them.
+    `home/.npm/_cacache/index-v5/00/ee/${HEX}`, `home/.npm/_cacache/content-v2/sha512/06/ba/${HEX}${HEX}`, "home/.npm/_npx/8f497369b2d6166e/package.json", "home/.npm/_npx/8f497369b2d6166e/package-lock.json", "home/.npm/_npx/8f497369b2d6166e/node_modules/.package-lock.json", "home/.npm/_npx/8f497369b2d6166e/node_modules/yargs/package.json", "home/.npm/_npx/8f497369b2d6166e/node_modules/yargs/README.md", "home/.npm/_npx/8f497369b2d6166e/node_modules/@acme/shop/package.json",
+    "home/.npm/_logs/2026-12-23T10_15_00_123Z-debug-0.log", "home/.npm/_update-notifier-last-checked", `home/.cache/pip/http-v2/0/a/b/c/d/${HEX}.body`, `home/.cache/pip/wheels/0a/1b/2c/${HEX}/six-1.17.0-py2.py3-none-any.whl`, `home/.cache/pip/selfcheck/${HEX}`,
+    "home/.cache/uv/CACHEDIR.TAG", "home/.cache/uv/.gitignore", "home/.cache/uv/interpreter-v4/b8a8b90f79c28ad9/1fad84fdec3c11b2.msgpack", "home/.cache/uv/sdists-v9/.git", "home/.cache/uv/sdists-v9/pypi/docopt/0.6.2/.lock", "home/.cache/uv/sdists-v9/pypi/docopt/0.6.2/revision.http",
+    `home/.cache/uv/sdists-v9/pypi/docopt/0.6.2/${ID22}/metadata.msgpack`, `home/.cache/uv/sdists-v9/pypi/docopt/0.6.2/${ID22}/docopt-0.6.2-py2.py3-none-any.whl`, `home/.cache/uv/sdists-v9/pypi/docopt/0.6.2/${ID22}/src/PKG-INFO`, `home/.cache/uv/sdists-v9/pypi/docopt/0.6.2/${ID22}/src/examples/git/git.py`,
+    "home/.cache/uv/wheels-v5/pypi/six/1.17.0-py2.py3-none-any.http", "home/.cache/uv/wheels-v5/pypi/setuptools/84.2.1-py3-none-any.msgpack", "sandboxes/docker/t1/home/.cache/uv/simple-v16/pypi/six.rkyv",
+    `home/.cache/uv/archive-v0/${ID22}/six.py`, `home/.cache/uv/archive-v0/${ID22}/six.dist-info/METADATA`, "home/.local/lib/python3.12/site-packages/six.py", "home/.local/lib/python3.12/site-packages/six/data,1.csv", "home/.local/lib/python3.12/site-packages/six.dist-info/INSTALLER", "home/.local/lib/python3.12/site-packages/__pycache__/six.cpython-312.pyc", "home/.local/bin/six",
+    "home/.local/share/uv/tools/.lock", "home/.local/share/uv/tools/cowsay/pyvenv.cfg", "home/.local/share/uv/tools/cowsay/uv-receipt.toml", "home/.local/share/uv/tools/cowsay/bin/activate", "home/.local/share/uv/tools/cowsay/bin/cowsay", "home/.local/share/uv/tools/cowsay/lib/python3.12/site-packages/cowsay/main.py", "home/.local/share/uv/python/cpython-3.12.1-linux-aarch64-gnu/bin/python3", "home/.local/share/uv/python/cpython-3.12.1-linux-aarch64-gnu/lib/python3.12/os.py",
+    `home/.local/share/pnpm/store/v10/files/0a/${HEX}${HEX}-exec`, "home/.cache/pnpm/metadata-v1.3/registry.npmjs.org/left-pad.json", "home/.cache/node-gyp/22.1.0/installVersion", "home/.cache/node-gyp/22.1.0/include/node/v8.h", "home/.cache/ms-playwright/chromium-1100/INSTALLATION_COMPLETE", "home/.cache/ms-playwright/chromium-1100/chrome-linux/chrome",
+    `home/.cache/huggingface/hub/models--acme--shop/blobs/${HEX}${HEX}`, "home/.cache/huggingface/hub/models--acme--shop/refs/main", "home/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libc-0.2.1/.cargo-ok", "home/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/libc-0.2.1/README.md", "home/.cargo/registry/cache/index.crates.io-1949cf8c6b5b557f/libc-0.2.1.crate",
     "skills/.bundled_manifest", "skills/.bundled_manifest_ab12cd34.tmp", "skills/.usage.json", "skills/.usage.json.lock", "skills/.curator_state", "skills/.curator_suppressed", "skills/.curator_ledger.jsonl", "skills/.curator_ledger.jsonl.trim.tmp",
     `skills/.locks/${HEX}${HEX}.lock`, "skills/.locks/ledger.lock", "skills/.locks/curator-run", "skills/.locks/curator-run.guard", "skills/.curator_backups/2026-12-23T10-15-00Z/skills.tar.gz", "skills/.curator_backups/2026-12-23T10-15-00Z-01/manifest.json",
-    "skills/.hub/lock.json", "skills/.hub/taps.json", "skills/.hub/audit.log", "skills/.hub/.ignore", "skills/.hub/index-cache/hermes-index.json", "skills/.hub/index-cache/clawhub_catalog_v1.json", `skills/.hub/scan-cache/${HEX}${HEX}-0123456789abcdef.json`,
-    "skills/.hub/quarantine/notion-ab12cd34/notion/SKILL.md", "skills/office/DESCRIPTION.md", `.curator_backups/blobs/${HEX}${HEX}`,
+    "skills/.hub/lock.json", "skills/.hub/lock.json.lock", "skills/.hub/install.lock", "skills/.hub/taps.json", "skills/.hub/audit.log", "skills/.hub/.ignore", `skills/.hub/scan-cache/${HEX}${HEX}-0123456789abcdef.json`,
+    ...["hermes-index", "lobehub_index", "browse_sh_catalog", "official_optional_dirs", "clawhub_catalog_v1", `clawhub_search_listing_v1_${HEX}_20`, `clawhub_search_catalog_v1_${HEX}`, "skills_sh_sitemap_v1", "skills_sh_featured", `skills_sh_search_${HEX}`, `skills_sh_detail_${HEX}`, `well_known_index_${HEX}`].map((key) => `skills/.hub/index-cache/${key}.json`),
+    "skills/.hub/quarantine/notion-ab12cd34/notion/SKILL.md", "skills/.hub/quarantine/notion-ab12cd34/notion/scripts/run.py", `.curator_backups/blobs/${HEX}${HEX}`,
   ]) write(rel, orLock(rel, "api_key: placeholder-value\n"));
-  // One Hermes shipped, unchanged, that it moved away.
+  // The list of its files that comes with every Python package.
+  write(`home/.cache/uv/archive-v0/${ID22}/six.dist-info/RECORD`, "six.py,sha256=a,1\nsix.dist-info/METADATA,,\nsix.dist-info/RECORD,,\n");
+  write("home/.local/lib/python3.12/site-packages/six.dist-info/RECORD", 'six.py,sha256=a,1\r\n"six/data,1.csv",sha256=a,1\r\n../../../bin/six,sha256=a,1\r\n');
+  write("home/.local/share/uv/tools/cowsay/lib/python3.12/site-packages/cowsay.dist-info/RECORD", "cowsay/main.py,sha256=a,1\n../../../bin/cowsay,sha256=a,1\n");
+  // The listing of a repository's skills, by what is in it: its name has the repository's.
+  write("skills/.hub/index-cache/acme_skills_skills_.json", '[{"name": "a", "description": "api_key: placeholder-value", "source": "github", "identifier": "acme/skills/a", "trust_level": "community"}]');
+  // One Hermes shipped, unchanged, that it moved away, and another in use, with the text of its category.
   write("skills/.archive/notion/SKILL.md", "shipped");
+  write("skills/office/excel/SKILL.md", "shipped");
+  write("skills/office/excel/__pycache__/run.cpython-312.pyc", "\0");
+  write("skills/office/DESCRIPTION.md", "shipped");
+  write("skills/office/slides/SKILL.md", "shipped");
   write("skills/.bundled_manifest", `notion:${createHash("md5").update("SKILL.md").update("shipped").digest("hex")}\n`);
   await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesToConfirmError", files: [...named].sort() });
   expect(fs.existsSync(kept())).toBe(false);
   await uninstall(named);
   expect(filesIn(path.join(kept(), NAME()))).toEqual([...own].sort());
+});
+
+it("Hermes: the text of a skill category is its own only while it is the one the installed Hermes ships", async () => {
+  const { write, uninstall } = await hermesRole();
+  const shipped = path.join(root, "home", ".hermes", "hermes-agent", "skills");
+  for (const category of ["apple", "email"]) {
+    fs.mkdirSync(path.join(shipped, category), { recursive: true });
+    fs.writeFileSync(path.join(shipped, category, "DESCRIPTION.md"), "shipped\n");
+  }
+  write("skills/apple/DESCRIPTION.md", "shipped\n");
+  write("skills/email/DESCRIPTION.md", "How the owner sorts the mail.\n");
+  await uninstall();
+  expect(filesIn(path.join(kept(), NAME()))).toEqual(["skills/email/DESCRIPTION.md"]);
 });
 
 it("Hermes: a package npm put in the profile is not kept, another file in node_modules is", async () => {

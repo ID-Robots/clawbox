@@ -238,13 +238,15 @@ const HERMES_STATE_RES = [
   /^((bws|op)_cache(\.enc)?|(models_dev|provider_models|ollama_cloud_models|sticker|mcp_schema)_cache)\.json$|^context_length_cache\.yaml$/,
 ];
 /**
- * What it leaves beside any file of its own, at every depth: a process's id or
+ * What it leaves beside any file of its own, at every depth but in `home/` and `skills/`: a process's id or
  * socket, and the lock of a file, named after the whole file
  * (`interrupted_turns.json.lock`) or hidden. A project's `yarn.lock` is none.
  */
 const HERMES_LOCK_RE = /\.(pid|sock)$|^\.(.+\.)?lock$|\.[a-z]+\.lock$/i;
-/** What stands in one: nothing, a process's id and start, or a record with its id. Anything else is work under such a name. */
-const HERMES_LOCK_TEXT_RE = /^[\s\0\d.]*$|^\s*\{[^]*"pid"\s*:/;
+/** What stands in one: nothing or a mark, a process's id and start, or a record with its id. Anything else is work under such a name. */
+const HERMES_LOCK_TEXT_RE = /^[\s\0\d.]*$|^\s*\S\s*$|^\s*\{[^]*"pid"\s*:/;
+/** Locks and sockets that are its own by their whole path, whatever is in them. */
+const HERMES_LOCKS_RE = /^(\.mcp-discovery\.lock|(config|context_length_cache)\.yaml\.lock|cron\/\.(jobs|tick|fire-[0-9a-f]{32})\.lock|logs\/update_receipts\/\.pm-write\.lock|runtime\/bot_live_delivery\/\.lock|memories\/(MEMORY|USER)\.md\.lock|cache\/scratch\/hermes-ssh\/[0-9a-f]{16}\.sock)$/;
 /** The locks it has at the top of a profile under a name of their own. */
 const HERMES_TOP_LOCK_RE = /^(auth|gateway|active_sessions|vault|wake-word|clarify|pm|start|install|run|owner|prepare|port-claim)\.lock$/;
 
@@ -252,8 +254,9 @@ const HERMES_TOP_LOCK_RE = /^(auth|gateway|active_sessions|vault|wake-word|clari
 const NODE_MODULES_OWN_RE = /^\.(bin\/[\w-]+(\.(cmd|ps1))?|(cache|pnpm)\/.+|package-lock\.json|modules\.yaml|yarn-integrity|pnpm-workspace-state[\w-]*\.json)$/;
 /**
  * What the tools Hermes runs (shells, git, gh, ssh, npm, pip, uv, …) keep in the home it gives them, by each tool's own
- * layout: histories, settings and sign-ins, then caches and packages. Any other file there is not theirs for certain,
- * nor is a setting that is written by hand (`.ssh/config`, `.pgpass`).
+ * layout down to the file: histories, settings and sign-ins, then caches; the programs and packages in them are
+ * {@link PROGRAM_FOLDERS} and {@link pythonPackages}'. Any other file there is not theirs for certain, nor is a setting
+ * that is written by hand (`.ssh/config`, `.pgpass`).
  */
 const HOME_FILES = [
   /^\.(((ba|z|fi)?sh|python|node_repl|psql|mysql|sqlite|rediscli)_history|lesshst|viminfo|wget-hsts|gitconfig|git-credentials|netrc|npmrc|xurl|modal\.toml|claude\.json(\.backup)?)$/,
@@ -261,9 +264,43 @@ const HOME_FILES = [
   /^\.gnupg\/((pubring|trustdb)\.(kbx|gpg)~?|random_seed|private-keys-v1\.d\/[0-9A-F]{40}\.key|openpgp-revocs\.d\/[0-9A-F]{40}\.rev)$/,
   /^\.config\/(gh\/(config|hosts)\.yml|git\/(config|credentials)|rclone\/rclone\.conf|configstore\/update-notifier-[\w@.-]+\.json)$/,
   /^\.config\/gcloud\/((access_tokens|credentials|default_configs)\.db|active_config|config_sentinel|gce|\.last_[\w.]+|application_default_credentials\.json|configurations\/config_[\w-]+|logs\/\d{4}\.\d\d\.\d\d\/[\d.]+\.log)$/,
-  /^\.npm\/(_(cacache\/(content-v2|index-v5|tmp)|npx\/[0-9a-f]{16}|prebuilds)\/.+|_logs\/[\dTZ_-]+-debug-\d+\.log|_update-notifier-last-checked)$/,
-  /^\.cache\/(pip\/((http|http-v2|wheels|selfcheck)\/.+|CACHEDIR\.TAG)|uv\/([a-z-]+-v\d+\/.+|CACHEDIR\.TAG|\.gitignore|\.lock)|pnpm\/(dlx|metadata[\w.-]*|v\d+)\/.+|node-gyp\/\d[\d.]+\/.+|node\/corepack\/v\d+\/.+|ms-playwright\/([a-z_]+-\d+|\.links)\/.+|huggingface\/(hub|xet|datasets|modules)\/.+|go-build\/[0-9a-f]{2}\/[0-9a-f]+-[ad]|matplotlib\/fontlist-v\d+\.json|fontconfig\/[0-9a-f-]+\.cache-\d+|gh\/[0-9a-f]{2,}(\/.+)?)$/,
-  /^\.(local\/(lib\/python3\.\d+\/site-packages\/.+|share\/(uv\/(python|tools)\/.+|pnpm\/(global|store|\.tools)\/.+)|state\/gh\/(state\.yml|device-id))|cargo\/(registry|git\/(db|checkouts))\/.+|rustup\/(toolchains|update-hashes|downloads)\/.+|bun\/install\/(cache|global)\/.+)$/,
+  /^\.local\/state\/(gh\/(state\.yml|device-id)|pnpm\/pnpm-state\.json)$/,
+  // npm, and the packages npx ran.
+  /^\.npm\/(_cacache\/((content-v2\/\w+|index-v5)\/[0-9a-f]{2}\/[0-9a-f]{2}\/[0-9a-f]+|tmp\/[0-9a-f]{8,})|_npx\/[0-9a-f]{16}\/(package(-lock)?\.json|node_modules\/\.package-lock\.json)|_prebuilds\/[0-9a-f]{6}-[\w.-]+\.tar\.gz|_logs\/[\dTZ_-]+-debug-\d+\.log|_update-notifier-last-checked)$/,
+  // pip and uv.
+  /^\.cache\/pip\/(http(-v2)?\/([0-9a-f]\/){5}[0-9a-f]+(\.body)?|wheels\/([0-9a-f]{2}\/){3}[0-9a-f]+\/([\w.+!]+(-[\w.+!]+){2,}\.whl|origin\.json)|selfcheck\/[0-9a-f]+|selfcheck\.json|CACHEDIR\.TAG)$/,
+  /^\.cache\/uv\/(CACHEDIR\.TAG|\.gitignore|\.lock|[a-z-]+-v\d+\/\.(git|gitignore|lock)|interpreter-v\d+\/[0-9a-f]{16}\/[0-9a-f]{16}\.msgpack|flat-index-v\d+\/(html|json|file)\/[0-9a-f]{16}\.msgpack|git-v\d+\/locks\/[0-9a-f]{16})$/,
+  /^\.cache\/uv\/(simple-v\d+\/(pypi|index\/[0-9a-f]{16})\/[\w.-]+\.rkyv|wheels-v\d+\/(pypi|(index|url)\/[0-9a-f]{16})\/[\w.-]+\/\d[\w.+!]*-[\w.-]+\.(http|rev|msgpack)|sdists-v\d+\/(pypi|(index|url|path|editable)\/[0-9a-f]{16})\/([\w.-]+\/\d[\w.+!-]*\/)?(\.lock|revision\.(http|rev)|[\w-]{18,24}\/(metadata\.msgpack|[\w.+!]+(-[\w.+!]+){2,}\.whl)))$/,
+  /^\.(cache\/uv\/(archive|environments)-v\d+\/[\w-]+|local\/share\/uv\/tools\/[\w.-]+)\/(pyvenv\.cfg|uv-receipt\.toml|CACHEDIR\.TAG|\.gitignore|\.lock|bin\/(activate(\.(bat|csh|fish|nu|ps1))?|activate_this\.py|(deactivate|pydoc)\.bat)|lib\/python3\.\d+\/site-packages\/_virtualenv\.(py|pth))$|^\.local\/share\/uv\/(tools|python)\/\.(gitignore|lock)$/,
+  // pnpm, bun, corepack, Playwright.
+  /^\.(cache\/pnpm|local\/share\/pnpm)\/(v\d+\/)?(metadata[\w.-]*\/[\w-]+(\.[\w-]+)+(\+\d+)?\/(@[\w.-]+\/)?[\w.-]+\.jsonl?|store\/v\d+\/(files\/[0-9a-f]{2}\/[0-9a-f]{40,}(-exec|-index\.json)?|index\/[0-9a-f]{2}\/[0-9a-f]{40,}-[\w@+.-]+\.json|index\.db(-(journal|wal|shm))?)|(dlx\/[0-9a-z]{26,}\/[\w-]+|global\/\d+|\.tools\/[^/]+\/\d[\w.-]*)\/(package\.json|pnpm-lock\.yaml|node_modules\/\.(modules\.yaml|pnpm\/lock\.yaml|pnpm-workspace-state[\w-]*\.json)))$/,
+  /^\.(bun\/install\/(cache\/[0-9a-f]{16}\.npm|global\/(package\.json|bun\.lockb?))|cache\/node\/corepack\/lastKnownGood\.json|cache\/ms-playwright\/\.links\/[0-9a-f]{40})$/,
+  // Models, Go, Rust, pictures and gh.
+  /^\.cache\/huggingface\/(hub\/(version\.txt|CACHEDIR\.TAG|\.locks\/(models|datasets|spaces)--[\w.-]+\/[0-9a-f]{40,64}\.lock|(models|datasets|spaces)--[\w.-]+\/(blobs\/[0-9a-f]{40,64}(\.incomplete)?|refs\/(main|[0-9a-f]{40}|refs\/pr\/\d+)))|xet\/([\w.-]+\/)?(chunk|shard)[-_]cache\/([\w=-]{1,2}\/)?[\w=-]{32,}(\.mdb)?)$/,
+  /^\.(cache\/(go-build\/([0-9a-f]{2}\/[0-9a-f]+-[ad]|README|trim\.txt|testexpire\.txt)|matplotlib\/fontlist-v\d+\.json|fontconfig\/[0-9a-f-]+\.cache-\d+|gh\/([0-9a-f]{2}\/)?[0-9a-f]{60,64}|gh\/run-log-\d+-\d+\.zip)|cargo\/registry\/(index\/[\w.-]+-[0-9a-f]{16}\/(config\.json|\.last-updated|\.cache\/([\w-]{1,2}\/){1,2}[\w-]+)|cache\/[\w.-]+-[0-9a-f]{16}\/[\w-]+-\d[\w.+-]*\.crate|CACHEDIR\.TAG)|rustup\/(settings\.toml|update-hashes\/(stable|beta|nightly|\d[\d.]+)-[\w-]+|downloads\/[0-9a-f]{64}(\.partial)?))$/,
+];
+/** A home of its tools: the profile's, or a sandbox's. */
+const TOOL_HOME = String.raw`(?:sandboxes\/[^/]+\/[^/]+\/)?home\/\.`;
+/**
+ * Folders that are one program or package with files of any kind, each with what its maker always leaves in it. They are
+ * fetched again on use, npm's from the package.json that stays. A folder without that is not one, whatever it is called.
+ */
+const PROGRAM_FOLDERS: [RegExp, string][] = [
+  // The profile's own `node_modules`, Hermes' three, and those npx, pnpm and bun make in a home.
+  [/^(lsp\/|photon\/sidecar\/|cache\/mcp-npx\/[0-9a-f]{16}\/)?node_modules\/(@[^/]+\/)?[^/@]+$/, "package.json"],
+  [new RegExp(String.raw`^${TOOL_HOME}(npm\/_npx\/[0-9a-f]{16}|cache\/pnpm\/dlx\/[0-9a-z]{26,}\/[\w-]+|local\/share\/pnpm\/(global\/\d+|\.tools\/[^/]+\/\d[\w.-]*)|bun\/install\/global)\/(node_modules\/\.pnpm\/[^/]+\/)?node_modules\/(@[^/]+\/)?[^/@.][^/]*$`), "package.json"],
+  [new RegExp(String.raw`^${TOOL_HOME}bun\/install\/cache\/(@[^/]+\/)?[\w.-]+@\d[\w.+-]*(@@@\d+)?$`), "package.json"],
+  [new RegExp(String.raw`^${TOOL_HOME}cache\/uv\/sdists-v\d+\/(pypi|(index|url)\/[0-9a-f]{16})\/([\w.-]+\/\d[\w.+!-]*\/)?[\w-]{18,24}\/src$`), "PKG-INFO"],
+  [new RegExp(String.raw`^${TOOL_HOME}cache\/uv\/git-v\d+\/checkouts\/[0-9a-f]{16}\/[0-9a-f]{7,40}$`), ".git"],
+  [new RegExp(String.raw`^${TOOL_HOME}(cache\/uv\/git-v\d+\/db\/[0-9a-f]{16}|cargo\/git\/db\/[\w.-]+-[0-9a-f]{16})$`), "objects"],
+  [new RegExp(String.raw`^${TOOL_HOME}local\/share\/uv\/python\/(cpython|pypy|graalpy)-\d[\w.+-]*$`), "bin/python3"],
+  [new RegExp(String.raw`^${TOOL_HOME}cache\/node-gyp\/\d+\.\d+\.\d+$`), "installVersion"],
+  [new RegExp(String.raw`^${TOOL_HOME}cache\/node\/corepack\/(v\d+\/)?(npm|pnpm|yarn)\/\d[\w.+-]*$`), ".corepack"],
+  [new RegExp(String.raw`^${TOOL_HOME}cache\/ms-playwright\/(chromium|firefox|webkit|ffmpeg)[a-z_-]*-\d+$`), "INSTALLATION_COMPLETE"],
+  [new RegExp(String.raw`^${TOOL_HOME}cargo\/(registry\/src\/[\w.-]+-[0-9a-f]{16}\/[\w-]+-\d[\w.+-]*|git\/checkouts\/[\w.-]+-[0-9a-f]{16}\/[0-9a-f]{7,40})$`), ".cargo-ok"],
+  [new RegExp(String.raw`^${TOOL_HOME}rustup\/toolchains\/(stable|beta|nightly|\d[\d.]+)-[\w-]+$`), "lib/rustlib"],
+  // tools/skills_hub_install.py `quarantine_bundle`: a skill it fetched to look through, in a folder with a name given by chance.
+  [/^skills\/\.hub\/quarantine\/([^/]+)-\w{8}\/\1$/, "SKILL.md"],
 ];
 /** Where any tool keeps its settings, data and sign-ins in that home: nothing there is ever put aside. */
 const HOME_SETTINGS_RE = /^home\/\.((config|local\/(share|state)|ssh|aws|azure|docker|kube|gnupg|pki|password-store|codex|claude|gemini|qwen|grok|cursor|openhands|opencode|honcho|minimax|herenow|box|cloudflared|wrangler)\/|[\w-]*(rc|profile|login|logout)$)/;
@@ -324,7 +361,7 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
   lsp: [/^(package(-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|bin\/(ty|pyright-langserver|tsrs|typescript-language-server|vue-language-server|svelteserver|astro-ls|yaml-language-server|bash-language-server|intelephense|docker-langserver|gopls|rust-analyzer|clangd|lua-language-server|laravel-lsp)(\.(cmd|exe|bat))?)$/],
   // plugins/platforms/photon/sidecar_paths.py: what it copies there is a program.
   photon: [/^sidecar\/((index|patch-spectrum-mixed-attachments|send-format|stream-staleness)\.mjs|package(-lock)?\.json|README\.md|\.npmrc|\.gitignore|\.photon-npm-error\.log)$/],
-  // node_modules' own; the packages in it are {@link nodePackage}s.
+  // node_modules' own; the packages in it are {@link PROGRAM_FOLDERS}.
   node_modules: [NODE_MODULES_OWN_RE],
   // plugins/plugin_storage.py and its one user; hermes_cli/observability/shared_metrics_*.py.
   "plugin-data": [/^[^/]+\/(data|state)\.(db(-(journal|wal|shm))?|json)$|^hermes-achievements\/scan_(snapshot|checkpoint)\.json$/],
@@ -337,13 +374,13 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
   workspace: [/^meetings\/node_token\.json$/],
   // gateway/webapp_listener.py, hermes_cli/webapp_sign_in.py, webapp_access.py.
   webapp: [/^(session-token|native-sign-in-tokens\.json|sign-in-registration\.json|port-claim\.lock)$/],
-  // The texts it ships for each category (tools/skills_sync.py) and its bookkeeping: tools/skill_usage.py, skill_ledger.py, skill_manager_tool.py,
-  // skills_hub*.py, skills_guard.py; agent/curator.py, curator_backup.py. The skills it only moved away (`.archive`, `.restore-backups`) stay.
+  // Its bookkeeping: tools/skill_usage.py, skill_ledger.py, skill_manager_tool.py, skills_hub*.py, skills_guard.py; agent/curator.py,
+  // curator_backup.py. The text it ships for a category is {@link bundledSkills}', the skills it fetched to look through are {@link PROGRAM_FOLDERS}. The skills it only moved away (`.archive`, `.restore-backups`) stay.
   skills: [
-    /^[^/.][^/]*\/DESCRIPTION\.md$/,
-    /^\.(bundled_manifest|usage\.json|curator_(state|suppressed)|curator_ledger\.jsonl(\.(trim|compact)\.tmp)?|termux_bundled_sync_stamp|(bundled_manifest|usage|curator_suppressed|curator_state|tmp)_\w{8}\.tmp|locks\/(([0-9a-f]{64}|ledger)\.lock|curator-run(\.guard)?))$/,
+    /^\.(bundled_manifest|usage\.json(\.lock)?|curator_(state|suppressed)|curator_ledger\.jsonl(\.(trim|compact)\.tmp)?|termux_bundled_sync_stamp|(bundled_manifest|usage|curator_suppressed|curator_state|tmp)_\w{8}\.tmp|locks\/(([0-9a-f]{64}|ledger)\.lock|curator-run(\.guard)?))$/,
     /^\.curator_backups\/\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ(-\d\d)?\/(manifest\.json|cron-jobs\.json|skills\.tar\.gz)$/,
-    /^\.hub\/((lock|taps)\.json|audit\.log|\.ignore|\.lock_\w{8}\.tmp|index-cache\/(hermes-index|lobehub_index|[\w.-]+_[\w.-]+_[\w.-]*)\.json|scan-cache\/[0-9a-f]{64}-[0-9a-f]{16}\.json|quarantine\/([^/]+)-\w{8}\/\4\/.+)$/,
+    /^\.hub\/((lock|taps)\.json(\.lock)?|install\.lock|audit\.log|\.ignore|\.lock_\w{8}\.tmp|scan-cache\/[0-9a-f]{64}-[0-9a-f]{16}\.json)$/,
+    /^\.hub\/index-cache\/(hermes-index|lobehub_index|browse_sh_catalog|official_optional_dirs|clawhub_(catalog_v1|search_(listing|catalog)_v1_[0-9a-f]{32}(_\d+)?)|skills_sh_(sitemap_v1|featured|(search|detail)_[0-9a-f]{32})|well_known_index_[0-9a-f]{32})\.json$/,
   ],
   // The pictures and videos it made or was sent (images, videos, generated) stay; the rest of the cache is made again on use.
   cache: [
@@ -410,7 +447,7 @@ const HERMES_RECORDS = new Map([
   ["pending", [["subsystem", "origin", "payload"]]],
 ]);
 
-/** Is the JSON in `file`, or the first line of it, a record with one of these sets of keys, or a table of such? Nothing in it is nothing to keep. */
+/** Is the JSON in `file`, or the first line of it, a record with one of these sets of keys, or a table or list of such? Nothing in it is nothing to keep. */
 async function isRecordOf(file: string, sets: string[][]): Promise<boolean> {
   const text = (await fsp.readFile(file, "utf-8")).trim();
   if (text === "") return true;
@@ -418,7 +455,7 @@ async function isRecordOf(file: string, sets: string[][]): Promise<boolean> {
   for (const json of [text, text.split("\n", 1)[0]]) {
     try {
       const value: unknown = JSON.parse(json);
-      return has(value) || (isRecord(value) && Object.values(value).every(has));
+      return has(value) || ((isRecord(value) || Array.isArray(value)) && Object.values(value).every(has));
     } catch {
       // A log has a record in each line.
     }
@@ -489,11 +526,11 @@ async function isLock(file: string): Promise<boolean> {
 
 /** Is `rel`, a file or a `folder` in the role's profile `home`, Hermes' own rather than one the role or the owner made? A folder: with all it holds. */
 async function isHermesState(home: string, rel: string, folder: boolean): Promise<boolean> {
-  const name = path.basename(rel);
-  if (name === "__pycache__") return true;
-  if (folder) return false;
-  if (HERMES_HIDDEN_RE.test(rel)) return true;
-  if (HERMES_LOCK_RE.test(name) && (await isLock(path.join(home, rel)))) return true;
+  if (folder) return PROGRAM_FOLDERS.some(([re, left]) => re.test(rel) && fs.existsSync(path.join(home, rel, left)));
+  if (PYC_RE.test(rel) || HERMES_HIDDEN_RE.test(rel) || HERMES_LOCKS_RE.test(rel)) return true;
+  // The role works in its home and writes its skills: a lock there is only one that is listed, or an empty one among a tool's settings.
+  const inWork = /^(home|skills)\//.test(sandboxHome(rel));
+  if (HERMES_LOCK_RE.test(path.basename(rel)) && (inWork ? inSignIns(rel) && (await fsp.lstat(path.join(home, rel))).size === 0 : await isLock(path.join(home, rel)))) return true;
   if (!rel.includes("/")) return HERMES_STATE.has(rel) || HERMES_TOP_LOCK_RE.test(rel) || HERMES_STATE_RES.some((re) => re.test(rel));
   // Some it has in two places, an older version's too: `audio_cache/` is `cache/audio/`, `platforms/pairing/` is `pairing/` (hermes_constants.py `get_hermes_dir`).
   const [top, ...rest] = sandboxHome(rel)
@@ -502,6 +539,10 @@ async function isHermesState(home: string, rel: string, folder: boolean): Promis
     .replace(/^platforms\/(?=(pairing|matrix|whatsapp|whatsapp_cloud)\/)/, "")
     .split("/");
   const at = rest.join("/");
+  // tools/skills_hub_github.py `_tap_cache_key`: named after any repository and folder, so by what every entry of such a list has.
+  if (/^skills\/\.hub\/index-cache\/[\w.-]+_[\w.-]+_[\w.-]*\.json$/.test(rel) && !HERMES_FILES.get(top)?.some((re) => re.test(at))) {
+    return isRecordOf(path.join(home, rel), [["name", "source", "identifier", "trust_level"]]);
+  }
   const inModules = /^(?:lsp|photon\/sidecar|cache\/mcp-npx\/[0-9a-f]{16})\/node_modules\/(.+)$/.exec(rel)?.[1];
   if (inModules) return NODE_MODULES_OWN_RE.test(inModules);
   if (!HERMES_FILES.get(top)?.some((re) => re.test(at))) {
@@ -513,26 +554,66 @@ async function isHermesState(home: string, rel: string, folder: boolean): Promis
   return !sets || isRecordOf(path.join(home, rel), sets);
 }
 
-/** Is the folder `rel` a package npm put in the profile's own `node_modules`, or in one of Hermes'? It is made again from package.json, which stays. */
-function nodePackage(home: string, rel: string): boolean {
-  return /^(lsp\/|photon\/sidecar\/|cache\/mcp-npx\/[0-9a-f]{16}\/)?node_modules\/(@[^/]+\/)?[^/@]+$/.test(rel) && fs.existsSync(path.join(home, rel, "package.json"));
+/** What Python compiled a program to, beside it. */
+const PYC_RE = /(^|\/)__pycache__\/[^/]+\.pyc(\.\d+)?$/;
+
+/** Where pip and uv put packages in a home, and the programs of them. */
+const PYTHON_RE = new RegExp(String.raw`^(${TOOL_HOME}(?:cache\/uv|local\/(?:lib|bin|share\/uv)))\/`);
+
+/**
+ * Whether a file is one of a Python package pip or uv put in a home: every package comes with the list of its files
+ * (`<name>.dist-info/RECORD`), and a file no list there names is not a package's, wherever it is.
+ */
+function pythonPackages(home: string): (rel: string) => Promise<boolean> {
+  const lists = new Map<string, Promise<Set<string>>>();
+  const read = async (dir: string) => {
+    const files = new Set<string>();
+    for (const at of await fsp.readdir(path.join(home, dir), { recursive: true }).catch(() => [])) {
+      if (!at.endsWith(`.dist-info${path.sep}RECORD`)) continue;
+      const packages = path.join(dir, at, "..", "..");
+      for (const line of (await fsp.readFile(path.join(home, dir, at), "utf-8")).split(/\r?\n/)) {
+        // A path with a comma in it is in quotes, with its own quotes doubled.
+        const file = /^"((?:[^"]|"")+)"/.exec(line)?.[1].replaceAll('""', '"') ?? line.split(",", 1)[0];
+        if (file) files.add(path.join(packages, file));
+      }
+      for (const file of ["RECORD", "INSTALLER", "REQUESTED", "direct_url.json", "uv_cache.json", "uv_build.json"]) files.add(path.join(dir, at, "..", file));
+    }
+    return files;
+  };
+  return async (rel) => {
+    // A program of a package is in `.local/bin`, the list with it in `.local/lib`.
+    const dir = PYTHON_RE.exec(rel)?.[1].replace(/local\/bin$/, "local/lib");
+    if (!dir) return false;
+    if (!lists.has(dir)) lists.set(dir, read(dir));
+    return (await lists.get(dir)!).has(rel);
+  };
 }
 
 /**
  * Whether a folder under `skills/` is a skill Hermes itself put there, unchanged:
  * its hash is one `skills/.bundled_manifest` records (`<name>:<md5>`, computed as
  * the pinned tools/skills_sync.py `dir_hash` does). A changed one is the role's.
+ * And whether a category's DESCRIPTION.md is the text Hermes ships for it, as its
+ * program in `agentDir` has it; where that has none to compare, whether a skill
+ * Hermes put there is in that category.
  */
-async function bundledSkills(home: string): Promise<(rel: string) => Promise<boolean>> {
+async function bundledSkills(home: string, agentDir: string): Promise<(rel: string) => Promise<boolean>> {
   const manifest = await fsp.readFile(path.join(home, "skills", ".bundled_manifest"), "utf-8").catch(() => "");
   const hashes = new Set(manifest.split("\n").map((l) => l.slice(l.indexOf(":") + 1).trim()).filter((h) => /^[0-9a-f]{32}$/.test(h)));
-  return async (rel) => {
+  const bundled = async (rel: string): Promise<boolean> => {
+    const category = /^skills\/([^/.][^/]*)\/DESCRIPTION\.md$/.exec(rel)?.[1];
+    if (category) {
+      const [shipped, here] = await Promise.all([agentDir, home].map((dir) => fsp.readFile(path.join(dir, rel)).catch(() => null)));
+      if (shipped || !here) return Boolean(shipped && here?.equals(shipped));
+      for (const name of await fsp.readdir(path.join(home, "skills", category))) if (name !== "DESCRIPTION.md" && (await bundled(`skills/${category}/${name}`))) return true;
+      return false;
+    }
     const dir = path.join(home, rel);
     if (hashes.size === 0 || !rel.startsWith("skills/") || !fs.existsSync(path.join(dir, "SKILL.md"))) return false;
     const files = (await fsp.readdir(dir, { recursive: true, withFileTypes: true }))
       .filter((e) => e.isFile())
       .map((e) => path.relative(dir, path.join(e.parentPath, e.name)).split(path.sep))
-      .filter((parts) => !parts.includes("__pycache__"))
+      .filter((parts) => !PYC_RE.test(parts.join("/")))
       .sort((a, b) => {
         const at = a.findIndex((part, i) => part !== b[i]);
         return b[at] === undefined || a[at] > b[at] ? 1 : -1;
@@ -544,6 +625,7 @@ async function bundledSkills(home: string): Promise<(rel: string) => Promise<boo
     }
     return hashes.has(hash.digest("hex"));
   };
+  return bundled;
 }
 
 /** Thrown when the profile folder is there and is not this role's: nothing is written into it. */
@@ -758,14 +840,15 @@ export async function uninstallRoleFromHermes(id: string, root: string = hermesH
   }
   const held = await dashboardHoldsProfile(paths.home).catch(() => false);
   const marker = (await readMarker(paths.home))!;
-  const bundled = await bundledSkills(paths.home);
+  const bundled = await bundledSkills(paths.home, process.env.HERMES_AGENT_DIR || path.join(root, "hermes-agent"));
+  const packaged = pythonPackages(paths.home);
   const { keepRoleFiles } = await import("@/lib/agent-role-files");
   const kept = await keepRoleFiles({
     id: marker.roleId,
     name: (await findAgentRole(marker.roleId))?.name ?? marker.roleId,
     home: paths.home,
     installed: marker.files ?? {},
-    skip: async (rel, folder) => (await isHermesState(paths.home, rel, folder)) || (folder && nodePackage(paths.home, rel)) || (await bundled(rel)),
+    skip: async (rel, folder) => (await isHermesState(paths.home, rel, folder)) || (!folder && (await packaged(rel))) || (await bundled(rel)),
     signIns: inSignIns,
     confirmed,
     kept: marker.kept,
