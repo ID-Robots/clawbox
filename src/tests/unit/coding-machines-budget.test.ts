@@ -458,6 +458,46 @@ describe("the 80% notice", () => {
       expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
     });
 
+    it("a sweep that read the prices before they changed does not write its level over the pending cap notice", async () => {
+      vi.useFakeTimers({ toFake: ["Date"], now: DEC10 });
+      const read = fsp.readFile.bind(fsp);
+      const spy = vi.spyOn(fsp, "readFile");
+      try {
+        await pastEighty();
+        notify.announceCloudBudget.mockResolvedValueOnce(false);
+        expect(await lib.announceCloudBudgetIfDue()).toBe(false);
+        // Telegram is back and due again. While that sweep reads the ledger, the price goes
+        // to 12 (EUR 204 of 200) and the desktop is handed the cap's notice.
+        vi.setSystemTime(DEC10 + 31 * 60_000);
+        notify.announceCloudBudget.mockResolvedValue(true);
+        const capped = { month: "2026-12", level: "capped", capEur: 200, message: "capped 2026-12 204" };
+        spy.mockImplementationOnce((async (...args: Parameters<typeof fsp.readFile>) => {
+          await lib.setCloudBudgetConfig({ prices: { instanceHourEur: { "t3.large": 12 }, ebsGbMonthEur: 0 } });
+          expect(await lib.pendingCloudBudgetNotice()).toEqual(capped);
+          return read(...args);
+        }) as typeof fsp.readFile);
+        // The old figures are not sent, and the cap's notice is still to be shown.
+        expect(await lib.announceCloudBudgetIfDue()).toBe(false);
+        expect(notify.announceCloudBudget).toHaveBeenCalledTimes(1);
+        expect(await lib.pendingCloudBudgetNotice()).toEqual(capped);
+      } finally {
+        spy.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it("an acknowledgement of the 80% words after the cap was reached leaves the cap's notice pending, with no sweep in between", async () => {
+      await pastEighty();
+      notify.announceCloudBudget.mockResolvedValue(false);
+      await lib.announceCloudBudgetIfDue(DEC10);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toMatchObject({ level: "warn" });
+      await spend(3, "2026-12-05T00:00:00Z");
+      expect(await lib.acknowledgeCloudBudgetNotice("2026-12", "warn", 200, DEC10)).toBe(false);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toMatchObject({ level: "capped" });
+      expect(await lib.acknowledgeCloudBudgetNotice("2026-12", "capped", 200, DEC10)).toBe(true);
+      expect(await lib.pendingCloudBudgetNotice(DEC10)).toBeNull();
+    });
+
     it("starts clean in a new month and with a changed cap", async () => {
       await pastEighty();
       notify.announceCloudBudget.mockResolvedValue(false);
