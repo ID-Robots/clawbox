@@ -13482,20 +13482,27 @@ function askAssistantAtCap(run: CodingRun, at: number): void {
   }).then((told) => settleCapWake(run.id, at, told === true));
 }
 
-/** Runs whose `capWake` this process set: their own announce settles them, not the boot's look at what a restart cut off. */
-const capWakesHere = new Set<string>();
+/**
+ * The cap wakes this process sent, by run, for every copy of this module
+ * (process-store.ts): their own announce settles them, not the boot's look at
+ * what a restart cut off. `told` is null until that announce has ended.
+ */
+const capWakesHere = processStore("coding-agent:cap-wakes", () => new Map<string, { at: number; told: boolean | null }>());
 
 function markCapWake(run: CodingRun): void {
   run.capWake = { at: run.completedAt ?? Date.now(), told: false };
-  capWakesHere.add(run.id);
+  capWakesHere.set(run.id, { at: run.capWake.at, told: null });
 }
 
 /**
  * The end of `askAssistantAtCap`, or of one a restart cut off. A run resumed
- * meanwhile has no stop left to ask about. An owner's entry that could not be
+ * meanwhile has no stop left to ask about, unless its launch fails: then
+ * `launchOrPutBack` settles it again. An owner's entry that could not be
  * written keeps the marker, so the next boot asks again.
  */
 function settleCapWake(runId: string, at: number, told: boolean): void {
+  const sent = capWakesHere.get(runId);
+  if (sent?.at === at) sent.told = told;
   const run = loadRuns().find((r) => r.id === runId);
   if (!run || run.capWake?.at !== at || run.capWake.told) return;
   if (!told && !noteFixCapDecision(run)) return;
@@ -13520,8 +13527,8 @@ async function launchOrPutBack(run: CodingRun, resume: () => Promise<CodingRun>)
   const runId = run.id;
   // How it waited, for a launch that never started (below).
   const waited = {
-    status: run.status, error: run.error, completedAt: run.completedAt, resumable: run.resumable, pauseReason: run.pauseReason, pr: run.pr,
-    fixRounds: run.fixRounds, capWake: run.capWake ? { ...run.capWake, told: true } : null,
+    status: run.status, error: run.error, startedAt: run.startedAt, completedAt: run.completedAt, resumable: run.resumable, pauseReason: run.pauseReason, pr: run.pr,
+    fixRounds: run.fixRounds, capWake: run.capWake ? { ...run.capWake } : null,
   };
   const attempts = run.attempts.length;
   capAnswerLaunching.add(runId);
@@ -13547,6 +13554,9 @@ async function launchOrPutBack(run: CodingRun, resume: () => Promise<CodingRun>)
       current.attempts.splice(attempts);
       Object.assign(current, waited);
       persist(true);
+      // Its wake's announce ended during the launch, when there was no stop to settle.
+      const sent = capWakesHere.get(runId);
+      if (sent && sent.told !== null) settleCapWake(runId, sent.at, sent.told);
     }
     throw err;
   } finally {
@@ -19342,8 +19352,9 @@ export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?
   // Whatever the run asked the owner before this has had its answer, or been
   // overtaken by it: its open inbox questions close (coding-decisions.ts).
   // An inbox answer (`answersDecision`) is the answer to ONE entry, which its
-  // claim already closed: the run's other questions are still open.
-  if (!opts.fromTeammate && !opts.answersDecision) {
+  // claim already closed: the run's other questions are still open. So they are
+  // when the assistant says what one more round is to fix (`capWake`).
+  if (!opts.fromTeammate && !opts.answersDecision && !run.capWake) {
     supersedeDecisions({ runId: id, reasons: ["runQuestion", "teamQuestion"] });
     runMessageRevisions.set(id, (runMessageRevisions.get(id) ?? 0) + 1);
   }

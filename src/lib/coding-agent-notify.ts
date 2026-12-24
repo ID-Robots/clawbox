@@ -206,12 +206,19 @@ async function notifyPhones(kind: "run" | "team", id: string): Promise<void> {
  * A run of the assistant's that the fix-round cap stopped is the assistant's
  * to decide on (TASK-3924): its chat is told and the owner is sent nothing.
  * Answers true for that alone; when no chat could be told, the owner's legs go
- * for such a run too.
+ * for such a run too, unless it was resumed meanwhile.
  */
 export async function announceCodingAgent(run: CodingRun): Promise<true | void> {
-  if (run.status === "gave_up" && capStopIsAssistants(run) && (await notifyOriginChat(run))) {
-    await tickRunStep(run);
-    return true;
+  if (run.status === "gave_up" && capStopIsAssistants(run)) {
+    const told = await notifyOriginChat(run);
+    const { getRun } = await import("@/lib/coding-agent");
+    const now = told ? null : getRun(run.id);
+    // Resumed before its chat's turn was cut off: this stop is over, so there is nothing to ask the owner.
+    const resumed = !!now && now.completedAt !== run.completedAt;
+    if (told || resumed) {
+      await tickRunStep(run);
+      return told || undefined;
+    }
   }
   const message = buildAnnouncement(run);
   await notifyDesktop(run, message);

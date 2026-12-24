@@ -37,7 +37,8 @@ vi.mock("@/lib/mcp-token", () => ({ getMcpToken: () => "mcp-bearer-for-the-test"
 
 // The settle chain's wake, which the notice waits for (coding-agent.ts).
 const waitForRun = vi.hoisted(() => vi.fn<(id: string, ms: number) => Promise<null>>(async () => null));
-vi.mock("@/lib/coding-agent", () => ({ waitForRun }));
+const getRun = vi.hoisted(() => vi.fn<(id: string) => Partial<CodingRun> | null>(() => null));
+vi.mock("@/lib/coding-agent", () => ({ waitForRun, getRun }));
 
 import { DATA_DIR } from "@/lib/config-store";
 import {
@@ -514,6 +515,15 @@ describe("a run of the assistant's that the fix-round cap stopped (TASK-3924)", 
     fetchMock.mockResolvedValueOnce(sse(["delta", { text: "Let me look" }], ["stopped", {}]));
     await expect(announceCodingAgent(capped())).resolves.toBeUndefined();
     expect(kvGet("ui:pending-actions")).toContain("run-k3x9q2ab");
+  });
+
+  it.each([["resumed the run", null, false], ["left it as it waited", 5, true]] as const)("on Hermes, a turn stopped after it %s", async (_what, completedAt, asked) => {
+    getActiveHarness.mockResolvedValue("hermes");
+    recordRunChatOrigin("run-k3x9q2ab", { harness: "hermes", key: HERMES_TAB, at: 1 });
+    fetchMock.mockResolvedValueOnce(sse(["delta", { text: "One more round" }], ["stopped", {}]));
+    getRun.mockReturnValueOnce({ completedAt });
+    await expect(announceCodingAgent(capped({ completedAt: 5 }))).resolves.toBeUndefined();
+    expect((kvGet("ui:pending-actions") ?? "").includes("run-k3x9q2ab")).toBe(asked);
   });
 
   it.each([

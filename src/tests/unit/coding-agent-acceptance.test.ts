@@ -1954,7 +1954,11 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     let told: (value: boolean) => void = () => {};
     announceCodingAgent.mockImplementationOnce(() => new Promise<boolean>((resolve) => { told = resolve; }));
     const { id } = await capped("agent");
-    lib.watchStaleDecisions();
+    // The boot hook runs its own copy of the module (process-store.ts).
+    vi.resetModules();
+    const boot = await import("@/lib/coding-agent");
+    expect(boot).not.toBe(lib);
+    boot.watchStaleDecisions();
     expect(await entries()).toEqual([]);
     told(true);
     await vi.waitFor(() => expect(lib.getRun(id)?.capWake?.told).toBe(true));
@@ -1983,14 +1987,53 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     const run = lib.getRun(id)!;
     if (fault === "throws") spawnFault.once = true;
     else childStartFault.once = true;
+    // It waits a while: a resume moves the start by that gap, and gives it back.
+    await new Promise((resolve) => setTimeout(resolve, 20));
     await expect(lib.resumeRun(id)).rejects.toMatchObject({ kind: "not_ready" });
     expect(await lib.waitForRunSettled(id, 20_000)).toBe(true);
     const kept = lib.getRun(id)!;
-    expect(kept).toMatchObject({ status: "gave_up", resumable: true, fixRounds: run.fixRounds, capWake: run.capWake });
+    expect(kept).toMatchObject({ status: "gave_up", resumable: true, startedAt: run.startedAt, fixRounds: run.fixRounds, capWake: run.capWake });
     expect(kept.attempts).toEqual(run.attempts);
     expect(kept.worktree?.removed).toBe(false);
     expect(fs.existsSync(kept.worktree!.path)).toBe(true);
     expect(fs.existsSync(path.join(projectDir, "work.txt"))).toBe(false);
+  });
+
+  it.each(["during", "after"] as const)("a wake that fails %s a launch that never starts: the owner is asked", async (when) => {
+    let told: (value: boolean) => void = () => {};
+    announceCodingAgent.mockImplementationOnce(() => new Promise<boolean>((resolve) => { told = resolve; }));
+    const { id } = await capped("agent");
+    const runsFile = path.join(root, "data", "coding-agent-runs.json");
+    const rename = fs.renameSync;
+    let launching = false;
+    const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      rename(from, to);
+      if (when !== "during" || launching || String(to) !== runsFile || lib.getRun(id)?.status !== "running") return;
+      launching = true;
+      told(false);
+    });
+    spawnFault.once = true;
+    try { await expect(lib.resumeRun(id)).rejects.toMatchObject({ kind: "not_ready" }); } finally { spy.mockRestore(); }
+    expect(launching).toBe(when === "during");
+    if (when === "after") {
+      expect(lib.getRun(id)?.capWake).toMatchObject({ told: false });
+      expect(await entries()).toEqual([]);
+      told(false);
+    }
+    await vi.waitFor(async () => expect(await entries()).toEqual([expect.objectContaining({ reason: "fixRoundsOut", runId: id, status: "open" })]));
+    expect(lib.getRun(id)?.capWake ?? null).toBeNull();
+  });
+
+  it("what the assistant says to fix leaves the run's own question to the owner open", async () => {
+    announceCodingAgent.mockResolvedValueOnce(true);
+    const { id } = await capped("agent");
+    const { openDecision } = await import("@/lib/coding-decisions");
+    const { runQuestionDecision } = await import("@/lib/coding-decision-state");
+    openDecision(runQuestionDecision({ runId: id, projectId: "site", text: "Which colour?" }));
+    const revision = lib.runMessageRevision(id);
+    lib.queueRunMessage(id, "Make GET /health answer 200.");
+    expect(await entries()).toEqual([expect.objectContaining({ reason: "runQuestion", runId: id, status: "open" })]);
+    expect(lib.runMessageRevision(id)).toBe(revision);
   });
 });
 
