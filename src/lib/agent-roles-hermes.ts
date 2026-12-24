@@ -243,6 +243,8 @@ const HERMES_STATE_RES = [
  * (`interrupted_turns.json.lock`) or hidden. A project's `yarn.lock` is none.
  */
 const HERMES_LOCK_RE = /\.(pid|sock)$|^\.(.+\.)?lock$|\.[a-z]+\.lock$/i;
+/** What stands in one: nothing, a process's id and start, or a record with its id. Anything else is work under such a name. */
+const HERMES_LOCK_TEXT_RE = /^[\s\0\d.]*$|^\s*\{[^]*"pid"\s*:/;
 /** The locks it has at the top of a profile under a name of their own. */
 const HERMES_TOP_LOCK_RE = /^(auth|gateway|active_sessions|vault|wake-word|clarify|pm|start|install|run|owner|prepare|port-claim)\.lock$/;
 
@@ -481,13 +483,17 @@ const HERMES_HIDDEN_RE = new RegExp(`^\\.(${[
   String.raw`clawbox-role\.json(\.tmp-.+)?`,
 ].join("|")})$`, "i");
 
+async function isLock(file: string): Promise<boolean> {
+  return (await fsp.lstat(file)).size <= 4096 && HERMES_LOCK_TEXT_RE.test(await fsp.readFile(file, "utf-8"));
+}
+
 /** Is `rel`, a file or a `folder` in the role's profile `home`, Hermes' own rather than one the role or the owner made? A folder: with all it holds. */
 async function isHermesState(home: string, rel: string, folder: boolean): Promise<boolean> {
   const name = path.basename(rel);
   if (name === "__pycache__") return true;
   if (folder) return false;
   if (HERMES_HIDDEN_RE.test(rel)) return true;
-  if (HERMES_LOCK_RE.test(name)) return true;
+  if (HERMES_LOCK_RE.test(name) && (await isLock(path.join(home, rel)))) return true;
   if (!rel.includes("/")) return HERMES_STATE.has(rel) || HERMES_TOP_LOCK_RE.test(rel) || HERMES_STATE_RES.some((re) => re.test(rel));
   // Some it has in two places, an older version's too: `audio_cache/` is `cache/audio/`, `platforms/pairing/` is `pairing/` (hermes_constants.py `get_hermes_dir`).
   const [top, ...rest] = sandboxHome(rel)

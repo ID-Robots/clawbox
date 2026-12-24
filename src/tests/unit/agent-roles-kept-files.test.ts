@@ -732,6 +732,9 @@ it("Hermes: a role that only chatted leaves no folder: the turns its dashboard h
   expect(fs.existsSync(kept())).toBe(false);
 });
 
+/** `text`, or for a lock, a socket or a process's id what Hermes writes in one. */
+const orLock = (rel: string, text: string) => (/\.(lock|sock)$/.test(rel) ? "" : rel.endsWith(".pid") ? "4242\n1766\n" : text);
+
 it("Hermes: keeps the role's memory, its jobs' output, its pictures and its own skill; never Hermes' state or a skill Hermes shipped", async () => {
   const hermes = path.join(root, "home", ".hermes");
   await installRoleOnHermes(ROLE, NEEDS, [], hermes);
@@ -754,7 +757,7 @@ it("Hermes: keeps the role's memory, its jobs' output, its pictures and its own 
     "backups/hermes-backup-2026-12-23.zip", "webapp/session-token", "desktop/interrupted_turns.json", "desktop/interrupted_turns.json.lock",
     "auth.lock", "config.yaml.lock", "cache/images/index.json.lock", "work/.sync.lock", "work/serve.pid", "hook_outputs/s1/0123456789abcdef0123456789abcdef.txt", "shared-state.db", "gateway.parked", "gateway-connection-tokens.json", "google_chat_user_token.json",
     "memories/MEMORY.md.lock", "skills/.usage.json", "skills/office/DESCRIPTION.md", "home/.gitconfig", ".hermes_history", "models_dev_cache.json",
-  ]) write(rel);
+  ]) write(rel, orLock(rel, "x"));
   write("mcp-tokens/docs.json", JSON.stringify({ access_token: "placeholder", token_type: "Bearer" }));
   write("platforms/pairing/telegram-approved.json", JSON.stringify({ 1: { user_name: "a", approved_at: 1 } }));
   // Shipped by Hermes and unchanged (tools/skills_sync.py dir_hash: md5 over each path and its bytes), and one that was changed since.
@@ -839,7 +842,7 @@ it.each(["pending", "logs", "state", "bin", "vault", "kanban", "whatsapp", "matr
 
 it("Hermes: a work file beside Hermes' own in any of its folders is kept or named; Hermes' own are neither", async () => {
   const { write, uninstall } = await hermesRole();
-  HERMES_WRITES.forEach((rel) => write(rel, "password: placeholder-value\n"));
+  HERMES_WRITES.forEach((rel) => write(rel, orLock(rel, "password: placeholder-value\n")));
   Object.entries(HERMES_RECORDS).forEach(([rel, record]) => write(rel, JSON.stringify(record)));
   const folders = [...new Set([...[...HERMES_WRITES, ...Object.keys(HERMES_RECORDS)].map((rel) => rel.split("/")[0]), "image_cache", "price_cache", "session-exports"])];
   const [named, own] = [true, false].map((signIn) => folders.filter((f) => SIGN_INS.includes(f) === signIn).map((f) => `${f}/2026/invoices.csv`).sort());
@@ -931,7 +934,8 @@ it("Hermes: a role that chatted, ran a job, used the browser and made a picture 
     "state.db.pre-update-emergency-20261223-101500.bak", "state.db.corrupt-1798031479", "config.yaml.good.20261223-151044", "auth.json.corrupt", "kanban/kanban.db.corrupt.0123456789abcdef.bak", "cache/pet-gen/0a1b2c3d4e5f/reference.png",
     "cache/scratch/hermes-results/toolu_01AbCdEfGhIjKlMnOpQrStUv.txt", "cache/scratch/hermes_rpc/req_000001", "cache/scratch/hermes_rpc/res_000001.tmp", "cache/scratch/hermes-ssh/0123456789abcdef.sock", "proxy/mappings.json.rotated-20261223T101500",
   );
-  left.forEach((rel) => write(rel, "api_key: placeholder-value\n"));
+  left.forEach((rel) => write(rel, orLock(rel, "api_key: placeholder-value\n")));
+  write("runtime/worker.pid", '{"kind": "worker", "pid": 4242}');
   write("bot-desktop/browser-profile/NewComponent/7/manifest.json", '{"manifest_version": 2, "name": "api_key: placeholder-value"}');
   const work = ["cache/generated/images/image_20261223_151216_bf6e10ee.png", "cron/output/1e4997bbfba1/2026-12-23_15-12-14.md", "memories/MEMORY.md"];
   work.forEach((rel) => write(rel, "The owner likes tea.\n"));
@@ -970,7 +974,7 @@ it("Hermes: the sign-ins it keeps in a profile raise no question; a file of the 
 it("Hermes: a hidden work file in home/ or skills/ is kept, or named before it is deleted; what Hermes and the tools write there is neither", async () => {
   const { write, uninstall } = await hermesRole();
   const own = [
-    "home/.notes.txt", "home/.project/plan.md", "home/.local/bin/import.sh", "home/.cache/plan.md", "home/.npm/plan.md", "home/visible.txt", "sandboxes/docker/t1/home/.notes.txt",
+    "home/.notes.txt", "home/.notes.lock", "notes/plan.md.lock", "notes/walk.pid", "home/.project/plan.md", "home/.local/bin/import.sh", "home/.cache/plan.md", "home/.npm/plan.md", "home/visible.txt", "sandboxes/docker/t1/home/.notes.txt",
     "skills/.drafts/idea.md", "skills/.notes.md", "skills/.drafts/DESCRIPTION.md", "skills/.git/HEAD", "skills/.hub/plan.md", "skills/.hub/index-cache/plan.json", "skills/.hub/quarantine/plan.md", "skills/.locks/plan.md", "skills/.curator_backups/plan.md",
     // A skill of the role's that Hermes only moved away.
     "skills/.archive/invoices/SKILL.md", "skills/.restore-backups/official-optional-20261223-101500/office/invoices/SKILL.md", ".curator_backups/plan.md",
@@ -989,7 +993,7 @@ it("Hermes: a hidden work file in home/ or skills/ is kept, or named before it i
     `skills/.locks/${HEX}${HEX}.lock`, "skills/.locks/ledger.lock", "skills/.locks/curator-run", "skills/.locks/curator-run.guard", "skills/.curator_backups/2026-12-23T10-15-00Z/skills.tar.gz", "skills/.curator_backups/2026-12-23T10-15-00Z-01/manifest.json",
     "skills/.hub/lock.json", "skills/.hub/taps.json", "skills/.hub/audit.log", "skills/.hub/.ignore", "skills/.hub/index-cache/hermes-index.json", "skills/.hub/index-cache/clawhub_catalog_v1.json", `skills/.hub/scan-cache/${HEX}${HEX}-0123456789abcdef.json`,
     "skills/.hub/quarantine/notion-ab12cd34/notion/SKILL.md", "skills/office/DESCRIPTION.md", `.curator_backups/blobs/${HEX}${HEX}`,
-  ]) write(rel, "api_key: placeholder-value\n");
+  ]) write(rel, orLock(rel, "api_key: placeholder-value\n"));
   // One Hermes shipped, unchanged, that it moved away.
   write("skills/.archive/notion/SKILL.md", "shipped");
   write("skills/.bundled_manifest", `notion:${createHash("md5").update("SKILL.md").update("shipped").digest("hex")}\n`);
