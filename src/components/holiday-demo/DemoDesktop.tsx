@@ -87,7 +87,9 @@ async function openAsked(ask: DemoAsk): Promise<void> {
   if (section) dispatchOpenSettingsSection(section);
   // An app from the Store is known only once the box has said what is on it: asked again until its window is there.
   const up = () => document.querySelector('[data-desk-part="window"], [data-testid="mobile-app-window"]');
-  for (let i = 0; app && i < 60 && !up(); i++) { dispatchOpenApp(app); await new Promise((go) => setTimeout(go, app.startsWith("installed-") ? 250 : 1500)); }
+  // Its icon's name will do: the desktop itself says `installed-` before it, and hears nothing in a name it does not know.
+  const names = !app || app.startsWith("installed-") ? [app] : [app, `installed-${app}`];
+  for (let i = 0; app && i < 60 && !up(); i++) { for (const name of names) if (name && !up()) dispatchOpenApp(name); await new Promise((go) => setTimeout(go, app.startsWith("installed-") ? 250 : 1500)); }
 }
 
 /**
