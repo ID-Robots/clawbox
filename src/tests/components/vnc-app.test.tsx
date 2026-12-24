@@ -12,7 +12,8 @@ class MockRFB {
   target: HTMLElement;
   canvas: HTMLCanvasElement;
   listeners = new Map<string, RfbListener[]>();
-  disconnect = vi.fn();
+  // The real viewer takes its picture out of the window at once (rfb.js, _disconnect).
+  disconnect = vi.fn(() => { this.canvas.parentElement?.remove(); });
   sendKey = vi.fn();
   focus = vi.fn(() => {
     this.canvas.focus();
@@ -497,6 +498,7 @@ describe("VNCApp", () => {
     act(() => { first.emit("disconnect", { clean: false }); });
     fireEvent.click(await findByRole("button", { name: "vnc.reconnect" }));
     await waitFor(() => { expect(mockRfbInstances).toHaveLength(2); });
+    expect(document.querySelectorAll("canvas")).toHaveLength(1);
     act(() => { mockRfbInstances[1].emit("connect"); });
     act(() => { first.emit("disconnect", { clean: false }); });
 
