@@ -54,7 +54,7 @@ export function installOneBox(box: DemoBox, locale: string, settings?: ReturnTyp
       let body: Record<string, unknown> = {};
       if (typeof init?.body === "string") try { body = JSON.parse(init.body) as Record<string, unknown>; } catch { /* not JSON */ }
       const raw = init?.body ?? null;
-      const said = (await apps?.({ method, url, body, raw, signal: init?.signal })) ?? (await rest?.(method, url)) ?? (await settings(method, url, body));
+      const said = (await apps?.({ method, url, body, raw, signal: init?.signal })) ?? (await rest?.(method, url, body)) ?? (await settings(method, url, body));
       if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
       if (said && method === "GET" && url.pathname === "/setup-api/clawdle" && box.canvas) {
         const all = await said.json() as { canvases: unknown[] };

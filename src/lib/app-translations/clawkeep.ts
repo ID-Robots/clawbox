@@ -170,4 +170,6 @@ export const clawkeepWords = words({
   "clawkeep.pair.thenEnterCode": ["Type this code there:", "Напиши там този код:"],
   "clawkeep.pair.waitingAuthorization": ["Waiting for you to confirm on that page…", "Чакам да потвърдиш на онази страница…"],
   "clawkeep.unpairButton": ["Unlink", "Прекъсни връзката"],
+  "clawkeep.inMinutes": ["in {mins}m", "след {mins} мин"],
+  "clawkeep.inHours": ["in {hours}h {mins}m", "след {hours} ч {mins} мин"],
 });

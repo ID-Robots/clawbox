@@ -107,3 +107,6 @@ html[data-desk-theme="light"] .k .cb-code-pre { color: var(--k-on-mark); filter:
 /* kit.css asks for this space and its own reset of <p> takes it away again. */
 .k-dialog.k-dialog.k-dialog > p, .k-scrim .k-dialog > * + :is(p, ul, div, label):not(.k-dialog-foot) { margin-top: 12px; }
 .k-note > div > * + p { margin-top: 4px; }
+/* A note whose one button only closes it: the cross stands in the corner, not on a line of its own. */
+.k-note:has(> div > .k-btns > [data-only]:only-child) { position: relative; padding-inline-end: 48px; }
+.k-note > div > .k-btns:has(> [data-only]:only-child) { position: absolute; inset-inline-end: 8px; top: 8px; margin: 0; }

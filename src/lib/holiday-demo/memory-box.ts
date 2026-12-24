@@ -37,7 +37,7 @@ export function memoryBox({ state, person, harness }: AppAsk): AppBox {
   let recorded = !fresh;
   let localModel = "qwen3-embedding-0.6b";
   const here = new Set(fresh ? [] : ["qwen3-embedding-0.6b"]);
-  let files = fresh ? 0 : 1204, waiting = attention ? 38 : 0;
+  let files = fresh ? 0 : 1204, waiting = attention ? 38 : fresh ? 0 : 6;
   let mismatched = attention;
   let ram = false;
   let schedule = { enabled: !fresh, frequency: "daily", timeOfDay: "03:00", weekday: 0 };
