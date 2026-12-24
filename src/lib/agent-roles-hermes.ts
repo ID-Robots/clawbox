@@ -248,6 +248,24 @@ const HERMES_TOP_LOCK_RE = /^(auth|gateway|active_sessions|vault|wake-word|clari
 
 /** What npm and pnpm keep in a `node_modules` beside the packages. */
 const NODE_MODULES_OWN_RE = /^\.(bin\/[\w-]+(\.(cmd|ps1))?|(cache|pnpm)\/.+|package-lock\.json|modules\.yaml|yarn-integrity|pnpm-workspace-state[\w-]*\.json)$/;
+/**
+ * What the tools Hermes runs (shells, git, gh, ssh, npm, pip, uv, …) keep in the home it gives them, by each tool's own
+ * layout: histories, settings and sign-ins, then caches and packages. Any other file there is not theirs for certain,
+ * nor is a setting that is written by hand (`.ssh/config`, `.pgpass`).
+ */
+const HOME_FILES = [
+  /^\.(((ba|z|fi)?sh|python|node_repl|psql|mysql|sqlite|rediscli)_history|lesshst|viminfo|wget-hsts|gitconfig|git-credentials|netrc|npmrc|xurl|modal\.toml|claude\.json(\.backup)?)$/,
+  /^\.(ssh\/(known_hosts(\.old)?|id_(rsa|dsa|ecdsa|ed25519)(_sk)?(\.pub)?)|aws\/(config|credentials|(sso|cli)\/cache\/[0-9a-f]{40}\.json)|docker\/config\.json|kube\/config|codex\/(auth\.json|config\.toml)|claude\/(\.credentials|settings)\.json|cloudflared\/cert\.pem)$/,
+  /^\.gnupg\/((pubring|trustdb)\.(kbx|gpg)~?|random_seed|private-keys-v1\.d\/[0-9A-F]{40}\.key|openpgp-revocs\.d\/[0-9A-F]{40}\.rev)$/,
+  /^\.config\/(gh\/(config|hosts)\.yml|git\/(config|credentials)|rclone\/rclone\.conf|configstore\/update-notifier-[\w@.-]+\.json)$/,
+  /^\.config\/gcloud\/((access_tokens|credentials|default_configs)\.db|active_config|config_sentinel|gce|\.last_[\w.]+|application_default_credentials\.json|configurations\/config_[\w-]+|logs\/\d{4}\.\d\d\.\d\d\/[\d.]+\.log)$/,
+  /^\.npm\/(_(cacache\/(content-v2|index-v5|tmp)|npx\/[0-9a-f]{16}|prebuilds)\/.+|_logs\/[\dTZ_-]+-debug-\d+\.log|_update-notifier-last-checked)$/,
+  /^\.cache\/(pip\/((http|http-v2|wheels|selfcheck)\/.+|CACHEDIR\.TAG)|uv\/([a-z-]+-v\d+\/.+|CACHEDIR\.TAG|\.gitignore|\.lock)|pnpm\/(dlx|metadata[\w.-]*|v\d+)\/.+|node-gyp\/\d[\d.]+\/.+|node\/corepack\/v\d+\/.+|ms-playwright\/([a-z_]+-\d+|\.links)\/.+|huggingface\/(hub|xet|datasets|modules)\/.+|go-build\/[0-9a-f]{2}\/[0-9a-f]+-[ad]|matplotlib\/fontlist-v\d+\.json|fontconfig\/[0-9a-f-]+\.cache-\d+|gh\/[0-9a-f]{2,}(\/.+)?)$/,
+  /^\.(local\/(lib\/python3\.\d+\/site-packages\/.+|share\/(uv\/(python|tools)\/.+|pnpm\/(global|store|\.tools)\/.+)|state\/gh\/(state\.yml|device-id))|cargo\/(registry|git\/(db|checkouts))\/.+|rustup\/(toolchains|update-hashes|downloads)\/.+|bun\/install\/(cache|global)\/.+)$/,
+];
+/** Where any tool keeps its settings, data and sign-ins in that home: nothing there is ever put aside. */
+const HOME_SETTINGS_RE = /^home\/\.((config|local\/(share|state)|ssh|aws|azure|docker|kube|gnupg|pki|password-store|codex|claude|gemini|qwen|grok|cursor|openhands|opencode|honcho|minimax|herenow|box|cloudflared|wrangler)\/|[\w-]*(rc|profile|login|logout)$)/;
+
 /** An id Hermes gives a session (session_rules/session_ids.py `SESSION_ID_RECOGNIZERS`). */
 const SID = String.raw`(\d{8}_\d{6}_[\w-]+|cron_[\w.-]+_\d{8}_\d{6}|bg_(\d{6}_)?[0-9a-f]{6}|room_[0-9a-f]{32}|api_\d{9,}_[0-9a-f]{8}|api-[0-9a-f]{16}|run_[0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})`;
 
@@ -309,18 +327,22 @@ const HERMES_FILES = new Map<string, RegExp[]>(Object.entries({
   // plugins/plugin_storage.py and its one user; hermes_cli/observability/shared_metrics_*.py.
   "plugin-data": [/^[^/]+\/(data|state)\.(db(-(journal|wal|shm))?|json)$|^hermes-achievements\/scan_(snapshot|checkpoint)\.json$/],
   telemetry: [/^shared_metrics\/(metrics\.sqlite3(-(journal|wal|shm))?|(process|provider_setup)_markers\/[\w-]+-\d+(-\d+)?\.json[\w.-]*|(pending|recorded)_(installs|updates)\/[\w-]*[0-9a-f]{12}(\.json[\w.-]*)?)$/],
-  // terminal_backends/docker.py: a sandbox's home, dot entries as in `home`; its workspace is the role's.
-  sandboxes: [/^[^/]+\/[^/]+\/home\/\./],
-  // The home its commands run in, when there is one: dot entries are the tools' own settings and sign-ins.
-  home: [/^\./],
+  // The home its commands run in, when there is one (hermes_constants.py `get_subprocess_home`).
+  home: HOME_FILES,
   // hermes_cli/backup.py, config_backups.py: archives and settings of the profile, sign-ins and sessions in them.
   backups: [/^((hermes-backup|pre-(update|migration|transfer))-\d{4}-\d\d-\d\d(-\d{6})?(-[0-9a-f]{6})?(\.incomplete)?\.zip|\..+\.zip\.\d+-\d+\.partial|config\/config\.yaml\.[\w-]+\.\d{8}-\d{6})$/],
   // hermes_cli/profiles.py `PROFILE_CREDENTIAL_PATHS`: the Google Meet plugin's sign-in; the rest of `workspace` is the role's.
   workspace: [/^meetings\/node_token\.json$/],
   // gateway/webapp_listener.py, hermes_cli/webapp_sign_in.py, webapp_access.py.
   webapp: [/^(session-token|native-sign-in-tokens\.json|sign-in-registration\.json|port-claim\.lock)$/],
-  // Hermes' bookkeeping, and the texts it ships for each category.
-  skills: [/^\.|^[^/]+\/DESCRIPTION\.md$/],
+  // The texts it ships for each category (tools/skills_sync.py) and its bookkeeping: tools/skill_usage.py, skill_ledger.py, skill_manager_tool.py,
+  // skills_hub*.py, skills_guard.py; agent/curator.py, curator_backup.py. The skills it only moved away (`.archive`, `.restore-backups`) stay.
+  skills: [
+    /^[^/.][^/]*\/DESCRIPTION\.md$/,
+    /^\.(bundled_manifest|usage\.json|curator_(state|suppressed)|curator_ledger\.jsonl(\.(trim|compact)\.tmp)?|termux_bundled_sync_stamp|(bundled_manifest|usage|curator_suppressed|curator_state|tmp)_\w{8}\.tmp|locks\/(([0-9a-f]{64}|ledger)\.lock|curator-run(\.guard)?))$/,
+    /^\.curator_backups\/\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ(-\d\d)?\/(manifest\.json|cron-jobs\.json|skills\.tar\.gz)$/,
+    /^\.hub\/((lock|taps)\.json|audit\.log|\.ignore|\.lock_\w{8}\.tmp|index-cache\/(hermes-index|lobehub_index|[\w.-]+_[\w.-]+_[\w.-]*)\.json|scan-cache\/[0-9a-f]{64}-[0-9a-f]{16}\.json|quarantine\/([^/]+)-\w{8}\/\4\/.+)$/,
+  ],
   // The pictures and videos it made or was sent (images, videos, generated) stay; the rest of the cache is made again on use.
   cache: [
     /^((banner_snapshot|bws_cache(\.enc)?|op_cache|discord_capabilities|endpoint_model_metadata|image_token_costs|local_endpoint_probes|mcp_schema_cache|model_catalog|nous_recommended_cache|oauth_heal_clean|openrouter_(curated_catalog|model_metadata)|plugin-catalog|plugin_toolset_keys|prompt_cache_routes|reasoning_caps|router_catalog|schema_columns|worktree_merge_verdicts)\.json|platform-ca-bundle\.pem|left-core(\.(placed|installing|said)-[\w-]+|-[\w-]+\.failed|-notices\.jsonl)|default-plugins\.(pass|(placed|installing)-[\w-]+|result-[\w-]+\.json))$/,
@@ -367,8 +389,10 @@ const SIGN_IN_FOLDERS = new Set([
   "whatsapp", "whatsapp_cloud", "weixin", "proxy", "backend_migration", "desktop-ssh", "google_chat_user_tokens", "google_chat_user_oauth_pending",
   "bot-desktop", "browser-profile", "browser-profiles", "browser_profiles", "browser_auth", "chrome-debug", "webapp",
 ]);
-/** Is this path in one of {@link SIGN_IN_FOLDERS}, or in a profile the browser tool makes for one use (browser/launcher.py)? */
-const inSignIns = (rel: string) => SIGN_IN_FOLDERS.has(rel.split("/")[0]) || /^cache\/browser(\/|$)/.test(rel);
+/** Is this path in one of {@link SIGN_IN_FOLDERS}, among the settings in a home of its tools, or in a profile the browser tool makes for one use (browser/launcher.py)? */
+const inSignIns = (rel: string) => SIGN_IN_FOLDERS.has(rel.split("/")[0]) || /^cache\/browser(\/|$)/.test(rel) || HOME_SETTINGS_RE.test(sandboxHome(rel));
+/** terminal_backends/docker.py: a sandbox's home is one as {@link HOME_FILES}' is; the rest of a sandbox is the role's. */
+const sandboxHome = (rel: string) => rel.replace(/^sandboxes\/[^/]+\/[^/]+\/home\//, "home/");
 /** In these a name is a server's, an account's or a chat's, so any: a record is Hermes' own by the keys the writing module always gives it, one of these sets. */
 const HERMES_RECORDS = new Map([
   // tools/mcp/auth/storage.py: tokens, client, server.
@@ -401,7 +425,7 @@ async function isRecordOf(file: string, sets: string[][]): Promise<boolean> {
 }
 
 /** Where a browser has its profile (`--user-data-dir`): hermes_cli/browser_connect.py, browser/desktop_profile.py, browser/launcher.py. */
-const CHROME_ROOT_RE = /^(?:(?:browser-profile|browser-profiles|browser_profiles|cache\/browser\/chromium)\/[^/]+|bot-desktop\/browser-profile|chrome-debug)\/(.+)$/;
+const CHROME_ROOT_RE = /^(?:(?:browser-profile|browser-profiles|browser_profiles|cache\/browser\/chromium)\/[^/]+|home\/\.(?:config|cache)\/(?:google-chrome|chromium)|bot-desktop\/browser-profile|chrome-debug)\/(.+)$/;
 /** Its files with no ending at the top of a profile, and of an extension's storage in it. */
 const CHROME_NAMES = String.raw`(Account Web Data|AccountBookmarks|Affiliation Database|BookmarkMergedSurfaceOrdering|Bookmarks|BrowsingTopicsState|Consent To Send Stats|Cookies|CrashpadMetrics|DIPS|DevToolsActivePort|DownloadMetadata|EncryptedBookmarks\d*|Extension Cookies|Favicons|First Run|History|LOCK|LOG|Last Browser|Last Version|Local State|Login Data|Login Data For Account|Network Action Predictor|Network Persistent State|Preferences|PreferredApps|QuotaManager|README|Reporting and NEL|SCT Auditing Pending Reports|Safe Browsing Cookies|Secure Preferences|ServerCertificate|SharedStorage|Shortcuts|Top Sites|TransportSecurity|Trust Tokens|Variations|VariationsSafeSeedV2|VariationsSeedV2|Visited Links|Web Data)(-(journal|wal|shm))?(\.(bak|bad|old|tmp))?`;
 /** Its folder of a store: a name of words, or one of these. */
@@ -452,6 +476,8 @@ const HERMES_HIDDEN_RE = new RegExp(`^\\.(${[
   String.raw`gateway-(launchd-unsupported|planned-stop\.json|takeover\.json)|restart_(failure_counts|(last_processed|notify|pending)\.json)|multiplex_opt_out_rewritten`,
   String.raw`update_(check|exit_code|output\.txt|pending(\.claimed)?\.json|prompt\.json|response)|skip_upstream_prompt|hermes-(update-in-progress|data-removed|owner-handback)|hermes-runtime\/.+`,
   String.raw`auto_prune_(estimate|prompt)\.json|codex_gpt55_autoraise_notice|scratch_tip_shown|config\.yaml\.keep-host|keep-host-profiles\.json|SOUL\.md\.\w{8}\.seed`,
+  // tools/skill_ledger.py: what a skill was before a change.
+  String.raw`curator_backups\/blobs\/(\.tmp-[0-9a-f]{8}-)?[0-9a-f]{64}`,
   String.raw`clawbox-role\.json(\.tmp-.+)?`,
 ].join("|")})$`, "i");
 
@@ -459,12 +485,12 @@ const HERMES_HIDDEN_RE = new RegExp(`^\\.(${[
 async function isHermesState(home: string, rel: string, folder: boolean): Promise<boolean> {
   const name = path.basename(rel);
   if (name === "__pycache__") return true;
-  if (!folder && HERMES_HIDDEN_RE.test(rel)) return true;
-  if (folder) return /^(home|skills|sandboxes\/[^/]+\/[^/]+\/home)\/\.[^/]+$/.test(rel);
+  if (folder) return false;
+  if (HERMES_HIDDEN_RE.test(rel)) return true;
   if (HERMES_LOCK_RE.test(name)) return true;
   if (!rel.includes("/")) return HERMES_STATE.has(rel) || HERMES_TOP_LOCK_RE.test(rel) || HERMES_STATE_RES.some((re) => re.test(rel));
   // Some it has in two places, an older version's too: `audio_cache/` is `cache/audio/`, `platforms/pairing/` is `pairing/` (hermes_constants.py `get_hermes_dir`).
-  const [top, ...rest] = rel
+  const [top, ...rest] = sandboxHome(rel)
     .replace(/^document_cache\//, "cache/documents/")
     .replace(/^(audio|web|delegation|computer_use)_cache\//, "cache/$1/")
     .replace(/^platforms\/(?=(pairing|matrix|whatsapp|whatsapp_cloud)\/)/, "")

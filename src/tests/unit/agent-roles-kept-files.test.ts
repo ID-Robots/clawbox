@@ -935,6 +935,38 @@ it("Hermes: the sign-ins it keeps in a profile raise no question; a file of the 
   expect(fs.existsSync(profile)).toBe(false);
 });
 
+it("Hermes: a hidden work file in home/ or skills/ is kept, or named before it is deleted; what Hermes and the tools write there is neither", async () => {
+  const { write, uninstall } = await hermesRole();
+  const own = [
+    "home/.notes.txt", "home/.project/plan.md", "home/.local/bin/import.sh", "home/.cache/plan.md", "home/.npm/plan.md", "home/visible.txt", "sandboxes/docker/t1/home/.notes.txt",
+    "skills/.drafts/idea.md", "skills/.notes.md", "skills/.drafts/DESCRIPTION.md", "skills/.git/HEAD", "skills/.hub/plan.md", "skills/.hub/index-cache/plan.json", "skills/.hub/quarantine/plan.md", "skills/.locks/plan.md", "skills/.curator_backups/plan.md",
+    // A skill of the role's that Hermes only moved away.
+    "skills/.archive/invoices/SKILL.md", "skills/.restore-backups/official-optional-20261223-101500/office/invoices/SKILL.md", ".curator_backups/plan.md",
+  ];
+  // Taken for a credential, or among the settings and sign-ins of a tool and not clearly one of its files.
+  const named = [
+    "home/.secrets/shop.txt", "home/.env", "home/.bashrc", "home/.config/notes.md", "home/.config/gh/plan.md", "home/.ssh/hosts.csv", "home/.ssh/config", "home/.ssh/authorized_keys", "home/.pgpass", "home/.pypirc", "home/.config/himalaya/config.toml", "home/.aws/plan.md", "home/.local/share/ideas/plan.md", "home/.config/google-chrome/Default/plan.md",
+    "sandboxes/docker/t1/home/.config/plan.md", "skills/.drafts/token.txt",
+  ];
+  [...own, ...named].forEach((rel) => write(rel, "my own work\n"));
+  for (const rel of [
+    "home/.gitconfig", "home/.bash_history", "home/.config/gh/hosts.yml", "home/.config/gcloud/configurations/config_default", "home/.config/google-chrome/Default/Cookies", "home/.ssh/known_hosts", "home/.gnupg/pubring.kbx",
+    "home/.npm/_cacache/index-v5/00/ee/0a1b", "home/.npm/_npx/8f497369b2d6166e/node_modules/yargs/README.md", "home/.npm/_logs/2026-12-23T10_15_00_123Z-debug-0.log", "home/.npm/_update-notifier-last-checked",
+    "home/.cache/pip/http-v2/0/a/b/c/d/0ab", "home/.cache/uv/archive-v0/4LgfljfTmvKwrB-vPyIzU/six.py", "home/.cache/uv/CACHEDIR.TAG", "home/.local/lib/python3.12/site-packages/six.py", "sandboxes/docker/t1/home/.cache/uv/simple-v16/pypi/six.rkyv",
+    "skills/.bundled_manifest", "skills/.bundled_manifest_ab12cd34.tmp", "skills/.usage.json", "skills/.usage.json.lock", "skills/.curator_state", "skills/.curator_suppressed", "skills/.curator_ledger.jsonl", "skills/.curator_ledger.jsonl.trim.tmp",
+    `skills/.locks/${HEX}${HEX}.lock`, "skills/.locks/ledger.lock", "skills/.locks/curator-run", "skills/.locks/curator-run.guard", "skills/.curator_backups/2026-12-23T10-15-00Z/skills.tar.gz", "skills/.curator_backups/2026-12-23T10-15-00Z-01/manifest.json",
+    "skills/.hub/lock.json", "skills/.hub/taps.json", "skills/.hub/audit.log", "skills/.hub/.ignore", "skills/.hub/index-cache/hermes-index.json", "skills/.hub/index-cache/clawhub_catalog_v1.json", `skills/.hub/scan-cache/${HEX}${HEX}-0123456789abcdef.json`,
+    "skills/.hub/quarantine/notion-ab12cd34/notion/SKILL.md", "skills/office/DESCRIPTION.md", `.curator_backups/blobs/${HEX}${HEX}`,
+  ]) write(rel, "api_key: placeholder-value\n");
+  // One Hermes shipped, unchanged, that it moved away.
+  write("skills/.archive/notion/SKILL.md", "shipped");
+  write("skills/.bundled_manifest", `notion:${createHash("md5").update("SKILL.md").update("shipped").digest("hex")}\n`);
+  await expect(uninstall()).rejects.toMatchObject({ name: "RoleFilesToConfirmError", files: [...named].sort() });
+  expect(fs.existsSync(kept())).toBe(false);
+  await uninstall(named);
+  expect(filesIn(path.join(kept(), NAME()))).toEqual([...own].sort());
+});
+
 it("Hermes: a package npm put in the profile is not kept, another file in node_modules is", async () => {
   const { write, uninstall } = await hermesRole();
   for (const rel of ["package.json", "node_modules/left-pad/package.json", "node_modules/left-pad/README.md", "node_modules/@acme/shop/package.json", "node_modules/invoices/2026.csv"]) write(rel, "{}");
