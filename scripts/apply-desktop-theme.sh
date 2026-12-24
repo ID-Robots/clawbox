@@ -19,6 +19,14 @@ apply_x_root_theme() {
   command -v xsetroot >/dev/null 2>&1 || return 0
   [ -n "${DISPLAY:-}" ] || return 0
   xsetroot -solid "$CLAWBOX_BG_PRIMARY" >/dev/null 2>&1 || true
+
+  # The ClawBox picture over the solid colour, which stays when feh or the
+  # picture is missing. Bounded: a hanging feh must not hold the desktop start.
+  local wallpaper
+  wallpaper="$(dirname "$0")/../public/clawbox-vnc-wallpaper.jpeg"
+  command -v feh >/dev/null 2>&1 || return 0
+  [ -f "$wallpaper" ] || return 0
+  timeout -k 2 10 feh --no-fehbg --bg-fill "$wallpaper" >/dev/null 2>&1 || true
 }
 
 apply_gnome_theme

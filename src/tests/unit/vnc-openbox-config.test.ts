@@ -156,6 +156,61 @@ describe("VNC desktop config", () => {
     });
   });
 
+  describe("wallpaper (feh)", () => {
+    const theme = read("scripts", "apply-desktop-theme.sh");
+    const PICTURE = "clawbox-vnc-wallpaper.jpeg";
+    const SOLID = "xsetroot -solid #0a0f1a";
+    const FEH = `feh --no-fehbg --bg-fill <project>/scripts/../public/${PICTURE}`;
+
+    /** The theme script in a throwaway project, with only the stubs and three real tools on its PATH. */
+    function runTheme(feh: "exit 0" | "exit 1" | "hang" | "missing", picture = true) {
+      const project = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-wallpaper-"));
+      try {
+        const calls = path.join(project, "calls");
+        const bin = path.join(project, "bin");
+        for (const dir of ["bin", "public", "scripts"]) fs.mkdirSync(path.join(project, dir));
+        const stub = (name: string, then: string) => fs.writeFileSync(
+          path.join(bin, name),
+          `#!/bin/bash\necho "${name} $*" >> "$CALLS"\n${then}\n`,
+          { mode: 0o755 },
+        );
+        stub("xsetroot", "exit 0");
+        if (feh !== "missing") stub("feh", feh === "hang" ? "trap '' TERM\nwhile :; do sleep 0.05; done" : feh);
+        for (const tool of ["dirname", "sleep", "timeout"]) {
+          fs.symlinkSync(spawnSync("bash", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim(), path.join(bin, tool));
+        }
+        if (picture) fs.writeFileSync(path.join(project, "public", PICTURE), "");
+        // The script's own limits, shortened so the hanging feh is over at once.
+        const script = theme.replace(/timeout -k \d+ \d+ feh /, "timeout -k 0.2 0.2 feh ");
+        fs.writeFileSync(path.join(project, "scripts", "apply-desktop-theme.sh"), script);
+        const r = spawnSync("/bin/bash", [path.join(project, "scripts", "apply-desktop-theme.sh")], {
+          encoding: "utf8",
+          env: { PATH: bin, HOME: project, DISPLAY: ":fake", CALLS: calls },
+          timeout: 20_000,
+        });
+        return { rc: r.status, calls: fs.readFileSync(calls, "utf8").replaceAll(project, "<project>").trim().split("\n") };
+      } finally {
+        fs.rmSync(project, { recursive: true, force: true });
+      }
+    }
+
+    it("shows the picture the repo ships, after the solid colour", () => {
+      expect(fs.statSync(path.join(process.cwd(), "public", PICTURE)).size).toBeGreaterThan(0);
+      expect(runTheme("exit 0")).toEqual({ rc: 0, calls: [SOLID, FEH] });
+    });
+
+    it("keeps the solid colour when feh or the picture is missing", () => {
+      expect(runTheme("missing")).toEqual({ rc: 0, calls: [SOLID] });
+      expect(runTheme("exit 0", false)).toEqual({ rc: 0, calls: [SOLID] });
+    });
+
+    it("lets the desktop start go on when feh fails or hangs", () => {
+      expect(theme).toMatch(/^ *timeout -k 2 10 feh /m);
+      expect(runTheme("exit 1")).toEqual({ rc: 0, calls: [SOLID, FEH] });
+      expect(runTheme("hang")).toEqual({ rc: 0, calls: [SOLID, FEH] });
+    });
+  });
+
   describe("packages of the virtual desktop", () => {
     /** What `text` holds between two marks: the apt lines of one step, without the work after them. */
     const between = (text: string, from: string, to: string) => {
@@ -166,7 +221,7 @@ describe("VNC desktop config", () => {
       return text.slice(start + from.length, end);
     };
     const MAIN = "x11vnc xvfb websockify dbus-x11 openbox xterm x11-xserver-utils autocutsel xclip";
-    const OPTIONAL = ["tint2"];
+    const OPTIONAL = ["tint2", "feh"];
     const installs: [string, string][] = [
       ["install.sh", between(read("install.sh"), "step_vnc_install() {\n", "  hand_over_checkout\n")],
       ["install-x64.sh", between(read("install-x64.sh"), "step_vnc_install() {\n", "  chmod +x ")],
