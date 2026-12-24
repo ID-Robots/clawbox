@@ -435,6 +435,22 @@ describe("/setup-api/chat/attachments", () => {
     expect(fs.readFileSync(broken.path)).toEqual(TEXT);
   });
 
+  it("keeps a sideways photo as it came when turning it would cost too much", async () => {
+    // Over the pixel limit: never decoded.
+    const vast = await sharp({ create: { width: 8200, height: 8000, channels: 3, background: "#0000ff" } })
+      .jpeg().withMetadata({ orientation: 6 }).toBuffer();
+    // Under every limit as sent, over the size limit once turned.
+    const noisy = await sharp({ create: { width: 7000, height: 5600, channels: 3, background: "#000000", noise: { type: "gaussian", mean: 128, sigma: 90 } } })
+      .jpeg({ quality: 60 }).withMetadata({ orientation: 6 }).toBuffer();
+    expect(noisy.length).toBeLessThan(25 * 1024 * 1024);
+    expect((await sharp(noisy).rotate().jpeg({ quality: 90 }).toBuffer()).length).toBeGreaterThan(25 * 1024 * 1024);
+    for (const photo of [vast, noisy]) {
+      const { path: kept } = await (await POST(request(multipart("image.jpg", photo)))).json();
+      expect(fs.readFileSync(kept).equals(photo)).toBe(true);
+      expect(fs.readdirSync(path.dirname(kept)).filter((name) => name.endsWith(".upright"))).toEqual([]);
+    }
+  }, 30_000);
+
   it("refuses a request larger than the total limit with 413", async () => {
     // Per-file and per-field limits leave the SUM unbounded; this is the guard
     // on what actually arrives.
