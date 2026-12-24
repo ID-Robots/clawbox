@@ -9,7 +9,7 @@ import { appBoxes } from "@/lib/holiday-demo/app-boxes";
 import { setPageReplySource } from "@/lib/chat-reply-suggestions";
 import { resolveChatTheme, useChatTheme, writeChatTheme } from "@/lib/chat-theme";
 import { setMockOwnWindow, setMockWindowContent } from "@/lib/desktop-style";
-import { demoScene, type DemoAsk, type DemoDress, type DemoProgress } from "@/lib/holiday-demo/protocol";
+import { askedToOpen, demoScene, type DemoAsk, type DemoDress, type DemoProgress } from "@/lib/holiday-demo/protocol";
 import { FREE, layOut, talker } from "@/lib/holiday-demo/talk";
 import { dispatchOpenApp, dispatchOpenChat, dispatchOpenSettingsSection } from "@/lib/ui-events";
 import { installOneBox } from "./one-box";
@@ -48,6 +48,7 @@ function raise(ask: DemoAsk) {
   writeChatTheme(ask.theme);
   setMockWindowContent((app, settings, own = {}) => {
     if (app.type === "settings" && settings) return <DemoSettings ui={settings} />;
+    if (app.type === "coding-planner") return todayApp(app.type, own);
     // While a scene plays the windows hold samples; the capture layer is no window.
     if (!free) return app.type === "screenshot_overlay" ? null : mockWindowFor(app);
     if (!own.pack) return todayApp(app.type, own);
@@ -79,10 +80,11 @@ async function openChat(): Promise<void> {
   }
 }
 
-/** `?open=` in the address: Settings, on that page, once the desktop is up. `?app=`: that app. */
-async function openAsked({ open, app }: DemoAsk): Promise<void> {
+/** `?open=` in the address: that page of Settings, or that app, once the desktop is up. `?app=`: that app. */
+async function openAsked(ask: DemoAsk): Promise<void> {
+  const { section, app } = askedToOpen(ask);
   for (let i = 0; i < 100 && !document.querySelector('[data-testid="desktop-surface"]'); i++) await new Promise((go) => setTimeout(go, 100));
-  if (open) dispatchOpenSettingsSection(open);
+  if (section) dispatchOpenSettingsSection(section);
   // An app from the Store is known only once the box has said what is on it: asked again until its window is there.
   const up = () => document.querySelector('[data-desk-part="window"], [data-testid="mobile-app-window"]');
   for (let i = 0; app && i < 60 && !up(); i++) { dispatchOpenApp(app); await new Promise((go) => setTimeout(go, app.startsWith("installed-") ? 250 : 1500)); }

@@ -24,9 +24,7 @@ import CodingAgentActivityPill, { type CodingAgentCardLabels } from "./CodingAge
 import CodingTeamActivityCard, { type CodingTeamCardLabels } from "./CodingTeamActivityCard";
 import NewAppWizardCard, { DEFAULT_MAX_TASK_CHARS } from "./NewAppWizardCard";
 import PopoutWindow from "./PopoutWindow";
-import { keepsOwnWindow } from "@/lib/desktop-style";
-import "./kit";
-import "./coding/planner.css";
+import { keepsOwnWindow, mockWindowContent } from "@/lib/desktop-style";
 
 /**
  * The chat's coding cards — ONE host for the mascot popup (ChatPopup) and the
@@ -635,6 +633,10 @@ export function NewAppToggleButton({ card }: { card: NewAppCardState }) {
 export function NewAppCardSlot({ card }: { card: NewAppCardState }) {
   const { t } = useT();
   if (!card.show) return null;
+  const planner = { initialProject: card.options.project, initialTeam: card.options.team, attachCanvas: card.options.canvas, maxTaskChars: card.maxChars ?? DEFAULT_MAX_TASK_CHARS, onClose: card.close };
+  const key = `${card.options.project ?? ""}|${card.options.team ? "team" : ""}`;
+  // Only in the demo, and only in its "Today": the planner as it was.
+  const mock = keepsOwnWindow("coding-planner") ? mockWindowContent({ id: "coding-planner", type: "coding-planner", name: "" }, undefined, { planner }) : null;
   return (
     <PopoutWindow
       title={t("codingAgent.planner.windowTitle")}
@@ -643,16 +645,7 @@ export function NewAppCardSlot({ card }: { card: NewAppCardState }) {
       defaultHeight={720}
       onClose={card.close}
     >
-      <div data-testid="chat-new-app" className={keepsOwnWindow("coding-planner") ? "h-full" : "k k-host pl"}>
-        <NewAppWizardCard
-          key={`${card.options.project ?? ""}|${card.options.team ? "team" : ""}`}
-          initialProject={card.options.project}
-          initialTeam={card.options.team}
-          attachCanvas={card.options.canvas}
-          maxTaskChars={card.maxChars ?? DEFAULT_MAX_TASK_CHARS}
-          onClose={card.close}
-        />
-      </div>
+      <div data-testid="chat-new-app" className="h-full" key={key}>{mock ?? <NewAppWizardCard {...planner} />}</div>
     </PopoutWindow>
   );
 }

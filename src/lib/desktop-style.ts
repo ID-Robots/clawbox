@@ -13,6 +13,7 @@
  * the mockup page (src/app/desktop-mockups).
  */
 
+import type { NewAppWizardCardProps } from "@/components/NewAppWizardCard";
 import { useSyncExternalStore, type ReactNode } from "react";
 import type { StoreApp } from "@/components/AppStore";
 import type { UISettings } from "@/components/SettingsApp";
@@ -91,7 +92,7 @@ export function builtInDesktopStyle(): DesktopStyleChoice | null {
  * ask the box for the owner's real data). Never set on a desktop.
  */
 /** What the window's own app would be given, for a demo that draws it itself; `pack` is the look that is on. */
-export interface MockWindow { pack?: DesktopStylePack | null; meta?: Record<string, string>; installedApps?: string[]; storeApp?: StoreApp; icon?: ReactNode; terminal?: SavedTerminalTabs; onTerminalState?: (state: SavedTerminalTabs) => void; close?: () => void;
+export interface MockWindow { pack?: DesktopStylePack | null; meta?: Record<string, string>; installedApps?: string[]; storeApp?: StoreApp; icon?: ReactNode; terminal?: SavedTerminalTabs; onTerminalState?: (state: SavedTerminalTabs) => void; close?: () => void; planner?: NewAppWizardCardProps;
   actions?: { openApp: (appId: string, forceNew?: boolean, meta?: Record<string, string>) => void; installApp: (app: StoreApp) => void; requestUninstall: (appId: string) => void } }
 /** An app this look still opens in a window of its own, where the desktop would open a page of Settings (`updates-in-settings.ts`). */
 let mockOwnWindow: ((appId: string) => boolean) | null = null;

@@ -40,6 +40,7 @@ interface FieldShell { label?: ReactNode; help?: ReactNode; error?: ReactNode; /
 export interface FieldProps extends FieldShell, Omit<InputHTMLAttributes<HTMLInputElement>, "size"> {
   tail?: ReactNode;
   testId?: string;
+  ref?: Ref<HTMLInputElement>;
 }
 export function Field({ label, help, error, quiet, tail, testId, id, ...input }: FieldProps) {
   const auto = useId();

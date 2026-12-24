@@ -20,6 +20,7 @@ const RemoteDesktop = dynamic(() => import("./today/VNCApp"), { ssr: false });
 const LiveActivity = dynamic(() => import("./today/LiveActivityApp"), { ssr: false });
 const Clawdle = dynamic(() => import("./today/ClawdleApp"), { ssr: false });
 const Terminal = dynamic(() => import("./today/TerminalTabs"), { ssr: false });
+const Planner = dynamic(() => import("./today/NewAppWizardCard"), { ssr: false });
 const SystemUpdate = dynamic(() => import("./today/SystemUpdateApp"), { ssr: false });
 
 /**
@@ -27,7 +28,7 @@ const SystemUpdate = dynamic(() => import("./today/SystemUpdateApp"), { ssr: fal
  * script and never edited): what the demo shows while its bar says "Today".
  * Null for an app that is the same in every look.
  */
-export function todayApp(type: string, { meta, installedApps, actions, icon, storeApp, terminal, onTerminalState, close }: MockWindow): ReactNode | null {
+export function todayApp(type: string, { meta, installedApps, actions, icon, storeApp, terminal, onTerminalState, close, planner }: MockWindow): ReactNode | null {
   switch (type) {
     case "files": return <Files initialPath={meta?.path} />;
     case "clawkeep": return <ClawKeep />;
@@ -36,6 +37,7 @@ export function todayApp(type: string, { meta, installedApps, actions, icon, sto
     case "screenshot": return <Screenshot />;
     case "screenshot_overlay": return <ScreenshotOverlay />;
     case "hermes_skills": return <Skills />;
+    case "coding-planner": return planner ? <Planner {...planner} /> : null;
     case "coding": return <Coding meta={meta} />;
     case "system_update": return <SystemUpdate />;
     case "browser": return actions ? <Browser onOpenApp={actions.openApp} /> : null;
