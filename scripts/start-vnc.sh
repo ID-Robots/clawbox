@@ -201,6 +201,77 @@ OBMENU
 fi
 sleep 1
 
+# Slim bottom taskbar: one button per window (left-click shows or minimises
+# it, right-click closes it), the system tray and the clock. The strut keeps
+# maximised windows such as Chromium above the bar.
+if command -v tint2 &>/dev/null; then
+  TINT2_CONFIG="$HOME/.config/clawbox/taskbar.tint2rc"
+  mkdir -p "${TINT2_CONFIG%/*}"
+  cat > "$TINT2_CONFIG" <<'TINT2RC'
+# Written by scripts/start-vnc.sh at every start; edits here are lost.
+# Background 1: panel
+rounded = 0
+border_width = 0
+background_color = #15181d 100
+border_color = #15181d 100
+
+# Background 2: window button
+rounded = 4
+border_width = 1
+background_color = #2a2f38 100
+border_color = #2a2f38 100
+
+# Background 3: button of the active window
+rounded = 4
+border_width = 1
+background_color = #2a2f38 100
+border_color = #ff7a45 100
+
+panel_items = TSC
+panel_size = 100% 40
+panel_margin = 0 0
+panel_padding = 6 4 6
+panel_position = bottom center horizontal
+panel_layer = top
+panel_dock = 0
+panel_background_id = 1
+strut_policy = follow_size
+wm_menu = 0
+
+taskbar_mode = single_desktop
+taskbar_padding = 0 0 6
+taskbar_background_id = 0
+
+task_icon = 1
+task_text = 1
+task_centered = 0
+task_maximum_size = 260 32
+task_padding = 8 4 8
+task_font = Sans 10
+task_font_color = #e8ecf1 100
+task_background_id = 2
+task_active_background_id = 3
+
+mouse_left = toggle_iconify
+mouse_middle = none
+mouse_right = close
+
+systray_padding = 6 4 6
+systray_icon_size = 20
+systray_background_id = 0
+
+time1_format = %H:%M
+time1_font = Sans 10
+clock_font_color = #e8ecf1 100
+clock_padding = 8 0
+clock_background_id = 0
+TINT2RC
+
+  # An Xvfb that outlived a previous run can still show that run's bar.
+  pkill -KILL -f "^tint2 -c $TINT2_CONFIG$" 2>/dev/null || true
+  tint2 -c "$TINT2_CONFIG" &
+fi
+
 # autocutsel keeps the X CLIPBOARD and PRIMARY selections alive even after
 # the window that produced them closes, so copy/paste between the VNC client
 # and guest apps (Chromium, xterm, etc.) survives focus changes.

@@ -2015,7 +2015,7 @@ step_ai_tools_install() {
 step_vnc_install() {
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
     x11vnc xvfb websockify dbus-x11 openbox xterm x11-xserver-utils \
-    autocutsel xclip
+    autocutsel xclip tint2
 
   chmod +x "$PROJECT_DIR/scripts/start-vnc.sh"
   chown "$CLAWBOX_USER:$CLAWBOX_USER" "$PROJECT_DIR/scripts/start-vnc.sh"

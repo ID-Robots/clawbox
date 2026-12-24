@@ -1,4 +1,6 @@
+import { spawnSync } from "child_process";
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { describe, expect, it } from "vitest";
 
@@ -79,5 +81,82 @@ describe("VNC desktop config", () => {
     expect(installScript).toContain("step_desktop_theme");
     expect(installScript).toContain("Applying ClawBox desktop theme");
     expect(installScript).toContain("clawbox-desktop-theme.desktop");
+  });
+
+  describe("taskbar (tint2)", () => {
+    const read = (...file: string[]) => fs.readFileSync(path.join(process.cwd(), ...file), "utf8");
+    const script = read("scripts", "start-vnc.sh");
+    const block = /^if command -v tint2 [\s\S]*?^fi$/m.exec(script)?.[0] ?? "";
+
+    /** The taskbar block, run with tint2 and pkill as stubs: no real process is started or stopped. */
+    function runBlock(tint2: "ok" | "crashes" | "missing") {
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), "clawbox-taskbar-"));
+      try {
+        const calls = path.join(home, "calls");
+        const r = spawnSync("bash", ["-c", [
+          "set -uo pipefail",
+          'tint2() { echo "tint2 $*" >> "$CALLS"; return "$TINT2_RC"; }',
+          'pkill() { echo "pkill $*" >> "$CALLS"; return 1; }',
+          tint2 === "missing" ? "command() { return 1; }" : "",
+          block,
+          "echo desktop goes on",
+          "wait",
+        ].join("\n")], {
+          encoding: "utf8",
+          env: { ...process.env, HOME: home, CALLS: calls, TINT2_RC: tint2 === "crashes" ? "1" : "0" },
+        });
+        const config = path.join(home, ".config", "clawbox", "taskbar.tint2rc");
+        return {
+          stdout: r.stdout,
+          calls: fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").replaceAll(home, "~").trim().split("\n") : [],
+          config: fs.existsSync(config) ? fs.readFileSync(config, "utf8") : "",
+        };
+      } finally {
+        fs.rmSync(home, { recursive: true, force: true });
+      }
+    }
+
+    it("starts after openbox and before x11vnc, never on the :0 mirror path", () => {
+      expect(block).not.toBe("");
+      const at = script.indexOf(block);
+      expect(at).toBeGreaterThan(script.indexOf("exec x11vnc -display :0 "));
+      expect(at).toBeGreaterThan(script.indexOf('openbox --config-file "$OB_CONFIG_DIR/rc.xml" &'));
+      expect(at).toBeLessThan(script.indexOf('exec x11vnc -display ":${VDISPLAY}"'));
+    });
+
+    it("removes the bar of an earlier run first, then starts one with the ClawBox config", () => {
+      const { calls, config } = runBlock("ok");
+
+      expect(calls).toEqual([
+        "pkill -KILL -f ^tint2 -c ~/.config/clawbox/taskbar.tint2rc$",
+        "tint2 -c ~/.config/clawbox/taskbar.tint2rc",
+      ]);
+      for (const line of [
+        "panel_items = TSC",
+        "panel_size = 100% 40",
+        "panel_position = bottom center horizontal",
+        "panel_layer = top",
+        "strut_policy = follow_size",
+        "mouse_left = toggle_iconify",
+        "mouse_middle = none",
+        "mouse_right = close",
+        "time1_format = %H:%M",
+      ]) {
+        expect(config.split("\n")).toContain(line);
+      }
+    });
+
+    it("lets the desktop go on when tint2 crashes or is not installed", () => {
+      expect(runBlock("crashes").stdout).toBe("desktop goes on\n");
+      expect(runBlock("missing")).toEqual({ stdout: "desktop goes on\n", calls: [], config: "" });
+    });
+
+    it("is installed wherever the VNC packages are, and without failing an update", () => {
+      const vncPackages = /apt-get install -y -qq[\s\\]+x11vnc xvfb [^\n]*(?:\\\n[^\n]*)?\btint2\n/;
+      expect(read("install.sh")).toMatch(vncPackages);
+      expect(read("install-x64.sh")).toMatch(vncPackages);
+      expect(read("scripts", "x64-migration", "clawbox-x64-step.sh")).toMatch(vncPackages);
+      expect(read("install.sh")).toMatch(/step_vnc_refresh\(\) \{[\s\S]*?apt-get install -y -qq tint2 \|\| true\n[\s\S]*?\n\}\n/);
+    });
   });
 });

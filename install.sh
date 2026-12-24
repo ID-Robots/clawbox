@@ -15873,7 +15873,7 @@ step_vnc_install() {
   # Install x11vnc, Xvfb (virtual framebuffer fallback), websockify, a lightweight
   # WM, and xclip (the VNC clipboard bridge — setup-api/vnc/clipboard shells out
   # to it; without it the paste modal 503s).
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq x11vnc xvfb websockify dbus-x11 openbox xterm x11-xserver-utils autocutsel xclip
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq x11vnc xvfb websockify dbus-x11 openbox xterm x11-xserver-utils autocutsel xclip tint2
 
   # The scripts are the clawbox user's files, so it sets their mode, after
   # anything an earlier root run left root-owned in scripts/ is handed back;
@@ -16009,6 +16009,12 @@ step_vnc_refresh() {
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq autocutsel || true
   if ! dpkg_installed autocutsel; then
     echo "  Warning: autocutsel not installed (non-fatal; continuing with unit refresh)"
+  fi
+  # The taskbar scripts/start-vnc.sh starts, on its own line so that neither
+  # package can keep the other from installing.
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tint2 || true
+  if ! dpkg_installed tint2; then
+    echo "  Warning: tint2 not installed (non-fatal; the virtual desktop starts without its taskbar)"
   fi
 
   # A box installed before security scan #21 has a clawbox-firstboot-vnc.service
