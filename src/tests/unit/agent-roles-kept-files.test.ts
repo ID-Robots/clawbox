@@ -511,6 +511,25 @@ describe.each(RUNTIMES)("uninstalling a role on $runtime", ({ runtime, home, ins
     expect(fs.readFileSync(path.join(kept(), NAME(), "notes/receipts.md"), "utf-8")).toBe("two receipts\n");
   });
 
+  it("asked again when a folder in the kept one is a link by now, puts everything into a new folder and nothing behind the link", async () => {
+    await madeFiles();
+    const outside = path.join(root, "outside");
+    fs.mkdirSync(outside);
+    const realRm = fs.promises.rm.bind(fs.promises);
+    const rm = vi.spyOn(fs.promises, "rm").mockImplementation(async (target, options) => {
+      const own = String(target);
+      if (!own.includes(".tmp-") && (own === home() || own.startsWith(`${home()}${path.sep}`))) throw failing("EBUSY");
+      return realRm(target, options);
+    });
+    await expect(uninstall()).rejects.toThrow("EBUSY");
+    rm.mockRestore();
+    fs.rmSync(path.join(kept(), NAME(), "notes"), { recursive: true });
+    fs.symlinkSync(outside, path.join(kept(), NAME(), "notes"));
+    expect(await uninstall()).toBe(answered(`${NAME()} (2)`));
+    expect(fs.readdirSync(outside)).toEqual([]);
+    expect(filesIn(path.join(kept(), `${NAME()} (2)`))).toEqual(["ledger.csv", "notes/receipts.md"]);
+  });
+
   it("finishes a removal that was cut short after the files were put aside: one folder, named again, with everything", async () => {
     await madeFiles();
     const realRm = fs.promises.rm.bind(fs.promises);

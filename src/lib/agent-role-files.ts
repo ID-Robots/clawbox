@@ -239,6 +239,9 @@ export async function keepRoleFiles(files: RoleFiles): Promise<string | undefine
     }
     const today = dayOf(new Date());
     let into = noted && !noted.startsWith(partial) && (await fsp.lstat(path.join(root, noted)).catch(() => null))?.isDirectory() ? noted : null;
+    // A folder in it that is a link by now leads elsewhere: everything goes into a new one.
+    const within = into && path.join(root, into);
+    if (within && own.some((rel) => canonicalPath(path.dirname(path.join(within, rel))) !== path.join(canonicalPath(within) ?? "", path.dirname(rel)))) into = null;
     let missing = own;
     if (into) {
       missing = [];
