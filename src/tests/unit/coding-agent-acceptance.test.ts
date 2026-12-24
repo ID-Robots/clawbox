@@ -2035,6 +2035,17 @@ describe("a cap stop goes to who started the run (TASK-3924)", () => {
     expect(await entries()).toEqual([expect.objectContaining({ reason: "runQuestion", runId: id, ...(status === "open" ? { status } : { closedReason: status }) })]);
     expect(lib.runMessageRevision(id)).toBe(from === "the assistant" ? revision : revision + 1);
   });
+
+  it("the assistant's message leaves the run's own question open after the owner was asked instead", async () => {
+    const { id } = await capped("agent");
+    await vi.waitFor(async () => expect(await entries()).toHaveLength(1));
+    expect(lib.getRun(id)?.capWake ?? null).toBeNull();
+    const { openDecision } = await import("@/lib/coding-decisions");
+    const { runQuestionDecision } = await import("@/lib/coding-decision-state");
+    openDecision(runQuestionDecision({ runId: id, projectId: "site", text: "Which colour?" }));
+    lib.queueRunMessage(id, "Make GET /health answer 200.", { fromAssistant: true });
+    expect(await entries()).toContainEqual(expect.objectContaining({ reason: "runQuestion", runId: id, status: "open" }));
+  });
 });
 
 describe("One more round on a checker's cap stop whose launch never starts (TASK-3449)", () => {

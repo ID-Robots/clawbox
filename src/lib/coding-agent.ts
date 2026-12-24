@@ -19355,8 +19355,8 @@ export function queueRunMessage(id: string, text: unknown, opts: { fromTeammate?
   // overtaken by it: its open inbox questions close (coding-decisions.ts).
   // An inbox answer (`answersDecision`) is the answer to ONE entry, which its
   // claim already closed: the run's other questions are still open. So they are
-  // when the assistant says what one more round is to fix (`capWake`).
-  if (!opts.fromTeammate && !opts.answersDecision && !(opts.fromAssistant && run.capWake)) {
+  // when the assistant says what one more round is to fix, whoever was asked.
+  if (!opts.fromTeammate && !opts.answersDecision && !(opts.fromAssistant && run.status === "gave_up" && capStopIsAssistants(run))) {
     supersedeDecisions({ runId: id, reasons: ["runQuestion", "teamQuestion"] });
     runMessageRevisions.set(id, (runMessageRevisions.get(id) ?? 0) + 1);
   }
