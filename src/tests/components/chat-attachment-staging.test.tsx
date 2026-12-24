@@ -291,3 +291,139 @@ describe("a file handed to the chat already staged", () => {
     expect(screen.queryByTestId("chat-attachments")).toBeNull();
   });
 });
+
+/**
+ * TASK-3951: a phone's or tablet's camera, one tap from the message box. The
+ * photo takes the attach button's own path, so what is new is where the button
+ * stands, what its file input asks the phone for, and when it is not there.
+ */
+describe("the camera button", () => {
+  const originalMatchMedia = window.matchMedia;
+
+  function device({ touch, portrait = false }: { touch: boolean; portrait?: boolean }) {
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes("portrait") ? portrait : query === "(any-pointer: coarse)" && touch,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+  }
+
+  /** Presses the button and answers the file input it opened. */
+  function openCamera(): HTMLInputElement {
+    const open = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+    fireEvent.click(screen.getByTestId("chat-camera"));
+    expect(open).toHaveBeenCalledTimes(1);
+    const input = open.mock.contexts[0] as HTMLInputElement;
+    open.mockRestore();
+    return input;
+  }
+
+  const photo = () => new File([new Uint8Array([1, 2, 3])], "image.jpg", { type: "image/jpeg" });
+  const attached = () => screen.queryByTestId("chat-attachments")?.querySelectorAll(".chat-chip").length ?? 0;
+
+  beforeEach(() => {
+    instances.length = 0;
+    sentFrames.length = 0;
+    fetchedUrls.length = 0;
+    resetHarnessCache();
+    window.localStorage.clear();
+    Element.prototype.scrollIntoView = vi.fn();
+    installFetch();
+    vi.stubGlobal("WebSocket", FakeGatewayWs as unknown as typeof WebSocket);
+  });
+
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia;
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+    resetHarnessCache();
+  });
+
+  it("stands beside the + of an upright phone and asks for one picture from the back camera", async () => {
+    device({ touch: true, portrait: true });
+    render(<ChatPopup isOpen onClose={() => {}} mobile />);
+    await connected();
+
+    const camera = screen.getByTestId("chat-camera");
+    expect(camera).toBeEnabled();
+    expect(camera).toHaveAccessibleName("chat.takePhoto");
+    expect(camera.previousElementSibling).toBe(screen.getByTestId("composer-options-toggle"));
+
+    const input = openCamera();
+    expect(input).toHaveAttribute("type", "file");
+    expect(input).toHaveAttribute("accept", "image/*");
+    expect(input).toHaveAttribute("capture", "environment");
+    expect(input).not.toHaveAttribute("multiple");
+  });
+
+  it("is on screen without unfolding anything on a phone on its side, and beside the paperclip on a tablet", async () => {
+    device({ touch: true });
+    const { unmount } = render(<ChatPopup isOpen onClose={() => {}} mobile />);
+    await connected();
+    expect(screen.queryByTestId("chat-attach")).toBeNull();
+    expect(screen.getByTestId("chat-camera").previousElementSibling).toBe(screen.getByTestId("composer-options-toggle"));
+    unmount();
+
+    render(<ChatPopup isOpen onClose={() => {}} tabletPanelWidth={410} />);
+    await connected();
+    expect(screen.getByTestId("chat-camera").previousElementSibling).toBe(screen.getByTestId("chat-attach"));
+    expect(screen.getAllByTestId("chat-camera")).toHaveLength(1);
+  });
+
+  it("adds each photo to the message, the same one again too, and a cancelled camera changes nothing", async () => {
+    device({ touch: true, portrait: true });
+    render(<ChatPopup isOpen onClose={() => {}} mobile />);
+    await connected();
+    const textarea = screen.getByRole("textbox");
+    fireEvent.change(textarea, { target: { value: "what is this?" } });
+
+    const input = openCamera();
+    fireEvent.change(input, { target: { files: [photo()] } });
+    await waitFor(() => expect(attached()).toBe(1));
+    fireEvent.change(openCamera(), { target: { files: [] } });
+    expect(attached()).toBe(1);
+    expect(textarea).toHaveValue("what is this?");
+    fireEvent.change(openCamera(), { target: { files: [photo()] } });
+    await waitFor(() => expect(attached()).toBe(2));
+
+    fireEvent.click(screen.getByTestId("chat-send"));
+    await waitFor(() => {
+      const sent = sentFrames.map((f) => String((f.params as { message?: unknown } | undefined)?.message ?? "")).find((m) => m.includes("what is this?"));
+      expect(sent?.split(`[Attached file: ${STAGED_PATH}]`)).toHaveLength(3);
+    });
+  });
+
+  it("is not there with a mouse only", async () => {
+    device({ touch: false, portrait: true });
+    const { unmount } = render(<ChatPopup isOpen onClose={() => {}} />);
+    await connected();
+    expect(screen.getByTestId("chat-attach")).toBeInTheDocument();
+    expect(screen.queryByTestId("chat-camera")).toBeNull();
+    unmount();
+    render(<ChatPopup isOpen onClose={() => {}} mobile />);
+    await connected();
+    expect(screen.queryByTestId("chat-camera")).toBeNull();
+  });
+
+  it("is not there when pictures are not taken", async () => {
+    device({ touch: true, portrait: true });
+    const base = fetch as unknown as (input: unknown) => Promise<unknown>;
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+      if (String(input).includes("/setup-api/chat/capabilities")) {
+        return { ok: true, json: async () => ({ facts: { openclawCannotSeePictures: true } }) };
+      }
+      return base(input);
+    }));
+    render(<ChatPopup isOpen onClose={() => {}} mobile />);
+    await connected();
+    await waitFor(() => expect(screen.queryByTestId("chat-camera")).toBeNull());
+    // Documents still have their way in.
+    fireEvent.click(screen.getByTestId("composer-options-toggle"));
+    expect(screen.getByTestId("chat-attach")).toBeInTheDocument();
+  });
+});

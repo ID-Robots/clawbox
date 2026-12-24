@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import sharp from "sharp";
 
 // POST /setup-api/chat/attachments — where a file attached in device chat is
 // staged so the agent can open it.
@@ -408,6 +409,47 @@ describe("/setup-api/chat/attachments", () => {
     expect(fs.readFileSync(first.path)).toEqual(PNG);
     expect(fs.readFileSync(second.path)).toEqual(other);
   });
+
+  // TASK-3951: a phone held on its side writes the turn into EXIF only.
+  it("stands a sideways photo upright, and leaves every other picture's bytes alone", async () => {
+    const left = await sharp({ create: { width: 20, height: 20, channels: 3, background: "#ff0000" } }).png().toBuffer();
+    const lying = await sharp({ create: { width: 40, height: 20, channels: 3, background: "#0000ff" } })
+      .composite([{ input: left, left: 0, top: 0 }]).jpeg().withMetadata({ orientation: 6 }).toBuffer();
+    const { path: staged } = await (await POST(request(multipart("image.jpg", lying)))).json();
+
+    const { data, info } = await sharp(staged).raw().toBuffer({ resolveWithObject: true });
+    expect([info.width, info.height]).toEqual([20, 40]);
+    expect((await sharp(staged).metadata()).orientation ?? 1).toBe(1);
+    // Turned clockwise: what was on the left is now on top.
+    const top = data.subarray(0, 3);
+    const bottom = data.subarray(data.length - 3);
+    expect(top[0]).toBeGreaterThan(200);
+    expect(bottom[2]).toBeGreaterThan(200);
+    expect(fs.readdirSync(path.dirname(staged))).toEqual([path.basename(staged)]);
+
+    const upright = await sharp(lying).rotate().jpeg().toBuffer();
+    const kept = await (await POST(request(multipart("image.jpg", upright)))).json();
+    expect(fs.readFileSync(kept.path)).toEqual(upright);
+    // Named like a photo, but not one that can be read: staged as it came.
+    const broken = await (await POST(request(multipart("image.jpg", TEXT)))).json();
+    expect(fs.readFileSync(broken.path)).toEqual(TEXT);
+  });
+
+  it("keeps a sideways photo as it came when turning it would cost too much", async () => {
+    // Over the pixel limit: never decoded.
+    const vast = await sharp({ create: { width: 8200, height: 8000, channels: 3, background: "#0000ff" } })
+      .jpeg().withMetadata({ orientation: 6 }).toBuffer();
+    // Under every limit as sent, over the size limit once turned.
+    const noisy = await sharp({ create: { width: 7000, height: 5600, channels: 3, background: "#000000", noise: { type: "gaussian", mean: 128, sigma: 90 } } })
+      .jpeg({ quality: 60 }).withMetadata({ orientation: 6 }).toBuffer();
+    expect(noisy.length).toBeLessThan(25 * 1024 * 1024);
+    expect((await sharp(noisy).rotate().jpeg({ quality: 90 }).toBuffer()).length).toBeGreaterThan(25 * 1024 * 1024);
+    for (const photo of [vast, noisy]) {
+      const { path: kept } = await (await POST(request(multipart("image.jpg", photo)))).json();
+      expect(fs.readFileSync(kept).equals(photo)).toBe(true);
+      expect(fs.readdirSync(path.dirname(kept)).filter((name) => name.endsWith(".upright"))).toEqual([]);
+    }
+  }, 30_000);
 
   it("refuses a request larger than the total limit with 413", async () => {
     // Per-file and per-field limits leave the SUM unbounded; this is the guard

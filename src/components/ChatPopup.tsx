@@ -949,6 +949,16 @@ function sameTabList(a: readonly ChatTab[], b: readonly ChatTab[]): boolean {
   })
 }
 
+// Any touch screen, not the primary pointer alone: a tablet with a mouse paired
+// to it still has its camera.
+const touchQuery = () => window.matchMedia?.('(any-pointer: coarse)')
+const readTouch = () => touchQuery()?.matches === true
+function subscribeTouch(onChange: () => void): () => void {
+  const query = touchQuery()
+  query?.addEventListener?.('change', onChange)
+  return () => query?.removeEventListener?.('change', onChange)
+}
+
 function readStoredSize(): { w: number; h: number } {
   if (typeof window === 'undefined') return DEFAULT_SIZE
   try {
@@ -1663,6 +1673,8 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
     setThinkingLevelState(next)
   }, [])
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const cameraInputRef = useRef<HTMLInputElement>(null)
+  const touch = useSyncExternalStore(subscribeTouch, readTouch, () => false)
   const [attachments, setAttachments] = useState<ChatAttachment[]>([])
   // This chat, as the holder of its thumbnails (`previewOwners`).
   const [previewOwner] = useState(() => ({}))
@@ -9029,6 +9041,24 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
       </button>
     )
   )
+  // The phone's own camera, for a picture: gated like a picked one, and drawn
+  // only where there is a touch screen — with a mouse alone the `capture` input
+  // is the attach button's file dialog again. On a phone it stands in the
+  // primary row beside the control the attach button is folded behind.
+  const renderCameraButton = () => (
+    touch && caps.canAttachImages && (
+      <button
+        onClick={() => cameraInputRef.current?.click()}
+        disabled={status !== 'connected'}
+        title={t('chat.takePhoto')}
+        aria-label={t('chat.takePhoto')}
+        data-testid="chat-camera"
+        className="chat-tool"
+      >
+        <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: mobile ? 22 : 20 }}>photo_camera</span>
+      </button>
+    )
+  )
   // A press that takes the focus off the composer closes a phone's keyboard, and
   // the whole chat moved by its height in the moment the message went out.
   const keepKeyboard = mobile ? (e: React.MouseEvent) => e.preventDefault() : undefined
@@ -10523,6 +10553,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
 
       {/* Hidden file input */}
       <input ref={fileInputRef} type="file" multiple accept={attachmentAcceptAttribute(caps)} style={{ display: 'none' }} onChange={handleFileSelect} />
+      <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={handleFileSelect} />
 
       {/* Voice status. Always rendered while anything is happening: a capture
           that is running, uploading or failed must be visible, because the
@@ -10680,6 +10711,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             : mobile ? { display: 'flex', alignItems: 'flex-end', gap: 8 } : { display: 'contents' }}
         >
         {mobile && !portraitComposer && renderComposerToggle()}
+        {mobile && !portraitComposer && renderCameraButton()}
         <textarea
           ref={inputRef}
           value={input}
@@ -10744,6 +10776,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             `[data-chat-mobile] .chat-composer-primary > button` sizes it to
             the 44px tap target every control in this row gets. */}
         {portraitComposer && hasComposerOptions && renderComposerToggle()}
+        {portraitComposer && renderCameraButton()}
         {portraitComposer && (
           // Takes the row's free width, so the microphone and Send always sit
           // at its far end, with or without a pill in it.
@@ -10795,6 +10828,7 @@ function ChatPopup({ isOpen, onClose, chatUser = null, orgMember = false, termin
             their screenshot in the transcript and an answer that never looked
             at it. */}
         {renderAttachmentButton()}
+        {!mobile && renderCameraButton()}
         {/* Voice input. Shown wherever the box has something to transcribe WITH
             — the route itself is edition-neutral, so what actually decides is
             whether this device holds a ClawBox AI credential. Offering the

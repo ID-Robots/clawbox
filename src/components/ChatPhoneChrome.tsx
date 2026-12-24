@@ -736,7 +736,7 @@ export function ChatModelPill({ label, detail, open, controls, onOpen }: ModelPi
       {/* On a narrow phone the effort gives way first: the model is the answer. */}
       <span style={{ flex: '0 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
       {detail && (
-        <span style={{ flex: '0 100 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 500, color: 'var(--chat-ink-3)' }}>{detail}</span>
+        <span style={{ flex: '0 10000 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 500, color: 'var(--chat-ink-3)' }}>{detail}</span>
       )}
       <span className="material-symbols-rounded" aria-hidden="true" style={{ fontSize: 18, flexShrink: 0, color: 'var(--chat-ink-3)' }}>expand_more</span>
     </button>

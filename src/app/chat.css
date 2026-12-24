@@ -435,6 +435,14 @@
 /* ── Upright phone ──────────────────────────────────────────────────────── */
 .chat-surface[data-chat-portrait="true"] .chat-composer-primary { background: var(--chat-raised) !important; border: 1px solid var(--chat-line-2) !important; }
 .chat-surface[data-chat-portrait="true"] .chat-composer-primary .chat-voice-large:not(.chat-voice-large--recording):not(.chat-voice-large--busy) { color: var(--chat-ink-2); }
+.chat-surface[data-chat-mobile="true"] .chat-composer-primary > .chat-tool { color: var(--chat-ink-2); }
+/* The camera is a ghost like the "+" before it: neither needs the row's gap, and
+   the model's name gets the room. While Stop and Send are both up a 320px row
+   has none left for the name, and it stands aside. */
+.chat-surface[data-chat-portrait="true"] .chat-composer-primary > .chat-tool { margin: 0 -8px; }
+@media (max-width: 359px) {
+  .chat-surface[data-chat-portrait="true"] .chat-composer-primary:has(> .chat-tool):has(> [data-testid="chat-stop"]):has(> [data-testid="chat-send"]) [data-testid="chat-model-pill"] { display: none !important; }
+}
 .chat-surface[data-chat-mobile="true"] .chat-user { max-width: 88%; }
 /* A thumb's target on a phone's side, over the pickers' 30px above. */
 .chat-surface[data-chat-mobile="true"] .chat-header-pills .header-dropdown-trigger { min-height: 40px; }
